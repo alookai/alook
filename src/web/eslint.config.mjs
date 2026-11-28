@@ -3,6 +3,7 @@ import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 import tseslint from "typescript-eslint";
 import tailwindCanonicalClasses from "eslint-plugin-tailwind-canonical-classes";
+import { plugin as shadcn } from "@shadcn/lint";
 
 const eslintConfig = defineConfig([
   ...nextVitals,
@@ -96,6 +97,45 @@ const eslintConfig = defineConfig([
       "@typescript-eslint/no-unused-vars": "off",
       "@typescript-eslint/no-require-imports": "off",
       "@typescript-eslint/no-unsafe-function-type": "off",
+    },
+  },
+  {
+    files: ["src/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
+    ignores: [
+      "**/*.test.*",
+      "**/*.spec.*",
+      "src/test/**",
+      "**/test-runtime/**",
+    ],
+    plugins: { shadcn },
+    rules: {
+      "shadcn/no-raw-colors": "error",
+      "shadcn/no-arbitrary-values": ["error", { allow: ["layout"] }],
+    },
+  },
+  {
+    files: ["src/components/ui/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
+    rules: {
+      "shadcn/no-arbitrary-values": "off",
+    },
+  },
+  {
+    // Rule boundary: static SVG artwork/brand logos and homepage demo-window/terminal
+    // mockups intentionally own fixed palettes outside app theme tokens.
+    files: [
+      "src/components/home-pet/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}",
+      "src/components/brand/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}",
+      "src/components/provider-logo.tsx",
+      "src/components/community/bots/webhook-provider-icon.tsx",
+      "src/components/community/shell/animated-alook-logo.tsx",
+      "src/components/community/onboarding-tiles/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}",
+      "src/components/home/landing-sky.tsx",
+      "src/components/home/demo-pad/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}",
+      "src/components/home/demo-window.tsx",
+      "src/components/home/architecture-overview.tsx",
+    ],
+    rules: {
+      "shadcn/no-raw-colors": "off",
     },
   },
 ]);

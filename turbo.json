@@ -121,6 +121,7 @@
         "package.json",
         "tsconfig*.json",
         "eslint.config.mjs",
+        "eslint-suppressions.json",
         "vitest*.{ts,mts}",
         "src/**",
         "scripts/**",

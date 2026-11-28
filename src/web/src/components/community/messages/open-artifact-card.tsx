@@ -199,7 +199,7 @@ function PageFallbackSvg({ kind }: { kind: FallbackKind }) {
           <rect x="180" y="40" width="54" height="26" rx="7" fill="var(--oa-blue)" />
           <rect x="242" y="40" width="44" height="26" rx="7" fill="var(--oa-viewport-bg)" stroke="var(--oa-svg-line)" />
           <rect x="180" y="84" width="42" height="22" rx="11" fill="var(--oa-sage)" />
-          <circle cx="211" cy="95" r="7.5" fill="#ffffff" />
+          <circle cx="211" cy="95" r="7.5" fill="var(--oa-viewport-bg)" />
           <rect x="180" y="126" width="106" height="32" rx="7" fill="var(--oa-viewport-bg)" stroke="var(--oa-svg-line)" />
         </>
       )}
