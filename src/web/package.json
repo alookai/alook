@@ -140,6 +140,7 @@
     "@mdx-js/rollup": "3.1.1",
     "@playwright/test": "^1.65.1",
     "@serwist/turbopack": "9.5.15",
+    "@shadcn/lint": "^0.2.5",
     "@tailwindcss/node": "^4.3.5",
     "@tailwindcss/postcss": "^4",
     "@tanstack/react-query-devtools": "5.108.2",

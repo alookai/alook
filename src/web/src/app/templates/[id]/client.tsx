@@ -88,7 +88,7 @@ export function TemplateDetailClient({
           <ul className="mt-4 space-y-2">
             {template.features.map((feature) => (
               <li key={feature} className="flex items-start gap-2 text-sm text-foreground/80">
-                <Check className="mt-1 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" strokeWidth={2.5} />
+                <Check className="mt-1 size-3.5 shrink-0 text-approval-pass" strokeWidth={2.5} />
                 <span>{feature}</span>
               </li>
             ))}
