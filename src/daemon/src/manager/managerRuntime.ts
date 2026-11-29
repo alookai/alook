@@ -894,6 +894,8 @@ export class AgentProcessManager {
   async stop(agentId: string): Promise<void> {
     const session = this.sessions.get(agentId);
     if (!session) return;
+    const owner = this.activeSpawnState.get(agentId);
+    if (owner) owner.terminationSemantics = "owner_request";
     this.abortCurrentTurn(agentId, "requested_stop");
     await session.stop({ reason: "owner_request", forceAfterMs: SESSION_STOP_GRACE_MS });
     if (this.sessions.get(agentId) === session) this.sessions.delete(agentId);
@@ -956,6 +958,14 @@ export class AgentProcessManager {
   }
   snapshot(): ManagerState {
     return this.state;
+  }
+
+  interruptedTurns(): Array<{ agentId: string; sessionId: string | null }> {
+    return Object.values(this.state.agents).filter(agent => {
+      const owner = this.activeSpawnState.get(agent.agentId);
+      return agent.turnActive && !agent.recoveryAttempted && !agent.resetting && !owner?.discardEvents
+        && !["owner_request", "idle_stop", "force_exit"].includes(owner?.terminationSemantics ?? "");
+    }).map(({ agentId, sessionId }) => ({ agentId, sessionId }));
   }
 
   runningAgentCount(): number {
@@ -1780,6 +1790,9 @@ export class AgentProcessManager {
       const exitSignal = "signal" in result ? result.signal ?? null : null;
       const requested = "requested" in result && result.requested === true;
       const abnormal = !requested && (exitSignal !== null || (exitCode !== null && exitCode !== 0));
+      const interrupted = !this.shuttingDown && state.hasEstablished && !state.superseded && !state.discardEvents
+        && this.state.agents[agentId]?.turnActive === true
+        && (state.terminationSemantics === "killed_stalled" || (result.outcome === "crashed" && state.terminationSemantics === null));
       if (state.hasEstablished && !state.suppressExitLog) {
         this.logSessionEnded(agentId, "exit");
         if (abnormal) {
@@ -1807,6 +1820,8 @@ export class AgentProcessManager {
         abnormal,
         spawnFailureReason: state.spawnFailureReason,
         terminationSemantics: state.terminationSemantics,
+        interrupted,
+        nowMs: this.now(),
       }, state);
     };
     const onEvent = (event: ManagedEvent) => {

@@ -266,6 +266,12 @@ export class AgentRouter {
     this.scheduleReadyFrameResend();
   }
 
+  markLocallyStarted(agentId: string): void {
+    if (this.running.has(agentId)) return;
+    this.running.add(agentId);
+    this.scheduleReadyFrameResend();
+  }
+
   private scheduleReadyFrameResend(): void {
     if (this.pendingResend) return;
     this.pendingResend = true;

@@ -3,6 +3,7 @@ import type { AgentMessage, SessionActivityObservation } from "@alook/agent-driv
 export type AgentStatus = "idle" | "starting" | "running" | "stopping";
 
 export interface AgentMsg {
+  recovery?: boolean;
   id?: string;
   seq?: number;
   text: string;
@@ -79,6 +80,7 @@ export type ExecutionEpoch =
   | { sessionInstanceId: string; lease: Exclude<RootLease, { state: "detached" }> };
 
 export interface AgentState {
+  recoveryAttempted?: boolean;
   sessionActivity?: SessionActivityObservation;
   agentId: string;
   status: AgentStatus;
@@ -188,6 +190,8 @@ export type ManagerEvent =
       abnormal?: boolean;
       spawnFailureReason?: string | null;
       terminationSemantics?: string | null;
+      interrupted?: boolean;
+      nowMs?: number;
     }
   | { type: "tick"; nowMs: number }
   | { type: "reset_session"; agentId: string }
@@ -558,7 +562,7 @@ export function reduceManager(state: ManagerState, event: ManagerEvent): ReduceR
       }
 
     case "exit":
-      return onExit(state, event.agentId);
+      return onExit(state, event);
 
     case "tick":
       return onTick(state, event.nowMs);
@@ -630,6 +634,7 @@ function onWake(state: ManagerState, agentId: string, message: AgentMsg): Reduce
   if (!agent) {
     return { state, effects: [] };
   }
+  agent.recoveryAttempted = message.recovery === true;
 
   if (agent.resetting && agent.status !== "idle") {
     agent.inbox = [...agent.inbox, message];
@@ -778,7 +783,16 @@ function onTurnToolLifecycle(
   });
 }
 
-function onExit(state: ManagerState, agentId: string): ReduceResult {
+export function interruptedTurnMessage(agentId: string, reason: string, nowMs: number): AgentMsg {
+  return {
+    id: `${agentId}:recovery:${reason}:${nowMs}`,
+    recovery: true,
+    text: `[System Recovery] Your previous turn was interrupted (${reason}). Run alook message mark list and continue unfinished work or report what is blocked.`,
+  };
+}
+
+function onExit(state: ManagerState, event: Extract<ManagerEvent, { type: "exit" }>): ReduceResult {
+  const { agentId } = event;
   const existing = state.agents[agentId];
   if (!existing) return { state, effects: [] };
   const agent = clone(existing);
@@ -789,6 +803,11 @@ function onExit(state: ManagerState, agentId: string): ReduceResult {
   agent.backendTurnId = null;
   agent.stoppingSince = null;
   syncExecutionProjection(agent);
+
+  if (event.interrupted && !agent.recoveryAttempted && agent.inbox.length === 0) {
+    agent.recoveryAttempted = true;
+    agent.inbox.push(interruptedTurnMessage(agentId, event.terminationSemantics ?? "abnormal_exit", event.nowMs ?? 0));
+  }
 
   if (agent.inbox.length > 0) {
     agent.status = "starting";

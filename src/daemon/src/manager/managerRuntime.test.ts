@@ -235,6 +235,65 @@ function sessionFactoryFor(session: FakeSession): SessionFactory {
   return () => session;
 }
 
+describe("one-shot active exit recovery", () => {
+  it.each(["crash", "stall"])("recovers %s only once and keeps normal wakes usable", async (cause) => {
+    const sessions: FakeSession[] = [];
+    const starts: string[] = [];
+    const mgr = new AgentProcessManager({
+      driverFor: () => fakeDriver("codex"),
+      baseContextFor: () => ({ workingDirectory: os.tmpdir() }),
+      sessionFactory: () => {
+        const session = fakeSession();
+        const original = session.start.bind(session);
+        vi.spyOn(session, "start").mockImplementation(input => { starts.push(input.text); return original(input); });
+        sessions.push(session);
+        return session;
+      },
+      logger: stubLogger(),
+    });
+    mgr.register("a");
+    try {
+      mgr.deliver("a", { id: "work", text: "do work" });
+      sessions[0].startResolver?.();
+      await sessions[0].fire("runtime_event", { kind: "session_init", sessionId: "backend-a" });
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a.turnActive).toBe(true));
+      expect(mgr.interruptedTurns()).toEqual([{ agentId: "a", sessionId: "backend-a" }]);
+      if (cause === "stall") {
+        const internal = mgr as unknown as { dispatch: (event: unknown) => unknown };
+        internal.dispatch({ type: "tick", nowMs: Date.now() + 10_000_000 });
+      }
+      await sessions[0].fire("exit", { code: 1 });
+      await vi.waitFor(() => expect(starts).toHaveLength(2));
+      expect(starts[1]).toContain("[System Recovery]");
+      sessions[1].startResolver?.();
+      await sessions[1].fire("runtime_event", { kind: "session_init", sessionId: "backend-a" });
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a.turnActive).toBe(true));
+      expect(mgr.interruptedTurns()).toEqual([]);
+      if (cause === "stall") expect(mgr.snapshot().agents.a.stalledSessionId).toBe("backend-a");
+      await sessions[1].fire("exit", { code: 1 });
+      expect(starts).toHaveLength(2);
+      expect(mgr.snapshot().agents.a.status).toBe("idle");
+      mgr.deliver("a", { id: "new", text: "new work" });
+      expect(starts).toHaveLength(3);
+    } finally { await mgr.stopAll(); }
+  });
+
+  it("does not recover after an explicit owner stop even if the process reports a crash", async () => {
+    const session = fakeSession();
+    const factory = vi.fn(() => session);
+    const mgr = new AgentProcessManager({ driverFor: () => fakeDriver("codex"), baseContextFor: () => ({ workingDirectory: os.tmpdir() }), sessionFactory: factory, logger: stubLogger() });
+    mgr.register("a");
+    mgr.deliver("a", { text: "work" });
+    session.startResolver?.();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "backend-a" });
+    await mgr.stop("a");
+    expect(mgr.interruptedTurns()).toEqual([]);
+    await session.fire("exit", { code: 1 });
+    expect(factory).toHaveBeenCalledOnce();
+    await mgr.stopAll();
+  });
+});
+
 function fireManagedError(
   mgr: AgentProcessManager,
   message: string,
@@ -297,7 +356,7 @@ function bindFactorySession(
   return session;
 }
 
-function makeManager(opts: { timeline?: ConstructorParameters<typeof AgentProcessManager>[0]["timeline"]; logger?: Logger; tickIntervalMs?: number; idleTimeoutMs?: number; idleResetTimeoutMs?: number; staleThresholdMs?: number; resetStuckThresholdMs?: number; handshakeTimeoutMs?: number; now?: () => number; onBotAuditEvent?: (agentId: string, event: unknown, context: { sessionId: string | null; launchId: string | null }) => void } = {}) {
+function makeManager(opts: { sessionFactory?: SessionFactory; timeline?: ConstructorParameters<typeof AgentProcessManager>[0]["timeline"]; logger?: Logger; tickIntervalMs?: number; idleTimeoutMs?: number; idleResetTimeoutMs?: number; staleThresholdMs?: number; resetStuckThresholdMs?: number; handshakeTimeoutMs?: number; now?: () => number; onBotAuditEvent?: (agentId: string, event: unknown, context: { sessionId: string | null; launchId: string | null }) => void } = {}) {
   const session = fakeSession();
   const factory = sessionFactoryFor(session);
   const onRuntimeSpawnFailed = vi.fn();
@@ -1728,7 +1787,10 @@ describe("AgentProcessManager — runtime health callbacks", () => {
   });
 
   it("runtime_event marks the session established AND heals the runtime; subsequent error is session-level (no spawn-failed)", async () => {
-    const { mgr, session, onRuntimeSpawnFailed, onRuntimeSessionEstablished } = makeManager();
+    const session = fakeSession();
+    const replacement = fakeSession();
+    let opens = 0;
+    const { mgr, onRuntimeSpawnFailed, onRuntimeSessionEstablished } = makeManager({ sessionFactory: () => opens++ === 0 ? session : replacement });
     mgr.deliver("a1", { seq: 1, text: "hello" });
 
     await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
@@ -1738,6 +1800,8 @@ describe("AgentProcessManager — runtime health callbacks", () => {
 
     expect(onRuntimeSessionEstablished).toHaveBeenCalledWith("codex");
     expect(onRuntimeSpawnFailed).not.toHaveBeenCalled();
+    expect(opens).toBe(2);
+    await mgr.stopAll();
   });
 
   it("heals runtime health only from the typed session_started event", async () => {
