@@ -11,7 +11,28 @@ import { useNativeKeyboardSettle } from "@/hooks/use-native-keyboard"
 
 export type PositionOutcome = "pending" | "success" | "user-cancelled" | "cancelled" | "empty" | "error"
 type ViewportResizeAnchor = "tail" | "start"
-type NewDividerVisibility = "above" | "visible" | "below" | "pending"
+export type NewDividerVisibility = "above" | "visible" | "below" | "pending"
+
+export type ScrollIndicatorState = {
+  belowCount: number
+  newDividerVisibility: NewDividerVisibility
+  readingTail: boolean
+}
+
+export type ScrollIndicatorStore = ReturnType<typeof createStore<ScrollIndicatorState>>
+
+const TOUCH_DRAG_THRESHOLD_PX = 4
+
+function isInteractiveScrollTarget(target: EventTarget | null): boolean {
+  return target instanceof Element
+    && target.closest('button, a, input, textarea, select, [role="button"], [role="link"], [contenteditable="true"]') !== null
+}
+
+type ActiveDragGesture = {
+  startY: number
+  interactive: boolean
+  dragged: boolean
+}
 
 export type ConversationScrollState =
   | { mode: "pinned-to-bottom" }
@@ -342,7 +363,6 @@ type ScrollUiState = {
   readReady: boolean
   resumeValidated: boolean
   paginationDirection: "older" | "newer" | null
-  newDividerVisibility: NewDividerVisibility
   stateRevision: number
   requestRevision: number
   mode: ConversationScrollState["mode"]
@@ -350,8 +370,6 @@ type ScrollUiState = {
   positionedTarget: string | null
   followSuspended: boolean
   followingTail: boolean
-  readingTail: boolean
-  belowCount: number
 }
 
 function subscribeDocumentVisibility(onStoreChange: () => void) {
@@ -451,7 +469,6 @@ export function useConversationScroll({
     readReady: false,
     resumeValidated: true,
     paginationDirection: null,
-    newDividerVisibility: "pending",
     stateRevision: 0,
     requestRevision: 0,
     mode: "pinned-to-bottom",
@@ -459,8 +476,11 @@ export function useConversationScroll({
     positionedTarget: null,
     followSuspended: false,
     followingTail: true,
-    readingTail: true,
+  }))
+  const [scrollIndicatorStore] = useState(() => createStore<ScrollIndicatorState>({
     belowCount: 0,
+    newDividerVisibility: "pending",
+    readingTail: true,
   }))
   const ui = useSelector(uiStore, (state) => state)
   const committedEntry = ui.committedEntry
@@ -469,7 +489,6 @@ export function useConversationScroll({
   const readReady = ui.readReady
   const resumeValidated = ui.resumeValidated
   const paginationDirection = ui.paginationDirection
-  const newDividerVisibility = ui.newDividerVisibility
   const stateRevision = ui.stateRevision
   const requestRevision = ui.requestRevision
 
@@ -498,8 +517,8 @@ export function useConversationScroll({
   const prevDataStateRef = useRef<MessagePositionState>(dataState)
   const prevGeometryRef = useRef<{ clientHeight: number; clientWidth: number; scrollHeight: number; scrollTop: number; tailPaddingEnd: number } | null>(null)
   const programmaticScrollRef = useRef<{ target: number; smooth: boolean } | null>(null)
-  const activeTouchRef = useRef(false)
-  const activePointersRef = useRef(new Set<number>())
+  const activeTouchRef = useRef<ActiveDragGesture | null>(null)
+  const activePointersRef = useRef(new Map<number, ActiveDragGesture>())
   const lastReportedReadingRef = useRef<{ entry: typeof positionEntry; scope: typeof positionScope; window: typeof messageWindow; messageId: string } | null>(null)
   const automaticReadingEpochRef = useRef<number | null>(null)
   const dividerVisibilityRef = useRef<NewDividerVisibility>("pending")
@@ -613,7 +632,7 @@ export function useConversationScroll({
     const nextPositionedTarget = positionedTargetRef.current
     const nextFollowSuspended = followSuspendedRef.current
     const nextFollowingTail = followingTailRef.current
-    const nextReadingTail = readingTailRef.current
+    const nextReadingTail = !ctx.hasMoreNewer && !nextFollowSuspended && readingTailRef.current
     const suppressBelowCount = !ctx.hasMoreNewer && (
       (nextMode === "pinned-to-bottom" && !nextFollowSuspended)
       || (nextMode === "jumping-to-target" && stateRef.current.kind === "present")
@@ -621,6 +640,11 @@ export function useConversationScroll({
     const nextBelowCount = suppressBelowCount
       ? 0
       : (knownBelowCount ?? computeLoadedBelowCount(ctx.items, scrollRef.current, ctx.viewportInsetEnd))
+    scrollIndicatorStore.setState((current) => (
+      current.belowCount === nextBelowCount && current.readingTail === nextReadingTail
+        ? current
+        : { ...current, belowCount: nextBelowCount, readingTail: nextReadingTail }
+    ))
     uiStore.setState((current) => {
       if (
         !incrementRevision
@@ -629,8 +653,6 @@ export function useConversationScroll({
         && current.positionedTarget === nextPositionedTarget
         && current.followSuspended === nextFollowSuspended
         && current.followingTail === nextFollowingTail
-        && current.readingTail === nextReadingTail
-        && current.belowCount === nextBelowCount
       ) {
         return current
       }
@@ -642,11 +664,9 @@ export function useConversationScroll({
         positionedTarget: nextPositionedTarget,
         followSuspended: nextFollowSuspended,
         followingTail: nextFollowingTail,
-        readingTail: nextReadingTail,
-        belowCount: nextBelowCount,
       }
     })
-  }, [uiStore])
+  }, [scrollIndicatorStore, uiStore])
 
   const bumpState = useCallback(() => syncUiSnapshot(true), [syncUiSnapshot])
   const setCommittedEntry = useCallback((entry: object | null | undefined) => {
@@ -665,8 +685,8 @@ export function useConversationScroll({
     uiStore.setState((current) => (current.paginationDirection === direction ? current : { ...current, paginationDirection: direction }))
   }, [uiStore])
   const setNewDividerVisibility = useCallback((visibility: NewDividerVisibility) => {
-    uiStore.setState((current) => (current.newDividerVisibility === visibility ? current : { ...current, newDividerVisibility: visibility }))
-  }, [uiStore])
+    scrollIndicatorStore.setState((current) => (current.newDividerVisibility === visibility ? current : { ...current, newDividerVisibility: visibility }))
+  }, [scrollIndicatorStore])
   const bumpRequestRevision = useCallback(() => {
     uiStore.setState((current) => ({ ...current, requestRevision: current.requestRevision + 1 }))
   }, [uiStore])
@@ -1002,7 +1022,8 @@ export function useConversationScroll({
       return
     }
 
-    const userDragging = activeTouchRef.current || activePointersRef.current.size > 0
+    const userDragging = Boolean(activeTouchRef.current?.dragged)
+      || Array.from(activePointersRef.current.values()).some((pointer) => pointer.dragged)
     if (userDragging) {
       if (!prevGeo || prevGeo.clientHeight !== root.clientHeight || prevGeo.clientWidth !== root.clientWidth) return
       const scrollHeightDelta = root.scrollHeight - prevGeo.scrollHeight
@@ -1578,7 +1599,7 @@ export function useConversationScroll({
 
     const tryRestorePinnedOnDownward = (fromRelease = false) => {
       const ctx = propsRef.current
-      if (activeTouchRef.current || activePointers.size > 0) return
+      if (activeTouchRef.current?.dragged || Array.from(activePointers.values()).some((pointer) => pointer.dragged)) return
       if (stateRef.current.mode !== "reading-history" || !readReadyRef.current || ctx.dataState !== "ready"
         || ctx.hasMoreNewer || ctx.isFetchingNewer || paginationRef.current?.direction === "newer") return
       if (readingNewRef.current) return
@@ -1650,6 +1671,11 @@ export function useConversationScroll({
       const dist = distanceFromEnd(root)
       let capturedAnchor: ReturnType<typeof captureVisibleAnchor> | undefined
 
+      if (!isOwnProgrammaticScroll && Math.abs(delta) > 0.5) {
+        if (activeTouchRef.current) activeTouchRef.current.dragged = true
+        for (const pointer of activePointers.values()) pointer.dragged = true
+      }
+
       if (stateRef.current.mode === "pinned-to-bottom" && !isOwnProgrammaticScroll) {
         if (dist > CONVERSATION_TAIL_SPACE_PX && (delta < -0.5 || !prevGeo || prevGeo.scrollHeight === root.scrollHeight)) {
           upwardIntentRef.current = true
@@ -1687,25 +1713,53 @@ export function useConversationScroll({
         onUserIntent(["ArrowDown", "PageDown", "End"].includes(event.key) || (event.key === " " && !event.shiftKey))
       }
     }
-    const onTouchStart = () => {
-      activeTouchRef.current = true
-      onUserIntent(false)
+    const onTouchStart = (event: TouchEvent) => {
+      const touch = event.touches[0]
+      activeTouchRef.current = {
+        startY: touch?.clientY ?? 0,
+        interactive: isInteractiveScrollTarget(event.target),
+        dragged: false,
+      }
+    }
+    const onTouchMove = (event: TouchEvent) => {
+      const active = activeTouchRef.current
+      const touch = event.touches[0]
+      if (!active || !touch || active.dragged || active.interactive) return
+      const deltaY = touch.clientY - active.startY
+      if (Math.abs(deltaY) < TOUCH_DRAG_THRESHOLD_PX) return
+      active.dragged = true
+      onUserIntent(deltaY < 0)
     }
     const onTouchEnd = (event: TouchEvent) => {
-      const wasActive = activeTouchRef.current
-      activeTouchRef.current = event.touches.length > 0
-      if (wasActive && !activeTouchRef.current) tryRestorePinnedOnDownward(true)
+      const prev = activeTouchRef.current
+      if (event.touches.length > 0) return
+      activeTouchRef.current = null
+      if (prev?.dragged) tryRestorePinnedOnDownward(true)
     }
     const onPointerDown = (event: PointerEvent) => {
-      activePointers.add(event.pointerId)
-      onUserIntent(false)
+      if (event.pointerType !== "touch" && event.pointerType !== "pen") return
+      activePointers.set(event.pointerId, {
+        startY: event.clientY,
+        interactive: isInteractiveScrollTarget(event.target),
+        dragged: false,
+      })
+    }
+    const onPointerMove = (event: PointerEvent) => {
+      const active = activePointers.get(event.pointerId)
+      if (!active || active.dragged || active.interactive) return
+      const deltaY = event.clientY - active.startY
+      if (Math.abs(deltaY) < TOUCH_DRAG_THRESHOLD_PX) return
+      active.dragged = true
+      onUserIntent(deltaY < 0)
     }
     const onPointerUp = (event: PointerEvent) => {
-      if (!activePointers.delete(event.pointerId)) return
-      if (activePointers.size === 0) tryRestorePinnedOnDownward(true)
+      const entry = activePointers.get(event.pointerId)
+      if (!entry) return
+      activePointers.delete(event.pointerId)
+      if (entry.dragged && activePointers.size === 0) tryRestorePinnedOnDownward(true)
     }
     const onBlur = () => {
-      activeTouchRef.current = false
+      activeTouchRef.current = null
       activePointers.clear()
     }
 
@@ -1713,14 +1767,17 @@ export function useConversationScroll({
     root.addEventListener("wheel", onWheel, { passive: true })
     root.addEventListener("keydown", onKeyDown)
     root.addEventListener("touchstart", onTouchStart, { passive: true })
+    root.addEventListener("touchmove", onTouchMove, { passive: true })
     root.addEventListener("touchend", onTouchEnd, { passive: true })
     root.addEventListener("touchcancel", onTouchEnd, { passive: true })
     root.addEventListener("pointerdown", onPointerDown)
+    root.ownerDocument.addEventListener("pointermove", onPointerMove, { passive: true })
     root.ownerDocument.addEventListener("pointerup", onPointerUp)
     root.ownerDocument.addEventListener("pointercancel", onPointerUp)
     root.ownerDocument.defaultView?.addEventListener("blur", onBlur)
 
     const ro = new ResizeObserver(() => {
+      attachFooterTargets()
       compensateAnchor(true)
       updateNewDividerVisibility(false)
       if (!entryResolvedRef.current || stateRef.current.mode === "jumping-to-target") {
@@ -1751,45 +1808,95 @@ export function useConversationScroll({
 
     const footer = root.closest<HTMLElement>('[data-slot="community-conversation-surface"]')
       ?.querySelector<HTMLElement>('[data-slot="community-conversation-footer"]')
-    if (footer) ro.observe(footer)
-    const accessorySlot = footer?.querySelector<HTMLElement>('[data-slot="community-composer-accessory-slot"]') ?? null
+    let footerCheckScheduled = false
+    let footerEffectActive = true
+    const syncFooterGeometry = () => {
+      if (!footerEffectActive || !root.isConnected) return
+      const prevGeo = prevGeometryRef.current
+      if (
+        !prevGeo
+        || prevGeo.clientHeight !== root.clientHeight
+        || prevGeo.clientWidth !== root.clientWidth
+        || prevGeo.tailPaddingEnd !== propsRef.current.tailPaddingEnd
+      ) {
+        compensateAnchor(true)
+        updateNewDividerVisibility(false)
+        if (!entryResolvedRef.current || stateRef.current.mode === "jumping-to-target") {
+          bumpState()
+        } else {
+          syncUiSnapshot(false)
+        }
+      }
+    }
+    const scheduleFooterGeometryCheck = () => {
+      if (footerCheckScheduled) return
+      footerCheckScheduled = true
+      queueMicrotask(() => {
+        footerCheckScheduled = false
+        syncFooterGeometry()
+      })
+    }
+    const observedFooterNodes = new Set<Element>()
     const footerMo = footer && typeof MutationObserver !== "undefined"
-      ? new MutationObserver((mutations) => {
-        if (accessorySlot && mutations.length > 0
-          && mutations.every((mutation) => accessorySlot.contains(mutation.target))) {
-          return
-        }
-        const prevGeo = prevGeometryRef.current
-        if (!prevGeo || prevGeo.clientHeight !== root.clientHeight
-          || prevGeo.clientWidth !== root.clientWidth
-          || prevGeo.tailPaddingEnd !== propsRef.current.tailPaddingEnd) {
-          compensateAnchor(true)
-          updateNewDividerVisibility(false)
-          if (!entryResolvedRef.current || stateRef.current.mode === "jumping-to-target") {
-            bumpState()
-          } else {
-            syncUiSnapshot(false)
-          }
-        }
+      ? new MutationObserver(() => {
+        attachFooterTargets()
+        scheduleFooterGeometryCheck()
       })
       : null
-    footerMo?.observe(footer!, { childList: true, subtree: true })
+    const attachFooterTargets = () => {
+      if (!footer || !footerMo) return
+      const observeShallow = (node: Element | null | undefined, options: MutationObserverInit) => {
+        if (!node || observedFooterNodes.has(node)) return
+        observedFooterNodes.add(node)
+        footerMo.observe(node, options)
+      }
+      observeShallow(footer, {
+        attributes: true,
+        attributeFilter: ["data-selection-active"],
+        childList: true,
+        subtree: false,
+      })
+      for (const child of footer.children) {
+        const slot = child.getAttribute("data-slot")
+        if (slot === "community-composer-accessory-slot" || slot === "community-selection-footer-slot") continue
+        observeShallow(child, { childList: true, subtree: false })
+      }
+      const composerBase = footer.querySelector<HTMLElement>('[data-slot="community-composer-base"]')
+      observeShallow(composerBase?.parentElement, { childList: true, subtree: false })
+      const editable = footer.querySelector<HTMLElement>('[contenteditable="true"]')
+      observeShallow(editable, { childList: true, subtree: false })
+    }
+    const onFooterInput = () => {
+      attachFooterTargets()
+      scheduleFooterGeometryCheck()
+    }
+    if (footer) {
+      ro.observe(footer)
+      attachFooterTargets()
+      footer.addEventListener("input", onFooterInput)
+      footer.addEventListener("focusin", attachFooterTargets)
+    }
 
     return () => {
+      footerEffectActive = false
       root.removeEventListener("scroll", onScroll)
       root.removeEventListener("wheel", onWheel)
       root.removeEventListener("keydown", onKeyDown)
       root.removeEventListener("touchstart", onTouchStart)
+      root.removeEventListener("touchmove", onTouchMove)
       root.removeEventListener("touchend", onTouchEnd)
       root.removeEventListener("touchcancel", onTouchEnd)
       root.removeEventListener("pointerdown", onPointerDown)
+      root.ownerDocument.removeEventListener("pointermove", onPointerMove)
       root.ownerDocument.removeEventListener("pointerup", onPointerUp)
       root.ownerDocument.removeEventListener("pointercancel", onPointerUp)
       root.ownerDocument.defaultView?.removeEventListener("blur", onBlur)
+      footer?.removeEventListener("input", onFooterInput)
+      footer?.removeEventListener("focusin", attachFooterTargets)
       ro.disconnect()
       mo.disconnect()
       footerMo?.disconnect()
-      activeTouchRef.current = false
+      activeTouchRef.current = null
       activePointers.clear()
       if (rafRef.current !== null) {
         window.cancelAnimationFrame(rafRef.current)
@@ -2027,7 +2134,6 @@ export function useConversationScroll({
   const effectiveReadPositionReady = active && visible && dataState !== "pending" && dataState !== "error" && resumeValidated && !entryChanged && readReady
   const effectivePaginationEnabled = active && visible && dataState !== "pending" && dataState !== "error" && !entryChanged && isSteady && !awaitingTarget
   const effectiveUnderfillEnabled = active && visible && initialScrollReady && readReady && !entryChanged && isSteady && !awaitingTarget && dataState !== "error"
-  const belowCount = ui.belowCount
   const paginationRequestPending = paginationDirection !== null
 
   useEffect(() => {
@@ -2039,20 +2145,27 @@ export function useConversationScroll({
   return {
     scrollRef,
     paginationScroller,
+    scrollIndicatorStore,
     readPositionReady: effectiveReadPositionReady,
     paginationEnabled: effectivePaginationEnabled,
     underfillEnabled: effectiveUnderfillEnabled,
     paginationRequestPending,
-    belowCount,
+    get belowCount() {
+      return scrollIndicatorStore.get().belowCount
+    },
     positionOutcome,
     jumpToPresentVisible: !!hasMoreNewer && (dataState === "ready" || ui.followSuspended || !!scrollToMessageId || !!initialPositionMessageId),
     scrollToBottom,
     requestPresentPosition,
     requestNewPosition,
     jumpTo,
-    newDividerVisibility,
+    get newDividerVisibility() {
+      return scrollIndicatorStore.get().newDividerVisibility
+    },
     followingTail: !hasMoreNewer && !ui.followSuspended && ui.followingTail,
-    readingTail: !hasMoreNewer && !ui.followSuspended && ui.readingTail,
+    get readingTail() {
+      return !hasMoreNewer && !uiStore.get().followSuspended && scrollIndicatorStore.get().readingTail
+    },
     captureOlderPageAnchor,
     captureNewerPageAnchor,
   }

@@ -122,9 +122,9 @@ type FocusedCandidate = {
 type ManagerData = {
   queryClient: QueryClient
   leases: ReadonlyMap<symbol, LeaseState>
-  latestToken: symbol | null
+  channelLeaseStacks: ReadonlyMap<string, readonly symbol[]>
   nextEpoch: number
-  focusedCandidate: FocusedCandidate | null
+  focusedCandidates: ReadonlyMap<string, FocusedCandidate>
   handoff: ThreadOpenerHandoff | null
   claimedOpeners: ReadonlyMap<number, ClaimedThreadOpener>
   routeLeases: ReadonlyMap<symbol, ThreadOpenerRouteLease>
@@ -161,9 +161,9 @@ class ManagerState {
     this.store = createStore<ManagerData>({
       queryClient,
       leases: new Map(),
-      latestToken: null,
+      channelLeaseStacks: new Map(),
       nextEpoch: 0,
-      focusedCandidate: null,
+      focusedCandidates: new Map(),
       handoff: null,
       claimedOpeners: new Map(),
       routeLeases: new Map(),
@@ -182,12 +182,12 @@ class ManagerState {
   get queryClient() { return this.store.get().queryClient }
   get leases() { return this.store.get().leases }
   set leases(value: ManagerData["leases"]) { this.store.setState((state) => state.leases === value ? state : { ...state, leases: value }) }
-  get latestToken() { return this.store.get().latestToken }
-  set latestToken(value: ManagerData["latestToken"]) { this.store.setState((state) => state.latestToken === value ? state : { ...state, latestToken: value }) }
+  get channelLeaseStacks() { return this.store.get().channelLeaseStacks }
+  set channelLeaseStacks(value: ManagerData["channelLeaseStacks"]) { this.store.setState((state) => state.channelLeaseStacks === value ? state : { ...state, channelLeaseStacks: value }) }
   get nextEpoch() { return this.store.get().nextEpoch }
   set nextEpoch(value: ManagerData["nextEpoch"]) { this.store.setState((state) => state.nextEpoch === value ? state : { ...state, nextEpoch: value }) }
-  get focusedCandidate() { return this.store.get().focusedCandidate }
-  set focusedCandidate(value: ManagerData["focusedCandidate"]) { this.store.setState((state) => state.focusedCandidate === value ? state : { ...state, focusedCandidate: value }) }
+  get focusedCandidates() { return this.store.get().focusedCandidates }
+  set focusedCandidates(value: ManagerData["focusedCandidates"]) { this.store.setState((state) => state.focusedCandidates === value ? state : { ...state, focusedCandidates: value }) }
   get handoff() { return this.store.get().handoff }
   set handoff(value: ManagerData["handoff"]) { this.store.setState((state) => state.handoff === value ? state : { ...state, handoff: value }) }
   get claimedOpeners() { return this.store.get().claimedOpeners }
@@ -443,13 +443,16 @@ function settleCanonicalAttention(
 
 function settleFocusedAttention(
   queryClient: QueryClient,
-  focused: FocusedCandidate | null,
+  channelId: string,
+  focused: FocusedCandidate | null | undefined,
   committed: boolean,
 ) {
   const optimistic = focused?.attentionOptimistic
   if (!optimistic) return
   const state = managers.get(queryClient)
-  if (state?.focusedCandidate === focused) state.focusedCandidate = { ...focused, attentionOptimistic: null }
+  if (state?.focusedCandidates.get(channelId) === focused) {
+    setManagerMap(state, "focusedCandidates", channelId, { ...focused, attentionOptimistic: null })
+  }
   return settleCanonicalAttention(queryClient, optimistic, committed)
 }
 
@@ -526,13 +529,23 @@ function isHandoffProjectionTarget(target: InboxRowTarget, handoff: ThreadOpener
     && target.confirmationChannelId === handoff.parentChannelId
 }
 
-function activeLease(state: ManagerState) {
-  return state.latestToken ? state.leases.get(state.latestToken) ?? null : null
+function activeLeaseForChannel(state: ManagerState, channelId: string) {
+  const stack = state.channelLeaseStacks.get(channelId)
+  if (!stack || stack.length === 0) return null
+  for (let i = stack.length - 1; i >= 0; i -= 1) {
+    const lease = state.leases.get(stack[i]!)
+    if (lease) return lease
+  }
+  return null
 }
 
-function notifyActive(state: ManagerState, candidate: InboxReadCandidate | null) {
+function notifyLease(
+  state: ManagerState,
+  leaseState: LeaseState | null,
+  candidate: InboxReadCandidate | null,
+) {
   try { state.assertActive() } catch { return }
-  activeLease(state)?.onCandidate(candidate)
+  leaseState?.onCandidate(candidate)
 }
 
 function candidateIdentityMatches(
@@ -587,9 +600,11 @@ export function registerInboxProjectionTicket(
     onReceipt,
     attentionOptimistic: null,
   }
-  const focused = state.focusedCandidate
-  if (focused && targetMatchesCandidate(target, focused.candidate)) {
-    ticketState.generation = focused.generation
+  for (const focused of state.focusedCandidates.values()) {
+    if (targetMatchesCandidate(target, focused.candidate)) {
+      ticketState.generation = focused.generation
+      break
+    }
   }
   if (ticketState.generation === null) {
     const generations = [...state.projectionCandidates.entries()].reverse()
@@ -645,10 +660,12 @@ export function registerInboxReadReservationSurface(
     channelId,
   }
   setManagerMap(state, "leases", token, { lease, onCandidate })
-  state.latestToken = token
-  if (state.focusedCandidate?.epoch !== lease.epoch) {
-    void settleFocusedAttention(queryClient, state.focusedCandidate, false)
-    state.focusedCandidate = null
+  const prevStack = state.channelLeaseStacks.get(channelId) ?? []
+  setManagerMap(state, "channelLeaseStacks", channelId, [...prevStack, token])
+  const existingFocused = state.focusedCandidates.get(channelId)
+  if (existingFocused && existingFocused.epoch !== lease.epoch) {
+    void settleFocusedAttention(queryClient, channelId, existingFocused, false)
+    deleteManagerMap(state, "focusedCandidates", channelId)
   }
   return lease
 }
@@ -664,7 +681,7 @@ export function armInboxReadReservationCandidate(
   },
 ) {
   const state = managerFor(queryClient)
-  const lease = activeLease(state)
+  const lease = activeLeaseForChannel(state, input.channelId)
   if (state.disposed || !lease || lease.lease.channelId !== input.channelId) return false
   const candidateBase = {
     channelId: input.channelId,
@@ -677,16 +694,16 @@ export function armInboxReadReservationCandidate(
     ...candidateBase,
     fingerprint: inboxReadCandidateFingerprint(candidateBase),
   }
-  const current = state.focusedCandidate
+  const current = state.focusedCandidates.get(input.channelId)
   if (
     current?.epoch === lease.lease.epoch
     && candidateIdentityMatches(current.candidate, candidate)
   ) return false
 
-  if (current?.epoch === lease.lease.epoch) {
-    void settleFocusedAttention(queryClient, current, false)
+  if (current) {
+    void settleFocusedAttention(queryClient, input.channelId, current, false)
   }
-  state.focusedCandidate = {
+  setManagerMap(state, "focusedCandidates", input.channelId, {
     epoch: lease.lease.epoch,
     candidate,
     generation: null,
@@ -707,9 +724,9 @@ export function armInboxReadReservationCandidate(
         ),
       }
     })(),
-  }
+  })
   bindProjectionTickets(state, candidate, null)
-  notifyActive(state, candidate)
+  notifyLease(state, lease, candidate)
   return true
 }
 
@@ -717,13 +734,20 @@ export function releaseInboxReadReservationSurface(lease: InboxReadReservationLe
   const state = managers.get(lease.queryClient)
   if (!state || state.disposed) return
   deleteManagerMap(state, "leases", lease.token)
-  if (state.latestToken !== lease.token) return
-  state.latestToken = null
-  if (state.focusedCandidate?.epoch === lease.epoch) {
-    void settleFocusedAttention(lease.queryClient, state.focusedCandidate, false)
-    state.focusedCandidate = null
+  const stack = state.channelLeaseStacks.get(lease.channelId)
+  if (stack) {
+    const nextStack = stack.filter((token) => token !== lease.token)
+    if (nextStack.length > 0) {
+      setManagerMap(state, "channelLeaseStacks", lease.channelId, nextStack)
+    } else {
+      deleteManagerMap(state, "channelLeaseStacks", lease.channelId)
+    }
   }
-
+  const focused = state.focusedCandidates.get(lease.channelId)
+  if (focused?.epoch === lease.epoch) {
+    void settleFocusedAttention(lease.queryClient, lease.channelId, focused, false)
+    deleteManagerMap(state, "focusedCandidates", lease.channelId)
+  }
 }
 
 export function promoteInboxReadReservation(
@@ -733,15 +757,16 @@ export function promoteInboxReadReservation(
   const state = managers.get(lease.queryClient)
   const current = state?.leases.get(lease.token)
   if (!state || !current || current.lease.epoch !== lease.epoch) return false
+  const focused = state.focusedCandidates.get(lease.channelId)
   if (
-    state.focusedCandidate?.epoch === lease.epoch
-    && state.focusedCandidate.candidate.channelId === lease.channelId
+    focused?.epoch === lease.epoch
+    && focused.candidate.channelId === lease.channelId
   ) {
-    state.focusedCandidate = { ...state.focusedCandidate, generation }
+    setManagerMap(state, "focusedCandidates", lease.channelId, { ...focused, generation })
     rememberProjectionCandidate(
       state,
       generation,
-      state.focusedCandidate.candidate,
+      focused.candidate,
     )
   }
   return true
@@ -751,11 +776,11 @@ export function takeInboxReadReservationNegative(lease: InboxReadReservationLeas
   const state = managers.get(lease.queryClient)
   const current = state?.leases.get(lease.token)
   if (!state || !current || current.lease.epoch !== lease.epoch) return false
-  const focused = state.focusedCandidate
+  const focused = state.focusedCandidates.get(lease.channelId)
   if (focused?.epoch === lease.epoch && focused.candidate.channelId === lease.channelId && focused.generation === null) {
-    void settleFocusedAttention(lease.queryClient, focused, false)
-    state.focusedCandidate = null
-    notifyActive(state, null)
+    void settleFocusedAttention(lease.queryClient, lease.channelId, focused, false)
+    deleteManagerMap(state, "focusedCandidates", lease.channelId)
+    notifyLease(state, current, null)
     const captured = [...state.projectionTickets.values()].filter((ticket) => targetMatchesCandidate(ticket.target, focused.candidate))
     void queueAuthoritativeRefetch(state).then(
       () => publishCapturedProjectionTerminal(state, captured, "negative"),
@@ -775,13 +800,15 @@ export async function settleInboxReadReservationGeneration(
   if (!state || state.disposed) return
   const claimed = state.claimedOpeners.get(generation) ?? null
   deleteManagerMap(state, "claimedOpeners", generation)
+  const targetChannelId = claimed?.childChannelId ?? channelId
   if (!committed) {
-    const lease = activeLease(state)
-    if (lease?.lease.channelId !== (claimed?.childChannelId ?? channelId)) return
-    if (state.focusedCandidate?.generation === generation) {
-      void settleFocusedAttention(queryClient, state.focusedCandidate, false)
-      state.focusedCandidate = null
-      notifyActive(state, null)
+    const lease = activeLeaseForChannel(state, targetChannelId)
+    if (!lease) return
+    const focused = state.focusedCandidates.get(targetChannelId)
+    if (focused?.generation === generation) {
+      void settleFocusedAttention(queryClient, targetChannelId, focused, false)
+      deleteManagerMap(state, "focusedCandidates", targetChannelId)
+      notifyLease(state, lease, null)
     }
     try {
       await queueAuthoritativeRefetch(state)
@@ -791,15 +818,27 @@ export async function settleInboxReadReservationGeneration(
     }
     return
   }
-  const focused = state.focusedCandidate
-  if (focused?.generation !== generation) return
-  const settled = settleFocusedAttention(queryClient, focused, true)
-  const settledFocused = state.focusedCandidate
+  let matchedEntry: [string, FocusedCandidate] | null = null
+  const directFocused = state.focusedCandidates.get(targetChannelId)
+  if (directFocused?.generation === generation) {
+    matchedEntry = [targetChannelId, directFocused]
+  } else {
+    for (const entry of state.focusedCandidates.entries()) {
+      if (entry[1].generation === generation) {
+        matchedEntry = entry
+        break
+      }
+    }
+  }
+  if (!matchedEntry) return
+  const [focusedChannelId, focused] = matchedEntry
+  const settled = settleFocusedAttention(queryClient, focusedChannelId, focused, true)
+  const settledFocused = state.focusedCandidates.get(focusedChannelId)
   await settled
   try { state.assertActive() } catch { return }
-  if (state.focusedCandidate !== settledFocused) return
-  state.focusedCandidate = null
-  notifyActive(state, null)
+  if (state.focusedCandidates.get(focusedChannelId) !== settledFocused) return
+  deleteManagerMap(state, "focusedCandidates", focusedChannelId)
+  notifyLease(state, activeLeaseForChannel(state, focusedChannelId), null)
 }
 
 export function armThreadOpenerReservationHandoff(
@@ -911,10 +950,12 @@ export function disposeInboxReadReservation(queryClient: QueryClient) {
   state.handoff = null
   clearManagerMap(state, "claimedOpeners")
   clearManagerMap(state, "routeLeases")
-  void settleFocusedAttention(queryClient, state.focusedCandidate, true)
-  state.focusedCandidate = null
+  for (const [focusedChannelId, focused] of state.focusedCandidates.entries()) {
+    void settleFocusedAttention(queryClient, focusedChannelId, focused, true)
+  }
+  clearManagerMap(state, "focusedCandidates")
+  clearManagerMap(state, "channelLeaseStacks")
   clearManagerMap(state, "leases")
-  state.latestToken = null
   for (const ticket of state.projectionTickets.values()) {
     void settleProjectionAttention(ticket, true)
   }

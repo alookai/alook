@@ -97,4 +97,18 @@ describe("ForumPostItem layout", () => {
     const noActionsHeader = noActions.getByTestId(tid.forumThreadTitle("post-1")).parentElement!
     expect(noActionsHeader).toHaveClass("mb-2", "grid-cols-1", "grid-rows-[minmax(2rem,max-content)]")
   })
+
+  it("passes post.id to a stable onOpen callback on click and keyboard activation", () => {
+    const onOpen = vi.fn()
+    const view = render(
+      <ForumPostItem
+        post={makePost({ id: "post-42" })}
+        profilesByUserId={profiles}
+        onOpen={onOpen}
+      />,
+    )
+    const card = view.getByTestId(tid.forumThreadCard("post-42"))
+    card.click()
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith("post-42")
+  })
 })

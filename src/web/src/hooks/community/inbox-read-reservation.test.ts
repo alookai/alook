@@ -516,4 +516,68 @@ describe("inbox read reservation", () => {
     await vi.waitFor(() => expect(receipt).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ terminal: "success" })))
   })
 
+  it("isolates simultaneous split-view channel leases and focused candidates without cross-channel collision", async () => {
+    const parentSeen = vi.fn()
+    const threadSeen = vi.fn()
+    const threadLease = registerInboxReadReservationSurface(queryClient, "thread-1", threadSeen)
+    expect(armInboxReadReservationCandidate(queryClient, {
+      channelId: "thread-1",
+      lastMessageAt: "2026-11-01T00:00:02.000Z",
+    })).toBe(true)
+
+    // Late-ready left split parent registering must not steal or clear the right foreground thread's lease or candidate.
+    const parentLease = registerInboxReadReservationSurface(queryClient, "parent-1", parentSeen)
+    expect(armInboxReadReservationCandidate(queryClient, {
+      channelId: "parent-1",
+      lastMessageAt: "2026-11-01T00:00:01.000Z",
+    })).toBe(true)
+
+    expect(threadSeen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ channelId: "thread-1", lastMessageAt: "2026-11-01T00:00:02.000Z" }))
+    expect(parentSeen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ channelId: "parent-1", lastMessageAt: "2026-11-01T00:00:01.000Z" }))
+
+    expect(promoteInboxReadReservation(threadLease, 201)).toBe(true)
+    expect(takeInboxReadReservationNegative(parentLease)).toBe(true)
+    expect(parentSeen).toHaveBeenLastCalledWith(null)
+
+    // Unmounting parent must not blind the surviving thread lease.
+    releaseInboxReadReservationSurface(parentLease)
+    await settleInboxReadReservationGeneration(queryClient, 201, true, "thread-1")
+    expect(threadSeen).toHaveBeenLastCalledWith(null)
+    expect(armInboxReadReservationCandidate(queryClient, {
+      channelId: "thread-1",
+      lastMessageAt: "2026-11-01T00:00:03.000Z",
+    })).toBe(true)
+    expect(threadSeen).toHaveBeenLastCalledWith(expect.objectContaining({ channelId: "thread-1", lastMessageAt: "2026-11-01T00:00:03.000Z" }))
+  })
+
+  it("falls back to a surviving same-channel lease when a newer stacked lease releases", () => {
+    const firstSeen = vi.fn()
+    const secondSeen = vi.fn()
+    const first = registerInboxReadReservationSurface(queryClient, "shared-ch", firstSeen)
+    const second = registerInboxReadReservationSurface(queryClient, "shared-ch", secondSeen)
+
+    expect(armInboxReadReservationCandidate(queryClient, {
+      channelId: "shared-ch",
+      lastMessageAt: "2026-11-01T00:00:01.000Z",
+    })).toBe(true)
+    expect(secondSeen).toHaveBeenCalledOnce()
+    expect(firstSeen).not.toHaveBeenCalled()
+
+    releaseInboxReadReservationSurface(second)
+    expect(armInboxReadReservationCandidate(queryClient, {
+      channelId: "shared-ch",
+      lastMessageAt: "2026-11-01T00:00:02.000Z",
+    })).toBe(true)
+    expect(firstSeen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      channelId: "shared-ch",
+      lastMessageAt: "2026-11-01T00:00:02.000Z",
+    }))
+
+    releaseInboxReadReservationSurface(first)
+    expect(armInboxReadReservationCandidate(queryClient, {
+      channelId: "shared-ch",
+      lastMessageAt: "2026-11-01T00:00:03.000Z",
+    })).toBe(false)
+  })
+
 })

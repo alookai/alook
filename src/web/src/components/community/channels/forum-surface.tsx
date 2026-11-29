@@ -13,6 +13,7 @@ import { useForumFeed } from "@/hooks/community/use-forum-feed"
 import { useConversationEntry } from "@/hooks/community/use-conversation-entry"
 import { ConversationResourceProvider } from "@/hooks/community/conversation-resource-context"
 import { useTimelineReadObserver } from "@/hooks/community/use-read-observer"
+import { useConversationActivity } from "@/contexts/view-activity"
 import { isConversationAccessError } from "@/lib/community/conversation-read"
 import { ConversationResolutionErrorFrame } from "./conversation-resolution-error-frame"
 
@@ -92,8 +93,9 @@ function ForumSurfaceContent({
     if (post) return onEditPostTagsProp?.(post, tags)
   }, [feed.posts, onEditPostTagsProp])
 
+  const active = useConversationActivity()
   useTimelineReadObserver({
-    channelId: forumChannelId,
+    channelId: active ? forumChannelId : null,
     messages: readMessages,
     scrollRootEl,
     snapshotStatus: isConversationAccessError(readState.error)

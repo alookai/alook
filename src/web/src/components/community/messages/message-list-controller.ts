@@ -4,14 +4,14 @@ import { createStore, useAtom, useCreateAtom, useSelector } from "@tanstack/reac
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { RenderMsg } from "@/lib/community/models/message"
 import { flattenMessageItems, stabilizeFirstRowGrouping, type FirstMessageGrouping } from "@/lib/community/message-list-items"
-import { useConversationScroll } from "@/hooks/community/use-conversation-scroll"
+import { useConversationScroll, type NewDividerVisibility } from "@/hooks/community/use-conversation-scroll"
 import { useVirtualCursorPagination } from "@/hooks/community/use-virtual-cursor-pagination"
 import { useInitialPositionTransition } from "./initial-position-transition"
 import type { ResolvedMessageListProps } from "./message-list-types"
 import { hashKey } from "@tanstack/react-query"
 import { messageRailTailPaddingEnd } from "@/lib/community/conversation-layout"
 import { messageScrollBehavior } from "@/lib/community/message-scroll-behavior"
-import { READ_VISIBILITY_THRESHOLD } from "@/hooks/community/use-read-observer"
+import { isReadRectVisible } from "@/hooks/community/use-read-observer"
 import { useLatestRef } from "@/hooks/community/use-latest-ref"
 import { useConversationFooterSlot } from "./conversation-footer-shell"
 
@@ -209,25 +209,12 @@ export function useMessageListController({
   const isLoading = (!!loading || !!initialLoadError) && messages.length === 0
   const authoritativeEmpty = !loading && !initialLoadError && messages.length === 0
   const tailPaddingEnd = messageRailTailPaddingEnd(items.at(-1), capsuleHeight)
-  const {
-    scrollRef,
-    paginationScroller,
-    belowCount,
-    scrollToBottom,
-    requestPresentPosition,
-    jumpTo: jumpToIndex,
-    readPositionReady,
-    paginationEnabled,
-    underfillEnabled,
-    paginationRequestPending,
-    captureOlderPageAnchor,
-    captureNewerPageAnchor,
-    positionOutcome,
-    requestNewPosition,
-    newDividerVisibility,
-    readingTail,
-    jumpToPresentVisible,
-  } = useConversationScroll({
+  const handleScrollTargetPositioned = useCallback((id: string) => {
+    setJumped(id)
+    setJumpRevision((value) => value + 1)
+    onScrollTargetConsumed?.(id)
+  }, [onScrollTargetConsumed, setJumpRevision, setJumped])
+  const scrollResult = useConversationScroll({
     items,
     messageRows: messages,
     newDividerBefore: dividerTarget,
@@ -246,7 +233,7 @@ export function useMessageListController({
     active,
     positioningActive,
     onScrollTargetCancelled: onScrollTargetConsumed,
-    onScrollTargetPositioned: (id) => { setJumped(id); setJumpRevision((value) => value + 1); onScrollTargetConsumed?.(id) },
+    onScrollTargetPositioned: handleScrollTargetPositioned,
     hasMoreNewer,
     isFetchingOlder,
     isFetchingNewer,
@@ -261,6 +248,34 @@ export function useMessageListController({
     newBoundaryOwner: lookback.owner,
     onNewBoundaryReached: consumeReachedNew,
   })
+  const {
+    scrollRef,
+    paginationScroller,
+    scrollIndicatorStore,
+    scrollToBottom,
+    requestPresentPosition,
+    jumpTo: jumpToIndex,
+    readPositionReady,
+    paginationEnabled,
+    underfillEnabled,
+    paginationRequestPending,
+    captureOlderPageAnchor,
+    captureNewerPageAnchor,
+    positionOutcome,
+    requestNewPosition,
+    jumpToPresentVisible,
+  } = scrollResult
+  const scrollResultRef = useLatestRef(scrollResult)
+  const fallbackReadingTail = scrollIndicatorStore ? undefined : scrollResult.readingTail
+  const fallbackNewDividerVisibility = scrollIndicatorStore ? undefined : scrollResult.newDividerVisibility
+  const readCurrentReadingTail = useCallback(
+    () => (scrollIndicatorStore ? (!hasMoreNewer && scrollIndicatorStore.get().readingTail) : scrollResultRef.current.readingTail),
+    [hasMoreNewer, scrollIndicatorStore, scrollResultRef],
+  )
+  const readCurrentNewDividerVisibility = useCallback(
+    (): NewDividerVisibility => (scrollIndicatorStore ? scrollIndicatorStore.get().newDividerVisibility : scrollResultRef.current.newDividerVisibility),
+    [scrollIndicatorStore, scrollResultRef],
+  )
   const initialPosition = useInitialPositionTransition({
     firstWindowReady: !isLoading && (messages.length > 0 || !initialLoadError),
     authoritativeEmpty,
@@ -285,14 +300,21 @@ export function useMessageListController({
       }
     }
     if (peers.size === 0) return 0
+    const viewportHeight = Math.max(0, viewportBottom - viewport.top)
     let through = 0
     const checkBody = (body: HTMLElement) => {
       const seq = peers.get(body.dataset.msgId ?? "")
       if (!seq || seq <= through) return
       const rect = body.getBoundingClientRect()
-      const visibleArea = Math.max(0, Math.min(rect.bottom, viewportBottom) - Math.max(rect.top, viewport.top))
-        * Math.max(0, Math.min(rect.right, viewport.right) - Math.max(rect.left, viewport.left))
-      if (rect.width > 0 && rect.height > 0 && visibleArea / (rect.width * rect.height) >= READ_VISIBILITY_THRESHOLD) through = seq
+      const visibleWidth = Math.max(0, Math.min(rect.right, viewport.right) - Math.max(rect.left, viewport.left))
+      const visibleHeight = Math.max(0, Math.min(rect.bottom, viewportBottom) - Math.max(rect.top, viewport.top))
+      if (isReadRectVisible({
+        targetWidth: rect.width,
+        targetHeight: rect.height,
+        visibleWidth,
+        visibleHeight,
+        viewportHeight,
+      })) through = seq
     }
     const rowsEl = root.querySelector?.<HTMLElement>("[data-message-rows]")
     if (rowsEl && rowsEl.children.length > 0) {
@@ -335,95 +357,104 @@ export function useMessageListController({
     }
     return through
   }, [active, capsuleHeight, messagesRef, readPositionReady, scrollRef, viewerUserId])
-  const lookbackView = useRef<{ owner: object; throughSeq: number; readingTail: boolean; readable: boolean; dividerVisibility: typeof newDividerVisibility; visiblePeerSeq: () => number } | null>(null)
+  const lookbackView = useRef<{ owner: object; throughSeq: number; readingTail: () => boolean; readable: boolean; dividerVisibility: () => NewDividerVisibility; visiblePeerSeq: () => number } | null>(null)
   useLayoutEffect(() => {
-    lookbackView.current = { owner: lookback.owner, throughSeq: observedSeq, readingTail,
-      readable: active !== false && readPositionReady, dividerVisibility: newDividerVisibility, visiblePeerSeq: readVisiblePeerSeq }
+    lookbackView.current = { owner: lookback.owner, throughSeq: observedSeq, readingTail: readCurrentReadingTail,
+      readable: active !== false && readPositionReady, dividerVisibility: readCurrentNewDividerVisibility, visiblePeerSeq: readVisiblePeerSeq }
     return () => { if (lookbackView.current?.owner === lookback.owner) lookbackView.current = null }
-  }, [active, readingTail, lookback.owner, observedSeq, readPositionReady, newDividerVisibility, readVisiblePeerSeq])
+  }, [active, lookback.owner, observedSeq, readCurrentNewDividerVisibility, readCurrentReadingTail, readPositionReady, readVisiblePeerSeq])
   useEffect(() => {
-    let sync = lookbackSyncRef.current
-    if (!sync || sync.owner !== lookback.owner) {
-      sync = { owner: lookback.owner, throughSeq: observedSeq, checking: false, checkedThrough: -1 }
-      lookbackSyncRef.current = sync
-    }
-    if (lookback.target && !lookback.used && observedSeq > sync.throughSeq) {
-      sync.throughSeq = observedSeq
-    }
-    if (!lookback.initialized || lookback.target && !lookback.used || observedSeq <= sync.throughSeq) return
-    if (active === false || !readPositionReady || lookback.pending || sync.checking) return
-    const visibleThrough = readingTail ? observedSeq : readVisiblePeerSeq()
-    if (visibleThrough > sync.throughSeq) {
-      sync.throughSeq = visibleThrough
-      lookbackErrorStore.setState(current => current.owner === lookback.owner && current.error ? { ...current, error: null } : current)
-      return
-    }
-    if (lookback.target && lookback.used && newDividerVisibility !== "above" && newDividerVisibility !== "below") return
-    if (sync.checkedThrough >= observedSeq || !onReadNewBoundary
-      || !messages.some(message => message.authorId && message.authorId !== viewerUserId && (message.seq ?? 0) > sync.throughSeq)) return
-    const owner = lookback.owner
-    const checkFromSeq = sync.throughSeq
-    sync.checking = true
-    sync.checkedThrough = observedSeq
-    lookbackErrorStore.setState(current => current.owner === owner && current.error ? { ...current, error: null } : current)
-    void onReadNewBoundary(checkFromSeq).then(result => {
-      const view = lookbackView.current
-      const currentSync = lookbackSyncRef.current
-      if (!view || view.owner !== owner || !currentSync || currentSync.owner !== owner) return
-      currentSync.checking = false
-      const visibleAfter = view.visiblePeerSeq()
-      if (!result) {
-        lookbackErrorStore.setState(current => ({ owner, error: new Error("Could not load New"), retryNonce: current.owner === owner ? current.retryNonce : 0 }))
+    const runLookbackCheck = () => {
+      let sync = lookbackSyncRef.current
+      if (!sync || sync.owner !== lookback.owner) {
+        sync = { owner: lookback.owner, throughSeq: observedSeq, checking: false, checkedThrough: -1 }
+        lookbackSyncRef.current = sync
+      }
+      if (lookback.target && !lookback.used && observedSeq > sync.throughSeq) {
+        sync.throughSeq = observedSeq
+      }
+      if (!lookback.initialized || lookback.target && !lookback.used || observedSeq <= sync.throughSeq) return
+      if (active === false || !readPositionReady || lookback.pending || sync.checking) return
+      const currentReadingTail = readCurrentReadingTail()
+      const currentNewDividerVisibility = readCurrentNewDividerVisibility()
+      const visibleThrough = currentReadingTail ? observedSeq : readVisiblePeerSeq()
+      if (visibleThrough > sync.throughSeq) {
+        sync.throughSeq = visibleThrough
+        lookbackErrorStore.setState(current => current.owner === lookback.owner && current.error ? { ...current, error: null } : current)
         return
       }
-      if (view.readable && view.readingTail) {
-        currentSync.throughSeq = Math.max(currentSync.throughSeq, result.latestSeq, view.throughSeq)
-        return
-      }
-      if (!result.boundary.target) {
-        currentSync.throughSeq = Math.max(currentSync.throughSeq, result.latestSeq)
-        return
-      }
-      if (result.boundary.target.seq <= visibleAfter) {
-        currentSync.throughSeq = Math.max(currentSync.throughSeq, visibleAfter)
-        currentSync.checkedThrough = -1
-        lookbackErrorStore.setState(current => ({
-          owner,
-          error: null,
-          retryNonce: (current.owner === owner ? current.retryNonce : 0) + 1,
-        }))
-        return
-      }
-      let retryNeeded = false
-      setLookback(current => {
-        if (current.owner !== owner) return current
-        if (current.target && current.used && view.dividerVisibility !== "above" && view.dividerVisibility !== "below") {
-          currentSync.checkedThrough = -1
-          retryNeeded = true
-          return current
+      if (lookback.target && lookback.used && currentNewDividerVisibility !== "above" && currentNewDividerVisibility !== "below") return
+      if (sync.checkedThrough >= observedSeq || !onReadNewBoundary
+        || !messages.some(message => message.authorId && message.authorId !== viewerUserId && (message.seq ?? 0) > sync.throughSeq)) return
+      const owner = lookback.owner
+      const checkFromSeq = sync.throughSeq
+      sync.checking = true
+      sync.checkedThrough = observedSeq
+      lookbackErrorStore.setState(current => current.owner === owner && current.error ? { ...current, error: null } : current)
+      void onReadNewBoundary(checkFromSeq).then(result => {
+        const view = lookbackView.current
+        const currentSync = lookbackSyncRef.current
+        if (!view || view.owner !== owner || !currentSync || currentSync.owner !== owner) return
+        currentSync.checking = false
+        const visibleAfter = view.visiblePeerSeq()
+        if (!result) {
+          lookbackErrorStore.setState(current => ({ owner, error: new Error("Could not load New"), retryNonce: current.owner === owner ? current.retryNonce : 0 }))
+          return
         }
-        currentSync.throughSeq = Math.max(currentSync.throughSeq, result.latestSeq)
-        return { ...current, target: result.boundary.target!.id, targetSeq: result.boundary.target!.seq, used: false }
+        if (view.readable && view.readingTail()) {
+          currentSync.throughSeq = Math.max(currentSync.throughSeq, result.latestSeq, view.throughSeq)
+          return
+        }
+        if (!result.boundary.target) {
+          currentSync.throughSeq = Math.max(currentSync.throughSeq, result.latestSeq)
+          return
+        }
+        if (result.boundary.target.seq <= visibleAfter) {
+          currentSync.throughSeq = Math.max(currentSync.throughSeq, visibleAfter)
+          currentSync.checkedThrough = -1
+          lookbackErrorStore.setState(current => ({
+            owner,
+            error: null,
+            retryNonce: (current.owner === owner ? current.retryNonce : 0) + 1,
+          }))
+          return
+        }
+        let retryNeeded = false
+        setLookback(current => {
+          if (current.owner !== owner) return current
+          const dividerVisibility = view.dividerVisibility()
+          if (current.target && current.used && dividerVisibility !== "above" && dividerVisibility !== "below") {
+            currentSync.checkedThrough = -1
+            retryNeeded = true
+            return current
+          }
+          currentSync.throughSeq = Math.max(currentSync.throughSeq, result.latestSeq)
+          return { ...current, target: result.boundary.target!.id, targetSeq: result.boundary.target!.seq, used: false }
+        })
+        if (retryNeeded) {
+          lookbackErrorStore.setState(current => ({
+            owner,
+            error: null,
+            retryNonce: (current.owner === owner ? current.retryNonce : 0) + 1,
+          }))
+        }
+      }, error => {
+        const currentSync = lookbackSyncRef.current
+        if (currentSync && currentSync.owner === owner) currentSync.checking = false
+        if (lookbackView.current?.owner === owner) {
+          lookbackErrorStore.setState(current => ({
+            owner,
+            error: error instanceof Error ? error : new Error("Could not load New"),
+            retryNonce: current.owner === owner ? current.retryNonce : 0,
+          }))
+        }
       })
-      if (retryNeeded) {
-        lookbackErrorStore.setState(current => ({
-          owner,
-          error: null,
-          retryNonce: (current.owner === owner ? current.retryNonce : 0) + 1,
-        }))
-      }
-    }, error => {
-      const currentSync = lookbackSyncRef.current
-      if (currentSync && currentSync.owner === owner) currentSync.checking = false
-      if (lookbackView.current?.owner === owner) {
-        lookbackErrorStore.setState(current => ({
-          owner,
-          error: error instanceof Error ? error : new Error("Could not load New"),
-          retryNonce: current.owner === owner ? current.retryNonce : 0,
-        }))
-      }
-    })
-  }, [active, readingTail, lookback, lookbackErrorStore, lookbackRetryNonce, messages, newDividerVisibility, observedSeq, onReadNewBoundary, readPositionReady, readVisiblePeerSeq, viewerUserId])
+    }
+    runLookbackCheck()
+    if (!scrollIndicatorStore) return
+    const subscription = scrollIndicatorStore.subscribe(runLookbackCheck)
+    return () => subscription.unsubscribe()
+  }, [active, fallbackNewDividerVisibility, fallbackReadingTail, lookback, lookbackErrorStore, lookbackRetryNonce, messages, observedSeq, onReadNewBoundary, readCurrentNewDividerVisibility, readCurrentReadingTail, readPositionReady, readVisiblePeerSeq, scrollIndicatorStore, viewerUserId])
   const jumpToNew = useCallback(() => {
     const id = lookback.target, owner = lookback.owner
     if (!id || lookback.used || lookback.pending || lookbackView.current?.owner !== owner) return
@@ -547,7 +578,8 @@ export function useMessageListController({
   }, [jumped, jumpRevision, scrollRef, setJumped])
 
   const jumpMode = jumpToPresentVisible
-  const pillCount = jumpMode ? unreadCount : belowCount
+  const newJumpEligible = !!dividerTarget && !lookback.used
+    && (!!onLoadNewTarget || messages.some(message => message.id === dividerTarget))
   const jumpToPresent = useCallback(() => {
     requestPresentPosition(onJumpToPresent?.())
   }, [onJumpToPresent, requestPresentPosition])
@@ -573,17 +605,24 @@ export function useMessageListController({
     onEnterSelectId,
     onToggleSelectId,
     scrollRef,
+    scrollIndicatorStore,
     tailPaddingEnd,
     readPositionReady,
     paginationEnabled: paginationEnabled && !paginationRequestPending,
     jumpTo,
-    pillCount,
+    get pillCount() {
+      return jumpMode
+        ? unreadCount
+        : (scrollIndicatorStore ? scrollIndicatorStore.get().belowCount : scrollResult.belowCount)
+    },
     pillMode: jumpMode ? "jump" as const : "scroll" as const,
     pillOnClick,
     pillError: !!presentError,
     retryOlder, retryNewer,
-    newJumpVisible: lookback.pending || !!dividerTarget && !lookback.used && newDividerVisibility === "above"
-      && (!!onLoadNewTarget || messages.some(message => message.id === dividerTarget)),
+    newJumpEligible,
+    get newJumpVisible() {
+      return lookback.pending || newJumpEligible && readCurrentNewDividerVisibility() === "above"
+    },
     newJumpPending: lookback.pending,
     jumpToNew,
     newLoadError: lookbackError,

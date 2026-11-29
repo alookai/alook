@@ -1013,4 +1013,217 @@ describe("useConversationScroll", () => {
       if (originalWidth) Object.defineProperty(window, "innerWidth", originalWidth)
     }
   })
+
+  it("does not trigger user takeover, cancel smooth scroll, or unpin on ordinary mouse clicks including arrivals between down and up", () => {
+    const preference = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }) as unknown as MediaQueryList)
+    const onTakeover = vi.fn()
+    let renders = 0
+    const h = mount({ onUserTakeover: onTakeover }, false, () => { renders += 1 })
+    try {
+      expect(scrollFixture.latest.followingTail).toBe(true)
+      const btn = document.createElement("button")
+      btn.textContent = "React"
+      h.root.querySelector<HTMLElement>('[data-msg-id="m13"]')?.append(btn)
+
+      // Mouse click while pinned at rest: zero takeover, zero unpin, zero re-render.
+      const rendersBeforeClick = renders
+      fireEvent.pointerDown(btn, { pointerId: 11, pointerType: "mouse", clientY: 420 })
+      expect(onTakeover).not.toHaveBeenCalled()
+      expect(scrollFixture.latest.followingTail).toBe(true)
+      expect(renders).toBe(rendersBeforeClick)
+
+      // Message arrives between mouse pointerdown and pointerup during smooth scroll.
+      const smoothTargets: number[] = []
+      const nativeScrollTo = h.root.scrollTo
+      vi.spyOn(h.root, "scrollTo").mockImplementation((options?: ScrollToOptions | number) => {
+        if (typeof options === "object" && options.behavior === "smooth") {
+          smoothTargets.push(options.top ?? 0)
+          return
+        }
+        return nativeScrollTo.call(h.root, options as ScrollToOptions)
+      })
+      h.stage({ items: [...h.input.items, message("mid-click-1")] })
+      expect(smoothTargets).toHaveLength(1)
+
+      // Another mouse pointerdown while smooth scroll is in flight must not cancel or unpin.
+      fireEvent.pointerDown(btn, { pointerId: 12, pointerType: "mouse", clientY: 420 })
+      fireEvent.pointerUp(document, { pointerId: 11, pointerType: "mouse", clientY: 420 })
+      fireEvent.pointerUp(document, { pointerId: 12, pointerType: "mouse", clientY: 420 })
+      expect(onTakeover).not.toHaveBeenCalled()
+      expect(scrollFixture.latest.followingTail).toBe(true)
+
+      const max = h.root.scrollHeight - h.root.clientHeight
+      act(() => {
+        h.root.scrollTop = max
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      runFrames()
+      expect(scrollFixture.latest.followingTail).toBe(true)
+      expect(onTakeover).not.toHaveBeenCalled()
+    } finally {
+      h.view.unmount()
+      preference.mockRestore()
+    }
+  })
+
+  it("ignores touch taps on interactive controls and defers touch takeover until vertical drag on non-control content", () => {
+    const onTakeover = vi.fn()
+    const h = mount({ onUserTakeover: onTakeover })
+    try {
+      const btn = document.createElement("button")
+      btn.textContent = "Action"
+      const row = h.root.querySelector<HTMLElement>('[data-msg-id="m13"]')!
+      row.append(btn)
+
+      // Touch tap + slight move on interactive button does not trigger takeover.
+      fireEvent.pointerDown(btn, { pointerId: 21, pointerType: "touch", clientY: 300 })
+      fireEvent.pointerMove(document, { pointerId: 21, pointerType: "touch", clientY: 312 })
+      fireEvent.pointerUp(document, { pointerId: 21, pointerType: "touch", clientY: 312 })
+      expect(onTakeover).not.toHaveBeenCalled()
+      expect(scrollFixture.latest.followingTail).toBe(true)
+
+      // Touch tap on non-control row without vertical drag does not trigger takeover.
+      fireEvent.pointerDown(row, { pointerId: 22, pointerType: "touch", clientY: 300 })
+      fireEvent.pointerMove(document, { pointerId: 22, pointerType: "touch", clientY: 302 })
+      fireEvent.pointerUp(document, { pointerId: 22, pointerType: "touch", clientY: 302 })
+      expect(onTakeover).not.toHaveBeenCalled()
+      expect(scrollFixture.latest.followingTail).toBe(true)
+
+      // Real vertical touch drag on non-control row triggers takeover and unpins until release.
+      fireEvent.pointerDown(row, { pointerId: 23, pointerType: "touch", clientY: 300 })
+      fireEvent.pointerMove(document, { pointerId: 23, pointerType: "touch", clientY: 320 })
+      expect(onTakeover).toHaveBeenCalledOnce()
+      expect(scrollFixture.latest.followingTail).toBe(false)
+      fireEvent.pointerUp(document, { pointerId: 23, pointerType: "touch", clientY: 320 })
+      runFrames()
+      expect(scrollFixture.latest.followingTail).toBe(true)
+    } finally {
+      h.view.unmount()
+    }
+  })
+
+  it("updates scrollIndicatorStore without re-rendering the scroll owner across belowCount and newDividerVisibility changes", () => {
+    const items = Array.from({ length: 30 }, (_, index) => (
+      index === 10 ? { ...message(`m${index}`), newDivider: true } : message(`m${index}`)
+    ))
+    let renders = 0
+    const h = mount({ items, newDividerBefore: "m10" }, false, () => { renders += 1 })
+    try {
+      h.move(1200)
+      expect(scrollFixture.latest.followingTail).toBe(false)
+      const store = scrollFixture.latest.scrollIndicatorStore
+      const initialBelow = store.get().belowCount
+      const initialDivider = store.get().newDividerVisibility
+      const rendersAfterEnterHistory = renders
+
+      act(() => {
+        h.root.scrollTop = 200
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      runFrames(4)
+
+      expect(store.get().belowCount).toBeGreaterThan(initialBelow)
+      expect(store.get().newDividerVisibility).not.toBe(initialDivider)
+      expect(renders).toBe(rendersAfterEnterHistory)
+
+      act(() => {
+        h.root.scrollTop = 1800
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      runFrames(4)
+
+      expect(store.get().newDividerVisibility).toBe("above")
+      expect(renders).toBe(rendersAfterEnterHistory)
+    } finally {
+      h.view.unmount()
+    }
+  })
+
+  it("avoids subtree footer observation on unrelated composer churn while compensating composer growth before the next animation frame", async () => {
+    const observedTargets: Array<{ target: Node; options?: MutationObserverInit }> = []
+    const originalObserve = MutationObserver.prototype.observe
+    vi.spyOn(MutationObserver.prototype, "observe").mockImplementation(function (this: MutationObserver, target: Node, options?: MutationObserverInit) {
+      observedTargets.push({ target, options })
+      return originalObserve.call(this, target, options)
+    })
+    let renders = 0
+    const h = mount({}, false, () => { renders += 1 })
+    try {
+      const footer = h.view.container.querySelector<HTMLElement>('[data-slot="community-conversation-footer"]')!
+      expect(observedTargets.some((entry) => entry.target !== document.body && entry.options?.subtree === true)).toBe(false)
+
+      // Mount accessory slot and nested composer subtree inside footer.
+      const accessorySlot = document.createElement("div")
+      accessorySlot.setAttribute("data-slot", "community-composer-accessory-slot")
+      const composerHost = document.createElement("div")
+      const composerStack = document.createElement("div")
+      const composerBase = document.createElement("div")
+      composerBase.setAttribute("data-slot", "community-composer-base")
+      const editable = document.createElement("div")
+      editable.setAttribute("contenteditable", "true")
+      const inlineParagraph = document.createElement("p")
+      inlineParagraph.textContent = "hello"
+      editable.append(inlineParagraph)
+      const nestedToolbar = document.createElement("div")
+      composerBase.append(editable, nestedToolbar)
+      composerStack.append(composerBase)
+      composerHost.append(composerStack)
+      footer.append(accessorySlot, composerHost)
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      fireEvent.focusIn(editable)
+
+      // Accessory updates and deep non-editable mutations (tooltips/inline marks) must not trigger scroll layout reads.
+      const rendersBeforeChurn = renders
+      const scrollTopBefore = h.root.scrollTop
+      const clientHeightSpy = vi.spyOn(HTMLElement.prototype, "clientHeight", "get")
+      clientHeightSpy.mockClear()
+
+      await act(async () => {
+        const typingChip = document.createElement("span")
+        typingChip.textContent = "Alice is typing"
+        accessorySlot.append(typingChip)
+        const tooltip = document.createElement("span")
+        tooltip.textContent = "Format"
+        nestedToolbar.append(tooltip)
+        const mark = document.createElement("strong")
+        mark.textContent = "!"
+        inlineParagraph.append(mark)
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      expect(clientHeightSpy).not.toHaveBeenCalled()
+      expect(renders).toBe(rendersBeforeChurn)
+      expect(h.root.scrollTop).toBe(scrollTopBefore)
+
+      // Multi-line composer growth shrinks the flex sibling viewport immediately; pre-rAF microtask must compensate before ResizeObserver or rAF runs.
+      const beforeHeight = scrollFixture.height
+      scrollFixture.height = beforeHeight - 168
+      await act(async () => {
+        for (let i = 0; i < 8; i += 1) {
+          const line = document.createElement("p")
+          line.textContent = `line ${i}`
+          editable.append(line)
+        }
+        fireEvent.input(editable)
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      const distanceToEndBeforeRaf = Math.max(0, h.root.scrollHeight - h.root.clientHeight - h.root.scrollTop)
+      expect(distanceToEndBeforeRaf).toBeLessThanOrEqual(1)
+    } finally {
+      h.view.unmount()
+    }
+  })
 })

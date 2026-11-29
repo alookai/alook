@@ -36,18 +36,34 @@ export function renderMessageListView(
         footerSlot,
       )}
       {controller.initialPosition.contentInteractive && !controller.selectMode && accessoryFooterSlot && createPortal(
-        <ComposerAccessoryRail
-          typingNames={props.typingUsers}
-          typingScope={props.typingScope}
-          resolveUserName={props.resolveUserName}
-          scrollCount={controller.pillCount}
-          scrollMode={controller.pillMode}
-          onScroll={controller.pillOnClick}
-          scrollError={controller.pillError}
-          newVisible={controller.newJumpVisible}
-          newPending={controller.newJumpPending}
-          onNew={controller.jumpToNew}
-        />,
+        controller.scrollIndicatorStore ? (
+          <ComposerAccessoryRail
+            typingNames={props.typingUsers}
+            typingScope={props.typingScope}
+            resolveUserName={props.resolveUserName}
+            scrollIndicatorStore={controller.scrollIndicatorStore}
+            scrollCount={controller.pillMode === "jump" ? props.unreadCount : undefined}
+            scrollMode={controller.pillMode}
+            onScroll={controller.pillOnClick}
+            scrollError={controller.pillError}
+            newEligible={controller.newJumpEligible}
+            newPending={controller.newJumpPending}
+            onNew={controller.jumpToNew}
+          />
+        ) : (
+          <ComposerAccessoryRail
+            typingNames={props.typingUsers}
+            typingScope={props.typingScope}
+            resolveUserName={props.resolveUserName}
+            scrollCount={controller.pillCount}
+            scrollMode={controller.pillMode}
+            onScroll={controller.pillOnClick}
+            scrollError={controller.pillError}
+            newVisible={controller.newJumpVisible}
+            newPending={controller.newJumpPending}
+            onNew={controller.jumpToNew}
+          />
+        ),
         accessoryFooterSlot,
       )}
       {controller.shareOpen && controller.selectedMessages.length > 0 && (

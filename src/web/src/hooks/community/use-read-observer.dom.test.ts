@@ -897,4 +897,91 @@ describe("useTimelineReadObserver", () => {
     trigger(observers[2]!, row)
     expect(coordinator.submit).toHaveBeenCalledOnce()
   })
+
+  it.each(["inert", "aria-hidden"] as const)("blocks read submission under an ancestor %s outside data-thread-parent and resamples on reveal", (attribute) => {
+    const row = makeRow("message-4")
+    const root = makeRoot([row])
+    const ancestor = document.createElement("div")
+    if (attribute === "inert") ancestor.setAttribute("inert", "")
+    else ancestor.setAttribute("aria-hidden", "true")
+    ancestor.append(root)
+    useTestRender({ scrollRootEl: root })
+    takeUnmounts()
+
+    expect(mutationObserveCalls.some((call) => call.target === ancestor && call.options?.attributeFilter?.includes(attribute))).toBe(true)
+    expect(mutationObserveCalls.every((call) => call.options?.subtree !== true)).toBe(true)
+
+    trigger(observers[0]!, row)
+    for (const listener of pageShowListeners) listener()
+    expect(coordinator.submit).not.toHaveBeenCalled()
+    expect(coordinator.resume).not.toHaveBeenCalled()
+
+    ancestor.removeAttribute(attribute)
+    act(() => mutationCallback!([{
+      type: "attributes", target: ancestor, attributeName: attribute, oldValue: attribute === "inert" ? "" : "true",
+      addedNodes: [], removedNodes: [],
+    } as unknown as MutationRecord], {} as MutationObserver))
+
+    trigger(observers[0]!, row)
+    expect(coordinator.submit).not.toHaveBeenCalled()
+    trigger(observers.at(-1)!, row)
+    expect(coordinator.submit).toHaveBeenCalledOnce()
+  })
+
+  it("marks tall messages read and promotes Inbox reservation when visible height reaches 20% of viewport", () => {
+    hookState.candidate = {
+      channelId: "channel-1",
+      lastMessageAt: "t4",
+      fingerprint: "focused-tall-t4",
+      openerUnread: false,
+    }
+    const { row } = useTestRender()
+    takeUnmounts()
+    const observer = observers[0]!
+    expect(observer.options?.threshold).toEqual([0, 0.01, 0.02, 0.05, 0.1, 0.2])
+
+    // Only 40px of a 3000px message visible in a 400px viewport (< 80px threshold) -> negative classification.
+    act(() => observer.callback([{
+      target: row,
+      time: performance.now(),
+      isIntersecting: true,
+      intersectionRatio: 40 / 3000,
+      boundingClientRect: DOMRect.fromRect({ x: 0, y: 0, width: 300, height: 3000 }),
+      intersectionRect: DOMRect.fromRect({ x: 0, y: 360, width: 300, height: 40 }),
+      rootBounds: DOMRect.fromRect({ x: 0, y: 0, width: 300, height: 400 }),
+    } as IntersectionObserverEntry], {} as IntersectionObserver))
+    expect(coordinator.submit).not.toHaveBeenCalled()
+    expect(reservation.negative).toHaveBeenCalledOnce()
+
+    // 100px visible in a 400px viewport (>= 80px = 20% of viewport height) -> submits read and promotes.
+    act(() => observer.callback([{
+      target: row,
+      time: performance.now(),
+      isIntersecting: true,
+      intersectionRatio: 100 / 3000,
+      boundingClientRect: DOMRect.fromRect({ x: 0, y: 0, width: 300, height: 3000 }),
+      intersectionRect: DOMRect.fromRect({ x: 0, y: 300, width: 300, height: 100 }),
+      rootBounds: DOMRect.fromRect({ x: 0, y: 0, width: 300, height: 400 }),
+    } as IntersectionObserverEntry], {} as IntersectionObserver))
+    expect(coordinator.submit).toHaveBeenCalledExactlyOnceWith({ lease: "timeline" }, {
+      kind: "timeline",
+      channelId: "channel-1",
+      messageId: "message-4",
+      seq: 4,
+    })
+    expect(reservation.promote).toHaveBeenCalledOnce()
+
+    // Null rootBounds with zero clientHeight stays safely non-visible.
+    coordinator.submit.mockClear()
+    act(() => observer.callback([{
+      target: row,
+      time: performance.now(),
+      isIntersecting: true,
+      intersectionRatio: 0.04,
+      boundingClientRect: DOMRect.fromRect({ x: 0, y: 0, width: 300, height: 3000 }),
+      intersectionRect: DOMRect.fromRect({ x: 0, y: 0, width: 300, height: 100 }),
+      rootBounds: null,
+    } as IntersectionObserverEntry], {} as IntersectionObserver))
+    expect(coordinator.submit).not.toHaveBeenCalled()
+  })
 })

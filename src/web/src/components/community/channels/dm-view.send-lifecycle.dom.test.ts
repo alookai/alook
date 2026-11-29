@@ -278,6 +278,27 @@ describe("real DmView accepted send UI lifecycle", () => {
     await waitFor(() => expect(owner.registry.collections.messages.get("confirmed")?.channelId).toBe("dm_1"))
     view.unmount()
   })
+
+  it("keeps MessageList callback references stable across DmView rerenders", async () => {
+    const owner = await createDmOwner()
+    const wrapper = ({ children }: PropsWithChildren) => React.createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "u_me", retainOwner: true }, children)
+    const view = render(React.createElement(DmView, { dmId: "dm_1" }), { wrapper })
+    const firstProps = mocks.list.mock.lastCall?.[0] as {
+      onOpenProfile?: unknown
+      onOpenThread?: unknown
+      onOpenContextId?: unknown
+    }
+    view.rerender(React.createElement(DmView, { dmId: "dm_1" }))
+    const secondProps = mocks.list.mock.lastCall?.[0] as {
+      onOpenProfile?: unknown
+      onOpenThread?: unknown
+      onOpenContextId?: unknown
+    }
+    expect(secondProps.onOpenProfile).toBe(firstProps.onOpenProfile)
+    expect(secondProps.onOpenThread).toBe(firstProps.onOpenThread)
+    expect(secondProps.onOpenContextId).toBe(firstProps.onOpenContextId)
+    view.unmount()
+  })
 })
 
 describe("DM initial responsive Back admission", () => {

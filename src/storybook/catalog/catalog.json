@@ -2793,6 +2793,7 @@
         "ForumListSkeleton",
         "ForumPostSkeleton",
         "ForumView",
+        "ForumViewPostRow",
         "ForumViewSkeleton"
       ],
       "kind": "composition",
@@ -3395,10 +3396,12 @@
       "application": "Web",
       "candidates": [
         "ComposerAccessoryRail",
+        "ComposerAccessoryRailInner",
         "ComposerAccessoryRailView",
         "MessageSelectionFooter",
         "ScopedComposerAccessoryRail",
         "ScrollControl",
+        "ScrollSubscribedComposerAccessoryRail",
         "SelectionToolbar"
       ],
       "kind": "composition",

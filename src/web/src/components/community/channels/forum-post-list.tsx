@@ -13,6 +13,7 @@ import { Separator } from "@/components/ui/separator"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { VirtualRows } from "../messages/virtual-cursor-list"
 import { useInitialPositionTransition } from "../messages/initial-position-transition"
+import { useConversationActivity } from "@/contexts/view-activity"
 
 const OVERSCAN = 8
 export const FORUM_LIST_SPACING_CLASS = "p-0"
@@ -174,7 +175,8 @@ function ForumPostListOwner({ posts, loading, tag, positionScope, hasMore, loadi
     virtualizer, count: posts.length, enabled: !loading,
     hasMore, isFetching: isFetching || loadingMore, isError, onLoad: onLoadMore, edge: "end",
   })
-  const readPositionReady = !posts.length ? !loading : positionReady
+  const active = useConversationActivity()
+  const readPositionReady = active && (!posts.length ? !loading : positionReady)
   return <ScrollAreaRoot className="relative flex min-h-0 flex-1 flex-col">
     <ScrollAreaViewport ref={bindScrollRoot} role="main" data-testid={tid.forumPostList} data-community-conversation-subtype="forum"
       aria-busy={presentation.showSkeleton || undefined} aria-label={presentation.showSkeleton ? "Loading forum" : undefined}
