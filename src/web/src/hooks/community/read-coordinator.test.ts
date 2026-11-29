@@ -1580,4 +1580,48 @@ describe("read coordinator", () => {
     reconcileAccountReadState.mockReset().mockImplementation(async (client) => { const registry = getCommunityDbRegistry(client); if (registry) await reconcileAccountAttention(registry) })
     await run("error")
   })
+
+  it("mutates scopes in place without cloning the Map and notifies state subscribers only on localPosition or dispose changes", () => {
+    const queryClient = createOwnedClient()
+    const coordinator = getReadCoordinator(queryClient, "user-1")
+    const initialScopesRef = coordinator.state.get().scopes
+    let notifications = 0
+    const subscription = coordinator.state.subscribe(() => {
+      notifications += 1
+    })
+    try {
+      const lease = registerReadSurface(queryClient, "user-1", { kind: "timeline", channelId: "channel-1" }, 0)
+      expect(coordinator.state.get().scopes).toBe(initialScopesRef)
+      expect(notifications).toBe(0)
+
+      confirmReadSurface(lease, 1)
+      expect(coordinator.state.get().scopes).toBe(initialScopesRef)
+      expect(notifications).toBe(0)
+
+      // Advancing localPosition via flush-policy submit notifies narrow subscribers without cloning scopes.
+      expect(submitReadIntent(lease, { kind: "timeline", channelId: "channel-1", messageId: "m2", seq: 2 })).toBe(true)
+      expect(coordinator.state.get().scopes).toBe(initialScopesRef)
+      expect(notifications).toBe(1)
+      expect(getLocalReadingPosition(queryClient, "channel-1")?.seq).toBe(2)
+
+      // Cancel-uncommitted release or confirm transitions do not clone scopes or wake localPosition subscribers.
+      const cancelLease = registerReadSurface(queryClient, "user-1", { kind: "timeline", channelId: "channel-2" }, 0, "cancel-uncommitted")
+      expect(submitReadIntent(cancelLease, { kind: "timeline", channelId: "channel-2", messageId: "m1", seq: 1 })).toBe(true)
+      expect(coordinator.state.get().scopes).toBe(initialScopesRef)
+      expect(notifications).toBe(1)
+
+      releaseReadSurface(cancelLease)
+      expect(coordinator.state.get().scopes).toBe(initialScopesRef)
+      expect(notifications).toBe(1)
+
+      // Disposing clears scopes in place and notifies subscribers so localPosition resets to null.
+      disposeReadCoordinator(queryClient)
+      expect(coordinator.state.get().scopes).toBe(initialScopesRef)
+      expect(initialScopesRef.size).toBe(0)
+      expect(notifications).toBe(2)
+      expect(getLocalReadingPosition(queryClient, "channel-1")).toBeNull()
+    } finally {
+      subscription.unsubscribe()
+    }
+  })
 })

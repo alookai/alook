@@ -110,7 +110,7 @@ describe("human account read-state writer contract", () => {
     expect(owners).toEqual([
       "src/web/src/hooks/community/inbox-read-reservation.ts",
       "src/web/src/hooks/community/read-coordinator.ts",
-      "src/web/src/lib/community-db/sync.ts",
+      "src/web/src/lib/community-db/sync-attention.ts",
     ])
   })
 
