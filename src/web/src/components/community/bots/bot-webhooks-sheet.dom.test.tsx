@@ -223,7 +223,8 @@ describe("BotWebhooksSheet", () => {
 
     expect(view.getByText("Triggers")).toBeInTheDocument()
     expect(view.getByTestId(tid.botTriggersTab("im"))).toHaveAttribute("aria-selected", "true")
-    expect(view.getByText("No IM channels yet")).toBeInTheDocument()
+    expect(view.getByTestId(tid.botTriggersTab("im"))).toHaveTextContent("Messaging")
+    expect(view.getByText("No messaging channels yet")).toBeInTheDocument()
 
     fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
     expect(view.getByText("No webhooks yet")).toBeInTheDocument()
@@ -342,7 +343,7 @@ describe("BotWebhooksSheet", () => {
     )
 
     fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
-    expect(view.getByText("Connect an IM platform")).toBeInTheDocument()
+    expect(view.getByText("Connect a messaging platform")).toBeInTheDocument()
     expect(view.getByTestId(tid.botWebhookProviderSelect("telegram"))).toBeInTheDocument()
     expect(view.getByTestId(tid.botWebhookProviderSelect("feishu"))).toBeInTheDocument()
     expect(view.getByTestId(tid.botWebhookProviderSelect("slack"))).toBeInTheDocument()
@@ -708,6 +709,7 @@ describe("BotWebhooksSheet", () => {
     )
 
     expect(view.getByTestId(tid.botTriggersTab("webhook"))).toHaveAttribute("aria-selected", "true")
+    expect(view.getByTestId(tid.botTriggersTab("webhook")).querySelector('[data-slot="tabs-count"]')).toHaveTextContent("1")
     expect(view.getByTestId(tid.botWebhookCard("wh_1"))).toBeInTheDocument()
 
     fireEvent.click(view.getByTestId(tid.botWebhookTest("wh_1")))

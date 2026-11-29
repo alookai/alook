@@ -19,7 +19,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsCount, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { Avatar as AppAvatar } from "@/components/community/avatar"
 import { ProfileCard } from "@/components/community/social/profile-card"
@@ -415,7 +415,14 @@ export function BrandVisual() {
           <Card className="p-6">
             <Tabs defaultValue="collab">
               <TabsList>
-                {[["collab", "Collaboration"], ["local", "Free and local"], ["remote", "Remote control"], ["identity", "Agent identity"], ["memory", "Memory"]].map(([v, l]) => <TabsTrigger key={v} value={v}>{l}</TabsTrigger>)}
+                {[["collab", "Collaboration", 3], ["local", "Free and local", 0], ["remote", "Remote control", 0], ["identity", "Agent identity", 0], ["memory", "Memory", 0]].map(([v, l, count]) => (
+                  <TabsTrigger key={v as string} value={v as string}>
+                    <span className="inline-flex items-center gap-1.5">
+                      {l as string}
+                      {(count as number) > 0 ? <TabsCount>{count as number}</TabsCount> : null}
+                    </span>
+                  </TabsTrigger>
+                ))}
               </TabsList>
             </Tabs>
             <div className={s.feature} style={{ marginTop: 28 }}>

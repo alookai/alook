@@ -48,7 +48,7 @@ test("My Bots Triggers sheet separates IM and Webhooks tabs, delivers signed Git
 
   const sheet = alice.page.getByTestId(tid.botWebhooksSheet)
   await expect(sheet).toBeVisible()
-  await expect(sheet.getByText("No IM channels yet")).toBeVisible()
+  await expect(sheet.getByText("No messaging channels yet")).toBeVisible()
 
   await sheet.getByTestId(tid.botTriggersTab("webhook")).click()
   await expect(sheet.getByText("No webhooks yet")).toBeVisible()
@@ -269,11 +269,11 @@ test("IM Triggers support Slack allowlist -> one-click Allow -> NDJSON wake -> A
 
   const sheet = alice.page.getByTestId(tid.botWebhooksSheet)
   await expect(sheet).toBeVisible()
-  await expect(sheet.getByText("No IM channels yet")).toBeVisible()
+  await expect(sheet.getByText("No messaging channels yet")).toBeVisible()
 
   // 1) Connect bidirectional Slack IM trigger.
   await sheet.getByTestId(tid.botWebhooksCreateOpen).click()
-  await expect(sheet.getByText("Connect an IM platform")).toBeVisible()
+  await expect(sheet.getByText("Connect a messaging platform")).toBeVisible()
   await expect(sheet.getByTestId(tid.botWebhookProviderSelect("telegram"))).toBeVisible()
   await expect(sheet.getByTestId(tid.botWebhookProviderSelect("feishu"))).toBeVisible()
   await expect(sheet.getByTestId(tid.botWebhookProviderSelect("slack"))).toBeVisible()

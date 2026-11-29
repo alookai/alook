@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { FieldError } from "@/components/ui/field"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
+import { Tabs, TabsList, TabsTrigger, TabsCount, TabsContent } from "@/components/ui/tabs"
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, isKeyboardContextMenu } from "@/components/ui/context-menu"
 import { Avatar } from "../avatar"
 import { EmptyState } from "../empty-state"
@@ -335,12 +335,9 @@ export function FriendsPage({
               <span className="inline-flex items-center gap-1.5">
                 New
                 {incomingCount && (
-                  <span
-                    data-testid={tid.friendsNewBadge}
-                    className="grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 text-xs font-semibold text-primary-foreground"
-                  >
+                  <TabsCount data-testid={tid.friendsNewBadge}>
                     {incomingCount}
-                  </span>
+                  </TabsCount>
                 )}
               </span>
             </TabsTrigger>
