@@ -11,7 +11,6 @@ import { ChannelPill } from "@/components/community/messages/inline-marks"
 import { tagHue } from "@/lib/community/tag-color"
 import { cn } from "@/lib/utils"
 import type {
-  ScheduleOccurrenceItem,
   ScheduleOccurrenceRunStatus,
   ScheduleRecurrenceSummary,
   ScheduleSourceMessage,
@@ -23,37 +22,6 @@ const PILL_BASE_CLASS =
 
 function scheduleBotHue(actorId: string): number {
   return tagHue(actorId)
-}
-
-export function resolveOccurrenceAck(occurrence: ScheduleOccurrenceItem): {
-  ackResult: string | null
-  ackedAt: string | null
-  isFromThisOccurrence: boolean
-} {
-  const { event } = occurrence
-  if (occurrence.ackResult || occurrence.ackedAt) {
-    return {
-      ackResult: occurrence.ackResult ?? null,
-      ackedAt: occurrence.ackedAt ?? null,
-      isFromThisOccurrence: true,
-    }
-  }
-  const last = event.lastExecution
-  const matchesOccurrence = Boolean(
-    last
-    && (
-      (last.scheduledAt && last.scheduledAt === occurrence.startAt)
-      || (!event.recurrence.recurring && occurrence.runStatus === "completed")
-    ),
-  )
-  if (matchesOccurrence && last) {
-    return {
-      ackResult: last.ackResult ?? null,
-      ackedAt: last.ackedAt ?? null,
-      isFromThisOccurrence: true,
-    }
-  }
-  return { ackResult: null, ackedAt: null, isFromThisOccurrence: false }
 }
 
 export function ScheduleBotDot({

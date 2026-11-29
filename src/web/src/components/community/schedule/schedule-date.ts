@@ -1,7 +1,7 @@
 import type { ScheduleOccurrenceItem } from "./schedule-types"
 
 const DEFAULT_WEEK_STARTS_ON = 1
-const DEFAULT_OCCURRENCE_DURATION_MINUTES = 30
+const DEFAULT_BLOCK_MINUTES = 60
 export const WEEK_HOUR_HEIGHT_PX = 60
 export const WEEK_HOURS = Array.from({ length: 24 }, (_, hour) => hour)
 
@@ -142,13 +142,76 @@ function formatTimeShort(iso: string): string {
   }).format(date)
 }
 
-export function formatTimeRange(startIso: string, endIso?: string | null): string {
+export function resolveOccurrenceAck(occurrence: ScheduleOccurrenceItem): {
+  ackResult: string | null
+  ackedAt: string | null
+  isFromThisOccurrence: boolean
+} {
+  const { event } = occurrence
+  if (occurrence.ackResult || occurrence.ackedAt) {
+    return {
+      ackResult: occurrence.ackResult ?? null,
+      ackedAt: occurrence.ackedAt ?? null,
+      isFromThisOccurrence: true,
+    }
+  }
+  const last = event.lastExecution
+  const matchesOccurrence = Boolean(
+    last
+    && (
+      (last.scheduledAt && last.scheduledAt === occurrence.startAt)
+      || (!event.recurrence.recurring && occurrence.runStatus === "completed")
+    ),
+  )
+  if (matchesOccurrence && last) {
+    return {
+      ackResult: last.ackResult ?? null,
+      ackedAt: last.ackedAt ?? null,
+      isFromThisOccurrence: true,
+    }
+  }
+  return { ackResult: null, ackedAt: null, isFromThisOccurrence: false }
+}
+
+export function resolveOccurrenceEndAt(occurrence: ScheduleOccurrenceItem): string | null {
+  const runStatus = occurrence.runStatus ?? occurrence.event.lastExecution?.status ?? null
+  if (runStatus !== "completed") return null
+  const ack = resolveOccurrenceAck(occurrence)
+  if (!ack.ackedAt) return null
+  const startMs = Date.parse(occurrence.startAt)
+  const endMs = Date.parse(ack.ackedAt)
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return null
+  return ack.ackedAt
+}
+
+function formatDateTimeShort(date: Date): string {
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date)
+}
+
+function formatTimeRange(startIso: string, endIso?: string | null): string {
+  const startDate = new Date(startIso)
+  if (Number.isNaN(startDate.getTime())) return ""
   const start = formatTimeShort(startIso)
   if (!start) return ""
   if (!endIso) return start
+  const endDate = new Date(endIso)
+  if (Number.isNaN(endDate.getTime()) || endDate.getTime() <= startDate.getTime()) return start
+  if (!isSameLocalDay(startDate, endDate)) {
+    return `${start} – ${formatDateTimeShort(endDate)}`
+  }
   const end = formatTimeShort(endIso)
   if (!end || end === start) return start
   return `${start} – ${end}`
+}
+
+export function formatOccurrenceTime(occurrence: ScheduleOccurrenceItem): string {
+  return formatTimeRange(occurrence.startAt, resolveOccurrenceEndAt(occurrence))
 }
 
 export function formatAgendaDayLabel(date: Date, now: Date): {
@@ -205,10 +268,14 @@ export function layoutDayOccurrences(
     .map((item) => {
       const rawStart = minutesFromDayStart(item.startAt, dayDate)
       const startMinutes = Math.max(0, Math.min(24 * 60 - minMinutes, rawStart))
-      const rawEnd = item.endAt
-        ? minutesFromDayStart(item.endAt, dayDate)
-        : startMinutes + DEFAULT_OCCURRENCE_DURATION_MINUTES
-      const endMinutes = Math.max(startMinutes + minMinutes, Math.min(24 * 60, rawEnd))
+      const completedEndIso = resolveOccurrenceEndAt(item)
+      const rawEnd = completedEndIso
+        ? minutesFromDayStart(completedEndIso, dayDate)
+        : startMinutes + DEFAULT_BLOCK_MINUTES
+      const endMinutes = Math.max(
+        startMinutes + minMinutes,
+        Math.min(24 * 60, Math.max(startMinutes + DEFAULT_BLOCK_MINUTES, rawEnd)),
+      )
       return { item, startMinutes, endMinutes }
     })
     .sort((a, b) => a.startMinutes - b.startMinutes || b.endMinutes - a.endMinutes)
