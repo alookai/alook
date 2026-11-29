@@ -288,4 +288,54 @@ describe("community bot private inbox & webhook D1 queries", () => {
     ).all("bot_1", "ext_tg_test123") as Array<{ detail: string }>
     expect(refPlan.some((row) => row.detail.includes("PRIMARY KEY") || row.detail.includes("sqlite_autoindex"))).toBe(true)
   })
+
+  it("chunks listDaemonPollImTriggersForBots within D1's 100-bind limit across >90 bot IDs", async () => {
+    const nowIso = "2026-11-28T09:00:00.000Z"
+    const baseMs = Date.parse(nowIso)
+    sqlite.prepare(
+      `INSERT INTO user (id, name, email, emailVerified, avatarVersion, createdAt, updatedAt, isBot, ownerUserId, discriminator)
+       VALUES (?, ?, ?, 1, 0, ?, ?, 1, ?, ?)`,
+    ).run("bot_105", "TailBot", "bot105@test.local", nowIso, nowIso, "owner_1", "5212")
+
+    const t1 = await createBotWebhook(db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      name: "WeChat 1",
+      provider: "wechat",
+      tokenHash: "wx_chunk_1",
+      signingSecretEnc: null,
+      eventFilter: null,
+      instruction: "",
+      nowMs: baseMs,
+    })
+    const t2 = await createBotWebhook(db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_105",
+      name: "WeChat 105",
+      provider: "wechat",
+      tokenHash: "wx_chunk_2",
+      signingSecretEnc: null,
+      eventFilter: null,
+      instruction: "",
+      nowMs: baseMs + 1000,
+    })
+    expect(t1.ok && t2.ok).toBe(true)
+    if (!t1.ok || !t2.ok) return
+
+    const observedBindCounts: number[] = []
+    const origPrepare = sqlite.prepare.bind(sqlite)
+    sqlite.prepare = ((sql: string) => {
+      const stmt = origPrepare(sql)
+      if (sql.includes("community_bot_webhook")) {
+        observedBindCounts.push((sql.match(/\?/g) ?? []).length)
+      }
+      return stmt
+    }) as typeof sqlite.prepare
+
+    const botIds = ["bot_1", ...Array.from({ length: 103 }, (_, i) => `bot_pad_${i}`), "bot_105"]
+    const triggers = await listDaemonPollImTriggersForBots(db, "owner_1", botIds)
+    expect(triggers.map((t) => t.id)).toEqual([t2.webhook.id, t1.webhook.id])
+    expect(observedBindCounts.length).toBe(2)
+    expect(Math.max(...observedBindCounts)).toBeLessThanOrEqual(100)
+  })
 })

@@ -1426,6 +1426,20 @@ describe("Mobile release availability", () => {
     expect(mobileReleaseWorkflow).toContain('bundleVersion\\\":\\\"${GITHUB_RUN_NUMBER}')
     expect(mobileReleaseWorkflow).toContain("CFBundleShortVersionString")
     expect(mobileReleaseWorkflow).toContain("CFBundleVersion")
+    const iosReleasePlist = readFileSync(
+      resolve(repositoryRoot, "src/desktop/src-tauri/Info.ios.release.plist"),
+      "utf8",
+    )
+    const appBoundBlock = iosReleasePlist.match(
+      /<key>WKAppBoundDomains<\/key>\s*<array>([\s\S]*?)<\/array>/,
+    )
+    expect(appBoundBlock).not.toBeNull()
+    const appBoundDomains = [...(appBoundBlock?.[1].matchAll(/<string>([^<]+)<\/string>/g) ?? [])]
+      .map(match => match[1])
+    expect(appBoundDomains).toEqual(["localhost", "alook.ai", "alook.page"])
+    expect(mobileReleaseWorkflow).toContain(
+      `assert info["WKAppBoundDomains"] == [${appBoundDomains.map(domain => JSON.stringify(domain)).join(", ")}]`,
+    )
     expect(mobileReleaseWorkflow).toContain('info["CFBundleURLTypes"] ==')
     expect(mobileReleaseWorkflow).toContain("codesign -d --entitlements :-")
     expect(mobileReleaseWorkflow).toContain('entitlements["application-identifier"]')
