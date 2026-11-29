@@ -994,4 +994,161 @@ test.describe("composer and viewport scroll anchors", () => {
       selCalls: [],
     })
   })
+
+  test("preserves Android Chromium WebView IME composition, caret, and Text node across CDP dictation", async ({ caseActors }) => {
+    test.setTimeout(90_000)
+    const ANDROID_WEBVIEW_UA =
+      "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP1A.240305.019.A1; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.200 Mobile Safari/537.36"
+    const actors = await caseActors(["alice", "bob", "carol"])
+    const { serverId, composerChannelId } = await seedScrollCase(actors)
+    const alice = await actors.asUser("alice")
+    const cdp = await alice.context.newCDPSession(alice.page)
+
+    try {
+      await cdp.send("Emulation.setUserAgentOverride", { userAgent: ANDROID_WEBVIEW_UA })
+      await alice.page.setViewportSize(DEFAULT_MOBILE_VIEWPORT)
+      await installInputCapability(alice.page, false)
+      await gotoAfterUserWsAuth(alice.page, `/c/channels/${serverId}/${composerChannelId}`)
+
+      const editable = composerEditable(alice.page)
+      await expect(editable).toBeVisible()
+      await editable.click()
+      await expect(editable).toBeFocused()
+
+      const ua = await alice.page.evaluate(() => navigator.userAgent)
+      expect(ua).toContain("Android 14")
+      expect(ua).toContain("Chrome/")
+
+      await alice.page.evaluate((composerInputTestId) => {
+        const inputEl = document.querySelector<HTMLElement>(`[data-testid="${composerInputTestId}"]`)!
+        const editableEl = inputEl.querySelector<HTMLElement & {
+          editor?: { commands: { clearContent: () => boolean }; getText: () => string }
+        }>(".tiptap")!
+        const selMethods = ["collapse", "extend", "removeAllRanges", "addRange", "setBaseAndExtent"] as const
+        const origSel = new Map<string, (...args: unknown[]) => unknown>()
+        const selCalls: string[] = []
+        let textNodeRemovals = 0
+
+        for (const method of selMethods) {
+          const fn = Selection.prototype[method] as (...args: unknown[]) => unknown
+          origSel.set(method, fn)
+          ;(Selection.prototype as unknown as Record<string, (...args: unknown[]) => unknown>)[method] = function (...args: unknown[]) {
+            selCalls.push(method)
+            return fn.apply(this, args)
+          }
+        }
+        const obs = new MutationObserver((records) => {
+          for (const record of records) {
+            for (const node of record.removedNodes) {
+              if (node.nodeType === Node.TEXT_NODE && (node.nodeValue ?? "").length > 0) {
+                textNodeRemovals += 1
+              }
+            }
+          }
+        })
+        obs.observe(editableEl, { childList: true, subtree: true })
+
+        ;(window as unknown as Record<string, unknown>).__androidDictationProbe = {
+          reset() {
+            obs.takeRecords()
+            selCalls.length = 0
+            textNodeRemovals = 0
+          },
+          clearAndRefocus() {
+            editableEl.editor!.commands.clearContent()
+            editableEl.focus()
+            const rawCollapse = origSel.get("collapse")!
+            rawCollapse.call(window.getSelection(), editableEl.querySelector("p"), 0)
+            obs.takeRecords()
+            selCalls.length = 0
+            textNodeRemovals = 0
+          },
+          snapshot() {
+            const paragraph = editableEl.querySelector("p")
+            let textNode: Text | null = null
+            if (paragraph) {
+              for (const child of paragraph.childNodes) {
+                if (child.nodeType === Node.TEXT_NODE) {
+                  textNode = child as Text
+                  break
+                }
+              }
+            }
+            return {
+              text: editableEl.editor!.getText(),
+              focused: document.activeElement === editableEl,
+              selCalls: [...selCalls],
+              textNodeRemovals,
+              hasTextNode: textNode !== null,
+            }
+          },
+          dispose() {
+            obs.disconnect()
+            for (const [method, fn] of origSel) {
+              ;(Selection.prototype as unknown as Record<string, (...args: unknown[]) => unknown>)[method] = fn
+            }
+          },
+        }
+      }, tid.composerInput)
+
+      try {
+        // 1. Continuous voice composition: 1st char -> continuation -> commit
+        await alice.page.evaluate(() => (window as unknown as { __androidDictationProbe: { reset: () => void } }).__androidDictationProbe.reset())
+        await cdp.send("Input.imeSetComposition", { text: "你", selectionStart: 1, selectionEnd: 1 })
+        await alice.page.waitForTimeout(40)
+        await cdp.send("Input.imeSetComposition", { text: "你好", selectionStart: 2, selectionEnd: 2 })
+        await alice.page.waitForTimeout(40)
+        await cdp.send("Input.insertText", { text: "你好" })
+        await alice.page.waitForTimeout(50)
+        const continuous = await alice.page.evaluate(() => (window as unknown as { __androidDictationProbe: { snapshot: () => unknown } }).__androidDictationProbe.snapshot())
+        expect(continuous).toEqual({
+          text: "你好",
+          focused: true,
+          selCalls: [],
+          textNodeRemovals: 0,
+          hasTextNode: true,
+        })
+
+        // 2. Non-end composing caret (offset 0 & mid-word) + empty revision cycle
+        await alice.page.evaluate(() => (window as unknown as { __androidDictationProbe: { clearAndRefocus: () => void } }).__androidDictationProbe.clearAndRefocus())
+        await alice.page.waitForTimeout(30)
+        await cdp.send("Input.imeSetComposition", { text: "你", selectionStart: 0, selectionEnd: 0 })
+        await alice.page.waitForTimeout(40)
+        await cdp.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 })
+        await alice.page.waitForTimeout(40)
+        await cdp.send("Input.imeSetComposition", { text: "你好", selectionStart: 1, selectionEnd: 1 })
+        await alice.page.waitForTimeout(40)
+        await cdp.send("Input.insertText", { text: "你好" })
+        await alice.page.waitForTimeout(50)
+        const revised = await alice.page.evaluate(() => (window as unknown as { __androidDictationProbe: { snapshot: () => unknown } }).__androidDictationProbe.snapshot())
+        expect(revised).toEqual({
+          text: "你好",
+          focused: true,
+          selCalls: [],
+          textNodeRemovals: 0,
+          hasTextNode: true,
+        })
+
+        // 3. Direct multi-chunk commitText voice dictation
+        await alice.page.evaluate(() => (window as unknown as { __androidDictationProbe: { clearAndRefocus: () => void } }).__androidDictationProbe.clearAndRefocus())
+        await alice.page.waitForTimeout(30)
+        await cdp.send("Input.insertText", { text: "测" })
+        await alice.page.waitForTimeout(40)
+        await cdp.send("Input.insertText", { text: "试" })
+        await alice.page.waitForTimeout(50)
+        const direct = await alice.page.evaluate(() => (window as unknown as { __androidDictationProbe: { snapshot: () => unknown } }).__androidDictationProbe.snapshot())
+        expect(direct).toEqual({
+          text: "测试",
+          focused: true,
+          selCalls: [],
+          textNodeRemovals: 0,
+          hasTextNode: true,
+        })
+      } finally {
+        await alice.page.evaluate(() => (window as unknown as { __androidDictationProbe?: { dispose: () => void } }).__androidDictationProbe?.dispose())
+      }
+    } finally {
+      await cdp.detach().catch(() => undefined)
+    }
+  })
 })
