@@ -22,10 +22,19 @@ import {
   type InboxReadReservationLease,
 } from "./inbox-read-reservation"
 
+import {
+  COMPOSER_OCCLUSION_ATTR,
+  MESSAGE_ID_SELECTOR,
+  MESSAGE_LIST_CONTENT_SELECTOR,
+  MESSAGE_ROWS_SELECTOR,
+  READ_OBSERVATION_PAUSED_ATTR,
+  READ_POSITION_READY_ATTR,
+  THREAD_PARENT_SELECTOR,
+  queryMessageBodyById,
+} from "@/lib/community/conversation-dom-contract"
+
 const READ_VISIBILITY_THRESHOLD = 0.2
 const READ_OBSERVER_THRESHOLDS = [0, 0.01, 0.02, 0.05, 0.1, READ_VISIBILITY_THRESHOLD]
-const MESSAGE_LIST_CONTENT_SELECTOR = "[data-message-list-content]"
-const MESSAGE_ROWS_SELECTOR = "[data-message-rows]"
 
 export function isReadRectVisible({
   targetWidth,
@@ -65,19 +74,15 @@ function isIntersectionEntryReadVisible(
   return referenceHeight > 0 && intersectionRect.height >= referenceHeight * READ_VISIBILITY_THRESHOLD
 }
 
-function escapeAttrValue(value: string): string {
-  return value.replace(/["\\\n\r\f]/g, "\\$&")
-}
-
 function readPresentationReadable(scrollRootEl: HTMLElement) {
-  const parentLayer = scrollRootEl.closest("[data-thread-parent]")
-  if (parentLayer?.hasAttribute("inert") || parentLayer?.hasAttribute("data-read-observation-paused")) return false
+  const parentLayer = scrollRootEl.closest(THREAD_PARENT_SELECTOR)
+  if (parentLayer?.hasAttribute("inert") || parentLayer?.hasAttribute(READ_OBSERVATION_PAUSED_ATTR)) return false
   if (scrollRootEl.closest("[inert], [aria-hidden='true']")) return false
   const content = scrollRootEl.querySelector<HTMLElement>(MESSAGE_LIST_CONTENT_SELECTOR)
   if (!content) return true
   return content.getAttribute("aria-hidden") === "false"
     && !content.hasAttribute("inert")
-    && content.getAttribute("data-read-position-ready") !== "false"
+    && content.getAttribute(READ_POSITION_READY_ATTR) !== "false"
 }
 
 export type ReadCandidate = {
@@ -118,6 +123,7 @@ export function useTimelineReadObserver({
   const settled = useSelector(protocol, (state) => state.settled)
   const setCandidate = useCallback((candidate: InboxReadCandidate | null) => protocol.setState((state) => ({ ...state, candidate })), [protocol])
   const classifyCandidateRef = useRef<() => void>(() => undefined)
+  const syncBindingsRef = useRef<(() => void) | null>(null)
   useLayoutEffect(() => {
     protocol.setState((state) => ({ ...state, visibleIds: new Set(messages.map((message) => message.id)), ready: snapshotStatus === "ready" && feedStatus === "ready" }))
   }, [feedStatus, messages, snapshotStatus, protocol])
@@ -198,7 +204,7 @@ export function useTimelineReadObserver({
       }
       return
     }
-    const node = scrollRootEl.querySelector<HTMLElement>(`[data-msg-id="${escapeAttrValue(correlated.id)}"]`)
+    const node = queryMessageBodyById(scrollRootEl, correlated.id)
     if (!node) takeInboxReadReservationNegative(reservationLease)
   }, [candidate, catchUp, channelId, feedStatus, messages, protocol, scrollRootEl, snapshotStatus, source, tailAttached])
 
@@ -219,12 +225,14 @@ export function useTimelineReadObserver({
     let observerGeneration = 0
     let presentationReadable = readPresentationReadable(scrollRootEl)
     let bindings = new WeakMap<Element, { id: string; generation: number }>()
+    let boundElements = new Set<Element>()
     let observer: IntersectionObserver
     let observerActive = false
     const retireObserver = () => {
       if (!observerActive) return
       observerGeneration += 1
       observerActive = false
+      boundElements.clear()
       observer.disconnect()
       observer.takeRecords()
     }
@@ -238,24 +246,27 @@ export function useTimelineReadObserver({
         return
       }
       bindings.set(node, { id, generation: observerGeneration })
+      boundElements.add(node)
       observer.observe(node)
     }
     const unbind = (node: Element) => {
       if (!observerActive) return
       if (!bindings.has(node)) return
       bindings.delete(node)
+      boundElements.delete(node)
       observer.unobserve(node)
     }
     const collectMsgNodes = (node: Node, out: Element[]) => {
       if ((node as { nodeType?: number }).nodeType !== 1) return
       const element = node as Element
-      if (element.matches?.("[data-msg-id]")) out.push(element)
-      element.querySelectorAll?.("[data-msg-id]").forEach((child) => out.push(child))
+      if (element.matches?.(MESSAGE_ID_SELECTOR)) out.push(element)
+      element.querySelectorAll?.(MESSAGE_ID_SELECTOR).forEach((child) => out.push(child))
     }
     const createObserver = () => {
       const observerEpoch = observerGeneration
       const currentBindings = new WeakMap<Element, { id: string; generation: number }>()
       bindings = currentBindings
+      boundElements = new Set<Element>()
       observerActive = true
       return new IntersectionObserver((entries) => {
         if (observerEpoch !== observerGeneration) return
@@ -304,12 +315,38 @@ export function useTimelineReadObserver({
         return
       }
       observer = createObserver()
-      scrollRootEl.querySelectorAll<HTMLElement>("[data-msg-id]").forEach(bind)
+      scrollRootEl.querySelectorAll<HTMLElement>(MESSAGE_ID_SELECTOR).forEach(bind)
       resumeReadCoordinator(queryClient)
     }
-    scrollRootEl.querySelectorAll<HTMLElement>("[data-msg-id]").forEach(bind)
+    const checkBoundIdentityChanges = (pruneDetached: boolean): boolean => {
+      if (!observerActive) return false
+      for (const node of Array.from(boundElements)) {
+        if (pruneDetached && !scrollRootEl.contains(node)) {
+          unbind(node)
+          continue
+        }
+        const nextId = (node as HTMLElement).dataset.msgId
+        if (!nextId) {
+          unbind(node)
+          continue
+        }
+        const previous = bindings.get(node)
+        if (previous && previous.id !== nextId) {
+          sample()
+          return true
+        }
+      }
+      return false
+    }
+    const syncBindings = () => {
+      if (!observerActive) return
+      if (checkBoundIdentityChanges(true)) return
+      scrollRootEl.querySelectorAll<HTMLElement>(MESSAGE_ID_SELECTOR).forEach(bind)
+    }
+    syncBindingsRef.current = syncBindings
+    scrollRootEl.querySelectorAll<HTMLElement>(MESSAGE_ID_SELECTOR).forEach(bind)
 
-    const observedContainers = new Set<Element>()
+    const observedContainers = new WeakSet<Element>()
     let observedContentEl: HTMLElement | null = null
     let observedRowsEl: HTMLElement | null = null
 
@@ -320,8 +357,8 @@ export function useTimelineReadObserver({
           const presentationRevealed = !presentationReadable && nextPresentationReadable
           const presentationChanged = presentationReadable !== nextPresentationReadable
             || records.some((record) => record.type === "attributes"
-              && (record.attributeName === "data-read-position-ready" && record.oldValue === "false"
-                || record.attributeName === "data-composer-occlusion"))
+              && (record.attributeName === READ_POSITION_READY_ATTR && record.oldValue === "false"
+                || record.attributeName === COMPOSER_OCCLUSION_ATTR))
           attachScopedContainers()
           if (presentationChanged) {
             retireObserver()
@@ -330,10 +367,6 @@ export function useTimelineReadObserver({
           if (presentationRevealed || (presentationChanged && nextPresentationReadable)) {
             sample()
             if (document.visibilityState === "visible") classifyCandidateRef.current()
-            return
-          }
-          if (records.some((record) => record.type === "attributes" && record.attributeName === "data-msg-id")) {
-            sample()
             return
           }
           const removedElements: Element[] = []
@@ -353,8 +386,12 @@ export function useTimelineReadObserver({
               return
             }
           }
+          if (checkBoundIdentityChanges(false)) return
           for (const element of removedElements) unbind(element)
           for (const element of addedElements) bind(element)
+          if (observerActive) {
+            scrollRootEl.querySelectorAll<HTMLElement>(MESSAGE_ID_SELECTOR).forEach(bind)
+          }
         })
 
     const attachScopedContainers = () => {
@@ -365,7 +402,7 @@ export function useTimelineReadObserver({
         observedContainers.add(contentEl)
         mutations.observe(contentEl, {
           attributes: true,
-          attributeFilter: ["aria-hidden", "inert", "data-read-position-ready"],
+          attributeFilter: ["aria-hidden", "inert", READ_POSITION_READY_ATTR],
           attributeOldValue: true,
           childList: true,
           subtree: false,
@@ -384,15 +421,15 @@ export function useTimelineReadObserver({
 
     mutations?.observe(scrollRootEl, {
       attributes: true,
-      attributeFilter: ["aria-hidden", "inert", "data-read-position-ready", "data-composer-occlusion"],
+      attributeFilter: ["aria-hidden", "inert", READ_POSITION_READY_ATTR, COMPOSER_OCCLUSION_ATTR],
       attributeOldValue: true,
       childList: true,
       subtree: false,
     })
     attachScopedContainers()
-    const parentLayer = scrollRootEl.closest("[data-thread-parent]")
+    const parentLayer = scrollRootEl.closest(THREAD_PARENT_SELECTOR)
     if (parentLayer) mutations?.observe(parentLayer, {
-      attributes: true, attributeFilter: ["inert", "aria-hidden", "data-read-observation-paused"], attributeOldValue: true,
+      attributes: true, attributeFilter: ["inert", "aria-hidden", READ_OBSERVATION_PAUSED_ATTR], attributeOldValue: true,
     })
     const hiddenAncestor = scrollRootEl.closest("[inert], [aria-hidden='true']")
     if (hiddenAncestor && hiddenAncestor !== scrollRootEl && hiddenAncestor !== parentLayer) {
@@ -403,6 +440,7 @@ export function useTimelineReadObserver({
     document.addEventListener("visibilitychange", sample)
     window.addEventListener("pageshow", sample)
     return () => {
+      syncBindingsRef.current = null
       retireObserver()
       mutations?.disconnect()
       document.removeEventListener("visibilitychange", sample)
@@ -411,6 +449,7 @@ export function useTimelineReadObserver({
   }, [channelId, currentUser.id, feedStatus, protocol, queryClient, scrollRootEl, snapshotStatus])
 
   useEffect(() => {
+    syncBindingsRef.current?.()
     if (
       !channelId
       || !scrollRootEl

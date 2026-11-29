@@ -1,8 +1,29 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { createStore, useSelector } from "@tanstack/react-store"
-import type { VirtualItem } from "@tanstack/react-virtual"
 import { computeBelowCount, type FlatItem } from "@/lib/community/message-list-items"
 import { CONVERSATION_TAIL_SPACE_PX, MESSAGE_RAIL_TAIL_PADDING_END_PX } from "@/lib/community/conversation-layout"
+import {
+  COMPOSER_ACCESSORY_SLOT,
+  COMPOSER_BASE_SELECTOR,
+  CONVERSATION_FOOTER_SELECTOR,
+  CONVERSATION_SURFACE_SELECTOR,
+  FOOTER_SELECTION_ACTIVE_ATTR,
+  MESSAGE_ID_SELECTOR,
+  MESSAGE_LIST_CONTENT_SELECTOR,
+  MESSAGE_ROW_INDEX_ATTR,
+  MESSAGE_ROW_INDEX_SELECTOR,
+  MESSAGE_ROWS_SELECTOR,
+  READ_POSITION_READY_ATTR,
+  SELECTION_FOOTER_SLOT,
+  findFirstIndexedRowBelow,
+  findIndexedRowRange,
+  findLastIndexedRowAbove,
+  findMessageRowsContainer,
+  queryMessageBodyById,
+  queryNewDivider,
+  queryRowByKey,
+  rowMessageBody,
+} from "@/lib/community/conversation-dom-contract"
 import type { MessagePositionState, MessageRequest, MessageRequestResult, NewPositionRequest, NewPositionResult } from "@/lib/community/message-position"
 import type { ConversationListScope } from "@/lib/community/conversation-qualification"
 import { withConversationReadDeadline } from "@/lib/community/conversation-read"
@@ -107,43 +128,6 @@ function distanceFromEnd(root: HTMLElement): number {
   return Math.max(0, root.scrollHeight - root.clientHeight - root.scrollTop)
 }
 
-const EMPTY_VIRTUAL_ITEMS: VirtualItem[] = []
-
-function escapeAttrValue(value: string): string {
-  return value.replace(/["\\\n\r\f]/g, "\\$&")
-}
-
-function findMessageBody(root: HTMLElement, messageId: string): HTMLElement | null {
-  return root.querySelector<HTMLElement>(`[data-msg-id="${escapeAttrValue(messageId)}"]`)
-}
-
-function findRowByKey(root: HTMLElement, key: string): HTMLElement | null {
-  return root.querySelector<HTMLElement>(`[data-message-row-key="${escapeAttrValue(key)}"]`)
-}
-
-function findNewDivider(root: HTMLElement, messageId: string): HTMLElement | null {
-  return root.querySelector<HTMLElement>(`[data-message-divider-for="${escapeAttrValue(messageId)}"] [data-new-divider]`)
-}
-
-function findMessageRowsContainer(root: HTMLElement): HTMLElement | null {
-  const content = root.firstElementChild as HTMLElement | null
-  const rows = content?.firstElementChild as HTMLElement | null
-  if (rows?.hasAttribute("data-message-rows")) return rows
-  return root.querySelector<HTMLElement>("[data-message-rows]")
-}
-
-function rowMessageBody(wrapper: HTMLElement): HTMLElement | null {
-  const row = wrapper.firstElementChild as HTMLElement | null
-  if (!row) return null
-  const candidate = row.firstElementChild as HTMLElement | null
-  if (candidate?.hasAttribute("data-msg-id")) return candidate
-  const key = row.dataset.messageRowKey
-  if (key && (key.startsWith("rail:") || key.startsWith("date:") || key.startsWith("new:") || key.startsWith("divider:"))) {
-    return null
-  }
-  return wrapper.querySelector<HTMLElement>("[data-msg-id]")
-}
-
 function messageContentBounds(element: HTMLElement | null) {
   if (!element) return null
   const rect = element.getBoundingClientRect()
@@ -160,41 +144,27 @@ function computeLoadedBelowCount(items: FlatItem[], root: HTMLDivElement | null,
   const rowsEl = findMessageRowsContainer(root)
   if (rowsEl && rowsEl.children.length > 0) {
     const children = rowsEl.children
-    let itemCount = children.length
-    while (itemCount > 0 && !(children[itemCount - 1] as HTMLElement).hasAttribute("data-index")) {
-      itemCount -= 1
-    }
-    let lo = 0
-    let hi = itemCount - 1
-    let lastIndex = -1
-    while (lo <= hi) {
-      const mid = (lo + hi) >>> 1
-      const wrapper = children[mid] as HTMLElement
-      const rect = wrapper.getBoundingClientRect()
-      if (rect.top < viewportBottom - 0.5) {
-        lastIndex = mid
-        lo = mid + 1
-      } else {
-        hi = mid - 1
-      }
-    }
-    while (lastIndex >= 0) {
-      const wrapper = children[lastIndex] as HTMLElement
-      if (!wrapper.hasAttribute("data-index")) {
+    const range = findIndexedRowRange(children)
+    if (range) {
+      let lastIndex = findLastIndexedRowAbove(children, range.firstIdx, range.lastIdx, viewportBottom - 0.5)
+      while (lastIndex >= range.firstIdx) {
+        const wrapper = children[lastIndex] as HTMLElement
+        if (!wrapper.hasAttribute(MESSAGE_ROW_INDEX_ATTR)) {
+          lastIndex -= 1
+          continue
+        }
+        const rect = wrapper.getBoundingClientRect()
+        if (rect.height > 0 && rect.top < viewportBottom - 0.5) {
+          const idx = Number(wrapper.dataset.index)
+          return computeBelowCount(items, Number.isInteger(idx) ? idx : lastIndex)
+        }
         lastIndex -= 1
-        continue
       }
-      const rect = wrapper.getBoundingClientRect()
-      if (rect.height > 0 && rect.top < viewportBottom - 0.5) {
-        const idx = Number(wrapper.dataset.index)
-        return computeBelowCount(items, Number.isInteger(idx) ? idx : lastIndex)
-      }
-      lastIndex -= 1
     }
     return computeBelowCount(items, -1)
   }
   let lastVisibleIndex = -1
-  for (const wrapper of root.querySelectorAll<HTMLElement>("[data-index]")) {
+  for (const wrapper of root.querySelectorAll<HTMLElement>(MESSAGE_ROW_INDEX_SELECTOR)) {
     const rect = wrapper.getBoundingClientRect()
     if (rect.height <= 0) continue
     if (rect.top < viewportBottom - 0.5) {
@@ -212,64 +182,52 @@ function captureVisibleAnchor(root: HTMLDivElement | null, items: FlatItem[], vi
   const rowsEl = findMessageRowsContainer(root)
   if (rowsEl && rowsEl.children.length > 0) {
     const children = rowsEl.children
-    let itemCount = children.length
-    while (itemCount > 0 && !(children[itemCount - 1] as HTMLElement).hasAttribute("data-index")) {
-      itemCount -= 1
-    }
-    let lo = 0
-    let hi = itemCount - 1
-    let firstCandidate = itemCount
-    while (lo <= hi) {
-      const mid = (lo + hi) >>> 1
-      const wrapper = children[mid] as HTMLElement
-      if (wrapper.getBoundingClientRect().bottom > viewport.top) {
-        firstCandidate = mid
-        hi = mid - 1
-      } else {
-        lo = mid + 1
-      }
-    }
-    const startIndex = Math.max(0, firstCandidate - 2)
-    let fallback: {
-      anchorId: string
-      anchorKey: string | null
-      viewportOffset: number
-      firstMessageKey: string | null
-    } | null = null
-    for (let i = startIndex; i < itemCount; i++) {
-      const wrapper = children[i] as HTMLElement
-      const body = rowMessageBody(wrapper)
-      const id = body?.dataset.msgId
-      if (!id) continue
-      const bounds = messageContentBounds(body)
-      if (!bounds) continue
-      const rawIdx = Number(wrapper.dataset.index)
-      const idx = Number.isInteger(rawIdx) && items[rawIdx]?.kind === "message" && items[rawIdx].m.id === id
-        ? rawIdx
-        : findMessageIndex(items, id)
-      if (bounds.bottom > viewport.top + 1 && bounds.top < viewport.bottom - viewportInsetEnd - 1) {
-        return {
-          anchorId: id,
-          anchorKey: idx !== null ? items[idx].key : null,
-          viewportOffset: bounds.top - viewport.top,
-          firstMessageKey,
+    const range = findIndexedRowRange(children)
+    if (range) {
+      const firstCandidate = findFirstIndexedRowBelow(children, range.firstIdx, range.lastIdx, viewport.top)
+      const startIndex = Math.max(range.firstIdx, firstCandidate - 2)
+      let fallback: {
+        anchorId: string
+        anchorKey: string | null
+        viewportOffset: number
+        firstMessageKey: string | null
+      } | null = null
+      for (let i = startIndex; i <= range.lastIdx; i++) {
+        const wrapper = children[i] as HTMLElement
+        const body = rowMessageBody(wrapper)
+        const id = body?.dataset.msgId
+        if (!id) continue
+        const bounds = messageContentBounds(body)
+        if (!bounds) continue
+        const rawIdx = Number(wrapper.dataset.index)
+        const idx = Number.isInteger(rawIdx) && items[rawIdx]?.kind === "message" && items[rawIdx].m.id === id
+          ? rawIdx
+          : findMessageIndex(items, id)
+        if (bounds.bottom > viewport.top + 1 && bounds.top < viewport.bottom - viewportInsetEnd - 1) {
+          return {
+            anchorId: id,
+            anchorKey: idx !== null ? items[idx].key : null,
+            viewportOffset: bounds.top - viewport.top,
+            firstMessageKey,
+          }
+        }
+        if (!fallback && bounds.bottom > viewport.top) {
+          fallback = {
+            anchorId: id,
+            anchorKey: idx !== null ? items[idx].key : null,
+            viewportOffset: bounds.top - viewport.top,
+            firstMessageKey,
+          }
+        }
+        if (bounds.top >= viewport.bottom - viewportInsetEnd - 1) {
+          break
         }
       }
-      if (!fallback && bounds.bottom > viewport.top) {
-        fallback = {
-          anchorId: id,
-          anchorKey: idx !== null ? items[idx].key : null,
-          viewportOffset: bounds.top - viewport.top,
-          firstMessageKey,
-        }
-      }
-      if (bounds.top >= viewport.bottom - viewportInsetEnd - 1) {
-        break
-      }
+      return fallback
     }
-    return fallback
+    return null
   }
-  for (const body of root.querySelectorAll<HTMLElement>("[data-msg-id]")) {
+  for (const body of root.querySelectorAll<HTMLElement>(MESSAGE_ID_SELECTOR)) {
     const id = body.dataset.msgId
     if (!id) continue
     const bounds = messageContentBounds(body)
@@ -284,7 +242,7 @@ function captureVisibleAnchor(root: HTMLDivElement | null, items: FlatItem[], vi
       }
     }
   }
-  for (const body of root.querySelectorAll<HTMLElement>("[data-msg-id]")) {
+  for (const body of root.querySelectorAll<HTMLElement>(MESSAGE_ID_SELECTOR)) {
     const id = body.dataset.msgId
     if (!id) continue
     const bounds = messageContentBounds(body)
@@ -313,8 +271,8 @@ function computeTargetScrollTop(
     return { top: Math.max(0, root.scrollHeight - root.clientHeight), targetEl: null }
   }
   if (!targetId) return null
-  const body = findMessageBody(root, targetId)
-  const targetEl = kind === "new" ? (findNewDivider(root, targetId) ?? body) : body
+  const body = queryMessageBodyById(root, targetId)
+  const targetEl = kind === "new" ? (queryNewDivider(root, targetId) ?? body) : body
   if (!targetEl) return null
   const rootRect = root.getBoundingClientRect()
   const rect = targetEl.getBoundingClientRect()
@@ -757,8 +715,8 @@ export function useConversationScroll({
     const root = scrollRef.current
     if (!ctx.onReadingMessage || !root || !ctx.visible || !ctx.active
       || ctx.dataState !== "ready" || !readReadyRef.current || stateRef.current.mode === "jumping-to-target") return
-    const content = root.querySelector<HTMLElement>("[data-message-list-content]")
-    if (content && content.getAttribute("data-read-position-ready") === "false") return
+    const content = root.querySelector<HTMLElement>(MESSAGE_LIST_CONTENT_SELECTOR)
+    if (content && content.getAttribute(READ_POSITION_READY_ATTR) === "false") return
     const anchor = knownAnchor !== undefined ? knownAnchor : captureVisibleAnchor(root, ctx.items, ctx.viewportInsetEnd)
     if (!anchor?.anchorId) return
     if (automatic) automaticReadingEpochRef.current = epochRef.current
@@ -775,7 +733,7 @@ export function useConversationScroll({
     const id = ctx.newDividerBefore
     let next: NewDividerVisibility = "pending"
     if (root && id && ctx.visible && ctx.dataState !== "pending" && ctx.dataState !== "error" && root.clientHeight > 0 && root.clientWidth > 0) {
-      const divider = findNewDivider(root, id)
+      const divider = queryNewDivider(root, id)
       const viewport = root.getBoundingClientRect()
       if (divider) {
         const rect = divider.getBoundingClientRect()
@@ -787,7 +745,7 @@ export function useConversationScroll({
       } else {
         const idx = findMountScrollTargetIndex(ctx.items, id)
         if (idx !== null) {
-          const body = findMessageBody(root, id)
+          const body = queryMessageBodyById(root, id)
           if (body) {
             const rect = body.getBoundingClientRect()
             if (rect.bottom <= viewport.top) next = "above"
@@ -1028,8 +986,8 @@ export function useConversationScroll({
       if (!prevGeo || prevGeo.clientHeight !== root.clientHeight || prevGeo.clientWidth !== root.clientWidth) return
       const scrollHeightDelta = root.scrollHeight - prevGeo.scrollHeight
       if (Math.abs(scrollHeightDelta) <= 0.5) return
-      const targetEl = (state.anchorId ? findMessageBody(root, state.anchorId) : null)
-        ?? (state.anchorKey ? findRowByKey(root, state.anchorKey) : null)
+      const targetEl = (state.anchorId ? queryMessageBodyById(root, state.anchorId) : null)
+        ?? (state.anchorKey ? queryRowByKey(root, state.anchorKey) : null)
       if (!targetEl) return
       const rootRect = root.getBoundingClientRect()
       const bounds = state.anchorId ? messageContentBounds(targetEl) : targetEl.getBoundingClientRect()
@@ -1061,8 +1019,8 @@ export function useConversationScroll({
       if (refreshed) stateRef.current = { mode: "reading-history", ...refreshed }
       return
     }
-    const targetEl = (state.anchorId ? findMessageBody(root, state.anchorId) : null)
-      ?? (state.anchorKey ? findRowByKey(root, state.anchorKey) : null)
+    const targetEl = (state.anchorId ? queryMessageBodyById(root, state.anchorId) : null)
+      ?? (state.anchorKey ? queryRowByKey(root, state.anchorKey) : null)
     if (!targetEl) return
     const rootRect = root.getBoundingClientRect()
     const bounds = state.anchorId ? messageContentBounds(targetEl) : targetEl.getBoundingClientRect()
@@ -1787,17 +1745,17 @@ export function useConversationScroll({
       }
     })
     ro.observe(root)
-    let observedRowsEl: HTMLElement | null = root.querySelector<HTMLElement>("[data-message-rows]")
+    let observedRowsEl: HTMLElement | null = root.querySelector<HTMLElement>(MESSAGE_ROWS_SELECTOR)
     if (observedRowsEl) ro.observe(observedRowsEl)
-    let observedContentEl: HTMLElement | null = root.querySelector<HTMLElement>("[data-message-list-content]")
+    let observedContentEl: HTMLElement | null = root.querySelector<HTMLElement>(MESSAGE_LIST_CONTENT_SELECTOR)
 
     const mo = new MutationObserver(() => {
-      const nextContent = root.querySelector<HTMLElement>("[data-message-list-content]")
+      const nextContent = root.querySelector<HTMLElement>(MESSAGE_LIST_CONTENT_SELECTOR)
       if (nextContent && nextContent !== observedContentEl) {
         observedContentEl = nextContent
         mo.observe(nextContent, { childList: true })
       }
-      const nextRows = root.querySelector<HTMLElement>("[data-message-rows]")
+      const nextRows = root.querySelector<HTMLElement>(MESSAGE_ROWS_SELECTOR)
       if (nextRows === observedRowsEl) return
       if (observedRowsEl) ro.unobserve(observedRowsEl)
       observedRowsEl = nextRows
@@ -1806,8 +1764,8 @@ export function useConversationScroll({
     mo.observe(root, { childList: true })
     if (observedContentEl) mo.observe(observedContentEl, { childList: true })
 
-    const footer = root.closest<HTMLElement>('[data-slot="community-conversation-surface"]')
-      ?.querySelector<HTMLElement>('[data-slot="community-conversation-footer"]')
+    const footer = root.closest<HTMLElement>(CONVERSATION_SURFACE_SELECTOR)
+      ?.querySelector<HTMLElement>(CONVERSATION_FOOTER_SELECTOR)
     let footerCheckScheduled = false
     let footerEffectActive = true
     const syncFooterGeometry = () => {
@@ -1836,7 +1794,7 @@ export function useConversationScroll({
         syncFooterGeometry()
       })
     }
-    const observedFooterNodes = new Set<Element>()
+    const observedFooterNodes = new WeakSet<Element>()
     const footerMo = footer && typeof MutationObserver !== "undefined"
       ? new MutationObserver(() => {
         attachFooterTargets()
@@ -1852,16 +1810,16 @@ export function useConversationScroll({
       }
       observeShallow(footer, {
         attributes: true,
-        attributeFilter: ["data-selection-active"],
+        attributeFilter: [FOOTER_SELECTION_ACTIVE_ATTR],
         childList: true,
         subtree: false,
       })
       for (const child of footer.children) {
         const slot = child.getAttribute("data-slot")
-        if (slot === "community-composer-accessory-slot" || slot === "community-selection-footer-slot") continue
+        if (slot === COMPOSER_ACCESSORY_SLOT || slot === SELECTION_FOOTER_SLOT) continue
         observeShallow(child, { childList: true, subtree: false })
       }
-      const composerBase = footer.querySelector<HTMLElement>('[data-slot="community-composer-base"]')
+      const composerBase = footer.querySelector<HTMLElement>(COMPOSER_BASE_SELECTOR)
       observeShallow(composerBase?.parentElement, { childList: true, subtree: false })
       const editable = footer.querySelector<HTMLElement>('[contenteditable="true"]')
       observeShallow(editable, { childList: true, subtree: false })
@@ -2102,29 +2060,6 @@ export function useConversationScroll({
   const captureOlderPageAnchor = useCallback((fillingViewport?: boolean) => capturePageAnchor("older", fillingViewport), [capturePageAnchor])
   const captureNewerPageAnchor = useCallback(() => capturePageAnchor("newer"), [capturePageAnchor])
 
-  const cachedVirtualItemsRef = useRef<{ items: FlatItem[]; virtual: VirtualItem[] } | null>(null)
-  const paginationScroller = useMemo(() => ({
-    getVirtualItems: (): VirtualItem[] => {
-      const current = propsRef.current.items
-      if (current.length === 0) return EMPTY_VIRTUAL_ITEMS
-      const cached = cachedVirtualItemsRef.current
-      if (cached && cached.items === current) return cached.virtual
-      const virtual = current.map((item, index) => ({
-        index,
-        key: item.key,
-        start: 0,
-        end: 0,
-        size: 0,
-        lane: 0,
-      }))
-      cachedVirtualItemsRef.current = { items: current, virtual }
-      return virtual
-    },
-    get scrollElement() {
-      return scrollRef.current
-    },
-  }), [])
-
   useLayoutEffect(() => {
     syncUiSnapshot(false)
   }, [dataState, hasMoreNewer, items, scrollToMessageId, stateRevision, syncUiSnapshot, tailPaddingEnd, viewportInsetEnd, visible])
@@ -2144,7 +2079,6 @@ export function useConversationScroll({
 
   return {
     scrollRef,
-    paginationScroller,
     scrollIndicatorStore,
     readPositionReady: effectiveReadPositionReady,
     paginationEnabled: effectivePaginationEnabled,

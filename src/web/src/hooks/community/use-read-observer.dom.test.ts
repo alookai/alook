@@ -984,4 +984,62 @@ describe("useTimelineReadObserver", () => {
     } as IntersectionObserverEntry], {} as IntersectionObserver))
     expect(coordinator.submit).not.toHaveBeenCalled()
   })
+
+  it("observes a reused row when data-msg-id hydrates in place on messages updates without subtree observation", () => {
+    refState.persistent = true
+    const row = document.createElement("div")
+    const root = makeRoot([row])
+    useTestRender({ scrollRootEl: root, messages: [] })
+    expect(observers[0]!.observed.has(row)).toBe(false)
+    expect(mutationObserveCalls.every((call) => call.options?.subtree !== true)).toBe(true)
+
+    row.dataset.msgId = "message-6"
+    useTestRender({
+      scrollRootEl: root,
+      messages: [{ id: "message-6", seq: 6, authorId: "other-1", createdAt: "t6" }],
+    })
+
+    expect(observers[0]!.observed.has(row)).toBe(true)
+    expect(mutationObserveCalls.every((call) => call.options?.subtree !== true)).toBe(true)
+    trigger(observers[0]!, row)
+    expect(coordinator.submit).toHaveBeenCalledExactlyOnceWith({ lease: "timeline" }, {
+      kind: "timeline",
+      channelId: "channel-1",
+      messageId: "message-6",
+      seq: 6,
+    })
+  })
+
+  it("resamples and retires stale callbacks when data-msg-id changes in place on messages updates", () => {
+    refState.persistent = true
+    const row = makeRow("msg:client:1")
+    const root = makeRoot([row])
+    useTestRender({
+      scrollRootEl: root,
+      messages: [{ id: "msg:client:1", authorId: "other-1", createdAt: "t7" }],
+    })
+    const original = observers[0]!
+    expect(original.observed.has(row)).toBe(true)
+
+    row.dataset.msgId = "message-7"
+    useTestRender({
+      scrollRootEl: root,
+      messages: [{ id: "message-7", seq: 7, authorId: "other-1", createdAt: "t7" }],
+    })
+
+    expect(original.disconnected).toBe(true)
+    expect(observers).toHaveLength(2)
+    expect(mutationObserveCalls.every((call) => call.options?.subtree !== true)).toBe(true)
+
+    trigger(original, row)
+    expect(coordinator.submit).not.toHaveBeenCalled()
+
+    trigger(observers[1]!, row)
+    expect(coordinator.submit).toHaveBeenCalledExactlyOnceWith({ lease: "timeline" }, {
+      kind: "timeline",
+      channelId: "channel-1",
+      messageId: "message-7",
+      seq: 7,
+    })
+  })
 })

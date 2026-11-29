@@ -19,6 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { MessageContextSheet } from "@/components/community/messages/message-context-sheet"
 import { Composer, ComposerSkeleton, type SendAttachment } from "@/components/community/messages/composer"
 import { ConversationSurface } from "./conversation-surface"
+import { buildMessageListProps } from "./build-message-list-props"
 import type { FileAttachment, ImagePreview, ReplyTarget } from "@/lib/community/models/message"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import {
@@ -114,33 +115,30 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
   const readDenied = metadata.denied || metadata.denialCode === "blocked"
   const historyAllowed = !dmBlocked && metadata.canRead
 
+  const dmFeed = useDmMessages(dmId, {
+    enabled: !dmBlocked && !metadata.revoked && !metadata.denied,
+    viewerUserId: currentUser.id,
+  })
   const {
     messages: fetchedMessages,
     isLoading: messagesLoading,
-    hasMoreOlder: hasMoreMessages,
     historyStartKnown,
-    initialPositionMessageId,
     hasMoreNewer: hasMoreNewerMessages,
-    isFetchingOlder: isFetchingOlderMessages,
-    isFetchingNewer: isFetchingNewerMessages,
-    fetchOlder: fetchOlderMessages,
-    fillHistory,
-    fetchNewer: fetchNewerMessages,
-    messageNeighborhood, onReadingMessage,
     jumpToPresent,
-    presentVersion, presentRequest, olderLoadError, newerLoadError, presentPending, presentError, newBoundary, retiredNewTargetId, loadNewTarget, readNewBoundary,
+    newBoundary,
     latestSeq,
     isPending: messagesPending,
     isError: messagesError,
     isFetching: messagesFetching,
     refetch: refetchMessages,
     navigationBlocked,
-    readSnapshot, readSnapshotFetching, initialDisplayReady, preserveInitialPresentation, onUserTakeover,
-    initialLoadError, targetLoadError, retryInitialLoad, retryingInitialLoad, positionEntry, positionScope, positionDataState, targetPositionDataState, messageWindow,
-  } = useDmMessages(dmId, {
-    enabled: !dmBlocked && !metadata.revoked && !metadata.denied,
-    viewerUserId: currentUser.id,
-  })
+    readSnapshot,
+    readSnapshotFetching,
+    initialDisplayReady,
+    initialLoadError,
+    retryInitialLoad,
+    retryingInitialLoad,
+  } = dmFeed
   const sendAllowed = historyAllowed && !!peerId && !navigationBlocked
   const messages = useMemo(() => historyAllowed ? fetchedMessages : [], [fetchedMessages, historyAllowed])
 
@@ -457,21 +455,14 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
       /> : <DmHeaderSkeleton titleState={titleState === "unavailable" ? "unavailable" : "pending"} onBack={goBack} onRetryIdentity={() => { void dmsQuery.refetch({ cancelRefetch: false }) }} retryingIdentity={dmsQuery.isFetching} />}
       bodyOverride={bodyOverride}
       messageListProps={bodyOverride === undefined ? {
+        ...buildMessageListProps(dmFeed),
         onOpenContextId: openContextId,
         variant: "dm",
         channel: displayName,
         messages,
         loading: !historyAllowed || loadingOwnership.messageBodyLoading,
-        initialLoadError,
-        targetLoadError,
         retryingInitialLoad: retryingInitialLoad || messagesFetching,
-        onRetryInitialLoad: retryInitialLoad,
         newDividerBefore,
-        newBoundary,
-        latestSeq,
-        retiredNewTargetId,
-        onLoadNewTarget: loadNewTarget,
-        onReadNewBoundary: readNewBoundary,
         onOpenThread: ignoreDmThread,
         onToggleReaction: dmBlocked ? undefined : messageActions.onToggleReaction,
         onReact: dmBlocked ? undefined : messageActions.onReact,
@@ -487,35 +478,8 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
         resolveUserName,
         onScrollRoot: setScrollRootEl,
         viewerUserId: currentUser.id,
-        initialScrollReady: initialDisplayReady,
-        preserveInitialPresentation,
-        onUserTakeover,
-        hasMore: hasMoreMessages,
-        historyStartKnown,
-        initialPositionMessageId,
-        positionEntry,
-        positionScope,
-        positionDataState,
-        targetPositionDataState,
-        messageWindow,
-        messageNeighborhood,
-        onReadingMessage,
         active: routeCommitted,
         positioningActive: true,
-        isFetching: messagesFetching,
-        isFetchingOlder: isFetchingOlderMessages,
-        onLoadOlder: fetchOlderMessages,
-        onFillHistory: fillHistory,
-        hasMoreNewer: hasMoreNewerMessages,
-        isFetchingNewer: isFetchingNewerMessages,
-        onLoadNewer: fetchNewerMessages,
-        onJumpToPresent: jumpToPresent,
-        presentVersion,
-        presentRequest,
-        olderLoadError,
-        newerLoadError,
-        presentPending,
-        presentError,
         localSubmitVersion,
         unreadCount,
         typingScope,

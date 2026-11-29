@@ -3,6 +3,11 @@
 import { useAtom, useCreateAtom, type Atom } from "@tanstack/react-store";
 import { createContext, useCallback, useContext, useMemo, type HTMLAttributes, type ReactNode } from "react"
 import { CONVERSATION_TAIL_SPACE_PX } from "@/lib/community/conversation-layout"
+import {
+  COMPOSER_ACCESSORY_SLOT,
+  CONVERSATION_FOOTER_SLOT,
+  SELECTION_FOOTER_SLOT,
+} from "@/lib/community/conversation-dom-contract"
 import { useNativeKeyboard } from "@/hooks/use-native-keyboard"
 import { useConversationPresentation } from "@/contexts/view-activity"
 
@@ -79,7 +84,7 @@ export function ConversationFooterShell({
   return (
     <div
       {...props}
-      data-slot="community-conversation-footer"
+      data-slot={CONVERSATION_FOOTER_SLOT}
       data-selection-active={selectionActive ? "true" : "false"}
       data-alook-kb-gpu-layer={overlayGpuKeyboard ? "true" : undefined}
       className={`relative z-20 shrink-0${overlayGpuKeyboard ? " alook-kb-gpu-layer" : ""}${className ? ` ${className}` : ""}`}
@@ -92,7 +97,7 @@ export function ConversationFooterShell({
     >
       <div
         ref={bindAccessoryTarget}
-        data-slot="community-composer-accessory-slot"
+        data-slot={COMPOSER_ACCESSORY_SLOT}
         style={{ height: CONVERSATION_TAIL_SPACE_PX }}
         className={`pointer-events-none absolute inset-x-0 bottom-full z-20 items-center pl-(--community-composer-inline-start) pr-(--community-composer-inline-end) ${selectionActive ? "hidden" : "flex"}`}
       />
@@ -105,7 +110,7 @@ export function ConversationFooterShell({
       </div>
       <div
         ref={bindFooterTarget}
-        data-slot="community-selection-footer-slot"
+        data-slot={SELECTION_FOOTER_SLOT}
         className={selectionActive
           ? "relative h-15"
           : "hidden"}
