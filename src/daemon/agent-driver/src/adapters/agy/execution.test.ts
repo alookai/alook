@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   agyStateHome,
   isAgyVersionAtLeast,
+  MIN_AGY_VERSION,
   NativeExecutionReader,
   NativeSessionActivityReader,
   openNativeExecutionDatabase,
@@ -12,6 +13,7 @@ import {
   parseNativeExecution,
   queryExecutionRows,
   resolveAgyUsageProfile,
+  resolveAlookClientInfo,
 } from "./execution.js";
 
 const roots: string[] = [];
@@ -156,8 +158,12 @@ describe("agy native session activity", () => {
     expect(isAgyVersionAtLeast("2.0.0", [1, 5, 16], 2)).toBe(false);
     expect(isAgyVersionAtLeast("unknown", [1, 5, 16], 2)).toBe(false);
 
-    expect(resolveAgyUsageProfile("1.4.11")).toBeUndefined();
-    expect(resolveAgyUsageProfile("1.4.12")).toEqual({ inputIncludesCache: true, outputIncludesReasoning: false });
+    expect(MIN_AGY_VERSION).toEqual([1, 5, 1]);
+    expect(resolveAlookClientInfo()).toMatchObject({ name: "alook-agent-driver", title: "Alook", version: expect.stringMatching(/^\d+\.\d+/) });
+
+    expect(resolveAgyUsageProfile("1.4.12")).toBeUndefined();
+    expect(resolveAgyUsageProfile("1.5.0")).toBeUndefined();
+    expect(resolveAgyUsageProfile("1.5.1")).toEqual({ inputIncludesCache: true, outputIncludesReasoning: false });
     expect(resolveAgyUsageProfile("1.5.8")).toEqual({ inputIncludesCache: true, outputIncludesReasoning: false });
     expect(resolveAgyUsageProfile("1.5.9")).toEqual({ inputIncludesCache: false, outputIncludesReasoning: true });
     expect(resolveAgyUsageProfile("1.5.18")).toEqual({ inputIncludesCache: false, outputIncludesReasoning: true });

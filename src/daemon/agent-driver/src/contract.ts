@@ -2,7 +2,7 @@ export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonObject | readonly JsonValue[];
 export type JsonObject = { readonly [key: string]: JsonValue };
 
-export type BuiltinBackendId = "claude" | "codex" | "codex-app" | "codex-cli" | "cursor" | "grok" | "opencode" | "pi" | "antigravity" | "agy" | "qoder" | "copilot" | "cursor-sdk" | "pi-durable";
+export type BuiltinBackendId = "claude" | "codex" | "codex-app" | "codex-cli" | "cursor" | "grok" | "opencode" | "pi" | "agy" | "qoder" | "copilot" | "cursor-sdk" | "pi-durable";
 export type ReasoningEffort =
   | "minimal"
   | "low"
@@ -78,10 +78,9 @@ export interface ModelBackendConfig extends BaseBackendConfig {
   readonly model: ModelSelection;
 }
 
-export interface AntigravityConfig extends ModelBackendConfig {
+export interface AgyConfig extends ModelBackendConfig {
   readonly reasoningEffort?: ReasoningEffort;
 }
-export type AgyConfig = AntigravityConfig;
 export type CursorConfig = ModelBackendConfig;
 export interface GrokConfig extends ModelBackendConfig {
   readonly reasoningEffort?: ReasoningEffort;
@@ -132,7 +131,6 @@ export type FixedCapabilities<
   readonly interrupt: true;
 };
 
-export type AntigravityCapabilities = FixedCapabilities<false, true, false, false, true, "next_turn_queue", "persistent">;
 export type AgyCapabilities = FixedCapabilities<false, true, false, false, true, "steer", "persistent">;
 export type ClaudeCapabilities = FixedCapabilities<true, true, true, true, true, "steer", "persistent">;
 export type CodexCapabilities = FixedCapabilities<false, true, true, false, true, "steer", "persistent">;
@@ -162,7 +160,6 @@ export interface BuiltinBackendSpecs {
   readonly copilot: BackendTypeSpec<CopilotConfig, CopilotCapabilities, {}, never>;
   readonly "cursor-sdk": BackendTypeSpec<CursorSdkConfig, CursorSdkCapabilities, {}, never>;
   readonly "pi-durable": BackendTypeSpec<PiDurableConfig, PiDurableCapabilities, {}, never>;
-  readonly antigravity: BackendTypeSpec<AntigravityConfig, AntigravityCapabilities, {}, never>;
   readonly agy: BackendTypeSpec<AgyConfig, AgyCapabilities, {}, never>;
   readonly claude: BackendTypeSpec<ClaudeConfig, ClaudeCapabilities, {}, never>;
   readonly codex: BackendTypeSpec<CodexConfig, CodexCapabilities, {}, never>;

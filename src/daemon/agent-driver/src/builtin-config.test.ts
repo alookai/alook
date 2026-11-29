@@ -51,22 +51,23 @@ describe("builtin config boundary", () => {
     });
   });
 
-  it("rejects unknown runtime ids", () => {
+  it("rejects unknown and retired runtime ids", () => {
     expect(() => toBuiltinBackendSelection(config("unknown"))).toThrow("Unknown runtime: unknown");
+    expect(() => toBuiltinBackendSelection(config("antigravity"))).toThrow("Unknown runtime: antigravity");
   });
 
   it.each([{ kind: "default" } as const, { kind: "named", name: "gemini-3.8-flash-high" } as const])(
-    "forwards Antigravity native model, effort and launch fields for %j",
+    "forwards AGY native model, effort and launch fields for %j",
     (model) => {
-      expect(toBuiltinBackendSelection(config("antigravity", {
+      expect(toBuiltinBackendSelection(config("agy", {
         model,
-        command: "native-acp",
+        command: "native-agy",
         envVars: { GEMINI_HOME: "native-home" },
         reasoningEffort: "low",
         provider: { kind: "custom", apiUrl: "https://example.invalid", apiKey: "foreign-provider" },
       }))).toEqual({
-        backend: "antigravity",
-        config: { model, command: "native-acp", environment: { GEMINI_HOME: "native-home" }, reasoningEffort: "low" },
+        backend: "agy",
+        config: { model, command: "native-agy", environment: { GEMINI_HOME: "native-home" }, reasoningEffort: "low" },
       });
     },
   );

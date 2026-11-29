@@ -33,7 +33,7 @@ function finish(reason) {
   const idx = db.prepare("SELECT count(*) n FROM executor_metadata").get().n;
   const executionId = "packed-" + idx;
   const data = Buffer.concat([
-    Buffer.from([8, reason, 74, executionId.length]), Buffer.from(executionId),
+    Buffer.from([8, reason, 24, idx + 1, 74, executionId.length]), Buffer.from(executionId),
     ...(reason === 1 ? [Buffer.from([98, 7]), Buffer.from("private")] : [])
   ]);
   db.prepare("INSERT INTO executor_metadata VALUES(?,?)").run(idx, data);
@@ -46,7 +46,7 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
   const message = JSON.parse(line);
   if (message.method === "initialize") result(message.id, {
     protocolVersion: 1,
-    agentInfo: { name: "Antigravity ACP Server", version: "1.4.12" },
+    agentInfo: { name: "Antigravity ACP Server", version: "1.5.17" },
     agentCapabilities: {
       loadSession: true, sessionCapabilities: { resume: {}, list: {} },
       _meta: { antigravity: { systemPrompt: { append: true } } }

@@ -1,16 +1,16 @@
 import { z } from "zod";
 
 export const DAILY_TOKEN_USAGE_WINDOW_DAYS = 30;
-export const PROVIDER_QUOTA_BACKENDS = ["claude", "codex", "codex-app", "codex-cli", "grok", "antigravity", "cursor", "cursor-sdk", "copilot", "qoder", "agy"] as const;
+export const PROVIDER_QUOTA_BACKENDS = ["claude", "codex", "codex-app", "codex-cli", "grok", "cursor", "cursor-sdk", "copilot", "qoder"] as const;
 export const ProviderQuotaBackendSchema = z.enum(PROVIDER_QUOTA_BACKENDS);
 export type ProviderQuotaBackend = z.infer<typeof ProviderQuotaBackendSchema>;
 export type TelemetryCapability = "supported" | "unsupported" | "unknown";
 
 const tokenUsageBackends: ReadonlySet<string> = new Set([
-  "claude", "codex", "codex-app", "codex-cli", "grok", "opencode", "pi", "antigravity", "agy", "qoder", "copilot", "cursor-sdk", "pi-durable",
+  "claude", "codex", "codex-app", "codex-cli", "grok", "opencode", "pi", "agy", "qoder", "copilot", "cursor-sdk", "pi-durable",
 ]);
 const quotaUnsupportedBackends: ReadonlySet<string> = new Set([
-  "opencode", "pi", "pi-durable",
+  "opencode", "pi", "pi-durable", "agy", "antigravity",
 ]);
 
 export function isProviderQuotaBackend(backendId: string | null | undefined): backendId is ProviderQuotaBackend {

@@ -53,17 +53,17 @@ describe("packed @alook/agent-driver", () => {
       shell: process.platform === "win32",
     });
     writeFileSync(join(root, "usage.ts"), `
-import { createAgentDriverSdk, type AntigravityConfig, type AntigravityCapabilities } from "@alook/agent-driver";
+import { createAgentDriverSdk, type AgyConfig, type AgyCapabilities } from "@alook/agent-driver";
 
 const sdk = createAgentDriverSdk();
-const antigravityConfig: AntigravityConfig = { model: { kind: "default" } };
-const persistent = (value: AntigravityCapabilities): "persistent" => value.sessionLifetime;
-const queued = (value: AntigravityCapabilities): "next_turn_queue" => value.midTurnDelivery;
-const openAntigravity = () => sdk.open({
-  backend: "antigravity", config: antigravityConfig,
-  launch: { workingDirectory: ".", instructions: { format: "markdown", content: "" }, launchId: "antigravity-consumer" },
+const agyConfig: AgyConfig = { model: { kind: "default" } };
+const persistent = (value: AgyCapabilities): "persistent" => value.sessionLifetime;
+const steered = (value: AgyCapabilities): "steer" => value.midTurnDelivery;
+const openAgy = () => sdk.open({
+  backend: "agy", config: agyConfig,
+  launch: { workingDirectory: ".", instructions: { format: "markdown", content: "" }, launchId: "agy-consumer" },
 });
-void { persistent, queued, openAntigravity };
+void { persistent, steered, openAgy };
 const opened = await sdk.open({
   backend: "codex",
   launch: {

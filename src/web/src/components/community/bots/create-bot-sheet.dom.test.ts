@@ -411,7 +411,7 @@ describe("CreateBotSheet — auto-select defaults", () => {
     expect(modelFieldRenders.at(-1)?.runtime?.reasoning).toEqual(catalog("a-model"))
   })
 
-  it("creates Antigravity with exact native model/effort and keeps Default null", async () => {
+  it("creates AGY with exact native model/effort and keeps Default null", async () => {
     const reasoning: RuntimeReasoningCatalog = {
       updateMode: "live_next_turn",
       defaultModelId: "gemini-3.1-pro-high",
@@ -420,10 +420,10 @@ describe("CreateBotSheet — auto-select defaults", () => {
     }
     useMachinesMock.mockReturnValue({ machines: [machine({
       id: "mac", daemonVersion: "0.1.43",
-      availableRuntimes: [{ id: "antigravity", status: "healthy", reasoning }],
+      availableRuntimes: [{ id: "agy", status: "healthy", reasoning }],
     })] })
     const renderer = render()
-    expect(modelFieldRenders.at(-1)?.runtime).toEqual({ id: "antigravity", unhealthy: false, reasoning })
+    expect(modelFieldRenders.at(-1)?.runtime).toEqual({ id: "agy", unhealthy: false, reasoning })
     expect(modelFieldRenders.at(-1)?.value).toBeNull()
     fireEvent.click(renderer.getByTestId("set-model"))
     fireEvent.click(renderer.getByTestId("set-reasoning-effort"))
@@ -432,13 +432,13 @@ describe("CreateBotSheet — auto-select defaults", () => {
       await Promise.resolve()
     })
     expect(createMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
-      machineId: "mac", runtime: "antigravity", model: "gemini-3.1-pro-high", reasoningEffort: "high",
+      machineId: "mac", runtime: "agy", model: "gemini-3.1-pro-high", reasoningEffort: "high",
     }))
   })
 
-  it.each(["antigravity", "agy"])("creates %s Default without inventing a catalog or effort override", async (runtime) => {
+  it("creates agy Default without inventing a catalog or effort override and hides retired antigravity", async () => {
     useMachinesMock.mockReturnValue({ machines: [machine({
-      id: "mac", availableRuntimes: [{ id: runtime, status: "healthy" }],
+      id: "mac", availableRuntimes: [{ id: "antigravity", status: "healthy" }, { id: "agy", status: "healthy" }],
     })] })
     const renderer = render()
     await act(async () => {
@@ -446,7 +446,7 @@ describe("CreateBotSheet — auto-select defaults", () => {
       await Promise.resolve()
     })
     expect(createMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
-      machineId: "mac", runtime, model: null, reasoningEffort: null,
+      machineId: "mac", runtime: "agy", model: null, reasoningEffort: null,
     }))
   })
 

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { ProviderQuotaObservation, QuotaLimit } from "../../contract.js";
 import { asRecord } from "../../internal/utils.js";
 import { quotaDate, quotaJson, quotaLabel, quotaObservation, quotaPercent, QuotaReadError, quotaSource, type QuotaReadOptions } from "../../internal/quota-reader.js";
-import { readLocalCommand } from "../antigravity/local-data.js";
+import { readLocalCommand } from "../../internal/local-data.js";
 
 export function parseCursorQuota(plan: unknown, period: unknown, sourceEpoch: string): ProviderQuotaObservation {
   const info = asRecord(plan);

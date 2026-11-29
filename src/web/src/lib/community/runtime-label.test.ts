@@ -7,8 +7,9 @@ describe("Codex source choices", () => {
     expect(visibleRuntimes(runtimes).map(({ id }) => runtimeLabel(id))).toEqual(["Codex App", "Codex CLI", "Claude"])
   })
   it("never offers the legacy alias for new bots, including older daemon reports", () => {
-    expect(visibleRuntimes([{ id: "codex" }])).toEqual([])
+    expect(visibleRuntimes([{ id: "codex" }, { id: "antigravity" }])).toEqual([])
     expect(visibleRuntimes(runtimes, "codex")).toEqual(runtimes)
+    expect(visibleRuntimes([{ id: "antigravity" }, { id: "agy" }], "antigravity")).toEqual([{ id: "antigravity" }, { id: "agy" }])
     expect(runtimeLabel("codex")).toBe("Codex (automatic)")
   })
   it("normalizes known backend display names with consistent capitalization", () => {

@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 type Row = { idx: number; data: string; has_children: number };
 type Database = { prepare(sql: string): { all(...params: unknown[]): unknown[] }; close(): void };
@@ -20,7 +22,32 @@ export type NativeChildConversationProgress = {
   readonly lastModifiedTime: string;
 };
 
+export const MIN_AGY_VERSION: AgySemver = [1, 5, 1];
 const MAX_CHILD_PROGRESS_ROWS = 64;
+
+let cachedClientInfo: { readonly name: string; readonly title: string; readonly version: string } | undefined;
+
+export function resolveAlookClientInfo(): { readonly name: string; readonly title: string; readonly version: string } {
+  if (cachedClientInfo) return cachedClientInfo;
+  let version = "1";
+  try {
+    let dir = dirname(fileURLToPath(import.meta.url));
+    for (let depth = 0; depth < 5; depth += 1) {
+      try {
+        const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { name?: unknown; version?: unknown };
+        if (typeof pkg.name === "string" && pkg.name.startsWith("@alook/") && typeof pkg.version === "string" && pkg.version.trim()) {
+          version = pkg.version.trim();
+          break;
+        }
+      } catch {}
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  } catch {}
+  cachedClientInfo = { name: "alook-agent-driver", title: "Alook", version };
+  return cachedClientInfo;
+}
 
 export function parseAgyVersion(version: string): AgySemver | null {
   const match = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.-]+)?$/.exec(version.trim());
@@ -58,7 +85,7 @@ export function resolveAgyUsageProfile(version: string): AgyUsageProfile | undef
   if (compareSemver(parsed, [1, 5, 9]) >= 0) {
     return { inputIncludesCache: false, outputIncludesReasoning: true };
   }
-  if (compareSemver(parsed, [1, 4, 12]) >= 0) {
+  if (compareSemver(parsed, MIN_AGY_VERSION) >= 0) {
     return { inputIncludesCache: true, outputIncludesReasoning: false };
   }
   return undefined;

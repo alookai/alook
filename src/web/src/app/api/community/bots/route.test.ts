@@ -446,7 +446,7 @@ describe("GET /api/community/bots — heatmap activity", () => {
       bot_claude: "supported",
       bot_codex: "supported",
       bot_cursor: "unsupported",
-      bot_antigravity: "supported",
+      bot_antigravity: "unknown",
       bot_agy: "supported",
       bot_grok: "supported",
       bot_opencode: "supported",

@@ -400,7 +400,7 @@ describe("WebSocketDurableObject", () => {
             providerQuotas: [{
               agentBackendId: "codex",
               observation: { status: "error", sourceEpoch: "Q".repeat(22), code: "network", retryable: true },
-            }, availableQuota("antigravity", "A".repeat(22), 40)],
+            }, availableQuota("cursor", "A".repeat(22), 40)],
           }))
 
           expect(mockUpsertMachineByMachineId).toHaveBeenCalledOnce()
@@ -425,7 +425,7 @@ describe("WebSocketDurableObject", () => {
             capabilities: ["control-heartbeat-v1"],
             runningAgents: [],
             providerQuotas: [availableQuota("codex", "B".repeat(22), 50), {
-              agentBackendId: "antigravity", observation: { status: "error" },
+              agentBackendId: "cursor", observation: { status: "error" },
             }],
           }))
           expect(mockUpsertMachineByMachineId).toHaveBeenCalledTimes(2)
@@ -457,7 +457,7 @@ describe("WebSocketDurableObject", () => {
             availableQuota("claude", "C".repeat(22), 10),
             availableQuota("codex", "D".repeat(22), 20),
             availableQuota("grok", "G".repeat(22), 30),
-            availableQuota("antigravity", "A".repeat(22), 40),
+            availableQuota("cursor", "A".repeat(22), 40),
           ]
           const expectedRows = structuredClone(providerQuotas).toSorted((a, b) => a.agentBackendId.localeCompare(b.agentBackendId))
             .map(({ agentBackendId, observation }) => ({
@@ -469,7 +469,7 @@ describe("WebSocketDurableObject", () => {
 
           await durable.webSocketMessage(ws as WebSocket, JSON.stringify({
             type: "ready",
-            runtimeReport: [{ id: "claude" }, { id: "codex" }, { id: "grok" }, { id: "antigravity" }],
+            runtimeReport: [{ id: "claude" }, { id: "codex" }, { id: "grok" }, { id: "cursor" }],
             capabilities: ["control-heartbeat-v1"], runningAgents: [], providerQuotas,
           }))
 
@@ -479,6 +479,49 @@ describe("WebSocketDurableObject", () => {
           expect(storage.setAlarm).toHaveBeenCalled()
           expect(ws.close).not.toHaveBeenCalled()
           expect(quotaRows(sqlite)).toEqual(expectedRows)
+        } finally {
+          sqlite.close()
+        }
+      })
+
+      it("ignores unsupported legacy agy/antigravity quotas from older daemons without dropping valid peer quotas", async () => {
+        const { durable, store, env } = createDO()
+        const sqlite = quotaSqlite(env.DB)
+        try {
+          store.set("community-machine-identity", {
+            userId: "u_1", machineId: "cm_1", credentialHash: "0".repeat(64),
+          })
+          mockUpsertMachineByMachineId.mockResolvedValue({
+            machine: { id: "cm_1", status: "online" },
+            priorAvailableRuntimes: [], priorStatus: "offline",
+          })
+          const ws = createMockWebSocket()
+          ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
+          const claudeQuota = availableQuota("claude", "C".repeat(22), 25)
+          await durable.webSocketMessage(ws as WebSocket, JSON.stringify({
+            type: "ready",
+            runtimeReport: [{ id: "claude" }, { id: "agy" }, { id: "antigravity" }],
+            capabilities: ["control-heartbeat-v1"],
+            runningAgents: [],
+            providerQuotas: [
+              claudeQuota,
+              { agentBackendId: "agy", observation: claudeQuota.observation },
+              { agentBackendId: "antigravity", observation: { status: "error", sourceEpoch: "A".repeat(22), code: "unavailable", retryable: false } },
+            ],
+          }))
+          expect(quotaRows(sqlite)).toEqual([{
+            machine_id: "cm_1",
+            agent_backend_id: "claude",
+            source_epoch: claudeQuota.observation.sourceEpoch,
+            status: "available",
+            plan_name: claudeQuota.observation.planName,
+            fresh_for_seconds: claudeQuota.observation.freshForSeconds,
+            limits: claudeQuota.observation.limits,
+            error_code: null,
+            retryable: null,
+            observed_at: expect.any(String),
+            updated_at: expect.any(String),
+          }])
         } finally {
           sqlite.close()
         }

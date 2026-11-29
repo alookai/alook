@@ -230,31 +230,31 @@ describe("MachineQuotaSummary", () => {
   })
 
   it("formats multi-decimal provider telemetry to at most one decimal place in summary and popover", () => {
-    const agyWeekly = limit({
-      limitId: "agy-weekly",
-      productId: "antigravity",
-      productName: "Antigravity",
+    const cursorWeekly = limit({
+      limitId: "cursor-weekly",
+      productId: "cursor",
+      productName: "Cursor",
       window: { kind: "provider_defined", id: "weekly", displayName: "Weekly Limit Remaining" },
       usedPercent: 8.102625608444,
     })
-    const agyFiveHour = limit({
-      limitId: "agy-five-hour",
-      productId: "antigravity",
-      productName: "Antigravity",
+    const cursorFiveHour = limit({
+      limitId: "cursor-five-hour",
+      productId: "cursor",
+      productName: "Cursor",
       window: { kind: "provider_defined", id: "five_hour", displayName: "Five Hour Limit Remaining" },
       usedPercent: 28.828197717667,
     })
-    const agyFull = limit({
-      limitId: "agy-secondary",
-      productId: "antigravity",
-      productName: "Antigravity",
+    const cursorFull = limit({
+      limitId: "cursor-secondary",
+      productId: "cursor",
+      productName: "Cursor",
       window: { kind: "provider_defined", id: "weekly-2", displayName: "Weekly Limit Remaining" },
       usedPercent: 0,
     })
-    const renderer = render([quotaEntry([agyWeekly, agyFiveHour, agyFull], "available", "agy")])
+    const renderer = render([quotaEntry([cursorWeekly, cursorFiveHour, cursorFull], "available", "cursor")])
     const trigger = renderer.getByTestId("community-machine-quota-m1")
     expect(text(trigger)).toBe("71.2%")
-    expect(trigger).toHaveAttribute("aria-label", "Quota details: Agy 71.2% left. 3 limits")
+    expect(trigger).toHaveAttribute("aria-label", "Quota details: Cursor 71.2% left. 3 limits")
     fireEvent.click(trigger)
     const detail = renderer.getByTestId("community-machine-quota-detail-m1")
     expect(text(detail)).toContain("91.9% left")
@@ -264,29 +264,44 @@ describe("MachineQuotaSummary", () => {
     expect(text(detail)).not.toContain("71.171")
   })
 
+  it("never renders stored limits when a backend capability is unsupported", () => {
+    const unsupportedAgy: MachineBackendQuota = {
+      ...quotaEntry([limit({ usedPercent: 40 })], "available", "agy"),
+      capability: "unsupported",
+    }
+    const renderer = render([unsupportedAgy])
+    const trigger = renderer.getByTestId("community-machine-quota-m1")
+    expect(text(trigger)).toBe("")
+    expect(trigger).toHaveAttribute("aria-label", "Quota details: Agy. Quota not supported")
+    fireEvent.click(trigger)
+    const detail = renderer.getByTestId("community-machine-quota-detail-m1")
+    expect(text(detail.querySelector('[data-quota-backend="agy"]')!)).toBe("AgyNot supported")
+    expect(text(detail)).not.toContain("%")
+  })
+
   it("exposes unavailable backend details alongside pending peers without inventing limits", () => {
     const pending = { ...quotaEntry([]), snapshot: { status: "pending" as const } }
     const unavailable = {
-      ...quotaEntry([], "available", "antigravity"),
+      ...quotaEntry([], "available", "cursor"),
       snapshot: { status: "error" as const, code: "unavailable" as const },
     }
     const renderer = render([pending, unavailable])
     const trigger = renderer.getByTestId("community-machine-quota-m1")
     expect(text(trigger)).toBe("")
-    expect(trigger).toHaveAttribute("aria-label", "Quota details: Codex (automatic), Antigravity. Quota pending")
+    expect(trigger).toHaveAttribute("aria-label", "Quota details: Codex (automatic), Cursor. Quota pending")
     expect(trigger).toHaveAttribute("aria-expanded", "false")
     fireEvent.click(trigger)
     const detail = renderer.getByTestId("community-machine-quota-detail-m1")
-    expect(text(detail.querySelector('[data-quota-backend="antigravity"]')!)).toBe("AntigravityUnavailable")
+    expect(text(detail.querySelector('[data-quota-backend="cursor"]')!)).toBe("CursorUnavailable")
     expect(text(detail.querySelector('[data-quota-backend="codex"]')!)).toBe("Codex (automatic)Pending")
     expect(text(detail)).not.toMatch(/%|Resets|Updated/)
   })
 
   it("keeps an available backend with no reported limits visible in details", () => {
-    const renderer = render([quotaEntry([], "available", "antigravity")])
+    const renderer = render([quotaEntry([], "available", "cursor")])
     fireEvent.click(renderer.getByTestId("community-machine-quota-m1"))
     const detail = renderer.getByTestId("community-machine-quota-detail-m1")
-    expect(text(detail)).toContain("Antigravity")
+    expect(text(detail)).toContain("Cursor")
     expect(text(detail)).toContain("Unavailable")
     expect(text(detail)).not.toContain("%")
   })

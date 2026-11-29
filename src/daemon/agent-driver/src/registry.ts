@@ -7,7 +7,6 @@ import type {
   ConfigOf,
 } from "./contract.js";
 import { AgyDriver } from "./adapters/agy/index.js";
-import { AntigravityDriver } from "./adapters/antigravity/index.js";
 import { ClaudeDriver } from "./adapters/claude/index.js";
 import { CodexDriver } from "./adapters/codex/index.js";
 import { CursorDriver } from "./adapters/cursor/index.js";
@@ -190,7 +189,7 @@ export function assertAdapterCompatibility(
   }
 }
 
-export const BUILTIN_BACKEND_IDS = ["claude", "codex", "codex-app", "codex-cli", "cursor", "grok", "opencode", "pi", "antigravity", "agy", "qoder", "copilot", "cursor-sdk", "pi-durable"] as const;
+export const BUILTIN_BACKEND_IDS = ["claude", "codex", "codex-app", "codex-cli", "cursor", "grok", "opencode", "pi", "agy", "qoder", "copilot", "cursor-sdk", "pi-durable"] as const;
 
 const codexCapabilities = {
   modelSelection: "launchable", providerConfiguration: false, reasoningEffort: true, fastMode: true,
@@ -217,10 +216,6 @@ const capabilities = {
   agy: {
     modelSelection: "launchable", providerConfiguration: false, reasoningEffort: true, fastMode: false,
     disallowedTools: false, commandOverride: true, resume: "by_id", sessionLifetime: "persistent", midTurnDelivery: "steer", interrupt: true,
-  },
-  antigravity: {
-    modelSelection: "launchable", providerConfiguration: false, reasoningEffort: true, fastMode: false,
-    disallowedTools: false, commandOverride: true, resume: "by_id", sessionLifetime: "persistent", midTurnDelivery: "next_turn_queue", interrupt: true,
   },
   claude: {
     modelSelection: "launchable", providerConfiguration: true, reasoningEffort: true, fastMode: true,
@@ -257,7 +252,6 @@ export function createBuiltinAgentDriverRegistry(): AgentDriverRegistry<BuiltinB
     { id: "grok", contractVersion: 2, capabilities: capabilities.grok, createAdapter: () => new GrokDriver() },
     { id: "opencode", contractVersion: 2, capabilities: capabilities.opencode, createAdapter: () => new OpenCodeDriver() },
     { id: "pi", contractVersion: 2, capabilities: capabilities.pi, createAdapter: () => new PiDriver() },
-    { id: "antigravity", contractVersion: 2, capabilities: capabilities.antigravity, createAdapter: () => new AntigravityDriver() },
     { id: "agy", contractVersion: 2, capabilities: capabilities.agy, createAdapter: () => new AgyDriver() },
     { id: "qoder", contractVersion: 2, capabilities: capabilities.qoder, createAdapter: () => new OptionalSdkDriver("qoder", "@qoder-ai/qoder-agent-sdk", qoderWorker, undefined, { kind: "native" }) },
     { id: "copilot", contractVersion: 2, capabilities: capabilities.copilot, createAdapter: () => new OptionalSdkDriver("copilot", "@github/copilot-sdk", copilotWorker, undefined, { kind: "native" }) },

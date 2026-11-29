@@ -7,7 +7,7 @@ export type {
   InputReference, InputReturnEvidence, ExecutionOutcome, EventAttribution, SessionActivityObservation, SessionAcquisition, RuntimeConfigurationObservation, ModelObservation,
   JsonPrimitive, JsonValue, JsonObject, BuiltinBackendId, ReasoningEffort, RuntimeReasoningCatalog,
   RuntimeSettingsUpdate, RuntimeSettingsUpdateResult, ModelSelection, DefaultProvider,
-  AntigravityConfig, AntigravityCapabilities, AgyConfig, AgyCapabilities, ClaudeProvider, PiProvider, BaseBackendConfig, ClaudeConfig, CodexConfig, ModelBackendConfig, CursorConfig,
+  AgyConfig, AgyCapabilities, ClaudeProvider, PiProvider, BaseBackendConfig, ClaudeConfig, CodexConfig, ModelBackendConfig, CursorConfig,
   GrokConfig, OpenCodeConfig, PiConfig, BackendCapabilities, ClaudeCapabilities, CodexCapabilities, CursorCapabilities,
   QoderConfig, CopilotConfig, CursorSdkConfig, PiDurableConfig, QoderCapabilities, CopilotCapabilities, CursorSdkCapabilities, PiDurableCapabilities,
   GrokCapabilities, OpenCodeCapabilities, PiCapabilities, BackendExtensionSpec, BackendTypeSpec, BuiltinBackendSpecs, BackendId,

@@ -26,9 +26,11 @@ import type { InputReference, RuntimeSettingsUpdate, RuntimeSettingsUpdateResult
 import {
   agyStateHome,
   isAgyVersionAtLeast,
+  MIN_AGY_VERSION,
   NativeExecutionReader,
   NativeSessionActivityReader,
   resolveAgyUsageProfile,
+  resolveAlookClientInfo,
   type NativeChildConversationProgress,
 } from "./execution.js";
 
@@ -343,7 +345,7 @@ export class AgyAcpLane implements RuntimeLane {
         fs: { readTextFile: false, writeTextFile: false },
         terminal: false,
       },
-      clientInfo: { name: "alook-agent-driver", version: "1" },
+      clientInfo: resolveAlookClientInfo(),
     }));
     if (initialize?.protocolVersion !== ACP_PROTOCOL_VERSION) {
       throw new AgyAcpIncompatibleError("Installed Agy ACP does not support protocol version 1");
@@ -357,8 +359,13 @@ export class AgyAcpLane implements RuntimeLane {
       throw new AgyAcpIncompatibleError("Expected the native Antigravity CLI ACP server");
     }
     const version = record(initialize.agentInfo)?.version;
-    this.nativeVersion = typeof version === "string" ? version : "";
-    this.usageProfile = typeof version === "string" ? resolveAgyUsageProfile(version) : undefined;
+    if (typeof version !== "string" || !isAgyVersionAtLeast(version, MIN_AGY_VERSION)) {
+      throw new AgyAcpIncompatibleError(
+        `Antigravity CLI >= 1.5.1 is required (found ${typeof version === "string" && version.trim() ? version.trim() : "unknown"}). Please upgrade agy.`,
+      );
+    }
+    this.nativeVersion = version;
+    this.usageProfile = resolveAgyUsageProfile(version);
     if (!record(record(initialize.agentCapabilities)?.sessionCapabilities)?.resume) {
       throw new AgyAcpIncompatibleError("Antigravity CLI ACP does not support native session resume");
     }
@@ -891,10 +898,14 @@ export class AgyAcpLane implements RuntimeLane {
       && typeof option.optionId === "string"
       && option.optionId.trim().length > 0
     ));
-    if (!this.ready || this.currentPromptRequestId === null || !sameSession || !allowOnce) {
+    if (!this.ready || this.requestedStopReason || this.processTerminal || !sameSession || !allowOnce) {
       this.write({ jsonrpc: "2.0", id, result: { outcome: { outcome: "cancelled" } } });
-      this.diagnostic("error", "Agy ACP permission request was not allowed for the active prompt");
+      this.diagnostic("error", "Agy ACP permission request was not allowed for the active session");
       return;
+    }
+    if (this.currentPromptRequestId === null) {
+      this.unownedContent = true;
+      this.observeOutsideWork();
     }
     this.write({
       jsonrpc: "2.0",

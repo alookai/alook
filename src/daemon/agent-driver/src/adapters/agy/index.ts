@@ -25,9 +25,14 @@ export class AgyDriver implements BackendAdapter<"agy"> {
     const { spawnEnv } = await prepareCliTransport(ctx);
     const spec = agySpawnSpec(resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig).command);
     const stateHome = agyStateHome(spawnEnv, ctx.workingDirectory);
-    const args = ["acp", "--dangerously-skip-permissions", "--process-per-session",
-      "--gemini-dir", stateHome,
-    ];
-    return { stateHome, process: spawnAgentProcess(spec.command, args, { cwd: ctx.workingDirectory, env: spawnEnv, shell: spec.shell }) };
+    const args = ["acp", "--process-per-session", "--gemini-dir", stateHome];
+    return {
+      stateHome,
+      process: spawnAgentProcess(spec.command, args, {
+        cwd: ctx.workingDirectory,
+        env: { ...spawnEnv, AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
+        shell: spec.shell,
+      }),
+    };
   }
 }

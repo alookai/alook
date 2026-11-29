@@ -35,7 +35,7 @@ describe("readBuiltinProviderQuota", () => {
   })
 
   it("returns unsupported for custom Claude providers and non-quota backends", async () => {
-    for (const backend of [undefined, "opencode", "toString", "__proto__"]) {
+    for (const backend of [undefined, "opencode", "agy", "antigravity", "toString", "__proto__"]) {
       expect(supportsBuiltinQuotaPolling(backend)).toBe(false);
     }
     const readCredentialsFile = vi.fn(async () => "")
@@ -45,6 +45,7 @@ describe("readBuiltinProviderQuota", () => {
       readCredentialsFile,
     })).resolves.toBeNull()
     await expect(readBuiltinProviderQuota("opencode")).resolves.toBeNull()
+    await expect(readBuiltinProviderQuota("agy")).resolves.toBeNull()
     expect(readCredentialsFile).not.toHaveBeenCalled()
   })
 
@@ -64,9 +65,3 @@ describe("readBuiltinProviderQuota", () => {
     expect(first?.sourceEpoch).not.toBe(second?.sourceEpoch)
   })
 })
-
-it("dispatches Antigravity account quota without interactive onboarding", async () => {
-  const fetchUsage = vi.fn();
-  expect(await readBuiltinProviderQuota("antigravity", { platform: "linux", env: {}, readCredentialsFile: async () => JSON.stringify({ auth: { type: "api-key" } }), fetchUsage })).toMatchObject({ status: "error", code: "unavailable" });
-  expect(fetchUsage).not.toHaveBeenCalled();
-});
