@@ -2,9 +2,11 @@ import type { NextRequest } from "next/server"
 import { nanoid } from "nanoid"
 import {
   BOT_IM_MAX_ALLOWED_SENDERS,
+  BOT_IM_MAX_ATTACHMENTS,
   BOT_WEBHOOK_MAX_BODY_BYTES,
   BOT_WEBHOOK_PROVIDER_META,
   BOT_WEBHOOK_SUMMARY_MAX_LENGTH,
+  MAX_ATTACHMENT_SIZE_BYTES,
   buildBotImEventLine,
   buildBotWebhookEventPrompt,
   formatGenericWebhookEvent,
@@ -16,6 +18,7 @@ import {
   formatStripeWebhookEvent,
   formatVercelWebhookEvent,
   queries,
+  type BotImAttachmentRef,
   type FormattedWebhookEvent,
   type StoredBotWebhook,
 } from "@alook/shared"
@@ -41,6 +44,9 @@ import {
 import {
   decryptFeishuPayload,
   decryptOutboundImCreds,
+  downloadFeishuMedia,
+  downloadSlackMedia,
+  downloadTelegramMedia,
   isImSenderAllowed,
   matchesImPairingCode,
   newImReplyRef,
@@ -54,6 +60,7 @@ import {
   verifyTelegramSecretToken,
   type ParsedInboundImMessage,
 } from "@/lib/community/bot-im.server"
+import { storeBotInboundAttachment } from "@/lib/community/upload"
 
 function parseJsonBody(text: string): { ok: true; value: unknown } | { ok: false } {
   try {
@@ -69,10 +76,91 @@ function getStringField(value: unknown, key: string): string | null {
   return typeof field === "string" && field.trim().length > 0 ? field.trim() : null
 }
 
-function summarizeImText(text: string): string {
+function summarizeImMessage(text: string, mediaNames: readonly string[]): string {
   const collapsed = text.replace(/\s+/g, " ").trim()
-  if (collapsed.length <= BOT_WEBHOOK_SUMMARY_MAX_LENGTH) return collapsed
-  return `${collapsed.slice(0, BOT_WEBHOOK_SUMMARY_MAX_LENGTH - 1)}…`
+  const base = collapsed
+    ? mediaNames.length > 0
+      ? `${collapsed} [${mediaNames.join(", ")}]`
+      : collapsed
+    : mediaNames.length > 0
+      ? `[${mediaNames.join(", ")}]`
+      : "(attachment)"
+  if (base.length <= BOT_WEBHOOK_SUMMARY_MAX_LENGTH) return base
+  return `${base.slice(0, BOT_WEBHOOK_SUMMARY_MAX_LENGTH - 1)}…`
+}
+
+async function ingestCloudImAttachments(
+  db: ReturnType<typeof getPrimaryDb>,
+  env: Env,
+  webhook: StoredBotWebhook,
+  msg: ParsedInboundImMessage,
+): Promise<BotImAttachmentRef[]> {
+  if (msg.media.length === 0 || !env.COMMUNITY_MEDIA) return []
+  const creds = await decryptOutboundImCreds(env, webhook.outboundCredsEnc)
+  if (!creds || creds.platform !== msg.platform) return []
+
+  const stored: BotImAttachmentRef[] = []
+  for (const item of msg.media.slice(0, BOT_IM_MAX_ATTACHMENTS)) {
+    if (item.size !== null && item.size > MAX_ATTACHMENT_SIZE_BYTES) continue
+    try {
+      let bytes: Uint8Array | null = null
+      let filename = item.filename
+      let contentType = item.contentType
+
+      if (item.platform === "telegram" && creds.platform === "telegram") {
+        const dl = await downloadTelegramMedia(creds.botToken, item.fileId, MAX_ATTACHMENT_SIZE_BYTES)
+        if (!dl.ok) continue
+        bytes = dl.bytes
+        if (dl.filename && filename === "photo.jpg") filename = dl.filename
+        if (dl.contentType && contentType === "application/octet-stream") {
+          contentType = dl.contentType.split(";")[0]?.trim() || contentType
+        }
+      } else if (item.platform === "feishu" && creds.platform === "feishu") {
+        const dl = await downloadFeishuMedia(
+          env,
+          webhook.id,
+          webhook.config.region ?? "cn",
+          creds.appId,
+          creds.appSecret,
+          item.messageId,
+          item.fileKey,
+          item.resourceType,
+          MAX_ATTACHMENT_SIZE_BYTES,
+        )
+        if (!dl.ok) continue
+        bytes = dl.bytes
+        if (dl.contentType && contentType === "application/octet-stream") {
+          contentType = dl.contentType.split(";")[0]?.trim() || contentType
+        }
+      } else if (item.platform === "slack" && creds.platform === "slack") {
+        const dl = await downloadSlackMedia(creds.botToken, item.downloadUrl, MAX_ATTACHMENT_SIZE_BYTES)
+        if (!dl.ok) continue
+        bytes = dl.bytes
+        if (dl.contentType && contentType === "application/octet-stream") {
+          contentType = dl.contentType.split(";")[0]?.trim() || contentType
+        }
+      }
+
+      if (!bytes) continue
+      const saved = await storeBotInboundAttachment(db, env, {
+        uploaderId: webhook.botUserId,
+        bytes,
+        filename,
+        contentType,
+      })
+      if (saved.ok) {
+        stored.push({
+          id: saved.id,
+          filename: saved.filename,
+          contentType: saved.contentType,
+          size: saved.size,
+        })
+      }
+    } catch {
+      // Best-effort per attachment so one failed media fetch never drops the message.
+    }
+  }
+  return stored
 }
 
 async function sendImPairingConfirmation(
@@ -107,7 +195,10 @@ async function handleCloudImInbound(
   msg: ParsedInboundImMessage,
 ) {
   const chatLabel = msg.chatType === "group" ? (msg.chatName ?? msg.chatId) : "DM"
-  const summary = summarizeImText(msg.text)
+  const summary = summarizeImMessage(
+    msg.text,
+    msg.media.slice(0, BOT_IM_MAX_ATTACHMENTS).map((m) => m.filename),
+  )
 
   if (msg.chatType === "group" && webhook.config.requireMentionInGroups && !msg.mentioned) {
     await queries.communityBotWebhook.createBotWebhookDelivery(db, {
@@ -219,6 +310,7 @@ async function handleCloudImInbound(
     return writeJSON({ ok: true, blocked: "sender_not_allowed" })
   }
 
+  const attachments = await ingestCloudImAttachments(db, env, webhook, msg)
   const ref = newImReplyRef(msg.platform)
   const promptText = buildBotImEventLine({
     platform: msg.platform,
@@ -229,6 +321,7 @@ async function handleCloudImInbound(
     senderId: msg.senderId,
     senderName: msg.senderLabel,
     text: msg.text,
+    attachments,
     mentioned: msg.mentioned,
     time: msg.timeIso,
     instruction: webhook.instruction,

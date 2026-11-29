@@ -299,6 +299,57 @@ export async function handleAttachmentUpload(
 }
 
 /**
+ * Persist an inbound external IM attachment directly into Alook's canonical
+ * R2 bucket (`attachments/sha256/<digest>`) and `community_attachment` table
+ * owned by `botUserId`, so the bot can download it via `alook message attachment download`.
+ */
+export async function storeBotInboundAttachment(
+  db: ReturnType<typeof getPrimaryDb>,
+  env: Env,
+  input: {
+    uploaderId: string
+    bytes: Uint8Array
+    filename: string
+    contentType: string
+  },
+): Promise<
+  | { ok: true; id: string; filename: string; contentType: string; size: number }
+  | { ok: false; error: string }
+> {
+  if (!env.COMMUNITY_MEDIA) {
+    return { ok: false, error: "attachment storage unavailable" }
+  }
+  if (input.bytes.byteLength === 0 || input.bytes.byteLength > MAX_ATTACHMENT_SIZE_BYTES) {
+    return { ok: false, error: "attachment size out of bounds" }
+  }
+  const safeName =
+    input.filename
+      .replace(/[\r\n\t\0/\\]+/g, "_")
+      .trim()
+      .slice(0, 160) || "attachment"
+  const safeContentType = input.contentType.trim() || "application/octet-stream"
+  const bufferCopy = new Uint8Array(input.bytes.byteLength)
+  bufferCopy.set(input.bytes)
+  const file = new File([bufferCopy], safeName, { type: safeContentType })
+  const r2Key = await putAttachmentContent(env.COMMUNITY_MEDIA, file, "attachments")
+  const row = await queries.communityAttachment.createAttachment(db, {
+    uploaderId: input.uploaderId,
+    r2Key,
+    thumbnailR2Key: null,
+    filename: safeName,
+    contentType: safeContentType,
+    size: input.bytes.byteLength,
+  })
+  return {
+    ok: true,
+    id: row.id,
+    filename: row.filename,
+    contentType: safeContentType,
+    size: input.bytes.byteLength,
+  }
+}
+
+/**
  * Validate + upload a server icon. Smaller cap, image-only. Same known-length
  * R2 body rule as `handleAttachmentUpload`.
  */

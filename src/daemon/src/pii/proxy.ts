@@ -161,16 +161,24 @@ export async function filterPiiExternalSendRequest(
   body: Buffer;
   externalRef: string;
   text: string;
+  attachments: string[];
   triggeredFilters: { id: string; name: string }[];
 }> {
   const raw = await readJson(request);
   const parsed = ExternalSendRequestSchema.safeParse(raw);
   if (!parsed.success) throw new PiiError("PII_INVALID_REQUEST");
-  if (!pii) {
-    return {
-      body: Buffer.from(JSON.stringify(parsed.data)),
+  const attachments = parsed.data.attachments ?? [];
+  if (!pii || parsed.data.text.length === 0) {
+    const payload = {
       externalRef: parsed.data.externalRef,
       text: parsed.data.text,
+      ...(attachments.length > 0 ? { attachments } : {}),
+    };
+    return {
+      body: Buffer.from(JSON.stringify(payload)),
+      externalRef: parsed.data.externalRef,
+      text: parsed.data.text,
+      attachments,
       triggeredFilters: [],
     };
   }
@@ -178,7 +186,11 @@ export async function filterPiiExternalSendRequest(
   if (Buffer.byteLength(text, "utf8") > BOT_IM_EXTERNAL_SEND_MAX_BYTES) {
     throw new PiiError("PII_OUTPUT_TOO_LARGE");
   }
-  const next = { externalRef: parsed.data.externalRef, text };
+  const next = {
+    externalRef: parsed.data.externalRef,
+    text,
+    ...(attachments.length > 0 ? { attachments } : {}),
+  };
   if (!ExternalSendRequestSchema.safeParse(next).success) {
     throw new PiiError("PII_INVALID_RESULT");
   }
@@ -186,6 +198,7 @@ export async function filterPiiExternalSendRequest(
     body: Buffer.from(JSON.stringify(next)),
     externalRef: next.externalRef,
     text: next.text,
+    attachments,
     triggeredFilters,
   };
 }

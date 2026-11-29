@@ -11,6 +11,7 @@ import {
   BotImProviderSchema,
   BotImQrStatusSchema,
   type BotImAccessPolicy,
+  type BotImAttachmentRef,
   type BotImDaemonStatus,
   type BotImProvider,
   type BotImQrStatus,
@@ -179,7 +180,7 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
     secretLabel: "Signing Secret",
     secretPlaceholder: "Paste Slack Signing Secret",
     setupSteps: [
-      "In Slack App → Basic Information, copy the Signing Secret; in OAuth & Permissions, copy the Bot User OAuth Token (xoxb-...) with chat:write and app_mentions:read / im:history scopes.",
+      "In Slack App → Basic Information, copy the Signing Secret; in OAuth & Permissions, copy the Bot User OAuth Token (xoxb-...) with chat:write, app_mentions:read, im:history, and files:read / files:write scopes.",
       "Save them here, then open Event Subscriptions in Slack and paste the Trigger link.",
       "Subscribe to app_mention and message.im events and save.",
     ],
@@ -812,6 +813,7 @@ export interface BotImEventLineInput {
   senderId: string
   senderName?: string | null
   text: string
+  attachments?: BotImAttachmentRef[]
   mentioned?: boolean
   time: string
   instruction?: string | null
@@ -831,6 +833,17 @@ export function buildBotImEventLine(input: BotImEventLineInput): string {
       ? { id: input.senderId, name: singleLine(input.senderName, 120) }
       : { id: input.senderId },
     text: boundedText,
+    ...(input.attachments && input.attachments.length > 0
+      ? {
+          attachments: input.attachments.map((att) => ({
+            ...(att.id ? { id: att.id } : {}),
+            ...(att.path ? { path: att.path } : {}),
+            filename: singleLine(att.filename, 160),
+            contentType: singleLine(att.contentType, 128),
+            size: att.size,
+          })),
+        }
+      : {}),
     ...(input.mentioned !== undefined ? { mentioned: input.mentioned } : {}),
     time: input.time,
   }

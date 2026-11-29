@@ -2757,9 +2757,49 @@ describe("message send --external-ref", () => {
     expect(parseEnvelope(cap.lines()).error).toContain("--external-ref");
 
     cap.lines().length = 0;
-    await mainWithStdin(["message", "send", "--external-ref", "ext_tg_1", "--attachment", "att_1", "--stdin"], "hi");
-    expect(parseEnvelope(cap.lines()).error).toContain("--external-ref");
+    await mainWithStdin(
+      ["message", "send", "--external-ref", "ext_tg_1", "-a", "a1", "-a", "a2", "-a", "a3", "-a", "a4", "-a", "a5", "--stdin"],
+      "too many",
+    );
+    expect(parseEnvelope(cap.lines()).error).toContain("at most 4");
 
     expect(externalSend).not.toHaveBeenCalled();
+  });
+
+  it("supports --attachment with --external-ref (with caption or attachment-only)", async () => {
+    const externalSend = vi.fn(async (req) => ({
+      state: "sent" as const,
+      externalRef: req.externalRef,
+      platform: "telegram" as const,
+      messageId: "101",
+      attachmentCount: req.attachments?.length ?? 0,
+    }));
+    setApiForTesting(stubApi({ externalSend }));
+
+    const code1 = await mainWithStdin(
+      ["message", "send", "--external-ref", "ext_tg_att", "--attachment", "att_1", "--stdin"],
+      "See attached",
+    );
+    expect(code1).toBe(0);
+    expect(externalSend).toHaveBeenCalledWith({
+      externalRef: "ext_tg_att",
+      text: "See attached",
+      attachments: ["att_1"],
+    });
+    expect(parseEnvelope(cap.lines())).toMatchObject({
+      success: { sent: "ext_tg_att", platform: "telegram", attachmentCount: 1 },
+    });
+
+    cap.lines().length = 0;
+    const code2 = await mainWithStdin(
+      ["message", "send", "--external-ref", "ext_wx_att", "-a", "att_1", "-a", "att_2", "--stdin"],
+      "",
+    );
+    expect(code2).toBe(0);
+    expect(externalSend).toHaveBeenLastCalledWith({
+      externalRef: "ext_wx_att",
+      text: "",
+      attachments: ["att_1", "att_2"],
+    });
   });
 });

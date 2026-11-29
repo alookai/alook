@@ -1,3 +1,4 @@
+import { createHash, createHmac } from "node:crypto"
 import { readFileSync, readdirSync } from "node:fs"
 import { createRequire } from "node:module"
 import { resolve } from "node:path"
@@ -8,9 +9,56 @@ import { createDb, queries, type Database } from "@alook/shared"
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite")
 
+function createInMemoryR2() {
+  const store = new Map<string, { bytes: Uint8Array; sha256: Buffer; contentType?: string }>()
+  return {
+    async put(key: string, value: Blob | ArrayBuffer | Uint8Array | string, opts?: { sha256?: string }) {
+      const bytes =
+        value instanceof Uint8Array
+          ? value
+          : value instanceof ArrayBuffer
+            ? new Uint8Array(value)
+            : typeof value === "string"
+              ? new TextEncoder().encode(value)
+              : new Uint8Array(await value.arrayBuffer())
+      const digest = createHash("sha256").update(bytes).digest()
+      if (opts?.sha256 && digest.toString("hex") !== opts.sha256) {
+        throw new Error("sha256 mismatch")
+      }
+      store.set(key, {
+        bytes,
+        sha256: digest,
+        contentType: value instanceof Blob ? value.type : undefined,
+      })
+      return { size: bytes.byteLength, checksums: { sha256: digest } }
+    },
+    async head(key: string) {
+      const item = store.get(key)
+      if (!item) return null
+      return { size: item.bytes.byteLength, checksums: { sha256: item.sha256 } }
+    },
+    async get(key: string) {
+      const item = store.get(key)
+      if (!item) return null
+      return {
+        size: item.bytes.byteLength,
+        httpMetadata: item.contentType ? { contentType: item.contentType } : {},
+        async arrayBuffer() {
+          const copy = new Uint8Array(item.bytes.byteLength)
+          copy.set(item.bytes)
+          return copy.buffer
+        },
+      }
+    },
+  }
+}
+
 const mocks = vi.hoisted(() => ({
   db: null as unknown as Database,
-  env: { ENCRYPTION_KEY: "test-im-encryption-key-secret" } as unknown as Env,
+  env: {
+    ENCRYPTION_KEY: "test-im-encryption-key-secret",
+    COMMUNITY_MEDIA: null as unknown as R2Bucket,
+  } as unknown as Env,
   userId: "owner_1",
   actor: {
     kind: "bot" as const,
@@ -128,6 +176,7 @@ describe("IM Triggers end-to-end backend routes", () => {
     const created = createMigratedSqlite()
     sqlite = created.sqlite
     mocks.db = created.db
+    ;(mocks.env as unknown as { COMMUNITY_MEDIA: unknown }).COMMUNITY_MEDIA = createInMemoryR2()
     mocks.userId = "owner_1"
     mocks.machineId = "mach_1"
     mocks.pushBotEventToMachine.mockClear()
@@ -556,5 +605,297 @@ describe("IM Triggers end-to-end backend routes", () => {
     )
     expect(patchRes.status).toBe(200)
     expect((await patchRes.json() as any).webhook.connectionStatus).toBe("paused")
+  })
+
+  it("handles inbound & outbound media attachments across Telegram, Feishu, and Slack (with SSRF guard)", async () => {
+    const sampleImage = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4])
+    const samplePdf = new TextEncoder().encode("%PDF-1.7 test report")
+    const calls: Array<{ url: string; method: string; contentType: string | null }> = []
+    let registeredTgSecret = ""
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? "GET"
+      const headers = new Headers(init?.headers)
+      calls.push({ url, method, contentType: headers.get("content-type") })
+
+      // Telegram mocks
+      if (url.endsWith("/getMe")) {
+        return new Response(JSON.stringify({ ok: true, result: { username: "media_tg_bot" } }))
+      }
+      if (url.endsWith("/setWebhook")) {
+        registeredTgSecret = (JSON.parse(String(init?.body)) as { secret_token: string }).secret_token
+        return new Response(JSON.stringify({ ok: true, result: true }))
+      }
+      if (url.includes("/getFile?file_id=tg_file_photo")) {
+        return new Response(JSON.stringify({ ok: true, result: { file_path: "photos/shot.jpg", file_size: sampleImage.byteLength } }))
+      }
+      if (url.endsWith("/file/bot123%3ATG_MEDIA/photos/shot.jpg")) {
+        return new Response(sampleImage, { status: 200, headers: { "content-type": "image/jpeg" } })
+      }
+      if (url.endsWith("/sendPhoto") || url.endsWith("/sendDocument")) {
+        return new Response(JSON.stringify({ ok: true, result: { message_id: 901 } }))
+      }
+
+      // Feishu mocks
+      if (url.endsWith("/open-apis/auth/v3/tenant_access_token/internal")) {
+        return new Response(JSON.stringify({ code: 0, tenant_access_token: "tat_media_1", expire: 7200 }))
+      }
+      if (url.includes("/open-apis/im/v1/messages/om_fs_1/resources/file_key_in_1?type=file")) {
+        return new Response(samplePdf, { status: 200, headers: { "content-type": "application/pdf" } })
+      }
+      if (url.endsWith("/open-apis/im/v1/images")) {
+        return new Response(JSON.stringify({ code: 0, data: { image_key: "img_key_out_1" } }))
+      }
+      if (url.endsWith("/open-apis/im/v1/files")) {
+        return new Response(JSON.stringify({ code: 0, data: { file_key: "file_key_out_1" } }))
+      }
+      if (url.includes("/open-apis/im/v1/messages/om_fs_1/reply")) {
+        return new Response(JSON.stringify({ code: 0, data: { message_id: "om_fs_reply_1" } }))
+      }
+
+      // Slack mocks
+      if (url === "https://files.slack.com/files-pri/T1-F1/download/spec.pdf") {
+        expect(headers.get("authorization")).toBe("Bearer xoxb-slack-media")
+        return new Response(samplePdf, { status: 200, headers: { "content-type": "application/pdf" } })
+      }
+      if (url === "https://slack.com/api/files.getUploadURLExternal") {
+        return new Response(JSON.stringify({ ok: true, upload_url: "https://files.slack.com/upload/v1/abc", file_id: "F_SL_OUT_1" }))
+      }
+      if (url === "https://files.slack.com/upload/v1/abc") {
+        return new Response("OK", { status: 200 })
+      }
+      if (url === "https://slack.com/api/files.completeUploadExternal") {
+        return new Response(JSON.stringify({ ok: true, files: [{ id: "F_SL_OUT_1" }] }))
+      }
+
+      return new Response(`unexpected ${url}`, { status: 404 })
+    }) as typeof fetch
+
+    // --- 1) Telegram inbound photo -> R2 attachment -> outbound photo + document ---
+    const tgCreateRes = await createTrigger(
+      new NextRequest("https://alook.ai/api/community/bots/bot_1/webhooks", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "TG Media",
+          provider: "telegram",
+          botToken: "123:TG_MEDIA",
+          accessPolicy: "anyone",
+        }),
+      }),
+      { params: Promise.resolve({ id: "bot_1" }) },
+    )
+    expect(tgCreateRes.status).toBe(201)
+    const tgToken = ((await tgCreateRes.json()) as any).webhookUrl.split("/api/webhooks/bot/")[1]
+
+    const tgInRes = await ingestWebhook(
+      new NextRequest(`https://alook.ai/api/webhooks/bot/${tgToken}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-telegram-bot-api-secret-token": registeredTgSecret,
+        },
+        body: JSON.stringify({
+          update_id: 2001,
+          message: {
+            message_id: 55,
+            date: 1764331000,
+            chat: { id: 9001, type: "private" },
+            from: { id: 555, is_bot: false, first_name: "Alice" },
+            caption: "Look at this",
+            photo: [{ file_id: "tg_file_photo", file_size: sampleImage.byteLength }],
+          },
+        }),
+      }),
+      { params: Promise.resolve({ token: tgToken }) },
+    )
+    expect(tgInRes.status).toBe(200)
+    const tgWake = JSON.parse(((mocks.pushBotEventToMachine.mock.calls[0] as unknown[])[2] as { prompt: string }).prompt)
+    expect(tgWake.text).toBe("Look at this")
+    expect(tgWake.attachments).toHaveLength(1)
+    expect(tgWake.attachments[0]).toMatchObject({
+      filename: "shot.jpg",
+      contentType: "image/jpeg",
+      size: sampleImage.byteLength,
+    })
+    const tgPhotoAttId: string = tgWake.attachments[0].id
+
+    const tgOutRes = await externalSend(
+      new NextRequest("https://alook.ai/api/community/messages/external-send", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          externalRef: tgWake.ref,
+          text: "Annotated image",
+          attachments: [tgPhotoAttId],
+        }),
+      }),
+    )
+    expect(tgOutRes.status).toBe(200)
+    expect(await tgOutRes.json()).toMatchObject({
+      state: "sent",
+      platform: "telegram",
+      attachmentCount: 1,
+    })
+    expect(calls.some((c) => c.url.endsWith("/sendPhoto"))).toBe(true)
+
+    // --- 2) Feishu inbound file -> R2 attachment -> outbound image + file ---
+    const fsCreateRes = await createTrigger(
+      new NextRequest("https://alook.ai/api/community/bots/bot_1/webhooks", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "Feishu Media",
+          provider: "feishu",
+          feishuRegion: "cn",
+          feishuAppId: "cli_fs_media",
+          feishuAppSecret: "sec_fs_media",
+          accessPolicy: "anyone",
+        }),
+      }),
+      { params: Promise.resolve({ id: "bot_1" }) },
+    )
+    expect(fsCreateRes.status).toBe(201)
+    const fsToken = ((await fsCreateRes.json()) as any).webhookUrl.split("/api/webhooks/bot/")[1]
+
+    const fsInRes = await ingestWebhook(
+      new NextRequest(`https://alook.ai/api/webhooks/bot/${fsToken}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          header: { event_id: "ev_fs_media_1", event_type: "im.message.receive_v1" },
+          event: {
+            sender: { sender_type: "user", sender_id: { open_id: "ou_fs_1" } },
+            message: {
+              message_id: "om_fs_1",
+              chat_id: "oc_fs_1",
+              chat_type: "p2p",
+              message_type: "file",
+              content: JSON.stringify({ file_key: "file_key_in_1", file_name: "report.pdf" }),
+            },
+          },
+        }),
+      }),
+      { params: Promise.resolve({ token: fsToken }) },
+    )
+    expect(fsInRes.status).toBe(200)
+    const fsWake = JSON.parse(((mocks.pushBotEventToMachine.mock.calls[1] as unknown[])[2] as { prompt: string }).prompt)
+    expect(fsWake.text).toBe("")
+    expect(fsWake.attachments).toHaveLength(1)
+    expect(fsWake.attachments[0]).toMatchObject({
+      filename: "report.pdf",
+      contentType: "application/pdf",
+      size: samplePdf.byteLength,
+    })
+    const fsPdfAttId: string = fsWake.attachments[0].id
+
+    const fsOutRes = await externalSend(
+      new NextRequest("https://alook.ai/api/community/messages/external-send", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          externalRef: fsWake.ref,
+          attachments: [tgPhotoAttId, fsPdfAttId],
+        }),
+      }),
+    )
+    expect(fsOutRes.status).toBe(200)
+    expect(await fsOutRes.json()).toMatchObject({
+      state: "sent",
+      platform: "feishu",
+      attachmentCount: 2,
+    })
+    expect(calls.some((c) => c.url.endsWith("/open-apis/im/v1/images"))).toBe(true)
+    expect(calls.some((c) => c.url.endsWith("/open-apis/im/v1/files"))).toBe(true)
+
+    // --- 3) Slack inbound file (ignores non-Slack SSRF URL) -> outbound v2 external upload ---
+    const slackSecret = "slack_media_signing_secret_123"
+    const slCreateRes = await createTrigger(
+      new NextRequest("https://alook.ai/api/community/bots/bot_1/webhooks", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "Slack Media",
+          provider: "slack",
+          signingSecret: slackSecret,
+          botToken: "xoxb-slack-media",
+          accessPolicy: "anyone",
+        }),
+      }),
+      { params: Promise.resolve({ id: "bot_1" }) },
+    )
+    expect(slCreateRes.status).toBe(201)
+    const slToken = ((await slCreateRes.json()) as any).webhookUrl.split("/api/webhooks/bot/")[1]
+
+    const slTs = String(Math.floor(Date.now() / 1000))
+    const slBody = JSON.stringify({
+      type: "event_callback",
+      event_id: "Ev_sl_media_1",
+      event: {
+        type: "message",
+        subtype: "file_share",
+        channel_type: "im",
+        channel: "D_SL_1",
+        user: "U_SL_1",
+        text: "",
+        ts: `${slTs}.000100`,
+        files: [
+          {
+            name: "evil.txt",
+            mimetype: "text/plain",
+            url_private_download: "https://evil.example.com/secret.txt",
+          },
+          {
+            name: "spec.pdf",
+            mimetype: "application/pdf",
+            url_private_download: "https://files.slack.com/files-pri/T1-F1/download/spec.pdf",
+          },
+        ],
+      },
+    })
+    const slSig = `v0=${createHmac("sha256", slackSecret).update(`v0:${slTs}:${slBody}`).digest("hex")}`
+    const slInRes = await ingestWebhook(
+      new NextRequest(`https://alook.ai/api/webhooks/bot/${slToken}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-slack-request-timestamp": slTs,
+          "x-slack-signature": slSig,
+        },
+        body: slBody,
+      }),
+      { params: Promise.resolve({ token: slToken }) },
+    )
+    expect(slInRes.status).toBe(200)
+    const slWake = JSON.parse(((mocks.pushBotEventToMachine.mock.calls[2] as unknown[])[2] as { prompt: string }).prompt)
+    // Evil SSRF URL was blocked; only valid files.slack.com attachment stored.
+    expect(slWake.attachments).toHaveLength(1)
+    expect(slWake.attachments[0]).toMatchObject({
+      filename: "spec.pdf",
+      contentType: "application/pdf",
+      size: samplePdf.byteLength,
+    })
+    expect(calls.some((c) => c.url.includes("evil.example.com"))).toBe(false)
+
+    const slOutRes = await externalSend(
+      new NextRequest("https://alook.ai/api/community/messages/external-send", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          externalRef: slWake.ref,
+          text: "Updated spec attached",
+          attachments: [slWake.attachments[0].id],
+        }),
+      }),
+    )
+    expect(slOutRes.status).toBe(200)
+    expect(await slOutRes.json()).toMatchObject({
+      state: "sent",
+      platform: "slack",
+      attachmentCount: 1,
+    })
+    expect(calls.some((c) => c.url === "https://slack.com/api/files.getUploadURLExternal")).toBe(true)
+    expect(calls.some((c) => c.url === "https://slack.com/api/files.completeUploadExternal")).toBe(true)
   })
 })

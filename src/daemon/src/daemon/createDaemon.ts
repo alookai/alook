@@ -564,8 +564,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     },
     onMessageReminderArm: (input) =>
       reminderSchedulerRef?.arm(input) ?? { armed: false, reason: "reminder_scheduler_unavailable" },
-    onLocalExternalSend: ({ agentId, externalRef, text }) =>
-      imConnectorManager.sendExternalReply(agentId, externalRef, text),
+    onLocalExternalSend: ({ agentId, externalRef, text, attachments }) =>
+      imConnectorManager.sendExternalReply(agentId, externalRef, text, attachments),
     // Bot audit log — Producer B (authoritative for `alook <sub>`). Fires
     // ONLY on `verdict.ok === true`, before the upstream request is written.
     onProxyRequest: (agentId, _method, _pathname, metadata, subcommand) => {
