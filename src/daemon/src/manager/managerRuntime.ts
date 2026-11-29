@@ -89,6 +89,7 @@ interface ActiveSpawnState {
   stalledSessionIdAtLaunch: string | null;
   spawnFailureReason: string | null;
   terminationSemantics: string | null;
+  hadActiveTurnAtInterrupt: boolean;
   spawnOrdinal: number;
   launchIdSnapshot: string | null;
   nextTurnOrdinal: number;
@@ -1533,6 +1534,7 @@ export class AgentProcessManager {
           });
         }
         if (effect.type === "terminate_stalled" && spawnState) {
+          if (this.state.agents[effect.agentId]?.turnActive) spawnState.hadActiveTurnAtInterrupt = true;
           this.closeTurn(spawnState, spawnState.activeSpan, {
             event: "turn_abort",
             abortCause: "terminate_stalled",
@@ -1732,6 +1734,7 @@ export class AgentProcessManager {
       stalledSessionIdAtLaunch,
       spawnFailureReason: null,
       terminationSemantics: null,
+      hadActiveTurnAtInterrupt: false,
       spawnOrdinal: this.nextSpawnOrdinal++,
       launchIdSnapshot: typeof ctx.launchId === "string" && ctx.launchId.length > 0 ? ctx.launchId : null,
       nextTurnOrdinal: 1,
@@ -1791,7 +1794,7 @@ export class AgentProcessManager {
       const requested = "requested" in result && result.requested === true;
       const abnormal = !requested && (exitSignal !== null || (exitCode !== null && exitCode !== 0));
       const interrupted = !this.shuttingDown && state.hasEstablished && !state.superseded && !state.discardEvents
-        && this.state.agents[agentId]?.turnActive === true
+        && (state.hadActiveTurnAtInterrupt || this.state.agents[agentId]?.turnActive === true)
         && (state.terminationSemantics === "killed_stalled" || (result.outcome === "crashed" && state.terminationSemantics === null));
       if (state.hasEstablished && !state.suppressExitLog) {
         this.logSessionEnded(agentId, "exit");
@@ -1835,8 +1838,11 @@ export class AgentProcessManager {
         this.onAgentEvent(agentId, event, driver.id, state);
         return;
       }
-      if (event.type === "session_failed" && !state.hasEstablished) {
-        reportSpawnFailure(event.error.code || "failed_to_start", { message: event.error.message });
+      if (event.type === "session_failed") {
+        if (this.state.agents[agentId]?.turnActive) state.hadActiveTurnAtInterrupt = true;
+        if (!state.hasEstablished) {
+          reportSpawnFailure(event.error.code || "failed_to_start", { message: event.error.message });
+        }
       }
       if (event.type === "session_started") {
         const persisted = this.opts.timeline?.setSession(

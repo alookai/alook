@@ -28,6 +28,111 @@ async function flushEvents(): Promise<void> {
 }
 
 describe("raw adapter → public session → manager root lease", () => {
+  it.each(["crash", "stall", "idle_crash", "idle_stop", "owner_stop", "shutdown", "crash_then_owner_stop"] as const)(
+    "preserves active interruption evidence across LogicalSession terminal ordering: %s",
+    async cause => {
+      let now = 0;
+      let releaseCleanup!: () => void;
+      const cleanupGate = new Promise<void>(resolve => { releaseCleanup = resolve; });
+      const host = createFakeAgentDriverHost();
+      const children = [fakeProcess(), fakeProcess()];
+      const release = vi.fn(() => cleanupGate);
+      const sessions = children.map((child, index) => {
+        const adapter = new CodexDriver();
+        vi.spyOn(adapter, "spawn").mockResolvedValue({ process: child });
+        return new LogicalAgentSession<BuiltinBackendSpecs, "codex">(
+          "codex", { model: { kind: "default" }, mode: "default" },
+          { workingDirectory: process.cwd(), instructions: "", launchId: `recovery-${index}` },
+          adapter, createBuiltinAgentDriverRegistry().get("codex").capabilities, host,
+          {
+            environmentLayers: {
+              base: {}, hostStatic: {}, identityProtected: {}, platformProtected: {},
+              runtimeProtected: {}, networkProtected: {}, credentialSensitive: {},
+            },
+            release: index === 0 ? release : async () => {},
+          },
+          100,
+        );
+      });
+      const starts = sessions.map(session => vi.spyOn(session, "start"));
+      let nextSession = 0;
+      const factory = vi.fn(() => sessions[nextSession++]!);
+      const trace: Array<{ event?: string; turnActive?: boolean }> = [];
+      const manager = new AgentProcessManager({
+        driverFor: () => ({ id: "codex" }),
+        baseContextFor: () => ({ workingDirectory: process.cwd(), standingPrompt: "", config: {} }),
+        sessionFactory: factory,
+        now: () => now,
+        tickIntervalMs: 5,
+        idleTimeoutMs: 100,
+        onFsmTransition: row => trace.push(row),
+      });
+      const raw = async (index: number, value: object) => {
+        children[index]!.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...value })}\n`);
+        await flushEvents();
+      };
+      const establish = async (index: number) => {
+        await flushEvents();
+        await raw(index, { id: 2, result: { thread: { id: `thread-${index}` } } });
+        await raw(index, { method: "turn/started", params: {
+          threadId: `thread-${index}`, turn: { id: `turn-${index}`, status: "inProgress" },
+        } });
+        expect(manager.snapshot().agents.a1.turnActive).toBe(true);
+      };
+      let stop: Promise<void> | undefined;
+      try {
+        manager.register("a1");
+        manager.deliver("a1", { id: "work", text: "unfinished work" });
+        await establish(0);
+        if (cause === "idle_crash" || cause === "idle_stop") {
+          await raw(0, { method: "turn/completed", params: {
+            threadId: "thread-0", turn: { id: "turn-0", status: "completed" },
+          } });
+          expect(manager.snapshot().agents.a1.turnActive).toBe(false);
+        }
+        if (cause === "stall" || cause === "idle_stop") {
+          manager.start();
+          now = cause === "stall" ? 1_000_000 : 200;
+        } else if (cause === "owner_stop") {
+          stop = manager.stop("a1");
+        } else if (cause === "shutdown") {
+          stop = manager.stopAll();
+        } else {
+          children[0]!.emit("exit", 1, "SIGKILL");
+        }
+        await vi.waitFor(() => expect(release).toHaveBeenCalledOnce());
+        expect(trace.some(row => row.event === "turn_end" && row.turnActive === false)).toBe(true);
+        expect(sessions[0]!.snapshot().activeTurn).toBeUndefined();
+        expect(manager.snapshot().agents.a1.turnActive).toBe(false);
+        expect(factory).toHaveBeenCalledOnce();
+        if (cause === "crash_then_owner_stop") stop = manager.stop("a1");
+
+        releaseCleanup();
+        await sessions[0]!.closed;
+        await stop;
+        await flushEvents();
+        if (cause === "crash" || cause === "stall") {
+          await vi.waitFor(() => expect(factory).toHaveBeenCalledTimes(2));
+          expect(starts[1]).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: expect.stringContaining("[System Recovery]") }));
+          if (cause === "stall") expect(manager.snapshot().agents.a1.stalledSessionId).toBe("thread-0");
+          await establish(1);
+          if (cause === "stall") now += 1_000_000;
+          else children[1]!.emit("exit", 1, "SIGKILL");
+          await sessions[1]!.closed;
+          await flushEvents();
+          expect(factory).toHaveBeenCalledTimes(2);
+          expect(manager.snapshot().agents.a1.status).toBe("idle");
+        } else {
+          expect(factory).toHaveBeenCalledOnce();
+        }
+      } finally {
+        releaseCleanup();
+        await manager.stopAll();
+        await Promise.all(sessions.map(session => session.stop({ reason: "shutdown", forceAfterMs: 10 })));
+      }
+    },
+  );
+
   it("starts a fresh native turn on the persistent lane after delayed completed-turn tool results", async () => {
     const adapter = new CodexDriver();
     const child = fakeProcess();
