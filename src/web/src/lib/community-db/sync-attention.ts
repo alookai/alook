@@ -1,0 +1,621 @@
+import { CommunityResourceBundleSchema, attachDecisionCardViewerDismissed, extractDecisionCardFromEmbeds, markDecisionCardViewerDismissed, AttentionIncludedSchema, type AccountAttentionSnapshot } from "@alook/shared"
+import type { Transaction } from "@tanstack/react-db"
+import { notifyManager, type QueryClient, type Query } from "@tanstack/react-query"
+import { createStore } from "@tanstack/store"
+import type { NotificationSettings } from "@/lib/community/models/notification"
+import { communityKeys } from "@/lib/query-keys"
+import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
+import { canonicalChannelMembershipRow, notificationSettingKey, type AttentionItemRow, type AttentionScopeRow, type NotificationSettingRow, type ReadStateClockRow, type ReadStateRow } from "./schema"
+import { type AccountReadStateSnapshot, type CommunityFreshQueryProof, type CommunityLiveSnapshot, type CommunityLiveSnapshotPublication, type SnapshotIngestMode, afterCanonicalWrites, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, collectionRows, deleteRows, isProtectedFromQueryWrite, patchRows, registerAttentionWriteHook, replaceRows, upsertRows, withCanonicalWriteContext, withCommunityQueryProof } from "./sync-internal"
+import { ingestCommunityResources, ingestDms, ingestFolders, ingestServerDetail, ingestServers, retireCanonicalFriendRequests } from "./sync-structure"
+
+export function ingestReadStateSnapshot(
+  registry: CommunityDbRegistry,
+  snapshot: AccountReadStateSnapshot,
+) {
+  const previousReads = new Map(collectionRows(registry, "readStates").map(row => [row.channelId, row.lastReadSeq]))
+  const currentRevision = collectionRows(registry, "readStateClock")
+    .find((row) => row.id === "account")?.revision ?? -1
+  if (snapshot.revision <= currentRevision) return
+  const newer = collectionRows(registry, "readStates").filter((row) => (row.observedRevision ?? -1) > snapshot.revision)
+  const newerIds = new Set(newer.map((row) => row.channelId))
+  const readStates: ReadStateRow[] = [
+    ...snapshot.readStates.filter((row) => !newerIds.has(row.channelId)).map((row) => ({ ...row, observedRevision: snapshot.revision })),
+    ...newer,
+  ]
+  const clock: ReadStateClockRow = { id: "account", revision: snapshot.revision }
+  const nextReadSeq = new Map(readStates.map(row => [row.channelId, row.lastReadSeq]))
+  const changedReads = new Set([...previousReads.keys(), ...nextReadSeq.keys()].filter(id => previousReads.get(id) !== nextReadSeq.get(id)))
+  notifyManager.batch(() => {
+    replaceRows(registry, "readStates", readStates, () => true)
+    replaceRows(registry, "readStateClock", [clock], () => true)
+    void afterCanonicalWrites(registry, () => projectConfirmedAttention(registry, changedReads))
+  })
+}
+
+export function publishCommunityConversationReadState(
+  queryClient: QueryClient,
+  readState: ReadStateRow,
+  revision: number,
+  proof: CommunityFreshQueryProof,
+  mode: "snapshot" | "advance" = "snapshot",
+) {
+  return withCommunityQueryProof(queryClient, proof, (registry) => {
+    const clock = collectionRows(registry, "readStateClock").find((row) => row.id === "account")?.revision ?? -1
+    const current = collectionRows(registry, "readStates").find((row) => row.channelId === readState.channelId)
+    if (clock > revision || (current?.observedRevision ?? -1) > revision
+      || (mode === "snapshot" ? (current?.observedRevision ?? -1) === revision : (current?.lastReadSeq ?? -1) >= readState.lastReadSeq)) return "superseded" as const
+    upsertRows(registry, "readStates", [{ ...readState, observedRevision: revision }])
+    void afterCanonicalWrites(registry, () => projectConfirmedAttention(registry, new Set([readState.channelId])))
+    return "published" as const
+  })
+}
+
+export type AttentionDomain = "channels" | "dms" | "mentions"
+
+type AttentionFloor = {
+  throughSeq: number
+  clearedCount: number
+  domain: "channels" | "dms"
+  ordinary: boolean
+  mentions: boolean
+}
+
+export type AttentionIntent = {
+  token: symbol
+  generation: number
+  scopesQuery: Query | undefined
+  itemsQuery: Query | undefined
+  floors: ReadonlyMap<string, AttentionFloor>
+  itemIds: ReadonlySet<string>
+  itemDomains: ReadonlyMap<string, AttentionDomain>
+  scopeId?: string
+  targetSeq?: number
+  clearedAttentionCount: number
+  outcome: Promise<ReadonlySet<AttentionDomain> | undefined>
+  resolveOutcome: (domains: ReadonlySet<AttentionDomain> | undefined) => void
+  settled: Promise<boolean>
+  resolveSettled: (success: boolean) => void
+}
+
+type AttentionTransaction = Transaction<Record<string, unknown>>
+
+type AttentionTransactionState = {
+  intents: ReadonlyMap<symbol, AttentionIntent>
+  transactions: ReadonlyMap<symbol, AttentionTransaction>
+  rebasing: boolean
+  preload: Promise<void> | null
+}
+
+const attentionTransactionStores = new WeakMap<CommunityDbRegistry, ReturnType<typeof createStore<AttentionTransactionState>>>()
+
+function attentionTransactionStore(registry: CommunityDbRegistry) {
+  let store = attentionTransactionStores.get(registry)
+  if (store) return store
+  store = createStore<AttentionTransactionState>({ intents: new Map(), transactions: new Map(), rebasing: false, preload: null })
+  attentionTransactionStores.set(registry, store)
+  const original = store
+  const unsubscribe = registry.queryClient.getQueryCache().subscribe((event) => {
+    if (event.type !== "removed" && (event.type !== "updated" || event.action.type !== "success")) return
+    if (original.get().intents.size === 0) return
+    const key = event.query.queryKey
+    if (JSON.stringify(key) !== JSON.stringify(communityKeys.communityDbCollection(registry.scopeId, "attentionScopes"))
+      && JSON.stringify(key) !== JSON.stringify(communityKeys.communityDbCollection(registry.scopeId, "attentionItems"))) return
+    if (!original.get().rebasing) queueMicrotask(() => rebaseAttentionTransactions(registry))
+  })
+  const retire = registry.runtime.lifecycle.subscribe(() => {
+    if (registry.runtime.lifecycle.get().active) return
+    for (const intent of original.get().intents.values()) { intent.resolveOutcome(undefined); intent.resolveSettled(false) }
+    original.setState((state) => ({ ...state, rebasing: true, intents: new Map() }))
+    for (const transaction of original.get().transactions.values()) if (transaction.state !== "completed" && transaction.state !== "failed") transaction.rollback({ isSecondaryRollback: true })
+    original.setState(() => ({ intents: new Map(), transactions: new Map(), rebasing: false, preload: null }))
+    attentionTransactionStores.delete(registry)
+    unsubscribe()
+    retire.unsubscribe()
+  })
+  return store
+}
+
+function attentionIntentActive(registry: CommunityDbRegistry, intent: AttentionIntent) {
+  const lifecycle = registry.runtime.lifecycle.get()
+  return lifecycle.active && lifecycle.generation === intent.generation
+    && getCommunityDbRegistry(registry.queryClient) === registry
+    && registry.queryClient.getQueryCache().find({ queryKey: communityKeys.communityDbCollection(registry.scopeId, "attentionScopes"), exact: true }) === intent.scopesQuery
+    && registry.queryClient.getQueryCache().find({ queryKey: communityKeys.communityDbCollection(registry.scopeId, "attentionItems"), exact: true }) === intent.itemsQuery
+}
+
+function confirmedAttentionProjection(registry: CommunityDbRegistry, scopes: AttentionScopeRow[], items: AttentionItemRow[], changedReads: ReadonlySet<string> = new Set()) {
+  const readSeq = new Map(collectionRows(registry, "readStates").map((row) => [row.channelId, row.lastReadSeq]))
+  const scopeById = new Map(scopes.map((scope) => [scope.scopeId, scope]))
+  const messages = new Map(collectionRows(registry, "messages").map((message) => [message.id, message]))
+  const removedByScope = new Map<string, number>()
+  const survivingByScope = new Map<string, number>()
+  const nextItems = items.filter((item) => {
+    if (item.kind === "friend_request" || item.kind === "question") return true
+    const scope = item.scopeId ? scopeById.get(item.scopeId) : undefined
+    const message = item.messageId ? messages.get(item.messageId) : undefined
+    const channelId = item.readTarget?.channelId ?? scope?.channelId
+    const seq = item.readTarget?.seq ?? (message?.channelId === channelId ? message?.seq : undefined)
+    const floor = channelId ? readSeq.get(channelId) : undefined
+    const removed = seq !== undefined && floor !== undefined && seq <= floor
+    if (item.scopeId && (item.kind === "mention" || item.kind === "reply")) {
+      const counts = removed ? removedByScope : survivingByScope
+      counts.set(item.scopeId, (counts.get(item.scopeId) ?? 0) + 1)
+    }
+    return !removed
+  })
+  const nextScopes = scopes.flatMap((scope): AttentionScopeRow[] => {
+    const floor = readSeq.get(scope.channelId)
+    if (floor === undefined) return [changedReads.has(scope.channelId) ? { ...scope, unreadCount: undefined } : scope]
+    const ordinaryUnread = scope.ordinaryUnread && scope.lastUnreadSeq > floor
+    const remaining = scope.lastAttentionSeq != null && scope.lastAttentionSeq <= floor
+      ? 0
+      : Math.max(0, scope.attentionCount - (removedByScope.get(scope.scopeId) ?? 0))
+    const attentionCount = Math.min(scope.attentionCount, Math.max(remaining, survivingByScope.get(scope.scopeId) ?? 0))
+    if (!ordinaryUnread && attentionCount === 0) return []
+    return [{ ...scope, ordinaryUnread, attentionCount, ...(changedReads.has(scope.channelId) ? { unreadCount: undefined } : {}), lastAttentionSeq: attentionCount === 0 ? null : scope.lastAttentionSeq }]
+  })
+  return { scopes: nextScopes, items: nextItems }
+}
+
+function writeAttentionProjection(registry: CommunityDbRegistry, scopes: AttentionScopeRow[], items: AttentionItemRow[], projected: ReturnType<typeof confirmedAttentionProjection>) {
+  const nextScopes = new Map(projected.scopes.map((scope) => [scope.scopeId, scope]))
+  const previousScopes = new Map(scopes.map((scope) => [scope.scopeId, scope]))
+  const nextItems = new Set(projected.items.map((item) => item.id))
+  const removedScopes = new Set(scopes.filter((scope) => !nextScopes.has(scope.scopeId)).map((scope) => scope.scopeId))
+  const removedItems = new Set(items.filter((item) => !nextItems.has(item.id)).map((item) => item.id))
+  withCanonicalWriteContext(registry.queryClient, { kind: "event" }, () => {
+    if (removedScopes.size) deleteRows(registry, "attentionScopes", (row) => removedScopes.has(row.scopeId))
+    upsertRows(registry, "attentionScopes", projected.scopes.filter((scope) => JSON.stringify(scope) !== JSON.stringify(previousScopes.get(scope.scopeId))))
+    if (removedItems.size) deleteRows(registry, "attentionItems", (row) => removedItems.has(row.id))
+  })
+  return { nextScopes, previousScopes }
+}
+
+function projectConfirmedAttention(registry: CommunityDbRegistry, changedReads: ReadonlySet<string> = new Set()) {
+  notifyManager.batch(() => {
+    const scopes = collectionRows(registry, "attentionScopes")
+    const items = collectionRows(registry, "attentionItems")
+    writeAttentionProjection(registry, scopes, items, confirmedAttentionProjection(registry, scopes, items, changedReads))
+  })
+}
+
+function attentionProjection(
+  registry: CommunityDbRegistry,
+  scopes: AttentionScopeRow[],
+  items: AttentionItemRow[],
+  intents: Iterable<AttentionIntent>,
+) {
+  const confirmed = confirmedAttentionProjection(registry, scopes, items)
+  scopes = confirmed.scopes
+  items = confirmed.items
+  const readSeqs = new Map(collectionRows(registry, "readStates").map(row => [row.channelId, row.lastReadSeq]))
+  const floors = new Map<string, { ordinary: number; mentions: number; cleared: number }>()
+  const itemIds = new Set<string>()
+  for (const intent of intents) {
+    for (const id of intent.itemIds) itemIds.add(id)
+    for (const [id, floor] of intent.floors) {
+      const previous = floors.get(id) ?? { ordinary: -1, mentions: -1, cleared: 0 }
+      floors.set(id, {
+        ordinary: floor.ordinary ? Math.max(previous.ordinary, floor.throughSeq) : previous.ordinary,
+        mentions: floor.mentions ? Math.max(previous.mentions, floor.throughSeq) : previous.mentions,
+        cleared: floor.mentions ? Math.max(previous.cleared, floor.clearedCount) : previous.cleared,
+      })
+    }
+  }
+  const messages = new Map(collectionRows(registry, "messages").map((message) => [message.id, message]))
+  const seqOf = (item: AttentionItemRow) => item.readTarget?.seq ?? item.openerSeq ?? (item.messageId ? messages.get(item.messageId)?.seq : undefined)
+  const removedByScope = new Map<string, number>()
+  const survivingByScope = new Map<string, number>()
+  const nextItems = items.filter((item) => {
+    if (item.kind === "question") return !itemIds.has(item.id)
+    const floor = item.scopeId ? floors.get(item.scopeId) : undefined
+    const seq = seqOf(item)
+    const read = floor && (seq !== undefined ? seq <= floor.mentions : floor.mentions >= 0 && itemIds.has(item.id))
+    const removed = itemIds.has(item.id) || read
+    if (item.scopeId && (item.kind === "mention" || item.kind === "reply")) {
+      if (removed && !read) removedByScope.set(item.scopeId, (removedByScope.get(item.scopeId) ?? 0) + 1)
+      if (!removed) survivingByScope.set(item.scopeId, (survivingByScope.get(item.scopeId) ?? 0) + 1)
+    }
+    return !removed
+  })
+  const nextScopes = scopes.flatMap((scope): AttentionScopeRow[] => {
+    const floor = floors.get(scope.scopeId)
+    const ordinaryUnread = scope.ordinaryUnread && (!floor || scope.lastUnreadSeq > floor.ordinary)
+    const lastAttentionSeq = floor && (scope.lastAttentionSeq ?? -1) <= floor.mentions ? null : scope.lastAttentionSeq
+    const cleared = floor?.mentions !== undefined && floor.mentions >= 0 ? floor.cleared : 0
+    const remaining = lastAttentionSeq === null ? 0 : Math.max(
+      survivingByScope.get(scope.scopeId) ?? 0,
+      scope.attentionCount - cleared,
+    )
+    const attentionCount = Math.max(0, Math.min(scope.attentionCount, remaining) - (removedByScope.get(scope.scopeId) ?? 0))
+    if (!ordinaryUnread && attentionCount === 0) return []
+    return [{ ...scope, ordinaryUnread, ...(floor && floor.ordinary > (readSeqs.get(scope.channelId) ?? -1) ? { unreadCount: undefined } : {}), lastAttentionSeq: attentionCount === 0 ? null : lastAttentionSeq, attentionCount }]
+  })
+  return { scopes: nextScopes, items: nextItems }
+}
+
+function rebaseAttentionTransactions(registry: CommunityDbRegistry) {
+  const store = attentionTransactionStores.get(registry)
+  if (!store || store.get().rebasing) return
+  store.setState((state) => ({ ...state, rebasing: true }))
+  try {
+    const terminal = new Set<symbol>()
+    for (const [token, transaction] of store.get().transactions) {
+      if (transaction.state === "completed" || transaction.state === "failed") {
+        terminal.add(token)
+        store.get().intents.get(token)?.resolveSettled(transaction.state === "completed")
+      } else transaction.rollback({ isSecondaryRollback: true })
+    }
+    const intents = new Map([...store.get().intents].filter(([token, intent]) => !terminal.has(token) && attentionIntentActive(registry, intent)))
+    for (const [token, intent] of store.get().intents) if (!intents.has(token) && !terminal.has(token)) { intent.resolveOutcome(undefined); intent.resolveSettled(false) }
+    const transactions = new Map<symbol, AttentionTransaction>()
+    store.setState((state) => ({ ...state, intents, transactions }))
+    if (registry.collections.attentionScopes.status !== "ready" || registry.collections.attentionItems.status !== "ready") {
+      if (!store.get().preload && intents.size > 0) {
+        const original = store
+        const preload = Promise.all([registry.collections.attentionScopes.preload(), registry.collections.attentionItems.preload()]).then(() => {
+          if (attentionTransactionStores.get(registry) !== original) return
+          original.setState((state) => ({ ...state, preload: null }))
+          rebaseAttentionTransactions(registry)
+        }, () => {
+          if (attentionTransactionStores.get(registry) !== original) return
+          for (const intent of original.get().intents.values()) { intent.resolveOutcome(undefined); intent.resolveSettled(false) }
+          original.setState((state) => ({ ...state, intents: new Map(), transactions: new Map(), preload: null }))
+        })
+        original.setState((state) => ({ ...state, preload }))
+      }
+      return
+    }
+    const scopes = collectionRows(registry, "attentionScopes")
+    const items = collectionRows(registry, "attentionItems")
+    const prefix: AttentionIntent[] = []
+    for (const intent of intents.values()) {
+      prefix.push(intent)
+      const projected = attentionProjection(registry, scopes, items, prefix)
+      const persist = async () => {
+        const committed = await intent.outcome
+        if (!committed || store.get().transactions.get(intent.token) !== transaction || !attentionIntentActive(registry, intent)) return
+        store.setState((state) => ({ ...state, rebasing: true }))
+        try { publishAttentionConfirmation(registry, store.get().intents.get(intent.token) ?? intent, committed) }
+        catch {
+          transaction.rollback({ isSecondaryRollback: true })
+          finishAttentionTransaction(registry, intent, transaction, false)
+        } finally { store.setState((state) => ({ ...state, rebasing: false })) }
+      }
+      const transaction = registry.dbClient.createTransaction({ autoCommit: false, mutationFn: persist })
+      void transaction.when("settled").catch(() => undefined)
+      transaction.mutate(() => {
+        const nextScopes = new Map(projected.scopes.map((scope) => [scope.scopeId, scope]))
+        for (const scope of registry.collections.attentionScopes.values()) {
+          const next = nextScopes.get(scope.scopeId)
+          if (!next) registry.collections.attentionScopes.delete(scope.scopeId)
+          else if (Object.entries(next).some(([key, value]) => (scope as unknown as Record<string, unknown>)[key] !== value)) registry.collections.attentionScopes.update(scope.scopeId, (draft) => Object.assign(draft, next))
+        }
+        const nextIds = new Set(projected.items.map((item) => item.id))
+        for (const item of registry.collections.attentionItems.values()) if (!nextIds.has(item.id)) registry.collections.attentionItems.delete(item.id)
+      })
+      transactions.set(intent.token, transaction)
+    }
+    store.setState((state) => ({ ...state, transactions }))
+    for (const intent of intents.values()) {
+      const transaction = transactions.get(intent.token)!
+      if (transaction.mutations.length > 0) {
+        void transaction.commit().then(() => finishAttentionTransaction(registry, intent, transaction, transaction.state === "completed"), () => finishAttentionTransaction(registry, intent, transaction, false))
+      } else {
+        void intent.outcome.then((committed) => {
+          if (!committed || store.get().transactions.get(intent.token) !== transaction || !attentionIntentActive(registry, intent)) return
+          store.setState((state) => ({ ...state, rebasing: true }))
+          try { publishAttentionConfirmation(registry, store.get().intents.get(intent.token) ?? intent, committed) }
+          finally { store.setState((state) => ({ ...state, rebasing: false })) }
+          return transaction.commit().then(() => finishAttentionTransaction(registry, intent, transaction, true))
+        }).catch(() => finishAttentionTransaction(registry, intent, transaction, false))
+      }
+    }
+  } finally {
+    store.setState((state) => ({ ...state, rebasing: false }))
+  }
+}
+
+function beginAttentionIntent(registry: CommunityDbRegistry, values: Pick<AttentionIntent, "floors" | "itemIds" | "itemDomains" | "scopeId" | "targetSeq" | "clearedAttentionCount">) {
+  const store = attentionTransactionStore(registry)
+  let resolveOutcome!: AttentionIntent["resolveOutcome"], resolveSettled!: AttentionIntent["resolveSettled"]
+  const outcome = new Promise<ReadonlySet<AttentionDomain> | undefined>((resolve) => { resolveOutcome = resolve })
+  const settled = new Promise<boolean>((resolve) => { resolveSettled = resolve })
+  const intent: AttentionIntent = {
+    ...values, outcome, resolveOutcome, settled, resolveSettled, token: Symbol("attention-command"), generation: registry.runtime.lifecycle.get().generation,
+    scopesQuery: registry.queryClient.getQueryCache().find({ queryKey: communityKeys.communityDbCollection(registry.scopeId, "attentionScopes"), exact: true }),
+    itemsQuery: registry.queryClient.getQueryCache().find({ queryKey: communityKeys.communityDbCollection(registry.scopeId, "attentionItems"), exact: true }),
+  }
+  notifyManager.batch(() => {
+    store.setState((state) => ({ ...state, intents: new Map(state.intents).set(intent.token, intent) }))
+    rebaseAttentionTransactions(registry)
+  })
+  return intent
+}
+
+function publishAttentionConfirmation(registry: CommunityDbRegistry, current: AttentionIntent, committed: ReadonlySet<AttentionDomain>) {
+  const floors = new Map([...current.floors].map(([id, floor]) => [id, {
+    ...floor,
+    ordinary: floor.ordinary && committed.has(floor.domain),
+    mentions: floor.mentions && committed.has(floor.domain === "dms" ? "dms" : "mentions"),
+  }]))
+  const confirmed = { ...current, floors, itemIds: new Set([...current.itemIds].filter((id) => committed.has(current.itemDomains.get(id) ?? "mentions"))) }
+  const scopes = collectionRows(registry, "attentionScopes")
+  const items = collectionRows(registry, "attentionItems")
+  const projected = attentionProjection(registry, scopes, items, [confirmed])
+  const { nextScopes, previousScopes } = writeAttentionProjection(registry, scopes, items, projected)
+  const store = attentionTransactionStores.get(registry)
+  store?.setState((state) => ({ ...state, intents: new Map([...state.intents].map(([token, intent]) => {
+    if (token === current.token) return [token, intent]
+    const remaining = new Map([...intent.floors].map(([id, floor]) => {
+      const applied = floors.get(id)
+      if (!applied?.mentions || !floor.mentions) return [id, floor]
+      const removed = Math.max(0, (previousScopes.get(id)?.attentionCount ?? 0) - (nextScopes.get(id)?.attentionCount ?? 0))
+      return [id, { ...floor, clearedCount: applied.throughSeq >= floor.throughSeq ? 0 : Math.max(0, floor.clearedCount - removed) }]
+    }))
+    return [token, { ...intent, floors: remaining }]
+  })) }))
+}
+
+function finishAttentionTransaction(registry: CommunityDbRegistry, intent: AttentionIntent, transaction: AttentionTransaction, success: boolean) {
+  const store = attentionTransactionStores.get(registry)
+  if (!store || store.get().transactions.get(intent.token) !== transaction) return
+  notifyManager.batch(() => {
+    store.setState((state) => {
+      const intents = new Map(state.intents), transactions = new Map(state.transactions)
+      intents.delete(intent.token)
+      transactions.delete(intent.token)
+      return { ...state, intents, transactions }
+    })
+    intent.resolveSettled(success)
+    rebaseAttentionTransactions(registry)
+  })
+}
+
+function settleAttentionIntent(registry: CommunityDbRegistry, intent: AttentionIntent, committed?: ReadonlySet<AttentionDomain>) {
+  const store = attentionTransactionStores.get(registry)
+  const current = store?.get().intents.get(intent.token)
+  if (!store || !current || !attentionIntentActive(registry, current)) { intent.resolveSettled(false); return false }
+  if (committed) {
+    current.resolveOutcome(committed)
+    return true
+  }
+  const transaction = store.get().transactions.get(intent.token)
+  if (transaction?.state === "completed" || transaction?.state === "failed") {
+    finishAttentionTransaction(registry, current, transaction, transaction.state === "completed")
+    return false
+  }
+  const superseded = current.scopeId && [...store.get().intents.values()].some((other) => other.token !== current.token && other.scopeId === current.scopeId && (other.targetSeq ?? -1) >= (current.targetSeq ?? -1))
+  notifyManager.batch(() => {
+    store.setState((state) => ({ ...state, rebasing: true }))
+    try {
+      store.get().transactions.get(intent.token)?.rollback({ isSecondaryRollback: true })
+      store.setState((state) => {
+        const intents = new Map(state.intents), transactions = new Map(state.transactions)
+        intents.delete(intent.token)
+        transactions.delete(intent.token)
+        return { ...state, intents, transactions }
+      })
+      current.resolveOutcome(undefined)
+      current.resolveSettled(false)
+    } finally { store.setState((state) => ({ ...state, rebasing: false })) }
+    rebaseAttentionTransactions(registry)
+  })
+  return !superseded
+}
+
+export function hasAttentionScopeOptimisticFence(queryClient: QueryClient, scopeId: string, targetSeq: number) {
+  const registry = getCommunityDbRegistry(queryClient)
+  if (!registry) return false
+  return [...(attentionTransactionStores.get(registry)?.get().intents.values() ?? [])]
+    .some((intent) => intent.scopeId === scopeId && (intent.targetSeq ?? -1) >= targetSeq)
+}
+
+export function ingestAttentionSnapshot(registry: CommunityDbRegistry, snapshot: AccountAttentionSnapshot) {
+  const included = AttentionIncludedSchema.parse(snapshot.included)
+  const resources = CommunityResourceBundleSchema.parse(snapshot.resources)
+  const channels = new Map(resources.channels.map(channel => [channel.id, channel]))
+  if (included.dms.some(dm => channels.get(dm.id)?.type !== "dm" || dm.userId === resources.viewerId || !resources.profiles.some(profile => profile.id === dm.userId))
+    || included.channels.some(summary => {
+      const channel = channels.get(summary.id)
+      return !channel || channel.serverId !== summary.serverId || channel.type !== summary.type
+        || channel.parentChannelId !== summary.parentChannelId || channel.parentMessageId !== summary.parentMessageId
+    })) throw new Error("Attention presentation resource mismatch")
+  const openerHints = new Map(included.channels.flatMap(channel => channel.openerSeq === undefined && channel.openerUnread === undefined ? [] : [[channel.id, {
+    ...(channel.openerSeq === undefined ? {} : { openerSeq: channel.openerSeq }),
+    ...(channel.openerUnread === undefined ? {} : { openerUnread: channel.openerUnread }),
+  }] as const]))
+  notifyManager.batch(() => {
+    const pending = collectionRows(registry, "friendships").filter((row) => row.kind === "incoming" && row.needsOwnerApproval == null)
+    const blocked = new Set(collectionRows(registry, "friendships").filter((row) => row.kind === "blocked").map((row) => row.userId))
+    ingestCommunityResources(registry, resources)
+    upsertRows(registry, "channelMemberships", included.dms.map(dm => canonicalChannelMembershipRow(dm.id, dm.userId, "access", { source: "added" })))
+    patchRows(registry, "channels", row => ({ ...row, ...openerHints.get(row.id) }), row => openerHints.has(row.id))
+    const confirmed = confirmedAttentionProjection(registry, snapshot.scopes, snapshot.items)
+    replaceRows(registry, "attentionScopes", confirmed.scopes, () => true)
+    replaceRows(registry, "attentionItems", confirmed.items.filter((row) => row.kind !== "friend_request" || !row.actorUserId || (!blocked.has(row.actorUserId) && !isProtectedFromQueryWrite(registry, "friendships", `user:${row.actorUserId}`))), () => true)
+    const requests = collectionRows(registry, "attentionItems").filter((row) => row.kind === "friend_request" && row.actorUserId)
+    upsertRows(registry, "friendships", requests.filter((row) => !blocked.has(row.actorUserId!)).map((row) => ({ id: row.sourceId, userId: row.actorUserId!, kind: "incoming" as const })))
+    if (!snapshot.truncated) retireCanonicalFriendRequests(registry, pending.filter((row) => !requests.some((item) => item.sourceId === row.id)).map((row) => row.id))
+    rebaseAttentionTransactions(registry)
+  })
+  return "applied" as const
+}
+
+export type AttentionScopeOptimisticSnapshot = AttentionIntent & { scopeId: string; targetSeq: number }
+
+export function clearAttentionOptimistically(registry: CommunityDbRegistry): AttentionIntent {
+  const floors = new Map(collectionRows(registry, "attentionScopes").map((scope) => [scope.scopeId, {
+    throughSeq: Math.max(scope.lastUnreadSeq, scope.lastAttentionSeq ?? 0),
+    clearedCount: scope.attentionCount, domain: scope.serverId == null ? "dms" as const : "channels" as const,
+    ordinary: true, mentions: true,
+  }]))
+  const items = collectionRows(registry, "attentionItems").filter((item) => item.kind !== "friend_request" && item.kind !== "question")
+  return beginAttentionIntent(registry, { floors, itemIds: new Set(items.map((item) => item.id)), itemDomains: new Map(items.map((item) => [item.id, "mentions" as const])), clearedAttentionCount: 0 })
+}
+
+export function commitAttentionOptimisticSnapshot(registry: CommunityDbRegistry, snapshot: AttentionIntent) {
+  settleAttentionIntent(registry, snapshot, new Set(["channels", "dms", "mentions"]))
+  return snapshot.settled
+}
+
+export function restoreAttentionOptimisticDomains(registry: CommunityDbRegistry, snapshot: AttentionIntent, failedDomains: ReadonlySet<AttentionDomain>) {
+  settleAttentionIntent(registry, snapshot, new Set((["channels", "dms", "mentions"] as const).filter((domain) => !failedDomains.has(domain))))
+  return snapshot.settled
+}
+
+export function restoreAttentionOptimisticSnapshot(registry: CommunityDbRegistry, snapshot: AttentionIntent) {
+  return settleAttentionIntent(registry, snapshot)
+}
+
+export function clearAttentionScopeOptimistically(registry: CommunityDbRegistry, scopeId: string, targetSeq: number): AttentionScopeOptimisticSnapshot {
+  const scope = collectionRows(registry, "attentionScopes").find((row) => row.scopeId === scopeId)
+  const messages = new Map(collectionRows(registry, "messages").map((message) => [message.id, message]))
+  const items = collectionRows(registry, "attentionItems").filter((item) => item.scopeId === scopeId && item.kind !== "question")
+  const seqOf = (item: AttentionItemRow) => item.readTarget?.seq ?? item.openerSeq ?? (item.messageId ? messages.get(item.messageId)?.seq : undefined)
+  const removed = items.filter((item) => (seqOf(item) ?? scope?.lastUnreadSeq ?? 0) <= targetSeq)
+  const surviving = items.filter((item) => (item.kind === "mention" || item.kind === "reply") && (seqOf(item) ?? -1) > targetSeq).length
+  const clearedAttentionCount = Math.max(0, (scope?.attentionCount ?? 0) - surviving)
+  return beginAttentionIntent(registry, {
+    scopeId, targetSeq, clearedAttentionCount,
+    floors: new Map([[scopeId, { throughSeq: targetSeq, clearedCount: clearedAttentionCount, domain: scope?.serverId == null ? "dms" : "channels", ordinary: true, mentions: true }]]),
+    itemIds: new Set(removed.map((item) => item.id)), itemDomains: new Map(removed.map((item) => [item.id, "mentions" as const])),
+  }) as AttentionScopeOptimisticSnapshot
+}
+
+export function commitConfirmedAttentionScopeRead(
+  registry: CommunityDbRegistry,
+  scopeId: string,
+  targetSeq: number,
+) {
+  const snapshot = clearAttentionScopeOptimistically(registry, scopeId, targetSeq)
+  return commitAttentionOptimisticSnapshot(registry, snapshot)
+}
+
+export function removeAttentionItemsOptimistically(registry: CommunityDbRegistry, remove: (item: AttentionItemRow) => boolean): AttentionIntent {
+  const items = collectionRows(registry, "attentionItems").filter(remove)
+  return beginAttentionIntent(registry, { floors: new Map(), itemIds: new Set(items.map((item) => item.id)), itemDomains: new Map(items.map((item) => [item.id, "mentions" as const])), clearedAttentionCount: 0 })
+}
+
+export type DecisionCardDismissOptimisticSnapshot = {
+  messageId: string
+  previousViewerDismissed: boolean | undefined
+}
+
+export function markDecisionCardDismissedOptimistically(
+  registry: CommunityDbRegistry,
+  messageId: string,
+): DecisionCardDismissOptimisticSnapshot | undefined {
+  const existing = registry.collections.messages.get(messageId)
+  if (!existing) return undefined
+  const previousCard = extractDecisionCardFromEmbeds(existing.embeds).card
+  const updatedEmbeds = markDecisionCardViewerDismissed(existing.embeds)
+  if (!updatedEmbeds) return undefined
+  upsertRows(registry, "messages", [{ ...existing, embeds: updatedEmbeds }])
+  return { messageId, previousViewerDismissed: previousCard?.viewerDismissed }
+}
+
+export function restoreDecisionCardDismissedOptimistically(
+  registry: CommunityDbRegistry,
+  snapshot: DecisionCardDismissOptimisticSnapshot,
+) {
+  const current = registry.collections.messages.get(snapshot.messageId)
+  if (!current) return
+  const restored = attachDecisionCardViewerDismissed(current.embeds, snapshot.previousViewerDismissed ?? false)
+  if (!restored) return
+  upsertRows(registry, "messages", [{ ...current, embeds: restored }])
+}
+
+function ingestNotificationSettings(
+  registry: CommunityDbRegistry,
+  settings: NotificationSettings,
+  mode: SnapshotIngestMode = "authoritative",
+) {
+  const rows: NotificationSettingRow[] = settings.raw.flatMap((row) => {
+    if (Boolean(row.serverId) === Boolean(row.channelId)) return []
+    const target = { serverId: row.serverId ?? null, channelId: row.channelId ?? null }
+    return [{ id: notificationSettingKey(target), ...target, level: row.level }]
+  })
+  if (mode === "authoritative") {
+    replaceRows(
+      registry,
+      "notificationSettings",
+      rows,
+      () => true,
+    )
+  } else {
+    upsertRows(
+      registry,
+      "notificationSettings",
+      rows,
+    )
+  }
+}
+
+export function publishCommunityLiveSnapshot(
+  queryClient: QueryClient,
+  publication: CommunityLiveSnapshotPublication,
+) {
+  const { proof, snapshot } = publication
+  return withCommunityQueryProof(queryClient, proof, (registry) => {
+    if (proof.kind === "read-state") {
+      if (
+        proof.requestGeneration !== proof.currentRequestGeneration
+        || (
+          proof.targetRevision !== null
+          && (snapshot as Extract<CommunityLiveSnapshot, { kind: "read-state" }>).data.revision
+            < proof.targetRevision
+        )
+      ) return "superseded" as const
+    }
+    switch (snapshot.kind) {
+      case "servers":
+        for (const server of snapshot.data.servers) registry.runtime.ws.actions.grantServerAccess(server.id)
+        ingestServers(registry, snapshot.data)
+        break
+      case "server-detail":
+        ingestServerDetail(registry, snapshot.data)
+        break
+      case "folders":
+        ingestFolders(registry, snapshot.data)
+        break
+      case "dms":
+        ingestDms(registry, snapshot.data)
+        break
+      case "read-state":
+        ingestReadStateSnapshot(registry, snapshot.data)
+        break
+      case "notification-settings":
+        ingestNotificationSettings(registry, snapshot.data)
+        break
+    }
+    return "published" as const
+  })
+}
+
+export function publishAccountAttentionSnapshot(
+  queryClient: QueryClient,
+  publication: {
+    snapshot: AccountAttentionSnapshot
+    proof: CommunityFreshQueryProof
+  },
+) {
+  return withCommunityQueryProof(queryClient, publication.proof, (registry) => {
+    ingestAttentionSnapshot(registry, publication.snapshot)
+    return "published" as const
+  })
+}
+
+export function publishCommunityNotificationSetting(queryClient: QueryClient, target: Pick<NotificationSettingRow, "serverId" | "channelId">, level: string | null, proof: CommunityFreshQueryProof) {
+  assertCommunityLiveSnapshotTokenCurrent(queryClient, proof.token, proof.signal)
+  const registry = proof.token.registry!, id = notificationSettingKey(target)
+  if ((canonicalRevisionState(queryClient).entityRevisions.get(canonicalEntityKey("notificationSettings", id)) ?? 0) > proof.token.canonicalRevision) return false
+  return withCanonicalWriteContext(queryClient, { kind: "event" }, () => {
+    if (level === null) deleteRows(registry, "notificationSettings", (row) => row.id === id, [id], [id])
+    else upsertRows(registry, "notificationSettings", [{ id, ...target, level }])
+    return true
+  })
+}
+
+registerAttentionWriteHook(rebaseAttentionTransactions)

@@ -1,0 +1,302 @@
+import type { CommunityApiError } from "@/lib/errors"
+import { getCommunityRuntime, readCurrentCommunityChannelMeta } from "@/stores/community/runtime-owner"
+import { notifyManager, type QueryClient, type Query } from "@tanstack/react-query"
+import { communityKeys } from "@/lib/query-keys"
+import { pruneChannelRefPointers } from "@/lib/community/channel-ref-pointers"
+import { clearTypingIndicator } from "@/lib/community/typing"
+import { takeMessageIdsForAccessScope } from "./message-access-scope"
+import { clearLastChannel, getLastChannel } from "@/lib/community/last-channel"
+import { clearLastMeLocation, getLastMeLeaf } from "@/lib/community/last-me-location"
+import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
+import { retireBotChannelDirectories, retireBotDirectoryScopes } from "@/lib/community/bot-directory-lifecycle"
+import { type CommunityFreshQueryProof, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, collectionRows, deleteRows, garbageCollectCommunityProfiles, getCanonicalCommunityChannels, isProtectedFromQueryWrite, patchRows, withCanonicalWriteContext } from "./sync-internal"
+
+function pruneInboxCaches(
+  queryClient: QueryClient,
+  channelIds: ReadonlySet<string>,
+  serverId: string | null,
+) {
+  queryClient.setQueryData<{
+    friendRequests: unknown[]
+    servers: Array<{
+      serverId: string
+      channels: Array<{ channelId: string; children: Array<{ channelId: string }> }>
+    }>
+    dms: Array<{ channelId: string }>
+  } | undefined>(communityKeys.inboxUnreads(), (current) => {
+    if (!current) return current
+    const servers = current.servers.flatMap((server) => {
+      if (serverId && server.serverId === serverId) return []
+      const channels = server.channels.flatMap((channel) => {
+        if (channelIds.has(channel.channelId)) return []
+        const children = channel.children.filter((child) => !channelIds.has(child.channelId))
+        return [{ ...channel, children }]
+      })
+      return channels.length > 0 ? [{ ...server, channels }] : []
+    })
+    return {
+      ...current,
+      servers,
+      dms: current.dms.filter((dm) => !channelIds.has(dm.channelId)),
+    }
+  })
+  queryClient.setQueryData<{
+    mentions: Array<{ channelId?: string; serverId?: string }>
+  } | undefined>(communityKeys.inboxMentions(), (current) => current ? {
+    ...current,
+    mentions: current.mentions.filter((entry) => (
+      !entry.channelId || !channelIds.has(entry.channelId)
+    ) && (!serverId || entry.serverId !== serverId)),
+  } : current)
+  const markedKey = communityKeys.inboxMarked()
+  const markedQuery = queryClient.getQueryCache().find({ queryKey: markedKey, exact: true })
+  const marked = markedQuery?.state.data as {
+    marked: Array<{ channelId: string; serverId: string | null }>
+  } | undefined
+  if (marked) {
+    const remaining = marked.marked.filter((entry) => (
+      !channelIds.has(entry.channelId) && (!serverId || entry.serverId !== serverId)
+    ))
+    if (marked.marked.length > 0 && remaining.length === 0) markedQuery!.reset()
+    else queryClient.setQueryData(markedKey, { ...marked, marked: remaining })
+  }
+  void queryClient.invalidateQueries({
+    queryKey: communityKeys.inbox(),
+    refetchType: "active",
+  })
+}
+
+function clearChannelTransientState(
+  registry: CommunityDbRegistry,
+  channelIds: ReadonlySet<string>,
+  serverId: string | null,
+  preserveQuery?: Query,
+  options?: { queries?: ReadonlySet<Query>; assertView?: () => void },
+) {
+  const messageIds = new Set([
+    ...takeMessageIdsForAccessScope(registry.queryClient, channelIds, serverId),
+    ...collectionRows(registry, "messages")
+      .filter((row) => channelIds.has(row.channelId))
+      .map((row) => row.id),
+  ])
+  for (const messageId of messageIds) {
+    void registry.queryClient.cancelQueries({
+      queryKey: communityKeys.message(messageId),
+      exact: true,
+    })
+    registry.queryClient.removeQueries({
+      queryKey: communityKeys.message(messageId),
+      exact: true,
+    })
+  }
+  if (serverId) void registry.queryClient.invalidateQueries({ queryKey: communityKeys.forumSidebarThreads(serverId), exact: true })
+  if (channelIds.size === 0) return
+  for (const entry of registry.runtime.messageStream.get().entries.values()) {
+    if (channelIds.has(entry.scope.id)) registry.runtime.messageStream.actions.removeScope(entry.scope)
+  }
+  const community = registry.runtime.ui.get()
+  for (const channelId of channelIds) {
+    for (const scope of [`ch:${channelId}`, `dm:${channelId}`]) {
+      for (const userId of community.typingByScope.get(scope)?.keys() ?? []) {
+        clearTypingIndicator(registry.queryClient, scope, userId)
+      }
+    }
+  }
+  pruneInboxCaches(registry.queryClient, channelIds, null)
+  if (serverId) {
+    const remembered = getLastChannel(serverId)
+    if (remembered && channelIds.has(remembered)) clearLastChannel(serverId)
+  } else {
+    const remembered = getLastMeLeaf()
+    if (remembered && channelIds.has(remembered) && registry.runtime.ws.get().channelAccessScopes.get(remembered)?.denialCode !== "blocked") clearLastMeLocation()
+  }
+  let viewCurrent = true
+  try { options?.assertView?.() } catch { viewCurrent = false }
+  if (viewCurrent && !preserveQuery && community.currentChannelId && channelIds.has(community.currentChannelId)) {
+    registry.runtime.ui.actions.setCurrentChannelId(null)
+  }
+  const subscription = { ...community.subscription }
+  if (subscription.channelId && channelIds.has(subscription.channelId)) delete subscription.channelId
+  if (subscription.secondaryChannelId && channelIds.has(subscription.secondaryChannelId)) {
+    delete subscription.secondaryChannelId
+    registry.runtime.ui.setState((state) => ({ ...state, secondaryChannelOwner: null }))
+  }
+  if (subscription.dmConversationId && channelIds.has(subscription.dmConversationId)) {
+    delete subscription.dmConversationId
+  }
+  registry.runtime.ui.setState((state) => ({ ...state, subscription }))
+  if (community.pendingReply && channelIds.has(community.pendingReply.channelId)) {
+    registry.runtime.ui.actions.setPendingReply(null)
+  }
+  const predicate = (query: Query) => {
+    if (query === preserveQuery || options?.queries && !options.queries.has(query)) return false
+    const key = query.queryKey
+    if (key[0] !== "community" || key[1] === "db") return false
+    if ((key[1] === "channel" || key[1] === "dm") && channelIds.has(String(key[2]))) return true
+    if (key[1] === "message-context" && channelIds.has(String(key[3]))) return true
+    if (key[1] === "servers" && (!serverId || key[2] === serverId) && (key[3] === "channel-meta" || key[3] === "forum-sidebar-retained") && channelIds.has(String(key[4]))) return true
+    const data = query.state.data as { channelId?: unknown; scope?: { channelId?: unknown } } | undefined
+    return typeof data?.channelId === "string" && channelIds.has(data.channelId)
+      || typeof data?.scope?.channelId === "string" && channelIds.has(data.scope.channelId)
+  }
+  void registry.queryClient.cancelQueries({ predicate })
+  registry.queryClient.removeQueries({ predicate })
+}
+
+export function retireCommunityNotificationScope(registry: CommunityDbRegistry, channelId: string) {
+  const scope = collectionRows(registry, "attentionScopes").find(row => row.channelId === channelId)
+  if (!scope) return
+  if (scope.attentionCount === 0) deleteRows(registry, "attentionScopes", row => row.channelId === channelId, [scope.scopeId])
+  else patchRows(registry, "attentionScopes", row => ({ ...row, ordinaryUnread: false, unreadCount: 0 }), row => row.channelId === channelId, [scope.scopeId], ["ordinaryUnread", "unreadCount"])
+}
+
+export function purgeCommunityServer(registry: CommunityDbRegistry, serverId: string) {
+  if (isProtectedFromQueryWrite(registry, "servers", serverId)) return
+  void retireBotDirectoryScopes(registry, [{ kind: "server-admin", id: serverId }]).catch(error => console.error("Admin directory retirement failed", error))
+  const removedChannelIds = collectChannelScopeIds(registry.queryClient, serverId)
+  for (const id of removedChannelIds) registry.runtime.ws.actions.revokeChannelAccess(serverId, id)
+  clearChannelTransientState(registry, removedChannelIds, serverId)
+  pruneChannelRefPointers(registry, { serverId, channelIds: removedChannelIds })
+  pruneInboxCaches(registry.queryClient, removedChannelIds, serverId)
+  clearLastChannel(serverId)
+  registry.runtime.ws.actions.revokeServerAccess(serverId)
+  void registry.retireReadingDisk(removedChannelIds).catch((error: unknown) => console.error("Server cache retirement failed", error))
+  void registry.retireAuxiliaryDisk([{ kind: "server", id: serverId }]).catch((error: unknown) => console.error("Directory cache retirement failed", error))
+  registry.runtime.messageStream.actions.removeServer(serverId)
+  registry.queryClient.setQueryData<string[]>(communityKeys.servers(), (current) => current?.filter((id) => id !== serverId))
+  void registry.queryClient.cancelQueries({ queryKey: communityKeys.server(serverId) }, { revert: false })
+  registry.queryClient.removeQueries({ queryKey: communityKeys.server(serverId) })
+  const community = registry.runtime.ui.get()
+  if (community.currentServerId === serverId) {
+    registry.runtime.ui.actions.setCurrentChannelId(null)
+    registry.runtime.ui.actions.setCurrentServerId(null)
+  }
+  notifyManager.batch(() => {
+    deleteRows(registry, "servers", (row) => row.id === serverId, [serverId])
+    deleteRows(registry, "categories", (row) => row.serverId === serverId)
+    deleteRows(registry, "channels", (row) => removedChannelIds.has(row.id), removedChannelIds)
+    deleteRows(registry, "serverMemberships", (row) => row.serverId === serverId)
+    deleteRows(registry, "channelMemberships", (row) => removedChannelIds.has(row.channelId))
+    deleteRows(registry, "messages", (row) => removedChannelIds.has(row.channelId))
+    deleteRows(registry, "readStates", (row) => removedChannelIds.has(row.channelId))
+    deleteRows(registry, "attentionScopes", (row) => (
+      row.serverId === serverId || removedChannelIds.has(row.channelId)
+    ))
+    deleteRows(registry, "attentionItems", (row) => (
+      Boolean(row.scopeId && removedChannelIds.has(row.scopeId) || row.childChannelId && removedChannelIds.has(row.childChannelId) || row.readTarget && removedChannelIds.has(row.readTarget.channelId))
+    ))
+    deleteRows(registry, "folderItems", (row) => row.serverId === serverId)
+    deleteRows(registry, "notificationSettings", (row) => (
+      row.serverId === serverId || Boolean(row.channelId && removedChannelIds.has(row.channelId))
+    ))
+    garbageCollectCommunityProfiles(registry)
+  })
+}
+
+type ThreadPageLike = {
+  serverId?: string
+  threads?: Array<{ id?: string }>
+}
+
+export function collectChannelScopeIds(
+  queryClient: QueryClient,
+  serverId: string | null,
+  channelId?: string,
+) {
+  const ids = new Set<string>(channelId ? [channelId] : [])
+  const store = getCommunityRuntime(queryClient).ui.get()
+  const current = readCurrentCommunityChannelMeta(queryClient)
+  if (store.currentServerId === serverId && store.currentChannelId
+    && (!channelId || current?.parentChannelId === channelId)) ids.add(store.currentChannelId)
+  for (const [id, scope] of getCommunityRuntime(queryClient).ws.get().channelAccessScopes) {
+    if (scope.serverId === serverId && (!channelId || scope.parentChannelId === channelId)) ids.add(id)
+  }
+  for (const row of getCanonicalCommunityChannels(queryClient)) {
+    if (row.serverId === serverId && (!channelId || row.parentChannelId === channelId)) ids.add(row.id)
+  }
+  for (const { scope } of getCommunityRuntime(queryClient).messageStream.get().entries.values()) {
+    if (!channelId && scope.kind === "channel" && scope.serverId === serverId) ids.add(scope.id)
+  }
+  const registry = getCommunityDbRegistry(queryClient)
+  for (const row of registry?.collections.channels.values() ?? []) {
+    if (row.serverId === serverId && (!channelId || row.id === channelId || row.parentChannelId === channelId)) ids.add(row.id)
+  }
+  for (const [key, data] of queryClient.getQueriesData<
+    ThreadPageLike | { pages: ThreadPageLike[] }
+  >({
+    queryKey: ["community", "channel"],
+    predicate: (query) => query.queryKey[3] === "threads" && (!channelId || query.queryKey[2] === channelId),
+  })) {
+    if (!data) continue
+    const pages = "pages" in data ? data.pages : [data]
+    for (const page of pages) {
+      if (page.serverId !== serverId) continue
+      ids.add(key[2] as string)
+      for (const thread of page.threads ?? []) if (thread.id) ids.add(thread.id)
+    }
+  }
+  return ids
+}
+
+export function retireCommunityChannelReading(
+  registry: CommunityDbRegistry,
+  channelId: string,
+  options: { reason: "read-denied" | "resource-deleted"; denialCode?: CommunityApiError["code"]; serverId?: string | null; preserveQuery?: Query; queries?: ReadonlySet<Query>; assertView?: () => void; clearTransient?: boolean },
+) {
+  if (options.reason === "resource-deleted") void retireBotChannelDirectories(registry, channelId).catch(error => console.error("Bot directory retirement failed", error))
+  const root = registry.collections.channels.get(channelId)
+  const serverId = options.serverId === undefined ? root?.serverId ?? null : options.serverId
+  const removed = collectChannelScopeIds(registry.queryClient, serverId, channelId)
+  const revoke = (id: string) => options.denialCode === undefined
+    ? registry.runtime.ws.actions.revokeChannelAccess(serverId, id)
+    : registry.runtime.ws.actions.revokeChannelAccess(serverId, id, options.denialCode)
+  for (const id of revoke(channelId)) removed.add(id)
+  for (const id of removed) if (!registry.runtime.ws.actions.isChannelAccessRevoked(id, serverId)) revoke(id)
+  void registry.retireReadingDisk(removed, options.reason === "resource-deleted")
+    .catch((error: unknown) => console.error("Channel cache retirement failed", error))
+  pruneChannelRefPointers(registry, { channelIds: removed })
+  if (options.clearTransient !== false) clearChannelTransientState(registry, removed, serverId, options.preserveQuery, options)
+  withCanonicalWriteContext(registry.queryClient, { kind: "event" }, () => notifyManager.batch(() => {
+    patchRows(registry, "channels", (row) => ({ ...row, preview: "" }),
+      (row) => removed.has(row.id), removed, ["preview"])
+    deleteRows(registry, "messages", (row) => removed.has(row.channelId))
+    deleteRows(registry, "readStates", (row) => removed.has(row.channelId))
+    deleteRows(registry, "attentionScopes", (row) => removed.has(row.channelId))
+    deleteRows(registry, "attentionItems", (row) => Boolean(row.scopeId && removed.has(row.scopeId) || row.childChannelId && removed.has(row.childChannelId) || row.readTarget && removed.has(row.readTarget.channelId)))
+    if (options.reason === "resource-deleted" || root?.type !== "dm") {
+      deleteRows(registry, "channels", (row) => removed.has(row.id), removed)
+      deleteRows(registry, "channelMemberships", (row) => removed.has(row.channelId))
+      deleteRows(registry, "notificationSettings", (row) => Boolean(row.channelId && removed.has(row.channelId)))
+      garbageCollectCommunityProfiles(registry)
+    }
+  }))
+  return removed
+}
+
+export function purgeCommunityChannel(registry: CommunityDbRegistry, channelId: string, clearTransient = true, preserveQuery?: Query) {
+  if (isProtectedFromQueryWrite(registry, "channels", channelId) || !registry.collections.channels.has(channelId) && registry.runtime.ws.actions.isChannelAccessRevoked(channelId)) return
+  retireCommunityChannelReading(registry, channelId, { reason: "resource-deleted", clearTransient, preserveQuery })
+}
+
+export function purgeCommunityForumPost(registry: CommunityDbRegistry, unit: { childChannelId: string; openerMessageId: string; serverId?: string }, options?: { queries?: ReadonlySet<Query>; assertView?: () => void }) {
+  void registry.retireAuxiliaryDisk([{ kind: "message", id: unit.openerMessageId }]).catch(error => console.error("Message cache retirement failed", error))
+  for (const key of [communityKeys.messageMarked(unit.openerMessageId), communityKeys.reactionDetails(unit.openerMessageId)]) {
+    const query = registry.queryClient.getQueryCache().find({ queryKey: key, exact: true })
+    void query?.cancel({ revert: false })
+    query?.setState({ data: undefined, dataUpdatedAt: 0 })
+    registry.queryClient.removeQueries({ queryKey: key, exact: true })
+  }
+  withCanonicalWriteContext(registry.queryClient, { kind: "event" }, () => notifyManager.batch(() => {
+    if (registry.collections.channels.has(unit.childChannelId) || !registry.runtime.ws.actions.isChannelAccessRevoked(unit.childChannelId, unit.serverId)) retireCommunityChannelReading(registry, unit.childChannelId, { reason: "resource-deleted", serverId: unit.serverId, ...options })
+    deleteRows(registry, "messages", (row) => row.id === unit.openerMessageId, [unit.openerMessageId], [unit.openerMessageId])
+    deleteRows(registry, "attentionItems", (row) => row.childChannelId === unit.childChannelId || row.messageId === unit.openerMessageId)
+  }))
+}
+
+export function publishCommunityDeletedForumPost(queryClient: QueryClient, unit: { childChannelId: string; openerMessageId: string; serverId?: string }, proof: CommunityFreshQueryProof, options?: { queries?: ReadonlySet<Query>; assertView?: () => void }) {
+  assertCommunityLiveSnapshotTokenCurrent(queryClient, proof.token, proof.signal)
+  const state = canonicalRevisionState(queryClient)
+  if ((state.entityRevisions.get(canonicalEntityKey("channels", unit.childChannelId)) ?? 0) > proof.token.canonicalRevision || (state.entityRevisions.get(canonicalEntityKey("messages", unit.openerMessageId)) ?? 0) > proof.token.canonicalRevision) return false
+  purgeCommunityForumPost(proof.token.registry!, unit, options)
+  return true
+}

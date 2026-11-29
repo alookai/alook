@@ -1,0 +1,312 @@
+import type { CommunityProfilePatch } from "@/lib/community/models/people"
+import { BUSINESS_SCHEMA_VERSION, CommunityChannelResourceSchema, type CommunityWsEvent, type CommunityContract } from "@alook/shared"
+import { notifyManager, type QueryClient } from "@tanstack/react-query"
+import { applyMessageReaction, type Msg } from "@/lib/community/models/message"
+import { communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/community/profile-seed"
+import { canonicalUserImage } from "@/lib/community/storage"
+import { projectCommunityMessageCreate } from "@/lib/community/message-wire"
+import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
+import { channelMembershipKey, canonicalChannelMembershipRow, canonicalChannelRow, serverMembershipKey, type MessageRow } from "./schema"
+import { retireBotDirectoryScopes } from "@/lib/community/bot-directory-lifecycle"
+import { collectionRows, deleteRows, patchRows, recordEventWrites, upsertRows, withCanonicalWriteContext, writeCanonicalProfilePatches } from "./sync-internal"
+import { collectChannelScopeIds, purgeCommunityChannel, purgeCommunityForumPost } from "./sync-retire"
+import { ingestMessages, validateCommunityMessagePublication } from "./sync-messages"
+import { removeSettledCommunityFriendCommands } from "./sync-structure"
+
+function projectProfilePatch(
+  registry: CommunityDbRegistry,
+  userId: string,
+  patch: Omit<CommunityProfilePatch, "id">,
+) {
+  void writeCommunityProfilePatches([{ id: userId, ...patch }], registry, { event: true })
+}
+
+export function projectCommunityWsEventToDb(
+  queryClient: QueryClient,
+  event: CommunityWsEvent,
+  contract: CommunityContract = BUSINESS_SCHEMA_VERSION,
+) {
+  const registry = getCommunityDbRegistry(queryClient)
+  if (!registry) return
+  registry.assertOnlineAccount()
+  return withCanonicalWriteContext(queryClient, { kind: "event" }, () => {
+    switch (event.type) {
+    case "community:friend.request": {
+      const row = event.friendship
+      const otherId = row.requesterId === registry.accountId ? row.addresseeId : row.requesterId
+      if (collectionRows(registry, "friendships").some((friendship) => friendship.kind === "blocked" && friendship.userId === otherId)) break
+      const outgoing = row.requesterId === registry.accountId
+      upsertRows(registry, "friendships", [{ id: row.id, userId: outgoing ? row.addresseeId : row.requesterId, kind: outgoing ? "outgoing" : "incoming" }])
+      return
+    }
+    case "community:friend.accept":
+      patchRows(registry, "friendships", (row) => ({ ...row, kind: "accepted" as const, needsOwnerApproval: null }), (row) => row.id === event.friendshipId, [event.friendshipId], ["kind", "needsOwnerApproval"])
+      deleteRows(registry, "attentionItems", (row) => row.kind === "friend_request" && row.sourceId === event.friendshipId)
+      removeSettledCommunityFriendCommands(queryClient, [event.friendshipId])
+      return
+    case "community:friend.reject":
+    case "community:friend.remove":
+      deleteRows(registry, "friendships", (row) => row.id === event.friendshipId, [event.friendshipId])
+      deleteRows(registry, "attentionItems", (row) => row.kind === "friend_request" && row.sourceId === event.friendshipId)
+      removeSettledCommunityFriendCommands(queryClient, [event.friendshipId])
+      return
+    case "community:friend.block": {
+      const retired = collectionRows(registry, "friendships").filter((row) => row.userId === event.userId).map((row) => row.id)
+      recordEventWrites(registry, "friendships", [`user:${event.userId}`])
+      deleteRows(registry, "friendships", (row) => row.userId === event.userId && (event.blockedByViewer === true || row.kind !== "blocked"))
+      if (event.blockedByViewer) upsertRows(registry, "friendships", [{ id: `blocked:${event.userId}`, userId: event.userId, kind: "blocked" }])
+      deleteRows(registry, "attentionItems", (row) => row.kind === "friend_request" && row.actorUserId === event.userId)
+      removeSettledCommunityFriendCommands(queryClient, retired)
+      return
+    }
+    case "community:message.create": {
+      const projected = projectCommunityMessageCreate(event.message, event.channelId, contract)
+      const graph = validateCommunityMessagePublication(registry, [projected, ...(event.relatedMessages ?? [])], event.profiles)
+      notifyManager.batch(() => {
+        void writeCanonicalProfilePatches(registry, graph.profiles.map(profile => communityUserProfilePatch(profile.id, profile)), true)
+        ingestMessages(registry, event.channelId, graph.messages, graph.profiles)
+      })
+      if (event.message.createdAt) {
+        patchRows(
+          registry,
+          "channels",
+          (row) => ({ ...row, lastMessageAt: event.message.createdAt }),
+          (row) => row.id === event.channelId,
+          [event.channelId],
+        )
+      }
+      return projected
+    }
+    case "community:message.updated": {
+      const changes = {
+        ...(event.approval !== undefined ? { approval: event.approval } : {}),
+        ...(event.botCreation !== undefined ? { botCreation: event.botCreation } : {}),
+      }
+      patchRows(
+        registry,
+        "messages",
+        (row) => row.channelId === event.channelId ? { ...row, ...changes } : row,
+        (row) => row.id === event.messageId && row.channelId === event.channelId,
+        [event.messageId],
+        Object.keys(changes),
+      )
+      return
+    }
+    case "community:reaction.add":
+    case "community:reaction.remove":
+      patchRows(
+        registry,
+        "messages",
+        (row) => ({ ...row, reactions: applyMessageReaction((row as MessageRow & Msg).reactions, event.emoji, event.userId, event.type === "community:reaction.add", registry.accountId || null) }),
+        (row) => row.id === event.messageId,
+        [event.messageId],
+        ["reactions", `reaction:${event.emoji}:${event.userId}`],
+      )
+      return
+    case "community:channel.child_create": {
+      const full = CommunityChannelResourceSchema.parse(event.channel)
+      const parent = collectionRows(registry, "channels").find(row => row.id === event.parentChannelId)
+      if (!parent?.serverId) return
+      if (full.serverId !== parent.serverId || full.parentChannelId !== parent.id || full.parentMessageId !== event.parentMessageId) throw new Error("Child channel scope mismatch")
+      const existing = collectionRows(registry, "channels").find(row => row.id === full.id)
+      upsertRows(registry, "channels", [canonicalChannelRow(full, existing)])
+      if (registry.accountId) {
+        upsertRows(
+          registry,
+          "channelMemberships",
+          [canonicalChannelMembershipRow(event.channel.id, registry.accountId, "access", { source: "explicit" })],
+        )
+      }
+      return
+    }
+    case "community:channel.child_update":
+      patchRows(
+        registry,
+        "channels",
+        (row) => ({
+          ...row,
+          ...(event.changes.name === undefined ? {} : { name: event.changes.name }),
+          ...(event.changes.archived === undefined ? {} : { archived: event.changes.archived }),
+          ...(event.changes.tags === undefined ? {} : { tags: event.changes.tags ?? [] }),
+          ...(event.changes.lastMessageAt === undefined ? {} : { lastMessageAt: event.changes.lastMessageAt }),
+          ...(event.changes.messageCount === undefined ? {} : { messageCount: event.changes.messageCount }),
+        }),
+        (row) => row.id === event.channelId,
+        [event.channelId],
+        Object.keys(event.changes),
+      )
+      return
+    case "community:server.update":
+      patchRows(
+        registry,
+        "servers",
+        (row) => ({ ...row, ...event.changes }),
+        (row) => row.id === event.serverId,
+        [event.serverId],
+        Object.keys(event.changes),
+      )
+      return
+    case "community:channel.create": {
+      const existing = collectionRows(registry, "channels").find((row) => row.id === event.channel.id)
+      const full = CommunityChannelResourceSchema.parse(event.channel)
+      if (full.serverId !== event.serverId) throw new Error("Channel server mismatch")
+      upsertRows(registry, "channels", [canonicalChannelRow(full, existing)])
+      return
+    }
+    case "community:channel.update":
+      patchRows(
+        registry,
+        "channels",
+        (row) => ({ ...row, ...event.changes }),
+        (row) => row.id === event.channelId,
+        [event.channelId],
+        Object.keys(event.changes),
+      )
+      return
+    case "community:channel.delete":
+      if (event.parentChannelId && event.parentMessageId) {
+        purgeCommunityForumPost(registry, { childChannelId: event.channelId, openerMessageId: event.parentMessageId })
+      } else purgeCommunityChannel(registry, event.channelId)
+      return
+    case "community:channel.reorder": {
+      const positionById = new Map(event.channels.map((row) => [row.id, row.position]))
+      patchRows(
+        registry,
+        "channels",
+        (row) => ({ ...row, position: positionById.get(row.id) ?? row.position }),
+        (row) => row.serverId === event.serverId && positionById.has(row.id),
+        positionById.keys(),
+        ["position"],
+      )
+      return
+    }
+    case "community:channel.membership.change":
+      return
+    case "community:category.create":
+      upsertRows(registry, "categories", [{
+        id: event.category.id,
+        serverId: event.serverId,
+        name: event.category.name,
+        position: event.category.position,
+        private: event.category.private,
+        creatorId: event.category.creatorId,
+        pending: false,
+      }])
+      return
+    case "community:category.update":
+      patchRows(
+        registry,
+        "categories",
+        (row) => ({ ...row, ...event.changes }),
+        (row) => row.id === event.categoryId,
+        [event.categoryId],
+        Object.keys(event.changes),
+      )
+      return
+    case "community:category.delete":
+      deleteRows(
+        registry,
+        "categories",
+        (row) => row.id === event.categoryId,
+        [event.categoryId],
+      )
+      return
+    case "community:category.reorder": {
+      const positionById = new Map(event.categories.map((row) => [row.id, row.position]))
+      patchRows(
+        registry,
+        "categories",
+        (row) => ({ ...row, position: positionById.get(row.id) ?? row.position }),
+        (row) => row.serverId === event.serverId && positionById.has(row.id),
+        positionById.keys(),
+        ["position"],
+      )
+      return
+    }
+    case "community:member.join":
+      upsertRows(registry, "serverMemberships", [{
+        id: serverMembershipKey(event.serverId, event.member.userId),
+        serverId: event.serverId,
+        userId: event.member.userId,
+        memberId: event.member.id,
+        role: event.member.role,
+        joinedAt: event.member.joinedAt,
+        viewer: event.member.userId === registry.accountId,
+      }])
+      void writeCommunityProfilePatches([communityUserProfilePatch(event.member.userId, {
+        name: event.member.name,
+        discriminator: event.member.discriminator,
+        ...(event.member.avatar === undefined ? {} : { avatar: canonicalUserImage(event.member.userId, event.member.avatar, event.member.avatarVersion) }),
+        avatarVersion: event.member.avatarVersion,
+      })], registry, { event: true })
+      return
+    case "community:member.leave": {
+      void retireBotDirectoryScopes(registry, [{ kind: "bot-server", botId: event.userId, id: event.serverId }]).catch(error => console.error("Bot directory retirement failed", error))
+      if (event.userId !== registry.accountId) {
+        const channels = collectionRows(registry, "channels").filter((row) => row.serverId === event.serverId)
+        const scopes = registry.runtime.ws.get().channelAccessScopes
+        const channelIds = collectChannelScopeIds(queryClient, event.serverId)
+        const notifyKeys = new Set(collectionRows(registry, "channelMemberships").filter((row) => channelIds.has(row.channelId) && row.userId === event.userId && row.relation === "notify").map((row) => row.id))
+        for (const [scopeKey, users] of registry.runtime.ui.get().typingByScope) {
+          const id = scopeKey.startsWith("ch:") ? scopeKey.slice(3) : null
+          if (id && channelIds.has(id) && users.has(event.userId)
+            && (channels.some((row) => row.id === id && row.type === "thread") || scopes.get(id)?.parentChannelId)) {
+            notifyKeys.add(channelMembershipKey(id, event.userId, "notify"))
+          }
+        }
+        deleteRows(
+          registry,
+          "serverMemberships",
+          (row) => row.serverId === event.serverId && row.userId === event.userId,
+          [serverMembershipKey(event.serverId, event.userId)],
+        )
+        deleteRows(registry, "channelMemberships", (row) => channelIds.has(row.channelId) && row.userId === event.userId && row.relation === "notify", notifyKeys)
+        deleteRows(registry, "channelMemberships", (row) => channelIds.has(row.channelId) && row.userId === event.userId && row.relation === "access")
+      }
+      return
+    }
+    case "community:member.update":
+      patchRows(
+        registry,
+        "serverMemberships",
+        (row) => ({ ...row, ...event.changes }),
+        (row) => row.serverId === event.serverId
+          && (row.memberId === event.memberId || Boolean(event.userId && row.userId === event.userId)),
+        event.userId ? [serverMembershipKey(event.serverId, event.userId)] : undefined,
+        Object.keys(event.changes),
+      )
+      return
+    case "community:status.update":
+      projectProfilePatch(registry, event.userId, {
+        status: {
+          statusEmoji: event.statusEmoji,
+          statusText: event.statusText,
+        },
+      })
+      return
+    case "community:identity.update":
+      projectProfilePatch(registry, event.userId, {
+        avatar: {
+          avatar: event.avatar,
+          avatarVersion: event.avatarVersion,
+        },
+      })
+      return
+    case "community:profile.update": {
+      projectProfilePatch(registry, event.userId, {
+        identityAbout: {
+          name: event.name,
+          discriminator: event.discriminator,
+          aboutMe: event.aboutMe,
+          bannerColor: event.bannerColor,
+          kind: event.kind,
+          ownerUserId: event.ownerUserId,
+        },
+      })
+      return
+    }
+      default:
+        return
+    }
+  })
+}

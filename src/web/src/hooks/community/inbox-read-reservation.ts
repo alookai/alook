@@ -1,6 +1,5 @@
 "use client"
 
-import { createStore } from "@tanstack/react-store"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent, getCanonicalCommunityAttentionScopes, getCanonicalCommunityAttentionItems, getCanonicalCommunityChannels, getCanonicalCommunityMessages } from "@/lib/community-db/sync"
 import { communityKeys } from "@/lib/query-keys"
 import type { UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
@@ -119,21 +118,15 @@ type FocusedCandidate = {
   attentionOptimistic: CanonicalAttentionOptimistic | null
 }
 
-type ManagerData = {
-  queryClient: QueryClient
-  leases: ReadonlyMap<symbol, LeaseState>
-  channelLeaseStacks: ReadonlyMap<string, readonly symbol[]>
-  nextEpoch: number
-  focusedCandidates: ReadonlyMap<string, FocusedCandidate>
-  handoff: ThreadOpenerHandoff | null
-  claimedOpeners: ReadonlyMap<number, ClaimedThreadOpener>
-  routeLeases: ReadonlyMap<symbol, ThreadOpenerRouteLease>
-  refetch: Promise<unknown> | null
-  projectionTickets: ReadonlyMap<symbol, ProjectionTicketState>
-  projectionCandidates: ReadonlyMap<number, InboxReadCandidate>
-  projectionTerminals: ReadonlyMap<number, ProjectionTerminalState>
-  disposed: boolean
-}
+type ManagerMapField =
+  | "leases"
+  | "channelLeaseStacks"
+  | "focusedCandidates"
+  | "claimedOpeners"
+  | "routeLeases"
+  | "projectionTickets"
+  | "projectionCandidates"
+  | "projectionTerminals"
 
 type ProjectionTicketState = {
   ticket: InboxProjectionTicket
@@ -155,62 +148,31 @@ type ProjectionTerminalState = {
 }
 
 class ManagerState {
-  readonly store
+  readonly queryClient: QueryClient
   readonly origin
+  readonly leases = new Map<symbol, LeaseState>()
+  readonly channelLeaseStacks = new Map<string, readonly symbol[]>()
+  nextEpoch = 0
+  readonly focusedCandidates = new Map<string, FocusedCandidate>()
+  handoff: ThreadOpenerHandoff | null = null
+  readonly claimedOpeners = new Map<number, ClaimedThreadOpener>()
+  readonly routeLeases = new Map<symbol, ThreadOpenerRouteLease>()
+  refetch: Promise<unknown> | null = null
+  readonly projectionTickets = new Map<symbol, ProjectionTicketState>()
+  readonly projectionCandidates = new Map<number, InboxReadCandidate>()
+  readonly projectionTerminals = new Map<number, ProjectionTerminalState>()
+  disposed = false
   constructor(queryClient: QueryClient) {
-    this.store = createStore<ManagerData>({
-      queryClient,
-      leases: new Map(),
-      channelLeaseStacks: new Map(),
-      nextEpoch: 0,
-      focusedCandidates: new Map(),
-      handoff: null,
-      claimedOpeners: new Map(),
-      routeLeases: new Map(),
-      refetch: null,
-      projectionTickets: new Map(),
-      projectionCandidates: new Map(),
-      projectionTerminals: new Map(),
-      disposed: false,
-    })
+    this.queryClient = queryClient
     this.origin = captureCommunityLiveSnapshotToken(queryClient)
   }
   assertActive() { if (this.disposed) throw new DOMException("Retired inbox reservation", "AbortError"); assertCommunityLiveSnapshotTokenCurrent(this.queryClient, this.origin, undefined) }
-  changeMap<K extends ManagerMapField>(field: K, update: (map: Map<ManagerMapKey<K>, ManagerMapValue<K>>) => void) {
-    this.store.setState((state) => { const map = new Map(state[field] as ReadonlyMap<ManagerMapKey<K>, ManagerMapValue<K>>); update(map); return { ...state, [field]: map } })
-  }
-  get queryClient() { return this.store.get().queryClient }
-  get leases() { return this.store.get().leases }
-  set leases(value: ManagerData["leases"]) { this.store.setState((state) => state.leases === value ? state : { ...state, leases: value }) }
-  get channelLeaseStacks() { return this.store.get().channelLeaseStacks }
-  set channelLeaseStacks(value: ManagerData["channelLeaseStacks"]) { this.store.setState((state) => state.channelLeaseStacks === value ? state : { ...state, channelLeaseStacks: value }) }
-  get nextEpoch() { return this.store.get().nextEpoch }
-  set nextEpoch(value: ManagerData["nextEpoch"]) { this.store.setState((state) => state.nextEpoch === value ? state : { ...state, nextEpoch: value }) }
-  get focusedCandidates() { return this.store.get().focusedCandidates }
-  set focusedCandidates(value: ManagerData["focusedCandidates"]) { this.store.setState((state) => state.focusedCandidates === value ? state : { ...state, focusedCandidates: value }) }
-  get handoff() { return this.store.get().handoff }
-  set handoff(value: ManagerData["handoff"]) { this.store.setState((state) => state.handoff === value ? state : { ...state, handoff: value }) }
-  get claimedOpeners() { return this.store.get().claimedOpeners }
-  set claimedOpeners(value: ManagerData["claimedOpeners"]) { this.store.setState((state) => state.claimedOpeners === value ? state : { ...state, claimedOpeners: value }) }
-  get routeLeases() { return this.store.get().routeLeases }
-  set routeLeases(value: ManagerData["routeLeases"]) { this.store.setState((state) => state.routeLeases === value ? state : { ...state, routeLeases: value }) }
-  get refetch() { return this.store.get().refetch }
-  set refetch(value: ManagerData["refetch"]) { this.store.setState((state) => state.refetch === value ? state : { ...state, refetch: value }) }
-  get projectionTickets() { return this.store.get().projectionTickets }
-  set projectionTickets(value: ManagerData["projectionTickets"]) { this.store.setState((state) => state.projectionTickets === value ? state : { ...state, projectionTickets: value }) }
-  get projectionCandidates() { return this.store.get().projectionCandidates }
-  set projectionCandidates(value: ManagerData["projectionCandidates"]) { this.store.setState((state) => state.projectionCandidates === value ? state : { ...state, projectionCandidates: value }) }
-  get projectionTerminals() { return this.store.get().projectionTerminals }
-  set projectionTerminals(value: ManagerData["projectionTerminals"]) { this.store.setState((state) => state.projectionTerminals === value ? state : { ...state, projectionTerminals: value }) }
-  get disposed() { return this.store.get().disposed }
-  set disposed(value: ManagerData["disposed"]) { this.store.setState((state) => state.disposed === value ? state : { ...state, disposed: value }) }
 }
-type ManagerMapField = { [K in keyof ManagerData]: ManagerData[K] extends ReadonlyMap<unknown, unknown> ? K : never }[keyof ManagerData]
-type ManagerMapKey<K extends ManagerMapField> = ManagerData[K] extends ReadonlyMap<infer Key, unknown> ? Key : never
-type ManagerMapValue<K extends ManagerMapField> = ManagerData[K] extends ReadonlyMap<unknown, infer Value> ? Value : never
-function setManagerMap<K extends ManagerMapField>(state: ManagerState, field: K, key: ManagerMapKey<K>, value: ManagerMapValue<K>) { state.changeMap(field, (map) => { map.set(key, value) }) }
-function deleteManagerMap<K extends ManagerMapField>(state: ManagerState, field: K, key: ManagerMapKey<K>) { const present = (state[field] as ReadonlyMap<ManagerMapKey<K>, ManagerMapValue<K>>).has(key); if (present) state.changeMap(field, (map) => { map.delete(key) }); return present }
-function clearManagerMap<K extends ManagerMapField>(state: ManagerState, field: K) { if (state[field].size > 0) state.changeMap(field, (map) => { map.clear() }) }
+type ManagerMapKey<K extends ManagerMapField> = ManagerState[K] extends Map<infer Key, unknown> ? Key : never
+type ManagerMapValue<K extends ManagerMapField> = ManagerState[K] extends Map<unknown, infer Value> ? Value : never
+function setManagerMap<K extends ManagerMapField>(state: ManagerState, field: K, key: ManagerMapKey<K>, value: ManagerMapValue<K>) { (state[field] as Map<ManagerMapKey<K>, ManagerMapValue<K>>).set(key, value) }
+function deleteManagerMap<K extends ManagerMapField>(state: ManagerState, field: K, key: ManagerMapKey<K>) { return (state[field] as Map<ManagerMapKey<K>, ManagerMapValue<K>>).delete(key) }
+function clearManagerMap<K extends ManagerMapField>(state: ManagerState, field: K) { state[field].clear() }
 const managers = new WeakMap<QueryClient, ManagerState>()
 function managerFor(queryClient: QueryClient) { let state = managers.get(queryClient); if (!state) { state = new ManagerState(queryClient); managers.set(queryClient, state) } return state }
 export function inboxReadCandidateFingerprint(

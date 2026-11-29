@@ -137,25 +137,39 @@ function retryable(error: unknown) {
 
 
 class ReadCoordinator {
+  private readonly scopesMap = new Map<string, ScopeState>()
+  private disposed = false
+  private identityEpoch = 0
+  private latestIntentGeneration = 0
   readonly state = createStore({
-    scopes: new Map<string, ScopeState>(),
+    scopes: this.scopesMap as ReadonlyMap<string, ScopeState>,
     disposed: false,
     identityEpoch: 0,
     latestIntentGeneration: 0,
+    localPositionRevision: 0,
   })
 
   constructor(private readonly queryClient: QueryClient, readonly ownerUserId: string) {}
 
-  private get disposed() { return this.state.get().disposed }
-  private get latestIntentGeneration() { return this.state.get().latestIntentGeneration }
-  private scope(key: string) { return this.state.get().scopes.get(key) }
+  private notifyLocalPositionChange() {
+    this.state.setState((owner) => ({
+      ...owner,
+      disposed: this.disposed,
+      identityEpoch: this.identityEpoch,
+      latestIntentGeneration: this.latestIntentGeneration,
+      localPositionRevision: owner.localPositionRevision + 1,
+    }))
+  }
+  private scope(key: string) { return this.scopesMap.get(key) }
   private update(key: string, change: (state: ScopeState) => ScopeState) {
-    this.state.setState((state) => {
-      const previous = state.scopes.get(key)
-      if (!previous) return state
-      const next = change(previous)
-      return next === previous ? state : { ...state, scopes: new Map(state.scopes).set(key, next) }
-    })
+    const previous = this.scopesMap.get(key)
+    if (!previous) return
+    const next = change(previous)
+    if (next === previous) return
+    this.scopesMap.set(key, next)
+    if (next.localPosition !== previous.localPosition) {
+      this.notifyLocalPositionChange()
+    }
   }
 
   register(surface: ReadSurface, confirmedSeq: number, releasePolicy: SurfaceLease["releasePolicy"]): SurfaceLease {
@@ -178,7 +192,10 @@ class ReadCoordinator {
       ? { ...current, confirmedSeq: Math.max(current.confirmedSeq, confirmedSeq), releaseTimer: null, leases: new Set([...current.leases, token]) }
       : { surface: { ...surface }, proof, authority: communityRequestOptions(this.queryClient, proof), localPosition: null,
         epoch: (previous?.epoch ?? -1) + 1, leases: new Set([token]), releaseTimer: null, timer: null, accepted: null, dirty: null, inFlight: null, attemptEpoch: (previous?.attemptEpoch ?? -1) + 1, confirmedSeq, attentionOptimistic: null }
-    this.state.setState((owner) => ({ ...owner, scopes: new Map(owner.scopes).set(key, state) }))
+    this.scopesMap.set(key, state)
+    if ((previous?.localPosition ?? null) !== state.localPosition) {
+      this.notifyLocalPositionChange()
+    }
     if ([state.accepted, state.dirty, state.inFlight?.target].some(target => target && target.intent.seq <= state.confirmedSeq)) this.cancelConfirmedWork(key)
     return { coordinator: this, key, token, epoch: state.epoch, releasePolicy }
   }
@@ -232,7 +249,7 @@ class ReadCoordinator {
     const message = getCommunityDbRegistry(this.queryClient)?.collections.messages.get(intent.messageId)
     const queued: QueuedReadIntent = { messageCreatedAt: message?.channelId === intent.channelId && message.seq === intent.seq ? message.createdAt : undefined, intent: { ...intent }, generation, dueAt: Date.now() + READ_COORDINATOR_DEBOUNCE_MS, ownerToken: lease.token, request: state.authority, proof: state.proof }
     queued.request.assertActive()
-    this.state.setState((owner) => ({ ...owner, latestIntentGeneration: generation }))
+    this.latestIntentGeneration = generation
     this.update(lease.key, (scope) => ({ ...scope, accepted: laterIntent(scope.accepted, queued), dirty: laterIntent(scope.dirty, queued),
       localPosition: lease.releasePolicy === "flush" ? laterIntent(scope.localPosition, queued) : scope.localPosition }))
     this.beginAttentionOptimisticRead(lease.key)
@@ -248,7 +265,7 @@ class ReadCoordinator {
 
   resume() {
     if (this.disposed) return
-    for (const [key, scope] of this.state.get().scopes) {
+    for (const [key, scope] of this.scopesMap) {
       if (!this.authorityCurrent(scope) || !scope.dirty || scope.confirmedSeq >= scope.dirty.intent.seq) continue
       this.update(key, (current) => ({ ...current, accepted: laterIntent(current.accepted, current.dirty!) }))
       this.schedule(key, 0)
@@ -258,7 +275,7 @@ class ReadCoordinator {
   applySnapshot(snapshot: ReadCoordinatorSnapshot) {
     if (this.disposed) return
     const byChannel = new Map(snapshot.readStates.map((row) => [row.channelId, row.lastReadSeq]))
-    for (const [key, scope] of this.state.get().scopes) {
+    for (const [key, scope] of this.scopesMap) {
       if (!this.authorityCurrent(scope)) continue
       this.update(key, (current) => ({ ...current, confirmedSeq: Math.max(current.confirmedSeq, byChannel.get(scope.surface.channelId) ?? 0) }))
       this.cancelConfirmedWork(key)
@@ -275,9 +292,12 @@ class ReadCoordinator {
 
   dispose() {
     if (this.disposed) return
-    const scopes = this.state.get().scopes
-    this.state.setState((owner) => ({ ...owner, disposed: true, identityEpoch: owner.identityEpoch + 1, scopes: new Map() }))
-    for (const scope of scopes.values()) {
+    const scopes = [...this.scopesMap.values()]
+    this.disposed = true
+    this.identityEpoch += 1
+    this.scopesMap.clear()
+    this.notifyLocalPositionChange()
+    for (const scope of scopes) {
       if (scope.timer !== null) clearTimeout(scope.timer)
       if (scope.releaseTimer !== null) clearTimeout(scope.releaseTimer)
       scope.inFlight?.controller.abort()
@@ -357,7 +377,7 @@ class ReadCoordinator {
   async flushPending(options: PendingReadFlushOptions = {}): Promise<PendingReadFlushOutcome> {
     if (this.disposed || this.latestIntentGeneration === 0) return { consumed: false, cutoff: null }
     const cutoff = this.latestIntentGeneration
-    const results = await Promise.all([...this.state.get().scopes.keys()].map((key) => this.flushState(key, cutoff, options)))
+    const results = await Promise.all([...this.scopesMap.keys()].map((key) => this.flushState(key, cutoff, options)))
     const eligible = results.filter((result) => result.eligible)
     const settled = eligible.length > 0 && eligible.every((result) => result.consumed || result.deferred)
     const consumed = eligible.length > 0 && eligible.every((result) => result.consumed)
@@ -402,7 +422,7 @@ class ReadCoordinator {
       return Promise.resolve({ committed: false, reconciled: false })
     }
     this.beginAttentionOptimisticRead(key)
-    const controller = new AbortController(), attemptEpoch = scope.attemptEpoch + 1, identityEpoch = this.state.get().identityEpoch
+    const controller = new AbortController(), attemptEpoch = scope.attemptEpoch + 1, identityEpoch = this.identityEpoch
     let resolve!: (outcome: ReadAttemptOutcome) => void
     const completion = new Promise<ReadAttemptOutcome>((done) => { resolve = done })
     const assertActive = () => {
@@ -564,7 +584,7 @@ class ReadCoordinator {
   }
   private attemptActive(key: string, attemptEpoch: number, identityEpoch: number) {
     const scope = this.scope(key)
-    return !this.disposed && this.state.get().identityEpoch === identityEpoch && scope?.inFlight?.attemptEpoch === attemptEpoch && scope.attemptEpoch === attemptEpoch && this.authorityCurrent(scope)
+    return !this.disposed && this.identityEpoch === identityEpoch && scope?.inFlight?.attemptEpoch === attemptEpoch && scope.attemptEpoch === attemptEpoch && this.authorityCurrent(scope)
   }
   private assertActive() { if (this.disposed) throw new Error("read coordinator disposed") }
 }
