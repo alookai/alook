@@ -126,12 +126,12 @@ function messagingSection(): string {
     "",
     "- Use `1m` to `24h` when silence would leave work unfinished — for example, after a question, " +
       "approval request, handoff, or blocker. If no newer message arrives by T, you will be reminded " +
-      "to return; a newer message or daemon restart cancels the timer.",
+      "to return; a newer message cancels the timer. Daemon restarts preserve it.",
     "- Use `0` only when no later action depends on a reply. It disables the timer.",
     "",
     "#### Schedule future or recurring work",
     "",
-    "- Use `--remind-after` (`1m` to `24h`) only to follow up when an active conversation goes quiet; a newer message or daemon restart cancels it.",
+    "- Use `--remind-after` (`1m` to `24h`) only to follow up when an active conversation goes quiet; a newer message cancels it.",
     `- Use \`${CLI} schedule\` for tasks that must run at a specific future time (>24h or across restarts/offline machines) or on a recurring cadence (\`hourly\`/\`daily\`/\`weekly\`/\`monthly\`), visible in Home -> Schedule. Always bind the request's message ref, and run \`--ack\` after finishing a triggered run.`,
     "",
     "#### Sending mechanics",

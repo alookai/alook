@@ -6,7 +6,11 @@ import { homedir } from "os";
 import { randomUUID } from "node:crypto";
 import { PiiStore } from "../pii/store.js";
 import { ImConnectorManager } from "../im/imConnectorManager.js";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+import { writePrivateJsonAtomic } from "../cli/privateJsonFile.js";
+import { interruptedTurnMessage, type AgentMsg } from "../manager/managerPolicy.js";
 import { createRotatingFileSink, type RotatingFileSink } from "../util/rotatingFileSink.js";
 import { createTraceSampler, DEFAULT_TRACE_FILE_MAX_BYTES } from "../util/traceSampler.js";
 import { writeStatusFile } from "../util/statusFile.js";
@@ -23,7 +27,7 @@ import type { HostLaunchContext } from "../manager/hostContext.js";
 import type { RuntimeConfig } from "../runtimeConfig.js";
 import type { HostCommand } from "../server/contract.js";
 import { formatHandle } from "@alook/shared/lib/discriminator";
-import { isProviderQuotaBackend, makeRuntimeConfig, tokenUsageCapability, type DaemonImTriggerConfig, type DiagnosticCollectCommand } from "@alook/shared";
+import { isProviderQuotaBackend, makeRuntimeConfig, resolveModelConfig, tokenUsageCapability, type DaemonImTriggerConfig, type DiagnosticCollectCommand } from "@alook/shared";
 import { createBuiltinAgentDriverSdk, readBuiltinProviderQuota, supportsBuiltinQuotaPolling } from "@alook/agent-driver/host";
 import type { BuiltinBackendId, ProviderQuotaObservation } from "@alook/agent-driver";
 import type { HostAgentActivity, ProviderQuotaSnapshot } from "@alook/shared";
@@ -55,6 +59,12 @@ const RUNTIME_RAW_TRACE_MAX_BYTES = 8 * 1024 * 1024;
 export const RUNTIME_RAW_TRACE_AGENT_IDS_ENV = "ALOOK_RUNTIME_RAW_TRACE_AGENT_IDS";
 /** How often the daemon rewrites the `daemon status` snapshot file (batch E2). */
 const STATUS_WRITE_INTERVAL_MS = 5_000;
+const interruptedTurn = z.object({ agentId: z.string().min(1), sessionId: z.string().nullable(), interruptedAt: z.number().nonnegative() });
+const RECOVERY_TTL_MS = 15 * 60_000;
+type DaemonBot = {
+  id: string; name: string; discriminator: string; description?: string; ownerName?: string; ownerDiscriminator?: string;
+  runtime?: string; modelName?: string | null; reasoningEffort?: string | null; runtimeConfigRevision?: number;
+};
 
 export function parseRuntimeRawTraceAgentIds(value: string | undefined): ReadonlySet<string> {
   return new Set(
@@ -154,6 +164,7 @@ export function emitImplicitTypingStopOnSend(args: {
 export type DaemonWebSocketFactory = (url: string, headers: Record<string, string>) => unknown;
 
 export interface CreateDaemonOptions {
+  daemonDir?: string;
   /** Long-lived credential (`cmk_...`) minted by /activate. */
   machineKey: string;
   /** Server HTTP base, e.g. http://127.0.0.1:4517 (enroll + data plane upstream). */
@@ -466,6 +477,28 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     }
   };
   let reminderSchedulerRef: MessageReminderScheduler | null = null;
+  const recoveryPath = opts.daemonDir ? join(opts.daemonDir, "interrupted-turns.json") : undefined;
+  let interruptedTurns: z.infer<typeof interruptedTurn>[] = [];
+  const localMessageEpochs = new Map<string, number>();
+  if (recoveryPath) {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(recoveryPath, "utf8"));
+      if (Array.isArray(parsed)) interruptedTurns = parsed.flatMap(value => {
+        const record = interruptedTurn.safeParse(value);
+        return record.success ? [record.data] : [];
+      });
+    } catch { interruptedTurns = []; }
+  }
+  const persistInterruptedTurns = () => {
+    if (recoveryPath) writePrivateJsonAtomic(recoveryPath, interruptedTurns);
+  };
+  const clearInterruptedTurn = (agentId: string) => {
+    if (!interruptedTurns.some(record => record.agentId === agentId)) return;
+    const previous = interruptedTurns;
+    interruptedTurns = interruptedTurns.filter(record => record.agentId !== agentId);
+    try { persistInterruptedTurns(); }
+    catch (error) { interruptedTurns = previous; throw error; }
+  };
   const selfSleepScheduler = opts.onSelfSleep
     ? new DaemonSelfSleepScheduler({
       onSleep: opts.onSelfSleep,
@@ -652,34 +685,19 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   // runtime code doesn't handle rotation.
   const botsById = new Map<
     string,
-    { name: string; discriminator: string; description?: string; ownerName?: string; ownerDiscriminator?: string }
+    Omit<DaemonBot, "id">
   >();
   let botCacheReady = false;
 
-  async function listMyBotsHttp(includeInactive = false): Promise<
-    Array<{
-      id: string;
-      name: string;
-      discriminator: string;
-      description?: string;
-      ownerName?: string;
-      ownerDiscriminator?: string;
-    }>
-  > {
+  async function listMyBotsHttp(includeInactive = false): Promise<DaemonBot[]> {
     const res = await fetch(`${opts.serverUrl}/api/community/daemon/bots${includeInactive ? "?includeInactive=true" : ""}`, {
       method: "GET",
       headers: { authorization: `Bearer ${opts.machineKey}` },
+      signal: AbortSignal.any([stopAbort.signal, AbortSignal.timeout(10_000)]),
     });
     if (!res.ok) throw new Error(`listMyBots ${res.status}`);
     const json = (await res.json()) as {
-      bots?: Array<{
-        id: string;
-        name: string;
-        discriminator: string;
-        description?: string;
-        ownerName?: string;
-        ownerDiscriminator?: string;
-      }>;
+      bots?: DaemonBot[];
     };
     return json.bots ?? [];
   }
@@ -688,6 +706,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     botsById.clear();
     for (const b of bots) {
       botsById.set(b.id, {
+        runtime: b.runtime, modelName: b.modelName, reasoningEffort: b.reasoningEffort, runtimeConfigRevision: b.runtimeConfigRevision,
         name: b.name,
         discriminator: b.discriminator,
         description: b.description,
@@ -699,16 +718,17 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     botCacheReady = true;
   }
 
-  async function coldStartWarmup(): Promise<void> {
+  async function coldStartWarmup(): Promise<boolean> {
     const start = Date.now();
     let attempt = 0;
-    while (Date.now() - start < WARMUP_CEILING_MS) {
+    while (!stopping && Date.now() - start < WARMUP_CEILING_MS) {
       try {
         const bots = await listMyBotsHttp();
+        if (stopping) return false;
 
         replaceBotCache(bots);
         log.info("cold-start bot-cache warmup succeeded", { bots: bots.length, attempt });
-        return;
+        return true;
       } catch {
         const delay = WARMUP_BACKOFF_MS[Math.min(attempt, WARMUP_BACKOFF_MS.length - 1)];
         await new Promise((r) => setTimeout(r, delay));
@@ -717,6 +737,50 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     }
 
     log.warn("cold-start bot-cache warmup exhausted its ceiling", { ceilingMs: WARMUP_CEILING_MS, attempts: attempt });
+    return false;
+  }
+
+  async function deliverLocalMessage(agentId: string, message: AgentMsg): Promise<void> {
+    if (stopping || !botsById.has(agentId)) return;
+    const epoch = localMessageEpochs.get(agentId);
+    await enrollAgent(agentId);
+    const bot = botsById.get(agentId);
+    if (stopping || !bot || localMessageEpochs.get(agentId) !== epoch) return;
+    const existing = manager.snapshot().agents[agentId];
+    if (message.recovery && existing) { clearInterruptedTurn(agentId); return; }
+    if (message.recovery) {
+      const record = interruptedTurns.find(record => record.agentId === agentId);
+      if (!record || Date.now() - record.interruptedAt >= RECOVERY_TTL_MS) { clearInterruptedTurn(agentId); return; }
+      clearInterruptedTurn(agentId);
+    }
+    if (!existing) {
+      if (!bot.runtime) throw new Error("Bot runtime unavailable for local recovery");
+      manager.register(agentId, {
+        runtimeConfig: makeRuntimeConfig({
+          runtime: bot.runtime, model: resolveModelConfig(bot.modelName ?? null),
+          reasoningEffort: bot.reasoningEffort ?? undefined, runtimeConfigRevision: bot.runtimeConfigRevision,
+          agentName: bot.name, agentHandle: `@${formatHandle(bot.name, bot.discriminator)}`,
+        }),
+        launchId: randomUUID(),
+      });
+    }
+    manager.deliver(agentId, message);
+  }
+
+  async function restoreLocalWork(): Promise<void> {
+    const [warmed] = await Promise.all([coldStartWarmup(), resyncPendingWakes()]);
+    if (!warmed || stopping) return;
+    for (const record of [...interruptedTurns]) {
+      if (stopping) return;
+      const age = Date.now() - record.interruptedAt;
+      if (age < 0 || age >= RECOVERY_TTL_MS || !botsById.has(record.agentId) || manager.snapshot().agents[record.agentId]) {
+        clearInterruptedTurn(record.agentId);
+        continue;
+      }
+      try { await deliverLocalMessage(record.agentId, interruptedTurnMessage(record.agentId, "daemon_restart", record.interruptedAt)); }
+      catch (error) { log.warn("interrupted turn recovery failed", { agentId: record.agentId, error: String(error) }); }
+    }
+    if (!stopping) reminderSchedulerRef?.restore();
   }
 
   /**
@@ -735,6 +799,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       const res = await fetch(`${opts.serverUrl}/api/community/daemon/resync-wakes`, {
         method: "POST",
         headers: { authorization: `Bearer ${opts.machineKey}` },
+        signal: AbortSignal.any([stopAbort.signal, AbortSignal.timeout(10_000)]),
       });
       if (!res.ok) throw new Error(`resync-wakes ${res.status}`);
       const json = (await res.json()) as { attempted?: number };
@@ -993,6 +1058,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       // subsequent starting/running transitions are no-ops instead of
       // restarting the interval + firing a duplicate immediate frame.
       if (info.state === "starting" || info.state === "running") {
+        router?.markLocallyStarted(info.agentId);
         if (!typingHeartbeats.has(info.agentId)) {
           startTypingHeartbeat(info.agentId);
         }
@@ -1042,7 +1108,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   managerRef = manager;
   manager.start();
   reminderSchedulerRef = new MessageReminderScheduler({
-    deliver: (agentId, message) => manager.deliver(agentId, message),
+    deliver: (agentId, message) => manager.snapshot().agents[agentId]
+      ? manager.deliver(agentId, message) : deliverLocalMessage(agentId, message),
+    ...(opts.daemonDir ? { filePath: join(opts.daemonDir, "message-reminders.json") } : {}),
     ...opts.messageReminderClock,
   });
 
@@ -1173,19 +1241,17 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   // wakes do not create a second observation or enter agent routing.
   channel.onWakeDesiredAdvance((cmd) => {
     selfSleepScheduler?.observeMessage();
-    reminderSchedulerRef?.observe(cmd.agentId, cmd.unreadNotice.channel, cmd.unreadNotice.latestSeq);
+    try { reminderSchedulerRef?.observe(cmd.agentId, cmd.unreadNotice.channel, cmd.unreadNotice.latestSeq); }
+    catch { log.warn("reminder observation persistence failed"); }
   });
   channel.onCommand((cmd) => {
-    switch (cmd.type) {
-      case "agent:stop":
-        reminderSchedulerRef?.clearAgent(cmd.agentId);
-        break;
-      case "bot:removed":
-        reminderSchedulerRef?.clearAgent(cmd.botId);
-        break;
-      default:
-        break;
-    }
+    if (cmd.type !== "agent:stop" && cmd.type !== "bot:removed") return;
+    const agentId = cmd.type === "agent:stop" ? cmd.agentId : cmd.botId;
+    localMessageEpochs.set(agentId, (localMessageEpochs.get(agentId) ?? 0) + 1);
+    try { clearInterruptedTurn(agentId); }
+    catch { interruptedTurns = interruptedTurns.filter(record => record.agentId !== agentId); log.warn("interrupted turn cancellation persistence failed"); }
+    try { reminderSchedulerRef?.clearAgent(agentId); }
+    catch { log.warn("reminder cancellation persistence failed"); }
   });
   channel.onCommand((cmd) => {
     handleBotFrame(cmd);
@@ -1211,8 +1277,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
 
   channel.onOpen(() => {
     if (stopping) return;
-    void coldStartWarmup();
-    void resyncPendingWakes();
+    void restoreLocalWork().catch(error => log.warn("local work restore failed", { error: String(error) }));
     void resyncPendingDiagnostics();
     void syncImTriggers();
     refreshMachineQuotas();
@@ -1249,6 +1314,16 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       stopAbort.abort();
       clearInterval(quotaRefreshTimer);
       const failures: unknown[] = [];
+      try {
+        const saved = new Map(interruptedTurns.map(record => [record.agentId, record]));
+        for (const agent of manager.interruptedTurns()) {
+          saved.set(agent.agentId, {
+            agentId: agent.agentId, sessionId: agent.sessionId, interruptedAt: Date.now(),
+          });
+        }
+        interruptedTurns = [...saved.values()];
+        persistInterruptedTurns();
+      } catch (error) { failures.push(error); }
       stopPromise = Promise.resolve().then(async () => {
         try {
           try { imConnectorManager.stopAll(); } catch (error) { failures.push(error); }
@@ -1265,7 +1340,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       });
       manager.beginShutdown();
       selfSleepScheduler?.stop();
-      reminderSchedulerRef?.clearAll();
+      reminderSchedulerRef?.stop();
 
       for (const agentId of [...typingHeartbeats.keys()]) {
         try { emitTypingStopsAndClear(agentId); } catch (error) { failures.push(error); }

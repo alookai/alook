@@ -36,6 +36,7 @@ import {
   type DaemonSelfSleepClock,
 } from "./daemonSelfSleep";
 import { createTimelineRecorder, readRecentEntries } from "../timeline/index.js";
+import { MessageReminderScheduler } from "./messageReminderScheduler";
 
 const timelineSweepHarness = vi.hoisted(() => {
   let implementation: (workingDirectoryBase: string) => Promise<unknown> =
@@ -376,6 +377,193 @@ function daemonSessionFactory(
     return session;
   };
 }
+
+describe("daemon durable local work", () => {
+  it("keeps unread wake delivery working when reminder cancellation cannot persist", async () => {
+    const root = mkdtempSync(join(tmpdir(), "daemon-recover-io-"));
+    startupSweepDirs.push(root);
+    mkdirSync(join(root, "a"));
+    const sockets: FakeSocket[] = [];
+    const starts = vi.fn();
+    vi.spyOn(MessageReminderScheduler.prototype, "observe").mockImplementation(() => { throw new Error("disk unavailable"); });
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      if (String(input).includes("/daemon/bots")) return Response.json({ bots: [{ id: "a", name: "A", discriminator: "0001", runtime: "codex" }] });
+      if (String(input).includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
+      return Response.json({ attempted: 0 });
+    }));
+    const daemon = await createDaemon({ daemonDir: root, workingDirectoryBase: root, machineKey: "cmk_io", serverUrl: "http://server.invalid", serverWsUrl: "ws://x",
+      webSocketFactory: factory(sockets) as never, runtimeReport: [{ id: "codex" }], driverFor: () => fullFakeDriver("codex"), sessionFactory: daemonSessionFactory({ onStart: starts }), capabilities: [] });
+    try {
+      sockets[0].emit("open");
+      sockets[0].emit("message", JSON.stringify({ type: "agent:wake", agentId: "a", config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } }, launchId: "real-wake", unreadNotice: { channel: "/demo#1234/general", latestSeq: 8 } }));
+      await vi.waitFor(() => expect(starts).toHaveBeenCalledOnce());
+    } finally { await daemon.stop(); }
+  });
+
+  it.each(["stop", "remove", "shutdown"])("fences pending recovery enrollment on %s", async (action) => {
+    const root = mkdtempSync(join(tmpdir(), "daemon-recover-cancel-"));
+    startupSweepDirs.push(root);
+    const filePath = join(root, "interrupted-turns.json");
+    writeFileSync(filePath, JSON.stringify([{ agentId: "a", sessionId: null, interruptedAt: Date.now() }]));
+    const sockets: FakeSocket[] = [];
+    const starts = vi.fn();
+    let release!: () => void;
+    let enrolling = false;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      if (String(input).includes("/daemon/bots")) return Response.json({ bots: [{ id: "a", name: "A", discriminator: "0001", runtime: "codex" }] });
+      if (String(input).includes("/enroll-agent")) { enrolling = true; await gate; return Response.json({ runnerKey: "runner_test" }); }
+      return Response.json({ attempted: 0 });
+    }));
+    const daemon = await createDaemon({ daemonDir: root, workingDirectoryBase: root, machineKey: "cmk_cancel", serverUrl: "http://server.invalid", serverWsUrl: "ws://x",
+      webSocketFactory: factory(sockets) as never, runtimeReport: [{ id: "codex" }], driverFor: () => fullFakeDriver("codex"), sessionFactory: daemonSessionFactory({ onStart: starts }), capabilities: [] });
+    try {
+      sockets[0].emit("open");
+      await vi.waitFor(() => expect(enrolling).toBe(true));
+      if (action === "shutdown") await daemon.stop();
+      else sockets[0].emit("message", JSON.stringify(action === "stop" ? { type: "agent:stop", agentId: "a" } : { type: "bot:removed", botId: "a" }));
+      release();
+      await drainEventTasks();
+      expect(starts).not.toHaveBeenCalled();
+      expect(JSON.parse(readFileSync(filePath, "utf8"))).toHaveLength(action === "shutdown" ? 1 : 0);
+    } finally { release(); await daemon.stop(); }
+  });
+
+  it("persists an armed reminder through daemon stop and delivers it once after reconnect", async () => {
+    const root = mkdtempSync(join(tmpdir(), "daemon-recover-reminder-"));
+    startupSweepDirs.push(root);
+    mkdirSync(join(root, "a"));
+    const realFetch = globalThis.fetch;
+    const sockets: FakeSocket[] = [];
+    const starts: string[] = [];
+    const timers: Array<{ callback: () => void; delay: number; cancelled: boolean }> = [];
+    let now = 1000;
+    vi.spyOn(CredentialBroker.prototype, "check").mockReturnValue({ ok: true, reg: { agentId: "a", launchId: "test", capabilities: new Set(["send"]), voucherFile: "/unused", runnerKey: "runner_test" } } as never);
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).startsWith("http://127.0.0.1:")) return realFetch(input, init);
+      if (String(input).includes("/daemon/bots")) return Response.json({ bots: [{ id: "a", name: "A", discriminator: "0001", runtime: "codex" }] });
+      if (String(input).includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
+      return Response.json({ attempted: 0 });
+    }));
+    const make = () => createDaemon({ daemonDir: root, workingDirectoryBase: root, machineKey: "cmk_reminder_restart", serverUrl: "http://server.invalid", serverWsUrl: "ws://x",
+      webSocketFactory: factory(sockets) as never, runtimeReport: [{ id: "codex" }], driverFor: () => fullFakeDriver("codex"), sessionFactory: daemonSessionFactory({ onStart: input => starts.push(input.text) }), capabilities: ["send"],
+      messageReminderClock: {
+        now: () => now,
+        setTimer: (callback, delay) => { const timer = { callback, delay, cancelled: false }; timers.push(timer); return timer as unknown as ReturnType<typeof setTimeout>; },
+        clearTimer: timer => { const record = timers.find(record => record === (timer as unknown)); if (record) record.cancelled = true; },
+      },
+    });
+    const first = await make();
+    const response = await realFetch(`${first.proxyUrl}/__alook/local/message-reminder`, { method: "PUT", headers: { authorization: "Bearer vch_test", "content-type": "application/json" }, body: JSON.stringify({ channel: "/demo#1234/general", sentSeq: 7, remindAfterMs: 60_000 }) });
+    expect(response.ok).toBe(true);
+    await first.stop();
+    expect(timers[0].cancelled).toBe(true);
+    now = 91_000;
+    const second = await make();
+    try {
+      expect(timers).toHaveLength(1);
+      sockets[1].emit("open");
+      await vi.waitFor(() => expect(timers).toHaveLength(2));
+      expect(timers[1].delay).toBe(0);
+      timers[1].callback();
+      timers[1].callback();
+      await vi.waitFor(() => expect(starts).toHaveLength(1));
+      expect(starts[0]).toContain("/demo#1234/general#7");
+      expect(JSON.parse(readFileSync(join(root, "message-reminders.json"), "utf8"))).toEqual([]);
+    } finally { await second.stop(); }
+  });
+
+  it("recovers only interrupted active turns once using the current warmup configuration", async () => {
+    const root = mkdtempSync(join(tmpdir(), "daemon-recover-turn-"));
+    startupSweepDirs.push(root);
+    for (const id of ["active", "idle"]) mkdirSync(join(root, id));
+    const sockets: FakeSocket[] = [];
+    const starts: string[] = [];
+    const sessions: DaemonFakeSession[] = [];
+    let modelName = "before";
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      if (String(input).includes("/daemon/bots")) return Response.json({ bots: ["active", "idle"].map(id => ({ id, name: id, discriminator: "0001", runtime: "codex", modelName })) });
+      if (String(input).includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
+      return Response.json({ attempted: 0 });
+    }));
+    const configs: unknown[] = [];
+    const make = () => createDaemon({
+      daemonDir: join(root, "state"), workingDirectoryBase: root,
+      machineKey: "cmk_recovery", serverUrl: "http://server.invalid", serverWsUrl: "ws://x",
+      webSocketFactory: factory(sockets) as never, runtimeReport: [{ id: "codex" }],
+      driverFor: () => fullFakeDriver("codex"), capabilities: [],
+      sessionFactory: ({ runtimeConfig }) => {
+        configs.push(runtimeConfig);
+        const session = daemonFakeSession({ onStart: input => starts.push(input.text) });
+        sessions.push(session);
+        return session;
+      },
+    });
+    const first = await make();
+    sockets[0].emit("open");
+    for (const id of ["active", "idle"]) {
+      sockets[0].emit("message", JSON.stringify({ type: "agent:event", agentId: id,
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } }, launchId: id, prompt: id }));
+    }
+    await vi.waitFor(() => expect(starts).toHaveLength(2));
+    await sessions[1].fire("runtime_event", { kind: "turn_end" });
+    await drainEventTasks();
+    await first.stop();
+    const filePath = join(root, "state/interrupted-turns.json");
+    expect(JSON.parse(readFileSync(filePath, "utf8"))).toEqual([expect.objectContaining({ agentId: "active" })]);
+    if (process.platform !== "win32") expect(statSync(filePath).mode & 0o777).toBe(0o600);
+    modelName = "  after  ";
+    const second = await make();
+    try {
+      sockets[1].emit("open");
+      await vi.waitFor(() => expect(starts).toHaveLength(3));
+      expect(starts[2]).toContain("[System Recovery]");
+      expect(starts[2]).toContain("alook message mark list");
+      expect(configs[2]).toMatchObject({ runtime: "codex", model: { kind: "named", name: "after" } });
+      expect(JSON.parse(readFileSync(filePath, "utf8"))).toEqual([]);
+      sockets[1].emit("open");
+      await drainEventTasks();
+      expect(starts).toHaveLength(3);
+      expect(sockets[1].sent.map(frame => JSON.parse(frame)).filter(frame => frame.type === "ready").at(-1).runningAgents).toContain("active");
+    } finally { await second.stop(); }
+    expect(JSON.parse(readFileSync(filePath, "utf8"))).toEqual([]);
+    const third = await make();
+    try { sockets[2].emit("open"); await drainEventTasks(); expect(starts).toHaveLength(3); }
+    finally { await third.stop(); }
+  });
+
+  it("prunes expired and removed records and skips a bot already woken during warmup", async () => {
+    const root = mkdtempSync(join(tmpdir(), "daemon-recover-skip-"));
+    startupSweepDirs.push(root);
+    mkdirSync(join(root, "awake"));
+    const filePath = join(root, "interrupted-turns.json");
+    writeFileSync(filePath, JSON.stringify([
+      ...["removed", "expired", "awake"].map(agentId => ({ agentId, sessionId: null, interruptedAt: Date.now() - (agentId === "expired" ? 900_000 : 0) })),
+      null, { agentId: "awake", interruptedAt: "invalid" },
+    ]));
+    const sockets: FakeSocket[] = [];
+    const starts: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      if (String(input).includes("/daemon/bots")) return Response.json({ bots: ["awake", "expired"].map(id => ({ id, name: id, discriminator: "0001", runtime: "codex" })) });
+      if (String(input).includes("/resync-wakes")) await gate;
+      if (String(input).includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
+      return Response.json({ attempted: 0 });
+    }));
+    const daemon = await createDaemon({ daemonDir: root, workingDirectoryBase: root, machineKey: "cmk_skip", serverUrl: "http://server.invalid", serverWsUrl: "ws://x",
+      webSocketFactory: factory(sockets) as never, runtimeReport: [{ id: "codex" }], driverFor: () => fullFakeDriver("codex"),
+      sessionFactory: daemonSessionFactory({ onStart: input => starts.push(input.text) }), capabilities: [] });
+    try {
+      sockets[0].emit("open");
+      sockets[0].emit("message", JSON.stringify({ type: "agent:event", agentId: "awake", config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } }, launchId: "normal", prompt: "normal wake" }));
+      await vi.waitFor(() => expect(starts).toHaveLength(1));
+      release();
+      await vi.waitFor(() => expect(JSON.parse(readFileSync(filePath, "utf8"))).toEqual([]));
+      expect(starts).toEqual([expect.stringContaining("normal wake")]);
+    } finally { release(); await daemon.stop(); }
+  });
+});
 
 function factory(sockets: FakeSocket[]) {
   return (url: string, headers: Record<string, string>) => {

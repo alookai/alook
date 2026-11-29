@@ -5,11 +5,28 @@ import {
   DEFAULT_IDLE_RESET_TIMEOUT_MS,
   DEFAULT_IDLE_TIMEOUT_MS,
   isActivelyWorking,
+  interruptedTurnMessage,
   type ManagerState,
   type AgentState,
   type AgentStatus,
   type TurnSilencePolicy,
 } from "./managerPolicy.js";
+
+describe("interrupted turn recovery", () => {
+  it("recovers once without replacing real queued work and rearms only for a new wake", () => {
+    let state = reduceManager(createInitialManagerState(), { type: "register", agentId: "a" }).state;
+    const exited = reduceManager(state, { type: "exit", agentId: "a", interrupted: true, nowMs: 10, terminationSemantics: "killed_stalled" });
+    expect(exited.effects).toEqual([expect.objectContaining({ type: "spawn", messages: [interruptedTurnMessage("a", "killed_stalled", 10)] })]);
+    state = exited.state;
+    expect(reduceManager(state, { type: "exit", agentId: "a", interrupted: true }).effects).toEqual([]);
+    state = reduceManager(state, { type: "wake", agentId: "a", message: { text: "new task" }, nowMs: 20 }).state;
+    expect(state.agents.a.recoveryAttempted).toBe(false);
+    const queued = { ...state, agents: { a: { ...state.agents.a, inbox: [{ id: "actual", text: "unread work" }] } } };
+    expect(reduceManager(queued, { type: "exit", agentId: "a", interrupted: true }).effects).toEqual([
+      expect.objectContaining({ type: "spawn", messages: [{ id: "actual", text: "unread work" }] }),
+    ]);
+  });
+});
 
 interface LegacyCaps {
   lifecycleKind: "persistent" | "per_turn";

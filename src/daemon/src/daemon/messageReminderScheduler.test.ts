@@ -1,6 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MessageReminderScheduler } from "./messageReminderScheduler";
 import { localISOString } from "../util/localTime";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const persistenceDirs: string[] = [];
+afterEach(() => { for (const dir of persistenceDirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+function reminderFile(): string {
+  const dir = mkdtempSync(join(tmpdir(), "reminder-persist-"));
+  persistenceDirs.push(dir);
+  return join(dir, "reminders.json");
+}
 
 describe("MessageReminderScheduler", () => {
   beforeEach(() => {
@@ -149,5 +160,57 @@ describe("MessageReminderScheduler", () => {
     scheduler.clearAll();
     vi.advanceTimersByTime(60_000);
     expect(deliver).toHaveBeenCalledOnce();
+  });
+
+  it.each([30_000, 90_000])("restores the original deadline after %i ms offline and consumes it once", (elapsed) => {
+    const filePath = reminderFile();
+    const deliver = vi.fn();
+    const first = new MessageReminderScheduler({ deliver, filePath });
+    first.arm({ agentId: "a", channel: "/s/c", sentSeq: 7, remindAfterMs: 60_000 });
+    const saved = readFileSync(filePath, "utf8");
+    if (process.platform !== "win32") expect(statSync(filePath).mode & 0o777).toBe(0o600);
+    first.stop();
+    expect(readFileSync(filePath, "utf8")).toBe(saved);
+    vi.advanceTimersByTime(elapsed);
+    const second = new MessageReminderScheduler({ deliver, filePath });
+    vi.advanceTimersByTime(0);
+    expect(deliver).not.toHaveBeenCalled();
+    second.restore();
+    second.restore();
+    vi.advanceTimersByTime(Math.max(0, 60_000 - elapsed));
+    expect(deliver).toHaveBeenCalledOnce();
+    expect(deliver.mock.calls[0][1].id).toContain(":reminder:/s/c:7:");
+    expect(JSON.parse(readFileSync(filePath, "utf8"))).toEqual([]);
+    new MessageReminderScheduler({ deliver, filePath }).restore();
+    vi.advanceTimersByTime(120_000);
+    expect(deliver).toHaveBeenCalledOnce();
+  });
+
+  it.each(["observe", "disable", "agent", "all"])("persists %s cancellation before restore", (action) => {
+    const filePath = reminderFile();
+    const deliver = vi.fn();
+    const first = new MessageReminderScheduler({ deliver, filePath });
+    first.arm({ agentId: "a", channel: "/s/c", sentSeq: 7, remindAfterMs: 60_000 });
+    first.stop();
+    const second = new MessageReminderScheduler({ deliver, filePath });
+    if (action === "observe") second.observe("a", "/s/c", 8);
+    if (action === "disable") second.arm({ agentId: "a", channel: "/s/c", sentSeq: 8, remindAfterMs: 0 });
+    if (action === "agent") second.clearAgent("a");
+    if (action === "all") second.clearAll();
+    second.restore();
+    new MessageReminderScheduler({ deliver, filePath }).restore();
+    vi.advanceTimersByTime(120_000);
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it("ignores corrupt and invalid persisted reminders", () => {
+    const filePath = reminderFile();
+    const deliver = vi.fn();
+    writeFileSync(filePath, "broken");
+    expect(() => new MessageReminderScheduler({ deliver, filePath }).restore()).not.toThrow();
+    writeFileSync(filePath, JSON.stringify([{ agentId: "a", remindAfterMs: -1 }, null]));
+    new MessageReminderScheduler({ deliver, filePath }).restore();
+    vi.advanceTimersByTime(120_000);
+    expect(deliver).not.toHaveBeenCalled();
   });
 });
