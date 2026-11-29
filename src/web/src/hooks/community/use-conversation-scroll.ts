@@ -1777,6 +1777,7 @@ export function useConversationScroll({
     root.ownerDocument.defaultView?.addEventListener("blur", onBlur)
 
     const ro = new ResizeObserver(() => {
+      attachFooterTargets()
       compensateAnchor(true)
       updateNewDividerVisibility(false)
       if (!entryResolvedRef.current || stateRef.current.mode === "jumping-to-target") {
@@ -1807,9 +1808,77 @@ export function useConversationScroll({
 
     const footer = root.closest<HTMLElement>('[data-slot="community-conversation-surface"]')
       ?.querySelector<HTMLElement>('[data-slot="community-conversation-footer"]')
-    if (footer) ro.observe(footer)
+    let footerCheckScheduled = false
+    let footerEffectActive = true
+    const syncFooterGeometry = () => {
+      if (!footerEffectActive || !root.isConnected) return
+      const prevGeo = prevGeometryRef.current
+      if (
+        !prevGeo
+        || prevGeo.clientHeight !== root.clientHeight
+        || prevGeo.clientWidth !== root.clientWidth
+        || prevGeo.tailPaddingEnd !== propsRef.current.tailPaddingEnd
+      ) {
+        compensateAnchor(true)
+        updateNewDividerVisibility(false)
+        if (!entryResolvedRef.current || stateRef.current.mode === "jumping-to-target") {
+          bumpState()
+        } else {
+          syncUiSnapshot(false)
+        }
+      }
+    }
+    const scheduleFooterGeometryCheck = () => {
+      if (footerCheckScheduled) return
+      footerCheckScheduled = true
+      queueMicrotask(() => {
+        footerCheckScheduled = false
+        syncFooterGeometry()
+      })
+    }
+    const observedFooterNodes = new Set<Element>()
+    const footerMo = footer && typeof MutationObserver !== "undefined"
+      ? new MutationObserver(() => {
+        attachFooterTargets()
+        scheduleFooterGeometryCheck()
+      })
+      : null
+    const attachFooterTargets = () => {
+      if (!footer || !footerMo) return
+      const observeShallow = (node: Element | null | undefined, options: MutationObserverInit) => {
+        if (!node || observedFooterNodes.has(node)) return
+        observedFooterNodes.add(node)
+        footerMo.observe(node, options)
+      }
+      observeShallow(footer, {
+        attributes: true,
+        attributeFilter: ["data-selection-active"],
+        childList: true,
+        subtree: false,
+      })
+      for (const child of footer.children) {
+        const slot = child.getAttribute("data-slot")
+        if (slot === "community-composer-accessory-slot" || slot === "community-selection-footer-slot") continue
+        observeShallow(child, { childList: true, subtree: false })
+      }
+      const composerBase = footer.querySelector<HTMLElement>('[data-slot="community-composer-base"]')
+      observeShallow(composerBase?.parentElement, { childList: true, subtree: false })
+      const editable = footer.querySelector<HTMLElement>('[contenteditable="true"]')
+      observeShallow(editable, { childList: true, subtree: false })
+    }
+    const onFooterInput = () => {
+      attachFooterTargets()
+      scheduleFooterGeometryCheck()
+    }
+    if (footer) {
+      ro.observe(footer)
+      attachFooterTargets()
+      footer.addEventListener("input", onFooterInput)
+      footer.addEventListener("focusin", attachFooterTargets)
+    }
 
     return () => {
+      footerEffectActive = false
       root.removeEventListener("scroll", onScroll)
       root.removeEventListener("wheel", onWheel)
       root.removeEventListener("keydown", onKeyDown)
@@ -1822,8 +1891,11 @@ export function useConversationScroll({
       root.ownerDocument.removeEventListener("pointerup", onPointerUp)
       root.ownerDocument.removeEventListener("pointercancel", onPointerUp)
       root.ownerDocument.defaultView?.removeEventListener("blur", onBlur)
+      footer?.removeEventListener("input", onFooterInput)
+      footer?.removeEventListener("focusin", attachFooterTargets)
       ro.disconnect()
       mo.disconnect()
+      footerMo?.disconnect()
       activeTouchRef.current = null
       activePointers.clear()
       if (rafRef.current !== null) {

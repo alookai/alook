@@ -1146,7 +1146,7 @@ describe("useConversationScroll", () => {
     }
   })
 
-  it("does not trigger scroll layout compensation on composer footer DOM mutations without a ResizeObserver size change", async () => {
+  it("avoids subtree footer observation on unrelated composer churn while compensating composer growth before the next animation frame", async () => {
     const observedTargets: Array<{ target: Node; options?: MutationObserverInit }> = []
     const originalObserve = MutationObserver.prototype.observe
     vi.spyOn(MutationObserver.prototype, "observe").mockImplementation(function (this: MutationObserver, target: Node, options?: MutationObserverInit) {
@@ -1157,24 +1157,71 @@ describe("useConversationScroll", () => {
     const h = mount({}, false, () => { renders += 1 })
     try {
       const footer = h.view.container.querySelector<HTMLElement>('[data-slot="community-conversation-footer"]')!
-      expect(observedTargets.some((entry) => entry.target === footer)).toBe(false)
       expect(observedTargets.some((entry) => entry.target !== document.body && entry.options?.subtree === true)).toBe(false)
 
-      const rendersBeforeTyping = renders
+      // Mount accessory slot and nested composer subtree inside footer.
+      const accessorySlot = document.createElement("div")
+      accessorySlot.setAttribute("data-slot", "community-composer-accessory-slot")
+      const composerHost = document.createElement("div")
+      const composerStack = document.createElement("div")
+      const composerBase = document.createElement("div")
+      composerBase.setAttribute("data-slot", "community-composer-base")
+      const editable = document.createElement("div")
+      editable.setAttribute("contenteditable", "true")
+      const inlineParagraph = document.createElement("p")
+      inlineParagraph.textContent = "hello"
+      editable.append(inlineParagraph)
+      const nestedToolbar = document.createElement("div")
+      composerBase.append(editable, nestedToolbar)
+      composerStack.append(composerBase)
+      composerHost.append(composerStack)
+      footer.append(accessorySlot, composerHost)
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      fireEvent.focusIn(editable)
+
+      // Accessory updates and deep non-editable mutations (tooltips/inline marks) must not trigger scroll layout reads.
+      const rendersBeforeChurn = renders
       const scrollTopBefore = h.root.scrollTop
       const clientHeightSpy = vi.spyOn(HTMLElement.prototype, "clientHeight", "get")
       clientHeightSpy.mockClear()
 
       await act(async () => {
-        const draftNode = document.createElement("p")
-        draftNode.textContent = "typing inside composer"
-        footer.append(draftNode)
+        const typingChip = document.createElement("span")
+        typingChip.textContent = "Alice is typing"
+        accessorySlot.append(typingChip)
+        const tooltip = document.createElement("span")
+        tooltip.textContent = "Format"
+        nestedToolbar.append(tooltip)
+        const mark = document.createElement("strong")
+        mark.textContent = "!"
+        inlineParagraph.append(mark)
+        await Promise.resolve()
         await Promise.resolve()
       })
 
       expect(clientHeightSpy).not.toHaveBeenCalled()
-      expect(renders).toBe(rendersBeforeTyping)
+      expect(renders).toBe(rendersBeforeChurn)
       expect(h.root.scrollTop).toBe(scrollTopBefore)
+
+      // Multi-line composer growth shrinks the flex sibling viewport immediately; pre-rAF microtask must compensate before ResizeObserver or rAF runs.
+      const beforeHeight = scrollFixture.height
+      scrollFixture.height = beforeHeight - 168
+      await act(async () => {
+        for (let i = 0; i < 8; i += 1) {
+          const line = document.createElement("p")
+          line.textContent = `line ${i}`
+          editable.append(line)
+        }
+        fireEvent.input(editable)
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      const distanceToEndBeforeRaf = Math.max(0, h.root.scrollHeight - h.root.clientHeight - h.root.scrollTop)
+      expect(distanceToEndBeforeRaf).toBeLessThanOrEqual(1)
     } finally {
       h.view.unmount()
     }
