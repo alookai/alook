@@ -44,9 +44,15 @@ import { AgentAvatar } from "@/components/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
+import { FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
+import { Tabs, TabsCount, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Textarea } from "@/components/ui/textarea"
 import {
   useBotImQrStatus,
   useBotWebhookDeliveries,
@@ -291,9 +297,9 @@ function CopyableWellField({
   const source = useCommunityViewSource(`webhook-copy:${id}`)
   return (
     <div data-slot="invite-link-well" className="space-y-2 rounded-xl p-3">
-      <label htmlFor={id} className="block text-xs font-medium text-muted-foreground">
+      <Label htmlFor={id} className="text-xs text-muted-foreground">
         {label}
-      </label>
+      </Label>
       <div className="flex items-center gap-2">
         <Input
           id={id}
@@ -396,8 +402,9 @@ function ImPairingSection({
   }
 
   return (
-    <div data-testid={tid.botImPairingPanel} className="space-y-3 border-t border-border/60 pt-4">
-      <div className="space-y-1">
+    <div data-testid={tid.botImPairingPanel} className="space-y-3">
+      <Separator />
+      <div className="space-y-1 pt-1">
         <p className="text-sm font-medium text-foreground">Verify your {meta.label} account</p>
         <p className="text-xs leading-5 text-muted-foreground">
           {tgHandle
@@ -665,9 +672,9 @@ function CredentialsReveal({
                 }
               }}
             >
-              <label htmlFor="bot-webhook-external-secret" className="block text-sm font-medium">
+              <Label htmlFor="bot-webhook-external-secret">
                 Paste key from {meta.label}
-              </label>
+              </Label>
               <div className="flex items-center gap-2">
                 <Input
                   id="bot-webhook-external-secret"
@@ -764,27 +771,28 @@ function ProviderChooser({
               Triggers
             </Button>
           ) : null}
-          <h3 className="text-base font-medium">Connect an IM platform</h3>
+          <h3 className="text-base font-medium">Connect a messaging platform</h3>
         </div>
 
         <div className="space-y-2">
           {IM_PROVIDERS.map((provider) => {
             const meta = BOT_WEBHOOK_PROVIDER_META[provider]
             return (
-              <button
+              <Button
                 key={provider}
                 type="button"
+                variant="ghost"
                 data-testid={tid.botWebhookProviderSelect(provider)}
                 onClick={() => onSelect(provider)}
-                className="flex min-h-11 w-full items-center gap-3 rounded-lg border border-border/70 bg-card px-3 py-2.5 text-left transition-colors hover:border-foreground/25 hover:bg-muted/50 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+                className="h-auto min-h-11 w-full justify-start gap-3 rounded-lg border border-border/50 px-3 py-2.5 text-left font-normal hover:border-foreground/20"
               >
                 <WebhookProviderIcon provider={provider} className="size-5 shrink-0" />
-                <span className="min-w-0 flex-1">
+                <span className="min-w-0 flex-1 whitespace-normal">
                   <span className="block text-sm font-medium text-foreground">{meta.label}</span>
                   <span className="block text-xs text-muted-foreground">{meta.shortDescription}</span>
                 </span>
                 <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-              </button>
+              </Button>
             )
           })}
         </div>
@@ -815,35 +823,37 @@ function ProviderChooser({
         {WEBHOOK_NAMED_PROVIDERS.map((provider) => {
           const meta = BOT_WEBHOOK_PROVIDER_META[provider]
           return (
-            <button
+            <Button
               key={provider}
               type="button"
+              variant="ghost"
               data-testid={tid.botWebhookProviderSelect(provider)}
               onClick={() => onSelect(provider)}
-              className="flex min-h-11 items-center gap-2 rounded-lg border border-border/70 bg-card px-3 py-2 text-left text-sm font-medium text-foreground transition-colors hover:border-foreground/25 hover:bg-muted/50 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+              className="h-auto min-h-11 w-full justify-start gap-2 rounded-lg border border-border/50 px-3 py-2 text-left hover:border-foreground/20"
             >
               <WebhookProviderIcon provider={provider} className="size-4 shrink-0" />
               <span className="min-w-0 truncate">{meta.label}</span>
-            </button>
+            </Button>
           )
         })}
       </div>
 
-      <div className="border-t border-border/60 pt-4">
-        <button
-          type="button"
-          data-testid={tid.botWebhookProviderSelect("generic")}
-          onClick={() => onSelect("generic")}
-          className="flex min-h-11 w-full items-center gap-3 rounded-lg border border-border/70 bg-card px-3 py-2 text-left transition-colors hover:border-foreground/25 hover:bg-muted/50 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-        >
-          <WebhookProviderIcon provider="generic" className="size-4 shrink-0" />
-          <span className="min-w-0 flex-1">
-            <span className="block text-sm font-medium text-foreground">{genericMeta.label}</span>
-            <span className="block text-xs text-muted-foreground">{genericMeta.shortDescription}</span>
-          </span>
-          <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-        </button>
-      </div>
+      <Separator />
+
+      <Button
+        type="button"
+        variant="ghost"
+        data-testid={tid.botWebhookProviderSelect("generic")}
+        onClick={() => onSelect("generic")}
+        className="h-auto min-h-11 w-full justify-start gap-3 rounded-lg border border-border/50 px-3 py-2 text-left font-normal hover:border-foreground/20"
+      >
+        <WebhookProviderIcon provider="generic" className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1 whitespace-normal">
+          <span className="block text-sm font-medium text-foreground">{genericMeta.label}</span>
+          <span className="block text-xs text-muted-foreground">{genericMeta.shortDescription}</span>
+        </span>
+        <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      </Button>
     </section>
   )
 }
@@ -1245,38 +1255,25 @@ function TriggerForm({
 
       {provider === "feishu" ? (
         <div className="space-y-2">
-          <span className="block text-sm font-medium">Region</span>
-          <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted/60 p-1">
-            {(
-              [
-                { value: "cn", label: "Feishu (CN)" },
-                { value: "global", label: "Lark (Global)" },
-              ] as const
-            ).map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                data-testid={tid.botImFeishuRegion(option.value)}
-                onClick={() => setFeishuRegion(option.value)}
-                disabled={pending}
-                className={cn(
-                  "min-h-9 rounded-md px-3 text-xs font-medium transition-colors sm:min-h-7",
-                  feishuRegion === option.value
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
+          <Label>Region</Label>
+          <Tabs
+            value={feishuRegion}
+            onValueChange={(value) => setFeishuRegion(value as BotImFeishuRegion)}
+          >
+            <TabsList aria-label="Region" className="w-fit scrollbar-none">
+              <TabsTrigger value="cn" data-testid={tid.botImFeishuRegion("cn")} disabled={pending}>
+                Feishu (CN)
+              </TabsTrigger>
+              <TabsTrigger value="global" data-testid={tid.botImFeishuRegion("global")} disabled={pending}>
+                Lark (Global)
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
         </div>
       ) : null}
 
       <div className="space-y-2">
-        <label htmlFor="bot-webhook-name" className="block text-sm font-medium">
-          Name
-        </label>
+        <Label htmlFor="bot-webhook-name">Name</Label>
         <Input
           id="bot-webhook-name"
           data-testid={tid.botWebhookNameInput}
@@ -1294,9 +1291,9 @@ function TriggerForm({
       {provider === "telegram" ? (
         <div className="space-y-3">
           <div className="space-y-2">
-            <label htmlFor="bot-im-telegram-token" className="block text-sm font-medium">
+            <Label htmlFor="bot-im-telegram-token">
               {webhook?.hasOutboundCredentials ? "Replace Bot Token (optional)" : "Bot Token"}
-            </label>
+            </Label>
             <Input
               id="bot-im-telegram-token"
               data-testid={tid.botImBotTokenInput}
@@ -1324,9 +1321,7 @@ function TriggerForm({
       ) : provider === "feishu" ? (
         <div className="space-y-4">
           <div className="space-y-2">
-            <label htmlFor="bot-im-feishu-appid" className="block text-sm font-medium">
-              App ID
-            </label>
+            <Label htmlFor="bot-im-feishu-appid">App ID</Label>
             <Input
               id="bot-im-feishu-appid"
               data-testid={tid.botImFeishuAppIdInput}
@@ -1340,9 +1335,9 @@ function TriggerForm({
             />
           </div>
           <div className="space-y-2">
-            <label htmlFor="bot-im-feishu-secret" className="block text-sm font-medium">
+            <Label htmlFor="bot-im-feishu-secret">
               {webhook?.hasOutboundCredentials ? "Replace App Secret (optional)" : "App Secret"}
-            </label>
+            </Label>
             <Input
               id="bot-im-feishu-secret"
               data-testid={tid.botImFeishuAppSecretInput}
@@ -1366,9 +1361,9 @@ function TriggerForm({
             </summary>
             <div className="space-y-3 pt-2">
               <div className="space-y-1.5">
-                <label htmlFor="bot-im-feishu-verify" className="block text-xs font-medium text-foreground">
+                <Label htmlFor="bot-im-feishu-verify" className="text-xs">
                   Verification Token
-                </label>
+                </Label>
                 <Input
                   id="bot-im-feishu-verify"
                   data-testid={tid.botImFeishuVerificationTokenInput}
@@ -1382,9 +1377,9 @@ function TriggerForm({
                 />
               </div>
               <div className="space-y-1.5">
-                <label htmlFor="bot-im-feishu-encrypt" className="block text-xs font-medium text-foreground">
+                <Label htmlFor="bot-im-feishu-encrypt" className="text-xs">
                   Encrypt Key
-                </label>
+                </Label>
                 <Input
                   id="bot-im-feishu-encrypt"
                   data-testid={tid.botImFeishuEncryptKeyInput}
@@ -1410,9 +1405,9 @@ function TriggerForm({
       ) : provider === "slack" ? (
         <div className="space-y-4">
           <div className="space-y-2">
-            <label htmlFor="bot-im-slack-signing" className="block text-sm font-medium">
+            <Label htmlFor="bot-im-slack-signing">
               {webhook?.hasSigningSecret ? "Replace Signing Secret (optional)" : "Signing Secret"}
-            </label>
+            </Label>
             <Input
               id="bot-im-slack-signing"
               data-testid={tid.botWebhookExternalSecretInput}
@@ -1432,11 +1427,11 @@ function TriggerForm({
             />
           </div>
           <div className="space-y-2">
-            <label htmlFor="bot-im-slack-token" className="block text-sm font-medium">
+            <Label htmlFor="bot-im-slack-token">
               {webhook?.hasOutboundCredentials
                 ? "Replace Bot User OAuth Token (optional)"
                 : "Bot User OAuth Token (xoxb-...)"}
-            </label>
+            </Label>
             <Input
               id="bot-im-slack-token"
               data-testid={tid.botImBotTokenInput}
@@ -1464,15 +1459,15 @@ function TriggerForm({
         </div>
       ) : provider === "wechat" ? null : meta.secretMode === "optional" ? (
         <div className="space-y-2">
-          <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 sm:min-h-8">
-            <span className="text-sm font-medium">Protect with a key</span>
+          <Label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 sm:min-h-8">
+            <span>Protect with a key</span>
             <Switch
               data-testid={tid.botWebhookRequireSecret}
               checked={requireSecret}
               onCheckedChange={setRequireSecret}
               disabled={pending}
             />
-          </label>
+          </Label>
           <p className="text-xs leading-5 text-muted-foreground">
             {requireSecret
               ? "Callers must include the verification key shown once after saving."
@@ -1484,9 +1479,9 @@ function TriggerForm({
       ) : meta.secretMode === "external" && webhook ? (
         <div className="space-y-4">
           <div className="space-y-2">
-            <label htmlFor="bot-webhook-edit-secret" className="block text-sm font-medium">
+            <Label htmlFor="bot-webhook-edit-secret">
               {webhook.hasSigningSecret ? "Replace verification key (optional)" : "Verification key"}
-            </label>
+            </Label>
             <Input
               id="bot-webhook-edit-secret"
               data-testid={tid.botWebhookExternalSecretInput}
@@ -1513,49 +1508,72 @@ function TriggerForm({
       ) : null}
 
       {isIm ? (
-        <div className="space-y-4 border-t border-border/60 pt-4">
+        <div className="space-y-4">
+          <Separator />
           <div className="space-y-2">
-            <span className="block text-sm font-medium">Who can reach {botName}</span>
-            <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted/60 p-1">
+            <Label>Who can reach {botName}</Label>
+            <RadioGroup
+              value={accessPolicy}
+              name="im-access-policy"
+              aria-label={`Who can reach ${botName}`}
+              onValueChange={(value) => setAccessPolicy(value as BotImAccessPolicy)}
+              className="flex flex-col gap-2"
+            >
               {(
                 [
-                  { value: "allowlist", label: "Allowed senders only" },
-                  { value: "anyone", label: "Anyone" },
+                  {
+                    value: "allowlist",
+                    label: "Allowed senders only",
+                    description: "Verify yourself with a 6-digit code or list allowed sender IDs.",
+                  },
+                  {
+                    value: "anyone",
+                    label: "Anyone",
+                    description:
+                      provider === "wechat"
+                        ? "Messages from the WeChat account that scans this QR code are accepted automatically."
+                        : "Anyone who finds this bot can wake it and run tasks on your machine.",
+                  },
                 ] as const
-              ).map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  data-testid={tid.botImAccessPolicy(option.value)}
-                  onClick={() => setAccessPolicy(option.value)}
-                  disabled={pending}
-                  className={cn(
-                    "min-h-9 rounded-md px-2.5 text-xs font-medium transition-colors sm:min-h-7",
-                    accessPolicy === option.value
-                      ? "bg-background text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-            {accessPolicy === "anyone" ? (
-              provider === "wechat" ? (
-                <p className="text-xs leading-5 text-muted-foreground">
-                  Messages from the WeChat account that scans this QR code are accepted automatically.
-                </p>
-              ) : (
-                <p className="text-xs leading-5 text-warning">
-                  Anyone who finds this bot can wake it and run tasks on your machine.
-                </p>
-              )
-            ) : (
+              ).map((option) => {
+                const selected = accessPolicy === option.value
+                return (
+                  <FieldLabel
+                    key={option.value}
+                    data-selected={selected || undefined}
+                    data-testid={tid.botImAccessPolicy(option.value)}
+                    className={cn(
+                      "flex w-full cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 transition-colors",
+                      selected
+                        ? "border-primary bg-primary/5"
+                        : "border-border/50 hover:border-foreground/20",
+                      pending && "pointer-events-none opacity-40",
+                    )}
+                  >
+                    <RadioGroupItem value={option.value} disabled={pending} className="mt-0.5 size-3.5" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-medium text-foreground">{option.label}</span>
+                      <span
+                        className={cn(
+                          "block text-xs leading-5",
+                          option.value === "anyone" && provider !== "wechat" && selected
+                            ? "text-warning"
+                            : "text-muted-foreground",
+                        )}
+                      >
+                        {option.description}
+                      </span>
+                    </span>
+                  </FieldLabel>
+                )
+              })}
+            </RadioGroup>
+            {accessPolicy === "allowlist" ? (
               <div className="space-y-1.5 pt-1">
-                <label htmlFor="bot-im-allowed-senders" className="block text-xs font-medium text-muted-foreground">
+                <Label htmlFor="bot-im-allowed-senders" className="text-xs text-muted-foreground">
                   Allowed sender IDs (optional)
-                </label>
-                <textarea
+                </Label>
+                <Textarea
                   id="bot-im-allowed-senders"
                   data-testid={tid.botImAllowedSendersInput}
                   rows={2}
@@ -1563,25 +1581,25 @@ function TriggerForm({
                   onChange={(event) => setAllowedSendersText(event.target.value)}
                   placeholder="One sender ID per line, or leave empty"
                   disabled={pending}
-                  className="w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-50"
+                  className="font-mono text-xs"
                 />
                 <p className="text-xs leading-5 text-muted-foreground">
                   Leave empty to verify yourself with a 6-digit code in the next step.
                 </p>
               </div>
-            )}
+            ) : null}
           </div>
 
           {meta.supportsGroups ? (
-            <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 sm:min-h-8">
-              <span className="text-sm font-medium">Only respond when @mentioned in groups</span>
+            <Label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 sm:min-h-8">
+              <span>Only respond when @mentioned in groups</span>
               <Switch
                 data-testid={tid.botImRequireMention}
                 checked={requireMentionInGroups}
                 onCheckedChange={setRequireMentionInGroups}
                 disabled={pending}
               />
-            </label>
+            </Label>
           ) : null}
         </div>
       ) : null}
@@ -2076,45 +2094,47 @@ function BotWebhooksSheetContent({
               />
             ) : (
               <>
-                <div
-                  role="tablist"
-                  aria-label="Trigger categories"
-                  className="grid grid-cols-2 gap-1 rounded-lg bg-muted/60 p-1"
+                <Tabs
+                  value={activeTab}
+                  onValueChange={(value) => {
+                    setActionError(null)
+                    setSelectedTab(value as BotTriggerCategory)
+                  }}
                 >
-                  {(
-                    [
-                      { id: "im", label: "IM", count: imTriggers.length },
-                      { id: "webhook", label: "Webhooks", count: webhookTriggers.length },
-                    ] as const
-                  ).map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={activeTab === tab.id}
-                      data-testid={tid.botTriggersTab(tab.id)}
-                      onClick={() => {
-                        setActionError(null)
-                        setSelectedTab(tab.id)
-                      }}
-                      className={cn(
-                        "min-h-9 rounded-md px-3 text-xs font-medium transition-colors sm:min-h-7",
-                        activeTab === tab.id
-                          ? "bg-background text-foreground shadow-xs"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      {tab.count > 0 ? `${tab.label} · ${tab.count}` : tab.label}
-                    </button>
-                  ))}
-                </div>
+                  <TabsList aria-label="Trigger categories" className="w-fit scrollbar-none">
+                    <TabsTrigger value="im" data-testid={tid.botTriggersTab("im")}>
+                      <span className="inline-flex items-center gap-1.5">
+                        Messaging
+                        {imTriggers.length > 0 ? (
+                          <TabsCount
+                            aria-label={`${imTriggers.length} messaging ${imTriggers.length === 1 ? "trigger" : "triggers"}`}
+                          >
+                            {imTriggers.length}
+                          </TabsCount>
+                        ) : null}
+                      </span>
+                    </TabsTrigger>
+                    <TabsTrigger value="webhook" data-testid={tid.botTriggersTab("webhook")}>
+                      <span className="inline-flex items-center gap-1.5">
+                        Webhooks
+                        {webhookTriggers.length > 0 ? (
+                          <TabsCount
+                            aria-label={`${webhookTriggers.length} ${webhookTriggers.length === 1 ? "webhook" : "webhooks"}`}
+                          >
+                            {webhookTriggers.length}
+                          </TabsCount>
+                        ) : null}
+                      </span>
+                    </TabsTrigger>
+                  </TabsList>
+                </Tabs>
 
                 {visibleTriggers.length === 0 ? (
                   <div className="flex flex-1 flex-col items-center justify-center">
                     <div className="flex flex-col items-center">
                       <EmptyState
                         icon={activeTab === "im" ? MessageSquare : Link2}
-                        label={activeTab === "im" ? "No IM channels yet" : "No webhooks yet"}
+                        label={activeTab === "im" ? "No messaging channels yet" : "No webhooks yet"}
                         description={
                           activeTab === "im"
                             ? `Connect Telegram, Feishu, Slack, or WeChat to chat with ${bot.name}.`
@@ -2133,7 +2153,7 @@ function BotWebhooksSheetContent({
                         }}
                       >
                         <Plus className="size-4" aria-hidden />
-                        {activeTab === "im" ? "Connect IM" : "New webhook"}
+                        {activeTab === "im" ? "Connect messaging" : "New webhook"}
                       </Button>
                     </div>
                   </div>
@@ -2157,7 +2177,7 @@ function BotWebhooksSheetContent({
                         }}
                       >
                         <Plus className="size-4" aria-hidden />
-                        {activeTab === "im" ? "Connect IM" : "New webhook"}
+                        {activeTab === "im" ? "Connect messaging" : "New webhook"}
                       </Button>
                     </div>
 

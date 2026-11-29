@@ -9445,6 +9445,7 @@
       "candidates": [
         "Tabs",
         "TabsContent",
+        "TabsCount",
         "TabsList",
         "TabsTrigger"
       ],

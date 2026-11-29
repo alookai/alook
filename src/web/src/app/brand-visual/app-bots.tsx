@@ -232,6 +232,36 @@ const WEBHOOKS = {
       lastDelivery: null,
     },
     {
+      id: "im-demo-slack",
+      botId: BOT.id,
+      name: "Slack",
+      provider: "slack" as const,
+      category: "im" as const,
+      transport: "cloud_webhook" as const,
+      connectionStatus: "pairing_required" as const,
+      hasSigningSecret: true,
+      hasOutboundCredentials: true,
+      accessPolicy: "allowlist" as const,
+      allowedSenders: [],
+      requireMentionInGroups: true,
+      pairingCode: "482913",
+      pairingExpiresAt: new Date(Date.now() + 9 * 6e4).toISOString(),
+      botUsername: null,
+      botAccountLabel: null,
+      region: null,
+      feishuAppId: null,
+      machineName: "Gus's MacBook",
+      machineOnline: true,
+      daemonLastError: null,
+      eventFilter: null,
+      instruction: "",
+      enabled: true,
+      lastTriggeredAt: null,
+      createdAt: iso(60 * 3),
+      updatedAt: iso(60 * 3),
+      lastDelivery: null,
+    },
+    {
       id: "wh-demo-ci",
       botId: BOT.id,
       name: "alook CI",
@@ -365,6 +395,59 @@ function SheetLaunchers() {
           }}>Servers & channels</Button>
           <Button variant="outline" onClick={() => {
             client.setQueryData(communityKeys.botWebhooks(BOT.id), WEBHOOKS, FRESH)
+            client.setQueryData(communityKeys.botWebhookDeliveries(BOT.id, "im-demo-tg"), {
+              deliveries: [
+                {
+                  id: "whd-demo-im-blocked",
+                  webhookId: "im-demo-tg",
+                  direction: "inbound",
+                  senderId: "998877",
+                  senderLabel: "Bob",
+                  chatLabel: "DM",
+                  eventType: "im.message",
+                  summary: "Hi, can you summarize today's standup?",
+                  status: "blocked",
+                  lastError: "sender_not_allowed",
+                  externalDeliveryId: "tg-10",
+                  createdAt: iso(8),
+                  dispatchedAt: null,
+                },
+                {
+                  id: "whd-demo-im-reply",
+                  webhookId: "im-demo-tg",
+                  direction: "outbound",
+                  senderId: null,
+                  senderLabel: null,
+                  chatLabel: "DM",
+                  eventType: "im.reply",
+                  summary: "PR #1514 CI is green and ready to merge.",
+                  status: "dispatched",
+                  lastError: null,
+                  externalDeliveryId: "tg-11",
+                  createdAt: iso(3),
+                  dispatchedAt: iso(3),
+                },
+              ],
+            }, FRESH)
+            client.setQueryData(communityKeys.botWebhookDeliveries(BOT.id, "wh-demo-ci"), {
+              deliveries: [
+                {
+                  id: "whd-demo-1",
+                  webhookId: "wh-demo-ci",
+                  direction: "inbound",
+                  senderId: null,
+                  senderLabel: null,
+                  chatLabel: null,
+                  eventType: "workflow_run.completed",
+                  summary: "alookai/alook: CI success (#1488)",
+                  status: "dispatched",
+                  lastError: null,
+                  externalDeliveryId: "gh-1",
+                  createdAt: iso(12),
+                  dispatchedAt: iso(12),
+                },
+              ],
+            }, FRESH)
             setWebhooksMounted(true); setWebhooksOpen(true)
           }}>Triggers</Button>
         </div>

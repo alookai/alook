@@ -2,7 +2,7 @@
 import { AlertCircle, ArrowUpRight, Bookmark, Check, ChevronDown, CircleCheck, Inbox, LoaderCircle, X } from "@/components/icons/lucide";
 import { EntityIcon } from "../entity-icon"
 import { ServerIcon } from "../server-icon"
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
+import { Tabs, TabsList, TabsTrigger, TabsCount, TabsContent } from "@/components/ui/tabs"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
@@ -1255,12 +1255,11 @@ export const InboxPopover = memo(function InboxPopover({
           <span className="inline-flex items-center gap-1.5">
             Todo
             {todos.length > 0 && (
-              <span
+              <TabsCount
                 aria-label={`${todos.length}${todosTruncated ? "+" : ""} pending ${todos.length === 1 && !todosTruncated ? "question" : "questions"}`}
-                className="grid h-4 min-w-4 place-items-center rounded-full bg-primary px-1 text-[11px] font-semibold leading-none text-primary-foreground"
               >
                 {todosTruncated ? `${todos.length}+` : todos.length}
-              </span>
+              </TabsCount>
             )}
           </span>
         </TabsTrigger>
