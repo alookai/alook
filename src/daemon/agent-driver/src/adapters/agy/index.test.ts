@@ -730,4 +730,231 @@ describe("Antigravity CLI native ACP", () => {
       await collecting;
     }
   });
+
+  it("does not latch session-only output across clean turns when native summary activity lags running before settling idle", async () => {
+    let clock = 1_000;
+    let activityStatus: "running" | "idle" | "unknown" = "running";
+    const readActivity = vi.fn(async () => activityStatus);
+    const f = fixture({ version: "1.5.18" });
+    const lane = new AgyAcpLane({ spawn: async () => ({ process: f.process }) }, f.ctx, {
+      activityReader: { activity: readActivity },
+      activityPollMs: 5,
+      postTurnActivitySettleMs: 5_000,
+      now: () => clock,
+    });
+    const events: AdapterEvent[] = [];
+    lane.on("runtime_event", (event) => events.push(event));
+    try {
+      activityStatus = "idle";
+      await lane.start({ text: "first" });
+      activityStatus = "running";
+      await f.respond(f.prompts[0]!, { stopReason: "end_turn" });
+      await vi.waitFor(() => expect(endings(events)).toHaveLength(1));
+
+      clock = 2_300;
+      const callsAfterTurnEnd = readActivity.mock.calls.length;
+      await vi.waitFor(() => expect(readActivity.mock.calls.length).toBeGreaterThanOrEqual(callsAfterTurnEnd + 3));
+      expect(events.filter((event) => event.kind === "session_activity").at(-1)).toMatchObject({
+        observation: { status: "running" },
+      });
+
+      clock = 2_500;
+      activityStatus = "idle";
+      await vi.waitFor(() => expect(events.filter((event) => event.kind === "session_activity").at(-1)).toMatchObject({
+        observation: { status: "idle" },
+      }));
+
+      await lane.send({ text: "second", mode: "idle" });
+      const offset = events.length;
+      f.update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "ROOT_THOUGHT" } });
+      f.update({ sessionUpdate: "tool_call", toolCallId: "root-tool", title: "read_file", status: "in_progress" });
+      f.update({ sessionUpdate: "tool_call_update", toolCallId: "root-tool", status: "completed", content: "ok" });
+      f.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ROOT_REPLY" } });
+
+      const turnTwoEvents = events.slice(offset);
+      expect(turnTwoEvents.find((event) => event.kind === "assistant_reasoning_delta")).toEqual({
+        kind: "assistant_reasoning_delta",
+        text: "ROOT_THOUGHT",
+      });
+      expect(turnTwoEvents.find((event) => event.kind === "tool_call")).toMatchObject({
+        kind: "tool_call",
+        callId: "root-tool",
+      });
+      expect(turnTwoEvents.find((event) => event.kind === "tool_call")?.attribution).toBeUndefined();
+      expect(turnTwoEvents.find((event) => event.kind === "tool_output")?.attribution).toBeUndefined();
+      expect(turnTwoEvents.find((event) => event.kind === "assistant_message_delta")).toEqual({
+        kind: "assistant_message_delta",
+        text: "ROOT_REPLY",
+      });
+      expect(turnTwoEvents.filter((event) => event.kind === "internal_progress")).toHaveLength(0);
+    } finally {
+      await lane.stop();
+    }
+  });
+
+  it("latches session-only output when native activity stays running past the settle window or resumes after idle", async () => {
+    for (const mode of ["past_settle", "after_idle"] as const) {
+      let clock = 1_000;
+      let activityStatus: "running" | "idle" | "unknown" = "idle";
+      const readActivity = vi.fn(async () => activityStatus);
+      const f = fixture({ version: "1.5.18" });
+      const lane = new AgyAcpLane({ spawn: async () => ({ process: f.process }) }, f.ctx, {
+        activityReader: { activity: readActivity },
+        activityPollMs: 5,
+        postTurnActivitySettleMs: 5_000,
+        now: () => clock,
+      });
+      const events: AdapterEvent[] = [];
+      lane.on("runtime_event", (event) => events.push(event));
+      try {
+        await lane.start({ text: "first" });
+        activityStatus = "running";
+        await f.respond(f.prompts[0]!, { stopReason: "end_turn" });
+        await vi.waitFor(() => expect(endings(events)).toHaveLength(1));
+
+        if (mode === "past_settle") {
+          clock = 6_500;
+          const calls = readActivity.mock.calls.length;
+          await vi.waitFor(() => expect(readActivity.mock.calls.length).toBeGreaterThanOrEqual(calls + 2));
+        } else {
+          activityStatus = "idle";
+          await vi.waitFor(() => expect(events.filter((event) => event.kind === "session_activity").at(-1)).toMatchObject({
+            observation: { status: "idle" },
+          }));
+          clock = 2_000;
+          activityStatus = "running";
+          await vi.waitFor(() => expect(events.filter((event) => event.kind === "session_activity").at(-1)).toMatchObject({
+            observation: { status: "running" },
+          }));
+        }
+
+        await lane.send({ text: "second", mode: "idle" });
+        f.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "SESSION_SCOPED" } });
+        expect(events.at(-1)).toMatchObject({
+          kind: "assistant_message_delta",
+          text: "SESSION_SCOPED",
+          attribution: { scope: "session" },
+        });
+      } finally {
+        await lane.stop();
+      }
+    }
+  });
+
+  it("emits throttled root internal_progress for live session-scoped ACP updates only during an active root turn", async () => {
+    let clock = 10_000;
+    const readActivity = vi.fn(async () => "running" as const);
+    const f = fixture({ version: "1.5.18" });
+    const lane = new AgyAcpLane({ spawn: async () => ({ process: f.process }) }, f.ctx, {
+      activityReader: { activity: readActivity },
+      activityPollMs: 5,
+      sessionProgressMinIntervalMs: 1_000,
+      now: () => clock,
+    });
+    const events: AdapterEvent[] = [];
+    lane.on("runtime_event", (event) => events.push(event));
+    const rootProgress = (slice: AdapterEvent[]) => slice.filter(
+      (event): event is Extract<AdapterEvent, { kind: "internal_progress" }> =>
+        event.kind === "internal_progress" && event.source === "agy.acp" && !event.attribution,
+    );
+    try {
+      await lane.start({ text: "first" });
+      f.update({ sessionUpdate: "tool_call", toolCallId: "bg-tool", title: "run_command", status: "in_progress" });
+      await f.respond(f.prompts[0]!, { stopReason: "end_turn" });
+      await vi.waitFor(() => expect(endings(events)).toHaveLength(1));
+
+      const idleOffset = events.length;
+      clock = 20_000;
+      f.update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "IDLE_THOUGHT" } });
+      f.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "IDLE_TEXT" } });
+      f.update({ sessionUpdate: "tool_call_update", toolCallId: "bg-tool", status: "in_progress" });
+      f.update({ sessionUpdate: "plan", entries: [] });
+      expect(rootProgress(events.slice(idleOffset))).toHaveLength(0);
+
+      await lane.send({ text: "second", mode: "idle" });
+      const activeOffset = events.length;
+
+      clock = 30_000;
+      f.update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "THINKING" } });
+      clock = 30_400;
+      f.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "THROTTLED_TEXT" } });
+      clock = 31_000;
+      f.update({ sessionUpdate: "tool_call", toolCallId: "active-tool", title: "run_command", status: "in_progress" });
+      clock = 32_000;
+      f.update({ sessionUpdate: "tool_call_update", toolCallId: "active-tool", status: "in_progress" });
+      clock = 33_000;
+      f.update({ sessionUpdate: "tool_call_update", toolCallId: "active-tool", status: "completed", content: "done" });
+      clock = 34_000;
+      f.update({ sessionUpdate: "plan", entries: [] });
+      clock = 35_000;
+      f.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "" } });
+
+      expect(rootProgress(events.slice(activeOffset)).map((event) => event.itemType)).toEqual([
+        "session_reasoning",
+        "session_tool_call",
+        "session_tool_update",
+        "session_tool_output",
+        "session_plan",
+      ]);
+
+      const silentCount = rootProgress(events.slice(activeOffset)).length;
+      clock = 50_000;
+      const callsBeforeSilent = readActivity.mock.calls.length;
+      await vi.waitFor(() => expect(readActivity.mock.calls.length).toBeGreaterThanOrEqual(callsBeforeSilent + 3));
+      expect(rootProgress(events.slice(activeOffset))).toHaveLength(silentCount);
+    } finally {
+      await lane.stop();
+    }
+  });
+
+  it("delivers session-scoped ACP internal_progress with the active turnId through the public SDK without mutating root text or tool counts", async () => {
+    const f = fixture({ version: "1.5.18", pollMs: 5 });
+    vi.spyOn(AgyDriver.prototype, "spawn").mockResolvedValue({ process: f.process, stateHome: f.directory });
+    const host = createFakeAgentDriverHost();
+    const opened = await createAgentDriverSdk({ host }).open({
+      backend: "agy",
+      config: { model: { kind: "default" } },
+      launch: { workingDirectory: f.directory, instructions: { format: "markdown", content: "standing" }, launchId: "session-liveness-sdk" },
+    });
+    if (!opened.ok) throw new Error(opened.error.message);
+    const session = opened.session;
+    const events: Array<{ type: string; turnId?: string; source?: string; itemType?: string; kind?: string; attribution?: { scope: string } }> = [];
+    const collecting = (async () => { for await (const event of session.events) events.push(event as never); })();
+    try {
+      await session.start({ id: "first", kind: "user", text: "start bg" });
+      f.update({ sessionUpdate: "tool_call", toolCallId: "bg-1", title: "run_command", status: "in_progress" });
+      await f.respond(f.prompts[0]!, { stopReason: "end_turn" });
+      await vi.waitFor(() => expect(events.filter((event) => event.type === "turn_completed")).toHaveLength(1));
+
+      const turnTwoOffset = events.length;
+      const sent = await session.send({ id: "second", kind: "user", text: "follow up" });
+      expect(sent).toMatchObject({ status: "accepted" });
+      const turnTwoId = sent.status === "accepted" ? sent.turnId : "";
+
+      f.update({ sessionUpdate: "tool_call", toolCallId: "s-tool", title: "read_file", status: "in_progress" });
+      f.update({ sessionUpdate: "tool_call_update", toolCallId: "s-tool", status: "completed", content: "ok" });
+      f.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "SESSION_BODY" } });
+      await f.respond(f.prompts[1]!, { stopReason: "end_turn" });
+      await vi.waitFor(() => expect(events.filter((event) => event.type === "turn_completed")).toHaveLength(2));
+
+      const turnTwoEvents = events.slice(turnTwoOffset);
+      expect(turnTwoEvents).toContainEqual(expect.objectContaining({
+        type: "internal_progress",
+        turnId: turnTwoId,
+        source: "agy.acp",
+      }));
+      expect(turnTwoEvents.filter((event) => event.type === "assistant_message_completed")).toHaveLength(0);
+      expect(turnTwoEvents.filter((event) => event.type === "tool_started" || event.type === "tool_finished")).toHaveLength(0);
+      expect(turnTwoEvents).toContainEqual(expect.objectContaining({
+        type: "activity",
+        attribution: { scope: "session" },
+        kind: "assistant_message_completed",
+      }));
+      expect(session.snapshot().diagnostics.metrics.outstandingToolUses).toBe(0);
+    } finally {
+      await session.stop({ reason: "shutdown", forceAfterMs: 0 });
+      await session.closed;
+      await collecting;
+    }
+  });
 });

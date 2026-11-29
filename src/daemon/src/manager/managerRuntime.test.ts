@@ -2304,6 +2304,104 @@ describe("AgentProcessManager — session race conditions", () => {
     }
   });
 
+  it("keeps an active session-scoped agy turn alive past 360s on agy.acp internal_progress and terminates once silent despite running session_activity", async () => {
+    vi.useFakeTimers();
+    try {
+      let currentTime = 0;
+      const traces: Array<{ recordKind: string; event: string; effects: string[]; lastNativeActivityKind?: string | null }> = [];
+      const { mgr, session } = makeManager({
+        now: () => currentTime,
+        tickIntervalMs: 5,
+        onFsmTransition: (rec) => traces.push(rec as never),
+      });
+      const baseSnapshot = session.snapshot.bind(session);
+      session.snapshot = () => ({
+        ...baseSnapshot(),
+        diagnostics: {
+          deliveryPhase: "working",
+          turnSilence: {
+            nativeIdleTimeoutMs: 300_000,
+            daemonGraceMs: 60_000,
+            recoveryGraceMs: 60_000,
+            maxRecoveryExtensions: 1,
+            normalBudgetMs: 360_000,
+          },
+          metrics: {
+            physicalOpenCount: 1,
+            turnCount: 2,
+            commandAdmissionCount: 2,
+            commandAdmissionLatencyTotalMs: 0,
+            queueDwellCount: 0,
+            queueDwellTotalMs: 0,
+            sseReconnectCount: 0,
+            outstandingToolUses: 0,
+            resumeOutcome: "not_requested",
+            terminalOwnerKind: "transport_request",
+          },
+        },
+      });
+      const stop = vi.spyOn(session, "stop");
+      mgr.start();
+      mgr.deliver("a1", { id: "session-scoped-liveness", seq: 1, text: "long multi-step task" });
+      session.startResolver?.();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      currentTime = 200_000;
+      await session.pushAgentEvent({
+        type: "activity",
+        attribution: { scope: "session" },
+        kind: "tool_call",
+        callId: "tool-1",
+        name: "run_command",
+      });
+      await session.pushAgentEvent({
+        type: "internal_progress",
+        turnId: "test-turn",
+        source: "agy.acp",
+        itemType: "session_tool_call",
+      });
+      expect(mgr.snapshot().agents.a1).toMatchObject({
+        lastProgressAt: 200_000,
+        lastNativeActivityAt: 200_000,
+        lastNativeActivityKind: "internal_progress",
+      });
+      expect(mgr.snapshot().agents.a1.execution.lease).toMatchObject({ nativeDeadlineAt: 560_000 });
+
+      currentTime = 400_000;
+      await vi.advanceTimersByTimeAsync(5);
+      expect(stop).not.toHaveBeenCalled();
+
+      await session.pushAgentEvent({
+        type: "internal_progress",
+        turnId: "test-turn",
+        source: "agy.acp",
+        itemType: "session_tool_update",
+      });
+      expect(mgr.snapshot().agents.a1.execution.lease).toMatchObject({ nativeDeadlineAt: 760_000 });
+
+      currentTime = 600_000;
+      await session.pushAgentEvent({
+        type: "session_activity",
+        observation: { status: "running", source: "agy.native" },
+      });
+      await vi.advanceTimersByTimeAsync(5);
+      expect(stop).not.toHaveBeenCalled();
+      expect(mgr.snapshot().agents.a1.execution.lease).toMatchObject({ nativeDeadlineAt: 760_000 });
+
+      currentTime = 759_999;
+      await vi.advanceTimersByTimeAsync(5);
+      expect(stop).not.toHaveBeenCalled();
+
+      currentTime = 760_000;
+      await vi.advanceTimersByTimeAsync(5);
+      expect(stop).toHaveBeenCalledWith({ reason: "stalled", forceAfterMs: 2_000 });
+      expect(traces.some((rec) => rec.recordKind === "fsm" && rec.effects.includes("terminate_stalled"))).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("rejects stale heartbeat ownership and maps complete semantic events to typed native evidence", async () => {
     let currentTime = 0;
     const { mgr, session } = makeManager({ now: () => currentTime });

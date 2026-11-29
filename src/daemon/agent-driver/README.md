@@ -396,12 +396,19 @@ normal stall deadline. Explicit stop/reset still owns complete cleanup.
 Late tool results retain their call identity and appear once as session-scoped
 `activity`. Once outside-turn work makes model-output ownership ambiguous, that
 physical session keeps model text at session scope rather than assigning it to
-a later root. Text is bounded and assembled into activity records at
-prompt ends, observed idle and close, or within 500ms of the first pending
-fragment when those boundaries do not arrive. Text delivery does not change
-execution activity or create a terminal. Records use the existing
-Bot text-audit path (Activity and Thoughts). Live tool storage tracks only
-unfinished calls; a bounded 4,096-ID completion cache suppresses duplicates.
+a later root. Brief post-turn native summary flush lag (`running` -> `idle`
+immediately after a clean prompt completion with no pending tools) still blocks
+idle hibernation via `session_activity` without latching session-only output
+ownership. While a later root prompt is active under session-scoped output,
+live ACP stream progress (text/thought chunks, tool calls, non-terminal tool
+updates, tool results and plan updates) emits throttled root `internal_progress`
+heartbeats without mutating root text, tool counts or terminal ownership; silent
+turns still expire at the normal stall deadline. Text is bounded and assembled
+into activity records at prompt ends, observed idle and close, or within 500ms
+of the first pending fragment when those boundaries do not arrive. Text delivery
+does not change execution activity or create a terminal. Records use the
+existing Bot text-audit path (Activity and Thoughts). Live tool storage tracks
+only unfinished calls; a bounded 4,096-ID completion cache suppresses duplicates.
 
 Standing instructions use native `systemPrompt.append` metadata on both new and
 resumed sessions. The installed server must advertise that capability. Model
