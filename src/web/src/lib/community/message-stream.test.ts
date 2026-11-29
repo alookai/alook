@@ -451,6 +451,36 @@ describe("message stream monotonic visibility", () => {
     expect(settled.state.outboxByNonce.size).toBe(0)
     expect(settled.state.liveIds).toEqual(["m1-server", "m2"])
   })
+
+  it("prunes contained liveIds and settled outbox entries when pruneContained is true while retaining uncontained gaps", () => {
+    let state = apply(emptyMessageOverlay(), {
+      type: "wsMessage",
+      message: canonical("m1", 11, "n1"),
+    }).state
+    state = apply(state, {
+      type: "wsMessage",
+      message: canonical("m_gap", 20, "n_gap"),
+    }).state
+    state = submit(state, intent("n2", 2, {
+      localUploads: [{ file: {} as File, previewObjectUrl: "blob:prune-preview" }],
+    }))
+
+    const pruned = apply(state, {
+      type: "baseChanged",
+      messages: [canonical("m1", 11, "n1"), canonical("m2", 12, "n2")],
+      pruneContained: true,
+    })
+    expect(pruned.state.liveIds).toEqual(["m_gap"])
+    expect(pruned.state.outboxByNonce.size).toBe(0)
+    expect(pruned.effects).toEqual([{ type: "revokeObjectUrl", url: "blob:prune-preview" }])
+
+    const steady = apply(pruned.state, {
+      type: "baseChanged",
+      messages: [canonical("m1", 11, "n1"), canonical("m2", 12, "n2")],
+      pruneContained: true,
+    })
+    expect(steady.state).toBe(pruned.state)
+  })
 })
 
 describe("attachment ownership effects", () => {

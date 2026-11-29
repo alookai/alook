@@ -13,6 +13,7 @@ import {
   type CommunityRestoredCollections,
   PERSIST_BUSTER,
   PERSIST_MAX_AGE_MS,
+  PERSIST_THROTTLE_MS,
   shouldDehydrateCommunityQuery,
 } from "@/lib/query-persister"
 import { disposeAccountReadStateReconciliation } from "@/hooks/community/community-ws/read-state-reconciliation"
@@ -126,7 +127,7 @@ function ScopedQueryProvider({
   // Persister is bound to the userId at construction; on account switch the
   // whole community subtree unmounts and the shell re-renders with the new
   // id, so we don't need to reactively rebuild the persister mid-session.
-  const [persister] = useState(() => createIdbPersister(userId))
+  const [persister] = useState(() => createIdbPersister(userId, "community", { throttleTime: PERSIST_THROTTLE_MS }))
   const [restore] = useState(() => createCommunityRestorePersister(persister, userId))
   const active = useSelector(communityDb.runtime.lifecycle, (state) => state.active)
   const router = useRouter()

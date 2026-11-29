@@ -857,7 +857,7 @@ describe("conversation entry positioning through real reading owners", () => {
     const originalLoad = load.getMockImplementation()!
     load.mockClear()
     load.mockImplementation((url: string, ...args: unknown[]) => {
-      if (url.startsWith("/api/community/channels/c1/messages?&includeRefs=1")) {
+      if (url.startsWith("/api/community/channels/c1/messages?")) {
         const query = new URL(url, "https://test.invalid").searchParams
         if (query.has("entry")) return landing.promise
         if (query.get("since") === cursor) return Promise.resolve(retained)

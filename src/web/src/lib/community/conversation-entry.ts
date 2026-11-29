@@ -271,6 +271,44 @@ export type LocalConversationNewBoundary = {
   tailComplete: boolean
 }
 
+type ContiguousTailRow = { id: string; seq: number; authorId: string }
+
+function computeContiguousWindowTail(
+  registry: NonNullable<ReturnType<typeof getCommunityDbRegistry>>,
+  target: Pick<ConversationEntryTarget, "channelId" | "serverId">,
+  windowMaxSeq: number,
+  knownIds?: ReadonlyMap<string, unknown>,
+): { latestSeq: number; liveGap: boolean; contiguousLiveRows: ContiguousTailRow[] } {
+  const streamScope = target.serverId === null
+    ? { kind: "dm" as const, id: target.channelId }
+    : { kind: "channel" as const, id: target.channelId, serverId: target.serverId }
+  const liveIds = registry.runtime.messageStream.get().entries.get(messageScopeKey(streamScope))?.state.liveIds ?? []
+  if (liveIds.length === 0) {
+    return { latestSeq: windowMaxSeq, liveGap: false, contiguousLiveRows: [] }
+  }
+  const messages = registry.collections.messages
+  const liveRows = liveIds.flatMap((id) => {
+    if (knownIds?.has(id)) return []
+    const row = messages.get(id)
+    return row && row.channelId === target.channelId && Number.isSafeInteger(row.seq) && row.seq > windowMaxSeq
+      ? [{ id: row.id, seq: row.seq, authorId: row.authorId }]
+      : []
+  }).sort((left, right) => left.seq - right.seq)
+  let contiguousSeq = windowMaxSeq
+  let liveGap = false
+  const contiguousLiveRows: ContiguousTailRow[] = []
+  for (const row of liveRows) {
+    if (row.seq === contiguousSeq + 1) {
+      contiguousLiveRows.push(row)
+      contiguousSeq = row.seq
+    } else if (row.seq > contiguousSeq + 1) {
+      liveGap = true
+      break
+    }
+  }
+  return { latestSeq: contiguousSeq, liveGap, contiguousLiveRows }
+}
+
 export function deriveLocalConversationNewBoundary(
   client: QueryClient,
   target: ConversationEntryTarget,
@@ -295,7 +333,7 @@ export function deriveLocalConversationNewBoundary(
   const repairQuery = client.getQueryCache().find({ queryKey: [...windowKey, "reconcile"], exact: true })
   if (repairQuery?.state.fetchStatus === "fetching" || repairQuery && isFailedMessageRepair(client, repairQuery)) return
   const messages = registry.collections.messages
-  const byId = new Map<string, { id: string; seq: number; authorId: string }>()
+  const byId = new Map<string, ContiguousTailRow>()
   for (const page of data.pages) {
     if (!Array.isArray(page?.messages)) return
     for (const ref of page.messages) {
@@ -311,33 +349,13 @@ export function deriveLocalConversationNewBoundary(
   const windowMinSeq = windowRows.length > 0 ? windowRows[0].seq : null
   if (!historyStartKnown && (windowMinSeq === null || windowMinSeq > afterSeq)) return
   const windowMaxSeq = Math.max(0, ...windowRows.map(row => row.seq), ...data.pages.map(page => page.latestSeq ?? 0))
-  const streamScope = target.serverId === null
-    ? { kind: "dm" as const, id: target.channelId }
-    : { kind: "channel" as const, id: target.channelId, serverId: target.serverId }
-  const liveIds = registry.runtime.messageStream.get().entries.get(messageScopeKey(streamScope))?.state.liveIds ?? []
-  const liveRows = liveIds.flatMap(id => {
-    if (byId.has(id)) return []
-    const row = messages.get(id)
-    return row && row.channelId === target.channelId && Number.isSafeInteger(row.seq) && row.seq > windowMaxSeq
-      ? [{ id: row.id, seq: row.seq, authorId: row.authorId }]
-      : []
-  }).sort((left, right) => left.seq - right.seq)
-  let contiguousSeq = windowMaxSeq
-  let liveGap = false
-  const contiguousRows = [...windowRows]
-  for (const row of liveRows) {
-    if (row.seq === contiguousSeq + 1) {
-      contiguousRows.push(row)
-      contiguousSeq = row.seq
-    } else if (row.seq > contiguousSeq + 1) {
-      liveGap = true
-      break
-    }
-  }
+  const tail = computeContiguousWindowTail(registry, target, windowMaxSeq, byId)
+  const contiguousSeq = tail.latestSeq
+  const contiguousRows = tail.contiguousLiveRows.length > 0 ? [...windowRows, ...tail.contiguousLiveRows] : windowRows
   if (afterSeq > contiguousSeq) return
   const firstPeer = contiguousRows.find(row => row.seq > afterSeq && row.authorId && row.authorId !== viewerId)
   const repairTarget = client.getQueryData<number>([...windowKey, "reconcile-target"]) ?? 0
-  const tailComplete = !liveGap
+  const tailComplete = !tail.liveGap
     && repairTarget <= contiguousSeq
     && knownConversationLatestSeq(client, target.channelId) <= contiguousSeq
   return {
@@ -363,26 +381,8 @@ export function contiguousWindowLatestSeq(
   if (data.pages[0]?.hasMoreNewer !== false) return { latestSeq: windowMaxSeq, liveGap: false }
   const registry = getCommunityDbRegistry(client)
   if (!registry) return { latestSeq: windowMaxSeq, liveGap: false }
-  const streamScope = target.serverId === null
-    ? { kind: "dm" as const, id: target.channelId }
-    : { kind: "channel" as const, id: target.channelId, serverId: target.serverId }
-  const liveIds = registry.runtime.messageStream.get().entries.get(messageScopeKey(streamScope))?.state.liveIds ?? []
-  const liveSeqs = liveIds.flatMap(id => {
-    const row = registry.collections.messages.get(id)
-    return row && row.channelId === target.channelId && Number.isSafeInteger(row.seq) && row.seq > windowMaxSeq
-      ? [row.seq]
-      : []
-  }).sort((left, right) => left - right)
-  let contiguousSeq = windowMaxSeq
-  let liveGap = false
-  for (const seq of liveSeqs) {
-    if (seq === contiguousSeq + 1) contiguousSeq = seq
-    else if (seq > contiguousSeq + 1) {
-      liveGap = true
-      break
-    }
-  }
-  return { latestSeq: contiguousSeq, liveGap }
+  const { latestSeq, liveGap } = computeContiguousWindowTail(registry, target, windowMaxSeq)
+  return { latestSeq, liveGap }
 }
 
 export function findConversationEntryWindow(client: QueryClient, target: ConversationEntryTarget, resource: ConversationWindowScope, pointer: CommunityReadStateResource | undefined) {
@@ -491,13 +491,17 @@ export function conversationEntryOptions(client: QueryClient, target: Conversati
         ? currentConversationReadState(client, target.channelId)
         : undefined
       const pointer = knownPointer && resource.readStateRevision <= (knownPointer.observedRevision ?? -1) ? knownPointer : resource.readStateAtEntry
+      if (target.newAfterSeq == null && pointer.lastReadSeq !== resource.newBoundaryAtEntry.afterSeq) return 0
       const window = findConversationEntryWindow(client, target, resource, pointer)
       if (!window) return 0
       if (!target.anchorMessageId && !target.tag) {
         if (messageWindowIdentity(window.key)) {
           const cachedWindow = client.getQueryData<MessageWindowData>(window.key)!
           const observedLatest = Math.max(0, ...cachedWindow.pages.map(page => page.latestSeq ?? 0))
-          if (knownConversationLatestSeq(client, target.channelId) > observedLatest) return 0
+          // Live WS tail appends advance cachedWindow.pages[0].latestSeq without refreshing the
+          // entry resource's readStateAtEntry/newBoundaryAtEntry; bound by latestSeqAtEntry so
+          // re-entry refetches when unread/attention seqs move past the last confirmed entry.
+          if (knownConversationLatestSeq(client, target.channelId) > Math.min(observedLatest, resource.latestSeqAtEntry)) return 0
         } else {
           const feed = client.getQueryData<InfiniteData<ForumFeedPage, string | null>>(window.key)
           const messages = getCommunityDbRegistry(client)?.collections.messages

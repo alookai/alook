@@ -243,4 +243,58 @@ describe("native conversation windows", () => {
     await waitFor(() => expect(hook.result.current.hasMoreNewer).toBe(false))
     hook.unmount()
   })
+
+  it("prunes contained liveIds on a newest window while preserving liveIds fallback on an anchor window", async () => {
+    const { wrapper, client, registry, runtime } = await setup()
+    const packet = fixture()
+    load.mockResolvedValueOnce(packet)
+    const newestHook = renderHook(() => useMessages("c1", options), { wrapper })
+    await waitFor(() => expect(newestHook.result.current.positionDataState).toBe("ready"))
+
+    const gapRow = { ...packet.messages[0], id: "m5", seq: 5, content: "gap row", createdAt: "2026-10-01T00:00:05.000Z" }
+    act(() => {
+      registry.collections.messages.utils.writeUpsert(gapRow)
+      runtime.messageStream.actions.dispatch({ kind: "channel", id: "c1", serverId: target.serverId }, { type: "wsMessage", message: packet.messages[0] })
+      runtime.messageStream.actions.dispatch({ kind: "channel", id: "c1", serverId: target.serverId }, { type: "wsMessage", message: gapRow })
+    })
+    await waitFor(() => {
+      expect(runtime.messageStream.get().entries.get("channel:c1")?.state.liveIds).toEqual(["m5"])
+    })
+    expect(newestHook.result.current.messages.map((m) => m.id)).toEqual(["m1", "m5"])
+
+    const newestKey = communityKeys.channelMessagesWindow("c1", { mode: "newest" })
+    act(() => {
+      client.setQueryData(newestKey, {
+        pages: [{
+          messages: [{ id: "m1", seq: 1 }, { id: "m5", seq: 5 }],
+          hasMoreOlder: false,
+          hasMoreNewer: false,
+          latestSeq: 5,
+        }],
+        pageParams: [{ mode: "newest" }],
+      })
+    })
+    await waitFor(() => {
+      expect(runtime.messageStream.get().entries.has("channel:c1")).toBe(false)
+    })
+    expect(newestHook.result.current.messages.map((m) => m.id)).toEqual(["m1", "m5"])
+    newestHook.unmount()
+
+    // Remove the cached newest window so the anchor hook genuinely mounts on an anchor window.
+    client.removeQueries({ queryKey: newestKey, exact: true })
+
+    const anchorPacket = fixture()
+    anchorPacket.selection = { reason: "explicit_anchor", anchorMessageId: "m1" }
+    anchorPacket.page.hasMoreNewer = true
+    load.mockResolvedValueOnce(anchorPacket)
+    const anchorHook = renderHook(() => useMessages("c1", { ...options, anchorMessageId: "m1" }), { wrapper })
+    await waitFor(() => expect(anchorHook.result.current.positionDataState).toBe("ready"))
+
+    act(() => {
+      runtime.messageStream.actions.dispatch({ kind: "channel", id: "c1", serverId: target.serverId }, { type: "wsMessage", message: anchorPacket.messages[0] })
+    })
+    await waitFor(() => expect(anchorHook.result.current.messages.map((m) => m.id)).toEqual(["m1"]))
+    expect(runtime.messageStream.get().entries.get("channel:c1")?.state.liveIds).toEqual(["m1"])
+    anchorHook.unmount()
+  })
 })

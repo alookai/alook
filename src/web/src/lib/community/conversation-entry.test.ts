@@ -7,7 +7,7 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
 import { captureCommunityLiveSnapshotToken, projectCommunityWsEventToDb, publishCommunityLiveSnapshot } from "@/lib/community-db/sync"
 import { retireCommunityAccount } from "./account-cache-lifecycle"
-import { assessConversationScope, conversationEntryOptions, currentConversationReadState, deriveLocalConversationNewBoundary, findCachedMessageWindowContaining, findConversationDisplayWindow, findConversationEntryWindow, getQualifiedConversationScope, publishConversationEntry } from "./conversation-entry"
+import { assessConversationScope, contiguousWindowLatestSeq, conversationEntryOptions, currentConversationReadState, deriveLocalConversationNewBoundary, findCachedMessageWindowContaining, findConversationDisplayWindow, findConversationEntryWindow, getQualifiedConversationScope, publishConversationEntry } from "./conversation-entry"
 import type { ChannelRow } from "@/lib/community-db/schema"
 import type { MessageWindowData } from "./message-window"
 
@@ -639,6 +639,10 @@ describe("local New boundary derivation and cross-window lookup", () => {
       latestSeq: 11,
       tailComplete: true,
     })
+    expect(contiguousWindowLatestSeq(client, target, client.getQueryData<MessageWindowData>(resource.windowKey))).toEqual({
+      latestSeq: 11,
+      liveGap: false,
+    })
 
     const gapPeer = { ...value.messages[0], id: "m13", seq: 13, authorId: "peer", createdAt: "2026-10-01T00:00:13.000Z" }
     ingestMessages(registry, "c1", [gapPeer])
@@ -647,6 +651,10 @@ describe("local New boundary derivation and cross-window lookup", () => {
       boundary: { afterSeq: 11, target: null },
       latestSeq: 11,
       tailComplete: false,
+    })
+    expect(contiguousWindowLatestSeq(client, target, client.getQueryData<MessageWindowData>(resource.windowKey))).toEqual({
+      latestSeq: 11,
+      liveGap: true,
     })
 
     const windowData = client.getQueryData<MessageWindowData>(resource.windowKey)!
@@ -719,6 +727,67 @@ describe("local New boundary derivation and cross-window lookup", () => {
       lastReadAt: "2026-10-01T00:05:00.000Z",
       lastReadSeq: 5,
       observedRevision: 5,
+    }], row => row.channelId)
+    expect(staleTime(query)).toBe(0)
+  })
+
+  it("marks entry stale when read cutoff or window tail advances past latestSeqAtEntry after live tail append", async () => {
+    const { client, registry } = await createCommunityQueryOwner()
+    const initial = dmConversationEntryFixture()
+    initial.messages = [{ ...initial.messages[0], id: "m1", seq: 1, authorId: "peer", createdAt: "2026-10-01T00:00:01.000Z" }]
+    initial.page = { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 1 }
+    initial.readState = { channelId: "c1", lastReadMessageId: "m1", lastReadSeq: 1, lastReadAt: "2026-10-01T00:00:01.000Z" }
+    initial.newBoundary = { afterSeq: 1, target: null }
+    const dmTarget = { channelId: "c1", serverId: null }
+    const options = conversationEntryOptions(client, dmTarget)
+    load.mockResolvedValueOnce(initial)
+    const resource = await client.query({ ...options, select: undefined })
+    const query = client.getQueryCache().find({ queryKey: options.queryKey, exact: true })!
+    const staleTime = options.staleTime as (q: typeof query) => number
+    expect(staleTime(query)).toBe(5_000)
+
+    // 1. Live contiguous tail append advances cachedWindow.pages[0].latestSeq without unread
+    // attention or a read-pointer change: entry remains warm (no spurious refetch on switch).
+    const { appendContiguousTailMessageToWindow } = await import("./message-reconcile")
+    const { ingestMessages } = await import("@/lib/community-db/sync")
+    const livePeer = { ...initial.messages[0], id: "m2", seq: 2, authorId: "peer", createdAt: "2026-10-01T00:00:02.000Z" }
+    ingestMessages(registry, "c1", [livePeer])
+    expect(appendContiguousTailMessageToWindow(client, "c1", livePeer)).toBe(true)
+    expect(client.getQueryData<MessageWindowData>(resource.windowKey)?.pages[0]?.latestSeq).toBe(2)
+    expect(staleTime(query)).toBe(5_000)
+
+    // 2. Once unread attention advances past latestSeqAtEntry (even though cachedWindow.latestSeq
+    // already equals 2), entry becomes stale immediately until refreshed.
+    await writeCommunityCollectionRows(registry, "attentionScopes", [{
+      scopeId: "c1",
+      serverId: null,
+      channelId: "c1",
+      parentChannelId: null,
+      ordinaryUnread: true,
+      lastUnreadSeq: 2,
+      attentionCount: 0,
+      lastAttentionSeq: null,
+    }], row => row.scopeId)
+    expect(staleTime(query)).toBe(0)
+
+    const refreshed = {
+      ...initial,
+      messages: [initial.messages[0], livePeer],
+      page: { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 2 },
+      newBoundary: { afterSeq: 1, target: { id: "m2", channelId: "c1", seq: 2, authorId: "peer" } },
+    }
+    load.mockResolvedValueOnce(refreshed)
+    await client.query({ ...options, select: undefined })
+    expect(staleTime(query)).toBe(5_000)
+
+    // 3. When read pointer advances past newBoundaryAtEntry.afterSeq (even while cached window covers it),
+    // unpinned entry=1 (newAfterSeq == null) becomes stale immediately.
+    await writeCommunityCollectionRows(registry, "readStates", [{
+      channelId: "c1",
+      lastReadMessageId: "m2",
+      lastReadAt: "2026-10-01T00:00:02.000Z",
+      lastReadSeq: 2,
+      observedRevision: 10,
     }], row => row.channelId)
     expect(staleTime(query)).toBe(0)
   })

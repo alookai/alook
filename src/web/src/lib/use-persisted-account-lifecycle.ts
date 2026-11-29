@@ -15,11 +15,25 @@ export function usePersistedAccountLifecycle(persister: QualifiedPersister, onRe
       if (event.key === CACHE_INVALIDATION_STORAGE_KEY || event.key === null) void check()
     }
     const onResume = () => { if (document.visibilityState !== "hidden") void check() }
+    const onHide = () => {
+      if (document.visibilityState === "hidden") void persister.flushPendingPersist?.()
+    }
+    const onPageHide = () => { void persister.flushPendingPersist?.() }
     void check()
     window.addEventListener("storage", onStorage)
     window.addEventListener("pageshow", onResume)
+    window.addEventListener("pagehide", onPageHide)
     window.addEventListener("focus", onResume)
     document.addEventListener("visibilitychange", onResume)
-    return () => { active = false; window.removeEventListener("storage", onStorage); window.removeEventListener("pageshow", onResume); window.removeEventListener("focus", onResume); document.removeEventListener("visibilitychange", onResume) }
+    document.addEventListener("visibilitychange", onHide)
+    return () => {
+      active = false
+      window.removeEventListener("storage", onStorage)
+      window.removeEventListener("pageshow", onResume)
+      window.removeEventListener("pagehide", onPageHide)
+      window.removeEventListener("focus", onResume)
+      document.removeEventListener("visibilitychange", onResume)
+      document.removeEventListener("visibilitychange", onHide)
+    }
   }, [onRetired, persister, version])
 }

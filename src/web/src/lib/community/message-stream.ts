@@ -63,7 +63,7 @@ export type MessageOverlayEvent =
   | { type: "retry"; nonce: string }
   | { type: "wsMessage"; message: CanonicalMessage }
   | { type: "messageRemoved"; messageId: string }
-  | { type: "baseChanged"; messages: CanonicalMessage[]; latestSeq?: number }
+  | { type: "baseChanged"; messages: CanonicalMessage[]; latestSeq?: number; pruneContained?: boolean }
   | { type: "dismissFailed"; nonce: string }
   | { type: "clear" }
 
@@ -353,6 +353,7 @@ export function reduceMessageOverlay(
           return identity ? [[identity, message] as const] : []
         }),
       )
+      const pruneContained = event.pruneContained === true
       const liveIds = new Set(state.liveIds.filter((id) => canonical.get(id) !== undefined))
       const outboxByNonce = new Map(state.outboxByNonce)
       const effects: MessageOverlayEffect[] = []
@@ -362,7 +363,13 @@ export function reduceMessageOverlay(
         const message = canonical.get(id)
         const identity = message && compoundIdentity(message)
         const replacement = baseById.get(id) ?? (identity ? baseByIdentity.get(identity) : undefined)
-        if (replacement) upsertLiveCanonical(liveIds, replacement, read)
+        if (!replacement) continue
+        if (pruneContained) {
+          liveIds.delete(id)
+          liveIds.delete(replacement.id)
+        } else {
+          upsertLiveCanonical(liveIds, replacement, read)
+        }
       }
       for (const [nonce, intent] of outboxByNonce) {
         const identity = compoundIdentity({
@@ -372,7 +379,7 @@ export function reduceMessageOverlay(
         const canonical = identity ? baseByIdentity.get(identity) : undefined
         if (!canonical) continue
         outboxByNonce.delete(nonce)
-        upsertLiveCanonical(liveIds, canonical, read)
+        if (!pruneContained) upsertLiveCanonical(liveIds, canonical, read)
         effects.push(...revokeEffects(intent))
       }
       trimLiveDeltas(liveIds, read)

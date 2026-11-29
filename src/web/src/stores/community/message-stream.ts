@@ -11,3 +11,11 @@ export function useMessageOverlayIds(scope: MessageScope) {
   const key = messageScopeKey(scope)
   return useSelector(useCommunityRuntime().messageStream, (current) => current.entries.get(key)?.state ?? EMPTY_STORED)
 }
+
+export function useMessageOverlayLiveKey(scope: MessageScope): string {
+  const key = messageScopeKey(scope)
+  return useSelector(useCommunityRuntime().messageStream, (current) => {
+    const liveIds = current.entries.get(key)?.state.liveIds
+    return liveIds && liveIds.length > 0 ? liveIds.join("\0") : ""
+  })
+}

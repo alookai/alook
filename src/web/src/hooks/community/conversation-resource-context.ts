@@ -30,6 +30,7 @@ export type ConversationResourceResult = {
   displayWindowReady: boolean
   windowReady: boolean
   displayWindow: ReturnType<typeof findConversationDisplayWindow>
+  windowDependencyToken?: object
   input: ConversationResourceInput
   options: ReturnType<typeof conversationEntryOptions>
   query: UseQueryResult<ConversationEntryResource, Error>

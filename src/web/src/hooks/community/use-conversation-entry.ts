@@ -8,7 +8,7 @@ import {
   type SharedConversationResource,
 } from "./conversation-resource-context"
 import { createStore, useSelector } from "@tanstack/react-store"
-import { hashKey, replaceEqualDeep, useIsRestoring, useQuery, useQueryClient } from "@tanstack/react-query"
+import { hashKey, replaceEqualDeep, useIsRestoring, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { useConversationActivity, useConversationPresentation } from "@/contexts/view-activity"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { channelHref, normalizeCommunityHref } from "@/lib/community/community-route"
@@ -17,7 +17,7 @@ import { useCanonicalMessagesById, useCanonicalProfilesProjection, useChannelRea
 import { canonicalMessageResource } from "@/lib/community-db/resources"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useCommunityRuntime } from "@/stores/community/runtime"
-import { useMessageOverlayIds } from "@/stores/community/message-stream"
+import { useMessageOverlayLiveKey } from "@/stores/community/message-stream"
 import type { MessageScope } from "@/lib/community/message-stream"
 import { isChannelMetadataTokenCurrent } from "@/lib/community/conversation-qualification"
 import {
@@ -55,6 +55,113 @@ function canReuseSharedResource(
   if (networkEnabled && !inherited.networkEnabled) return false
   if (intent && inherited.intent !== intent) return false
   return true
+}
+
+function matchesChannelWindowQuery(
+  queryKey: readonly unknown[],
+  channelId: string,
+  tag: string | null,
+  forumFeedHash: string,
+  channelsCollectionHash: string | null,
+): boolean {
+  const identity = messageWindowIdentity(queryKey)
+  if (identity) {
+    return identity.channelId === channelId && identity.tag === tag && identity.initial.mode !== "since"
+  }
+  const keyHash = hashKey(queryKey)
+  if (keyHash === forumFeedHash) return true
+  return channelsCollectionHash !== null && keyHash === channelsCollectionHash
+}
+
+function computeWindowCacheSignature(
+  client: QueryClient,
+  channelId: string,
+  tag: string | null,
+  forumFeedKey: readonly unknown[],
+  includeChannels: boolean,
+): string {
+  const parts: string[] = []
+  for (const query of client.getQueryCache().findAll({ queryKey: communityKeys.channelMessages(channelId) })) {
+    const identity = messageWindowIdentity(query.queryKey)
+    if (!identity || identity.tag !== tag || identity.initial.mode === "since") continue
+    parts.push(`${query.queryHash}:${query.state.dataUpdatedAt}:${query.state.dataUpdateCount}:${query.state.data !== undefined ? 1 : 0}`)
+  }
+  const forumQuery = client.getQueryCache().find({ queryKey: forumFeedKey, exact: true })
+  if (forumQuery) {
+    parts.push(`f:${forumQuery.state.dataUpdatedAt}:${forumQuery.state.dataUpdateCount}:${forumQuery.state.data !== undefined ? 1 : 0}`)
+  }
+  if (includeChannels) {
+    const scopeId = getCommunityDbRegistry(client)?.scopeId ?? "anon"
+    const channelsQuery = client.getQueryCache().find({
+      queryKey: communityKeys.communityDbCollection(scopeId, "channels"),
+      exact: true,
+    })
+    if (channelsQuery) {
+      parts.push(`c:${channelsQuery.state.dataUpdatedAt}:${channelsQuery.state.dataUpdateCount}`)
+    }
+  }
+  return parts.join("|")
+}
+
+function createChannelWindowCacheTracker(
+  client: QueryClient,
+  channelId: string,
+  tag: string | null,
+  forumFeedKey: readonly unknown[],
+  forumFeedHash: string,
+  channelsCollectionHash: string | null,
+  includeChannels: boolean,
+) {
+  let version = 0
+  let lastSignature = computeWindowCacheSignature(client, channelId, tag, forumFeedKey, includeChannels)
+  const subscribe = (notify: () => void) => {
+    const currentSignature = computeWindowCacheSignature(client, channelId, tag, forumFeedKey, includeChannels)
+    if (currentSignature !== lastSignature) {
+      lastSignature = currentSignature
+      version += 1
+      notify()
+    }
+    return client.getQueryCache().subscribe((event) => {
+      if (
+        event.type !== "added"
+        && event.type !== "removed"
+        && (event.type !== "updated"
+          || event.action.type === "fetch"
+          || event.action.type === "pause"
+          || event.action.type === "continue")
+      ) {
+        return
+      }
+      if (!matchesChannelWindowQuery(event.query.queryKey, channelId, tag, forumFeedHash, channelsCollectionHash)) {
+        return
+      }
+      lastSignature = computeWindowCacheSignature(client, channelId, tag, forumFeedKey, includeChannels)
+      version += 1
+      notify()
+    })
+  }
+  const getSnapshot = () => version
+  return { subscribe, getSnapshot }
+}
+
+function useChannelWindowCacheVersion(
+  client: QueryClient,
+  channelId: string,
+  tag: string | null,
+  includeChannels: boolean,
+): number {
+  const forumFeedKey = useMemo(() => communityKeys.forumFeed(channelId, tag), [channelId, tag])
+  const forumFeedHash = useMemo(() => hashKey(forumFeedKey), [forumFeedKey])
+  const scopeId = getCommunityDbRegistry(client)?.scopeId ?? "anon"
+  const channelsCollectionHash = useMemo(
+    () => (includeChannels ? hashKey(communityKeys.communityDbCollection(scopeId, "channels")) : null),
+    [includeChannels, scopeId],
+  )
+  const tracker = useMemo(
+    () => createChannelWindowCacheTracker(client, channelId, tag, forumFeedKey, forumFeedHash, channelsCollectionHash, includeChannels),
+    [channelsCollectionHash, channelId, client, forumFeedHash, forumFeedKey, includeChannels, tag],
+  )
+  return useSyncExternalStore(tracker.subscribe, tracker.getSnapshot, tracker.getSnapshot)
 }
 
 function useOwnedConversationResource(target: ConversationEntryTarget | null, intent?: ConversationIntent, _consumer: "metadata" | "messages" | "forum" = "metadata", networkEnabled = true): ConversationResourceResult {
@@ -165,50 +272,89 @@ function useOwnedConversationResource(target: ConversationEntryTarget | null, in
     if (pointer && !findConversationEntryWindow(client, input, query.data, pointer)) void client.query({ ...options, select: undefined }).catch(() => undefined)
   }, [client, channelId, intent, input, options, query.data, query.isFetching, query.isError, revoked, target, presented, restoring])
   const currentPointer = read.readState ?? (read.hasSnapshot ? currentConversationReadState(client, channelId) : undefined)
-  const retainedIds = client.getQueryCache().findAll({ queryKey: communityKeys.channelMessages(channelId) }).flatMap(query => {
-    const identity = messageWindowIdentity(query.queryKey)
-    if (!identity || identity.tag !== tag || identity.initial.mode === "since") return []
-    const value = query.state.data as MessageWindowData | undefined
-    if (!Array.isArray(value?.pages) || !Array.isArray(value.pageParams) || !value.pages.length || value.pages.length !== value.pageParams.length
-      || value.pages.some(page => !Array.isArray(page?.messages) || page.messages.some(message => typeof message?.id !== "string" || !message.id))) return []
-    return value.pages.flatMap(page => page.messages.map(message => message.id))
-  })
-  const forumMessageIds: string[] = []
-  const forumProfileIds: string[] = []
-  const forum = client.getQueryData<{ pages: import("@/lib/community/forum-feed-window").ForumFeedPage[] }>(communityKeys.forumFeed(channelId, tag))
-  if (Array.isArray(forum?.pages)) for (const page of forum.pages) if (Array.isArray(page?.threads)) for (const thread of page.threads) {
-    if (!thread || typeof thread.id !== "string") continue
-    if (Array.isArray(thread.participantIds)) forumProfileIds.push(...thread.participantIds.filter(id => typeof id === "string"))
-    if (typeof thread.openerMessageId === "string") forumMessageIds.push(thread.openerMessageId)
-    const child = getCommunityDbRegistry(client)?.collections.channels.get(thread.id)
-    if (child?.firstMessageId) forumMessageIds.push(child.firstMessageId)
-  }
-  retainedIds.push(...forumMessageIds)
-  const retainedMessages = useCanonicalMessagesById([...new Set(retainedIds)])
-  const retainedResources = [...(retainedMessages?.keys() ?? [])].flatMap(id => {
+  const isForumFeedSurface = canonical?.type === "forum" && !anchorMessageId
+  const windowCacheVersion = useChannelWindowCacheVersion(client, channelId, tag, isForumFeedSurface)
+  const windowSnapshot = useMemo(() => {
+    const retainedIds: string[] = []
+    let hasRawMessageWindow = false
+    for (const cachedQuery of client.getQueryCache().findAll({ queryKey: communityKeys.channelMessages(channelId) })) {
+      const identity = messageWindowIdentity(cachedQuery.queryKey)
+      if (!identity || identity.tag !== tag || identity.initial.mode === "since") continue
+      if (cachedQuery.state.data !== undefined) hasRawMessageWindow = true
+      const value = cachedQuery.state.data as MessageWindowData | undefined
+      if (!Array.isArray(value?.pages) || !Array.isArray(value.pageParams) || !value.pages.length || value.pages.length !== value.pageParams.length
+        || value.pages.some(page => !Array.isArray(page?.messages) || page.messages.some(message => typeof message?.id !== "string" || !message.id))) continue
+      for (const page of value.pages) {
+        for (const message of page.messages) retainedIds.push(message.id)
+      }
+    }
+    const forumMessageIds: string[] = []
+    const forumProfileIds: string[] = []
+    const forum = client.getQueryData<{ pages: import("@/lib/community/forum-feed-window").ForumFeedPage[] }>(communityKeys.forumFeed(channelId, tag))
+    if (Array.isArray(forum?.pages)) {
+      const channels = getCommunityDbRegistry(client)?.collections.channels
+      for (const page of forum.pages) {
+        if (!Array.isArray(page?.threads)) continue
+        for (const thread of page.threads) {
+          if (!thread || typeof thread.id !== "string") continue
+          if (Array.isArray(thread.participantIds)) {
+            for (const id of thread.participantIds) if (typeof id === "string") forumProfileIds.push(id)
+          }
+          if (typeof thread.openerMessageId === "string") forumMessageIds.push(thread.openerMessageId)
+          const child = channels?.get(thread.id)
+          if (child?.firstMessageId) forumMessageIds.push(child.firstMessageId)
+        }
+      }
+    }
+    retainedIds.push(...forumMessageIds)
+    return {
+      retainedIds: [...new Set(retainedIds)],
+      forumMessageIds,
+      forumProfileIds,
+      rawWindowExists: isForumFeedSurface ? forum !== undefined : hasRawMessageWindow,
+      version: windowCacheVersion,
+    }
+  }, [channelId, client, isForumFeedSurface, tag, windowCacheVersion])
+  const retainedMessages = useCanonicalMessagesById(windowSnapshot.retainedIds)
+  const retainedProfileIds = useMemo(() => {
     const registry = getCommunityDbRegistry(client)
-    const parsed = registry && canonicalMessageResource(registry, registry.collections.messages.get(id))
-    return parsed ? [parsed] : []
-  })
-  const retainedProfileIds = [...new Set([...communityMessageProfileIds(retainedResources), ...forumProfileIds])]
+    const retainedResources = [...(retainedMessages?.keys() ?? [])].flatMap(id => {
+      const parsed = registry && canonicalMessageResource(registry, registry.collections.messages.get(id))
+      return parsed ? [parsed] : []
+    })
+    return [...new Set([...communityMessageProfileIds(retainedResources), ...windowSnapshot.forumProfileIds])]
+  }, [client, retainedMessages, windowSnapshot.forumProfileIds])
   const retainedProfiles = useCanonicalProfilesProjection(retainedProfileIds)
-  const availableWindow = readableScope ? findConversationDisplayWindow(client, baseInput, readableScope) : undefined
+  const windowDependencyToken = useMemo(
+    () => ({ version: windowSnapshot.version }),
+    // Re-mint whenever matching cache windows, canonical messages/profiles, or channel metadata update.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [windowSnapshot.version, retainedMessages, retainedProfiles.resourceProfiles, canonical],
+  )
+  const availableWindow = useMemo(
+    () => (readableScope ? findConversationDisplayWindow(client, baseInput, readableScope) : undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [client, baseInput, readableScope, windowDependencyToken],
+  )
   const availableGraph = availableWindow?.resources
-  const requiredProfileIds = availableGraph?.profiles.map(profile => profile.id) ?? retainedProfileIds
+  const requiredProfileIds = useMemo(
+    () => availableGraph?.profiles.map(profile => profile.id) ?? retainedProfileIds,
+    [availableGraph, retainedProfileIds],
+  )
   const profilesReady = requiredProfileIds.length === 0 || retainedProfiles.isReady && !retainedProfiles.isError
     && requiredProfileIds.every(id => retainedProfiles.resourceProfiles.has(id))
   const cachedWindow = profilesReady ? availableWindow : undefined
   const dependencyWindowKey = availableWindow?.key ?? resource?.windowKey
-  const dependencyWindow = dependencyWindowKey && messageWindowIdentity(dependencyWindowKey)
-    ? client.getQueryData<MessageWindowData>(dependencyWindowKey) : undefined
-  const dependencyIds = dependencyWindow && Array.isArray(dependencyWindow.pages) && dependencyWindow.pages.every(page => Array.isArray(page?.messages) && page.messages.every(message => typeof message?.id === "string" && message.id))
-    ? dependencyWindow.pages.flatMap(page => page.messages.map(message => message.id)) : canonical?.type === "forum" ? forumMessageIds : undefined
-  const retainedBodiesReady = dependencyIds === undefined || dependencyIds.every(id => getCommunityDbRegistry(client)?.collections.messages.get(id)?.channelId === channelId)
-  const rawWindowExists = canonical?.type === "forum" && !anchorMessageId ? client.getQueryData(communityKeys.forumFeed(channelId, tag)) !== undefined
-    : client.getQueryCache().findAll({ queryKey: communityKeys.channelMessages(channelId) }).some(query => {
-      const identity = messageWindowIdentity(query.queryKey)
-      return !!identity && identity.tag === tag && identity.initial.mode !== "since" && query.state.data !== undefined
-    })
+  const retainedBodiesReady = useMemo(() => {
+    const dependencyWindow = dependencyWindowKey && messageWindowIdentity(dependencyWindowKey)
+      ? client.getQueryData<MessageWindowData>(dependencyWindowKey) : undefined
+    const dependencyIds = dependencyWindow && Array.isArray(dependencyWindow.pages) && dependencyWindow.pages.every(page => Array.isArray(page?.messages) && page.messages.every(message => typeof message?.id === "string" && message.id))
+      ? dependencyWindow.pages.flatMap(page => page.messages.map(message => message.id)) : canonical?.type === "forum" ? windowSnapshot.forumMessageIds : undefined
+    const messages = getCommunityDbRegistry(client)?.collections.messages
+    return dependencyIds === undefined || dependencyIds.every(id => messages?.get(id)?.channelId === channelId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canonical?.type, channelId, client, dependencyWindowKey, retainedMessages, windowSnapshot.forumMessageIds, windowSnapshot.version])
+  const rawWindowExists = windowSnapshot.rawWindowExists
   useEffect(() => {
     if (presented && enabled && qualified && rawWindowExists && retainedProfiles.isReady && !retainedProfiles.isError && retainedBodiesReady && !availableWindow && query.isSuccess && !query.isFetching) {
       void refetch({ cancelRefetch: false })
@@ -218,13 +364,13 @@ function useOwnedConversationResource(target: ConversationEntryTarget | null, in
   const displayWindowReady = qualified && cachedWindow !== undefined
   const windowReady = displayWindowReady && currentPointer !== undefined
   const result = useMemo(() => ({
-    client, cachedResource, scope: readableScope, currentPointer, displayWindowReady, windowReady, displayWindow: cachedWindow, input, options, query, canonical, resource: qualified ? resource : undefined, canRead: qualified, revoked,
+    client, cachedResource, scope: readableScope, currentPointer, displayWindowReady, windowReady, displayWindow: cachedWindow, windowDependencyToken, input, options, query, canonical, resource: qualified ? resource : undefined, canRead: qualified, revoked,
     denied: serverRevoked || revoked && (!verification.needed || generation !== verification.generation) || isConversationAccessError(query.error) && Number((query.error as { status?: unknown } | null)?.status) !== 401, anchorMissing,
     verificationError: (!qualified && anchorMissing ? fallback.error : query.error)?.name === "AbortError" ? null : !qualified && anchorMissing ? fallback.error : query.error,
     verificationPending: !qualified && (anchorMissing ? fallback.isPending : query.isPending),
     verificationFetching: anchorMissing ? fallback.isFetching : query.isFetching,
     verificationFailed: (anchorMissing ? fallback.error : query.error)?.name !== "AbortError" && (anchorMissing ? fallback.errorUpdatedAt : query.errorUpdatedAt) > 0, retryVerification,
-  }), [anchorMissing, cachedResource, cachedWindow, canonical, client, currentPointer, displayWindowReady, fallback.error, fallback.errorUpdatedAt, fallback.isFetching, fallback.isPending, generation, input, options, qualified, query, readableScope, resource, retryVerification, revoked, serverRevoked, verification.generation, verification.needed, windowReady])
+  }), [anchorMissing, cachedResource, cachedWindow, canonical, client, currentPointer, displayWindowReady, fallback.error, fallback.errorUpdatedAt, fallback.isFetching, fallback.isPending, generation, input, options, qualified, query, readableScope, resource, retryVerification, revoked, serverRevoked, verification.generation, verification.needed, windowDependencyToken, windowReady])
   return result
 }
 
@@ -292,11 +438,11 @@ export function useConversationEntry(target: ConversationEntryTarget | null) {
         preferTail: true,
       }
     : null, [targetAnchorMessageId, targetChannelId, targetNewAfterSeq, targetServerId, targetTag])
-  const { client, cachedResource, scope, currentPointer, input, options: entryOptions, query, canonical, resource, canRead, displayWindowReady, windowReady, revoked, denied, anchorMissing } = useConversationResource(baseTarget, intent, "messages")
+  const { client, cachedResource, scope, currentPointer, windowDependencyToken, input, options: entryOptions, query, canonical, resource, canRead, displayWindowReady, windowReady, revoked, denied, anchorMissing } = useConversationResource(baseTarget, intent, "messages")
   const streamScope = useMemo<MessageScope>(() => input.serverId === null
     ? { kind: "dm", id: input.channelId }
     : { kind: "channel", id: input.channelId, serverId: input.serverId }, [input.channelId, input.serverId])
-  useMessageOverlayIds(streamScope)
+  const overlayLiveKey = useMessageOverlayLiveKey(streamScope)
   const entryIdentity = hashKey([
     input.channelId,
     input.serverId,
@@ -363,9 +509,20 @@ export function useConversationEntry(target: ConversationEntryTarget | null) {
   const candidatePointer = candidateResource && candidateResource.readStateRevision >= Math.max(entry.knownRevision, currentRevision)
     ? candidateResource.readStateAtEntry : scope ? currentConversationReadState(client, input.channelId) : undefined
   const candidateScope = candidateResource ?? scope
-  const candidate = !selected.covered && candidateScope
-    ? findConversationEntryWindow(client, input, candidateScope, candidatePointer) : undefined
-  const display = !selected.window && candidateScope ? findConversationDisplayWindow(client, input, candidateScope) : undefined
+  const candidate = useMemo(
+    () => (!selected.covered && candidateScope
+      ? findConversationEntryWindow(client, input, candidateScope, candidatePointer)
+      : undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [candidatePointer, candidateScope, client, input, overlayLiveKey, selected.covered, windowDependencyToken],
+  )
+  const display = useMemo(
+    () => (!selected.window && candidateScope
+      ? findConversationDisplayWindow(client, input, candidateScope)
+      : undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [candidateScope, client, input, selected.window, windowDependencyToken],
+  )
   const window = canRead ? (selected.retained ? selected.window : candidate) ?? selected.window ?? candidate ?? display ?? null : null
   const snapshot = replaceEqualDeep(selected.snapshot, window ? (!selected.covered ? candidatePointer ?? selected.snapshot : selected.snapshot) ?? null : null)
   const targetCovered = canRead && (selected.covered || !!candidate)

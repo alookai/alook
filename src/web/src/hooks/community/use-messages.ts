@@ -173,6 +173,7 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
     canonicalBase,
     presentationResources,
     overlay,
+    pruneContained: !!selectedWindow && initial.mode === "newest" && !tag,
   })
   const windowLatestSeq = maxSeqOf(query.data?.pages, (page) => page.latestSeq ?? 0)
   const contiguousTail = channelId && !tag

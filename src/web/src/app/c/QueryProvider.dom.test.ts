@@ -29,8 +29,21 @@ vi.mock("@tanstack/react-query-persist-client", async () => {
   } }
 })
 vi.mock("@/lib/query-client", () => ({ createQueryClient }))
+const flushPendingPersist = vi.hoisted(() => vi.fn(async () => undefined))
+const createIdbPersisterMock = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/query-persister", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/query-persister")>(),
-  createIdbPersister: () => ({ persistClient: vi.fn(), restoreClient: vi.fn(), removeClient: vi.fn(), retireAccount: vi.fn(), rememberAccountIdentity: vi.fn(), isCurrent: async () => true }),
+  createIdbPersister: (...args: unknown[]) => {
+    createIdbPersisterMock(...args)
+    return {
+      persistClient: vi.fn(),
+      restoreClient: vi.fn(),
+      removeClient: vi.fn(),
+      retireAccount: vi.fn(),
+      rememberAccountIdentity: vi.fn(),
+      isCurrent: async () => true,
+      flushPendingPersist,
+    }
+  },
 }))
 vi.mock("@/lib/community-db/sync", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/community-db/sync")>(), installCommunityDbSync: () => () => undefined }))
 import { QueryProvider } from "./QueryProvider"
@@ -155,5 +168,30 @@ describe("QueryProvider profile account lifecycle", () => {
       expect(cleanup).toHaveBeenCalledOnce()
       expect(queryClient.getQueryCache().getAll()).toEqual([])
     } finally { vi.useRealTimers() }
+  })
+  it("configures production persist throttling and flushes pending writes on pagehide and hidden visibilitychange", async () => {
+    flushPendingPersist.mockClear()
+    createIdbPersisterMock.mockClear()
+    const renderer = mount("viewer-flush")
+    const origVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
+    try {
+      await getCommunityDbRegistry(queryClient)!.ready
+      expect(createIdbPersisterMock).toHaveBeenCalledWith("viewer-flush", "community", { throttleTime: 2_500 })
+
+      window.dispatchEvent(new Event("pagehide"))
+      expect(flushPendingPersist).toHaveBeenCalledTimes(1)
+
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+      document.dispatchEvent(new Event("visibilitychange"))
+      expect(flushPendingPersist).toHaveBeenCalledTimes(2)
+
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+      document.dispatchEvent(new Event("visibilitychange"))
+      expect(flushPendingPersist).toHaveBeenCalledTimes(2)
+    } finally {
+      if (origVisibility) Object.defineProperty(document, "visibilityState", origVisibility)
+      else delete (document as { visibilityState?: string }).visibilityState
+      act(() => renderer.unmount())
+    }
   })
 })

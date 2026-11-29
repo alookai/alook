@@ -60,7 +60,11 @@ export function createMessageStreamStore(readMessages: () => Pick<ReadonlyMap<st
     const transition = reduceMessageOverlay(overlay, applied, readMessages())
     if (transition.state !== overlay) {
       const entries = new Map(current.entries)
-      entries.set(key, { scope, state: transition.state })
+      if (transition.state.liveIds.length === 0 && transition.state.outboxByNonce.size === 0) {
+        entries.delete(key)
+      } else {
+        entries.set(key, { scope, state: transition.state })
+      }
       setState((state) => ({ ...state, ...{ entries } }))
     }
     executeEffects(transition.effects)

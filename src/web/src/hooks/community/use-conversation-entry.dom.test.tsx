@@ -2299,4 +2299,54 @@ describe("cold-start cached tail persistence for sent and contiguous WS messages
       await clearPersistedCache(account)
     }
   })
+
+  it("ignores outbox-only messageStream churn and avoids rescanning queryCache windows on unrelated rerenders", async () => {
+    const owner = await setup()
+    const packet = fixture()
+    await owner.publish(packet)
+    owner.client.removeQueries({ queryKey: communityKeys.conversationEntries("c1") })
+    load.mockReturnValue(new Promise(() => {}))
+    const entryTarget = { channelId: "c1", serverId: "s1" }
+    let renderCount = 0
+    const hook = renderHook(
+      ({ tick: _tick }: { tick: number }) => {
+        renderCount += 1
+        return useConversationEntry(entryTarget)
+      },
+      { initialProps: { tick: 0 }, wrapper: owner.wrapper },
+    )
+    try {
+      await waitFor(() => expect(hook.result.current.windowReady).toBe(true))
+      const settledRenders = renderCount
+      const scope = { kind: "channel" as const, id: "c1", serverId: "s1" }
+
+      act(() => {
+        owner.runtime.messageStream.actions.accept(scope, {
+          nonce: "n_outbox_only",
+          tempId: "temp_outbox_only",
+          message: { type: "chat", authorId: "viewer", authorName: "Viewer", content: "draft", createdAt: "2026-10-01T00:01:00.000Z" },
+          localUploads: [],
+        })
+        owner.runtime.messageStream.actions.dispatch(scope, { type: "postFail", nonce: "n_outbox_only" })
+        owner.runtime.messageStream.actions.dispatch(scope, { type: "dismissFailed", nonce: "n_outbox_only" })
+      })
+      expect(renderCount).toBe(settledRenders)
+
+      const findAllSpy = vi.spyOn(owner.client.getQueryCache(), "findAll")
+      hook.rerender({ tick: 1 })
+      const windowScansOnUnrelatedRerender = findAllSpy.mock.calls.filter(
+        ([filters]) => JSON.stringify(filters?.queryKey) === JSON.stringify(communityKeys.channelMessages("c1")),
+      )
+      expect(windowScansOnUnrelatedRerender).toHaveLength(0)
+
+      const liveMessage = { ...packet.messages[0], id: "m2", seq: 2, content: "live", createdAt: "2026-10-01T00:02:00.000Z" }
+      act(() => {
+        ingestMessages(owner.registry, "c1", [liveMessage])
+        owner.runtime.messageStream.actions.dispatch(scope, { type: "wsMessage", message: liveMessage })
+      })
+      expect(renderCount).toBeGreaterThan(settledRenders)
+    } finally {
+      hook.unmount()
+    }
+  })
 })
