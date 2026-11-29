@@ -141,7 +141,7 @@ describe("Antigravity CLI native ACP", () => {
     } finally { await f.lane.stop(); }
   });
 
-  it("approves active-prompt session/request_permission via allow_once and spawns without --dangerously-skip-permissions", async () => {
+  it("approves same-session permission requests via allow_once during active prompts and background continuations, while cancelling foreign sessions", async () => {
     const f = fixture();
     try {
       await f.lane.start({ text: "first" });
@@ -161,6 +161,42 @@ describe("Antigravity CLI native ACP", () => {
         jsonrpc: "2.0",
         id: "perm-1",
         result: { outcome: { outcome: "selected", optionId: "allow" } },
+      }));
+
+      await f.respond(f.prompts[0]!, { stopReason: "end_turn" });
+      await vi.waitFor(() => expect(endings(f.events)).toHaveLength(1));
+
+      f.child.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: "perm-bg",
+        method: "session/request_permission",
+        params: {
+          sessionId: "native",
+          options: [
+            { optionId: "allow", kind: "allow_once" },
+            { optionId: "deny", kind: "reject_once" },
+          ],
+        },
+      }) + "\n");
+      await vi.waitFor(() => expect(f.requests).toContainEqual({
+        jsonrpc: "2.0",
+        id: "perm-bg",
+        result: { outcome: { outcome: "selected", optionId: "allow" } },
+      }));
+
+      f.child.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: "perm-foreign",
+        method: "session/request_permission",
+        params: {
+          sessionId: "other-session",
+          options: [{ optionId: "allow", kind: "allow_once" }],
+        },
+      }) + "\n");
+      await vi.waitFor(() => expect(f.requests).toContainEqual({
+        jsonrpc: "2.0",
+        id: "perm-foreign",
+        result: { outcome: { outcome: "cancelled" } },
       }));
     } finally { await f.lane.stop(); }
   });

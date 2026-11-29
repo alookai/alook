@@ -77,23 +77,24 @@ export function parseAgyAcpModelCatalog(value: unknown): RuntimeReasoningCatalog
   if (configModels.length > 0) {
     const familyIds = new Set(configModels.map((model) => model.id));
     const sortedFamilies = [...familyIds].sort((a, b) => b.length - a.length);
+    const thoughtOptions = thoughtConfig ? flattenSelectOptions(thoughtConfig.options) : [];
+    const allowedEfforts = new Set<string>([...EFFORT_ORDER, ...thoughtOptions.map((option) => option.id)]);
+    const thoughtDescriptions = new Map<string, string>();
+    for (const option of thoughtOptions) {
+      if (option.displayName) thoughtDescriptions.set(option.id, option.displayName);
+    }
     const effortsByFamily = new Map<string, string[]>();
     for (const avail of legacyModels) {
       if (familyIds.has(avail.id)) continue;
       const family = sortedFamilies.find((candidate) => avail.id.startsWith(`${candidate}-`));
       if (!family) continue;
       const effort = avail.id.slice(family.length + 1);
-      if (!effort || /\s/.test(effort)) continue;
+      if (!effort || !allowedEfforts.has(effort)) continue;
       const list = effortsByFamily.get(family) ?? [];
       list.push(effort);
       effortsByFamily.set(family, list);
     }
 
-    const thoughtOptions = thoughtConfig ? flattenSelectOptions(thoughtConfig.options) : [];
-    const thoughtDescriptions = new Map<string, string>();
-    for (const option of thoughtOptions) {
-      if (option.displayName) thoughtDescriptions.set(option.id, option.displayName);
-    }
     const currentModelId = normalizeRuntimeModelId(modelConfig?.currentValue);
     const currentThought = normalizeRuntimeModelId(thoughtConfig?.currentValue);
     if (currentModelId && familyIds.has(currentModelId) && thoughtOptions.length > 0) {

@@ -898,10 +898,14 @@ export class AgyAcpLane implements RuntimeLane {
       && typeof option.optionId === "string"
       && option.optionId.trim().length > 0
     ));
-    if (!this.ready || this.currentPromptRequestId === null || !sameSession || !allowOnce) {
+    if (!this.ready || this.requestedStopReason || this.processTerminal || !sameSession || !allowOnce) {
       this.write({ jsonrpc: "2.0", id, result: { outcome: { outcome: "cancelled" } } });
-      this.diagnostic("error", "Agy ACP permission request was not allowed for the active prompt");
+      this.diagnostic("error", "Agy ACP permission request was not allowed for the active session");
       return;
+    }
+    if (this.currentPromptRequestId === null) {
+      this.unownedContent = true;
+      this.observeOutsideWork();
     }
     this.write({
       jsonrpc: "2.0",

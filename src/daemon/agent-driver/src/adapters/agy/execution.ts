@@ -35,7 +35,7 @@ export function resolveAlookClientInfo(): { readonly name: string; readonly titl
     for (let depth = 0; depth < 5; depth += 1) {
       try {
         const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { name?: unknown; version?: unknown };
-        if ((pkg.name === "@alook/agent-driver" || pkg.name === "@alook/daemon") && typeof pkg.version === "string" && pkg.version.trim()) {
+        if (typeof pkg.name === "string" && pkg.name.startsWith("@alook/") && typeof pkg.version === "string" && pkg.version.trim()) {
           version = pkg.version.trim();
           break;
         }

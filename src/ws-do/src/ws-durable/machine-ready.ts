@@ -7,6 +7,7 @@ import {
   RUNTIME_MODEL_DISCOVERY_CAPABILITY,
   createDb,
   HostReadyMessageSchema,
+  providerQuotaCapability,
   ProviderQuotaSnapshotListSchema,
   dayKeyInTimeZone,
   queries,
@@ -74,7 +75,15 @@ export async function handleReadyFrame(
   if (!readyParse.success) return false
   const ready = readyParse.data
   const raw = parsed as Record<string, unknown>
-  const quotaParse = ProviderQuotaSnapshotListSchema.safeParse(raw.providerQuotas)
+  const rawProviderQuotas = Array.isArray(raw.providerQuotas)
+    ? raw.providerQuotas.filter((item) => {
+        const backendId = item && typeof item === "object" && !Array.isArray(item)
+          ? (item as Record<string, unknown>).agentBackendId
+          : undefined
+        return typeof backendId !== "string" || providerQuotaCapability(backendId) !== "unsupported"
+      })
+    : raw.providerQuotas
+  const quotaParse = ProviderQuotaSnapshotListSchema.safeParse(rawProviderQuotas)
   const providerQuotas = quotaParse.success ? quotaParse.data : []
   const controlHeartbeat = ready.capabilities.includes(CONTROL_HEARTBEAT_CAPABILITY)
   const state = ws.deserializeAttachment() as import("./internal").ConnectionState
