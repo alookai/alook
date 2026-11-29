@@ -35,7 +35,6 @@ const mocks = vi.hoisted(() => ({
   scrollInputs: [] as unknown[],
   paginationInputs: [] as unknown[],
   scrollRef: { current: null as HTMLDivElement | null },
-  paginationScroller: { getVirtualItems: () => [], scrollElement: null as HTMLDivElement | null },
   jumpToIndex: vi.fn(),
   scrollToBottom: vi.fn(),
   requestPresentPosition: vi.fn(),
@@ -61,7 +60,6 @@ vi.mock("@/hooks/community/use-conversation-scroll", () => ({
     mocks.scrollInputs.push({ ...input, tailPaddingEnd: input.tailPaddingEnd ?? MESSAGE_RAIL_TAIL_PADDING_END_PX })
     return {
       scrollRef: mocks.scrollRef,
-      paginationScroller: mocks.paginationScroller,
       belowCount: 2,
       scrollToBottom: mocks.scrollToBottom,
       requestPresentPosition: mocks.requestPresentPosition,
@@ -79,8 +77,8 @@ vi.mock("@/hooks/community/use-conversation-scroll", () => ({
     }
   },
 }))
-vi.mock("@/hooks/community/use-virtual-cursor-pagination", () => ({
-  useVirtualCursorPagination: (input: { edge: string }) => {
+vi.mock("@/hooks/community/use-neighborhood-page-trigger", () => ({
+  useNeighborhoodPageTrigger: (input: { direction: string }) => {
     mocks.paginationInputs.push(input)
   },
 }))
@@ -590,8 +588,8 @@ describe("useMessageListController", () => {
     const onLoadOlder = vi.fn(), onLoadNewer = vi.fn()
     rtlRender(React.createElement(Probe, { value: props({ isFetching: true, hasMore: true, hasMoreNewer: true, onLoadOlder, onLoadNewer }) }))
     expect(mocks.paginationInputs.slice(-2)).toEqual([
-      expect.objectContaining({ edge: "start", isFetching: true }),
-      expect.objectContaining({ edge: "end", isFetching: true }),
+      expect.objectContaining({ direction: "older", isFetching: true }),
+      expect.objectContaining({ direction: "newer", isFetching: true }),
     ])
   })
 
@@ -608,23 +606,21 @@ describe("useMessageListController", () => {
     expect((mocks.scrollInputs[0] as { items: unknown }).items).toBe(latest.items)
     expect(mocks.paginationInputs.slice(0, 2)).toEqual([
       expect.objectContaining({
-        virtualizer: mocks.paginationScroller,
+        scrollRef: mocks.scrollRef,
         count: latest.items.length,
         enabled: false,
         isError: false,
         onBeforeLoad: mocks.captureOlderPageAnchor,
-        edge: "start",
-        loadWhenReady: true,
+        direction: "older",
         requestKey: messageNeighborhood.page,
       }),
       expect.objectContaining({
-        virtualizer: mocks.paginationScroller,
+        scrollRef: mocks.scrollRef,
         count: latest.items.length,
         enabled: false,
         isError: false,
         onBeforeLoad: mocks.captureNewerPageAnchor,
-        edge: "end",
-        loadWhenReady: true,
+        direction: "newer",
         requestKey: messageNeighborhood.page,
       }),
     ])
@@ -647,16 +643,16 @@ describe("useMessageListController", () => {
     expect(latest.isLoading).toBe(false)
     expect(latest.readPositionReady).toBe(true)
     expect(mocks.paginationInputs.slice(-2)).toEqual([
-      expect.objectContaining({ edge: "start", enabled: true, onBeforeLoad: mocks.captureOlderPageAnchor }),
-      expect.objectContaining({ edge: "end", enabled: true, onBeforeLoad: mocks.captureNewerPageAnchor }),
+      expect.objectContaining({ direction: "older", enabled: true, onBeforeLoad: mocks.captureOlderPageAnchor }),
+      expect.objectContaining({ direction: "newer", enabled: true, onBeforeLoad: mocks.captureNewerPageAnchor }),
     ])
     mocks.readPositionReady = false
     mocks.paginationEnabled = false
     renderer!.rerender(React.createElement(Probe, { value: props({ loading: false, messageNeighborhood }) }))
     expect(latest.readPositionReady).toBe(false)
     expect(mocks.paginationInputs.slice(-2)).toEqual([
-      expect.objectContaining({ edge: "start", enabled: false }),
-      expect.objectContaining({ edge: "end", enabled: false }),
+      expect.objectContaining({ direction: "older", enabled: false }),
+      expect.objectContaining({ direction: "newer", enabled: false }),
     ])
   })
 
@@ -786,7 +782,7 @@ describe("useMessageListController", () => {
     })
     expect(mocks.paginationInputs.slice(-2)).toEqual([
       expect.objectContaining({
-        virtualizer: mocks.paginationScroller,
+        scrollRef: mocks.scrollRef,
         count: latest.items.length,
         enabled: false,
         hasMore: true,
@@ -794,23 +790,20 @@ describe("useMessageListController", () => {
         isError: false,
         onBeforeLoad: mocks.captureOlderPageAnchor,
         onLoad: loadOlder,
-        edge: "start",
+        direction: "older",
         requestKey: readingPage,
-        loadWhenReady: true,
       }),
       expect.objectContaining({
-        virtualizer: mocks.paginationScroller,
+        scrollRef: mocks.scrollRef,
         count: latest.items.length,
         enabled: false,
         hasMore: true,
         isFetching: true,
         isError: false,
-        hasMoreAtStart: true,
         onBeforeLoad: mocks.captureNewerPageAnchor,
         onLoad: loadNewer,
-        edge: "end",
+        direction: "newer",
         requestKey: readingPage,
-        loadWhenReady: true,
       }),
     ])
     expect(latest.pillCount).toBe(9)

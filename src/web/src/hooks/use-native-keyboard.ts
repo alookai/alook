@@ -2,6 +2,11 @@
 
 import { useEffect, useRef, useSyncExternalStore } from "react"
 import { isTauri } from "@alook/shared"
+import {
+  KEYBOARD_GPU_LAYER_ATTR,
+  KEYBOARD_GPU_LAYER_SELECTOR,
+  KEYBOARD_GPU_LAYER_UNOFFSET_SELECTOR,
+} from "@/lib/community/conversation-dom-contract"
 
 export type OverlayGpuKeyboardPacket = {
   mode: "overlay-gpu"
@@ -79,7 +84,7 @@ function computeEffectiveInsetPx(inset: number, viewportWidth: number): number {
 }
 
 function readCurrentGpuLayerTranslateY(): number {
-  const layer = document.querySelector<HTMLElement>("[data-alook-kb-gpu-layer]:not([data-alook-kb-gpu-offset])")
+  const layer = document.querySelector<HTMLElement>(KEYBOARD_GPU_LAYER_UNOFFSET_SELECTOR)
   if (!layer || typeof getComputedStyle !== "function") return 0
   const transform = getComputedStyle(layer).transform
   if (!transform || transform === "none") return 0
@@ -97,7 +102,7 @@ function readCurrentGpuLayerTranslateY(): number {
 }
 
 function flushGpuLayerStyle(): void {
-  const layer = document.querySelector<HTMLElement>("[data-alook-kb-gpu-layer]") ?? document.documentElement
+  const layer = document.querySelector<HTMLElement>(KEYBOARD_GPU_LAYER_SELECTOR) ?? document.documentElement
   if (typeof getComputedStyle === "function") {
     void getComputedStyle(layer).transform
   }
@@ -431,7 +436,7 @@ function createKeyboardOwner() {
     const onTransitionEnd = (event: TransitionEvent) => {
       if (!active || !activeTransition || event.propertyName !== "transform") return
       const target = event.target
-      if (!(target instanceof HTMLElement) || !target.hasAttribute("data-alook-kb-gpu-layer")) return
+      if (!(target instanceof HTMLElement) || !target.hasAttribute(KEYBOARD_GPU_LAYER_ATTR)) return
       commitOverlaySettle(
         activeTransition.targetInset,
         activeTransition.viewportWidth,

@@ -5,6 +5,7 @@ import { useVirtualizer, type Virtualizer } from "@tanstack/react-virtual"
 import { ListChevronsUpDown } from "@/components/icons/lucide";
 import { COMMUNITY_VIRTUALIZER_REACT_OPTIONS } from "@/hooks/community/virtualizer-react-options"
 import { useVirtualCursorPagination } from "@/hooks/community/use-virtual-cursor-pagination"
+import { MESSAGE_ROWS_ATTR } from "@/lib/community/conversation-dom-contract"
 import type { ConversationListScope } from "@/lib/community/conversation-qualification"
 import type { ForumThread } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
@@ -95,8 +96,7 @@ function ForumPostListOwner({ posts, loading, tag, positionScope, hasMore, loadi
       setPositionReady(next)
     }
   }, [loading, posts.length])
-  const presentation = useInitialPositionTransition({ firstWindowReady: !loading || posts.length > 0,
-    authoritativeEmpty: !loading && posts.length === 0, positionSettled: positionReady })
+  const presentation = useInitialPositionTransition({ firstWindowReady: !loading || posts.length > 0 })
   const postsRef = useRef(posts)
   useLayoutEffect(() => { postsRef.current = posts }, [posts])
   const bindScrollRoot = useCallback((node: HTMLDivElement | null) => { scrollRef.current = node; onScrollRoot?.(node) }, [onScrollRoot])
@@ -191,7 +191,7 @@ function ForumPostListOwner({ posts, loading, tag, positionScope, hasMore, loadi
           : !posts.length ? <div className="flex min-h-full flex-1 flex-col"><EmptyState icon={ListChevronsUpDown} label="No posts with this tag yet. Start one with New Post." /></div>
           : <VirtualRows directDomUpdatesMode="position" items={posts} virtualizer={virtualizer}
             renderItem={(post, index) => <ForumPostListItem first={index === 0} onActivate={onOpenPost ? () => onOpenPost(post.id) : undefined}>{renderPost(post, index)}</ForumPostListItem>}
-            containerAttributes={{ "data-message-rows": "" }} />}
+            containerAttributes={{ [MESSAGE_ROWS_ATTR]: "" }} />}
       </ScrollAreaContent>
     </ScrollAreaViewport>
     <ScrollBar orientation="vertical" />

@@ -20,6 +20,7 @@ import { useAuthorMentionInsertion } from "@/components/community/messages/use-a
 import { ThreadOpener } from "@/components/community/messages/thread-opener"
 import { ThreadPanelActions } from "@/components/community/channels/thread-panel-actions"
 import { ConversationSurface } from "./conversation-surface"
+import { buildMessageListProps } from "./build-message-list-props"
 import type { MessageHeaderTitleState } from "./message-header"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
 import type { OpenProfile } from "@/components/community/social/profile-types"
@@ -237,22 +238,11 @@ export function ThreadChannelSurface({
             />
           )}
           messageListProps={{
+            ...buildMessageListProps(controller.feed),
             onOpenContextId: controller.openContextId,
             channel: displayName,
             kind: "thread",
-            messages: controller.feed.messages,
-            loading: controller.feed.isLoading,
-            initialLoadError: controller.feed.initialLoadError,
-            targetLoadError: controller.feed.targetLoadError,
-            retryingInitialLoad: controller.feed.retryingInitialLoad,
-            onRetryInitialLoad: controller.feed.retryInitialLoad,
             pinnedIds: controller.pinnedIds,
-            newDividerBefore: controller.feed.newDividerBefore,
-            newBoundary: controller.feed.newBoundary,
-            latestSeq: controller.feed.latestSeq,
-            retiredNewTargetId: controller.feed.retiredNewTargetId,
-            onLoadNewTarget: controller.feed.loadNewTarget,
-            onReadNewBoundary: controller.feed.readNewBoundary,
             onOpenThread: ignoreNestedThread,
             ...controller.threadActions,
             onSubmitDecisionCard: controller.sendDecisionReply,
@@ -263,38 +253,9 @@ export function ThreadChannelSurface({
             onInsertMentionText: mentionInsertion.insertMentionText,
             scrollToMessageId: controller.scrollTargetId,
             hero: opener,
-            onScrollRoot: controller.feed.setScrollRootEl,
             viewerUserId: viewer.id,
-            initialScrollReady: controller.feed.initialDisplayReady,
-            preserveInitialPresentation: controller.feed.preserveInitialPresentation,
-            onUserTakeover: controller.feed.onUserTakeover,
             onScrollTargetConsumed: controller.consumeScrollTarget,
-            hasMore: controller.feed.hasMoreOlder,
-            historyStartKnown: controller.feed.historyStartKnown,
-            initialPositionMessageId: controller.feed.initialPositionMessageId,
-            positionEntry: controller.feed.positionEntry,
-            positionScope: controller.feed.positionScope,
-            positionDataState: controller.feed.positionDataState,
-            targetPositionDataState: controller.feed.targetPositionDataState,
-            messageWindow: controller.feed.messageWindow,
-            messageNeighborhood: controller.feed.messageNeighborhood,
-            onReadingMessage: controller.feed.onReadingMessage,
-            isFetching: controller.feed.isFetching,
-            isFetchingOlder: controller.feed.isFetchingOlder,
-            onLoadOlder: controller.feed.fetchOlder,
-            onFillHistory: controller.feed.fillHistory,
-            hasMoreNewer: controller.feed.hasMoreNewer,
-            isFetchingNewer: controller.feed.isFetchingNewer,
-            onLoadNewer: controller.feed.fetchNewer,
-            onJumpToPresent: controller.feed.jumpToPresent,
-            presentVersion: controller.feed.presentVersion,
-            presentRequest: controller.feed.presentRequest,
-            olderLoadError: controller.feed.olderLoadError,
-            newerLoadError: controller.feed.newerLoadError,
-            presentPending: controller.feed.presentPending,
-            presentError: controller.feed.presentError,
             localSubmitVersion: controller.localSubmitVersion,
-            unreadCount: controller.feed.unreadCount,
             typingScope: controller.typingScope,
             typingUsers: controller.typingUsers,
           }}

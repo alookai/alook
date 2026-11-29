@@ -5,19 +5,23 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { RenderMsg } from "@/lib/community/models/message"
 import { flattenMessageItems, stabilizeFirstRowGrouping, type FirstMessageGrouping } from "@/lib/community/message-list-items"
 import { useConversationScroll, type NewDividerVisibility } from "@/hooks/community/use-conversation-scroll"
-import { useVirtualCursorPagination } from "@/hooks/community/use-virtual-cursor-pagination"
+import { useNeighborhoodPageTrigger } from "@/hooks/community/use-neighborhood-page-trigger"
 import { useInitialPositionTransition } from "./initial-position-transition"
 import type { ResolvedMessageListProps } from "./message-list-types"
 import { hashKey } from "@tanstack/react-query"
 import { messageRailTailPaddingEnd } from "@/lib/community/conversation-layout"
+import {
+  MESSAGE_ID_SELECTOR,
+  findFirstIndexedRowBelow,
+  findIndexedRowRange,
+  findMessageRowsContainer,
+  queryMessageBodyById,
+  rowMessageBody,
+} from "@/lib/community/conversation-dom-contract"
 import { messageScrollBehavior } from "@/lib/community/message-scroll-behavior"
 import { isReadRectVisible } from "@/hooks/community/use-read-observer"
 import { useLatestRef } from "@/hooks/community/use-latest-ref"
 import { useConversationFooterSlot } from "./conversation-footer-shell"
-
-function escapeAttrValue(value: string): string {
-  return value.replace(/["\\\n\r\f]/g, "\\$&")
-}
 
 function maxMessageSeq(messages: readonly { seq?: number }[], floor: number): number {
   let max = floor
@@ -26,18 +30,6 @@ function maxMessageSeq(messages: readonly { seq?: number }[], floor: number): nu
     if (seq > max) max = seq
   }
   return max
-}
-
-function rowMessageBodyFromWrapper(wrapper: HTMLElement): HTMLElement | null {
-  const row = wrapper.firstElementChild as HTMLElement | null
-  if (!row) return null
-  const candidate = row.firstElementChild as HTMLElement | null
-  if (candidate?.hasAttribute("data-msg-id")) return candidate
-  const key = row.dataset.messageRowKey
-  if (key && (key.startsWith("rail:") || key.startsWith("date:") || key.startsWith("new:") || key.startsWith("divider:"))) {
-    return null
-  }
-  return wrapper.querySelector<HTMLElement>("[data-msg-id]")
 }
 
 export function useMessageListController({
@@ -207,7 +199,6 @@ export function useMessageListController({
   }, [items, selectedIds])
 
   const isLoading = (!!loading || !!initialLoadError) && messages.length === 0
-  const authoritativeEmpty = !loading && !initialLoadError && messages.length === 0
   const tailPaddingEnd = messageRailTailPaddingEnd(items.at(-1), capsuleHeight)
   const handleScrollTargetPositioned = useCallback((id: string) => {
     setJumped(id)
@@ -250,7 +241,6 @@ export function useMessageListController({
   })
   const {
     scrollRef,
-    paginationScroller,
     scrollIndicatorStore,
     scrollToBottom,
     requestPresentPosition,
@@ -261,7 +251,6 @@ export function useMessageListController({
     paginationRequestPending,
     captureOlderPageAnchor,
     captureNewerPageAnchor,
-    positionOutcome,
     requestNewPosition,
     jumpToPresentVisible,
   } = scrollResult
@@ -278,8 +267,6 @@ export function useMessageListController({
   )
   const initialPosition = useInitialPositionTransition({
     firstWindowReady: !isLoading && (messages.length > 0 || !initialLoadError),
-    authoritativeEmpty,
-    positionSettled: positionOutcome !== "pending",
   })
   function consumeReachedNew(boundary: { id: string; entry: object | null | undefined; owner: object | undefined }): void {
     if (lookback.used || active === false || !readPositionReady || typeof document === "undefined" || document.visibilityState !== "visible"
@@ -316,43 +303,24 @@ export function useMessageListController({
         viewportHeight,
       })) through = seq
     }
-    const rowsEl = root.querySelector?.<HTMLElement>("[data-message-rows]")
+    const rowsEl = findMessageRowsContainer(root)
     if (rowsEl && rowsEl.children.length > 0) {
       const children = rowsEl.children
-      let firstIdx = 0
-      while (firstIdx < children.length && !(children[firstIdx] as HTMLElement).hasAttribute("data-index")) {
-        firstIdx += 1
-      }
-      let lastIdx = children.length - 1
-      while (lastIdx >= firstIdx && !(children[lastIdx] as HTMLElement).hasAttribute("data-index")) {
-        lastIdx -= 1
-      }
-      if (firstIdx <= lastIdx) {
-        let lo = firstIdx
-        let hi = lastIdx
-        let firstCandidate = lastIdx + 1
-        while (lo <= hi) {
-          const mid = (lo + hi) >>> 1
-          const wrapper = children[mid] as HTMLElement
-          if (wrapper.getBoundingClientRect().bottom > viewport.top) {
-            firstCandidate = mid
-            hi = mid - 1
-          } else {
-            lo = mid + 1
-          }
-        }
-        const start = Math.max(firstIdx, firstCandidate - 1)
-        for (let i = start; i <= lastIdx; i++) {
+      const range = findIndexedRowRange(children)
+      if (range) {
+        const firstCandidate = findFirstIndexedRowBelow(children, range.firstIdx, range.lastIdx, viewport.top)
+        const start = Math.max(range.firstIdx, firstCandidate - 1)
+        for (let i = start; i <= range.lastIdx; i++) {
           const wrapper = children[i] as HTMLElement
           const wrapperRect = wrapper.getBoundingClientRect()
           if (wrapperRect.top >= viewportBottom) break
-          const body = rowMessageBodyFromWrapper(wrapper)
+          const body = rowMessageBody(wrapper)
           if (body) checkBody(body)
         }
         return through
       }
     }
-    for (const body of root.querySelectorAll<HTMLElement>("[data-msg-id]")) {
+    for (const body of root.querySelectorAll<HTMLElement>(MESSAGE_ID_SELECTOR)) {
       checkBody(body)
     }
     return through
@@ -493,8 +461,8 @@ export function useMessageListController({
     return () => onScrollRoot(null)
   }, [onScrollRoot, scrollRef])
 
-  const retryOlder = useVirtualCursorPagination({
-    virtualizer: paginationScroller,
+  const retryOlder = useNeighborhoodPageTrigger({
+    scrollRef,
     count: items.length,
     enabled: paginationEnabled && !paginationRequestPending && !initialLoadError && !!messageNeighborhood,
     hasMore: messageNeighborhood?.older,
@@ -502,25 +470,22 @@ export function useMessageListController({
     isError: !!olderLoadError,
     onBeforeLoad: captureOlderPageAnchor,
     onLoad: onLoadOlder,
-    edge: "start",
+    direction: "older",
     requestKey: messageNeighborhood?.page,
     fillViewport: underfillEnabled && !paginationRequestPending && !initialLoadError && messageWindow && onFillHistory
       ? { window: messageWindow, load: onFillHistory } : undefined,
-    loadWhenReady: true,
   })
-  const retryNewer = useVirtualCursorPagination({
-    virtualizer: paginationScroller,
+  const retryNewer = useNeighborhoodPageTrigger({
+    scrollRef,
     count: items.length,
     enabled: paginationEnabled && !paginationRequestPending && !initialLoadError && !!messageNeighborhood,
     hasMore: messageNeighborhood?.newer,
-    hasMoreAtStart: hasMore,
     isFetching: isFetching || isFetchingOlder || isFetchingNewer,
     isError: !!newerLoadError,
     onBeforeLoad: captureNewerPageAnchor,
     onLoad: onLoadNewer,
-    edge: "end",
+    direction: "newer",
     requestKey: messageNeighborhood?.page,
-    loadWhenReady: true,
   })
 
   const jumpClearTimerRef = useRef<number | null>(null)
@@ -551,9 +516,7 @@ export function useMessageListController({
     const waitUntilVisible = () => {
       if (!active) return
       const root = scrollRef.current
-      const row = root && typeof (root as { querySelector?: unknown }).querySelector === "function"
-        ? root.querySelector<HTMLElement>(`[data-msg-id="${escapeAttrValue(id)}"]`) ?? undefined
-        : Array.from(root?.querySelectorAll<HTMLElement>("[data-msg-id]") ?? []).find((element) => element.dataset.msgId === id)
+      const row = root ? queryMessageBodyById(root, id) : null
       if (root && row) {
         const rootRect = root.getBoundingClientRect()
         const rowRect = row.getBoundingClientRect()

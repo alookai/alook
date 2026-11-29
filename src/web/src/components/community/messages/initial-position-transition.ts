@@ -6,8 +6,6 @@ export function useInitialPositionTransition({
   firstWindowReady,
 }: {
   firstWindowReady: boolean
-  authoritativeEmpty?: boolean
-  positionSettled?: boolean
 }) {
   const phase: InitialPositionPhase = firstWindowReady ? "revealed" : "skeleton"
   return {

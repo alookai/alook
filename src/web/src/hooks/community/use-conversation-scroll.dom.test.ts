@@ -490,13 +490,10 @@ describe("useConversationScroll", () => {
     h.view.unmount()
   })
 
-  it("avoids redundant React re-renders on steady-state history scrolls and keeps paginationScroller items stable on 150 rows", () => {
+  it("avoids redundant React re-renders on steady-state history scrolls and preserves prepend anchor on 150 rows", () => {
     const rows = Array.from({ length: 150 }, (_, i) => message(`m${i}`))
     let renders = 0
     const h = mount({ items: rows }, false, () => { renders += 1 })
-    const initialVirtual = scrollFixture.latest.paginationScroller.getVirtualItems()
-    expect(initialVirtual).toHaveLength(151)
-    expect(scrollFixture.latest.paginationScroller.getVirtualItems()).toBe(initialVirtual)
 
     h.move(5000)
     expect(scrollFixture.latest.followingTail).toBe(false)
@@ -511,7 +508,6 @@ describe("useConversationScroll", () => {
     runFrames(4)
     expect(scrollFixture.latest.belowCount).toBe(belowAt5000)
     expect(renders).toBe(rendersBeforeMicroScroll)
-    expect(scrollFixture.latest.paginationScroller.getVirtualItems()).toBe(initialVirtual)
 
     const visible = Array.from(h.root.querySelectorAll<HTMLElement>("[data-msg-id]"))
       .find((el) => el.getBoundingClientRect().bottom > 1)!
@@ -519,7 +515,6 @@ describe("useConversationScroll", () => {
     const beforeTop = bodyTop(h.root, anchorId)
     h.update({ items: [message("old-a"), message("old-b"), ...rows] })
     expect(Math.abs(bodyTop(h.root, anchorId) - beforeTop)).toBeLessThanOrEqual(1)
-    expect(scrollFixture.latest.paginationScroller.getVirtualItems()).not.toBe(initialVirtual)
     h.view.unmount()
   })
 
