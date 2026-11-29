@@ -23,7 +23,9 @@ export async function readCommunityMachines(db: Database, userId: string) {
           : runtime.status === "unhealthy"
             ? "unhealthy" as const
             : "healthy" as const
-        const current = stored.find((entry) => entry.quota.agentBackendId === runtime.id)
+        const current = capability === "supported"
+          ? stored.find((entry) => entry.quota.agentBackendId === runtime.id)
+          : undefined
         const observation = current?.quota.observation
         const snapshot = !current || !observation
           ? { status: "pending" as const }

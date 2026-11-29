@@ -20,5 +20,5 @@ export function runtimeLabel(runtime: string): string {
 }
 
 export function visibleRuntimes<T extends { id: string }>(runtimes: readonly T[], selectedRuntime?: string): T[] {
-  return runtimes.filter(({ id }) => id !== "codex" || selectedRuntime === "codex")
+  return runtimes.filter(({ id }) => (id !== "codex" && id !== "antigravity") || selectedRuntime === id)
 }

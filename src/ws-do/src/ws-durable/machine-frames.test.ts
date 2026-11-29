@@ -400,7 +400,7 @@ describe("WebSocketDurableObject", () => {
             providerQuotas: [{
               agentBackendId: "codex",
               observation: { status: "error", sourceEpoch: "Q".repeat(22), code: "network", retryable: true },
-            }, availableQuota("antigravity", "A".repeat(22), 40)],
+            }, availableQuota("cursor", "A".repeat(22), 40)],
           }))
 
           expect(mockUpsertMachineByMachineId).toHaveBeenCalledOnce()
@@ -425,7 +425,7 @@ describe("WebSocketDurableObject", () => {
             capabilities: ["control-heartbeat-v1"],
             runningAgents: [],
             providerQuotas: [availableQuota("codex", "B".repeat(22), 50), {
-              agentBackendId: "antigravity", observation: { status: "error" },
+              agentBackendId: "cursor", observation: { status: "error" },
             }],
           }))
           expect(mockUpsertMachineByMachineId).toHaveBeenCalledTimes(2)
@@ -457,7 +457,7 @@ describe("WebSocketDurableObject", () => {
             availableQuota("claude", "C".repeat(22), 10),
             availableQuota("codex", "D".repeat(22), 20),
             availableQuota("grok", "G".repeat(22), 30),
-            availableQuota("antigravity", "A".repeat(22), 40),
+            availableQuota("cursor", "A".repeat(22), 40),
           ]
           const expectedRows = structuredClone(providerQuotas).toSorted((a, b) => a.agentBackendId.localeCompare(b.agentBackendId))
             .map(({ agentBackendId, observation }) => ({
@@ -469,7 +469,7 @@ describe("WebSocketDurableObject", () => {
 
           await durable.webSocketMessage(ws as WebSocket, JSON.stringify({
             type: "ready",
-            runtimeReport: [{ id: "claude" }, { id: "codex" }, { id: "grok" }, { id: "antigravity" }],
+            runtimeReport: [{ id: "claude" }, { id: "codex" }, { id: "grok" }, { id: "cursor" }],
             capabilities: ["control-heartbeat-v1"], runningAgents: [], providerQuotas,
           }))
 

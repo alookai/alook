@@ -62,32 +62,32 @@ describe("GET /api/community/machines — provider quota", () => {
     expect(body).toMatchObject({ machineCapacity: { ownedCount: 1, onlineCount: 1 }, quotas: [{ machineId: "machine", quota: [] }] })
   })
 
-  it.each(["available", "error", "pending"] as const)("reports supported Antigravity quota with a %s snapshot", async (status) => {
+  it.each(["available", "error", "pending"] as const)("reports supported Cursor quota with a %s snapshot", async (status) => {
     const observedAt = new Date().toISOString()
     const limits = [{
       bucket: {
-        limitId: "gemini-weekly",
-        product: { kind: "reported", id: "antigravity", displayName: "Antigravity" },
+        limitId: "cursor-weekly",
+        product: { kind: "reported", id: "cursor", displayName: "Cursor" },
         model: { kind: "unknown" },
         window: { kind: "provider_defined", id: "weekly", displayName: "Weekly limit" },
       },
       usedPercent: 12.5,
     }]
     mockListMachinesForUser.mockResolvedValue([{
-      id: "cm_1", status: "online", availableRuntimes: [{ id: "antigravity", status: "healthy" }],
+      id: "cm_1", status: "online", availableRuntimes: [{ id: "cursor", status: "healthy" }],
     }])
     const observation = status === "available"
       ? { status, sourceEpoch: "A".repeat(22), freshForSeconds: 300, limits }
       : { status: "error", sourceEpoch: "A".repeat(22), code: "unavailable", retryable: true }
     mockListMachineBackendQuotasForUser.mockResolvedValue(new Map([[
-      "cm_1", status === "pending" ? [] : [{ observedAt, quota: { agentBackendId: "antigravity", observation } }],
+      "cm_1", status === "pending" ? [] : [{ observedAt, quota: { agentBackendId: "cursor", observation } }],
     ]]))
 
     const response = await GET(new NextRequest("http://localhost/api/community/machines"))
     const body = await response.json()
     expect(response.status).toBe(200)
     expect(body.machines[0].quota).toEqual([{
-      scope: { kind: "machine_backend", machineId: "cm_1", agentBackendId: "antigravity" },
+      scope: { kind: "machine_backend", machineId: "cm_1", agentBackendId: "cursor" },
       capability: "supported", runtimeState: "healthy",
       snapshot: status === "available"
         ? { status, observedAt, limits }
@@ -97,7 +97,7 @@ describe("GET /api/community/machines — provider quota", () => {
     expect(JSON.stringify(body)).not.toContain("retryable")
   })
 
-  it("keeps supported CLI quota separate from the existing ACP quota", async () => {
+  it("reports agy and legacy antigravity quota as unsupported and ignores legacy stored rows", async () => {
     mockListMachinesForUser.mockResolvedValue([{ id: "machine", status: "online", availableRuntimes: [{ id: "agy", status: "healthy" }, { id: "antigravity", status: "healthy" }] }])
     mockListMachineBackendQuotasForUser.mockResolvedValue(new Map([[
       "machine", [{
@@ -113,11 +113,11 @@ describe("GET /api/community/machines — provider quota", () => {
     expect(body.machines[0].quota).toEqual([
       {
         scope: { kind: "machine_backend", machineId: "machine", agentBackendId: "agy" },
-        capability: "supported", runtimeState: "healthy", snapshot: { status: "error", code: "unauthorized" },
+        capability: "unsupported", runtimeState: "healthy", snapshot: { status: "pending" },
       },
       {
         scope: { kind: "machine_backend", machineId: "machine", agentBackendId: "antigravity" },
-        capability: "supported", runtimeState: "healthy", snapshot: { status: "pending" },
+        capability: "unsupported", runtimeState: "healthy", snapshot: { status: "pending" },
       },
     ])
   })

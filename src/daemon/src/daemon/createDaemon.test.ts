@@ -528,7 +528,7 @@ describe("createDaemon", () => {
     }
   });
 
-  it.each(["codex", "codex-app", "codex-cli", "grok", "antigravity"] as const)("re-emits enriched idle when terminal %s telemetry arrives after turn completion", async (backendId) => {
+  it.each(["codex", "codex-app", "codex-cli", "grok", "agy"] as const)("re-emits enriched idle when terminal %s telemetry arrives after turn completion", async (backendId) => {
     const sockets: FakeSocket[] = [];
     const sessions: DaemonFakeSession[] = [];
     const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-provider-telemetry-"));
@@ -584,14 +584,14 @@ describe("createDaemon", () => {
         type: "token_usage",
         turnId: "daemon-test-turn",
         source: `${backendId}_settled_usage`,
-        ...(backendId === "antigravity" ? { identity: { source: "native:test", index: 0, occurredAt: new Date().toISOString() } } : {}),
+        ...(backendId === "agy" ? { identity: { source: "native:test", index: 0, occurredAt: new Date().toISOString() } } : {}),
         usage: {
           input: 20,
           output: 5,
           cache: null,
         },
       });
-      if (backendId === "antigravity") await sessions[0]!.fire("agent_event", { type: "token_usage", source: "native:replay", usage: { input: 20, output: 5, cache: null }, identity: { source: "native:test", index: 0, occurredAt: new Date().toISOString() } });
+      if (backendId === "agy") await sessions[0]!.fire("agent_event", { type: "token_usage", source: "native:replay", usage: { input: 20, output: 5, cache: null }, identity: { source: "native:test", index: 0, occurredAt: new Date().toISOString() } });
       await sessions[0]!.fire("agent_event", {
         type: "rate_limits",
         source: `${backendId}_rate_limits_updated`,
@@ -620,11 +620,11 @@ describe("createDaemon", () => {
         && typeof frame.usageTimeZone === "string"
         && /^\d{4}-\d{2}-\d{2}$/.test(frame.usageDay ?? "")
         && frame.dailyUsage?.[0]?.metrics.input === 20
-        && frame.quota?.observation?.limits?.[0]?.usedPercent === 30
+        && (backendId === "agy" ? frame.quota === undefined : frame.quota?.observation?.limits?.[0]?.usedPercent === 30)
       )).toBe(true));
       expect(existsSync(join(workingDirectoryBase, ".telemetry", "daily-token-usage.json"))).toBe(true);
 
-      if (backendId === "antigravity") {
+      if (backendId === "agy") {
         await sessions[0]!.fire("agent_event", { type: "token_usage_status", source: "native", status: "unavailable" });
         await vi.waitFor(() => expect(frames().filter((frame) => frame.type === "agent_activity" && frame.state === "idle").at(-1)?.dailyUsage?.at(-1)?.metrics).toEqual({ input: null, output: null, cache: null }));
         const stored = () => JSON.parse(readFileSync(join(workingDirectoryBase, ".telemetry", "daily-token-usage.json"), "utf8"));
@@ -648,16 +648,21 @@ describe("createDaemon", () => {
           retryable: false,
         },
       });
-      await vi.waitFor(() => expect(frames().filter((frame) => frame.type === "ready")).toHaveLength(readyBefore + 1));
-      expect(frames().filter((frame) => frame.type === "ready").at(-1)?.providerQuotas).toEqual([{
-        agentBackendId: backendId,
-        observation: {
-          status: "error",
-          sourceEpoch: "B".repeat(22),
-          code: "unauthorized",
-          retryable: false,
-        },
-      }]);
+      if (backendId === "agy") {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        expect(frames().filter((frame) => frame.type === "ready")).toHaveLength(readyBefore);
+      } else {
+        await vi.waitFor(() => expect(frames().filter((frame) => frame.type === "ready")).toHaveLength(readyBefore + 1));
+        expect(frames().filter((frame) => frame.type === "ready").at(-1)?.providerQuotas).toEqual([{
+          agentBackendId: backendId,
+          observation: {
+            status: "error",
+            sourceEpoch: "B".repeat(22),
+            code: "unauthorized",
+            retryable: false,
+          },
+        }]);
+      }
     } finally {
       await daemon.stop();
     }
@@ -1638,10 +1643,10 @@ for await (const line of createInterface({ input: process.stdin })) {
   it("reports machine default plans for new backends on connect without launching bots", async () => {
     const sockets: FakeSocket[] = [];
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ bots: [], attempted: 0 })));
-    const backends = ["cursor", "cursor-sdk", "copilot", "qoder", "agy"] as const;
+    const backends = ["cursor", "cursor-sdk", "copilot", "qoder"] as const;
     const reader = vi.fn(async (_backend: string) => ({ status: "available" as const, sourceEpoch: "A".repeat(22), planName: "Pro", freshForSeconds: 300, limits: [] }));
     const daemon = await createDaemon({ machineKey: "cmk_machine_plans", serverUrl: "http://localhost:9999", serverWsUrl: "ws://x", webSocketFactory: factory(sockets) as any,
-      runtimeReport: [...backends.map((id) => ({ id, status: "healthy" as const })), { id: "pi", status: "healthy" as const }, { id: "antigravity", status: "unhealthy" as const }],
+      runtimeReport: [...backends.map((id) => ({ id, status: "healthy" as const })), { id: "pi", status: "healthy" as const }, { id: "agy", status: "healthy" as const }],
       driverFor: () => fakeDriver, capabilities: [], providerQuotaReader: reader });
     try {
       reader.mockClear();
@@ -1937,7 +1942,7 @@ describe("createDaemon — terminal usage shutdown contract", () => {
     return { promise, resolve };
   }
 
-  async function setup(extra: Partial<Parameters<typeof createDaemon>[0]> = {}, backend: BuiltinBackendId = "antigravity") {
+  async function setup(extra: Partial<Parameters<typeof createDaemon>[0]> = {}, backend: BuiltinBackendId = "agy") {
     const sockets: FakeSocket[] = [];
     const sessions: DaemonFakeSession[] = [];
     const logger = stubLogger();
@@ -2012,7 +2017,7 @@ describe("createDaemon — terminal usage shutdown contract", () => {
     } finally { await ctx.daemon.stop(); }
   });
 
-  it.each(["claude", "antigravity", "cursor", "cursor-sdk", "copilot", "qoder", "agy"] as const)("keeps %s turns and activity live while background quota is pending", async (backend) => {
+  it.each(["claude", "cursor", "cursor-sdk", "copilot", "qoder"] as const)("keeps %s turns and activity live while background quota is pending", async (backend) => {
     const resync = vi.spyOn(WsControlChannel.prototype, "onResync");
     const quota = gate<null>();
     const reader = vi.fn(() => quota.promise);
@@ -2442,7 +2447,7 @@ fs.appendFileSync(${JSON.stringify(requestsFile)},JSON.stringify({pid:process.pi
 readline.createInterface({input:process.stdin}).on('line',line=>{
   const m=JSON.parse(line);
   fs.appendFileSync(${JSON.stringify(requestsFile)},line+'\\n');
-  if(m.method==='initialize') result(m.id,{protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.4.12'},agentCapabilities:{loadSession:true,sessionCapabilities:{resume:{},list:{}},_meta:{antigravity:{systemPrompt:{append:true}}}}});
+  if(m.method==='initialize') result(m.id,{protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.17'},agentCapabilities:{loadSession:true,sessionCapabilities:{resume:{},list:{}},_meta:{antigravity:{systemPrompt:{append:true}}}}});
   else if(m.method==='session/new') result(m.id,{sessionId:'native-coverage',configOptions:[]});
   else if(m.method==='session/prompt') {
     pending.set(m.id,m);

@@ -1,8 +1,8 @@
 # @alook/agent-driver
 
 Repository-private logical-session drivers for Claude, Codex, Cursor, Grok,
-OpenCode, Pi, Antigravity ACP, Antigravity CLI (`agy`), Qoder, Copilot,
-Cursor SDK, and Pi Durable.
+OpenCode, Pi, Antigravity CLI (`agy`), Qoder, Copilot, Cursor SDK, and Pi
+Durable.
 
 The package's exported contract owns backend lifecycle, message admission,
 buffering, queueing, interrupts, stop deadlines, and normalized events. The
@@ -331,28 +331,37 @@ unaffected backends and the capability probe before resuming rollout.
 
 ## Antigravity CLI (`agy`)
 
-The `agy` backend supports Google's official Antigravity CLI, independently of
-the `antigravity` ACP backend below. Install and sign in with the
+The `agy` backend supports Google's official Antigravity CLI (`>= 1.5.1`).
+Install and sign in with the
 [official CLI instructions](https://antigravity.google/docs/cli/install/).
 Discovery and launch share the same executable lookup: an explicit `command`,
 `agy` on PATH, then `~/.local/bin/agy` on macOS/Linux or
 `%LOCALAPPDATA%/agy/bin/agy.exe` on Windows (the default user-local directory
-is used only when `LOCALAPPDATA` is absent). Run the selected CLI executable in a terminal and finish
-Google sign-in before starting a bot; the CLI ACP process uses that native sign-in state.
+is used only when `LOCALAPPDATA` is absent). Run the selected CLI executable in
+a terminal and finish Google sign-in before starting a bot; the CLI ACP process
+uses that native sign-in state. Every `agy` subprocess runs with
+`AGY_CLI_DISABLE_AUTO_UPDATE=true` and identifies itself honestly via
+`clientInfo`.
 
-Opening the model list runs the native `agy models` command and preserves its returned slugs and labels. Installation checks and Bot launch do not run that command; machine quota polling uses it to check sign-in. The model list does not establish an authenticated model request or infer per-model effort support.
+Opening the model list runs a short-lived, isolated pure ACP session
+(`agy acp --stdio --gemini-dir <tempDir>`), sends `initialize` and
+`session/new`, reads the advertised `configOptions` (`model` and
+`thought_level`) plus `models.availableModels`, closes the temporary session,
+and removes the temporary directory. Installation checks and Bot launch do not
+open a model-discovery session.
 
-The CLI must support `agy acp --process-per-session`. Discovery checks the
-actual ACP help rather than the top-level menu; version 1.4.12 supports this
-entry without listing it there. Alook keeps one ACP process and session across
-turns. A concurrent `session/prompt` steers the active native loop. The root
-stays active until every prompt response settles; an earlier response cannot
-close it. Only native invalid-params rejection returns a steer as rejected;
-other prompt failures remain loop failures. Native cancellation uses
-`session/cancel`; stop and reset use native `session/close` when advertised,
-then complete cleanup through the existing process authority. The close ACK is
-not a process-cleanup receipt, and a missing ACK consumes only the original
-stop budget.
+The CLI must be `>= 1.5.1` and support `agy acp --process-per-session`.
+Discovery checks `--version` and `acp --help` rather than the top-level menu.
+Alook keeps one ACP process and session across turns, without passing
+`--dangerously-skip-permissions` (active-prompt tool permissions are answered
+via standard ACP `session/request_permission` selecting `allow_once`). A
+concurrent `session/prompt` steers the active native loop. The root stays active
+until every prompt response settles; an earlier response cannot close it. Only
+native invalid-params rejection returns a steer as rejected; other prompt
+failures remain loop failures. Native cancellation uses `session/cancel`; stop
+and reset use native `session/close` when advertised, then complete cleanup
+through the existing process authority. The close ACK is not a process-cleanup
+receipt, and a missing ACK consumes only the original stop budget.
 
 Native ACP can return `end_turn` after a provider failure, even with positive
 usage. The adapter therefore verifies the exact conversation's persisted
@@ -405,95 +414,17 @@ Resume verifies the exact saved session and working directory through
 sessions require an explicit reset. Requested instructions, model and effort
 are applied again because native resume does not retain all launch settings.
 
-Token usage comes from settled native prompt responses, once per shared loop,
-including when only an earlier prompt reports it. CLI 1.4.12 through `< 1.5.9`
-includes cache in input and excludes thought from output; CLI 1.5.9 through
-`< 2.0.0` (verified on 1.5.9 and 1.5.18) already reports normalized counts.
-Unsupported or unparseable versions report usage unavailable until verified.
-Unknown counts remain unknown. Native quota discovery still uses the CLI `/usage`
-command after the signed-in `models` preflight and classifies structured CLI error
-reasons (`unauthorized`, `network`, `provider_error`, `invalid_response`,
-`unavailable`) rather than collapsing every failure into `unavailable`; quota
-responses are separate from generation usage.
-
-Version 1.4.12 was exercised with the real CLI and MCP process against an
-isolated scripted provider for busy steering, next-turn reuse, resume settings
-and nonzero usage. This proves protocol behavior; real supplier-model adoption
-and the full durable-unread daemon journey need separate acceptance evidence.
-
-## Antigravity (native ACP)
-
-The `antigravity` backend uses Google's native `agy_acp_server.par` (`agy_acp_server.exe`
-on Windows), not the one-shot `agy --print` command. It keeps one process and one
-provider session across turns. Busy input queues until the current prompt returns;
-concurrent steering is not advertised. Restart uses `session/load` with the stored
-provider session ID. An unavailable session requires an explicit reset.
-
-Install the native distribution listed in the
-[ACP registry](https://github.com/agentclientprotocol/registry/blob/main/antigravity-acp/agent.json).
-Version 1.3.0 was used for protocol validation. Keep `localharness_external` beside
-the server executable. Put an executable wrapper named `agy_acp_server.par` on PATH,
-which execs the absolute server path, or set the runtime's `command` override to
-that path. Linux adds the registry's `--uid=` argument; Windows uses the `.exe` name.
-Do not substitute a third-party ACP wrapper around print mode.
-
-For example, after extracting the macOS arm64 archive into
-`$HOME/.local/share/alook/runtimes/antigravity-acp/1.3.0`, a PATH wrapper contains:
-
-```sh
-#!/bin/sh
-exec "$HOME/.local/share/alook/runtimes/antigravity-acp/1.3.0/agy_acp_server.par" "$@"
-```
-
-Authentication is local to Google's ACP server. Complete Google sign-in using an
-ACP client's `authenticate` request with `methodId: "oauth-personal"` before
-launching an agent. The provider's settings live under
-`~/.gemini/antigravity-acp/`; leave credentials there and never put them in agent
-instructions. Runtime detection initializes the protocol and exits; it does not authenticate or create/load a session. Healthy means the native binary is compatible, not that an account is signed in.
-
-Opening the model list requests a session catalog, reusing the discovery session when available. This can create an empty provider session. The adapter does not send `authenticate` during discovery or launch, but native 1.3.0 can start its own browser login when a session request needs credentials. Complete native sign-in before discovering its models or running a Bot. A catalog timeout does not establish that credentials are valid; it leaves the installed runtime health unchanged.
-
-Standing instructions accompany the first prompt of every physical session,
-including resumed sessions. Later prompts reuse its context. Tools use ACP
-permission requests scoped to the active session and prompt, choosing only a
-provider-offered `allow_once` option. Models must be present in the native session's
-advertised model catalog before they can be selected. Discovery publishes the
-native model catalog through the existing machine model/effort controls. Gemini
-high/medium/low variants are offered as effort choices only when the same model
-family's exact variant IDs are returned by the server. Effort changes select that
-native variant on the same idle session; unsupported values fail explicitly.
-
-Native 1.3.0 exposes model/mode config options but no independent effort option.
-The adapter reads generation usage from the exact session's native SQLite WAL view;
-input already excludes cache and output includes thinking. Missing fields stay null.
-Native session/home plus generation index deduplicates accounting across reloads.
-Dates use the native invocation start timestamp. The daemon commits counts and
-processed generation ranges in one atomic daily store, retries transient write
-failures on subsequent telemetry reads, and recovers native records after restart.
-Reading requires Node's built-in SQLite (Node 22.13+) or the system sqlite3 CLI;
-if neither is available, conversations continue and metrics remain unknown.
-Child trajectories are not yet aggregated: their presence makes session metrics
-unknown rather than presenting partial root usage as complete.
-
-Personal OAuth quota uses the official loadCodeAssist and retrieveUserQuotaSummary
-endpoints with the native credential storage. Reading never starts onboarding or
-interactive authentication. API-key/business modes and absent credentials report
-unavailable/unauthorized. Native bucket identity, remainingFraction and resetTime
-are preserved; provider-defined windows are not guessed. ACP usage_update is
-context occupancy and is never counted. Recent-history import remains unavailable.
-On October 6, 2026, real authenticated execution with official ACP 1.3.0 passed
-on macOS, including native model/effort selection, persistent turns, daemon
-recovery and native/local/D1/API usage correlation. Real quota reading passed
-with the official isolated file credential store and with Keychain-first file
-fallback, using the reader's existing five-second request deadlines. The default
-Keychain store remained unreadable on the tested machine and had no file fallback;
-that condition reports retryable unavailable before HTTP, not an authentication
-refusal. These results supersede the earlier Google location-eligibility block
-and do not establish default Keychain access or acceptance on other platforms.
+Token usage comes from settled native ACP prompt responses, once per shared
+loop, including when only an earlier prompt reports it. CLI 1.5.1 through
+`< 1.5.9` includes cache in input and excludes thought from output; CLI 1.5.9
+through `< 2.0.0` (verified on 1.5.9 and 1.5.18) already reports normalized
+counts. Unsupported or unparseable versions report usage unavailable until
+verified. Unknown counts remain unknown. Alook does not poll Antigravity account
+allowances or quotas.
 
 ### Model discovery
 
-`probe({ backend, includeModels: false })` checks installation and native protocol compatibility without discovering model catalogs. The daemon uses this mode at machine startup. Antigravity ACP initializes and exits without authenticating or creating/loading a catalog session; Grok also stops after its compatibility handshake.
+`probe({ backend, includeModels: false })` checks installation and native protocol compatibility without discovering model catalogs. The daemon uses this mode at machine startup. `agy` verifies `--version >= 1.5.1` and `acp --help` without creating a catalog session; Grok also stops after its compatibility handshake.
 
 Opening a model list requests the selected machine and backend through the owner-scoped API and machine control WebSocket. The default SDK probe retains each backend's native catalog discovery. The result is correlated by request ID and saved in the existing machine runtime report. Backends without a native catalog return no catalog; their custom model entry remains available. Discovery does not wake or reset a Bot, and catalog errors do not change installed runtime health. Native catalog discovery may require the user's existing vendor login.
 
@@ -515,6 +446,6 @@ Copilot uses `account.getCurrentAuth()` and `account.getQuota()` through an owne
 
 The daemon queries healthy installed backends on connection and every five minutes. In-flight and recent reads share a 30-second cache. Reconnects retain remaining freshness; each polling update carries only its own backend. Errors preserve the database's same-account observation age, while a changed source epoch replaces the old account data. Every short SDK query has a deadline and the existing process-tree cleanup boundary.
 
-Apply `0117_community_machine_backend_quota_plans.sql` before deploying the updated server and daemon. It preserves old observations, admits Cursor, Cursor SDK, Copilot, Qoder and agy, and permits plan-only observations. OpenCode, Pi and Pi Durable still have no independent vendor plan reader; upstream accounts are not inferred from model names.
+Apply `0117_community_machine_backend_quota_plans.sql` before deploying the updated server and daemon. It preserves old observations, admits Cursor, Cursor SDK, Copilot and Qoder, and permits plan-only observations. OpenCode, Pi, Pi Durable and `agy` do not poll vendor account quotas; upstream accounts are not inferred from model names.
 
-Official Copilot SDK 1.0.34 and Qoder SDK 1.0.59 were tested against local protocol runtimes, including timeout isolation from a running Qoder bot. These contracts do not establish real supplier-account acceptance. The installed agy reader returned native quota without a model turn. Cursor authentication-store behavior is covered with controlled credentials.
+Official Copilot SDK 1.0.34 and Qoder SDK 1.0.59 were tested against local protocol runtimes, including timeout isolation from a running Qoder bot. These contracts do not establish real supplier-account acceptance. Cursor authentication-store behavior is covered with controlled credentials.

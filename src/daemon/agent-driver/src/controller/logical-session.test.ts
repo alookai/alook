@@ -39,7 +39,6 @@ const configs: Record<BuiltinBackendId, unknown> = {
   "codex-cli": { model: { kind: "default" }, mode: "default" },
   cursor: { model: { kind: "default" } },
   agy: { model: { kind: "default" } },
-  antigravity: { model: { kind: "default" } },
   grok: { model: { kind: "default" } },
   opencode: { model: { kind: "default" } },
   pi: { model: { kind: "default" }, provider: { kind: "default" } },
@@ -1786,7 +1785,7 @@ describe("backend-owned delivery behavior", () => {
 
   it("coalesces queued next-turn messages into one turn while preserving all commandIds and byte cap", async () => {
     const lane = new ControlledRuntimeLane();
-    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "antigravity:test:1" };
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "opencode:test:1" };
     const sent: Array<{ mode: string; text: string; inputIds: string[] }> = [];
     lane.sendImpl = async (input) => {
       sent.push({
@@ -1794,9 +1793,12 @@ describe("backend-owned delivery behavior", () => {
         text: input.text,
         inputIds: (input.inputs ?? []).map((ref) => ref.commandId),
       });
-      return { ok: true, acceptedAs: "prompt", receipt: `antigravity:test:${sent.length + 1}` };
+      return { ok: true, acceptedAs: "prompt", receipt: `opencode:test:${sent.length + 1}` };
     };
-    const { session } = makeSession("antigravity", { lane });
+    const { session } = makeSession("opencode", {
+      lane,
+      capabilities: { ...capabilitiesFor("opencode"), midTurnDelivery: "next_turn_queue" },
+    });
     const observed: Array<AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>> = [];
     const collecting = (async () => { for await (const event of session.events) observed.push(event as never); })();
 
@@ -1807,7 +1809,7 @@ describe("backend-owned delivery behavior", () => {
     await expect(session.send({ id: "w2", kind: "user", text: bigA })).resolves.toMatchObject({ status: "queued" });
     await expect(session.send({ id: "w3", kind: "user", text: bigB })).resolves.toMatchObject({ status: "queued" });
 
-    lane.emit({ kind: "turn_end", turnOwner: "antigravity:test:1", outcome: "success" });
+    lane.emit({ kind: "turn_end", turnOwner: "opencode:test:1", outcome: "success" });
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toEqual({
       mode: "idle",
@@ -1819,14 +1821,14 @@ describe("backend-owned delivery behavior", () => {
       queuedCommands: [{ commandId: "w3", kind: "user" }],
     });
 
-    lane.emit({ kind: "turn_end", turnOwner: "antigravity:test:2", outcome: "success" });
+    lane.emit({ kind: "turn_end", turnOwner: "opencode:test:2", outcome: "success" });
     await vi.waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1]).toEqual({
       mode: "idle",
       text: bigB,
       inputIds: ["w3"],
     });
-    lane.emit({ kind: "turn_end", turnOwner: "antigravity:test:3", outcome: "success" });
+    lane.emit({ kind: "turn_end", turnOwner: "opencode:test:3", outcome: "success" });
 
     await session.stop({ reason: "shutdown", forceAfterMs: 10 });
     await collecting;

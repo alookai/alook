@@ -1,9 +1,9 @@
 import { expect, it, vi } from "vitest"
-const mocks = vi.hoisted(() => ({ machines: vi.fn(), bots: vi.fn() }))
+const mocks = vi.hoisted(() => ({ machines: vi.fn(), bots: vi.fn(), quotas: vi.fn(async () => new Map()) }))
 vi.mock("@alook/shared", async (original) => {
   const actual = await original<typeof import("@alook/shared")>()
   return { ...actual, queries: { ...actual.queries,
-    communityMachine: { ...actual.queries.communityMachine, listMachinesForUser: mocks.machines, listMachineBackendQuotasForUser: vi.fn(async () => new Map()) },
+    communityMachine: { ...actual.queries.communityMachine, listMachinesForUser: mocks.machines, listMachineBackendQuotasForUser: mocks.quotas },
     communityBot: { ...actual.queries.communityBot, listBotsForOwner: mocks.bots, getBotDailyTokenUsageForOwner: vi.fn(async () => new Map()) },
     productPlan: { ...actual.queries.productPlan, resolveMachinesMaxForUser: vi.fn(async () => ({ plan: "free", value: 10 })), getBotCapacitySummary: vi.fn(async () => ({ plan: "free", limit: 10, ownedCount: 4, activeCount: 4 })) },
   } }
@@ -15,8 +15,17 @@ const backends = ["qoder", "copilot", "cursor-sdk", "pi-durable"]
 it("reports supported quota readers without inventing observations and keeps unsupported and unknown distinct", async () => {
   const capabilities = [
     ["cursor", "supported"], ["cursor-sdk", "supported"], ["copilot", "supported"],
-    ["qoder", "supported"], ["agy", "supported"], ["pi-durable", "unsupported"], ["unknown", "unknown"],
+    ["qoder", "supported"], ["agy", "unsupported"], ["antigravity", "unsupported"], ["pi-durable", "unsupported"], ["unknown", "unknown"],
   ]
+  mocks.quotas.mockResolvedValueOnce(new Map([
+    ["machine", [{
+      quota: {
+        agentBackendId: "agy" as never,
+        observation: { status: "available", sourceEpoch: "A".repeat(22), freshForSeconds: 300, planName: "Ultra", limits: [] },
+      },
+      observedAt: new Date().toISOString(),
+    }]],
+  ]))
   mocks.machines.mockResolvedValue([{ id: "machine", status: "online", availableRuntimes: capabilities.map(([id]) => ({ id })) }])
   const result = await readCommunityMachines({} as never, "owner")
   expect(result.machines[0].quota).toEqual(capabilities.map(([agentBackendId, capability]) => ({

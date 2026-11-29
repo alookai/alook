@@ -19,7 +19,7 @@ import { DEMO_PROFILES } from "./landing-interactive-shell-data"
 
 // Static preview of every built-in backend in agent-driver/src/registry.ts. Keep this fixture in the
 // web layer: the public demo must never load daemon adapters or probe a visitor's computer.
-const DEMO_BACKENDS = ["claude", "codex", "cursor", "grok", "opencode", "pi", "antigravity", "agy", "qoder", "copilot", "cursor-sdk", "pi-durable"] as const
+const DEMO_BACKENDS = ["claude", "codex", "cursor", "grok", "opencode", "pi", "agy", "qoder", "copilot", "cursor-sdk", "pi-durable"] as const
 const BOT_BACKENDS = ["codex-app", "claude", "cursor", "grok", "pi"] as const
 
 const MACHINE: MachineSummary = {

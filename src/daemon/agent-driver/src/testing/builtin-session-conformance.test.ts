@@ -27,10 +27,8 @@ import type {
 import { ClaudeDriver } from "../adapters/claude/index.js";
 import { CodexDriver } from "../adapters/codex/index.js";
 import { CursorDriver } from "../adapters/cursor/index.js";
-import { AntigravityAcpLane } from "../adapters/antigravity/acp-lane.js";
 import { AgyAcpLane } from "../adapters/agy/acp-lane.js";
 import { AgyDriver } from "../adapters/agy/index.js";
-import { AntigravityDriver } from "../adapters/antigravity/index.js";
 import { GrokDriver } from "../adapters/grok/index.js";
 import { CursorAcpLane } from "../adapters/cursor/acp-lane.js";
 import { GrokAcpLane } from "../adapters/grok/acp-lane.js";
@@ -61,7 +59,6 @@ const configs: { [Id in BuiltinBackendId]: ConfigOf<BuiltinBackendSpecs, Id> } =
   "codex-cli": { model: { kind: "default" }, mode: "default" },
   cursor: { model: { kind: "default" } },
   agy: { model: { kind: "default" } },
-  antigravity: { model: { kind: "default" } },
   grok: { model: { kind: "default" } },
   opencode: { model: { kind: "default" } },
   pi: { model: { kind: "default" }, provider: { kind: "default" } },
@@ -196,7 +193,7 @@ function installVendorHarness(backend: BuiltinBackendId): VendorHarness {
       return lane;
     });
   } else {
-    const classes = { agy: AgyDriver, claude: ClaudeDriver, codex: CodexDriver, "codex-app": CodexDriver, "codex-cli": CodexDriver, cursor: CursorDriver, grok: GrokDriver, antigravity: AntigravityDriver };
+    const classes = { agy: AgyDriver, claude: ClaudeDriver, codex: CodexDriver, "codex-app": CodexDriver, "codex-cli": CodexDriver, cursor: CursorDriver, grok: GrokDriver };
     if (backend === "claude") {
       const beginTurn = ClaudeDriver.prototype.beginTurn;
       vi.spyOn(ClaudeDriver.prototype, "beginTurn").mockImplementation(function (this: ClaudeDriver) {
@@ -230,7 +227,7 @@ function installVendorHarness(backend: BuiltinBackendId): VendorHarness {
           if (!line.trim()) continue;
           const message = JSON.parse(line) as Record<string, unknown>;
           stdinMessages.push(message);
-          if (backend !== "cursor" && backend !== "grok" && backend !== "antigravity" && backend !== "agy") continue;
+          if (backend !== "cursor" && backend !== "grok" && backend !== "agy") continue;
           const respond = (result: unknown) => process.stdout.write(`${JSON.stringify({
             jsonrpc: "2.0",
             id: message.id,
@@ -239,7 +236,7 @@ function installVendorHarness(backend: BuiltinBackendId): VendorHarness {
           if (message.method === "initialize") {
             respond({
               protocolVersion: 1,
-              agentInfo: { name: backend === "agy" ? "Antigravity ACP Server" : "antigravity-acp", version: "1.3.0" },
+              agentInfo: { name: "Antigravity ACP Server", version: "1.5.17" },
               agentCapabilities: { loadSession: true, ...(backend === "agy" ? { sessionCapabilities: { resume: {}, list: {} }, _meta: { antigravity: { systemPrompt: { append: true } } } } : {}) },
               authMethods: [{ id: backend === "grok" ? "cached_token" : "cursor_login" }],
               ...(backend === "grok" ? {
@@ -324,7 +321,6 @@ function installVendorHarness(backend: BuiltinBackendId): VendorHarness {
           break;
         case "agy":
         case "cursor":
-        case "antigravity":
         case "grok":
           break;
         case "opencode":
@@ -351,7 +347,6 @@ function installVendorHarness(backend: BuiltinBackendId): VendorHarness {
           break;
         case "agy":
         case "cursor":
-        case "antigravity":
         case "grok":
           {
             const prompts = stdinMessages.filter((message) => message.method === "session/prompt");
@@ -392,7 +387,6 @@ function installVendorHarness(backend: BuiltinBackendId): VendorHarness {
           break;
         case "agy":
         case "cursor":
-        case "antigravity":
         case "grok": {
           const prompts = stdinMessages.filter((message) => message.method === "session/prompt");
           const prompt = prompts[turn - 1]!;
@@ -533,7 +527,7 @@ async function runPublicSessionLifecycle(backend: BuiltinBackendId): Promise<voi
   harness.completeTurn(1);
   await settle();
 
-  if (backend === "cursor" || backend === "grok" || backend === "antigravity" || backend === "agy") {
+  if (backend === "cursor" || backend === "grok" || backend === "agy") {
     await vi.waitFor(() => {
       expect(harness.stdinMessages.filter((message) => message.method === "session/prompt")).toHaveLength(2);
     });
@@ -549,14 +543,14 @@ async function runPublicSessionLifecycle(backend: BuiltinBackendId): Promise<voi
     expect(await settlePromptAdmission(backend, harness, 2, reuse)).toMatchObject({ status: "accepted" });
     if (backend === "pi") harness.handles[0]!.isStreaming = true;
   }
-  if (backend !== "cursor" && backend !== "grok" && backend !== "antigravity" && backend !== "agy") {
+  if (backend !== "cursor" && backend !== "grok" && backend !== "agy") {
     if (!isCodexBackend(backend)) harness.sessionReady(2);
     await settle();
     harness.completeTurn(2);
     await settle();
   }
 
-  if (backend === "claude" || isCodexBackend(backend) || backend === "grok" || backend === "antigravity" || backend === "agy") {
+  if (backend === "claude" || isCodexBackend(backend) || backend === "grok" || backend === "agy") {
     expect(harness.processes).toHaveLength(1);
     expect(harness.processes[0]!.kill).not.toHaveBeenCalled();
   }
@@ -618,7 +612,7 @@ function emitStaleTerminal(backend: BuiltinBackendId, harness: VendorHarness): v
 }
 
 describe("native primitive regressions through registered public sessions", () => {
-  describe.each(["cursor", "grok", "antigravity", "agy"] as const)("%s native stop reasons", (backend) => {
+  describe.each(["cursor", "grok", "agy"] as const)("%s native stop reasons", (backend) => {
     it.each(["end_turn", "refusal", "max_tokens", "max_turn_requests", "cancelled"] as const)("preserves %s through the public session and remains reusable", async (stopReason) => {
       const fixture = await openRegisteredHarness(backend, "native-stop-reason");
       try {
@@ -633,7 +627,7 @@ describe("native primitive regressions through registered public sessions", () =
     });
   });
 
-  it.each(["codex", "codex-app", "codex-cli", "cursor", "grok", "antigravity"] as const)("preserves provider-originated %s cancellation and permits the next turn", async (backend) => {
+  it.each(["codex", "codex-app", "codex-cli", "cursor", "grok", "agy"] as const)("preserves provider-originated %s cancellation and permits the next turn", async (backend) => {
     const fixture = await openRegisteredHarness(backend, "native-cancel");
     try {
       const first = fixture.session.start({ id: "first", kind: "user", text: "first" });
@@ -703,7 +697,7 @@ describe("native primitive regressions through registered public sessions", () =
   });
 });
 
-describe.each(["claude", "codex", "codex-app", "codex-cli", "cursor", "grok", "opencode", "pi", "antigravity", "agy"] as const)(
+describe.each(["claude", "codex", "codex-app", "codex-cli", "cursor", "grok", "opencode", "pi", "agy"] as const)(
   "%s shared persistent stress conformance",
   (backend) => {
     it("runs ten sequential public turns through one physical open", async () => {
@@ -790,7 +784,7 @@ describe.each(["claude", "codex", "codex-app", "codex-cli", "cursor", "grok", "o
   },
 );
 
-describe.each(["claude", "codex", "codex-app", "codex-cli", "cursor", "grok", "opencode", "pi", "antigravity", "agy"] as const)(
+describe.each(["claude", "codex", "codex-app", "codex-cli", "cursor", "grok", "opencode", "pi", "agy"] as const)(
   "%s registered public-session lifecycle conformance",
   (backend) => {
     it("runs resume, busy admission, interrupt reuse, environment, release, and requested stop through sdk.open", async () => {
@@ -807,7 +801,7 @@ describe.each(["claude", "codex", "codex-app", "codex-cli", "cursor", "grok", "o
         ? PiDriver.prototype
         : backend === "opencode"
           ? OpenCodeDriver.prototype
-        : ({ agy: AgyDriver, claude: ClaudeDriver, codex: CodexDriver, "codex-app": CodexDriver, "codex-cli": CodexDriver, cursor: CursorDriver, grok: GrokDriver, antigravity: AntigravityDriver, opencode: OpenCodeDriver } as const)[backend].prototype;
+        : ({ agy: AgyDriver, claude: ClaudeDriver, codex: CodexDriver, "codex-app": CodexDriver, "codex-cli": CodexDriver, cursor: CursorDriver, grok: GrokDriver, opencode: OpenCodeDriver } as const)[backend].prototype;
       const existing = (prototype as unknown as Record<string, ReturnType<typeof vi.fn>>)[method]!;
       existing.mockImplementationOnce(async (...args: unknown[]) => {
         await openGate;
@@ -858,7 +852,7 @@ describe.each(["claude", "codex", "codex-app", "codex-cli", "cursor", "grok", "o
         ? PiDriver.prototype
         : backend === "opencode"
           ? OpenCodeDriver.prototype
-          : ({ agy: AgyDriver, claude: ClaudeDriver, codex: CodexDriver, "codex-app": CodexDriver, "codex-cli": CodexDriver, cursor: CursorDriver, grok: GrokDriver, antigravity: AntigravityDriver } as const)[backend].prototype;
+          : ({ agy: AgyDriver, claude: ClaudeDriver, codex: CodexDriver, "codex-app": CodexDriver, "codex-cli": CodexDriver, cursor: CursorDriver, grok: GrokDriver } as const)[backend].prototype;
       (prototype as unknown as Record<string, ReturnType<typeof vi.fn>>)[method]!.mockRejectedValueOnce(
         new Error("apiKey=supersecret failed at /Users/Alice Smith/private key.json"),
       );
@@ -905,8 +899,6 @@ describe.each(["claude", "codex", "codex-app", "codex-cli", "cursor", "grok", "o
       const harness = installVendorHarness(backend);
       const laneStop = backend === "pi"
         ? vi.spyOn(SdkLane.prototype, "stop")
-        : backend === "antigravity"
-          ? vi.spyOn(AntigravityAcpLane.prototype, "stop")
         : backend === "agy"
           ? vi.spyOn(AgyAcpLane.prototype, "stop")
         : backend === "cursor"
@@ -944,8 +936,6 @@ describe.each(["claude", "codex", "codex-app", "codex-cli", "cursor", "grok", "o
       const harness = installVendorHarness(backend);
       const laneStop = backend === "pi"
         ? vi.spyOn(SdkLane.prototype, "stop")
-        : backend === "antigravity"
-          ? vi.spyOn(AntigravityAcpLane.prototype, "stop")
         : backend === "agy"
           ? vi.spyOn(AgyAcpLane.prototype, "stop")
         : backend === "cursor"

@@ -21,7 +21,6 @@ describe("builtin adapter protocol conformance", () => {
       "codex-cli": ["session", "stdio_rpc", "codex.app-server.v1", "steer", "transport_request"],
       cursor: ["session", "stdio_rpc", "cursor.acp.v1", "steer", "transport_request"],
       agy: ["session", "stdio_rpc", "agy.acp.v1", "steer", "transport_request"],
-      antigravity: ["session", "stdio_rpc", "antigravity.acp.v1", "next_turn_queue", "transport_request"],
       grok: ["session", "stdio_rpc", "grok.acp.v1", "safe_boundary_queue", "transport_request"],
       opencode: ["session", "http_sse", "opencode.v2.service", "steer", "transport_request"],
       pi: ["session", "in_process_sdk", "pi_sdk", "steer", "prompt_invocation"],

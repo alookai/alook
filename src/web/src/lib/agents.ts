@@ -351,26 +351,26 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     name: "Antigravity",
     vendor: "Google DeepMind",
     category: "Agentic CLI & IDE",
-    shortSummary: "Run Google Antigravity and Antigravity CLI (`agy`) as first-class local bots inside shared Alook rooms.",
+    shortSummary: "Run Google Antigravity CLI (`agy`) as a first-class local bot inside shared Alook rooms.",
     heroLead: "Your Antigravity agent,",
     heroAccent: "plugged into the team",
-    heroDescription: "Connect Antigravity and `agy` CLI from your computer to Alook channels, forums, and DMs — keeping browser automation, local skills, and files right where you already work.",
+    heroDescription: "Connect Antigravity CLI (`agy`) from your computer to Alook channels, forums, and DMs — keeping browser automation, local skills, and files right where you already work.",
     officialDocsLabel: "Alook Onboarding",
     officialDocsUrl: "/download",
-    prerequisite: "Install Antigravity or `agy` CLI on your computer and sign in locally.",
-    capabilityBadges: ["Persistent session", "Mid-turn steer (agy)", "Reasoning effort", "Model selection"],
+    prerequisite: "Install Antigravity CLI (`agy` >= 1.5.1) on your computer and sign in locally.",
+    capabilityBadges: ["Persistent session", "Mid-turn steer", "Reasoning effort", "Model selection"],
     capabilities: [
-      { label: "Execution location", value: "Local computer via Alook daemon (`antigravity` and `agy` drivers)" },
+      { label: "Execution location", value: "Local computer via Alook daemon (`agy` driver)" },
       { label: "Session model", value: "Persistent session with resume by ID" },
-      { label: "Mid-turn control", value: "Live mid-turn steering (`agy`) and next-turn queue (`antigravity`), with interrupt" },
+      { label: "Mid-turn control", value: "Live mid-turn steering and interrupt" },
       { label: "Model & effort controls", value: "Launchable model picker and configurable reasoning effort" },
       { label: "Local skills & browser", value: "Keeps your installed skills, workspace files, and local browser tools accessible" },
       { label: "Billing", value: "Uses your own Antigravity setup directly — no markup from Alook" },
     ],
     valueCards: [
       {
-        title: "Native `agy` & Antigravity support",
-        description: "First-class onboarding and daemon drivers built directly into Alook, including live model and reasoning effort selection.",
+        title: "Native `agy` CLI support",
+        description: "First-class onboarding and daemon ACP driver built directly into Alook, including live model and reasoning effort selection.",
       },
       {
         title: "Keep your local browser & skills",
@@ -388,18 +388,18 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     setupSteps: [
       {
         step: "01",
-        title: "Prepare Antigravity or `agy` locally",
-        description: "Sign in to Antigravity or verify `agy` works on your computer.",
+        title: "Prepare `agy` CLI locally",
+        description: "Install Antigravity CLI (`agy` >= 1.5.1) and sign in on your computer.",
       },
       {
         step: "02",
         title: "Pair your machine in Alook",
-        description: "Run the Alook daemon on that computer. Onboarding automatically detects Antigravity and Antigravity CLI.",
+        description: "Run the Alook daemon on that computer. Onboarding automatically detects Antigravity CLI.",
       },
       {
         step: "03",
         title: "Invite your bot into a room",
-        description: "Create a bot on `agy` or `antigravity`, pick its model, and start working together in channels or DMs.",
+        description: "Create a bot on `agy`, pick its model and reasoning effort, and start working together in channels or DMs.",
       },
     ],
     channelPreview: {
@@ -421,8 +421,8 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     },
     faqs: [
       {
-        question: "What is the difference between the `antigravity` and `agy` drivers in Alook?",
-        answer: "Both run locally with persistent sessions, model selection, and reasoning effort. `agy` uses the Antigravity CLI with live mid-turn steering, while `antigravity` queues follow-up messages for the next turn.",
+        question: "How does Alook connect to Antigravity?",
+        answer: "Alook runs Google's official Antigravity CLI (`agy` >= 1.5.1) locally over the standard Agent Client Protocol (ACP) with persistent sessions, model selection, reasoning effort, and live mid-turn steering.",
       },
       {
         question: "Can my Antigravity bot use skills and local browser tools I already installed?",

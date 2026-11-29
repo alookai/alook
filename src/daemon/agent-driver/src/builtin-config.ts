@@ -58,8 +58,6 @@ export function toBuiltinBackendSelection(config: BuiltinRuntimeConfigInput): Bu
       return { backend: "copilot", config: { ...base, reasoningEffort: config.reasoningEffort } };
     case "cursor-sdk":
       return { backend: "cursor-sdk", config: { model: config.model, environment: config.envVars, reasoningEffort: config.reasoningEffort } };
-    case "antigravity":
-      return { backend: "antigravity", config: { ...base, reasoningEffort: config.reasoningEffort } };
     case "cursor":
       return { backend: "cursor", config: base };
     case "grok":

@@ -17,6 +17,7 @@ const PROBE_OUTPUT_MAX_BYTES = 1024 * 1024;
 export interface ProbeDeps {
   homeDir?: string;
   which?: (cmd: string) => string | null;
+  env?: NodeJS.ProcessEnv;
 }
 
 export function resolveCommandOnPath(command: string, deps: ProbeDeps = {}): string | null {
@@ -106,7 +107,6 @@ export function probeCommandVersion(
   deps: ProbeDeps = {},
   platform: NodeJS.Platform = process.platform,
 ): VersionProbeResult {
-  void deps;
   try {
     const shell = needsWindowsShimShell(command, platform);
     // Run non-interactively: feed empty stdin (`input: ""`) so a CLI that would
@@ -121,7 +121,7 @@ export function probeCommandVersion(
       timeout: PROBE_TIMEOUT_MS,
       shell,
       input: "",
-      env: { ...process.env, CI: "1" },
+      env: { ...process.env, CI: "1", ...deps.env },
     });
     const line = out.split("\n")[0]?.trim();
     if (!line) return { ok: false, error: "empty_version_output" };

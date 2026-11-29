@@ -1,13 +1,112 @@
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { agySpawnSpec, probeAgy, parseAgyModelCatalog } from "./probe.js";
+import { agySpawnSpec, parseAgyAcpModelCatalog, probeAgy } from "./probe.js";
 import { createAgentDriverSdk } from "../../index.js";
 
 const directories: string[] = [];
 afterEach(() => { vi.unstubAllEnvs(); for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true }); });
 function directory() { const path = mkdtempSync(join(tmpdir(), "alook-agy-probe-")); directories.push(path); return path; }
+
+function writeFakeAgy(file: string, options: {
+  version?: string;
+  serverVersion?: string;
+  help?: string;
+  hangHelp?: boolean;
+  callsFile?: string;
+  envFile?: string;
+  geminiDirFile?: string;
+  clientInfoFile?: string;
+  sessionNewError?: string;
+  sessionNewResult?: Record<string, unknown>;
+  supportClose?: boolean;
+}) {
+  const script = `#!${process.execPath}
+const fs = require('node:fs');
+const readline = require('node:readline');
+const callsFile = ${JSON.stringify(options.callsFile ?? "")};
+const envFile = ${JSON.stringify(options.envFile ?? "")};
+const geminiDirFile = ${JSON.stringify(options.geminiDirFile ?? "")};
+const clientInfoFile = ${JSON.stringify(options.clientInfoFile ?? "")};
+if (callsFile) fs.appendFileSync(callsFile, process.argv.slice(2).join(' ') + '\\n');
+if (envFile) fs.appendFileSync(envFile, String(process.env.AGY_CLI_DISABLE_AUTO_UPDATE) + '\\n');
+if (process.argv.includes('--version')) {
+  console.log(${JSON.stringify(options.version ?? "1.5.17")});
+  process.exit(0);
+}
+if (process.argv.includes('--help')) {
+  process.stderr.write(${JSON.stringify(options.help ?? "ACP --process-per-session --stdio")});
+  ${options.hangHelp ? "setInterval(() => {}, 1000);" : ""}
+} else if (process.argv[2] === 'acp') {
+  const dirIndex = process.argv.indexOf('--gemini-dir');
+  if (geminiDirFile && dirIndex !== -1) fs.writeFileSync(geminiDirFile, process.argv[dirIndex + 1] || '');
+  const send = (payload) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...payload }) + '\\n');
+  readline.createInterface({ input: process.stdin }).on('line', (line) => {
+    if (!line.trim()) return;
+    const msg = JSON.parse(line);
+    if (msg.method === 'initialize') {
+      if (clientInfoFile) fs.writeFileSync(clientInfoFile, JSON.stringify(msg.params?.clientInfo ?? null));
+      send({
+        id: msg.id,
+        result: {
+          protocolVersion: 1,
+          agentInfo: { name: 'Antigravity ACP Server', version: ${JSON.stringify(options.serverVersion ?? options.version ?? "1.5.17")} },
+          agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, list: {}, ${options.supportClose === false ? "" : "close: {},"} } },
+        },
+      });
+    } else if (msg.method === 'session/new') {
+      const err = ${JSON.stringify(options.sessionNewError ?? null)};
+      if (err) {
+        send({ id: msg.id, error: { code: -32000, message: err } });
+      } else {
+        send({ id: msg.id, result: ${JSON.stringify(options.sessionNewResult ?? {
+          sessionId: "probe-session",
+          models: {
+            currentModelId: "gemini-4-neon-high",
+            availableModels: [
+              { modelId: "gemini-4-neon-low", name: "Gemini 4 Neon (Low)" },
+              { modelId: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
+              { modelId: "gemini-4-neon-xhigh", name: "Gemini 4 Neon (XHigh)" },
+              { modelId: "gemini-4-carbon-low", name: "Gemini 4 Carbon (Low)" },
+              { modelId: "gemini-4-carbon-high", name: "Gemini 4 Carbon (High)" },
+              { modelId: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
+            ],
+          },
+          configOptions: [
+            {
+              id: "model",
+              category: "model",
+              type: "select",
+              currentValue: "gemini-4-neon",
+              options: [
+                { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+                { value: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+                { value: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
+              ],
+            },
+            {
+              id: "thought_level",
+              category: "thought_level",
+              type: "select",
+              currentValue: "high",
+              options: [
+                { value: "low", name: "Low" },
+                { value: "high", name: "High" },
+                { value: "xhigh", name: "Extra" },
+              ],
+            },
+          ],
+        })} });
+      }
+    } else if (msg.method === 'session/close') {
+      send({ id: msg.id, result: {} });
+    }
+  });
+}
+`;
+  writeFileSync(file, script, { mode: 0o755 });
+}
 
 describe("official agy entry", () => {
   it("respects explicit commands and prefers PATH over the official installation", () => {
@@ -36,56 +135,174 @@ describe("official agy entry", () => {
     expect(agySpawnSpec(undefined, { homeDir: home, which: () => "C:\\path\\agy.exe" }, "win32")).toMatchObject({ command: "C:\\path\\agy.exe" });
     expect(agySpawnSpec("C:\\custom cli\\agy.cmd", {}, "win32")).toMatchObject({ shell: true });
   });
-  it.skipIf(process.platform === "win32")("requires actual ACP flags and captures native stderr help", async () => {
-    const file = join(directory(), "agy");
-    const script = (help: string, hang = false) => `#!${process.execPath}\nif(process.argv.includes('--version')){console.log('1.3.4')}else{process.stderr.write(${JSON.stringify(help)});${hang ? "setInterval(()=>{},1000);" : ""}}\n`;
-    writeFileSync(file, script("ACP --process-per-session --stdio"), { mode: 0o755 });
-    expect(await probeAgy(file)).toEqual({ status: "healthy", version: "1.3.4" });
-    writeFileSync(file, script("ordinary CLI"), { mode: 0o755 });
+  it.skipIf(process.platform === "win32")("enforces >= 1.5.1, requires actual ACP flags, and disables auto-update on every probe", async () => {
+    const root = directory();
+    const file = join(root, "agy");
+    const envFile = join(root, "env");
+    writeFakeAgy(file, { version: "1.5.17", envFile });
+    expect(await probeAgy(file)).toEqual({ status: "healthy", version: "1.5.17" });
+    expect(readFileSync(envFile, "utf8").trim().split("\n")).toEqual(["true", "true"]);
+
+    for (const oldVersion of ["1.3.4", "1.4.12", "1.5.0"]) {
+      writeFakeAgy(file, { version: oldVersion });
+      expect(await probeAgy(file)).toEqual({ status: "unhealthy", version: oldVersion, lastError: "agy_version_unsupported" });
+    }
+
+    writeFakeAgy(file, { version: "1.5.1", help: "ordinary CLI" });
     expect(await probeAgy(file)).toMatchObject({ status: "unhealthy", lastError: "agy_acp_incompatible" });
-    writeFileSync(file, script("x".repeat(65537)), { mode: 0o755 });
+    writeFakeAgy(file, { version: "1.5.1", help: "x".repeat(65537) });
     expect(await probeAgy(file)).toMatchObject({ status: "unhealthy", lastError: "agy_acp_probe_failed" });
-    writeFileSync(file, script("", true), { mode: 0o755 });
+    writeFakeAgy(file, { version: "1.5.1", help: "", hangHelp: true });
     expect(await probeAgy(file)).toMatchObject({ status: "unhealthy", lastError: "agy_acp_probe_failed" });
     expect(await probeAgy(join(directory(), "missing"))).toMatchObject({ status: "unhealthy" });
   });
 });
 
-
-describe("AGY on-demand native catalog", () => {
-  it.skipIf(process.platform === "win32")("rejects a successful native command with no usable model rows", async () => {
-    const command = join(directory(), "agy");
-    writeFileSync(command, `#!${process.execPath}\nif(process.argv.includes('--version'))console.log('1.3.5');else if(process.argv.includes('--help'))console.error('ACP --process-per-session --stdio models');else console.log('No available models');\n`, { mode: 0o755 });
-    expect(await createAgentDriverSdk().probe({ backend: "agy", command })).toMatchObject({ status: "unhealthy", error: { code: "agy_model_catalog_invalid" } });
+describe("AGY pure ACP model catalog", () => {
+  it("parses ACP configOptions and models.availableModels into exact per-family reasoning efforts", () => {
+    const catalog = parseAgyAcpModelCatalog({
+      models: {
+        currentModelId: "gemini-4-neon-high",
+        availableModels: [
+          { modelId: "gemini-4-neon-xhigh", name: "Gemini 4 Neon (XHigh)" },
+          { modelId: "gemini-4-neon-low", name: "Gemini 4 Neon (Low)" },
+          { modelId: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
+          { modelId: "gemini-4-carbon-high", name: "Gemini 4 Carbon (High)" },
+          { modelId: "gemini-4-carbon-low", name: "Gemini 4 Carbon (Low)" },
+          { modelId: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)" },
+          { modelId: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+          { modelId: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
+        ],
+      },
+      configOptions: [
+        {
+          id: "model",
+          category: "model",
+          type: "select",
+          currentValue: "gemini-4-neon",
+          options: [
+            { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+            { value: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+            { value: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)" },
+            { value: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+            { value: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
+          ],
+        },
+        {
+          id: "thought_level",
+          category: "thought_level",
+          type: "select",
+          currentValue: "high",
+          options: [
+            { value: "low", name: "Low" },
+            { value: "high", name: "High" },
+            { value: "xhigh", name: "Extra" },
+          ],
+        },
+      ],
+    });
+    expect(catalog).toEqual({
+      updateMode: "live_next_turn",
+      defaultModelId: "gemini-4-neon",
+      models: [
+        {
+          id: "gemini-4-neon",
+          displayName: "Gemini 4 Neon",
+          defaultReasoningEffort: "high",
+          supportedReasoningEfforts: [
+            { value: "low", description: "Low" },
+            { value: "high", description: "High" },
+            { value: "xhigh", description: "Extra" },
+          ],
+        },
+        {
+          id: "gemini-4-carbon",
+          displayName: "Gemini 4 Carbon",
+          supportedReasoningEfforts: [
+            { value: "low", description: "Low" },
+            { value: "high", description: "High" },
+          ],
+        },
+        {
+          id: "gemini-pro-orchestrator",
+          displayName: "Orchestrator (Carbon)",
+          supportedReasoningEfforts: [],
+        },
+        {
+          id: "gemini-pro-orchestrator-neon",
+          displayName: "Orchestrator (Neon)",
+          supportedReasoningEfforts: [],
+        },
+        {
+          id: "gpt-oss-120b-medium",
+          displayName: "GPT-OSS 120B (Medium)",
+          supportedReasoningEfforts: [],
+        },
+      ],
+    });
+    expect(parseAgyAcpModelCatalog({ configOptions: [] })).toBeUndefined();
+    expect(parseAgyAcpModelCatalog({
+      configOptions: [{
+        id: "model",
+        type: "select",
+        options: Array.from({ length: 1025 }, (_, index) => ({ value: `model-${index}`, name: `Model ${index}` })),
+      }],
+    })?.models).toHaveLength(1024);
   });
-  it.skipIf(process.platform === "win32")("keeps installation healthy when the native catalog requires authentication", async () => {
+
+  it.skipIf(process.platform === "win32")("discovers models via pure ACP without calling agy models, sends honest clientInfo, and removes its isolated temp dir", async () => {
     const root = directory();
     const command = join(root, "agy");
-    const calls = join(root, "calls");
-    writeFileSync(command, `#!${process.execPath}\nconst fs=require('node:fs');fs.appendFileSync(${JSON.stringify(calls)},process.argv[2]+String.fromCharCode(10));if(process.argv.includes('--version'))console.log('1.3.4');else if(process.argv.includes('--help'))console.error('ACP --process-per-session --stdio models');else{console.error('Please sign in to view available models');process.exit(1);}\n`, { mode: 0o755 });
-    const sdk = createAgentDriverSdk();
-    expect(await sdk.probe({ backend: "agy", command, includeModels: false })).toMatchObject({ status: "healthy", version: "1.3.4" });
-    expect(readFileSync(calls, "utf8")).toBe("--version\nacp\n");
-    expect(await sdk.probe({ backend: "agy", command })).toMatchObject({ status: "unhealthy", error: { code: "agy_model_probe_failed" } });
-    expect(readFileSync(calls, "utf8")).toBe("--version\nacp\n--version\nacp\nmodels\n");
-    expect(await sdk.probe({ backend: "agy", command, includeModels: false })).toMatchObject({ status: "healthy", version: "1.3.4" });
+    const callsFile = join(root, "calls");
+    const envFile = join(root, "env");
+    const geminiDirFile = join(root, "gemini-dir");
+    const clientInfoFile = join(root, "client-info");
+    writeFakeAgy(command, { version: "1.5.17", callsFile, envFile, geminiDirFile, clientInfoFile });
+
+    expect(await probeAgy(command, false)).toEqual({ status: "healthy", version: "1.5.17" });
+    expect(readFileSync(callsFile, "utf8")).toBe("--version\nacp --help\n");
+
+    const discovered = await probeAgy(command, true);
+    expect(discovered).toMatchObject({
+      status: "healthy",
+      version: "1.5.17",
+      reasoning: {
+        updateMode: "live_next_turn",
+        defaultModelId: "gemini-4-neon",
+        models: [
+          { id: "gemini-4-neon", displayName: "Gemini 4 Neon", defaultReasoningEffort: "high" },
+          { id: "gemini-4-carbon", displayName: "Gemini 4 Carbon" },
+          { id: "gpt-oss-120b-medium", displayName: "GPT-OSS 120B (Medium)", supportedReasoningEfforts: [] },
+        ],
+      },
+    });
+    const calls = readFileSync(callsFile, "utf8");
+    expect(calls).not.toContain("models");
+    expect(calls).toContain("acp --stdio --gemini-dir ");
+    expect(readFileSync(envFile, "utf8").trim().split("\n")).toEqual(["true", "true", "true", "true", "true"]);
+    expect(JSON.parse(readFileSync(clientInfoFile, "utf8"))).toMatchObject({
+      name: "alook-agent-driver",
+      title: "Alook",
+      version: expect.any(String),
+    });
+    const usedGeminiDir = readFileSync(geminiDirFile, "utf8").trim();
+    expect(usedGeminiDir).not.toBe("");
+    expect(existsSync(usedGeminiDir)).toBe(false);
   });
-  it("reads TSV output, rejects diagnostics, deduplicates and bounds models", () => {
-    expect(parseAgyModelCatalog("Fetching models...\nmodel-high\tNative high\nmodel-high\tDuplicate\nmodel-low\tNative low\n")).toEqual({ updateMode: "unsupported", models: [
-      { id: "model-high", displayName: "Native high", supportedReasoningEfforts: [] },
-      { id: "model-low", displayName: "Native low", supportedReasoningEfforts: [] },
-    ] });
-    expect(parseAgyModelCatalog(Array.from({ length: 1025 }, (_, index) => `model-${index}\tNative ${index}`).join("\n"))?.models).toHaveLength(1024);
-    expect(parseAgyModelCatalog("Sign in first")).toBeUndefined();
-  });
-  it.skipIf(process.platform === "win32")("runs models only for an explicit catalog probe", async () => {
+
+  it.skipIf(process.platform === "win32")("rejects empty ACP catalogs, authentication failures, and <1.5.1 ACP servers while keeping installation probe healthy", async () => {
     const root = directory();
-    const file = join(root, "agy");
-    const calls = join(root, "calls");
-    writeFileSync(file, `#!${process.execPath}\nconst fs=require('node:fs');fs.appendFileSync(${JSON.stringify(calls)},process.argv[2]+String.fromCharCode(10));if(process.argv.includes('--version'))console.log('1.3.5');else if(process.argv.includes('--help'))console.error('ACP --process-per-session --stdio models');else if(process.argv.includes('models')){console.error('Fetching models...');console.log('native-model\tNative Model');}\n`, { mode: 0o755 });
-    expect(await probeAgy(file, false)).toEqual({ status: "healthy", version: "1.3.5" });
-    expect(readFileSync(calls, "utf8")).toBe("--version\nacp\n");
-    expect(await probeAgy(file, true)).toMatchObject({ status: "healthy", reasoning: { models: [{ id: "native-model", displayName: "Native Model" }] } });
-    expect(readFileSync(calls, "utf8")).toBe("--version\nacp\n--version\nacp\nmodels\n");
+    const command = join(root, "agy");
+    const sdk = createAgentDriverSdk();
+
+    writeFakeAgy(command, { version: "1.5.17", sessionNewResult: { sessionId: "probe-session", configOptions: [] } });
+    expect(await sdk.probe({ backend: "agy", command })).toMatchObject({ status: "unhealthy", error: { code: "agy_model_catalog_invalid" } });
+
+    writeFakeAgy(command, { version: "1.5.17", sessionNewError: "Authentication required" });
+    expect(await sdk.probe({ backend: "agy", command, includeModels: false })).toMatchObject({ status: "healthy", version: "1.5.17" });
+    expect(await sdk.probe({ backend: "agy", command })).toMatchObject({ status: "unhealthy", error: { code: "agy_model_probe_failed" } });
+
+    writeFakeAgy(command, { version: "1.5.17", serverVersion: "1.5.0" });
+    expect(await sdk.probe({ backend: "agy", command })).toMatchObject({ status: "unhealthy", error: { code: "agy_version_unsupported" } });
   });
-})
+});

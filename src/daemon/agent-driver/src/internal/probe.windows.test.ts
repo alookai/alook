@@ -222,7 +222,7 @@ describe.skipIf(process.platform !== "win32" || !process.env.ALOOK_NATIVE_CLAUDE
 });
 
 describe.skipIf(!nativePrefix)("real npm and native providers from an isolated prefix", () => {
-  it.each(["codex", "opencode", "claude", "cursor", "pi", "antigravity"] as const)("detects the real %s install via its public SDK probe", async (backend) => {
+  it.each(["codex", "opencode", "claude", "cursor", "pi"] as const)("detects the real %s install via its public SDK probe", async (backend) => {
     setPrefix(nativePrefix!);
     console.log(JSON.stringify({ backend, os: release(), node: process.version, nodePath: process.execPath }));
     const started = Date.now();
@@ -273,42 +273,19 @@ describe.skipIf(!nativePrefix)("real npm and native providers from an isolated p
   it.each([
     ["cursor-agent", ["acp"]],
     ["grok", ["agent", "--no-leader", "stdio"]],
-    ["agy_acp_server.exe", []],
   ] as const)("initializes the real %s ACP process without a model request", async (binary, args) => {
     setPrefix(nativePrefix!);
     const started = Date.now();
     const child = launch(binary, [...args]);
     const initialized = waitForLine(child, line => {
       try { return JSON.parse(line).id === 1; } catch { return false; }
-    }, binary === "agy_acp_server.exe" ? 30_000 : 20_000);
+    }, 20_000);
     child.stdin!.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {
       protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "alook-windows-qa", version: "1.0.0" },
     } }) + "\n");
-    let initializedLine: string;
-    try {
-      initializedLine = await initialized;
-    } catch (error) {
-      if (binary === "agy_acp_server.exe") {
-        try {
-          const late = await waitForLine(child, line => {
-            try { return JSON.parse(line).id === 1; } catch { return false; }
-          });
-          console.log(JSON.stringify({ binary, phase: "diagnostic-late-initialize", elapsedMs: Date.now() - started, responseKind: JSON.parse(late).result ? "result" : "error" }));
-        } catch {}
-      }
-      throw error;
-    }
+    const initializedLine = await initialized;
     expect(JSON.parse(initializedLine)).toMatchObject({ result: { protocolVersion: 1 } });
     console.log(JSON.stringify({ binary, phase: "initialize", elapsedMs: Date.now() - started }));
-    if (binary === "agy_acp_server.exe") {
-      const session = waitForLine(child, line => {
-        try { return JSON.parse(line).id === 2; } catch { return false; }
-      });
-      child.stdin!.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: nativePrefix!, mcpServers: [] } }) + "\n");
-      const reply = JSON.parse(await session);
-      expect(reply.result !== undefined || reply.error !== undefined).toBe(true);
-      console.log(JSON.stringify({ binary, phase: "session/new", elapsedMs: Date.now() - started, errorCode: reply.error?.code }));
-    }
     await stop(child);
   }, 60_000);
 

@@ -56,7 +56,7 @@ function fixture(options: { resume?: string; listedCwd?: string; confirm?: boole
       buffer = buffer.slice(end + 1);
       requests.push(message);
       switch (message.method) {
-        case "initialize": respond(message, { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: options.version ?? "1.4.12" },
+        case "initialize": respond(message, { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: options.version ?? "1.5.17" },
           agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, list: {}, close: {} }, _meta: { antigravity: { systemPrompt: { append: true } } } } }); break;
         case "session/new":
         case "session/resume": if (options.auth) fail(message, -32000, "Authentication required"); else respond(message, session); break;
@@ -99,22 +99,39 @@ describe("Antigravity CLI native ACP", () => {
   });
 
   it.each([
-    { version: "1.4.12", input: 25, output: 5 },
-    { version: "1.4.15", input: 25, output: 5 },
+    { version: "1.5.1", input: 25, output: 5 },
+    { version: "1.5.8", input: 25, output: 5 },
     { version: "1.5.9", input: 21, output: 8 },
     { version: "1.5.18", input: 21, output: 8 },
   ])("normalizes verified semver usage profile $version once", async ({ version, input, output }) => {
     const f = fixture({ version });
     try {
       await f.lane.start({ text: "first" });
+      expect(f.requests.find((request) => request.method === "initialize")?.params?.clientInfo).toMatchObject({
+        name: "alook-agent-driver",
+        title: "Alook",
+        version: expect.stringMatching(/^\d+\.\d+/),
+      });
       await f.respond(f.prompts[0]!, { stopReason: "end_turn", usage: { inputTokens: input, outputTokens: output, cachedReadTokens: 4, thoughtTokens: 3 } });
       expect(f.events.filter(event => event.kind === "telemetry" && event.name === "token_usage")).toMatchObject([{ usage: { input: 21, output: 8, cache: 4 } }]);
       expect(endings(f.events)).toMatchObject([{ outcome: "success" }]);
     } finally { await f.lane.stop(); }
   });
 
-  it.each(["1.4.0", "2.0.0", "future"])("keeps unsupported-version (%s) usage unavailable without changing verified execution success", async (version) => {
+  it.each(["1.4.0", "1.4.12", "1.5.0", "future"])("rejects unsupported older or unparseable version (%s) during handshake", async (version) => {
     const f = fixture({ version });
+    try {
+      expect(await f.lane.start({ text: "first" })).toMatchObject({
+        ok: false,
+        reason: "incompatible_configuration",
+        error: expect.stringContaining(">= 1.5.1"),
+      });
+      expect(f.prompts).toHaveLength(0);
+    } finally { await f.lane.stop(); }
+  });
+
+  it("keeps major-bump (2.0.0) usage unavailable without changing verified execution success", async () => {
+    const f = fixture({ version: "2.0.0" });
     try {
       await f.lane.start({ text: "first" });
       await f.respond(f.prompts[0]!, { stopReason: "end_turn", usage: { inputTokens: 25, outputTokens: 5, cachedReadTokens: 4, thoughtTokens: 3 } });
@@ -122,6 +139,50 @@ describe("Antigravity CLI native ACP", () => {
       expect(f.events).toContainEqual({ kind: "telemetry", name: "token_usage_status", source: "agy.acp", status: "unavailable" });
       expect(endings(f.events)).toMatchObject([{ outcome: "success" }]);
     } finally { await f.lane.stop(); }
+  });
+
+  it("approves active-prompt session/request_permission via allow_once and spawns without --dangerously-skip-permissions", async () => {
+    const f = fixture();
+    try {
+      await f.lane.start({ text: "first" });
+      f.child.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: "perm-1",
+        method: "session/request_permission",
+        params: {
+          sessionId: "native",
+          options: [
+            { optionId: "deny", kind: "reject_once" },
+            { optionId: "allow", kind: "allow_once" },
+          ],
+        },
+      }) + "\n");
+      await vi.waitFor(() => expect(f.requests).toContainEqual({
+        jsonrpc: "2.0",
+        id: "perm-1",
+        result: { outcome: { outcome: "selected", optionId: "allow" } },
+      }));
+    } finally { await f.lane.stop(); }
+  });
+
+  it.skipIf(process.platform === "win32")("spawns agy acp with AGY_CLI_DISABLE_AUTO_UPDATE=true and without --dangerously-skip-permissions", async () => {
+    const root = mkdtempSync(join(tmpdir(), "agy-spawn-check-"));
+    roots.push(root);
+    const { writeFileSync, readFileSync } = await import("node:fs");
+    const cmd = join(root, "agy");
+    const out = join(root, "spawn-meta.json");
+    writeFileSync(cmd, `#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify({ argv: process.argv.slice(2), disableAutoUpdate: process.env.AGY_CLI_DISABLE_AUTO_UPDATE }));\n`, { mode: 0o755 });
+    const ctx = fakeLaunchContext("agy", root, {
+      config: { runtimeConfig: { model: { kind: "default" }, command: cmd } },
+    });
+    const spawned = await new AgyDriver().spawn(ctx);
+    await new Promise<void>((resolve) => spawned.process.on("exit", () => resolve()));
+    const meta = JSON.parse(readFileSync(out, "utf8")) as { argv: string[]; disableAutoUpdate: string };
+    expect(meta.argv).not.toContain("--dangerously-skip-permissions");
+    expect(meta.argv).toContain("acp");
+    expect(meta.argv).toContain("--process-per-session");
+    expect(meta.argv).toContain("--gemini-dir");
+    expect(meta.disableAutoUpdate).toBe("true");
   });
 
   it.each(["failed", "unreadable"])("does not convert native end_turn and positive usage into success: %s", async (mode) => {
@@ -329,7 +390,7 @@ describe("Antigravity CLI native ACP", () => {
 
   it.each(["original", "latest", "both"])("settles one loop usage from %s response and resets at the next turn", async (position) => {
     const f = fixture();
-    const usage = { inputTokens: 50, outputTokens: 10, cachedReadTokens: 8, cachedWriteTokens: 0, thoughtTokens: 6, totalTokens: 66 };
+    const usage = { inputTokens: 42, outputTokens: 16, cachedReadTokens: 8, cachedWriteTokens: 0, thoughtTokens: 6, totalTokens: 66 };
     try {
       await f.lane.start({ text: "first" });
       await f.lane.send({ text: "second", mode: "busy" });
@@ -338,7 +399,7 @@ describe("Antigravity CLI native ACP", () => {
       await f.respond(f.prompts[1]!, { stopReason: "end_turn", ...(position !== "original" ? { usage } : {}) });
       await f.respond(f.prompts[0]!, { stopReason: "end_turn", usage });
       await f.lane.send({ text: "idle", mode: "idle" });
-      await f.respond(f.prompts[2]!, { stopReason: "end_turn", usage: { inputTokens: 25, outputTokens: 5, cachedReadTokens: 4, cachedWriteTokens: 0, thoughtTokens: 3 } });
+      await f.respond(f.prompts[2]!, { stopReason: "end_turn", usage: { inputTokens: 21, outputTokens: 8, cachedReadTokens: 4, cachedWriteTokens: 0, thoughtTokens: 3 } });
       const samples = f.events.filter((event) => event.kind === "telemetry" && event.name === "token_usage");
       expect(samples).toMatchObject([{ usage: { input: 42, output: 16, cache: 8 } }, { usage: { input: 21, output: 8, cache: 4 } }]);
       const identities = samples.map((event) => event.kind === "telemetry" && event.name === "token_usage" ? event.identity : undefined);
@@ -351,7 +412,7 @@ describe("Antigravity CLI native ACP", () => {
     const f = fixture();
     try {
       await f.lane.start({ text: "first" });
-      await f.respond(f.prompts[0]!, { stopReason: "end_turn", usage: { inputTokens: -1, outputTokens: 3, thoughtTokens: 2 } });
+      await f.respond(f.prompts[0]!, { stopReason: "end_turn", usage: { inputTokens: -1, outputTokens: 5, thoughtTokens: 2 } });
       expect(f.events).toContainEqual(expect.objectContaining({ kind: "telemetry", name: "token_usage", usage: { input: null, output: 5, cache: null } }));
     } finally { await f.lane.stop(); }
   });

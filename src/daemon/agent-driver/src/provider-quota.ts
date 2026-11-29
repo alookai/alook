@@ -1,6 +1,4 @@
-import { readAntigravityQuota } from "./adapters/antigravity/quota.js";
 import { readCursorQuota } from "./adapters/cursor/quota.js";
-import { readAgyQuota } from "./adapters/agy/quota.js";
 import { readSdkQuota } from "./internal/sdk-quota-reader.js";
 import type { QuotaReadOptions } from "./internal/quota-reader.js";
 import { execFile } from "node:child_process";
@@ -157,12 +155,10 @@ async function readClaudeQuota(options: QuotaReaderOptions): Promise<ProviderQuo
 
 const quotaReaders = {
   claude: readClaudeQuota,
-  antigravity: readAntigravityQuota,
   cursor: (options) => readCursorQuota(options),
   "cursor-sdk": (options) => readCursorQuota(options, "cursor-sdk"),
   copilot: (options) => readSdkQuota("copilot", options),
   qoder: (options) => readSdkQuota("qoder", options),
-  agy: readAgyQuota,
 } satisfies Partial<Record<BuiltinBackendId, (options: QuotaReadOptions) => Promise<ProviderQuotaObservation | null>>>;
 
 export function supportsBuiltinQuotaPolling(backend: string | undefined): backend is keyof typeof quotaReaders {

@@ -273,7 +273,7 @@ export function MachineQuotaSummary({
           <h3 className="text-sm font-medium text-foreground">Machine quota</h3>
           {sortedEntries.map((entry) => {
             const snapshot = entry.snapshot
-            if (snapshot.status !== "available" && snapshot.status !== "stale") {
+            if (entry.capability !== "supported" || (snapshot.status !== "available" && snapshot.status !== "stale")) {
               return (
                 <section
                   key={entry.scope.agentBackendId}
