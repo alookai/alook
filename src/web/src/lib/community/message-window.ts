@@ -90,8 +90,8 @@ export const MAX_MESSAGE_WINDOW_PAGES = 6
 
 export const viewportFillFetchMeta = { fetchMore: { direction: "forward" } } as const
 
-function pageHasEvictedNewer(page: MessagesPage, pageParam: MessagesPageParam | undefined): boolean {
-  return pageParam?.mode === "older" && !!page.newestCursor
+export function pageHasEvictedNewer(page: MessagesPage, pageParam: MessagesPageParam | undefined): boolean {
+  return pageParam?.mode === "older" && page.hasMoreNewer !== false && !!page.newestCursor
 }
 
 export function messagePageForReading(data: MessageWindowData, messageId: string, preferred?: string): string | undefined {

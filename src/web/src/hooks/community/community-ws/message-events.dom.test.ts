@@ -359,6 +359,74 @@ describe("useCommunityWs — message.create", () => {
     expect(getMessageStreamState(capturedQueryClient, { kind: "channel", id: "ch_1", serverId: "s1" }).liveIds).toHaveLength(1)
   })
 
+  it("resolves focused channel serverId from event.serverId or canonical channel metadata over ui.currentServerId", async () => {
+    await mountHook()
+    getCapturedRuntime().ui.actions.setCurrentServerId(null)
+    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_event_server" })
+    const splitOwner = Symbol("split")
+    getCapturedRuntime().ui.actions.claimSecondaryChannel(splitOwner, "ch_secondary_server")
+    resetHookMemoization()
+    await mountHook()
+
+    const withEventServer: CommunityMessageCreate = {
+      ...messageCreate("ch_event_server", "m_ev"),
+      serverId: "srv_event",
+    }
+    withEventServer.message.seq = 7
+    capturedOnMessage!(currentCommunityEventFixture(withEventServer))
+
+    expect(scheduleGapRepairMock).toHaveBeenCalledWith(
+      capturedQueryClient,
+      { kind: "channel", scopeId: "ch_event_server", serverId: "srv_event" },
+      7,
+    )
+    expect(getMessageStreamState(capturedQueryClient, { kind: "channel", id: "ch_event_server", serverId: "srv_event" }).liveIds).toEqual(["m_ev"])
+    expect(getCapturedRuntime().messageStream.get().entries.get("channel:ch_event_server")?.scope).toEqual({
+      kind: "channel",
+      id: "ch_event_server",
+      serverId: "srv_event",
+    })
+
+    getCapturedRuntime().ui.actions.setCurrentServerId("srv_other")
+    const secondaryEvent: CommunityMessageCreate = {
+      ...messageCreate("ch_secondary_server", "m_sec"),
+      serverId: "srv_secondary",
+    }
+    secondaryEvent.message.seq = 9
+    capturedOnMessage!(currentCommunityEventFixture(secondaryEvent))
+    expect(scheduleGapRepairMock).toHaveBeenCalledWith(
+      capturedQueryClient,
+      { kind: "channel", scopeId: "ch_secondary_server", serverId: "srv_secondary" },
+      9,
+    )
+    expect(getCapturedRuntime().messageStream.get().entries.get("channel:ch_secondary_server")?.scope).toEqual({
+      kind: "channel",
+      id: "ch_secondary_server",
+      serverId: "srv_secondary",
+    })
+
+    getCapturedRuntime().ui.actions.releaseSecondaryChannel(splitOwner)
+    await seedCanonicalFocusedChannel({ id: "ch_canonical_server", serverId: "srv_canonical", name: "canonical" })
+    getCapturedRuntime().ui.actions.setCurrentServerId(null)
+    getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_canonical_server" })
+    resetHookMemoization()
+    await mountHook()
+
+    const canonicalFallback = messageCreate("ch_canonical_server", "m_canon")
+    canonicalFallback.message.seq = 12
+    capturedOnMessage!(currentCommunityEventFixture(canonicalFallback))
+    expect(scheduleGapRepairMock).toHaveBeenCalledWith(
+      capturedQueryClient,
+      { kind: "channel", scopeId: "ch_canonical_server", serverId: "srv_canonical" },
+      12,
+    )
+    expect(getCapturedRuntime().messageStream.get().entries.get("channel:ch_canonical_server")?.scope).toEqual({
+      kind: "channel",
+      id: "ch_canonical_server",
+      serverId: "srv_canonical",
+    })
+  })
+
   it("keeps forum query variants base-only and stages a new opener in the overlay", async () => {
     await mountHook()
     const { useCommunityStore } = await import("@/stores/community")

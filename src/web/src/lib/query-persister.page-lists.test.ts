@@ -444,6 +444,46 @@ describe("actual body membership through IDB and new canonical owners", () => {
     expect(next.client.getQueryData<MessageWindowData>(anchorKey)?.pageParams).toEqual([{ mode: "anchor", anchor: "read-2" }])
   })
 
+  it("prioritizes an untagged newest window over a newer anchor or tagged window for the same channel", async () => {
+    const owner = await seed(), { key, packet } = await seedBodyWindow(owner)
+    const now = Date.now()
+    const newestData = owner.client.getQueryData<MessageWindowData>(key)!
+    owner.client.setQueryData(key, newestData, { updatedAt: now })
+    const anchorKey = communityKeys.channelMessagesWindow("post", { mode: "anchor", anchor: "read-1" })
+    const taggedKey = communityKeys.channelMessagesWindow("post", { mode: "newest" }, "bug")
+    owner.client.setQueryData(anchorKey, {
+      pages: [messageWindowPage({ olderCursor: "before", newerCursor: "after", hasMoreOlder: true, hasMoreNewer: true, latestSeq: packet.page.latestSeq, messages: [packet.messages[0]] })],
+      pageParams: [{ mode: "anchor", anchor: "read-1" }],
+    }, { updatedAt: now + 1000 })
+    owner.client.setQueryData(taggedKey, {
+      pages: [messageWindowPage({ hasMoreOlder: false, hasMoreNewer: false, latestSeq: packet.page.latestSeq, messages: [packet.messages[1]] })],
+      pageParams: [{ mode: "newest" }],
+    }, { updatedAt: now + 2000 })
+
+    const next = await saveAndRestore(owner)
+    expect(next.client.getQueryData<MessageWindowData>(key)?.pages[0].messages.map(row => row.id)).toEqual(["read-1", "read-2", "read-3"])
+    expect(next.client.getQueryData(anchorKey)).toBeUndefined()
+    expect(next.client.getQueryData(taggedKey)).toBeUndefined()
+  })
+
+  it("falls back to a complete anchor window when the untagged newest window for that channel is incomplete", async () => {
+    const owner = await seed(), { key, packet } = await seedBodyWindow(owner)
+    const now = Date.now()
+    const anchorKey = communityKeys.channelMessagesWindow("post", { mode: "anchor", anchor: "read-1" })
+    owner.client.setQueryData(key, {
+      pages: [{ messages: [{ id: "missing-body", seq: 99 }], hasMoreOlder: false, hasMoreNewer: false, latestSeq: 99 }],
+      pageParams: [{ mode: "newest" }],
+    }, { updatedAt: now })
+    owner.client.setQueryData(anchorKey, {
+      pages: [messageWindowPage({ olderCursor: "before", newerCursor: "after", hasMoreOlder: true, hasMoreNewer: true, latestSeq: packet.page.latestSeq, messages: [packet.messages[0]] })],
+      pageParams: [{ mode: "anchor", anchor: "read-1" }],
+    }, { updatedAt: now + 1000 })
+
+    const next = await saveAndRestore(owner)
+    expect(next.client.getQueryData(key)).toBeUndefined()
+    expect(next.client.getQueryData<MessageWindowData>(anchorKey)?.pages[0].messages.map(row => row.id)).toEqual(["read-1"])
+  })
+
   it.each(["post", "forum"])("fences a late saved body after durable %s retirement", async id => {
     const owner = await seed(), { key } = await seedBodyWindow(owner)
     const writer = createIdbPersister(owner.account), current = createIdbPersister(owner.account)

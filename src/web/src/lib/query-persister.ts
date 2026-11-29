@@ -296,17 +296,41 @@ function scrubDehydratedClient(
   )))
   const windowRows = { channels: retainedChannels, servers: rows("servers"), channelMemberships: rows("channelMemberships"), messages: allMessages, profiles: rows("profiles") }
   const messageById = new Map(allMessages.map(row => [row.id, row]))
-  const messageWindows: Array<{ query: typeof client.clientState.queries[number]; window: PersistedMessageWindow }> = []
-  const windowScopes = new Set<string>()
+  const messageWindowsByChannel = new Map<string, {
+    query: typeof client.clientState.queries[number]
+    window: PersistedMessageWindow
+    primary: boolean
+    latestUpdatedAt: number
+  }>()
   if (userId) for (const query of client.clientState.queries.slice().sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)) {
     if (query.state.status !== "success" && !query.state.dataUpdatedAt) continue
     const candidate = readPersistedMessageWindow(query.queryKey, query.state.data, query.state.dataUpdatedAt)
     const window = candidate && boundPersistedMessageWindow(candidate, messageById, MAX_PERSISTED_MESSAGES_PER_SCOPE)
-    if (!window || windowScopes.has(window.channelId) || windowScopes.size >= MAX_PERSISTED_MESSAGE_SCOPES
-      || !persistedMessageWindowComplete(window, windowRows, userId, retiredIds)) continue
-    windowScopes.add(window.channelId)
-    messageWindows.push({ query, window })
+    if (!window || !persistedMessageWindowComplete(window, windowRows, userId, retiredIds)) continue
+    const identity = messageWindowIdentity(query.queryKey)
+    const primary = identity?.initial.mode === "newest" && identity.tag === null
+    const existing = messageWindowsByChannel.get(window.channelId)
+    if (!existing) {
+      messageWindowsByChannel.set(window.channelId, {
+        query,
+        window,
+        primary,
+        latestUpdatedAt: query.state.dataUpdatedAt,
+      })
+      continue
+    }
+    const latestUpdatedAt = Math.max(existing.latestUpdatedAt, query.state.dataUpdatedAt)
+    if (primary && !existing.primary) {
+      messageWindowsByChannel.set(window.channelId, { query, window, primary, latestUpdatedAt })
+    } else if (latestUpdatedAt !== existing.latestUpdatedAt) {
+      existing.latestUpdatedAt = latestUpdatedAt
+    }
   }
+  const messageWindows = [...messageWindowsByChannel.values()]
+    .sort((left, right) => right.latestUpdatedAt - left.latestUpdatedAt)
+    .slice(0, MAX_PERSISTED_MESSAGE_SCOPES)
+    .map(({ query, window }) => ({ query, window }))
+  const windowScopes = new Set(messageWindows.map(({ window }) => window.channelId))
   const ordinaryScopes = [...messagesByScope.values()].map(rows => rows.slice().sort(compareMessagesNewest))
     .sort((a, b) => compareMessagesNewest(a[0]!, b[0]!))
   const retainedMessages = messageWindows.flatMap(({ window }) => messageWindowMessageIds(window).map(id => messageById.get(id)!))

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { InfiniteQueryObserver } from "@tanstack/react-query"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
-import { MAX_MESSAGE_WINDOW_PAGES, messagePageForReading, messagePageNeighbors, messageWindowIdentity, messageWindowOptions } from "./message-window"
+import { MAX_MESSAGE_WINDOW_PAGES, messagePageForReading, messagePageNeighbors, messageWindowIdentity, messageWindowOptions, pageHasEvictedNewer } from "./message-window"
 
 const load = vi.hoisted(() => vi.fn())
 vi.mock("./account-cache-lifecycle", async (original) => ({
@@ -119,5 +119,32 @@ describe("native message window identity", () => {
       unsubscribe()
       observer.destroy()
     }
+  })
+
+  it("clears evicted-newer state once a leading older page confirms hasMoreNewer is false", async () => {
+    const { client } = await createCommunityQueryOwner()
+    const options = messageWindowOptions(client, "c-tail", { mode: "newest" })
+    const olderParam = { mode: "older" as const, cursor: "2026-10-01T00:05:00.000Z|m5" }
+
+    const unconfirmed = { messages: [{ id: "m4", seq: 4 }], newestCursor: "2026-10-01T00:04:00.000Z|m4", latestSeq: 10 }
+    expect(pageHasEvictedNewer(unconfirmed, olderParam)).toBe(true)
+    expect(options.getPreviousPageParam?.(unconfirmed, [unconfirmed], olderParam, [olderParam])).toEqual({
+      mode: "newer",
+      cursor: unconfirmed.newestCursor,
+    })
+    const unconfirmedData = { pages: [unconfirmed], pageParams: [olderParam] }
+    expect(messagePageNeighbors(unconfirmedData, messagePageForReading(unconfirmedData, "m4")!)).toEqual({
+      older: false,
+      newer: true,
+    })
+
+    const caughtUp = { ...unconfirmed, hasMoreNewer: false, latestSeq: 4 }
+    expect(pageHasEvictedNewer(caughtUp, olderParam)).toBe(false)
+    expect(options.getPreviousPageParam?.(caughtUp, [caughtUp], olderParam, [olderParam])).toBeUndefined()
+    const caughtUpData = { pages: [caughtUp], pageParams: [olderParam] }
+    expect(messagePageNeighbors(caughtUpData, messagePageForReading(caughtUpData, "m4")!)).toEqual({
+      older: false,
+      newer: false,
+    })
   })
 })

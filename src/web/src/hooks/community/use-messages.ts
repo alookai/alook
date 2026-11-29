@@ -12,8 +12,8 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useMessageWindowProjection } from "@/lib/community-db/projections"
 import { useMessageOverlayIds } from "@/stores/community/message-stream"
 import type { MessageScope } from "@/lib/community/message-stream"
-import { mergeTimelinePages, type TimelineCanonicalPage } from "@/lib/community/conversation-timeline"
-import { messagePageForReading, messagePageNeighbors, messageWindowOptions, viewportFillFetchMeta, type InitialMessageWindow, type MessageWindowData } from "@/lib/community/message-window"
+import { mergeTimelinePages } from "@/lib/community/conversation-timeline"
+import { messagePageForReading, messagePageNeighbors, messageWindowOptions, pageHasEvictedNewer, viewportFillFetchMeta, type InitialMessageWindow, type MessageWindowData } from "@/lib/community/message-window"
 import { contiguousWindowLatestSeq, conversationEntryOptions, deriveLocalConversationNewBoundary, findCachedMessageWindowContaining, knownConversationLatestSeq, type ConversationEntryResource, type findConversationEntryWindow } from "@/lib/community/conversation-entry"
 import type { Msg } from "@/lib/community/models/message"
 import type { MessageNeighborhood, MessagePositionState, MessageRequest, MessageRequestResult } from "@/lib/community/message-position"
@@ -154,21 +154,6 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
     const message = canonicalById.get(id)
     return message ? [message] : []
   }).sort((left, right) => left.seq - right.seq), [projection.windowIds, canonicalById])
-  const timelinePages = useMemo<TimelineCanonicalPage[]>(() => (
-    (query.data?.pages ?? []).map((page) => ({
-      messages: page.messages.flatMap((reference) => {
-        const canonical = canonicalById.get(reference.id)
-        return canonical ? [canonical] : []
-      }),
-      hasMoreOlder: page.hasMoreOlder,
-      hasMore: page.hasMore,
-      hasMoreNewer: page.hasMoreNewer,
-      olderCursor: page.olderCursor,
-      cursor: page.cursor,
-      newerCursor: page.newerCursor,
-      latestSeq: page.latestSeq,
-    }))
-  ), [canonicalById, query.data?.pages])
   const error = query.error ?? entry.error
   const windowAvailable = !!selectedWindow && query.data !== undefined
   const projectionError = projectionFailed || missingCanonical && !!projectionFailure && projectionFailure.window === query.data
@@ -177,11 +162,10 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
   const repairError = repairQuery && isFailedMessageRepair(client, repairQuery) ? repair.error : null
   const targetLoadError = windowAvailable && !selection.window && !entry.isFetching && entry.error?.name !== "AbortError"
     ? (!entry.targetCovered || entry.newBoundary === undefined ? entry.error : null) ?? repairError : null
-  const timeline = useConversationTimeline({
+  const messages = useConversationTimeline({
     client,
     channelId,
     scope,
-    viewerUserId: opts?.viewerUserId ?? proof?.viewerId,
     tag,
     canRead: entry.canRead,
     revoked: entry.revoked,
@@ -189,15 +173,7 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
     canonicalBase,
     presentationResources,
     overlay,
-    pages: timelinePages,
-    readSnapshot: entry.snapshot,
-    newBoundary: entry.newBoundary,
-    targetCovered: entry.targetCovered || !!selection.window,
-    reconciling: entry.isFetching || query.isFetching || repair.isFetching,
-    initialLoadError,
-    targetLoadError,
   })
-  const messages = timeline.messages
   const windowLatestSeq = maxSeqOf(query.data?.pages, (page) => page.latestSeq ?? 0)
   const contiguousTail = channelId && !tag
     ? contiguousWindowLatestSeq(client, { channelId, serverId }, query.data)
@@ -217,7 +193,7 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
   const hasMoreOlder = (oldest?.hasMoreOlder ?? oldest?.hasMore) ?? false
   const historyStartKnown = !!selectedWindow && (oldest?.hasMoreOlder ?? oldest?.hasMore) === false
   const hasMoreNewer = (newest?.hasMoreNewer ?? false)
-    || (pages.length > 0 && query.data?.pageParams[0]?.mode === "older" && !!newest?.newestCursor)
+    || (!!newest && pageHasEvictedNewer(newest, query.data?.pageParams[0]))
   const olderCursor = oldest?.olderCursor ?? oldest?.cursor
   const firstReference = oldest?.messages[0]
   const firstRow = firstReference && canonicalById.get(firstReference.id)

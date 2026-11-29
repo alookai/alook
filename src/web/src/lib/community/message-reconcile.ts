@@ -13,7 +13,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { getCommunityRuntime } from "@/stores/community/runtime-owner"
 import { messageScopeKey } from "@/stores/community/message-stream-store"
 import { messageWindowPage, type CanonicalMessage, type MessageInput, type MessagesPage, type MessagesReadPage, type MessagesPageParam, type MessagesWindowPage } from "@/lib/community/models/message"
-import { buildMessagesUrl, messageWindowIdentity, viewportFillFetchMeta } from "@/lib/community/message-window"
+import { buildMessagesUrl, messageWindowIdentity, viewportFillFetchMeta, type InitialMessageWindow } from "@/lib/community/message-window"
 
 type MessageCache = InfiniteData<MessagesWindowPage, MessagesPageParam>
 type GapRepairScope = { kind: "channel" | "dm"; scopeId: string; serverId?: string }
@@ -68,15 +68,39 @@ function mergeHistoryBoundary(cache: MessageCache, refreshed: MessagesPage): Mes
     ? { ...page, hasMoreOlder, olderCursor, cursor: undefined } : page) }
 }
 
-function mergeWindow(cache: MessageCache, refreshed: MessagesPage, catchUp: MessagesPage[]): MessageCache {
+function mergeWindow(
+  cache: MessageCache,
+  refreshed: MessagesPage,
+  catchUp: MessagesPage[],
+  initialMode?: InitialMessageWindow["mode"],
+): MessageCache {
   if (!cache.pages.length) return cache
   cache = mergeHistoryBoundary(cache, refreshed)
   const incoming = new Map(messageWindowPage({ ...refreshed, messages: [refreshed, ...catchUp].flatMap((page) => page.messages) }).messages.map((message) => [message.id, message]))
   const pages = cache.pages.map((page) => ({ ...page, messages: page.messages.map((message) => { const replacement = incoming.get(message.id); incoming.delete(message.id); return replacement ?? message }) }))
   const newest = catchUp.at(-1) ?? refreshed
   const window = messageWindowPage(newest)
-  pages[0] = { ...pages[0], messages: [...pages[0].messages, ...incoming.values()].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0)), latestSeq: Math.max(latest(cache), refreshed.latestSeq ?? 0, ...catchUp.map((page) => page.latestSeq ?? 0)), hasMoreNewer: newest.hasMoreNewer ?? false, newerCursor: newest.newerCursor, newestCursor: [pages[0].newestCursor, window.newestCursor].filter((value): value is string => !!value).sort().at(-1) }
-  return { ...cache, pages }
+  const hasMoreNewer = newest.hasMoreNewer !== undefined
+    ? newest.hasMoreNewer
+    : cache.pageParams[0]?.mode === "older" && catchUp.length === 0 && refreshed.latestSeq === undefined
+      ? pages[0].hasMoreNewer
+      : false
+  pages[0] = {
+    ...pages[0],
+    messages: [...pages[0].messages, ...incoming.values()].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0)),
+    latestSeq: Math.max(latest(cache), refreshed.latestSeq ?? 0, ...catchUp.map((page) => page.latestSeq ?? 0)),
+    hasMoreNewer,
+    newerCursor: newest.newerCursor,
+    newestCursor: [pages[0].newestCursor, window.newestCursor].filter((value): value is string => !!value).sort().at(-1),
+  }
+  const normalizeLeadingTailParam = initialMode === "newest"
+    && hasMoreNewer === false
+    && cache.pageParams[0]?.mode === "older"
+    && !cache.pageParams.some((param) => param.mode === "newest")
+  const pageParams = normalizeLeadingTailParam
+    ? [{ mode: "newest" } as MessagesPageParam, ...cache.pageParams.slice(1)]
+    : cache.pageParams
+  return { ...cache, pages, pageParams }
 }
 
 function cachedCoverage(queryClient: QueryClient, scopeId: string, cache: MessageCache, refreshed: MessagesPage, target: number, tag: string | null) {
@@ -268,7 +292,8 @@ export function messageReconcileOptions(queryClient: QueryClient, scope: GapRepa
             await publishCommunityMessages(queryClient, { channelId: scopeId, messages: pending.flatMap(page => page.messages), relatedMessages: pending.flatMap(page => page.relatedMessages ?? []), profiles: [...new Map(pending.flatMap(page => page.profiles).map(profile => [profile.id, profile])).values()], refs: mergePendingMessageRefs(pending), proof: { token, signal } })
             for (const page of pending) published.add(page)
           }
-          queryClient.setQueryData<MessageCache>(key, (cache) => isMessageCache(cache) ? mergeWindow(cache, refreshed, catchUp) : cache)
+          const initialMode = messageWindowIdentity(key)?.initial.mode
+          queryClient.setQueryData<MessageCache>(key, (cache) => isMessageCache(cache) ? mergeWindow(cache, refreshed, catchUp, initialMode) : cache)
         }
         const current = originalQuery?.state.data
         if (!isMessageCache(current) || !current.pageParams[0]) return { latestSeq: 0 }
