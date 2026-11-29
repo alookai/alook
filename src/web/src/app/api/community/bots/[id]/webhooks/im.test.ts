@@ -343,6 +343,7 @@ describe("IM Triggers end-to-end backend routes", () => {
     const wxCreated = (await wxRes.json()) as any
     expect(wxCreated.webhookUrl).toBeUndefined()
     expect(wxCreated.webhook.transport).toBe("daemon_poll")
+    expect(wxCreated.webhook.accessPolicy).toBe("anyone")
     expect(wxCreated.webhook.connectionStatus).toBe("scan_required")
     expect(wxCreated.webhook.machineName).toBe("MacBook Pro")
     expect(wxCreated.webhook.machineOnline).toBe(true)

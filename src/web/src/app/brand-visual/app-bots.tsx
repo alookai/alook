@@ -234,7 +234,7 @@ const WEBHOOKS = {
       connectionStatus: "session_expired" as const,
       hasSigningSecret: false,
       hasOutboundCredentials: false,
-      accessPolicy: "allowlist" as const,
+      accessPolicy: "anyone" as const,
       allowedSenders: [],
       requireMentionInGroups: false,
       botUsername: null,

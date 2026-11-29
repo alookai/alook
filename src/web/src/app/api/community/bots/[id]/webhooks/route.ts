@@ -4,6 +4,7 @@ import {
   BOT_WEBHOOK_PROVIDER_META,
   BotWebhookCreateSchema,
   DEFAULT_BOT_IM_CONFIG,
+  defaultBotImAccessPolicy,
   queries,
   type BotImConfig,
 } from "@alook/shared"
@@ -88,7 +89,7 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   let outboundCreds: OutboundImCreds | null = null
   const config: BotImConfig = {
     ...DEFAULT_BOT_IM_CONFIG,
-    accessPolicy: body.accessPolicy ?? "allowlist",
+    accessPolicy: body.accessPolicy ?? defaultBotImAccessPolicy(body.provider),
     allowedSenders: body.allowedSenders ?? [],
     requireMentionInGroups:
       meta.supportsGroups ? (body.requireMentionInGroups ?? true) : false,

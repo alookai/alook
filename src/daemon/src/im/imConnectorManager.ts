@@ -1,3 +1,4 @@
+import { defaultBotImAccessPolicy } from "@alook/shared";
 import type {
   DaemonImDeliveryReport,
   DaemonImTriggerConfig,
@@ -149,7 +150,10 @@ export class ImConnectorManager {
         provider: command.provider,
         name: command.name ?? existing?.triggerConfig.name ?? "WeChat",
         enabled: command.enabled ?? existing?.triggerConfig.enabled ?? true,
-        accessPolicy: command.accessPolicy ?? existing?.triggerConfig.accessPolicy ?? "allowlist",
+        accessPolicy:
+          command.accessPolicy ??
+          existing?.triggerConfig.accessPolicy ??
+          defaultBotImAccessPolicy(command.provider),
         allowedSenders: command.allowedSenders ?? existing?.triggerConfig.allowedSenders ?? [],
         instruction: command.instruction ?? existing?.triggerConfig.instruction ?? "",
       };
@@ -172,7 +176,7 @@ export class ImConnectorManager {
           provider: command.provider,
           name: "WeChat",
           enabled: true,
-          accessPolicy: "allowlist",
+          accessPolicy: defaultBotImAccessPolicy(command.provider),
           allowedSenders: [],
           instruction: "",
         });

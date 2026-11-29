@@ -552,6 +552,52 @@ describe("BotWebhooksSheet", () => {
     expect(view.getByText("a5ac…@im.bot")).toBeInTheDocument()
   })
 
+  it("defaults WeChat creation to Anyone with calm QR helper copy instead of the public-bot warning", async () => {
+    const wxCreated = imItem({
+      id: "im_wx_new",
+      name: "WeChat",
+      provider: "wechat",
+      transport: "daemon_poll",
+      accessPolicy: "anyone",
+      connectionStatus: "scan_required",
+      hasSigningSecret: false,
+      hasOutboundCredentials: false,
+      requireMentionInGroups: false,
+      botUsername: null,
+      machineName: "Gus's MacBook",
+      machineOnline: true,
+    })
+    mocks.createWebhook.mockResolvedValue({
+      webhook: wxCreated,
+      signingSecret: null,
+    })
+
+    const view = render(
+      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
+    )
+
+    fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
+    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("wechat")))
+    expect(
+      view.getByText("Messages from the WeChat account that scans this QR code are accepted automatically."),
+    ).toBeInTheDocument()
+    expect(
+      view.queryByText("Anyone who finds this bot can wake it and run tasks on your machine."),
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    await waitFor(() =>
+      expect(mocks.createWebhook).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "WeChat",
+          provider: "wechat",
+          accessPolicy: "anyone",
+          allowedSenders: [],
+        }),
+      ),
+    )
+  })
+
   it("supports toggling enabled, sending test notifications, trigger history, reset link, and delete for webhooks", async () => {
     mocks.webhooks = [webhookItem()]
     mocks.deliveries = [

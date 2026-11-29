@@ -178,4 +178,115 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
 
     manager.stopAll();
   });
+
+  it("persists ilink_user_id from QR confirm and auto-allows the scanner even in allowlist mode", async () => {
+    const delivered: Array<{ botId: string; line: string }> = [];
+    const reports: DaemonImDeliveryReport[] = [];
+    let pollCalls = 0;
+
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/ilink/bot/get_bot_qrcode")) {
+        return new Response(
+          JSON.stringify({
+            qrcode: "qr_owner_1",
+            qrcode_img_content: "https://ilinkai.weixin.qq.com/qr/owner",
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/ilink/bot/get_qrcode_status")) {
+        return new Response(
+          JSON.stringify({
+            status: "confirmed",
+            bot_token: "wx_owner_token_1",
+            ilink_bot_id: "ownerbot@im.bot",
+            ilink_user_id: "scanner_gus_wx",
+            baseurl: "https://ilinkai.weixin.qq.com",
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/ilink/bot/getupdates")) {
+        pollCalls += 1;
+        if (pollCalls === 1) {
+          return new Response(
+            JSON.stringify({
+              ret: 0,
+              get_updates_buf: "cursor_owner_1",
+              msgs: [
+                {
+                  message_id: "m_scanner",
+                  from_user_id: "scanner_gus_wx",
+                  message_type: 1,
+                  context_token: "ctx_scanner_1",
+                  create_time_ms: 1764330010000,
+                  item_list: [{ type: 1, text_item: { text: "hello from scanner" } }],
+                },
+                {
+                  message_id: "m_other",
+                  from_user_id: "other_stranger_wx",
+                  message_type: 1,
+                  context_token: "ctx_other_1",
+                  create_time_ms: 1764330011000,
+                  item_list: [{ type: 1, text_item: { text: "hello from stranger" } }],
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        await new Promise((r) => setTimeout(r, 120));
+        return new Response(JSON.stringify({ ret: 0, get_updates_buf: "cursor_owner_1", msgs: [] }), {
+          status: 200,
+        });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const manager = new ImConnectorManager({
+      stateRootDir: rootDir,
+      onStatus: () => undefined,
+      onDeliverImEvent: async (botId, line) => {
+        delivered.push({ botId, line });
+      },
+      onReportDelivery: async (report) => {
+        reports.push(report);
+      },
+      fetchImpl,
+      qrPollIntervalMs: 5,
+    });
+
+    manager.syncTriggers([
+      {
+        triggerId: "bwh_wx_owner",
+        botId: "bot_1",
+        provider: "wechat",
+        name: "My WeChat",
+        enabled: true,
+        accessPolicy: "allowlist",
+        allowedSenders: [],
+        instruction: "",
+      },
+    ]);
+
+    await manager.handleCommand({
+      type: "im:qr_start",
+      requestId: "req_qr_owner",
+      botId: "bot_1",
+      triggerId: "bwh_wx_owner",
+      provider: "wechat",
+    });
+
+    await vi.waitFor(() => {
+      expect(delivered).toHaveLength(1);
+      expect(reports.some((r) => r.status === "blocked" && r.senderId === "other_stranger_wx")).toBe(true);
+    }, { timeout: 2000 });
+
+    const stateFile = join(rootDir, "bot_1", "im", "wechat-bwh_wx_owner.json");
+    expect(JSON.parse(readFileSync(stateFile, "utf8")).ownerUserId).toBe("scanner_gus_wx");
+    expect(JSON.parse(delivered[0]!.line).sender).toEqual({ id: "scanner_gus_wx", name: "scanner_gus_wx" });
+
+    manager.stopAll();
+  });
 });

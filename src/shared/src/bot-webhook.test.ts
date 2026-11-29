@@ -11,6 +11,7 @@ import {
   buildBotImEventLine,
   buildBotWebhookEventPrompt,
   computeBotTriggerConnectionStatus,
+  defaultBotImAccessPolicy,
   formatGenericWebhookEvent,
   formatGitHubWebhookEvent,
   formatGitLabWebhookEvent,
@@ -203,6 +204,10 @@ describe("bot-webhook schemas and formatters", () => {
     expect(BOT_WEBHOOK_PROVIDER_META.wechat.transport).toBe("daemon_poll")
     expect(BOT_WEBHOOK_PROVIDER_META.wechat.supportsGroups).toBe(false)
     expect(BOT_WEBHOOK_PROVIDER_META.telegram.transport).toBe("cloud_webhook")
+    expect(defaultBotImAccessPolicy("wechat")).toBe("anyone")
+    expect(defaultBotImAccessPolicy("telegram")).toBe("allowlist")
+    expect(defaultBotImAccessPolicy("feishu")).toBe("allowlist")
+    expect(defaultBotImAccessPolicy("slack")).toBe("allowlist")
 
     // Slack missing outbound token falls back to setup_required (no inbound_only).
     expect(

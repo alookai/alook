@@ -23,6 +23,7 @@ export interface WeChatReplyRefEntry {
 export interface WeChatStoredState {
   version: 1;
   accountId: string | null;
+  ownerUserId: string | null;
   token: string | null;
   baseUrl: string;
   cursor: string;
@@ -64,9 +65,14 @@ function newWeChatReplyRef(): string {
   return `ext_wx_${randomBytes(9).toString("base64url")}`;
 }
 
-function isAllowed(config: DaemonImTriggerConfig, senderId: string): boolean {
+function isAllowed(
+  config: DaemonImTriggerConfig,
+  senderId: string,
+  ownerUserId: string | null,
+): boolean {
   if (config.accessPolicy === "anyone") return true;
   const target = senderId.trim().toLowerCase();
+  if (ownerUserId && ownerUserId.trim().toLowerCase() === target) return true;
   return config.allowedSenders.some((entry) => entry.trim().toLowerCase() === target);
 }
 
@@ -117,6 +123,7 @@ export class WeChatIlinkAdapter {
       return {
         version: 1,
         accountId: null,
+        ownerUserId: null,
         token: null,
         baseUrl: DEFAULT_ILINK_BASE_URL,
         cursor: "",
@@ -128,6 +135,7 @@ export class WeChatIlinkAdapter {
       return {
         version: 1,
         accountId: typeof parsed.accountId === "string" ? parsed.accountId : null,
+        ownerUserId: typeof parsed.ownerUserId === "string" ? parsed.ownerUserId : null,
         token: typeof parsed.token === "string" ? parsed.token : null,
         baseUrl: typeof parsed.baseUrl === "string" && parsed.baseUrl.startsWith("http")
           ? parsed.baseUrl.replace(/\/+$/, "")
@@ -139,6 +147,7 @@ export class WeChatIlinkAdapter {
       return {
         version: 1,
         accountId: null,
+        ownerUserId: null,
         token: null,
         baseUrl: DEFAULT_ILINK_BASE_URL,
         cursor: "",
@@ -302,6 +311,7 @@ export class WeChatIlinkAdapter {
           status?: string;
           bot_token?: string;
           ilink_bot_id?: string;
+          ilink_user_id?: string;
           baseurl?: string;
         } | null;
 
@@ -324,6 +334,9 @@ export class WeChatIlinkAdapter {
           this.state.accountId = typeof data.ilink_bot_id === "string" && data.ilink_bot_id.trim()
             ? data.ilink_bot_id.trim()
             : this.state.accountId;
+          if (typeof data.ilink_user_id === "string" && data.ilink_user_id.trim()) {
+            this.state.ownerUserId = data.ilink_user_id.trim();
+          }
           if (typeof data.baseurl === "string" && data.baseurl.startsWith("http")) {
             this.state.baseUrl = data.baseurl.replace(/\/+$/, "");
           }
@@ -464,7 +477,7 @@ export class WeChatIlinkAdapter {
 
           const externalDeliveryId = msg.message_id !== undefined ? `wx_${String(msg.message_id)}` : null;
 
-          if (!isAllowed(this.config, senderId)) {
+          if (!isAllowed(this.config, senderId, this.state.ownerUserId)) {
             await this.callbacks.onBlockedMessage({
               trigger: this.config,
               senderId,

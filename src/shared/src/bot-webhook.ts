@@ -525,6 +525,10 @@ export const DEFAULT_BOT_IM_CONFIG: BotImConfig = {
   requireMentionInGroups: true,
 }
 
+export function defaultBotImAccessPolicy(provider: BotWebhookProvider): BotImAccessPolicy {
+  return provider === "wechat" ? "anyone" : "allowlist"
+}
+
 export function parseBotImConfig(raw: string | null | undefined): BotImConfig {
   if (!raw) return { ...DEFAULT_BOT_IM_CONFIG, allowedSenders: [] }
   try {

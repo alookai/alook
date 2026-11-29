@@ -10,6 +10,7 @@ import {
   BOT_WEBHOOK_SECRET_MIN_LENGTH,
   BotWebhookCreateSchema,
   BotWebhookUpdateSchema,
+  defaultBotImAccessPolicy,
   type BotImAccessPolicy,
   type BotImFeishuRegion,
   type BotTriggerCategory,
@@ -727,19 +728,19 @@ function WeChatQrPanel({
                 width={200}
                 height={200}
                 shapeRendering="crispEdges"
-                className={cn(qrStatus === "scanned" && "opacity-35")}
+                className={cn("text-black", qrStatus === "scanned" && "opacity-35")}
               >
-                <rect width={qrMatrix.size} height={qrMatrix.size} fill="#FFFFFF" />
-                <path d={qrMatrix.pathData} fill="#000000" />
+                <rect width={qrMatrix.size} height={qrMatrix.size} className="fill-white" />
+                <path d={qrMatrix.pathData} fill="currentColor" />
               </svg>
             ) : (
-              <div className="flex size-50 items-center justify-center text-center text-xs text-neutral-700">
+              <div className="flex size-50 items-center justify-center text-center text-xs text-black/70">
                 QR code unavailable — open link on phone
               </div>
             )}
             {qrStatus === "scanned" ? (
               <div className="absolute inset-0 flex items-center justify-center p-4 text-center">
-                <span className="rounded-lg bg-neutral-950/90 px-3 py-1.5 text-xs font-medium text-white">
+                <span className="rounded-lg bg-black/90 px-3 py-1.5 text-xs font-medium text-white">
                   Scanned — confirm on phone
                 </span>
               </div>
@@ -840,7 +841,7 @@ function TriggerForm({
   const [feishuVerificationToken, setFeishuVerificationToken] = useAtom(useCreateAtom(""))
   const [feishuEncryptKey, setFeishuEncryptKey] = useAtom(useCreateAtom(""))
   const [accessPolicy, setAccessPolicy] = useAtom(
-    useCreateAtom<BotImAccessPolicy>(webhook?.accessPolicy ?? "allowlist"),
+    useCreateAtom<BotImAccessPolicy>(webhook?.accessPolicy ?? defaultBotImAccessPolicy(provider)),
   )
   const [allowedSendersText, setAllowedSendersText] = useAtom(
     useCreateAtom((webhook?.allowedSenders ?? []).join("\n")),
@@ -1300,9 +1301,15 @@ function TriggerForm({
               ))}
             </div>
             {accessPolicy === "anyone" ? (
-              <p className="text-xs leading-5 text-warning">
-                Anyone who finds this bot can wake it and run tasks on your machine.
-              </p>
+              provider === "wechat" ? (
+                <p className="text-xs leading-5 text-muted-foreground">
+                  Messages from the WeChat account that scans this QR code are accepted automatically.
+                </p>
+              ) : (
+                <p className="text-xs leading-5 text-warning">
+                  Anyone who finds this bot can wake it and run tasks on your machine.
+                </p>
+              )
             ) : (
               <div className="space-y-1.5 pt-1">
                 <label htmlFor="bot-im-allowed-senders" className="block text-xs font-medium text-muted-foreground">
@@ -1470,7 +1477,7 @@ function TriggerHistoryPanel({
                       {allowingThis ? "Allowing…" : "Allow"}
                     </Button>
                   ) : alreadyAllowed ? (
-                    <span className="shrink-0 text-[11px] text-status-online">Allowed</span>
+                    <span className="shrink-0 text-xs text-status-online">Allowed</span>
                   ) : null}
                 </div>
                 {actorHeader ? (
