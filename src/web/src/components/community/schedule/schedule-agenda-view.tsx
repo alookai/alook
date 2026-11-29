@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo } from "react"
-import { CalendarDays } from "@/components/icons/lucide"
+import { CalendarDays, Check } from "@/components/icons/lucide"
 import { EmptyState } from "@/components/community/empty-state"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { tid } from "@/lib/community/testids"
@@ -14,11 +14,12 @@ import {
 } from "./schedule-date"
 import { ScheduleAgendaInlineSkeleton } from "./schedule-skeleton"
 import {
+  resolveOccurrenceAck,
+  ScheduleBotDot,
   ScheduleRecurrenceBadge,
   ScheduleRunStatusBadge,
   ScheduleSourceRefPill,
   ScheduleSourceStatusBadge,
-  ScheduleStatusDot,
 } from "./schedule-status"
 import type { ScheduleOccurrenceItem } from "./schedule-types"
 import styles from "./schedule.module.css"
@@ -107,6 +108,7 @@ export function ScheduleAgendaView({
                     const { event } = occurrence
                     const runStatus = occurrence.runStatus ?? event.lastExecution?.status ?? null
                     const degraded = !event.sourceMessage.accessible || runStatus === "blocked_access"
+                    const ack = resolveOccurrenceAck(occurrence)
                     return (
                       <div key={occurrence.occurrenceKey} className="py-1 first:pt-0 last:pb-0">
                         <div
@@ -129,7 +131,7 @@ export function ScheduleAgendaView({
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="flex items-center gap-2 font-mono text-xs font-medium tabular-nums text-muted-foreground">
-                              <ScheduleStatusDot status={runStatus} degraded={degraded} />
+                              <ScheduleBotDot actorId={event.creator.id} />
                               <span>{formatTimeRange(occurrence.startAt, occurrence.endAt)}</span>
                             </span>
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -147,6 +149,18 @@ export function ScheduleAgendaView({
                               </p>
                             ) : null}
                           </div>
+
+                          {ack.ackResult ? (
+                            <div
+                              data-schedule-ack-result="preview"
+                              className="flex max-w-[68ch] items-start gap-1.5 rounded-md border border-border/55 bg-muted/45 px-2.5 py-1.5 text-xs leading-relaxed text-foreground/85 dark:bg-white/5"
+                            >
+                              <Check className="mt-0.5 size-3.5 shrink-0 text-approval-pass" aria-hidden />
+                              <p className="min-w-0 flex-1 line-clamp-2 whitespace-pre-wrap wrap-break-word">
+                                {ack.ackResult}
+                              </p>
+                            </div>
+                          ) : null}
 
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs text-muted-foreground">
                             <span className="flex min-w-0 items-center gap-2">

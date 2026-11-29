@@ -53,6 +53,7 @@ export interface StoredScheduleRun {
   status: ScheduleRunStatus
   lastError: string | null
   ackedAtMs: number | null
+  ackResult: string | null
   createdAtMs: number
   updatedAtMs: number
 }
@@ -105,6 +106,7 @@ function mapRunRow(row: typeof communityScheduleRun.$inferSelect): StoredSchedul
     status,
     lastError: row.lastError,
     ackedAtMs: row.ackedAtMs,
+    ackResult: row.ackResult,
     createdAtMs: row.createdAtMs,
     updatedAtMs: row.updatedAtMs,
   }
@@ -304,6 +306,7 @@ export async function updateScheduleEvent(
     sourceMessageId?: string
     sourceChannelId?: string
     ack?: true
+    ackResult?: string | null
     nowMs?: number
   },
 ): Promise<
@@ -387,14 +390,20 @@ export async function updateScheduleEvent(
   }
 
   if (patch.ack === true) {
+    const ackResultValue = patch.ackResult !== undefined ? patch.ackResult : undefined
     if (latestRun) {
-      if (latestRun.status !== "completed") {
+      if (latestRun.status !== "completed" || ackResultValue !== undefined) {
         const ackedRows = await db
           .update(communityScheduleRun)
           .set({
-            status: "completed",
-            lastError: null,
-            ackedAtMs: nowMs,
+            ...(latestRun.status !== "completed"
+              ? {
+                  status: "completed",
+                  lastError: null,
+                  ackedAtMs: nowMs,
+                }
+              : {}),
+            ...(ackResultValue !== undefined ? { ackResult: ackResultValue } : {}),
             updatedAtMs: nowMs,
           })
           .where(eq(communityScheduleRun.id, latestRun.id))
@@ -426,6 +435,7 @@ export async function updateScheduleEvent(
           status: "completed",
           lastError: null,
           ackedAtMs: nowMs,
+          ackResult: ackResultValue ?? null,
           createdAtMs: nowMs,
           updatedAtMs: nowMs,
         })
@@ -588,6 +598,7 @@ export async function claimDueEventOccurrence(
       status: "pending",
       lastError: null,
       ackedAtMs: null,
+      ackResult: null,
       createdAtMs: nowMs,
       updatedAtMs: nowMs,
     })

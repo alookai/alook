@@ -62,6 +62,7 @@ type ScheduleExecutionSummary = {
   scheduledAt?: string | null
   updatedAt?: string | null
   ackedAt?: string | null
+  ackResult?: string | null
   lastError?: string | null
 }
 
@@ -95,6 +96,8 @@ export type ScheduleOccurrenceItem = {
   startAt: string
   endAt?: string | null
   runStatus?: ScheduleOccurrenceRunStatus | null
+  ackedAt?: string | null
+  ackResult?: string | null
   event: ScheduleEventItem
 }
 
@@ -209,6 +212,7 @@ function mapScheduleEventDto(
           scheduledAt: dto.lastExecution.scheduledAt,
           updatedAt: dto.lastExecution.updatedAt,
           ackedAt: dto.lastExecution.ackedAt ?? null,
+          ackResult: dto.lastExecution.ackResult ?? null,
           lastError: dto.lastExecution.lastError,
         }
       : null,
@@ -235,6 +239,8 @@ export function mapScheduleListResponse(
       startAt: occ.startAt,
       endAt: occ.endAt,
       runStatus: occ.runStatus,
+      ackedAt: occ.ackedAt ?? null,
+      ackResult: occ.ackResult ?? null,
       event,
     })
   }

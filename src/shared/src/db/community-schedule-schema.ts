@@ -58,6 +58,7 @@ export const communityScheduleRun = sqliteTable(
     status: text("status").$type<ScheduleRunStatus>().notNull(),
     lastError: text("last_error"),
     ackedAtMs: integer("acked_at_ms"),
+    ackResult: text("ack_result"),
     createdAtMs: integer("created_at_ms").notNull(),
     updatedAtMs: integer("updated_at_ms").notNull(),
   },

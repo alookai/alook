@@ -385,6 +385,12 @@ async function dispatchSchedulePrivateInboxEvent(
   )
   if (!channelRef) return markBlocked("source_channel_unresolvable")
 
+  const parentEvent = await withD1Retry(
+    () => communitySchedule.getScheduleEventById(db, current.ownerUserId, current.eventId),
+    { route: "bot-private-inbox:schedule-event" },
+  )
+  const botHandle = `@${formatHandle(botCtx.name, botCtx.discriminator)}`
+
   const prompt = buildScheduleEventPrompt({
     eventId: current.eventId,
     title: current.titleSnapshot,
@@ -393,6 +399,8 @@ async function dispatchSchedulePrivateInboxEvent(
     channelRef,
     seq: msg.seq,
     channelType,
+    recurrence: parentEvent?.event.recurrence ?? null,
+    botHandle,
   })
 
   const push = await pushAgentEvent(botCtx.machineId, {
@@ -404,7 +412,7 @@ async function dispatchSchedulePrivateInboxEvent(
       reasoningEffort: botCtx.reasoningEffort ?? undefined,
       runtimeConfigRevision: botCtx.runtimeConfigRevision,
       agentName: botCtx.name,
-      agentHandle: `@${formatHandle(botCtx.name, botCtx.discriminator)}`,
+      agentHandle: botHandle,
     }),
     launchId: `schrun_${current.id}`,
     prompt,

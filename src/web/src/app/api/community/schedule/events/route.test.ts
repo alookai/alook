@@ -257,23 +257,43 @@ describe("schedule events API routes (D1 + DO sync-alarm + bot-only writes)", ()
         status: "completed",
         lastError: null,
         ackedAtMs,
+        ackResult: "Posted summary (#42)",
         createdAtMs: Date.parse("2026-11-26T01:00:00.000Z"),
         updatedAtMs: ackedAtMs,
       },
     })
+    const oversizedAck = await PATCH(
+      new NextRequest("http://localhost/api/community/schedule/events/sch_1", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ack: true, ackResult: "a".repeat(1025) }),
+      }),
+      { params: Promise.resolve({ id: "sch_1" }) },
+    )
+    expect(oversizedAck.status).toBe(400)
+
     const ackRes = await PATCH(
       new NextRequest("http://localhost/api/community/schedule/events/sch_1", {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ack: true }),
+        body: JSON.stringify({ ack: true, ackResult: "Posted summary (#42)" }),
       }),
       { params: Promise.resolve({ id: "sch_1" }) },
     )
     expect(ackRes.status).toBe(200)
-    const ackBody = (await ackRes.json()) as { event: { lastExecution: { status: string; ackedAt: string | null } } }
+    expect(mocks.updateScheduleEvent).toHaveBeenCalledWith(
+      expect.anything(),
+      "owner_1",
+      "sch_1",
+      expect.objectContaining({ ack: true, ackResult: "Posted summary (#42)" }),
+    )
+    const ackBody = (await ackRes.json()) as {
+      event: { lastExecution: { status: string; ackedAt: string | null; ackResult?: string | null } }
+    }
     expect(ackBody.event.lastExecution).toMatchObject({
       status: "completed",
       ackedAt: "2026-11-26T01:05:00.000Z",
+      ackResult: "Posted summary (#42)",
     })
     expect(mocks.wsDoFetch).toHaveBeenCalledWith(
       expect.anything(),

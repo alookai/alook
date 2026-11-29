@@ -1,5 +1,6 @@
 "use client"
 
+import type { CSSProperties } from "react"
 import { DM_SERVER, parseNameAndTag, parseRef } from "@alook/shared"
 import {
   Check,
@@ -7,15 +8,79 @@ import {
   TriangleAlertIcon,
 } from "@/components/icons/lucide"
 import { ChannelPill } from "@/components/community/messages/inline-marks"
+import { tagHue } from "@/lib/community/tag-color"
 import { cn } from "@/lib/utils"
 import type {
+  ScheduleOccurrenceItem,
   ScheduleOccurrenceRunStatus,
   ScheduleRecurrenceSummary,
   ScheduleSourceMessage,
 } from "./schedule-types"
+import styles from "./schedule.module.css"
 
 const PILL_BASE_CLASS =
   "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium leading-4 whitespace-nowrap"
+
+function scheduleBotHue(actorId: string): number {
+  return tagHue(actorId)
+}
+
+export function resolveOccurrenceAck(occurrence: ScheduleOccurrenceItem): {
+  ackResult: string | null
+  ackedAt: string | null
+  isFromThisOccurrence: boolean
+} {
+  const { event } = occurrence
+  if (occurrence.ackResult || occurrence.ackedAt) {
+    return {
+      ackResult: occurrence.ackResult ?? null,
+      ackedAt: occurrence.ackedAt ?? null,
+      isFromThisOccurrence: true,
+    }
+  }
+  const last = event.lastExecution
+  const matchesOccurrence = Boolean(
+    last
+    && (
+      (last.scheduledAt && last.scheduledAt === occurrence.startAt)
+      || (!event.recurrence.recurring && occurrence.runStatus === "completed")
+    ),
+  )
+  if (matchesOccurrence && last) {
+    return {
+      ackResult: last.ackResult ?? null,
+      ackedAt: last.ackedAt ?? null,
+      isFromThisOccurrence: true,
+    }
+  }
+  return { ackResult: null, ackedAt: null, isFromThisOccurrence: false }
+}
+
+export function ScheduleBotDot({
+  actorId,
+  size = "md",
+  className,
+}: {
+  actorId: string
+  size?: "sm" | "md"
+  className?: string
+}) {
+  const hue = scheduleBotHue(actorId)
+  return (
+    <span
+      aria-hidden
+      data-schedule-bot-dot=""
+      data-schedule-bot-hue={String(hue)}
+      style={{ "--schedule-bot-hue": hue } as CSSProperties}
+      className={cn(
+        "shrink-0 rounded-full",
+        size === "sm" ? "size-1.5" : "size-2",
+        styles.botDot,
+        className,
+      )}
+    />
+  )
+}
 
 export function ScheduleStatusDot({
   status,

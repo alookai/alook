@@ -1,9 +1,11 @@
 import type { Command } from "commander";
 import {
   isValidIanaTimeZone,
+  SCHEDULE_ACK_RESULT_MAX_BYTES,
   ScheduleCreateRequestSchema,
   ScheduleRecurrenceFreqSchema,
   ScheduleUpdateRequestSchema,
+  utf8ByteLength,
   type ScheduleEvent,
   type ScheduleOccurrence,
   type ScheduleRecurrence,
@@ -128,6 +130,7 @@ function presentScheduleEventForAgent(event: ScheduleEvent) {
             scheduledAt: toLocalISO(event.lastExecution.scheduledAt),
             status: event.lastExecution.status,
             ...(event.lastExecution.ackedAt ? { ackedAt: toLocalISO(event.lastExecution.ackedAt) } : {}),
+            ...(event.lastExecution.ackResult ? { ackResult: event.lastExecution.ackResult } : {}),
             ...(event.lastExecution.lastError ? { lastError: event.lastExecution.lastError } : {}),
             updatedAt: toLocalISO(event.lastExecution.updatedAt),
           },
@@ -144,6 +147,8 @@ function presentOccurrenceForAgent(occ: ScheduleOccurrence) {
     startAt: toLocalISO(occ.startAt),
     endAt: toLocalISO(occ.endAt),
     runStatus: occ.runStatus,
+    ...(occ.ackedAt ? { ackedAt: toLocalISO(occ.ackedAt) } : {}),
+    ...(occ.ackResult ? { ackResult: occ.ackResult } : {}),
   };
 }
 
@@ -253,7 +258,7 @@ export function registerScheduleCommands(
     .option("--until <iso>", "recurrence end timestamp (ISO-8601)")
     .option("--count <n>", "maximum total occurrences")
     .option("--message <ref>", "rebind to another accessible message ref")
-    .option("--ack", "mark the current scheduled execution as completed")
+    .option("--ack <result>", "mark the current scheduled execution as completed with a short result summary (<= 1 KiB UTF-8)")
     .exitOverride()
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command, id: string) {
@@ -269,12 +274,22 @@ export function registerScheduleCommands(
         until?: string;
         count?: string;
         message?: string;
-        ack?: boolean;
+        ack?: string;
       };
       const api = getApi();
       if (!api.scheduleUpdate) throw new Error("Schedule commands are unavailable");
       if (opts.tz !== undefined && !isValidIanaTimeZone(opts.tz.trim())) {
         throw new Error(`invalid IANA timezone: ${opts.tz}`);
+      }
+      let ackResult: string | undefined;
+      if (opts.ack !== undefined) {
+        ackResult = opts.ack.trim();
+        if (!ackResult) {
+          throw new Error("--ack requires a non-empty result summary (max 1024 UTF-8 bytes)");
+        }
+        if (utf8ByteLength(ackResult) > SCHEDULE_ACK_RESULT_MAX_BYTES) {
+          throw new Error(`--ack result summary must be at most ${SCHEDULE_ACK_RESULT_MAX_BYTES} UTF-8 bytes`);
+        }
       }
       const recurrence = parseRecurrenceOptions(opts);
       const patch = ScheduleUpdateRequestSchema.parse({
@@ -285,7 +300,7 @@ export function registerScheduleCommands(
         ...(opts.duration !== undefined ? { durationMinutes: parsePositiveIntOption(opts.duration, "--duration") } : {}),
         ...(recurrence !== undefined ? { recurrence } : {}),
         ...(opts.message !== undefined ? { sourceMessageRef: opts.message } : {}),
-        ...(opts.ack ? { ack: true as const } : {}),
+        ...(ackResult !== undefined ? { ack: true as const, ackResult } : {}),
       });
       if (Object.keys(patch).length === 0) {
         throw new Error("provide at least one field to update");

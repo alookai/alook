@@ -4619,6 +4619,7 @@
       "source": "src/web/src/components/community/schedule/schedule-status.tsx",
       "application": "Web",
       "candidates": [
+        "ScheduleBotDot",
         "ScheduleRecurrenceBadge",
         "ScheduleRunStatusBadge",
         "ScheduleSourceRefPill",

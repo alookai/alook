@@ -1,6 +1,6 @@
 "use client"
 
-import { TriangleAlertIcon } from "@/components/icons/lucide"
+import { Check, TriangleAlertIcon } from "@/components/icons/lucide"
 import { Avatar } from "@/components/community/avatar"
 import { AttachmentCard } from "@/components/community/messages/attachment-card"
 import { MessageAuthorLine } from "@/components/community/messages/message-author-line"
@@ -16,6 +16,8 @@ import { cn } from "@/lib/utils"
 import { ScheduleActorAvatar } from "./schedule-actor"
 import { formatTimeRange } from "./schedule-date"
 import {
+  resolveOccurrenceAck,
+  ScheduleBotDot,
   ScheduleRecurrenceBadge,
   ScheduleRunStatusBadge,
   ScheduleSourceRefPill,
@@ -221,6 +223,11 @@ export function ScheduleDetailSheet({
 }) {
   const event = occurrence?.event ?? null
   const runStatus = occurrence?.runStatus ?? event?.lastExecution?.status ?? null
+  const occurrenceAck = occurrence ? resolveOccurrenceAck(occurrence) : null
+  const showLastRunAckInline = Boolean(
+    event?.lastExecution?.ackResult
+    && !(occurrenceAck?.isFromThisOccurrence && occurrenceAck.ackResult),
+  )
   const scheduleSummary = event && occurrence
     ? `${formatDateOnly(occurrence.startAt)} · ${formatTimeRange(occurrence.startAt, occurrence.endAt)}${event.timeZone ? ` · ${event.timeZone}` : ""}`
     : undefined
@@ -256,12 +263,35 @@ export function ScheduleDetailSheet({
               </p>
             ) : null}
 
+            {occurrenceAck?.ackResult ? (
+              <div
+                data-schedule-ack-result="sheet"
+                className="flex flex-col gap-1.5 rounded-lg border border-border/60 bg-muted/45 px-3.5 py-2.5 dark:bg-white/5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                    <Check className="size-3.5 shrink-0 text-approval-pass" aria-hidden />
+                    <span>Result</span>
+                  </span>
+                  {occurrenceAck.ackedAt ? (
+                    <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                      {formatFullDateTime(occurrenceAck.ackedAt)}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="max-w-[65ch] text-sm leading-relaxed whitespace-pre-wrap wrap-break-word text-foreground/90">
+                  {occurrenceAck.ackResult}
+                </p>
+              </div>
+            ) : null}
+
             <dl className="grid grid-cols-1 gap-3 sm:grid-cols-[7.25rem_minmax(0,1fr)] sm:gap-x-4 sm:gap-y-3">
               <dt className="text-xs font-medium text-muted-foreground sm:pt-0.5">
                 Scheduled by
               </dt>
               <dd className="flex min-w-0 items-center gap-2">
                 <ScheduleActorAvatar actor={event.creator} size={20} />
+                <ScheduleBotDot actorId={event.creator.id} size="sm" />
                 <span className="truncate text-sm font-medium text-foreground">
                   {event.creator.name}
                 </span>
@@ -298,7 +328,7 @@ export function ScheduleDetailSheet({
                   <dt className="text-xs font-medium text-muted-foreground sm:pt-0.5">
                     Last run
                   </dt>
-                  <dd className="flex min-w-0 flex-col gap-1 text-xs">
+                  <dd className="flex min-w-0 flex-col gap-1.5 text-xs">
                     <div className="flex flex-wrap items-center gap-2">
                       {event.lastExecution.status !== runStatus ? (
                         <ScheduleRunStatusBadge status={event.lastExecution.status} />
@@ -316,6 +346,14 @@ export function ScheduleDetailSheet({
                     {event.lastExecution.ackedAt ? (
                       <p className="text-muted-foreground">
                         Acknowledged by bot at {formatFullDateTime(event.lastExecution.ackedAt)}.
+                      </p>
+                    ) : null}
+                    {showLastRunAckInline && event.lastExecution.ackResult ? (
+                      <p
+                        data-schedule-ack-result="last-run"
+                        className="rounded-md border border-border/55 bg-muted/40 px-2.5 py-1.5 leading-relaxed whitespace-pre-wrap wrap-break-word text-foreground/85 dark:bg-white/5"
+                      >
+                        {event.lastExecution.ackResult}
                       </p>
                     ) : null}
                     {event.lastExecution.lastError ? (

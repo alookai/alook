@@ -13,8 +13,8 @@ import {
   type ScheduleEvent,
   type ScheduleLastExecution,
   type ScheduleOccurrence,
+  type ScheduleOccurrenceRunMeta,
   type ScheduleRecurrence,
-  type ScheduleRunStatus,
   type ScheduleSourceMessage,
   type StoredScheduleEvent,
   type StoredScheduleRun,
@@ -129,6 +129,7 @@ function toLastExecution(run: StoredScheduleRun | null | undefined): ScheduleLas
     status: run.status,
     lastError: run.lastError,
     ackedAt: run.ackedAtMs !== null ? new Date(run.ackedAtMs).toISOString() : null,
+    ackResult: run.ackResult ?? null,
     updatedAt: new Date(run.updatedAtMs).toISOString(),
   }
 }
@@ -290,9 +291,13 @@ export function buildScheduleOccurrences(
   const all: ScheduleOccurrence[] = []
   for (const event of storedEvents) {
     const runs = runsByEvent[event.id] ?? []
-    const statusMap = new Map<number, ScheduleRunStatus>()
+    const runMap = new Map<number, ScheduleOccurrenceRunMeta>()
     for (const run of runs) {
-      statusMap.set(run.scheduledAtMs, run.status)
+      runMap.set(run.scheduledAtMs, {
+        status: run.status,
+        ackedAtMs: run.ackedAtMs,
+        ackResult: run.ackResult,
+      })
     }
     const expanded = expandScheduleOccurrences(
       {
@@ -304,7 +309,7 @@ export function buildScheduleOccurrences(
       },
       fromMs,
       toMs,
-      statusMap,
+      runMap,
     )
     all.push(...expanded)
   }
