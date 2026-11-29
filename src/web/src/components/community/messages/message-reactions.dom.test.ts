@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import React from "react"
-import { act, fireEvent, render, type RenderResult } from "@/test/react-dom-harness"
+import { act, fireEvent, type RenderResult } from "@/test/react-dom-harness"
+import { renderCommunity as render } from "@/test/community-owner-harness"
 
 const defaultActors = [
   { userId: "user_1", profile: { id: "user_1", name: "Alice", discriminator: "0001", avatar: "A", avatarVersion: 0 } },
@@ -45,7 +46,8 @@ vi.mock("@/components/ui/dialog", () => ({
   }, children),
   DialogHeader: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children),
   DialogTitle: ({ children, ...props }: { children: React.ReactNode }) => React.createElement("h2", props, children),
-  DialogDescription: ({ children, ...props }: { children: React.ReactNode }) => React.createElement("p", props, children),
+  DialogDescription: ({ children, render: renderProp, ...props }: { children: React.ReactNode; render?: React.ReactElement }) =>
+    React.createElement(renderProp ? "div" : "p", props, children),
 }))
 vi.mock("@/components/ui/tabs", () => ({
   Tabs: ({ children, value }: { children: React.ReactNode; value: string }) =>
@@ -162,17 +164,68 @@ describe("MessageReactions", () => {
     openDetails(renderer, "👍")
     const rail = byTestId(renderer, tid.reactionScroller("message_1"))
     expect(rail.getAttribute("aria-label")).toBe("Reaction types")
-    expect(byTestId(renderer, tid.reactionTab("👍"))).toBeInTheDocument()
+    expect(rail.className).not.toContain("bg-transparent!")
+    expect(rail.className).not.toContain("scroll-fade-x")
+    expect(rail.className).not.toContain("h-11!")
+    const tab = byTestId(renderer, tid.reactionTab("👍"))
+    expect(tab).toBeInTheDocument()
+    expect(tab.className).not.toContain("h-11!")
+    expect(tab.className).not.toContain("data-active:bg-accent!")
   })
 
-  it("uses the message author and one-line message preview as its header", () => {
+  it("uses the message author and renders the message body in its header", () => {
     vi.useFakeTimers()
     const { renderer } = renderReactions()
     openDetails(renderer, "👍")
     const title = renderer.container.querySelector("h2")!
     const description = renderer.container.querySelector("p")!
+    const renderedBody = renderer.container.querySelector("[data-community-message-body]")!
     expect(title.textContent).toBe("Alice")
     expect(description.textContent).toBe("A deliberately long message preview")
+    expect(renderedBody.textContent).toContain("A deliberately long message preview")
+  })
+
+  it("renders rich markdown and inline code instead of raw plain text in the dialog header", () => {
+    vi.useFakeTimers()
+    const view = render(React.createElement(MessageReactions, {
+      messageId: "message_1",
+      authorName: "Gus",
+      messagePreview: "Consolidate **shared** `Tabs` for @Claudette#5211",
+      reactions,
+      hoverCapable: false,
+      tooltipActive: false,
+    }))
+    openDetails(view, "👍")
+    const renderedBody = view.container.querySelector("[data-community-message-body]")!
+    expect(renderedBody).toBeInTheDocument()
+    expect(renderedBody.querySelector('[data-streamdown="strong"]')?.textContent).toBe("shared")
+    expect(renderedBody.querySelector("code")?.textContent).toBe("Tabs")
+  })
+
+  it("renders attachments without placeholder body text for attachment-only messages", () => {
+    vi.useFakeTimers()
+    const view = render(React.createElement(MessageReactions, {
+      messageId: "message_1",
+      authorName: "Gus",
+      messagePreview: "",
+      attachments: [
+        {
+          id: "att_1",
+          kind: "file",
+          name: "spec.md",
+          url: "https://example.com/spec.md",
+          size: 2048,
+          mimeType: "text/markdown",
+        },
+      ],
+      reactions,
+      hoverCapable: false,
+      tooltipActive: false,
+    }))
+    openDetails(view, "👍")
+    const preview = view.container.querySelector("[data-reaction-message-preview]")!
+    expect(preview.textContent).toContain("spec.md")
+    expect(preview.querySelector("[data-community-message-body]")).toBeNull()
   })
 
   it("uses the shared 32px identity row for authorized reactors", () => {

@@ -811,6 +811,7 @@
         "FeatureMessages",
         "FixtureOwner",
         "Fixtures",
+        "ReactionDetailsLauncher",
         "Specimen"
       ],
       "kind": "composition",

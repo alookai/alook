@@ -16,9 +16,14 @@ import {
 } from "@/components/ui/dialog"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Separator } from "@/components/ui/separator"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { avatarInitial } from "@/lib/community/avatar"
 import { displayName } from "@/lib/community/display-name"
-import type { Reaction } from "@/lib/community/models/message"
+import { formatMessageTime } from "@/lib/community/format-time"
+import { selectHtmlPreviews } from "@/lib/community/html-preview-markdown"
+import type { Attachment, Reaction } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import {
   type ReactionDetailsProfile,
@@ -28,12 +33,18 @@ import { COMMUNITY_VIRTUALIZER_REACT_OPTIONS, measureCommunityVirtualizerElement
 import {
   useHorizontalOverflowRail,
 } from "@/components/horizontal-overflow-rail"
+import { Avatar } from "../avatar"
 import { MemberIdentityRow } from "../members/member-identity-row"
+import type { OpenProfile } from "../social/profile-types"
+import { AttachmentCard } from "./attachment-card"
+import { MessageBody } from "./message-body"
+import { MessageImageAttachment } from "./message-image-attachment"
+import type { MessagePerspective } from "./message-presentation-types"
 
 const HOLD_MS = 450
 const MOVE_TOLERANCE_PX = 10
 const MAX_REACTION_TOOLTIP_NAMES = 10
-const REACTION_ROW_ESTIMATE_PX = 48
+const REACTION_ROW_ESTIMATE_PX = 44
 
 function formatReactionTooltipNames(
   reaction: Pick<Reaction, "count" | "userIds">,
@@ -80,7 +91,7 @@ const ReactionMemberRow = memo(function ReactionMemberRow({
     <li
       data-testid={tid.reactionMember(userId)}
       style={style}
-      className="flex min-h-11 items-center gap-3 rounded-lg px-2 py-2"
+      className="flex min-h-11 items-center gap-3 py-1.5"
     >
       <MemberIdentityRow
         name={name}
@@ -211,19 +222,31 @@ function ReactionChip({
   )
 }
 
-function ReactionDetailsDialog({
+export function ReactionDetailsDialog({
   open,
   messageId,
+  authorId,
   authorName,
+  authorAvatar,
+  createdAt,
   messagePreview,
+  attachments,
+  onOpenProfile,
+  perspective = "neutral",
   reactions,
   selectedEmoji,
   onSelectedEmojiChange,
 }: {
   open: boolean
   messageId: string
+  authorId?: string
   authorName: string
+  authorAvatar?: string
+  createdAt?: string
   messagePreview: string
+  attachments?: readonly Attachment[]
+  onOpenProfile?: OpenProfile
+  perspective?: MessagePerspective
   reactions: readonly Reaction[]
   selectedEmoji: string | null
   onSelectedEmojiChange: (emoji: string) => void
@@ -238,6 +261,16 @@ function ReactionDetailsDialog({
   const actors = useMemo(
     () => new Map(details.data?.actors.map((actor) => [actor.userId, actor])),
     [details.data?.actors],
+  )
+  const hasVisibleContent = messagePreview.trim().length > 0
+  const visibleContent = hasVisibleContent ? messagePreview : ""
+  const htmlPreviews = useMemo(
+    () => selectHtmlPreviews(visibleContent, attachments),
+    [visibleContent, attachments],
+  )
+  const visibleAttachments = useMemo(
+    () => (attachments ?? []).filter((attachment) => !(attachment.id && htmlPreviews.has(attachment.id))),
+    [attachments, htmlPreviews],
   )
   const listViewportRef = useRef<HTMLDivElement>(null)
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
@@ -266,47 +299,111 @@ function ReactionDetailsDialog({
     <DialogContent
       data-testid={tid.reactionDialog(messageId)}
       finalFocus={false}
-      className="flex max-h-[calc(100%-2rem)] flex-col gap-3 overflow-hidden transition-none sm:max-w-sm **:data-[slot=dialog-close]:size-11 **:data-[slot=dialog-close]:transition-none sm:**:data-[slot=dialog-close]:size-7"
+      className="flex max-h-[calc(100%-2rem)] flex-col gap-3 overflow-hidden transition-none sm:max-w-sm **:data-[slot=dialog-close]:transition-none"
     >
-      <DialogHeader className="min-w-0 shrink-0">
-        <DialogTitle className="truncate pr-8">{authorName}</DialogTitle>
-        <DialogDescription className="truncate" title={messagePreview}>{messagePreview}</DialogDescription>
+      <DialogHeader className="min-w-0 shrink-0 gap-0 text-left">
+        <div
+          data-reaction-message-preview=""
+          className="flex min-w-0 items-start gap-3"
+        >
+          <div className="shrink-0 pt-0.5">
+            <Avatar
+              label={authorAvatar ?? avatarInitial(authorName)}
+              seed={authorId}
+              size={32}
+              ringColor="var(--popover)"
+            />
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <div className="flex min-w-0 items-baseline gap-2 pr-10">
+              <DialogTitle className="truncate text-sm leading-5 font-semibold">
+                {authorName}
+              </DialogTitle>
+              {createdAt ? (
+                <time
+                  dateTime={createdAt}
+                  className="shrink-0 whitespace-nowrap text-xs text-muted-foreground"
+                  suppressHydrationWarning
+                >
+                  {formatMessageTime(createdAt)}
+                </time>
+              ) : null}
+            </div>
+            <DialogDescription render={<div />} className="min-w-0 text-foreground">
+              <ScrollArea
+                className="flex max-h-40 flex-col"
+                viewportClassName="max-h-40 overscroll-contain"
+                contentClassName="flex flex-col gap-2"
+              >
+                {hasVisibleContent ? (
+                  <MessageBody
+                    text={visibleContent}
+                    attachments={attachments}
+                    onOpenProfile={onOpenProfile}
+                    perspective={perspective}
+                  />
+                ) : visibleAttachments.length === 0 ? (
+                  <p className="text-sm italic text-muted-foreground">Message</p>
+                ) : null}
+                {visibleAttachments.length > 0 ? (
+                  <div className="flex flex-col gap-2">
+                    {visibleAttachments.map((attachment, index) => (
+                      attachment.kind === "image" ? (
+                        <MessageImageAttachment
+                          key={`${messageId}:${index}`}
+                          testId={`${tid.reactionDialog(messageId)}-image-${index}`}
+                          attachment={attachment}
+                          contextMenuDisabled
+                        />
+                      ) : (
+                        <AttachmentCard
+                          key={`${messageId}:${index}`}
+                          attachment={attachment}
+                          contextMenuDisabled
+                        />
+                      )
+                    ))}
+                  </div>
+                ) : null}
+              </ScrollArea>
+            </DialogDescription>
+          </div>
+        </div>
       </DialogHeader>
+
+      <Separator className="shrink-0" />
 
       {reactions.length > 0 && selectedEmoji && (
         <Tabs className="shrink-0" value={selectedEmoji} onValueChange={onSelectedEmojiChange}>
-          <div className="relative min-w-0">
-            <TabsList
-              ref={reactionScrollerRef}
-              variant="line"
-              data-testid={tid.reactionScroller(messageId)}
-              aria-label="Reaction types"
-              onKeyDown={onReactionRailKeyDown}
-              className="h-11! min-h-11 w-full max-w-full flex-nowrap gap-1 overflow-x-auto overflow-y-hidden rounded-none bg-transparent! px-4! py-0! overscroll-x-contain scroll-fade-x scroll-fade-4 scroll-px-4 scrollbar-none"
-            >
-              {reactions.map((reaction) => (
-                <TabsTrigger
-                  key={reaction.emoji}
-                  ref={selectedEmoji === reaction.emoji ? selectedReactionRef : undefined}
-                  value={reaction.emoji}
-                  id={tid.reactionTab(reaction.emoji)}
-                  data-testid={tid.reactionTab(reaction.emoji)}
-                  aria-label={`${reaction.emoji}, ${reaction.count}`}
-                  aria-controls={`${tid.reactionDialog(messageId)}-panel`}
-                  className="h-11! min-h-11 min-w-11 data-active:bg-accent! data-active:text-foreground! after:hidden focus-visible:ring-inset focus-visible:-outline-offset-1"
-                >
-                  <span aria-hidden="true">{reaction.emoji}</span>
-                  <span>{reaction.count}</span>
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </div>
+          <TabsList
+            ref={reactionScrollerRef}
+            data-testid={tid.reactionScroller(messageId)}
+            aria-label="Reaction types"
+            onKeyDown={onReactionRailKeyDown}
+            className="w-fit max-w-full flex-nowrap overflow-x-auto overflow-y-hidden overscroll-x-contain scrollbar-none"
+          >
+            {reactions.map((reaction) => (
+              <TabsTrigger
+                key={reaction.emoji}
+                ref={selectedEmoji === reaction.emoji ? selectedReactionRef : undefined}
+                value={reaction.emoji}
+                id={tid.reactionTab(reaction.emoji)}
+                data-testid={tid.reactionTab(reaction.emoji)}
+                aria-label={`${reaction.emoji}, ${reaction.count}`}
+                aria-controls={`${tid.reactionDialog(messageId)}-panel`}
+                className="gap-1.5"
+              >
+                <span aria-hidden="true" className="text-sm leading-none">{reaction.emoji}</span>
+                <span className="text-xs font-semibold tabular-nums leading-none">{reaction.count}</span>
+              </TabsTrigger>
+            ))}
+          </TabsList>
         </Tabs>
       )}
 
       <ScrollArea
         viewportRef={listViewportRef}
-        className="flex min-h-28 flex-auto flex-col"
+        className="flex min-h-20 max-h-80 flex-auto flex-col"
         viewportClassName="min-h-0 flex-1"
         contentClassName="min-h-full"
         viewportProps={{
@@ -317,8 +414,8 @@ function ReactionDetailsDialog({
         }}
       >
         {details.isLoading ? (
-          <div className="space-y-2 py-2" aria-label="Loading reactions">
-            {[0, 1, 2].map((index) => <div key={index} className="h-11 animate-pulse rounded-lg bg-muted" />)}
+          <div className="space-y-2 py-1" aria-label="Loading reactions" role="status">
+            {[0, 1, 2].map((index) => <Skeleton key={index} className="h-11 w-full rounded-lg" />)}
           </div>
         ) : reactorIds.length > 0 ? (
           <ul
@@ -370,8 +467,14 @@ export function restoreReactionFocus(
 
 export function MessageReactions({
   messageId,
+  authorId,
   authorName,
+  authorAvatar,
+  createdAt,
   messagePreview,
+  attachments,
+  onOpenProfile,
+  perspective,
   reactions,
   hoverCapable,
   tooltipActive,
@@ -380,8 +483,14 @@ export function MessageReactions({
   trailingControl,
 }: {
   messageId: string
+  authorId?: string
   authorName: string
+  authorAvatar?: string
+  createdAt?: string
   messagePreview: string
+  attachments?: readonly Attachment[]
+  onOpenProfile?: OpenProfile
+  perspective?: MessagePerspective
   reactions: readonly Reaction[]
   hoverCapable: boolean
   tooltipActive: boolean
@@ -451,8 +560,14 @@ export function MessageReactions({
           <ReactionDetailsDialog
             open={open}
             messageId={messageId}
+            authorId={authorId}
             authorName={authorName}
-            messagePreview={messagePreview || "Message"}
+            authorAvatar={authorAvatar}
+            createdAt={createdAt}
+            messagePreview={messagePreview}
+            attachments={attachments}
+            onOpenProfile={onOpenProfile}
+            perspective={perspective}
             reactions={reactions}
             selectedEmoji={selectedEmoji}
             onSelectedEmojiChange={setSelectedEmoji}

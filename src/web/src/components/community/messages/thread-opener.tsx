@@ -186,8 +186,14 @@ export function ThreadOpener({
             <div>
               <MessageReactions
                 messageId={msg.id}
+                authorId={msg.authorId}
                 authorName={authorName}
+                authorAvatar={avatarLabel}
+                createdAt={msg.createdAt}
                 messagePreview={visibleContent}
+                attachments={msg.attachments}
+                onOpenProfile={onOpenProfile}
+                perspective={msg.authorId === viewerUserId ? "sender" : "recipient"}
                 reactions={msg.reactions}
                 hoverCapable={hoverCapable}
                 tooltipActive

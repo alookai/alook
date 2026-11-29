@@ -2,7 +2,10 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query"
+import { communityKeys } from "@/lib/query-keys"
+import { Dialog } from "@/components/ui/dialog"
+import { ReactionDetailsDialog } from "@/components/community/messages/message-reactions"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
@@ -127,6 +130,67 @@ const TOASTS = [
   { type: "error", title: "Couldn't send", description: "Check your connection and try again." },
 ] as const
 
+const REACTION_DIALOG_MSG_ID = "brand-msg-reactions"
+const REACTION_DIALOG_ITEMS: NonNullable<Msg["reactions"]> = [
+  { emoji: "👍", count: 4, me: true, userIds: ["demo-claudette", "demo-alli", "demo-cecilia", "demo-gus"] },
+  { emoji: "🎨", count: 2, me: false, userIds: ["demo-alli", "demo-gus"] },
+]
+
+function ReactionDetailsLauncher() {
+  const client = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const [mounted, setMounted] = useState(false)
+  const [emoji, setEmoji] = useState<string>("👍")
+  return (
+    <>
+      <Button
+        variant="outline"
+        onClick={() => {
+          client.setQueryData(
+            communityKeys.reactionDetails(REACTION_DIALOG_MSG_ID),
+            {
+              messageId: REACTION_DIALOG_MSG_ID,
+              scope: { kind: "server", serverId: "demo-studio", channelId: "demo-general" },
+              actors: ["demo-claudette", "demo-alli", "demo-cecilia", "demo-gus"].map((userId) => ({
+                userId,
+                profilePresent: true,
+              })),
+              observed: true,
+            },
+            { updatedAt: Date.now() + 365 * 864e5 },
+          )
+          setMounted(true)
+          setOpen(true)
+        }}
+      >
+        Open Reaction details
+      </Button>
+      <Dialog
+        open={open}
+        onOpenChange={setOpen}
+        onOpenChangeComplete={(nextOpen) => {
+          if (!nextOpen) setMounted(false)
+        }}
+      >
+        {(open || mounted) ? (
+          <ReactionDetailsDialog
+            open={open}
+            messageId={REACTION_DIALOG_MSG_ID}
+            authorId="demo-gus"
+            authorName="Gus"
+            authorAvatar={LANDING_HUMAN_AVATARS.gus}
+            createdAt="2026-10-21T14:15:00.000Z"
+            messagePreview="Treat every new feature as a chance to **consolidate** existing UI — @Claudette#5211 please double-check `Tabs` and shared primitives before we merge."
+            reactions={REACTION_DIALOG_ITEMS}
+            selectedEmoji={emoji}
+            onSelectedEmojiChange={setEmoji}
+          />
+        ) : null}
+      </Dialog>
+    </>
+  )
+}
+
 export function AppComponents() {
   const [server, setServer] = useState(DEMO_SERVERS[0]?.id ?? "")
   const [channel, setChannel] = useState("demo-general")
@@ -240,7 +304,10 @@ export function AppComponents() {
         <Specimen label="Machines and dialogs" note="Online, offline, create channel" className={s.specMachines}>
           <div className={s.machinesHost}>
             {mounted && MACHINES.map((m) => <MachineCard key={m.id} machine={m} onDelete={() => {}} onReconnect={() => {}} />)}
-            <Button variant="outline" onClick={() => setChannelOpen(true)}>Open Create channel</Button>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <Button variant="outline" onClick={() => setChannelOpen(true)}>Open Create channel</Button>
+              <ReactionDetailsLauncher />
+            </div>
             {channelOpen ? <CreateChannelDialog category="Product" onClose={() => setChannelOpen(false)} onCreate={() => {}} /> : null}
           </div>
         </Specimen>
