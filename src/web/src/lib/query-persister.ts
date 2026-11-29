@@ -43,11 +43,42 @@ export { PERSIST_VERSION, PERSIST_BUSTER, PERSIST_CACHE_PREFIX, PERSIST_ACCOUNT_
 const IDB_PREFIX = PERSIST_CACHE_PREFIX
 
 export const PERSIST_MAX_AGE_MS = 24 * 60 * 60 * 1000
+export const PERSIST_THROTTLE_MS = 2_500
 
 export const MAX_PERSISTED_MESSAGE_SCOPES = 20
 export const MAX_PERSISTED_MESSAGES_PER_SCOPE = 50
 export const MAX_PERSISTED_UNREFERENCED_PROFILES = 64
 const MAX_PERSISTED_ATTENTION_ITEMS = 200
+
+const validatedCollectionSnapshots = new WeakMap<
+  readonly unknown[],
+  Map<CommunityCollectionName, { length: number; data: unknown[] | null }>
+>()
+
+function parsePersistedCommunityCollection(
+  collectionName: CommunityCollectionName,
+  raw: unknown,
+): unknown[] | undefined {
+  const schema = communityCollectionSchemas[collectionName]
+  if (!schema) return undefined
+  if (Array.isArray(raw)) {
+    let byCollection = validatedCollectionSnapshots.get(raw)
+    const cached = byCollection?.get(collectionName)
+    if (cached && cached.length === raw.length) {
+      return cached.data ?? undefined
+    }
+    const parsed = schema.array().safeParse(raw)
+    const data = parsed.success ? parsed.data : null
+    if (!byCollection) {
+      byCollection = new Map()
+      validatedCollectionSnapshots.set(raw, byCollection)
+    }
+    byCollection.set(collectionName, { length: raw.length, data })
+    return data ?? undefined
+  }
+  const parsed = schema.array().safeParse(raw)
+  return parsed.success ? parsed.data : undefined
+}
 
 function isCommunityDbCollectionKey(queryKey: readonly unknown[]): boolean {
   return (
@@ -115,11 +146,9 @@ export function readCommunityRestoredCollections(snapshot: PersistedClient | und
   for (const query of snapshot.clientState.queries) {
     if (!isCommunityDbCollectionKey(query.queryKey) || query.queryKey[2] !== userId) continue
     const name = query.queryKey[3] as CommunityCollectionName
-    const schema = communityCollectionSchemas[name]
-    if (!schema) continue
-    const parsed = schema.array().safeParse(query.state.data)
-    if (!parsed.success) continue
-    Object.assign(collections, { [name]: { rows: parsed.data, updatedAt: query.state.dataUpdatedAt } })
+    const parsed = parsePersistedCommunityCollection(name, query.state.data)
+    if (!parsed) continue
+    Object.assign(collections, { [name]: { rows: parsed, updatedAt: query.state.dataUpdatedAt } })
   }
   const rows = { channels: collections.channels?.rows, servers: collections.servers?.rows,
     channelMemberships: collections.channelMemberships?.rows, messages: collections.messages?.rows, profiles: collections.profiles?.rows }
@@ -173,11 +202,9 @@ function scrubDehydratedClient(
     if (isCommunityDbCollectionKey(q.queryKey)) {
       if (!userId || q.queryKey[2] !== userId) continue
       const collectionName = q.queryKey[3] as CommunityCollectionName
-      const schema = communityCollectionSchemas[collectionName]
-      if (!schema) continue
-      const parsed = schema.array().safeParse(q.state.data)
-      if (!parsed.success) continue
-      canonical.set(collectionName, parsed.data)
+      const parsed = parsePersistedCommunityCollection(collectionName, q.state.data)
+      if (!parsed) continue
+      canonical.set(collectionName, parsed)
       continue
     }
   }
@@ -485,7 +512,7 @@ function publishCacheInvalidation() {
   cacheInvalidation.setState((version) => version + 1)
   try { if (typeof localStorage !== "undefined") localStorage.setItem(CACHE_INVALIDATION_STORAGE_KEY, crypto.randomUUID()) } catch {}
 }
-export type QualifiedPersister = Persister & { stopPersisting: () => void; rememberAccountIdentity: (identity: PersistedAccountIdentity, assertCurrent: () => void) => Promise<void>; isCurrent: () => Promise<boolean>; retireAccount: () => Promise<void>; retireChannels: (ids: Iterable<string>, deleted?: boolean) => Promise<void>; retireAuxiliaryScopes: (scopes: Iterable<AuxiliaryWindowScope>) => Promise<void>; captureAuxiliaryReadEpoch: () => Promise<string | undefined> }
+export type QualifiedPersister = Persister & { stopPersisting: () => void; flushPendingPersist?: () => Promise<void>; rememberAccountIdentity: (identity: PersistedAccountIdentity, assertCurrent: () => void) => Promise<void>; isCurrent: () => Promise<boolean>; retireAccount: () => Promise<void>; retireChannels: (ids: Iterable<string>, deleted?: boolean) => Promise<void>; retireAuxiliaryScopes: (scopes: Iterable<AuxiliaryWindowScope>) => Promise<void>; captureAuxiliaryReadEpoch: () => Promise<string | undefined> }
 function isPersistedCacheBlobKey(key: IDBValidKey): key is string {
   return isVideoPreviewCacheKey(key)
     || isHtmlPreviewHeightCacheKey(key)
@@ -620,7 +647,11 @@ function boundDomainWindows(payloads: Array<{ domain: DisplayDomain; snapshot: P
 }
 
 /** Native TanStack persister, qualified against durable device/account epochs. */
-export function createIdbPersister(userId: string | null, domain: DisplayDomain = "community"): QualifiedPersister {
+export function createIdbPersister(
+  userId: string | null,
+  domain: DisplayDomain = "community",
+  options?: { throttleTime?: number },
+): QualifiedPersister {
   const key = blobKeyFor(userId, domain)
   let persisting = true
   let initialSnapshot: { raw: string; decoded: NonNullable<ReturnType<typeof decodeDiskSnapshot>> } | undefined
@@ -630,38 +661,47 @@ export function createIdbPersister(userId: string | null, domain: DisplayDomain 
   // An unavailable IDB must also fail restore through the provider's onError;
   // attach a handler immediately so qualification cannot reject unobserved.
   void eligibility.catch(() => undefined)
-  const pendingClients = new Map<string, PersistedClient>()
+  const pendingClients = new Map<string, { client: PersistedClient; version: number }>()
+  const clientVersions = new WeakMap<PersistedClient, number>()
   let pendingClientCounter = 0
+  let queuedVersion = 0
+  let completedVersion = 0
+  let activeSerializeVersion: number | undefined
+  let queuedClient: { version: number; client: PersistedClient } | undefined
+  const writeSnapshot = (rawClient: PersistedClient, version: number) => withEligiblePersister(
+    key, userId, eligibility, "readwrite", undefined, async (store, current, expected) => {
+      if (!persisting || version <= completedVersion) return
+      const { device, account } = await eligibility
+      const prior = decodeDiskSnapshot(await promisifyRequest<unknown>(store.get(key)))
+      const reference = prior && prior.ownerEpochs.device === device && prior.ownerEpochs.account === account && prior.snapshot.buster === PERSIST_BUSTER
+        && Date.now() - prior.snapshot.timestamp <= PERSIST_MAX_AGE_MS
+        ? { snapshot: prior.snapshot, changed: new Set(changedChannelFences(current, prior.fences).keys()) } : undefined
+      const snapshot = scrubDehydratedClient(rawClient, userId, changedChannelFences(current, expected), reference, domain)
+      const peerDomain: DisplayDomain = domain === "community" ? "application" : "community"
+      const peerKey = blobKeyFor(userId, peerDomain)
+      const [peerRaw, peerScope] = await Promise.all([promisifyRequest<unknown>(store.get(peerKey)), promisifyRequest<unknown>(store.get(scopeEpochKey(peerKey)))])
+      const peer = decodeDiskSnapshot(peerRaw)
+      const qualifiedPeer = peer && communityScopeEpoch(peerScope) && peer.ownerEpochs.device === device && peer.ownerEpochs.account === account
+        && peer.snapshot.timestamp > 0 && Date.now() - peer.snapshot.timestamp <= PERSIST_MAX_AGE_MS ? peer : undefined
+      const [bounded, boundedPeer] = boundDomainWindows([{ domain, snapshot }, ...(qualifiedPeer ? [{ domain: peerDomain, snapshot: qualifiedPeer.snapshot }] : [])])
+      if (persisting && version > completedVersion) {
+        completedVersion = version
+        store.put(JSON.stringify({ ...bounded, version: PERSIST_VERSION, ownerEpochs: { device, account }, channelFences: [...current] }), key)
+        if (qualifiedPeer && boundedPeer && boundedPeer.clientState.queries.length !== qualifiedPeer.snapshot.clientState.queries.length)
+          store.put(JSON.stringify({ ...boundedPeer, version: PERSIST_VERSION, ownerEpochs: qualifiedPeer.ownerEpochs, channelFences: [...qualifiedPeer.fences] }), peerKey)
+      }
+    },
+  )
   const writer = createAsyncStoragePersister({
     storage: {
       getItem: (get<string>).bind(undefined, key, cacheStore),
       setItem: (_k: string, value: string) => {
-        const directClient = pendingClients.get(value)
-        if (directClient !== undefined) pendingClients.delete(value)
-        return withEligiblePersister(
-          key, userId, eligibility, "readwrite", undefined, async (store, current, expected) => {
-            if (!persisting) return
-            const { device, account } = await eligibility
-            const prior = decodeDiskSnapshot(await promisifyRequest<unknown>(store.get(key)))
-            const reference = prior && prior.ownerEpochs.device === device && prior.ownerEpochs.account === account && prior.snapshot.buster === PERSIST_BUSTER
-              && Date.now() - prior.snapshot.timestamp <= PERSIST_MAX_AGE_MS
-              ? { snapshot: prior.snapshot, changed: new Set(changedChannelFences(current, prior.fences).keys()) } : undefined
-            const rawClient = directClient ?? (JSON.parse(value) as PersistedClient)
-            const snapshot = scrubDehydratedClient(rawClient, userId, changedChannelFences(current, expected), reference, domain)
-            const peerDomain: DisplayDomain = domain === "community" ? "application" : "community"
-            const peerKey = blobKeyFor(userId, peerDomain)
-            const [peerRaw, peerScope] = await Promise.all([promisifyRequest<unknown>(store.get(peerKey)), promisifyRequest<unknown>(store.get(scopeEpochKey(peerKey)))])
-            const peer = decodeDiskSnapshot(peerRaw)
-            const qualifiedPeer = peer && communityScopeEpoch(peerScope) && peer.ownerEpochs.device === device && peer.ownerEpochs.account === account
-              && peer.snapshot.timestamp > 0 && Date.now() - peer.snapshot.timestamp <= PERSIST_MAX_AGE_MS ? peer : undefined
-            const [bounded, boundedPeer] = boundDomainWindows([{ domain, snapshot }, ...(qualifiedPeer ? [{ domain: peerDomain, snapshot: qualifiedPeer.snapshot }] : [])])
-            if (persisting) {
-              store.put(JSON.stringify({ ...bounded, version: PERSIST_VERSION, ownerEpochs: { device, account }, channelFences: [...current] }), key)
-              if (qualifiedPeer && boundedPeer && boundedPeer.clientState.queries.length !== qualifiedPeer.snapshot.clientState.queries.length)
-                store.put(JSON.stringify({ ...boundedPeer, version: PERSIST_VERSION, ownerEpochs: qualifiedPeer.ownerEpochs, channelFences: [...qualifiedPeer.fences] }), peerKey)
-            }
-          },
-        )
+        const pending = pendingClients.get(value)
+        if (pending !== undefined) pendingClients.delete(value)
+        const rawClient = pending?.client ?? (JSON.parse(value) as PersistedClient)
+        const version = pending?.version ?? activeSerializeVersion ?? ++queuedVersion
+        activeSerializeVersion = undefined
+        return writeSnapshot(rawClient, version)
       },
       // Expiry/buster removal removes only this payload. It does not retire
       // the owner, so its subsequent fresh network results can persist.
@@ -670,15 +710,27 @@ export function createIdbPersister(userId: string | null, domain: DisplayDomain 
       ),
     },
     key: "alook-query-cache",
+    ...(options?.throttleTime !== undefined ? { throttleTime: options.throttleTime } : {}),
     serialize: (client) => {
-      if (domain === "application") return JSON.stringify(client)
+      const version = clientVersions.get(client) ?? ++queuedVersion
+      if (domain === "application") {
+        activeSerializeVersion = version
+        return JSON.stringify(client)
+      }
       const token = `__pending_client__:${++pendingClientCounter}`
-      pendingClients.set(token, client)
+      pendingClients.set(token, { client, version })
       return token
     },
   })
   const persister: Persister = {
-    persistClient: (client) => { if (!persisting) return; discardInitialSnapshot(); return writer.persistClient(client) },
+    persistClient: (client) => {
+      if (!persisting) return
+      discardInitialSnapshot()
+      const version = ++queuedVersion
+      clientVersions.set(client, version)
+      queuedClient = { version, client }
+      return writer.persistClient(client)
+    },
     restoreClient: async () => {
       try {
         const input = await withEligiblePersister(key, userId, eligibility, "readwrite", undefined, async (store, current) => {
@@ -701,7 +753,17 @@ export function createIdbPersister(userId: string | null, domain: DisplayDomain 
     removeClient: () => { if (!persisting) return; discardInitialSnapshot(); return writer.removeClient() },
   }
   return Object.assign(persister, {
-    stopPersisting: () => { persisting = false },
+    stopPersisting: () => {
+      persisting = false
+      queuedClient = undefined
+      pendingClients.clear()
+    },
+    flushPendingPersist: async () => {
+      if (!persisting) return
+      const pending = queuedClient
+      if (!pending || pending.version <= completedVersion) return
+      await writeSnapshot(pending.client, pending.version)
+    },
     rememberAccountIdentity: (identity: PersistedAccountIdentity, assertCurrent: () => void) => withEligiblePersister(
       key, userId, eligibility, "readwrite", undefined, async store => {
         assertCurrent()

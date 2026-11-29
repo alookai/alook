@@ -23,6 +23,7 @@ type UseConversationTimelineInput = Readonly<{
   canonicalBase: CanonicalMessage[]
   presentationResources: ReadonlyMap<string, CanonicalMessage>
   overlay: MessageOverlayIds
+  pruneContained?: boolean
 }>
 
 function messageMatchesTag(message: Msg, tag: string | null): boolean {
@@ -41,11 +42,12 @@ export function useConversationTimeline(input: UseConversationTimelineInput): Ms
     canonicalBase,
     presentationResources,
     overlay,
+    pruneContained = false,
   } = input
 
   const reducedOverlay = useMemo(
-    () => reduceMessageOverlay(overlay, { type: "baseChanged", messages: canonicalBase }, presentationResources),
-    [overlay, canonicalBase, presentationResources],
+    () => reduceMessageOverlay(overlay, { type: "baseChanged", messages: canonicalBase, pruneContained }, presentationResources),
+    [overlay, canonicalBase, presentationResources, pruneContained],
   )
   const overlayNeedsSync = reducedOverlay.state !== overlay
 
@@ -54,8 +56,9 @@ export function useConversationTimeline(input: UseConversationTimelineInput): Ms
     getCommunityRuntime(client).messageStream.actions.dispatch(scope, {
       type: "baseChanged",
       messages: canonicalBase,
+      pruneContained,
     })
-  }, [canonicalBase, channelId, client, overlayNeedsSync, scope])
+  }, [canonicalBase, channelId, client, overlayNeedsSync, pruneContained, scope])
 
   return useMemo<Msg[]>(() => {
     if (!canRead || revoked || denied) return []

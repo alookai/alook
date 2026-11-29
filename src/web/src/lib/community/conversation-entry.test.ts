@@ -7,7 +7,7 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
 import { captureCommunityLiveSnapshotToken, projectCommunityWsEventToDb, publishCommunityLiveSnapshot } from "@/lib/community-db/sync"
 import { retireCommunityAccount } from "./account-cache-lifecycle"
-import { assessConversationScope, conversationEntryOptions, currentConversationReadState, deriveLocalConversationNewBoundary, findCachedMessageWindowContaining, findConversationDisplayWindow, findConversationEntryWindow, getQualifiedConversationScope, publishConversationEntry } from "./conversation-entry"
+import { assessConversationScope, contiguousWindowLatestSeq, conversationEntryOptions, currentConversationReadState, deriveLocalConversationNewBoundary, findCachedMessageWindowContaining, findConversationDisplayWindow, findConversationEntryWindow, getQualifiedConversationScope, publishConversationEntry } from "./conversation-entry"
 import type { ChannelRow } from "@/lib/community-db/schema"
 import type { MessageWindowData } from "./message-window"
 
@@ -639,6 +639,10 @@ describe("local New boundary derivation and cross-window lookup", () => {
       latestSeq: 11,
       tailComplete: true,
     })
+    expect(contiguousWindowLatestSeq(client, target, client.getQueryData<MessageWindowData>(resource.windowKey))).toEqual({
+      latestSeq: 11,
+      liveGap: false,
+    })
 
     const gapPeer = { ...value.messages[0], id: "m13", seq: 13, authorId: "peer", createdAt: "2026-10-01T00:00:13.000Z" }
     ingestMessages(registry, "c1", [gapPeer])
@@ -647,6 +651,10 @@ describe("local New boundary derivation and cross-window lookup", () => {
       boundary: { afterSeq: 11, target: null },
       latestSeq: 11,
       tailComplete: false,
+    })
+    expect(contiguousWindowLatestSeq(client, target, client.getQueryData<MessageWindowData>(resource.windowKey))).toEqual({
+      latestSeq: 11,
+      liveGap: true,
     })
 
     const windowData = client.getQueryData<MessageWindowData>(resource.windowKey)!

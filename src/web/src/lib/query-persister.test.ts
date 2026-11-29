@@ -1,6 +1,6 @@
 import { messageResourceFixture, serverResourceFixture } from "@/test/community-resource-fixtures"
 import "fake-indexeddb/auto"
-import { describe, expect, it, beforeEach } from "vitest"
+import { describe, expect, it, beforeEach, vi } from "vitest"
 import { del, get, set } from "idb-keyval"
 import { QueryClient } from "@tanstack/react-query"
 import type { PersistedClient } from "@tanstack/react-query-persist-client"
@@ -8,6 +8,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { canonicalChannelRow } from "@/lib/community-db/schema"
 import {
   PERSIST_BUSTER,
+  PERSIST_THROTTLE_MS,
   PERSIST_VERSION,
   PERSIST_CACHE_PREFIX,
   clearPersistedCache,
@@ -840,5 +841,83 @@ describe("formatBytes", () => {
     [Math.round(12.4 * 1024 * 1024), "12.4 MB"],
   ])("formats %i bytes as %s", (bytes, expected) => {
     expect(formatBytes(bytes)).toBe(expected)
+  })
+})
+
+describe("createIdbPersister — validation cache and throttle flush", () => {
+  it("reuses validated community-db collection snapshots for unchanged array refs and re-validates new refs", async () => {
+    const user = "u_validation_cache"
+    await clearPersistedCache(user)
+    const persister = createIdbPersister(user, "community", { throttleTime: 0 })
+    const servers = [serverResourceFixture({ id: "srv_cache", ownerId: user })]
+    const makeSnapshot = (serverRows: unknown[], messageRows: unknown[], timestamp: number): PersistedClient => {
+      const qc = new QueryClient()
+      qc.setQueryData(communityKeys.communityDbCollection(user, "servers"), serverRows)
+      qc.setQueryData(communityKeys.communityDbCollection(user, "messages"), messageRows)
+      const queries = [
+        communityKeys.communityDbCollection(user, "servers"),
+        communityKeys.communityDbCollection(user, "messages"),
+      ].map((queryKey) => ({
+        queryKey,
+        queryHash: JSON.stringify(queryKey),
+        state: qc.getQueryState(queryKey)!,
+      }))
+      return { timestamp, buster: PERSIST_BUSTER, clientState: { mutations: [], queries } }
+    }
+
+    const firstMessages = [messageResourceFixture({ id: "m1", channelId: "ch1", seq: 1, authorId: user })]
+    const serverName = servers[0]!.name
+    let serverNameReads = 0
+    Object.defineProperty(servers[0]!, "name", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        serverNameReads += 1
+        return serverName
+      },
+    })
+    await persister.persistClient(makeSnapshot(servers, firstMessages, Date.now()))
+    const readsAfterFirst = serverNameReads
+    expect(readsAfterFirst).toBeGreaterThan(0)
+
+    const secondMessages = [...firstMessages, messageResourceFixture({ id: "m2", channelId: "ch1", seq: 2, authorId: user })]
+    await persister.persistClient(makeSnapshot(servers, secondMessages, Date.now() + 1))
+    // `servers` array ref was unchanged so Zod did not re-validate its rows.
+    expect(serverNameReads).toBe(readsAfterFirst)
+
+    // Replacing with an invalid server row in a new array ref must re-validate and reject the collection.
+    const invalidServers = [{ id: "" }]
+    await persister.persistClient(makeSnapshot(invalidServers, secondMessages, Date.now() + 2))
+    const restored = await createIdbPersister(user).restoreClient()
+    expect(restored?.clientState.queries.find((q) => q.queryKey[3] === "servers")).toBeUndefined()
+    persister.stopPersisting()
+  })
+
+  it("flushes a throttled persist immediately via flushPendingPersist without duplicate writes", async () => {
+    const user = "u_flush_throttle"
+    await clearPersistedCache(user)
+    const persister = createIdbPersister(user, "community", { throttleTime: PERSIST_THROTTLE_MS })
+    const makePayload = (timestamp: number): PersistedClient => ({
+      timestamp,
+      buster: PERSIST_BUSTER,
+      clientState: { mutations: [], queries: [] },
+    })
+
+    await persister.persistClient(makePayload(100))
+    expect((await readPersistedBlob(user)).timestamp).toBe(100)
+
+    const putSpy = vi.spyOn(IDBObjectStore.prototype, "put")
+    const throttled = persister.persistClient(makePayload(200))
+    await persister.flushPendingPersist?.()
+    expect((await readPersistedBlob(user)).timestamp).toBe(200)
+    const putsAfterFlush = putSpy.mock.calls.filter(([, k]) => k === `${PERSIST_CACHE_PREFIX}:${user}:client`).length
+    expect(putsAfterFlush).toBe(1)
+
+    // A second flush with no newer snapshot is a no-op.
+    await persister.flushPendingPersist?.()
+    expect(putSpy.mock.calls.filter(([, k]) => k === `${PERSIST_CACHE_PREFIX}:${user}:client`)).toHaveLength(1)
+    persister.stopPersisting()
+    await throttled
+    putSpy.mockRestore()
   })
 })

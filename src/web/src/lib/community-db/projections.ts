@@ -443,7 +443,7 @@ export function useCanonicalMessagesById(ids?: readonly string[]): ReadonlyMap<s
 }
 
 export function useMessageWindowProjection(channelId: string | null, ids: readonly string[], liveIds: readonly string[]) {
-  const allIds = useMemo(() => [...new Set([...ids, ...liveIds])], [ids, liveIds])
+  const allIds = useMemo(() => (liveIds.length === 0 ? ids : [...new Set([...ids, ...liveIds])]), [ids, liveIds])
   const { data, status } = useJoinedMessageQuery(channelId, allIds)
   const canonicalMessages = useMemo(() => !channelId || !data ? undefined : data
     .sort((a, b) => (a.message.seq ?? 0) - (b.message.seq ?? 0))
