@@ -8,6 +8,7 @@ import { installMessageScrollFixture, restoreMessageScrollFixture, resize } from
 import { communityKeys } from "@/lib/query-keys"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
 import { READ_COORDINATOR_DEBOUNCE_MS } from "@/hooks/community/read-coordinator"
+import { ConversationActivityContext } from "@/contexts/view-activity"
 import { ForumSurface } from "./forum-surface"
 
 const apiFetchMock = vi.hoisted(() => vi.fn())
@@ -378,6 +379,77 @@ describe("ForumSurface real read observer and Inbox sync", () => {
       expect(readCalls).toEqual([
         { url: "/api/community/channels/forum-1/read", body: { lastReadMessageId: "opener-foreign" } },
       ])
+    } finally {
+      view.unmount()
+      owner.client.clear()
+    }
+  })
+
+  it("gates read observation and read-position readiness while inactive and resumes when active", async () => {
+    const owner = await createCommunityQueryOwner("viewer")
+    await seedForumAttention(owner, "opener-2", 2, "thread-2")
+    const packet = makeForumEntryWithPosts(
+      [
+        { threadId: "thread-2", openerId: "opener-2", seq: 2, authorId: "peer", title: "Background unread post" },
+        { threadId: "thread-1", openerId: "opener-1", seq: 1, authorId: "peer", title: "Older post" },
+      ],
+      1,
+      "opener-1",
+    )
+    await seedConversationEntry(owner.client, packet, { channelId: "forum-1", serverId: "s1", tag: null })
+    const readCalls: Array<{ url: string; body: unknown }> = []
+    apiFetchMock.mockImplementation((url: string, init?: { method?: string; body?: string }) => {
+      if (url.includes("/messages?entry=1")) return Promise.resolve(packet)
+      if (url === "/api/community/channels/forum-1/read" && init?.method === "PUT") {
+        readCalls.push({ url, body: init.body ? JSON.parse(init.body) : undefined })
+        return Promise.resolve({ changed: true, revision: 14, targetSeq: 2 })
+      }
+      return Promise.resolve(packet.forumFeed)
+    })
+
+    const renderWithActivity = (active: boolean) => (
+      <CommunityTestProvider {...owner}>
+        <ConversationActivityContext value={active}>
+          <ForumSurface serverId="s1" forumChannelId="forum-1" routeTag="" members={[]} onOpenPost={() => {}} />
+        </ConversationActivityContext>
+      </CommunityTestProvider>
+    )
+
+    const view = render(renderWithActivity(false))
+    try {
+      await act(async () => {
+        for (let i = 0; i < 5; i++) await Promise.resolve()
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      resize()
+
+      const root = view.getByTestId("community-forum-post-list")
+      expect(root.firstElementChild).toHaveAttribute("data-read-position-ready", "false")
+      const card = root.querySelector<HTMLElement>('[data-msg-id="opener-2"]')
+      expect(card).not.toBeNull()
+      expect(activeObserversFor(card!)).toHaveLength(0)
+      expect(readCalls).toEqual([])
+      expect(owner.registry.collections.attentionItems.get("forum_post:thread-2")).toBeDefined()
+
+      view.rerender(renderWithActivity(true))
+      await act(async () => {
+        await Promise.resolve()
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      resize()
+
+      expect(root.firstElementChild).toHaveAttribute("data-read-position-ready", "true")
+      expect(activeObserversFor(card!).length).toBeGreaterThan(0)
+
+      await act(async () => {
+        intersect(card!)
+        await vi.advanceTimersByTimeAsync(READ_COORDINATOR_DEBOUNCE_MS + 50)
+      })
+
+      expect(readCalls).toEqual([
+        { url: "/api/community/channels/forum-1/read", body: { lastReadMessageId: "opener-2" } },
+      ])
+      expect(owner.registry.collections.attentionItems.get("forum_post:thread-2")).toBeUndefined()
     } finally {
       view.unmount()
       owner.client.clear()

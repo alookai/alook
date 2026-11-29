@@ -1,7 +1,7 @@
 "use client"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { useMemo, useRef } from "react"
+import { memo, useCallback, useMemo, useRef } from "react"
 import { ArchiveRestore, Archive, Plus, Tag, Trash2 } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -13,7 +13,7 @@ import { ForumPostItem } from "./forum-post-item"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { tid } from "@/lib/community/testids"
 import type { ForumThread } from "@/lib/community/models/message"
-import type { Member } from "@/lib/community/models/people"
+import type { CommunityProfile, Member } from "@/lib/community/models/people"
 import { tagColorClassName, tagColorStyle } from "@/lib/community/tag-color"
 import { cn } from "@/lib/utils"
 import { FORUM_ARCHIVE_TAG, getClientPlatform } from "@alook/shared"
@@ -32,6 +32,102 @@ export function toggleForumArchivedStatus(tags: string[]): string[] {
     ? ordinaryTags
     : [...ordinaryTags, FORUM_ARCHIVE_TAG]
 }
+
+const ForumViewPostRow = memo(function ForumViewPostRow({
+  post,
+  profilesByUserId,
+  onOpenPost,
+  canEdit,
+  canDelete,
+  savingTags,
+  deleting,
+  actionsVisible,
+  editingTagsOpen,
+  postActionsClassName,
+  onEditTagsClick,
+  onToggleArchive,
+  onDeleteClick,
+}: {
+  post: ForumThread
+  profilesByUserId: ReadonlyMap<string, CommunityProfile>
+  onOpenPost: (id: string) => void
+  canEdit: boolean
+  canDelete: boolean
+  savingTags: boolean
+  deleting: boolean
+  actionsVisible: boolean
+  editingTagsOpen: boolean
+  postActionsClassName: string
+  onEditTagsClick: (postId: string, anchor: HTMLElement) => void
+  onToggleArchive: (post: ForumThread) => void
+  onDeleteClick: (post: ForumThread) => void
+}) {
+  const archived = post.tags.includes(FORUM_ARCHIVE_TAG)
+  const actions = canEdit || canDelete ? (
+    <div
+      className={cn(postActionsClassName, actionsVisible && "opacity-100")}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      {canEdit && (
+        <Button variant="ghost" size="icon"
+          type="button"
+          data-testid={tid.forumThreadTagBtn(post.id)}
+          onClick={(event) => {
+            event.stopPropagation()
+            onEditTagsClick(post.id, event.currentTarget)
+          }}
+          className={cn(POST_ACTION_CLASS, "hover:bg-accent hover:text-foreground")}
+          aria-label="Edit tags"
+          aria-expanded={editingTagsOpen}
+        >
+          <Tag className="size-4" />
+        </Button>
+      )}
+      {canEdit && (
+        <Button variant="ghost" size="icon"
+          type="button"
+          data-testid={tid.forumThreadArchiveBtn(post.id)}
+          disabled={savingTags}
+          onClick={(event) => {
+            event.stopPropagation()
+            onToggleArchive(post)
+          }}
+          className={cn(POST_ACTION_CLASS, "hover:bg-accent hover:text-foreground")}
+          aria-label={archived ? "Unarchive post" : "Archive post"}
+          aria-pressed={archived}
+        >
+          {archived
+            ? <ArchiveRestore aria-hidden="true" className="size-4" />
+            : <Archive aria-hidden="true" className="size-4" />}
+        </Button>
+      )}
+      {canDelete && (
+        <Button variant="ghost" size="icon"
+          type="button"
+          data-testid={tid.forumThreadDeleteBtn(post.id)}
+          disabled={deleting}
+          onClick={(event) => {
+            event.stopPropagation()
+            onDeleteClick(post)
+          }}
+          className={cn(POST_ACTION_CLASS, "hover:bg-accent hover:text-destructive")}
+          aria-label="Delete post"
+        >
+          <Trash2 className="size-4" />
+        </Button>
+      )}
+    </div>
+  ) : undefined
+  return (
+    <ForumPostItem
+      post={post}
+      profilesByUserId={profilesByUserId}
+      onOpen={onOpenPost}
+      actions={actions}
+    />
+  )
+})
 
 export function ForumView({
   forumChannelId,
@@ -98,7 +194,15 @@ export function ForumView({
   const [editingTagsState, setEditingTagsState] = useAtom(useCreateAtom<{ postId: string; anchor: HTMLElement | null } | null>(null))
   const deletingFor = posts.find((post) => post.id === deletingForId) ?? null
   const editingTagsFor = editingTagsState ? (posts.find((post) => post.id === editingTagsState.postId) ?? null) : null
-  const setDeletingFor = (post: ForumThread | null) => setDeletingForId(post?.id ?? null)
+  const setDeletingFor = useCallback((post: ForumThread | null) => setDeletingForId(post?.id ?? null), [setDeletingForId])
+  const handleEditTagsClick = useCallback((postId: string, anchor: HTMLElement) => {
+    setEditingTagsState({ postId, anchor })
+  }, [setEditingTagsState])
+  const handleToggleArchive = useCallback((post: ForumThread) => {
+    void Promise.resolve(
+      onEditPostTags?.(post.id, toggleForumArchivedStatus(post.tags)),
+    ).catch(() => undefined)
+  }, [onEditPostTags])
   const newPostTriggerRef = useRef<HTMLButtonElement>(null)
   const filterTags = [...new Set(availableTags)]
   const hasArchivedPosts = filterTags.includes(FORUM_ARCHIVE_TAG)
@@ -213,66 +317,26 @@ export function ForumView({
         hasMore={hasMore} loadingMore={loadingMore} isFetching={isFetching} isError={isError}
         onLoadMore={onLoadMore} onScrollRoot={onScrollRoot} onOpenPost={onOpenPost} loadingContent={<ForumListSkeleton />}
         renderPost={(p) => {
-              const canEdit = onEditPostTags && canEditPostTags ? canEditPostTags(p) === true : false
-              const canDelete = onDeletePost && canDeletePost ? canDeletePost(p) === true : false
-              const archived = p.tags.includes(FORUM_ARCHIVE_TAG)
-              const savingTags = savingTagsFor === p.id
-              const actions = canEdit || canDelete ? (
-              <div
-                className={cn(postActionsClassName, (deletingForId === p.id || editingTagsState?.postId === p.id) && "opacity-100")}
-                onClick={(event) => event.stopPropagation()}
-                onKeyDown={(event) => event.stopPropagation()}
-              >
-                {canEdit && (
-                  <Button variant="ghost" size="icon"
-                    type="button"
-                    data-testid={tid.forumThreadTagBtn(p.id)}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      setEditingTagsState({ postId: p.id, anchor: event.currentTarget })
-                    }}
-                    className={cn(POST_ACTION_CLASS, "hover:bg-accent hover:text-foreground")}
-                    aria-label="Edit tags"
-                    aria-expanded={editingTagsState?.postId === p.id}
-                  >
-                    <Tag className="size-4" />
-                  </Button>
-                )}
-                {canEdit && (
-                  <Button variant="ghost" size="icon"
-                    type="button"
-                    data-testid={tid.forumThreadArchiveBtn(p.id)}
-                    disabled={savingTags}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      void Promise.resolve(
-                        onEditPostTags?.(p.id, toggleForumArchivedStatus(p.tags)),
-                      ).catch(() => undefined)
-                    }}
-                    className={cn(POST_ACTION_CLASS, "hover:bg-accent hover:text-foreground")}
-                    aria-label={archived ? "Unarchive post" : "Archive post"}
-                    aria-pressed={archived}
-                  >
-                    {archived
-                      ? <ArchiveRestore aria-hidden="true" className="size-4" />
-                      : <Archive aria-hidden="true" className="size-4" />}
-                  </Button>
-                )}
-                {canDelete && (
-                  <Button variant="ghost" size="icon"
-                    type="button"
-                    data-testid={tid.forumThreadDeleteBtn(p.id)}
-                    disabled={deletingPost === p.id}
-                    onClick={(e) => { e.stopPropagation(); setDeletingFor(p) }}
-                    className={cn(POST_ACTION_CLASS, "hover:bg-accent hover:text-destructive")}
-                    aria-label="Delete post"
-                  >
-                    <Trash2 className="size-4" />
-                  </Button>
-                )}
-              </div>
-              ) : undefined
-              return <ForumPostItem key={p.id} post={p} profilesByUserId={profilesByUserId} onOpen={() => onOpenPost(p.id)} actions={actions} />
+          const canEdit = onEditPostTags && canEditPostTags ? canEditPostTags(p) === true : false
+          const canDelete = onDeletePost && canDeletePost ? canDeletePost(p) === true : false
+          return (
+            <ForumViewPostRow
+              key={p.id}
+              post={p}
+              profilesByUserId={profilesByUserId}
+              onOpenPost={onOpenPost}
+              canEdit={canEdit}
+              canDelete={canDelete}
+              savingTags={savingTagsFor === p.id}
+              deleting={deletingPost === p.id}
+              actionsVisible={deletingForId === p.id || editingTagsState?.postId === p.id}
+              editingTagsOpen={editingTagsState?.postId === p.id}
+              postActionsClassName={postActionsClassName}
+              onEditTagsClick={handleEditTagsClick}
+              onToggleArchive={handleToggleArchive}
+              onDeleteClick={setDeletingFor}
+            />
+          )
         }}
       />
 

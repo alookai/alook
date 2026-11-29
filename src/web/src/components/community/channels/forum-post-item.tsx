@@ -95,7 +95,7 @@ const ForumPostTitle = memo(function ForumPostTitle({ name, postId, seq }: { nam
 export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUserId, onOpen, actions }: {
   post: ForumThread
   profilesByUserId: ReadonlyMap<string, CommunityProfile>
-  onOpen: () => void
+  onOpen: (postId: string) => void
   actions?: ReactNode
 }) {
   const hasPreview = p.preview.trim().length > 0
@@ -115,11 +115,11 @@ export const ForumPostItem = memo(function ForumPostItem({ post: p, profilesByUs
       data-page-swipe-navigation-row=""
       data-msg-id={p.openerMessageId || undefined}
       data-testid={tid.forumThreadCard(p.id)}
-      onClick={onOpen}
+      onClick={() => onOpen(p.id)}
       onKeyDown={(event) => {
         if (!shouldActivateForumRow(event)) return
         event.preventDefault()
-        onOpen()
+        onOpen(p.id)
       }}
       className="relative cursor-pointer rounded px-4 py-0 text-left"
     >

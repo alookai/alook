@@ -22,9 +22,48 @@ import {
   type InboxReadReservationLease,
 } from "./inbox-read-reservation"
 
-export const READ_VISIBILITY_THRESHOLD = 0.2
+const READ_VISIBILITY_THRESHOLD = 0.2
+const READ_OBSERVER_THRESHOLDS = [0, 0.01, 0.02, 0.05, 0.1, READ_VISIBILITY_THRESHOLD]
 const MESSAGE_LIST_CONTENT_SELECTOR = "[data-message-list-content]"
 const MESSAGE_ROWS_SELECTOR = "[data-message-rows]"
+
+export function isReadRectVisible({
+  targetWidth,
+  targetHeight,
+  visibleWidth,
+  visibleHeight,
+  viewportHeight,
+}: {
+  targetWidth: number
+  targetHeight: number
+  visibleWidth: number
+  visibleHeight: number
+  viewportHeight: number
+}): boolean {
+  if (targetWidth <= 0 || targetHeight <= 0 || visibleWidth <= 0 || visibleHeight <= 0) return false
+  if ((visibleWidth * visibleHeight) / (targetWidth * targetHeight) >= READ_VISIBILITY_THRESHOLD) return true
+  if (viewportHeight <= 0) return false
+  if (visibleWidth < targetWidth * READ_VISIBILITY_THRESHOLD) return false
+  const referenceHeight = Math.min(targetHeight, viewportHeight)
+  return referenceHeight > 0 && visibleHeight >= referenceHeight * READ_VISIBILITY_THRESHOLD
+}
+
+function isIntersectionEntryReadVisible(
+  entry: IntersectionObserverEntry,
+): boolean {
+  if (!entry.isIntersecting) return false
+  if (entry.intersectionRatio >= READ_VISIBILITY_THRESHOLD) return true
+  const targetRect = entry.boundingClientRect
+  const intersectionRect = entry.intersectionRect
+  const rootBounds = entry.rootBounds
+  if (!targetRect || !intersectionRect || !rootBounds) return false
+  if (targetRect.height <= 0 || rootBounds.height <= 0 || intersectionRect.height <= 0) return false
+  if (targetRect.width !== undefined && targetRect.width <= 0) return false
+  if (intersectionRect.width !== undefined && intersectionRect.width <= 0) return false
+  if (targetRect.height <= rootBounds.height) return false
+  const referenceHeight = Math.min(targetRect.height, rootBounds.height)
+  return referenceHeight > 0 && intersectionRect.height >= referenceHeight * READ_VISIBILITY_THRESHOLD
+}
 
 function escapeAttrValue(value: string): string {
   return value.replace(/["\\\n\r\f]/g, "\\$&")
@@ -33,6 +72,7 @@ function escapeAttrValue(value: string): string {
 function readPresentationReadable(scrollRootEl: HTMLElement) {
   const parentLayer = scrollRootEl.closest("[data-thread-parent]")
   if (parentLayer?.hasAttribute("inert") || parentLayer?.hasAttribute("data-read-observation-paused")) return false
+  if (scrollRootEl.closest("[inert], [aria-hidden='true']")) return false
   const content = scrollRootEl.querySelector<HTMLElement>(MESSAGE_LIST_CONTENT_SELECTOR)
   if (!content) return true
   return content.getAttribute("aria-hidden") === "false"
@@ -234,7 +274,7 @@ export function useTimelineReadObserver({
           if (!message?.seq || message.authorId === currentUser.id) continue
           const activeCandidate = protocol.get().candidate
           const correlated = activeCandidate?.lastMessageAt === message.createdAt
-          if (!entry.isIntersecting || entry.intersectionRatio < READ_VISIBILITY_THRESHOLD) {
+          if (!isIntersectionEntryReadVisible(entry)) {
             if (correlated) takeInboxReadReservationNegative(reservationLease)
             continue
           }
@@ -251,7 +291,7 @@ export function useTimelineReadObserver({
       }, {
         root: scrollRootEl,
         rootMargin: `0px 0px -${Number(scrollRootEl.dataset.composerOcclusion) || 0}px 0px`,
-        threshold: READ_VISIBILITY_THRESHOLD,
+        threshold: READ_OBSERVER_THRESHOLDS,
       })
     }
     observer = createObserver()
@@ -352,8 +392,14 @@ export function useTimelineReadObserver({
     attachScopedContainers()
     const parentLayer = scrollRootEl.closest("[data-thread-parent]")
     if (parentLayer) mutations?.observe(parentLayer, {
-      attributes: true, attributeFilter: ["inert", "data-read-observation-paused"], attributeOldValue: true,
+      attributes: true, attributeFilter: ["inert", "aria-hidden", "data-read-observation-paused"], attributeOldValue: true,
     })
+    const hiddenAncestor = scrollRootEl.closest("[inert], [aria-hidden='true']")
+    if (hiddenAncestor && hiddenAncestor !== scrollRootEl && hiddenAncestor !== parentLayer) {
+      mutations?.observe(hiddenAncestor, {
+        attributes: true, attributeFilter: ["inert", "aria-hidden"], attributeOldValue: true,
+      })
+    }
     document.addEventListener("visibilitychange", sample)
     window.addEventListener("pageshow", sample)
     return () => {

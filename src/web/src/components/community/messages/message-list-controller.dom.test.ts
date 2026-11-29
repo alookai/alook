@@ -1138,4 +1138,71 @@ describe("useMessageListController", () => {
     expect(cancelFrame).toHaveBeenCalledWith(pendingFrame)
     expect(vi.getTimerCount()).toBe(0)
   })
+
+  it("treats tall peer messages covering at least 20% of viewport height as visible and rejects thin slivers", () => {
+    mocks.readPositionReady = true
+    mocks.readingTail = false
+    const tallPeer = (seq: number) => ({ ...baseMessage, id: `m${seq}`, seq, authorId: "peer" })
+    const makeBoundary = (seq: number | null, afterSeq = 1) => ({
+      afterSeq,
+      target: seq === null ? null : { id: `m${seq}`, seq },
+    })
+
+    // Viewport is 400px tall (top=0, bottom=400). Message m2 is 3000px tall.
+    // 1) Only 40px visible (top=360..3360) -> < 80px (20% of 400px) -> NOT visible -> triggers onReadNewBoundary.
+    let tallRect = { top: 360, bottom: 3360, left: 0, right: 300, width: 300, height: 3000 }
+    currentScrollNode = {
+      scrollTop: 0,
+      scrollHeight: 4000,
+      clientHeight: 400,
+      isConnected: true,
+      querySelectorAll: () => [{
+        dataset: { msgId: "m2" },
+        getBoundingClientRect: () => tallRect,
+      }],
+      getBoundingClientRect: () => ({ top: 0, bottom: 400, left: 0, right: 300, width: 300, height: 400 }),
+    } as unknown as HTMLDivElement
+
+    const readSliver = vi.fn().mockResolvedValue({ boundary: makeBoundary(2, 1), latestSeq: 2 })
+    const sliverView = rtlRender(React.createElement(Probe, {
+      value: props({
+        messages: [tallPeer(1)],
+        newBoundary: makeBoundary(null, 1),
+        viewerUserId: "viewer",
+        onReadNewBoundary: readSliver,
+      }),
+    }))
+    sliverView.rerender(React.createElement(Probe, {
+      value: props({
+        messages: [tallPeer(1), tallPeer(2)],
+        newBoundary: makeBoundary(null, 1),
+        viewerUserId: "viewer",
+        onReadNewBoundary: readSliver,
+      }),
+    }))
+    expect(readSliver).toHaveBeenCalledExactlyOnceWith(1)
+    sliverView.unmount()
+
+    // 2) 100px visible (top=300..3300) -> >= 80px (20% of 400px) despite ratio 100/3000 = 0.033 -> visible -> skips onReadNewBoundary.
+    tallRect = { top: 300, bottom: 3300, left: 0, right: 300, width: 300, height: 3000 }
+    const readTallVisible = vi.fn()
+    const visibleView = rtlRender(React.createElement(Probe, {
+      value: props({
+        messages: [tallPeer(1)],
+        newBoundary: makeBoundary(null, 1),
+        viewerUserId: "viewer",
+        onReadNewBoundary: readTallVisible,
+      }),
+    }))
+    visibleView.rerender(React.createElement(Probe, {
+      value: props({
+        messages: [tallPeer(1), tallPeer(2)],
+        newBoundary: makeBoundary(null, 1),
+        viewerUserId: "viewer",
+        onReadNewBoundary: readTallVisible,
+      }),
+    }))
+    expect(readTallVisible).not.toHaveBeenCalled()
+    visibleView.unmount()
+  })
 })

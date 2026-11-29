@@ -33,6 +33,7 @@ import { useFriends } from "@/hooks/community/use-friends"
 import { useDmMessages } from "@/hooks/community/use-messages"
 import { useMessageUnreadCount } from "@/hooks/community/use-message-unread-count"
 import { useTimelineReadObserver } from "@/hooks/community/use-read-observer"
+import { useConversationActivity } from "@/contexts/view-activity"
 import { useChannelRefDirectory } from "@/hooks/community/use-channel-ref-directory"
 import { toChannelRefCandidate } from "@/lib/community/channel-ref-extension"
 import {
@@ -61,6 +62,8 @@ import { commitCommunityChannelRoute } from "@/lib/community/last-community-rout
 import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
 import { ConversationResolutionErrorFrame } from "./conversation-resolution-error-frame"
 import { useDmSeqContext } from "./use-dm-seq-context"
+
+const ignoreDmThread = () => {}
 
 function resolveDmLoadingOwnership({
   hasDm,
@@ -192,8 +195,11 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
   // IntersectionObserver measures against the correct viewport rather
   // than the page viewport. Set once by `MessageList` via `onScrollRoot`.
   const [scrollRootEl, setScrollRootEl] = useState<HTMLDivElement | null>(null)
+  const conversationActive = useConversationActivity()
+  const readActive = routeCommitted && conversationActive
+  const catchUpReadObserver = useCallback(() => refetchMessages(), [refetchMessages])
   useTimelineReadObserver({
-    channelId: dmId,
+    channelId: readActive ? dmId : null,
     messages,
     scrollRootEl,
     snapshotStatus: readSnapshotFetching
@@ -208,7 +214,7 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
         : "ready",
     tailAttached: !hasMoreNewerMessages,
     confirmedSeq: readSnapshot?.lastReadSeq ?? 0,
-    catchUp: () => refetchMessages(),
+    catchUp: catchUpReadObserver,
   })
 
   const unreadCount = useMessageUnreadCount({ channelId: dmId, viewerUserId: currentUser.id, messages,
@@ -254,9 +260,14 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
   }, [communityRuntime, dmId, setReplyTo])
 
 
-  const openProfile: OpenProfile = (name, e, discriminator, userId) => {
+  const openProfile = useCallback<OpenProfile>((name, e, discriminator, userId) => {
     uiHandlers.openProfile?.(name, e, discriminator, userId)
-  }
+  }, [uiHandlers])
+
+  const openContextId = useCallback((id: string) => {
+    setContextSheetSeq(null)
+    setContextSheetId(id)
+  }, [setContextSheetId, setContextSheetSeq])
 
   // A DM contains only two participants, and the friends-based resolver
   // covers neither reliably: the viewer is never in their own friends list,
@@ -446,7 +457,7 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
       /> : <DmHeaderSkeleton titleState={titleState === "unavailable" ? "unavailable" : "pending"} onBack={goBack} onRetryIdentity={() => { void dmsQuery.refetch({ cancelRefetch: false }) }} retryingIdentity={dmsQuery.isFetching} />}
       bodyOverride={bodyOverride}
       messageListProps={bodyOverride === undefined ? {
-        onOpenContextId: (id) => { setContextSheetSeq(null); setContextSheetId(id) },
+        onOpenContextId: openContextId,
         variant: "dm",
         channel: displayName,
         messages,
@@ -461,7 +472,7 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
         retiredNewTargetId,
         onLoadNewTarget: loadNewTarget,
         onReadNewBoundary: readNewBoundary,
-        onOpenThread: () => {},
+        onOpenThread: ignoreDmThread,
         onToggleReaction: dmBlocked ? undefined : messageActions.onToggleReaction,
         onReact: dmBlocked ? undefined : messageActions.onReact,
         onReply: dmBlocked ? undefined : messageActions.onReply,

@@ -1,8 +1,10 @@
 import React from "react"
 import { createPortal } from "react-dom"
+import { createStore } from "@tanstack/react-store"
 import { describe, expect, it, vi } from "vitest"
-import { fireEvent, render } from "@/test/react-dom-harness"
+import { act, fireEvent, render } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
+import type { ScrollIndicatorState } from "@/hooks/community/use-conversation-scroll"
 import { ComposerAccessoryRail } from "./composer-accessory-rail"
 import { ConversationFooterShell, ConversationFooterSlotProvider, useConversationFooterSlot } from "./conversation-footer-shell"
 
@@ -139,5 +141,48 @@ describe("ComposerAccessoryRail geometry", () => {
 
     expect(renderer.getByTestId(tid.composerAccessoryRail)).toHaveStyle({ height: "32px" })
     expect(renderer.getByTestId(tid.scrollToPresent)).toBeInTheDocument()
+  })
+
+  it("updates scroll count and New jump visibility from scrollIndicatorStore without re-rendering its parent", () => {
+    const store = createStore<ScrollIndicatorState>({
+      belowCount: 0,
+      newDividerVisibility: "visible",
+      readingTail: true,
+    })
+    const onScroll = vi.fn()
+    const onNew = vi.fn()
+    let parentRenders = 0
+    function Parent() {
+      parentRenders += 1
+      return (
+        <ComposerAccessoryRail
+          typingNames={[]}
+          scrollIndicatorStore={store}
+          scrollCount={undefined}
+          scrollMode="scroll"
+          onScroll={onScroll}
+          newEligible
+          onNew={onNew}
+        />
+      )
+    }
+    const renderer = render(<Parent />)
+    expect(parentRenders).toBe(1)
+    expect(renderer.queryByTestId(tid.scrollToPresent)).toBeNull()
+    expect(renderer.queryByTestId(tid.scrollToNew)).toBeNull()
+
+    act(() => {
+      store.setState((current) => ({ ...current, belowCount: 4, newDividerVisibility: "above", readingTail: false }))
+    })
+
+    expect(parentRenders).toBe(1)
+    expect(renderer.getByTestId(tid.scrollToPresent)).toHaveTextContent("4")
+    expect(renderer.getByTestId(tid.scrollToNew)).toBeInTheDocument()
+
+    act(() => {
+      store.setState((current) => ({ ...current, belowCount: 7 }))
+    })
+    expect(parentRenders).toBe(1)
+    expect(renderer.getByTestId(tid.scrollToPresent)).toHaveTextContent("7")
   })
 })

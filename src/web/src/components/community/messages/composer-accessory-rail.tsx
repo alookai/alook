@@ -1,6 +1,7 @@
 "use client"
 
 import { memo, useMemo } from "react"
+import { useSelector } from "@tanstack/react-store"
 import { ArrowDown, ArrowUp, LoaderCircle, ImageIcon, X } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { NumberTicker } from "@/components/ui/number-ticker"
@@ -8,6 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { COMPOSER_ACCESSORY_ROW_HEIGHT_PX } from "@/lib/community/conversation-layout"
+import type { ScrollIndicatorStore } from "@/hooks/community/use-conversation-scroll"
 import { useTypingNamesForScope, useTypingUsersForScope } from "@/stores/community"
 import { allocateComposerAccessoryRail } from "./composer-accessory-rail-layout"
 import { TypingIndicator } from "./typing-indicator"
@@ -18,10 +20,12 @@ type ComposerAccessoryRailProps = {
   typingNames?: string[]
   typingScope?: string
   resolveUserName?: (userId: string) => string
+  scrollIndicatorStore?: ScrollIndicatorStore
   scrollCount: number | undefined
   scrollMode: "scroll" | "jump"
   onScroll: () => void
   scrollError?: boolean
+  newEligible?: boolean
   newVisible?: boolean
   newPending?: boolean
   onNew?: () => void
@@ -38,11 +42,37 @@ function ScopedComposerAccessoryRail(props: ComposerAccessoryRailProps & { typin
   return <ComposerAccessoryRailView {...rest} resolvedTypingNames={resolvedTypingNames} />
 }
 
-export const ComposerAccessoryRail = memo(function ComposerAccessoryRail(props: ComposerAccessoryRailProps) {
+function ComposerAccessoryRailInner(props: ComposerAccessoryRailProps) {
   if (props.typingScope) {
     return <ScopedComposerAccessoryRail {...props} typingScope={props.typingScope} />
   }
   return <ComposerAccessoryRailView {...props} resolvedTypingNames={props.typingNames ?? EMPTY_TYPING_NAMES} />
+}
+
+function ScrollSubscribedComposerAccessoryRail(
+  props: ComposerAccessoryRailProps & { scrollIndicatorStore: ScrollIndicatorStore },
+) {
+  const { scrollIndicatorStore, newEligible = false, scrollMode, scrollCount, newPending = false, ...rest } = props
+  const belowCount = useSelector(scrollIndicatorStore, (state) => (scrollMode === "scroll" ? state.belowCount : 0))
+  const dividerAbove = useSelector(scrollIndicatorStore, (state) => (newEligible ? state.newDividerVisibility === "above" : false))
+  const resolvedScrollCount = scrollMode === "jump" ? scrollCount : belowCount
+  const resolvedNewVisible = newPending || (newEligible && dividerAbove)
+  return (
+    <ComposerAccessoryRailInner
+      {...rest}
+      scrollMode={scrollMode}
+      scrollCount={resolvedScrollCount}
+      newVisible={resolvedNewVisible}
+      newPending={newPending}
+    />
+  )
+}
+
+export const ComposerAccessoryRail = memo(function ComposerAccessoryRail(props: ComposerAccessoryRailProps) {
+  if (props.scrollIndicatorStore) {
+    return <ScrollSubscribedComposerAccessoryRail {...props} scrollIndicatorStore={props.scrollIndicatorStore} />
+  }
+  return <ComposerAccessoryRailInner {...props} />
 })
 
 function ComposerAccessoryRailView({
