@@ -56,6 +56,13 @@ const LOCAL_MESSAGE_REMINDER_BODY_MAX_BYTES = 4 * 1024;
 const LOCAL_MESSAGE_REMINDER_MIN_MS = 60_000;
 const LOCAL_MESSAGE_REMINDER_MAX_MS = 24 * 60 * 60_000;
 
+export interface LocalExternalSendAttachment {
+  bytes: Uint8Array;
+  filename: string;
+  contentType: string;
+  size: number;
+}
+
 export interface LocalMessageReminderArmInput {
   agentId: string;
   channel: string;
@@ -306,6 +313,7 @@ export interface CredentialProxyOptions {
     agentId: string;
     externalRef: string;
     text: string;
+    attachments?: LocalExternalSendAttachment[];
   }) => Promise<
     | { ok: true; response: ExternalSendResponse }
     | { ok: false; status: number; error: string }
@@ -353,6 +361,103 @@ export interface RunningProxy {
   url: string;
   port: number;
   close(): Promise<void>;
+}
+
+function decodeAttachmentHeaderFilename(rawHeader: string | null, fallbackId: string): string {
+  if (!rawHeader) return `attachment-${fallbackId}`;
+  const trimmed = rawHeader.trim();
+  const rfcMatch = /^utf-8''(.+)$/i.exec(trimmed);
+  const candidate = rfcMatch ? rfcMatch[1] : trimmed;
+  try {
+    const decoded = decodeURIComponent(candidate).replace(/[\r\n\t\0/\\]+/g, "_").trim();
+    return decoded || `attachment-${fallbackId}`;
+  } catch {
+    return trimmed.replace(/[\r\n\t\0/\\]+/g, "_").trim() || `attachment-${fallbackId}`;
+  }
+}
+
+async function fetchUpstreamAttachmentForLocalIm(
+  broker: CredentialBroker,
+  reg: InternalRegistration,
+  attachmentId: string,
+): Promise<
+  | { ok: true; attachment: LocalExternalSendAttachment }
+  | { ok: false; status: number; error: string }
+> {
+  const MAX_BYTES = 25 * 1024 * 1024;
+  const url = `${broker.upstreamBaseUrl}/api/community/channels/resolve/attachments/${encodeURIComponent(attachmentId)}`;
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      headers: {
+        authorization: `Bearer ${reg.runnerKey}`,
+        [broker.headerNames.agentId]: reg.agentId,
+        [broker.headerNames.client]: broker.clientLabel,
+        [broker.headerNames.capabilities]: [...reg.capabilities].join(","),
+      },
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status === 404 ? 404 : 502,
+        error: `Attachment unavailable (${attachmentId}: HTTP ${res.status})`,
+      };
+    }
+    const declared = Number(res.headers.get("content-length") ?? "");
+    if (Number.isFinite(declared) && declared > MAX_BYTES) {
+      return { ok: false, status: 413, error: `Attachment exceeds max size (${attachmentId})` };
+    }
+    let bytes: Uint8Array;
+    if (res.body) {
+      const reader = res.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value) continue;
+          total += value.byteLength;
+          if (total > MAX_BYTES) {
+            await reader.cancel().catch(() => undefined);
+            return { ok: false, status: 413, error: `Attachment exceeds max size (${attachmentId})` };
+          }
+          chunks.push(value);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      if (total === 0) {
+        return { ok: false, status: 413, error: `Attachment size invalid (${attachmentId})` };
+      }
+      bytes = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+    } else {
+      bytes = new Uint8Array(await res.arrayBuffer());
+      if (bytes.byteLength === 0 || bytes.byteLength > MAX_BYTES) {
+        return { ok: false, status: 413, error: `Attachment size invalid (${attachmentId})` };
+      }
+    }
+    return {
+      ok: true,
+      attachment: {
+        bytes,
+        filename: decodeAttachmentHeaderFilename(res.headers.get("x-alook-filename"), attachmentId),
+        contentType: (res.headers.get("content-type") ?? "application/octet-stream").split(";")[0]?.trim() || "application/octet-stream",
+        size: bytes.byteLength,
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 502,
+      error: err instanceof Error ? err.message : "Failed to fetch attachment for local IM send",
+    };
+  }
 }
 
 function writeJson(res: http.ServerResponse, status: number, body: unknown): void {
@@ -610,10 +715,20 @@ export async function startCredentialProxy(
           return;
         }
         try {
+          const resolvedAttachments: LocalExternalSendAttachment[] = [];
+          for (const attachmentId of extFiltered.attachments) {
+            const fetched = await fetchUpstreamAttachmentForLocalIm(broker, reg, attachmentId);
+            if (!fetched.ok) {
+              writeJson(res, fetched.status, { error: fetched.error });
+              return;
+            }
+            resolvedAttachments.push(fetched.attachment);
+          }
           const localResult = await options.onLocalExternalSend({
             agentId: reg.agentId,
             externalRef: extFiltered.externalRef,
             text: extFiltered.text,
+            ...(resolvedAttachments.length > 0 ? { attachments: resolvedAttachments } : {}),
           });
           if (!localResult.ok) {
             writeJson(res, localResult.status, { error: localResult.error });

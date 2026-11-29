@@ -375,7 +375,9 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
     if (opts.ask === true) throw new CliError("message send: cannot combine --external-ref with --ask");
     if (opts.page) throw new CliError("message send: cannot combine --external-ref with --page");
     if (opts.reply !== undefined && opts.reply !== "") throw new CliError("message send: cannot combine --external-ref with --reply");
-    if (attachmentIds.length > 0) throw new CliError("message send: cannot combine --external-ref with --attachment");
+    if (attachmentIds.length > 4) {
+      throw new CliError("message send --external-ref: at most 4 --attachment flags are allowed per send");
+    }
     if (!api.externalSend) throw new CliError("message send: --external-ref is unavailable in this environment");
     const literalText = await readLiteralInput({
       command: "message send --external-ref",
@@ -384,14 +386,21 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
       maxBytes: 4096,
     });
     const text = stripMalformedAlookHeredocTail(literalText ?? "").trim();
-    if (!text) {
-      throw new CliError("message send --external-ref: --stdin must contain non-empty text");
+    if (!text && attachmentIds.length === 0) {
+      throw new CliError("message send --external-ref: --stdin must contain text unless --attachment <id> is present");
     }
-    const res = await withTransientMutationRetry(() => api.externalSend!({ externalRef, text }));
+    const res = await withTransientMutationRetry(() =>
+      api.externalSend!({
+        externalRef,
+        text,
+        ...(attachmentIds.length > 0 ? { attachments: attachmentIds } : {}),
+      }),
+    );
     return {
       sent: res.externalRef,
       platform: res.platform,
       ...(res.messageId ? { messageId: res.messageId } : {}),
+      ...(res.attachmentCount !== undefined ? { attachmentCount: res.attachmentCount } : {}),
       ...(res.pii?.triggeredFilters.length ? { pii: res.pii } : {}),
       reminder: { armed: false, reason: "external IM replies do not arm Alook channel reminders" },
     };

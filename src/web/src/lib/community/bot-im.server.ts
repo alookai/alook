@@ -30,6 +30,41 @@ export type CloudImReplyTarget =
   | { platform: "feishu"; chatId: string; messageId?: string }
   | { platform: "slack"; channel: string; threadTs?: string }
 
+export interface ImOutboundAttachment {
+  bytes: Uint8Array
+  filename: string
+  contentType: string
+  size: number
+}
+
+type ParsedInboundImMedia =
+  | {
+      platform: "telegram"
+      kind: "image" | "file" | "audio" | "video"
+      fileId: string
+      filename: string
+      contentType: string
+      size: number | null
+    }
+  | {
+      platform: "feishu"
+      kind: "image" | "file" | "audio" | "video"
+      messageId: string
+      fileKey: string
+      resourceType: "image" | "file"
+      filename: string
+      contentType: string
+      size: number | null
+    }
+  | {
+      platform: "slack"
+      kind: "image" | "file" | "audio" | "video"
+      downloadUrl: string
+      filename: string
+      contentType: string
+      size: number | null
+    }
+
 export interface ParsedInboundImMessage {
   platform: "telegram" | "feishu" | "slack"
   externalDeliveryId: string | null
@@ -40,6 +75,7 @@ export interface ParsedInboundImMessage {
   senderLabel: string
   senderUsername: string | null
   text: string
+  media: ParsedInboundImMedia[]
   mentioned: boolean
   timeIso: string
   replyTarget: CloudImReplyTarget
@@ -126,6 +162,78 @@ function asString(value: unknown): string | null {
 
 function asNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null
+}
+
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength)
+  copy.set(bytes)
+  return copy.buffer
+}
+
+async function readBoundedResponseBytes(
+  res: Response,
+  maxBytes: number,
+): Promise<Uint8Array | null> {
+  const declared = Number(res.headers.get("content-length") ?? "")
+  if (Number.isFinite(declared) && declared > maxBytes) return null
+  if (!res.body) {
+    const buf = new Uint8Array(await res.arrayBuffer())
+    return buf.byteLength > 0 && buf.byteLength <= maxBytes ? buf : null
+  }
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value) continue
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined)
+        return null
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  if (total === 0) return null
+  const out = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    out.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return out
+}
+
+function extFromContentType(contentType: string, fallback = "bin"): string {
+  const norm = contentType.split(";")[0]?.trim().toLowerCase() ?? ""
+  switch (norm) {
+    case "image/jpeg": return "jpg"
+    case "image/png": return "png"
+    case "image/webp": return "webp"
+    case "image/gif": return "gif"
+    case "audio/ogg":
+    case "audio/opus": return "ogg"
+    case "audio/mpeg": return "mp3"
+    case "audio/mp4": return "m4a"
+    case "video/mp4": return "mp4"
+    case "application/pdf": return "pdf"
+    case "text/plain": return "txt"
+    default: return fallback
+  }
+}
+
+function isRasterImageMime(contentType: string): boolean {
+  const norm = contentType.split(";")[0]?.trim().toLowerCase() ?? ""
+  return (
+    norm === "image/jpeg" ||
+    norm === "image/png" ||
+    norm === "image/webp" ||
+    norm === "image/gif"
+  )
 }
 
 export function isImSenderAllowed(
@@ -242,8 +350,100 @@ export function parseTelegramInboundUpdate(
   const chat = isRecord(msg.chat) ? msg.chat : null
   if (!chat) return { kind: "ignore", reason: "missing_chat" }
 
-  const text = asString(msg.text) ?? asString(msg.caption)
-  if (!text) return { kind: "ignore", reason: "non_text_message" }
+  const text = asString(msg.text) ?? asString(msg.caption) ?? ""
+  const media: ParsedInboundImMedia[] = []
+
+  if (Array.isArray(msg.photo) && msg.photo.length > 0) {
+    const largest = msg.photo[msg.photo.length - 1]
+    if (isRecord(largest)) {
+      const fileId = asString(largest.file_id)
+      if (fileId) {
+        media.push({
+          platform: "telegram",
+          kind: "image",
+          fileId,
+          filename: "photo.jpg",
+          contentType: "image/jpeg",
+          size: asNumber(largest.file_size),
+        })
+      }
+    }
+  }
+  if (isRecord(msg.document)) {
+    const fileId = asString(msg.document.file_id)
+    if (fileId) {
+      const contentType = asString(msg.document.mime_type) ?? "application/octet-stream"
+      const filename = asString(msg.document.file_name) ?? `document.${extFromContentType(contentType)}`
+      media.push({
+        platform: "telegram",
+        kind: contentType.startsWith("image/") ? "image" : "file",
+        fileId,
+        filename,
+        contentType,
+        size: asNumber(msg.document.file_size),
+      })
+    }
+  }
+  if (isRecord(msg.voice)) {
+    const fileId = asString(msg.voice.file_id)
+    if (fileId) {
+      const contentType = asString(msg.voice.mime_type) ?? "audio/ogg"
+      media.push({
+        platform: "telegram",
+        kind: "audio",
+        fileId,
+        filename: `voice.${extFromContentType(contentType, "ogg")}`,
+        contentType,
+        size: asNumber(msg.voice.file_size),
+      })
+    }
+  }
+  if (isRecord(msg.audio)) {
+    const fileId = asString(msg.audio.file_id)
+    if (fileId) {
+      const contentType = asString(msg.audio.mime_type) ?? "audio/mpeg"
+      const filename = asString(msg.audio.file_name) ?? `audio.${extFromContentType(contentType, "mp3")}`
+      media.push({
+        platform: "telegram",
+        kind: "audio",
+        fileId,
+        filename,
+        contentType,
+        size: asNumber(msg.audio.file_size),
+      })
+    }
+  }
+  if (isRecord(msg.video)) {
+    const fileId = asString(msg.video.file_id)
+    if (fileId) {
+      const contentType = asString(msg.video.mime_type) ?? "video/mp4"
+      const filename = asString(msg.video.file_name) ?? `video.${extFromContentType(contentType, "mp4")}`
+      media.push({
+        platform: "telegram",
+        kind: "video",
+        fileId,
+        filename,
+        contentType,
+        size: asNumber(msg.video.file_size),
+      })
+    }
+  }
+  if (isRecord(msg.sticker)) {
+    const fileId = asString(msg.sticker.file_id)
+    if (fileId) {
+      const isAnimated = msg.sticker.is_animated === true || msg.sticker.is_video === true
+      media.push({
+        platform: "telegram",
+        kind: isAnimated ? "file" : "image",
+        fileId,
+        filename: isAnimated ? "sticker.webm" : "sticker.webp",
+        contentType: isAnimated ? "video/webm" : "image/webp",
+        size: asNumber(msg.sticker.file_size),
+      })
+    }
+  }
+
+  if (!text && media.length === 0) return { kind: "ignore", reason: "non_text_message" }
 
   const senderIdNum = asNumber(from.id)
   const senderId = senderIdNum !== null ? String(senderIdNum) : asString(from.id)
@@ -307,6 +507,7 @@ export function parseTelegramInboundUpdate(
       senderLabel,
       senderUsername,
       text,
+      media,
       mentioned,
       timeIso,
       replyTarget: {
@@ -354,6 +555,126 @@ export async function sendTelegramMessage(
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "Telegram send failed" }
   }
+}
+
+export async function downloadTelegramMedia(
+  botToken: string,
+  fileId: string,
+  maxBytes: number,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true; bytes: Uint8Array; filename: string | null; contentType: string | null } | { ok: false; error: string }> {
+  try {
+    const infoRes = await fetchImpl(
+      `https://api.telegram.org/bot${encodeURIComponent(botToken)}/getFile?file_id=${encodeURIComponent(fileId)}`,
+    )
+    const infoJson = (await infoRes.json().catch(() => null)) as {
+      ok?: boolean
+      description?: string
+      result?: { file_path?: string; file_size?: number }
+    } | null
+    const filePath = asString(infoJson?.result?.file_path)
+    if (!infoRes.ok || !infoJson?.ok || !filePath) {
+      return { ok: false, error: infoJson?.description || `Telegram getFile failed (${infoRes.status})` }
+    }
+    if (typeof infoJson.result?.file_size === "number" && infoJson.result.file_size > maxBytes) {
+      return { ok: false, error: "Telegram file exceeds max attachment size" }
+    }
+    const cleanPath = filePath.replace(/^\/+/, "")
+    const fileRes = await fetchImpl(
+      `https://api.telegram.org/file/bot${encodeURIComponent(botToken)}/${cleanPath}`,
+    )
+    if (!fileRes.ok) {
+      return { ok: false, error: `Telegram file download failed (${fileRes.status})` }
+    }
+    const bytes = await readBoundedResponseBytes(fileRes, maxBytes)
+    if (!bytes) {
+      return { ok: false, error: "Telegram file empty or exceeds max size" }
+    }
+    const basename = cleanPath.split("/").pop() || null
+    return {
+      ok: true,
+      bytes,
+      filename: basename,
+      contentType: fileRes.headers.get("content-type"),
+    }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Telegram media download failed" }
+  }
+}
+
+export async function sendTelegramAttachments(
+  botToken: string,
+  target: Extract<CloudImReplyTarget, { platform: "telegram" }>,
+  text: string,
+  attachments: readonly ImOutboundAttachment[],
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true; messageId: string | null } | { ok: false; error: string }> {
+  let lastMessageId: string | null = null
+  let remainingCaption = text.trim()
+
+  // Telegram media captions cap at 1024 chars; send long text separately first.
+  if (remainingCaption.length > 1024) {
+    const textRes = await sendTelegramMessage(botToken, target, remainingCaption, fetchImpl)
+    if (!textRes.ok) return textRes
+    lastMessageId = textRes.messageId
+    remainingCaption = ""
+  }
+
+  for (let i = 0; i < attachments.length; i++) {
+    const att = attachments[i]!
+    const mime = att.contentType.split(";")[0]?.trim().toLowerCase() ?? "application/octet-stream"
+    let method = "sendDocument"
+    let field = "document"
+    if (mime === "image/jpeg" || mime === "image/png" || mime === "image/webp") {
+      method = "sendPhoto"
+      field = "photo"
+    } else if (mime === "image/gif") {
+      method = "sendAnimation"
+      field = "animation"
+    } else if (mime === "audio/ogg" || mime === "audio/opus") {
+      method = "sendVoice"
+      field = "voice"
+    } else if (mime.startsWith("audio/")) {
+      method = "sendAudio"
+      field = "audio"
+    } else if (mime.startsWith("video/")) {
+      method = "sendVideo"
+      field = "video"
+    }
+
+    const form = new FormData()
+    form.set("chat_id", target.chatId)
+    if (target.replyToMessageId !== undefined && i === 0) {
+      form.set("reply_to_message_id", String(target.replyToMessageId))
+    }
+    if (remainingCaption && i === 0) {
+      form.set("caption", remainingCaption)
+      remainingCaption = ""
+    }
+    form.set(field, new Blob([toArrayBuffer(att.bytes)], { type: mime }), att.filename)
+
+    try {
+      const res = await fetchImpl(
+        `https://api.telegram.org/bot${encodeURIComponent(botToken)}/${method}`,
+        { method: "POST", body: form },
+      )
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean
+        description?: string
+        result?: { message_id?: number }
+      } | null
+      if (!res.ok || !json?.ok) {
+        return { ok: false, error: json?.description || `Telegram ${method} failed (${res.status})` }
+      }
+      if (json.result?.message_id !== undefined) {
+        lastMessageId = String(json.result.message_id)
+      }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : `Telegram ${method} failed` }
+    }
+  }
+
+  return { ok: true, messageId: lastMessageId }
 }
 
 /* ------------------------------------------------------------------ */
@@ -449,19 +770,112 @@ export function parseFeishuInboundEvent(
   const chatTypeRaw = asString(message.chat_type)
   const chatType: "dm" | "group" = chatTypeRaw === "p2p" ? "dm" : "group"
 
+  const messageType = asString(message.message_type) ?? "text"
   const rawContent = asString(message.content)
-  let text: string | null = null
+  let text = ""
+  const media: ParsedInboundImMedia[] = []
   if (rawContent) {
     try {
       const parsedContent = JSON.parse(rawContent) as unknown
       if (isRecord(parsedContent)) {
-        text = asString(parsedContent.text)
+        if (messageType === "text") {
+          text = asString(parsedContent.text) ?? ""
+        } else if (messageType === "image" && messageId) {
+          const imageKey = asString(parsedContent.image_key)
+          if (imageKey) {
+            media.push({
+              platform: "feishu",
+              kind: "image",
+              messageId,
+              fileKey: imageKey,
+              resourceType: "image",
+              filename: "image.png",
+              contentType: "image/png",
+              size: null,
+            })
+          }
+        } else if (messageType === "file" && messageId) {
+          const fileKey = asString(parsedContent.file_key)
+          if (fileKey) {
+            media.push({
+              platform: "feishu",
+              kind: "file",
+              messageId,
+              fileKey,
+              resourceType: "file",
+              filename: asString(parsedContent.file_name) ?? "file.bin",
+              contentType: "application/octet-stream",
+              size: null,
+            })
+          }
+        } else if (messageType === "audio" && messageId) {
+          const fileKey = asString(parsedContent.file_key)
+          if (fileKey) {
+            media.push({
+              platform: "feishu",
+              kind: "audio",
+              messageId,
+              fileKey,
+              resourceType: "file",
+              filename: "voice.opus",
+              contentType: "audio/ogg",
+              size: null,
+            })
+          }
+        } else if (messageType === "media" && messageId) {
+          const fileKey = asString(parsedContent.file_key)
+          if (fileKey) {
+            media.push({
+              platform: "feishu",
+              kind: "video",
+              messageId,
+              fileKey,
+              resourceType: "file",
+              filename: asString(parsedContent.file_name) ?? "video.mp4",
+              contentType: "video/mp4",
+              size: null,
+            })
+          }
+        } else if (messageType === "post") {
+          const textParts: string[] = []
+          const title = asString(parsedContent.title)
+          if (title) textParts.push(title)
+          const rows = Array.isArray(parsedContent.content) ? parsedContent.content : []
+          for (const row of rows) {
+            if (!Array.isArray(row)) continue
+            for (const node of row) {
+              if (!isRecord(node)) continue
+              const tag = asString(node.tag)
+              if (tag === "text") {
+                const piece = asString(node.text)
+                if (piece) textParts.push(piece)
+              } else if (tag === "img" && messageId) {
+                const imageKey = asString(node.image_key)
+                if (imageKey) {
+                  media.push({
+                    platform: "feishu",
+                    kind: "image",
+                    messageId,
+                    fileKey: imageKey,
+                    resourceType: "image",
+                    filename: "image.png",
+                    contentType: "image/png",
+                    size: null,
+                  })
+                }
+              }
+            }
+          }
+          text = textParts.join("\n").trim()
+        } else {
+          text = asString(parsedContent.text) ?? ""
+        }
       }
     } catch {
       text = rawContent
     }
   }
-  if (!text) return { kind: "ignore", reason: "non_text_message" }
+  if (!text && media.length === 0) return { kind: "ignore", reason: "non_text_message" }
 
   const mentions = Array.isArray(message.mentions) ? message.mentions : []
   const mentioned = chatType === "dm" || mentions.length > 0
@@ -482,6 +896,7 @@ export function parseFeishuInboundEvent(
       senderLabel: senderId,
       senderUsername: null,
       text,
+      media,
       mentioned,
       timeIso,
       replyTarget: {
@@ -588,6 +1003,199 @@ export async function sendFeishuMessage(
   }
 }
 
+export async function downloadFeishuMedia(
+  env: Env,
+  triggerId: string,
+  region: BotImFeishuRegion,
+  appId: string,
+  appSecret: string,
+  messageId: string,
+  fileKey: string,
+  resourceType: "image" | "file",
+  maxBytes: number,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true; bytes: Uint8Array; contentType: string | null } | { ok: false; error: string }> {
+  const tokenResult = await getFeishuTenantAccessToken(
+    env,
+    triggerId,
+    region,
+    appId,
+    appSecret,
+    fetchImpl,
+  )
+  if (!tokenResult.ok) return tokenResult
+  const base = feishuApiBase(region)
+  try {
+    const res = await fetchImpl(
+      `${base}/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/resources/${encodeURIComponent(fileKey)}?type=${resourceType}`,
+      {
+        method: "GET",
+        headers: { authorization: `Bearer ${tokenResult.token}` },
+      },
+    )
+    if (!res.ok) {
+      return { ok: false, error: `Feishu media download failed (${res.status})` }
+    }
+    const bytes = await readBoundedResponseBytes(res, maxBytes)
+    if (!bytes) {
+      return { ok: false, error: "Feishu media empty or exceeds max size" }
+    }
+    return { ok: true, bytes, contentType: res.headers.get("content-type") }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Feishu media download unreachable" }
+  }
+}
+
+function mapFeishuFileType(filename: string, contentType: string): string {
+  const ext = filename.includes(".") ? filename.slice(filename.lastIndexOf(".") + 1).toLowerCase() : ""
+  if (ext === "opus" || contentType.includes("opus") || contentType === "audio/ogg") return "opus"
+  if (ext === "mp4" || contentType === "video/mp4") return "mp4"
+  if (ext === "pdf" || contentType === "application/pdf") return "pdf"
+  if (ext === "doc" || ext === "docx") return "doc"
+  if (ext === "xls" || ext === "xlsx") return "xls"
+  if (ext === "ppt" || ext === "pptx") return "ppt"
+  return "stream"
+}
+
+async function sendFeishuTypedMessage(
+  base: string,
+  token: string,
+  target: Extract<CloudImReplyTarget, { platform: "feishu" }>,
+  msgType: string,
+  content: Record<string, string>,
+  fetchImpl: typeof fetch,
+): Promise<{ ok: true; messageId: string | null } | { ok: false; error: string }> {
+  const url = target.messageId
+    ? `${base}/open-apis/im/v1/messages/${encodeURIComponent(target.messageId)}/reply`
+    : `${base}/open-apis/im/v1/messages?receive_id_type=chat_id`
+  const body = target.messageId
+    ? { msg_type: msgType, content: JSON.stringify(content) }
+    : { receive_id: target.chatId, msg_type: msgType, content: JSON.stringify(content) }
+  const res = await fetchImpl(url, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(body),
+  })
+  const json = (await res.json().catch(() => null)) as {
+    code?: number
+    msg?: string
+    data?: { message_id?: string }
+  } | null
+  if (!res.ok || !json || json.code !== 0) {
+    return { ok: false, error: json?.msg || `Feishu send failed (${res.status})` }
+  }
+  return { ok: true, messageId: asString(json.data?.message_id) }
+}
+
+export async function sendFeishuAttachments(
+  env: Env,
+  triggerId: string,
+  region: BotImFeishuRegion,
+  appId: string,
+  appSecret: string,
+  target: Extract<CloudImReplyTarget, { platform: "feishu" }>,
+  text: string,
+  attachments: readonly ImOutboundAttachment[],
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true; messageId: string | null } | { ok: false; error: string }> {
+  const tokenResult = await getFeishuTenantAccessToken(
+    env,
+    triggerId,
+    region,
+    appId,
+    appSecret,
+    fetchImpl,
+  )
+  if (!tokenResult.ok) return tokenResult
+  const base = feishuApiBase(region)
+  let lastMessageId: string | null = null
+
+  if (text.trim()) {
+    const textRes = await sendFeishuTypedMessage(
+      base,
+      tokenResult.token,
+      target,
+      "text",
+      { text: text.trim() },
+      fetchImpl,
+    )
+    if (!textRes.ok) return textRes
+    lastMessageId = textRes.messageId
+  }
+
+  for (const att of attachments) {
+    try {
+      if (isRasterImageMime(att.contentType)) {
+        const form = new FormData()
+        form.set("image_type", "message")
+        form.set("image", new Blob([toArrayBuffer(att.bytes)], { type: att.contentType }), att.filename)
+        const upRes = await fetchImpl(`${base}/open-apis/im/v1/images`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${tokenResult.token}` },
+          body: form,
+        })
+        const upJson = (await upRes.json().catch(() => null)) as {
+          code?: number
+          msg?: string
+          data?: { image_key?: string }
+        } | null
+        const imageKey = asString(upJson?.data?.image_key)
+        if (!upRes.ok || !upJson || upJson.code !== 0 || !imageKey) {
+          return { ok: false, error: upJson?.msg || `Feishu image upload failed (${upRes.status})` }
+        }
+        const sent = await sendFeishuTypedMessage(
+          base,
+          tokenResult.token,
+          target,
+          "image",
+          { image_key: imageKey },
+          fetchImpl,
+        )
+        if (!sent.ok) return sent
+        lastMessageId = sent.messageId
+      } else {
+        const fileType = mapFeishuFileType(att.filename, att.contentType)
+        const form = new FormData()
+        form.set("file_type", fileType)
+        form.set("file_name", att.filename)
+        form.set("file", new Blob([toArrayBuffer(att.bytes)], { type: att.contentType }), att.filename)
+        const upRes = await fetchImpl(`${base}/open-apis/im/v1/files`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${tokenResult.token}` },
+          body: form,
+        })
+        const upJson = (await upRes.json().catch(() => null)) as {
+          code?: number
+          msg?: string
+          data?: { file_key?: string }
+        } | null
+        const fileKey = asString(upJson?.data?.file_key)
+        if (!upRes.ok || !upJson || upJson.code !== 0 || !fileKey) {
+          return { ok: false, error: upJson?.msg || `Feishu file upload failed (${upRes.status})` }
+        }
+        const msgType = fileType === "opus" ? "audio" : fileType === "mp4" ? "media" : "file"
+        const sent = await sendFeishuTypedMessage(
+          base,
+          tokenResult.token,
+          target,
+          msgType,
+          { file_key: fileKey },
+          fetchImpl,
+        )
+        if (!sent.ok) return sent
+        lastMessageId = sent.messageId
+      }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "Feishu attachment send failed" }
+    }
+  }
+
+  return { ok: true, messageId: lastMessageId }
+}
+
 /* ------------------------------------------------------------------ */
 /* Slack                                                              */
 /* ------------------------------------------------------------------ */
@@ -624,8 +1232,37 @@ export function parseSlackInboundImEvent(
 
   const senderId = asString(event.user)
   const channel = asString(event.channel)
-  const text = asString(event.text)
-  if (!senderId || !channel || !text) {
+  const text = asString(event.text) ?? ""
+  const media: ParsedInboundImMedia[] = []
+  if (Array.isArray(event.files)) {
+    for (const rawFile of event.files) {
+      if (!isRecord(rawFile)) continue
+      const downloadUrl =
+        asString(rawFile.url_private_download) ?? asString(rawFile.url_private)
+      if (!downloadUrl) continue
+      const contentType = asString(rawFile.mimetype) ?? "application/octet-stream"
+      const filename =
+        asString(rawFile.name) ??
+        asString(rawFile.title) ??
+        `file.${extFromContentType(contentType)}`
+      const kind: "image" | "file" | "audio" | "video" = contentType.startsWith("image/")
+        ? "image"
+        : contentType.startsWith("audio/")
+          ? "audio"
+          : contentType.startsWith("video/")
+            ? "video"
+            : "file"
+      media.push({
+        platform: "slack",
+        kind,
+        downloadUrl,
+        filename,
+        contentType,
+        size: asNumber(rawFile.size),
+      })
+    }
+  }
+  if (!senderId || !channel || (!text && media.length === 0)) {
     return { kind: "ignore", reason: "missing_fields" }
   }
 
@@ -650,6 +1287,7 @@ export function parseSlackInboundImEvent(
       senderLabel: senderId,
       senderUsername: null,
       text,
+      media,
       mentioned,
       timeIso,
       replyTarget: {
@@ -691,6 +1329,148 @@ export async function sendSlackMessage(
     return { ok: true, messageId: asString(json.ts) }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "Slack API unreachable" }
+  }
+}
+
+function isAllowedSlackDownloadUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol !== "https:") return false
+    const host = parsed.hostname.toLowerCase()
+    return (
+      host === "files.slack.com" ||
+      host.endsWith(".slack.com") ||
+      host.endsWith(".slack-files.com") ||
+      host.endsWith(".slack-edge.com")
+    )
+  } catch {
+    return false
+  }
+}
+
+export async function downloadSlackMedia(
+  botToken: string,
+  downloadUrl: string,
+  maxBytes: number,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true; bytes: Uint8Array; contentType: string | null } | { ok: false; error: string }> {
+  if (!isAllowedSlackDownloadUrl(downloadUrl)) {
+    return { ok: false, error: "Blocked non-Slack media download URL" }
+  }
+  try {
+    let currentUrl = downloadUrl
+    let res: Response | null = null
+    for (let hops = 0; hops < 3; hops++) {
+      res = await fetchImpl(currentUrl, {
+        method: "GET",
+        headers: { authorization: `Bearer ${botToken}` },
+        redirect: "manual",
+      })
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get("location")
+        if (!location) return { ok: false, error: "Slack redirect missing location" }
+        const resolved = new URL(location, currentUrl).toString()
+        if (!isAllowedSlackDownloadUrl(resolved)) {
+          return { ok: false, error: "Blocked non-Slack redirect URL" }
+        }
+        currentUrl = resolved
+        continue
+      }
+      break
+    }
+    if (!res || !res.ok) {
+      return { ok: false, error: `Slack file download failed (${res?.status ?? 0})` }
+    }
+    const bytes = await readBoundedResponseBytes(res, maxBytes)
+    if (!bytes) {
+      return { ok: false, error: "Slack file empty or exceeds max size" }
+    }
+    return { ok: true, bytes, contentType: res.headers.get("content-type") }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Slack media download failed" }
+  }
+}
+
+export async function sendSlackAttachments(
+  botToken: string,
+  target: Extract<CloudImReplyTarget, { platform: "slack" }>,
+  text: string,
+  attachments: readonly ImOutboundAttachment[],
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true; messageId: string | null } | { ok: false; error: string }> {
+  const uploaded: Array<{ id: string; title: string }> = []
+  try {
+    for (const att of attachments) {
+      const params = new URLSearchParams({
+        filename: att.filename,
+        length: String(att.bytes.byteLength),
+      })
+      const urlRes = await fetchImpl("https://slack.com/api/files.getUploadURLExternal", {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          authorization: `Bearer ${botToken}`,
+        },
+        body: params.toString(),
+      })
+      const urlJson = (await urlRes.json().catch(() => null)) as {
+        ok?: boolean
+        error?: string
+        upload_url?: string
+        file_id?: string
+      } | null
+      if (!urlRes.ok || !urlJson?.ok || !urlJson.upload_url || !urlJson.file_id) {
+        const errCode = urlJson?.error || `HTTP ${urlRes.status}`
+        return {
+          ok: false,
+          error:
+            errCode === "missing_scope"
+              ? "Slack missing_scope (ensure files:write scope is granted)"
+              : `Slack files.getUploadURLExternal failed: ${errCode}`,
+        }
+      }
+
+      const putRes = await fetchImpl(urlJson.upload_url, {
+        method: "POST",
+        headers: { "content-type": "application/octet-stream" },
+        body: toArrayBuffer(att.bytes),
+      })
+      if (!putRes.ok) {
+        return { ok: false, error: `Slack upload_url transfer failed (${putRes.status})` }
+      }
+      uploaded.push({ id: urlJson.file_id, title: att.filename })
+    }
+
+    const completeRes = await fetchImpl("https://slack.com/api/files.completeUploadExternal", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${botToken}`,
+      },
+      body: JSON.stringify({
+        files: uploaded,
+        channel_id: target.channel,
+        ...(target.threadTs ? { thread_ts: target.threadTs } : {}),
+        ...(text.trim() ? { initial_comment: text.trim() } : {}),
+      }),
+    })
+    const completeJson = (await completeRes.json().catch(() => null)) as {
+      ok?: boolean
+      error?: string
+      files?: Array<{ id?: string }>
+    } | null
+    if (!completeRes.ok || !completeJson?.ok) {
+      return {
+        ok: false,
+        error: completeJson?.error || `Slack files.completeUploadExternal failed (${completeRes.status})`,
+      }
+    }
+    return {
+      ok: true,
+      messageId: asString(completeJson.files?.[0]?.id) ?? uploaded[0]?.id ?? null,
+    }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Slack attachment upload failed" }
   }
 }
 

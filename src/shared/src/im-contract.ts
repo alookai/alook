@@ -51,6 +51,16 @@ export const BOT_IM_MAX_ALLOWED_SENDERS = 200;
 export const BOT_IM_SENDER_ID_MAX_LENGTH = 128;
 export const BOT_IM_EXTERNAL_REF_MAX_LENGTH = 64;
 export const BOT_IM_EXTERNAL_SEND_MAX_BYTES = 4096;
+export const BOT_IM_MAX_ATTACHMENTS = 4;
+
+export const BotImAttachmentRefSchema = z.strictObject({
+  id: z.string().min(1).max(128).optional(),
+  path: z.string().min(1).max(1024).optional(),
+  filename: z.string().min(1).max(255),
+  contentType: z.string().min(1).max(128),
+  size: z.number().int().nonnegative(),
+});
+export type BotImAttachmentRef = z.infer<typeof BotImAttachmentRefSchema>;
 
 export const ImQrStartCommandSchema = z.strictObject({
   type: z.literal("im:qr_start"),
@@ -96,17 +106,27 @@ export const ImStatusFrameSchema = z.strictObject({
 });
 export type ImStatusFrame = z.infer<typeof ImStatusFrameSchema>;
 
-export const ExternalSendRequestSchema = z.strictObject({
-  externalRef: z.string().trim().min(1).max(BOT_IM_EXTERNAL_REF_MAX_LENGTH),
-  text: z.string().trim().min(1).max(BOT_IM_EXTERNAL_SEND_MAX_BYTES),
-});
-export type ExternalSendRequest = z.infer<typeof ExternalSendRequestSchema>;
+export const ExternalSendRequestSchema = z
+  .strictObject({
+    externalRef: z.string().trim().min(1).max(BOT_IM_EXTERNAL_REF_MAX_LENGTH),
+    text: z.string().trim().max(BOT_IM_EXTERNAL_SEND_MAX_BYTES).optional().default(""),
+    attachments: z
+      .array(z.string().trim().min(1).max(128))
+      .max(BOT_IM_MAX_ATTACHMENTS)
+      .optional(),
+  })
+  .refine((value) => value.text.length > 0 || (value.attachments?.length ?? 0) > 0, {
+    message: "Either text or at least one attachment is required",
+  });
+export type ExternalSendRequest = z.input<typeof ExternalSendRequestSchema>;
+export type ParsedExternalSendRequest = z.output<typeof ExternalSendRequestSchema>;
 
 export const ExternalSendResponseSchema = z.strictObject({
   state: z.literal("sent"),
   externalRef: z.string().min(1),
   platform: BotImProviderSchema,
   messageId: z.string().nullable(),
+  attachmentCount: z.number().int().nonnegative().optional(),
   pii: z.strictObject({
     triggeredFilters: z.array(z.strictObject({
       id: z.string().min(1),

@@ -1562,5 +1562,74 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       externalRef: "ext_tg_123",
       text: "hello [REDACTED]",
     });
+
+    // Attachment-only cloud external-send passes attachments through without requiring non-empty text.
+    const tgAttRes = await fetch(`${proxy.url}/api/community/messages/external-send`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ externalRef: "ext_tg_123", text: "", attachments: ["att_99"] }),
+    });
+    expect(tgAttRes.status).toBe(200);
+    expect(JSON.parse(upstream.seen[1]?.body ?? "{}")).toEqual({
+      externalRef: "ext_tg_123",
+      text: "",
+      attachments: ["att_99"],
+    });
+  });
+
+  it("downloads attachment bytes from upstream for local ext_wx_ sends with attachments", async () => {
+    const fileBytes = Buffer.from("hello-wechat-attachment");
+    const server = http.createServer((req, res) => {
+      if (req.url === "/api/community/channels/resolve/attachments/att_wx_1" && req.headers.authorization === `Bearer ${REAL_KEY}`) {
+        res.writeHead(200, {
+          "content-type": "text/plain",
+          "x-alook-filename": "utf-8''report%20final.txt",
+        });
+        res.end(fileBytes);
+        return;
+      }
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "not found" }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    upstreamClose = () => new Promise<void>((resolve) => server.close(() => resolve()));
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
+    const onLocalExternalSend = vi.fn(async (input) => ({
+      ok: true as const,
+      response: {
+        state: "sent" as const,
+        externalRef: input.externalRef,
+        platform: "wechat" as const,
+        messageId: "wx_att_1",
+        attachmentCount: input.attachments?.length ?? 0,
+      },
+    }));
+    proxy = await startCredentialProxy(broker, { onLocalExternalSend });
+    const reg = broker.mint("agent-wx", "l", ["send", "read"], REAL_KEY);
+
+    const res = await fetch(`${proxy.url}/api/community/messages/external-send`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ externalRef: "ext_wx_local2", text: "", attachments: ["att_wx_1"] }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      state: "sent",
+      externalRef: "ext_wx_local2",
+      platform: "wechat",
+      messageId: "wx_att_1",
+      attachmentCount: 1,
+    });
+    expect(onLocalExternalSend).toHaveBeenCalledTimes(1);
+    const sentCall = onLocalExternalSend.mock.calls[0]?.[0];
+    expect(sentCall?.attachments).toHaveLength(1);
+    expect(sentCall?.attachments?.[0]).toMatchObject({
+      filename: "report final.txt",
+      contentType: "text/plain",
+      size: fileBytes.byteLength,
+    });
+    expect(Buffer.from(sentCall!.attachments![0]!.bytes)).toEqual(fileBytes);
   });
 });

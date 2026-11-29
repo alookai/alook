@@ -23,6 +23,7 @@ import {
   formatVercelWebhookEvent,
   parseImReplyRefPlatform,
 } from "./bot-webhook"
+import { ExternalSendRequestSchema } from "./im-contract"
 
 describe("bot-webhook schemas and formatters", () => {
   it("validates create and update schemas", () => {
@@ -321,5 +322,46 @@ describe("bot-webhook schemas and formatters", () => {
     expect(parseImReplyRefPlatform("ext_sl_1")).toBe("slack")
     expect(parseImReplyRefPlatform("ext_wx_1")).toBe("wechat")
     expect(parseImReplyRefPlatform("bad_ref")).toBeNull()
+
+    // Inbound IM line supports attachments (cloud id or local WeChat path).
+    const withAtts = JSON.parse(
+      buildBotImEventLine({
+        platform: "telegram",
+        triggerName: "Telegram",
+        ref: "ext_tg_att1",
+        chatType: "dm",
+        senderId: "555",
+        senderName: "Alice",
+        text: "",
+        attachments: [
+          { id: "att_123", filename: "photo.jpg", contentType: "image/jpeg", size: 2048 },
+        ],
+        mentioned: true,
+        time: "2026-11-29T07:00:00.000Z",
+      }),
+    )
+    expect(withAtts.attachments).toEqual([
+      { id: "att_123", filename: "photo.jpg", contentType: "image/jpeg", size: 2048 },
+    ])
+
+    // ExternalSendRequestSchema allows text-only, attachment-only, or both (max 4), rejects empty.
+    expect(ExternalSendRequestSchema.parse({ externalRef: "ext_tg_1", text: "hi" })).toEqual({
+      externalRef: "ext_tg_1",
+      text: "hi",
+    })
+    expect(
+      ExternalSendRequestSchema.parse({ externalRef: "ext_wx_1", attachments: ["att_1"] }),
+    ).toEqual({
+      externalRef: "ext_wx_1",
+      text: "",
+      attachments: ["att_1"],
+    })
+    expect(ExternalSendRequestSchema.safeParse({ externalRef: "ext_tg_1", text: "   " }).success).toBe(false)
+    expect(
+      ExternalSendRequestSchema.safeParse({
+        externalRef: "ext_tg_1",
+        attachments: ["a1", "a2", "a3", "a4", "a5"],
+      }).success,
+    ).toBe(false)
   })
 })

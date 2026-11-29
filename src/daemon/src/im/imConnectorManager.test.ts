@@ -1,9 +1,11 @@
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DaemonImDeliveryReport, ImStatusFrame } from "../server/contract.js";
 import { ImConnectorManager } from "./imConnectorManager.js";
+import { decryptIlinkMedia, encryptIlinkMedia, parseIlinkAesKey } from "./wechatIlinkAdapter.js";
 
 describe("ImConnectorManager + WeChatIlinkAdapter", () => {
   let rootDir: string;
@@ -286,6 +288,200 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
     const stateFile = join(rootDir, "bot_1", "im", "wechat-bwh_wx_owner.json");
     expect(JSON.parse(readFileSync(stateFile, "utf8")).ownerUserId).toBe("scanner_gus_wx");
     expect(JSON.parse(delivered[0]!.line).sender).toEqual({ id: "scanner_gus_wx", name: "scanner_gus_wx" });
+
+    manager.stopAll();
+  });
+
+  it("handles WeChat iLink CDN AES-128-ECB inbound media download and outbound media upload", async () => {
+    const inboundKey = randomBytes(16);
+    const inboundPhotoPlain = Buffer.from("fake-jpeg-inbound-bytes-123456");
+    const inboundPhotoCipher = encryptIlinkMedia(inboundPhotoPlain, inboundKey);
+    const inboundPdfPlain = Buffer.from("%PDF-1.7 wechat doc");
+    const inboundPdfCipher = encryptIlinkMedia(inboundPdfPlain, inboundKey);
+
+    // Verify parseIlinkAesKey supports raw 16-byte base64, base64-hex, and raw hex.
+    expect(parseIlinkAesKey(inboundKey.toString("base64"))).toEqual(inboundKey);
+    expect(parseIlinkAesKey(Buffer.from(inboundKey.toString("hex"), "utf8").toString("base64"))).toEqual(inboundKey);
+    expect(parseIlinkAesKey(inboundKey.toString("hex"))).toEqual(inboundKey);
+
+    const delivered: Array<{ botId: string; line: string }> = [];
+    let pollCalls = 0;
+    const uploadedCiphertexts: Array<{ url: string; bytes: Buffer; aeskeyHex: string }> = [];
+    let lastUploadAesKeyHex = "";
+    const sentPayloads: any[] = [];
+
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/ilink/bot/get_bot_qrcode")) {
+        return new Response(JSON.stringify({ qrcode: "qr_media", qrcode_img_content: "https://ilinkai.weixin.qq.com/qr/m" }), { status: 200 });
+      }
+      if (url.includes("/ilink/bot/get_qrcode_status")) {
+        return new Response(
+          JSON.stringify({
+            status: "confirmed",
+            bot_token: "wx_media_tok",
+            ilink_bot_id: "media@im.bot",
+            ilink_user_id: "gus_wx",
+            baseurl: "https://ilinkai.weixin.qq.com",
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/ilink/bot/getupdates")) {
+        pollCalls += 1;
+        if (pollCalls === 1) {
+          return new Response(
+            JSON.stringify({
+              ret: 0,
+              get_updates_buf: "cur_media_1",
+              msgs: [
+                {
+                  message_id: "m_media_1",
+                  from_user_id: "gus_wx",
+                  message_type: 1,
+                  context_token: "ctx_media_1",
+                  create_time_ms: 1764332000000,
+                  item_list: [
+                    {
+                      type: 2,
+                      image_item: {
+                        media: { encrypt_query_param: "enc_img_1", aes_key: inboundKey.toString("base64") },
+                      },
+                    },
+                    {
+                      type: 4,
+                      file_item: {
+                        file_name: "notes.pdf",
+                        media: {
+                          encrypt_query_param: "enc_pdf_1",
+                          aes_key: Buffer.from(inboundKey.toString("hex"), "utf8").toString("base64"),
+                        },
+                      },
+                    },
+                  ],
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        await new Promise((r) => setTimeout(r, 120));
+        return new Response(JSON.stringify({ ret: 0, get_updates_buf: "cur_media_1", msgs: [] }), { status: 200 });
+      }
+      if (url.includes("/c2c/download?encrypted_query_param=enc_img_1")) {
+        return new Response(new Uint8Array(inboundPhotoCipher), { status: 200 });
+      }
+      if (url.includes("/c2c/download?encrypted_query_param=enc_pdf_1")) {
+        return new Response(new Uint8Array(inboundPdfCipher), { status: 200 });
+      }
+      if (url.includes("/ilink/bot/getuploadurl")) {
+        const body = JSON.parse(String(init?.body)) as { aeskey: string; media_type: number; filekey: string };
+        lastUploadAesKeyHex = body.aeskey;
+        return new Response(
+          JSON.stringify({
+            ret: 0,
+            upload_param: `up_param_${body.media_type}`,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/c2c/upload?")) {
+        const bytes = Buffer.from(init?.body as Uint8Array);
+        uploadedCiphertexts.push({ url, bytes, aeskeyHex: lastUploadAesKeyHex });
+        return new Response("ok", {
+          status: 200,
+          headers: { "x-encrypted-param": `dl_param_${uploadedCiphertexts.length}` },
+        });
+      }
+      if (url.includes("/ilink/bot/sendmessage")) {
+        sentPayloads.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ ret: 0 }), { status: 200 });
+      }
+      return new Response(`unexpected ${url}`, { status: 404 });
+    }) as typeof fetch;
+
+    const manager = new ImConnectorManager({
+      stateRootDir: rootDir,
+      onStatus: () => undefined,
+      onDeliverImEvent: async (botId, line) => {
+        delivered.push({ botId, line });
+      },
+      onReportDelivery: async () => undefined,
+      fetchImpl,
+      qrPollIntervalMs: 5,
+    });
+
+    manager.syncTriggers([
+      {
+        triggerId: "bwh_wx_media",
+        botId: "bot_1",
+        provider: "wechat",
+        name: "WeChat Media",
+        enabled: true,
+        accessPolicy: "anyone",
+        allowedSenders: [],
+        instruction: "",
+      },
+    ]);
+
+    await manager.handleCommand({
+      type: "im:qr_start",
+      requestId: "req_qr_media",
+      botId: "bot_1",
+      triggerId: "bwh_wx_media",
+      provider: "wechat",
+    });
+
+    await vi.waitFor(() => {
+      expect(delivered).toHaveLength(1);
+    }, { timeout: 2000 });
+
+    const inbound = JSON.parse(delivered[0]!.line);
+    expect(inbound.attachments).toHaveLength(2);
+    expect(inbound.attachments[0]).toMatchObject({
+      filename: "image.jpg",
+      contentType: "image/jpeg",
+      size: inboundPhotoPlain.byteLength,
+    });
+    expect(inbound.attachments[1]).toMatchObject({
+      filename: "notes.pdf",
+      contentType: "application/pdf",
+      size: inboundPdfPlain.byteLength,
+    });
+    expect(readFileSync(inbound.attachments[0].path)).toEqual(inboundPhotoPlain);
+    expect(readFileSync(inbound.attachments[1].path)).toEqual(inboundPdfPlain);
+    if (process.platform !== "win32") {
+      expect(statSync(inbound.attachments[0].path).mode & 0o777).toBe(0o600);
+    }
+
+    // Send outbound text + PNG + PDF back via WeChat iLink CDN.
+    const outPng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+    const outPdf = new TextEncoder().encode("%PDF-1.7 outbound");
+    const sendRes = await manager.sendExternalReply("bot_1", inbound.ref, "Attached files", [
+      { bytes: outPng, filename: "chart.png", contentType: "image/png", size: outPng.byteLength },
+      { bytes: outPdf, filename: "summary.pdf", contentType: "application/pdf", size: outPdf.byteLength },
+    ]);
+    expect(sendRes.ok).toBe(true);
+    if (sendRes.ok) {
+      expect(sendRes.response.attachmentCount).toBe(2);
+    }
+    expect(uploadedCiphertexts).toHaveLength(2);
+    // Decrypt uploaded CDN bytes with the AES key sent to getuploadurl to verify round-trip.
+    expect(
+      decryptIlinkMedia(uploadedCiphertexts[0]!.bytes, Buffer.from(uploadedCiphertexts[0]!.aeskeyHex, "hex")),
+    ).toEqual(Buffer.from(outPng));
+    expect(
+      decryptIlinkMedia(uploadedCiphertexts[1]!.bytes, Buffer.from(uploadedCiphertexts[1]!.aeskeyHex, "hex")),
+    ).toEqual(Buffer.from(outPdf));
+
+    // Verify 3 sendmessage calls: text item (type 1), image_item (type 2), file_item (type 4).
+    expect(sentPayloads).toHaveLength(3);
+    expect(sentPayloads[0].msg.item_list[0]).toEqual({ type: 1, text_item: { text: "Attached files" } });
+    expect(sentPayloads[1].msg.item_list[0].type).toBe(2);
+    expect(sentPayloads[1].msg.item_list[0].image_item.media.encrypt_query_param).toBe("dl_param_1");
+    expect(sentPayloads[2].msg.item_list[0].type).toBe(4);
+    expect(sentPayloads[2].msg.item_list[0].file_item.file_name).toBe("summary.pdf");
+    expect(sentPayloads[2].msg.item_list[0].file_item.media.encrypt_query_param).toBe("dl_param_2");
 
     manager.stopAll();
   });

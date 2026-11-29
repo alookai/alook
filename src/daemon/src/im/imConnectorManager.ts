@@ -6,7 +6,12 @@ import type {
   ImCommand,
   ImStatusFrame,
 } from "../server/contract.js";
-import { WeChatIlinkAdapter, type WeChatBlockedEvent, type WeChatInboundEvent } from "./wechatIlinkAdapter.js";
+import {
+  WeChatIlinkAdapter,
+  type WeChatBlockedEvent,
+  type WeChatInboundEvent,
+  type WeChatOutboundAttachment,
+} from "./wechatIlinkAdapter.js";
 
 const IM_TEXT_MAX_LENGTH = 4_096;
 const IM_SUMMARY_MAX_LENGTH = 240;
@@ -29,12 +34,34 @@ function buildCompactWeChatLine(event: WeChatInboundEvent): string {
     chat: { type: "dm" },
     sender: { id: event.senderId, name: event.senderLabel },
     text: truncate(event.text, IM_TEXT_MAX_LENGTH),
+    ...(event.attachments.length > 0
+      ? {
+          attachments: event.attachments.map((att) => ({
+            path: att.path,
+            filename: att.filename,
+            contentType: att.contentType,
+            size: att.size,
+          })),
+        }
+      : {}),
     mentioned: true,
     time: event.timeIso,
   };
   const instruction = event.trigger.instruction.trim();
   if (instruction) payload.instruction = instruction;
   return JSON.stringify(payload);
+}
+
+function summarizeWeChatMessage(text: string, filenames: readonly string[]): string {
+  const collapsed = text.replace(/\s+/g, " ").trim();
+  const base = collapsed
+    ? filenames.length > 0
+      ? `${collapsed} [${filenames.join(", ")}]`
+      : collapsed
+    : filenames.length > 0
+      ? `[${filenames.join(", ")}]`
+      : "(attachment)";
+  return truncate(base, IM_SUMMARY_MAX_LENGTH);
 }
 
 export interface ImConnectorManagerOpts {
@@ -76,7 +103,10 @@ export class ImConnectorManager {
         direction: "inbound",
         status: "dispatched",
         eventType: "im.message",
-        summary: summarize(event.text),
+        summary: summarizeWeChatMessage(
+          event.text,
+          event.attachments.map((a) => a.filename),
+        ),
         senderId: event.senderId,
         senderLabel: event.senderLabel,
         chatLabel: "DM",
@@ -190,6 +220,7 @@ export class ImConnectorManager {
     botId: string,
     externalRef: string,
     text: string,
+    attachments: readonly WeChatOutboundAttachment[] = [],
   ): Promise<
     | { ok: true; response: ExternalSendResponse }
     | { ok: false; status: number; error: string }
@@ -205,7 +236,7 @@ export class ImConnectorManager {
       return { ok: false, status: 404, error: "WeChat reply ref not found for this bot" };
     }
 
-    const result = await targetAdapter.sendMessage(externalRef, text);
+    const result = await targetAdapter.sendMessage(externalRef, text, attachments);
     void this.opts
       .onReportDelivery({
         triggerId: targetAdapter.triggerConfig.triggerId,
@@ -213,7 +244,10 @@ export class ImConnectorManager {
         direction: "outbound",
         status: result.ok ? "dispatched" : "failed",
         eventType: "im.reply",
-        summary: summarize(text),
+        summary: summarizeWeChatMessage(
+          text,
+          attachments.map((a) => a.filename),
+        ),
         lastError: result.ok ? null : truncate(result.error, 240),
         occurredAtMs: Date.now(),
         recordAuditWake: false,
@@ -231,6 +265,7 @@ export class ImConnectorManager {
         externalRef,
         platform: "wechat",
         messageId: result.messageId,
+        ...(attachments.length > 0 ? { attachmentCount: attachments.length } : {}),
       },
     };
   }
