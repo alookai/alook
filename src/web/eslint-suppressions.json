@@ -164,6 +164,11 @@
       "count": 1
     }
   },
+  "src/components/community/messages/message-embed-list.tsx": {
+    "shadcn/no-arbitrary-values": {
+      "count": 2
+    }
+  },
   "src/components/community/messages/message-reply-preview.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 1
@@ -176,7 +181,7 @@
   },
   "src/components/community/messages/message.tsx": {
     "shadcn/no-arbitrary-values": {
-      "count": 3
+      "count": 1
     }
   },
   "src/components/community/messages/open-artifact-sheet.tsx": {

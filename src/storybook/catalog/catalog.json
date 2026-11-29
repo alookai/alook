@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 379,
+    "composition": 381,
     "environment": 14,
     "direct": 168,
     "nonvisual": 32
@@ -3746,6 +3746,21 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/messages/message-embed-list.tsx",
+      "application": "Web",
+      "candidates": [
+        "MessageEmbedList"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-message--text",
+          "region": "Message attachment, page card, and rich embed list rendered inside Message"
+        }
+      ],
+      "reason": "MessageEmbedList renders visible attachments, Alook page cards, and rich embeds inside the original Message component. Image preview, page open, and external link interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/community/messages/message-external-link.tsx",
       "application": "Web",
       "candidates": [
@@ -3953,9 +3968,11 @@
       "source": "src/web/src/components/community/messages/message.tsx",
       "application": "Web",
       "candidates": [
+        "HostedMessageRow",
         "Icon",
         "Message",
-        "MessageImpl"
+        "MessageImpl",
+        "StandaloneMessageRow"
       ],
       "kind": "direct",
       "examples": [
@@ -4144,6 +4161,21 @@
         }
       ],
       "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
+    },
+    {
+      "source": "src/web/src/components/community/messages/standalone-message-menu-shell.tsx",
+      "application": "Web",
+      "candidates": [
+        "StandaloneMessageMenuShell"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-message--text",
+          "region": "Standalone message context and touch action menu shell rendered when Message has no MessageOverlayHostProvider"
+        }
+      ],
+      "reason": "StandaloneMessageMenuShell coordinates standalone message hover, context-menu, and touch-menu shells when Message is mounted outside MessageOverlayHostProvider. Runtime pointer, selection, and keyboard flows require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/community/messages/thread-opener.tsx",

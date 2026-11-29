@@ -2390,6 +2390,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/messages/message-embed-list.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-message--text",
+        "region": "Message attachment, page card, and rich embed list rendered inside Message"
+      }
+    ],
+    "reason": "MessageEmbedList renders visible attachments, Alook page cards, and rich embeds inside the original Message component. Image preview, page open, and external link interactions require separate runtime evidence."
+  },
   "src/web/src/components/community/messages/message-external-link.tsx": {
     "kind": "composition",
     "examples": [
@@ -2579,6 +2589,16 @@
       }
     ],
     "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
+  },
+  "src/web/src/components/community/messages/standalone-message-menu-shell.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-message--text",
+        "region": "Standalone message context and touch action menu shell rendered when Message has no MessageOverlayHostProvider"
+      }
+    ],
+    "reason": "StandaloneMessageMenuShell coordinates standalone message hover, context-menu, and touch-menu shells when Message is mounted outside MessageOverlayHostProvider. Runtime pointer, selection, and keyboard flows require separate runtime evidence."
   },
   "src/web/src/components/community/messages/thread-opener.tsx": {
     "kind": "composition",

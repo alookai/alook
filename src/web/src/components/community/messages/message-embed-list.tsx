@@ -1,0 +1,177 @@
+"use client"
+
+import { withImageGallery } from "./image-preview-gallery"
+import { MessageExternalLink } from "./message-external-link"
+import { AttachmentCard } from "./attachment-card"
+import { MessageOpenArtifactCard } from "./open-artifact-card"
+import { MessageImageAttachment } from "./message-image-attachment"
+import { RemoteContentImage, RemoteIdentityImage } from "@/components/remote-image/remote-image"
+import { avatarInitial } from "@/lib/community/avatar"
+import { tid } from "@/lib/community/testids"
+import { cn } from "@/lib/utils"
+import type { Attachment, FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
+import type { AlookPageOpenTarget } from "@/lib/community/open-artifact"
+
+export function MessageEmbedList({
+  message,
+  visibleAttachments,
+  selectMode,
+  onPreviewImage,
+  onPreviewAttachment,
+  onOpenPage,
+  onImageLoad,
+}: {
+  message: RenderMsg
+  visibleAttachments: Array<{ attachment: Attachment; index: number }>
+  selectMode?: boolean
+  onPreviewImage?: (image: ImagePreview) => void
+  onPreviewAttachment?: (attachment: FileAttachment) => void
+  onOpenPage?: (page: AlookPageOpenTarget) => void
+  onImageLoad?: () => void
+}) {
+  return (
+    <>
+      {visibleAttachments.length > 0 && (
+        <div className="flex flex-col gap-2">
+          {visibleAttachments.map(({ attachment: a, index: i }) => {
+            if (a.kind === "image") {
+              return (
+                <MessageImageAttachment
+                  key={`${message.id}:${i}`}
+                  testId={tid.messageImage(message.id, i)}
+                  attachment={a}
+                  contextMenuDisabled={selectMode}
+                  onOpen={onPreviewImage && (() => onPreviewImage(withImageGallery({
+                    key: `${message.id}:${i}`,
+                    originalUrl: a.url,
+                    thumbnailUrl: a.thumbnailUrl,
+                    name: a.name,
+                    width: a.width,
+                    height: a.height,
+                  }, [message])))}
+                  onReady={onImageLoad}
+                />
+              )
+            }
+            return <AttachmentCard key={i} attachment={a} onPreview={onPreviewAttachment} contextMenuDisabled={selectMode} />
+          })}
+        </div>
+      )}
+
+      {message.pages && message.pages.length > 0 && (
+        <div className="flex flex-col gap-2">
+          {message.pages.map((page) => (
+            <MessageOpenArtifactCard
+              key={`${message.id}:${page.id}`}
+              page={page}
+              sourceMessageId={message.id}
+              onOpenPage={onOpenPage}
+              disabled={selectMode}
+            />
+          ))}
+        </div>
+      )}
+
+      {message.embeds && message.embeds.length > 0 && (
+        <div className="flex flex-col gap-2">
+          {message.embeds.map((embed, ei) => (
+            <article
+              key={`${message.id}:${ei}`}
+              className="flex max-w-108 items-start gap-2 overflow-hidden rounded-lg border border-border bg-card p-2"
+            >
+              {embed.color && (
+                <span
+                  className="size-2 shrink-0 self-center rounded-full"
+                  style={{ backgroundColor: embed.color }}
+                />
+              )}
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                {embed.author && (
+                  <div className="flex items-center gap-2">
+                    {embed.author.iconUrl ? (
+                      <span className="relative block size-5 overflow-hidden rounded-full" aria-hidden>
+                        <RemoteIdentityImage
+                          src={embed.author.iconUrl}
+                          alt=""
+                          className="rounded-full"
+                          placeholderClassName="rounded-full"
+                        />
+                      </span>
+                    ) : (
+                      <span className="grid size-5 place-items-center rounded-full bg-muted text-[9px] font-semibold text-muted-foreground">{avatarInitial(embed.author.name)}</span>
+                    )}
+                    {embed.author.url ? (
+                      <MessageExternalLink href={embed.author.url} target="_blank" rel="noopener noreferrer" className="text-xs font-medium hover:underline">{embed.author.name}</MessageExternalLink>
+                    ) : (
+                      <span className="text-xs font-medium">{embed.author.name}</span>
+                    )}
+                  </div>
+                )}
+                {embed.provider && <div className="text-xs text-muted-foreground">{embed.provider}</div>}
+                {embed.title && (embed.url ? (
+                  <MessageExternalLink href={embed.url} target="_blank" rel="noopener noreferrer" className="block font-medium text-primary hover:underline">{embed.title}</MessageExternalLink>
+                ) : (
+                  <div className="font-medium">{embed.title}</div>
+                ))}
+                {embed.desc && <p className="text-sm text-muted-foreground">{embed.desc}</p>}
+
+                {embed.fields && embed.fields.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {embed.fields.map((f, fi) => (
+                      <div key={fi} className={cn("flex flex-col gap-2", f.inline ? "min-w-[30%] flex-1" : "w-full")}>
+                        <div className="text-xs font-semibold">{f.name}</div>
+                        <div className="text-xs text-muted-foreground">{f.value}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {embed.image && (
+                  <RemoteContentImage
+                    src={embed.image.url}
+                    alt="Embed image"
+                    width={embed.image.width}
+                    height={embed.image.height}
+                    loading="lazy"
+                    frameClassName="w-full max-w-100 rounded-sm"
+                    frameStyle={{ aspectRatio: embed.image.width && embed.image.height ? `${embed.image.width}/${embed.image.height}` : "40/21" }}
+                    imageClassName="rounded-sm object-cover"
+                    errorLabel="Embed image failed to load"
+                    onReady={onImageLoad ? () => onImageLoad() : undefined}
+                  />
+                )}
+
+                {embed.footer && (
+                  <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                    {embed.footer.iconUrl && (
+                      <span className="relative block size-4 overflow-hidden rounded-full" aria-hidden>
+                        <RemoteIdentityImage
+                          src={embed.footer.iconUrl}
+                          alt=""
+                          className="rounded-full"
+                          placeholderClassName="rounded-full"
+                        />
+                      </span>
+                    )}
+                    <span>{embed.footer.text}</span>
+                  </div>
+                )}
+              </div>
+
+              {embed.thumbnail && (
+                <RemoteContentImage
+                  src={embed.thumbnail.url}
+                  alt="Embed thumbnail"
+                  loading="lazy"
+                  frameClassName="size-16 shrink-0 rounded-md"
+                  imageClassName="rounded-md object-cover"
+                  errorLabel="Thumbnail failed to load"
+                />
+              )}
+            </article>
+          ))}
+        </div>
+      )}
+    </>
+  )
+}
