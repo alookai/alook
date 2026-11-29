@@ -31,25 +31,96 @@ it("syncs the loaded iframe scheme and committed CSS tokens through the real the
   try {
     const view = render(<ApplicationOwnerProvider owner={owner}><ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} storageKey={storageKey}><ThemeControls /><HtmlAttachmentPreview attachment={{ id: "theme-html", kind: "file", name: "theme.html", url: "/api/community/channels/c1/attachments/theme-html", contentType: "text/html", size: "100 B" }} /></ThemeProvider></ApplicationOwnerProvider>)
     const frame = view.getByTestId(tid.htmlPreviewFrame("theme-html")) as HTMLIFrameElement
-    expect(frame.style.colorScheme).toBe("")
-    expect(frame).toHaveClass("scheme-light")
-    fireEvent.load(frame)
-    await waitFor(() => expect(frame.style.colorScheme).toBe("light"))
+    expect(frame).not.toHaveClass("scheme-light")
+    expect(frame).toHaveClass("opacity-0")
+    expect(frame.style.colorScheme).toBe("light")
     const post = vi.spyOn(frame.contentWindow!, "postMessage")
-    act(() => { window.dispatchEvent(new MessageEvent("message", { data: { type: "alook-html-ready" }, source: frame.contentWindow, origin: "null" })) })
+    fireEvent.load(frame)
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: "alook-html-theme", dark: false }), "*")
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "alook-html-ready" }, source: frame.contentWindow, origin: "null" }))
+    })
+    expect(frame).toHaveClass("opacity-0")
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "alook-html-theme-applied", colorScheme: "light" }, source: frame.contentWindow, origin: "null" }))
+    })
+    expect(frame).not.toHaveClass("opacity-0")
+    expect(frame.style.colorScheme).toBe("light")
     for (const mode of ["dark", "light"] as const) {
       fireEvent.click(view.getByRole("button", { name: mode === "dark" ? "Dark" : "Light" }))
       await waitFor(() => expect(root).toHaveClass(mode))
-      await waitFor(() => expect(frame.style.colorScheme).toBe(mode))
       await waitFor(() => {
         const style = getComputedStyle(root)
         const variables = Object.fromEntries(["background", "foreground", "card", "secondary", "primary"].map((name) => [`--${name}`, style.getPropertyValue(`--${name}`).trim()]))
         expect(post).toHaveBeenLastCalledWith(expect.objectContaining({ type: "alook-html-theme", dark: mode === "dark", variables: expect.objectContaining(variables) }), "*")
       })
+      act(() => {
+        window.dispatchEvent(new MessageEvent("message", { data: { type: "alook-html-theme-applied", colorScheme: mode }, source: frame.contentWindow, origin: "null" }))
+      })
+      await waitFor(() => expect(frame.style.colorScheme).toBe(mode))
       expect(view.getByTestId(tid.htmlPreviewFrame("theme-html"))).toBe(frame)
     }
   } finally {
     sheet.remove()
+    if (originalClass === null) root.removeAttribute("class"); else root.setAttribute("class", originalClass)
+    if (originalStyle === null) root.removeAttribute("style"); else root.setAttribute("style", originalStyle)
+  }
+})
+
+it("keeps dark-mode frames hidden until theme-synced, honors reported author scheme, and resets on off-viewport remount", async () => {
+  const root = document.documentElement
+  const originalClass = root.getAttribute("class"), originalStyle = root.getAttribute("style")
+  let intersect: IntersectionObserverCallback | undefined
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(callback: IntersectionObserverCallback) { intersect = callback }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  })
+  localStorage.setItem(storageKey, "dark")
+  const owner = createApplicationOwner("dark-theme-viewer")
+  owners.push(owner)
+  try {
+    const view = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false} storageKey={storageKey}>
+          <HtmlAttachmentPreview attachment={{ id: "dark-html", kind: "file", name: "dark.html", url: "/api/community/channels/c1/attachments/dark-html", contentType: "text/html", size: "100 B" }} />
+        </ThemeProvider>
+      </ApplicationOwnerProvider>,
+    )
+    const preview = view.getByTestId(tid.htmlPreview("dark-html"))
+    act(() => intersect!([{ target: preview, isIntersecting: true } as unknown as IntersectionObserverEntry], {} as IntersectionObserver))
+    const frame = view.getByTestId(tid.htmlPreviewFrame("dark-html")) as HTMLIFrameElement
+    expect(frame).not.toHaveClass("scheme-light")
+    expect(frame).toHaveClass("opacity-0")
+    await waitFor(() => expect(frame.style.colorScheme).toBe("dark"))
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "alook-html-theme-applied", colorScheme: "light" }, source: frame.contentWindow, origin: "null" }))
+    })
+    expect(frame.style.colorScheme).toBe("light")
+    expect(frame).toHaveClass("opacity-0")
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "alook-html-ready" }, source: frame.contentWindow, origin: "null" }))
+    })
+    expect(frame).not.toHaveClass("opacity-0")
+    expect(frame.style.colorScheme).toBe("light")
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "alook-html-scheme", colorScheme: "dark" }, source: frame.contentWindow, origin: "null" }))
+    })
+    expect(frame.style.colorScheme).toBe("dark")
+
+    act(() => intersect!([{ target: preview, isIntersecting: false } as unknown as IntersectionObserverEntry], {} as IntersectionObserver))
+    expect(view.queryByTestId(tid.htmlPreviewFrame("dark-html"))).toBeNull()
+
+    act(() => intersect!([{ target: preview, isIntersecting: true } as unknown as IntersectionObserverEntry], {} as IntersectionObserver))
+    const remounted = view.getByTestId(tid.htmlPreviewFrame("dark-html")) as HTMLIFrameElement
+    expect(remounted).toHaveClass("opacity-0")
+    expect(remounted.style.colorScheme).toBe("dark")
+  } finally {
+    vi.unstubAllGlobals()
     if (originalClass === null) root.removeAttribute("class"); else root.setAttribute("class", originalClass)
     if (originalStyle === null) root.removeAttribute("style"); else root.setAttribute("style", originalStyle)
   }

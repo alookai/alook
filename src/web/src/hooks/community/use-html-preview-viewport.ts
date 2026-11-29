@@ -452,6 +452,17 @@ export function useHtmlPreviewVisibility({
   return !hasIntersectionObserver || mounted
 }
 
+type HtmlPreviewColorScheme = "dark" | "light"
+
+function parseHtmlPreviewColorScheme(value: unknown): HtmlPreviewColorScheme | null {
+  return value === "dark" || value === "light" ? value : null
+}
+
+function resolveDarkTheme(resolvedTheme: string | undefined): boolean {
+  if (resolvedTheme !== undefined) return resolvedTheme === "dark"
+  return typeof document !== "undefined" && document.documentElement.classList.contains("dark")
+}
+
 export function useHtmlPreviewBridge({
   mounted,
   frameRef,
@@ -470,16 +481,23 @@ export function useHtmlPreviewBridge({
   const [prevMounted, setPrevMounted] = useState(mounted)
   const [bridgeState, setBridgeState] = useState<{
     attempt: number
-    loaded: boolean
     status: "loading" | "ready" | "error"
-  }>({ attempt: 0, loaded: false, status: "loading" })
+    themeApplied: boolean
+    frameColorScheme: HtmlPreviewColorScheme | null
+  }>({ attempt: 0, status: "loading", themeApplied: false, frameColorScheme: null })
   if (prevMounted !== mounted) {
     setPrevMounted(mounted)
-    setBridgeState((prev) => ({ ...prev, loaded: false, status: "loading" }))
+    setBridgeState((prev) => ({
+      ...prev,
+      status: "loading",
+      themeApplied: false,
+      frameColorScheme: null,
+    }))
   }
 
-  const { attempt, loaded, status } = bridgeState
+  const { attempt, status, themeApplied, frameColorScheme } = bridgeState
   const readyRef = useRef(false)
+  const themeAppliedRef = useRef(false)
   const frameListeningRef = useRef(false)
   const sentFontSheetRef = useRef<string | undefined>(undefined)
   const latestRef = useRef({
@@ -509,7 +527,7 @@ export function useHtmlPreviewBridge({
       fontSheet?: string
     } = {
       type: "alook-html-theme",
-      dark: latestRef.current.resolvedTheme === "dark",
+      dark: resolveDarkTheme(latestRef.current.resolvedTheme),
       variables,
     }
     if (frameListeningRef.current && currentFontSheet && sentFontSheetRef.current !== currentFontSheet) {
@@ -522,6 +540,7 @@ export function useHtmlPreviewBridge({
   useEffect(() => {
     if (!mounted) return
     readyRef.current = false
+    themeAppliedRef.current = false
     frameListeningRef.current = false
     sentFontSheetRef.current = undefined
     let timedOut = false
@@ -537,6 +556,30 @@ export function useHtmlPreviewBridge({
       if (data.type === "alook-html-theme-request") {
         frameListeningRef.current = true
         postTheme()
+      }
+      if (data.type === "alook-html-theme-applied") {
+        frameListeningRef.current = true
+        themeAppliedRef.current = true
+        const colorScheme = parseHtmlPreviewColorScheme(data.colorScheme)
+        setBridgeState((prev) => (
+          prev.attempt === attempt
+            ? {
+                ...prev,
+                themeApplied: true,
+                frameColorScheme: colorScheme ?? prev.frameColorScheme,
+              }
+            : prev
+        ))
+      }
+      if (data.type === "alook-html-scheme") {
+        const colorScheme = parseHtmlPreviewColorScheme(data.colorScheme)
+        if (colorScheme) {
+          setBridgeState((prev) => (
+            prev.attempt === attempt && prev.frameColorScheme !== colorScheme
+              ? { ...prev, frameColorScheme: colorScheme }
+              : prev
+          ))
+        }
       }
       if (data.type === "alook-html-ready") {
         clearTimeout(timeout)
@@ -569,6 +612,7 @@ export function useHtmlPreviewBridge({
     const themeFrame = requestAnimationFrame(postTheme)
     return () => {
       readyRef.current = false
+      themeAppliedRef.current = false
       frameListeningRef.current = false
       sentFontSheetRef.current = undefined
       clearTimeout(timeout)
@@ -584,15 +628,30 @@ export function useHtmlPreviewBridge({
     return () => cancelAnimationFrame(themeFrame)
   }, [mounted, resolvedTheme, fontSheet, postTheme])
 
-  const setLoaded = useCallback((value: boolean) => {
-    setBridgeState((prev) => (prev.loaded === value ? prev : { ...prev, loaded: value }))
-  }, [])
+  const handleFrameLoad = useCallback(() => {
+    if (!themeAppliedRef.current) {
+      postTheme()
+    }
+  }, [postTheme])
 
   const retry = useCallback(() => {
-    setBridgeState((prev) => ({ attempt: prev.attempt + 1, loaded: false, status: "loading" }))
+    setBridgeState((prev) => ({
+      attempt: prev.attempt + 1,
+      status: "loading",
+      themeApplied: false,
+      frameColorScheme: null,
+    }))
   }, [])
 
   const effectiveStatus = mounted ? status : "loading"
   const error = effectiveStatus === "error"
-  return { attempt, loaded: mounted && loaded, setLoaded, status: effectiveStatus, error, retry }
+  return {
+    attempt,
+    status: effectiveStatus,
+    themeApplied: mounted && themeApplied,
+    frameColorScheme: mounted ? frameColorScheme : null,
+    handleFrameLoad,
+    error,
+    retry,
+  }
 }

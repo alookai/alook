@@ -60,7 +60,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
       return css
     },
   }, owner.queryClient).data
-  const { attempt, loaded, setLoaded, status, error, retry } = useHtmlPreviewBridge({
+  const { attempt, status, themeApplied, frameColorScheme, handleFrameLoad, error, retry } = useHtmlPreviewBridge({
     mounted,
     frameRef: frame,
     resolvedTheme,
@@ -70,6 +70,11 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
   })
   const url = `${attachment.url}?preview=html&v=${encodeURIComponent(process.env.NEXT_PUBLIC_APP_VERSION ?? "")}`
 
+  const isDarkTheme = resolvedTheme !== undefined
+    ? resolvedTheme === "dark"
+    : typeof document !== "undefined" && document.documentElement.classList.contains("dark")
+  const iframeColorScheme = frameColorScheme ?? (isDarkTheme ? "dark" : "light")
+  const frameReadyToReveal = status === "ready" && themeApplied
   const showOverlayScrollbar = status === "ready" && canScroll
   const appliedScrollFade = status === "ready" ? scrollFade : "none"
   const appliedMaskImage = status === "ready" ? maskImage : undefined
@@ -112,11 +117,14 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
         sandbox={HTML_PREVIEW_SANDBOX}
         referrerPolicy="no-referrer"
         allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
-        onLoad={() => setLoaded(true)}
-        className="block w-full border-0 bg-transparent scheme-light"
+        onLoad={handleFrameLoad}
+        className={cn(
+          "block w-full border-0 bg-transparent",
+          !frameReadyToReveal && "pointer-events-none opacity-0",
+        )}
         style={{
           height: renderedHeight,
-          colorScheme: loaded ? resolvedTheme === "dark" ? "dark" : "light" : undefined,
+          colorScheme: iframeColorScheme,
           maskImage: appliedMaskImage,
           WebkitMaskImage: appliedMaskImage,
           pointerEvents: dragging ? "none" : undefined,
