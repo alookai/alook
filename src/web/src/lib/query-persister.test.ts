@@ -920,4 +920,39 @@ describe("createIdbPersister — validation cache and throttle flush", () => {
     await throttled
     putSpy.mockRestore()
   })
+
+  it("clears queued throttled snapshots on removeClient and retireAccount so flushPendingPersist cannot resurrect them", async () => {
+    const userRemove = "u_remove_flush_guard"
+    await clearPersistedCache(userRemove)
+    const removable = createIdbPersister(userRemove, "community", { throttleTime: PERSIST_THROTTLE_MS })
+    const makePayload = (timestamp: number): PersistedClient => ({
+      timestamp,
+      buster: PERSIST_BUSTER,
+      clientState: { mutations: [], queries: [] },
+    })
+
+    await removable.persistClient(makePayload(100))
+    const queuedBeforeRemove = removable.persistClient(makePayload(200))
+    await removable.removeClient()
+    await removable.flushPendingPersist?.()
+    expect(await get(`${PERSIST_CACHE_PREFIX}:${userRemove}:client`)).toBeUndefined()
+
+    // A fresh persist after removeClient (which does not retire the owner) still writes.
+    const freshAfterRemove = removable.persistClient(makePayload(300))
+    await removable.flushPendingPersist?.()
+    expect((await readPersistedBlob(userRemove)).timestamp).toBe(300)
+    removable.stopPersisting()
+    await Promise.all([queuedBeforeRemove, freshAfterRemove])
+
+    const userRetire = "u_retire_flush_guard"
+    await clearPersistedCache(userRetire)
+    const retirable = createIdbPersister(userRetire, "community", { throttleTime: PERSIST_THROTTLE_MS })
+    await retirable.persistClient(makePayload(400))
+    const queuedBeforeRetire = retirable.persistClient(makePayload(500))
+    await retirable.retireAccount()
+    await retirable.flushPendingPersist?.()
+    expect(await get(`${PERSIST_CACHE_PREFIX}:${userRetire}:client`)).toBeUndefined()
+    retirable.stopPersisting()
+    await queuedBeforeRetire
+  })
 })

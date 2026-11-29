@@ -668,6 +668,11 @@ export function createIdbPersister(
   let completedVersion = 0
   let activeSerializeVersion: number | undefined
   let queuedClient: { version: number; client: PersistedClient } | undefined
+  const invalidateQueuedPersist = () => {
+    queuedClient = undefined
+    pendingClients.clear()
+    completedVersion = Math.max(completedVersion, ++queuedVersion)
+  }
   const writeSnapshot = (rawClient: PersistedClient, version: number) => withEligiblePersister(
     key, userId, eligibility, "readwrite", undefined, async (store, current, expected) => {
       if (!persisting || version <= completedVersion) return
@@ -750,13 +755,17 @@ export function createIdbPersister(
         return profiles.length ? { ...snapshot, timestamp: Date.now(), clientState: { queries: profiles, mutations: [] } } : snapshot
       } finally { discardInitialSnapshot() }
     },
-    removeClient: () => { if (!persisting) return; discardInitialSnapshot(); return writer.removeClient() },
+    removeClient: () => {
+      if (!persisting) return
+      discardInitialSnapshot()
+      invalidateQueuedPersist()
+      return writer.removeClient()
+    },
   }
   return Object.assign(persister, {
     stopPersisting: () => {
       persisting = false
-      queuedClient = undefined
-      pendingClients.clear()
+      invalidateQueuedPersist()
     },
     flushPendingPersist: async () => {
       if (!persisting) return
@@ -788,6 +797,7 @@ export function createIdbPersister(
     captureAuxiliaryReadEpoch: () => withEligiblePersister(key, userId, eligibility, "readonly", undefined, (_store, current) => Promise.resolve(current.get(AUXILIARY_READ_EPOCH_KEY)?.epoch)).catch(() => undefined),
     retireAccount: async () => {
       discardInitialSnapshot()
+      invalidateQueuedPersist()
       const retired = await withEligiblePersister(key, userId, eligibility, "readwrite", false, async (store) => { await clearAccountRows(store, userId); return true })
       if (retired) publishCacheInvalidation()
     },

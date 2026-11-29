@@ -491,13 +491,17 @@ export function conversationEntryOptions(client: QueryClient, target: Conversati
         ? currentConversationReadState(client, target.channelId)
         : undefined
       const pointer = knownPointer && resource.readStateRevision <= (knownPointer.observedRevision ?? -1) ? knownPointer : resource.readStateAtEntry
+      if (target.newAfterSeq == null && pointer.lastReadSeq !== resource.newBoundaryAtEntry.afterSeq) return 0
       const window = findConversationEntryWindow(client, target, resource, pointer)
       if (!window) return 0
       if (!target.anchorMessageId && !target.tag) {
         if (messageWindowIdentity(window.key)) {
           const cachedWindow = client.getQueryData<MessageWindowData>(window.key)!
           const observedLatest = Math.max(0, ...cachedWindow.pages.map(page => page.latestSeq ?? 0))
-          if (knownConversationLatestSeq(client, target.channelId) > observedLatest) return 0
+          // Live WS tail appends advance cachedWindow.pages[0].latestSeq without refreshing the
+          // entry resource's readStateAtEntry/newBoundaryAtEntry; bound by latestSeqAtEntry so
+          // re-entry refetches when unread/attention seqs move past the last confirmed entry.
+          if (knownConversationLatestSeq(client, target.channelId) > Math.min(observedLatest, resource.latestSeqAtEntry)) return 0
         } else {
           const feed = client.getQueryData<InfiniteData<ForumFeedPage, string | null>>(window.key)
           const messages = getCommunityDbRegistry(client)?.collections.messages

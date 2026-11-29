@@ -84,11 +84,11 @@ function computeWindowCacheSignature(
   for (const query of client.getQueryCache().findAll({ queryKey: communityKeys.channelMessages(channelId) })) {
     const identity = messageWindowIdentity(query.queryKey)
     if (!identity || identity.tag !== tag || identity.initial.mode === "since") continue
-    parts.push(`${query.queryHash}:${query.state.dataUpdatedAt}:${query.state.data !== undefined ? 1 : 0}`)
+    parts.push(`${query.queryHash}:${query.state.dataUpdatedAt}:${query.state.dataUpdateCount}:${query.state.data !== undefined ? 1 : 0}`)
   }
   const forumQuery = client.getQueryCache().find({ queryKey: forumFeedKey, exact: true })
   if (forumQuery) {
-    parts.push(`f:${forumQuery.state.dataUpdatedAt}:${forumQuery.state.data !== undefined ? 1 : 0}`)
+    parts.push(`f:${forumQuery.state.dataUpdatedAt}:${forumQuery.state.dataUpdateCount}:${forumQuery.state.data !== undefined ? 1 : 0}`)
   }
   if (includeChannels) {
     const scopeId = getCommunityDbRegistry(client)?.scopeId ?? "anon"
@@ -97,7 +97,7 @@ function computeWindowCacheSignature(
       exact: true,
     })
     if (channelsQuery) {
-      parts.push(`c:${channelsQuery.state.dataUpdatedAt}`)
+      parts.push(`c:${channelsQuery.state.dataUpdatedAt}:${channelsQuery.state.dataUpdateCount}`)
     }
   }
   return parts.join("|")
