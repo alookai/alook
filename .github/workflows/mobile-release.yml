@@ -188,7 +188,7 @@ jobs:
               entitlements = plistlib.load(entitlements_file)
 
           assert info["CFBundleIdentifier"] == "ai.alook.ios"
-          assert info["WKAppBoundDomains"] == ["localhost", "alook.ai"]
+          assert info["WKAppBoundDomains"] == ["localhost", "alook.ai", "alook.page"]
           assert info["UISupportedInterfaceOrientations"] == ["UIInterfaceOrientationPortrait"]
           assert info["UISupportedInterfaceOrientations~ipad"] == [
               "UIInterfaceOrientationPortrait",

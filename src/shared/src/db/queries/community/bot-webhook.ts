@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, lt } from "drizzle-orm"
 import { nanoid } from "nanoid"
 import type { Database } from "../../index"
+import { chunk, D1_MAX_IN_PARAMS } from "../_chunk"
 import {
   communityBotImReplyRef,
   communityBotWebhook,
@@ -137,19 +138,28 @@ export async function listDaemonPollImTriggersForBots(
 ): Promise<StoredBotWebhook[]> {
   const uniqueBotIds = [...new Set(botUserIds)]
   if (uniqueBotIds.length === 0) return []
-  const rows = await db
-    .select()
-    .from(communityBotWebhook)
-    .where(
-      and(
-        eq(communityBotWebhook.ownerUserId, ownerUserId),
-        inArray(communityBotWebhook.botUserId, uniqueBotIds),
-        eq(communityBotWebhook.transport, "daemon_poll"),
-      ),
-    )
-    .orderBy(desc(communityBotWebhook.createdAtMs))
-    .limit(BOT_WEBHOOK_MAX_PER_BOT * Math.min(uniqueBotIds.length, 50))
-  return rows.map(mapWebhookRow)
+  const maxRows = BOT_WEBHOOK_MAX_PER_BOT * Math.min(uniqueBotIds.length, 50)
+  const chunkResults = await Promise.all(
+    chunk(uniqueBotIds, D1_MAX_IN_PARAMS).map((ids) =>
+      db
+        .select()
+        .from(communityBotWebhook)
+        .where(
+          and(
+            eq(communityBotWebhook.ownerUserId, ownerUserId),
+            inArray(communityBotWebhook.botUserId, ids),
+            eq(communityBotWebhook.transport, "daemon_poll"),
+          ),
+        )
+        .orderBy(desc(communityBotWebhook.createdAtMs))
+        .limit(BOT_WEBHOOK_MAX_PER_BOT * ids.length),
+    ),
+  )
+  return chunkResults
+    .flat()
+    .sort((a, b) => b.createdAtMs - a.createdAtMs)
+    .slice(0, maxRows)
+    .map(mapWebhookRow)
 }
 
 export async function getBotWebhookById(
