@@ -26,7 +26,7 @@ export function tokenUsageCapability(backendId: string): TelemetryCapability {
 const safeToken = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const boundedText = z.string().min(1).refine(
   (value) => new TextEncoder().encode(value).length <= 64,
-  { message: "must be at most 64 UTF-8 bytes" },
+  { error: "must be at most 64 UTF-8 bytes" },
 );
 
 export const DailyUsageMetricSchema = safeToken.nullable();
@@ -137,5 +137,5 @@ export type ProviderQuotaSnapshot = z.infer<typeof ProviderQuotaSnapshotSchema>;
 
 export const ProviderQuotaSnapshotListSchema = z.array(ProviderQuotaSnapshotSchema).refine(
   (snapshots) => new Set(snapshots.map((snapshot) => snapshot.agentBackendId)).size === snapshots.length,
-  { message: "duplicate provider quota backend" },
+  { error: "duplicate provider quota backend" },
 );

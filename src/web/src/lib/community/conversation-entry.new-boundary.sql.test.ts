@@ -69,7 +69,7 @@ it("keeps an explicit anchor, handles a deleted read pointer, and rejects a curs
   store.sqlite.exec("DELETE FROM community_message WHERE id='message-5'; UPDATE community_channel SET message_count=98 WHERE id='channel'")
   const base = { viewerId: "viewer", target: resolved.value, preferTail: true }
   const explicit = await readCommunityConversationEntry(store.db, { ...base,
-    window: parseCommunityMessageWindow(new URLSearchParams({ anchor: "message-20" })) })
+    window: parseCommunityMessageWindow(new URLSearchParams([["anchor", "message-20"]])) })
   if (!explicit.ok) throw new Error(JSON.stringify(explicit))
   expect(explicit.entry.selection).toEqual({ reason: "explicit_anchor", anchorMessageId: "message-20" })
   expect(explicit.entry.newBoundary.target?.id).toBe("message-9")

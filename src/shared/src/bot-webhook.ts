@@ -724,7 +724,7 @@ export const BotWebhookUpdateSchema = z
       v.allowedSenders !== undefined ||
       v.requireMentionInGroups !== undefined ||
       v.regeneratePairingCode === true,
-    { message: "At least one field must be provided" },
+    { error: "At least one field must be provided" },
   )
 export type BotWebhookUpdateInput = z.infer<typeof BotWebhookUpdateSchema>
 

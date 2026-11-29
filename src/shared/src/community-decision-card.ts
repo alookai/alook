@@ -78,7 +78,7 @@ const mentionHandleSchema = z
   .max(128)
   .refine(
     (value) => parseNameAndTag(value.startsWith("@") ? value.slice(1) : value) !== null,
-    { message: 'mention must be a handle like "@alice#0001"' },
+    { error: 'mention must be a handle like "@alice#0001"' },
   );
 
 export const DecisionCardInputSchema = z

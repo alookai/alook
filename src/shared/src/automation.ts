@@ -14,7 +14,7 @@ export const AutomationPermissionPolicySchema = z.strictObject({
   limit: z.number().int().positive(),
   period: z.enum(["hour", "day"]),
 }).refine((value) => value.limit <= AUTOMATION_PERMISSION_LIMITS[value.period], {
-  message: `Limit cannot exceed ${AUTOMATION_PERMISSION_LIMITS.hour}/hour or ${AUTOMATION_PERMISSION_LIMITS.day}/day`, path: ["limit"],
+  error: `Limit cannot exceed ${AUTOMATION_PERMISSION_LIMITS.hour}/hour or ${AUTOMATION_PERMISSION_LIMITS.day}/day`, path: ["limit"],
 })
 const permissions = z.array(AutomationPermissionPolicySchema).min(1).max(AutomationPermissionSchema.options.length)
   .refine((values) => new Set(values.map((value) => value.permission)).size === values.length, "Duplicate permission")

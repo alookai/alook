@@ -57,7 +57,7 @@ export const DiagnosticCollectCommandSchema = z
   .strict()
   .refine(
     (command) => command.deadlineAt - command.fromMs === DIAGNOSTIC_COLLECT_SPAN_MS,
-    { message: "diagnostic collection span must match v1" },
+    { error: "diagnostic collection span must match v1" },
   );
 
 const OwnerDiagnosticReportBase = {

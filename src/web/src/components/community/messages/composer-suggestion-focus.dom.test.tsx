@@ -112,9 +112,10 @@ async function type(editor: Editor, value: string) {
 
 function dispatchDeletion(editor: Editor, key: "Delete" | "Backspace", options: KeyboardEventInit = {}) {
   const event = new KeyboardEvent("keydown", {
-    key, code: key, keyCode: key === "Delete" ? 46 : 8,
+    key, code: key,
     bubbles: true, cancelable: true, ...options,
   })
+  Object.defineProperty(event, "keyCode", { value: key === "Delete" ? 46 : 8 })
   editor.view.dom.dispatchEvent(event)
   return event
 }
@@ -660,8 +661,9 @@ describe("composer suggestion focus with installed TipTap", () => {
       if (selectionChangeFirst) document.dispatchEvent(new Event("selectionchange"))
       const beforeKeySelection = editor.state.selection.toJSON()
       const deletion = new KeyboardEvent("keydown", {
-        key: "Delete", code: "Delete", keyCode: 46, bubbles: true, cancelable: true,
+        key: "Delete", code: "Delete", bubbles: true, cancelable: true,
       })
+      Object.defineProperty(deletion, "keyCode", { value: 46 })
       editor.view.dom.dispatchEvent(deletion)
       observation = {
         selectionChangeFirst, before, beforeKeySelection,

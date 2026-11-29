@@ -127,7 +127,7 @@ const communityChannelDeleteSchema = z.strictObject({
   (event) => event.parentMessageId === undefined || (
     typeof event.parentChannelId === "string" && event.parentChannelId.length > 0
   ),
-  { message: "parentMessageId requires parentChannelId" },
+  { error: "parentMessageId requires parentChannelId" },
 )
 
 const positionedIdSchema = z.strictObject({ id: string, position: z.number() })
