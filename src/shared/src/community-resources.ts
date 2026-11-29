@@ -107,7 +107,7 @@ export const CommunityMessageResourceSchema = z.strictObject({
     authorId: id.optional(),
     authorName: z.string(),
     deleted: z.boolean().optional(),
-  }).refine(reply => reply.deleted === true || reply.authorId !== undefined, { message: "Live reply author identity missing" }).optional(),
+  }).refine(reply => reply.deleted === true || reply.authorId !== undefined, { error: "Live reply author identity missing" }).optional(),
   embeds: z.array(z.unknown()).optional(),
   reactions: z.array(z.strictObject({
     emoji: z.string(),

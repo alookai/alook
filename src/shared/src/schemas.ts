@@ -388,7 +388,7 @@ const BotImageUrlSchema = z
       v.startsWith("avatar:") ||
       BOT_AVATAR_ROUTE_PATTERN.test(v),
     {
-      message: "image must be an https URL, the bot avatar route, or an avatar: config",
+      error: "image must be an https URL, the bot avatar route, or an avatar: config",
     },
   );
 
@@ -398,7 +398,7 @@ export const CommunityBotCreateRequestSchema = z.object({
     .trim()
     .min(COMMUNITY_BOT_NAME_MIN)
     .max(COMMUNITY_BOT_NAME_MAX)
-    .refine(isMentionSafeName, { message: MENTION_SAFE_NAME_MSG }),
+    .refine(isMentionSafeName, { error: MENTION_SAFE_NAME_MSG }),
   description: z.string().max(COMMUNITY_BOT_DESCRIPTION_MAX).optional(),
   machineId: z.string().min(1),
   runtime: z.string().min(1),
@@ -417,7 +417,7 @@ export const CommunityBotPatchRequestSchema = z
       .trim()
       .min(COMMUNITY_BOT_NAME_MIN)
       .max(COMMUNITY_BOT_NAME_MAX)
-      .refine(isMentionSafeName, { message: MENTION_SAFE_NAME_MSG })
+      .refine(isMentionSafeName, { error: MENTION_SAFE_NAME_MSG })
       .optional(),
     description: z.string().max(COMMUNITY_BOT_DESCRIPTION_MAX).optional(),
     image: BotImageUrlSchema.nullable().optional(),
@@ -438,7 +438,7 @@ export const CommunityBotPatchRequestSchema = z
       // present — hence the `in` form, not a truthiness check.
       "model" in v,
     {
-      message: "at least one field must be provided",
+      error: "at least one field must be provided",
     }
   );
 export type CommunityBotPatchRequest = z.infer<typeof CommunityBotPatchRequestSchema>;
@@ -470,10 +470,10 @@ export const CommunityServerOnboardRequestSchema = z.strictObject({
   ]),
 }).refine(
   ({ bots, leadBotId }) => bots.some((bot) => bot.id === leadBotId),
-  { message: "leadBotId must reference an onboarded bot", path: ["leadBotId"] },
+  { error: "leadBotId must reference an onboarded bot", path: ["leadBotId"] },
 ).refine(
   ({ bots, action }) => action.type !== "wake" || bots.some((bot) => bot.id === action.botId),
-  { message: "wake botId must reference an onboarded bot", path: ["action", "botId"] },
+  { error: "wake botId must reference an onboarded bot", path: ["action", "botId"] },
 );
 export type CommunityServerOnboardRequest = z.infer<
   typeof CommunityServerOnboardRequestSchema
@@ -585,7 +585,7 @@ export const CommunityAgentUpdateProfileRequestSchema = z
       .optional(),
   })
   .refine((value) => value.bio !== undefined || value.avatar !== undefined, {
-    message: "bio or avatar is required",
+    error: "bio or avatar is required",
   });
 export type CommunityAgentUpdateProfileRequest = z.infer<
   typeof CommunityAgentUpdateProfileRequestSchema
@@ -611,7 +611,7 @@ export const CommunityAgentReadRequestSchema = z
   })
   .refine(
     (v) => [v.before, v.after, v.around].filter((x) => x !== undefined).length <= 1,
-    { message: "at most one of before/after/around may be supplied" }
+    { error: "at most one of before/after/around may be supplied" }
   );
 export type CommunityAgentReadRequest = z.infer<typeof CommunityAgentReadRequestSchema>;
 
@@ -654,7 +654,7 @@ export type CommunityAgentJoinServerRequest = z.infer<
 
 export const CommunityAgentNapRequestSchema = z.object({
   handoff: z.string().refine((value) => value.trim().length > 0, {
-    message: "handoff must not be blank",
+    error: "handoff must not be blank",
   }).optional(),
 });
 export type CommunityAgentNapRequest = z.infer<
@@ -739,7 +739,7 @@ export const AuditLogThinkingPayloadSchema = z.object({
 export const AuditLogTextPayloadSchema = z.object({
   text: z.string().min(1).max(BOT_AUDIT_TEXT_MAX_BYTES).refine(
     (text) => new TextEncoder().encode(text).byteLength <= BOT_AUDIT_TEXT_MAX_BYTES,
-    { message: "Text exceeds 1024 UTF-8 bytes" },
+    { error: "Text exceeds 1024 UTF-8 bytes" },
   ),
   truncated: z.boolean(),
   chars: z.number().int().nonnegative(),

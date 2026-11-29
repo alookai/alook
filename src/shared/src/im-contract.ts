@@ -116,7 +116,7 @@ export const ExternalSendRequestSchema = z
       .optional(),
   })
   .refine((value) => value.text.length > 0 || (value.attachments?.length ?? 0) > 0, {
-    message: "Either text or at least one attachment is required",
+    error: "Either text or at least one attachment is required",
   });
 export type ExternalSendRequest = z.input<typeof ExternalSendRequestSchema>;
 export type ParsedExternalSendRequest = z.output<typeof ExternalSendRequestSchema>;

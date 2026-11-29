@@ -224,15 +224,16 @@ test("server → channel → message", async ({ caseActors, caseResources }, tes
   await editable.pressSequentially(imeBody)
   await editable.evaluate((element) => {
     element.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "é" }))
-    element.dispatchEvent(new KeyboardEvent("keydown", {
+    const enterEvent = new KeyboardEvent("keydown", {
       key: "Enter",
       code: "Enter",
-      keyCode: 13,
-      which: 13,
       isComposing: true,
       bubbles: true,
       cancelable: true,
-    }))
+    })
+    Object.defineProperty(enterEvent, "keyCode", { value: 13 })
+    Object.defineProperty(enterEvent, "which", { value: 13 })
+    element.dispatchEvent(enterEvent)
     element.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "é" }))
   })
   await expect(editable).toContainText(imeBody)

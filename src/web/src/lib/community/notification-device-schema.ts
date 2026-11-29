@@ -32,7 +32,7 @@ export const notificationDeviceRegistrationSchema = z
       platform === "ios" || providerEnvironment === "production",
     {
       path: ["providerEnvironment"],
-      message: "Android devices require the production environment",
+      error: "Android devices require the production environment",
     },
   );
 

@@ -168,7 +168,7 @@ describe("message read opt-in includeRefs=1 batch resolution", () => {
     const pageResult = await readCommunityMessageWindow(store.db, {
       viewerId: "viewer",
       target: resolved.value,
-      window: parseCommunityMessageWindow(new URLSearchParams({ anchor: "dm_m1" })),
+      window: parseCommunityMessageWindow(new URLSearchParams([["anchor", "dm_m1"]])),
       contract: BUSINESS_SCHEMA_VERSION,
       includeRefs: true,
     })

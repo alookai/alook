@@ -504,11 +504,11 @@ test.describe("mobile parent return", () => {
         expect(parent).toMatchObject({ id: parentId, type: parentType })
 
         const parentRoute = await holdReturnDocumentRoutes(page, [parentPath, rootPath], caseResources)
-        await back.click({ noWaitAfter: true })
+        await back.click()
         await expect(foreground.locator(`[data-community-target-href="${parentPath}"]`)).toBeVisible()
         expect(new URL(page.url()).pathname).toBe(parentPath)
 
-        if (input === "button") await back.click({ noWaitAfter: true })
+        if (input === "button") await back.click()
         else await page.evaluate(() => window.dispatchEvent(new Event("alook:native-back", { cancelable: true })))
 
         const parentRow = page.getByTestId(tid.channelRow(parentId))

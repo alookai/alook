@@ -186,7 +186,7 @@ test.describe("server switch pending checkpoint", () => {
 
   async function clickServer(page: Page, serverId: string): Promise<void> {
     const icon = await activateServerIcon(page, serverId)
-    await icon.click({ noWaitAfter: true })
+    await icon.click()
   }
 
   async function expectDesktopServerDetail(page: Page, serverId: string): Promise<void> {
@@ -649,7 +649,7 @@ test.describe("community navigation checkpoint matrix", () => {
     })
 
     const leafGate = await holdRoute(page, `**/api/community/channels/${channelB}/messages*`, caseResources)
-    await page.getByTestId(tid.channelRow(channelB)).click({ noWaitAfter: true })
+    await page.getByTestId(tid.channelRow(channelB)).click()
     await expect.poll(leafGate.held).toBeGreaterThan(0)
     const pendingMain = page.locator(
       `[data-community-target-href="/c/channels/${serverId}/${channelB}"]`,
@@ -679,7 +679,7 @@ test.describe("community navigation checkpoint matrix", () => {
     await expect(targetReady).toBeVisible()
 
     await page.setViewportSize({ width: 390, height: 844 })
-    await page.getByRole("banner").getByRole("button", { name: "Back" }).click({ noWaitAfter: true })
+    await page.getByRole("banner").getByRole("button", { name: "Back" }).click()
     await expect.poll(() => new URL(page.url()).pathname).toBe(`/c/channels/${serverId}`)
     await page.setViewportSize({ width: 1280, height: 900 })
     await expect(page.getByLabel("Resolving conversation")).toHaveCount(0)
@@ -690,7 +690,7 @@ test.describe("community navigation checkpoint matrix", () => {
 
     await page.goto("/c/me/friends")
     await expect(page.getByPlaceholder("Search friends")).toBeVisible({ timeout: 30_000 })
-    await page.getByRole("link", { name: "Machines", exact: true }).click({ noWaitAfter: true })
+    await page.getByRole("link", { name: "Machines", exact: true }).click()
     await expect.poll(machineDataGate.held).toBeGreaterThan(0)
     await expect(page.getByPlaceholder("Search friends")).toHaveCount(0)
     await expect(page.getByLabel("Resolving conversation")).toHaveCount(0)
@@ -708,7 +708,7 @@ test.describe("community navigation checkpoint matrix", () => {
     await expect(cachedMachineContent).toHaveAttribute("data-e2e-cached-identity", "retained")
     await page.getByRole("link", {name: "Friends", exact: true}).click()
     await expect(page.getByPlaceholder("Search friends")).toBeVisible()
-    await page.getByRole("link", {name: "Machines", exact: true}).click({noWaitAfter: true})
+    await page.getByRole("link", {name: "Machines", exact: true}).click()
     await expect(cachedMachineContent).toBeVisible()
     await expect(page.getByTestId(tid.machinePairOpen)).toBeEnabled()
     await expect(page.getByPlaceholder("Search friends")).toHaveCount(0)
@@ -799,7 +799,7 @@ test.describe("community navigation checkpoint matrix", () => {
     await clearSurfaceAnimations(page)
     const pendingPath = `/c/channels/${serverId}/${pendingChannel}`
     const pendingGate = await holdRoute(page, `**/api/community/channels/${pendingChannel}/messages*`, caseResources)
-    await page.getByTestId(tid.channelRow(pendingChannel)).click({ noWaitAfter: true })
+    await page.getByTestId(tid.channelRow(pendingChannel)).click()
     await expect.poll(pendingGate.held).toBeGreaterThan(0)
     const pendingMain = page.locator(
       `[data-community-target-href="${pendingPath}"]`,

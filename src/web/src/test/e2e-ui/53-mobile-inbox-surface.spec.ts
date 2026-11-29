@@ -176,7 +176,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       await ignoreNextDevToolsPointerCapture(page)
       await expect(page.getByRole("banner").getByText(channelName, { exact: true })).toBeVisible()
       const root = `/c/channels/${serverId}`
-      await page.getByRole("banner").getByRole("button", { name: "Back" }).tap({ noWaitAfter: true })
+      await page.getByRole("banner").getByRole("button", { name: "Back" }).tap()
       await expect(page).toHaveURL(new RegExp(`${root}$`))
       await expect(page.getByRole("banner").getByText(channelName, { exact: true })).toHaveCount(0)
       const trigger = page.getByTestId(tid.inboxTrigger)
