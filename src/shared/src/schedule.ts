@@ -2,7 +2,12 @@ import { z } from "zod"
 
 export const SCHEDULE_TITLE_MAX_LENGTH = 160
 export const SCHEDULE_DESCRIPTION_MAX_LENGTH = 4000
+export const SCHEDULE_ACK_RESULT_MAX_BYTES = 1024
 export const SCHEDULE_DEFAULT_DURATION_MINUTES = 30
+
+export function utf8ByteLength(value: string): number {
+  return new TextEncoder().encode(value).byteLength
+}
 export const SCHEDULE_MIN_DURATION_MINUTES = 5
 export const SCHEDULE_MAX_DURATION_MINUTES = 1440
 export const SCHEDULE_MAX_RANGE_MS = 62 * 24 * 60 * 60 * 1000
@@ -67,6 +72,7 @@ export const ScheduleLastExecutionSchema = z.strictObject({
   status: ScheduleRunStatusSchema,
   lastError: z.string().nullable(),
   ackedAt: z.iso.datetime().nullable(),
+  ackResult: z.string().nullable().optional(),
   updatedAt: z.iso.datetime(),
 })
 export type ScheduleLastExecution = z.infer<typeof ScheduleLastExecutionSchema>
@@ -105,6 +111,8 @@ export const ScheduleOccurrenceSchema = z.strictObject({
   startAt: z.iso.datetime(),
   endAt: z.iso.datetime(),
   runStatus: ScheduleOccurrenceStatusSchema,
+  ackedAt: z.iso.datetime().nullable().optional(),
+  ackResult: z.string().nullable().optional(),
 })
 export type ScheduleOccurrence = z.infer<typeof ScheduleOccurrenceSchema>
 
@@ -126,6 +134,15 @@ export const ScheduleCreateRequestSchema = z.strictObject({
 })
 export type ScheduleCreateRequest = z.infer<typeof ScheduleCreateRequestSchema>
 
+export const ScheduleAckResultSchema = z
+  .string()
+  .trim()
+  .min(1, "ackResult must not be empty")
+  .refine(
+    (value) => utf8ByteLength(value) <= SCHEDULE_ACK_RESULT_MAX_BYTES,
+    `ackResult must be at most ${SCHEDULE_ACK_RESULT_MAX_BYTES} UTF-8 bytes`,
+  )
+
 export const ScheduleUpdateRequestSchema = z.strictObject({
   title: z.string().trim().min(1).max(SCHEDULE_TITLE_MAX_LENGTH).optional(),
   description: z.string().max(SCHEDULE_DESCRIPTION_MAX_LENGTH).optional(),
@@ -135,6 +152,15 @@ export const ScheduleUpdateRequestSchema = z.strictObject({
   recurrence: ScheduleRecurrenceSchema.nullable().optional(),
   sourceMessageRef: z.string().trim().min(1).max(512).optional(),
   ack: z.literal(true).optional(),
+  ackResult: ScheduleAckResultSchema.optional(),
+}).superRefine((value, ctx) => {
+  if (value.ackResult !== undefined && value.ack !== true) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["ackResult"],
+      message: "ackResult requires ack: true",
+    })
+  }
 })
 export type ScheduleUpdateRequest = z.infer<typeof ScheduleUpdateRequestSchema>
 
@@ -534,32 +560,53 @@ export interface ExpandScheduleEventInput {
   recurrence: ScheduleRecurrence | null
 }
 
+export type ScheduleOccurrenceRunMeta =
+  | ScheduleRunStatus
+  | {
+      status: ScheduleRunStatus
+      ackedAtMs?: number | null
+      ackResult?: string | null
+    }
+
 export function expandScheduleOccurrences(
   event: ExpandScheduleEventInput,
   rangeStartMs: number,
   rangeEndMs: number,
-  runStatusByScheduledMs: ReadonlyMap<number, ScheduleRunStatus> = new Map(),
+  runByScheduledMs: ReadonlyMap<number, ScheduleOccurrenceRunMeta> = new Map(),
 ): ScheduleOccurrence[] {
   const results: ScheduleOccurrence[] = []
   const seenMs = new Set<number>()
   const durationMs = event.durationMinutes * 60_000
 
-  const addOccurrence = (startMs: number, status: ScheduleOccurrenceStatus) => {
+  const addOccurrence = (startMs: number, meta?: ScheduleOccurrenceRunMeta) => {
     if (seenMs.has(startMs)) return
     seenMs.add(startMs)
     const startAt = new Date(startMs).toISOString()
+    const status: ScheduleOccurrenceStatus = typeof meta === "string"
+      ? meta
+      : meta
+        ? meta.status
+        : "scheduled"
+    const ackedAt = typeof meta === "object" && meta !== null && meta.ackedAtMs != null
+      ? new Date(meta.ackedAtMs).toISOString()
+      : undefined
+    const ackResult = typeof meta === "object" && meta !== null && meta.ackResult
+      ? meta.ackResult
+      : undefined
     results.push({
       eventId: event.id,
       occurrenceKey: `${event.id}:${startAt}`,
       startAt,
       endAt: new Date(startMs + durationMs).toISOString(),
       runStatus: status,
+      ...(ackedAt !== undefined ? { ackedAt } : {}),
+      ...(ackResult !== undefined ? { ackResult } : {}),
     })
   }
 
-  for (const [scheduledMs, status] of runStatusByScheduledMs.entries()) {
+  for (const [scheduledMs, meta] of runByScheduledMs.entries()) {
     if (scheduledMs + durationMs > rangeStartMs && scheduledMs < rangeEndMs) {
-      addOccurrence(scheduledMs, status)
+      addOccurrence(scheduledMs, meta)
     }
   }
 
@@ -572,7 +619,7 @@ export function expandScheduleOccurrences(
     let generated = 0
     while (current !== null && current < rangeEndMs && generated < SCHEDULE_MAX_OCCURRENCES_PER_EVENT) {
       if (current + durationMs > rangeStartMs) {
-        addOccurrence(current, runStatusByScheduledMs.get(current) ?? "scheduled")
+        addOccurrence(current, runByScheduledMs.get(current))
         generated += 1
       }
       priorCount += 1
@@ -584,6 +631,45 @@ export function expandScheduleOccurrences(
   return results
 }
 
+const PROMPT_WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
+
+function describeRecurrenceForPrompt(recurrence: ScheduleRecurrence): string {
+  const interval = Math.max(1, recurrence.interval)
+  let base: string
+  switch (recurrence.freq) {
+    case "hourly":
+      base = interval === 1 ? "hourly" : `every ${interval} hours`
+      break
+    case "daily":
+      base = interval === 1 ? "daily" : `every ${interval} days`
+      break
+    case "weekly": {
+      const prefix = interval === 1 ? "weekly" : `every ${interval} weeks`
+      const days = (recurrence.byWeekday ?? [])
+        .filter((d) => d >= 0 && d <= 6)
+        .map((d) => PROMPT_WEEKDAY_NAMES[d])
+      base = days.length > 0 ? `${prefix} on ${days.join(", ")}` : prefix
+      break
+    }
+    case "monthly":
+      base = interval === 1 ? "monthly" : `every ${interval} months`
+      break
+  }
+  return base
+}
+
+function recurringLookbackWindowMs(recurrence: ScheduleRecurrence): number {
+  const dayMs = 86_400_000
+  const days = recurrence.freq === "hourly"
+    ? 2
+    : recurrence.freq === "daily"
+      ? 14
+      : recurrence.freq === "weekly"
+        ? 35
+        : 60
+  return Math.min(days * dayMs, SCHEDULE_MAX_RANGE_MS - dayMs)
+}
+
 export function buildScheduleEventPrompt(input: {
   eventId: string
   title: string
@@ -592,6 +678,8 @@ export function buildScheduleEventPrompt(input: {
   channelRef: string
   seq: number
   channelType: string | null
+  recurrence?: ScheduleRecurrence | null
+  botHandle?: string | null
 }): string {
   const isForumOpener = input.channelType === "forum"
   const replyTarget = isForumOpener ? `${input.channelRef}/#${input.seq}` : input.channelRef
@@ -602,9 +690,15 @@ export function buildScheduleEventPrompt(input: {
     ? `$ALOOK_CLI channel history --channel "${replyTarget}" --limit 10`
     : `$ALOOK_CLI channel history --channel "${input.channelRef}" --around ${input.seq} --limit 5`
 
+  const recurrence = normalizeRecurrence(input.recurrence ?? null)
+  const scheduleKindLine = recurrence
+    ? `Schedule: Recurring (${describeRecurrenceForPrompt(recurrence)})`
+    : "Schedule: One-time"
+
   const lines = [
     "[Scheduled Task — Execute Now]",
     `Task: ${input.title} (${input.eventId})`,
+    scheduleKindLine,
     `Scheduled time (UTC): ${new Date(input.scheduledAtMs).toISOString()}`,
     `Bound message: ${input.channelRef}#${input.seq}`,
   ]
@@ -614,8 +708,18 @@ export function buildScheduleEventPrompt(input: {
   lines.push(
     "Execute this scheduled task now. Do not merely check whether the schedule exists.",
     `Inspect context if needed: ${historyCommand}`,
+  )
+  if (recurrence) {
+    const lookbackFromIso = new Date(input.scheduledAtMs - recurringLookbackWindowMs(recurrence)).toISOString()
+    const lookbackToIso = new Date(input.scheduledAtMs).toISOString()
+    const creatorFlag = input.botHandle ? ` --creator "${input.botHandle}"` : ""
+    lines.push(
+      `This is a recurring task. Before acting, review recent completed ackResult entries for continuity: $ALOOK_CLI schedule list --from "${lookbackFromIso}" --to "${lookbackToIso}"${creatorFlag}`,
+    )
+  }
+  lines.push(
     `Reply to the bound conversation with: ${replyCommand}`,
-    `After finishing this scheduled task, mark it done with: $ALOOK_CLI schedule update ${input.eventId} --ack`,
+    `After finishing this scheduled task, mark it done with a concise result summary (<= 1 KiB): $ALOOK_CLI schedule update ${input.eventId} --ack "<short result>"`,
   )
   return lines.join("\n")
 }

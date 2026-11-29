@@ -194,22 +194,40 @@ describe("ScheduleWorkspace", () => {
     expect(onRetry).toHaveBeenCalledOnce()
   })
 
-  it("renders completed execution state and acknowledged timestamp from --ack", async () => {
+  it("renders completed execution state, ack result preview/sheet, no cross-occurrence leakage, and distinct per-bot dots", async () => {
     const user = setupUser()
+    const baseOcc = makeFixtureOccurrences()[0]!
+    const nextDayStart = new Date(2026, 10, 26, 9, 30).toISOString()
+    const nextDayEnd = new Date(2026, 10, 26, 10, 0).toISOString()
     const ackedAt = new Date(2026, 10, 25, 9, 34).toISOString()
+    const ackResult = "Posted standup digest: 3 PRs merged, zero blockers."
     const completedOccurrence: ScheduleOccurrenceItem = {
-      ...makeFixtureOccurrences()[0]!,
+      ...baseOcc,
       runStatus: "completed",
+      ackedAt,
+      ackResult,
       event: {
-        ...makeFixtureOccurrences()[0]!.event,
+        ...baseOcc.event,
         lastExecution: {
           status: "completed",
-          scheduledAt: makeFixtureOccurrences()[0]!.startAt,
+          scheduledAt: baseOcc.startAt,
           ackedAt,
+          ackResult,
           updatedAt: ackedAt,
         },
       },
     }
+    const upcomingOccurrence: ScheduleOccurrenceItem = {
+      ...baseOcc,
+      occurrenceKey: `sch_1:${nextDayStart}`,
+      startAt: nextDayStart,
+      endAt: nextDayEnd,
+      runStatus: "scheduled",
+      ackedAt: null,
+      ackResult: null,
+      event: completedOccurrence.event,
+    }
+    const elwiraOccurrence = makeFixtureOccurrences()[1]!
     const view = render(
       <ScheduleWorkspace
         view="agenda"
@@ -218,13 +236,30 @@ describe("ScheduleWorkspace", () => {
         onAnchorDateChange={vi.fn()}
         selectedBotId={null}
         onSelectedBotIdChange={vi.fn()}
-        bots={[ALLI]}
-        occurrences={[completedOccurrence]}
+        bots={[ALLI, ELWIRA]}
+        occurrences={[completedOccurrence, upcomingOccurrence, elwiraOccurrence]}
       />,
     )
     expect(view.getByText("Completed")).toBeInTheDocument()
-    await user.click(view.getByTestId(tid.scheduleEvent("sch_1")))
+    const previews = view.container.querySelectorAll('[data-schedule-ack-result="preview"]')
+    expect(previews).toHaveLength(1)
+    expect(previews[0]).toHaveTextContent(ackResult)
+
+    const dots = Array.from(view.container.querySelectorAll<HTMLElement>("[data-schedule-bot-dot]"))
+    const distinctHues = new Set(dots.map((dot) => dot.dataset.scheduleBotHue))
+    expect(distinctHues.size).toBeGreaterThanOrEqual(2)
+
+    const sch1Rows = view.getAllByTestId(tid.scheduleEvent("sch_1"))
+    await user.click(sch1Rows[0]!)
+    const sheet = view.getByTestId(tid.scheduleDetailSheet)
+    const sheetResult = sheet.querySelector('[data-schedule-ack-result="sheet"]')
+    expect(sheetResult).toHaveTextContent(ackResult)
     expect(view.getByText(/Acknowledged by bot/i)).toBeInTheDocument()
+
+    await user.click(sch1Rows[1]!)
+    const nextSheet = view.getByTestId(tid.scheduleDetailSheet)
+    expect(nextSheet.querySelector('[data-schedule-ack-result="sheet"]')).toBeNull()
+    expect(nextSheet.querySelector('[data-schedule-ack-result="last-run"]')).toHaveTextContent(ackResult)
   })
 
   it("prompts users to ask a bot to schedule, supports single/multi-bot jump, and guides to My Bots when empty", async () => {

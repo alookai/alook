@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils"
 import { ScheduleActorAvatar } from "./schedule-actor"
 import { ScheduleAgendaView } from "./schedule-agenda-view"
 import { ScheduleBotNotice } from "./schedule-bot-notice"
+import { ScheduleBotDot } from "./schedule-status"
 import {
   addLocalDays,
   formatMonthHeadingParts,
@@ -308,6 +309,7 @@ export function ScheduleWorkspace({
                   <SelectValue>
                     {selectedBot ? (
                       <span className="flex min-w-0 items-center gap-1.5">
+                        <ScheduleBotDot actorId={selectedBot.id} size="sm" />
                         <ScheduleActorAvatar actor={selectedBot} size={18} />
                         <span className="truncate">{selectedBot.name}</span>
                       </span>
@@ -324,6 +326,7 @@ export function ScheduleWorkspace({
                   {bots.map((bot) => (
                     <SelectItem key={bot.id} value={bot.id}>
                       <span className="flex min-w-0 items-center gap-2">
+                        <ScheduleBotDot actorId={bot.id} size="sm" />
                         <ScheduleActorAvatar actor={bot} size={18} />
                         <span className="truncate">{bot.name}</span>
                       </span>

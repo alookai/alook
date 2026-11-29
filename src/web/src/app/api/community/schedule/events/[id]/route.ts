@@ -116,6 +116,7 @@ export const PATCH = withAuth(communityActorPolicy(), async (req: NextRequest, c
       ...(hasRecurrence ? { hasRecurrence: true, recurrence: scheduleCheck.recurrence ?? null } : {}),
       ...(sourceMessageId !== undefined ? { sourceMessageId, sourceChannelId } : {}),
       ...(parsed.data.ack === true ? { ack: true } : {}),
+      ...(parsed.data.ackResult !== undefined ? { ackResult: parsed.data.ackResult } : {}),
     }),
     { route: "schedule:update" },
   )

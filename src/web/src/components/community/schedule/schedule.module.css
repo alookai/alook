@@ -435,6 +435,10 @@
   transition: background-color 140ms ease-out;
 }
 
+.botDot {
+  background-color: oklch(var(--forum-tag-text-l, 0.46) var(--forum-tag-text-c, 0.13) var(--schedule-bot-hue, 250));
+}
+
 @media (prefers-reduced-motion: reduce) {
   .contentFadeIn,
   .slideFromRight,

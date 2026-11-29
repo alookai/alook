@@ -9,7 +9,7 @@ import {
   type PointerEvent,
   type TransitionEvent,
 } from "react"
-import { CalendarDays, RefreshCw, TriangleAlertIcon } from "@/components/icons/lucide"
+import { CalendarDays, Check, RefreshCw, TriangleAlertIcon } from "@/components/icons/lucide"
 import { useScheduleSettleTimer } from "@/hooks/community/use-schedule-settle-timer"
 import { EmptyState } from "@/components/community/empty-state"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -40,11 +40,12 @@ import {
 } from "./schedule-mobile-swipe"
 import { ScheduleAgendaInlineSkeleton, ScheduleWeekInlineSkeleton } from "./schedule-skeleton"
 import {
+  resolveOccurrenceAck,
+  ScheduleBotDot,
   ScheduleRecurrenceBadge,
   ScheduleRunStatusBadge,
   ScheduleSourceRefPill,
   ScheduleSourceStatusBadge,
-  ScheduleStatusDot,
 } from "./schedule-status"
 import type { ScheduleOccurrenceItem } from "./schedule-types"
 import styles from "./schedule.module.css"
@@ -111,6 +112,7 @@ function MobileDayPane({
         const { event } = occurrence
         const runStatus = occurrence.runStatus ?? event.lastExecution?.status ?? null
         const degraded = !event.sourceMessage.accessible || runStatus === "blocked_access"
+        const ack = resolveOccurrenceAck(occurrence)
         return (
           <div
             key={occurrence.occurrenceKey}
@@ -133,7 +135,7 @@ function MobileDayPane({
           >
             <div className="flex items-center justify-between gap-2">
               <span className="flex items-center gap-2 font-mono text-xs font-medium tabular-nums text-muted-foreground">
-                <ScheduleStatusDot status={runStatus} degraded={degraded} />
+                <ScheduleBotDot actorId={event.creator.id} />
                 <span>{formatTimeRange(occurrence.startAt, occurrence.endAt)}</span>
               </span>
               <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -150,6 +152,17 @@ function MobileDayPane({
                 </p>
               ) : null}
             </div>
+            {ack.ackResult ? (
+              <div
+                data-schedule-ack-result="preview"
+                className="flex items-start gap-1.5 rounded-md border border-border/55 bg-muted/45 px-2.5 py-1.5 text-xs leading-relaxed text-foreground/85 dark:bg-white/5"
+              >
+                <Check className="mt-0.5 size-3.5 shrink-0 text-approval-pass" aria-hidden />
+                <p className="min-w-0 flex-1 line-clamp-2 whitespace-pre-wrap wrap-break-word">
+                  {ack.ackResult}
+                </p>
+              </div>
+            ) : null}
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
               <span className="flex min-w-0 items-center gap-2">
                 <ScheduleActorAvatar actor={event.creator} size={18} />
@@ -461,22 +474,17 @@ export function ScheduleWeekView({
                       {day.getDate()}
                     </span>
                     <span aria-hidden className="relative z-10 flex h-1.5 items-center gap-0.5">
-                      {!refreshing && dayItems.slice(0, 3).map((item) => {
-                        const runStatus = item.runStatus ?? item.event.lastExecution?.status ?? null
-                        const degraded = !item.event.sourceMessage.accessible || runStatus === "blocked_access"
-                        return (
-                          <ScheduleStatusDot
-                            key={item.occurrenceKey}
-                            status={runStatus}
-                            degraded={degraded}
-                            size="sm"
-                            className={cn(
-                              "size-1",
-                              isSelected && isToday && "bg-primary-foreground/90",
-                            )}
-                          />
-                        )
-                      })}
+                      {!refreshing && dayItems.slice(0, 3).map((item) => (
+                        <ScheduleBotDot
+                          key={item.occurrenceKey}
+                          actorId={item.event.creator.id}
+                          size="sm"
+                          className={cn(
+                            "size-1",
+                            isSelected && isToday && "ring-1 ring-primary-foreground/65",
+                          )}
+                        />
+                      ))}
                     </span>
                   </button>
                 )
@@ -608,19 +616,14 @@ export function ScheduleWeekView({
                     {day.getDate()}
                   </span>
                   <span aria-hidden className="flex h-1.5 items-center gap-1">
-                    {!refreshing && dayItems.slice(0, 3).map((item) => {
-                      const runStatus = item.runStatus ?? item.event.lastExecution?.status ?? null
-                      const degraded = !item.event.sourceMessage.accessible || runStatus === "blocked_access"
-                      return (
-                        <ScheduleStatusDot
-                          key={item.occurrenceKey}
-                          status={runStatus}
-                          degraded={degraded}
-                          size="sm"
-                          className="size-1.25"
-                        />
-                      )
-                    })}
+                    {!refreshing && dayItems.slice(0, 3).map((item) => (
+                      <ScheduleBotDot
+                        key={item.occurrenceKey}
+                        actorId={item.event.creator.id}
+                        size="sm"
+                        className="size-1.25"
+                      />
+                    ))}
                   </span>
                 </button>
               )
@@ -710,16 +713,23 @@ export function ScheduleWeekView({
                         const degraded = !event.sourceMessage.accessible || runStatus === "blocked_access"
                         const pendingAttention = degraded || runStatus === "pending"
                         const settled = runStatus === "completed"
+                        const ack = resolveOccurrenceAck(item)
                         const widthPct = 100 / block.columnCount
                         const leftPct = block.column * widthPct
                         const singleLine = block.heightPx < 44
-                        const showCreator = block.heightPx >= 72
+                        const showAckPreview = Boolean(ack.ackResult) && block.heightPx >= 72
+                        const showCreator = showAckPreview ? block.heightPx >= 84 : block.heightPx >= 72
+                        const multiLineAck = block.heightPx >= 108
+                        const timeLabel = formatTimeRange(item.startAt, item.endAt)
+                        const blockTitle = ack.ackResult
+                          ? `${event.title} (${timeLabel}) — ${ack.ackResult}`
+                          : `${event.title} (${timeLabel})`
 
                         return (
                           <button
                             key={item.occurrenceKey}
                             type="button"
-                            title={`${event.title} (${formatTimeRange(item.startAt, item.endAt)})`}
+                            title={blockTitle}
                             data-testid={tid.scheduleEvent(event.id)}
                             onClick={() => onSelectOccurrence(item)}
                             style={{
@@ -742,38 +752,45 @@ export function ScheduleWeekView({
                           >
                             {singleLine ? (
                               <>
-                                <ScheduleStatusDot
-                                  status={runStatus}
-                                  degraded={degraded}
-                                  size="sm"
-                                />
+                                <ScheduleBotDot actorId={event.creator.id} size="sm" />
                                 <span className="min-w-0 flex-1 truncate text-xs leading-none font-medium text-foreground">
                                   {event.title}
                                 </span>
                                 {degraded ? (
                                   <TriangleAlertIcon className="size-3 shrink-0 text-warning" aria-label="Attention needed" />
+                                ) : settled ? (
+                                  <Check className="size-3 shrink-0 text-approval-pass" aria-hidden />
                                 ) : null}
                               </>
                             ) : (
                               <>
                                 <div className="flex items-center gap-1.5">
-                                  <ScheduleStatusDot
-                                    status={runStatus}
-                                    degraded={degraded}
-                                    size="sm"
-                                  />
+                                  <ScheduleBotDot actorId={event.creator.id} size="sm" />
                                   <span className="min-w-0 flex-1 truncate text-xs leading-tight font-medium text-foreground">
                                     {event.title}
                                   </span>
                                   {degraded ? (
                                     <TriangleAlertIcon className="size-3 shrink-0 text-warning" aria-label="Attention needed" />
+                                  ) : settled ? (
+                                    <Check className="size-3 shrink-0 text-approval-pass" aria-hidden />
                                   ) : event.recurrence.recurring ? (
                                     <RefreshCw className="size-2.5 shrink-0 text-muted-foreground" aria-hidden />
                                   ) : null}
                                 </div>
                                 <div className="pl-3 font-mono text-[10px] leading-tight tabular-nums text-muted-foreground">
-                                  {formatTimeRange(item.startAt, item.endAt)}
+                                  {timeLabel}
                                 </div>
+                                {showAckPreview && ack.ackResult ? (
+                                  <p
+                                    data-schedule-ack-result="block"
+                                    className={cn(
+                                      "pl-3 pt-0.5 text-xs leading-snug text-muted-foreground",
+                                      multiLineAck ? "line-clamp-2" : "truncate",
+                                    )}
+                                  >
+                                    {ack.ackResult}
+                                  </p>
+                                ) : null}
                                 {showCreator ? (
                                   <div className="mt-auto flex items-center gap-1.5 pt-1 text-[11px] text-muted-foreground">
                                     <ScheduleActorAvatar actor={event.creator} size={14} />

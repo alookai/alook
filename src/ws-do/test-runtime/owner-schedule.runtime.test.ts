@@ -234,8 +234,11 @@ describe("OwnerScheduleDurableObject workerd runtime (D1 + stateless DO timer)",
       expect(frame.agentId).toBe(fx.botId)
       expect(frame.launchId).toMatch(/^schrun_srun_/)
       expect(frame.prompt).toContain("Hourly standup")
+      expect(frame.prompt).toContain("Schedule: Recurring (hourly)")
+      expect(frame.prompt).toContain("This is a recurring task.")
+      expect(frame.prompt).toContain("$ALOOK_CLI schedule list --from")
       expect(frame.prompt).toContain('--reply "#7"')
-      expect(frame.prompt).toContain(`$ALOOK_CLI schedule update ${created.event.id} --ack`)
+      expect(frame.prompt).toContain(`$ALOOK_CLI schedule update ${created.event.id} --ack "<short result>"`)
 
       const fetched = await queries.communitySchedule.getScheduleEventById(fx.db, fx.ownerId, created.event.id)
       expect(fetched?.latestRun?.status).toBe("dispatched")
@@ -248,11 +251,13 @@ describe("OwnerScheduleDurableObject workerd runtime (D1 + stateless DO timer)",
 
       const acked = await queries.communitySchedule.updateScheduleEvent(fx.db, fx.ownerId, created.event.id, {
         ack: true,
+        ackResult: "Posted hourly standup summary to #7",
       })
       expect(acked.ok).toBe(true)
       if (!acked.ok) return
       expect(acked.latestRun?.status).toBe("completed")
       expect(acked.latestRun?.ackedAtMs).toBeTypeOf("number")
+      expect(acked.latestRun?.ackResult).toBe("Posted hourly standup summary to #7")
     } finally {
       fx.close()
     }

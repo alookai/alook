@@ -127,12 +127,14 @@ describe("community schedule D1 queries", () => {
 
     const acked = await updateScheduleEvent(db, "owner_1", created.event.id, {
       ack: true,
+      ackResult: "Posted daily check summary (#42)",
       nowMs: baseMs + 5000,
     })
     expect(acked.ok).toBe(true)
     if (!acked.ok) return
     expect(acked.latestRun?.status).toBe("completed")
     expect(acked.latestRun?.ackedAtMs).toBe(baseMs + 5000)
+    expect(acked.latestRun?.ackResult).toBe("Posted daily check summary (#42)")
     expect(acked.event.nextRunAtMs).toBe(baseMs + 86_400_000)
 
     const reAcked = await updateScheduleEvent(db, "owner_1", created.event.id, {
@@ -142,6 +144,7 @@ describe("community schedule D1 queries", () => {
     expect(reAcked.ok).toBe(true)
     if (!reAcked.ok) return
     expect(reAcked.latestRun?.ackedAtMs).toBe(baseMs + 5000)
+    expect(reAcked.latestRun?.ackResult).toBe("Posted daily check summary (#42)")
 
     const listed = await listOwnerScheduleEvents(db, "owner_1", {
       creatorId: "bot_1",
@@ -150,7 +153,9 @@ describe("community schedule D1 queries", () => {
     })
     expect(listed.events).toHaveLength(1)
     expect(listed.runsByEvent[created.event.id]).toHaveLength(1)
+    expect(listed.runsByEvent[created.event.id]?.[0]?.ackResult).toBe("Posted daily check summary (#42)")
     expect(listed.latestRunByEvent[created.event.id]?.status).toBe("completed")
+    expect(listed.latestRunByEvent[created.event.id]?.ackResult).toBe("Posted daily check summary (#42)")
 
     const rescheduled = await updateScheduleEvent(db, "owner_1", created.event.id, {
       startAtMs: baseMs,
@@ -186,6 +191,7 @@ describe("community schedule D1 queries", () => {
 
     const earlyAck = await updateScheduleEvent(db, "owner_1", oneTime.event.id, {
       ack: true,
+      ackResult: "Finished early and notified Gus",
       nowMs: futureMs - 1000,
     })
     expect(earlyAck.ok).toBe(true)
@@ -193,6 +199,7 @@ describe("community schedule D1 queries", () => {
     expect(earlyAck.event.nextRunAtMs).toBeNull()
     expect(earlyAck.latestRun?.status).toBe("completed")
     expect(earlyAck.latestRun?.ackedAtMs).toBe(futureMs - 1000)
+    expect(earlyAck.latestRun?.ackResult).toBe("Finished early and notified Gus")
 
     const recurring = await createScheduleEvent(db, {
       ownerUserId: "owner_1",

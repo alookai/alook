@@ -81,7 +81,7 @@ describe("schedule CLI & proxy route policy", () => {
         return Response.json({ event: sampleEvent }, { status: 201 });
       }
       if (init?.method === "PATCH") {
-        const body = JSON.parse(String(init.body ?? "{}")) as { title?: string; ack?: true };
+        const body = JSON.parse(String(init.body ?? "{}")) as { title?: string; ack?: true; ackResult?: string };
         return Response.json({
           event: {
             ...sampleEvent,
@@ -92,6 +92,7 @@ describe("schedule CLI & proxy route policy", () => {
                     ...sampleEvent.lastExecution!,
                     status: "completed" as const,
                     ackedAt: "2026-11-26T01:05:00.000Z",
+                    ackResult: body.ackResult ?? null,
                     updatedAt: "2026-11-26T01:05:00.000Z",
                   },
                 }
@@ -137,9 +138,15 @@ describe("schedule CLI & proxy route policy", () => {
     const updated = await runCli(["schedule", "update", "sch_test_1", "--title", "Weekly retro v2"]);
     expect((updated.success.event as { title: string }).title).toBe("Weekly retro v2");
 
-    const acked = await runCli(["schedule", "update", "sch_test_1", "--ack"]);
-    expect((acked.success.event as { lastExecution: { status: string; ackedAt?: string } }).lastExecution.status).toBe("completed");
-    expect((acked.success.event as { lastExecution: { status: string; ackedAt?: string } }).lastExecution.ackedAt).toBeTruthy();
+    const acked = await runCli(["schedule", "update", "sch_test_1", "--ack", "Sent retro summary to #1801"]);
+    const ackedExec = (acked.success.event as { lastExecution: { status: string; ackedAt?: string; ackResult?: string } }).lastExecution;
+    expect(ackedExec.status).toBe("completed");
+    expect(ackedExec.ackedAt).toBeTruthy();
+    expect(ackedExec.ackResult).toBe("Sent retro summary to #1801");
+
+    await expect(runCli(["schedule", "update", "sch_test_1", "--ack"])).rejects.toThrow();
+    await expect(runCli(["schedule", "update", "sch_test_1", "--ack", "   "])).rejects.toThrow(/non-empty result summary/i);
+    await expect(runCli(["schedule", "update", "sch_test_1", "--ack", "x".repeat(1025)])).rejects.toThrow(/1024 UTF-8 bytes/i);
 
     const deleted = await runCli(["schedule", "delete", "sch_test_1"]);
     expect(deleted.success).toEqual({ deleted: true, id: "sch_test_1" });
@@ -219,7 +226,7 @@ describe("schedule CLI & proxy route policy", () => {
       ]);
       expect((created.success.event as { id: string }).id).toBe("sch_test_1");
 
-      const acked = await runCli(["schedule", "update", "sch_test_1", "--ack"]);
+      const acked = await runCli(["schedule", "update", "sch_test_1", "--ack", "Completed weekly retro"]);
       expect((acked.success.event as { lastExecution: { status: string } }).lastExecution.status).toBe("completed");
 
       const deleted = await runCli(["schedule", "delete", "sch_test_1"]);
