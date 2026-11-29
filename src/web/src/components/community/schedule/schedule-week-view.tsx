@@ -2,7 +2,6 @@
 
 import {
   useCallback,
-  useEffect,
   useMemo,
   useRef,
   useState,
@@ -11,6 +10,7 @@ import {
   type TransitionEvent,
 } from "react"
 import { CalendarDays, RefreshCw, TriangleAlertIcon } from "@/components/icons/lucide"
+import { useScheduleSettleTimer } from "@/hooks/community/use-schedule-settle-timer"
 import { EmptyState } from "@/components/community/empty-state"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { useInitialWeekScroll, useScheduleClockMinute } from "@/hooks/community/use-schedule"
@@ -212,17 +212,8 @@ export function ScheduleWeekView({
   const [swipedToDayKey, setSwipedToDayKey] = useState<string | null>(null)
   const gestureRef = useRef<{ pointerId: number; gesture: ScheduleDaySwipeGesture } | null>(null)
   const suppressClickRef = useRef(false)
-  const settleTimerRef = useRef<number | null>(null)
   const settledRef = useRef(false)
-
-  const clearSettleTimer = useCallback(() => {
-    if (settleTimerRef.current !== null) {
-      window.clearTimeout(settleTimerRef.current)
-      settleTimerRef.current = null
-    }
-  }, [])
-
-  useEffect(() => clearSettleTimer, [clearSettleTimer])
+  const { schedule: scheduleSettleTimer, clear: clearSettleTimer } = useScheduleSettleTimer()
 
   const byDayKey = useMemo(() => {
     const map = new Map<string, ScheduleOccurrenceItem[]>()
@@ -354,8 +345,7 @@ export function ScheduleWeekView({
 
     settledRef.current = false
     setSwipeState({ phase: "settling", targetStep })
-    clearSettleTimer()
-    settleTimerRef.current = window.setTimeout(() => {
+    scheduleSettleTimer(() => {
       finishSettle(targetStep)
     }, SWIPE_SETTLE_FALLBACK_MS)
   }
@@ -370,8 +360,7 @@ export function ScheduleWeekView({
     if (swipeState.phase === "dragging") {
       settledRef.current = false
       setSwipeState({ phase: "settling", targetStep: 0 })
-      clearSettleTimer()
-      settleTimerRef.current = window.setTimeout(() => {
+      scheduleSettleTimer(() => {
         finishSettle(0)
       }, SWIPE_SETTLE_FALLBACK_MS)
     }

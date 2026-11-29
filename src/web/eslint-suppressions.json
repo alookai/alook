@@ -214,11 +214,6 @@
       "count": 1
     }
   },
-  "src/components/community/schedule/schedule-skeleton.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
-    }
-  },
   "src/components/community/schedule/schedule-status.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 1
