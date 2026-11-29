@@ -44,7 +44,11 @@ function toLastDelivery(delivery: BotWebhookDelivery): BotWebhookSummary["lastDe
   }
 }
 
-export function useBotWebhooks(botId: string, open: boolean) {
+export function useBotWebhooks(
+  botId: string,
+  open: boolean,
+  options?: { pollWhile?: boolean },
+) {
   const client = useQueryClient()
   const origin = useCommunityMutationOrigin()
   const source = useCommunityViewSource(`bot-webhooks:${botId}`, open)
@@ -55,6 +59,7 @@ export function useBotWebhooks(botId: string, open: boolean) {
     enabled: open && Boolean(botId),
     staleTime: 0,
     retry: false,
+    refetchInterval: options?.pollWhile ? 2_500 : false,
     queryFn: async ({ signal }) => {
       const view = source.capture()
       view()

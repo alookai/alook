@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server"
 import {
+  BOT_IM_PAIRING_CODE_TTL_MS,
   BOT_WEBHOOK_PROVIDER_META,
   BotWebhookUpdateSchema,
   queries,
@@ -21,6 +22,7 @@ import {
   decryptOutboundImCreds,
   deleteTelegramWebhook,
   encryptOutboundImCreds,
+  newImPairingCode,
   newTelegramSecretToken,
   pushImConfigSyncToMachine,
   registerTelegramWebhook,
@@ -72,6 +74,27 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
   if (body.requireMentionInGroups !== undefined && meta.supportsGroups) {
     nextConfig.requireMentionInGroups = body.requireMentionInGroups
     hasConfig = true
+  }
+  if (meta.category === "im" && meta.transport === "cloud_webhook") {
+    if (body.regeneratePairingCode === true) {
+      nextConfig.pairingCode = newImPairingCode()
+      nextConfig.pairingExpiresAtMs = Date.now() + BOT_IM_PAIRING_CODE_TTL_MS
+      hasConfig = true
+    } else if (nextConfig.accessPolicy === "anyone" || nextConfig.allowedSenders.length > 0) {
+      if (nextConfig.pairingCode || nextConfig.pairingExpiresAtMs) {
+        nextConfig.pairingCode = null
+        nextConfig.pairingExpiresAtMs = null
+        hasConfig = true
+      }
+    } else if (
+      hasConfig &&
+      nextConfig.accessPolicy === "allowlist" &&
+      nextConfig.allowedSenders.length === 0 &&
+      !nextConfig.pairingCode
+    ) {
+      nextConfig.pairingCode = newImPairingCode()
+      nextConfig.pairingExpiresAtMs = Date.now() + BOT_IM_PAIRING_CODE_TTL_MS
+    }
   }
 
   if (existing.provider === "telegram") {

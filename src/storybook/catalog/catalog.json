@@ -2247,6 +2247,8 @@
         "BotWebhooksSheetContent",
         "CopyableWellField",
         "CredentialsReveal",
+        "ImPairingPanel",
+        "ImPairingSection",
         "ProviderChooser",
         "SetupStepsList",
         "TriggerForm",

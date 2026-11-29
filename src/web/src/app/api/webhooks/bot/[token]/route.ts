@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server"
 import { nanoid } from "nanoid"
 import {
+  BOT_IM_MAX_ALLOWED_SENDERS,
   BOT_WEBHOOK_MAX_BODY_BYTES,
   BOT_WEBHOOK_PROVIDER_META,
   BOT_WEBHOOK_SUMMARY_MAX_LENGTH,
@@ -41,10 +42,14 @@ import {
   decryptFeishuPayload,
   decryptOutboundImCreds,
   isImSenderAllowed,
+  matchesImPairingCode,
   newImReplyRef,
   parseFeishuInboundEvent,
   parseSlackInboundImEvent,
   parseTelegramInboundUpdate,
+  sendFeishuMessage,
+  sendSlackMessage,
+  sendTelegramMessage,
   verifyFeishuSignature,
   verifyTelegramSecretToken,
   type ParsedInboundImMessage,
@@ -68,6 +73,31 @@ function summarizeImText(text: string): string {
   const collapsed = text.replace(/\s+/g, " ").trim()
   if (collapsed.length <= BOT_WEBHOOK_SUMMARY_MAX_LENGTH) return collapsed
   return `${collapsed.slice(0, BOT_WEBHOOK_SUMMARY_MAX_LENGTH - 1)}…`
+}
+
+async function sendImPairingConfirmation(
+  env: Env,
+  webhook: StoredBotWebhook,
+  msg: ParsedInboundImMessage,
+): Promise<void> {
+  const creds = await decryptOutboundImCreds(env, webhook.outboundCredsEnc)
+  if (!creds || creds.platform !== msg.platform) return
+  const replyText = "Connected to Alook! You're verified and can chat with this bot now."
+  if (creds.platform === "telegram" && msg.replyTarget.platform === "telegram") {
+    await sendTelegramMessage(creds.botToken, msg.replyTarget, replyText)
+  } else if (creds.platform === "feishu" && msg.replyTarget.platform === "feishu") {
+    await sendFeishuMessage(
+      env,
+      webhook.id,
+      webhook.config.region ?? "cn",
+      creds.appId,
+      creds.appSecret,
+      msg.replyTarget,
+      replyText,
+    )
+  } else if (creds.platform === "slack" && msg.replyTarget.platform === "slack") {
+    await sendSlackMessage(creds.botToken, msg.replyTarget, replyText)
+  }
 }
 
 async function handleCloudImInbound(
@@ -96,6 +126,78 @@ async function handleCloudImInbound(
       lastError: "mention_required",
     })
     return writeJSON({ ok: true, ignored: "mention_required" })
+  }
+
+  // One-time registration pairing code check (exact match, single-use, 10m TTL).
+  const expectedPairingCode = webhook.config.pairingCode ?? null
+  if (
+    webhook.config.accessPolicy === "allowlist" &&
+    expectedPairingCode &&
+    matchesImPairingCode(msg.text, expectedPairingCode)
+  ) {
+    const nowMs = Date.now()
+    const expiresAtMs = webhook.config.pairingExpiresAtMs ?? 0
+    if (expiresAtMs > nowMs) {
+      const nextAllowed = webhook.config.allowedSenders.includes(msg.senderId)
+        ? webhook.config.allowedSenders
+        : [...webhook.config.allowedSenders, msg.senderId].slice(0, BOT_IM_MAX_ALLOWED_SENDERS)
+      await queries.communityBotWebhook.updateBotWebhook(
+        db,
+        webhook.ownerUserId,
+        webhook.botUserId,
+        webhook.id,
+        {
+          config: {
+            ...webhook.config,
+            allowedSenders: nextAllowed,
+            pairingCode: null,
+            pairingExpiresAtMs: null,
+          },
+          hasConfig: true,
+          nowMs,
+        },
+      )
+      await queries.communityBotWebhook.createBotWebhookDelivery(db, {
+        webhookId: webhook.id,
+        ownerUserId: webhook.ownerUserId,
+        botUserId: webhook.botUserId,
+        externalDeliveryId: msg.externalDeliveryId,
+        direction: "inbound",
+        senderId: msg.senderId,
+        senderLabel: msg.senderLabel,
+        chatLabel,
+        eventType: "im.paired",
+        summary: `Paired ${msg.senderLabel}`,
+        promptText: "",
+        status: "dispatched",
+        lastError: null,
+        nowMs,
+      })
+      try {
+        await sendImPairingConfirmation(env, webhook, msg)
+      } catch {
+        // Best-effort confirmation reply; pairing is already persisted.
+      }
+      return writeJSON({ ok: true, paired: true, senderId: msg.senderId })
+    }
+
+    await queries.communityBotWebhook.createBotWebhookDelivery(db, {
+      webhookId: webhook.id,
+      ownerUserId: webhook.ownerUserId,
+      botUserId: webhook.botUserId,
+      externalDeliveryId: msg.externalDeliveryId,
+      direction: "inbound",
+      senderId: msg.senderId,
+      senderLabel: msg.senderLabel,
+      chatLabel,
+      eventType: "im.message",
+      summary,
+      promptText: "",
+      status: "blocked",
+      lastError: "pairing_code_expired",
+      nowMs,
+    })
+    return writeJSON({ ok: true, blocked: "pairing_code_expired" })
   }
 
   if (!isImSenderAllowed(webhook.config, msg.senderId, msg.senderUsername)) {

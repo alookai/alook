@@ -293,13 +293,22 @@ test("IM Triggers support Slack allowlist -> one-click Allow -> NDJSON wake -> A
   await sheet.getByTestId(tid.botWebhookSubmit).click()
   const createSlackRes = await createSlackPromise
   expect(createSlackRes.status()).toBe(201)
-  const createdSlack = (await createSlackRes.json()) as { webhook: { id: string } }
+  const createdSlack = (await createSlackRes.json()) as {
+    webhook: { id: string; pairingCode: string | null; connectionStatus: string }
+  }
   const slackTriggerId = createdSlack.webhook.id
+  expect(createdSlack.webhook.connectionStatus).toBe("pairing_required")
+  expect(createdSlack.webhook.pairingCode).toMatch(/^\d{6}$/)
+  const slackPairingCode = createdSlack.webhook.pairingCode!
 
   const credsPanel = sheet.getByTestId(tid.botWebhookCredentialsPanel)
   await expect(credsPanel).toBeVisible()
   const slackUrl = await credsPanel.getByTestId(tid.botWebhookUrlValue).inputValue()
   expect(slackUrl).toContain("/api/webhooks/bot/")
+  await expect(credsPanel.getByTestId(tid.botImPairingPanel)).toBeVisible()
+  await expect(credsPanel.getByTestId(tid.botImPairingCode)).toContainText(
+    `${slackPairingCode.slice(0, 3)} ${slackPairingCode.slice(3)}`,
+  )
   await expect(credsPanel.getByTestId(tid.botWebhookTest(slackTriggerId))).not.toBeVisible()
 
   // 2) Signed Slack URL verification handshake.
@@ -317,7 +326,36 @@ test("IM Triggers support Slack allowlist -> one-click Allow -> NDJSON wake -> A
   expect(challengeRes.status).toBe(200)
   expect(await challengeRes.json()).toEqual({ challenge: `chal_${suffix}` })
 
-  // 3) Unknown Slack sender is blocked by default allowlist.
+  // 3a) Owner sends the 6-digit pairing code in Slack -> auto-paired without waking Bot AI.
+  const pairTs = String(Math.floor(Date.now() / 1000))
+  const pairBody = JSON.stringify({
+    type: "event_callback",
+    event_id: `Ev_pair_${suffix}`,
+    event_time: Number(pairTs),
+    event: {
+      type: "message",
+      channel_type: "im",
+      channel: "D_IM_01",
+      user: "U_OWNER_IM",
+      text: slackPairingCode,
+      ts: `${pairTs}.000050`,
+    },
+  })
+  const pairRes = await fetch(slackUrl, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-slack-request-timestamp": pairTs,
+      "x-slack-signature": signSlackBody(slackSigningSecret, pairTs, pairBody),
+    },
+    body: pairBody,
+  })
+  expect(pairRes.status).toBe(200)
+  expect(await pairRes.json()).toEqual({ ok: true, paired: true, senderId: "U_OWNER_IM" })
+  expect(receivedAgentEvents.filter((ev) => ev.agentId === botId)).toHaveLength(0)
+  await expect(credsPanel.getByText("Account verified")).toBeVisible({ timeout: 10_000 })
+
+  // 3b) Another unknown Slack sender (teammate) is blocked by allowlist and can be added via History Allow.
   const blockedTs = String(Math.floor(Date.now() / 1000))
   const blockedBody = JSON.stringify({
     type: "event_callback",

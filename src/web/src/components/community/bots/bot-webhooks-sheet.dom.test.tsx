@@ -148,6 +148,8 @@ const webhookItem = (overrides: Partial<BotWebhookSummary> = {}): BotWebhookSumm
   accessPolicy: "allowlist",
   allowedSenders: [],
   requireMentionInGroups: true,
+  pairingCode: null,
+  pairingExpiresAt: null,
   botUsername: null,
   botAccountLabel: null,
   region: null,
@@ -315,17 +317,24 @@ describe("BotWebhooksSheet", () => {
     expect(view.getByText("Verification key saved — Stripe triggers are active.")).toBeInTheDocument()
   })
 
-  it("connects Telegram in one step without showing a manual callback URL screen", async () => {
+  it("connects Telegram and opens the inline 6-digit pairing step with live verification and code refresh", async () => {
+    const futureExpiry = new Date(Date.now() + 10 * 60 * 1000).toISOString()
     const created = imItem({
       id: "im_tg_new",
       name: "Telegram",
       provider: "telegram",
+      connectionStatus: "pairing_required",
+      pairingCode: "482913",
+      pairingExpiresAt: futureExpiry,
       botUsername: "my_alook_bot",
     })
     mocks.createWebhook.mockResolvedValue({
       webhook: created,
       webhookUrl: "https://alook.ai/api/webhooks/bot/tg_auto_registered",
       signingSecret: null,
+    })
+    mocks.updateWebhook.mockResolvedValue({
+      webhook: { ...created, pairingCode: "739201", pairingExpiresAt: futureExpiry },
     })
 
     const view = render(
@@ -359,7 +368,32 @@ describe("BotWebhooksSheet", () => {
       ),
     )
     expect(view.queryByTestId(tid.botWebhookCredentialsPanel)).not.toBeInTheDocument()
-    expect(mocks.toastSuccess).toHaveBeenCalledWith("Connected as @my_alook_bot")
+    expect(view.getByTestId(tid.botImPairingPanel)).toBeInTheDocument()
+    expect(view.getByTestId(tid.botImPairingCode)).toHaveTextContent("482 913")
+    expect(view.getByRole("link", { name: "Open @my_alook_bot" })).toHaveAttribute(
+      "href",
+      "https://t.me/my_alook_bot?start=482913",
+    )
+
+    fireEvent.click(view.getByTestId(tid.botImPairingRefresh))
+    await waitFor(() =>
+      expect(mocks.updateWebhook).toHaveBeenCalledWith("im_tg_new", { regeneratePairingCode: true }),
+    )
+
+    // Once backend pairs the sender, polling flips the panel to Account verified.
+    mocks.webhooks = [
+      {
+        ...created,
+        connectionStatus: "connected",
+        allowedSenders: ["555"],
+        pairingCode: null,
+        pairingExpiresAt: null,
+      },
+    ]
+    view.rerender(
+      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
+    )
+    expect(view.getByText("Account verified")).toBeInTheDocument()
   })
 
   it("connects Feishu/Lark and bidirectional Slack with Event Callback URL reveal and no Send test", async () => {
@@ -406,7 +440,9 @@ describe("BotWebhooksSheet", () => {
       id: "im_sl_new",
       name: "Slack",
       provider: "slack",
-      connectionStatus: "connected",
+      connectionStatus: "pairing_required",
+      pairingCode: "519284",
+      pairingExpiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
     })
     mocks.createWebhook.mockResolvedValue({
       webhook: slackCreated,
@@ -437,6 +473,33 @@ describe("BotWebhooksSheet", () => {
       }),
     )
     expect(view.getByText("Event Request URL")).toBeInTheDocument()
+    expect(view.getByTestId(tid.botImPairingPanel)).toBeInTheDocument()
+    expect(view.getByTestId(tid.botImPairingCode)).toHaveTextContent("519 284")
+  })
+
+  it("shows Pair account badge and action on pairing_required IM cards instead of a green connected dot", async () => {
+    const unpaired = imItem({
+      id: "im_tg_unpaired",
+      name: "Telegram",
+      provider: "telegram",
+      connectionStatus: "pairing_required",
+      allowedSenders: [],
+      pairingCode: "612345",
+      pairingExpiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+    })
+    mocks.webhooks = [unpaired]
+
+    const view = render(
+      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
+    )
+
+    expect(view.queryByTitle("Connected")).not.toBeInTheDocument()
+    const pairButton = view.getByTestId(tid.botImPairOpen("im_tg_unpaired"))
+    expect(pairButton).toBeInTheDocument()
+
+    fireEvent.click(pairButton)
+    expect(view.getByTestId(tid.botImPairingPanel)).toBeInTheDocument()
+    expect(view.getByTestId(tid.botImPairingCode)).toHaveTextContent("612 345")
   })
 
   it("renders IM history with blocked sender one-click Allow and outbound Replied rows", async () => {

@@ -18,6 +18,8 @@ function makeWeChatSummary(overrides: Partial<BotWebhookSummary> = {}): BotWebho
     accessPolicy: "allowlist",
     allowedSenders: [],
     requireMentionInGroups: false,
+    pairingCode: null,
+    pairingExpiresAt: null,
     botUsername: null,
     botAccountLabel: null,
     region: null,

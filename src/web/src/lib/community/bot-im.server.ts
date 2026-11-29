@@ -49,6 +49,26 @@ export function newImReplyRef(platform: BotImProvider): string {
   return `${IM_REPLY_REF_PREFIX[platform]}${nanoid(12)}`
 }
 
+export function newImPairingCode(): string {
+  const bytes = new Uint32Array(1)
+  crypto.getRandomValues(bytes)
+  const code = 100_000 + (bytes[0]! % 900_000)
+  return String(code)
+}
+
+export function matchesImPairingCode(rawText: string, expectedCode: string): boolean {
+  const expected = expectedCode.trim()
+  if (!/^\d{6}$/.test(expected)) return false
+  // Strip optional leading platform @mention tokens (Telegram @bot, Slack <@U...>, Feishu @_user_1).
+  const stripped = rawText
+    .trim()
+    .replace(/^(?:<@[A-Z0-9]+>|@[A-Za-z0-9_.-]+)\s+/i, "")
+    .trim()
+  const match = /^(?:(?:\/(?:pair|start)|pair)(?:\s+|:))?(\d{6})$/i.exec(stripped)
+  if (!match || !match[1]) return false
+  return constantTimeStringEqual(match[1], expected)
+}
+
 export async function encryptOutboundImCreds(env: Env, creds: OutboundImCreds): Promise<string> {
   return encryptBotWebhookSecret(env, JSON.stringify(creds))
 }

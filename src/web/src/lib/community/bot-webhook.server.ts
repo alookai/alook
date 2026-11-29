@@ -381,6 +381,16 @@ export function toBotWebhookSummary(
     config: row.config,
     machineOnline,
   })
+  const canShowPairing =
+    row.category === "im" &&
+    row.transport === "cloud_webhook" &&
+    row.config.accessPolicy === "allowlist" &&
+    row.config.allowedSenders.length === 0
+  const pairingExpiresAtMs = row.config.pairingExpiresAtMs ?? null
+  const hasActivePairingCode =
+    canShowPairing &&
+    Boolean(row.config.pairingCode) &&
+    (pairingExpiresAtMs === null || pairingExpiresAtMs > Date.now())
   return {
     id: row.id,
     botId: row.botUserId,
@@ -394,6 +404,11 @@ export function toBotWebhookSummary(
     accessPolicy: row.config.accessPolicy,
     allowedSenders: row.config.allowedSenders,
     requireMentionInGroups: row.config.requireMentionInGroups,
+    pairingCode: hasActivePairingCode ? (row.config.pairingCode ?? null) : null,
+    pairingExpiresAt:
+      canShowPairing && pairingExpiresAtMs
+        ? new Date(pairingExpiresAtMs).toISOString()
+        : null,
     botUsername: row.config.botUsername ?? null,
     botAccountLabel: row.config.botAccountLabel ?? null,
     region: row.config.region ?? null,

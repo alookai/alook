@@ -231,6 +231,39 @@ describe("bot-webhook schemas and formatters", () => {
         hasOutboundCredentials: true,
         config: DEFAULT_BOT_IM_CONFIG,
       }),
+    ).toBe("pairing_required")
+    expect(
+      computeBotTriggerConnectionStatus({
+        provider: "slack",
+        category: "im",
+        transport: "cloud_webhook",
+        enabled: true,
+        hasSigningSecret: true,
+        hasOutboundCredentials: true,
+        config: { ...DEFAULT_BOT_IM_CONFIG, allowedSenders: ["U12345"] },
+      }),
+    ).toBe("connected")
+    expect(
+      computeBotTriggerConnectionStatus({
+        provider: "telegram",
+        category: "im",
+        transport: "cloud_webhook",
+        enabled: true,
+        hasSigningSecret: true,
+        hasOutboundCredentials: true,
+        config: DEFAULT_BOT_IM_CONFIG,
+      }),
+    ).toBe("pairing_required")
+    expect(
+      computeBotTriggerConnectionStatus({
+        provider: "telegram",
+        category: "im",
+        transport: "cloud_webhook",
+        enabled: true,
+        hasSigningSecret: true,
+        hasOutboundCredentials: true,
+        config: { ...DEFAULT_BOT_IM_CONFIG, accessPolicy: "anyone" },
+      }),
     ).toBe("connected")
 
     // WeChat daemon_poll states.

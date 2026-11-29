@@ -27,6 +27,7 @@ export type BotTriggerTransport = z.infer<typeof BotTriggerTransportSchema>
 export const BOT_TRIGGER_CONNECTION_STATUSES = [
   "connected",
   "setup_required",
+  "pairing_required",
   "scan_required",
   "session_expired",
   "machine_offline",
@@ -42,6 +43,7 @@ export type BotImFeishuRegion = z.infer<typeof BotImFeishuRegionSchema>
 
 export const BOT_IM_TEXT_MAX_LENGTH = 4_096
 export const BOT_IM_REPLY_REF_TTL_MS = 30 * 24 * 60 * 60 * 1000
+export const BOT_IM_PAIRING_CODE_TTL_MS = 10 * 60 * 1000
 
 export const BOT_WEBHOOK_PROVIDERS = [
   "telegram",
@@ -513,6 +515,8 @@ export const BotImConfigSchema = z.object({
   accessPolicy: BotImAccessPolicySchema.default("allowlist"),
   allowedSenders: z.array(z.string().max(BOT_IM_SENDER_ID_MAX_LENGTH)).max(BOT_IM_MAX_ALLOWED_SENDERS).default([]),
   requireMentionInGroups: z.boolean().default(true),
+  pairingCode: z.string().regex(/^\d{6}$/).nullable().optional(),
+  pairingExpiresAtMs: z.number().int().nonnegative().nullable().optional(),
   daemonStatus: BotImDaemonStatusSchema.nullable().optional(),
   daemonLastError: z.string().max(512).nullable().optional(),
   daemonUpdatedAtMs: z.number().int().nonnegative().nullable().optional(),
@@ -574,15 +578,20 @@ export function computeBotTriggerConnectionStatus(input: {
   }
 
   if (input.category === "im") {
+    const needsPairing =
+      input.config.accessPolicy === "allowlist" && input.config.allowedSenders.length === 0
     if (input.provider === "telegram") {
-      return input.hasOutboundCredentials && input.hasSigningSecret ? "connected" : "setup_required"
+      if (!input.hasOutboundCredentials || !input.hasSigningSecret) return "setup_required"
+      return needsPairing ? "pairing_required" : "connected"
     }
     if (input.provider === "feishu") {
       if (!input.hasOutboundCredentials || !input.config.feishuAppId) return "setup_required"
-      return input.config.feishuVerifiedAtMs ? "connected" : "setup_required"
+      if (!input.config.feishuVerifiedAtMs) return "setup_required"
+      return needsPairing ? "pairing_required" : "connected"
     }
     if (input.provider === "slack") {
-      return input.hasSigningSecret && input.hasOutboundCredentials ? "connected" : "setup_required"
+      if (!input.hasSigningSecret || !input.hasOutboundCredentials) return "setup_required"
+      return needsPairing ? "pairing_required" : "connected"
     }
   }
 
@@ -635,6 +644,8 @@ export const BotWebhookSummarySchema = z.strictObject({
   accessPolicy: BotImAccessPolicySchema,
   allowedSenders: z.array(z.string()),
   requireMentionInGroups: z.boolean(),
+  pairingCode: z.string().nullable(),
+  pairingExpiresAt: z.iso.datetime().nullable(),
   botUsername: z.string().nullable(),
   botAccountLabel: z.string().nullable(),
   region: BotImFeishuRegionSchema.nullable(),
@@ -691,6 +702,7 @@ export const BotWebhookUpdateSchema = z
     accessPolicy: BotImAccessPolicySchema.optional(),
     allowedSenders: BotImAllowedSendersSchema.optional(),
     requireMentionInGroups: z.boolean().optional(),
+    regeneratePairingCode: z.boolean().optional(),
   })
   .refine(
     (v) =>
@@ -709,7 +721,8 @@ export const BotWebhookUpdateSchema = z
       v.feishuEncryptKey !== undefined ||
       v.accessPolicy !== undefined ||
       v.allowedSenders !== undefined ||
-      v.requireMentionInGroups !== undefined,
+      v.requireMentionInGroups !== undefined ||
+      v.regeneratePairingCode === true,
     { message: "At least one field must be provided" },
   )
 export type BotWebhookUpdateInput = z.infer<typeof BotWebhookUpdateSchema>

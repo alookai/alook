@@ -78,6 +78,7 @@ type SheetView =
   | { kind: "choose"; category: BotTriggerCategory }
   | { kind: "create"; provider: BotWebhookProvider }
   | { kind: "edit"; webhook: BotWebhookSummary }
+  | { kind: "pair"; webhookId: string; fallbackWebhook: BotWebhookSummary }
   | { kind: "qr"; webhookId: string; fallbackWebhook: BotWebhookSummary }
 
 type RevealedCredentials = {
@@ -114,6 +115,8 @@ function formatDeliveryError(error: string | null): string | null {
       return null
     case "mention_required":
       return null
+    case "pairing_code_expired":
+      return "Pairing code expired — refresh code to pair"
     case "session_expired":
       return "WeChat session expired — re-scan QR to reconnect"
     default:
@@ -226,6 +229,8 @@ function TriggerStatusBadge({ webhook }: { webhook: BotWebhookSummary }) {
       return <Badge variant="outline">Paused</Badge>
     case "setup_required":
       return <Badge variant="outline">Finish setup</Badge>
+    case "pairing_required":
+      return <Badge variant="outline">Pair account</Badge>
     case "scan_required":
       return <Badge variant="outline">Scan to connect</Badge>
     case "session_expired":
@@ -337,31 +342,257 @@ function CopyableWellField({
   )
 }
 
+function ImPairingSection({
+  botName,
+  webhook,
+  refreshing,
+  onRefreshCode,
+}: {
+  botName: string
+  webhook: BotWebhookSummary
+  refreshing: boolean
+  onRefreshCode: (webhookId: string) => Promise<void>
+}) {
+  const [copyState, setCopyState] = useAtom(useCreateAtom<"idle" | "copied" | "error">("idle"))
+  const [refreshError, setRefreshError] = useAtom(useCreateAtom<string | null>(null))
+  const source = useCommunityViewSource(`im-pair:${webhook.id}`)
+  const meta = BOT_WEBHOOK_PROVIDER_META[webhook.provider]
+  const isPaired = webhook.accessPolicy === "anyone" || webhook.allowedSenders.length > 0
+  const code = webhook.pairingCode
+  const formattedCode = code ? `${code.slice(0, 3)} ${code.slice(3)}` : null
+  const isExpired = !code && Boolean(webhook.pairingExpiresAt)
+  const tgHandle =
+    webhook.provider === "telegram" && webhook.botUsername
+      ? webhook.botUsername.replace(/^@/, "")
+      : null
+
+  const triggerRefresh = async () => {
+    setRefreshError(null)
+    try {
+      await onRefreshCode(webhook.id)
+      setCopyState("idle")
+    } catch (cause) {
+      if (!isAbortError(cause)) {
+        setRefreshError(getErrorMessage(cause, "Could not generate a new pairing code. Try again."))
+      }
+    }
+  }
+
+  if (isPaired) {
+    return (
+      <div
+        data-testid={tid.botImPairingPanel}
+        className="flex items-start gap-2.5 rounded-xl border border-border/70 bg-muted/40 p-3.5"
+      >
+        <CircleCheck className="mt-0.5 size-4 shrink-0 text-status-online" aria-hidden />
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <p className="text-sm font-medium text-foreground">Account verified</p>
+          <p className="text-xs leading-5 text-muted-foreground">
+            You can chat with {botName} in {meta.label} right away.
+          </p>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div data-testid={tid.botImPairingPanel} className="space-y-3 border-t border-border/60 pt-4">
+      <div className="space-y-1">
+        <p className="text-sm font-medium text-foreground">Verify your {meta.label} account</p>
+        <p className="text-xs leading-5 text-muted-foreground">
+          {tgHandle
+            ? `Send this 6-digit code to @${tgHandle} in Telegram. The bot replies once verified.`
+            : `Send this 6-digit code to your ${meta.label} bot. It replies once verified.`}
+        </p>
+      </div>
+
+      {code && !isExpired ? (
+        <div data-slot="invite-link-well" className="space-y-2 rounded-xl p-3">
+          <div className="flex items-center justify-between gap-2">
+            <span
+              data-testid={tid.botImPairingCode}
+              className="font-mono text-xl font-semibold tracking-widest text-foreground"
+            >
+              {formattedCode}
+            </span>
+            <div className="flex items-center gap-1">
+              <Button
+                type="button"
+                variant="ghost"
+                className={`${control} shrink-0 gap-1.5 px-3`}
+                aria-label="Copy pairing code"
+                onClick={async () => {
+                  const assert = source.capture()
+                  try {
+                    assert()
+                    await navigator.clipboard.writeText(code)
+                    assert()
+                    setCopyState("copied")
+                  } catch (cause) {
+                    if (!isAbortError(cause)) {
+                      try {
+                        assert()
+                        setCopyState("error")
+                      } catch {
+                        return
+                      }
+                    }
+                  }
+                }}
+              >
+                {copyState === "copied" ? (
+                  <Check className="size-4" aria-hidden />
+                ) : (
+                  <Copy className="size-4" aria-hidden />
+                )}
+                {copyState === "copied" ? "Copied" : "Copy"}
+              </Button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5">
+              <span aria-hidden="true" className="inline-block size-1.5 rounded-full bg-warning" />
+              <span>Waiting for your message…</span>
+            </span>
+            {tgHandle ? (
+              <a
+                href={`https://t.me/${encodeURIComponent(tgHandle)}?start=${encodeURIComponent(code)}`}
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium text-foreground underline underline-offset-2"
+              >
+                Open @{tgHandle}
+              </a>
+            ) : null}
+          </div>
+          {copyState === "error" ? (
+            <p role="status" className="text-xs text-muted-foreground">
+              Copy failed. Enter {code} manually in {meta.label}.
+            </p>
+          ) : null}
+        </div>
+      ) : (
+        <div className="rounded-xl border border-border/70 bg-muted/40 p-3.5">
+          <p className="text-xs leading-5 text-muted-foreground">
+            {isExpired
+              ? "This pairing code expired. Generate a fresh 6-digit code to finish verifying."
+              : "Generate a one-time 6-digit code to pair your account."}
+          </p>
+        </div>
+      )}
+
+      {refreshError ? (
+        <p role="alert" className="text-xs text-destructive">
+          {refreshError}
+        </p>
+      ) : null}
+
+      <div className="flex items-center justify-between gap-2">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-9 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7"
+          data-testid={tid.botImPairingRefresh}
+          disabled={refreshing}
+          onClick={() => { void triggerRefresh() }}
+        >
+          <RefreshCw className="size-3.5" aria-hidden />
+          {refreshing ? "Refreshing…" : "Refresh code"}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+function ImPairingPanel({
+  botName,
+  webhook,
+  refreshing,
+  onRefreshCode,
+  onDone,
+}: {
+  botName: string
+  webhook: BotWebhookSummary
+  refreshing: boolean
+  onRefreshCode: (webhookId: string) => Promise<void>
+  onDone: () => void
+}) {
+  const meta = BOT_WEBHOOK_PROVIDER_META[webhook.provider]
+  const isPaired = webhook.accessPolicy === "anyone" || webhook.allowedSenders.length > 0
+
+  return (
+    <section className="space-y-6">
+      <div className="space-y-2">
+        <div className="flex items-center gap-2">
+          <WebhookProviderIcon provider={webhook.provider} className="size-5 shrink-0" />
+          <h3 className="text-base font-medium">
+            {isPaired ? `${webhook.name} is ready` : `Verify ${webhook.name}`}
+          </h3>
+        </div>
+        <p className="text-sm leading-6 text-muted-foreground">
+          {isPaired
+            ? `Your ${meta.label} account is linked to ${botName}.`
+            : `Complete this quick check so only your messages can wake ${botName}.`}
+        </p>
+      </div>
+
+      <ImPairingSection
+        botName={botName}
+        webhook={webhook}
+        refreshing={refreshing}
+        onRefreshCode={onRefreshCode}
+      />
+
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant={isPaired ? "default" : "ghost"} className={control} onClick={onDone}>
+          {isPaired ? "Done" : "Skip for now"}
+        </Button>
+      </div>
+    </section>
+  )
+}
+
 function CredentialsReveal({
+  botName,
   revealed,
+  liveWebhook,
   testing,
   savingSecret,
+  refreshingPairing,
   onSaveExternalSecret,
+  onRefreshPairingCode,
   onSendTest,
   onRequestDone,
 }: {
+  botName: string
   revealed: RevealedCredentials
+  liveWebhook: BotWebhookSummary
   testing: boolean
   savingSecret: boolean
+  refreshingPairing: boolean
   onSaveExternalSecret: (webhookId: string, secret: string) => Promise<void>
+  onRefreshPairingCode: (webhookId: string) => Promise<void>
   onSendTest: (webhook: BotWebhookSummary) => Promise<void>
   onRequestDone: (needsConfirm: boolean) => void
 }) {
   const [externalSecret, setExternalSecret] = useAtom(useCreateAtom(""))
   const [secretError, setSecretError] = useAtom(useCreateAtom<string | null>(null))
-  const meta = BOT_WEBHOOK_PROVIDER_META[revealed.webhook.provider]
-  const isIm = revealed.webhook.category === "im"
+  const meta = BOT_WEBHOOK_PROVIDER_META[liveWebhook.provider]
+  const isIm = liveWebhook.category === "im"
+  const showImPairing =
+    isIm &&
+    liveWebhook.transport === "cloud_webhook" &&
+    (liveWebhook.pairingCode !== null ||
+      (liveWebhook.accessPolicy === "allowlist" && liveWebhook.allowedSenders.length === 0) ||
+      (revealed.webhook.pairingCode !== null && liveWebhook.allowedSenders.length > 0))
   const needsExternalSecret = !isIm && meta.secretMode === "external"
   const hasOneTimeSecret = Boolean(revealed.webhookUrl || revealed.signingSecret)
   const urlLabel =
-    revealed.webhook.provider === "feishu"
+    liveWebhook.provider === "feishu"
       ? "Event Callback URL"
-      : revealed.webhook.provider === "slack"
+      : liveWebhook.provider === "slack"
         ? "Event Request URL"
         : "Trigger link"
 
@@ -471,6 +702,15 @@ function CredentialsReveal({
       ) : null}
 
       <SetupStepsList label={meta.label} steps={meta.setupSteps} />
+
+      {showImPairing ? (
+        <ImPairingSection
+          botName={botName}
+          webhook={liveWebhook}
+          refreshing={refreshingPairing}
+          onRefreshCode={onRefreshPairingCode}
+        />
+      ) : null}
 
       <div className="flex flex-wrap items-center justify-end gap-2">
         {!isIm ? (
@@ -1326,7 +1566,7 @@ function TriggerForm({
                   className="w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-50"
                 />
                 <p className="text-xs leading-5 text-muted-foreground">
-                  Or message your bot first, then click Allow on the blocked entry in History.
+                  Leave empty to verify yourself with a 6-digit code in the next step.
                 </p>
               </div>
             )}
@@ -1524,7 +1764,6 @@ function BotWebhooksSheetContent({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
-  const webhooksApi = useBotWebhooks(bot.id, open)
   const [selectedTab, setSelectedTab] = useAtom(useCreateAtom<BotTriggerCategory | null>(null))
   const [view, setView] = useAtom(useCreateAtom<SheetView>({ kind: "list" }))
   const [revealed, setRevealed] = useAtom(useCreateAtom<RevealedCredentials | null>(null))
@@ -1544,6 +1783,16 @@ function BotWebhooksSheetContent({
     useCreateAtom<ConfirmWebhookDialogState>({ open: false, webhook: null }),
   )
   const [actionError, setActionError] = useAtom(useCreateAtom<string | null>(null))
+
+  const pollForPairing =
+    view.kind === "pair" ||
+    Boolean(
+      revealed &&
+        revealed.webhook.category === "im" &&
+        revealed.webhook.transport === "cloud_webhook" &&
+        revealed.webhook.accessPolicy === "allowlist",
+    )
+  const webhooksApi = useBotWebhooks(bot.id, open, { pollWhile: pollForPairing })
 
   const imTriggers = webhooksApi.webhooks.filter((item) => item.category === "im")
   const webhookTriggers = webhooksApi.webhooks.filter((item) => item.category === "webhook")
@@ -1604,6 +1853,22 @@ function BotWebhooksSheetContent({
     view.kind === "qr"
       ? (webhooksApi.webhooks.find((item) => item.id === view.webhookId) ?? view.fallbackWebhook)
       : null
+  const activePairWebhook =
+    view.kind === "pair"
+      ? (webhooksApi.webhooks.find((item) => item.id === view.webhookId) ?? view.fallbackWebhook)
+      : null
+  const liveRevealedWebhook = revealed
+    ? (webhooksApi.webhooks.find((item) => item.id === revealed.webhook.id) ?? revealed.webhook)
+    : null
+
+  const handleRefreshPairingCode = async (webhookId: string) => {
+    const updated = await webhooksApi.updateWebhook(webhookId, { regeneratePairingCode: true })
+    setRevealed((current) =>
+      current && current.webhook.id === webhookId
+        ? { ...current, webhook: updated.webhook }
+        : current,
+    )
+  }
 
   return (
     <>
@@ -1629,12 +1894,15 @@ function BotWebhooksSheetContent({
         contentTestId={tid.botWebhooksSheet}
         bodyClassName="flex flex-col gap-6"
       >
-        {revealed ? (
+        {revealed && liveRevealedWebhook ? (
           <CredentialsReveal
             key={`${revealed.webhook.id}:${revealed.heading}`}
+            botName={bot.name}
             revealed={revealed}
+            liveWebhook={liveRevealedWebhook}
             testing={webhooksApi.testingWebhookId === revealed.webhook.id}
             savingSecret={webhooksApi.updating}
+            refreshingPairing={webhooksApi.updating}
             onSaveExternalSecret={async (webhookId, signingSecret) => {
               const updated = await webhooksApi.updateWebhook(webhookId, { signingSecret })
               setRevealed((current) =>
@@ -1644,6 +1912,7 @@ function BotWebhooksSheetContent({
               )
               toast.success("Verification key saved")
             }}
+            onRefreshPairingCode={handleRefreshPairingCode}
             onSendTest={handleSendTest}
             onRequestDone={(needsConfirm) => {
               if (!needsConfirm) {
@@ -1673,6 +1942,15 @@ function BotWebhooksSheetContent({
                 })
               }
             }}
+          />
+        ) : view.kind === "pair" && activePairWebhook ? (
+          <ImPairingPanel
+            key={`pair:${activePairWebhook.id}`}
+            botName={bot.name}
+            webhook={activePairWebhook}
+            refreshing={webhooksApi.updating}
+            onRefreshCode={handleRefreshPairingCode}
+            onDone={() => setView({ kind: "list" })}
           />
         ) : view.kind === "qr" && activeQrWebhook ? (
           <WeChatQrPanel
@@ -1715,13 +1993,22 @@ function BotWebhooksSheetContent({
                 }
                 return
               }
-              setView({ kind: "list" })
               if (created.webhook.provider === "telegram") {
+                if (created.webhook.pairingCode) {
+                  setView({
+                    kind: "pair",
+                    webhookId: created.webhook.id,
+                    fallbackWebhook: created.webhook,
+                  })
+                  return
+                }
+                setView({ kind: "list" })
                 const handle = created.webhook.botUsername
                   ? `@${created.webhook.botUsername.replace(/^@/, "")}`
                   : created.webhook.name
                 toast.success(`Connected as ${handle}`)
               } else if (created.webhookUrl || created.signingSecret) {
+                setView({ kind: "list" })
                 setRevealed({
                   heading: `${created.webhook.name} is ready`,
                   webhook: created.webhook,
@@ -1729,6 +2016,7 @@ function BotWebhooksSheetContent({
                   signingSecret: created.signingSecret,
                 })
               } else {
+                setView({ kind: "list" })
                 toast.success(`${created.webhook.name} connected`)
               }
             }}
@@ -1883,6 +2171,8 @@ function BotWebhooksSheetContent({
                         const toggling = webhooksApi.togglingWebhookId === webhook.id
                         const testingThis = webhooksApi.testingWebhookId === webhook.id
                         const needsSetup = webhook.connectionStatus === "setup_required"
+                        const needsPairing =
+                          isIm && !isWeChat && webhook.connectionStatus === "pairing_required"
                         const needsQr =
                           isWeChat &&
                           (webhook.connectionStatus === "scan_required" ||
@@ -1949,6 +2239,24 @@ function BotWebhooksSheetContent({
                                 >
                                   <Smartphone className="size-3.5" aria-hidden />
                                   {webhook.connectionStatus === "scan_required" ? "Scan QR" : "Re-scan QR"}
+                                </Button>
+                              ) : needsPairing ? (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-11 gap-1.5 text-foreground sm:h-7"
+                                  data-testid={tid.botImPairOpen(webhook.id)}
+                                  onClick={() => {
+                                    setActionError(null)
+                                    setView({ kind: "pair", webhookId: webhook.id, fallbackWebhook: webhook })
+                                    if (!webhook.pairingCode) {
+                                      void handleRefreshPairingCode(webhook.id).catch(() => undefined)
+                                    }
+                                  }}
+                                >
+                                  <KeyRound className="size-3.5" aria-hidden />
+                                  Pair account
                                 </Button>
                               ) : needsSetup ? (
                                 <Button

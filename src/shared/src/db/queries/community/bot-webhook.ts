@@ -358,6 +358,8 @@ export async function allowBotImTriggerSender(
   const nextConfig: BotImConfig = {
     ...existing.config,
     allowedSenders: [...existing.config.allowedSenders, normalized],
+    pairingCode: null,
+    pairingExpiresAtMs: null,
   }
   const updated = await updateBotWebhook(db, ownerUserId, botUserId, triggerId, {
     config: nextConfig,

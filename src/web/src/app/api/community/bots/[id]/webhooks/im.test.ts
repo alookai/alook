@@ -210,13 +210,41 @@ describe("IM Triggers end-to-end backend routes", () => {
     const created = (await createRes.json()) as any
     expect(created.webhook.category).toBe("im")
     expect(created.webhook.transport).toBe("cloud_webhook")
-    expect(created.webhook.connectionStatus).toBe("connected")
+    expect(created.webhook.connectionStatus).toBe("pairing_required")
+    expect(created.webhook.pairingCode).toMatch(/^\d{6}$/)
+    expect(created.webhook.pairingExpiresAt).toBeTruthy()
     expect(created.webhook.botUsername).toBe("claudette_tg_bot")
     expect(registeredSecret).toMatch(/^tg_/)
     const token = created.webhookUrl.split("/api/webhooks/bot/")[1]
+    const pairingCode: string = created.webhook.pairingCode
 
-    // 1) Unknown sender is blocked and does not wake bot.
-    const blockedRes = await ingestWebhook(
+    // 1a) Wrong code and substring containing code are NOT accepted for pairing (blocked).
+    const wrongCodeRes = await ingestWebhook(
+      new NextRequest(`https://alook.ai/api/webhooks/bot/${token}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-telegram-bot-api-secret-token": registeredSecret,
+        },
+        body: JSON.stringify({
+          update_id: 1000,
+          message: {
+            message_id: 41,
+            date: 1764329990,
+            chat: { id: 9001, type: "private" },
+            from: { id: 555, is_bot: false, first_name: "Alice", username: "alice_tg" },
+            text: `my order number is ${pairingCode}`,
+          },
+        }),
+      }),
+      { params: Promise.resolve({ token }) },
+    )
+    expect(wrongCodeRes.status).toBe(200)
+    expect(await wrongCodeRes.json()).toEqual({ ok: true, blocked: "sender_not_allowed" })
+    expect(mocks.pushBotEventToMachine).not.toHaveBeenCalled()
+
+    // 1b) Telegram `/start <CODE>` pairs sender automatically, replies confirmation, and does NOT wake Bot AI.
+    const pairRes = await ingestWebhook(
       new NextRequest(`https://alook.ai/api/webhooks/bot/${token}`, {
         method: "POST",
         headers: {
@@ -230,27 +258,111 @@ describe("IM Triggers end-to-end backend routes", () => {
             date: 1764330000,
             chat: { id: 9001, type: "private" },
             from: { id: 555, is_bot: false, first_name: "Alice", username: "alice_tg" },
-            text: "hello bot",
+            text: `/START ${pairingCode}`,
           },
         }),
       }),
       { params: Promise.resolve({ token }) },
     )
-    expect(blockedRes.status).toBe(200)
-    expect(await blockedRes.json()).toEqual({ ok: true, blocked: "sender_not_allowed" })
+    expect(pairRes.status).toBe(200)
+    expect(await pairRes.json()).toEqual({ ok: true, paired: true, senderId: "555" })
     expect(mocks.pushBotEventToMachine).not.toHaveBeenCalled()
+    expect(sentTelegramBody).toEqual({
+      chat_id: "9001",
+      text: "Connected to Alook! You're verified and can chat with this bot now.",
+      reply_to_message_id: 42,
+    })
 
-    // 2) Owner clicks Allow on sender "555".
+    // 1c) Pairing code is single-use: another sender replaying the same code is blocked.
+    const replayRes = await ingestWebhook(
+      new NextRequest(`https://alook.ai/api/webhooks/bot/${token}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-telegram-bot-api-secret-token": registeredSecret,
+        },
+        body: JSON.stringify({
+          update_id: 10011,
+          message: {
+            message_id: 421,
+            date: 1764330002,
+            chat: { id: 9002, type: "private" },
+            from: { id: 777, is_bot: false, first_name: "Bob", username: "bob_tg" },
+            text: pairingCode,
+          },
+        }),
+      }),
+      { params: Promise.resolve({ token }) },
+    )
+    expect(replayRes.status).toBe(200)
+    expect(await replayRes.json()).toEqual({ ok: true, blocked: "sender_not_allowed" })
+
+    // 2) Owner can still click Allow in History to add a second sender ("777").
     const allowRes = await allowSender(
       new NextRequest(`https://alook.ai/api/community/bots/bot_1/webhooks/${created.webhook.id}/allow-sender`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ senderId: "555" }),
+        body: JSON.stringify({ senderId: "777" }),
       }),
       { params: Promise.resolve({ id: "bot_1", webhookId: created.webhook.id }) },
     )
     expect(allowRes.status).toBe(200)
     expect((await allowRes.json() as any).added).toBe(true)
+
+    // 2b) Regenerate pairing code & verify expired code is rejected with pairing_code_expired.
+    const regenRes = await updateTrigger(
+      new NextRequest(`https://alook.ai/api/community/bots/bot_1/webhooks/${created.webhook.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ allowedSenders: [], regeneratePairingCode: true }),
+      }),
+      { params: Promise.resolve({ id: "bot_1", webhookId: created.webhook.id }) },
+    )
+    expect(regenRes.status).toBe(200)
+    const regened = (await regenRes.json()) as any
+    expect(regened.webhook.connectionStatus).toBe("pairing_required")
+    expect(regened.webhook.pairingCode).toMatch(/^\d{6}$/)
+
+    // Force-expire the pairing code in DB and verify expired submission is blocked.
+    await queries.communityBotWebhook.updateBotWebhook(
+      mocks.db,
+      "owner_1",
+      "bot_1",
+      created.webhook.id,
+      {
+        config: {
+          accessPolicy: "allowlist",
+          allowedSenders: ["555"],
+          requireMentionInGroups: true,
+          botUsername: "claudette_tg_bot",
+          pairingCode: "654321",
+          pairingExpiresAtMs: Date.now() - 1_000,
+        },
+        hasConfig: true,
+      },
+    )
+    const expiredRes = await ingestWebhook(
+      new NextRequest(`https://alook.ai/api/webhooks/bot/${token}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-telegram-bot-api-secret-token": registeredSecret,
+        },
+        body: JSON.stringify({
+          update_id: 10012,
+          message: {
+            message_id: 422,
+            date: 1764330005,
+            chat: { id: 9003, type: "private" },
+            from: { id: 888, is_bot: false, first_name: "Eve" },
+            text: "654321",
+          },
+        }),
+      }),
+      { params: Promise.resolve({ token }) },
+    )
+    expect(expiredRes.status).toBe(200)
+    expect(await expiredRes.json()).toEqual({ ok: true, blocked: "pairing_code_expired" })
 
     // 3) Next message from Alice wakes bot with compact single-line JSON + ext_tg_* ref.
     const okRes = await ingestWebhook(

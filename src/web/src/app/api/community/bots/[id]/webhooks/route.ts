@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server"
 import {
+  BOT_IM_PAIRING_CODE_TTL_MS,
   BOT_WEBHOOK_MAX_PER_BOT,
   BOT_WEBHOOK_PROVIDER_META,
   BotWebhookCreateSchema,
@@ -23,6 +24,7 @@ import {
 } from "@/lib/community/bot-webhook.server"
 import {
   encryptOutboundImCreds,
+  newImPairingCode,
   newTelegramSecretToken,
   pushImConfigSyncToMachine,
   registerTelegramWebhook,
@@ -93,6 +95,15 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
     allowedSenders: body.allowedSenders ?? [],
     requireMentionInGroups:
       meta.supportsGroups ? (body.requireMentionInGroups ?? true) : false,
+  }
+  if (
+    meta.category === "im" &&
+    meta.transport === "cloud_webhook" &&
+    config.accessPolicy === "allowlist" &&
+    config.allowedSenders.length === 0
+  ) {
+    config.pairingCode = newImPairingCode()
+    config.pairingExpiresAtMs = Date.now() + BOT_IM_PAIRING_CODE_TTL_MS
   }
 
   if (body.provider === "telegram") {

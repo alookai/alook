@@ -22,6 +22,8 @@ const sampleWebhook = (overrides: Partial<BotWebhookSummary> = {}): BotWebhookSu
   accessPolicy: "allowlist",
   allowedSenders: [],
   requireMentionInGroups: true,
+  pairingCode: null,
+  pairingExpiresAt: null,
   botUsername: null,
   botAccountLabel: null,
   region: null,
