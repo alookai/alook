@@ -2,13 +2,6 @@
 
 import { useEffect, useMemo } from "react"
 import type { QueryClient } from "@tanstack/react-query"
-import type { CommunityConversationEntryRead, CommunityReadStateResource } from "@alook/shared"
-import {
-  createConversationTimelineStore,
-  selectTimelineNewDivider,
-  type ConversationTimelineStore,
-  type TimelineCanonicalPage,
-} from "@/lib/community/conversation-timeline"
 import {
   materializeMessageStream,
   reduceMessageOverlay,
@@ -23,7 +16,6 @@ type UseConversationTimelineInput = Readonly<{
   client: QueryClient
   channelId: string | null
   scope: MessageScope
-  viewerUserId?: string | null
   tag: string | null
   canRead: boolean
   revoked: boolean
@@ -31,25 +23,17 @@ type UseConversationTimelineInput = Readonly<{
   canonicalBase: CanonicalMessage[]
   presentationResources: ReadonlyMap<string, CanonicalMessage>
   overlay: MessageOverlayIds
-  pages: readonly TimelineCanonicalPage[]
-  readSnapshot: CommunityReadStateResource | null
-  newBoundary?: CommunityConversationEntryRead["newBoundary"]
-  targetCovered: boolean
-  reconciling: boolean
-  initialLoadError: Error | null
-  targetLoadError: Error | null
 }>
 
 function messageMatchesTag(message: Msg, tag: string | null): boolean {
   return !tag || message.thread?.tags?.includes(tag) === true
 }
 
-export function useConversationTimeline(input: UseConversationTimelineInput) {
+export function useConversationTimeline(input: UseConversationTimelineInput): Msg[] {
   const {
     client,
     channelId,
     scope,
-    viewerUserId,
     tag,
     canRead,
     revoked,
@@ -57,25 +41,7 @@ export function useConversationTimeline(input: UseConversationTimelineInput) {
     canonicalBase,
     presentationResources,
     overlay,
-    pages,
-    readSnapshot,
-    newBoundary,
-    targetCovered,
-    reconciling,
-    initialLoadError,
-    targetLoadError,
   } = input
-
-  const timelineStore = useMemo<ConversationTimelineStore>(
-    () => createConversationTimelineStore({
-      channelId: channelId ?? "__none__",
-      viewerUserId: viewerUserId ?? null,
-      tag,
-    }),
-    // Recreate only when the channel changes; viewer/tag updates flow through actions.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [channelId],
-  )
 
   const reducedOverlay = useMemo(
     () => reduceMessageOverlay(overlay, { type: "baseChanged", messages: canonicalBase }, presentationResources),
@@ -91,54 +57,7 @@ export function useConversationTimeline(input: UseConversationTimelineInput) {
     })
   }, [canonicalBase, channelId, client, overlayNeedsSync, scope])
 
-  useEffect(() => {
-    timelineStore.dispatch({ type: "updateViewer", viewerUserId: viewerUserId ?? null })
-  }, [timelineStore, viewerUserId])
-
-  useEffect(() => {
-    timelineStore.dispatch({ type: "setTag", tag })
-  }, [timelineStore, tag])
-
-  useEffect(() => {
-    if (revoked || denied) {
-      timelineStore.dispatch({ type: "revokeAccess", accessDenied: denied })
-      return
-    }
-    if (pages.length > 0) {
-      const payload = {
-        pages,
-        readSnapshot,
-        accessQualified: canRead,
-        targetCovered,
-        reconcilingTarget: reconciling,
-        ...(newBoundary ? { newBoundary } : {}),
-      }
-      timelineStore.dispatch(
-        reconciling
-          ? { type: "hydrateCache", payload }
-          : { type: "reconcileNetwork", payload },
-      )
-    }
-    if (initialLoadError) {
-      timelineStore.dispatch({ type: "recordNetworkError", error: initialLoadError })
-    } else if (targetLoadError) {
-      timelineStore.dispatch({ type: "recordNetworkError", error: targetLoadError, targetOnly: true })
-    }
-  }, [
-    canRead,
-    denied,
-    initialLoadError,
-    newBoundary,
-    pages,
-    readSnapshot,
-    reconciling,
-    revoked,
-    targetCovered,
-    targetLoadError,
-    timelineStore,
-  ])
-
-  const messages = useMemo<Msg[]>(() => {
+  return useMemo<Msg[]>(() => {
     if (!canRead || revoked || denied) return []
     const materialized = materializeMessageStream(
       canonicalBase,
@@ -147,22 +66,4 @@ export function useConversationTimeline(input: UseConversationTimelineInput) {
     )
     return tag ? materialized.filter((message) => messageMatchesTag(message, tag)) : materialized
   }, [canRead, canonicalBase, denied, presentationResources, reducedOverlay.state, revoked, tag])
-
-  const newDividerBefore = useMemo(
-    () =>
-      newBoundary
-        ? selectTimelineNewDivider(messages, {
-            targetId: newBoundary.target?.id,
-            targetSeq: newBoundary.target?.seq ?? null,
-            afterSeq: newBoundary.afterSeq,
-          })
-        : undefined,
-    [messages, newBoundary],
-  )
-
-  return {
-    timelineStore,
-    messages,
-    newDividerBefore,
-  }
 }

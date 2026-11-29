@@ -376,12 +376,26 @@ export function reduceMessageOverlay(
         effects.push(...revokeEffects(intent))
       }
       trimLiveDeltas(liveIds, read)
+      const nextLiveIds = [...liveIds]
+      const liveIdsChanged = nextLiveIds.length !== state.liveIds.length
+        || nextLiveIds.some((id, index) => id !== state.liveIds[index])
+      const outboxChanged = outboxByNonce.size !== state.outboxByNonce.size
+
+      if (!liveIdsChanged && !outboxChanged && effects.length === 0) {
+        return unchanged(state)
+      }
 
       // `latestSeq` is deliberately not a deletion predicate: an anchor page
       // can report a high stream seq while omitting this visible tail row. A
       // base hit refreshes the bounded fallback but does not delete it, because
       // a later window may omit the row again.
-      return { state: { liveIds: [...liveIds], outboxByNonce }, effects }
+      return {
+        state: {
+          liveIds: liveIdsChanged ? nextLiveIds : state.liveIds,
+          outboxByNonce: outboxChanged ? outboxByNonce : state.outboxByNonce,
+        },
+        effects,
+      }
     }
 
     case "dismissFailed": {

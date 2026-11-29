@@ -413,6 +413,44 @@ describe("message stream monotonic visibility", () => {
     expect(state.liveIds.includes("m2")).toBe(false)
     expect(state.liveIds.includes(`m${MAX_LIVE_MESSAGE_DELTAS + 2}`)).toBe(true)
   })
+
+  it("returns the exact same state reference on baseChanged when liveIds and outbox are unchanged", () => {
+    const initial = apply(emptyMessageOverlay(), {
+      type: "wsMessage",
+      message: canonical("m1", 11, "n1", { content: "initial" }),
+    }).state
+
+    const sameBase = apply(initial, {
+      type: "baseChanged",
+      messages: [canonical("m1", 11, "n1", { content: "edited body" }), message("m10", 10)],
+    })
+    expect(sameBase.state).toBe(initial)
+    expect(sameBase.effects).toEqual([])
+
+    const unrelatedBase = apply(initial, {
+      type: "baseChanged",
+      messages: [message("m10", 10)],
+      latestSeq: 11,
+    })
+    expect(unrelatedBase.state).toBe(initial)
+    expect(unrelatedBase.effects).toEqual([])
+
+    const replacedId = apply(initial, {
+      type: "baseChanged",
+      messages: [canonical("m1-server", 11, "n1", { content: "replaced" })],
+    })
+    expect(replacedId.state).not.toBe(initial)
+    expect(replacedId.state.liveIds).toEqual(["m1-server"])
+
+    const withOutbox = submit(replacedId.state, intent("n2", 2))
+    const settled = apply(withOutbox, {
+      type: "baseChanged",
+      messages: [canonical("m2", 12, "n2")],
+    })
+    expect(settled.state).not.toBe(withOutbox)
+    expect(settled.state.outboxByNonce.size).toBe(0)
+    expect(settled.state.liveIds).toEqual(["m1-server", "m2"])
+  })
 })
 
 describe("attachment ownership effects", () => {

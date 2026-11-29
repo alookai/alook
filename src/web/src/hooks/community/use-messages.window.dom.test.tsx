@@ -205,4 +205,42 @@ describe("native conversation windows", () => {
     expect(load.mock.calls.some(([url]) => new URL(url, "https://example.test").searchParams.has("cursor"))).toBe(false)
     hook.unmount()
   })
+
+  it("clears hasMoreNewer for a reconciled leading older page and avoids messageStream store churn on unchanged canonical updates", async () => {
+    const { wrapper, client, registry, runtime } = await setup()
+    const packet = fixture()
+    load.mockResolvedValue(packet)
+    const hook = renderHook(() => useMessages("c1", options), { wrapper })
+    await waitFor(() => expect(hook.result.current.positionDataState).toBe("ready"))
+
+    const liveRow = { ...packet.messages[0], id: "m2", seq: 2, content: "live row", createdAt: "2026-10-01T00:00:02.000Z" }
+    act(() => {
+      registry.collections.messages.utils.writeUpsert(liveRow)
+      runtime.messageStream.actions.dispatch({ kind: "channel", id: "c1", serverId: target.serverId }, { type: "wsMessage", message: liveRow })
+    })
+    await waitFor(() => expect(hook.result.current.messages.map((m) => m.id)).toEqual(["m1", "m2"]))
+
+    const dispatchSpy = vi.spyOn(runtime.messageStream.actions, "dispatch")
+    act(() => {
+      registry.collections.messages.utils.writeUpsert({ ...packet.messages[0], content: "Body edited" })
+    })
+    await waitFor(() => expect(hook.result.current.messages.find((m) => m.id === "m1")?.content).toBe("Body edited"))
+    expect(dispatchSpy).not.toHaveBeenCalled()
+
+    const key = communityKeys.channelMessagesWindow("c1", { mode: "newest" })
+    act(() => {
+      client.setQueryData(key, {
+        pages: [{
+          messages: [{ id: "m1", seq: 1 }],
+          hasMoreOlder: false,
+          hasMoreNewer: false,
+          newestCursor: `${packet.messages[0].createdAt}|m1`,
+          latestSeq: 1,
+        }],
+        pageParams: [{ mode: "older", cursor: "2026-10-01T00:00:02.000Z|m2" }],
+      })
+    })
+    await waitFor(() => expect(hook.result.current.hasMoreNewer).toBe(false))
+    hook.unmount()
+  })
 })

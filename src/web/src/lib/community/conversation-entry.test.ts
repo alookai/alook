@@ -679,4 +679,47 @@ describe("local New boundary derivation and cross-window lookup", () => {
     await registry.collections.messages.utils.writeDelete("m10")
     expect(findCachedMessageWindowContaining(client, target, scope, "m10")).toBeUndefined()
   })
+
+  it("prioritizes a cached newest window over a newer anchor window on ordinary tail display", async () => {
+    const { client } = await createCommunityQueryOwner()
+    const newestEntry = entry()
+    newestEntry.messages = [{ ...newestEntry.messages[0], id: "m50", seq: 50 }]
+    newestEntry.page = { olderCursor: "old50", newerCursor: null, hasMoreOlder: true, hasMoreNewer: false, latestSeq: 50 }
+    const newestResource = await publishConversationEntry(client, target, newestEntry, { token: captureCommunityLiveSnapshotToken(client, "c1") })
+
+    const anchorTarget = { ...target, anchorMessageId: "m10" }
+    const anchorEntry = entry()
+    anchorEntry.selection = { reason: "explicit_anchor", anchorMessageId: "m10" }
+    anchorEntry.messages = [{ ...anchorEntry.messages[0], id: "m10", seq: 10, authorId: "peer" }]
+    anchorEntry.page = { olderCursor: "old10", newerCursor: "new10", hasMoreOlder: true, hasMoreNewer: true, latestSeq: 50 }
+    const anchorResource = await publishConversationEntry(client, anchorTarget, anchorEntry, { token: captureCommunityLiveSnapshotToken(client, "c1") })
+
+    const now = Date.now()
+    client.setQueryData(newestResource.windowKey, client.getQueryData(newestResource.windowKey), { updatedAt: now })
+    client.setQueryData(anchorResource.windowKey, client.getQueryData(anchorResource.windowKey), { updatedAt: now + 5_000 })
+
+    const scope = getQualifiedConversationScope(client, target)!
+    expect(findConversationDisplayWindow(client, target, scope)?.key).toEqual(newestResource.windowKey)
+    expect(findConversationDisplayWindow(client, target, anchorResource)?.key).toEqual(newestResource.windowKey)
+    expect(findConversationDisplayWindow(client, anchorTarget, anchorResource)?.key).toEqual(anchorResource.windowKey)
+  })
+
+  it("reads the current read pointer live inside staleTime after cold options construction", async () => {
+    const { client, registry } = await createCommunityQueryOwner()
+    const options = conversationEntryOptions(client, target)
+    load.mockResolvedValueOnce(entry())
+    await client.query({ ...options, select: undefined })
+    const query = client.getQueryCache().find({ queryKey: options.queryKey, exact: true })!
+    const staleTime = options.staleTime as (q: typeof query) => number
+    expect(staleTime(query)).toBe(5_000)
+
+    await writeCommunityCollectionRows(registry, "readStates", [{
+      channelId: "c1",
+      lastReadMessageId: "m5",
+      lastReadAt: "2026-10-01T00:05:00.000Z",
+      lastReadSeq: 5,
+      observedRevision: 5,
+    }], row => row.channelId)
+    expect(staleTime(query)).toBe(0)
+  })
 })

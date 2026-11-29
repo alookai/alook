@@ -76,7 +76,9 @@ export function handleMessageCreate(
     })
   }
   if (event.channelId === sub.channelId || event.channelId === sub.secondaryChannelId) {
-    const serverId = getCommunityRuntime(queryClient).ui.get().currentServerId
+    const serverId = event.serverId
+      ?? getCommunityDbRegistry(queryClient)?.collections.channels.get(event.channelId)?.serverId
+      ?? getCommunityRuntime(queryClient).ui.get().currentServerId
     if (serverId) {
       void scheduleFocusedMessageGapRepair(
         queryClient,

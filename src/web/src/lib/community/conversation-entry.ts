@@ -217,8 +217,18 @@ function conversationDisplayWindows(client: QueryClient, target: ConversationEnt
     if (!query || !resources) return
     return [qualifiedWindow(query, { mode: "newest" }, target.tag ?? null, resources)]
   }
+  const preferNewest = target.anchorMessageId == null && target.preferTail !== false
   const windows = client.getQueryCache().findAll({ queryKey: communityKeys.channelMessages(target.channelId) })
-    .sort((left, right) => Number(hashKey(right.queryKey) === hashKey(resource.windowKey ?? [])) - Number(hashKey(left.queryKey) === hashKey(resource.windowKey ?? [])) || right.state.dataUpdatedAt - left.state.dataUpdatedAt)
+    .sort((left, right) => {
+      if (preferNewest) {
+        const leftNewest = Number(messageWindowIdentity(left.queryKey)?.initial.mode === "newest")
+        const rightNewest = Number(messageWindowIdentity(right.queryKey)?.initial.mode === "newest")
+        if (rightNewest !== leftNewest) return rightNewest - leftNewest
+      }
+      return Number(hashKey(right.queryKey) === hashKey(resource.windowKey ?? []))
+        - Number(hashKey(left.queryKey) === hashKey(resource.windowKey ?? []))
+        || right.state.dataUpdatedAt - left.state.dataUpdatedAt
+    })
   return windows.flatMap(window => {
     const identity = messageWindowIdentity(window.queryKey)
     if (!identity || identity.tag !== (target.tag ?? null) || identity.initial.mode === "since") return []
@@ -434,8 +444,6 @@ export function conversationEntryOptions(client: QueryClient, target: Conversati
         && hashKey(resource.windowKey) === hashKey(expectedWindow)
         && (target.preferTail === false || target.anchorMessageId || resource.selection.reason === "tail")
     }).sort((left, right) => right.state.dataUpdatedAt - left.state.dataUpdatedAt)[0]
-  const cached = client.getQueryData<ConversationEntryResource>(queryKey)
-  const knownPointer = cached && isChannelMetadataTokenCurrent(cached.proof) ? currentConversationReadState(client, target.channelId) : undefined
   return queryOptions<ConversationEntryResource>({
     queryKey,
     initialData: reusable?.state.data as ConversationEntryResource | undefined,
@@ -479,6 +487,9 @@ export function conversationEntryOptions(client: QueryClient, target: Conversati
     staleTime: (query) => {
       const resource = query.state.data
       if (!resource) return 0
+      const knownPointer = isChannelMetadataTokenCurrent(resource.proof)
+        ? currentConversationReadState(client, target.channelId)
+        : undefined
       const pointer = knownPointer && resource.readStateRevision <= (knownPointer.observedRevision ?? -1) ? knownPointer : resource.readStateAtEntry
       const window = findConversationEntryWindow(client, target, resource, pointer)
       if (!window) return 0

@@ -19,6 +19,7 @@ import { ApiError } from "@/lib/errors"
 import { CONVERSATION_READ_TIMEOUT_MS, ConversationReadTimeoutError } from "@/lib/community/conversation-read"
 import { messageWindowOptions, viewportFillFetchMeta, type InitialMessageWindow } from "@/lib/community/message-window"
 import {
+  appendContiguousTailMessageToWindow,
   cancelMessageRepairs,
   isFailedMessageRepair,
   messageReconcileOptions,
@@ -1520,6 +1521,124 @@ describe("focused message reconnect catch-up", () => {
     } finally {
       releaseEntry?.()
       stopEntry()
+      unsubscribe()
+    }
+  })
+
+  it("normalizes an evicted newest-window leading older param on tail catch-up so subsequent live messages append contiguously", async () => {
+    const { client, registry } = await createCommunityQueryOwner("a")
+    ingestServerDetail(registry, serverDirectoryFixture({
+      id: "srv_tail",
+      name: "Tail",
+      discriminator: "0001",
+      description: "",
+      icon: null,
+      ownerId: "a",
+      categories: [{ id: "cat_1", name: "Chats", channels: [{ id: "ch_evicted", name: "evicted", active: false, unread: false }] }],
+    }))
+    await registry.collections.channelMemberships.utils.writeUpsert({
+      id: "ch_evicted:a:access",
+      channelId: "ch_evicted",
+      userId: "a",
+      relation: "access",
+      source: "added",
+    })
+    const queryKey = communityKeys.channelMessagesWindow("ch_evicted", { mode: "newest" }, null)
+    const evictedData = {
+      pages: [
+        messageWindowPage({
+          messages: messageSeedFixture("ch_evicted", [{ id: "m_5", seq: 5, createdAt: "2026-08-15T00:00:05.000Z" }]),
+          hasMoreOlder: true,
+          olderCursor: "2026-08-15T00:00:05.000Z|m_5",
+          latestSeq: 7,
+        }),
+        messageWindowPage({
+          messages: messageSeedFixture("ch_evicted", [{ id: "m_4", seq: 4, createdAt: "2026-08-15T00:00:04.000Z" }]),
+          hasMoreOlder: false,
+          latestSeq: 7,
+        }),
+      ],
+      pageParams: [
+        { mode: "older" as const, cursor: "2026-08-15T00:00:06.000Z|m_6" },
+        { mode: "older" as const, cursor: "2026-08-15T00:00:05.000Z|m_5" },
+      ],
+    }
+    client.setQueryData(queryKey, evictedData)
+    const observer = new QueryObserver(client, { queryKey, queryFn: async () => evictedData, staleTime: Infinity })
+    const unsubscribe = observer.subscribe(() => undefined)
+    try {
+      apiFetchMock
+        .mockResolvedValueOnce(messageReadPageFixture({
+          messages: messageSeedFixture("ch_evicted", [{ id: "m_5", seq: 5, createdAt: "2026-08-15T00:00:05.000Z" }]),
+          hasMore: true,
+          cursor: "2026-08-15T00:00:05.000Z|m_5",
+          latestSeq: 7,
+        }))
+        .mockResolvedValueOnce(messageReadPageFixture({
+          messages: messageSeedFixture("ch_evicted", [
+            { id: "m_6", seq: 6, createdAt: "2026-08-15T00:00:06.000Z" },
+            { id: "m_7", seq: 7, createdAt: "2026-08-15T00:00:07.000Z" },
+          ]),
+          hasMoreNewer: false,
+          latestSeq: 7,
+        }))
+
+      await reconcileWindow(client, { kind: "channel", scopeId: "ch_evicted", serverId: "srv_tail" }, queryKey, 7)
+
+      const updated = client.getQueryData<typeof evictedData>(queryKey)!
+      expect(updated.pages[0].hasMoreNewer).toBe(false)
+      expect(updated.pageParams[0]).toEqual({ mode: "newest" })
+      expect(updated.pages[0].messages.map((m) => m.id)).toEqual(["m_5", "m_6", "m_7"])
+      const windowOptions = messageWindowOptions(client, "ch_evicted", { mode: "newest" })
+      expect(windowOptions.getPreviousPageParam?.(updated.pages[0], updated.pages, updated.pageParams[0], updated.pageParams)).toBeUndefined()
+
+      const nextMessage = messageSeedFixture("ch_evicted", [{ id: "m_8", seq: 8, createdAt: "2026-08-15T00:00:08.000Z" }])[0]!
+      ingestMessages(registry, "ch_evicted", [nextMessage])
+      expect(appendContiguousTailMessageToWindow(client, "ch_evicted", nextMessage)).toBe(true)
+      expect(client.getQueryData<typeof evictedData>(queryKey)?.pages[0].messages.map((m) => m.id)).toEqual(["m_5", "m_6", "m_7", "m_8"])
+    } finally {
+      unsubscribe()
+    }
+  })
+
+  it("keeps the evicted leading older param and hasMoreNewer when reconcileWindow only catches up partially", async () => {
+    const { client } = await createCommunityQueryOwner("a")
+    const queryKey = communityKeys.channelMessagesWindow("ch_partial", { mode: "newest" }, null)
+    const evictedData = {
+      pages: [
+        messageWindowPage({
+          messages: messageSeedFixture("ch_partial", [{ id: "m_5", seq: 5, createdAt: "2026-08-15T00:00:05.000Z" }]),
+          hasMoreOlder: true,
+          olderCursor: "2026-08-15T00:00:05.000Z|m_5",
+          latestSeq: 20,
+        }),
+      ],
+      pageParams: [{ mode: "older" as const, cursor: "2026-08-15T00:00:06.000Z|m_6" }],
+    }
+    client.setQueryData(queryKey, evictedData)
+    const observer = new QueryObserver(client, { queryKey, queryFn: async () => evictedData, staleTime: Infinity })
+    const unsubscribe = observer.subscribe(() => undefined)
+    try {
+      apiFetchMock
+        .mockResolvedValueOnce(messageReadPageFixture({
+          messages: messageSeedFixture("ch_partial", [{ id: "m_5", seq: 5, createdAt: "2026-08-15T00:00:05.000Z" }]),
+          hasMore: true,
+          cursor: "2026-08-15T00:00:05.000Z|m_5",
+          latestSeq: 20,
+        }))
+        .mockResolvedValueOnce(messageReadPageFixture({
+          messages: messageSeedFixture("ch_partial", [{ id: "m_6", seq: 6, createdAt: "2026-08-15T00:00:06.000Z" }]),
+          hasMoreNewer: true,
+          newerCursor: "2026-08-15T00:00:06.000Z|m_6",
+          latestSeq: 20,
+        }))
+
+      await reconcileWindow(client, { kind: "channel", scopeId: "ch_partial" }, queryKey, 20)
+
+      const updated = client.getQueryData<typeof evictedData>(queryKey)!
+      expect(updated.pages[0].hasMoreNewer).toBe(true)
+      expect(updated.pageParams[0]).toEqual({ mode: "older", cursor: "2026-08-15T00:00:06.000Z|m_6" })
+    } finally {
       unsubscribe()
     }
   })
