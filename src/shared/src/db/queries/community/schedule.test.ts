@@ -146,6 +146,16 @@ describe("community schedule D1 queries", () => {
     expect(reAcked.latestRun?.ackedAtMs).toBe(baseMs + 5000)
     expect(reAcked.latestRun?.ackResult).toBe("Posted daily check summary (#42)")
 
+    const reAckedWithResult = await updateScheduleEvent(db, "owner_1", created.event.id, {
+      ack: true,
+      ackResult: "Posted daily check summary (#42) — corrected",
+      nowMs: baseMs + 9200,
+    })
+    expect(reAckedWithResult.ok).toBe(true)
+    if (!reAckedWithResult.ok) return
+    expect(reAckedWithResult.latestRun?.ackedAtMs).toBe(baseMs + 5000)
+    expect(reAckedWithResult.latestRun?.ackResult).toBe("Posted daily check summary (#42) — corrected")
+
     const listed = await listOwnerScheduleEvents(db, "owner_1", {
       creatorId: "bot_1",
       fromMs: baseMs - 3600_000,
@@ -153,9 +163,9 @@ describe("community schedule D1 queries", () => {
     })
     expect(listed.events).toHaveLength(1)
     expect(listed.runsByEvent[created.event.id]).toHaveLength(1)
-    expect(listed.runsByEvent[created.event.id]?.[0]?.ackResult).toBe("Posted daily check summary (#42)")
+    expect(listed.runsByEvent[created.event.id]?.[0]?.ackResult).toBe("Posted daily check summary (#42) — corrected")
     expect(listed.latestRunByEvent[created.event.id]?.status).toBe("completed")
-    expect(listed.latestRunByEvent[created.event.id]?.ackResult).toBe("Posted daily check summary (#42)")
+    expect(listed.latestRunByEvent[created.event.id]?.ackResult).toBe("Posted daily check summary (#42) — corrected")
 
     const rescheduled = await updateScheduleEvent(db, "owner_1", created.event.id, {
       startAtMs: baseMs,

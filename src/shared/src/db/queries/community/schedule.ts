@@ -392,24 +392,18 @@ export async function updateScheduleEvent(
   if (patch.ack === true) {
     const ackResultValue = patch.ackResult !== undefined ? patch.ackResult : undefined
     if (latestRun) {
-      if (latestRun.status !== "completed") {
+      if (latestRun.status !== "completed" || ackResultValue !== undefined) {
         const ackedRows = await db
           .update(communityScheduleRun)
           .set({
-            status: "completed",
-            lastError: null,
-            ackedAtMs: nowMs,
+            ...(latestRun.status !== "completed"
+              ? {
+                  status: "completed",
+                  lastError: null,
+                  ackedAtMs: nowMs,
+                }
+              : {}),
             ...(ackResultValue !== undefined ? { ackResult: ackResultValue } : {}),
-            updatedAtMs: nowMs,
-          })
-          .where(eq(communityScheduleRun.id, latestRun.id))
-          .returning()
-        if (ackedRows[0]) latestRun = mapRunRow(ackedRows[0])
-      } else if (ackResultValue !== undefined) {
-        const ackedRows = await db
-          .update(communityScheduleRun)
-          .set({
-            ackResult: ackResultValue,
             updatedAtMs: nowMs,
           })
           .where(eq(communityScheduleRun.id, latestRun.id))
