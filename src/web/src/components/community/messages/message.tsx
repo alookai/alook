@@ -396,8 +396,18 @@ function useMessageRowView({
               <div ref={reactionGroup} className={m.reactions.length ? undefined : "sr-only"}>
                 <MessageReactions
                   messageId={m.id}
+                  authorId={m.authorId}
                   authorName={authorName}
+                  authorAvatar={authorAvatar}
+                  createdAt={m.createdAt}
                   messagePreview={m.decisionCard ? messagePreviewText(m) : visibleContent}
+                  attachments={m.attachments}
+                  onOpenProfile={readOnly ? undefined : onOpenProfile}
+                  perspective={
+                    viewerUserId
+                      ? m.authorId === viewerUserId ? "sender" : "recipient"
+                      : "neutral"
+                  }
                   reactions={m.reactions}
                   hoverCapable={hoverCapable}
                   tooltipActive={interactions.reactionOverlayReady}
