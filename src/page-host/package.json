@@ -15,7 +15,7 @@
   },
   "devDependencies": {
     "eslint": "^9.39.5",
-    "vitest": "5.1.1",
-    "wrangler": "4.165.0"
+    "vitest": "5.1.2",
+    "wrangler": "4.168.0"
   }
 }

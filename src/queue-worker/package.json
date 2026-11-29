@@ -16,14 +16,14 @@
     "@alook/shared": "workspace:*"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "1.8.5",
-    "@cloudflare/workers-types": "^5.20261119.1",
+    "@cloudflare/vitest-plugin": "1.9.2",
+    "@cloudflare/workers-types": "^5.20261125.1",
     "@types/node": "^25.9.4",
     "knip": "^6.32.2",
     "eslint": "^9.39.5",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.73.0",
-    "vitest": "5.1.1",
-    "wrangler": "4.165.0"
+    "vitest": "5.1.2",
+    "wrangler": "4.168.0"
   }
 }
