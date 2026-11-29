@@ -304,6 +304,79 @@ patch("packages/host/src/core/app/views.ts", text => replaceOnce(text,
 patch("packages/shell/src/lib/api.ts", text => replaceOnce(text,
   "    let response: Response;",
   "    const source = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('sourceMessageId');\n    if (source) { const headers = new Headers(init.headers); headers.set('x-alook-source-message', source); init.headers = headers; }\n    let response: Response;"));
+patch("packages/shell/src/shell/broker.ts", text => replaceOnce(text,
+  "  const target = backendFor(base.toString(), post);\n  const ns = await namespaceOf(target, cap as CapabilityName);",
+  "  const target = backendFor(base.toString(), post);\n  post({ openArtifact: 'cap_ack', id: `want:${cap}` });\n  const ns = await namespaceOf(target, cap as CapabilityName);"));
+patch("packages/runtime/src/client.ts", text => replaceOnce(text,
+  "  const timeoutMs = options.timeoutMs ?? 10_000;",
+  "  const timeoutMs = options.timeoutMs ?? 15_000;"));
+patch("packages/runtime/src/broker.ts", text => {
+  text = replaceOnce(text,
+    "const ACKED_TIMEOUT = 900_000;",
+    "const ACKED_TIMEOUT = 900_000;\nconst GRANT_TIMEOUT_MS = 15_000;");
+  text = replaceOnce(text,
+    "  wantTimeoutMs?: number;\n}",
+    "  wantTimeoutMs?: number;\n  grantTimeoutMs?: number;\n}");
+  text = replaceOnce(text,
+    "  const wantTimeoutMs = options.wantTimeoutMs ?? 1500;",
+    "  const wantTimeoutMs = options.wantTimeoutMs ?? 1500;\n  const grantTimeoutMs = Math.max(wantTimeoutMs, options.grantTimeoutMs ?? GRANT_TIMEOUT_MS);");
+  text = replaceOnce(text,
+    "      case 'cap_grant': {\n        brokered = true;",
+    "      case 'cap_grant': {\n        if (brokered === false) return;\n        brokered = true;");
+  text = replaceOnce(text,
+    "      case 'cap_ack': {\n        // Consent or slow work: the call gets the long deadline.\n        const entry = pending.get(data.id);\n        if (entry) armTimer(data.id, entry, ACKED_TIMEOUT);\n        break;\n      }",
+    "      case 'cap_ack': {\n        if (typeof data.id === 'string' && data.id.startsWith('want:')) {\n          if (brokered === null) brokered = true;\n          break;\n        }\n        // Consent or slow work: the call gets the long deadline.\n        const entry = pending.get(data.id);\n        if (entry) armTimer(data.id, entry, ACKED_TIMEOUT);\n        break;\n      }");
+  return replaceOnce(text,
+`  const want = (cap: CapabilityName): Promise<Extract<CapToPage, { openArtifact: 'cap_grant' }> | null> =>
+    new Promise((resolve) => {
+      const list = grants.get(cap) ?? [];
+      list.push(resolve);
+      grants.set(cap, list);
+      post({ openArtifact: 'cap_want', cap, protocol: CAP_PROTOCOL, base });
+      setTimeout(() => {
+        const waiting = grants.get(cap);
+        if (!waiting?.includes(resolve)) return;
+        waiting.splice(waiting.indexOf(resolve), 1);
+        if (brokered === null) brokered = false;
+        resolve(null);
+      }, wantTimeoutMs);
+    });`,
+`  const want = (cap: CapabilityName): Promise<Extract<CapToPage, { openArtifact: 'cap_grant' }> | null> =>
+    new Promise((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const finish = (grant: Extract<CapToPage, { openArtifact: 'cap_grant' }> | null): void => {
+        if (timer) { clearTimeout(timer); timer = null; }
+        const waiting = grants.get(cap);
+        if (waiting) {
+          const index = waiting.indexOf(finish);
+          if (index >= 0) waiting.splice(index, 1);
+          if (!waiting.length) grants.delete(cap);
+        }
+        resolve(grant);
+      };
+      const list = grants.get(cap) ?? [];
+      list.push(finish);
+      grants.set(cap, list);
+      post({ openArtifact: 'cap_want', cap, protocol: CAP_PROTOCOL, base });
+      const deadline = Date.now() + grantTimeoutMs;
+      const onTimeout = (): void => {
+        timer = null;
+        const waiting = grants.get(cap);
+        if (!waiting?.includes(finish)) return;
+        if (brokered === true) {
+          const remaining = deadline - Date.now();
+          if (remaining > 0) {
+            timer = setTimeout(onTimeout, remaining);
+            return;
+          }
+        } else if (brokered === null) {
+          brokered = false;
+        }
+        finish(null);
+      };
+      timer = setTimeout(onTimeout, brokered === true ? grantTimeoutMs : wantTimeoutMs);
+    });`);
+});
 patch("packages/type-server/src/agent.ts", text => {
   text = replaceOnce(text, "  if (daemon && request.deliver === 'send') {", "  if (daemon) {");
   text = replaceOnce(text, "        text: request.text,", "        text: request.deliver === 'stage' ? 'Prepared request; wait for confirmation before acting.\\n\\n' + request.text : request.text,");

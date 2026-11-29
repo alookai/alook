@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -225,6 +225,106 @@ try {
     assert.match(headersText, /\/_open-artifact\/editors\/_shared\/assets\/chart-frame\.txt\r?\n\s+! Cache-Control\r?\n\s+Cache-Control: no-store/);
     assert.match(headersText, /\/_open-artifact\/editors\/_shared\/assets\/interactive-frame\.txt\r?\n\s+! Cache-Control\r?\n\s+Cache-Control: no-store/);
     console.log("Built static _headers sets immutable cache for hashed editor assets and no-store for unhashed frames: PASS");
+
+    const shellBundleDir = join(assets, "_open-artifact/shell/assets");
+    const sharedBundleDir = join(assets, "_open-artifact/editors/_shared/assets");
+    const hasBundlePattern = async (dirPath, pattern) => {
+      for (const file of (await readdir(dirPath)).filter(name => name.endsWith(".js"))) {
+        if (pattern.test(await readFile(join(dirPath, file), "utf8"))) return true;
+      }
+      return false;
+    };
+    assert.ok(await hasBundlePattern(shellBundleDir, /cap_ack.*want:/), "Built Shell bundle must emit cap_ack for cap_want");
+    assert.ok(await hasBundlePattern(sharedBundleDir, /cap_ack[\s\S]{0,120}want:/), "Built shared editor bundle must handle cap_ack want handshake");
+
+    const { createRuntime, createShellProvider } = await import(pathToFileURL(resolve(root, "src/page-host/.cache/upstream/packages/runtime/src/index.ts")).href);
+    const { resetBroker, want: shellBrokerWant } = await import(pathToFileURL(resolve(root, "src/page-host/.cache/upstream/packages/shell/src/shell/broker.ts")).href);
+    const savedWindow = globalThis.window;
+    const savedLocation = globalThis.location;
+    try {
+      const shellOrigin = "http://shell.test";
+      const pageOrigin = "http://art-cold.test";
+      const pageBase = `${pageOrigin}/slides/tok/`;
+      const runBrokerCase = async ({ mode, delayMs, wantTimeoutMs = 40, grantTimeoutMs = 500 }) => {
+        const listeners = new Set();
+        const fallbackCalls = [];
+        const fallback = {
+          get(name) {
+            fallbackCalls.push(name);
+            if (name === "user") return { me: async () => ({ id: "fb", name: "Fallback", role: "owner" }) };
+            if (name === "artifact") return { id: "art_fallback" };
+            return null;
+          },
+        };
+        const emitToPage = (data) => {
+          queueMicrotask(() => {
+            for (const fn of listeners) fn({ source: shellWindow, origin: shellOrigin, data: structuredClone(data) });
+          });
+        };
+        resetBroker(() => ({
+          get(name) {
+            if (name === "room") return { self: async () => "c1", presence: async () => {}, peers: async () => [], emit: async () => {}, onPeers: () => () => {}, onMessage: () => () => {} };
+            if (name === "artifact") return new Promise(done => setTimeout(() => done({ id: "art_slow", title: async () => "Slow", list: async () => ({}), readText: async () => "", readBytes: async () => new Uint8Array(), publish: async () => ({}), onChange: () => () => {} }), delayMs));
+            return null;
+          },
+        }));
+        const shellWindow = {
+          postMessage(message) {
+            if (message.openArtifact !== "cap_want") return;
+            if (mode === "patched") void shellBrokerWant(message, pageOrigin, emitToPage);
+            else if (mode === "unpatched") {
+              if (message.cap === "room") emitToPage({ openArtifact: "cap_grant", cap: "room", ok: true, gen: 0, config: {} });
+              if (message.cap === "artifact") setTimeout(() => emitToPage({ openArtifact: "cap_grant", cap: "artifact", ok: true, gen: 0, config: { id: "art_unpatched" } }), delayMs);
+            } else if (mode === "ack-only") {
+              emitToPage({ openArtifact: "cap_ack", id: `want:${message.cap}` });
+            }
+          },
+        };
+        globalThis.window = { parent: shellWindow, addEventListener: (_t, fn) => listeners.add(fn), removeEventListener: (_t, fn) => listeners.delete(fn) };
+        globalThis.location = { href: pageBase };
+        const provider = createShellProvider({ origin: shellOrigin, target: shellWindow, fallback, wantTimeoutMs, grantTimeoutMs });
+        return { runtime: createRuntime(provider), fallbackCalls, emitToPage };
+      };
+
+      const mixed = await runBrokerCase({ mode: "patched", delayMs: 120 });
+      const [room, slowArtifact] = await Promise.all([mixed.runtime.use("room"), mixed.runtime.use("artifact")]);
+      assert.ok(room && slowArtifact);
+      assert.equal(slowArtifact.id, "art_slow");
+      assert.deepEqual(mixed.fallbackCalls, []);
+
+      const slowOnly = await runBrokerCase({ mode: "patched", delayMs: 120 });
+      const soleArtifact = await slowOnly.runtime.use("artifact");
+      assert.ok(soleArtifact);
+      assert.equal(soleArtifact.id, "art_slow");
+      assert.deepEqual(slowOnly.fallbackCalls, []);
+
+      const unpatched = await runBrokerCase({ mode: "unpatched", delayMs: 120 });
+      const [uRoom, uArtifact] = await Promise.all([unpatched.runtime.use("room"), unpatched.runtime.use("artifact")]);
+      assert.ok(uRoom && uArtifact);
+      assert.equal(uArtifact.id, "art_unpatched");
+      assert.deepEqual(unpatched.fallbackCalls, []);
+
+      const silent = await runBrokerCase({ mode: "silent", delayMs: 120 });
+      const fbUser = await silent.runtime.use("user");
+      assert.equal((await fbUser.me()).id, "fb");
+      silent.emitToPage({ openArtifact: "cap_grant", cap: "artifact", ok: true, gen: 0, config: { id: "art_late" } });
+      await new Promise(done => setTimeout(done, 10));
+      const fbArtifact = await silent.runtime.use("artifact");
+      assert.equal(fbArtifact.id, "art_fallback");
+      assert.deepEqual(silent.fallbackCalls, ["user", "artifact"]);
+
+      const hung = await runBrokerCase({ mode: "ack-only", delayMs: 0, wantTimeoutMs: 40, grantTimeoutMs: 120 });
+      const hungStart = Date.now();
+      const hungArtifact = await hung.runtime.use("artifact");
+      assert.equal(hungArtifact, null);
+      assert.ok(Date.now() - hungStart >= 100, "Confirmed broker must wait until grantTimeoutMs before timing out");
+      assert.deepEqual(hung.fallbackCalls, []);
+    } finally {
+      resetBroker();
+      globalThis.window = savedWindow;
+      globalThis.location = savedLocation;
+    }
+    console.log("Patched cap_want cold-open handshake (mixed, slow-only, unpatched-shell, silent fallback latch, bounded ack timeout): PASS");
 
     const burstStartChecks = checks;
     const burst = await Promise.all(
