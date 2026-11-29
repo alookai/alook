@@ -36,6 +36,8 @@ import {
 
 const ACP_PROTOCOL_VERSION = 1;
 const HANDSHAKE_TIMEOUT_MS = 15_000;
+const POST_TURN_ACTIVITY_SETTLE_MS = 5_000;
+const SESSION_PROGRESS_HEARTBEAT_MIN_INTERVAL_MS = 1_000;
 
 const PROMPT_STOP_REASONS = new Set([
   "end_turn",
@@ -89,6 +91,9 @@ interface AgyAcpLaneOptions {
   readonly executionReader?: Pick<NativeExecutionReader, "checkpoint" | "terminal">;
   readonly activityReader?: AgyActivityReader;
   readonly activityPollMs?: number;
+  readonly postTurnActivitySettleMs?: number;
+  readonly sessionProgressMinIntervalMs?: number;
+  readonly now?: () => number;
 }
 
 class AgyAcpResetRequiredError extends Error {}
@@ -160,6 +165,8 @@ export class AgyAcpLane implements RuntimeLane {
   private readonly toolCalls = new Map<string, { name: string; owner?: string }>();
   private readonly completedTools = new Set<string>();
   private unownedContent = false;
+  private postTurnSettleUntil: number | null = null;
+  private lastSessionProgressAt: number | null = null;
   private activityReader?: AgyActivityReader;
   private activityRead?: Promise<void>;
   private activityTimer?: ReturnType<typeof setTimeout>;
@@ -305,6 +312,8 @@ export class AgyAcpLane implements RuntimeLane {
     this.ready = false;
     this.clearActivityTimer();
     this.childProgressBaseline = null;
+    this.postTurnSettleUntil = null;
+    this.lastSessionProgressAt = null;
     this.currentPromptRequestId = null;
     this.terminalOwner = null;
     this.toolCalls.clear();
@@ -599,6 +608,10 @@ export class AgyAcpLane implements RuntimeLane {
       }
       throw error;
     }
+    if (delivery === "prompt") {
+      this.postTurnSettleUntil = null;
+      this.lastSessionProgressAt = null;
+    }
     return { ok: true, acceptedAs: delivery, receipt: prompt.receipt };
   }
 
@@ -646,7 +659,10 @@ export class AgyAcpLane implements RuntimeLane {
     }
     finally { this.executionRead = undefined; }
     if (this.terminalOwner !== owner || this.requestedStopReason || this.processTerminal) return;
-    if (this.hasPendingTools()) this.unownedContent = true;
+    if (this.hasPendingTools()) this.markUnownedContent();
+    this.postTurnSettleUntil = !this.hasPendingTools() && !this.unownedContent
+      ? this.now() + (this.options.postTurnActivitySettleMs ?? POST_TURN_ACTIVITY_SETTLE_MS)
+      : null;
     this.observeOutsideWork();
     void this.refreshActivity();
     this.finishing = false;
@@ -672,6 +688,7 @@ export class AgyAcpLane implements RuntimeLane {
     this.currentPromptRequestId = null;
     this.terminalOwner = null;
     this.contentOwner = undefined;
+    this.lastSessionProgressAt = null;
     this.promptOutcomes.clear();
     this.observedPrompts.clear();
     if (!latest) {
@@ -771,6 +788,8 @@ export class AgyAcpLane implements RuntimeLane {
       this.processTerminal = true;
       this.ready = false;
       this.clearActivityTimer();
+      this.postTurnSettleUntil = null;
+      this.lastSessionProgressAt = null;
       this.rejectConfigWaiter(normalized);
       this.currentPromptRequestId = null;
       this.terminalOwner = null;
@@ -790,6 +809,8 @@ export class AgyAcpLane implements RuntimeLane {
       this.processTerminal = true;
       this.ready = false;
       this.clearActivityTimer();
+      this.postTurnSettleUntil = null;
+      this.lastSessionProgressAt = null;
       const exitError = new Error("Agy ACP process exited");
       this.rejectConfigWaiter(exitError);
       this.currentPromptRequestId = null;
@@ -904,7 +925,7 @@ export class AgyAcpLane implements RuntimeLane {
       return;
     }
     if (this.currentPromptRequestId === null) {
-      this.unownedContent = true;
+      this.markUnownedContent();
       this.observeOutsideWork();
     }
     this.write({
@@ -942,9 +963,14 @@ export class AgyAcpLane implements RuntimeLane {
       case "agent_message_chunk": {
         const content = record(update.content);
         if (content?.type === "text" && typeof content.text === "string") {
-          if (!this.contentOwner || this.contentOwner !== this.terminalOwner) { this.unownedContent = true; this.observeOutsideWork(); }
+          const sessionScoped = this.isSessionScopedEvent(this.contentOwner);
+          if (sessionScoped) {
+            this.markUnownedContent();
+            this.observeOutsideWork();
+            if (content.text.length > 0) this.emitSessionProgress("session_message");
+          }
           this.events.emit("runtime_event", { kind: "assistant_message_delta", text: content.text,
-            ...(!this.contentOwner || this.contentOwner !== this.terminalOwner ? { attribution: { scope: "session" as const } } : {}),
+            ...(sessionScoped ? { attribution: { scope: "session" as const } } : {}),
           } satisfies AdapterEvent);
         }
         return;
@@ -952,9 +978,14 @@ export class AgyAcpLane implements RuntimeLane {
       case "agent_thought_chunk": {
         const content = record(update.content);
         if (content?.type === "text" && typeof content.text === "string") {
-          if (!this.contentOwner || this.contentOwner !== this.terminalOwner) { this.unownedContent = true; this.observeOutsideWork(); }
+          const sessionScoped = this.isSessionScopedEvent(this.contentOwner);
+          if (sessionScoped) {
+            this.markUnownedContent();
+            this.observeOutsideWork();
+            if (content.text.length > 0) this.emitSessionProgress("session_reasoning");
+          }
           this.events.emit("runtime_event", { kind: "assistant_reasoning_delta", text: content.text,
-            ...(!this.contentOwner || this.contentOwner !== this.terminalOwner ? { attribution: { scope: "session" as const } } : {}),
+            ...(sessionScoped ? { attribution: { scope: "session" as const } } : {}),
           } satisfies AdapterEvent);
         }
         return;
@@ -984,10 +1015,14 @@ export class AgyAcpLane implements RuntimeLane {
           tool = { name: typeof update.name === "string" ? update.name : update.title,
             owner: this.contentOwner };
           this.toolCalls.set(update.toolCallId, tool);
+          const sessionScoped = this.isSessionScopedEvent(tool.owner);
+          if (sessionScoped) this.emitSessionProgress("session_tool_call");
           this.events.emit("runtime_event", {
             kind: "tool_call", callId: update.toolCallId, name: tool.name, input: update.rawInput,
-            ...(tool.owner && tool.owner === this.terminalOwner ? {} : { attribution: { scope: "session" as const } }),
+            ...(sessionScoped ? { attribution: { scope: "session" as const } } : {}),
           } satisfies AdapterEvent);
+        } else if (update.status !== "completed" && update.status !== "failed") {
+          if (this.isSessionScopedEvent(tool.owner)) this.emitSessionProgress("session_tool_update");
         }
         this.observeOutsideWork();
         if (update.status === "completed" || update.status === "failed") this.finishTool(update, tool);
@@ -997,17 +1032,24 @@ export class AgyAcpLane implements RuntimeLane {
         if (typeof update.toolCallId !== "string") return;
         const tool = this.toolCalls.get(update.toolCallId);
         if (!tool) return;
-        if (update.status === "completed" || update.status === "failed") this.finishTool(update, tool);
+        if (update.status === "completed" || update.status === "failed") {
+          this.finishTool(update, tool);
+        } else if (this.isSessionScopedEvent(tool.owner)) {
+          this.emitSessionProgress("session_tool_update");
+        }
         return;
       }
-      case "plan":
+      case "plan": {
+        const sessionScoped = this.isSessionScopedEvent(this.contentOwner);
+        if (sessionScoped) this.emitSessionProgress("session_plan");
         this.events.emit("runtime_event", {
           kind: "internal_progress",
           source: "agy.acp",
           itemType: "plan",
-          ...(!this.contentOwner || this.contentOwner !== this.terminalOwner ? { attribution: { scope: "session" as const } } : {}),
+          ...(sessionScoped ? { attribution: { scope: "session" as const } } : {}),
         } satisfies AdapterEvent);
         return;
+      }
       default:
         this.diagnostic("warning", `Unsupported Agy ACP session update: ${safeLabel(updateType)}`);
     }
@@ -1017,12 +1059,16 @@ export class AgyAcpLane implements RuntimeLane {
     this.toolCalls.delete(update.toolCallId as string);
     this.completedTools.add(update.toolCallId as string);
     if (this.completedTools.size > 4096) this.completedTools.delete(this.completedTools.values().next().value!);
-    if (!tool.owner || tool.owner !== this.terminalOwner) this.unownedContent = true;
+    const sessionScoped = this.isSessionScopedEvent(tool.owner);
+    if (sessionScoped) {
+      this.markUnownedContent();
+      this.emitSessionProgress("session_tool_output");
+    }
     this.observeOutsideWork();
     this.events.emit("runtime_event", {
       kind: "tool_output", callId: update.toolCallId as string, name: tool.name,
       outcome: update.status === "failed" ? "failed" : "success", output: update.rawOutput ?? update.content,
-      ...(tool.owner && tool.owner === this.terminalOwner ? {} : { attribution: { scope: "session" as const } }),
+      ...(sessionScoped ? { attribution: { scope: "session" as const } } : {}),
     } satisfies AdapterEvent);
   }
 
@@ -1032,6 +1078,36 @@ export class AgyAcpLane implements RuntimeLane {
       severity,
       source: "agy.acp",
       message,
+    } satisfies AdapterEvent);
+  }
+
+  private now(): number {
+    return this.options.now ? this.options.now() : Date.now();
+  }
+
+  private hasActiveRootTurn(): boolean {
+    return this.currentPromptRequestId !== null && this.terminalOwner !== null && !this.finishing;
+  }
+
+  private isSessionScopedEvent(owner?: string): boolean {
+    return !owner || owner !== this.terminalOwner;
+  }
+
+  private markUnownedContent(): void {
+    this.unownedContent = true;
+    this.postTurnSettleUntil = null;
+  }
+
+  private emitSessionProgress(itemType: string): void {
+    if (!this.hasActiveRootTurn()) return;
+    const now = this.now();
+    const minIntervalMs = this.options.sessionProgressMinIntervalMs ?? SESSION_PROGRESS_HEARTBEAT_MIN_INTERVAL_MS;
+    if (this.lastSessionProgressAt !== null && now - this.lastSessionProgressAt < minIntervalMs) return;
+    this.lastSessionProgressAt = now;
+    this.events.emit("runtime_event", {
+      kind: "internal_progress",
+      source: "agy.acp",
+      itemType,
     } satisfies AdapterEvent);
   }
 
@@ -1063,7 +1139,7 @@ export class AgyAcpLane implements RuntimeLane {
   }
 
   private observeChildProgress(children: readonly NativeChildConversationProgress[] | null): void {
-    if (!children || this.currentPromptRequestId === null || this.terminalOwner === null) return;
+    if (!children || !this.hasActiveRootTurn()) return;
     if (this.childProgressBaseline === null) {
       this.childProgressBaseline = toChildProgressMap(children);
       if (!this.resumedSession && children.length > 0) {
@@ -1108,14 +1184,21 @@ export class AgyAcpLane implements RuntimeLane {
     if (this.activityRead) return this.activityRead;
     if (!this.ready || !this.activityReader || this.requestedStopReason || this.processTerminal) return Promise.resolve();
     const revision = this.activityRevision;
+    const startedWhileIdle = this.currentPromptRequestId === null;
     const reading = (async () => {
       let status: "running" | "idle" | "unknown" = "unknown";
       try { status = await this.activityReader!.activity(); } catch {}
       if (!this.ready || this.requestedStopReason || this.processTerminal) return;
       if (revision === this.activityRevision) this.nativeActivity = status;
-      if (status === "running" && this.currentPromptRequestId === null) this.unownedContent = true;
+      if (status === "idle") {
+        this.postTurnSettleUntil = null;
+      } else if (status === "running" && this.currentPromptRequestId === null) {
+        const withinSettleWindow = !startedWhileIdle
+          || (this.postTurnSettleUntil !== null && this.now() < this.postTurnSettleUntil);
+        if (!withinSettleWindow) this.markUnownedContent();
+      }
       this.publishActivity();
-      if (this.currentPromptRequestId !== null && this.terminalOwner !== null) {
+      if (this.hasActiveRootTurn()) {
         const children = await this.readChildProgress();
         if (!this.ready || this.requestedStopReason || this.processTerminal) return;
         this.observeChildProgress(children);
