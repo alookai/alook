@@ -168,7 +168,7 @@ describe("MessageReminderScheduler", () => {
     const first = new MessageReminderScheduler({ deliver, filePath });
     first.arm({ agentId: "a", channel: "/s/c", sentSeq: 7, remindAfterMs: 60_000 });
     const saved = readFileSync(filePath, "utf8");
-    expect(statSync(filePath).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(filePath).mode & 0o777).toBe(0o600);
     first.stop();
     expect(readFileSync(filePath, "utf8")).toBe(saved);
     vi.advanceTimersByTime(elapsed);

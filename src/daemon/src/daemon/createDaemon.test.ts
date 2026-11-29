@@ -511,7 +511,7 @@ describe("daemon durable local work", () => {
     await first.stop();
     const filePath = join(root, "state/interrupted-turns.json");
     expect(JSON.parse(readFileSync(filePath, "utf8"))).toEqual([expect.objectContaining({ agentId: "active" })]);
-    expect(statSync(filePath).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(filePath).mode & 0o777).toBe(0o600);
     modelName = "  after  ";
     const second = await make();
     try {
