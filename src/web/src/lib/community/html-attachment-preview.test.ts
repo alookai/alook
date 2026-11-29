@@ -223,4 +223,139 @@ describe("generated HTML bootstrap", () => {
       expect(scrollTo).toHaveBeenLastCalledWith(0, 800)
     } finally { frames.clear(); dom.window.close() }
   })
+
+  it("prioritizes host theme variables over author :root fallbacks and reports the actual used color scheme", async () => {
+    const post = vi.fn()
+    const frames = new Map<number, FrameRequestCallback>()
+    let frameId = 0
+    const dom = new JSDOM(prepareHtmlPreview(`<!doctype html><html><head><style data-authored>:root{color-scheme:light;--card:#ffffff;--foreground:#111111}#panel{background:var(--card);color:var(--foreground)}</style></head><body><div id="panel">Panel</div></body></html>`), {
+      runScripts: "dangerously",
+      beforeParse(window) {
+        Object.defineProperty(window, "parent", { value: { postMessage: post } })
+        window.requestAnimationFrame = (callback) => { frames.set(++frameId, callback); return frameId }
+      },
+    })
+    try {
+      await new Promise<void>((resolve) => dom.window.document.addEventListener("DOMContentLoaded", () => resolve(), { once: true }))
+      dom.window.dispatchEvent(new dom.window.MessageEvent("message", {
+        source: dom.window.parent,
+        data: {
+          type: "alook-html-theme",
+          dark: true,
+          variables: { "--card": "#1d1e22", "--foreground": "#f3f4f6", "--empty": "" },
+        },
+      }))
+      dom.window.document.head.appendChild(dom.window.document.querySelector("style[data-authored]")!)
+      await Promise.resolve()
+      for (const [id, callback] of [...frames]) { frames.delete(id); callback(0) }
+      const themeSheet = dom.window.document.getElementById("alook-preview-theme")!.textContent!
+      expect(themeSheet).toContain("--card:#1d1e22!important;")
+      expect(themeSheet).toContain("--foreground:#f3f4f6!important;")
+      expect(themeSheet).not.toContain("--empty:")
+      expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: "alook-html-theme-applied" }), "*")
+      expect(post).toHaveBeenCalledWith({ type: "alook-html-scheme", colorScheme: "light" }, "*")
+      expect(dom.window.getComputedStyle(dom.window.document.documentElement).getPropertyValue("--card").trim()).toBe("#1d1e22")
+    } finally { frames.clear(); dom.window.close() }
+  })
+
+  it("reports dark/light used scheme for light dark documents and reacts to prefers-color-scheme changes", async () => {
+    const post = vi.fn()
+    const frames = new Map<number, FrameRequestCallback>()
+    let frameId = 0
+    let matchesDark = true
+    const listeners = new Set<() => void>()
+    const dom = new JSDOM(prepareHtmlPreview(`<!doctype html><html><head><style data-authored>:root{color-scheme:light dark}</style></head><body><p>Adaptive</p></body></html>`), {
+      runScripts: "dangerously",
+      beforeParse(window) {
+        Object.defineProperty(window, "parent", { value: { postMessage: post } })
+        window.requestAnimationFrame = (callback) => { frames.set(++frameId, callback); return frameId }
+        window.matchMedia = vi.fn(() => ({
+          get matches() { return matchesDark },
+          media: "(prefers-color-scheme: dark)",
+          onchange: null,
+          addEventListener: (_type: string, listener: () => void) => { listeners.add(listener) },
+          removeEventListener: (_type: string, listener: () => void) => { listeners.delete(listener) },
+          addListener: () => undefined,
+          removeListener: () => undefined,
+          dispatchEvent: () => true,
+        })) as unknown as typeof window.matchMedia
+      },
+    })
+    try {
+      await new Promise<void>((resolve) => dom.window.document.addEventListener("DOMContentLoaded", () => resolve(), { once: true }))
+      dom.window.dispatchEvent(new dom.window.MessageEvent("message", {
+        source: dom.window.parent,
+        data: { type: "alook-html-theme", dark: true, variables: { "--background": "#121314" } },
+      }))
+      dom.window.document.head.appendChild(dom.window.document.querySelector("style[data-authored]")!)
+      expect(post).toHaveBeenCalledWith({ type: "alook-html-theme-applied", colorScheme: "dark" }, "*")
+      matchesDark = false
+      for (const listener of listeners) listener()
+      expect(post).toHaveBeenCalledWith({ type: "alook-html-scheme", colorScheme: "light" }, "*")
+    } finally { frames.clear(); dom.window.close() }
+  })
+
+  it("avoids rewriting inline background when browsers serialize the shorthand as none", async () => {
+    const frames = new Map<number, FrameRequestCallback>()
+    let frameId = 0
+    const dom = new JSDOM(prepareHtmlPreview("<!doctype html><html><body><p>Hello</p></body></html>"), {
+      runScripts: "dangerously",
+      beforeParse(window) {
+        Object.defineProperty(window, "parent", { value: { postMessage: vi.fn() } })
+        window.requestAnimationFrame = (callback) => { frames.set(++frameId, callback); return frameId }
+      },
+    })
+    try {
+      await new Promise<void>((resolve) => dom.window.document.addEventListener("DOMContentLoaded", () => resolve(), { once: true }))
+      const rootStyle = dom.window.document.documentElement.style
+      const bodyStyle = dom.window.document.body.style
+      const setSpies = [rootStyle, bodyStyle].map((style) => {
+        vi.spyOn(style, "getPropertyValue").mockImplementation((prop) => {
+          if (prop === "background") return "none"
+          if (prop === "background-color") return "transparent"
+          if (prop === "background-image") return "initial"
+          return ""
+        })
+        vi.spyOn(style, "getPropertyPriority").mockImplementation((prop) => (
+          prop === "background-color" || prop === "background-image" ? "important" : ""
+        ))
+        return vi.spyOn(style, "setProperty")
+      })
+      dom.window.dispatchEvent(new dom.window.MessageEvent("message", {
+        source: dom.window.parent,
+        data: { type: "alook-html-theme", dark: true, variables: { "--background": "#121314" } },
+      }))
+      for (const spy of setSpies) expect(spy).not.toHaveBeenCalled()
+    } finally { frames.clear(); dom.window.close() }
+  })
+
+  it("reports updated author colorScheme before alook-html-ready on DOMContentLoaded", async () => {
+    const sent: unknown[] = []
+    const dom = new JSDOM(prepareHtmlPreview(`<!doctype html><html><head><style data-authored>:root{color-scheme:light}</style></head><body><p>Late scheme</p></body></html>`), {
+      runScripts: "dangerously",
+      beforeParse(window) {
+        Object.defineProperty(window, "parent", {
+          value: {
+            postMessage: (msg: unknown) => {
+              sent.push(msg)
+              if (typeof msg === "object" && msg !== null && (msg as { type?: string }).type === "alook-html-theme-request") {
+                window.dispatchEvent(new window.MessageEvent("message", {
+                  source: window.parent,
+                  data: { type: "alook-html-theme", dark: true, variables: { "--background": "#121314" } },
+                }))
+              }
+            },
+          },
+        })
+        window.requestAnimationFrame = vi.fn(() => 0)
+      },
+    })
+    try {
+      await new Promise<void>((resolve) => dom.window.document.addEventListener("DOMContentLoaded", () => resolve(), { once: true }))
+      const schemeIdx = sent.findIndex((msg) => typeof msg === "object" && msg !== null && (msg as { type?: string; colorScheme?: string }).type === "alook-html-scheme" && (msg as { colorScheme?: string }).colorScheme === "light")
+      const readyIdx = sent.findIndex((msg) => typeof msg === "object" && msg !== null && (msg as { type?: string }).type === "alook-html-ready")
+      expect(schemeIdx).toBeGreaterThanOrEqual(0)
+      expect(readyIdx).toBeGreaterThan(schemeIdx)
+    } finally { dom.window.close() }
+  })
 })

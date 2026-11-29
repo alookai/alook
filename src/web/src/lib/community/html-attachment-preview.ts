@@ -56,14 +56,46 @@ const BOOTSTRAP = String.raw`(() => {
   const framed = window.parent !== window;
   const themeStyle = document.getElementById("alook-preview-theme");
   const fontStyle = document.getElementById("alook-preview-fonts");
+  const darkQuery = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
   let lastHeight = 0;
   let lastScrollTop = -1;
   let lastScrollHeight = -1;
   let lastClientHeight = -1;
+  let lastColorScheme = "";
   let pending = false;
   let scrollPending = false;
   function send(type, fields) {
     if (framed) parent.postMessage({ type, ...fields }, "*");
+  }
+  function usedColorScheme() {
+    const root = document.documentElement;
+    if (!root) return "light";
+    const raw = typeof getComputedStyle === "function" ? String(getComputedStyle(root).colorScheme || "").trim().toLowerCase() : "";
+    if (!raw) return root.classList.contains("dark") ? "dark" : "light";
+    const tokens = raw.split(/\s+/);
+    const hasLight = tokens.includes("light");
+    const hasDark = tokens.includes("dark");
+    if (hasDark && !hasLight) return "dark";
+    if (hasLight && !hasDark) return "light";
+    if (hasLight && hasDark) return darkQuery && darkQuery.matches ? "dark" : "light";
+    return "light";
+  }
+  function reportColorScheme() {
+    if (!lastColorScheme) return;
+    const colorScheme = usedColorScheme();
+    if (colorScheme === lastColorScheme) return;
+    lastColorScheme = colorScheme;
+    send("alook-html-scheme", { colorScheme });
+  }
+  function hasTransparentBackground(element) {
+    const bg = element.style.getPropertyValue("background");
+    if (bg === "transparent" && element.style.getPropertyPriority("background") === "important") return true;
+    const color = element.style.getPropertyValue("background-color");
+    const image = element.style.getPropertyValue("background-image");
+    return (color === "transparent" || color === "rgba(0, 0, 0, 0)")
+      && element.style.getPropertyPriority("background-color") === "important"
+      && (!image || image === "none" || image === "initial")
+      && (!image || element.style.getPropertyPriority("background-image") === "important");
   }
   function reportScroll() {
     scrollPending = false;
@@ -86,6 +118,7 @@ const BOOTSTRAP = String.raw`(() => {
   function measure() {
     pending = false;
     if (!document.body) return;
+    reportColorScheme();
     const root = document.documentElement;
     const rootRect = root.getBoundingClientRect().height;
     const measured = Math.ceil(root.scrollHeight > root.clientHeight ? Math.max(root.scrollHeight, rootRect) : Math.max(rootRect, document.body.scrollHeight));
@@ -99,7 +132,7 @@ const BOOTSTRAP = String.raw`(() => {
   function schedule() {
     if (typeof document === "undefined" || !document.documentElement) return;
     for (const element of [document.documentElement, document.body]) {
-      if (element && (element.style.getPropertyValue("background") !== "transparent" || element.style.getPropertyPriority("background") !== "important")) {
+      if (element && !hasTransparentBackground(element)) {
         element.style.setProperty("background", "transparent", "important");
       }
     }
@@ -125,21 +158,26 @@ const BOOTSTRAP = String.raw`(() => {
     let css = ":root{color-scheme:" + (data.dark ? "dark" : "light") + ";";
     for (const key in data.variables) {
       const value = data.variables[key];
-      if (/^--[a-z-]+$/.test(key) && typeof value === "string" && value.length < 1024 && !/[;{}<>]/.test(value)) css += key + ":" + value + ";";
+      if (/^--[a-z-]+$/.test(key) && typeof value === "string" && value.length > 0 && value.length < 1024 && !/[;{}<>]/.test(value)) css += key + ":" + value + "!important;";
     }
     themeStyle.textContent = css + "}";
     if (fontStyle && typeof data.fontSheet === "string" && data.fontSheet.length <= 1500000) {
       fontStyle.textContent = data.fontSheet;
     }
     document.documentElement.classList.toggle("dark", data.dark === true);
+    const colorScheme = usedColorScheme();
+    lastColorScheme = colorScheme;
+    send("alook-html-theme-applied", { colorScheme });
     schedule();
   });
+  if (darkQuery && typeof darkQuery.addEventListener === "function") darkQuery.addEventListener("change", reportColorScheme);
   if (window.MutationObserver) new MutationObserver(schedule).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
   window.addEventListener("scroll", scheduleScroll, { passive: true });
   window.addEventListener("resize", scheduleScroll, { passive: true });
   schedule();
   send("alook-html-theme-request");
   document.addEventListener("DOMContentLoaded", () => {
+    reportColorScheme();
     send("alook-html-ready");
     schedule();
     if (window.ResizeObserver) {
