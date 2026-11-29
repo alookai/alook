@@ -717,8 +717,9 @@ export function ScheduleWeekView({
                         const widthPct = 100 / block.columnCount
                         const leftPct = block.column * widthPct
                         const singleLine = block.heightPx < 44
-                        const showAckPreview = Boolean(ack.ackResult) && block.heightPx >= 72
-                        const showCreator = showAckPreview ? block.heightPx >= 84 : block.heightPx >= 72
+                        const showAckPreview = Boolean(ack.ackResult) && block.heightPx >= 56
+                        const compactAck = showAckPreview && block.heightPx < 84
+                        const showCreator = showAckPreview ? block.heightPx >= 84 : block.heightPx >= 56
                         const multiLineAck = block.heightPx >= 108
                         const timeLabel = formatTimeRange(item.startAt, item.endAt)
                         const blockTitle = ack.ackResult
@@ -777,22 +778,23 @@ export function ScheduleWeekView({
                                     <RefreshCw className="size-2.5 shrink-0 text-muted-foreground" aria-hidden />
                                   ) : null}
                                 </div>
-                                <div className="pl-3 font-mono text-[10px] leading-tight tabular-nums text-muted-foreground">
+                                <div className="pl-3 font-mono text-[10px] leading-none tabular-nums text-muted-foreground">
                                   {timeLabel}
                                 </div>
                                 {showAckPreview && ack.ackResult ? (
                                   <p
                                     data-schedule-ack-result="block"
                                     className={cn(
-                                      "pl-3 pt-0.5 text-xs leading-snug text-muted-foreground",
-                                      multiLineAck ? "line-clamp-2" : "truncate",
+                                      "pl-3 text-xs text-muted-foreground",
+                                      compactAck ? "mt-auto truncate leading-none" : "pt-0.5 leading-snug",
+                                      !compactAck && (multiLineAck ? "line-clamp-2" : "truncate"),
                                     )}
                                   >
                                     {ack.ackResult}
                                   </p>
                                 ) : null}
                                 {showCreator ? (
-                                  <div className="mt-auto flex items-center gap-1.5 pt-1 text-[11px] text-muted-foreground">
+                                  <div className="mt-auto flex items-center gap-1.5 text-[11px] leading-none text-muted-foreground">
                                     <ScheduleActorAvatar actor={event.creator} size={14} />
                                     <span className="truncate">{event.creator.name}</span>
                                   </div>
