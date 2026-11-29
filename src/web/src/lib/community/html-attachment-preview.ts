@@ -177,8 +177,8 @@ const BOOTSTRAP = String.raw`(() => {
   schedule();
   send("alook-html-theme-request");
   document.addEventListener("DOMContentLoaded", () => {
-    send("alook-html-ready");
     reportColorScheme();
+    send("alook-html-ready");
     schedule();
     if (window.ResizeObserver) {
       const observer = new ResizeObserver(schedule);

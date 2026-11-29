@@ -125,3 +125,59 @@ it("keeps dark-mode frames hidden until theme-synced, honors reported author sch
     if (originalStyle === null) root.removeAttribute("style"); else root.setAttribute("style", originalStyle)
   }
 })
+
+it("reveals legacy cached frames after the fallback timer when alook-html-theme-applied never arrives, and clears it on remount", () => {
+  vi.useFakeTimers()
+  const root = document.documentElement
+  const originalClass = root.getAttribute("class"), originalStyle = root.getAttribute("style")
+  let intersect: IntersectionObserverCallback | undefined
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(callback: IntersectionObserverCallback) { intersect = callback }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  })
+  localStorage.setItem(storageKey, "dark")
+  const owner = createApplicationOwner("legacy-cache-viewer")
+  owners.push(owner)
+  try {
+    const view = render(
+      <ApplicationOwnerProvider owner={owner}>
+        <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false} storageKey={storageKey}>
+          <HtmlAttachmentPreview attachment={{ id: "cached-html", kind: "file", name: "cached.html", url: "/api/community/channels/c1/attachments/cached-html", contentType: "text/html", size: "100 B" }} />
+        </ThemeProvider>
+      </ApplicationOwnerProvider>,
+    )
+    const preview = view.getByTestId(tid.htmlPreview("cached-html"))
+    act(() => intersect!([{ target: preview, isIntersecting: true } as unknown as IntersectionObserverEntry], {} as IntersectionObserver))
+    const frame = view.getByTestId(tid.htmlPreviewFrame("cached-html")) as HTMLIFrameElement
+    expect(frame).toHaveClass("opacity-0")
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "alook-html-ready" }, source: frame.contentWindow, origin: "null" }))
+    })
+    act(() => { vi.advanceTimersByTime(279) })
+    expect(frame).toHaveClass("opacity-0")
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(frame).not.toHaveClass("opacity-0")
+
+    // Unmounting before the fallback timer fires must cancel it for the remounted frame
+    act(() => intersect!([{ target: preview, isIntersecting: false } as unknown as IntersectionObserverEntry], {} as IntersectionObserver))
+    act(() => intersect!([{ target: preview, isIntersecting: true } as unknown as IntersectionObserverEntry], {} as IntersectionObserver))
+    const remounted = view.getByTestId(tid.htmlPreviewFrame("cached-html")) as HTMLIFrameElement
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "alook-html-ready" }, source: remounted.contentWindow, origin: "null" }))
+    })
+    act(() => { vi.advanceTimersByTime(100) })
+    act(() => intersect!([{ target: preview, isIntersecting: false } as unknown as IntersectionObserverEntry], {} as IntersectionObserver))
+    act(() => intersect!([{ target: preview, isIntersecting: true } as unknown as IntersectionObserverEntry], {} as IntersectionObserver))
+    const thirdFrame = view.getByTestId(tid.htmlPreviewFrame("cached-html")) as HTMLIFrameElement
+    act(() => { vi.advanceTimersByTime(300) })
+    expect(thirdFrame).toHaveClass("opacity-0")
+  } finally {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    if (originalClass === null) root.removeAttribute("class"); else root.setAttribute("class", originalClass)
+    if (originalStyle === null) root.removeAttribute("style"); else root.setAttribute("style", originalStyle)
+  }
+})

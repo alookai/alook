@@ -328,4 +328,34 @@ describe("generated HTML bootstrap", () => {
       for (const spy of setSpies) expect(spy).not.toHaveBeenCalled()
     } finally { frames.clear(); dom.window.close() }
   })
+
+  it("reports updated author colorScheme before alook-html-ready on DOMContentLoaded", async () => {
+    const sent: unknown[] = []
+    const dom = new JSDOM(prepareHtmlPreview(`<!doctype html><html><head><style data-authored>:root{color-scheme:light}</style></head><body><p>Late scheme</p></body></html>`), {
+      runScripts: "dangerously",
+      beforeParse(window) {
+        Object.defineProperty(window, "parent", {
+          value: {
+            postMessage: (msg: unknown) => {
+              sent.push(msg)
+              if (typeof msg === "object" && msg !== null && (msg as { type?: string }).type === "alook-html-theme-request") {
+                window.dispatchEvent(new window.MessageEvent("message", {
+                  source: window.parent,
+                  data: { type: "alook-html-theme", dark: true, variables: { "--background": "#121314" } },
+                }))
+              }
+            },
+          },
+        })
+        window.requestAnimationFrame = vi.fn(() => 0)
+      },
+    })
+    try {
+      await new Promise<void>((resolve) => dom.window.document.addEventListener("DOMContentLoaded", () => resolve(), { once: true }))
+      const schemeIdx = sent.findIndex((msg) => typeof msg === "object" && msg !== null && (msg as { type?: string; colorScheme?: string }).type === "alook-html-scheme" && (msg as { colorScheme?: string }).colorScheme === "light")
+      const readyIdx = sent.findIndex((msg) => typeof msg === "object" && msg !== null && (msg as { type?: string }).type === "alook-html-ready")
+      expect(schemeIdx).toBeGreaterThanOrEqual(0)
+      expect(readyIdx).toBeGreaterThan(schemeIdx)
+    } finally { dom.window.close() }
+  })
 })

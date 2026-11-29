@@ -12,6 +12,7 @@ import { HTML_PREVIEW_THEME_VARIABLES } from "@/lib/community/html-preview-polic
 const MIN_HTML_PREVIEW_HEIGHT = 80
 const MAX_HTML_PREVIEW_HEIGHT = 2000
 const SCROLL_IDLE_HIDE_MS = 800
+const THEME_REVEAL_FALLBACK_MS = 280
 const TRACK_PADDING_PX = 2
 const MIN_THUMB_HEIGHT_PX = 24
 const OVERFLOW_EPSILON_PX = 1
@@ -544,9 +545,17 @@ export function useHtmlPreviewBridge({
     frameListeningRef.current = false
     sentFontSheetRef.current = undefined
     let timedOut = false
+    let revealFallbackTimer: ReturnType<typeof setTimeout> | null = null
+    const clearRevealFallback = () => {
+      if (revealFallbackTimer !== null) {
+        clearTimeout(revealFallbackTimer)
+        revealFallbackTimer = null
+      }
+    }
     const timeout = setTimeout(() => {
       if (!readyRef.current) {
         timedOut = true
+        clearRevealFallback()
         setBridgeState((prev) => (prev.attempt === attempt ? { ...prev, status: "error" } : prev))
       }
     }, 15_000)
@@ -560,6 +569,7 @@ export function useHtmlPreviewBridge({
       if (data.type === "alook-html-theme-applied") {
         frameListeningRef.current = true
         themeAppliedRef.current = true
+        clearRevealFallback()
         const colorScheme = parseHtmlPreviewColorScheme(data.colorScheme)
         setBridgeState((prev) => (
           prev.attempt === attempt
@@ -587,6 +597,18 @@ export function useHtmlPreviewBridge({
         frameListeningRef.current = true
         setBridgeState((prev) => (prev.attempt === attempt ? { ...prev, status: "ready" } : prev))
         postTheme()
+        if (!themeAppliedRef.current && revealFallbackTimer === null) {
+          revealFallbackTimer = setTimeout(() => {
+            revealFallbackTimer = null
+            if (themeAppliedRef.current) return
+            themeAppliedRef.current = true
+            setBridgeState((prev) => (
+              prev.attempt === attempt && !prev.themeApplied
+                ? { ...prev, themeApplied: true }
+                : prev
+            ))
+          }, THEME_REVEAL_FALLBACK_MS)
+        }
       }
       if (data.type === "alook-html-height"
         && typeof data.height === "number" && Number.isFinite(data.height) && data.height > 0) {
@@ -616,6 +638,7 @@ export function useHtmlPreviewBridge({
       frameListeningRef.current = false
       sentFontSheetRef.current = undefined
       clearTimeout(timeout)
+      clearRevealFallback()
       cancelAnimationFrame(themeFrame)
       unsubscribeMessage()
     }
