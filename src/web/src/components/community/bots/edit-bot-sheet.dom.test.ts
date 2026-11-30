@@ -317,6 +317,9 @@ describe("EditBotSheet — reasoning effort", () => {
   it("does not PATCH reasoning effort when stored Default remains unchanged", async () => {
     updateMutateAsync.mockResolvedValue({ bot: BOT })
     const renderer = renderSheet({ ...BOT, reasoningEffort: null })
+    expect(saveButton(renderer)).toBeDisabled()
+    fireEvent.click(renderer.getByTestId("set-description"))
+    expect(saveButton(renderer)).toBeEnabled()
     act(() => {
       fireEvent.click(saveButton(renderer))
     })

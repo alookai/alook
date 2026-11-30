@@ -28,7 +28,10 @@ export function CreateChannelDialog({ category, initial, onClose, onCreate }: {
   const initialName = initial?.name ?? ""
   const [type, setType] = useAtom(useCreateAtom<ChannelType>(initialType))
   const [name, setName] = useAtom(useCreateAtom(initialName))
-  const dirty = name !== initialName || (!editing && type !== initialType)
+  const trimmedName = name.trim()
+  const dirty = editing
+    ? trimmedName !== initialName.trim()
+    : name !== initialName || type !== initialType
 
   const options: { value: ChannelType; label: string; desc: string }[] = [
     { value: "text", label: "Text", desc: "Send messages, images, emoji, and opinions" },
@@ -37,9 +40,8 @@ export function CreateChannelDialog({ category, initial, onClose, onCreate }: {
 
   const namePreview = previewSlug(name)
   const submit = () => {
-    const trimmed = name.trim()
-    if (!namePreview.slug) return
-    onCreate({ name: trimmed, type })
+    if (!namePreview.slug || (editing && !dirty)) return
+    onCreate({ name: trimmedName, type })
     onClose()
   }
 
@@ -51,7 +53,7 @@ export function CreateChannelDialog({ category, initial, onClose, onCreate }: {
       footer={(requestClose) => (
         <>
           <Button variant="ghost" size="sm" onClick={requestClose}>Cancel</Button>
-          <Button size="sm" data-testid={tid.createChannelSubmit} onClick={submit} disabled={!namePreview.slug}>{editing ? "Save" : "Create Channel"}</Button>
+          <Button size="sm" data-testid={tid.createChannelSubmit} onClick={submit} disabled={!namePreview.slug || (editing && !dirty)}>{editing ? "Save" : "Create Channel"}</Button>
         </>
       )}
     >

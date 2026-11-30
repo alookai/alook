@@ -20,9 +20,9 @@ export function CategorySettingsDialog({ name, isPrivate, onClose, onSave }: {
 }) {
   const [nameDraft, setNameDraft] = useAtom(useCreateAtom(name))
   const trimmedName = nameDraft.trim()
-  const dirty = nameDraft !== name
+  const dirty = trimmedName !== name.trim()
   const save = () => {
-    if (!trimmedName) return
+    if (!trimmedName || !dirty) return
     onSave(trimmedName)
     onClose()
   }
@@ -34,7 +34,7 @@ export function CategorySettingsDialog({ name, isPrivate, onClose, onSave }: {
       footer={(requestClose) => (
         <>
           <Button variant="ghost" size="sm" onClick={requestClose}>Cancel</Button>
-          <Button size="sm" onClick={save} disabled={!trimmedName}>Save</Button>
+          <Button size="sm" onClick={save} disabled={!trimmedName || !dirty}>Save</Button>
         </>
       )}
     >

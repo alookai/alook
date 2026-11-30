@@ -24,6 +24,28 @@ describe("ChannelHeader — ordinary thread rename dialog", () => {
     expect(screen.getByRole("button", { name: "Rename" })).toBeInTheDocument()
   })
 
+  it("disables Save until the trimmed thread name differs from the current label", () => {
+    const onRename = vi.fn()
+    const renderer = renderHeader(onRename)
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }))
+
+    const input = screen.getByRole("textbox", { name: "Thread name" })
+    const save = screen.getByRole("button", { name: "Save" })
+    expect(save).toBeDisabled()
+
+    fireEvent.change(input, { target: { value: "  Original title  " } })
+    expect(save).toBeDisabled()
+    fireEvent.keyDown(input, { key: "Enter" })
+    expect(onRename).not.toHaveBeenCalled()
+
+    fireEvent.change(input, { target: { value: "Updated title" } })
+    expect(save).toBeEnabled()
+
+    fireEvent.change(input, { target: { value: "Original title" } })
+    expect(save).toBeDisabled()
+    renderer.unmount()
+  })
+
   it("prevents duplicate saves and keeps a failed thread-name draft open", async () => {
     let rejectRename!: (reason?: unknown) => void
     let resolveRename!: () => void
