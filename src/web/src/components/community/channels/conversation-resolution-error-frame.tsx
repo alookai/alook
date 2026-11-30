@@ -8,7 +8,7 @@ export function ConversationResolutionErrorFrame({
   retrying,
   onRetry,
   as: Element = "main",
-  title = "Couldn't load this conversation",
+  title = "Couldn't verify this conversation",
 }: {
   retrying: boolean
   onRetry: () => void

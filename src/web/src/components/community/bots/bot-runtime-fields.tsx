@@ -72,7 +72,7 @@ export function BotRuntimeFields({
         <Label className="text-xs text-muted-foreground">AI agent</Label>
         {options.length === 0 ? (
           <p className="text-xs text-muted-foreground">
-            No AI agents found on this computer yet.
+            No AI agents found on this machine yet.
           </p>
         ) : (
           <RadioGroup

@@ -33,7 +33,7 @@ export const ALOOK_RICH_FORMAT_GUIDE_CONTENT = [
   "",
   "Whenever you would use your native Ask Question tool, use Alook’s `$ALOOK_CLI message send --ask --remind-after 5m` in the current conversation instead. People on Alook can only see the question you send there.",
   "",
-  "When you ask a question and can offer options, use a decision card. Use a normal Alook message for updates and questions without options.",
+  "When you ask a question and can offer options, use a decision card (shown in the recipient's Inbox -> Questions tab). Use a normal Alook message for updates and questions without options.",
   "",
   "Pass JSON on stdin (max 8 KiB).",
   "Include a required non-empty `summary` (1–240 chars). Recommend at least one option per question to help the user decide. Use `recommended: true`. Use `mentions` to name respondents, and short `header` values for multi-question tabs. Answers arrive in your inbox as replies to the original question.",

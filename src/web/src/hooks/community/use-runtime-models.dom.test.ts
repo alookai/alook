@@ -100,8 +100,8 @@ describe("server-cached UI runtime models", () => {
   })
 
   it.each([
-    { error: new Error("MACHINE_OFFLINE"), expected: "This computer is offline." },
-    { error: new Error("UPGRADE_REQUIRED"), expected: "Update Alook on this computer to see available models." },
+    { error: new Error("MACHINE_OFFLINE"), expected: "This machine is offline." },
+    { error: new Error("UPGRADE_REQUIRED"), expected: "Update the connector on this machine to see available models." },
     { error: "invalid error response", expected: "Could not load models." },
     { error: new DOMException("timeout", "TimeoutError"), expected: "Couldn’t load models in time. Try again." },
   ])("reports $expected and Retry forces a new discovery", async ({ error, expected }) => {

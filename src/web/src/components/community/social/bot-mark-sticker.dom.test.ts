@@ -375,7 +375,7 @@ describe("BotMarkSticker", () => {
       '[data-testid="community-bot-mark-sticker-overflow"]',
     )!
     expect(overflow.getAttribute("role")).toBe("status")
-    expect(overflow.querySelector(".sr-only")?.textContent).toBe("More saved items")
+    expect(overflow.querySelector(".sr-only")?.textContent).toBe("More marked work")
     expect(renderer.container.querySelectorAll("square-icon")).toHaveLength(3)
     const location = renderer.container.querySelector('[title="Alook · #planning"]')!
     const locationParts = location.querySelectorAll("span")
@@ -463,9 +463,9 @@ describe("BotMarkSticker", () => {
     const refetch = vi.fn()
     Object.assign(mocks.result, { marks: empty ? [] : [mark("saved")], hasData: true, isError: true, refetch })
     const { renderer } = render()
-    fireEvent.click(renderer.getByRole("tab", { name: "Saved messages" }))
-    expect(renderer.container).toHaveTextContent("Could not refresh saved messages")
-    expect(renderer.container).toHaveTextContent(empty ? "No saved messages" : "Task saved")
+    fireEvent.click(renderer.getByRole("tab", { name: "Marked messages" }))
+    expect(renderer.container).toHaveTextContent("Could not refresh marked messages")
+    expect(renderer.container).toHaveTextContent(empty ? "No marked messages" : "Task saved")
     fireEvent.click(renderer.getByRole("button", { name: "Retry" }))
     expect(refetch).toHaveBeenCalledOnce()
   })

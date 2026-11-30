@@ -64,7 +64,7 @@ function pdfErrorMessage(error: unknown): string {
   if (error instanceof Error && error.name === "PasswordException") {
     return "Password-protected PDFs aren’t supported yet"
   }
-  return "Couldn’t display this PDF"
+  return "Couldn’t render this PDF"
 }
 
 function useElementWidth(ref: React.RefObject<HTMLDivElement | null>): number {
@@ -186,7 +186,7 @@ function PdfPage({
       )}
       {status === "error" && (
         <div role="alert" className="absolute inset-0 flex flex-col px-4">
-          <EmptyState icon={FileWarning} label={`Couldn’t display page ${pageNumber}`} />
+          <EmptyState icon={FileWarning} label={`Couldn’t render page ${pageNumber}`} />
         </div>
       )}
       <canvas

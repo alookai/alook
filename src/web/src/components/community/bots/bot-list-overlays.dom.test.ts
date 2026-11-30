@@ -269,7 +269,7 @@ describe("renderBotListOverlaySlots", () => {
     expect(renders[1]!.container.querySelector("alert-title")?.textContent)
       .toBe("Restart this bot?")
     expect(renders[2]!.container.querySelector("alert-description")?.textContent)
-      .toBe("Every bot on this computer will start a fresh session. Any that aren't currently running will wake up too.")
+      .toBe("Every bot on this machine will start a fresh session. Any that aren't currently running will wake up too.")
   })
 
   it("keeps reset-machine title fallback and selected machine name", () => {
@@ -279,7 +279,7 @@ describe("renderBotListOverlaySlots", () => {
     const second = render(withMachine.resetMachineDialog)
     const title = (renderer: typeof first) =>
       renderer.container.querySelector("alert-title")?.textContent
-    expect(title(first)).toBe("Restart all bots on this computer?")
+    expect(title(first)).toBe("Restart all bots on this machine?")
     expect(title(second)).toBe("Restart all bots on My Mac?")
   })
 })

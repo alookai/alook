@@ -110,6 +110,7 @@ function SignInForm({
   const [code, setCode] = useAtom(useCreateAtom(""))
   const [viewState, setViewState] = useAtom(useCreateAtom<StepViewState>("methods"))
   const [retryAfter, setRetryAfter] = useAtom(useCreateAtom<number | null>(null))
+  const [resendCooldown, setResendCooldown] = useAtom(useCreateAtom<number | null>(null))
   const [lastUsedMethod, setLastUsedMethod] = useAtom(
     useCreateAtom<LoginMethod | null>(initialLastUsedMethod),
   )
@@ -151,6 +152,7 @@ function SignInForm({
     setCode("")
     setOtpError("")
     setEmailError("")
+    setResendCooldown(null)
     if (!shouldAnimateSlide()) {
       setViewState("email")
       return
@@ -173,6 +175,14 @@ function SignInForm({
     }, 1000)
     return () => clearTimeout(id)
   }, [retryAfter, setRetryAfter])
+
+  useEffect(() => {
+    if (resendCooldown == null) return
+    const id = setTimeout(() => {
+      setResendCooldown((v) => (v == null || v <= 1 ? null : v - 1))
+    }, 1000)
+    return () => clearTimeout(id)
+  }, [resendCooldown, setResendCooldown])
 
   useEffect(() => {
     if (!viewState.startsWith("prepare-")) return
@@ -230,8 +240,8 @@ function SignInForm({
   }
 
   async function sendCode(targetEmail: string, options?: { resend?: boolean }) {
-    if (retryAfter != null) return
     const isResend = options?.resend === true
+    if (retryAfter != null || (isResend && resendCooldown != null)) return
     if (isResend) setOtpError("")
     else setEmailError("")
     setRetryAfter(null)
@@ -253,8 +263,8 @@ function SignInForm({
         setEmail(targetEmail)
         setEmailError("")
         setOtpError("")
-        if (isResend) setRetryAfter(30)
-        enterCodeStep()
+        if (isResend) setResendCooldown(30)
+        else enterCodeStep()
       }
     } catch (error) {
       failed("send_code", error)
@@ -525,10 +535,12 @@ function SignInForm({
                     variant="outline"
                     type="button"
                     className="h-11 w-full sm:h-9"
-                    disabled={loading || isTransitioning || retryAfter != null}
+                    disabled={loading || isTransitioning || retryAfter != null || resendCooldown != null}
                     onClick={() => void sendCode(email, { resend: true })}
                   >
-                    {retryAfter != null ? `Resend code (${retryAfter}s)` : "Resend code"}
+                    {(retryAfter ?? resendCooldown) != null
+                      ? `Resend code (${retryAfter ?? resendCooldown}s)`
+                      : "Resend code"}
                   </Button>
                   <Button
                     variant="ghost"

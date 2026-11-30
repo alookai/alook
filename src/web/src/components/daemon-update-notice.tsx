@@ -120,10 +120,10 @@ export function DaemonUpdateNotice({
         let dispatched = false
         const notificationId = messageNotification.add({
           id: `daemon-update:${userId}:${webVersion}`,
-          title: "App update available",
+          title: "Connector update available",
           description: eligible.length === 1
-            ? "Update Alook on your computer to get the latest improvements."
-            : "Update Alook on your computers to get the latest improvements.",
+            ? "Update the connector on your machine to get the latest improvements."
+            : "Update the connector on your machines to get the latest improvements.",
           type: "warning",
           timeout: 0,
           data: {

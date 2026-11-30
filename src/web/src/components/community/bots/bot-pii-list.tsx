@@ -74,7 +74,7 @@ export function BotPiiList({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {deleting?.name}?</AlertDialogTitle>
-            <AlertDialogDescription>This removes the filter from {botName}’s filters on this computer. Disable it instead if you may need it again.</AlertDialogDescription>
+            <AlertDialogDescription>This removes the filter from {botName}’s filters on this machine. Disable it instead if you may need it again.</AlertDialogDescription>
           </AlertDialogHeader>
           {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
           {unavailable ? <p role="status" className="text-sm text-muted-foreground">{unavailable}</p> : null}

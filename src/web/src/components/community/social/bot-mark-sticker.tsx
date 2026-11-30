@@ -143,7 +143,7 @@ export function BotMarkStickerView({
       </header>
       <div role="tablist" aria-label="Bot log view" className={styles.tabs}>
         {(["thoughts", "marks"] as const).map((tab) => (
-          <button key={tab} type="button" role="tab" aria-label={tab === "thoughts" ? "Thoughts" : "Saved messages"}
+          <button key={tab} type="button" role="tab" aria-label={tab === "thoughts" ? "Thoughts" : "Marked messages"}
             id={`${tabsId}-${tab}-tab`} aria-controls={`${tabsId}-${tab}-panel`}
             ref={(node) => { tabRefs.current[tab === "thoughts" ? 0 : 1] = node }}
             tabIndex={view === tab ? 0 : -1} aria-selected={view === tab}
@@ -156,10 +156,10 @@ export function BotMarkStickerView({
               tabRefs.current[next]?.focus()
             }}
             onClick={() => setView(tab)} className={styles.tab}>
-            <span className={styles.tabLabel}>{tab === "thoughts" ? "Thoughts" : "Saved"}</span>
+            <span className={styles.tabLabel}>{tab === "thoughts" ? "Thoughts" : "Marks"}</span>
             {tab === "marks" && marks.length > 0 && (
               <span data-testid={hasOverflow ? tid.botMarkStickerOverflow : undefined} role={hasOverflow ? "status" : undefined} className="text-[10px] tabular-nums">
-                {hasOverflow && <span className="sr-only">More saved items</span>}{hasOverflow ? "3+" : marks.length}
+                {hasOverflow && <span className="sr-only">More marked work</span>}{hasOverflow ? "3+" : marks.length}
               </span>
             )}
           </button>
@@ -207,17 +207,17 @@ export function BotMarkStickerView({
           <ScrollAreaViewport
             id={`${tabsId}-marks-panel`}
             role="tabpanel"
-            aria-label="Saved messages"
+            aria-label="Marked messages"
             className="size-full overflow-x-hidden overflow-y-auto overscroll-contain pr-1"
           >
             <ScrollAreaContent className="min-h-full">
-              {isError && marksKnown && <div role="status" className="flex items-center gap-2 px-2 text-xs text-(--note-muted)">Could not refresh saved messages{onRetryMarks && <Button variant="ghost" size="sm" className="h-11 sm:h-8" disabled={marksRefreshing} onClick={onRetryMarks}>Retry</Button>}</div>}
+              {isError && marksKnown && <div role="status" className="flex items-center gap-2 px-2 text-xs text-(--note-muted)">Could not refresh marked messages{onRetryMarks && <Button variant="ghost" size="sm" className="h-11 sm:h-8" disabled={marksRefreshing} onClick={onRetryMarks}>Retry</Button>}</div>}
               {isLoading && !marksKnown ? (
-                <StickerState label="Loading saved messages" />
+                <StickerState label="Loading marked messages" />
               ) : isError && !marksKnown ? (
-                <StickerState label="Saved messages unavailable" />
+                <StickerState label="Marked messages unavailable" />
               ) : visibleMarks.length === 0 ? (
-                <StickerState label="No saved messages" />
+                <StickerState label="No marked messages" />
               ) : (
                 <div className="space-y-1 py-1">
                   {visibleMarks.map((mark) => {

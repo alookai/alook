@@ -104,12 +104,12 @@ describe("ReasoningEffortField", () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
-  it("shows only the Computers guidance when an old daemon has no catalog", () => {
+  it("shows only the Machines guidance when an old daemon has no catalog", () => {
     const { renderer } = renderField({
       runtime: { reasoning: undefined },
       daemonVersion: "0.1.24",
     })
-    expect(screen.getByText("Update Alook on this computer in Computers to adjust reasoning effort."))
+    expect(screen.getByText("Update the connector in Machines to adjust reasoning effort."))
       .toBeInTheDocument()
     expect(renderer.container.querySelectorAll("code")).toHaveLength(0)
     expect(screen.queryByRole("button", { name: "Update daemon…" })).not.toBeInTheDocument()

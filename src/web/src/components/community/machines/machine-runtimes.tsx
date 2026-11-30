@@ -79,8 +79,8 @@ function RuntimeChip({ runtime }: { runtime: CommunityMachineRuntime }) {
   // keyboard users can focus and read the tooltip.
   const tooltipText = unhealthy
     ? runtime.lastError
-      ? `Unavailable (${runtime.lastError}) — check daemon logs`
-      : "Unavailable — check daemon logs"
+      ? `Unavailable (${runtime.lastError}) — check connector logs`
+      : "Unavailable — check connector logs"
     : runtime.version
 
   const chipInner = (

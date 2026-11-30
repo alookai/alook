@@ -1316,7 +1316,7 @@ function TriggerForm({
         </div>
         <p className="text-xs leading-5 text-muted-foreground">
           {provider === "wechat"
-            ? "Runs on your bot's computer while online. Supports 1:1 DMs only — group chats aren't supported."
+            ? "Runs on your bot's machine while online. Supports 1:1 DMs only — group chats aren't supported."
             : meta.shortDescription}
         </p>
       </div>

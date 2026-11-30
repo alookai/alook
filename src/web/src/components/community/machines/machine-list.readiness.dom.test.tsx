@@ -41,18 +41,18 @@ it.each([false, true])("keeps the real empty target unknown until its list is av
     </IsRestoringProvider>
   </CommunityTestProvider>
   const view = render(node(restoring))
-  expect(view.queryByText("No computers yet")).toBeNull()
-  expect(view.queryByRole("button", { name: "Connect a computer" })).toBeNull()
+  expect(view.queryByText("No machines yet")).toBeNull()
+  expect(view.queryByRole("button", { name: "Connect a machine" })).toBeNull()
   expect(view.container.querySelector('[data-slot="community-machines-heading"] [data-slot="skeleton"]')).not.toBeNull()
   view.rerender(node(false))
   await waitFor(() => expect(load).toHaveBeenCalledWith("/api/community/machines?view=list", expect.anything()))
   expect(client.getQueryState(communityKeys.machines())).toMatchObject({ status: "pending", fetchStatus: "fetching", data: undefined })
-  expect(view.queryByText("No computers yet")).toBeNull()
+  expect(view.queryByText("No machines yet")).toBeNull()
   await act(async () => { primary.resolve({ machines: [], complete: true }) })
-  expect(await view.findByText("No computers yet")).toBeVisible()
-  expect(view.getByRole("button", { name: "Connect a computer" })).toBeDisabled()
+  expect(await view.findByText("No machines yet")).toBeVisible()
+  expect(view.getByRole("button", { name: "Connect a machine" })).toBeDisabled()
   await act(async () => { observations.resolve({ quotas: [], machineCapacity: { plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 1, ownedCount: 0, onlineCount: 0 } }) })
-  await waitFor(() => expect(view.getByRole("button", { name: "Connect a computer" })).toBeEnabled())
+  await waitFor(() => expect(view.getByRole("button", { name: "Connect a machine" })).toBeEnabled())
 })
 
 it.each([false, true])("shows a complete cached empty list while its capacity remains unknown (restoring=%s)", async restoring => {
@@ -67,15 +67,15 @@ it.each([false, true])("shows a complete cached empty list while its capacity re
     </IsRestoringProvider>
   </CommunityTestProvider>
   const view = render(node(restoring))
-  const empty = view.getByText("No computers yet")
+  const empty = view.getByText("No machines yet")
   expect(empty).toBeVisible()
-  expect(view.getByRole("button", { name: "Connect a computer" })).toBeDisabled()
+  expect(view.getByRole("button", { name: "Connect a machine" })).toBeDisabled()
   expect(view.getByRole("button", { name: "Machine usage loading" })).toBeDisabled()
   view.rerender(node(false))
   await waitFor(() => expect(load).toHaveBeenCalledWith("/api/community/machines?view=list", expect.anything()))
-  expect(view.getByText("No computers yet")).toBe(empty)
+  expect(view.getByText("No machines yet")).toBe(empty)
   await act(async () => { primary.resolve({ machines: [], complete: true }); observations.resolve({ quotas: [] }) })
-  expect(view.getByText("No computers yet")).toBe(empty)
+  expect(view.getByText("No machines yet")).toBe(empty)
 })
 
 it.each(["pair", "reconnect"] as const)("requires the exact local token and accepted machine for %s", async mode => {
@@ -86,7 +86,7 @@ it.each(["pair", "reconnect"] as const)("requires the exact local token and acce
   client.setQueryData(machineObservationsOptions().queryKey, { quotas: [], machineCapacity: { plan: { id: "studio", displayName: "Studio" }, isFounder: false, limit: 10, ownedCount: 2, onlineCount: 1 } })
   load.mockImplementation(() => new Promise(() => {}))
   const view = render(<CommunityTestProvider client={client} registry={registry}><CommunityModuleRouteContext value={{ href: "/c/me/machines", routeCommitted: false }}><MachineList /></CommunityModuleRouteContext></CommunityTestProvider>)
-  if (mode === "pair") fireEvent.click(view.getByRole("button", { name: "Connect a computer" }))
+  if (mode === "pair") fireEvent.click(view.getByRole("button", { name: "Connect a machine" }))
   else fireEvent.click(view.getByRole("button", { name: "Reconnect expected" }))
   expect(leaf.sheet?.open).toBe(true)
   act(() => leaf.sheet!.setPendingTokenId("current-token"))

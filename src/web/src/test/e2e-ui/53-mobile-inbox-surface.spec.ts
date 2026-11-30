@@ -861,7 +861,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await expect(collapsedCard).toBeVisible()
     await waitForElementMotion(collapsedCard)
     await expectPaintedInboxCardSurface(collapsedCard)
-    await bob.page.getByRole("tab", { name: "Saved" }).click()
+    await bob.page.getByRole("tab", { name: "Marked" }).click()
     const markedScroll = bob.page.getByTestId(tid.inboxTabScroll("marked"))
     await expect(markedScroll.getByText(`Marked ${stamp} 13`, { exact: true })).toBeAttached()
     await waitForElementMotion(markedScroll)
@@ -896,7 +896,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await expect(bob.page.getByTestId(tid.userBarExtension)).toBeVisible()
     await expect(bob.page.getByTestId(tid.userBarExtension)).toHaveAttribute("data-extension", "inbox")
     await expect(bob.page.locator("[data-slot='popover-content']")).toHaveCount(1)
-    await expect(bob.page.getByRole("tab", { name: "Saved" })).toHaveAttribute("aria-selected", "true")
+    await expect(bob.page.getByRole("tab", { name: "Marked" })).toHaveAttribute("aria-selected", "true")
     const desktopScroll = bob.page.getByTestId(tid.inboxTabScroll("marked"))
     await waitForElementMotion(desktopScroll)
     await expect.poll(() => desktopScroll.evaluate((element, savedOffset) => {
@@ -907,7 +907,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
 
     await bob.page.setViewportSize({ width: 639, height: 844 })
     await expect(bob.page.getByTestId(tid.userBarExtension)).toBeVisible()
-    await expect(bob.page.getByRole("tab", { name: "Saved" })).toHaveAttribute("aria-selected", "true")
+    await expect(bob.page.getByRole("tab", { name: "Marked" })).toHaveAttribute("aria-selected", "true")
     const mobileScroll = bob.page.getByTestId(tid.inboxTabScroll("marked"))
     await waitForElementMotion(mobileScroll)
     const restoredMobileScroll = await mobileScroll.evaluate((element) => ({
@@ -932,7 +932,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     expect(desktopBox!.y + desktopBox!.height).toBeLessThan(desktopBaseBox!.y)
     await expect(desktopContent).toHaveAttribute("data-presentation", "popup")
     await expect(bob.page.getByTestId(tid.inboxMobileBackdrop)).toHaveCount(0)
-    await expect(bob.page.getByRole("tab", { name: "Saved" })).toHaveAttribute("aria-selected", "true")
+    await expect(bob.page.getByRole("tab", { name: "Marked" })).toHaveAttribute("aria-selected", "true")
     await testInfo.attach("user-bar-extension-desktop-1280x900", {
       body: await bob.page.screenshot(),
       contentType: "image/png",

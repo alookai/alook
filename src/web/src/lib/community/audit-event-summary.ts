@@ -5,12 +5,12 @@ const SUMMARY_BY_KIND: Record<AuditKind, string> = {
   tool_call: "tool",
   text: "Completed text output",
   thinking: "Updated its reasoning",
-  turn_interrupt: "Stop accepted by daemon",
+  turn_interrupt: "Stop accepted by connector",
   wake_trigger: "Woke for a new message",
   session_reset: "Session reset requested",
   nap: "Started a fresh session",
   model_changed: "Model changed",
-  provider_changed: "Provider changed",
+  provider_changed: "AI agent changed",
   error: "Encountered an error",
 }
 

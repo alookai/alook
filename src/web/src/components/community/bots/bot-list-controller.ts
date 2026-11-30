@@ -350,7 +350,7 @@ export function useBotListController(): BotListController {
       if (status === 409 && message.toLowerCase().includes("offline")) {
         toast.error(`${name} is offline — bring it online before restarting.`)
       } else {
-        toastApiError(e, "Couldn't restart the bots on this computer")
+        toastApiError(e, "Couldn't restart the bots on this machine")
       }
     } finally {
       try { assert(); setConfirmResetMachine((current) => current === id ? null : current) } catch {}

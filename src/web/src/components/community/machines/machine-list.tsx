@@ -106,7 +106,7 @@ function machineBackBar(onBack?: () => void, reserveBackSlot = false) {
         data-testid={tid.machineGuideIntroSource}
         className="ml-1 truncate text-base font-semibold"
       >
-        Computers
+        Machines
       </span>
     </header>
   ) : null
@@ -176,10 +176,10 @@ export function MachineUpdateDialog({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            Update Alook on {machine ? machineName(machine) : "this computer"}?
+            Update connector on {machine ? machineName(machine) : "this machine"}?
           </AlertDialogTitle>
           <AlertDialogDescription>
-            Alook will install the latest update and restart. Any active bots on this computer will pause and reconnect automatically when the update finishes.
+            The connector will install the latest update and restart. Active bots on this machine will pause and reconnect automatically when the update finishes.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -349,7 +349,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     try {
       await machineCommand.mutateAsync({ kind: "update", id: machine.id, token, assert })
       assert()
-      toast.success("Update requested — this computer will restart and reconnect")
+      toast.success("Update requested — the machine will restart and reconnect")
     } catch (error) {
       try { assert() } catch { return }
       if (!(error instanceof DOMException && error.name === "AbortError")) toast.error(getErrorMessage(error, "Couldn't start the update"))
@@ -367,7 +367,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
       toast.success(kind === "stop" ? "Disconnect requested" : "Restart requested")
     } catch (error) {
       try { assert() } catch { return }
-      if (!(error instanceof DOMException && error.name === "AbortError")) toast.error(getErrorMessage(error, kind === "stop" ? "Couldn't disconnect this computer" : "Couldn't restart this computer"))
+      if (!(error instanceof DOMException && error.name === "AbortError")) toast.error(getErrorMessage(error, kind === "stop" ? "Couldn't disconnect this machine" : "Couldn't restart this machine"))
     } finally {
       setPendingCommands((current) => { const next = new Map(current); next.delete(machine.id); return next })
     }
@@ -402,7 +402,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     return <MachineListSkeleton onBack={onBack} />
   }
 
-  if (queryError && machinesData === undefined) return <ConversationResolutionErrorFrame as="div" title="Couldn't load your computers" retrying={retryingMachines} onRetry={() => { void retryMachines() }} />
+  if (queryError && machinesData === undefined) return <ConversationResolutionErrorFrame as="div" title="Couldn't load your machines" retrying={retryingMachines} onRetry={() => { void retryMachines() }} />
 
   if (machines.length === 0) {
     return (
@@ -415,9 +415,9 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
             </div>
           </div>
           <div className="flex flex-col gap-1">
-            <h2 className="text-lg font-medium text-foreground">No computers yet</h2>
+            <h2 className="text-lg font-medium text-foreground">No machines yet</h2>
             <p className="max-w-md text-sm text-muted-foreground">
-              Connect a computer and your bots run on it always-on — reach them from
+              Connect a machine and your bots run on it always-on — reach them from
               your phone or anywhere, wherever you sign in.
             </p>
           </div>
@@ -431,7 +431,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
               onClick={openPair}
               disabled={capacityPending}
             >
-              Connect a computer
+              Connect a machine
             </Button>
             <span className="community-guide-me">
               {onboardingState === null ? (
@@ -474,7 +474,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         heading={(
           <header data-slot="community-machines-heading" className={MACHINE_LIST_HEADING_CLASS}>
             <div data-slot="community-machines-heading-copy" className={MACHINE_LIST_HEADING_COPY_CLASS}>
-              <h1 className={onBack ? "hidden text-xl font-medium text-foreground sm:block" : "text-xl font-medium text-foreground"}>Computers</h1>
+              <h1 className={onBack ? "hidden text-xl font-medium text-foreground sm:block" : "text-xl font-medium text-foreground"}>Machines</h1>
               {usage}
             </div>
             <div
@@ -488,7 +488,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                 onClick={openPair}
               disabled={capacityPending}
               >
-                Connect a computer
+                Connect a machine
               </Button>
             </div>
           </header>
@@ -538,10 +538,10 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              Disconnect {confirmStop ? machineName(confirmStop) : "this computer"}?
+              Disconnect {confirmStop ? machineName(confirmStop) : "this machine"}?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Bots running on this computer will go offline until you reconnect it.
+              Bots running on this machine will go offline until you reconnect it.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -568,24 +568,24 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
           <AlertDialogHeader>
             <AlertDialogTitle>
               {botsToDelete.length > 0
-                ? `Can't delete ${confirmDelete?.hostname || "computer"}`
-                : `Delete ${confirmDelete?.hostname || "computer"}?`}
+                ? `Can't delete ${confirmDelete?.hostname || "machine"}`
+                : `Delete ${confirmDelete?.hostname || "machine"}?`}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {botsToDelete.length > 0 ? (
                 <>
-                  This computer still has{" "}
+                  This machine still has{" "}
                   {botsToDelete.length === 1
                     ? `a bot ("${botsToDelete[0].name}")`
                     : `${botsToDelete.length} bots (${botsToDelete
                       .map((b) => b.name)
                       .join(", ")})`}{" "}
                   running on it. Delete {botsToDelete.length === 1 ? "it " : "them "} from the
-                  My Bots page first — computers can&apos;t be deleted while they still have
+                  My Bots page first — machines can&apos;t be deleted while they still have
                   bots on them.
                 </>
               ) : (
-                "This computer will be disconnected right away. You'll need to connect it again if you want to use it later."
+                "The connector on this machine will disconnect right away. You'll need to connect it again if you want to use it later."
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>

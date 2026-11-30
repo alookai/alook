@@ -23,7 +23,7 @@ type Setup = { signal?: AbortSignal; pair?: Pair; code?: AutomationAccessCodeCre
 function buildOnboardingAgentPrompt(input: { baseUrl: string; command?: string; machineId?: string; secret: string }) {
   return [
     `Follow ${input.baseUrl}/onboard.md to set up my Alook team.`,
-    input.command ? `Daemon: ${input.command}` : `Machine: ${input.machineId}`,
+    input.command ? `Connector: ${input.command}` : `Machine: ${input.machineId}`,
     `Access code (1h): ${input.secret}`,
   ].join("\n")
 }
@@ -174,7 +174,7 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
                   >
                     <div className="flex flex-col gap-2">
                       <PopoverTitle className="text-lg leading-tight tracking-[-0.015em]">Why do I need to run this command?</PopoverTitle>
-                      <p className="text-sm leading-relaxed text-muted-foreground">Your AI tool runs on your computer. This only lets your local agent send and receive Alook messages using your existing setup.</p>
+                      <p className="text-sm leading-relaxed text-muted-foreground">Your AI agent runs on your computer. This only lets your local agent send and receive Alook messages using your existing setup.</p>
                     </div>
                     <MachinePairMessageDiagram />
                     <div className="flex flex-col gap-2">
@@ -191,7 +191,7 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
           </div> : <div role="status" aria-label="Preparing setup prompt"><Skeleton className="h-11 w-full" /></div>}
           {copied === "error" ? <p role="alert" className="text-sm text-destructive">Copy failed. Try again, or select the prompt and copy it.</p> : null}
         </div>}
-        <Button type="button" variant="outline" className="h-11 px-3" onClick={() => leave(onChooseAgent)}>Choose another tool</Button>
+        <Button type="button" variant="outline" className="h-11 px-3" onClick={() => leave(onChooseAgent)}>Choose another AI agent</Button>
       </div>
     </DialogContent>
   </Dialog>

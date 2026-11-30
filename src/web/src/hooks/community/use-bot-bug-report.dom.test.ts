@@ -143,13 +143,13 @@ describe("bug-report frontend adapter", () => {
   })
 
   it.each([
-    ["offline", "Make sure this computer is online in Computers, then try again."],
+    ["offline", "Make sure this machine is online in Machines, then try again."],
     ["timeout", "Collection timed out. Try again."],
     ["upload_conflict", "The report could not be uploaded safely. Try again."],
     ["invalid_upload", "The report upload was rejected. Try again."],
     ["diagnostics_unavailable", "Diagnostics are unavailable right now. Try again."],
     ["collector_busy", "Another report is being collected. Try again shortly."],
-    ["bot_not_bound", "This bot is no longer available on that computer."],
+    ["bot_not_bound", "This bot is no longer available on that machine."],
     ["collection_failed", "Diagnostics could not be collected. Try again."],
     ["local_artifact_invalid", "Couldn't package the error logs. Try again."],
     ["bundle_too_large", "The error logs were too large to send."],

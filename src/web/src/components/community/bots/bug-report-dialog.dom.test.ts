@@ -148,7 +148,7 @@ describe("BugReportDialog", () => {
       errorCode: "offline",
       errorDetail: "Bearer secret at /Users/private should leak",
     })
-    expect(text(renderer)).toContain("Make sure this computer is online in Computers")
+    expect(text(renderer)).toContain("Make sure this machine is online in Machines")
     expect(text(renderer)).not.toContain("Bearer secret")
     expect(text(renderer)).not.toContain("/Users/private")
     expect(text(renderer)).not.toContain("Collecting diagnostics")

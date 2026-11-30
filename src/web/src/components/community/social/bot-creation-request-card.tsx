@@ -49,7 +49,7 @@ export function BotCreationRequestCard({ request, messageId, viewerUserId, onOpe
       {actionable ? (
         <div className="flex flex-col gap-2">
           <p className="text-xs text-muted-foreground">
-            Approving creates {count === 1 ? "a new bot" : `${count} new bots`} on your computer.
+            Approving creates {count === 1 ? "a new bot" : `${count} new bots`} on your machine.
           </p>
           {error && <p role="alert" className="wrap-anywhere text-sm text-destructive">{error.message}</p>}
           <div className="flex justify-start gap-2" aria-busy={decide.isPending}>
@@ -119,7 +119,7 @@ function BotProposal({ bot, status, onOpenProfile }: { bot: BotCreationItem; sta
         viewportClassName="max-h-12 overscroll-y-contain rounded-sm focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         contentClassName="flex flex-wrap items-start gap-1.5"
       >
-        <Badge variant="secondary" className={badgeClass} title={`Computer: ${bot.machineName}`}><Monitor aria-hidden className="shrink-0" /><span className="truncate">{bot.machineName}</span></Badge>
+        <Badge variant="secondary" className={badgeClass} title={`Machine: ${bot.machineName}`}><Monitor aria-hidden className="shrink-0" /><span className="truncate">{bot.machineName}</span></Badge>
         {bot.model && <Badge variant="secondary" className={badgeClass} title={`Model: ${bot.model}`}><Box aria-hidden className="shrink-0" /><span className="truncate">{bot.model}</span></Badge>}
         {bot.reasoningEffort && <Badge variant="secondary" className={badgeClass} title={`Effort: ${bot.reasoningEffort}`}><Gauge aria-hidden className="shrink-0" /><span className="truncate">{bot.reasoningEffort}</span></Badge>}
       </OverlayScrollArea>

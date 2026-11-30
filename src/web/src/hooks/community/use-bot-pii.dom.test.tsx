@@ -93,7 +93,7 @@ describe("local bot PII management", () => {
   it("does not turn failed loading into an empty list", async () => {
     apiFetch.mockRejectedValueOnce(new Error("UPGRADE_REQUIRED"))
     const h = mount()
-    await waitFor(() => expect(h.result.current.error).toMatch(/Update Alook on this computer/))
+    await waitFor(() => expect(h.result.current.error).toMatch(/Update the connector on this machine/))
     expect(h.result.current.snapshot).toBeUndefined()
     expect(h.result.current.pending).toBe(false)
   })
@@ -216,7 +216,7 @@ describe("PII failure recovery", () => {
   })
 
   it.each([
-    [new Error("MACHINE_OFFLINE"), "This computer is offline. Reconnect and reload filters."],
+    [new Error("MACHINE_OFFLINE"), "This machine is offline. Reconnect and reload filters."],
     ["network rejected", "Could not load filters. Reload to try again."],
   ])("keeps failed loading retryable for %s", async (failure, message) => {
     apiFetch.mockRejectedValueOnce(failure)

@@ -95,7 +95,7 @@ export const DmSidebar = memo(function DmSidebar({
   }> = [
     { href: "/c/me/friends", label: "Friends", Icon: Users, active: isFriendsActive, onActivate: onShowFriends,
       ariaLabel: requestCount ? `Friends, ${friendRequestCount} new requests` : "Friends", badge: requestCount },
-    ...(onShowMachines ? [{ href: "/c/me/machines", label: "Computers", Icon: Monitor, active: machinesActive, onActivate: onShowMachines, testId: tid.machineGuideIntroSource }] : []),
+    ...(onShowMachines ? [{ href: "/c/me/machines", label: "Machines", Icon: Monitor, active: machinesActive, onActivate: onShowMachines, testId: tid.machineGuideIntroSource }] : []),
     ...(onShowBots ? [{ href: "/c/me/bots", label: "My Bots", Icon: Bot, active: botsActive, onActivate: onShowBots }] : []),
     ...(onShowPrivacy ? [{ href: "/c/me/privacy", label: "Privacy", Icon: Shield, active: privacyActive, onActivate: onShowPrivacy }] : []),
     ...(onShowSchedule ? [{ href: "/c/me/schedule", label: "Schedule", Icon: CalendarDays, active: scheduleActive, onActivate: onShowSchedule, testId: tid.scheduleShortcut }] : []),

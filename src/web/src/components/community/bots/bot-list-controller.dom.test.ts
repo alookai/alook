@@ -1048,7 +1048,7 @@ describe("useBotListController", () => {
       await act(async () => { await latest.resetConfirmedMachine() })
       expect(mocks.toastApiError).toHaveBeenCalledWith(
         generic,
-        "Couldn't restart the bots on this computer",
+        "Couldn't restart the bots on this machine",
       )
       expect(mocks.toastError).not.toHaveBeenCalled()
       expect(latest.confirmResetMachine).toBeNull()

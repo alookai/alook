@@ -124,10 +124,10 @@ export function renderBotListOverlaySlots(
             <AlertDialogTitle>
               Restart all bots on {controller.confirmResetMachine
                 ? controller.machineName(controller.confirmResetMachine)
-                : "this computer"}?
+                : "this machine"}?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Every bot on this computer will start a fresh session. Any that
+              Every bot on this machine will start a fresh session. Any that
               aren&apos;t currently running will wake up too.
             </AlertDialogDescription>
           </AlertDialogHeader>

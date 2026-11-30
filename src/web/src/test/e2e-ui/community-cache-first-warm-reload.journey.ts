@@ -482,12 +482,12 @@ for (const surface of ["forum", "friends", "marked"] as const) for (const empty 
     const open = async () => {
       if (surface !== "marked") return
       await page.getByTestId(tid.inboxTrigger).click()
-      await page.getByRole("tab", { name: "Saved", exact: true }).click()
+      await page.getByRole("tab", { name: "Marked", exact: true }).click()
     }
     const assertCached = async () => {
       if (surface === "forum") {
         const list = page.getByTestId(tid.forumPostList)
-        if (empty) await expect(list.getByText("No posts yet. Start one with New Post.")).toBeVisible()
+        if (empty) await expect(list.getByText("No posts with this tag yet. Start one with New Post.")).toBeVisible()
         else { await expect(page.getByTestId(tid.forumThreadCard(targetId))).toBeVisible(); await expect(list.getByText(body, { exact: true })).toBeVisible() }
       } else if (surface === "friends") {
         if (empty) await expect(page.getByText("No friends yet. Add someone from the New tab.")).toBeVisible()
@@ -495,7 +495,7 @@ for (const surface of ["forum", "friends", "marked"] as const) for (const empty 
         await expect(page.getByText("Couldn't load friends")).toHaveCount(0)
       } else {
         const list = page.getByTestId(tid.inboxTabScroll("marked"))
-        await expect(list.getByText(empty ? "No saved messages" : body, { exact: true })).toBeVisible()
+        await expect(list.getByText(empty ? "No marked messages" : body, { exact: true })).toBeVisible()
         await expect(list.getByRole("alert")).toHaveCount(0)
       }
     }
@@ -540,8 +540,8 @@ for (const surface of ["forum", "friends", "marked"] as const) for (const empty 
       const region = page.getByTestId(surface === "marked" ? tid.inboxTabScroll("marked") : tid.conversationLoadError)
       await expect(region.getByRole("alert")).toBeVisible()
       await expect(region.getByRole("button", { name: "Retry", exact: true })).toBeVisible()
-      await expect(region.getByText(surface === "forum" ? "No posts yet. Start one with New Post."
-        : surface === "friends" ? "No friends yet. Add someone from the New tab." : "No saved messages")).toHaveCount(0)
+      await expect(region.getByText(surface === "forum" ? "No posts with this tag yet. Start one with New Post."
+        : surface === "friends" ? "No friends yet. Add someone from the New tab." : "No marked messages")).toHaveCount(0)
       await failure.close()
       const retry = page.waitForResponse(response => {
         const url = new URL(response.url())
@@ -574,23 +574,23 @@ for (const surface of ["forum", "friends", "marked"] as const) for (const empty 
       try {
         await expect(list.getByText(body, { exact: true })).toBeVisible()
         const unmark = list.getByTestId(tid.inboxUnmark(targetId))
-        await expect(unmark).toHaveAccessibleName("Remove from Saved")
+        await expect(unmark).toHaveAccessibleName("Unmark")
         const unmarked = page.waitForResponse(response => new URL(response.url()).pathname === `/api/community/messages/${targetId}/marks` && response.request().method() === "DELETE")
         await unmark.click()
         expect((await confirmCommunityFixtureApiResponse(unmarked)).status()).toBe(200)
         await expect(list.getByRole("alert")).toBeVisible()
-        await expect(list.getByText("No saved messages")).toHaveCount(0)
+        await expect(list.getByText("No marked messages")).toHaveCount(0)
         await expect(list.getByText(body, { exact: true })).toHaveCount(0)
         await expect.poll(async () => (await persistedQueries(page, viewerId)).some(row => JSON.stringify(row.queryKey) === JSON.stringify(key))).toBe(false)
         await page.reload({ waitUntil: "commit" })
         await open()
         await expect(list.getByRole("alert")).toBeVisible()
-        await expect(list.getByText("No saved messages")).toHaveCount(0)
+        await expect(list.getByText("No marked messages")).toHaveCount(0)
         await failedRefresh.close()
         const refreshed = page.waitForResponse(response => primary(new URL(response.url())) && response.ok())
         await list.getByRole("button", { name: "Retry", exact: true }).click()
         expect((await confirmCommunityFixtureApiResponse(refreshed)).status()).toBe(200)
-        await expect(list.getByText("No saved messages")).toBeVisible()
+        await expect(list.getByText("No marked messages")).toBeVisible()
       } finally { await failedRefresh.close() }
     }
   })
@@ -1335,13 +1335,13 @@ test("a real empty machine list is usable before optional observations or bots r
     const requested = page.waitForRequest(request => optional(new URL(request.url())))
     const listResponse = page.waitForResponse(response => new URL(response.url()).pathname === "/api/community/machines" && new URL(response.url()).searchParams.get("view") === "list")
     await page.goto("/c/me/friends")
-    await expect(page.getByRole("link", { name: "Computers", exact: true })).toBeVisible()
-    await page.getByRole("link", { name: "Computers", exact: true }).click()
+    await expect(page.getByRole("link", { name: "Machines", exact: true })).toBeVisible()
+    await page.getByRole("link", { name: "Machines", exact: true }).click()
     await requested
     const list = await listResponse
     expect(list.status()).toBe(200)
     expect(await list.json()).toMatchObject({ machines: [] })
-    await expect(page.getByRole("heading", { name: "No computers yet", exact: true })).toBeVisible()
+    await expect(page.getByRole("heading", { name: "No machines yet", exact: true })).toBeVisible()
     await expect(page.getByTestId(tid.machinePairOpen)).toBeVisible()
     await expect(page.getByTestId(tid.pendingMain("machines"))).toHaveCount(0)
     const delivered = page.waitForResponse(response => optional(new URL(response.url())))
@@ -1351,7 +1351,7 @@ test("a real empty machine list is usable before optional observations or bots r
     expect(await actualOptional.json()).toMatchObject({ machineCapacity: { ownedCount: 0 } })
     await expect.poll(() => statuses.length).toBeGreaterThan(0)
     expect(statuses.every(status => status === 200)).toBe(true)
-    await expect(page.getByRole("heading", { name: "No computers yet", exact: true })).toBeVisible()
+    await expect(page.getByRole("heading", { name: "No machines yet", exact: true })).toBeVisible()
     await testInfo.attach("machine-empty-primary", { body: JSON.stringify({ listStatus: list.status(), machines: [], optionalStatuses: statuses }), contentType: "application/json" })
   } finally {
     releaseOptional()
@@ -1406,7 +1406,7 @@ test("restored real machines stay unknown when observations beat the current lis
     const requested = page.waitForRequest(request => listPattern(new URL(request.url())))
     await page.goto("/c/me/friends")
     await expect.poll(() => page.evaluate(() => performance.getEntriesByName("alook:restore:complete", "mark").length)).toBe(1)
-    await page.getByRole("link", { name: "Computers", exact: true }).click()
+    await page.getByRole("link", { name: "Machines", exact: true }).click()
     await requested
     await expect.poll(() => observed !== undefined).toBe(true)
     const card = page.locator('[data-slot="card"]').filter({ has: page.getByText(hostname, { exact: true }) })
@@ -1537,7 +1537,7 @@ test("real machine status, removal and creation retire an older list response", 
     await expect.poll(() => proxy.frames.some(frame => frame.type === "community:machine.removed" && frame.machineId === first.machineId)).toBe(true)
     const second = await activateRealMachine(page, caseResources)
     await expect.poll(() => proxy.frames.some(frame => frame.type === "community:machine.created" && (frame.machine as { id?: string } | undefined)?.id === second.machineId)).toBe(true)
-    await page.getByRole("link", { name: "Computers", exact: true }).click()
+    await page.getByRole("link", { name: "Machines", exact: true }).click()
     await expect(page.getByText(second.hostname, { exact: true })).toBeVisible()
     const current = await confirmCommunityFixtureApiResponse(page.request.get("/api/community/machines?view=list", { headers: CURRENT_COMMUNITY_FIXTURE_HEADERS }))
     expect(current.status()).toBe(200)
@@ -1546,7 +1546,7 @@ test("real machine status, removal and creation retire an older list response", 
     await held.close()
     await expect(page.getByText(second.hostname, { exact: true })).toHaveCount(1)
     await expect(page.getByText(first.hostname, { exact: true })).toHaveCount(0)
-    await expect(page.getByRole("heading", { name: "No computers yet", exact: true })).toHaveCount(0)
+    await expect(page.getByRole("heading", { name: "No machines yet", exact: true })).toHaveCount(0)
     await testInfo.attach("real-machine-ws-before-old-list", { body: JSON.stringify({ originalIds: original.machines.map(machine => machine.id), currentIds: [second.machineId], originalRequestAborted: held.aborted(), heartbeatAcks: connection.heartbeatAcks(), events: proxy.frames.filter(frame => frame.type.startsWith("community:machine.")).map(frame => ({ type: frame.type, machineId: frame.machineId ?? (frame.machine as { id?: string } | undefined)?.id, status: frame.status ?? (frame.machine as { status?: string } | undefined)?.status, daemonVersion: (frame.machine as { daemonVersion?: string } | undefined)?.daemonVersion })) }), contentType: "application/json" })
   } finally { await held.close() }
 })

@@ -23,9 +23,9 @@ export function MachineRefreshDialog({ machine, onOpenChange, onConfirm }: {
     <AlertDialog open={Boolean(machine)} onOpenChange={onOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Restart &amp; reload {machine ? machineName(machine) : "computer"}?</AlertDialogTitle>
+          <AlertDialogTitle>Restart &amp; reload {machine ? machineName(machine) : "machine"}?</AlertDialogTitle>
           <AlertDialogDescription>
-            Restarts Alook on this computer so it picks up newly installed AI agents or sign-in changes. Active bots will pause briefly and reconnect automatically.
+            Restarts the connector on this machine so it picks up newly installed AI agents or sign-in changes. Active bots will pause briefly and reconnect automatically.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

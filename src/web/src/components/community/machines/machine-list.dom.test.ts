@@ -240,7 +240,7 @@ describe("machine daemon update UI", () => {
     const view = render(React.createElement(Scenario))
     act(() => navigation.pushImmediate("/c/me/machines?keep=1"))
     const oldIntent = navigation.captureIntent()
-    fireEvent.click(view.getByRole("button", {name: "Connect a computer"}))
+    fireEvent.click(view.getByRole("button", {name: "Connect a machine"}))
     fireEvent.click(view.getByRole("button", {name: "View plan"}))
     expect(navigation.pendingHref).toBe("/c/me/machines?keep=1&settings=billing")
     expect(oldIntent()).toBe(false)
@@ -352,7 +352,7 @@ describe("machine daemon update UI", () => {
   it("shows Retry when the list is unknown rather than claiming no machines exist", () => {
     mocks.machinesError.current = true
     const view = render(React.createElement(MachineList))
-    expect(view.container.textContent).not.toContain("No computers yet")
+    expect(view.container.textContent).not.toContain("No machines yet")
     fireEvent.click(view.getByRole("button", { name: "Retry" }))
     expect(mocks.retryMachines).toHaveBeenCalledOnce()
   })
@@ -361,7 +361,7 @@ describe("machine daemon update UI", () => {
     mocks.machines.current = [machine({ status: "offline" })]
     mocks.capacity.current = { plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 1, ownedCount: 1, onlineCount: 0 }
     const view = render(React.createElement(MachineList))
-    fireEvent.click(view.getByRole("button", { name: "Connect a computer" }))
+    fireEvent.click(view.getByRole("button", { name: "Connect a machine" }))
     expect(await view.findByText("Machine limit reached")).toBeInTheDocument()
     expect(view.queryByTestId("test-pair-sheet")).not.toBeInTheDocument()
     expect(mocks.apiFetch).not.toHaveBeenCalled()
@@ -373,7 +373,7 @@ describe("machine daemon update UI", () => {
   it("waits for the initial allowance before the Connect action becomes available", () => {
     mocks.capacityPending.current = true
     const view = render(React.createElement(MachineList))
-    const action = view.getByRole("button", { name: "Connect a computer" })
+    const action = view.getByRole("button", { name: "Connect a machine" })
     expect(action).toBeDisabled()
     fireEvent.click(action)
     expect(mocks.toastError).not.toHaveBeenCalled()
@@ -388,7 +388,7 @@ describe("machine daemon update UI", () => {
   it("opens pairing when there is room", () => {
     mocks.machines.current = []
     const view = render(React.createElement(MachineList))
-    fireEvent.click(view.getByRole("button", { name: "Connect a computer" }))
+    fireEvent.click(view.getByRole("button", { name: "Connect a machine" }))
     expect(view.getByTestId("test-pair-sheet")).toBeInTheDocument()
     expect(view.queryByText("Machine limit reached")).not.toBeInTheDocument()
   })
@@ -399,7 +399,7 @@ describe("machine daemon update UI", () => {
       return { machines: mocks.machines.current, machineCapacity: mocks.capacity.current }
     })
     const view = render(React.createElement(MachineList))
-    fireEvent.click(view.getByRole("button", { name: "Connect a computer" }))
+    fireEvent.click(view.getByRole("button", { name: "Connect a machine" }))
     fireEvent.click(view.getByText("Simulate server limit"))
     expect(await view.findByText(/Your plan allows 5 machines/)).toBeInTheDocument()
     expect(mocks.query).toHaveBeenCalledOnce()
@@ -409,7 +409,7 @@ describe("machine daemon update UI", () => {
   it("keeps a failed allowance refresh out of the limit dialog", async () => {
     mocks.query.mockRejectedValue(new Error("unavailable"))
     const view = render(React.createElement(MachineList))
-    fireEvent.click(view.getByRole("button", { name: "Connect a computer" }))
+    fireEvent.click(view.getByRole("button", { name: "Connect a machine" }))
     fireEvent.click(view.getByText("Simulate server limit"))
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Couldn’t refresh your machine allowance. Refresh and try again."))
     expect(view.queryByText("Machine limit reached")).not.toBeInTheDocument()
@@ -560,7 +560,7 @@ describe("machine daemon update UI", () => {
     if (outcome === "retired") view.unmount()
     await act(async () => { if (outcome === "error") fail(new Error("Machine is offline")); else finish({ dispatched: true }) })
     if (outcome === "success") {
-      await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledExactlyOnceWith("Update requested — this computer will restart and reconnect"))
+      await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledExactlyOnceWith("Update requested — the machine will restart and reconnect"))
       expect(mocks.toastError).not.toHaveBeenCalled()
     } else if (outcome === "error") {
       await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith("Machine is offline"))

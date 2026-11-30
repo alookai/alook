@@ -71,7 +71,7 @@ export function ReasoningEffortField({
     && daemonVersion !== undefined
     && !releaseVersionGte(daemonVersion, REASONING_CATALOG_MIN_DAEMON_VERSION)
   const help = needsCatalogUpgrade
-    ? "Update Alook on this computer in Computers to adjust reasoning effort."
+    ? "Update the connector in Machines to adjust reasoning effort."
     : unavailable
       ? "Not adjustable for this AI agent and model."
       : value === null

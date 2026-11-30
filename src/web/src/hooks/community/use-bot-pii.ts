@@ -55,7 +55,7 @@ export function useBotPii(botId: string, machineId: string, online: boolean) {
         else if (current.status !== "pending") complete(current.status === "complete")
       })
       const timer = setTimeout(() => fail(operation.action === "preview"
-        ? "The test timed out. Run it again when your computer is online."
+        ? "The test timed out. Run it again when your machine is online."
         : operation.action === "list"
         ? "Could not load filters. Reload to try again."
         : "Could not confirm the change. Reload filters before making another change."), 45_000)
@@ -64,8 +64,8 @@ export function useBotPii(botId: string, machineId: string, online: boolean) {
         method: "POST", body: JSON.stringify({ requestId, operation }), signal: assert.signal, assertActive: assert,
       }).catch((error: unknown) => {
         const code = error instanceof Error ? error.message : ""
-        fail(code === "UPGRADE_REQUIRED" ? "Update Alook on this computer to manage privacy filters."
-          : code === "MACHINE_OFFLINE" ? "This computer is offline. Reconnect and reload filters."
+        fail(code === "UPGRADE_REQUIRED" ? "Update the connector on this machine to manage privacy filters."
+          : code === "MACHINE_OFFLINE" ? "This machine is offline. Reconnect and reload filters."
           : operation.action === "preview" ? "Could not run the test. Try again."
           : operation.action === "list" ? "Could not load filters. Reload to try again."
           : "Could not confirm the change. Reload filters before making another change.")

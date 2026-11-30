@@ -1031,7 +1031,7 @@ function MarkedTab({ marked, loading, error, retrying, onRetry, onOpenMarked, on
                 userId={peer?.userId ?? mk.channelId} discriminator={peer?.discriminator}
                 showJumpCue={Boolean(open)} />}
         </button>}
-        actions={onUnmark && <InboxIconAction aria-label="Remove from Saved" title="Remove from Saved"
+        actions={onUnmark && <InboxIconAction aria-label="Unmark" title="Unmark"
           data-testid={tid.inboxUnmark(mk.m.id)}
           className="-me-1.5 text-muted-foreground hover:text-foreground sm:-me-1"
           onClick={() => onUnmark(mk.m.id)}>
@@ -1048,7 +1048,7 @@ function MarkedTab({ marked, loading, error, retrying, onRetry, onOpenMarked, on
     <InboxScrollBody tab="marked" viewportRef={viewportRef} getScrollOffset={getScrollOffset} onScrollOffsetChange={onScrollOffsetChange}>
       {loading && marked.length === 0 && <InboxRowsSkeleton />}
       {error && marked.length === 0 && <AttentionLoadError onRetry={onRetry} retrying={retrying} />}
-      {!loading && !error && marked.length === 0 && <EmptyState icon={Bookmark} label="No saved messages" description="Save important messages from any chat to find them here later." />}
+      {!loading && !error && marked.length === 0 && <EmptyState icon={Bookmark} label="No marked messages" description="Mark important messages from any chat to find them here later." />}
       {marked.length > 0 && (
         markedVirtualized ? (
           <div ref={markedVirtualizer.containerRef} className="relative w-full" style={{ height: markedVirtualizer.getTotalSize() }}>
@@ -1263,7 +1263,7 @@ export const InboxPopover = memo(function InboxPopover({
             )}
           </span>
         </TabsTrigger>
-        <TabsTrigger value="marked">Saved</TabsTrigger>
+        <TabsTrigger value="marked">Marked</TabsTrigger>
       </TabsList>
       <TabsContent value="unreads" className="min-h-0 flex-1 pt-3">
         <UnreadsTab

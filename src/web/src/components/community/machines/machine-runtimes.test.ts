@@ -134,7 +134,7 @@ describe("MachineRuntimes", () => {
     expect(children[2].props.runtimes.map((r: { id: string }) => r.id)).toEqual(["codex-cli", "pi"])
   })
 
-  it("unhealthy without lastError falls back to a generic 'Unavailable — check daemon logs' tooltip", () => {
+  it("unhealthy without lastError falls back to a generic 'Unavailable — check connector logs' tooltip", () => {
     const tree = MachineRuntimes({
       runtimes: [{ id: "codex-cli", status: "unhealthy" as const }],
     })
@@ -142,7 +142,7 @@ describe("MachineRuntimes", () => {
     const rendered = renderChip(chips[0])
     const tooltipChildren = Children.toArray(rendered.props.children) as any[]
     expect(String(tooltipChildren[1].props.children)).toBe(
-      "Unavailable — check daemon logs"
+      "Unavailable — check connector logs"
     )
   })
 })
