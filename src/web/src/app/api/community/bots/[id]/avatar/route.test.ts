@@ -223,10 +223,28 @@ describe("GET /api/community/bots/[id]/avatar", () => {
       headers: { "if-none-match": '"etag-1"' },
     })
     const res = await GET(req, ctx("b1"))
+    expect(mediaGet).toHaveBeenCalledWith("bot-avatar/b1", { onlyIf: expect.any(Headers) })
+    expect((mediaGet.mock.calls[0]?.[1] as { onlyIf: Headers }).onlyIf.get("if-none-match")).toBe('"etag-1"')
     expect(res.status).toBe(304)
     expect(res.headers.get("Vary")).toBe("Authorization")
     expect(res.headers.get("ETag")).toBe('"etag-1"')
     expect(res.headers.get("Cache-Control")).toBe("private, max-age=0, stale-while-revalidate=31536000")
+  })
+
+  it("returns 304 when R2 conditional get returns metadata without body", async () => {
+    mediaGet.mockResolvedValueOnce({
+      httpMetadata: { contentType: "image/webp" },
+      httpEtag: '"etag-1"',
+    })
+    const req = new NextRequest("http://localhost/api/community/bots/b1/avatar", {
+      method: "GET",
+      headers: { "if-none-match": '"etag-1"' },
+    })
+    const res = await GET(req, ctx("b1"))
+    expect(mediaGet).toHaveBeenCalledWith("bot-avatar/b1", { onlyIf: expect.any(Headers) })
+    expect((mediaGet.mock.calls[0]?.[1] as { onlyIf: Headers }).onlyIf.get("if-none-match")).toBe('"etag-1"')
+    expect(res.status).toBe(304)
+    expect(res.headers.get("ETag")).toBe('"etag-1"')
   })
 })
 

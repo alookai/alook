@@ -250,6 +250,30 @@ describe("withAuth middleware", () => {
     expect(res.status).toBe(200);
     expect(body.ctx.params).toEqual({ id: "x" });
   });
+
+  it("allows Better Auth cookieCache on community media GET/HEAD while disabling it on non-media community routes", async () => {
+    mockGetSession.mockResolvedValue({
+      headers: new Headers(),
+      response: { user: { id: "user-1", email: "user@example.com" } },
+    });
+
+    for (const [method, path, expectedDisable] of [
+      ["GET", "/api/community/users/u1/avatar?v=1", false],
+      ["HEAD", "/api/community/bots/b1/avatar?v=2", false],
+      ["GET", "/api/community/servers/s1/icon?v=k", false],
+      ["GET", "/api/community/channels/c1/attachments/a1/thumbnail", false],
+      ["POST", "/api/community/bots/b1/avatar", true],
+      ["GET", "/api/community/users/me/profile", true],
+    ] as const) {
+      mockGetSession.mockClear();
+      const headers: Record<string, string> = { Cookie: "better-auth.session_token=live" };
+      if (expectedDisable) headers[COMMUNITY_CONTRACT_HEADER] = String(BUSINESS_SCHEMA_VERSION);
+      await wrapped(new NextRequest(`http://localhost${path}`, { method, headers }));
+      expect(mockGetSession).toHaveBeenCalledWith(expect.objectContaining({
+        query: { disableCookieCache: expectedDisable },
+      }));
+    }
+  });
 });
 
 describe("optionalAuthPolicy middleware", () => {

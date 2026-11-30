@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
-import { protectCommunityJsonResponse, rejectUnknownCommunityContract } from "./response-cache"
+import { isCommunityMediaReadRequest, protectCommunityJsonResponse, rejectUnknownCommunityContract } from "./response-cache"
 
 describe("protected community JSON policy", () => {
   it.each([200, 400, 401, 403, 404, 409, 429, 500, 503])("protects status %s and preserves cookies and vary", async (status) => {
@@ -23,5 +23,24 @@ describe("protected community JSON policy", () => {
     expect(rejectUnknownCommunityContract(new Request("https://alook.test/api/community/pages/page_1/cover?sourceMessageId=m1"))).toBeNull()
     expect(rejectUnknownCommunityContract(new Request("https://alook.test/api/community/pages/page_1/cover", { method: "PUT" }))?.status).toBe(400)
     expect(rejectUnknownCommunityContract(new Request("https://alook.test/api/calendar", { headers: { [COMMUNITY_CONTRACT_HEADER]: "4" } }))).toBeNull()
+  })
+
+  it("classifies read-only community media GET/HEAD requests separately from JSON and mutations", () => {
+    for (const method of ["GET", "HEAD"]) {
+      for (const path of [
+        "/api/community/users/u1/avatar",
+        "/api/community/bots/b1/avatar?v=2",
+        "/api/community/servers/s1/icon?v=key",
+        "/api/community/share-image/avatar/u1",
+        "/api/community/pages/p1/cover",
+        "/api/community/channels/c1/attachments/a1",
+        "/api/community/channels/c1/attachments/a1/thumbnail",
+      ]) {
+        expect(isCommunityMediaReadRequest(new Request(`https://alook.test${path}`, { method })), `${method} ${path}`).toBe(true)
+      }
+    }
+    expect(isCommunityMediaReadRequest(new Request("https://alook.test/api/community/users/u1/avatar", { method: "POST" }))).toBe(false)
+    expect(isCommunityMediaReadRequest(new Request("https://alook.test/api/community/users/me/profile"))).toBe(false)
+    expect(isCommunityMediaReadRequest(new Request("https://alook.test/api/users/u1/avatar"))).toBe(false)
   })
 })

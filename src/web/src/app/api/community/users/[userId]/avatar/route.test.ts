@@ -166,10 +166,28 @@ describe("GET /api/community/users/[userId]/avatar", () => {
       headers: { "if-none-match": '"etag-1"' },
     })
     const res = await GET(req, ctx("u1"))
+    expect(mediaGet).toHaveBeenCalledWith("user-avatar/u1", { onlyIf: expect.any(Headers) })
+    expect((mediaGet.mock.calls[0]?.[1] as { onlyIf: Headers }).onlyIf.get("if-none-match")).toBe('"etag-1"')
     expect(res.status).toBe(304)
     expect(res.headers.get("Vary")).toBe("Authorization")
     expect(res.headers.get("ETag")).toBe('"etag-1"')
     expect(res.headers.get("Cache-Control")).toBe("private, max-age=0, stale-while-revalidate=31536000")
+  })
+
+  it("returns 304 when R2 conditional get returns metadata without body", async () => {
+    mediaGet.mockResolvedValueOnce({
+      httpMetadata: { contentType: "image/webp" },
+      httpEtag: '"etag-1"',
+    })
+    const req = new NextRequest("http://localhost/api/community/users/u1/avatar", {
+      method: "GET",
+      headers: { "if-none-match": 'W/"etag-1"' },
+    })
+    const res = await GET(req, ctx("u1"))
+    expect(mediaGet).toHaveBeenCalledWith("user-avatar/u1", { onlyIf: expect.any(Headers) })
+    expect((mediaGet.mock.calls[0]?.[1] as { onlyIf: Headers }).onlyIf.get("if-none-match")).toBe('W/"etag-1"')
+    expect(res.status).toBe(304)
+    expect(res.headers.get("ETag")).toBe('"etag-1"')
   })
 
   it("returns 200 with the full body when If-None-Match is stale", async () => {
@@ -178,6 +196,8 @@ describe("GET /api/community/users/[userId]/avatar", () => {
       headers: { "if-none-match": '"stale-etag"' },
     })
     const res = await GET(req, ctx("u1"))
+    expect(mediaGet).toHaveBeenCalledWith("user-avatar/u1", { onlyIf: expect.any(Headers) })
+    expect((mediaGet.mock.calls[0]?.[1] as { onlyIf: Headers }).onlyIf.get("if-none-match")).toBe('"stale-etag"')
     expect(res.status).toBe(200)
     expect(res.headers.get("Vary")).toBe("Authorization")
   })

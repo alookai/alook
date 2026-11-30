@@ -6,7 +6,7 @@ import { getCloudflareContext } from "@opennextjs/cloudflare"
 import { COMMUNITY_BOT_ACTOR_HEADER, queries } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { getAuth } from "@/lib/auth"
-import { protectCommunityJsonResponse, rejectUnknownCommunityContract, varyPrivateResponseByCredentials } from "./response-cache"
+import { isCommunityMediaReadRequest, protectCommunityJsonResponse, rejectUnknownCommunityContract, varyPrivateResponseByCredentials } from "./response-cache"
 
 export interface AuthContext {
   env: Env
@@ -78,7 +78,9 @@ async function resolveSession(
     try {
       sessionResult = await auth.api.getSession({
         headers: req.headers,
-        query: { disableCookieCache: new URL(req.url).pathname.startsWith("/api/community/") },
+        query: {
+          disableCookieCache: new URL(req.url).pathname.startsWith("/api/community/") && !isCommunityMediaReadRequest(req),
+        },
         returnHeaders: true,
       }) as { headers: Headers; response: Awaited<ReturnType<typeof auth.api.getSession>> }
       lastErr = undefined

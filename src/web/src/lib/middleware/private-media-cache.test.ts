@@ -45,11 +45,12 @@ beforeEach(() => {
 })
 
 describe("selected private media response policy", () => {
-  it.each([200, 206, 304])("preserves status %s, streaming body, validators and existing framework Vary", async (status) => {
+  it.each([200, 206, 304])("preserves status %s, streaming body, validators and existing framework Vary while stripping Set-Cookie", async (status) => {
     const original = media(status, {
       Vary: "Accept-Encoding, cOoKiE, RSC, Next-Router-State-Tree, Authorization",
       ...(status === 206 ? { "Content-Range": "bytes 0-10/100", "Accept-Ranges": "bytes" } : {}),
     })
+    original.headers.append("Set-Cookie", "better-auth.session_data=refresh; Path=/; HttpOnly")
     const result = await withPrivateMediaCache(async () => original)(request())
     expect(result.status).toBe(status)
     expect(result.body).toBe(original.body)
@@ -57,16 +58,25 @@ describe("selected private media response policy", () => {
     expect(result.headers.get("Cache-Control")).toBe(IMMUTABLE)
     expect(result.headers.get("ETag")).toBe('"media-v1"')
     expect(result.headers.get("Vary")).toBe("Accept-Encoding, RSC, Next-Router-State-Tree, Authorization")
+    expect(result.headers.get("Set-Cookie")).toBeNull()
     if (status === 206) expect(result.headers.get("Content-Range")).toBe("bytes 0-10/100")
   })
 
   it.each(["*", "Accept-Encoding, *", "Cookie, *"])("preserves wildcard Vary %s", async (vary) => {
     const original = media(200, { Vary: vary })
     expect(await withPrivateMediaCache(async () => original)(request())).toBe(original)
+    const withCookie = media(200, { Vary: vary, "Set-Cookie": "better-auth.session_data=refresh; Path=/" })
+    const stripped = await withPrivateMediaCache(async () => withCookie)(request())
+    expect(stripped.headers.get("Vary")).toBe(vary)
+    expect(stripped.headers.get("Set-Cookie")).toBeNull()
   })
 
-  it("preserves an explicit no-store success policy", async () => {
-    const original = media(200, { "Cache-Control": "private, no-store", Vary: "Cookie, Authorization" })
+  it("preserves an explicit no-store success policy and its Set-Cookie", async () => {
+    const original = media(200, {
+      "Cache-Control": "private, no-store",
+      Vary: "Cookie, Authorization",
+      "Set-Cookie": "better-auth.session_data=refresh; Path=/",
+    })
     expect(await withPrivateMediaCache(async () => original)(request())).toBe(original)
   })
 
@@ -105,7 +115,7 @@ describe("real authentication wrappers inside media policy", () => {
       expect(result.status).toBe(status)
       expect(result.headers.get("Vary")).toBe("Accept-Encoding, Authorization, X-Alook-Bot-Id")
       expect(result.headers.get("Cache-Control")).toBe(IMMUTABLE)
-      expect(result.headers.get("Set-Cookie")).toContain("better-auth.session_data=fixture-refresh")
+      expect(result.headers.get("Set-Cookie")).toBeNull()
       expect(handler.mock.lastCall?.[1]).toMatchObject({ userId: viewer, params: { id: "fixed" } })
     }
     expect(mocks.getSession).toHaveBeenCalledTimes(3)

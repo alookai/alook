@@ -160,11 +160,26 @@ describe("GET /api/community/servers/[id]/icon", () => {
 
   it("returns a private 304 for the current unchanged object", async () => {
     const res = await GET(getReq("server-icon/s1/abc", { "If-None-Match": '"icon-abc"' }), ctx())
+    expect(mediaGet).toHaveBeenCalledWith("server-icon/s1/abc", { onlyIf: expect.any(Headers) })
+    expect((mediaGet.mock.calls[0]?.[1] as { onlyIf: Headers }).onlyIf.get("if-none-match")).toBe('"icon-abc"')
     expect(res.status).toBe(304)
     expect(res.headers.get("Vary")).toBe("Authorization")
     expect(res.headers.get("ETag")).toBe('"icon-abc"')
     expect(res.headers.get("Cache-Control")).toBe("private, max-age=31536000, immutable")
     expect(await res.text()).toBe("")
+  })
+
+  it("returns 304 when R2 conditional get returns metadata without body", async () => {
+    mediaGet.mockResolvedValueOnce({
+      httpMetadata: { contentType: "image/webp" },
+      httpEtag: '"icon-abc"',
+    })
+    const res = await GET(getReq("server-icon/s1/abc", { "If-None-Match": '"icon-abc"' }), ctx())
+    expect(mediaGet).toHaveBeenCalledWith("server-icon/s1/abc", { onlyIf: expect.any(Headers) })
+    expect((mediaGet.mock.calls[0]?.[1] as { onlyIf: Headers }).onlyIf.get("if-none-match")).toBe('"icon-abc"')
+    expect(res.status).toBe(304)
+    expect(res.headers.get("ETag")).toBe('"icon-abc"')
+    expect(res.headers.get("Cache-Control")).toBe("private, max-age=31536000, immutable")
   })
 
   it("returns 200 for any authed user (no membership check)", async () => {

@@ -5,6 +5,7 @@ import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { withPrivateMediaCache } from "@/lib/middleware/private-media-cache"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
+import { getConditionalMediaResponse } from "@/lib/community/r2-conditional-media"
 import { handleBotAvatarUpload } from "@/lib/community/upload"
 import {
   ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
@@ -60,19 +61,10 @@ export const GET = withPrivateMediaCache(withAuth(humanAuthPolicy, async (req: N
     })
   }
 
-  const obj = await ctx.env.COMMUNITY_MEDIA.get(key)
-  if (!obj) return writeError("not found", 404)
-  const etag = obj.httpEtag
-  if (etag && req.headers.get("if-none-match") === etag) {
-    return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": cacheControl } })
-  }
-  return new Response(obj.body, {
-    headers: {
-      "Content-Type": obj.httpMetadata?.contentType ?? "image/png",
-      "Cache-Control": cacheControl,
-      ...(etag ? { ETag: etag } : {}),
-    },
+  const response = await getConditionalMediaResponse(ctx.env.COMMUNITY_MEDIA, key, req, {
+    cacheControl,
   })
+  return response ?? writeError("not found", 404)
 }))
 
 export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {

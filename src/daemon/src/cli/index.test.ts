@@ -33,7 +33,7 @@ vi.mock("./daemonRefresh.js", async (importOriginal) => ({
 }));
 import { main, setApiForTesting, setLocalPageCoverCapturerForTesting, decodeTextEscapes, type CliInputStream } from "./index";
 import type { ServerApi } from "../server/contract";
-import { MAX_SERVER_ICON_SIZE_BYTES } from "@alook/shared/constants/community";
+import { MAX_ICON_SOURCE_FILE_SIZE_BYTES } from "@alook/shared/constants/community";
 import { MESSAGE_SEND_STDIN_POLICY } from "../drivers/systemPrompt";
 
 /** Capture exactly the JSON object the CLI prints to stdout. */
@@ -2069,9 +2069,13 @@ describe("setting profile", () => {
     const fs = await import("fs");
     const os = await import("os");
     const path = await import("path");
+    const { default: sharp } = await import("sharp");
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "profile-"));
     const file = path.join(dir, "avatar.webp");
-    fs.writeFileSync(file, new Uint8Array([1, 2, 3]));
+    fs.writeFileSync(
+      file,
+      await sharp({ create: { width: 64, height: 64, channels: 3, background: "#123456" } }).webp().toBuffer(),
+    );
     const updateProfile = vi.fn(async () => ({
       updated: ["avatar" as const],
       avatarUrl: "/api/community/bots/agent_test/avatar",
@@ -2094,9 +2098,13 @@ describe("setting profile", () => {
     const fs = await import("fs");
     const os = await import("os");
     const path = await import("path");
+    const { default: sharp } = await import("sharp");
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "profile-"));
     const file = path.join(dir, "avatar.png");
-    fs.writeFileSync(file, new Uint8Array([1, 2, 3]));
+    fs.writeFileSync(
+      file,
+      await sharp({ create: { width: 512, height: 512, channels: 3, background: "#654321" } }).png().toBuffer(),
+    );
     const updateProfile = vi.fn(async () => ({
       updated: ["avatar" as const, "bio" as const],
       avatarUrl: "/api/community/bots/agent_test/avatar",
@@ -2114,8 +2122,12 @@ describe("setting profile", () => {
     });
     expect(updateProfile).toHaveBeenCalledWith({
       bio: "infra",
-      avatar: expect.objectContaining({ filename: "avatar.png", contentType: "image/png" }),
+      avatar: expect.objectContaining({ filename: "avatar.webp", contentType: "image/webp" }),
     });
+    const uploaded = updateProfile.mock.calls[0]![0].avatar.data as Uint8Array;
+    const meta = await sharp(uploaded).metadata();
+    expect(meta.width).toBe(256);
+    expect(meta.height).toBe(256);
   });
 
   it("rejects an unsupported avatar before calling ServerApi", async () => {
@@ -2150,7 +2162,7 @@ describe("setting profile", () => {
     const path = await import("path");
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "profile-"));
     const file = path.join(dir, "avatar.png");
-    fs.writeFileSync(file, new Uint8Array(MAX_SERVER_ICON_SIZE_BYTES + 1));
+    fs.writeFileSync(file, new Uint8Array(MAX_ICON_SOURCE_FILE_SIZE_BYTES + 1));
     const updateProfile = vi.fn();
     setApiForTesting(stubApi({ updateProfile }));
     await main(["setting", "profile", "--set-avatar", file]);
