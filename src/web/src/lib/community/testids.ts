@@ -252,6 +252,12 @@ export const tid = {
     `community-bot-usage-dialog-day-${botId}-${day}`,
   botUsageDialogSummary: (botId: string) => `community-bot-usage-dialog-summary-${botId}`,
   botUsageDay: (botId: string, day: string) => `community-bot-usage-day-${botId}-${day}`,
+  botUsageOverview: "community-bot-usage-overview",
+  botUsageOverviewPeriod: (days: number) => `community-bot-usage-overview-period-${days}`,
+  botUsageOverviewDay: (day: string) => `community-bot-usage-overview-day-${day}`,
+  botUsageOverviewSummary: "community-bot-usage-overview-summary",
+  machineTokenUsage: (machineId: string) => `community-machine-token-usage-${machineId}`,
+  machineTokenUsageDetail: (machineId: string) => `community-machine-token-usage-detail-${machineId}`,
   machineQuota: (machineId: string) => `community-machine-quota-${machineId}`,
   machineQuotaDetail: (machineId: string) => `community-machine-quota-detail-${machineId}`,
 

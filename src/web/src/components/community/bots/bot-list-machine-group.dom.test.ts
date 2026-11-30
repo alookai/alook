@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   provider: vi.fn(),
   quota: vi.fn(),
   usage: vi.fn(),
+  machineUsage: vi.fn(),
 }))
 
 vi.mock("@/components/icons/lucide", () => ({
@@ -37,6 +38,10 @@ vi.mock("./bot-token-usage-chart", () => ({
   BotTokenUsageHeatmap: (props: unknown) => {
     mocks.usage(props)
     return React.createElement("usage-heatmap", props as Record<string, unknown>)
+  },
+  MachineTokenUsageSummary: (props: unknown) => {
+    mocks.machineUsage(props)
+    return React.createElement("machine-token-usage", props as Record<string, unknown>)
   },
 }))
 vi.mock("./bot-quota-summary", () => ({
@@ -282,15 +287,28 @@ describe("renderBotMachineGroup", () => {
     ))
     expect(mocks.usage).toHaveBeenNthCalledWith(1, {
       botId: "smaller",
+      botName: "Blake",
       usage,
+      windowDays: undefined,
       className: "self-center",
     })
     expect(mocks.usage).toHaveBeenNthCalledWith(2, {
       botId: "larger",
+      botName: "Blake",
       usage: largerUsage,
+      windowDays: undefined,
       className: "self-center",
     })
     expect(renderer.container.querySelectorAll("usage-heatmap")).toHaveLength(2)
+    expect(mocks.machineUsage).toHaveBeenCalledWith({
+      machineId: "mac1",
+      machineName: "My Mac",
+      bots: [
+        expect.objectContaining({ id: "smaller", usage }),
+        expect.objectContaining({ id: "larger", usage: largerUsage }),
+      ],
+      windowDays: 30,
+    })
     expect(mocks.quota).toHaveBeenCalledTimes(1)
     expect(mocks.quota).toHaveBeenCalledWith({
       machineId: "mac1",

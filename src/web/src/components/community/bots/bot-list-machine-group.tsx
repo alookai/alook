@@ -10,6 +10,7 @@ import {
 import { tid } from "@/lib/community/testids"
 import { BotCardView } from "./bot-card-view"
 import { MachineQuotaSummary } from "./bot-quota-summary"
+import { MachineTokenUsageSummary } from "./bot-token-usage-chart"
 import type { BotListController, BotMachineGroup } from "./bot-list-types"
 
 export function renderBotMachineGroup(
@@ -70,8 +71,14 @@ export function renderBotMachineGroup(
             Restart all
           </Button>
         </div>
-        <div className="pl-5">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pl-5">
           <MachineQuotaSummary machineId={machineId} entries={machine?.quota} />
+          <MachineTokenUsageSummary
+            machineId={machineId}
+            machineName={label}
+            bots={bots}
+            windowDays={controller.usageWindowDays ?? 30}
+          />
         </div>
       </div>
       <div className="flex flex-col gap-3" hidden={collapsed}>
@@ -86,6 +93,7 @@ export function renderBotMachineGroup(
               bot={bot}
               online={online === true}
               statusKnown={statusKnown}
+              usageWindowDays={controller.usageWindowDays}
               onClick={() => { void controller.chatWithBot(bot) }}
               statusAction={statusKnown && (!bot.isActive || (!online && machine?.status !== undefined)) && (
                 <Button

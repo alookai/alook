@@ -28,6 +28,7 @@ import { useUiHandlers } from "@/stores/community"
 import { useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
 
 import type { BotListController } from "./bot-list-types"
+import type { UsageWindowDays } from "./bot-token-usage-model"
 
 export function useBotListController(): BotListController {
   const client = useQueryClient()
@@ -96,6 +97,7 @@ export function useBotListController(): BotListController {
   const setConfirmReset = (bot: BotSummary | null) => setResetBotId(bot?.id ?? null)
   const [confirmResetMachine, setConfirmResetMachine] = useAtom(useCreateAtom<string | null>(null))
   const [collapsedMachines, setCollapsedMachines] = useAtom(useCreateAtom<Set<string>>(new Set<string>()))
+  const [usageWindowDays, setUsageWindowDays] = useAtom(useCreateAtom<UsageWindowDays>(30))
   const [helpOpen, setHelpOpen] = useAtom(useCreateAtom(false))
   const pendingBotIds = useMutationState({ filters: { mutationKey: [...communityKeys.bots(), "active-command"], status: "pending" }, select: (mutation) => (mutation.state.variables as { input: { id: string } }).input.id })
   const pendingActiveBotIds = useMemo(() => new Set(pendingBotIds), [pendingBotIds])
@@ -409,6 +411,8 @@ export function useBotListController(): BotListController {
     setConfirmResetMachine,
     collapsedMachines,
     setCollapsedMachines,
+    usageWindowDays,
+    setUsageWindowDays,
     helpOpen,
     setHelpOpen,
     createLabel,

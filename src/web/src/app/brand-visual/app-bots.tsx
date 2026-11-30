@@ -14,7 +14,13 @@ import { ReasoningEffortField } from "@/components/community/bots/reasoning-effo
 import { BotRuntimeFields } from "@/components/community/bots/bot-runtime-fields"
 import { BotMachineField } from "@/components/community/bots/bot-machine-field"
 import { BotActivityModal } from "@/components/community/bots/bot-activity-modal"
-import { BotTokenUsageHeatmap } from "@/components/community/bots/bot-token-usage-chart"
+import {
+  BotTokenUsageHeatmap,
+  BotTokenUsageOverviewCard,
+  MachineTokenUsageSummary,
+} from "@/components/community/bots/bot-token-usage-chart"
+import type { UsageWindowDays } from "@/components/community/bots/bot-token-usage-model"
+import { BotCardView } from "@/components/community/bots/bot-card-view"
 import { BotMembershipsSheet } from "@/components/community/bots/bot-memberships-sheet"
 import { BotWebhooksSheet } from "@/components/community/bots/bot-webhooks-sheet"
 import { BotPiiPanel, BotPiiWorkspace } from "@/components/community/bots/bot-pii-panel"
@@ -513,11 +519,92 @@ function FormFieldSpecimens() {
   )
 }
 
+function TokenUsageOverviewSpecimen() {
+  const [windowDays, setWindowDays] = useState<UsageWindowDays>(30)
+  const evanUsage: BotTokenUsage = {
+    capability: "supported",
+    days: Array.from({ length: 30 }, (_, i) => 29 - i).map((offset) => ({
+      day: dayKey(offset),
+      period: offset === 0 ? "in_progress" as const : "closed" as const,
+      metrics: offset % 7 === 6
+        ? { input: 0, output: 0, cache: 0 }
+        : {
+            input: 85_000 + ((offset * 12_373) % 410_000),
+            output: 18_000 + ((offset * 5_407) % 92_000),
+            cache: 540_000 + ((offset * 41_101) % 3_200_000),
+          },
+    })),
+  }
+  const studioUsage: BotTokenUsage = {
+    capability: "supported",
+    days: Array.from({ length: 30 }, (_, i) => 29 - i).map((offset) => ({
+      day: dayKey(offset),
+      period: offset === 0 ? "in_progress" as const : "closed" as const,
+      metrics: {
+        input: 32_000 + ((offset * 6_113) % 190_000),
+        output: 9_000 + ((offset * 2_207) % 42_000),
+        cache: 220_000 + ((offset * 19_301) % 1_450_000),
+      },
+    })),
+  }
+  const botEvan: BotSummary = {
+    ...BOT,
+    id: "demo-evan",
+    name: "Evan You",
+    runtime: "codex",
+    modelName: "gpt-5.5-codex",
+    usage: evanUsage,
+  }
+  const botClaudette: BotSummary = {
+    ...BOT,
+    id: "demo-claudette",
+    name: "Claudette",
+    machineId: "m-box",
+    runtime: "claude",
+    modelName: "claude-sonnet-5",
+    usage: studioUsage,
+  }
+  const groups = [
+    { machineId: "m-mac", machine: MACHINES[0]!, bots: [BOT, botEvan] },
+    { machineId: "m-box", machine: MACHINES[1]!, bots: [botClaudette] },
+  ]
+  const machineLabel = (id: string) =>
+    id === "m-mac" ? "Gus's MacBook" : "Studio box"
+
+  return (
+    <Specimen label="Token usage (My Bots)" note="Total overview, per-machine rollup, and bot cards">
+      <Pad>
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+          <BotTokenUsageOverviewCard
+            groups={groups}
+            machineName={machineLabel}
+            windowDays={windowDays}
+            onWindowDaysChange={setWindowDays}
+          />
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
+              <MachineQuotaSummary machineId="m-mac" entries={QUOTA} />
+              <MachineTokenUsageSummary
+                machineId="m-mac"
+                machineName="Gus's MacBook"
+                bots={[BOT, botEvan]}
+                windowDays={windowDays}
+              />
+            </div>
+            <BotCardView bot={BOT} online statusKnown usageWindowDays={windowDays} />
+            <BotCardView bot={botEvan} online statusKnown usageWindowDays={windowDays} />
+          </div>
+        </div>
+      </Pad>
+    </Specimen>
+  )
+}
+
 function UsageSpecimens() {
   return (
     <>
-      <Specimen label="Token usage" note="30 days; hover a day. Unsupported renders nothing."><Pad>
-        <BotTokenUsageHeatmap botId={BOT.id} usage={USAGE} />
+      <Specimen label="Token usage (single bot)" note="Compact total + spark bars; click metric or tap on mobile for daily detail"><Pad>
+        <BotTokenUsageHeatmap botId={BOT.id} botName={BOT.name} usage={USAGE} />
       </Pad></Specimen>
       <Specimen label="Machine quota" note="Click for details"><Pad>
         <div style={stack}>
@@ -579,6 +666,7 @@ export function AppBotsSpecimens(_props: { mode: "light" | "dark" }) {
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <div style={grid}><SheetLaunchers /></div>
           <div style={grid}><FormFieldSpecimens /></div>
+          <TokenUsageOverviewSpecimen />
           <div style={grid}><UsageSpecimens /></div>
           <PiiSpecimen />
         </div>

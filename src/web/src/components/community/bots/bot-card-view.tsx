@@ -10,6 +10,7 @@ import { runtimeLabel } from "@/lib/community/runtime-label"
 import type { BotSummary } from "@/lib/community/bots"
 import { PresenceStatus } from "../presence-status"
 import { BotTokenUsageHeatmap } from "./bot-token-usage-chart"
+import type { UsageWindowDays } from "./bot-token-usage-model"
 
 type BotCardData = Pick<BotSummary, "id" | "name" | "image" | "runtime" | "modelName" | "modelObservation" | "lastRefreshContextAt" | "usage">
 
@@ -39,7 +40,7 @@ function shouldActivateCardClick(event: MouseEvent<HTMLDivElement>): boolean {
   return true
 }
 
-export function BotCardView({ bot, online, statusKnown, statusLabel, statusAction, actions, onClick }: {
+export function BotCardView({ bot, online, statusKnown, statusLabel, statusAction, actions, onClick, usageWindowDays }: {
   bot: BotCardData
   online: boolean
   statusKnown: boolean
@@ -47,6 +48,7 @@ export function BotCardView({ bot, online, statusKnown, statusLabel, statusActio
   statusAction?: ReactNode
   actions?: ReactNode
   onClick?: () => void
+  usageWindowDays?: UsageWindowDays
 }) {
   const modelName = bot.modelObservation?.model ?? bot.modelName ?? null
   const modelLabel = formatModelLabel(bot.runtime, modelName)
@@ -125,7 +127,9 @@ export function BotCardView({ bot, online, statusKnown, statusLabel, statusActio
             <div data-bot-card-stop="" className="self-center cursor-default">
               <BotTokenUsageHeatmap
                 botId={bot.id}
+                botName={bot.name}
                 usage={bot.usage}
+                windowDays={usageWindowDays}
                 className="self-center"
               />
             </div>

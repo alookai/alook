@@ -8,6 +8,7 @@ import { CreateTile } from "@/components/community/onboarding-tiles/create-tile"
 import { tid } from "@/lib/community/testids"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
 import { BotActiveSummary } from "./bot-active-summary"
+import { BotTokenUsageOverviewCard } from "./bot-token-usage-chart"
 import { renderBotMachineGroup } from "./bot-list-machine-group"
 import { renderBotListOverlaySlots } from "./bot-list-overlays"
 import type { BotListController, BotListProps } from "./bot-list-types"
@@ -177,6 +178,13 @@ export function renderBotListView(
               </div>
             </div>
           </header>
+
+          <BotTokenUsageOverviewCard
+            groups={controller.groups}
+            machineName={controller.machineName}
+            windowDays={controller.usageWindowDays ?? 30}
+            onWindowDaysChange={(days) => controller.setUsageWindowDays?.(days)}
+          />
 
           <div className="flex flex-col gap-6">
             {controller.groups.map((group) => renderBotMachineGroup(group, controller))}
