@@ -1,5 +1,6 @@
 import { dateKey, formatDateLabel } from "./format-time"
 import type { Msg, RenderMsg } from "./models/message"
+import type { PrivateEventItem } from "./private-events"
 
 function messageDisplayKey(message: Msg, viewerUserId?: string | null): string {
   const nonce = message.clientNonce
@@ -13,10 +14,6 @@ export const MESSAGE_GROUPED_ROW_PADDING_PX = MESSAGE_ROW_VERTICAL_PADDING_PX / 
 const PRIVATE_EVENT_ROW_PADDING_PX = 2
 const PRIVATE_EVENT_FOLD_THRESHOLD = 4
 const PRIVATE_EVENT_VISIBLE_TAIL = 2
-
-function isPrivateEventMessage(message: Pick<Msg, "type" | "systemKind">): boolean {
-  return message.type === "system" && message.systemKind === "private_event"
-}
 
 const renderMsgCache = new WeakMap<Msg, { groupedTrue?: RenderMsg; groupedFalse?: RenderMsg }>()
 
@@ -54,12 +51,16 @@ export type FlatItem = {
   dateLabel?: string
   newDivider?: boolean
 } | {
+  kind: "private_event"
+  key: string
+  event: PrivateEventItem
+  paddingTop?: number
+  paddingBottom?: number
+} | {
   kind: "private_event_fold"
   key: string
   groupId: string
   count: number
-  firstAt?: string
-  lastAt?: string
   expanded: boolean
   paddingTop?: number
   paddingBottom?: number
@@ -103,11 +104,11 @@ export function stabilizeFirstRowGrouping(
   }
 }
 
-type MessageFlatItem = Extract<FlatItem, { kind: "message" }>
+type PrivateEventFlatItem = Extract<FlatItem, { kind: "private_event" }>
 
 function flushPrivateEventRun(
   items: FlatItem[],
-  run: MessageFlatItem[],
+  run: PrivateEventFlatItem[],
   expandedPrivateEventGroups?: ReadonlySet<string>,
 ) {
   if (run.length === 0) return
@@ -116,7 +117,7 @@ function flushPrivateEventRun(
     run.length = 0
     return
   }
-  const groupId = run[0]!.m.id
+  const groupId = run[0]!.event.id
   const hiddenCount = run.length - PRIVATE_EVENT_VISIBLE_TAIL
   const expanded = Boolean(expandedPrivateEventGroups?.has(groupId))
   items.push({
@@ -124,8 +125,6 @@ function flushPrivateEventRun(
     key: `private-event-fold:${groupId}`,
     groupId,
     count: hiddenCount,
-    firstAt: run[0]!.m.createdAt,
-    lastAt: run[hiddenCount - 1]!.m.createdAt,
     expanded,
     paddingTop: run[0]!.paddingTop,
     paddingBottom: PRIVATE_EVENT_ROW_PADDING_PX,
@@ -139,6 +138,44 @@ function flushPrivateEventRun(
   run.length = 0
 }
 
+function parseTimestamp(value: string | undefined): number {
+  if (!value) return NaN
+  return Date.parse(value)
+}
+
+function selectWindowPrivateEvents(
+  messages: readonly Msg[],
+  privateEvents: readonly PrivateEventItem[] | undefined,
+  hasMoreOlder: boolean,
+  hasMoreNewer: boolean,
+): PrivateEventItem[] {
+  if (!privateEvents?.length) return []
+  if (messages.length === 0 && (hasMoreOlder || hasMoreNewer)) return []
+
+  let minMs = -Infinity
+  let maxMs = Infinity
+  if (messages.length > 0) {
+    if (hasMoreOlder) {
+      const firstMs = parseTimestamp(messages[0]?.createdAt)
+      if (Number.isFinite(firstMs)) minMs = firstMs
+    }
+    if (hasMoreNewer) {
+      const lastMs = parseTimestamp(messages[messages.length - 1]?.createdAt)
+      if (Number.isFinite(lastMs)) maxMs = lastMs
+    }
+  }
+
+  return privateEvents
+    .filter((event) => {
+      const ms = parseTimestamp(event.createdAt)
+      return Number.isFinite(ms) && ms >= minMs && ms <= maxMs
+    })
+    .sort((left, right) => {
+      const diff = parseTimestamp(left.createdAt) - parseTimestamp(right.createdAt)
+      return diff !== 0 ? diff : left.id.localeCompare(right.id)
+    })
+}
+
 export function flattenMessageItems(
   messages: Msg[],
   newDividerBefore: string | undefined,
@@ -147,30 +184,77 @@ export function flattenMessageItems(
   showLeading = true,
   viewerUserId?: string | null,
   expandedPrivateEventGroups?: ReadonlySet<string>,
+  privateEvents?: readonly PrivateEventItem[],
+  hasMoreNewer = false,
 ): FlatItem[] {
+  const scopedEvents = selectWindowPrivateEvents(messages, privateEvents, hasMoreOlder, hasMoreNewer)
   const items: FlatItem[] = []
-  const privateEventRun: MessageFlatItem[] = []
-  if (messages.length > 0) items.push({ kind: "leading", key: "rail:leading", ...(!showLeading ? { hidden: true } : {}) })
-  let prev: Msg | null = null
+  const privateEventRun: PrivateEventFlatItem[] = []
+  if (messages.length > 0 || scopedEvents.length > 0) {
+    items.push({ kind: "leading", key: "rail:leading", ...(!showLeading ? { hidden: true } : {}) })
+  }
+
+  let prevChat: Msg | null = null
+  let prevDate = ""
+  let emittedPrivateSincePrevChat = false
   let seenFirstMessage = false
+  let eventIndex = 0
+
+  const pushPrivateEvent = (event: PrivateEventItem) => {
+    const curDate = dateKey(event.createdAt)
+    const showDateDivider = !!(curDate && curDate !== prevDate)
+    const joinsRun = privateEventRun.length > 0 && !showDateDivider
+    if (!joinsRun) {
+      flushPrivateEventRun(items, privateEventRun, expandedPrivateEventGroups)
+    }
+    if (showDateDivider) {
+      items.push({
+        kind: "divider",
+        key: `date:pe:${event.id}`,
+        messageId: `pe:${event.id}`,
+        dateLabel: formatDateLabel(event.createdAt),
+      })
+    }
+    if (joinsRun && privateEventRun.length > 0) {
+      privateEventRun[privateEventRun.length - 1]!.paddingBottom = PRIVATE_EVENT_ROW_PADDING_PX
+    }
+    privateEventRun.push({
+      kind: "private_event",
+      key: `pe:${event.id}`,
+      event,
+      paddingTop: joinsRun
+        ? PRIVATE_EVENT_ROW_PADDING_PX
+        : showDateDivider
+          ? MESSAGE_ROW_VERTICAL_PADDING_PX
+          : MESSAGE_GROUPED_ROW_PADDING_PX,
+      paddingBottom: MESSAGE_GROUPED_ROW_PADDING_PX,
+    })
+    if (curDate) prevDate = curDate
+    emittedPrivateSincePrevChat = true
+  }
+
   for (const m of messages) {
-    const prevDate = prev ? dateKey(prev.createdAt) : ""
+    const msgMs = parseTimestamp(m.createdAt)
+    while (
+      eventIndex < scopedEvents.length
+      && Number.isFinite(msgMs)
+      && parseTimestamp(scopedEvents[eventIndex]!.createdAt) <= msgMs
+    ) {
+      pushPrivateEvent(scopedEvents[eventIndex]!)
+      eventIndex += 1
+    }
+
+    flushPrivateEventRun(items, privateEventRun, expandedPrivateEventGroups)
+
     const curDate = dateKey(m.createdAt)
     const showDateDivider = !!(curDate && curDate !== prevDate)
     const isNewDivider = m.id === newDividerBefore
-    const isPrivateEvent = isPrivateEventMessage(m)
-    const prevIsPrivateEvent = prev ? isPrivateEventMessage(prev) : false
-    const joinsPrivateEventRun = isPrivateEvent && prevIsPrivateEvent && !showDateDivider && !isNewDivider
-    const isPendingWindowFirst = !seenFirstMessage && hasMoreOlder && m.type === "chat" && !m.replyTo && !isNewDivider
-    const elapsed = prev?.createdAt && m.createdAt ? new Date(m.createdAt).getTime() - new Date(prev.createdAt).getTime() : NaN
-    const joinsPrevious = !!(prev && prev.type === "chat" && m.type === "chat" && !prev.replyTo && !m.replyTo
-      && !showDateDivider && !isNewDivider && m.authorId && prev.authorId === m.authorId
+    const isPendingWindowFirst = !seenFirstMessage && hasMoreOlder && m.type === "chat" && !m.replyTo && !isNewDivider && !emittedPrivateSincePrevChat
+    const elapsed = prevChat?.createdAt && m.createdAt ? new Date(m.createdAt).getTime() - new Date(prevChat.createdAt).getTime() : NaN
+    const joinsPrevious = !!(prevChat && !emittedPrivateSincePrevChat && prevChat.type === "chat" && m.type === "chat"
+      && !prevChat.replyTo && !m.replyTo && !showDateDivider && !isNewDivider && m.authorId && prevChat.authorId === m.authorId
       && elapsed >= 0 && elapsed < MESSAGE_GROUP_WINDOW_MS)
     const grouped = isPendingWindowFirst || joinsPrevious
-
-    if (!joinsPrivateEventRun) {
-      flushPrivateEventRun(items, privateEventRun, expandedPrivateEventGroups)
-    }
 
     const previousItem = items.at(-1)
     if (joinsPrevious && previousItem?.kind === "message") previousItem.paddingBottom = MESSAGE_GROUPED_ROW_PADDING_PX
@@ -183,42 +267,31 @@ export function flattenMessageItems(
         ...(isNewDivider ? { newDivider: true } : {}),
       })
     }
-
-    if (isPrivateEvent) {
-      if (joinsPrivateEventRun && privateEventRun.length > 0) {
-        privateEventRun[privateEventRun.length - 1]!.paddingBottom = PRIVATE_EVENT_ROW_PADDING_PX
-      }
-      privateEventRun.push({
-        kind: "message",
-        m: toRenderMsg(m, false),
-        key: messageDisplayKey(m, viewerUserId),
-        paddingTop: joinsPrivateEventRun
-          ? PRIVATE_EVENT_ROW_PADDING_PX
-          : showDateDivider || isNewDivider
-            ? MESSAGE_ROW_VERTICAL_PADDING_PX
-            : MESSAGE_GROUPED_ROW_PADDING_PX,
-        paddingBottom: MESSAGE_GROUPED_ROW_PADDING_PX,
-      })
-    } else {
-      items.push({
-        kind: "message",
-        m: toRenderMsg(m, grouped),
-        key: messageDisplayKey(m, viewerUserId),
-        paddingTop: joinsPrevious ? MESSAGE_GROUPED_ROW_PADDING_PX : MESSAGE_ROW_VERTICAL_PADDING_PX,
-        paddingBottom: MESSAGE_ROW_VERTICAL_PADDING_PX,
-      })
-    }
+    items.push({
+      kind: "message",
+      m: toRenderMsg(m, grouped),
+      key: messageDisplayKey(m, viewerUserId),
+      paddingTop: joinsPrevious ? MESSAGE_GROUPED_ROW_PADDING_PX : MESSAGE_ROW_VERTICAL_PADDING_PX,
+      paddingBottom: MESSAGE_ROW_VERTICAL_PADDING_PX,
+    })
     seenFirstMessage = true
-    prev = m
+    prevChat = m
+    if (curDate) prevDate = curDate
+    emittedPrivateSincePrevChat = false
+  }
+
+  while (eventIndex < scopedEvents.length) {
+    pushPrivateEvent(scopedEvents[eventIndex]!)
+    eventIndex += 1
   }
   flushPrivateEventRun(items, privateEventRun, expandedPrivateEventGroups)
-  if (messages.length > 0 && showNewerLoading) items.push({ kind: "trailing", key: "rail:trailing" })
+
+  if ((messages.length > 0 || scopedEvents.length > 0) && showNewerLoading) {
+    items.push({ kind: "trailing", key: "rail:trailing" })
+  }
   return items
 }
 
 export function computeBelowCount(items: FlatItem[], lastVisibleIndex: number): number {
-  return items
-    .slice(Math.max(0, lastVisibleIndex + 1))
-    .filter((item) => item.kind === "message" && !isPrivateEventMessage(item.m))
-    .length
+  return items.slice(Math.max(0, lastVisibleIndex + 1)).filter((item) => item.kind === "message").length
 }

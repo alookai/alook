@@ -1,12 +1,4 @@
 import { BOT_PRIVATE_INBOX_RESYNC_MAX_PER_BOT } from "./bot-private-inbox"
-import { BOT_WEBHOOK_PROVIDER_META, type BotWebhookProvider } from "./bot-webhook"
-import {
-  buildPrivateEventMessageContent,
-  PRIVATE_EVENT_EMBED_KIND,
-  PRIVATE_EVENT_MESSAGE_TYPE,
-  type PrivateEventEmbed,
-} from "./community-private-event"
-import { WS_EVENTS, type CommunityMessageCreate } from "./community-ws-events"
 import type { HostCommand } from "./community-cli-contract"
 import type { Database } from "./db/index"
 import { withD1Retry } from "./db/resilience"
@@ -22,7 +14,6 @@ import * as communityDm from "./db/queries/community/dm"
 import * as communityFriendship from "./db/queries/community/friendship"
 import * as communityMessage from "./db/queries/community/message"
 import * as communitySchedule from "./db/queries/community/schedule"
-import * as communityUserProfile from "./db/queries/community/user-profile"
 import { resolveModelConfig } from "./community/bot-model"
 import { makeRuntimeConfig } from "./runtime-config"
 import { buildScheduleEventPrompt } from "./schedule"
@@ -52,153 +43,9 @@ export interface BotAuditWakeBroadcastEvent {
 
 export type BroadcastBotAuditEventFn = (event: BotAuditWakeBroadcastEvent) => Promise<void>
 
-export type BroadcastDmPrivateEventFn = (
-  ownerUserId: string,
-  event: CommunityMessageCreate,
-) => Promise<void>
-
 export interface DispatchPrivateInboxOpts {
   notifyScheduleChange?: NotifyScheduleChangeFn
   broadcastBotAuditEvent?: BroadcastBotAuditEventFn
-  broadcastDmPrivateEvent?: BroadcastDmPrivateEventFn
-}
-
-function buildPrivateEventFromWakePayload(payload: WakeTriggerPayload): PrivateEventEmbed | null {
-  if (payload.reason === "webhook") {
-    const providerLabel =
-      payload.provider &&
-      payload.provider !== "generic" &&
-      Object.hasOwn(BOT_WEBHOOK_PROVIDER_META, payload.provider)
-        ? BOT_WEBHOOK_PROVIDER_META[payload.provider as BotWebhookProvider].label
-        : null
-    const triggerName = payload.triggerName.trim() || "Trigger"
-    const showProvider = Boolean(
-      providerLabel && providerLabel.toLowerCase() !== triggerName.toLowerCase(),
-    )
-    const source = (providerLabel ?? triggerName).slice(0, 120)
-    const rawSummary = payload.summary.trim() || payload.eventType.trim() || triggerName
-    const summary = (
-      showProvider && rawSummary.toLowerCase() !== triggerName.toLowerCase()
-        ? `${triggerName} — ${rawSummary}`
-        : rawSummary
-    ).slice(0, 240)
-    return {
-      kind: PRIVATE_EVENT_EMBED_KIND,
-      eventKind: "webhook",
-      source,
-      summary,
-      ...(payload.provider ? { provider: payload.provider.slice(0, 64) } : {}),
-    }
-  }
-  if (payload.reason === "im") {
-    const platformLabel = Object.hasOwn(BOT_WEBHOOK_PROVIDER_META, payload.platform)
-      ? BOT_WEBHOOK_PROVIDER_META[payload.platform as BotWebhookProvider].label
-      : payload.triggerName.trim() || "IM"
-    const sender = payload.senderLabel.trim() || "Unknown sender"
-    const header = payload.chatLabel?.trim()
-      ? `${payload.chatLabel.trim()} · ${sender}`
-      : sender
-    const body = payload.summary.trim()
-    const summary = (body ? `${header} — ${body}` : header).slice(0, 240)
-    return {
-      kind: PRIVATE_EVENT_EMBED_KIND,
-      eventKind: "im",
-      source: platformLabel.slice(0, 120),
-      summary,
-      provider: payload.platform,
-    }
-  }
-  if (payload.reason === "schedule") {
-    const summary = (payload.title.trim() || "Scheduled task").slice(0, 240)
-    return {
-      kind: PRIVATE_EVENT_EMBED_KIND,
-      eventKind: "schedule",
-      source: "Schedule",
-      summary,
-    }
-  }
-  return null
-}
-
-export async function recordPrivateEventInOwnerDm(
-  db: Database,
-  broadcastDmPrivateEvent: BroadcastDmPrivateEventFn | undefined,
-  input: {
-    botId: string
-    ownerUserId: string
-    launchId: string
-    payload: WakeTriggerPayload
-  },
-): Promise<void> {
-  if (!input.ownerUserId || !input.botId || input.ownerUserId === input.botId) return
-  const embed = buildPrivateEventFromWakePayload(input.payload)
-  if (!embed) return
-  try {
-    const dm = await withD1Retry(
-      () => communityDm.createOrGetDM(db, { userId1: input.ownerUserId, userId2: input.botId }),
-      { route: "bot-private-inbox:owner-dm" },
-    )
-    const content = buildPrivateEventMessageContent(embed)
-    const inserted = await withD1Retry(
-      () =>
-        communityMessage.createMessage(db, {
-          authorId: input.botId,
-          authorKind: "bot",
-          channelId: dm.id,
-          type: PRIVATE_EVENT_MESSAGE_TYPE,
-          content,
-          embeds: JSON.stringify([embed]),
-          clientNonce: `private-event:${input.launchId}`,
-          silent: true,
-        }),
-      { route: "bot-private-inbox:owner-dm-message" },
-    )
-    if (!broadcastDmPrivateEvent) return
-    const [botProfile] = await withD1Retry(
-      () => communityUserProfile.getResourceProfiles(db, [input.botId]),
-      { route: "bot-private-inbox:owner-dm-profile" },
-    )
-    if (!botProfile) return
-    const wsEvent: CommunityMessageCreate = {
-      type: WS_EVENTS.MESSAGE_CREATE,
-      channelId: dm.id,
-      message: {
-        id: inserted.id,
-        channelId: dm.id,
-        seq: inserted.seq,
-        authorId: input.botId,
-        createdAt: inserted.createdAt,
-        type: "system",
-        systemKind: "private_event",
-        content: inserted.content,
-        replyToId: null,
-        clientNonce: null,
-        attachments: [],
-        authorName: botProfile.name,
-        authorAvatar: botProfile.avatar,
-        authorAvatarVersion: botProfile.avatarVersion,
-        embeds: [embed],
-      },
-      profiles: [botProfile],
-    }
-    try {
-      await broadcastDmPrivateEvent(input.ownerUserId, wsEvent)
-    } catch (err) {
-      console.warn("private_inbox_dm_event_broadcast_failed", {
-        botId: input.botId,
-        ownerUserId: input.ownerUserId,
-        launchId: input.launchId,
-        err: String(err),
-      })
-    }
-  } catch (err) {
-    console.warn("private_inbox_dm_event_record_failed", {
-      botId: input.botId,
-      ownerUserId: input.ownerUserId,
-      launchId: input.launchId,
-      err: String(err),
-    })
-  }
 }
 
 async function recordPrivateInboxWakeAudit(
@@ -397,12 +244,6 @@ export async function dispatchBotPrivateInboxEvent(
           summary,
         }
     await recordPrivateInboxWakeAudit(db, opts.broadcastBotAuditEvent, {
-      botId: event.botUserId,
-      ownerUserId: event.ownerUserId,
-      launchId: event.id,
-      payload: auditPayload,
-    })
-    await recordPrivateEventInOwnerDm(db, opts.broadcastDmPrivateEvent, {
       botId: event.botUserId,
       ownerUserId: event.ownerUserId,
       launchId: event.id,
@@ -607,25 +448,18 @@ async function dispatchSchedulePrivateInboxEvent(
         summary: current.titleSnapshot,
         promptText: prompt,
       }
-    const scheduleAuditPayload: WakeTriggerPayload = {
-      reason: "schedule",
-      scheduleId: current.eventId,
-      runId: current.id,
-      title: (current.titleSnapshot.trim() || "Scheduled task").slice(0, 200),
-      ...(channelRef ? { channel: channelRef } : {}),
-      ...(typeof msg.seq === "number" && msg.seq > 0 ? { seq: msg.seq } : {}),
-    }
     await recordPrivateInboxWakeAudit(db, opts.broadcastBotAuditEvent, {
       botId: current.botUserId,
       ownerUserId: current.ownerUserId,
       launchId: `schrun_${current.id}`,
-      payload: scheduleAuditPayload,
-    })
-    await recordPrivateEventInOwnerDm(db, opts.broadcastDmPrivateEvent, {
-      botId: current.botUserId,
-      ownerUserId: current.ownerUserId,
-      launchId: `schrun_${current.id}`,
-      payload: scheduleAuditPayload,
+      payload: {
+        reason: "schedule",
+        scheduleId: current.eventId,
+        runId: current.id,
+        title: (current.titleSnapshot.trim() || "Scheduled task").slice(0, 200),
+        ...(channelRef ? { channel: channelRef } : {}),
+        ...(typeof msg.seq === "number" && msg.seq > 0 ? { seq: msg.seq } : {}),
+      },
     })
     await notifyScheduleChange?.(current.ownerUserId, current.eventId, "run_updated")
     return { outcome: "dispatched", event: updated }

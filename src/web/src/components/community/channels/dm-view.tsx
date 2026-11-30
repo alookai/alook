@@ -32,6 +32,7 @@ import { makeUserNameResolver } from "@/lib/community/display-name"
 import { useDms } from "@/hooks/community/use-dms"
 import { useFriends } from "@/hooks/community/use-friends"
 import { useDmMessages } from "@/hooks/community/use-messages"
+import { useBotPrivateEvents } from "@/hooks/community/use-bot-audit-log"
 import { useMessageUnreadCount } from "@/hooks/community/use-message-unread-count"
 import { useTimelineReadObserver } from "@/hooks/community/use-read-observer"
 import { useConversationActivity } from "@/contexts/view-activity"
@@ -141,6 +142,13 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
   } = dmFeed
   const sendAllowed = historyAllowed && !!peerId && !navigationBlocked
   const messages = useMemo(() => historyAllowed ? fetchedMessages : [], [fetchedMessages, historyAllowed])
+  const ownedBotId = historyAllowed
+    && peerId
+    && peerProfile?.kind === "bot"
+    && peerProfile.ownerUserId === currentUser.id
+    ? peerId
+    : null
+  const privateEvents = useBotPrivateEvents(ownedBotId)
 
 
   const [contextSheetId, setContextSheetId] = useAtom(useCreateAtom<string | null>(null))
@@ -460,6 +468,7 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
         variant: "dm",
         channel: displayName,
         messages,
+        privateEvents: privateEvents.length > 0 ? privateEvents : undefined,
         loading: !historyAllowed || loadingOwnership.messageBodyLoading,
         retryingInitialLoad: retryingInitialLoad || messagesFetching,
         newDividerBefore,

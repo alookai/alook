@@ -1,6 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { fn } from "storybook/test"
-import { PRIVATE_EVENT_EMBED_KIND } from "@alook/shared"
 import { Fixtures } from "../../../web/src/app/brand-visual/app-components"
 import { Message } from "../../../web/src/components/community/messages/message"
 import { MutedSystemEventFoldRow, MutedSystemEventRow } from "../../../web/src/components/community/messages/muted-system-event"
@@ -30,44 +29,26 @@ export const PrivateSystemEvent: Story = {
     <div className="flex flex-col gap-1">
       <MutedSystemEventFoldRow
         count={3}
-        firstAt="2026-11-30T05:02:00.000Z"
-        lastAt="2026-11-30T05:37:00.000Z"
         expanded={false}
         onToggle={fn()}
       />
       <MutedSystemEventRow
-        m={{
+        event={{
           id: "story-pe-1",
-          type: "system",
-          systemKind: "private_event",
-          authorId: "demo-alli",
-          content: "Schedule · Product review prep",
+          eventKind: "schedule",
+          source: "Schedule",
+          summary: "Product review prep",
           createdAt: "2026-11-30T05:51:00.000Z",
-          grouped: false,
-          privateEvent: {
-            kind: PRIVATE_EVENT_EMBED_KIND,
-            eventKind: "schedule",
-            source: "Schedule",
-            summary: "Product review prep",
-          },
         }}
       />
       <MutedSystemEventRow
-        m={{
+        event={{
           id: "story-pe-2",
-          type: "system",
-          systemKind: "private_event",
-          authorId: "demo-alli",
-          content: "Sentry · TypeError in /api/ws-do (12 events)",
+          eventKind: "webhook",
+          source: "Sentry",
+          summary: "TypeError in /api/ws-do (12 events)",
+          provider: "sentry",
           createdAt: "2026-11-30T05:53:00.000Z",
-          grouped: false,
-          privateEvent: {
-            kind: PRIVATE_EVENT_EMBED_KIND,
-            eventKind: "webhook",
-            source: "Sentry",
-            summary: "TypeError in /api/ws-do (12 events)",
-            provider: "sentry",
-          },
         }}
       />
     </div>

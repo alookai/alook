@@ -35,6 +35,7 @@ function maxMessageSeq(messages: readonly { seq?: number }[], floor: number): nu
 export function useMessageListController({
   channelId,
   messages,
+  privateEvents,
   viewerUserId,
   onOpenContextId,
   loading,
@@ -134,8 +135,8 @@ export function useMessageListController({
 
   const rawItems = useMemo(
     () => flattenMessageItems(messages, dividerTarget, !!hasMore, !!hasMoreNewer && (!!isFetchingNewer || !!newerLoadError),
-      !!historyStartKnown || !!isFetchingOlder || !!olderLoadError, viewerUserId ?? positionScope?.proof.viewerId, expandedPrivateEventGroups),
-    [messages, dividerTarget, hasMore, hasMoreNewer, isFetchingNewer, newerLoadError, historyStartKnown, isFetchingOlder, olderLoadError, viewerUserId, positionScope?.proof.viewerId, expandedPrivateEventGroups],
+      !!historyStartKnown || !!isFetchingOlder || !!olderLoadError, viewerUserId ?? positionScope?.proof.viewerId, expandedPrivateEventGroups, privateEvents, !!hasMoreNewer),
+    [messages, dividerTarget, hasMore, hasMoreNewer, isFetchingNewer, newerLoadError, historyStartKnown, isFetchingOlder, olderLoadError, viewerUserId, positionScope?.proof.viewerId, expandedPrivateEventGroups, privateEvents],
   )
   const [firstGroupingState, setFirstGroupingState] = useState<{
     scopeKey: string

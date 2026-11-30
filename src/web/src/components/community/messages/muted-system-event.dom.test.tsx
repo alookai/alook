@@ -1,9 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
-import { PRIVATE_EVENT_EMBED_KIND } from "@alook/shared"
-import { Message } from "./message"
-import { MutedSystemEventFoldRow } from "./muted-system-event"
-import type { RenderMsg } from "@/lib/community/models/message"
+import { MutedSystemEventFoldRow, MutedSystemEventRow } from "./muted-system-event"
+import type { PrivateEventItem } from "@/lib/community/private-events"
 
 beforeAll(() => {
   Object.defineProperty(window, "matchMedia", {
@@ -21,31 +19,21 @@ beforeAll(() => {
   })
 })
 
-function privateEventMsg(overrides: Partial<RenderMsg> = {}): RenderMsg {
+function privateEvent(overrides: Partial<PrivateEventItem> = {}): PrivateEventItem {
   return {
     id: "pe-1",
-    type: "system",
-    systemKind: "private_event",
-    authorId: "bot-1",
-    content: "Sentry · TypeError in /api/ws-do (12 events)",
+    eventKind: "webhook",
+    source: "Sentry",
+    summary: "TypeError in /api/ws-do (12 events)",
+    provider: "sentry",
     createdAt: "2026-11-30T05:45:00.000Z",
-    grouped: false,
-    privateEvent: {
-      kind: PRIVATE_EVENT_EMBED_KIND,
-      eventKind: "webhook",
-      source: "Sentry",
-      summary: "TypeError in /api/ws-do (12 events)",
-      provider: "sentry",
-    },
     ...overrides,
   }
 }
 
 describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
-  it("renders a single-line, spine-aligned, non-interactive row with the real provider icon", () => {
-    const { container } = render(
-      <Message m={privateEventMsg()} onReply={vi.fn()} onReact={vi.fn()} onOpenThread={vi.fn()} />,
-    )
+  it("renders a single-line, flush-left, non-interactive row with the real provider icon", () => {
+    const { container } = render(<MutedSystemEventRow event={privateEvent()} />)
 
     const row = container.querySelector('[data-private-system-event="webhook"]')
     expect(row).not.toBeNull()
@@ -58,18 +46,15 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
     expect(row?.querySelector(".w-10")).not.toBeNull()
   })
 
-  it("uses Schedule icon, matches compact gutter width, and falls back gracefully without embed", () => {
+  it("uses Schedule icon, matches compact gutter width, and supports fallback kinds", () => {
     const { container, rerender } = render(
-      <Message
-        m={privateEventMsg({
+      <MutedSystemEventRow
+        event={privateEvent({
           id: "pe-schedule",
-          content: "Schedule · Product review prep",
-          privateEvent: {
-            kind: PRIVATE_EVENT_EMBED_KIND,
-            eventKind: "schedule",
-            source: "Schedule",
-            summary: "Product review prep",
-          },
+          eventKind: "schedule",
+          source: "Schedule",
+          summary: "Product review prep",
+          provider: undefined,
         })}
         avatarSize={32}
       />,
@@ -81,20 +66,21 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
     expect(schedRow?.querySelector('[data-private-event-provider]')).toBeNull()
 
     rerender(
-      <Message
-        m={privateEventMsg({
-          id: "pe-fallback",
-          privateEvent: undefined,
-          embeds: undefined,
-          content: "Webhook · Generic event received",
+      <MutedSystemEventRow
+        event={privateEvent({
+          id: "pe-im-fallback",
+          eventKind: "im",
+          source: "Messaging",
+          summary: "Incoming message",
+          provider: undefined,
         })}
-        avatarSize={32}
+        avatarSize={36}
       />,
     )
 
-    const fallbackRow = container.querySelector('[data-private-system-event="system"]')
-    expect(fallbackRow).not.toBeNull()
-    expect(fallbackRow?.textContent).toContain("Webhook · Generic event received")
+    const imRow = container.querySelector('[data-private-system-event="im"]')
+    expect(imRow).not.toBeNull()
+    expect(imRow?.textContent).toContain("Incoming message")
   })
 
   it("toggles collapsed/expanded burst state in place with concise single-line copy", () => {
@@ -120,7 +106,8 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
         onToggle={onToggle}
       />,
     )
-    const hideBtn = screen.getByRole("button", { name: "Hide 3 earlier events" })
-    expect(hideBtn.getAttribute("aria-expanded")).toBe("true")
+
+    const expandedButton = screen.getByRole("button", { name: "Hide 3 earlier events" })
+    expect(expandedButton.getAttribute("aria-expanded")).toBe("true")
   })
 })

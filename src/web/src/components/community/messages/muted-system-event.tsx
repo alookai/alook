@@ -3,13 +3,8 @@
 import { CalendarDays, InfoIcon, Link2, MessageSquare, MoreHorizontal } from "@/components/icons/lucide"
 import { WebhookProviderIcon } from "@/components/community/bots/webhook-provider-icon"
 import { formatMessageTime } from "@/lib/community/format-time"
-import type { RenderMsg } from "@/lib/community/models/message"
-import {
-  BOT_WEBHOOK_PROVIDERS,
-  extractPrivateEventFromEmbeds,
-  type BotWebhookProvider,
-  type PrivateEventKind,
-} from "@alook/shared"
+import type { PrivateEventItem, PrivateEventKind } from "@/lib/community/private-events"
+import { BOT_WEBHOOK_PROVIDERS, type BotWebhookProvider } from "@alook/shared"
 
 const KNOWN_WEBHOOK_PROVIDERS = new Set<string>(BOT_WEBHOOK_PROVIDERS)
 
@@ -55,22 +50,20 @@ function gutterStyle(avatarSize: number): { width: number } | undefined {
 }
 
 export function MutedSystemEventRow({
-  m,
+  event,
   avatarSize = 40,
 }: {
-  m: RenderMsg
+  event: PrivateEventItem
   avatarSize?: number
 }) {
-  const privateEvent = m.privateEvent ?? extractPrivateEventFromEmbeds(m.embeds).event
-  const eventKind: PrivateEventKind = privateEvent?.eventKind ?? "system"
-  const source = privateEvent?.source.trim() ?? ""
-  const summary = privateEvent?.summary.trim() || m.content?.trim() || ""
+  const source = event.source.trim()
+  const summary = event.summary.trim()
   const showSource = Boolean(source && source.toLowerCase() !== summary.toLowerCase())
-  const timeLabel = m.createdAt ? formatMessageTime(m.createdAt) : ""
+  const timeLabel = event.createdAt ? formatMessageTime(event.createdAt) : ""
 
   return (
     <div
-      data-private-system-event={eventKind}
+      data-private-system-event={event.eventKind}
       className="flex h-5 min-w-0 cursor-default select-text items-center gap-2 text-xs text-muted-foreground"
     >
       <span
@@ -79,7 +72,7 @@ export function MutedSystemEventRow({
         style={gutterStyle(avatarSize)}
       />
       <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-        <PrivateEventIcon eventKind={eventKind} provider={privateEvent?.provider} />
+        <PrivateEventIcon eventKind={event.eventKind} provider={event.provider} />
         {showSource ? (
           <span className="shrink-0 whitespace-nowrap font-medium text-muted-foreground/85">{source}</span>
         ) : null}
@@ -106,8 +99,6 @@ export function MutedSystemEventFoldRow({
   onToggle,
 }: {
   count: number
-  firstAt?: string
-  lastAt?: string
   expanded: boolean
   avatarSize?: number
   onToggle: () => void

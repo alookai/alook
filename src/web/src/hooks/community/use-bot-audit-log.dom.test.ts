@@ -3,7 +3,7 @@ import { createElement, type PropsWithChildren } from "react"
 import { QueryClient, type InfiniteData } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
-import { appendBotAuditEvent, useBotAuditLog, UNOBSERVED_AUDIT_HEAD_LIMIT, type AuditEvent, type AuditLogPage } from "./use-bot-audit-log"
+import { appendBotAuditEvent, useBotAuditLog, useBotPrivateEvents, UNOBSERVED_AUDIT_HEAD_LIMIT, type AuditEvent, type AuditLogPage } from "./use-bot-audit-log"
 import { communityKeys } from "@/lib/query-keys"
 import { ApiError } from "@/lib/errors"
 import { readBotDirectoryWindow } from "@/lib/community/bot-directory-window"
@@ -397,4 +397,63 @@ it("orders equal timestamps by descending binary ID through HTTP and live public
   await waitFor(() => expect(result.current.events.map(event => event.id)).toEqual(["z", "a", "Z", "A", "9"]))
   act(() => appendBotAuditEvent(queryClient, "tie-bot", row("b")))
   await waitFor(() => expect(result.current.events.map(event => event.id)).toEqual(["z", "b", "a", "Z", "A", "9"]))
+})
+
+it("loads wake_trigger private events separately from chat messages and appends live WS triggers", async () => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+  mockApiFetch.mockResolvedValueOnce({
+    events: [
+      {
+        id: "wt-1",
+        kind: "wake_trigger",
+        sessionId: null,
+        launchId: "run_1",
+        createdAt: "2026-11-30T06:00:00.000Z",
+        payload: { reason: "schedule", scheduleId: "sch_1", runId: "run_1", title: "Morning check" },
+      },
+      {
+        id: "wt-chat",
+        kind: "wake_trigger",
+        sessionId: null,
+        launchId: null,
+        createdAt: "2026-11-30T06:01:00.000Z",
+        payload: { reason: "unread", messageId: "m1", channel: "/demo#1234/general", seq: 1, senderId: "u1", senderHandle: "@gus#1813" },
+      },
+    ],
+    nextCursor: null,
+  })
+
+  function Wrapper({ children }: PropsWithChildren) {
+    return createElement(QueryClientProvider, { client: queryClient }, children)
+  }
+  const { result } = renderHook(() => useBotPrivateEvents("bot-1"), { wrapper: Wrapper })
+  await waitFor(() => expect(result.current).toHaveLength(1))
+  expect(result.current[0]).toMatchObject({
+    id: "wt-1",
+    eventKind: "schedule",
+    source: "Schedule",
+    summary: "Morning check",
+  })
+  const requestedUrl = new URL(mockApiFetch.mock.calls[0]![0], "https://alook.invalid")
+  expect(requestedUrl.pathname).toBe("/api/community/bots/bot-1/audit-log")
+  expect(requestedUrl.searchParams.get("kind")).toBe("wake_trigger")
+
+  act(() => {
+    appendBotAuditEvent(queryClient, "bot-1", {
+      id: "wt-2",
+      kind: "wake_trigger",
+      sessionId: null,
+      launchId: "del_2",
+      createdAt: "2026-11-30T06:05:00.000Z",
+      payload: { reason: "webhook", triggerId: "wh_1", triggerName: "Prod", provider: "sentry", eventType: "issue", summary: "TypeError in ws-do" },
+    })
+  })
+
+  await waitFor(() => expect(result.current.map((event) => event.id)).toEqual(["wt-2", "wt-1"]))
+  expect(result.current[0]).toMatchObject({
+    eventKind: "webhook",
+    source: "Sentry",
+    provider: "sentry",
+    summary: "TypeError in ws-do",
+  })
 })

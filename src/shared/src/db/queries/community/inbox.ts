@@ -15,7 +15,6 @@ import type { Database } from "../../index";
 import { listParticipatingThreadIds } from "./thread";
 
 import { DECISION_CARD_MESSAGE_TYPE } from "../../../community-decision-card";
-import { PRIVATE_EVENT_MESSAGE_TYPE } from "../../../community-private-event";
 import { reachIsParticipantSet } from "../../../utils/community-roles";
 import {
   hasAttentionSql,
@@ -164,7 +163,6 @@ export async function listEligibleUnreadChannels(
           inArray(communityChannel.id, jsonTextSet(db, ids)),
           eq(communityChannel.archived, 0),
           ne(communityMessage.authorId, userId),
-          or(isNull(communityMessage.type), ne(communityMessage.type, PRIVATE_EVENT_MESSAGE_TYPE)),
           or(
             and(
               isNotNull(communityReadState.id),
@@ -554,7 +552,6 @@ export async function listEligibleUnreadDms(
           inArray(communityChannel.id, jsonTextSet(db, ids)),
           isNull(user.deletedAt),
           ne(communityMessage.authorId, userId),
-          or(isNull(communityMessage.type), ne(communityMessage.type, PRIVATE_EVENT_MESSAGE_TYPE)),
           gt(
             communityMessage.seq,
             sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`

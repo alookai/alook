@@ -88,7 +88,7 @@ export function renderMessageListView(
             data-initial-position-phase={controller.initialPosition.phase}
             data-read-position-ready={controller.readPositionReady ? "true" : "false"}
             aria-hidden="false"
-            className={showError ? "flex min-h-full flex-col" : `flex min-h-full flex-col ${props.messages.length === 0 ? "pt-8" : ""} pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)`}
+            className={showError ? "flex min-h-full flex-col" : `flex min-h-full flex-col ${controller.items.length === 0 ? "pt-8" : ""} pl-(--community-composer-inline-start) pr-(--community-composer-inline-end)`}
           >
           {showError ? (
             <ConversationResolutionErrorFrame as="div" retrying={!!props.retryingInitialLoad}
@@ -97,7 +97,7 @@ export function renderMessageListView(
             <MessageListSkeletonContent variant={props.variant} capsuleHeight={capsuleHeight} />
           ) : (
             <>
-              {props.messages.length === 0
+              {controller.items.length === 0
                 ? <div className="mt-auto flex flex-col">
                     {props.historyStartKnown && <div className="mb-6">{renderMessageListHero(props)}</div>}
                     <div aria-hidden="true" data-message-empty-tail className="shrink-0" style={{ height: capsuleHeight }} />

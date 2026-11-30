@@ -5,11 +5,6 @@ import {
   formatDecisionCardSummary,
   type DecisionCardEmbed,
 } from "../community-decision-card"
-import {
-  buildPrivateEventMessageContent,
-  extractPrivateEventFromEmbeds,
-  type PrivateEventEmbed,
-} from "../community-private-event"
 import { truncateMessagePreview } from "../constants/community"
 import { chatMarkdownProcessor } from "./chat-markdown"
 import { replaceHtmlPreviewMarkers, type HtmlPreviewAttachment } from "./html-preview"
@@ -22,7 +17,6 @@ export type MessagePreviewInput = Partial<Pick<CommunityMessageResource,
   approval?: Pick<NonNullable<CommunityMessageResource["approval"]>, "friendshipId">
   botCreation?: Pick<NonNullable<CommunityMessageResource["botCreation"]>, "requestId">
   decisionCard?: DecisionCardEmbed
-  privateEvent?: PrivateEventEmbed
 }
 
 type TextNode = {
@@ -71,10 +65,6 @@ export function messagePreviewText(message: MessagePreviewInput): string {
   const decisionCard = message.decisionCard ?? extractDecisionCardFromEmbeds(message.embeds).card
   if (decisionCard) {
     return formatDecisionCardSummary(decisionCard).replace(REDACTED, "[redacted]").replace(/\s+/gu, " ").trim()
-  }
-  const privateEvent = message.privateEvent ?? extractPrivateEventFromEmbeds(message.embeds).event
-  if (privateEvent) {
-    return buildPrivateEventMessageContent(privateEvent).replace(REDACTED, "[redacted]").replace(/\s+/gu, " ").trim()
   }
   const content = message.content ?? ""
   const tree = chatMarkdownProcessor.runSync(chatMarkdownProcessor.parse(content)) as Root

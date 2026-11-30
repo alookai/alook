@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, extractDecisionCardFromEmbeds, extractPrivateEventFromEmbeds, messagePreview, type CommunityMessageResource } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, extractDecisionCardFromEmbeds, messagePreview, type CommunityMessageResource } from "@alook/shared"
 import { MessageEmbedSchema, type Msg, type CanonicalMessage } from "@/lib/community/models/message"
 import { avatarInitial } from "@/lib/community/avatar"
 import { presentMessageAttachment } from "@/lib/community/attachment-presentation"
@@ -21,7 +21,7 @@ function projectEmbed(value: unknown): UiEmbed | undefined {
   return parsed.success ? omitUndefined(parsed.data) : undefined
 }
 
-type RichContentProjection = Pick<Msg, "attachments" | "embeds" | "pages" | "decisionCard" | "privateEvent">
+type RichContentProjection = Pick<Msg, "attachments" | "embeds" | "pages" | "decisionCard">
 const NO_REPLY_TARGET: object = {}
 const richContentCache = new WeakMap<CommunityMessageResource, RichContentProjection>()
 const presentedMessageCache = new WeakMap<CommunityMessageResource, WeakMap<object, Msg>>()
@@ -32,8 +32,7 @@ function projectMessageRichContent(value: CommunityMessageResource): RichContent
   const { attachments, embeds } = richContentSchema.parse(value)
   const extracted = extractDecisionCardFromEmbeds(embeds)
   const extractedPages = extractAlookPagesFromEmbeds(extracted.otherEmbeds)
-  const extractedPrivateEvent = extractPrivateEventFromEmbeds(extractedPages.otherEmbeds)
-  const genericEmbeds = extractedPrivateEvent.otherEmbeds.flatMap((entry) => {
+  const genericEmbeds = extractedPages.otherEmbeds.flatMap((entry) => {
     const embed = projectEmbed(entry)
     return embed ? [embed] : []
   })
@@ -44,7 +43,6 @@ function projectMessageRichContent(value: CommunityMessageResource): RichContent
       : {}),
     ...(extractedPages.pages.length > 0 ? { pages: extractedPages.pages } : {}),
     ...(extracted.card ? { decisionCard: extracted.card } : {}),
-    ...(extractedPrivateEvent.event ? { privateEvent: extractedPrivateEvent.event } : {}),
   }
   richContentCache.set(value, projected)
   return projected

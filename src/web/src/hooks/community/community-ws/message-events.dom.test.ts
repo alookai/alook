@@ -793,51 +793,6 @@ describe("useCommunityWs — message.create", () => {
     releaseInboxReadReservationSurface(lease)
   })
 
-  it("does not arm inbox read reservation or clear bot typing for a focused DM private_event", async () => {
-    const { applyTypingIndicator } = await import("@/lib/community/typing")
-    await mountHook({ viewerUserId: "u_me" })
-    getCapturedRuntime().ui.actions.subscribe({ dmConversationId: "dm_bot" })
-    resetHookMemoization()
-    await mountHook({ viewerUserId: "u_me" })
-
-    const seen: string[] = []
-    const lease = registerInboxReadReservationSurface(
-      capturedQueryClient,
-      "dm_bot",
-      (candidate) => {
-        if (candidate) seen.push(candidate.channelId)
-      },
-    )
-    applyTypingIndicator(capturedQueryClient, "dm:dm_bot", "u_bot", "Bot")
-
-    const message = messageResourceFixture({
-      id: "m_private_1",
-      channelId: "dm_bot",
-      authorId: "u_bot",
-      authorName: "Bot",
-      authorAvatarVersion: 0,
-      content: "[Schedule] Daily digest",
-      type: "system",
-      systemKind: "private_event",
-      seq: 4,
-      createdAt: "2026-07-03T00:05:00.000Z",
-    })
-    capturedOnMessage!(currentCommunityEventFixture({
-      type: "community:message.create",
-      channelId: "dm_bot",
-      profiles: messageProfilesFixture([message]),
-      message,
-    }))
-
-    expect(canonicalMessage("m_private_1")).toMatchObject({
-      type: "system",
-      systemKind: "private_event",
-    })
-    expect(seen).toEqual([])
-    expect(getCapturedRuntime().ui.get().typingByScope.get("dm:dm_bot")?.has("u_bot")).toBe(true)
-    releaseInboxReadReservationSurface(lease)
-  })
-
   it("coalesces attention while a focused read intent is pending", async () => {
     vi.useFakeTimers()
     try {

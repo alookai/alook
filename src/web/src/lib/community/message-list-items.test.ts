@@ -384,23 +384,21 @@ describe("stabilizeFirstRowGrouping", () => {
     expect(confirmedStart.firstMessageGrouping).toEqual({ key: "msg:id:m1", grouped: false })
   })
 
-  it("uses compact spacing for consecutive private events, folds runs >= 4, and excludes them from computeBelowCount", () => {
-    const events = [1, 2, 3, 4, 5].map((n) =>
-      msg({
-        id: `pe-${n}`,
-        type: "system",
-        systemKind: "private_event",
-        authorId: "bot-1",
-        createdAt: `2026-01-01T10:0${n}:00.000Z`,
-      }),
-    )
+  it("interleaves private events chronologically, folds runs >= 4, breaks same-author grouping, scopes to window bounds, and excludes them from computeBelowCount", () => {
+    const events = [1, 2, 3, 4, 5].map((n) => ({
+      id: `pe-${n}`,
+      eventKind: "webhook" as const,
+      source: "Sentry",
+      summary: `Alert ${n}`,
+      provider: "sentry",
+      createdAt: `2026-01-01T10:0${n}:00.000Z`,
+    }))
     const messages = [
-      msg({ id: "c1", createdAt: "2026-01-01T10:00:00.000Z" }),
-      ...events,
-      msg({ id: "c2", createdAt: "2026-01-01T10:10:00.000Z" }),
+      msg({ id: "c1", authorId: "bot-1", createdAt: "2026-01-01T10:00:00.000Z" }),
+      msg({ id: "c2", authorId: "bot-1", createdAt: "2026-01-01T10:06:00.000Z" }),
     ]
 
-    const collapsed = flattenMessageItems(messages, undefined)
+    const collapsed = flattenMessageItems(messages, undefined, false, false, true, undefined, undefined, events, false)
     const fold = collapsed.find((item) => item.kind === "private_event_fold")
     expect(fold).toMatchObject({
       kind: "private_event_fold",
@@ -408,25 +406,68 @@ describe("stabilizeFirstRowGrouping", () => {
       count: 3,
       expanded: false,
     })
-    const visibleIds = collapsed.filter((item) => item.kind === "message").map((item) => item.m.id)
-    expect(visibleIds).toEqual(["c1", "pe-4", "pe-5", "c2"])
-    const pe4 = collapsed.find((item) => item.kind === "message" && item.m.id === "pe-4")
-    const pe5 = collapsed.find((item) => item.kind === "message" && item.m.id === "pe-5")
-    expect(pe4?.kind === "message" && pe4.paddingTop).toBe(2)
-    expect(pe4?.kind === "message" && pe4.paddingBottom).toBe(2)
-    expect(pe5?.kind === "message" && pe5.paddingTop).toBe(2)
+    const visibleTimelineIds = collapsed
+      .filter((item) => item.kind === "message" || item.kind === "private_event")
+      .map((item) => (item.kind === "message" ? item.m.id : item.event.id))
+    expect(visibleTimelineIds).toEqual(["c1", "pe-4", "pe-5", "c2"])
+
+    // Same-author message after an interleaved private event must not group with c1.
+    const c2Row = collapsed.find((item) => item.kind === "message" && item.m.id === "c2")
+    expect(c2Row?.kind === "message" && c2Row.m.grouped).toBe(false)
+
+    const pe4 = collapsed.find((item) => item.kind === "private_event" && item.event.id === "pe-4")
+    const pe5 = collapsed.find((item) => item.kind === "private_event" && item.event.id === "pe-5")
+    expect(pe4?.kind === "private_event" && pe4.paddingTop).toBe(2)
+    expect(pe4?.kind === "private_event" && pe4.paddingBottom).toBe(2)
+    expect(pe5?.kind === "private_event" && pe5.paddingTop).toBe(2)
 
     const c1Idx = collapsed.findIndex((item) => item.kind === "message" && item.m.id === "c1")
     expect(computeBelowCount(collapsed, c1Idx)).toBe(1)
 
-    const expanded = flattenMessageItems(messages, undefined, false, false, true, undefined, new Set(["pe-1"]))
+    const expanded = flattenMessageItems(messages, undefined, false, false, true, undefined, new Set(["pe-1"]), events, false)
     expect(expanded.find((item) => item.kind === "private_event_fold")).toMatchObject({
       groupId: "pe-1",
       count: 3,
       expanded: true,
     })
-    expect(expanded.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual([
-      "c1", "pe-1", "pe-2", "pe-3", "pe-4", "pe-5", "c2",
-    ])
+    expect(
+      expanded
+        .filter((item) => item.kind === "message" || item.kind === "private_event")
+        .map((item) => (item.kind === "message" ? item.m.id : item.event.id)),
+    ).toEqual(["c1", "pe-1", "pe-2", "pe-3", "pe-4", "pe-5", "c2"])
+
+    // Out-of-window events are excluded when older/newer history exists, while tail events render when at live tail.
+    const bounded = flattenMessageItems(
+      messages,
+      undefined,
+      true,
+      false,
+      true,
+      undefined,
+      undefined,
+      [
+        { id: "pe-before", eventKind: "schedule", source: "Schedule", summary: "Before", createdAt: "2026-01-01T09:50:00.000Z" },
+        { id: "pe-inside", eventKind: "schedule", source: "Schedule", summary: "Inside", createdAt: "2026-01-01T10:03:00.000Z" },
+        { id: "pe-after", eventKind: "schedule", source: "Schedule", summary: "After", createdAt: "2026-01-01T10:15:00.000Z" },
+      ],
+      true,
+    )
+    expect(bounded.filter((item) => item.kind === "private_event").map((item) => item.event.id)).toEqual(["pe-inside"])
+
+    const tail = flattenMessageItems(
+      messages,
+      undefined,
+      true,
+      false,
+      true,
+      undefined,
+      undefined,
+      [
+        { id: "pe-before", eventKind: "schedule", source: "Schedule", summary: "Before", createdAt: "2026-01-01T09:50:00.000Z" },
+        { id: "pe-after", eventKind: "schedule", source: "Schedule", summary: "After", createdAt: "2026-01-01T10:15:00.000Z" },
+      ],
+      false,
+    )
+    expect(tail.filter((item) => item.kind === "private_event").map((item) => item.event.id)).toEqual(["pe-after"])
   })
 })

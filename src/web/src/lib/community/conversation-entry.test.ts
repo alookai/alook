@@ -665,44 +665,6 @@ describe("local New boundary derivation and cross-window lookup", () => {
     expect(deriveLocalConversationNewBoundary(client, target, scope, resource.windowKey, 5)).toBeUndefined()
   })
 
-  it("ignores cached and live private_event rows when deriving local New boundaries", async () => {
-    const { client, registry, runtime } = await createCommunityQueryOwner()
-    const value = entry()
-    value.messages = [
-      { ...value.messages[0], id: "m5", seq: 5, authorId: "viewer", createdAt: "2026-10-01T00:00:05.000Z" },
-      { ...value.messages[0], id: "m6", seq: 6, authorId: "peer", type: "system", systemKind: "private_event", createdAt: "2026-10-01T00:00:06.000Z" },
-    ]
-    value.profiles = [...value.profiles, profileResourceFixture({ id: "viewer", name: "Viewer" })]
-    value.page = { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 6 }
-    const resource = await publishConversationEntry(client, target, value, { token: captureCommunityLiveSnapshotToken(client, "c1") })
-    const scope = getQualifiedConversationScope(client, target)!
-
-    expect(deriveLocalConversationNewBoundary(client, target, scope, resource.windowKey, 5)).toEqual({
-      boundary: { afterSeq: 5, target: null },
-      latestSeq: 6,
-      tailComplete: true,
-    })
-
-    const { ingestMessages } = await import("@/lib/community-db/sync")
-    const livePrivate = { ...value.messages[0], id: "m7", seq: 7, authorId: "peer", type: "system" as const, systemKind: "private_event" as const, createdAt: "2026-10-01T00:00:07.000Z" }
-    const liveChat = { ...value.messages[0], id: "m8", seq: 8, authorId: "peer", type: "chat" as const, createdAt: "2026-10-01T00:00:08.000Z" }
-    ingestMessages(registry, "c1", [livePrivate])
-    runtime.messageStream.actions.dispatch({ kind: "channel", id: "c1", serverId: "s1" }, { type: "wsMessage", message: livePrivate })
-    expect(deriveLocalConversationNewBoundary(client, target, scope, resource.windowKey, 5)).toEqual({
-      boundary: { afterSeq: 5, target: null },
-      latestSeq: 7,
-      tailComplete: true,
-    })
-
-    ingestMessages(registry, "c1", [liveChat])
-    runtime.messageStream.actions.dispatch({ kind: "channel", id: "c1", serverId: "s1" }, { type: "wsMessage", message: liveChat })
-    expect(deriveLocalConversationNewBoundary(client, target, scope, resource.windowKey, 5)).toEqual({
-      boundary: { afterSeq: 5, target: { id: "m8", channelId: "c1", seq: 8, authorId: "peer" } },
-      latestSeq: 8,
-      tailComplete: true,
-    })
-  })
-
   it("finds a target message in another qualified cached window and rejects unqualified windows", async () => {
     const { client, registry } = await createCommunityQueryOwner()
     const newestEntry = entry()

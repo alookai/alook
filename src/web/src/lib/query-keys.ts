@@ -162,6 +162,8 @@ export const communityKeys = {
     [...communityKeys.all, "bot", botId, "audit-log"] as const,
   botAuditPreview: (botId: string) =>
     [...communityKeys.all, "bot", botId, "audit-preview"] as const,
+  botWakeTriggers: (botId: string) =>
+    [...communityKeys.all, "bot", botId, "wake-triggers"] as const,
   botMarks: (botId: string) =>
     [...communityKeys.all, "bot", botId, "marks"] as const,
 

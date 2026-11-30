@@ -3,13 +3,14 @@
 import { useState, type CSSProperties, type ReactNode } from "react"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
-import { PRIVATE_EVENT_EMBED_KIND, type BotCreationItem, type BotCreationPayload, type FriendApprovalPayload, type NotifLevel } from "@alook/shared"
+import { type BotCreationItem, type BotCreationPayload, type FriendApprovalPayload, type NotifLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { DateDivider } from "@/components/community/dividers"
 import { Message } from "@/components/community/messages/message"
-import { MutedSystemEventFoldRow } from "@/components/community/messages/muted-system-event"
+import { MutedSystemEventFoldRow, MutedSystemEventRow } from "@/components/community/messages/muted-system-event"
 import { flattenMessageItems, MESSAGE_ROW_VERTICAL_PADDING_PX } from "@/lib/community/message-list-items"
 import type { Msg } from "@/lib/community/models/message"
+import type { PrivateEventItem } from "@/lib/community/private-events"
 import { FriendsPage } from "@/components/community/social/friends-page"
 import { InviteFriendRow } from "@/components/community/social/invite-dialog"
 import { StatusEditor } from "@/components/community/social/status-editor"
@@ -203,79 +204,6 @@ const DM_PRIVATE_EVENT_MESSAGES: Msg[] = [
     createdAt: iso(94),
   },
   {
-    id: "dm-pe-3",
-    type: "system",
-    systemKind: "private_event",
-    authorId: "demo-alli",
-    content: "Schedule · Morning metrics check",
-    createdAt: iso(64),
-    privateEvent: {
-      kind: PRIVATE_EVENT_EMBED_KIND,
-      eventKind: "schedule",
-      source: "Schedule",
-      summary: "Morning metrics check",
-    },
-  },
-  {
-    id: "dm-pe-4",
-    type: "system",
-    systemKind: "private_event",
-    authorId: "demo-alli",
-    content: "GitHub · PR #1552 merged",
-    createdAt: iso(42),
-    privateEvent: {
-      kind: PRIVATE_EVENT_EMBED_KIND,
-      eventKind: "webhook",
-      source: "GitHub",
-      summary: "PR #1552 merged",
-      provider: "github",
-    },
-  },
-  {
-    id: "dm-pe-5",
-    type: "system",
-    systemKind: "private_event",
-    authorId: "demo-alli",
-    content: "Telegram · Ops Bot: Daily backup done",
-    createdAt: iso(29),
-    privateEvent: {
-      kind: PRIVATE_EVENT_EMBED_KIND,
-      eventKind: "im",
-      source: "Telegram",
-      summary: "Ops Bot: Daily backup done",
-      provider: "telegram",
-    },
-  },
-  {
-    id: "dm-pe-6",
-    type: "system",
-    systemKind: "private_event",
-    authorId: "demo-alli",
-    content: "Schedule · Product review prep",
-    createdAt: iso(15),
-    privateEvent: {
-      kind: PRIVATE_EVENT_EMBED_KIND,
-      eventKind: "schedule",
-      source: "Schedule",
-      summary: "Product review prep",
-    },
-  },
-  {
-    id: "dm-pe-7",
-    type: "system",
-    systemKind: "private_event",
-    authorId: "demo-alli",
-    content: "Sentry · TypeError in /api/ws-do (12 events)",
-    createdAt: iso(13),
-    privateEvent: {
-      kind: PRIVATE_EVENT_EMBED_KIND,
-      eventKind: "webhook",
-      source: "Sentry",
-      summary: "TypeError in /api/ws-do (12 events)",
-      provider: "sentry",
-    },
-  },
-  {
     id: "dm-pe-8",
     type: "chat",
     authorId: "demo-alli",
@@ -283,6 +211,47 @@ const DM_PRIVATE_EVENT_MESSAGES: Msg[] = [
     authorAvatar: profile("demo-alli").avatar ?? "",
     content: "Product Review is in 15 minutes. That ws-do TypeError is a reconnect teardown order bug (not P0) — safe to patch after the meeting.",
     createdAt: iso(12),
+  },
+]
+
+const DM_PRIVATE_EVENTS: PrivateEventItem[] = [
+  {
+    id: "dm-pe-3",
+    eventKind: "schedule",
+    source: "Schedule",
+    summary: "Morning metrics check",
+    createdAt: iso(64),
+  },
+  {
+    id: "dm-pe-4",
+    eventKind: "webhook",
+    source: "GitHub",
+    summary: "PR #1552 merged",
+    provider: "github",
+    createdAt: iso(42),
+  },
+  {
+    id: "dm-pe-5",
+    eventKind: "im",
+    source: "Telegram",
+    summary: "Ops Bot: Daily backup done",
+    provider: "telegram",
+    createdAt: iso(29),
+  },
+  {
+    id: "dm-pe-6",
+    eventKind: "schedule",
+    source: "Schedule",
+    summary: "Product review prep",
+    createdAt: iso(15),
+  },
+  {
+    id: "dm-pe-7",
+    eventKind: "webhook",
+    source: "Sentry",
+    summary: "TypeError in /api/ws-do (12 events)",
+    provider: "sentry",
+    createdAt: iso(13),
   },
 ]
 
@@ -310,6 +279,8 @@ function DmSpecimens() {
     false,
     "demo-gus",
     expandedPrivateGroups,
+    DM_PRIVATE_EVENTS,
+    false,
   )
   return (
     <>
@@ -349,11 +320,20 @@ function DmSpecimens() {
                 >
                   <MutedSystemEventFoldRow
                     count={item.count}
-                    firstAt={item.firstAt}
-                    lastAt={item.lastAt}
                     expanded={item.expanded}
                     onToggle={() => togglePrivateGroup(item.groupId)}
                   />
+                </div>
+              )
+            }
+            if (item.kind === "private_event") {
+              return (
+                <div
+                  key={item.key}
+                  className="flow-root"
+                  style={{ paddingBlock: `${item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px ${item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px` }}
+                >
+                  <MutedSystemEventRow event={item.event} />
                 </div>
               )
             }

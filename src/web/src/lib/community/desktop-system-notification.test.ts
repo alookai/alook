@@ -378,10 +378,6 @@ describe("desktop system notification candidates", () => {
       ...create,
       message: { ...create.message, authorId: "viewer_1" },
     }, bump, "viewer_1")).toBeNull()
-    expect(buildDesktopSystemNotificationCandidate({
-      ...create,
-      message: { ...create.message, type: "system", systemKind: "private_event" },
-    }, bump, "viewer_1")).toBeNull()
   })
 
   it.each([

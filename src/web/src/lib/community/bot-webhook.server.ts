@@ -11,7 +11,7 @@ import {
   type StoredBotPrivateInboxSummary,
   type StoredBotWebhook,
 } from "@alook/shared"
-import { broadcastToUser, wsDoFetch } from "@/lib/broadcast"
+import { wsDoFetch } from "@/lib/broadcast"
 import { pushBotEventToMachine } from "./bot-push"
 import { syncOwnerScheduleAlarm } from "./schedule.server"
 
@@ -459,7 +459,6 @@ export async function dispatchBotWebhookDelivery(
     delivery,
     {
       broadcastBotAuditEvent: (event) => broadcastBotAuditEvent(env, event),
-      broadcastDmPrivateEvent: (ownerUserId, event) => broadcastToUser(ownerUserId, event),
     },
   )
   const outcome =
@@ -486,7 +485,6 @@ export async function resyncSystemPrivateInboxForBots(
       notifyScheduleChange: (ownerId, eventId, reason) =>
         syncOwnerScheduleAlarm(env, ownerId, { eventId, reason }),
       broadcastBotAuditEvent: (event) => broadcastBotAuditEvent(env, event),
-      broadcastDmPrivateEvent: (ownerId, event) => broadcastToUser(ownerId, event),
     },
   )
 }

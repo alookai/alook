@@ -97,7 +97,7 @@ export const CommunityMessageResourceSchema = z.strictObject({
   replyToId: nullableId,
   clientNonce: z.string().nullable(),
   attachments: z.array(CommunityMessageAttachmentSchema),
-  systemKind: z.enum(["thread", "private_event"]).optional(),
+  systemKind: z.literal("thread").optional(),
   authorName: z.string().optional(),
   authorAvatar: z.string().nullable().optional(),
   authorAvatarVersion: z.number().int().nonnegative().optional(),

@@ -14,9 +14,11 @@ import { communityKeys } from "@/lib/query-keys"
 import { ApiError } from "@/lib/errors"
 
 import { compareAuditEventsNewestFirst, type AuditEvent, type AuditLogPage } from "@/lib/community/models/audit"
+import { privateEventFromAuditEvent, type PrivateEventItem } from "@/lib/community/private-events"
 export type { AuditEvent, AuditLogPage } from "@/lib/community/models/audit"
 
 const PAGE_SIZE = 50
+const WAKE_TRIGGER_PAGE_SIZE = 100
 export const UNOBSERVED_AUDIT_HEAD_LIMIT = 200
 
 
@@ -41,6 +43,8 @@ export function appendBotAuditEvent(queryClient: QueryClient, botId: string, row
   appendAuditEventsToCache(queryClient, communityKeys.botAuditLog(botId), [row])
   const previewKey = communityKeys.botAuditPreview(botId)
   if (row.kind === "text" && queryClient.getQueryState(previewKey)) appendAuditEventsToCache(queryClient, previewKey, [row])
+  const wakeKey = communityKeys.botWakeTriggers(botId)
+  if (row.kind === "wake_trigger" && queryClient.getQueryState(wakeKey)) appendAuditEventsToCache(queryClient, wakeKey, [row])
 }
 
 function appendAuditEventsToCache(queryClient: QueryClient, key: QueryKey, rows: readonly AuditEvent[]) {
@@ -72,10 +76,18 @@ function appendAuditEventsToCache(queryClient: QueryClient, key: QueryKey, rows:
   }
 }
 
-export function useBotAuditLog(botId: string | null | undefined, textOnly = false) {
+type BotAuditLogMode = "all" | "text" | "wake_trigger"
+
+function useBotAuditLogQuery(botId: string | null | undefined, mode: BotAuditLogMode) {
   const enabled = Boolean(botId)
   const qc = useQueryClient()
-  const queryKey = botId ? (textOnly ? communityKeys.botAuditPreview(botId) : communityKeys.botAuditLog(botId)) : ["disabled-bot-audit-log"]
+  const queryKey = botId
+    ? mode === "text"
+      ? communityKeys.botAuditPreview(botId)
+      : mode === "wake_trigger"
+        ? communityKeys.botWakeTriggers(botId)
+        : communityKeys.botAuditLog(botId)
+    : ["disabled-bot-audit-log", mode]
 
   const query = useInfiniteQuery<AuditLogPage>({
     enabled,
@@ -87,8 +99,9 @@ export function useBotAuditLog(botId: string | null | undefined, textOnly = fals
       const { pageParam } = context
       const cursor = pageParam as AuditLogPage["nextCursor"]
       const search = new URLSearchParams()
-      search.set("limit", String(textOnly ? 10 : PAGE_SIZE))
-      if (textOnly) search.set("kind", "text")
+      search.set("limit", String(mode === "text" ? 10 : mode === "wake_trigger" ? WAKE_TRIGGER_PAGE_SIZE : PAGE_SIZE))
+      if (mode === "text") search.set("kind", "text")
+      else if (mode === "wake_trigger") search.set("kind", "wake_trigger")
       if (cursor) {
         search.set("beforeCreatedAt", cursor.beforeCreatedAt)
         search.set("beforeId", cursor.beforeId)
@@ -141,4 +154,21 @@ export function useBotAuditLog(botId: string | null | undefined, textOnly = fals
     loadedPageCount: query.data?.pages.length ?? 0,
     hasData: query.data !== undefined,
   }
+}
+
+export function useBotAuditLog(botId: string | null | undefined, textOnly = false) {
+  return useBotAuditLogQuery(botId, textOnly ? "text" : "all")
+}
+
+export function useBotPrivateEvents(botId: string | null | undefined): PrivateEventItem[] {
+  const { events } = useBotAuditLogQuery(botId, "wake_trigger")
+  return useMemo(() => {
+    if (!botId || events.length === 0) return []
+    const out: PrivateEventItem[] = []
+    for (const event of events) {
+      const mapped = privateEventFromAuditEvent(event)
+      if (mapped) out.push(mapped)
+    }
+    return out
+  }, [botId, events])
 }
