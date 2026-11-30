@@ -4,7 +4,7 @@ const INTERACTIVE_START = "button,a,[role='button'],[role='link']"
 const PROTECTED_START = [
   "input", "textarea", "select", "label", "summary", "audio", "video", "canvas", "iframe",
   "[contenteditable]:not([contenteditable='false'])",
-  "[role='slider']", "[role='textbox']",
+  "[role='slider']", "[data-slot='slider']", "[data-slot='slider-control']", "[role='textbox']",
   "[role='spinbutton']", "[role='combobox']", "[role='tab']", "[role='option']", "[role='menuitem']",
   "[draggable='true']", "[data-swipe-ignore]",
   "[data-slot='resizable-handle']", "[data-dnd-handle]",
