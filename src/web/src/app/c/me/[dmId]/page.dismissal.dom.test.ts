@@ -137,6 +137,7 @@ vi.mock("@/hooks/community/mutations", () => ({
   useToggleMark: () => vi.fn(),
   useSetChannelNotif: () => ({ mutate: vi.fn() }),
   useSendDmMessage: () => ({ mutateAsync: vi.fn() }),
+  useUnblockUser: () => ({ mutate: vi.fn(), isPending: false }),
 }))
 vi.mock("@/hooks/community/use-dm-message-sender", () => ({
   useDmMessageSender: () => ({ accept: vi.fn(), retry: vi.fn() }),
@@ -289,7 +290,7 @@ describe("DM notification dismissal readiness", () => {
     }
     expect(view.container.textContent).not.toContain("Retry")
     if (terminal === "own Block") {
-      expect(view.container.querySelector('[data-testid="dm-blocked"]')?.textContent).toContain("You have blocked this user.")
+      expect(view.container.querySelector('[data-testid="dm-blocked"]')?.textContent).toContain("You blocked Peer.")
       expect(view.container.querySelector('[role="alert"]')).toBeNull()
     } else {
       expect(view.container.querySelector('[role="alert"]')?.textContent).toBe("You can no longer read this conversation.")
