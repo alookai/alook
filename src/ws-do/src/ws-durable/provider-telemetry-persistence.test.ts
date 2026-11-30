@@ -72,6 +72,10 @@ describe("provider telemetry persistence SQL", () => {
         input_tokens INTEGER,
         output_tokens INTEGER,
         cache_tokens INTEGER,
+        breakdowns TEXT CHECK (
+          breakdowns IS NULL
+          OR (json_valid(breakdowns) AND json_type(breakdowns) = 'array' AND json_array_length(breakdowns) BETWEEN 1 AND 32)
+        ),
         updated_at TEXT NOT NULL,
         PRIMARY KEY (bot_id, day)
       );
@@ -120,31 +124,40 @@ describe("provider telemetry persistence SQL", () => {
   });
 
   it("replaces the whole daily row with the daemon's latest snapshot", () => {
-    const first = usage(
-      "bot_1",
-      10,
-      null,
-      5,
-    );
-    const replacement = usage(
-      "bot_1",
-      7,
-      4,
-      null,
-    );
+    const first: DailyUsageSnapshot = {
+      ...usage("bot_1", 10, null, 5),
+      breakdowns: [
+        { backendId: "claude", model: "claude-opus-4-6", metrics: { input: 10, output: null, cache: 5 } },
+      ],
+    };
+    const replacement: DailyUsageSnapshot = {
+      ...usage("bot_1", 7, 4, null),
+      breakdowns: [
+        { backendId: "claude", model: "claude-opus-4-6", metrics: { input: 5, output: 2, cache: null } },
+        { backendId: "codex", model: "gpt-5.3-codex", metrics: { input: 2, output: 2, cache: 0 } },
+      ],
+    };
 
     run(prepareUsageUpsert(db, "machine_1", first, "2026-08-28T10:00:00.000Z"));
     run(prepareUsageUpsert(db, "machine_1", replacement, "2026-08-28T11:00:00.000Z"));
 
     expect(sqlite.prepare(`
-      SELECT input_tokens, output_tokens, cache_tokens
+      SELECT input_tokens, output_tokens, cache_tokens, breakdowns
       FROM community_bot_daily_token_usage
       WHERE bot_id = 'bot_1' AND day = '2026-08-28'
     `).get()).toEqual({
       input_tokens: 7,
       output_tokens: 4,
       cache_tokens: null,
+      breakdowns: JSON.stringify(replacement.breakdowns),
     });
+
+    run(prepareUsageUpsert(db, "machine_1", usage("bot_1", 7, 4, null), "2026-08-28T12:00:00.000Z"));
+    expect(sqlite.prepare(`
+      SELECT breakdowns
+      FROM community_bot_daily_token_usage
+      WHERE bot_id = 'bot_1' AND day = '2026-08-28'
+    `).get()).toEqual({ breakdowns: null });
   });
 
   it("checks the current binding inside the usage statement", () => {

@@ -1134,9 +1134,14 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       }
     },
     onTokenUsageStatus: ({ agentId, backendId, status }) => { tokenUsageAvailability.set(agentId, { backendId, status }); reportTelemetryForIdleAgent(agentId); },
-    onTokenUsage: ({ agentId, usage, identity }) => {
+    onTokenUsage: ({ agentId, backendId, usage, model, byModel, identity }) => {
       if (usageSealed) return;
-      void trackTelemetry(dailyTokenUsage.record(agentId, usage, identity)
+      const resolvedModel = model ?? managerRef?.agentCurrentModel(agentId) ?? null;
+      void trackTelemetry(dailyTokenUsage.record(agentId, usage, identity, {
+        backendId,
+        model: resolvedModel,
+        ...(byModel && byModel.length > 0 ? { byModel } : {}),
+      })
         .then(() => reportTelemetryForIdleAgent(agentId))
         .catch(() => {
           log.warn("daily token usage persistence failed", { agentId });

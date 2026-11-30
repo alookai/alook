@@ -14,6 +14,7 @@ import { messageModelObservation } from "../../internal/model-observation.js";
  *
  * The `session_id` on any line keeps `currentSessionId` fresh for resume.
  */
+import type { TokenUsageModelDelta } from "../../contract.js";
 import type { AdapterEvent } from "../../internal/adapter.js";
 import { SettledUsageProjector } from "../../internal/token-usage.js";
 import { tryParseJsonLine } from "../../internal/utils.js";
@@ -48,6 +49,7 @@ interface ClaudeModelUsageProjection {
   output: number;
   cacheRead: number;
   cacheWrite: number;
+  byModel: TokenUsageModelDelta[];
 }
 
 function safeCount(value: unknown): number | null {
@@ -247,6 +249,7 @@ export class ClaudeEventNormalizer {
         cacheWrite: cumulative.cacheWrite,
         inputIncludesCache: false,
         outputIncludesReasoning: true,
+        byModel: cumulative.byModel,
       });
       if (projected) this.commitClaudeModelUsage(backendSessionId, cumulative);
       return projected;
@@ -303,6 +306,7 @@ export class ClaudeEventNormalizer {
     if (entries.length === 0) return null;
 
     const highWater = new Map<string, ClaudeModelUsageSnapshot>();
+    const byModel: TokenUsageModelDelta[] = [];
     let input = 0;
     let output = 0;
     let cacheRead = 0;
@@ -336,10 +340,16 @@ export class ClaudeEventNormalizer {
       }
       if (snapshot.costUSD < prior.costUSD) return null;
 
-      const nextInput = safeAdd(input, snapshot.inputTokens - prior.inputTokens);
-      const nextOutput = safeAdd(output, snapshot.outputTokens - prior.outputTokens);
-      const nextCacheRead = safeAdd(cacheRead, snapshot.cacheReadInputTokens - prior.cacheReadInputTokens);
-      const nextCacheWrite = safeAdd(cacheWrite, snapshot.cacheCreationInputTokens - prior.cacheCreationInputTokens);
+      const deltaInput = snapshot.inputTokens - prior.inputTokens;
+      const deltaOutput = snapshot.outputTokens - prior.outputTokens;
+      const deltaCacheRead = snapshot.cacheReadInputTokens - prior.cacheReadInputTokens;
+      const deltaCacheWrite = snapshot.cacheCreationInputTokens - prior.cacheCreationInputTokens;
+      const deltaCache = safeAdd(deltaCacheRead, deltaCacheWrite);
+      if (deltaCache === null) return null;
+      const nextInput = safeAdd(input, deltaInput);
+      const nextOutput = safeAdd(output, deltaOutput);
+      const nextCacheRead = safeAdd(cacheRead, deltaCacheRead);
+      const nextCacheWrite = safeAdd(cacheWrite, deltaCacheWrite);
       if (nextInput === null || nextOutput === null || nextCacheRead === null || nextCacheWrite === null) {
         return null;
       }
@@ -347,6 +357,18 @@ export class ClaudeEventNormalizer {
       output = nextOutput;
       cacheRead = nextCacheRead;
       cacheWrite = nextCacheWrite;
+      if (deltaInput > 0 || deltaOutput > 0 || deltaCache > 0) {
+        byModel.push({
+          model: model.trim(),
+          usage: {
+            input: deltaInput,
+            output: deltaOutput,
+            cache: deltaCache,
+            cacheRead: deltaCacheRead,
+            cacheWrite: deltaCacheWrite,
+          },
+        });
+      }
       snapshotCost += snapshot.costUSD;
       if (!Number.isFinite(snapshotCost)) return null;
       highWater.set(model, snapshot);
@@ -358,7 +380,7 @@ export class ClaudeEventNormalizer {
       const totalCost = safeMoney(event.total_cost_usd);
       if (totalCost === null || !equalCost(snapshotCost, totalCost)) return null;
     }
-    return { highWater, input, output, cacheRead, cacheWrite };
+    return { highWater, input, output, cacheRead, cacheWrite, byModel };
   }
 
   private commitClaudeModelUsage(

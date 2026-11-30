@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export const DAILY_TOKEN_USAGE_WINDOW_DAYS = 30;
+export const DAILY_TOKEN_USAGE_MAX_BREAKDOWNS = 32;
 export const PROVIDER_QUOTA_BACKENDS = ["claude", "codex", "codex-app", "codex-cli", "grok", "cursor", "cursor-sdk", "copilot", "qoder"] as const;
 export const ProviderQuotaBackendSchema = z.enum(PROVIDER_QUOTA_BACKENDS);
 export type ProviderQuotaBackend = z.infer<typeof ProviderQuotaBackendSchema>;
@@ -32,14 +33,51 @@ const boundedText = z.string().min(1).refine(
 export const DailyUsageMetricSchema = safeToken.nullable();
 export type DailyUsageMetric = z.infer<typeof DailyUsageMetricSchema>;
 
+const DailyUsageMetricsSchema = z.object({
+  input: DailyUsageMetricSchema,
+  output: DailyUsageMetricSchema,
+  cache: DailyUsageMetricSchema,
+}).strict();
+
+const DailyUsageBreakdownMetricsSchema = z.object({
+  input: DailyUsageMetricSchema,
+  output: DailyUsageMetricSchema,
+  cache: DailyUsageMetricSchema,
+  cacheRead: DailyUsageMetricSchema.optional(),
+  cacheWrite: DailyUsageMetricSchema.optional(),
+}).strict();
+
+const usageModelIdentity = z.string().min(1).max(256).regex(/^[^\s\u0000-\u001f\u007f]+$/);
+
+export const DailyUsageBreakdownEntrySchema = z.object({
+  backendId: z.string().min(1).max(100),
+  model: usageModelIdentity.nullable(),
+  metrics: DailyUsageBreakdownMetricsSchema,
+}).strict();
+export type DailyUsageBreakdownEntry = z.infer<typeof DailyUsageBreakdownEntrySchema>;
+
+export const DailyUsageBreakdownListSchema = z.array(DailyUsageBreakdownEntrySchema)
+  .max(DAILY_TOKEN_USAGE_MAX_BREAKDOWNS)
+  .superRefine((entries, ctx) => {
+    const seen = new Set<string>();
+    for (const [index, entry] of entries.entries()) {
+      const key = `${entry.backendId}\u0000${entry.model ?? ""}`;
+      if (seen.has(key)) {
+        ctx.addIssue({
+          code: "custom",
+          message: "duplicate token usage breakdown identity",
+          path: [index],
+        });
+      }
+      seen.add(key);
+    }
+  });
+
 export const DailyUsageSnapshotSchema = z.object({
   botId: z.string().min(1),
   day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  metrics: z.object({
-    input: DailyUsageMetricSchema,
-    output: DailyUsageMetricSchema,
-    cache: DailyUsageMetricSchema,
-  }).strict(),
+  metrics: DailyUsageMetricsSchema,
+  breakdowns: DailyUsageBreakdownListSchema.optional(),
 }).strict();
 export type DailyUsageSnapshot = z.infer<typeof DailyUsageSnapshotSchema>;
 

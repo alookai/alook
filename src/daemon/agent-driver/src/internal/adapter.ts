@@ -17,7 +17,7 @@ import type {
   RecentContextDiscoveryRequest,
   SessionActivityObservation,
 } from "../contract.js";
-import type { ProviderQuotaObservation, TokenUsageDelta, TokenUsageIdentity } from "../contract.js";
+import type { ProviderQuotaObservation, TokenUsageDelta, TokenUsageIdentity, TokenUsageModelDelta } from "../contract.js";
 
 export type BackendConfig = ClaudeConfig | CodexConfig | CursorConfig | GrokConfig | OpenCodeConfig | PiConfig | QoderConfig | CopilotConfig | CursorSdkConfig | PiDurableConfig;
 
@@ -86,7 +86,7 @@ type AdapterEventPayload =
   | { kind: "turn_owner"; receipt: string; nativeTurnId?: string }
   | { kind: "turn_end"; sessionId?: string; turnOwner?: string; pendingContent?: "discard"; outcome?: ExecutionOutcome; stopReason?: string }
   | { kind: "error"; code?: string; message: string; scope?: "input" | "operation" | "turn" | "session" | "diagnostic"; inputs?: readonly InputReference[] }
-  | { kind: "telemetry"; name: "token_usage"; source: string; usage: TokenUsageDelta; identity?: TokenUsageIdentity }
+  | { kind: "telemetry"; name: "token_usage"; source: string; usage: TokenUsageDelta; model?: string | null; byModel?: readonly TokenUsageModelDelta[]; identity?: TokenUsageIdentity }
   | { kind: "telemetry"; name: "token_usage_status"; source: string; status: "available" | "unavailable" }
   | { kind: "telemetry"; name: "rate_limits"; source: string; quota: ProviderQuotaObservation };
 

@@ -185,6 +185,8 @@ export function ProviderLogo({
   switch (provider) {
     case "claude":
       return <ClaudeLogo className={className} monochrome={monochrome} />;
+    case "openai":
+      return <OpenAILogo className={className} aria-hidden="true" />;
     case "codex":
     case "codex-app":
     case "codex-cli":

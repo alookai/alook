@@ -87,6 +87,13 @@ export async function cursorSdkWorker(init: SdkWorkerInit, emit: (event: Adapter
       void Promise.resolve().then(() => run.wait()).then(async (result: any) => {
         if (closed || active !== run) return;
         terminal = true; active = undefined;
+        const observedModel = typeof result.model === "string"
+          ? result.model
+          : typeof result.model?.id === "string"
+            ? result.model.id
+            : typeof agent.model?.id === "string"
+              ? agent.model.id
+              : null;
         if (typeof result.model?.id === "string" || typeof result.model === "string") emit({ kind: "model_observed", observation: {
           model: typeof result.model === "string" ? result.model : result.model.id, source: "response", ...(typeof result.responseId === "string" ? { responseId: result.responseId } : {}),
         } });
@@ -96,10 +103,18 @@ export async function cursorSdkWorker(init: SdkWorkerInit, emit: (event: Adapter
           const metric = (value: unknown): number | null => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
           const read = metric(result.usage.cacheReadTokens);
           const write = metric(result.usage.cacheWriteTokens);
-          emit({ kind: "telemetry", name: "token_usage", source: "cursor_sdk_run", usage: {
-            input: metric(result.usage.inputTokens), output: metric(result.usage.outputTokens),
-            cache: read !== null && write !== null ? read + write : null,
-          } });
+          emit({
+            kind: "telemetry",
+            name: "token_usage",
+            source: "cursor_sdk_run",
+            usage: {
+              input: metric(result.usage.inputTokens),
+              output: metric(result.usage.outputTokens),
+              cache: read !== null && write !== null ? read + write : null,
+              ...(read !== null && write !== null ? { cacheRead: read, cacheWrite: write } : {}),
+            },
+            ...(observedModel ? { model: observedModel } : {}),
+          });
         }
         if (result.status === "error") emit({ kind: "error", code: "cursor_sdk_run_failed", message: result.error?.message ?? "Cursor SDK run failed" });
         emit({ kind: "turn_end", sessionId: agent.agentId, turnOwner: owner, outcome: result.status === "cancelled" ? "interrupted" : result.status === "error" ? "failed" : result.status === "finished" ? "success" : "unknown" });

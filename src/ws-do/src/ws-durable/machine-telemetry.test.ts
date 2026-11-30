@@ -340,7 +340,52 @@ describe("WebSocketDurableObject", () => {
           expect.stringContaining("community_machine_backend_quota"),
         ])
         expect(statements[1]!.values).toMatchObject({ 0: usageTimeZone, 1: "cm_1", 2: "u_1" })
-        expect(statements[2]!.values).toMatchObject({ 0: "bot_1", 2: 12, 3: 7, 4: null })
+        expect(statements[2]!.values).toMatchObject({ 0: "bot_1", 2: 12, 3: 7, 4: null, 5: null })
+      })
+
+      it("persists backend and model token usage breakdowns when reported by the daemon", async () => {
+        const { durable, store } = createDO()
+        store.set("community-machine-identity", {
+          userId: "u_1",
+          machineId: "cm_1",
+          credentialHash: "0".repeat(64),
+        })
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "claude", isActive: true })
+        mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
+        const ws = createMockWebSocket()
+        ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
+        const usageTimeZone = "Asia/Shanghai"
+        const usageDay = dayKeyInTimeZone(new Date(), usageTimeZone)
+        const breakdowns = [
+          { backendId: "claude", model: "claude-opus-4-6", metrics: { input: 10, output: 5, cache: 2 } },
+          { backendId: "codex", model: null, metrics: { input: 2, output: 2, cache: null } },
+        ]
+
+        await durable.webSocketMessage(ws as any, JSON.stringify({
+          type: "agent_activity",
+          agentId: "bot_1",
+          state: "idle",
+          usageTimeZone,
+          usageDay,
+          dailyUsage: [{
+            botId: "bot_1",
+            day: usageDay,
+            metrics: { input: 12, output: 7, cache: null },
+            breakdowns,
+          }],
+        }))
+
+        expect(mockD1Batch).toHaveBeenCalledOnce()
+        const statements = mockD1Batch.mock.calls[0]![0] as Array<{ sql: string; values: unknown[] }>
+        const upsert = statements.find((statement) => statement.sql.includes("INSERT INTO community_bot_daily_token_usage"))
+        expect(upsert?.values).toMatchObject({
+          0: "bot_1",
+          1: usageDay,
+          2: 12,
+          3: 7,
+          4: null,
+          5: JSON.stringify(breakdowns),
+        })
       })
 
       it("accepts all 30 unique machine-local usage days", async () => {

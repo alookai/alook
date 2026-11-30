@@ -96,6 +96,7 @@ export function mapPiSdkEvent(event: any, sessionId: string, state: PiEventState
         cacheWrite: message.usage.cacheWrite,
         inputIncludesCache: false,
         outputIncludesReasoning: true,
+        ...(model ? { model: model.observation.model } : {}),
       });
       pending.add(providerRecordId);
       return usage ? [...observations, usage] : observations;

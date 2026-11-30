@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 383,
+    "composition": 384,
     "environment": 14,
     "direct": 171,
     "nonvisual": 33
@@ -2258,12 +2258,17 @@
       "source": "src/web/src/components/community/bots/bot-token-usage-chart.tsx",
       "application": "Web",
       "candidates": [
+        "AgentUsageDetailDialog",
         "BotTokenUsagePanel",
         "BotTokenUsageSkeleton",
         "BotUsageDetailDialog",
         "DayTooltipBody",
+        "DialogRowMetric",
+        "EstimatedCostPill",
         "InteractiveUsageChart",
+        "LeaderboardMetricCell",
         "MachineUsageDetailDialog",
+        "ModelUsageDetailDialog",
         "RankBadge",
         "RetroStepMeter",
         "TokenMixShareBar"
@@ -5320,6 +5325,23 @@
       "kind": "environment",
       "examples": [],
       "reason": "Expanded Inbox cards use the canonical conversation message renderer with stored message and profile data. The current Inbox story mounts an empty shell. Actual unread and saved rows require account-backed Web QA."
+    },
+    {
+      "source": "src/web/src/components/community/shell/inbox-mobile-swipe.tsx",
+      "application": "Web",
+      "candidates": [
+        "InboxSwipeCard",
+        "InboxSwipeCoordContext",
+        "InboxSwipeTabsHost"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--community-demo",
+          "region": "InboxPopover tab host and swipeable cards in the responsive shell"
+        }
+      ],
+      "reason": "Touch swipe tab switching and card left-swipe action wrappers composed directly inside InboxPopover."
     },
     {
       "source": "src/web/src/components/community/shell/inbox-unread-indicator.tsx",

@@ -1671,7 +1671,16 @@ describe("backend-owned delivery behavior", () => {
     circular.self = circular;
     await emit(driver, { kind: "internal_progress", source: "pi", itemType: "working", payloadBytes: 12 });
     await emit(driver, { kind: "runtime_diagnostic", severity: "notice", source: "pi", message: "heads up" });
-    await emit(driver, { kind: "telemetry", name: "token_usage", source: "pi", usage: { input: 90, output: 24, cache: null }, identity: { source: "native:session", index: 0, occurredAt: "2026-10-04T08:00:00Z" }, attrs: circular } as never);
+    await emit(driver, {
+      kind: "telemetry",
+      name: "token_usage",
+      source: "pi",
+      usage: { input: 90, output: 24, cache: null },
+      model: "claude-sonnet-4-6",
+      byModel: [{ model: "claude-sonnet-4-6", usage: { input: 90, output: 24, cache: null } }],
+      identity: { source: "native:session", index: 0, occurredAt: "2026-10-04T08:00:00Z" },
+      attrs: circular,
+    } as never);
     await emit(driver, {
       kind: "telemetry",
       name: "rate_limits",
@@ -1696,7 +1705,12 @@ describe("backend-owned delivery behavior", () => {
       "token_usage_status",
     ]);
     expect(events[4]).toMatchObject({ severity: "info", message: "heads up" });
-    expect(events[5]).toMatchObject({ usage: { input: 90, output: 24, cache: null }, identity: { source: "native:session", index: 0 } });
+    expect(events[5]).toMatchObject({
+      usage: { input: 90, output: 24, cache: null },
+      model: "claude-sonnet-4-6",
+      byModel: [{ model: "claude-sonnet-4-6", usage: { input: 90, output: 24, cache: null } }],
+      identity: { source: "native:session", index: 0 },
+    });
     expect(events[7]).toMatchObject({ type: "token_usage_status", status: "unavailable" });
     await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });

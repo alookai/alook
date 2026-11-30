@@ -1,3 +1,4 @@
+import type { TokenUsageModelDelta } from "../contract.js";
 import type { AdapterEvent } from "./adapter.js";
 
 interface SettledUsageIdentity {
@@ -15,6 +16,8 @@ interface SettledUsageRecord extends SettledUsageIdentity {
   readonly cacheWrite?: unknown;
   readonly inputIncludesCache: boolean;
   readonly outputIncludesReasoning: boolean;
+  readonly model?: string | null;
+  readonly byModel?: readonly TokenUsageModelDelta[];
 }
 
 function validIdentityPart(value: string): boolean {
@@ -52,6 +55,12 @@ export class SettledUsageProjector {
     this.active.add(key);
 
     const cache = cacheMetric(record.cacheRead, record.cacheWrite);
+    const cacheRead = cache !== null
+      ? (record.cacheRead !== undefined ? metric(record.cacheRead) : 0)
+      : null;
+    const cacheWrite = cache !== null
+      ? (record.cacheWrite !== undefined ? metric(record.cacheWrite) : 0)
+      : null;
     const rawInput = metric(record.input);
     const input = record.inputIncludesCache
       ? rawInput !== null && cache !== null && cache <= rawInput
@@ -73,7 +82,14 @@ export class SettledUsageProjector {
       kind: "telemetry",
       name: "token_usage",
       source: record.source,
-      usage: { input, output, cache },
+      usage: {
+        input,
+        output,
+        cache,
+        ...(cacheRead !== null && cacheWrite !== null ? { cacheRead, cacheWrite } : {}),
+      },
+      ...(record.model !== undefined ? { model: record.model } : {}),
+      ...(record.byModel && record.byModel.length > 0 ? { byModel: record.byModel } : {}),
     };
   }
 

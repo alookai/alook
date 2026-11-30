@@ -193,7 +193,7 @@ describe("PiDriver.openLane — AGENTS.md packing", () => {
       kind: "telemetry",
       name: "token_usage",
       source: "pi_message_end",
-      usage: { input: 11, output: 7, cache: 5 },
+      usage: { input: 11, output: 7, cache: 5, cacheRead: 3, cacheWrite: 2 },
     }]);
     expect(mapPiSdkEvent(messageEnd, "sess_1", state)).toEqual([]);
     expect(mapPiSdkEvent({ type: "message_end", message: { role: "toolResult" } }, "sess_1", state)).toEqual([]);
@@ -203,8 +203,19 @@ describe("PiDriver.openLane — AGENTS.md packing", () => {
 
     expect(mapPiSdkEvent({
       ...messageEnd,
-      message: { ...messageEnd.message, responseId: "resp-2", usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } },
-    }, "sess_1", state)).toHaveLength(1);
+      message: {
+        ...messageEnd.message,
+        responseId: "resp-2",
+        model: "claude-sonnet-4-6",
+        usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+      },
+    }, "sess_1", state)).toContainEqual({
+      kind: "telemetry",
+      name: "token_usage",
+      source: "pi_message_end",
+      usage: { input: 1, output: 2, cache: 0, cacheRead: 0, cacheWrite: 0 },
+      model: "claude-sonnet-4-6",
+    });
   });
 
   it("uses a lane-local completion id when the SDK omits responseId", () => {
@@ -220,7 +231,7 @@ describe("PiDriver.openLane — AGENTS.md packing", () => {
       kind: "telemetry",
       name: "token_usage",
       source: "pi_message_end",
-      usage: { input: 4, output: 3, cache: 3 },
+      usage: { input: 4, output: 3, cache: 3, cacheRead: 2, cacheWrite: 1 },
     }]);
     expect(mapPiSdkEvent({ type: "turn_end" }, "sess_1", state)).toEqual([]);
   });

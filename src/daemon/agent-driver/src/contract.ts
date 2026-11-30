@@ -369,6 +369,13 @@ export interface TokenUsageDelta {
   readonly input: TokenMetricDelta;
   readonly output: TokenMetricDelta;
   readonly cache: TokenMetricDelta;
+  readonly cacheRead?: TokenMetricDelta;
+  readonly cacheWrite?: TokenMetricDelta;
+}
+
+export interface TokenUsageModelDelta {
+  readonly model: string;
+  readonly usage: TokenUsageDelta;
 }
 
 export type QuotaErrorCode =
@@ -509,6 +516,8 @@ export type CoreAgentEventPayload =
       readonly turnId?: string;
       readonly source: string;
       readonly usage: TokenUsageDelta;
+      readonly model?: string | null;
+      readonly byModel?: readonly TokenUsageModelDelta[];
       readonly identity?: TokenUsageIdentity;
     }
   | {

@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/react-query"
 import { parseCommunityBotsProfileRead, CommunityBotProfileSummarySchema, type CommunityBotsProfileRead } from "@alook/shared"
-import type { DailyUsageMetric, ReasoningEffort, StoredModelObservation } from "@alook/shared"
+import type { DailyUsageBreakdownEntry, DailyUsageMetric, ReasoningEffort, StoredModelObservation } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
 import type { CommunityProfilePatch } from "./models/people"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -16,6 +16,7 @@ export type BotUsageDay = {
     output: DailyUsageMetric
     cache: DailyUsageMetric
   }
+  breakdowns?: DailyUsageBreakdownEntry[]
 }
 
 export type BotTokenUsage = {

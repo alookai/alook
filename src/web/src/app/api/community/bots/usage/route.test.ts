@@ -101,6 +101,11 @@ describe("GET /api/community/bots/usage", () => {
           output: 3,
           cache: null,
         },
+        breakdowns: [{
+          backendId: "pi",
+          model: "claude-sonnet-4-6",
+          metrics: { input: 8, output: 3, cache: null },
+        }],
       }]],
     ]))
 
@@ -120,6 +125,11 @@ describe("GET /api/community/bots/usage", () => {
         output: 3,
         cache: null,
       },
+      breakdowns: [{
+        backendId: "pi",
+        model: "claude-sonnet-4-6",
+        metrics: { input: 8, output: 3, cache: null },
+      }],
     })
     expect(supported.days.slice(0, -1).every((day) => day.period === "closed")).toBe(true)
     expect(Object.fromEntries(Object.entries(body.usageByBotId).map(([id, usage]) => [id, usage.capability]))).toEqual({

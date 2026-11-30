@@ -600,6 +600,7 @@ export const communityBotDailyTokenUsage = sqliteTable(
     inputTokens: integer("input_tokens"),
     outputTokens: integer("output_tokens"),
     cacheTokens: integer("cache_tokens"),
+    breakdowns: text("breakdowns"),
     updatedAt: text("updated_at").notNull(),
   },
   (t) => [

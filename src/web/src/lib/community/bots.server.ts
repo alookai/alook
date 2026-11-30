@@ -74,6 +74,7 @@ export async function readCommunityBotUsage(
             output: null,
             cache: null,
           },
+          ...(stored?.breakdowns && stored.breakdowns.length > 0 ? { breakdowns: stored.breakdowns } : {}),
         }
       }),
     }

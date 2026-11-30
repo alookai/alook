@@ -195,6 +195,8 @@ export function AppComponents() {
   const [server, setServer] = useState(DEMO_SERVERS[0]?.id ?? "")
   const [channel, setChannel] = useState("demo-general")
   const [inboxOpen, setInboxOpen] = useState(false)
+  const [inboxReadIds, setInboxReadIds] = useState<Set<string>>(() => new Set())
+  const [inboxUnmarkedIds, setInboxUnmarkedIds] = useState<Set<string>>(() => new Set())
   const [reactions, setReactions] = useState(SEED_REACTIONS)
   const [retrying, setRetrying] = useState(false)
   const [botName, setBotName] = useState("Pixel")
@@ -247,11 +249,39 @@ export function AppComponents() {
             </ConversationFooterSlotProvider>
           </div>
         </Specimen>
-        <Specimen label="UserBar and Inbox" note="Open the inbox" className={s.specUser}>
+        <Specimen label="UserBar and Inbox" note="Open the inbox · swipe left on a card or swipe across tabs on mobile" className={s.specUser}>
           <div className={s.userHost}>
             {inboxOpen ? (
               <div className={s.inboxHost}>
-                <InboxPopover unreads={[]} unreadDms={[]} mentions={[]} marked={[]} hasProjectedUnreads={false} hasProjectedMentions={false} />
+                <InboxPopover
+                  surface="mobile"
+                  unreads={[{
+                    serverId: "demo-studio",
+                    serverName: "Studio",
+                    channels: [
+                      { channelId: "demo-general", channelName: "general", type: "text" as const, lastMessageAt: MESSAGES[2]?.createdAt ?? new Date().toISOString(), lastUnreadSeq: 3, unreadCount: 2, mentionCount: 1, hasDirectUnread: true, children: [] },
+                      { channelId: "demo-design-review", channelName: "design-review", type: "text" as const, lastMessageAt: MESSAGES[1]?.createdAt ?? new Date().toISOString(), lastUnreadSeq: 2, unreadCount: 1, mentionCount: 0, hasDirectUnread: true, children: [] },
+                    ].filter((c) => !inboxReadIds.has(c.channelId)),
+                  }].filter((srv) => srv.channels.length > 0)}
+                  unreadDms={[]}
+                  mentions={[]}
+                  marked={inboxUnmarkedIds.has(MESSAGES[0]?.id ?? "m1") ? [] : [{
+                    id: MESSAGES[0]?.id ?? "m1",
+                    server: "Studio",
+                    serverId: "demo-studio",
+                    channel: "general",
+                    channelId: "demo-general",
+                    m: MESSAGES[0]!,
+                  }]}
+                  hasProjectedUnreads={inboxReadIds.size < 2}
+                  hasProjectedMentions={false}
+                  onMarkChannelRead={async (channelId) => {
+                    setInboxReadIds((prev) => new Set([...prev, channelId]))
+                  }}
+                  onUnmark={(messageId) => {
+                    setInboxUnmarkedIds((prev) => new Set([...prev, messageId]))
+                  }}
+                />
               </div>
             ) : null}
             <UserBar

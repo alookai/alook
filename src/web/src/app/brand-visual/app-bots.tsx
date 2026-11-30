@@ -114,13 +114,55 @@ const RUNTIME_OPTIONS: BotRuntimeOption[] = [
 const alli = DEMO_PROFILES.get("demo-alli")
 const USAGE: BotTokenUsage = {
   capability: "supported",
-  days: Array.from({ length: 30 }, (_, i) => 29 - i).map((offset) => ({
-    day: dayKey(offset),
-    period: offset === 0 ? "in_progress" as const : "closed" as const,
-    metrics: offset % 6 === 5
-      ? { input: 0, output: 0, cache: 0 }
-      : { input: 40_000 + ((offset * 9173) % 260_000), output: 6_000 + ((offset * 3307) % 48_000), cache: offset % 5 === 0 ? null : 120_000 + ((offset * 15101) % 900_000) },
-  })),
+  days: Array.from({ length: 30 }, (_, i) => 29 - i).map((offset) => {
+    if (offset % 6 === 5) {
+      return {
+        day: dayKey(offset),
+        period: offset === 0 ? "in_progress" as const : "closed" as const,
+        metrics: { input: 0, output: 0, cache: 0 },
+      }
+    }
+    const input = 40_000 + ((offset * 9173) % 260_000)
+    const output = 6_000 + ((offset * 3307) % 48_000)
+    const cache = offset % 5 === 0 ? null : 120_000 + ((offset * 15101) % 900_000)
+    const primaryInput = Math.round(input * 0.72)
+    const primaryOutput = Math.round(output * 0.7)
+    const primaryCache = cache === null ? null : Math.round(cache * 0.75)
+    const primaryCacheRead = primaryCache === null ? null : Math.round(primaryCache * 0.88)
+    const primaryCacheWrite = primaryCache === null || primaryCacheRead === null ? null : primaryCache - primaryCacheRead
+    const secondaryCache = cache === null || primaryCache === null ? null : cache - primaryCache
+    const secondaryCacheRead = secondaryCache === null ? null : Math.round(secondaryCache * 0.9)
+    const secondaryCacheWrite = secondaryCache === null || secondaryCacheRead === null ? null : secondaryCache - secondaryCacheRead
+    return {
+      day: dayKey(offset),
+      period: offset === 0 ? "in_progress" as const : "closed" as const,
+      metrics: { input, output, cache },
+      ...(offset < 14 ? {
+        breakdowns: [
+          {
+            backendId: "claude",
+            model: "claude-opus-5-5",
+            metrics: {
+              input: primaryInput,
+              output: primaryOutput,
+              cache: primaryCache,
+              ...(primaryCacheRead !== null && primaryCacheWrite !== null ? { cacheRead: primaryCacheRead, cacheWrite: primaryCacheWrite } : {}),
+            },
+          },
+          {
+            backendId: offset % 3 === 0 ? "codex-cli" : "claude",
+            model: offset % 3 === 0 ? "gpt-5.3-codex" : "claude-sonnet-5",
+            metrics: {
+              input: input - primaryInput,
+              output: output - primaryOutput,
+              cache: secondaryCache,
+              ...(secondaryCacheRead !== null && secondaryCacheWrite !== null ? { cacheRead: secondaryCacheRead, cacheWrite: secondaryCacheWrite } : {}),
+            },
+          },
+        ],
+      } : {}),
+    }
+  }),
 }
 const BOT: BotSummary = {
   id: "demo-alli", name: alli?.name ?? "Alli", description: alli?.aboutMe ?? "The designer.", image: alli?.avatar ?? "avatar:beam:Alli",
@@ -520,46 +562,76 @@ function FormFieldSpecimens() {
 function TokenUsageOverviewSpecimen() {
   const [tab, setTab] = useState<"manage" | "usage">("manage")
   const [windowDays, setWindowDays] = useState<UsageWindowDays>(30)
-  const makeMockUsage = (seed: number, scale: number): BotTokenUsage => ({
+  const makeMockUsage = (seed: number, scale: number, backendId: string, model: string): BotTokenUsage => ({
     capability: "supported",
-    days: Array.from({ length: 30 }, (_, i) => 29 - i).map((offset) => ({
-      day: dayKey(offset),
-      period: offset === 0 ? "in_progress" as const : "closed" as const,
-      metrics: offset % 7 === 6
-        ? { input: 0, output: 0, cache: 0 }
-        : {
-            input: Math.round((45_000 + ((offset * seed) % 210_000)) * scale),
-            output: Math.round((11_000 + ((offset * (seed + 713)) % 54_000)) * scale),
-            cache: Math.round((310_000 + ((offset * (seed + 9_401)) % 1_900_000)) * scale),
-          },
-    })),
+    days: Array.from({ length: 30 }, (_, i) => 29 - i).map((offset) => {
+      if (offset % 7 === 6) {
+        return {
+          day: dayKey(offset),
+          period: offset === 0 ? "in_progress" as const : "closed" as const,
+          metrics: { input: 0, output: 0, cache: 0 },
+        }
+      }
+      const input = Math.round((45_000 + ((offset * seed) % 210_000)) * scale)
+      const output = Math.round((11_000 + ((offset * (seed + 713)) % 54_000)) * scale)
+      const cache = Math.round((310_000 + ((offset * (seed + 9_401)) % 1_900_000)) * scale)
+      const cacheRead = Math.round(cache * 0.88)
+      const cacheWrite = cache - cacheRead
+      return {
+        day: dayKey(offset),
+        period: offset === 0 ? "in_progress" as const : "closed" as const,
+        metrics: { input, output, cache },
+        ...(offset < 14 ? {
+          breakdowns: [{ backendId, model, metrics: { input, output, cache, cacheRead, cacheWrite } }],
+        } : {}),
+      }
+    }),
   })
   const botEvan: BotSummary = {
-    ...BOT, id: "demo-evan", name: "Evan You", runtime: "codex", modelName: "gpt-5.5-codex",
-    usage: makeMockUsage(12_373, 1.8),
+    ...BOT, id: "demo-evan", name: "Evan You", runtime: "codex-cli", modelName: "gpt-5.3-codex",
+    usage: makeMockUsage(12_373, 1.8, "codex-cli", "gpt-5.3-codex"),
   }
   const botClaudette: BotSummary = {
     ...BOT, id: "demo-claudette", name: "Claudette", machineId: "m-box", runtime: "claude", modelName: "claude-sonnet-5",
-    usage: makeMockUsage(6_113, 1.15),
+    usage: makeMockUsage(6_113, 1.15, "claude", "claude-sonnet-5"),
   }
   const botCecilia: BotSummary = {
     ...BOT, id: "demo-cecilia", name: "Cecilia", machineId: "m-mac", runtime: "claude", modelName: "claude-opus-5-5",
-    usage: makeMockUsage(8_419, 0.92),
+    usage: makeMockUsage(8_419, 0.92, "claude", "claude-opus-5-5"),
   }
   const botMaia: BotSummary = {
-    ...BOT, id: "demo-maia", name: "Maia", machineId: "m-box", runtime: "codex", modelName: "gpt-5.5-codex",
-    usage: makeMockUsage(4_903, 0.55),
+    ...BOT, id: "demo-maia", name: "Maia", machineId: "m-box", runtime: "codex-cli", modelName: "gpt-5.3-codex",
+    usage: makeMockUsage(4_903, 0.55, "codex-cli", "gpt-5.3-codex"),
   }
   const botElio: BotSummary = {
-    ...BOT, id: "demo-elio", name: "Elio", machineId: "m-mac", runtime: "claude", modelName: "claude-haiku-5",
-    usage: makeMockUsage(3_109, 0.32),
+    ...BOT, id: "demo-elio", name: "Elio", machineId: "m-mac", runtime: "agy", modelName: "gemini-2.5-pro",
+    usage: makeMockUsage(3_109, 0.32, "agy", "gemini-2.5-pro"),
   }
   const botBlair: BotSummary = {
-    ...BOT, id: "demo-blair", name: "Blair", machineId: "m-box", runtime: "claude", modelName: "claude-haiku-5",
-    usage: makeMockUsage(1_907, 0.16),
+    ...BOT, id: "demo-blair", name: "Blair", machineId: "m-box", runtime: "claude", modelName: "claude-haiku-5-5",
+    usage: makeMockUsage(1_907, 0.16, "claude", "claude-haiku-5-5"),
   }
+  const extraMacBots: BotSummary[] = [
+    ["demo-austina", "Austina", "claude", "claude-opus-4-6", 7_121, 0.84],
+    ["demo-elwira", "Elwira", "codex-cli", "gpt-5.4", 5_441, 0.62],
+    ["demo-devin", "Devin", "claude", "claude-sonnet-4-6", 4_391, 0.48],
+    ["demo-danice", "Danice", "grok", "grok-4.5", 3_821, 0.34],
+    ["demo-harriett", "Harriett", "claude", "claude-haiku-4-5", 2_903, 0.24],
+    ["demo-rachele", "Rachele", "agy", "gemini-3.1-pro", 2_411, 0.18],
+    ["demo-guillemette", "Guillemette", "codex-cli", "gpt-5.4-mini", 1_789, 0.12],
+    ["demo-nara", "Nara", "claude", "claude-haiku-5-5", 1_301, 0.08],
+    ["demo-milo", "Milo", "cursor-sdk", "auto", 997, 0.05],
+  ].map(([id, name, runtime, modelName, seed, scale]) => ({
+    ...BOT,
+    id: id as string,
+    name: name as string,
+    machineId: "m-mac",
+    runtime: runtime as string,
+    modelName: modelName as string,
+    usage: makeMockUsage(seed as number, scale as number, runtime as string, modelName as string),
+  }))
   const groups = [
-    { machineId: "m-mac", machine: MACHINES[0]!, bots: [BOT, botEvan, botCecilia, botElio] },
+    { machineId: "m-mac", machine: MACHINES[0]!, bots: [BOT, botEvan, botCecilia, botElio, ...extraMacBots] },
     { machineId: "m-box", machine: MACHINES[1]!, bots: [botClaudette, botMaia, botBlair] },
   ]
   const machineLabel = (id: string) =>

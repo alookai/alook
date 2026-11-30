@@ -120,8 +120,13 @@ export async function copilotWorker(init: SdkWorkerInit, emit: (event: SdkWorker
       }
     } else if (event.type === "assistant.usage") {
       const metric = (value: unknown): number | null => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+      const cacheRead = metric(data.cacheReadTokens);
+      const cacheWrite = metric(data.cacheWriteTokens);
       emit({ kind: "telemetry", name: "token_usage", source: "copilot_assistant_usage", usage: {
-        input: metric(data.inputTokens), output: metric(data.outputTokens), cache: metric(data.cacheReadTokens) !== null && metric(data.cacheWriteTokens) !== null ? data.cacheReadTokens + data.cacheWriteTokens : null,
+        input: metric(data.inputTokens),
+        output: metric(data.outputTokens),
+        cache: cacheRead !== null && cacheWrite !== null ? cacheRead + cacheWrite : null,
+        ...(cacheRead !== null && cacheWrite !== null ? { cacheRead, cacheWrite } : {}),
       } });
     }
     finish(root);

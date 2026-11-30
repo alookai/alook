@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { CommunityNavigationLink } from "./community-navigation-link"
 import { InboxInlineReply } from "./inbox-inline-reply"
 import { InboxMessagePreview, isInboxPreviewContentClick } from "./inbox-message-preview"
+import { InboxSwipeCard, InboxSwipeTabsHost } from "./inbox-mobile-swipe"
 import { InboxUnreadOverflowIcon, useRetainedInboxCount } from "./inbox-unread-indicator"
 import { DecisionCard } from "../messages/decision-card"
 import type { OpenProfile } from "../social/profile-types"
@@ -63,6 +64,7 @@ const INBOX_MARKED_CARD_ESTIMATE = 136
 type UnreadChannel = UnreadServer["channels"][number]
 type UnreadChild = UnreadChannel["children"][number]
 export type InboxTab = "unreads" | "todo" | "marked"
+const INBOX_TABS: readonly InboxTab[] = ["unreads", "todo", "marked"]
 
 function focusedScrollTargetInside(container: HTMLElement): HTMLElement | null {
   const active = container.ownerDocument.activeElement
@@ -336,13 +338,14 @@ function InboxDmCardIdentity({ name, avatar, userId, discriminator, showJumpCue 
   )
 }
 
-function InboxCard({ testId, identity, actions, feedback, footer, animatePreview, children }: {
+function InboxCard({ testId, identity, actions, feedback, footer, animatePreview, flushMargin, children }: {
   testId: string
   identity: ReactNode
   actions: ReactNode
   feedback?: ReactNode
   footer?: ReactNode
   animatePreview?: boolean
+  flushMargin?: boolean
   children: ReactNode
 }) {
   const stickyRef = useRef<HTMLDivElement>(null)
@@ -353,7 +356,7 @@ function InboxCard({ testId, identity, actions, feedback, footer, animatePreview
   useInboxStickyHeader(stickyRef, previewRef, hasPreview)
 
   return (
-    <article data-testid={testId} className="mb-2.5 isolate min-w-0 rounded-xl text-card-foreground">
+    <article data-testid={testId} className={cn(!flushMargin && "mb-2.5", "isolate min-w-0 rounded-xl text-card-foreground")}>
       <div ref={stickyRef} className={hasBody ? "sticky top-0 z-10 bg-popover" : undefined}>
         <header data-slot="inbox-card-header" data-expanded={hasBody ? "true" : "false"} className={cn(
           "relative isolate flex min-w-0 items-center gap-2 overflow-clip px-3 transition-colors duration-150 motion-reduce:transition-none sm:px-3.5",
@@ -411,8 +414,9 @@ function UnreadChannelCard({ channelId, name, identityTestId, identityHref, onOp
   const mark = (seq: number) => {
     if (!pending) void onMarkChannelRead?.(channelId, seq).catch(() => undefined)
   }
-  return (
-    <InboxCard testId={tid.inboxUnreadCard(channelId)} identity={identity} animatePreview
+  const canSwipeRead = Boolean(onMarkChannelRead) && throughSeq > 0 && !pending
+  const card = (
+    <InboxCard testId={tid.inboxUnreadCard(channelId)} identity={identity} animatePreview flushMargin={canSwipeRead}
       actions={<div className="-me-1.5 flex shrink-0 items-center gap-0.5 sm:-me-1 sm:gap-1.5">
         <Button variant="secondary" size="icon"
           className="relative size-7 shrink-0 rounded-full max-sm:mx-2 max-sm:after:absolute max-sm:after:-inset-2 max-sm:after:content-[''] focus-visible:ring-inset sm:size-8"
@@ -468,6 +472,21 @@ function UnreadChannelCard({ channelId, name, identityTestId, identityHref, onOp
         {renderUnreadMessages({ channelId, throughSeq, mentions })}
       </section>}
     </InboxCard>
+  )
+  if (!canSwipeRead) return card
+  return (
+    <InboxSwipeCard
+      cardId={`unread:${channelId}`}
+      actionLabel="Read"
+      actionAriaLabel={`Swipe action: Mark ${name} read`}
+      actionIcon={<Check className="size-4" />}
+      actionTone="primary"
+      disabled={pending}
+      onAction={() => mark(throughSeq)}
+      className="mb-2.5"
+    >
+      {card}
+    </InboxSwipeCard>
   )
 }
 
@@ -924,7 +943,7 @@ function TodoTab({
         }}
       />
     ) : undefined
-    return (
+    const todoCard = (
       <article data-testid={tid.inboxTodoCard(todo.messageId)} className="min-w-0">
         <DecisionCard
           messageId={todo.messageId}
@@ -940,6 +959,19 @@ function TodoTab({
           onOpenProfile={onOpenProfile}
         />
       </article>
+    )
+    if (!onDismissTodo) return todoCard
+    return (
+      <InboxSwipeCard
+        cardId={`todo:${todo.id}`}
+        actionLabel="Dismiss"
+        actionAriaLabel="Swipe action: Dismiss question"
+        actionIcon={<X className="size-4" />}
+        actionTone="muted"
+        onAction={() => onDismissTodo(todo)}
+      >
+        {todoCard}
+      </InboxSwipeCard>
     )
   }
   return (
@@ -1019,8 +1051,8 @@ function MarkedTab({ marked, loading, error, retrying, onRetry, onOpenMarked, on
     const open = onOpenMarked ? () => onOpenMarked(mk) : undefined
     const isOtherAuthorInDm = !mk.serverId && Boolean(peer?.userId && mk.m.authorId && mk.m.authorId !== peer.userId)
     const continuation = !mk.serverId && !isOtherAuthorInDm
-    return (
-      <InboxCard testId={tid.inboxMarkedCard(mk.id)}
+    const markedCard = (
+      <InboxCard testId={tid.inboxMarkedCard(mk.id)} flushMargin={Boolean(onUnmark)}
         identity={<button type="button" className={cn(identityActionClassName, expandedIdentityActionClassName)} onClick={open}>
           {mk.serverId
             ? <InboxServerCardIdentity name={name} kind={channel?.type === "dm" ? undefined : channel?.type}
@@ -1042,6 +1074,20 @@ function MarkedTab({ marked, loading, error, retrying, onRetry, onOpenMarked, on
           <InboxMessagePreview message={{ ...mk.m, grouped: false }} continuation={continuation} first onOpen={open} />
         </div>
       </InboxCard>
+    )
+    if (!onUnmark) return markedCard
+    return (
+      <InboxSwipeCard
+        cardId={`marked:${mk.id}`}
+        actionLabel="Unmark"
+        actionAriaLabel="Swipe action: Unmark"
+        actionIcon={<X className="size-4" />}
+        actionTone="muted"
+        onAction={() => onUnmark(mk.m.id)}
+        className="mb-2.5"
+      >
+        {markedCard}
+      </InboxSwipeCard>
     )
   }
   return (
@@ -1220,14 +1266,18 @@ export const InboxPopover = memo(function InboxPopover({
     accountUnread: hasUnreads || hasOutstandingFriendRequest,
   }).showDot
   const hasMessageUnread = hasUnreads || hasMentions
+  const [internalTab, setInternalTab] = useState<InboxTab>(activeTab ?? "unreads")
+  const currentTab = activeTab ?? internalTab
+  const selectTab = useCallback((tab: InboxTab) => {
+    if (activeTab === undefined) setInternalTab(tab)
+    onActiveTabChange?.(tab)
+    if (tab === "marked") onMarkedTabSelected?.()
+  }, [activeTab, onActiveTabChange, onMarkedTabSelected])
   return (
     <Tabs
-      defaultValue="unreads"
-      value={activeTab}
+      value={currentTab}
       onValueChange={(value) => {
-        const tab = value as InboxTab
-        onActiveTabChange?.(tab)
-        if (tab === "marked") onMarkedTabSelected?.()
+        selectTab(value as InboxTab)
       }}
       className={surface === "desktop" ? "flex h-160 flex-col" : "flex h-full min-h-0 flex-col"}
     >
@@ -1265,6 +1315,7 @@ export const InboxPopover = memo(function InboxPopover({
         </TabsTrigger>
         <TabsTrigger value="marked">Marked</TabsTrigger>
       </TabsList>
+      <InboxSwipeTabsHost tabs={INBOX_TABS} activeTab={currentTab} onSelectTab={selectTab}>
       <TabsContent value="unreads" className="min-h-0 flex-1 pt-3">
         <UnreadsTab
           friendRequests={friendRequests}
@@ -1316,6 +1367,7 @@ export const InboxPopover = memo(function InboxPopover({
       <TabsContent value="marked" className="min-h-0 flex-1 pt-3">
         <MarkedTab marked={marked} loading={markedLoading} error={markedError} retrying={markedRetrying} onRetry={onRetryMarked} onOpenMarked={onOpenMarked} onUnmark={onUnmark} directory={directory} getScrollOffset={getScrollOffset} onScrollOffsetChange={onScrollOffsetChange} />
       </TabsContent>
+      </InboxSwipeTabsHost>
     </Tabs>
   )
 })

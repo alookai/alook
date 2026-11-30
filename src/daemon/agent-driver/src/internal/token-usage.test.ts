@@ -25,7 +25,7 @@ describe("SettledUsageProjector", () => {
       kind: "telemetry",
       name: "token_usage",
       source: "fixture",
-      usage: { input: 60, output: 7, cache: 40 },
+      usage: { input: 60, output: 7, cache: 40, cacheRead: 30, cacheWrite: 10 },
     });
     expect(projector.project(record)).toBeNull();
     expect(projector.activeCount).toBe(1);

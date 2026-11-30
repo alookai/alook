@@ -2,9 +2,10 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useEffect, useMemo } from "react"
-import { isPresenceOnline } from "@alook/shared"
-import { BarChart3, Bot as BotIcon, ChevronLeft, ChevronRight, Monitor } from "@/components/icons/lucide"
+import { formatEstimatedUsd, isPresenceOnline } from "@alook/shared"
+import { BarChart3, Bot as BotIcon, Brain, ChevronLeft, ChevronRight, Monitor, Terminal } from "@/components/icons/lucide"
 import { AgentAvatar } from "@/components/avatar"
+import { ProviderLogo } from "@/components/provider-logo"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -25,18 +26,36 @@ import type { BotMachineGroup } from "./bot-list-types"
 import {
   computeCacheSharePct,
   formatCompactTokens,
+  formatEstimatedCostSummary,
   formatExactTokens,
   formatMetricValue,
+  formatModelRateLine,
   formatUsageDayLabel,
   rollupBotUsage,
+  rollupBreakdownsUsage,
   rollupCollectionUsage,
   rollupMachinesUsage,
+  type AgentUsageRankItem,
   type AggregatedUsageDay,
+  type EstimatedCostSummary,
+  type ModelUsageRankItem,
   type UsageWindowDays,
 } from "./bot-token-usage-model"
 
 const LEADERBOARD_PAGE_SIZE = 5
 const METER_BLOCKS = 10
+
+function modelLogoProvider(model: string | null, backendId: string): string {
+  if (model) {
+    const normalized = model.toLowerCase()
+    if (/(^|[/:_-])(claude|anthropic|opus|sonnet|haiku)/.test(normalized)) return "claude"
+    if (/(^|[/:_-])(gpt|openai|o1|o3|o4|codex)/.test(normalized)) return "openai"
+    if (/(^|[/:_-])gemini/.test(normalized)) return "gemini"
+    if (/(^|[/:_-])grok/.test(normalized)) return "grok"
+    if (/(^|[/:_-])(kimi|moonshot)/.test(normalized)) return "kimi"
+  }
+  return backendId
+}
 
 function barHeightPercent(value: number, peak: number): number {
   if (value <= 0 || peak <= 0) return 0
@@ -209,6 +228,103 @@ function TokenMixShareBar({
   )
 }
 
+function EstimatedCostPill({
+  cost,
+  selectedDay,
+}: {
+  cost?: EstimatedCostSummary
+  selectedDay: AggregatedUsageDay | null
+}) {
+  const label = selectedDay
+    ? (selectedDay.estimatedCostUsd !== null && selectedDay.estimatedCostUsd !== undefined
+        ? `~${formatEstimatedUsd(selectedDay.estimatedCostUsd)}${selectedDay.estimatedCostPartial ? "+" : ""}`
+        : null)
+    : (cost ? formatEstimatedCostSummary(cost) : null)
+
+  if (!label) return null
+
+  const isPartial = selectedDay
+    ? selectedDay.estimatedCostPartial === true
+    : cost?.coverage === "partial"
+  const hasApproxCache = !selectedDay && cost?.hasApproximateCache === true
+
+  const tooltipNote = [
+    "Estimated API-equivalent value from public list prices (not your subscription bill).",
+    isPartial ? "Excludes unpriced models or earlier unattributed usage." : null,
+    hasApproxCache ? "Entries without a cache read/write split use the cache-read rate." : null,
+  ].filter(Boolean).join(" ")
+
+  return (
+    <TooltipProvider delay={120}>
+      <Tooltip>
+        <TooltipTrigger
+          delay={80}
+          render={
+            <Badge variant="secondary" className="cursor-help gap-1 font-mono tabular-nums" />
+          }
+        >
+          <span className="font-sans font-normal text-muted-foreground">Est. API</span>
+          <span>{label}</span>
+        </TooltipTrigger>
+        <TooltipContent side="top" sideOffset={6} className="max-w-72 text-xs">
+          {tooltipNote}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
+
+function LeaderboardMetricCell({
+  total,
+  cost,
+  unpricedLabel,
+}: {
+  total: number
+  cost: EstimatedCostSummary
+  unpricedLabel?: string
+}) {
+  const costLabel = formatEstimatedCostSummary(cost) ?? unpricedLabel ?? null
+  return (
+    <span className="flex shrink-0 items-center justify-end gap-1.5">
+      <span className="flex flex-col items-end leading-tight">
+        <span className="font-mono text-sm font-semibold tabular-nums text-foreground">
+          {formatCompactTokens(total)}
+        </span>
+        {costLabel && (
+          <span className="font-mono text-xs tabular-nums text-muted-foreground">
+            {costLabel}
+          </span>
+        )}
+      </span>
+      <ChevronRight className="size-3.5 text-muted-foreground transition-transform motion-reduce:transition-none group-hover:translate-x-0.5" />
+    </span>
+  )
+}
+
+function DialogRowMetric({
+  total,
+  cost,
+  unpricedLabel,
+}: {
+  total: number
+  cost: EstimatedCostSummary
+  unpricedLabel?: string
+}) {
+  const costLabel = formatEstimatedCostSummary(cost) ?? unpricedLabel ?? null
+  return (
+    <span className="flex w-16 shrink-0 flex-col items-end leading-tight">
+      <span className="font-mono text-xs font-semibold tabular-nums text-foreground">
+        {formatCompactTokens(total)}
+      </span>
+      {costLabel && (
+        <span className="font-mono text-xs tabular-nums text-muted-foreground">
+          {costLabel}
+        </span>
+      )}
+    </span>
+  )
+}
+
 function DayTooltipBody({
   day,
   rawDay,
@@ -217,6 +333,9 @@ function DayTooltipBody({
   rawDay?: BotUsageDay
 }) {
   const dayCachePct = computeCacheSharePct(day.total, day.cache)
+  const dayCostLabel = day.estimatedCostUsd !== null && day.estimatedCostUsd !== undefined
+    ? `~${formatEstimatedUsd(day.estimatedCostUsd)}${day.estimatedCostPartial ? "+" : ""}`
+    : null
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-baseline justify-between gap-4">
@@ -251,19 +370,16 @@ function DayTooltipBody({
             </span>
             {dayCachePct !== null && ` (${dayCachePct}%)`}
           </span>
+          {dayCostLabel && (
+            <span>
+              Est. API{" "}
+              <span className="font-mono tabular-nums">{dayCostLabel}</span>
+            </span>
+          )}
         </div>
       )}
     </div>
   )
-}
-
-function formatTodayVsAvg(todayTotal: number | null, dailyAvg: number): { value: string; delta: string | null } | null {
-  if (todayTotal === null) return null
-  const value = formatCompactTokens(todayTotal)
-  if (dailyAvg <= 0) return { value, delta: null }
-  const pct = Math.round(((todayTotal - dailyAvg) / dailyAvg) * 100)
-  const sign = pct > 0 ? "+" : ""
-  return { value, delta: `${sign}${pct}% vs avg` }
 }
 
 function InteractiveUsageChart({
@@ -276,6 +392,7 @@ function InteractiveUsageChart({
   input,
   output,
   cache,
+  estimatedCost,
   selectedDayKey,
   onSelectDay,
   showPeriodLabel = true,
@@ -294,6 +411,7 @@ function InteractiveUsageChart({
   input: number
   output: number
   cache: number
+  estimatedCost?: EstimatedCostSummary
   selectedDayKey: string | null
   onSelectDay: (day: string | null) => void
   showPeriodLabel?: boolean
@@ -326,8 +444,12 @@ function InteractiveUsageChart({
       })()
     : null
 
-  const todayComparison = !selected && todayTotal !== undefined
-    ? formatTodayVsAvg(todayTotal, dailyAvg)
+  const todayValue = !selected && todayTotal !== undefined && todayTotal !== null
+    ? formatCompactTokens(todayTotal)
+    : null
+
+  const dailyAvgCostLabel = !selected && estimatedCost && estimatedCost.coverage !== "none"
+    ? `~${formatEstimatedUsd(estimatedCost.usd / Math.max(1, days.length))}${estimatedCost.coverage === "partial" ? "+" : ""}/d`
     : null
 
   return (
@@ -337,7 +459,7 @@ function InteractiveUsageChart({
         data-testid={summaryTestId}
         className="flex min-h-8 flex-wrap items-baseline justify-between gap-2"
       >
-        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
           <span className="text-2xl font-semibold leading-none tracking-tight tabular-nums text-foreground">
             {headlineValue}
           </span>
@@ -346,6 +468,7 @@ function InteractiveUsageChart({
               {exactSuffix}
             </span>
           )}
+          <EstimatedCostPill cost={estimatedCost} selectedDay={selected} />
           <span className="text-xs text-muted-foreground">
             {selected ? (
               <>
@@ -361,6 +484,11 @@ function InteractiveUsageChart({
                     <span className="font-mono tabular-nums text-foreground">
                       {formatCompactTokens(dailyAvg)}/d
                     </span>
+                    {dailyAvgCostLabel && (
+                      <span className="font-mono tabular-nums text-muted-foreground">
+                        {" "}({dailyAvgCostLabel})
+                      </span>
+                    )}
                   </>
                 )}
               </>
@@ -378,17 +506,12 @@ function InteractiveUsageChart({
           >
             All {windowDays}d
           </Button>
-        ) : todayComparison ? (
+        ) : todayValue ? (
           <span className="inline-flex items-baseline gap-1.5 text-xs text-muted-foreground">
             <span>Today</span>
             <span className="font-mono font-medium tabular-nums text-foreground">
-              {todayComparison.value}
+              {todayValue}
             </span>
-            {todayComparison.delta && (
-              <span className="font-mono tabular-nums text-muted-foreground">
-                ({todayComparison.delta})
-              </span>
-            )}
           </span>
         ) : null}
       </div>
@@ -521,31 +644,253 @@ function BotUsageDetailDialog({
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent data-testid={tid.botUsageDialog(bot.id)} className="gap-4">
-        <DialogHeader>
-          <DialogTitle className="text-balance">{bot.name} · Token usage</DialogTitle>
+      <DialogContent data-testid={tid.botUsageDialog(bot.id)} className="flex min-w-0 flex-col gap-4 overflow-hidden">
+        <DialogHeader className="min-w-0 shrink-0">
+          <DialogTitle className="pr-6 text-balance">{bot.name} · Token usage</DialogTitle>
           <DialogDescription className="text-pretty">{dialogDescription}</DialogDescription>
         </DialogHeader>
 
-        <InteractiveUsageChart
-          days={rollup.aggregatedDays}
-          windowDays={windowDays}
-          total={rollup.total}
-          dailyAvg={rollup.dailyAvg}
-          todayTotal={rollup.todayTotal}
-          hasKnownData={rollup.hasKnownData}
-          input={rollup.input}
-          output={rollup.output}
-          cache={rollup.cache}
-          selectedDayKey={selectedDayKey}
-          onSelectDay={setSelectedDayKey}
-          showPeriodLabel={false}
-          heightClass="h-24"
-          barTestId={(day) => tid.botUsageDialogDay(bot.id, day)}
-          summaryTestId={tid.botUsageDialogSummary(bot.id)}
-          rawDaysByKey={rawDaysByKey}
-          ariaLabel={`Daily token usage for ${bot.name} over the last ${windowDays} days`}
-        />
+        <div className="scrollbar-none flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain">
+          <InteractiveUsageChart
+            days={rollup.aggregatedDays}
+            windowDays={windowDays}
+            total={rollup.total}
+            dailyAvg={rollup.dailyAvg}
+            todayTotal={rollup.todayTotal}
+            hasKnownData={rollup.hasKnownData}
+            input={rollup.input}
+            output={rollup.output}
+            cache={rollup.cache}
+            estimatedCost={rollup.estimatedCost}
+            selectedDayKey={selectedDayKey}
+            onSelectDay={setSelectedDayKey}
+            showPeriodLabel={false}
+            heightClass="h-24"
+            barTestId={(day) => tid.botUsageDialogDay(bot.id, day)}
+            summaryTestId={tid.botUsageDialogSummary(bot.id)}
+            rawDaysByKey={rawDaysByKey}
+            ariaLabel={`Daily token usage for ${bot.name} over the last ${windowDays} days`}
+          />
+
+          {rollup.breakdowns.length > 0 && (
+            <div className="flex min-w-0 flex-col gap-2 border-t border-border/70 pt-3">
+              <span className="text-xs font-medium text-muted-foreground">
+                By agent and model
+              </span>
+              <div className="flex min-w-0 flex-col divide-y divide-dashed divide-border/70">
+                {rollup.breakdowns.map((entry) => (
+                  <div key={entry.key} className="flex min-w-0 items-center justify-between gap-2 py-1.5 text-xs">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="grid size-6 shrink-0 place-items-center rounded-md bg-secondary text-foreground">
+                        <ProviderLogo provider={modelLogoProvider(entry.model, entry.backendId)} className="size-3.5" />
+                      </span>
+                      <span className="truncate font-medium text-foreground" title={entry.modelLabel}>
+                        {entry.modelLabel}
+                      </span>
+                      <Badge variant="secondary" className="hidden shrink-0 font-normal sm:inline-flex">
+                        {entry.backendLabel}
+                      </Badge>
+                    </div>
+                    <DialogRowMetric total={entry.total} cost={entry.estimatedCost} />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function AgentUsageDetailDialog({
+  agent,
+  windowDays,
+  onSelectModel,
+  onClose,
+}: {
+  agent: AgentUsageRankItem | null
+  windowDays: UsageWindowDays
+  onSelectModel: (modelKey: string) => void
+  onClose: () => void
+}) {
+  const [selectedDayKey, setSelectedDayKey] = useAtom(useCreateAtom<string | null>(null))
+
+  useEffect(() => {
+    setSelectedDayKey(null)
+  }, [agent?.backendId, windowDays, setSelectedDayKey])
+
+  if (!agent) return null
+
+  const peakModel = agent.byModel.reduce((max, row) => Math.max(max, row.total), 0)
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
+      <DialogContent data-testid={tid.botUsageAgentDetail(agent.backendId)} className="flex min-w-0 flex-col gap-4 overflow-hidden">
+        <DialogHeader className="min-w-0 shrink-0">
+          <DialogTitle className="flex items-center gap-2 pr-6 text-balance">
+            <span className="grid size-6 shrink-0 place-items-center rounded-md bg-secondary text-foreground">
+              <ProviderLogo provider={agent.backendId} className="size-3.5" />
+            </span>
+            <span className="truncate">{agent.label} · Token usage</span>
+          </DialogTitle>
+          <DialogDescription className="text-pretty">
+            Last {windowDays} days · {agent.modelCount} {agent.modelCount === 1 ? "model" : "models"} · {agent.botCount} {agent.botCount === 1 ? "bot" : "bots"}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="scrollbar-none flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain">
+          <InteractiveUsageChart
+            days={agent.days}
+            windowDays={windowDays}
+            total={agent.total}
+            dailyAvg={agent.dailyAvg}
+            todayTotal={agent.todayTotal}
+            hasKnownData={agent.hasKnownData}
+            input={agent.input}
+            output={agent.output}
+            cache={agent.cache}
+            estimatedCost={agent.estimatedCost}
+            selectedDayKey={selectedDayKey}
+            onSelectDay={setSelectedDayKey}
+            showPeriodLabel={false}
+            heightClass="h-20"
+            ariaLabel={`Daily token usage for ${agent.label} over the last ${windowDays} days`}
+          />
+
+          {agent.byModel.length > 0 && (
+            <div className="flex min-w-0 flex-col gap-2 border-t border-border/70 pt-3">
+              <span className="text-xs font-medium text-muted-foreground">
+                Models used
+              </span>
+              <div className="flex min-w-0 flex-col">
+                {agent.byModel.map((item, idx) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => onSelectModel(item.key)}
+                    className="group flex min-h-11 w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-2 text-left transition-colors motion-reduce:transition-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-10"
+                  >
+                    <span className="flex min-w-0 flex-1 items-center gap-2">
+                      <span className="w-7 shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+                        {formatOrdinalRank(idx + 1)}
+                      </span>
+                      <span className="grid size-6 shrink-0 place-items-center rounded-md bg-secondary text-foreground">
+                        <ProviderLogo provider={modelLogoProvider(item.model, agent.backendId)} className="size-3.5" />
+                      </span>
+                      <span title={item.label} className="truncate text-sm font-medium text-foreground">
+                        {item.label}
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-2">
+                      <RetroStepMeter value={item.total} peak={peakModel} rank={idx + 1} />
+                      <DialogRowMetric total={item.total} cost={item.estimatedCost} />
+                      <ChevronRight className="size-3.5 text-muted-foreground" />
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function ModelUsageDetailDialog({
+  modelItem,
+  windowDays,
+  onSelectBot,
+  onClose,
+}: {
+  modelItem: ModelUsageRankItem | null
+  windowDays: UsageWindowDays
+  onSelectBot: (botId: string) => void
+  onClose: () => void
+}) {
+  const [selectedDayKey, setSelectedDayKey] = useAtom(useCreateAtom<string | null>(null))
+
+  useEffect(() => {
+    setSelectedDayKey(null)
+  }, [modelItem?.key, windowDays, setSelectedDayKey])
+
+  if (!modelItem) return null
+
+  const peakBot = modelItem.byBot.reduce((max, row) => Math.max(max, row.total), 0)
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
+      <DialogContent data-testid={tid.botUsageModelDetail(modelItem.key)} className="flex min-w-0 flex-col gap-4 overflow-hidden">
+        <DialogHeader className="min-w-0 shrink-0">
+          <DialogTitle className="flex items-center gap-2 pr-6 text-balance">
+            <span className="grid size-6 shrink-0 place-items-center rounded-md bg-secondary text-foreground">
+              <ProviderLogo provider={modelLogoProvider(modelItem.model, modelItem.backendId)} className="size-3.5" />
+            </span>
+            <span className="truncate">{modelItem.label}</span>
+          </DialogTitle>
+          <DialogDescription className="text-pretty">
+            Token usage · {modelItem.backendLabel} · Last {windowDays} days · {modelItem.botCount} {modelItem.botCount === 1 ? "bot" : "bots"}
+          </DialogDescription>
+          <p className="font-mono text-xs text-muted-foreground">
+            {modelItem.pricing
+              ? `API list rate: ${formatModelRateLine(modelItem.pricing)}`
+              : "No public API list rate mapped"}
+          </p>
+        </DialogHeader>
+
+        <div className="scrollbar-none flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain">
+          <InteractiveUsageChart
+            days={modelItem.days}
+            windowDays={windowDays}
+            total={modelItem.total}
+            dailyAvg={modelItem.dailyAvg}
+            todayTotal={modelItem.todayTotal}
+            hasKnownData={modelItem.hasKnownData}
+            input={modelItem.input}
+            output={modelItem.output}
+            cache={modelItem.cache}
+            estimatedCost={modelItem.estimatedCost}
+            selectedDayKey={selectedDayKey}
+            onSelectDay={setSelectedDayKey}
+            showPeriodLabel={false}
+            heightClass="h-20"
+            ariaLabel={`Daily token usage for ${modelItem.label} over the last ${windowDays} days`}
+          />
+
+          {modelItem.byBot.length > 0 && (
+            <div className="flex min-w-0 flex-col gap-2 border-t border-border/70 pt-3">
+              <span className="text-xs font-medium text-muted-foreground">
+                Bots using this model
+              </span>
+              <div className="flex min-w-0 flex-col">
+                {modelItem.byBot.map((item, idx) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onSelectBot(item.id)}
+                    className="group flex min-h-11 w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-2 text-left transition-colors motion-reduce:transition-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-10"
+                  >
+                    <span className="flex min-w-0 flex-1 items-center gap-2">
+                      <span className="w-7 shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+                        {formatOrdinalRank(idx + 1)}
+                      </span>
+                      <AgentAvatar name={item.name} avatarUrl={item.image} seed={item.id} size={24} />
+                      <span title={item.name} className="truncate text-sm font-medium text-foreground">
+                        {item.name}
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-2">
+                      <RetroStepMeter value={item.total} peak={peakBot} rank={idx + 1} />
+                      <DialogRowMetric total={item.total} cost={item.estimatedCost} />
+                      <ChevronRight className="size-3.5 text-muted-foreground" />
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       </DialogContent>
     </Dialog>
   )
@@ -580,63 +925,64 @@ function MachineUsageDetailDialog({
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent data-testid={tid.machineTokenUsageDetail(group.machineId)} className="gap-4">
-        <DialogHeader>
-          <DialogTitle className="text-balance">{machineLabel} · Token usage</DialogTitle>
+      <DialogContent data-testid={tid.machineTokenUsageDetail(group.machineId)} className="flex min-w-0 flex-col gap-4 overflow-hidden">
+        <DialogHeader className="min-w-0 shrink-0">
+          <DialogTitle className="pr-6 text-balance">{machineLabel} · Token usage</DialogTitle>
           <DialogDescription className="text-pretty">
             Last {windowDays} days · {rollup.supportedBotCount} {rollup.supportedBotCount === 1 ? "bot" : "bots"}
           </DialogDescription>
         </DialogHeader>
 
-        <InteractiveUsageChart
-          days={rollup.days}
-          windowDays={windowDays}
-          total={rollup.total}
-          dailyAvg={rollup.dailyAvg}
-          todayTotal={rollup.todayTotal}
-          hasKnownData={rollup.hasKnownData}
-          input={rollup.input}
-          output={rollup.output}
-          cache={rollup.cache}
-          selectedDayKey={selectedDayKey}
-          onSelectDay={setSelectedDayKey}
-          showPeriodLabel={false}
-          heightClass="h-20"
-          ariaLabel={`Daily token usage for ${machineLabel} over the last ${windowDays} days`}
-        />
+        <div className="scrollbar-none flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain">
+          <InteractiveUsageChart
+            days={rollup.days}
+            windowDays={windowDays}
+            total={rollup.total}
+            dailyAvg={rollup.dailyAvg}
+            todayTotal={rollup.todayTotal}
+            hasKnownData={rollup.hasKnownData}
+            input={rollup.input}
+            output={rollup.output}
+            cache={rollup.cache}
+            estimatedCost={rollup.estimatedCost}
+            selectedDayKey={selectedDayKey}
+            onSelectDay={setSelectedDayKey}
+            showPeriodLabel={false}
+            heightClass="h-20"
+            ariaLabel={`Daily token usage for ${machineLabel} over the last ${windowDays} days`}
+          />
 
-        {rollup.byBot.length > 0 && (
-          <div className="flex flex-col gap-2 border-t border-border/70 pt-3">
-            <span className="text-xs font-medium text-muted-foreground">
-              Bots on this machine
-            </span>
-            <div className="-mx-2 flex flex-col">
-              {rollup.byBot.map((item, idx) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSelectBot(item.id)}
-                  className="group flex min-h-11 items-center justify-between gap-2 rounded-md px-2 py-2 text-left transition-colors motion-reduce:transition-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-10"
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="w-8 shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
-                      {formatOrdinalRank(idx + 1)}
+          {rollup.byBot.length > 0 && (
+            <div className="flex min-w-0 flex-col gap-2 border-t border-border/70 pt-3">
+              <span className="text-xs font-medium text-muted-foreground">
+                Bots on this machine
+              </span>
+              <div className="flex min-w-0 flex-col">
+                {rollup.byBot.map((item, idx) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onSelectBot(item.id)}
+                    className="group flex min-h-11 w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-2 text-left transition-colors motion-reduce:transition-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-10"
+                  >
+                    <span className="flex min-w-0 flex-1 items-center gap-2">
+                      <span className="w-7 shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+                        {formatOrdinalRank(idx + 1)}
+                      </span>
+                      <AgentAvatar name={item.name} avatarUrl={item.image} seed={item.id} size={24} />
+                      <span title={item.name} className="truncate text-sm font-medium text-foreground">{item.name}</span>
                     </span>
-                    <AgentAvatar name={item.name} avatarUrl={item.image} seed={item.id} size={24} />
-                    <span title={item.name} className="truncate text-sm font-medium text-foreground">{item.name}</span>
-                  </span>
-                  <span className="flex shrink-0 items-center gap-2">
-                    <RetroStepMeter value={item.total} peak={peakBot} rank={idx + 1} />
-                    <span className="font-mono text-xs font-semibold tabular-nums text-foreground">
-                      {formatCompactTokens(item.total)}
+                    <span className="flex shrink-0 items-center gap-2">
+                      <RetroStepMeter value={item.total} peak={peakBot} rank={idx + 1} />
+                      <DialogRowMetric total={item.total} cost={item.estimatedCost} />
+                      <ChevronRight className="size-3.5 text-muted-foreground" />
                     </span>
-                    <ChevronRight className="size-3.5 text-muted-foreground" />
-                  </span>
-                </button>
-              ))}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </DialogContent>
     </Dialog>
   )
@@ -734,6 +1080,10 @@ export function BotTokenUsagePanel({
     () => rollupMachinesUsage(groups, machineName, windowDays),
     [groups, machineName, windowDays],
   )
+  const breakdowns = useMemo(
+    () => rollupBreakdownsUsage(allBots, windowDays),
+    [allBots, windowDays],
+  )
   const machineLabelByBotId = useMemo(() => {
     const map = new Map<string, string>()
     for (const group of groups) {
@@ -748,10 +1098,12 @@ export function BotTokenUsagePanel({
   )
 
   const [selectedDayKey, setSelectedDayKey] = useAtom(useCreateAtom<string | null>(null))
-  const [boardTab, setBoardTab] = useAtom(useCreateAtom<"bot" | "machine">("bot"))
+  const [boardTab, setBoardTab] = useAtom(useCreateAtom<"bot" | "machine" | "agent" | "model">("bot"))
   const [page, setPage] = useAtom(useCreateAtom(1))
   const [selectedBotId, setSelectedBotId] = useAtom(useCreateAtom<string | null>(null))
   const [selectedMachineId, setSelectedMachineId] = useAtom(useCreateAtom<string | null>(null))
+  const [selectedAgentId, setSelectedAgentId] = useAtom(useCreateAtom<string | null>(null))
+  const [selectedModelKey, setSelectedModelKey] = useAtom(useCreateAtom<string | null>(null))
 
   const effectiveSelectedDayKey =
     selectedDayKey && rollup.days.some((day) => day.day === selectedDayKey)
@@ -760,6 +1112,12 @@ export function BotTokenUsagePanel({
 
   const selectedBot = allBots.find((bot) => bot.id === selectedBotId) ?? null
   const selectedGroup = selectedMachineId ? groupById.get(selectedMachineId) ?? null : null
+  const selectedAgent = selectedAgentId
+    ? breakdowns.byAgent.find((entry) => entry.backendId === selectedAgentId) ?? null
+    : null
+  const selectedModel = selectedModelKey
+    ? breakdowns.byModel.find((entry) => entry.key === selectedModelKey) ?? null
+    : null
 
   if (rollup.supportedBotCount === 0) {
     return (
@@ -777,14 +1135,38 @@ export function BotTokenUsagePanel({
     )
   }
 
-  const activeRowsCount = boardTab === "bot" ? rollup.byBot.length : machines.length
+  const activeRowsCount = boardTab === "bot"
+    ? rollup.byBot.length
+    : boardTab === "machine"
+      ? machines.length
+      : boardTab === "agent"
+        ? breakdowns.byAgent.length
+        : breakdowns.byModel.length
   const totalPages = Math.max(1, Math.ceil(activeRowsCount / LEADERBOARD_PAGE_SIZE))
   const safePage = Math.min(page, totalPages)
   const startIndex = (safePage - 1) * LEADERBOARD_PAGE_SIZE
   const visibleBots = rollup.byBot.slice(startIndex, startIndex + LEADERBOARD_PAGE_SIZE)
   const visibleMachines = machines.slice(startIndex, startIndex + LEADERBOARD_PAGE_SIZE)
+  const visibleAgents = breakdowns.byAgent.slice(startIndex, startIndex + LEADERBOARD_PAGE_SIZE)
+  const visibleModels = breakdowns.byModel.slice(startIndex, startIndex + LEADERBOARD_PAGE_SIZE)
   const peakBotTotal = rollup.byBot[0]?.total ?? 0
   const peakMachineTotal = machines[0]?.total ?? 0
+  const peakAgentTotal = breakdowns.byAgent[0]?.total ?? 0
+  const peakModelTotal = breakdowns.byModel[0]?.total ?? 0
+  const boardColumnLabel = boardTab === "bot"
+    ? "Bot"
+    : boardTab === "machine"
+      ? "Machine"
+      : boardTab === "agent"
+        ? "Agent"
+        : "Model"
+  const boardCountUnit = boardTab === "bot"
+    ? "bots"
+    : boardTab === "machine"
+      ? "machines"
+      : boardTab === "agent"
+        ? "agents"
+        : "models"
 
   return (
     <div data-testid={tid.botUsagePanel} className="flex flex-col gap-4">
@@ -832,6 +1214,7 @@ export function BotTokenUsagePanel({
           input={rollup.input}
           output={rollup.output}
           cache={rollup.cache}
+          estimatedCost={rollup.estimatedCost}
           selectedDayKey={effectiveSelectedDayKey}
           onSelectDay={setSelectedDayKey}
           heightClass="h-24"
@@ -855,29 +1238,51 @@ export function BotTokenUsagePanel({
           <Tabs
             value={boardTab}
             onValueChange={(value) => {
-              if (value === "bot" || value === "machine") {
+              if (value === "bot" || value === "machine" || value === "agent" || value === "model") {
                 setBoardTab(value)
                 setPage(1)
               }
             }}
+            className="w-full sm:w-auto"
           >
-            <TabsList className="h-auto shrink-0 p-0.5">
-              <TabsTrigger value="bot" className="min-h-11 gap-2 px-3 text-xs sm:min-h-8">
-                <BotIcon aria-hidden="true" className="size-3.5" />
+            <TabsList className="grid h-auto w-full shrink-0 grid-cols-4 p-0.5 sm:inline-flex sm:w-auto">
+              <TabsTrigger value="bot" className="min-h-10 gap-1.5 px-1.5 text-xs sm:min-h-8 sm:px-2.5">
+                <BotIcon aria-hidden="true" className="hidden size-3.5 sm:inline-block" />
                 By bot
               </TabsTrigger>
-              <TabsTrigger value="machine" className="min-h-11 gap-2 px-3 text-xs sm:min-h-8">
-                <Monitor aria-hidden="true" className="size-3.5" />
+              <TabsTrigger value="machine" className="min-h-10 gap-1.5 px-1.5 text-xs sm:min-h-8 sm:px-2.5">
+                <Monitor aria-hidden="true" className="hidden size-3.5 sm:inline-block" />
                 By machine
+              </TabsTrigger>
+              <TabsTrigger value="agent" className="min-h-10 gap-1.5 px-1.5 text-xs sm:min-h-8 sm:px-2.5">
+                <Terminal aria-hidden="true" className="hidden size-3.5 sm:inline-block" />
+                By agent
+              </TabsTrigger>
+              <TabsTrigger value="model" className="min-h-10 gap-1.5 px-1.5 text-xs sm:min-h-8 sm:px-2.5">
+                <Brain aria-hidden="true" className="hidden size-3.5 sm:inline-block" />
+                By model
               </TabsTrigger>
             </TabsList>
           </Tabs>
         </div>
 
+        {(boardTab === "agent" || boardTab === "model") && activeRowsCount === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-1.5 py-6 text-center">
+            <span className="grid size-8 place-items-center rounded-md bg-secondary text-muted-foreground">
+              {boardTab === "agent" ? <Terminal className="size-4" /> : <Brain className="size-4" />}
+            </span>
+            <p className="text-sm font-medium text-foreground">
+              {boardTab === "agent" ? "No agent breakdown recorded yet" : "No model breakdown recorded yet"}
+            </p>
+            <p className="max-w-sm text-pretty text-xs text-muted-foreground">
+              New usage will be grouped by agent and model as your bots run on an updated daemon.
+            </p>
+          </div>
+        ) : (
         <div className="flex flex-col">
           <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-4 border-b border-dashed border-border pb-2 text-xs font-medium text-muted-foreground sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_6.5rem]">
             <span>Rank</span>
-            <span>{boardTab === "bot" ? "Bot" : "Machine"}</span>
+            <span>{boardColumnLabel}</span>
             <span className="hidden text-right sm:block">Share</span>
             <span className="text-right">Tokens</span>
           </div>
@@ -913,14 +1318,11 @@ export function BotTokenUsagePanel({
 
                     <RetroStepMeter value={item.total} peak={peakBotTotal} rank={rank} />
 
-                    <span className="flex shrink-0 items-center justify-end gap-1 font-mono text-sm font-semibold tabular-nums text-foreground">
-                      <span>{formatCompactTokens(item.total)}</span>
-                      <ChevronRight className="size-3.5 text-muted-foreground transition-transform motion-reduce:transition-none group-hover:translate-x-0.5" />
-                    </span>
+                    <LeaderboardMetricCell total={item.total} cost={item.estimatedCost} />
                   </button>
                 )
               })
-            ) : (
+            ) : boardTab === "machine" ? (
               visibleMachines.map((item, idx) => {
                 const rank = startIndex + idx + 1
                 const group = groupById.get(item.machineId)
@@ -969,23 +1371,96 @@ export function BotTokenUsagePanel({
 
                     <RetroStepMeter value={item.total} peak={peakMachineTotal} rank={rank} />
 
-                    <span className="flex shrink-0 items-center justify-end gap-1 font-mono text-sm font-semibold tabular-nums text-foreground">
-                      <span>{formatCompactTokens(item.total)}</span>
-                      <ChevronRight className="size-3.5 text-muted-foreground transition-transform motion-reduce:transition-none group-hover:translate-x-0.5" />
+                    <LeaderboardMetricCell total={item.total} cost={item.estimatedCost} />
+                  </button>
+                )
+              })
+            ) : boardTab === "agent" ? (
+              visibleAgents.map((item, idx) => {
+                const rank = startIndex + idx + 1
+                return (
+                  <button
+                    key={item.backendId}
+                    type="button"
+                    data-testid={tid.botUsageAgent(item.backendId)}
+                    onClick={() => setSelectedAgentId(item.backendId)}
+                    className="group grid min-h-12 grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-4 rounded-md px-2 py-2 text-left transition-colors motion-reduce:transition-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_6.5rem]"
+                  >
+                    <RankBadge rank={rank} />
+
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="grid size-7 shrink-0 place-items-center rounded-md bg-secondary text-foreground">
+                        <ProviderLogo provider={item.backendId} className="size-4" />
+                      </span>
+                      <span className="flex min-w-0 flex-col gap-0.5">
+                        <span title={item.label} className="truncate text-sm font-medium leading-tight text-foreground">
+                          {item.label}
+                        </span>
+                        <span className="truncate text-xs leading-tight text-muted-foreground">
+                          {item.modelCount} {item.modelCount === 1 ? "model" : "models"} · {item.botCount} {item.botCount === 1 ? "bot" : "bots"}
+                        </span>
+                      </span>
                     </span>
+
+                    <RetroStepMeter value={item.total} peak={peakAgentTotal} rank={rank} />
+
+                    <LeaderboardMetricCell total={item.total} cost={item.estimatedCost} />
+                  </button>
+                )
+              })
+            ) : (
+              visibleModels.map((item, idx) => {
+                const rank = startIndex + idx + 1
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    data-testid={tid.botUsageModel(item.key)}
+                    onClick={() => setSelectedModelKey(item.key)}
+                    className="group grid min-h-12 grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-4 rounded-md px-2 py-2 text-left transition-colors motion-reduce:transition-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_6.5rem]"
+                  >
+                    <RankBadge rank={rank} />
+
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="grid size-7 shrink-0 place-items-center rounded-md bg-secondary text-foreground">
+                        <ProviderLogo provider={modelLogoProvider(item.model, item.backendId)} className="size-4" />
+                      </span>
+                      <span className="flex min-w-0 flex-col gap-0.5">
+                        <span title={item.label} className="truncate text-sm font-medium leading-tight text-foreground">
+                          {item.label}
+                        </span>
+                        <span className="truncate text-xs leading-tight text-muted-foreground">
+                          {item.backendLabel} · {item.botCount} {item.botCount === 1 ? "bot" : "bots"}
+                        </span>
+                      </span>
+                    </span>
+
+                    <RetroStepMeter value={item.total} peak={peakModelTotal} rank={rank} />
+
+                    <LeaderboardMetricCell
+                      total={item.total}
+                      cost={item.estimatedCost}
+                      unpricedLabel={item.pricing ? undefined : "Unpriced"}
+                    />
                   </button>
                 )
               })
             )}
           </div>
+          {(boardTab === "agent" || boardTab === "model") && breakdowns.unattributedTotal > 0 && (
+            <p className="mt-2 border-t border-dashed border-border/70 pt-2 text-xs text-muted-foreground">
+              {formatCompactTokens(breakdowns.unattributedTotal)} tokens from earlier days have no agent/model breakdown.
+            </p>
+          )}
         </div>
+        )}
 
         {totalPages > 1 && (
           <div className="flex items-center justify-between gap-2 border-t border-dashed border-border pt-4">
             <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
               Page {safePage} / {totalPages}
               <span className="hidden sm:inline">
-                {" "}· {activeRowsCount} {boardTab === "bot" ? "bots" : "machines"}
+                {" "}· {activeRowsCount} {boardCountUnit}
               </span>
             </span>
             <div className="flex items-center gap-2">
@@ -1030,6 +1505,26 @@ export function BotTokenUsagePanel({
           setSelectedBotId(botId)
         }}
         onClose={() => setSelectedMachineId(null)}
+      />
+
+      <AgentUsageDetailDialog
+        agent={selectedAgent}
+        windowDays={windowDays}
+        onSelectModel={(modelKey) => {
+          setSelectedAgentId(null)
+          setSelectedModelKey(modelKey)
+        }}
+        onClose={() => setSelectedAgentId(null)}
+      />
+
+      <ModelUsageDetailDialog
+        modelItem={selectedModel}
+        windowDays={windowDays}
+        onSelectBot={(botId) => {
+          setSelectedModelKey(null)
+          setSelectedBotId(botId)
+        }}
+        onClose={() => setSelectedModelKey(null)}
       />
     </div>
   )

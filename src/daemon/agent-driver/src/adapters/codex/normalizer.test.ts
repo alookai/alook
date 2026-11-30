@@ -372,11 +372,11 @@ describe("CodexEventNormalizer — turn id tracking (for turn/steer expectedTurn
 
     expect(n.normalizeLine(childUsage)).toEqual([expect.objectContaining({
       kind: "telemetry",
-      usage: { input: 25, output: 8, cache: 15 },
+      usage: { input: 25, output: 8, cache: 15, cacheRead: 10, cacheWrite: 5 },
     })]);
     expect(n.normalizeLine(rootUsage)).toEqual([expect.objectContaining({
       kind: "telemetry",
-      usage: { input: 17, output: 4, cache: 3 },
+      usage: { input: 17, output: 4, cache: 3, cacheRead: 2, cacheWrite: 1 },
     })]);
     expect(n.normalizeLine(childUsage)).toEqual([]);
     expect(n.normalizeLine(rootUsage)).toEqual([]);
@@ -561,7 +561,7 @@ describe("CodexEventNormalizer — complete owned event family", () => {
       kind: "telemetry",
       name: "token_usage",
       source: "codex_raw_response_completed",
-      usage: { input: 60, output: 14, cache: 60 },
+      usage: { input: 60, output: 14, cache: 60, cacheRead: 50, cacheWrite: 10 },
     }]);
     expect(n.normalizeLine(first)).toEqual([]);
     expect(n.normalizeLine(notify("rawResponse/completed", {
@@ -571,7 +571,7 @@ describe("CodexEventNormalizer — complete owned event family", () => {
       usage: { inputTokens: 30, cachedInputTokens: 5, cacheWriteInputTokens: 0, outputTokens: 7 },
     }))).toEqual([expect.objectContaining({
       kind: "telemetry",
-      usage: { input: 25, output: 7, cache: 5 },
+      usage: { input: 25, output: 7, cache: 5, cacheRead: 5, cacheWrite: 0 },
     })]);
     const terminal = n.normalizeLine(notify("turn/completed", {
       threadId: "root",
