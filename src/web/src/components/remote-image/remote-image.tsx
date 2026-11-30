@@ -11,6 +11,7 @@ import {
   type ImgHTMLAttributes,
   type MouseEvent,
 } from "react"
+import { renderFaceSvg } from "@/lib/avatar/face"
 import { cn } from "@/lib/utils"
 import { useShareImageSource } from "./share-image-context"
 import {
@@ -30,14 +31,52 @@ type IdentityImageProps = {
 
 function IdentityImageAttempt({
   src,
+  identityKey,
   alt,
   className,
   placeholderClassName,
   profilePhoto = false,
   "data-testid": testId,
 }: IdentityImageProps) {
-  const sourceProps = useShareImageSource(src)
-  const [status, , usableImage, imageRef, onLoad, onError] = useRemoteImageAttempt({ source: sourceProps.src, retainImage: true })
+  const sourceProps = useShareImageSource(src, "identity")
+  const byteBacked = sourceProps["data-share-byte-backed"] === "true"
+  const beamFallback = sourceProps["data-share-identity-fallback"] === "beam"
+  const [status, , usableImage, imageRef, onLoad, onError] = useRemoteImageAttempt({
+    source: byteBacked || beamFallback ? undefined : sourceProps.src,
+    retainImage: true,
+  })
+
+  if (beamFallback) {
+    const seed = identityKey?.replace(/^profile:/, "") || alt || src
+    return (
+      <span
+        data-share-identity-fallback="beam"
+        aria-hidden="true"
+        className={cn("inline-flex size-full overflow-hidden", className)}
+        dangerouslySetInnerHTML={{ __html: renderFaceSvg(seed) }}
+      />
+    )
+  }
+
+  if (byteBacked && sourceProps.src) {
+    return (
+      <img
+        data-testid={testId}
+        data-slot={profilePhoto ? "avatar-image" : undefined}
+        data-avatar-photo-state={profilePhoto ? "ready" : undefined}
+        data-remote-image-kind="identity"
+        data-remote-image-state="ready"
+        data-share-byte-backed="true"
+        src={sourceProps.src}
+        alt={alt}
+        className={cn(
+          "absolute inset-0 size-full object-cover opacity-100 transition-none",
+          className,
+        )}
+      />
+    )
+  }
+
   const visible = Boolean(usableImage)
   const placeholderStatus = visible ? "ready" : status
   const legacyStatus = status === "error" ? "failed" : status
@@ -78,8 +117,10 @@ function IdentityImageAttempt({
 }
 
 export function RemoteIdentityImage(props: IdentityImageProps) {
-  const sourceProps = useShareImageSource(props.src)
-  return <IdentityImageAttempt key={JSON.stringify([props.identityKey || props.src, "src" in sourceProps])} {...props} />
+  const sourceProps = useShareImageSource(props.src, "identity")
+  const modeKey = sourceProps["data-share-identity-fallback"]
+    ?? (sourceProps["data-share-byte-backed"] ? "byte-backed" : String("src" in sourceProps))
+  return <IdentityImageAttempt key={JSON.stringify([props.identityKey || props.src, modeKey])} {...props} />
 }
 
 type ContentImageProps = Omit<
@@ -122,7 +163,7 @@ function ContentImageAttempt({
   "data-testid": testId,
   ...imageProps
 }: ContentImageProps) {
-  const sourceProps = useShareImageSource(src)
+  const sourceProps = useShareImageSource(src, "content")
   const [status, attempt, readyImage, imageRef, onLoad, onError, retry] = useRemoteImageAttempt({ source: sourceProps.src })
   const notifyReady = useEffectEvent((image: HTMLImageElement) => onReady?.(image))
 
@@ -205,6 +246,6 @@ function ContentImageAttempt({
 }
 
 export function RemoteContentImage(props: ContentImageProps) {
-  const sourceProps = useShareImageSource(props.src)
+  const sourceProps = useShareImageSource(props.src, "content")
   return <ContentImageAttempt key={JSON.stringify([props.src, "src" in sourceProps])} {...props} />
 }

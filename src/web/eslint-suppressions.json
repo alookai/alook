@@ -174,11 +174,6 @@
       "count": 1
     }
   },
-  "src/components/community/messages/message-share-dialog.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 6
-    }
-  },
   "src/components/community/messages/message.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 1
