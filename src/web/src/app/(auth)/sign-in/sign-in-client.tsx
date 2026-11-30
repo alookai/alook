@@ -5,6 +5,7 @@ import { takeLandingSignInCta } from "@/lib/landing-sign-in-cta"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useCallback, useEffect, useRef } from "react"
 import { useSearchParams } from "next/navigation"
+import { useCountdownSeconds } from "@/hooks/use-countdown-seconds"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { signIn, signUp, authClient } from "@/lib/auth-client"
 import {
@@ -168,21 +169,8 @@ function SignInForm({
     if (stored) setLastUsedMethod(stored)
   }, [setLastUsedMethod])
 
-  useEffect(() => {
-    if (retryAfter == null) return
-    const id = setTimeout(() => {
-      setRetryAfter((v) => (v == null || v <= 1 ? null : v - 1))
-    }, 1000)
-    return () => clearTimeout(id)
-  }, [retryAfter, setRetryAfter])
-
-  useEffect(() => {
-    if (resendCooldown == null) return
-    const id = setTimeout(() => {
-      setResendCooldown((v) => (v == null || v <= 1 ? null : v - 1))
-    }, 1000)
-    return () => clearTimeout(id)
-  }, [resendCooldown, setResendCooldown])
+  useCountdownSeconds(retryAfter, setRetryAfter)
+  useCountdownSeconds(resendCooldown, setResendCooldown)
 
   useEffect(() => {
     if (!viewState.startsWith("prepare-")) return

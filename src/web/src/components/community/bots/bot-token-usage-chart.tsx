@@ -753,11 +753,10 @@ export function BotTokenUsagePanel({
   const [selectedBotId, setSelectedBotId] = useAtom(useCreateAtom<string | null>(null))
   const [selectedMachineId, setSelectedMachineId] = useAtom(useCreateAtom<string | null>(null))
 
-  useEffect(() => {
-    if (selectedDayKey && !rollup.days.some((day) => day.day === selectedDayKey)) {
-      setSelectedDayKey(null)
-    }
-  }, [rollup.days, selectedDayKey, setSelectedDayKey])
+  const effectiveSelectedDayKey =
+    selectedDayKey && rollup.days.some((day) => day.day === selectedDayKey)
+      ? selectedDayKey
+      : null
 
   const selectedBot = allBots.find((bot) => bot.id === selectedBotId) ?? null
   const selectedGroup = selectedMachineId ? groupById.get(selectedMachineId) ?? null : null
@@ -833,7 +832,7 @@ export function BotTokenUsagePanel({
           input={rollup.input}
           output={rollup.output}
           cache={rollup.cache}
-          selectedDayKey={selectedDayKey}
+          selectedDayKey={effectiveSelectedDayKey}
           onSelectDay={setSelectedDayKey}
           heightClass="h-24"
           barTestId={tid.botUsageOverviewDay}

@@ -1,10 +1,9 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useMemo, useRef, useState } from "react"
 import { preconnect } from "react-dom"
 import { useQuery } from "@tanstack/react-query"
 import { useTheme } from "next-themes"
-import { toast } from "sonner"
 import {
   AlertCircle,
   Check,
@@ -42,13 +41,11 @@ import {
   classifyPageViewerError,
   describePageSaveState,
   describePageType,
-  fetchPageShareState,
   fetchPageViewerToken,
-  updatePageShareState,
   type AlookPageOpenTarget,
-  type PageShareState,
 } from "@/lib/community/open-artifact"
 import { useOpenArtifactShellBridge } from "@/hooks/community/use-open-artifact-shell-bridge"
+import { usePageSharePopover } from "@/hooks/community/use-page-share-popover"
 import {
   OPEN_ARTIFACT_FRAME_ALLOW,
   OPEN_ARTIFACT_SANDBOX,
@@ -68,75 +65,19 @@ function PageHeaderIcon({ kind }: { kind: "doc" | "slides" | "other" }) {
 }
 
 function PageSharePopover({ pageId }: { pageId: string }) {
-  const [open, setOpen] = useState(false)
-  const [share, setShare] = useState<PageShareState | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [pending, setPending] = useState(false)
-  const [copied, setCopied] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const loadControllerRef = useRef<AbortController | null>(null)
-
-  useEffect(() => {
-    return () => {
-      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
-      loadControllerRef.current?.abort()
-    }
-  }, [])
-
-  const handleOpenChange = (nextOpen: boolean) => {
-    setOpen(nextOpen)
-    if (!nextOpen || share !== null || loading) return
-    loadControllerRef.current?.abort()
-    const controller = new AbortController()
-    loadControllerRef.current = controller
-    setLoading(true)
-    setError(null)
-    fetchPageShareState(pageId, { signal: controller.signal })
-      .then((next) => {
-        if (controller.signal.aborted) return
-        setShare(next)
-      })
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) return
-        setError(err instanceof Error && err.message ? err.message : "Could not load share settings")
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false)
-      })
-  }
-
-  const handleToggle = async (nextPublic: boolean) => {
-    setPending(true)
-    setError(null)
-    try {
-      const updated = await updatePageShareState(pageId, nextPublic)
-      setShare(updated)
-      toast(nextPublic ? "Public link enabled" : "Public link turned off")
-    } catch (err) {
-      const message = err instanceof Error && err.message ? err.message : "Could not update share setting"
-      setError(message)
-      toast.error(message)
-    } finally {
-      setPending(false)
-    }
-  }
-
-  const handleCopy = async () => {
-    if (!share?.shareUrl) return
-    try {
-      await navigator.clipboard.writeText(share.shareUrl)
-      setCopied(true)
-      toast("Link copied")
-      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
-      copiedTimerRef.current = setTimeout(() => setCopied(false), 2000)
-    } catch {
-      toast.error("Could not copy link")
-    }
-  }
-
-  const publicAccess = share?.publicAccess ?? false
-  const shareUrl = share?.shareUrl ?? null
+  const {
+    open,
+    share,
+    loading,
+    pending,
+    copied,
+    error,
+    publicAccess,
+    shareUrl,
+    handleOpenChange,
+    handleToggle,
+    handleCopy,
+  } = usePageSharePopover(pageId)
 
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>

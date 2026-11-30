@@ -380,6 +380,17 @@ describe("OpenArtifactSheet", () => {
       signal: undefined,
     })
 
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    })
+    fireEvent.click(screen.getByTestId(tid.openArtifactShareCopy))
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith("https://alook.ai/p/share-token-123")
+    })
+    expect(screen.getByTestId(tid.openArtifactShareCopy).textContent).toContain("Copied")
+
     fireEvent.click(toggle)
     await waitFor(() => {
       expect(screen.queryByTestId(tid.openArtifactShareUrl)).toBeNull()
