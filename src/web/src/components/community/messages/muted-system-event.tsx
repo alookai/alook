@@ -26,27 +26,28 @@ function PrivateEventIcon({
 }) {
   if (isKnownWebhookProvider(provider)) {
     return (
-      <span data-private-event-provider={provider} className="inline-flex shrink-0 opacity-70 saturate-50">
+      <span
+        data-private-event-provider={provider}
+        className="inline-flex shrink-0 text-foreground/80 opacity-60 saturate-50"
+      >
         <WebhookProviderIcon provider={provider} className="size-3.5 shrink-0" />
       </span>
     )
   }
   if (eventKind === "schedule") {
-    return <CalendarDays className="size-3.5 shrink-0 text-muted-foreground/55" />
+    return <CalendarDays className="size-3.5 shrink-0 text-muted-foreground/65" />
   }
   if (eventKind === "webhook") {
-    return <Link2 className="size-3.5 shrink-0 text-muted-foreground/55" />
+    return <Link2 className="size-3.5 shrink-0 text-muted-foreground/65" />
   }
   if (eventKind === "im") {
-    return <MessageSquare className="size-3.5 shrink-0 text-muted-foreground/55" />
+    return <MessageSquare className="size-3.5 shrink-0 text-muted-foreground/65" />
   }
-  return <InfoIcon className="size-3.5 shrink-0 text-muted-foreground/55" />
+  return <InfoIcon className="size-3.5 shrink-0 text-muted-foreground/65" />
 }
 
 function gutterClassName(avatarSize: number): string {
-  return avatarSize === 32
-    ? "flex h-5 w-8 shrink-0 items-center justify-end pr-0.5 text-muted-foreground/55"
-    : "flex h-5 w-10 shrink-0 items-center justify-end pr-0.5 text-muted-foreground/55"
+  return avatarSize === 32 ? "h-5 w-8 shrink-0" : "h-5 w-10 shrink-0"
 }
 
 function gutterStyle(avatarSize: number): { width: number } | undefined {
@@ -76,10 +77,9 @@ export function MutedSystemEventRow({
         aria-hidden
         className={gutterClassName(avatarSize)}
         style={gutterStyle(avatarSize)}
-      >
-        <PrivateEventIcon eventKind={eventKind} provider={privateEvent?.provider} />
-      </span>
+      />
       <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+        <PrivateEventIcon eventKind={eventKind} provider={privateEvent?.provider} />
         {showSource ? (
           <span className="shrink-0 whitespace-nowrap font-medium text-muted-foreground/85">{source}</span>
         ) : null}
@@ -126,16 +126,15 @@ export function MutedSystemEventFoldRow({
         aria-hidden
         className={gutterClassName(avatarSize)}
         style={gutterStyle(avatarSize)}
-      >
-        <MoreHorizontal className="size-3.5 shrink-0" />
-      </span>
+      />
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={expanded}
-        className="min-w-0 cursor-pointer truncate text-left text-xs text-muted-foreground/60 transition-colors hover:text-muted-foreground focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex min-w-0 cursor-pointer items-center gap-1.5 text-left text-xs text-muted-foreground/60 transition-colors hover:text-muted-foreground focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        {label}
+        <MoreHorizontal className="size-3.5 shrink-0 text-muted-foreground/65" />
+        <span className="min-w-0 truncate">{label}</span>
       </button>
     </div>
   )

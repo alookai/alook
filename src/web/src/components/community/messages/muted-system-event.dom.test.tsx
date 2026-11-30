@@ -109,7 +109,7 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
 
     const button = screen.getByRole("button", { name: "3 earlier events" })
     expect(button.getAttribute("aria-expanded")).toBe("false")
-    expect(button.className).toContain("truncate")
+    expect(button.querySelector(".truncate")).not.toBeNull()
     fireEvent.click(button)
     expect(onToggle).toHaveBeenCalledTimes(1)
 
