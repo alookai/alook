@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from "next/server"
 const mocks = vi.hoisted(() => ({
   env: { DB: {}, ALOOK_PAGE_ORIGIN: "https://pages.example.invalid", ALOOK_PAGE_SERVICE_KEY: "a-private-test-key-that-is-long-enough" },
   userId: "reader" as string | null,
-  read: vi.fn(), register: vi.fn(), consume: vi.fn(), access: vi.fn(), communication: vi.fn(), user: vi.fn(), thread: vi.fn(), send: vi.fn(), rate: vi.fn(),
+  read: vi.fn(), register: vi.fn(), consume: vi.fn(), access: vi.fn(), communication: vi.fn(), user: vi.fn(), rate: vi.fn(),
 }))
 vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: async () => ({ env: mocks.env }) }))
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({}) }))
@@ -14,7 +14,6 @@ vi.mock("@/lib/middleware/auth", () => ({ humanAuthPolicy: {
 } }))
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: (...args: unknown[]) => mocks.rate(...args) }))
 vi.mock("@/lib/community/permissions", () => ({ requireMessageSurfaceCommunicationAccess: (...args: unknown[]) => mocks.communication(...args) }))
-vi.mock("@/lib/community/message-send.server", () => ({ handleHumanSend: (...args: unknown[]) => mocks.send(...args) }))
 vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
   return { ...actual, queries: { ...actual.queries,
@@ -22,20 +21,16 @@ vi.mock("@alook/shared", async () => {
       getReadablePage: (...args: unknown[]) => mocks.read(...args),
       createPageViewerTicket: (...args: unknown[]) => mocks.register(...args),
       consumePageViewerTicket: (...args: unknown[]) => mocks.consume(...args),
-      getReadablePageForArtifact: (...args: unknown[]) => mocks.access(...args),
       getReadableResource: (...args: unknown[]) => mocks.access(...args),
       listReadablePageChannels: async () => [{ channelId: "channel" }],
     },
     user: { getUserPublic: (...args: unknown[]) => mocks.user(...args) },
-    communityChannel: { getThreadChannelByParentMessage: (...args: unknown[]) => mocks.thread(...args) },
   } }
 })
 
 import { POST as viewer } from "./[id]/viewer-token/route"
 import { POST as exchange } from "./viewer-exchange/route"
 import { POST as access } from "./access/route"
-import { POST as nativeComment } from "./artifact-comment/route"
-import { POST as comment } from "./[id]/comments/route"
 
 const page = { id: "page", artifactId: "art_page", messageId: "source", sourceBotId: "bot", botId: "bot", channelId: "channel", channelType: "text", createdAt: "now" }
 const route = { params: Promise.resolve({ id: "page" }) }
@@ -56,8 +51,6 @@ beforeEach(() => {
   mocks.access.mockResolvedValue(page)
   mocks.communication.mockResolvedValue({ ok: true })
   mocks.user.mockResolvedValue({ id: "reader", name: "A person", discriminator: "1234" })
-  mocks.thread.mockResolvedValue({ id: "forum-thread" })
-  mocks.send.mockResolvedValue(NextResponse.json({ message: { id: "comment-message" } }, { status: 201 }))
   mocks.rate.mockResolvedValue({ allowed: true })
 })
 
@@ -128,47 +121,4 @@ describe("Page viewer authentication", () => {
     mocks.access.mockResolvedValue(null)
     expect(await (await access(request(body, mocks.env.ALOOK_PAGE_SERVICE_KEY))).json()).toEqual({ role: null })
   })
-})
-
-describe("Page feedback is an ordinary human message", () => {
-  it("uses the logged-in person, source conversation, original message and publishing bot", async () => {
-    const response = await comment(request({ text: "Change this", location: "section=2" }), route)
-    expect(response.status).toBe(201)
-    expect(mocks.send).toHaveBeenCalledWith({}, "reader", mocks.env, { id: "channel" }, {
-      content: expect.stringContaining("@A person#1234"), replyToId: "source",
-    }, expect.any(Number))
-    expect(mocks.send.mock.calls[0]![4].content).toContain("section=2")
-    expect(mocks.send.mock.calls[0]![4].content).toContain("Change this")
-    expect(mocks.thread).not.toHaveBeenCalled()
-  })
-
-  it("uses the existing post thread for a forum Page without creating another post", async () => {
-    mocks.read.mockResolvedValue({ ...page, channelType: "forum" })
-    await comment(request({ text: "Change this" }), route)
-    expect(mocks.send).toHaveBeenCalledWith({}, "reader", mocks.env, { id: "forum-thread" }, {
-      content: expect.any(String),
-    }, expect.any(Number))
-  })
-
-  it("refuses forged authors/targets, missing access and anonymous requests", async () => {
-    for (const key of ["authorId", "botId", "channelId"]) {
-      expect((await comment(request({ text: "Hello", [key]: "other" }), route)).status).toBe(400)
-    }
-    mocks.read.mockResolvedValue(null)
-    expect((await comment(request({ text: "Hello" }), route)).status).toBe(404)
-    mocks.userId = null
-    expect((await comment(request({ text: "Hello" }), route)).status).toBe(401)
-    expect(mocks.send).not.toHaveBeenCalled()
-  })
-})
-
-it("native feedback requires the service credential, resolves live source access, and preserves the real author and nonce", async () => {
-  const body = { subject: "reader", artifactId: "art_page", text: "Fix this", nonce: "native-request" }
-  expect((await nativeComment(request(body))).status).toBe(401)
-  expect(mocks.send).not.toHaveBeenCalled()
-  expect((await nativeComment(request(body, mocks.env.ALOOK_PAGE_SERVICE_KEY))).status).toBe(201)
-  expect(mocks.access).toHaveBeenCalledWith({}, "art_page", "reader", undefined)
-  expect(mocks.send).toHaveBeenCalledWith({}, "reader", mocks.env, { id: "channel" }, expect.objectContaining({ nonce: "native-request", replyToId: "source" }), expect.any(Number))
-  mocks.access.mockResolvedValue(null)
-  expect((await nativeComment(request(body, mocks.env.ALOOK_PAGE_SERVICE_KEY))).status).toBe(404)
 })

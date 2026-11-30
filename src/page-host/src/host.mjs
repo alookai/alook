@@ -2,10 +2,20 @@ import { Buffer } from "node:buffer";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { filterAlookActions, validateAlookActionCall } from "./actions.mjs";
 import { sourceMessageId } from "./source-context.mjs";
-import { alookSubject, alookUserId, alookWebFetch } from "./plugin.mjs";
+import { alookUserId, alookWebFetch } from "./plugin.mjs";
 
 const artifactIdPattern = /^art_[a-z0-9]{10,40}$/;
+const shellPathPattern = /^\/a\/art_[a-z0-9]{10,40}$/;
 const privateHeaders = { "cache-control": "private, no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" };
+
+export function isAllowedAppOriginRoute(method, pathname) {
+  if (method === "GET" && shellPathPattern.test(pathname)) return true;
+  if (method === "GET" && pathname === "/api/open-artifact.artifacts.boot") return true;
+  if ((method === "GET" || method === "HEAD") && pathname === "/api/open-artifact.artifact.archive") return true;
+  if ((method === "GET" || method === "HEAD") && pathname.startsWith("/_open-artifact/")) return true;
+  if ((method === "GET" || method === "HEAD") && pathname === "/__open-artifact/health") return true;
+  return false;
+}
 
 export function embedOrigins(value) {
   let origins;
@@ -167,7 +177,7 @@ fetch('/alook/session', {method:'POST',headers:{'content-type':'application/json
   return new Response(html, { headers: { ...privateHeaders, "content-type": "text/html; charset=utf-8", "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}' 'self'; style-src 'self'; connect-src ${connectSrc}; base-uri 'none'; form-action 'none'; frame-ancestors ${origins.join(" ")}` } });
 }
 
-export async function handlePageHostRequest(request, env, ctx, { site, startSession, authenticate, actionsOfType, purgeArtifact }) {
+export async function handlePageHostRequest(request, env, ctx, { site, startSession, actionsOfType, purgeArtifact }) {
   const url = new URL(request.url);
   if (!site.config || site.configError) return json({ error: "Page host unavailable" }, 503);
   let sessionTiming;
@@ -179,18 +189,6 @@ export async function handlePageHostRequest(request, env, ctx, { site, startSess
     const open = /^\/alook\/open\/(art_[a-z0-9]{10,40})$/.exec(url.pathname);
     if (open && request.method === "GET") return bootstrap(open[1], origins, { contentOrigin: site.config.contentOrigin, shellHtml: site.build?.shellHtml });
     if (url.pathname === "/api/open-artifact.embed" && request.method === "GET") return json({ hosts: origins });
-    if (url.pathname === "/api/open-artifact.artifacts.ask" && request.method === "POST") {
-      if (request.headers.get("origin") !== url.origin) return json({ error: "Forbidden" }, 403);
-      const catalog = await site.ready();
-      const auth = await authenticate(request, { catalog, config: site.config, now: () => new Date(), log: () => {}, ...(site.plugins ? { plugins: site.plugins } : {}) });
-      const subject = alookSubject(auth.principal);
-      if (!subject) return json({ error: "Unauthorized" }, 401);
-      const body = await bodyJson(request, 64 * 1024);
-      if (!artifactIdPattern.test(body.id) || typeof body.text !== "string" || !body.text.trim() || body.text.length > 8000) return json({ error: "Invalid Page request" }, 400);
-      const response = await webFetch(env, "/api/community/pages/artifact-comment", { subject, artifactId: body.id, text: body.text, sourceMessageId: sourceMessageId(request.headers.get("x-alook-source-message")) });
-      await response.body?.cancel();
-      return response.ok ? json({ via: "link", status: "delivered" }) : json({ error: "Page feedback could not be sent" }, response.status);
-    }
     if (url.pathname === "/alook/session" && request.method === "POST") {
       if (request.headers.get("origin") !== url.origin || !request.headers.get("content-type")?.startsWith("application/json")) return json({ error: "Forbidden" }, 403);
       const body = await bodyJson(request);
@@ -285,8 +283,11 @@ export async function handlePageHostRequest(request, env, ctx, { site, startSess
       }
       return json({ artifactId: artifact.id, type: artifact.type, title: artifact.title }, 201);
     }
+    if (!isAllowedAppOriginRoute(request.method, url.pathname)) {
+      return json({ error: "Not found" }, 404);
+    }
     const response = adaptSessionResponse(await site.fetch(request, ctx), url.origin);
-    return /^\/a\/art_[a-z0-9]{10,40}$/.test(url.pathname) ? allowShellEmbedding(response, origins) : response;
+    return shellPathPattern.test(url.pathname) ? allowShellEmbedding(response, origins) : response;
   } catch (error) {
     const status = error && typeof error === "object" && Number.isInteger(error.status) ? error.status : 503;
     return json({ error: status === 413 ? "Page request too large" : "Page host unavailable" }, status, sessionTiming ? { "server-timing": sessionTiming() } : {});

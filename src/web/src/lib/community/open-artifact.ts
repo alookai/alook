@@ -44,15 +44,6 @@ const PageViewerTokenResponseSchema = z.object({
 
 type PageViewerTokenResponse = z.infer<typeof PageViewerTokenResponseSchema>
 
-const PageCommentResponseSchema = z.looseObject({
-  id: z.string().trim().min(1).optional(),
-  messageId: z.string().trim().min(1).optional(),
-  channelId: z.string().trim().min(1).optional(),
-  seq: z.number().int().positive().optional(),
-})
-
-type PageCommentResponse = z.infer<typeof PageCommentResponseSchema>
-
 export function extractAlookPagesFromEmbeds(
   embeds: readonly unknown[] | undefined,
 ): { pages: AlookPageEmbed[]; otherEmbeds: unknown[] } {
@@ -99,29 +90,6 @@ export async function fetchPageViewerToken(
     },
   )
   return PageViewerTokenResponseSchema.parse(data)
-}
-
-export async function submitPageComment(
-  pageId: string,
-  input: { text: string; location?: string; sourceMessageId?: string },
-  options?: { signal?: AbortSignal },
-): Promise<PageCommentResponse> {
-  const text = input.text.trim()
-  if (!text) throw new Error("Comment text is required")
-  const payload: { text: string; location?: string; sourceMessageId?: string } = { text }
-  const location = input.location?.trim()
-  if (location) payload.location = location
-  const sourceMessageId = input.sourceMessageId?.trim()
-  if (sourceMessageId) payload.sourceMessageId = sourceMessageId
-  const data = await apiFetch<unknown>(
-    `/api/community/pages/${encodeURIComponent(pageId)}/comments`,
-    {
-      method: "POST",
-      body: JSON.stringify(payload),
-      signal: options?.signal,
-    },
-  )
-  return PageCommentResponseSchema.parse(data ?? {})
 }
 
 export type PageViewerErrorKind = "unauthenticated" | "revoked" | "unavailable" | "error"

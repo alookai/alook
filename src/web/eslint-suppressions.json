@@ -179,11 +179,6 @@
       "count": 1
     }
   },
-  "src/components/community/messages/open-artifact-sheet.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
-    }
-  },
   "src/components/community/messages/typing-indicator.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 3

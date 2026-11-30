@@ -4,7 +4,6 @@ import { useCallback, useMemo, useRef, useState } from "react"
 import { preconnect } from "react-dom"
 import { useQuery } from "@tanstack/react-query"
 import { useTheme } from "next-themes"
-import { toast } from "sonner"
 import {
   AlertCircle,
   File,
@@ -12,7 +11,6 @@ import {
   Loader2,
   Lock,
   Maximize,
-  MessageSquare,
   Minimize,
   Presentation,
   RefreshCw,
@@ -20,7 +18,6 @@ import {
   XIcon,
 } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
   Sheet,
   SheetContent,
@@ -28,7 +25,6 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { SheetResizeHandle, useSheetResize } from "@/components/ui/sheet-resize-handle"
-import { Textarea } from "@/components/ui/textarea"
 import {
   applicationKey,
   assertApplicationOwner,
@@ -40,7 +36,6 @@ import {
   describePageSaveState,
   describePageType,
   fetchPageViewerToken,
-  submitPageComment,
   type AlookPageOpenTarget,
 } from "@/lib/community/open-artifact"
 import { useOpenArtifactShellBridge } from "@/hooks/community/use-open-artifact-shell-bridge"
@@ -180,10 +175,6 @@ function OpenArtifactSheetSurface({
   })
   const frameRef = useRef<HTMLIFrameElement>(null)
   const [frameLoaded, setFrameLoaded] = useState(false)
-  const [commentOpen, setCommentOpen] = useState(false)
-  const [commentText, setCommentText] = useState("")
-  const [commentError, setCommentError] = useState<string | null>(null)
-  const [commentPending, setCommentPending] = useState(false)
 
   const themeScheme: OpenArtifactThemeScheme = resolvedTheme === "dark" ? "dark" : "light"
   const typeInfo = describePageType(page?.type ?? "page")
@@ -234,7 +225,7 @@ function OpenArtifactSheetSurface({
   }
   const errorInfo = tokenQuery.isError ? classifyPageViewerError(tokenQuery.error) : null
 
-  const { shellReady, placeHash, savedState } = useOpenArtifactShellBridge({
+  const { shellReady, savedState } = useOpenArtifactShellBridge({
     frameRef,
     open,
     verifiedOrigin,
@@ -243,43 +234,7 @@ function OpenArtifactSheetSurface({
     onLeaveLosesWorkChange,
   })
 
-  const submitCommentText = useCallback(async (rawText: string) => {
-    if (!page) return false
-    const trimmed = rawText.trim()
-    if (!trimmed) return false
-    setCommentPending(true)
-    setCommentError(null)
-    try {
-      await submitPageComment(page.id, {
-        text: trimmed,
-        location: placeHash ?? undefined,
-        sourceMessageId,
-      })
-      toast("Comment posted to conversation")
-      return true
-    } catch (error) {
-      const message = error instanceof Error && error.message
-        ? error.message
-        : "Could not post comment"
-      setCommentError(message)
-      toast.error(message)
-      return false
-    } finally {
-      setCommentPending(false)
-    }
-  }, [page, placeHash, sourceMessageId])
-
   const saveLabel = describePageSaveState(savedState)
-  const canComment = Boolean(page && verifiedUrl && savedState !== "readonly")
-
-  const handleCommentSubmit = async (event: React.SyntheticEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    const ok = await submitCommentText(commentText)
-    if (ok) {
-      setCommentText("")
-      setCommentOpen(false)
-    }
-  }
 
   return (
     <SheetContent
@@ -334,73 +289,6 @@ function OpenArtifactSheetSurface({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {canComment && (
-            <Popover open={commentOpen} onOpenChange={setCommentOpen}>
-              <PopoverTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    data-testid={tid.openArtifactCommentTrigger}
-                    className="h-11 gap-1.5 px-2.5 text-xs font-medium sm:h-8"
-                  />
-                }
-              >
-                <MessageSquare className="size-3.5 shrink-0" aria-hidden="true" />
-                <span className="hidden sm:inline">Comment</span>
-              </PopoverTrigger>
-              <PopoverContent align="end" className="w-80 p-3">
-                <form onSubmit={(event) => void handleCommentSubmit(event)} className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-foreground">
-                      Comment to conversation
-                    </span>
-                    {placeHash && (
-                      <span className="max-w-36 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
-                        {placeHash}
-                      </span>
-                    )}
-                  </div>
-                  <Textarea
-                    data-testid={tid.openArtifactCommentInput}
-                    value={commentText}
-                    onChange={(event) => {
-                      setCommentText(event.target.value)
-                      if (commentError) setCommentError(null)
-                    }}
-                    placeholder="Ask the bot to update this page or share feedback…"
-                    rows={3}
-                    className="min-h-20 resize-none text-sm"
-                  />
-                  {commentError && (
-                    <p role="alert" className="text-xs text-destructive">
-                      {commentError}
-                    </p>
-                  )}
-                  <div className="flex items-center justify-end gap-2">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setCommentOpen(false)}
-                    >
-                      Cancel
-                    </Button>
-                    <Button
-                      type="submit"
-                      size="sm"
-                      data-testid={tid.openArtifactCommentSubmit}
-                      disabled={commentPending || commentText.trim().length === 0}
-                    >
-                      {commentPending ? "Sending…" : "Send"}
-                    </Button>
-                  </div>
-                </form>
-              </PopoverContent>
-            </Popover>
-          )}
-
           <Button
             type="button"
             variant="ghost"

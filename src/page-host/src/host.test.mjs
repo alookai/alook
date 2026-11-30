@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { alookUserId } from "./plugin.mjs";
 import { filterAlookActions, validateAlookActionCall } from "./actions.mjs";
-import { allowContentEmbedding, allowShellEmbedding, embedOrigins, handlePageHostRequest, pageSessionCookie, adaptSessionResponse } from "./host.mjs";
+import { allowContentEmbedding, allowShellEmbedding, embedOrigins, handlePageHostRequest, isAllowedAppOriginRoute, pageSessionCookie, adaptSessionResponse } from "./host.mjs";
 
 const id = "art_1234567890abcdef";
 const app = "http://localhost:8795";
@@ -54,12 +54,43 @@ test("embedding permits exact origins and retains the upstream script/content po
   assert.match(result.headers.get("content-security-policy"), /frame-ancestors http:\/\/localhost:3000/);
 });
 
-test("only the app's exact successful Shell path becomes frameable", async () => {
+test("only the app's exact allowlisted routes reach upstream and only the Shell path becomes frameable", async () => {
   const f = fixture();
-  assert.equal((await f.run(new Request(`${app}/a/${id}`))).headers.get("x-frame-options"), null);
-  assert.equal((await f.run(new Request(`${app}/auth/sign-in`))).headers.get("x-frame-options"), "DENY");
-  assert.equal((await f.run(new Request(`${app}/a/${id}/extra`))).headers.get("x-frame-options"), "DENY");
+  let upstreamCalls = 0;
+  const upstreamFetch = f.site.fetch;
+  f.site.fetch = async (req, ctx) => { upstreamCalls++; return upstreamFetch(req, ctx); };
+  const shell = await f.run(new Request(`${app}/a/${id}`));
+  assert.equal(shell.status, 200);
+  assert.equal(shell.headers.get("x-frame-options"), null);
+  assert.equal((await f.run(new Request(`${app}/api/open-artifact.artifacts.boot?id=${id}`))).status, 200);
+  assert.equal((await f.run(new Request(`${app}/api/open-artifact.artifact.archive?id=${id}`))).status, 200);
+  assert.equal((await f.run(new Request(`${app}/_open-artifact/shell/assets/shell-abc123.js`))).status, 200);
+  assert.equal((await f.run(new Request(`${app}/__open-artifact/health`))).status, 200);
   assert.equal((await f.run(new Request(`http://content.localhost:8795/a/${id}`))).headers.get("x-frame-options"), "DENY");
+  const afterAllowed = upstreamCalls;
+  assert.equal(afterAllowed, 6);
+  for (const [method, path] of [
+    ["GET", "/"],
+    ["GET", "/auth/sign-in"],
+    ["GET", `/a/${id}/extra`],
+    ["POST", `/a/${id}`],
+    ["POST", "/api/open-artifact.artifacts.ask"],
+    ["GET", "/api/open-artifact.artifact"],
+    ["POST", "/api/open-artifact.artifacts.update"],
+    ["POST", "/api/open-artifact.artifacts.delete"],
+    ["POST", "/api/open-artifact.share"],
+    ["POST", "/api/open-artifact.link"],
+    ["GET", "/api/open-artifact.apps"],
+    ["GET", "/api/open-artifact.events"],
+    ["GET", "/admin"],
+    ["GET", "/t/demo"],
+    ["POST", "/mcp"],
+  ]) {
+    assert.equal(isAllowedAppOriginRoute(method, path), false, `${method} ${path}`);
+    const response = await f.run(new Request(`${app}${path}`, { method }));
+    assert.equal(response.status, 404, `${method} ${path}`);
+  }
+  assert.equal(upstreamCalls, afterAllowed);
 });
 
 test("the bootstrap removes its fragment before exchanging the ticket, preconnects content, preloads shell assets, and never places the ticket in a redirect query", async () => {
@@ -204,22 +235,6 @@ test("publish refuses oversized archives before allocating a room", async () => 
   }));
   assert.equal(response.status, 413);
   assert.equal(f.calls.filter(([kind]) => kind === "import").length, 0);
-});
-
-test("Shell Ask trusts only the authenticated account and reports ordinary-message failure", async () => {
-  const f = fixture();
-  f.deps.authenticate = async () => ({ principal: { kind: "user", id: alookUserId("reader") } });
-  let sent;
-  f.env.ALOOK_WEB.fetch = async (request) => { sent = await request.json(); return new Response(null, { status: 201 }); };
-  const req = (origin = app) => new Request(`${app}/api/open-artifact.artifacts.ask`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ id, text: "Fix this", subject: "forged" }) });
-  assert.equal((await f.run(req("https://evil.invalid"))).status, 403);
-  assert.equal(sent, undefined);
-  assert.equal((await f.run(req())).status, 200);
-  assert.deepEqual(sent, { subject: "reader", artifactId: id, text: "Fix this" });
-  f.env.ALOOK_WEB.fetch = async () => new Response(null, { status: 403 });
-  assert.equal((await f.run(req())).status, 403);
-  f.deps.authenticate = async () => ({ principal: { kind: "anonymous" } });
-  assert.equal((await f.run(req())).status, 401);
 });
 
 test("HTTPS embedding uses a secure partitioned cookie across Alook and Page sites", () => {

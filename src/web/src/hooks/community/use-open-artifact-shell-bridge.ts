@@ -1,7 +1,6 @@
 "use client"
 
 import { useCallback, useEffect, useState, type RefObject } from "react"
-import { toast } from "sonner"
 import {
   buildOpenArtifactHostHello,
   parseTrustedShellMessage,
@@ -26,7 +25,6 @@ export function useOpenArtifactShellBridge({
 }) {
   const [shellReady, setShellReady] = useState(false)
   const [shellHelloReceived, setShellHelloReceived] = useState(false)
-  const [placeHash, setPlaceHash] = useState<string | null>(null)
   const [savedState, setSavedState] = useState<OpenArtifactSavedState | null>(null)
 
   const postHostHello = useCallback((origin: string, scheme: OpenArtifactThemeScheme) => {
@@ -53,9 +51,6 @@ export function useOpenArtifactShellBridge({
         case "shell_ready":
           setShellReady(true)
           break
-        case "place":
-          setPlaceHash(parsed.hash || null)
-          break
         case "saved":
           setSavedState(parsed.state)
           onLeaveLosesWorkChange(parsed.leaveLosesWork)
@@ -65,11 +60,6 @@ export function useOpenArtifactShellBridge({
           break
         case "open_external":
           window.open(parsed.url, "_blank", "noopener,noreferrer")
-          break
-        case "comment_summon":
-          // Upstream Shell emits `comment_summon` as a post-success notification after
-          // the OA host already delivered the Ask comment; never re-POST `/comments`.
-          toast("Comment posted to conversation")
           break
       }
     }
@@ -84,7 +74,6 @@ export function useOpenArtifactShellBridge({
 
   return {
     shellReady,
-    placeHash,
     savedState,
   }
 }

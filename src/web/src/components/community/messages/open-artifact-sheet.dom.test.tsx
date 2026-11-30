@@ -15,10 +15,6 @@ vi.mock("next-themes", () => ({
   useTheme: () => ({ resolvedTheme: themeState.resolvedTheme }),
 }))
 
-vi.mock("sonner", () => ({
-  toast: Object.assign(vi.fn(), { error: vi.fn() }),
-}))
-
 const samplePage = {
   kind: "alook_page" as const,
   id: "pg_launch",
@@ -156,14 +152,13 @@ describe("OpenArtifactSheet", () => {
     expect(frame.getAttribute("src")).toBe("https://oa.alook.ai/a/pg_launch?retry=1")
   })
 
-  it("guards closing when leaveLosesWork is reported and posts positioned comments", async () => {
+  it("guards closing when leaveLosesWork is reported and exposes no Sheet comment button", async () => {
     const fetchSpy = vi.spyOn(apiClient, "apiFetch")
     fetchSpy.mockResolvedValueOnce({
       embedUrl: "https://oa.alook.ai/a/pg_launch",
       allowedOrigins: ["https://oa.alook.ai"],
       expiresAt: "2026-11-27T13:00:00Z",
     })
-    fetchSpy.mockResolvedValueOnce({ id: "m_comment_1", seq: 15 })
 
     const onOpenChange = vi.fn()
     renderCommunity(
@@ -178,38 +173,13 @@ describe("OpenArtifactSheet", () => {
       window.dispatchEvent(new MessageEvent("message", {
         origin: "https://oa.alook.ai",
         source: fakeWindow,
-        data: { openArtifact: "place", artifact: "pg_launch", hash: "#slide-3" },
-      }))
-      window.dispatchEvent(new MessageEvent("message", {
-        origin: "https://oa.alook.ai",
-        source: fakeWindow,
         data: { openArtifact: "saved", state: "unsaved", leaveLosesWork: true },
       }))
     })
 
     expect(screen.getByTestId(tid.openArtifactStatus).textContent).toContain("Unsaved changes")
-
-    act(() => {
-      window.dispatchEvent(new MessageEvent("message", {
-        origin: "https://oa.alook.ai",
-        source: fakeWindow,
-        data: { openArtifact: "comment_summon", text: "Already sent by OA host" },
-      }))
-    })
+    expect(screen.queryByRole("button", { name: /comment/i })).toBeNull()
     expect(fetchSpy).toHaveBeenCalledTimes(1)
-
-    fireEvent.click(screen.getByTestId(tid.openArtifactCommentTrigger))
-    const input = await waitFor(() => screen.getByTestId(tid.openArtifactCommentInput))
-    fireEvent.change(input, { target: { value: "Clarify chart subtitle" } })
-    fireEvent.click(screen.getByTestId(tid.openArtifactCommentSubmit))
-
-    await waitFor(() => {
-      expect(fetchSpy).toHaveBeenCalledWith("/api/community/pages/pg_launch/comments", {
-        method: "POST",
-        body: JSON.stringify({ text: "Clarify chart subtitle", location: "#slide-3" }),
-        signal: undefined,
-      })
-    })
 
     fireEvent.click(screen.getByLabelText("Close page"))
     expect(onOpenChange).not.toHaveBeenCalled()
@@ -311,14 +281,13 @@ describe("OpenArtifactSheet", () => {
     expect(reopenedFrame.getAttribute("src")).toBe("https://oa.alook.ai/a/pg_launch?ticket=second")
   })
 
-  it("forwards sourceMessageId to viewer-token and comments, and refreshes when switching source messages for the same page", async () => {
+  it("forwards sourceMessageId to viewer-token and refreshes when switching source messages for the same page", async () => {
     const fetchSpy = vi.spyOn(apiClient, "apiFetch")
     fetchSpy.mockResolvedValueOnce({
       embedUrl: "https://oa.alook.ai/a/pg_launch?src=msg_a",
       allowedOrigins: ["https://oa.alook.ai"],
       expiresAt: "2026-11-27T13:00:00Z",
     })
-    fetchSpy.mockResolvedValueOnce({ id: "m_comment_a", seq: 21 })
     fetchSpy.mockResolvedValueOnce({
       embedUrl: "https://oa.alook.ai/a/pg_launch?src=msg_b",
       allowedOrigins: ["https://oa.alook.ai"],
@@ -342,19 +311,6 @@ describe("OpenArtifactSheet", () => {
       signal: expect.any(AbortSignal),
     })
 
-    fireEvent.click(screen.getByTestId(tid.openArtifactCommentTrigger))
-    const input = await waitFor(() => screen.getByTestId(tid.openArtifactCommentInput))
-    fireEvent.change(input, { target: { value: "Reply to channel A" } })
-    fireEvent.click(screen.getByTestId(tid.openArtifactCommentSubmit))
-
-    await waitFor(() => {
-      expect(fetchSpy).toHaveBeenNthCalledWith(2, "/api/community/pages/pg_launch/comments", {
-        method: "POST",
-        body: JSON.stringify({ text: "Reply to channel A", sourceMessageId: "msg_a" }),
-        signal: undefined,
-      })
-    })
-
     view.rerender(
       <OpenArtifactSheet
         page={{ ...samplePage, sourceMessageId: "msg_b" }}
@@ -367,7 +323,7 @@ describe("OpenArtifactSheet", () => {
       expect((screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement).getAttribute("src"))
         .toBe("https://oa.alook.ai/a/pg_launch?src=msg_b")
     })
-    expect(fetchSpy).toHaveBeenNthCalledWith(3, "/api/community/pages/pg_launch/viewer-token", {
+    expect(fetchSpy).toHaveBeenNthCalledWith(2, "/api/community/pages/pg_launch/viewer-token", {
       method: "POST",
       body: JSON.stringify({ sourceMessageId: "msg_b" }),
       signal: expect.any(AbortSignal),
