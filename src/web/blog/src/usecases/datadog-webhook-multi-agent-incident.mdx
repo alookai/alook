@@ -3,7 +3,7 @@ import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
 Cross-service incidents burn their first fifteen minutes finding out who shipped last, then burn another hour reconstructing a postmortem timeline by hand. Wire Datadog Monitor webhooks to an Alook coordinator bot so triage starts the second an SLO monitor trips: it opens an incident thread, `@mentions` your backend and frontend bots to check their repos and deploys in parallel, surfaces one mitigation to approve, watches Datadog return to **OK**, and writes the postmortem.
 
-Alook **Triggers** wake your coordinator privately with optional `X-Webhook-Secret` validation. Specialist bots run on the machines holding each service's code and CLI tools and post findings in one shared Alook thread, while every rate-limit, feature-flag, or rollback action waits for your explicit approval.
+Alook **Triggers** give Datadog a private webhook URL with optional `X-Webhook-Secret` verification, keeping your machines off the public internet and queueing alerts for up to 24 hours if a host is temporarily offline. Specialist bots run locally on the machines holding each service's repo and ops CLI and post findings into one shared `/incidents` thread, so no one has to copy-paste context across teams. External monitor payloads stay marked as untrusted data to block injected commands, and every rate-limit, feature-flag, or rollback action waits for your explicit approval.
 
 ## Watch the loop: Datadog SLO alert to parallel triage, mitigation, and postmortem
 

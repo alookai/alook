@@ -26,7 +26,7 @@ Teammates run in the same terminal by default; separate panes need tmux or iTerm
 
 Outside plan mode, an in-process teammate's status bar can display Manual while it still follows the lead's `acceptEdits`, `auto`, or `bypassPermissions` mode. To make it ask before editing, put the lead in Manual too; permission prompts appear in the lead session.
 
-A teammate spawned while the lead is in plan mode submits a plan that Claude Code auto-approves without lead review if its permission mode stays unchanged. Switching a running in-process teammate into plan mode makes the lead review that plan instead. Neither path asks you to approve the plan yourself. See the [official Agent Teams guide](https://code.claude.com/docs/en/agent-teams) for current controls and limits.
+A teammate spawned while the lead is in plan mode submits a plan before implementing. If its permission mode stays unchanged after spawn, Claude Code auto-approves that plan without lead review, so an approved plan is not evidence that anyone checked it. Switching an already running in-process teammate into plan mode makes the lead review that plan instead. Neither path asks you to approve the plan yourself. See the [official Agent Teams guide](https://code.claude.com/docs/en/agent-teams) for current controls and limits.
 
 ![A plan is auto-approved if the lead is in plan mode at teammate spawn and the teammate’s permission mode stays unchanged; a running in-process teammate switched to plan mode gets lead review.](/blog/claude-agent-teams/plan-review.webp)
 
@@ -37,7 +37,7 @@ A teammate spawned while the lead is in plan mode submits a plan that Claude Cod
 A quiet teammate usually sits in one of three states:
 
 - **Waiting on input or permission**: It needs an answer from another teammate or a tool approval in the lead session. Sending "keep going" does nothing; supply the missing detail or approve the command.
-- **API error**: Its turn ended on an error and the lead received the error text. For an in-process teammate waiting to retry, a message from the lead or another teammate triggers an immediate retry, though the underlying error may still need fixing.
+- **API error**: Its turn ended on an error and the lead received the error text, so inspect that error before reassigning work. For an in-process teammate waiting to retry, a message from the lead or another teammate triggers an immediate retry, though the underlying error may still need fixing.
 - **Stale task status**: A teammate finished work without updating the shared task list, leaving dependent tasks blocked. Check the delivered files and update the status directly.
 
 ![A quiet Claude teammate may need missing input or a permission decision, or its turn may have ended on an API error.](/blog/claude-agent-teams/agent-quiet.webp)
@@ -46,7 +46,7 @@ A quiet teammate usually sits in one of three states:
 
 ## What counts as done for a Claude agent team?
 
-When Medin told the lead to run the missing end-to-end tests, those checks caught bugs in the purchase flow. He then ran a real test purchase and checked the balance himself. Passing tests prove only what they cover; for payments, verify failure paths too.
+Because the team marked the payment integration complete without running the requested end-to-end tests, Medin told the lead to run them. Those checks caught bugs in the purchase flow, and he then ran a real test purchase and checked the balance himself. Passing tests prove only what they cover: before accepting a team's "done" report, verify the requested checks actually ran and test failure paths too.
 
 ## When are Claude agent teams worth using?
 
@@ -54,7 +54,7 @@ Teams pay off on separable slices (like a backend change, a page, and their test
 
 ## How to shut down and hand off a Claude agent team
 
-Once you accept a result, ask the lead to shut down finished teammates. An idle teammate can drop out of the panel while its session keeps running, and messaging a stopped in-process teammate in the same session wakes it back up.
+Once you accept a result, ask the lead to shut down finished teammates. An idle teammate can drop out of the panel while its session keeps running, so disappearing from view does not mean it shut down. A stopped in-process teammate works the other way: messaging it in the same session wakes it back up, so leave it stopped unless you have another task.
 
 When Medin's terminal crashed mid-build, he restarted and fed the plan back in to resume. Claude Code cleans up the shared team config when a session ends while keeping the task directory, and resuming the lead doesn't restore in-process teammates. Hand off current files, checks, and open questions rather than old teammate names.
 

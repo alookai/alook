@@ -67,9 +67,9 @@ Merge conflicts catch overlapping file edits, whereas two agents chasing the sam
 
 ## Compare the outcome before assigning another task
 
-Task titles mislead: "Billing totals" and "invoice summary" sound distinct until both modify the same screen and formula. Compare the expected user-facing outcome instead, before listing files that may shift during investigation.
+Task titles mislead: "Billing totals" and "invoice summary" sound distinct until both modify the same screen and formula. Compare the expected user-facing outcome first. File lists shift as an agent investigates, so the goal is a steadier test of whether two tasks overlap.
 
-Record the goal, owner, current status, link to the work, and a short line on what sits out of scope. Handle simultaneous claims explicitly: Claude Code agent teams use file locking on their shared task list to stop two teammates claiming one task at once, while a separate Cursor or Codex session needs another shared board to see that claim.
+Record the goal, owner, current status, link to the work, and a short line on what sits out of scope. Handle simultaneous claims explicitly: Claude Code agent teams use file locking on their shared task list to stop two teammates claiming one task at once. That lock only covers that Claude Code team's list, so a separate Cursor or Codex session still needs a shared board or single coordinator to see the claim.
 
 A claim never guarantees progress. When an agent pauses or blocks, update the record with what it left behind so another session doesn't assume the task is still moving.
 
@@ -78,15 +78,17 @@ A claim never guarantees progress. When an agent pauses or blocks, update the re
 
 ## Make the earlier decision findable
 
-In one public repository test, coding agents created a design-system file, but two forgot to add it to the index list later agents were expected to read.
+In one public repository test, coding agents created a design-system file, but two forgot to add it to the index list later agents were expected to read. The file existed on disk, yet later sessions had no pointer to it.
 
-Name the design decisions tied to an interface change instead of dropping a bare filename. Record why rejected approaches were dropped too, along with what evidence would reopen them. For paused work across sessions, see [keeping context across coding agent sessions](/blog/keep-context-across-coding-agent-sessions).
+A bare filename forces the next agent to reverse-engineer why the file matters; name the design decisions tied to an interface change instead. Record why rejected approaches were dropped too, along with what evidence would reopen them, so a fresh session doesn't re-test yesterday's dead end. For paused work across sessions, see [keeping context across coding agent sessions](/blog/keep-context-across-coding-agent-sessions).
 
 ## Decide when overlap is useful
 
 Intentional overlap works for independent reviews or competing prototypes when someone explicitly plans to compare outputs.
 
-For routine changes, assign one agent the implementation and a second a scoped review, such as checking whether the patch covers the reported failure. Two full implementations force a human to diff and discard one. Anthropic hit the same issue in its research system: a broad prompt on semiconductor shortages caused two subagents to repeat current supply-chain searches while a third examined the earlier automotive shortage. Tightening each subagent's objective and boundaries fixed the overlap.
+For routine changes, assign one agent the implementation and a second a scoped review, such as checking whether the patch covers the reported failure. Two full implementations force a human to diff and discard one.
+
+Anthropic hit the same issue in its research system: a broad prompt on semiconductor shortages caused two subagents to repeat current supply-chain searches while a third examined the earlier automotive shortage. Tightening each subagent's objective and boundaries fixed the overlap.
 
 <span id="use-a-coding-agent-handoff-that-prevents-redo"></span>
 
@@ -94,7 +96,7 @@ For routine changes, assign one agent the implementation and a second a scoped r
 
 A new session inherits zero context from another tool. Put handoffs between Claude Code, Cursor, and Codex where the receiving session can read them: an issue, pull request, or shared task file.
 
-When handing a Claude Code patch to Codex for review, send the commit link, a short change summary, test output, failed checks, and unresolved questions. Leave the full transcript behind.
+When handing a Claude Code patch to Codex for review, send the commit link, a short change summary, test output, failed checks, and unresolved questions. Leave the full transcript behind so the reviewer starts from verified state instead of replaying dead ends.
 
 <div className="mx-auto max-w-[440px]">
 

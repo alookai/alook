@@ -1,15 +1,15 @@
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo";
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
-Support emails hide real bugs, yet the thread often goes cold while the fix ships days later. Wire Resend inbound email webhooks to your support and coding agents in Alook so `email.received` checks your local codebase, ships a tested fix, and sends a verified customer reply through Resend on your one-tap approval.
+Customer support emails often hide real product bugs, yet by the time a fix ships two days later, the original email thread has gone cold. Wire Resend inbound email webhooks to your support and coding agents in Alook so `email.received` checks your local codebase immediately, ships a tested patch, and replies straight to the customer's thread through Resend on your one-tap approval.
 
-- **Signed Trigger URL + 24h queue**: Alook **Triggers** verify Resend's Standard Webhooks key on a private endpoint, keep threads organized in `/support`, and queue offline events for 24 hours.
-- **Local repo & test runner**: Your support and coding bots run locally with your real repo and test runner inside one shared Alook channel.
-- **Untrusted-payload isolation & approval gate**: Incoming customer emails stay isolated as untrusted external content, and no Resend reply sends without your approval.
+- **Verified inbound routing + 24h queue**: Alook **Triggers** verify Resend's Standard Webhooks key on a private bot endpoint, route customer threads neatly into `/support`, and queue offline events for 24 hours if your dev machine is asleep.
+- **Local codebase and test runner**: Your support and coding bots run on your machine with your real docs, repository, and test suite, handing confirmed bugs off in one shared Alook channel.
+- **Prompt-injection boundary + reply gate**: Customer emails come from external senders, so Alook isolates every payload as untrusted data (never as owner instructions), and no outbound Resend reply sends without your explicit approval.
 
 ## Watch the loop: Resend inbound bug report to shipped fix and customer reply
 
-Follow an inbound `support@mossnote.app` report (CSV import failing on UTF-8 BOM headers) from `email.received` to shipped fix and customer reply below.
+Watch a `support@mossnote.app` email about Excel CSV imports (UTF-8 BOM headers) wake **Milo** (support), bring in **Atlas** (Claude Code) to ship PR #329, and send a threaded reply via Resend once **Elena** approves.
 
 <TriggerFlowDemo
   label="Closed-loop workflow between Resend webhooks and Alook bots"

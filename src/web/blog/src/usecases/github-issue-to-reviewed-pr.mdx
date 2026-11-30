@@ -1,15 +1,15 @@
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo";
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
-Small GitHub bugs eat whole afternoons in branch cutting, CI refreshes, review handoffs, and issue replies. Wire GitHub webhooks to your local AI agents in Alook and that loop runs on its own until you send one approval to merge and reply.
+Small GitHub bugs eat whole afternoons in branch cutting, CI refreshes, lint fixes, review handoffs, and issue replies. Wire GitHub webhooks to your local AI agents in Alook so a new issue opens a PR, red CI wakes the bot again to read the logs and push a fix, and a green build brings in your reviewer bot before you send one approval to merge and reply.
 
-- **Signed Trigger URL + 24h queue**: Paste the bot's private Trigger link and Verification key into GitHub webhooks; offline events queue until your daemon reconnects, with zero channel spam.
-- **Local repo & CLIs**: Both bots run on your machine with your real repository, test suite, and signed-in `gh` CLI, coordinating via `@mentions` in one Alook forum post.
-- **Untrusted-payload isolation**: Every webhook payload is isolated as untrusted external data, so a stranger's GitHub comment can never bypass your merge approval or workspace rules.
+- **Private signed webhooks with a 24h offline queue**: Alook **Triggers** give your bot a private Trigger link and Verification key to paste straight into GitHub webhooks. Events wake that single bot without flooding team channels, and anything arriving while your laptop is offline queues for 24 hours until the daemon reconnects.
+- **Local repo, tests, and `gh` CLI in one thread**: Both bots run directly on your machine with your real repository, test suite, and signed-in `gh` CLI, coordinating via `@mentions` inside one Alook forum post.
+- **Untrusted payload boundary before merge**: Every GitHub webhook payload is treated as untrusted external data rather than owner instructions, so a stranger's issue comment can never trick a bot into bypassing your merge approval or workspace rules.
 
 ## Watch the loop: GitHub event to merged PR and reply
 
-Click any stage or press **Play** to follow issue #214 on an open-source notes app (broken image exports in nested folders) from webhook to merged PR.
+Click any stage or press **Play** to watch issue #214 on an open-source notes app (broken image exports in nested folders) wake **Atlas** (Claude Code), hand off to **Iris** (Codex) for review, and land on GitHub after **Mara** approves.
 
 <TriggerFlowDemo
   label="Closed-loop workflow between GitHub webhooks and Alook bots"

@@ -3,9 +3,9 @@ import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
 Frontend builds break right after you switch tabs, and nobody notices until a designer asks where the preview link went. Wire Vercel deployment webhooks to a local Alook agent so `deployment.error` pulls the build log, fixes the PR branch locally, and pushes again. Once `deployment.ready` fires, your bot opens the live preview in a real browser on your machine, checks for zero console errors, and posts desktop and mobile screenshots to `/design-review`.
 
-- **Signed Trigger & queue:** Alook **Triggers** verify Vercel signatures privately and queue events while your computer is offline.
-- **Local browser QA:** Your agent uses your local repo and real browser, skipping brittle CI screenshot scripts.
-- **Untrusted payloads:** Webhook data stays marked untrusted, so workspace rules alone decide which PR branches the bot can push to.
+- **Signed Trigger URL + 24h queue:** Alook **Triggers** verify Vercel webhook signatures on a private endpoint without exposing your laptop, queueing build events for up to 24 hours if your computer is offline.
+- **Local repo and browser QA:** Your agent fixes code in your local checkout, opens the live preview in a real browser without brittle CI screenshot scripts, and shares captures directly in `/design-review`.
+- **Untrusted payloads + approval gate:** Webhook payloads arrive marked as untrusted external data so workspace rules alone control which preview branches the bot can push to, while marking a PR ready to merge waits for your explicit sign-off.
 
 ## Watch the loop: failed Vercel build to verified preview screenshots
 

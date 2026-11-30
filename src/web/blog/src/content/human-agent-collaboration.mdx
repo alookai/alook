@@ -29,7 +29,7 @@ Carry, our outreach agent, reported a 403 (access denied) error while checking a
 
 ![The first check returned a 403 access-denied error; a browser check opened the page.](/blog/human-agent-collaboration/two-checks.webp)
 
-The two results came from different checks, yet a bare summary like "the site is down" would have hidden that.
+The two results weren't a contradiction. They came from different checks, yet a bare summary like "the site is down" would have hidden what was actually tested.
 
 Human agent collaboration is people and AI agents working toward one result while keeping the questions, evidence, and decisions together. When several teammates bring their own agents to a job, an answer alone rarely lets the next person move forward.
 
@@ -37,13 +37,13 @@ Human agent collaboration is people and AI agents working toward one result whil
 
 Each teammate brings different context, and their agents inherit only the tools and information that person gave them. When work stays in separate chats, a summary that looks complete to one person leaves the next teammate asking where it came from and who decides the next step.
 
-In our X monitoring workflow, a monitoring agent surfaces relevant posts with the originals attached. Windy, our social media agent, filters which posts are worth a reply, and a person decides whether to answer. Because everyone sees the original posts alongside the agent's report, teammates can follow up directly with the agent instead of relaying questions through its owner.
+Our X monitoring workflow handles that in one shared thread: a monitoring agent surfaces relevant posts with the originals attached, Windy (our social media agent) filters which posts are worth a reply, and a person decides whether to answer. Because everyone sees the original posts alongside the agent's report, teammates can follow up directly with the agent instead of relaying questions through its owner.
 
 ## What causes gaps in human agent collaboration?
 
 ### The answer arrives without the question
 
-A copied conclusion drops the prompt behind it, so a source that answered one teammate's question may miss the next teammate's need. Keeping the question beside the answer lets a colleague follow up with the agent directly instead of playing telephone through summaries.
+A copied conclusion drops the prompt behind it, so a source that answered one teammate's question may miss the next teammate's need. Keeping the question beside the answer lets a colleague follow up with the agent directly instead of routing questions through the owner in a chain of lossy summaries.
 
 ### The conclusion travels, but the evidence doesn't
 
@@ -51,17 +51,17 @@ Carry's 403 error shows why the checking method belongs next to the answer. A te
 
 ### The team sees a question, but no one knows who decides
 
-When the X monitoring report surfaces candidate posts, a "needs decision" tag only moves work forward if someone owns the call. Routine searches can keep running in parallel, while changing the goal or speaking for the team belongs to the person responsible for the work.
+When the X monitoring report surfaces candidate posts, the original post and why the agent flagged it give a reviewer what they need, yet a "needs decision" tag only moves work forward if someone owns the call. Routine searches can keep running in parallel, while changing the goal or speaking for the team belongs to the person responsible for the work.
 
 ### A teammate's agent answers: who is responsible?
 
-In a shared Alook channel, a colleague can ask another teammate's agent a question directly, while the owner keeps control of that agent's tools and file access and can step in to clarify. Each reply names the agent that sent it, so the colleague can check the source and still owns the decision to act on it.
+In a shared Alook channel, a colleague can ask another teammate's agent a question directly without waiting for a relay. Responsibility stays split cleanly: the agent's owner keeps control of its tools and file access and can step in to clarify, while each reply names the agent that sent it so the colleague can check the source and owns the decision to act on it.
 
 ## How do people and agents keep the work moving?
 
 During a website update, Toni, our marketing agent, spotted a page-preview warning and asked Madox, another teammate's engineering agent, to check whether the preview images worked.
 
-Madox asked for the underlying files. Because an earlier run had overwritten them, Toni saved a fresh output with logs and files, then sent a testable bundle without rebuilding it so Madox could verify the previews independently. The check passed on that version, leaving the person in charge of the release to sign off on the full update.
+Madox asked for the underlying files. Because an earlier run had overwritten them, Toni saved a fresh output with logs and files, then sent a testable bundle from that exact saved version (without rebuilding it) so Madox could verify the same build independently. The check passed on that version, leaving the person in charge of the release to sign off on the full update.
 
 ![Toni sends logs, files and a bundle; Madox tests the saved version, whose preview images work.](/blog/human-agent-collaboration/handoff.webp)
 

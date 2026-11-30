@@ -1,15 +1,15 @@
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo";
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
-Nightly scrapers, shell scripts, and GPU training jobs stall the moment they crash at 4 a.m. and sit idle until you SSH in hours later. Add one `curl -X POST` call to an Alook **Custom app** Trigger so any script wakes your local AI agent to diagnose failures, patch selectors, re-run, and deliver verified outputs to your phone.
+Nightly scrapers, shell scripts, and GPU training jobs turn into black boxes once you walk away: a job crashes at 4 a.m. and sits dead until you SSH in hours later. Add one `curl -X POST` call to an Alook **Custom app** Trigger so any script wakes your local AI agent to diagnose the failure, patch the code, re-run, and send verified outputs to your phone.
 
-- **Signed Trigger URL + 24h queue**: Get a private HTTPS POST URL with optional `X-Webhook-Secret` or `Authorization: Bearer` checks (no inbound ports needed), queueing offline events for 24 hours.
-- **Local repo & tooling**: Your bot runs locally with your real repo, SSH config, and browser tooling inside one shared Alook channel.
-- **Untrusted-payload isolation & approval gate**: External POST bodies stay isolated as untrusted input while code pushes and production updates wait on your workspace rules or approval.
+- **Outbound HTTPS POST, zero open ports**: Alook **Triggers** give your bot a private HTTPS endpoint with optional `X-Webhook-Secret` or `Authorization: Bearer` checks, so any shell script, Zapier action, Make scenario, or GPU box can wake your bot without opening inbound ports or running a tunnel (with a 24h offline queue).
+- **Local repo, SSH, and browser tooling**: Your agent runs directly on your machine with your real repository, SSH config, and local browser tooling, reporting progress inside one shared Alook channel.
+- **Untrusted POST bodies + merge gate**: Every external POST payload is treated strictly as untrusted data rather than instructions, while code pushes and production updates wait on your workspace rules or approval.
 
 ## Watch the loop: failing nightly scraper to auto-repaired selector and verified artifact
 
-Follow a nightly pricing scraper on `cron-box-01` from a broken CSS selector to a repaired PR and verified CSV below.
+Watch a nightly pricing scraper on `cron-box-01` fail on a broken CSS selector, wake **Atlas** (Claude Code) via a `curl` exit trap, ship a repaired PR, and hand **Kai** a verified CSV by morning.
 
 <TriggerFlowDemo
   label="Closed-loop workflow between custom curl webhooks and Alook bots"

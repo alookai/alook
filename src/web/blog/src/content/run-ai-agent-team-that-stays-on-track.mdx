@@ -29,13 +29,13 @@ Pause the affected run and any downstream tasks waiting on it, while letting unr
 
 Typing "hold on" in chat won't halt an active tool call. Interrupt the process directly in the runtime, stop separate background workers individually, and verify nothing is still writing before touching files.
 
-Once stopped, check what the agent already changed and what it queued next. Don't confuse another bot's half-finished branch with broken work or let a second agent overwrite it. Preserve valid work before cleaning up: stash or commit a backup ref in code, or mark the last sound draft in writing.
+Once stopped, inspect what the agent already changed and what it queued next to see how far the bad assumption spread. Stopping a run only prevents future steps; messages already sent or changes already published must be undone separately.
 
-Assign one owner to resolve the open question so the team knows whether to resume or restart. Stopping a run only blocks future steps; messages already sent or changes already published must be undone separately.
+Preserve valid work before cleaning up: stash or commit a backup ref in code, or mark the last sound draft in writing. Don't mistake another bot's half-finished branch for broken work or let a second agent overwrite it. Assign one owner to resolve the open question so the team knows whether to resume or restart.
 
 ## Correct, roll back, or restart: choosing a repair for the team
 
-Trace back to the last valid decision to find where drift started. Your repair depends on how deep the bad assumption ran:
+The bad output you spot is rarely where drift started. Trace back to the last decision that still holds up, then match your repair to how deep the bad assumption ran:
 
 <div className="overflow-x-auto thin-scrollbar [&_table]:min-w-[680px]">
 
@@ -71,13 +71,11 @@ For repeatable handoffs ahead of time, see [how agents coordinate](/blog/ai-agen
 
 ## Why do AI agents repeat mistakes after a correction?
 
-Keep one-off fixes out of global project memory. "Use this updated source list" belongs in today's task thread; putting it in standing rules clutters future sessions.
+Agents usually repeat a mistake because the running session never loaded the updated file, an older conflicting rule overrides the new one, or the fix was written as vague advice instead of a check. Before rewriting a prompt louder, check delivery and conflicts in `AGENTS.md` or `CLAUDE.md`.
 
-Reserve persistent rules for recurring failures and write concrete checks. "Open every source and confirm it supports the claim before citing" prevents hallucinated citations far better than "be careful with research." When adding a rule, delete or update any line it replaces in `AGENTS.md` or `CLAUDE.md` so future sessions don't guess between contradictory instructions, and prune obsolete rules regularly.
+Keep one-off fixes out of global project memory: "use this updated source list" belongs in today's task thread, where it won't clutter or contradict future sessions. Reserve persistent rules for recurring failures, write concrete checks ("open every source and confirm it supports the claim before citing" beats "be careful with research"), and delete any older line a new rule replaces so later sessions never guess between instructions. See [carrying decisions across coding sessions](/blog/keep-context-across-coding-agent-sessions) for separating durable rules from task handoffs.
 
-When an agent ignores a correction, check whether the running session loaded the updated file or hit an older conflicting rule before rewriting the prompt louder. See [carrying decisions across coding sessions](/blog/keep-context-across-coding-agent-sessions) for separating durable rules from task handoffs.
-
-Enforce hard limits in tooling. As Claude Code's [memory guidance](https://code.claude.com/docs/en/memory) notes, markdown files advise the model, while tool permissions, CI gates, and hooks block forbidden actions.
+Put hard limits in tooling rather than prose. As Claude Code's [memory guidance](https://code.claude.com/docs/en/memory) notes, markdown files advise the model, while tool permissions, CI gates, and hooks actually block forbidden actions.
 
 ## How to check that an AI agent followed a correction
 

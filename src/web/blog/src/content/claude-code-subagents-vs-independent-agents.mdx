@@ -13,9 +13,9 @@ export const metadata = {
 
 [View original image](/blog/claude-code-subagents-vs-independent-agents/hero.webp)
 
-Suppose you're changing an API in Claude Code and want a second look at existing callers first. Pick your setup by where that answer needs to land and who owns the next step.
+Suppose you're changing an API in Claude Code and want a second look at existing callers first. Claude Code can message inside and across sessions, so the real choice comes down to where the answer needs to land and who owns the next step.
 
-Use a **subagent** when your current chat just needs a focused answer. Open a **separate Claude session** when you want another full conversation to steer yourself. Use **Agent Teams** when a lead Claude session should coordinate multiple workers, or collaborate across **independent agents** when a teammate brings their own machine and runtime.
+Use a **subagent** when your current chat just needs a focused finding. Open a **separate Claude session** when you want another full conversation to steer yourself. Use **Agent Teams** when a lead Claude session should coordinate multiple workers, or collaborate across **independent agents** when a teammate brings their own machine and runtime.
 
 [![Four arrangements for an API change: a review returned to its caller, two sessions steered by one person, workers coordinated by a Claude lead, and separate owners sharing an interface decision.](/blog/claude-code-subagents-vs-independent-agents/working-relationships.webp)](/blog/claude-code-subagents-vs-independent-agents/working-relationships.webp)
 
@@ -23,9 +23,9 @@ Use a **subagent** when your current chat just needs a focused answer. Open a **
 
 ## Can the review come back to your current conversation?
 
-If you need every caller that relies on the old response format, a [Claude Code subagent](https://code.claude.com/docs/en/sub-agents) can dig through the repo in its own context window and return only the file locations and compatibility risks. Your main API chat stays clean, and you can restrict the subagent's tools for a read-only review.
+If you need every caller that relies on the old response format, a [Claude Code subagent](https://code.claude.com/docs/en/sub-agents) digs through the repo in its own context window and returns only the file locations and compatibility risks. That keeps dozens of intermediate file reads out of the main chat where you're making the interface call, and you can restrict the subagent's tools for a read-only review.
 
-Give a fresh worker enough context on the proposed change, or fork the session when the review depends on earlier discussion. You can also pause until tomorrow and resume the saved session with a resumable worker. Built-in Explore and Plan workers are one-shot and lack resumable agent IDs, so pick a general-purpose or custom subagent for work you plan to continue.
+Give a fresh worker enough context on the proposed change, or fork the session when the review depends on earlier discussion. You don't need a separate session just to pause until tomorrow: you can resume the saved session with a resumable worker. Built-in Explore and Plan workers are one-shot and lack resumable agent IDs, so pick a general-purpose or custom subagent for work you plan to continue.
 
 Named subagents can also message other workers listed at startup when their tools allow it, so passing a finding between workers doesn't require a new top-level session.
 
@@ -39,17 +39,17 @@ Agent view lets you launch and watch sessions on one screen, though running them
 
 ## Who will keep several Claude workers coordinated?
 
-With [Claude Code Agent Teams](https://code.claude.com/docs/en/agent-teams), a lead session coordinates separate Claude sessions, teammates message each other directly, and agents with the Task tools share a task list. The feature is experimental and disabled by default.
+When you want Claude itself to split the work and follow up across workers, [Claude Code Agent Teams](https://code.claude.com/docs/en/agent-teams) lets a lead session coordinate separate Claude sessions. Teammates message each other directly, and agents with the Task tools share a task list. The feature is experimental and disabled by default.
 
-In the API example, you talk to the lead while it tracks the caller review, backend change, and frontend update. People still make the product and release calls; letting Claude coordinate doesn't expand its authority.
+In the API example, you talk to the lead while it keeps the caller review tied to the backend change and passes the interface update to the frontend worker. People still make the product and release calls; letting Claude coordinate doesn't expand its authority.
 
 Coordination still carries overhead when tasks block on one unsettled API decision. Adding more workers won't unblock a waiting frontend task; settle the decision first or assign independent work. For scripting larger runs or managing ongoing jobs alongside subagents and sessions, see the official [parallel-work guide](https://code.claude.com/docs/en/agents) covering agent view, dynamic workflows, and Projects.
 
 ## What changes when a teammate brings their own agent?
 
-If a colleague owns the frontend and runs Codex while you own the API in Claude Code, opening another Claude session on your machine won't bridge the gap. Another person holds the permissions, decisions, and working files.
+If a colleague owns the frontend and runs Codex while you own the API in Claude Code, opening another Claude session on your machine won't bridge the gap. Another person holds the permissions, working files, and final call on that side.
 
-Native Claude session messaging won't open a conversation with your colleague's Codex. Calling a local helper through a tool integration is different from inviting another owner's agent into a shared design call, like deciding whether the frontend can switch to the new field while you keep the old one during rollout.
+Native Claude session messaging won't open a conversation with your colleague's Codex. Calling a local helper through a tool integration leaves your colleague outside the loop, whereas an interface change (like deciding whether the frontend can switch to the new field while you keep the old one during rollout) needs both owners able to question the spec and act on it.
 
 Alook handles this kind of [multi agent collaboration](https://alook.ai/): teammates and their bots join one shared channel while each agent runs on its owner's machine. Post the interface contract and files there so your colleague and their agent can question the change and build against the agreed spec.
 

@@ -1,15 +1,15 @@
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo";
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
-Failed renewals and card disputes leak revenue quietly while `payment_failed` alerts sit unread and chargeback deadlines pass. Wire Stripe webhooks to your revenue agent in Alook so `invoice.payment_failed` or `charge.dispute.created` pulls usage and support context, drafts a recovery note or evidence packet, and tracks Stripe until the invoice is paid.
+Failed renewals and card disputes leak revenue quietly while `payment_failed` alerts sit unread, generic dunning emails fire blindly, and chargeback deadlines pass. Wire Stripe webhooks to your revenue and support bots in Alook so `invoice.payment_failed` or `charge.dispute.created` checks real account usage and open bugs first, drafts a personal recovery note or evidence packet for your approval, and tracks Stripe until the invoice is paid.
 
-- **Signed Trigger URL + 24h queue**: Alook **Triggers** verify Stripe's `whsec_` signature on a private bot endpoint and queue events for 24 hours if your machine is offline.
-- **Local analytics & CLIs**: Your revenue and support bots run locally with your real product analytics, Stripe CLI, and support logs inside one shared Alook channel.
-- **Untrusted-payload isolation & approval gate**: Incoming webhook payloads stay isolated as untrusted input, and no customer email or Stripe dispute submission sends without your confirmation.
+- **Private `whsec_` verification + 24h queue**: Alook **Triggers** verify Stripe's `whsec_` signature on a private bot endpoint so customer billing data stays in your private ops room, queueing events for 24 hours if your machine is offline.
+- **Local analytics, Stripe CLI, and support logs**: Your revenue and support bots run on your machine with real product analytics, Stripe CLI, and support history, cross-checking context in one shared Alook channel before contacting a customer.
+- **Untrusted payloads + outbound approval gate**: Webhook payloads stay isolated as untrusted external data, and no customer email or Stripe dispute submission leaves without your explicit confirmation.
 
 ## Watch the loop: Stripe failed renewal to checked context, outreach, and paid invoice
 
-Follow a failed `$240.00` annual renewal (expired corporate card) from `invoice.payment_failed` to `invoice.paid` below.
+Watch a failed `$240.00` annual renewal (expired corporate card) wake **Clara** (revenue), cross-check open tickets with **Milo** (support), send a card-update link on **Elena**'s approval, and close when `invoice.paid` lands.
 
 <TriggerFlowDemo
   label="Closed-loop workflow between Stripe webhooks and Alook bots"

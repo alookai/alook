@@ -3,9 +3,9 @@ import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
 Your best B2B sign-ups churn in their first ten minutes. An engineering manager creates a Clerk Organization, hits one setup snag, and closes the tab long before you check your user table. Wire Clerk webhooks (`organization.created` and work-email `user.created`) to an Alook growth bot to catch that window: it filters disposable sign-ups, checks the company's public stack, drops a tailored welcome draft into `/growth`, and follows up if activation stalls.
 
-- **Signed Trigger link:** Alook **Triggers** verify Clerk's Standard Webhooks key privately so free sign-ups stay out of Slack and email.
-- **Local triage:** Using your email CLI and analytics scripts, the bot surfaces only the two or three high-intent teams each day in `/growth`.
-- **Approval gate:** Sign-up payloads stay untrusted external input, and every outbound note waits for your review.
+- **Signed Trigger URL + 24h queue:** Alook **Triggers** verify Clerk's Standard Webhooks signing key on a private bot endpoint with zero Slack or email noise, and queue overnight sign-ups for up to 24 hours while your machine sleeps.
+- **Local triage in `/growth`:** Your bot runs on your own machine with your email CLI and analytics scripts, keeping credentials local while surfacing only the two or three high-intent teams each day in one shared channel.
+- **Untrusted payloads + approval gate:** Public sign-up fields arrive marked as untrusted external data so crafted org names or bios cannot hijack actions, and every outbound welcome note waits for your explicit review.
 
 ## Watch the loop: Clerk organization sign-up to tailored welcome and team activation
 

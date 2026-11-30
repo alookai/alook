@@ -3,9 +3,9 @@ import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
 n8n scrapes and filters SaaS signals well, yet most leads die unread in Notion. A cloud workflow cannot open your local repo, verify live pages in a real browser, and cut a tested PR. Point an n8n HTTP Request node at your local Alook agents instead: n8n POSTs high-signal leads, your agents check the live page, open a website or docs PR with screenshots, and call back n8n on merge to update the tracker.
 
-- **Signed Trigger & queue:** Alook **Triggers** give n8n a private POST URL (`X-Webhook-Secret` or Bearer auth) that queues while your laptop is offline.
-- **Local repo & browser:** Bots edit your real repo and check live pages locally without giving cloud runners SSH keys or repo tokens.
-- **Approval gate:** External payloads stay untrusted, and every PR merge waits for your review before live docs change or n8n resumes.
+- **Signed Trigger URL + 24h queue:** Alook **Triggers** give n8n a private HTTPS POST URL (`X-Webhook-Secret` or Bearer auth) without ngrok or inbound firewall ports, queueing leads for up to 24 hours while your laptop is offline.
+- **Local repo, browser, and shared channel:** Bots verify live pages in a real browser and edit your local checkout without giving cloud runners SSH keys or repo tokens, handing off work inside `/content-ops`.
+- **Untrusted payloads + approval gate:** Scraped webhook payloads arrive marked as untrusted external data so third-party page text cannot hijack local commands, and every PR merge waits for your explicit approval before live docs change or n8n resumes.
 
 ## Watch the loop: n8n competitor signal to verified website PR and board update
 
@@ -153,4 +153,4 @@ Pair the machine holding your repo and local browser on **Machines**, create **S
   connectedSummary="n8n HTTP POST verified. Ready to turn workflow leads into shipped PRs."
 />
 
-Building custom shell scripts, cron scrapers, or Zapier flows outside n8n? Use the universal [Custom app curl webhook guide](/usecases/trigger-local-ai-agent-webhook).
+Filter cosmetic HTML diffs inside n8n before calling the Trigger so your bots wake only on real content changes, and keep PR merges behind manual approval in `/content-ops`. Building custom shell scripts, cron scrapers, or Zapier flows outside n8n? Use the universal [Custom app curl webhook guide](/usecases/trigger-local-ai-agent-webhook).

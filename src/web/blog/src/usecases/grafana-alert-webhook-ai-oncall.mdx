@@ -3,7 +3,7 @@ import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
 Half of late-night Grafana alerts are cron or backup spikes that clear on their own; the real SQL regressions sit until morning. Connect Grafana Alerting webhooks to local AI agents in Alook so your on-call bot checks active cron jobs and recent deploys first, silencing known blips without waking you. When latency is a real regression, it traces the slow query locally, hands the culprit file to your coding bot for a benchmarked optimization PR, and watches Grafana until p95 latency returns to baseline.
 
-Alook **Triggers** plug into Grafana's Webhook contact point with optional Bearer token protection, waking only your ops bot in private. Both bots work on your machine with real git history, SQL migration files, and local benchmarks, while production merges and deploys stay gated behind your approval in Alook.
+Alook **Triggers** connect straight to Grafana's Webhook contact point with optional Bearer token verification on a private URL, waking your ops bot without exposing your network and queueing alerts for up to 24 hours if your machine is offline. Both bots run locally with your real git history, SQL migration files, and database benchmarks while posting findings in one shared `/oncall` thread. Incoming alert payloads remain marked as untrusted external data to block injected commands, and every production merge or migration waits for your explicit approval in Alook.
 
 ## Watch the loop: Grafana p95 latency spike to index PR and green baseline
 

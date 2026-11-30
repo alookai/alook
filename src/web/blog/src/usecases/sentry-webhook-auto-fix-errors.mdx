@@ -1,15 +1,15 @@
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo";
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
-Sentry crashes pile up because every new exception requires manual `git blame`, a repro test, a hotfix PR, review, deploy, and closing the alert. Connect Sentry webhooks to your local AI coding agents in Alook so new exceptions produce a tested, reviewed hotfix PR and resolve in Sentry once you approve the merge.
+Sentry crashes pile up because every new exception drags you through `git blame`, a repro test, a hotfix PR, review, deploy, and closing the alert by hand. Connect Sentry webhooks to your local AI coding agents in Alook so a new crash traces the culprit locally, pins it with a regression test, gets reviewed, and resolves in Sentry once you approve the merge.
 
-- **Signed Trigger URL + 24h queue**: Alook **Triggers** verify Sentry's Client Secret on a private bot endpoint without flooding team channels and queue events for 24 hours if your machine is offline.
-- **Local repo & test runner**: Your coding and review bots run on your machine with full source maps, git history, and your real test runner inside one shared Alook channel.
-- **Untrusted-payload isolation**: Sentry stack payloads stay isolated as untrusted input so user-controlled error strings never bypass your review and merge gate.
+- **Private Sentry verification + 24h queue**: Alook **Triggers** verify Sentry's Client Secret on a private bot URL so noisy production alerts wake only your coding bot instead of flooding human channels, queueing events for 24 hours if your machine is offline.
+- **Real source maps and local tests**: Your coding and review bots run on your own machine with full source maps, git history, and your real test runner inside one shared Alook channel.
+- **Untrusted crash payloads**: Stack traces can carry user-controlled request strings, so Alook isolates every Sentry payload as untrusted external data that can never bypass your review and merge gate.
 
 ## Watch the loop: Sentry crash to tested hotfix PR and Resolved issue
 
-Follow a `TypeError` spike in `mossnote-web` (empty image `alt` attribute on export) from alert to resolved issue below.
+Watch a `TypeError` spike in `mossnote-web` (empty image `alt` attribute on export) wake **Atlas** (Claude Code) to write the regression test, get reviewed by **Iris** (Codex), and resolve in Sentry after **Mara** approves.
 
 <TriggerFlowDemo
   label="Closed-loop workflow between Sentry webhooks and Alook bots"

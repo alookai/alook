@@ -1,15 +1,15 @@
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo";
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
-Product tickets stall between **Ready** and a merged PR: a two-hour change stretches across days of handoffs and status updates. Wire Linear webhooks to your local AI coding agents in Alook so moving an issue to **Ready** wakes your bot to align edge cases, open a reviewed PR, and mark the ticket **Done** after you approve.
+Product tickets stall between **Ready** and a merged PR: a two-hour change stretches across days of waiting on clarifying questions, branch handoffs, and manual status updates. Wire Linear webhooks to your local AI coding agents in Alook so moving an issue to **Ready** wakes your bot to inspect the codebase, settle edge cases with the PM, open a reviewed PR, and mark the ticket **Done** once you approve.
 
-- **Signed Trigger URL + 24h queue**: Alook **Triggers** verify Linear's signing secret on a private bot endpoint and queue offline events for 24 hours without spamming team channels.
-- **Local repo & CLIs**: Your coding and review bots run on your machine with your real repository, test suite, and signed-in `gh` and Linear CLIs inside one shared channel.
-- **Untrusted-payload isolation**: Incoming Linear webhooks are isolated as untrusted external content, so a ticket comment can never bypass your merge approval boundary.
+- **Quiet, verified wakeups**: Alook **Triggers** check Linear's signing secret on a private bot endpoint so ticket updates wake your engineering bot without spamming team channels, and events arriving while your laptop sleeps queue for up to 24 hours.
+- **Local execution in a shared channel**: Your coding and review bots run on your machine with your real repository, test suite, and signed-in `gh` and Linear CLIs, while coordinating with your PM in one Alook channel.
+- **Prompt-injection guard on ticket text**: Incoming Linear payloads are treated strictly as untrusted external data, so text inside a ticket or comment can never override your human approval gate for merges.
 
 ## Watch the loop: Linear Ready ticket to merged PR and Done
 
-Follow `ENG-412` (`Cmd+K` jump to archived notes) from **Ready** in Linear through review to **Done** below.
+Watch `ENG-412` (`Cmd+K` jump to archived notes) wake **Atlas** (Claude Code) from Linear, align one detail with **Maya**, clear review with **Iris** (Codex), and close back to **Done**.
 
 <TriggerFlowDemo
   label="Closed-loop workflow between Linear webhooks and Alook bots"

@@ -1,15 +1,15 @@
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo";
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
-OpenAI Batch and fine-tuning jobs stall overnight when someone has to download JSONL outputs, score failures, and patch prompts by hand the next morning. Connect OpenAI Platform webhooks to your eval and coding bots in Alook so `batch.completed` or `fine_tuning.job.succeeded` triggers local scoring, failure clustering, and a smoke-tested prompt PR ready for your morning launch approval.
+OpenAI Batch and fine-tuning jobs finish at 3 a.m., then sit untouched until someone downloads JSONL outputs, clusters failures, and tweaks prompts by hand the next morning. Connect OpenAI Platform webhooks to your eval and coding bots in Alook so `batch.completed` or `fine_tuning.job.succeeded` scores results locally, opens a smoke-tested prompt PR overnight, and waits for your morning approval to launch the next run.
 
-- **Signed Trigger URL + 24h queue**: Alook **Triggers** verify OpenAI's Standard Webhooks signature on a private bot endpoint and queue completions for 24 hours if your machine sleeps.
-- **Local datasets & repo**: Both bots run locally against your real eval datasets, golden fixtures, and git repo inside one shared Alook channel.
-- **Untrusted-payload isolation & spend gate**: Incoming webhook payloads stay isolated as untrusted data, and paid API runs wait on your spend ceiling or approval.
+- **Signed overnight wakeups without polling**: Alook **Triggers** verify OpenAI's Standard Webhooks signature on a private bot endpoint so nocturnal completions trigger local scripts immediately, queueing for 24 hours if your machine sleeps.
+- **Local datasets, fixtures, and repo**: Both bots run on your own machine against your real eval datasets, golden fixtures, and git repository, sharing scorecards and diffs in one Alook channel.
+- **Untrusted payload boundary + spend gate**: Incoming webhook payloads are treated strictly as untrusted data, and new paid OpenAI batches wait on your explicit spend ceiling or morning approval.
 
 ## Watch the loop: OpenAI Batch completion to error clustering and next-round PR
 
-Follow overnight extraction eval `batch_67f9a2c4` (1,200 prompts) from `batch.completed` to PR #334 and v5 launch below.
+Watch overnight extraction eval `batch_67f9a2c4` (1,200 prompts) wake **Orion** (eval runner) at 3:14 a.m., bring in **Atlas** (Claude Code) to ship smoke-tested PR #334, and hand **Maya** a ready-to-launch v5 batch at breakfast.
 
 <TriggerFlowDemo
   label="Closed-loop workflow between OpenAI webhooks and Alook bots"

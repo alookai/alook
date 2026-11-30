@@ -1,15 +1,15 @@
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo";
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
-Edge 5xx alerts never wait for business hours, turning a broken Cloudflare Worker deploy into a thirty-minute laptop scramble. Connect Cloudflare Notification webhooks to your on-call agent in Alook so alerts trigger local probes, commit diffs, a one-tap `wrangler` rollback on your approval, and `200 OK` verification.
+Edge 5xx alerts never wait for business hours, turning a bad Cloudflare Worker deploy into a thirty-minute laptop scramble across dashboards and git logs. Connect Cloudflare Notification webhooks to your on-call bots in Alook so that fire drill becomes a three-minute phone confirmation: your ops bot probes the route, diffs recent commits with your coding bot, runs `wrangler rollback` on your approval, and verifies clean `200 OK`.
 
-- **Signed Trigger URL + 24h queue**: Alook **Triggers** receive Cloudflare webhooks on a private endpoint with optional secret verification and queue events for 24 hours if offline.
-- **Local git & `wrangler` CLI**: Your ops and coding bots run on your machine with real git history and `wrangler` inside one shared Alook channel.
-- **Untrusted-payload isolation & approval gate**: External alert payloads stay isolated as untrusted input, and destructive rollbacks run only after your explicit confirmation.
+- **Verified private alerts with 24h buffering**: Alook **Triggers** accept Cloudflare notifications on a private endpoint with optional secret verification, waking only your ops bot and queueing alerts for 24 hours if your host is offline.
+- **Local git and `wrangler` CLI**: Your ops and coding bots run directly on your machine with real git history and a signed-in `wrangler` CLI, collaborating in one shared Alook channel instead of copy-pasting dashboard logs.
+- **Untrusted payload guard + rollback gate**: External alert payloads are treated strictly as untrusted data, and destructive `wrangler` rollbacks run only after your explicit confirmation in Alook.
 
 ## Watch the loop: Cloudflare 5xx alert to one-tap rollback and 200 OK
 
-Follow a Friday Worker deploy (`v42`) returning 5xx on 4.8% of `/api/sync` requests through rollback and recovery below.
+Watch a Friday Worker deploy (`v42`) throwing 5xx on 4.8% of `/api/sync` requests wake **Vega** (ops) and **Atlas** (Claude Code), put a one-tap rollback in front of **Kai**, and confirm `200 OK` recovery.
 
 <TriggerFlowDemo
   label="Closed-loop workflow between Cloudflare webhooks and Alook bots"

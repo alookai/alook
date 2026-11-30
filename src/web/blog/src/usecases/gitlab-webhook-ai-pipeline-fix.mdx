@@ -3,13 +3,13 @@ import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
 One lint error or edge-case test can stall a private GitLab MR for half a day while it waits for someone to check CI email and re-push. Wire GitLab webhooks to local Alook agents so failed `Pipeline` events fix themselves: your coding bot pulls the failing job log via `glab`, repairs the branch locally, re-runs CI, and hands the green diff to a reviewer bot. One tap in Alook merges the MR and closes the linked GitLab issue.
 
-- **Signed Trigger link:** Alook **Triggers** give GitLab (cloud or self-hosted) a private URL and `Secret token` key without exposing your local network.
-- **Local repo:** Bots run in your local clone with private dependencies and `glab` inside one shared channel.
-- **Sandboxed payloads:** Webhook notes and MR descriptions stay untrusted external data, so outside comments never trigger unapproved merges.
+- **Signed Trigger URL + 24h queue:** Alook **Triggers** give cloud or self-hosted GitLab a private webhook URL and `Secret token` key without opening inbound ports on your network, queueing failed pipeline events for up to 24 hours if your machine is offline.
+- **Local repo and shared channel:** Your bots run in your local clone with private dependencies and your authenticated `glab` CLI, coordinating the fix and review transparently inside one Alook channel.
+- **Untrusted payloads + approval gate:** Incoming MR descriptions and comments arrive marked as untrusted external data so outside text cannot trigger unauthorized commands, and final merges wait for your explicit approval in Alook.
 
 ## Watch the loop: failed GitLab pipeline to green merge and issue reply
 
-Billing refactor `!142` fails `test` on a timezone boundary; **Atlas** (Claude Code) and **Iris** (Codex) take it to merge:
+Billing MR `!142` fails `test` on a timezone boundary; **Atlas** (Claude Code) fixes the branch and hands the green diff to **Iris** (Codex) before **Devon** approves the merge:
 
 <TriggerFlowDemo
   label="Closed-loop workflow between GitLab webhooks and Alook bots"
