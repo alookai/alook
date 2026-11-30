@@ -36,6 +36,7 @@ export const tid = {
   conversationResolutionPending: "community-conversation-resolution-pending",
   messageRouteAlert: (messageId: string) => `community-message-route-alert-${messageId}`,
   serverAdd: "community-server-add",
+  serverRailDownload: "community-server-rail-download",
   serverRailEnd: "community-server-rail-end",
   serverRailDragPreview: "community-server-rail-drag-preview",
   serverRailDragName: "community-server-rail-drag-name",
