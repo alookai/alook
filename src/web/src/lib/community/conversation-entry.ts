@@ -271,7 +271,7 @@ export type LocalConversationNewBoundary = {
   tailComplete: boolean
 }
 
-type ContiguousTailRow = { id: string; seq: number; authorId: string }
+type ContiguousTailRow = { id: string; seq: number; authorId: string; isPrivateEvent: boolean }
 
 function computeContiguousWindowTail(
   registry: NonNullable<ReturnType<typeof getCommunityDbRegistry>>,
@@ -291,7 +291,7 @@ function computeContiguousWindowTail(
     if (knownIds?.has(id)) return []
     const row = messages.get(id)
     return row && row.channelId === target.channelId && Number.isSafeInteger(row.seq) && row.seq > windowMaxSeq
-      ? [{ id: row.id, seq: row.seq, authorId: row.authorId }]
+      ? [{ id: row.id, seq: row.seq, authorId: row.authorId, isPrivateEvent: row.systemKind === "private_event" }]
       : []
   }).sort((left, right) => left.seq - right.seq)
   let contiguousSeq = windowMaxSeq
@@ -341,7 +341,7 @@ export function deriveLocalConversationNewBoundary(
       const row = messages.get(ref.id)
       if (!row || row.channelId !== target.channelId || !Number.isSafeInteger(row.seq) || row.seq < 0
         || (ref.seq !== undefined && row.seq !== ref.seq)) return
-      byId.set(row.id, { id: row.id, seq: row.seq, authorId: row.authorId })
+      byId.set(row.id, { id: row.id, seq: row.seq, authorId: row.authorId, isPrivateEvent: row.systemKind === "private_event" })
     }
   }
   const windowRows = [...byId.values()].sort((left, right) => left.seq - right.seq)
@@ -353,7 +353,7 @@ export function deriveLocalConversationNewBoundary(
   const contiguousSeq = tail.latestSeq
   const contiguousRows = tail.contiguousLiveRows.length > 0 ? [...windowRows, ...tail.contiguousLiveRows] : windowRows
   if (afterSeq > contiguousSeq) return
-  const firstPeer = contiguousRows.find(row => row.seq > afterSeq && row.authorId && row.authorId !== viewerId)
+  const firstPeer = contiguousRows.find(row => row.seq > afterSeq && row.authorId && row.authorId !== viewerId && !row.isPrivateEvent)
   const repairTarget = client.getQueryData<number>([...windowKey, "reconcile-target"]) ?? 0
   const tailComplete = !tail.liveGap
     && repairTarget <= contiguousSeq
