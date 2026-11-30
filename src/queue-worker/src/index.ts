@@ -11,6 +11,26 @@ import { executeQueueTask } from "./task-handler"
 const log = createLogger({ service: "queue-worker" })
 const DEV_HTTP_MAX_ATTEMPTS = 3
 const DEV_HTTP_RETRY_DELAYS_MS = [25, 100] as const
+const QUEUE_BATCH_CONCURRENCY = 6
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let nextIndex = 0
+  const workerCount = Math.min(concurrency, items.length)
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const current = nextIndex++
+        results[current] = await worker(items[current]!, current)
+      }
+    }),
+  )
+  return results
+}
 
 function dedupeQueueTasks(tasks: AlookQueueTask[]): AlookQueueTask[] {
   const seen = new Set<string>()
@@ -70,8 +90,9 @@ async function resolveDevHttpTask(
 export default {
 
   async queue(batch: MessageBatch<unknown>, env: Env, ctx?: ExecutionContext): Promise<void> {
-    let db: Database | undefined
     const waitUntil = ctx ? (promise: Promise<unknown>) => ctx.waitUntil(promise) : undefined
+    const botWakeEntries: Array<{ msg: Message<unknown>; task: AlookQueueTask }> = []
+    const otherEntries: Array<{ msg: Message<unknown>; task: AlookQueueTask }> = []
     for (const msg of batch.messages) {
       const parsed = parseQueueTask(msg.body)
       if (!parsed.ok) {
@@ -79,27 +100,34 @@ export default {
         msg.ack()
         continue
       }
+      if (parsed.task.kind === "bot-wake") {
+        botWakeEntries.push({ msg, task: parsed.task })
+      } else {
+        otherEntries.push({ msg, task: parsed.task })
+      }
+    }
 
-      if (!db) db = createDb(env.DB)
+    const prioritized = [...botWakeEntries, ...otherEntries]
+    if (prioritized.length === 0) return
+
+    const db = createDb(env.DB)
+    await mapWithConcurrency(prioritized, QUEUE_BATCH_CONCURRENCY, async ({ msg, task }) => {
       try {
         if (waitUntil) {
-          await executeQueueTask(db, env, parsed.task, undefined, { waitUntil })
+          await executeQueueTask(db, env, task, undefined, { waitUntil })
         } else {
-          await executeQueueTask(db, env, parsed.task)
+          await executeQueueTask(db, env, task)
         }
         msg.ack()
       } catch (err) {
-        // Transient failure (D1 exception, 5xx / network) — retry with
-        // backoff. After `max_retries` (wrangler.toml: 3), the message lands
-        // in the DLQ.
         log.warn("queue_task_failed_retrying", {
-          kind: parsed.task.kind,
-          messageId: parsed.task.messageId,
+          kind: task.kind,
+          messageId: task.messageId,
           errorName: err instanceof Error ? err.name : "unknown",
         })
         msg.retry({ delaySeconds: 5 })
       }
-    }
+    })
   },
 
   /**
@@ -138,11 +166,13 @@ export default {
     const db = createDb(env.DB)
     const uniqueTasks = dedupeQueueTasks(parsed.tasks)
     const waitUntil = ctx ? (promise: Promise<unknown>) => ctx.waitUntil(promise) : undefined
-    const results = await Promise.all(
-      uniqueTasks.map(async (task) => ({
+    const results = await mapWithConcurrency(
+      uniqueTasks,
+      QUEUE_BATCH_CONCURRENCY,
+      async (task) => ({
         task,
         resolved: await resolveDevHttpTask(db, env, task, waitUntil),
-      })),
+      }),
     )
     const failed = results.filter((result) => !result.resolved).map((result) => result.task)
     if (failed.length > 0) return Response.json({ failed }, { status: 207 })

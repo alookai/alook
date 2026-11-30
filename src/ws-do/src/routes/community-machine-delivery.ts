@@ -1,5 +1,8 @@
 import { parseAttemptedCountReceipt, queries, withD1Retry } from "@alook/shared"
 import { decodePathSegment, type RouterContext } from "../router-context"
+import { settleInBatches } from "../settle-in-batches"
+
+const MACHINE_DO_FANOUT_CONCURRENCY = 6
 
 export async function handleMachinePush({ request, env, url, traceId, log }: RouterContext): Promise<Response | null> {
   // POST /community-machine/by-id/<machineId>/push — push a HostCommand to
@@ -27,11 +30,11 @@ export async function handleMachinePush({ request, env, url, traceId, log }: Rou
     return Response.json({ sent: 0 })
   }
   const bodyText = await request.text()
-  let delivered = 0
-  for (const dn of doNames) {
-    const doId = env.WS_DO.idFromName("community-machine:" + dn)
-    const stub = env.WS_DO.get(doId)
-    try {
+  const results = await settleInBatches(
+    doNames,
+    async (dn) => {
+      const doId = env.WS_DO.idFromName("community-machine:" + dn)
+      const stub = env.WS_DO.get(doId)
       const res = await stub.fetch(
         new Request("http://internal/push", {
           method: "POST",
@@ -39,16 +42,20 @@ export async function handleMachinePush({ request, env, url, traceId, log }: Rou
           body: bodyText,
         }),
       )
-      if (!res.ok) continue
+      if (!res.ok) return 0
       const receipt = await res.json() as { sent?: unknown }
       if (
         typeof receipt.sent === "number"
         && Number.isSafeInteger(receipt.sent)
         && receipt.sent >= 0
-      ) delivered += receipt.sent
-    } catch {
-
-    }
+      ) return receipt.sent
+      return 0
+    },
+    MACHINE_DO_FANOUT_CONCURRENCY,
+  )
+  let delivered = 0
+  for (const result of results) {
+    if (result.status === "fulfilled") delivered += result.value
   }
   return Response.json({ sent: delivered })
 }
@@ -85,12 +92,11 @@ export async function handleMachineWake({ request, env, url, traceId, log }: Rou
     return Response.json({ attempted: 0, sent: 0 })
   }
   const bodyText = await request.text()
-  let attempted = 0
-  let transientFailure = false
-  for (const dn of doNames) {
-    const doId = env.WS_DO.idFromName("community-machine:" + dn)
-    const stub = env.WS_DO.get(doId)
-    try {
+  const results = await settleInBatches(
+    doNames,
+    async (dn) => {
+      const doId = env.WS_DO.idFromName("community-machine:" + dn)
+      const stub = env.WS_DO.get(doId)
       const res = await stub.fetch(
         new Request("http://internal/forward-agent-wake", {
           method: "POST",
@@ -98,14 +104,19 @@ export async function handleMachineWake({ request, env, url, traceId, log }: Rou
           body: bodyText,
         }),
       )
-      if (!res.ok) {
-        transientFailure = true
-        continue
-      }
-      attempted += parseAttemptedCountReceipt(await res.json())
-    } catch {
+      if (!res.ok) return { ok: false as const }
+      return { ok: true as const, attempted: parseAttemptedCountReceipt(await res.json()) }
+    },
+    MACHINE_DO_FANOUT_CONCURRENCY,
+  )
+  let attempted = 0
+  let transientFailure = false
+  for (const result of results) {
+    if (result.status === "rejected" || !result.value.ok) {
       transientFailure = true
+      continue
     }
+    attempted += result.value.attempted
   }
   if (transientFailure) {
     return Response.json({ error: "failed to forward agent wake" }, { status: 503 })

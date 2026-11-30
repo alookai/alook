@@ -145,6 +145,9 @@ describe("message HTTP route — concurrent nonce with real SQL writes", () => {
   })
 
   it("a nonce committed during the unread gate is returned instead of blocked", async () => {
+    await queries.communityMessage.createMessage(fixture.db, {
+      authorId: "peer", content: "incoming peer message", channelId: "channel",
+    })
     nonceReads = 2
     beforeUnread = async () => {
       await queries.communityMessage.createMessage(fixture.db, {
@@ -156,7 +159,7 @@ describe("message HTTP route — concurrent nonce with real SQL writes", () => {
     const body = await response.json()
     expect(response.status).toBe(200)
     expect(body).toMatchObject({ state: "sent", deduped: true })
-    expect(fixture.sqlite.prepare("SELECT count(*) AS count FROM community_message").get()).toEqual({ count: 1 })
+    expect(fixture.sqlite.prepare("SELECT count(*) AS count FROM community_message WHERE author_id='author'").get()).toEqual({ count: 1 })
   })
   it("notification failure after a forum commit preserves storage and replay dedupes", async () => {
     targetKind = "forum"

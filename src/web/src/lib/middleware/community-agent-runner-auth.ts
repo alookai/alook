@@ -105,18 +105,16 @@ export async function resolveBotActor(
     return { kind: "error", response: NextResponse.json({ error: "runner key revoked or unrecognized" }, { status: 401 }) }
   }
 
-  const botLookup = await lookupOr503("getUserInternal", () =>
-    queries.user.getUserInternal(db, row.agentId),
-  )
+  const [botLookup, bindingLookup] = await Promise.all([
+    lookupOr503("getUserInternal", () => queries.user.getUserInternal(db, row.agentId)),
+    lookupOr503("getBotBinding", () => queries.communityBot.getBotBinding(db, row.agentId)),
+  ])
   if (!botLookup.ok) return { kind: "error", response: botLookup.response }
   const botUser = botLookup.value
   if (!botUser || !botUser.isBot || botUser.deletedAt !== null) {
     return { kind: "error", response: NextResponse.json({ error: "bot not found or inactive" }, { status: 401 }) }
   }
 
-  const bindingLookup = await lookupOr503("getBotBinding", () =>
-    queries.communityBot.getBotBinding(db, row.agentId),
-  )
   if (!bindingLookup.ok) return { kind: "error", response: bindingLookup.response }
   const binding = bindingLookup.value
   if (!binding || binding.machineId !== row.machineId) {

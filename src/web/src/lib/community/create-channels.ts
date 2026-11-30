@@ -266,6 +266,7 @@ export async function createMessageWithThread(params: {
   threadName?: string
   attachmentIds?: string[]
   clientNonce?: string
+  skipNoncePrecheck?: boolean
   expectedSeq?: number
   source?: "cli" | "daemon-http" | "web"
   extraStatementsForMessage?: (messageId: string) => unknown[]
@@ -283,6 +284,7 @@ export async function createMessageWithThread(params: {
     source: params.source,
     attachmentIds: params.attachmentIds,
     clientNonce: params.clientNonce,
+    ...(params.skipNoncePrecheck ? { skipNoncePrecheck: true } : {}),
     expectedSeq: params.expectedSeq,
     extraStatementsForMessage: params.extraStatementsForMessage,
     embeds: params.embeds,

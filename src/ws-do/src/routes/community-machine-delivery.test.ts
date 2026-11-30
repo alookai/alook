@@ -115,6 +115,43 @@ describe("ws-do router", () => {
 
       expect(await res.json()).toEqual({ sent: 0 })
     })
+
+    it("caps concurrent DO push fan-out at six and sums receipts across batches", async () => {
+      const doNames = Array.from({ length: 9 }, (_, index) => `do-${index}`)
+      mockGetActiveDoNamesForMachine.mockResolvedValue(doNames)
+      let inFlight = 0
+      let maxInFlight = 0
+      const releases: Array<() => void> = []
+
+      doMock.stubFetch.mockImplementation(() => {
+        inFlight += 1
+        maxInFlight = Math.max(maxInFlight, inFlight)
+        return new Promise<Response>((resolve) => {
+          releases.push(() => {
+            inFlight -= 1
+            resolve(new Response(JSON.stringify({ sent: 1 }), { status: 200 }))
+          })
+        })
+      })
+
+      const resPromise = handler.fetch(new Request(
+        "http://localhost/community-machine/by-id/machine-1/push",
+        { method: "POST", body: JSON.stringify({ type: "agent:event" }) },
+      ), env as any)
+
+      await vi.waitFor(() => expect(releases).toHaveLength(6))
+      expect(maxInFlight).toBe(6)
+      while (releases.length > 0) releases.shift()!()
+
+      await vi.waitFor(() => expect(releases).toHaveLength(3))
+      expect(maxInFlight).toBe(6)
+      while (releases.length > 0) releases.shift()!()
+
+      const res = await resPromise
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ sent: 9 })
+      expect(doMock.stubFetch).toHaveBeenCalledTimes(9)
+    })
   })
 
   describe("POST /community-machine/by-id/:machineId/forward-agent-wake", () => {
@@ -344,6 +381,43 @@ describe("ws-do router", () => {
       expect(res.status).toBe(503)
       expect(await res.json()).toEqual({ error: "failed to resolve machine" })
       expect(doMock.stubFetch).not.toHaveBeenCalled()
+    })
+
+    it("caps concurrent DO wake fan-out at six and aggregates attempted counts across batches", async () => {
+      const doNames = Array.from({ length: 9 }, (_, index) => `do-${index}`)
+      mockGetActiveDoNamesForMachine.mockResolvedValue(doNames)
+      let inFlight = 0
+      let maxInFlight = 0
+      const releases: Array<() => void> = []
+
+      doMock.stubFetch.mockImplementation(() => {
+        inFlight += 1
+        maxInFlight = Math.max(maxInFlight, inFlight)
+        return new Promise<Response>((resolve) => {
+          releases.push(() => {
+            inFlight -= 1
+            resolve(new Response(JSON.stringify({ attempted: 1 }), { status: 200 }))
+          })
+        })
+      })
+
+      const resPromise = handler.fetch(new Request(
+        "http://localhost/community-machine/by-id/machine-1/forward-agent-wake",
+        { method: "POST", body: JSON.stringify({ type: "agent:wake" }) },
+      ), env as any)
+
+      await vi.waitFor(() => expect(releases).toHaveLength(6))
+      expect(maxInFlight).toBe(6)
+      while (releases.length > 0) releases.shift()!()
+
+      await vi.waitFor(() => expect(releases).toHaveLength(3))
+      expect(maxInFlight).toBe(6)
+      while (releases.length > 0) releases.shift()!()
+
+      const res = await resPromise
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ attempted: 9, sent: 9 })
+      expect(doMock.stubFetch).toHaveBeenCalledTimes(9)
     })
   })
 

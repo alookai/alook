@@ -370,6 +370,7 @@ describe("POST /api/community/channels/[id]/messages", () => {
     mockResolveChannelByNameForMember.mockResolvedValue([{ id: "c1", serverId: "s1", type: "text", parentChannelId: null }])
     mockGetChannel.mockResolvedValue({ id: "c1", serverId: "s1", type, parentChannelId: type === "thread" ? "parent" : null })
     mockGetChannelForMember.mockResolvedValue({ id: "c1", serverId: "s1", type, parentChannelId: type === "thread" ? "parent" : null })
+    mockGetLatestSeqForScope.mockResolvedValue(1)
     mockDuplicateCheck.mockResolvedValue(true)
     const res = await POST(botPostReq({ channel: "/demo#0042/general", content: { text: "same update" } }), ctx)
     expect(res.status).toBe(422)
@@ -384,7 +385,10 @@ describe("POST /api/community/channels/[id]/messages", () => {
     mockResolveServerByNameForMember.mockResolvedValue([{ id: "s1" }])
     mockResolveChannelByNameForMember.mockResolvedValue([{ id: "c1", serverId: "s1", type: "text", parentChannelId: null }])
     mockDuplicateCheck.mockResolvedValue(true)
-    if (outcome === "unaligned") mockHasDeliverableUnreadForAgentScope.mockResolvedValue(true)
+    if (outcome === "unaligned") {
+      mockGetLatestSeqForScope.mockResolvedValue(1)
+      mockHasDeliverableUnreadForAgentScope.mockResolvedValue(true)
+    }
     if (outcome === "forbidden") mockGetChannelForMember.mockResolvedValue(null)
     if (outcome === "attachment") mockCreateMessage.mockRejectedValueOnce(new Error("NOT NULL constraint failed: community_message.content"))
     if (outcome === "race") mockCreateMessage.mockResolvedValueOnce(null)
@@ -425,10 +429,10 @@ describe("POST /api/community/channels/[id]/messages", () => {
   it.each([false, true])("resolves a bot reply only within the selected channel (found=%s)", async (found) => {
     mockResolveServerByNameForMember.mockResolvedValue([{ id: "s1" }])
     mockResolveChannelByNameForMember.mockResolvedValue([{ id: "c1", serverId: "s1", type: "text", parentChannelId: null }])
-    mockGetMessageByChannelAndSeq.mockResolvedValueOnce(found ? { id: "reply_1" } : null)
-    if (found) mockGetMessageInScope.mockResolvedValueOnce({ id: "reply_1", authorId: "u2", content: "original" })
+    mockGetMessageByChannelAndSeq.mockResolvedValueOnce(found ? { id: "reply_1", authorId: "u2", type: "default" } : null)
     const response = await POST(botPostReq({ channel: "/demo#0042/general", content: { text: "reply" }, replyToSeq: 7 }), ctx)
     expect(mockGetMessageByChannelAndSeq).toHaveBeenCalledWith({}, { channelId: "c1" }, 7)
+    expect(mockGetMessageInScope).not.toHaveBeenCalled()
     if (found) {
       expect(response.status).toBe(200)
       expect((await response.json()).state).toBe("sent")
@@ -438,6 +442,20 @@ describe("POST /api/community/channels/[id]/messages", () => {
       expect(await response.json()).toEqual({ error: "reply target #7 not found in /demo#0042/general" })
       expect(mockCreateMessage).not.toHaveBeenCalled()
     }
+  })
+
+  it("short-circuits deliverable unread check when latestSeq is already at or below seen", async () => {
+    mockResolveServerByNameForMember.mockResolvedValue([{ id: "s1" }])
+    mockResolveChannelByNameForMember.mockResolvedValue([{ id: "c1", serverId: "s1", type: "text", parentChannelId: null }])
+    mockGetLatestSeqForScope.mockResolvedValue(5)
+    mockGetReadState.mockResolvedValue({ lastReadSeq: 5 })
+
+    const res = await POST(botPostReq({ channel: "/demo#0042/general", content: { text: "aligned reply" } }), ctx)
+
+    expect(res.status).toBe(200)
+    expect((await res.json()).state).toBe("sent")
+    expect(mockHasDeliverableUnreadForAgentScope).not.toHaveBeenCalled()
+    expect(mockCreateMessage.mock.calls[0][1].expectedSeq).toBe(5)
   })
 
   it("preserves the alignment CAS when a message arrives during JEV evaluation", async () => {
@@ -522,6 +540,21 @@ describe("POST /api/community/channels/[id]/messages", () => {
     expect(res.headers.get("Retry-After")).toBe("7")
     expect(mockCreateMessage).not.toHaveBeenCalled()
     expect(mockFanOutToChannel).not.toHaveBeenCalled()
+  })
+
+  it("checks rate limit and channel access in parallel on web sends while preserving 429 precedence", async () => {
+    let releaseRateLimit!: (value: { allowed: boolean; retryAfterSec?: number }) => void
+    mockCheckMessageRateLimit.mockImplementationOnce(() => new Promise((resolve) => { releaseRateLimit = resolve }))
+    mockGetChannelForMember.mockResolvedValueOnce(null)
+
+    const pending = POST(postReq({ content: "hello" }), ctx)
+    await vi.waitFor(() => expect(mockGetChannel).toHaveBeenCalledWith({}, "c1"))
+    releaseRateLimit({ allowed: false, retryAfterSec: 9 })
+
+    const res = await pending
+    expect(res.status).toBe(429)
+    expect(res.headers.get("Retry-After")).toBe("9")
+    expect(mockCreateMessage).not.toHaveBeenCalled()
   })
 
   it("checks the rate limit for the sender's userId, scoped after channel-membership auth", async () => {
@@ -792,7 +825,6 @@ describe("POST /api/community/channels/[id]/messages", () => {
     mockListByMessageIds.mockResolvedValue([stored])
     mockGetMessageByAuthorAndNonce
       .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({ ...await mockGetMessage(), clientNonce: "cmd:reply" })
 
     const first = await POST(postReq({ content: "reply", attachments: ["a1"], nonce: "cmd:reply" }), ctx)
@@ -801,6 +833,7 @@ describe("POST /api/community/channels/[id]/messages", () => {
     expect(first.status).toBe(201)
     expect(replay.status).toBe(200)
     expect(await replay.json()).toEqual(expect.objectContaining({ deduped: true }))
+    expect(mockGetMessageByAuthorAndNonce).toHaveBeenCalledTimes(2)
     expect(mockCreateMessage).toHaveBeenCalledTimes(1)
     expect(mockCreateMessage.mock.calls[0][1].attachmentIds).toEqual(["a1"])
   })
@@ -1015,9 +1048,9 @@ describe("POST /api/community/channels/[id]/messages", () => {
     const row = { ...await mockGetMessage(), authorId: "bot_1", clientNonce: "cmd:reply" }
     mockResolveServerByNameForMember.mockResolvedValue([{ id: "s1" }])
     mockResolveChannelByNameForMember.mockResolvedValue([{ id: "c1", serverId: "s1", type: "text", parentChannelId: null }])
+    mockGetLatestSeqForScope.mockResolvedValue(1)
     mockListByMessageIds.mockResolvedValue([stored])
     mockGetMessageByAuthorAndNonce
-      .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(row)
 
@@ -1030,6 +1063,7 @@ describe("POST /api/community/channels/[id]/messages", () => {
     expect(first.status).toBe(200)
     expect(replay.status).toBe(200)
     expect(await replay.json()).toEqual(expect.objectContaining({ state: "sent", deduped: true }))
+    expect(mockGetMessageByAuthorAndNonce).toHaveBeenCalledTimes(2)
     expect(mockCreateMessage).toHaveBeenCalledTimes(1)
     expect(mockHasDeliverableUnreadForAgentScope).toHaveBeenCalledTimes(1)
   })
