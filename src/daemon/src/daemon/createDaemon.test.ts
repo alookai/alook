@@ -1115,7 +1115,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       });
       expect(admission).toMatchObject({ status: "accepted" });
       expect(readFileSync(join(workingDirectory, "AGENTS.md"), "utf8")).toBe("Fresh daemon instructions.");
-      expect(readFileSync(join(workingDirectory, "CLAUDE.md"), "utf8")).toBe("Fresh daemon instructions.");
+      expect(existsSync(join(workingDirectory, "CLAUDE.md"))).toBe(false);
       expect(readFileSync(join(workingDirectory, ALOOK_PAGE_GUIDE_FILENAME), "utf8")).toBe(ALOOK_PAGE_GUIDE_CONTENT);
     } finally {
       await session.stop({ reason: "shutdown", forceAfterMs: 10 });

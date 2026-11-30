@@ -45,7 +45,7 @@ function isCodexMissingRolloutError(message: string): boolean {
 export class CodexDriver<Id extends CodexBackendId = "codex"> implements BackendAdapter {
   constructor(readonly id: Id = "codex" as Id) {}
   readonly modelCatalogOrigin = "native_report" as const;
-  readonly instructionDelivery = { kind: "workspace_file", canonical: "AGENTS.md", aliases: ["CLAUDE.md"] } as const;
+  readonly instructionDelivery = { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] } as const;
   readonly execution = {
     lifetime: "session",
     transport: { kind: "stdio_rpc", protocol: "codex.app-server.v1" },

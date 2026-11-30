@@ -1,6 +1,6 @@
 import { NativeExecutionReader, NativeSessionActivityReader } from "./execution.js";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -57,7 +57,7 @@ function fixture(options: { resume?: string; listedCwd?: string; confirm?: boole
       requests.push(message);
       switch (message.method) {
         case "initialize": respond(message, { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: options.version ?? "1.5.17" },
-          agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, list: {}, close: {} }, _meta: { antigravity: { systemPrompt: { append: true } } } } }); break;
+          agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, list: {}, close: {} } } }); break;
         case "session/new":
         case "session/resume": if (options.auth) fail(message, -32000, "Authentication required"); else respond(message, session); break;
         case "session/list": respond(message, { sessions: [{ sessionId: session.sessionId, cwd: options.listedCwd ?? directory }] }); break;
@@ -390,7 +390,7 @@ describe("Antigravity CLI native ACP", () => {
         { sessionId: "native", configId: "thought_level", value: "low" },
       ]);
       expect(f.prompts[0]?.params?.prompt).toEqual([{ type: "text", text: "first" }]);
-      expect(f.requests.find((message) => message.method === "session/new")?.params?._meta).toEqual({ antigravity: { systemPrompt: { append: "standing instructions" } } });
+      expect(f.requests.find((message) => message.method === "session/new")?.params?._meta).toBeUndefined();
     } finally { await lane.stop(); }
   });
 
@@ -407,12 +407,12 @@ describe("Antigravity CLI native ACP", () => {
     } finally { clearTimeout(keepAlive); await lane.stop(); }
   });
 
-  it("verifies the saved directory and uses native resume without replay", async () => {
+  it("verifies the saved directory and uses native resume without replay or systemPrompt append", async () => {
     const f = fixture({ resume: "saved" });
     try {
       expect(await f.lane.start({ text: "continue", sessionId: "saved" })).toMatchObject({ ok: true });
       expect(f.requests.map((message) => message.method)).toEqual(["initialize", "session/list", "session/resume", "session/prompt"]);
-      expect(f.requests.find((message) => message.method === "session/resume")?.params?._meta).toEqual({ antigravity: { systemPrompt: { append: "standing instructions" } } });
+      expect(f.requests.find((message) => message.method === "session/resume")?.params?._meta).toBeUndefined();
     } finally { await f.lane.stop(); }
   });
 
@@ -955,6 +955,47 @@ describe("Antigravity CLI native ACP", () => {
       await session.stop({ reason: "shutdown", forceAfterMs: 0 });
       await session.closed;
       await collecting;
+    }
+  });
+
+  it("materializes and updates AGENTS.md across launch and resume without systemPrompt append or CLAUDE.md alias", async () => {
+    const first = fixture({ version: "1.5.18" });
+    writeFileSync(join(first.directory, "AGENTS.md"), "stale rules");
+    symlinkSync("AGENTS.md", join(first.directory, "CLAUDE.md"));
+    const spawnSpy = vi.spyOn(AgyDriver.prototype, "spawn").mockResolvedValueOnce({ process: first.process, stateHome: first.directory });
+    const host = createFakeAgentDriverHost();
+    const opened = await createAgentDriverSdk({ host }).open({
+      backend: "agy",
+      config: { model: { kind: "default" } },
+      launch: { workingDirectory: first.directory, instructions: { format: "markdown", content: "v1 rules" }, launchId: "agy-rules-v1" },
+    });
+    if (!opened.ok) throw new Error(opened.error.message);
+    try {
+      expect(await opened.session.start({ id: "first", kind: "user", text: "hi" })).toMatchObject({ status: "accepted" });
+      expect(readFileSync(join(first.directory, "AGENTS.md"), "utf8")).toBe("v1 rules");
+      expect(existsSync(join(first.directory, "CLAUDE.md"))).toBe(false);
+      expect(first.requests.find((message) => message.method === "session/new")?.params?._meta).toBeUndefined();
+    } finally {
+      await opened.session.stop({ reason: "shutdown", forceAfterMs: 0 });
+      await opened.session.closed;
+    }
+
+    const second = fixture({ resume: "native", listedCwd: first.directory, version: "1.5.18" });
+    spawnSpy.mockResolvedValueOnce({ process: second.process, stateHome: first.directory });
+    const resumed = await createAgentDriverSdk({ host }).open({
+      backend: "agy",
+      config: { model: { kind: "default" } },
+      launch: { workingDirectory: first.directory, instructions: { format: "markdown", content: "v2 rules" }, launchId: "agy-rules-v2", resumeSessionId: "native" },
+    });
+    if (!resumed.ok) throw new Error(resumed.error.message);
+    try {
+      expect(await resumed.session.start({ id: "second", kind: "user", text: "continue" })).toMatchObject({ status: "accepted" });
+      expect(readFileSync(join(first.directory, "AGENTS.md"), "utf8")).toBe("v2 rules");
+      expect(existsSync(join(first.directory, "CLAUDE.md"))).toBe(false);
+      expect(second.requests.find((message) => message.method === "session/resume")?.params?._meta).toBeUndefined();
+    } finally {
+      await resumed.session.stop({ reason: "shutdown", forceAfterMs: 0 });
+      await resumed.session.closed;
     }
   });
 });

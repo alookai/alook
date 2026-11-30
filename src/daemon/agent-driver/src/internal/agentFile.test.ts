@@ -62,6 +62,30 @@ describe("writeAgentFile", () => {
       .toThrow("plain workspace basenames");
     expect(fs.existsSync(path.join(tmpDir, "outside.md"))).toBe(false);
   });
+
+  it("removes a managed CLAUDE.md symlink when aliases omits CLAUDE.md", () => {
+    writeAgentFile(tmpDir, "v1", { canonical: "AGENTS.md", aliases: ["CLAUDE.md"] });
+    expect(fs.lstatSync(path.join(tmpDir, "CLAUDE.md")).isSymbolicLink()).toBe(true);
+    writeAgentFile(tmpDir, "v2", { canonical: "AGENTS.md", aliases: [] });
+    expect(fs.readFileSync(path.join(tmpDir, "AGENTS.md"), "utf-8")).toBe("v2");
+    expect(fs.existsSync(path.join(tmpDir, "CLAUDE.md"))).toBe(false);
+  });
+
+  it("removes a Windows-style regular CLAUDE.md copy matching previous AGENTS.md when aliases omits CLAUDE.md", () => {
+    fs.writeFileSync(path.join(tmpDir, "AGENTS.md"), "v1");
+    fs.writeFileSync(path.join(tmpDir, "CLAUDE.md"), "v1");
+    writeAgentFile(tmpDir, "v2", { canonical: "AGENTS.md", aliases: [] });
+    expect(fs.readFileSync(path.join(tmpDir, "AGENTS.md"), "utf-8")).toBe("v2");
+    expect(fs.existsSync(path.join(tmpDir, "CLAUDE.md"))).toBe(false);
+  });
+
+  it("preserves an unrelated user-authored CLAUDE.md when aliases omits CLAUDE.md", () => {
+    fs.writeFileSync(path.join(tmpDir, "AGENTS.md"), "v1");
+    fs.writeFileSync(path.join(tmpDir, "CLAUDE.md"), "Read AGENTS.md\n");
+    writeAgentFile(tmpDir, "v2", { canonical: "AGENTS.md", aliases: [] });
+    expect(fs.readFileSync(path.join(tmpDir, "AGENTS.md"), "utf-8")).toBe("v2");
+    expect(fs.readFileSync(path.join(tmpDir, "CLAUDE.md"), "utf-8")).toBe("Read AGENTS.md\n");
+  });
 });
 
 describe("ensureSymlinks", () => {

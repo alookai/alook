@@ -9,7 +9,7 @@ import { agySpawnSpec, probeAgy } from "./probe.js";
 export class AgyDriver implements BackendAdapter<"agy"> {
   readonly id = "agy";
   readonly modelCatalogOrigin = "native_report" as const;
-  readonly instructionDelivery = { kind: "native" } as const;
+  readonly instructionDelivery = { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] } as const;
   readonly execution = {
     lifetime: "session", transport: { kind: "stdio_rpc", protocol: "agy.acp.v1" },
     wakeStart: "immediate", terminalOwnership: "transport_request",

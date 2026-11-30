@@ -378,11 +378,6 @@ export class AgyAcpLane implements RuntimeLane {
     if (!record(record(initialize.agentCapabilities)?.sessionCapabilities)?.resume) {
       throw new AgyAcpIncompatibleError("Antigravity CLI ACP does not support native session resume");
     }
-    const native = record(record(capabilities?._meta)?.antigravity);
-    if (ctx.standingPrompt && record(native?.systemPrompt)?.append !== true) {
-      throw new AgyAcpIncompatibleError("Antigravity CLI ACP does not support native standing instructions");
-    }
-    const meta = ctx.standingPrompt ? { _meta: { antigravity: { systemPrompt: { append: ctx.standingPrompt } } } } : {};
 
     let session: JsonRecord | null;
     if (ctx.config.sessionId) {
@@ -392,7 +387,6 @@ export class AgyAcpLane implements RuntimeLane {
           sessionId: ctx.config.sessionId,
           cwd: ctx.workingDirectory,
           mcpServers: [],
-          ...meta,
         }));
       } catch (error) {
         if (isMissingSessionError(error)) {
@@ -403,7 +397,7 @@ export class AgyAcpLane implements RuntimeLane {
         throw error;
       }
     } else {
-      session = record(await this.call("session/new", { cwd: ctx.workingDirectory, mcpServers: [], ...meta }));
+      session = record(await this.call("session/new", { cwd: ctx.workingDirectory, mcpServers: [] }));
     }
     if (!session) throw new Error("Agy ACP did not return a valid session response");
     const returnedSessionId = session.sessionId;

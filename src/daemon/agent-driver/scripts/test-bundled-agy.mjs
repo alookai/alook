@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -49,10 +49,12 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
     agentInfo: { name: "Antigravity ACP Server", version: "1.5.17" },
     agentCapabilities: {
       loadSession: true, sessionCapabilities: { resume: {}, list: {} },
-      _meta: { antigravity: { systemPrompt: { append: true } } }
     }
   });
   else if (message.method === "session/new" || message.method === "session/resume") {
+    if (message.params && message.params._meta !== undefined) {
+      throw new Error("unexpected _meta on " + message.method);
+    }
     result(message.id, { sessionId: "native-pack", configOptions: [] });
   } else if (message.method === "session/list") {
     result(message.id, { sessions: [{ sessionId: "native-pack", cwd: process.cwd() }] });
@@ -100,11 +102,11 @@ async function wait(test) {
     await new Promise(resolve => setTimeout(resolve, 10));
   }
 }
-async function open(resume) {
+async function open(resume, instructions = "standing") {
   const opened = await sdk.open({
     backend: "agy", config: { command, model: { kind: "default" } },
     launch: {
-      workingDirectory: root, instructions: { format: "markdown", content: "standing" },
+      workingDirectory: root, instructions: { format: "markdown", content: instructions },
       launchId: randomUUID(), ...(resume ? { resumeSessionId: resume } : {}),
     },
   });
@@ -128,6 +130,8 @@ try {
   const first = await open();
   const { session, events } = first;
   const started = await session.start({ id: "first", kind: "user", text: "first" });
+  assert.equal(readFileSync(join(root, "AGENTS.md"), "utf8"), "standing");
+  assert.equal(existsSync(join(root, "CLAUDE.md")), false);
   assert.equal(started.status, "accepted", JSON.stringify({
     receipt: started, snapshot: session.snapshot(), events, rawOutput,
   }));
@@ -142,8 +146,10 @@ try {
   const id = session.snapshot().backendSessionId;
   results.push(...completed().map(event => event.result.outcome));
   await stop(first);
-  const resumed = await open(id);
+  const resumed = await open(id, "standing-updated");
   const resumedStart = await resumed.session.start({ id: "resumed", kind: "user", text: "recovered" });
+  assert.equal(readFileSync(join(root, "AGENTS.md"), "utf8"), "standing-updated");
+  assert.equal(existsSync(join(root, "CLAUDE.md")), false);
   assert.equal(resumedStart.status, "accepted", JSON.stringify({
     receipt: resumedStart, snapshot: resumed.session.snapshot(), events: resumed.events, rawOutput,
   }));

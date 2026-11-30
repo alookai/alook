@@ -39,7 +39,7 @@ function createOpenCodeMessageId(): string {
 export class OpenCodeDriver implements BackendAdapter, OpenCodeServiceProcessFactory {
   readonly id = "opencode";
   readonly modelCatalogOrigin = "native_report" as const;
-  readonly instructionDelivery = { kind: "workspace_file", canonical: "AGENTS.md", aliases: ["CLAUDE.md"] } as const;
+  readonly instructionDelivery = { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] } as const;
   readonly execution = {
     lifetime: "session",
     transport: { kind: "http_sse", protocol: "opencode.v2.service" },

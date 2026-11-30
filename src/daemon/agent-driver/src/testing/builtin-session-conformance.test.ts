@@ -237,7 +237,7 @@ function installVendorHarness(backend: BuiltinBackendId): VendorHarness {
             respond({
               protocolVersion: 1,
               agentInfo: { name: "Antigravity ACP Server", version: "1.5.17" },
-              agentCapabilities: { loadSession: true, ...(backend === "agy" ? { sessionCapabilities: { resume: {}, list: {} }, _meta: { antigravity: { systemPrompt: { append: true } } } } : {}) },
+              agentCapabilities: { loadSession: true, ...(backend === "agy" ? { sessionCapabilities: { resume: {}, list: {} } } : {}) },
               authMethods: [{ id: backend === "grok" ? "cached_token" : "cursor_login" }],
               ...(backend === "grok" ? {
                 _meta: {

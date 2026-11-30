@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFailed, vi } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { AgentEvent, BuiltinBackendSpecs, RawOutputEvent } from "../../contract.js";
@@ -55,6 +55,8 @@ async function waitUntil(predicate: () => boolean) {
 describe("Cursor SDK public sessions through an owned worker", () => {
   it("preserves response model evidence through the built worker and labels the session fallback", async () => {
     const f = setup();
+    writeFileSync(join(f.root, "AGENTS.md"), "stale");
+    symlinkSync("AGENTS.md", join(f.root, "CLAUDE.md"));
     writeFileSync(join(f.root, "release"), "go");
     const opened = await f.open();
     if (!opened.ok) throw new Error(opened.error.message);
@@ -63,6 +65,8 @@ describe("Cursor SDK public sessions through an owned worker", () => {
     const collecting = (async () => { for await (const event of session.events) events.push(event); })();
     try {
       await session.start({ id: "first", kind: "user", text: "fallback" });
+      expect(readFileSync(join(f.root, "AGENTS.md"), "utf8")).toBe("fixture instructions");
+      expect(existsSync(join(f.root, "CLAUDE.md"))).toBe(false);
       await waitUntil(() => session.snapshot().state === "idle");
       expect(session.snapshot().observedModel).toMatchObject({ model: "fixture-model", source: "session" });
       await session.send({ id: "second", kind: "user", text: "served" });
