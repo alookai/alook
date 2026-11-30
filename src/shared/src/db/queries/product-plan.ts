@@ -2,6 +2,7 @@ import { and, count, eq, exists, gt, inArray, isNull, notExists, or, sql, type S
 import type { z } from "zod";
 import { user } from "../schema";
 import { communityBotBinding, communityMachine, communityMachineCredential, communityAgentRunnerKey } from "../community-machine-schema";
+import { communityPage } from "../page-schema";
 import {
   productPlan,
   productPlanEntitlement,
@@ -11,9 +12,11 @@ import type { Database } from "../index";
 import {
   BOTS_MAX_ENTITLEMENT_KEY,
   MACHINES_MAX_ENTITLEMENT_KEY,
+  PAGES_MAX_ENTITLEMENT_KEY,
   type MachineCapacitySummary,
   NonNegativeIntegerEntitlementSchema,
   type BotCapacitySummary,
+  type PageCapacitySummary,
   type ResolvedProductPlan,
 } from "../../product-entitlements";
 
@@ -152,6 +155,20 @@ export async function resolveBotsMaxForUser(
 
 export async function resolveMachinesMaxForUser(db: Database, userId: string) {
   return resolveEntitlementForUser(db, userId, MACHINES_MAX_ENTITLEMENT_KEY, NonNegativeIntegerEntitlementSchema);
+}
+
+export async function getPageCapacitySummary(db: Database, ownerUserId: string): Promise<PageCapacitySummary> {
+  const [{ plan, value: limit, isFounder }, counts] = await Promise.all([
+    resolveEntitlementForUser(db, ownerUserId, PAGES_MAX_ENTITLEMENT_KEY, NonNegativeIntegerEntitlementSchema),
+    db.select({ ownedCount: count() }).from(communityPage).where(eq(communityPage.ownerUserId, ownerUserId)),
+  ]);
+  return { plan, isFounder, limit, ownedCount: counts[0]?.ownedCount ?? 0 };
+}
+
+export function isPageEntitlementLimitError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return error.message.includes("PAGE_LIMIT_REACHED")
+    || (error.cause !== error && isPageEntitlementLimitError(error.cause));
 }
 
 export async function getMachineCapacitySummary(db: Database, ownerUserId: string): Promise<MachineCapacitySummary> {

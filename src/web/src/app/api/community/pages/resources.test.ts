@@ -29,6 +29,24 @@ it("registers an archive under the bot's ownerUserId and refuses caller-selected
   expect((await POST(post({ archiveAttachmentId: "archive" }), context)).status).toBe(201)
   expect(mocks.register).toHaveBeenCalledWith({}, mocks.env, "owner", "creator", "archive")
   expect((await POST(post({ archiveAttachmentId: "archive", botId: "other" }), context)).status).toBe(400)
+  mocks.register.mockResolvedValueOnce({
+    ok: false,
+    status: 409,
+    error: "Page limit reached (8/8). Delete an existing Page before creating a new one.",
+    code: "PAGE_LIMIT_REACHED",
+    hint: "Delete an existing Page before creating a new one.",
+    limit: 8,
+    ownedCount: 8,
+  })
+  const limited = await POST(post({ archiveAttachmentId: "archive" }), context)
+  expect(limited.status).toBe(409)
+  expect(await limited.json()).toEqual({
+    error: "Page limit reached (8/8). Delete an existing Page before creating a new one.",
+    code: "PAGE_LIMIT_REACHED",
+    hint: "Delete an existing Page before creating a new one.",
+    limit: 8,
+    ownedCount: 8,
+  })
 })
 it("refuses non-owner deletion before contacting the host and retains retry authority on cloud failure", async () => {
   mocks.own.mockResolvedValueOnce(null)
