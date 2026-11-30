@@ -4,7 +4,7 @@
   "main": "dist/site/worker.js",
   "compatibility_date": "2026-11-25",
   "compatibility_flags": ["nodejs_compat", "request_signal_passthrough"],
-  "workers_dev": false,
+  "workers_dev": true,
   "preview_urls": false,
   "no_bundle": true,
   "base_dir": "dist/site",
@@ -16,16 +16,12 @@
     "not_found_handling": "none",
     "run_worker_first": ["/_open-artifact/shell/index.html"]
   },
-  "d1_databases": [{ "binding": "DB", "database_name": "alook-pages", "database_id": "2d9811eb-ca87-4d05-9c0d-3b147a241203" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "alook-pages", "database_id": "b68f628f-e2df-4747-b3e2-79aea8cc6fb2" }],
   "durable_objects": {
     "bindings": [{ "name": "ROOMS", "class_name": "ArtifactObject" }, { "name": "HUB", "class_name": "SiteHubObject" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ArtifactObject", "SiteHubObject"] }],
   "services": [{ "binding": "ALOOK_WEB", "service": "alook-web" }],
-  "routes": [
-    { "pattern": "page.alook.ai", "custom_domain": true },
-    { "pattern": "*.alook.page/*", "zone_name": "alook.page" }
-  ],
   "observability": { "enabled": true, "head_sampling_rate": 1 },
   "triggers": { "crons": ["17 * * * *"] },
   "vars": {

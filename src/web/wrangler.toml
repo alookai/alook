@@ -1,5 +1,5 @@
 name = "alook-web"
-workers_dev = false
+workers_dev = true
 preview_urls = false
 main = "custom-worker.ts"
 compatibility_date = "2026-09-07"
@@ -39,9 +39,9 @@ binding = "ASSETS"
 binding = "WORKER_SELF_REFERENCE"
 service = "alook-web"
 
-[[services]]
-binding = "ALOOK_PAGE_HOST"
-service = "alook-page-host"
+# [[services]]
+# binding = "ALOOK_PAGE_HOST"
+# service = "alook-page-host"
 
 # OpenNext internal cache
 [[r2_buckets]]
@@ -59,7 +59,7 @@ new_sqlite_classes = ["DOQueueHandler"]
 # App bindings
 [[d1_databases]]
 binding = "DB"
-database_id = "1593b87c-d8a8-4cdf-b6c0-c80d94442654"
+database_id = "9da7f227-3f01-40e6-8645-36dec138845f"
 database_name = "alook-app"
 
 [[r2_buckets]]
@@ -79,13 +79,13 @@ bucket_name = "alook-bug-reports"
 binding = "WS_DO_WORKER"
 service = "alook-ws-do"
 
-[[services]]
-binding = "EMAIL_WORKER"
-service = "alook-email-worker"
+# [[services]]
+# binding = "EMAIL_WORKER"
+# service = "alook-email-worker"
 
-[[services]]
-binding = "BLOG_WORKER"
-service = "alook-blog"
+# [[services]]
+# binding = "BLOG_WORKER"
+# service = "alook-blog"
 
 # Versioned background-task producer. The consumer is `alook-queue-worker`.
 [[queues.producers]]
@@ -103,15 +103,15 @@ service = "alook-queue-worker"
 
 [[kv_namespaces]]
 binding = "CACHE_KV"
-id = "3aaa92b4c2c74185b888977e5552e9bf"
+id = "f4a3815d168b454f9f2cc43a1a8345d3"
 
 [vars]
 RUNTIME_MODEL_OPTIONS = '{"claude":["claude-opus-4-6","claude-sonnet-4-6","claude-haiku-4-5"],"codex":["gpt-5.4","gpt-5.3-codex"]}'
 MIN_CLI_VERSION = "0.1.47"
-BLOG_DISCOVERY_REQUIRED = "true"
+BLOG_DISCOVERY_REQUIRED = "false"
 JEV_PROVIDER = "openrouter"
 OPENROUTER_JEV_BASE_URL = "https://openrouter.ai"
-OPENROUTER_JEV_MODEL = "typesafe/jev-1.13"
+OPENROUTER_JEV_MODEL = "google/gemma-4-26b-a4b-it:free"
 TYPESAFE_JEV_BASE_URL = "https://api.typesafe.ai"
 TYPESAFE_JEV_MODEL = "jev-1.13.0"
 

@@ -36,7 +36,7 @@ service = "alook-ws-do"
 # trusting a possibly-stale queue-carried command.
 [[d1_databases]]
 binding = "DB"
-database_id = "1593b87c-d8a8-4cdf-b6c0-c80d94442654"
+database_id = "9da7f227-3f01-40e6-8645-36dec138845f"
 database_name = "alook-app"
 
 [[queues.consumers]]
