@@ -7,7 +7,7 @@ const failure = (message: string, code: string, details?: Record<string, unknown
 
 export function registerPlatformCommands(program: Command, getApi: () => ServerApi, output: (value: { success: unknown }) => void, readFeedbackInput?: () => Promise<string | undefined>) {
   const platform = program.command("platform").description("owner-scoped platform capabilities").exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
-  const feedback = platform.command("feedback").description("send product feedback to Alook (max 10 KiB UTF-8)").exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
+  const feedback = platform.command("feedback").description("send product feedback to Alook (max 10 KiB UTF-8; goes to Alook, not a chat channel; never include credentials or private conversations)").exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .requiredOption("--stdin", "read feedback text from non-TTY stdin")
   feedback.action(async () => {
     const text = await readFeedbackInput?.()
@@ -21,7 +21,7 @@ export function registerPlatformCommands(program: Command, getApi: () => ServerA
   const machine = platform.command("machine").description("read machines, backends, models and model-specific effort").exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .option("--list", "list your owner's machines")
     .option("--backends", "show backends on --id")
-    .option("--models", "show models and effort for --id and --backend")
+    .option("--models", "show models and effort for --id and --backend (5m server cache; cache miss/expiry fetches fresh and waits; failures do not return stale lists; do not poll)")
     .option("--id <id>", "owner machine ID")
     .option("--backend <id>", "backend ID from the selected machine")
     .option("--model <id>", "show effort for this full model ID")
@@ -43,7 +43,7 @@ export function registerPlatformCommands(program: Command, getApi: () => ServerA
   })
   const bot = platform.command("bot").description("read bots or request owner-approved creation").exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .option("--list", "list your owner's bot summaries")
-    .option("--create <bot-json>", "request one bot; repeat for one gallery request", (value: string, previous: string[]) => [...previous, value], [])
+    .option("--create <bot-json>", "request one bot (repeat up to 20; required: name, machineId, backendId, reason; optional: description, model, reasoningEffort); sends one DM approval card and creates nothing until owner approves", (value: string, previous: string[]) => [...previous, value], [])
   bot.action(async () => {
     const opts = bot.opts()
     const values: string[] = opts.create

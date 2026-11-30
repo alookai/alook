@@ -6,7 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as drainEventTasks } from "node:timers/promises";
 import { DailyTokenUsageStore } from "../telemetry/dailyTokenUsage.js";
-import { ALOOK_PAGE_GUIDE_CONTENT, ALOOK_PAGE_GUIDE_FILENAME } from "../drivers/alookPageGuide.js";
+import {
+  ALOOK_DOC_GUIDE_CONTENT,
+  ALOOK_DOC_GUIDE_FILENAME,
+  ALOOK_RICH_FORMAT_GUIDE_CONTENT,
+  ALOOK_RICH_FORMAT_GUIDE_FILENAME,
+} from "../drivers/workspaceGuides.js";
 import {
   createDaemon,
   createBuiltinDaemonSessionFactory,
@@ -1116,7 +1121,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       expect(admission).toMatchObject({ status: "accepted" });
       expect(readFileSync(join(workingDirectory, "AGENTS.md"), "utf8")).toBe("Fresh daemon instructions.");
       expect(existsSync(join(workingDirectory, "CLAUDE.md"))).toBe(false);
-      expect(readFileSync(join(workingDirectory, ALOOK_PAGE_GUIDE_FILENAME), "utf8")).toBe(ALOOK_PAGE_GUIDE_CONTENT);
+      expect(readFileSync(join(workingDirectory, ALOOK_RICH_FORMAT_GUIDE_FILENAME), "utf8")).toBe(ALOOK_RICH_FORMAT_GUIDE_CONTENT);
+      expect(readFileSync(join(workingDirectory, ALOOK_DOC_GUIDE_FILENAME), "utf8")).toBe(ALOOK_DOC_GUIDE_CONTENT);
     } finally {
       await session.stop({ reason: "shutdown", forceAfterMs: 10 });
       await session.closed;

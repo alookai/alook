@@ -436,13 +436,23 @@ describe("message send --remind-after", () => {
     expect(JSON.stringify(envelope)).not.toContain("vch_secret");
   });
 
-  it("documents required zero-or-duration daemon-lifetime behavior in command help", async () => {
+  it("documents required zero-or-duration restart-preserving behavior in command help", async () => {
     await main(["message", "send", "-h"]);
     const output = cap.lines().join("");
     expect(output).toContain("--remind-after <0|Nm|Nh>");
     expect(output).toMatch(/required idle follow-up/);
     expect(output).toMatch(/0 disables/);
-    expect(output).toMatch(/daemon\s+restart cancels it/);
+    expect(output).toMatch(/newer\s+message\s+cancels it and daemon restarts\s+preserve it/);
+  });
+
+  it.each([
+    { argv: ["message", "property", "set", "-h"], match: /"type":"mark".*10\s+KiB/s },
+    { argv: ["platform", "bot", "-h"], match: /repeat up to 20.*machineId.*backendId.*reason/s },
+    { argv: ["pii", "add", "-h"], match: /pure sync TS default export.*immutable copy/s },
+    { argv: ["schedule", "list", "-h"], match: /62 days.*ackResult/s },
+  ])("documents exact JSON schemas and limits in $argv", async ({ argv, match }) => {
+    await main(argv);
+    expect(cap.lines().join("")).toMatch(match);
   });
 });
 
