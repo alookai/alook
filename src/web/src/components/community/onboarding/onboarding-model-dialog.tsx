@@ -3,12 +3,31 @@
 import type { CommunityMachineRuntime } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { ProviderLogo } from "@/components/provider-logo"
+import { useRuntimeModels } from "@/hooks/community/use-runtime-models"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, OnboardingProgress } from "./onboarding-surface"
 import { ModelField } from "../bots/model-field"
 import { validateBotModel } from "../bots/bot-form-validation"
 import { ONBOARDING_HARNESSES } from "./onboarding-form-options"
 
-export function OnboardingModelDialog({ runtime, model, onModelChange, onContinue, onExit, onAgentSetup }: {
+function MachineOnboardingModelField({
+  machineId,
+  runtime,
+  model,
+  onModelChange,
+  error,
+}: {
+  machineId: string
+  runtime: Pick<CommunityMachineRuntime, "id" | "reasoning">
+  model: string | null
+  onModelChange: (model: string | null) => void
+  error?: string
+}) {
+  const discovery = useRuntimeModels(machineId, runtime.id)
+  return <ModelField runtime={runtime} value={model} onChange={onModelChange} error={error} discovery={discovery} />
+}
+
+export function OnboardingModelDialog({ machineId, runtime, model, onModelChange, onContinue, onExit, onAgentSetup }: {
+  machineId?: string | null
   runtime: Pick<CommunityMachineRuntime, "id" | "reasoning">
   model: string | null
   onModelChange: (model: string | null) => void
@@ -31,7 +50,18 @@ export function OnboardingModelDialog({ runtime, model, onModelChange, onContinu
             <DialogDescription>Your team’s bots will use this model. You can change it for each bot later.</DialogDescription>
           </DialogHeader>
           <div className="px-4 pb-4 sm:px-6 sm:pb-6">
-            <ModelField runtime={runtime} value={model} onChange={onModelChange} error={model ? error : undefined} />
+            {machineId ? (
+              <MachineOnboardingModelField
+                key={`${machineId}:${runtime.id}`}
+                machineId={machineId}
+                runtime={runtime}
+                model={model}
+                onModelChange={onModelChange}
+                error={model ? error : undefined}
+              />
+            ) : (
+              <ModelField runtime={runtime} value={model} onChange={onModelChange} error={model ? error : undefined} />
+            )}
           </div>
           <DialogFooter className="m-0 rounded-none border-0 bg-transparent px-4 py-4 sm:px-6">
             {onAgentSetup ? <Button type="button" variant="ghost" className="text-foreground h-11 sm:h-9" onClick={onAgentSetup}>Agent Setup</Button> : null}

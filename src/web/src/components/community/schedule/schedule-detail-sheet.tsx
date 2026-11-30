@@ -214,11 +214,15 @@ export function ScheduleDetailSheet({
   open,
   onOpenChange,
   boundMessage,
+  onAskBot,
+  askingBot = false,
 }: {
   occurrence: ScheduleOccurrenceItem | null
   open: boolean
   onOpenChange: (open: boolean) => void
   boundMessage?: ScheduleBoundMessageState
+  onAskBot?: (botId: string, prompt?: string) => void
+  askingBot?: boolean
 }) {
   const event = occurrence?.event ?? null
   const runStatus = occurrence?.runStatus ?? event?.lastExecution?.status ?? null
@@ -230,6 +234,8 @@ export function ScheduleDetailSheet({
   const scheduleSummary = event && occurrence
     ? `${formatDateOnly(occurrence.startAt)} · ${formatOccurrenceTime(occurrence)}${event.timeZone ? ` · ${event.timeZone}` : ""}`
     : undefined
+  const canAskBot = Boolean(event && event.creator.kind === "bot" && onAskBot)
+  const sourceUnavailable = Boolean(event && !event.sourceMessage.accessible)
 
   return (
     <CommunitySheet
@@ -246,6 +252,27 @@ export function ScheduleDetailSheet({
         ) : undefined
       }
       bodyClassName="px-0 py-0"
+      footer={canAskBot && event ? (
+        <Button
+          type="button"
+          variant="outline"
+          className="h-11 w-full sm:h-9 sm:w-auto"
+          disabled={askingBot}
+          aria-busy={askingBot}
+          onClick={() => {
+            const prompt = sourceUnavailable
+              ? `The linked chat for your scheduled task "${event.title}" is unavailable. Please update it to reply in an active conversation, or cancel it if no longer needed.`
+              : `Help me update or cancel your scheduled task "${event.title}". First ask me what I want to change (time, schedule, destination, or cancel).`
+            onAskBot?.(event.creator.id, prompt)
+          }}
+        >
+          {askingBot
+            ? "Opening chat…"
+            : sourceUnavailable
+              ? `Ask ${event.creator.name} to re-link chat`
+              : `Ask ${event.creator.name} to update or cancel`}
+        </Button>
+      ) : undefined}
     >
       {event && occurrence ? (
         <div className="flex flex-col divide-y divide-border/50">

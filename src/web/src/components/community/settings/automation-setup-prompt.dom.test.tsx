@@ -10,7 +10,7 @@ it("copies the visible setup prompt for any agent without requiring a bot", asyn
   expect(prompt).toHaveAttribute("aria-readonly", "true")
   expect(prompt.textContent).toContain("https://alook.ai/agent.md")
   expect(prompt.textContent).toContain("permissions and limits")
-  expect(screen.getByText(/paste it into any agent/)).toBeInTheDocument()
+  expect(screen.getByText(/Copy this prompt into your AI agent/)).toBeInTheDocument()
   await user.click(screen.getByRole("button", { name: "Copy prompt" }))
   expect(copy).toHaveBeenCalledWith(prompt.textContent)
   expect(screen.getByRole("status")).toHaveTextContent("Prompt copied")

@@ -25,19 +25,19 @@ const SLIDES = [
     key: "memory",
     title: "Memory",
     tile: MemoryTile,
-    body: "Your agent has a built-in memory: it writes to memory.md, experiences, and a timeline. These survive a reset and load back on wake.",
+    body: "Your bot remembers your preferences and ongoing work across chats, even after a restart.",
   },
   {
     key: "workspace",
     title: "Local workspace",
     tile: WorkspaceTile,
-    body: "Each agent gets a private folder on your machine. Its files — and the runtime itself — stay local; nothing is uploaded.",
+    body: "Each bot gets its own private folder on your machine. Your files and AI agent stay local — nothing is uploaded automatically.",
   },
   {
     key: "nap",
     title: "Nap",
     tile: NapTile,
-    body: "With time and work, your agent piles up context from every turn. Tell it to \"nap\" to clear that short-term context and start fresh — it leaves a handoff note first.",
+    body: "Over long conversations, a bot's short-term context fills up. Tell it to \"nap\" anytime to start fresh — it leaves a handoff note first.",
   },
 ] as const
 
@@ -62,9 +62,9 @@ export function AgentHelpGallery({
       >
         <header className="flex items-start justify-between gap-3 px-5 pt-4 pb-3">
           <div className="flex min-w-0 flex-col gap-0.5">
-            <DialogTitle className="text-base font-medium">How your agent works</DialogTitle>
+            <DialogTitle className="text-base font-medium">How your bots work</DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground">
-              A few mechanics worth knowing about the agents you own.
+              Three things worth knowing about the bots you own.
             </DialogDescription>
           </div>
           <DialogClose

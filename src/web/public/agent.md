@@ -51,11 +51,13 @@ To inspect or manage an existing local connection, use its saved machine record:
 ```sh
 npx --yes @alook/daemon@latest daemon list
 npx --yes @alook/daemon@latest daemon status '<machine-id>'
+npx --yes @alook/daemon@latest daemon probe
+npx --yes @alook/daemon@latest daemon probe --backend '<backend-id>'
 npx --yes @alook/daemon@latest daemon stop '<machine-id>'
 npx --yes @alook/daemon@latest daemon start --id '<machine-id>'
 ```
 
-Run only the requested operation. Get the ID from `daemon list`; `start --id` restarts a saved connection. If the connection used a custom data directory, use that same directory. Stopping leaves the machine record in Alook. These commands use saved local machine credentials; an Automation code cannot replace them.
+Run only the requested operation. Get the ID from `daemon list`; `start --id` restarts a saved connection. `daemon probe` checks which local AI agents (`backends`) the connector can detect in the login shell environment (`--current-env` skips login shell loading) and reports each backend's `status`, `version`, or `error`. If the connection used a custom data directory, use that same directory. Stopping leaves the machine record in Alook. These commands use saved local machine credentials; an Automation code cannot replace them.
 
 ## 2. Set up Automation access
 
@@ -66,7 +68,7 @@ Create a code when you want an external agent or script to perform account actio
 1. Open [Alook](https://alook.ai/c) and sign in. On desktop, click the **User settings** gear beside your profile at the bottom-left. On a phone, return to the conversation list if the profile bar is hidden, then tap its gear.
 2. Select **Automation**, then **Create access code**.
 3. Enter a **Name** for the task. Choose **Expires in**: **1 hour**, **24 hours** (default), **7 days**, **30 days**, or **Never expires**.
-4. Under **Permissions**, select the actions needed for the task. Read starts enabled; Write starts disabled. Turn off unused Read permissions too. At least one permission is required.
+4. Under **Permissions**, select the actions needed for the task. **View only (Read)** starts enabled; **Take actions (Write)** starts disabled. Turn off unused Read permissions too. At least one permission is required.
 5. In **Advanced**, set limits for enabled permissions if needed. The default is 64 requests per hour. You can choose 1–64 per hour or 1–1,536 per day. Both use rolling windows; a daily limit also keeps a 64-request cap in the last hour.
 6. Click **Create access code**, then **Copy code**. Save it privately before **Done → I’ve saved it**. Configure it in the agent’s environment or a private file; do not paste the secret into the conversation.
 

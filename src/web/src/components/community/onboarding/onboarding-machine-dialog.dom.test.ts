@@ -117,17 +117,55 @@ describe("OnboardingMachineDialog", () => {
     expect(input.onConnected).not.toHaveBeenCalled()
     expect(view.getByText("Computer is connected")).toBeInTheDocument()
     expect(view.getByRole("heading", { name: "Codex isn’t ready", hidden: true })).toBeInTheDocument()
-    expect(view.getByTestId(tid.onboardingRuntimeUnavailable)).toHaveTextContent("run the connect command again")
+    expect(view.getByTestId(tid.onboardingRuntimeUnavailable)).toHaveTextContent("Couldn’t find Codex on this computer")
+    expect(view.getByRole("button", { name: "Copy fix prompt for your AI agent", hidden: true })).toBeInTheDocument()
     const support = view.getByTestId(tid.onboardingJoinSupport)
     expect(support).toHaveAccessibleName("Need Help")
-    expect(view.getByTestId(tid.onboardingRuntimeUnavailable)).toHaveTextContent(
-      availableRuntimes.find((runtime) => runtime.id === "codex")?.lastError || "We couldn’t find this AI agent on your computer yet.",
-    )
+    const expectedError = availableRuntimes.find((runtime) => runtime.id === "codex")?.lastError
+    if (expectedError) {
+      expect(view.queryByText(expectedError)).not.toBeInTheDocument()
+      const detailsButton = view.getByRole("button", { name: "Technical details", hidden: true })
+      expect(detailsButton).toHaveAttribute("aria-expanded", "false")
+      fireEvent.click(detailsButton)
+      expect(detailsButton).toHaveAttribute("aria-expanded", "true")
+      expect(view.getByText(expectedError)).toBeInTheDocument()
+    } else {
+      expect(view.queryByRole("button", { name: "Technical details", hidden: true })).not.toBeInTheDocument()
+    }
     expect(mockedSteps).not.toHaveBeenCalled()
     expect(mocks.apiFetch).not.toHaveBeenCalled()
     expect(view.queryByRole("button", { name: "Continue", hidden: true })).not.toBeInTheDocument()
     fireEvent.click(view.getByTestId(tid.onboardingChooseHarness))
     expect(input.onChooseAnotherHarness).toHaveBeenCalledOnce()
+  })
+
+  it("offers one-click switch to healthy alternative AI agents and copies fix prompt", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })
+    mocks.machines = [{
+      id: "machine-1",
+      hostname: "Work Mac",
+      status: "online",
+      availableRuntimes: [
+        { id: "codex", status: "unhealthy", lastError: "codex CLI missing" },
+        { id: "claude", status: "healthy" },
+      ],
+    }]
+    const onSwitchHarness = vi.fn()
+    const input = { ...props(), onSwitchHarness }
+    const view = render(React.createElement(OnboardingMachineDialog, input))
+
+    fireEvent.click(view.getByRole("button", { name: "Copy fix prompt for your AI agent", hidden: true }))
+    await act(async () => { await Promise.resolve() })
+    expect(writeText).toHaveBeenCalledOnce()
+    const copied = writeText.mock.calls[0]?.[0] as string
+    expect(copied).toContain("Help me fix Codex (codex) on Work Mac")
+    expect(copied).toContain("https://alook.ai/agent.md")
+    expect(copied).toContain("daemon probe --backend codex")
+    expect(copied).toContain("Reported error: codex CLI missing")
+
+    fireEvent.click(view.getByRole("button", { name: "Use Claude", hidden: true }))
+    expect(onSwitchHarness).toHaveBeenCalledExactlyOnceWith("claude")
   })
 
   it("advances once when an unavailable runtime becomes healthy", () => {

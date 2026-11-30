@@ -210,12 +210,12 @@ describe("CreateBotSheet — auto-select defaults", () => {
     reasoningDaemonVersionRenders.length = 0
   })
 
-  it("shows the optional chat action only in the sheet subheader and respects busy state", () => {
+  it("shows the optional delegate callout and respects busy state", () => {
     useMachinesMock.mockReturnValue({ machines: [] })
     const onAskBotToCreate = vi.fn()
     const view = render({ onAskBotToCreate })
-    const button = view.getByRole("button", { name: "Ask your bot to create more bots." })
-    expect(view.getByTestId("sheet-description").contains(button)).toBe(true)
+    expect(view.getByText("Prefer to delegate?")).toBeInTheDocument()
+    const button = view.getByRole("button", { name: "Ask your bot" })
     fireEvent.click(button)
     expect(onAskBotToCreate).toHaveBeenCalledOnce()
     view.rerender(React.createElement(CreateBotSheet, { open: true, onOpenChange: vi.fn(), onAskBotToCreate, askingBotToCreate: true }))
@@ -224,7 +224,7 @@ describe("CreateBotSheet — auto-select defaults", () => {
     fireEvent.click(button)
     expect(onAskBotToCreate).toHaveBeenCalledOnce()
     view.rerender(React.createElement(CreateBotSheet, { open: true, onOpenChange: vi.fn() }))
-    expect(view.queryByRole("button", { name: "Ask your bot to create more bots." })).toBeNull()
+    expect(view.queryByRole("button", { name: "Ask your bot" })).toBeNull()
   })
 
   it("uses the guide companion seed for a guided bot avatar", () => {

@@ -90,7 +90,7 @@ function Harness({
   initialView?: ScheduleViewMode
   bots?: readonly ScheduleActor[]
   boundMessage?: ScheduleBoundMessageState
-  onAskBot?: (botId: string) => void
+  onAskBot?: (botId: string, prompt?: string) => void
   onOpenBots?: () => void
 }) {
   const [view, setView] = useState<ScheduleViewMode>(initialView)
@@ -507,5 +507,33 @@ describe("ScheduleWorkspace", () => {
     const headings = Array.from(agenda.querySelectorAll("h2")).map((node) => node.textContent ?? "")
     expect(headings.length).toBeGreaterThan(0)
     expect(headings.every((title) => title.includes("2026"))).toBe(true)
+  })
+
+  it("offers Ask bot to update or cancel in the read-only detail sheet and passes a prefilled prompt", async () => {
+    const user = setupUser()
+    const onAskBot = vi.fn()
+    const view = render(<Harness initialView="agenda" onAskBot={onAskBot} />)
+
+    await user.click(view.getByTestId(tid.scheduleEvent("sch_1")))
+    const askBtn = view.getByRole("button", { name: "Ask Alli to update or cancel" })
+    await user.click(askBtn)
+
+    expect(onAskBot).toHaveBeenCalledOnce()
+    expect(onAskBot.mock.calls[0]?.[0]).toBe("bot_alli")
+    expect(onAskBot.mock.calls[0]?.[1]).toContain("Daily standup summary")
+  })
+
+  it("offers Ask bot to re-link chat when the bound source message is inaccessible", async () => {
+    const user = setupUser()
+    const onAskBot = vi.fn()
+    const view = render(<Harness initialView="agenda" onAskBot={onAskBot} />)
+
+    await user.click(view.getByTestId(tid.scheduleEvent("sch_2")))
+    const relinkBtn = view.getByRole("button", { name: "Ask Elwira to re-link chat" })
+    await user.click(relinkBtn)
+
+    expect(onAskBot).toHaveBeenCalledOnce()
+    expect(onAskBot.mock.calls[0]?.[0]).toBe("bot_elwira")
+    expect(onAskBot.mock.calls[0]?.[1]).toContain("Archived thread reminder")
   })
 })

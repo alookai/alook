@@ -95,28 +95,22 @@ describe("MachineRuntimes", () => {
     expect(inner[0].props.provider).toBe("future-cli")
   })
 
-  it("unhealthy runtimes render dimmed and wrapped in a Tooltip explaining unavailability", () => {
+  it("unhealthy runtimes render dimmed as an interactive Popover chip with fix guidance", () => {
     const tree = MachineRuntimes({
       runtimes: [
         { id: "codex-cli", status: "unhealthy" as const, lastError: "spawn_enoent" },
       ],
+      machineName: "Gus's MacBook",
     })
     const chips = collectChips(tree)
     const rendered = renderChip(chips[0])
-    // Wrapped in Tooltip since the unhealthy branch always has tooltip text.
     expect(isValidElement(rendered)).toBe(true)
-    const tooltipChildren = Children.toArray(rendered.props.children) as any[]
-    // Tooltip content mentions "Unavailable" and includes the lastError code.
-    const contentText = String(tooltipChildren[1].props.children)
-    expect(contentText).toMatch(/Unavailable/)
-    expect(contentText).toMatch(/spawn_enoent/)
-    // Trigger button carries opacity-40 (dim).
-    const triggerRender = tooltipChildren[0].props.render
-    expect(triggerRender.type).toBe(Badge)
-    expect(triggerRender.props.render.type).toBe("button")
-    expect(triggerRender.props.className as string).toContain("opacity-40")
-    // aria-label reflects unhealthy state, not a version.
-    expect(triggerRender.props["aria-label"]).toBe("Codex CLI unavailable")
+    expect(rendered.props.runtime).toEqual({
+      id: "codex-cli",
+      status: "unhealthy",
+      lastError: "spawn_enoent",
+    })
+    expect(rendered.props.machineName).toBe("Gus's MacBook")
   })
 
   it("renders healthy runtimes first and groups unhealthy ones into a disclosure in relative order", () => {
@@ -134,15 +128,16 @@ describe("MachineRuntimes", () => {
     expect(children[2].props.runtimes.map((r: { id: string }) => r.id)).toEqual(["codex-cli", "pi"])
   })
 
-  it("unhealthy without lastError falls back to a generic 'Unavailable — check connector logs' tooltip", () => {
+  it("passes undefined lastError through to the unhealthy chip popover", () => {
     const tree = MachineRuntimes({
       runtimes: [{ id: "codex-cli", status: "unhealthy" as const }],
     })
     const chips = collectChips(tree)
     const rendered = renderChip(chips[0])
-    const tooltipChildren = Children.toArray(rendered.props.children) as any[]
-    expect(String(tooltipChildren[1].props.children)).toBe(
-      "Unavailable — check connector logs"
-    )
+    expect(isValidElement(rendered)).toBe(true)
+    expect(rendered.props.runtime).toEqual({
+      id: "codex-cli",
+      status: "unhealthy",
+    })
   })
 })

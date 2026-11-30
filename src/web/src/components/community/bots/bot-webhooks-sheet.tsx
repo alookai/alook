@@ -1114,6 +1114,11 @@ function TriggerForm({
   const [allowedSendersText, setAllowedSendersText] = useAtom(
     useCreateAtom(initialAllowedSendersText),
   )
+  const [setupStepsOpen, setSetupStepsOpen] = useAtom(useCreateAtom(false))
+  const [feishuSecurityOpen, setFeishuSecurityOpen] = useAtom(useCreateAtom(false))
+  const [allowedSendersOpen, setAllowedSendersOpen] = useAtom(
+    useCreateAtom(Boolean(initialAllowedSendersText.trim())),
+  )
   const [requireMentionInGroups, setRequireMentionInGroups] = useAtom(
     useCreateAtom(initialRequireMentionInGroups),
   )
@@ -1377,14 +1382,26 @@ function TriggerForm({
               disabled={pending}
             />
           </div>
-          <details className="text-xs text-muted-foreground">
-            <summary className="cursor-pointer font-medium text-foreground">
+          <div className="flex flex-col gap-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-expanded={setupStepsOpen}
+              onClick={() => setSetupStepsOpen((open) => !open)}
+              className="-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7"
+            >
+              <ChevronDown
+                aria-hidden
+                className={cn(
+                  "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                  setupStepsOpen ? "rotate-0" : "-rotate-90",
+                )}
+              />
               How to get a Telegram Bot Token
-            </summary>
-            <div className="pt-2">
-              <SetupStepsList label="Telegram" steps={meta.setupSteps} />
-            </div>
-          </details>
+            </Button>
+            {setupStepsOpen ? <SetupStepsList label="Telegram" steps={meta.setupSteps} /> : null}
+          </div>
         </div>
       ) : provider === "feishu" ? (
         <div className="space-y-4">
@@ -1423,49 +1440,87 @@ function TriggerForm({
               disabled={pending}
             />
           </div>
-          <details className="space-y-3 text-xs text-muted-foreground">
-            <summary className="cursor-pointer font-medium text-foreground">
-              Event verification & encryption (optional)
-            </summary>
-            <div className="space-y-3 pt-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="bot-im-feishu-verify" className="text-xs">
-                  Verification Token
-                </Label>
-                <Input
-                  id="bot-im-feishu-verify"
-                  data-testid={tid.botImFeishuVerificationTokenInput}
-                  type="password"
-                  className={`${control} font-mono text-xs`}
-                  value={feishuVerificationToken}
-                  onChange={(event) => setFeishuVerificationToken(event.target.value)}
-                  placeholder="Optional Verification Token"
-                  autoComplete="new-password"
-                  disabled={pending}
-                />
+          <div className="flex flex-col gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-expanded={feishuSecurityOpen}
+              onClick={() => setFeishuSecurityOpen((open) => !open)}
+              className="-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7"
+            >
+              <ChevronDown
+                aria-hidden
+                className={cn(
+                  "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                  feishuSecurityOpen ? "rotate-0" : "-rotate-90",
+                )}
+              />
+              Event verification &amp; encryption (optional)
+            </Button>
+            {feishuSecurityOpen ? (
+              <div className="space-y-3 pt-1">
+                <div className="space-y-1.5">
+                  <Label htmlFor="bot-im-feishu-verify" className="text-xs">
+                    Verification Token
+                  </Label>
+                  <Input
+                    id="bot-im-feishu-verify"
+                    data-testid={tid.botImFeishuVerificationTokenInput}
+                    type="password"
+                    className={`${control} font-mono text-xs`}
+                    value={feishuVerificationToken}
+                    onChange={(event) => setFeishuVerificationToken(event.target.value)}
+                    placeholder="Optional Verification Token"
+                    autoComplete="new-password"
+                    disabled={pending}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="bot-im-feishu-encrypt" className="text-xs">
+                    Encrypt Key
+                  </Label>
+                  <Input
+                    id="bot-im-feishu-encrypt"
+                    data-testid={tid.botImFeishuEncryptKeyInput}
+                    type="password"
+                    className={`${control} font-mono text-xs`}
+                    value={feishuEncryptKey}
+                    onChange={(event) => setFeishuEncryptKey(event.target.value)}
+                    placeholder="Optional Encrypt Key"
+                    autoComplete="new-password"
+                    disabled={pending}
+                  />
+                </div>
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="bot-im-feishu-encrypt" className="text-xs">
-                  Encrypt Key
-                </Label>
-                <Input
-                  id="bot-im-feishu-encrypt"
-                  data-testid={tid.botImFeishuEncryptKeyInput}
-                  type="password"
-                  className={`${control} font-mono text-xs`}
-                  value={feishuEncryptKey}
-                  onChange={(event) => setFeishuEncryptKey(event.target.value)}
-                  placeholder="Optional Encrypt Key"
-                  autoComplete="new-password"
-                  disabled={pending}
-                />
+            ) : null}
+          </div>
+          {!webhook ? (
+            <div className="space-y-2">
+              <p className="text-xs leading-5 text-muted-foreground">
+                Next: Alook creates an Event Callback URL for you to paste into Feishu Open Platform.
+              </p>
+              <div className="flex flex-col gap-1.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-expanded={setupStepsOpen}
+                  onClick={() => setSetupStepsOpen((open) => !open)}
+                  className="-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7"
+                >
+                  <ChevronDown
+                    aria-hidden
+                    className={cn(
+                      "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                      setupStepsOpen ? "rotate-0" : "-rotate-90",
+                    )}
+                  />
+                  How to get a Feishu App ID &amp; Secret
+                </Button>
+                {setupStepsOpen ? <SetupStepsList label={meta.label} steps={meta.setupSteps} /> : null}
               </div>
             </div>
-          </details>
-          {!webhook ? (
-            <p className="text-xs leading-5 text-muted-foreground">
-              Next: Alook creates an Event Callback URL for you to paste into Feishu Open Platform.
-            </p>
           ) : (
             <SetupStepsList label={meta.label} steps={meta.setupSteps} />
           )}
@@ -1518,9 +1573,31 @@ function TriggerForm({
             />
           </div>
           {!webhook ? (
-            <p className="text-xs leading-5 text-muted-foreground">
-              Next: Alook creates an Event Request URL to paste into Slack Event Subscriptions.
-            </p>
+            <div className="space-y-2">
+              <p className="text-xs leading-5 text-muted-foreground">
+                Next: Alook creates an Event Request URL to paste into Slack Event Subscriptions.
+              </p>
+              <div className="flex flex-col gap-1.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-expanded={setupStepsOpen}
+                  onClick={() => setSetupStepsOpen((open) => !open)}
+                  className="-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7"
+                >
+                  <ChevronDown
+                    aria-hidden
+                    className={cn(
+                      "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                      setupStepsOpen ? "rotate-0" : "-rotate-90",
+                    )}
+                  />
+                  How to get a Slack Signing Secret &amp; Bot Token
+                </Button>
+                {setupStepsOpen ? <SetupStepsList label="Slack" steps={meta.setupSteps} /> : null}
+              </div>
+            </div>
           ) : (
             <SetupStepsList label="Slack" steps={meta.setupSteps} />
           )}
@@ -1637,23 +1714,44 @@ function TriggerForm({
               })}
             </RadioGroup>
             {accessPolicy === "allowlist" ? (
-              <div className="space-y-1.5 pt-1">
-                <Label htmlFor="bot-im-allowed-senders" className="text-xs text-muted-foreground">
-                  Allowed sender IDs (optional)
-                </Label>
-                <Textarea
-                  id="bot-im-allowed-senders"
-                  data-testid={tid.botImAllowedSendersInput}
-                  rows={2}
-                  value={allowedSendersText}
-                  onChange={(event) => setAllowedSendersText(event.target.value)}
-                  placeholder="One sender ID per line, or leave empty"
-                  disabled={pending}
-                  className="font-mono text-xs"
-                />
-                <p className="text-xs leading-5 text-muted-foreground">
-                  Leave empty to verify yourself with a 6-digit code in the next step.
-                </p>
+              <div className="flex flex-col gap-1.5 pt-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-expanded={allowedSendersOpen}
+                  onClick={() => setAllowedSendersOpen((open) => !open)}
+                  className="-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7"
+                >
+                  <ChevronDown
+                    aria-hidden
+                    className={cn(
+                      "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                      allowedSendersOpen ? "rotate-0" : "-rotate-90",
+                    )}
+                  />
+                  Pre-approve sender IDs (optional)
+                </Button>
+                {allowedSendersOpen ? (
+                  <div className="space-y-1.5 pt-1">
+                    <Label htmlFor="bot-im-allowed-senders" className="text-xs text-muted-foreground">
+                      Allowed sender IDs
+                    </Label>
+                    <Textarea
+                      id="bot-im-allowed-senders"
+                      data-testid={tid.botImAllowedSendersInput}
+                      rows={2}
+                      value={allowedSendersText}
+                      onChange={(event) => setAllowedSendersText(event.target.value)}
+                      placeholder="One sender ID per line, or leave empty"
+                      disabled={pending}
+                      className="font-mono text-xs"
+                    />
+                    <p className="text-xs leading-5 text-muted-foreground">
+                      Leave empty to verify yourself with a 6-digit code in the next step.
+                    </p>
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </div>

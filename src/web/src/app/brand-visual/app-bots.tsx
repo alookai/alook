@@ -463,7 +463,7 @@ function SheetLaunchers() {
           ))}
         </div>
       </Pad></Specimen>
-      {createMounted ? <CreateBotSheet open={createOpen} onOpenChange={setCreateOpen} avatarSeed="Pixel" onCreated={() => setCreateOpen(false)} /> : null}
+      {createMounted ? <CreateBotSheet open={createOpen} onOpenChange={setCreateOpen} avatarSeed="Pixel" onCreated={() => setCreateOpen(false)} onAskBotToCreate={() => {}} /> : null}
       {editMounted ? <EditBotSheet bot={BOT} open={editOpen} onOpenChange={setEditOpen} /> : null}
       {activityMounted ? <BotActivityModal bot={BOT} open={activityOpen} onOpenChange={setActivityOpen} onOpenChangeComplete={() => {}} /> : null}
       {membersMounted ? <BotMembershipsSheet bot={{ id: BOT.id, name: BOT.name, image: BOT.image }} open={membersOpen} onOpenChange={setMembersOpen} /> : null}

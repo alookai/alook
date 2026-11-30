@@ -12,7 +12,7 @@ import { writeCommunityProfilePatches } from "@/lib/community/profile-seed"
 import { communityKeys } from "@/lib/query-keys"
 import { usePathname } from "next/navigation"
 
-import { finishCommunityOnboardingAgentSetup, switchCommunityOnboardingSetup, advanceCommunityOnboarding, completeCommunityOnboarding, recoverCommunityOnboardingHarness, skipCommunityOnboarding, useCommunityOnboarding, readCommunityOnboardingState, updateCommunityOnboardingInitialization } from "@/lib/community-onboarding"
+import { finishCommunityOnboardingAgentSetup, switchCommunityOnboardingHarness, switchCommunityOnboardingSetup, advanceCommunityOnboarding, completeCommunityOnboarding, recoverCommunityOnboardingHarness, skipCommunityOnboarding, useCommunityOnboarding, readCommunityOnboardingState, updateCommunityOnboardingInitialization } from "@/lib/community-onboarding"
 
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -207,6 +207,10 @@ function CommunityOnboardingSteps() {
           setHarness("")
           recoverCommunityOnboardingHarness(communityRuntime)
         }}
+        onSwitchHarness={(nextHarness) => {
+          setHarness(nextHarness)
+          switchCommunityOnboardingHarness(communityRuntime, nextHarness)
+        }}
         onManageMachines={() => {
           skipCommunityOnboarding(communityRuntime)
         }}
@@ -215,7 +219,7 @@ function CommunityOnboardingSteps() {
   }
 
   if (state.stage === "model") {
-    return <OnboardingModelDialog onExit={() => skipCommunityOnboarding(communityRuntime)} runtime={selectedRuntime ?? { id: state.harness! }} model={model} onModelChange={setModel} onContinue={() => advanceCommunityOnboarding(communityRuntime, "model", "identity", { model })} />
+    return <OnboardingModelDialog machineId={state.machineId} onExit={() => skipCommunityOnboarding(communityRuntime)} runtime={selectedRuntime ?? { id: state.harness! }} model={model} onModelChange={setModel} onContinue={() => advanceCommunityOnboarding(communityRuntime, "model", "identity", { model })} />
   }
 
   if (state.stage === "identity") {
