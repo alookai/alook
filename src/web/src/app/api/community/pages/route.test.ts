@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from "next/server"
 const mocks = vi.hoisted(() => ({
   env: { DB: {}, ALOOK_PAGE_ORIGIN: "https://pages.example.invalid", ALOOK_PAGE_SERVICE_KEY: "a-private-test-key-that-is-long-enough" },
   userId: "reader" as string | null,
-  read: vi.fn(), register: vi.fn(), consume: vi.fn(), access: vi.fn(), communication: vi.fn(), user: vi.fn(), rate: vi.fn(),
+  read: vi.fn(), own: vi.fn(), register: vi.fn(), consume: vi.fn(), access: vi.fn(), communication: vi.fn(), user: vi.fn(), rate: vi.fn(),
 }))
 vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: async () => ({ env: mocks.env }) }))
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({}) }))
@@ -18,10 +18,13 @@ vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
   return { ...actual, queries: { ...actual.queries,
     communityPage: {
+      ...actual.queries.communityPage,
       getReadablePage: (...args: unknown[]) => mocks.read(...args),
+      getOwnedPage: (...args: unknown[]) => mocks.own(...args),
       createPageViewerTicket: (...args: unknown[]) => mocks.register(...args),
       consumePageViewerTicket: (...args: unknown[]) => mocks.consume(...args),
       getReadableResource: (...args: unknown[]) => mocks.access(...args),
+      getPageAccessContext: undefined,
       listReadablePageChannels: async () => [{ channelId: "channel" }],
     },
     user: { getUserPublic: (...args: unknown[]) => mocks.user(...args) },
@@ -32,7 +35,7 @@ import { POST as viewer } from "./[id]/viewer-token/route"
 import { POST as exchange } from "./viewer-exchange/route"
 import { POST as access } from "./access/route"
 
-const page = { id: "page", artifactId: "art_page", messageId: "source", sourceBotId: "bot", botId: "bot", channelId: "channel", channelType: "text", createdAt: "now" }
+const page = { id: "page", artifactId: "art_page", messageId: "source", ownerUserId: "owner", sourceBotId: "bot", botId: "bot", channelId: "channel", channelType: "text", createdAt: "now" }
 const route = { params: Promise.resolve({ id: "page" }) }
 function request(body: unknown = {}, credential?: string) {
   return new NextRequest("https://alook.invalid/api/community/pages/page", {
@@ -46,8 +49,9 @@ beforeEach(() => {
   mocks.env.ALOOK_PAGE_SERVICE_KEY = "a-private-test-key-that-is-long-enough"
   mocks.userId = "reader"
   mocks.read.mockResolvedValue(page)
+  mocks.own.mockResolvedValue(null)
   mocks.register.mockResolvedValue(undefined)
-  mocks.consume.mockResolvedValue({ page, userId: "reader" })
+  mocks.consume.mockResolvedValue({ kind: "user", page, userId: "reader", subject: "reader", name: "A person" })
   mocks.access.mockResolvedValue(page)
   mocks.communication.mockResolvedValue({ ok: true })
   mocks.user.mockResolvedValue({ id: "reader", name: "A person", discriminator: "1234" })
@@ -96,8 +100,12 @@ describe("Page viewer authentication", () => {
     expect(mocks.consume).not.toHaveBeenCalled()
     const response = await exchange(request(body, mocks.env.ALOOK_PAGE_SERVICE_KEY))
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ subject: "reader", name: "A person", pageId: "page", artifactId: "art_page", sourceMessageId: "source" })
+    expect(await response.json()).toEqual({ subject: "reader", name: "A person", pageId: "page", artifactId: "art_page" })
     expect(mocks.consume).toHaveBeenCalledWith({}, expect.stringMatching(/^[0-9a-f]{64}$/), body.origin, expect.any(String))
+    mocks.consume.mockResolvedValueOnce({ kind: "public", page, subject: "public:0123456789abcdef01234567", name: "Guest" })
+    const pubResponse = await exchange(request(body, mocks.env.ALOOK_PAGE_SERVICE_KEY))
+    expect(pubResponse.status).toBe(200)
+    expect(await pubResponse.json()).toEqual({ subject: "public:0123456789abcdef01234567", name: "Guest", pageId: "page", artifactId: "art_page" })
     mocks.consume.mockResolvedValue(null)
     expect((await exchange(request(body, mocks.env.ALOOK_PAGE_SERVICE_KEY))).status).toBe(404)
   })

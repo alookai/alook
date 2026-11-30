@@ -36,7 +36,7 @@ function fixture() {
     ALOOK_WEB: { fetch: async (req) => {
       calls.push(["exchange", req]);
       assert.equal(req.headers.get("authorization"), `Bearer ${serviceKey}`);
-      return Response.json({ subject: "reader", name: "A person", pageId: "page", artifactId: id, sourceMessageId: "entry-a" });
+      return Response.json({ subject: "reader", name: "A person", pageId: "page", artifactId: id });
     } },
   };
   const deps = { site, startSession: async (user) => { calls.push(["session", user.id]); return "oa_session=opaque; HttpOnly; Path=/; SameSite=Lax"; } };
@@ -166,7 +166,7 @@ test("session timings attribute a delayed exchange, overlap catalog readiness, a
   }));
   assert.equal(response.status, 200);
   assert.equal(overlapped, true);
-  assert.deepEqual(await response.json(), { ok: true, sourceMessageId: "entry-a" });
+  assert.deepEqual(await response.json(), { ok: true });
   assert.equal(response.headers.get("set-cookie"), "oa_session=opaque; HttpOnly; Path=/; SameSite=Lax");
   assert.equal(response.headers.get("cache-control"), "private, no-store");
   const header = response.headers.get("server-timing");
@@ -274,22 +274,43 @@ test("content-origin editor responses extend frame-ancestors only when already a
   assert.equal(untouched.headers.get("content-security-policy"), "default-src 'none'; frame-ancestors 'none'");
 });
 
-test("whole-resource deletion requires the creator and retains a failed destruction for retry", async () => {
+test("invalidation requires service credential, clears access cache, and refreshes the room", async () => {
+  const f = fixture();
+  let refreshed = 0;
+  f.site.room = (targetId) => ({
+    refresh: async () => { refreshed++; f.calls.push(["refresh", targetId]); },
+  });
+  const req = (credential = serviceKey) => new Request(`${app}/alook/invalidate/${id}`, {
+    method: "POST", headers: { authorization: `Bearer ${credential}` },
+  });
+  assert.equal((await f.run(req("wrong"))).status, 401);
+  assert.equal(refreshed, 0);
+  const res = await f.run(req());
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { invalidated: true });
+  assert.ok(f.calls.some(([kind, targetId]) => kind === "invalidate" && targetId === id));
+  assert.equal(refreshed, 1);
+});
+
+test("whole-resource deletion accepts owner or legacy creator subject and retains a failed destruction for retry", async () => {
   const f = fixture();
   f.artifacts.set(id, { id, ownerUser: alookUserId("creator"), trashedAt: null });
   f.deps.purgeArtifact = async (_catalog, remove, input) => { await remove(input.id); f.artifacts.delete(input.id); };
-  const req = (subject, credential = serviceKey) => new Request(`${app}/alook/resources/${id}`, { method: "DELETE", headers: { authorization: `Bearer ${credential}`, "x-alook-subject": subject } });
+  const req = (subject, credential = serviceKey, legacySubject) => new Request(`${app}/alook/resources/${id}`, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${credential}`, "x-alook-subject": subject, ...(legacySubject ? { "x-alook-legacy-subject": legacySubject } : {}) },
+  });
   assert.equal((await f.run(req("creator", "wrong"))).status, 401);
   assert.equal((await f.run(req("reader"))).status, 404);
   const remove = f.site.removeArtifact;
   f.site.removeArtifact = async () => { throw new Error("storage unavailable"); };
-  assert.equal((await f.run(req("creator"))).status, 503);
+  assert.equal((await f.run(req("owner", serviceKey, "creator"))).status, 503);
   assert.equal(f.artifacts.get(id).trashedAt, "now");
   f.site.removeArtifact = remove;
-  assert.equal((await f.run(req("creator"))).status, 200);
+  assert.equal((await f.run(req("owner", serviceKey, "creator"))).status, 200);
   assert.equal(f.artifacts.has(id), false);
   assert.ok(f.calls.some(([kind, targetId]) => kind === "invalidate" && targetId === id));
-  assert.equal((await f.run(req("creator"))).status, 200);
+  assert.equal((await f.run(req("owner", serviceKey, "creator"))).status, 200);
 });
 
 test("filterAlookActions strips cloud-unsupported actions and arguments without mutating upstream schemas", () => {
@@ -332,12 +353,13 @@ test("filterAlookActions strips cloud-unsupported actions and arguments without 
 
   const sheetsActions = [
     ...serverActions,
-    { name: "read", title: "Read", effect: "read", schema: { type: "object", properties: {} } },
+    { name: "read", title: "A read of the workbook: readSheets (the default), readCells; or showGuide, a walkthrough for the owner's open page", effect: "read", schema: { type: "object", properties: {} } },
     { name: "widget", title: "Widget", effect: "write", schema: { type: "object", properties: { verb: { type: "string" }, code: { type: "string" }, codeFile: { type: "string" } }, required: ["verb"] } },
     { name: "export", title: "Export", effect: "write", schema: { type: "object", properties: { file: { type: "string" }, csv: { type: "boolean" }, sheet: { type: "string" } } } },
   ];
   const filteredSheets = filterAlookActions("sheets", sheetsActions);
   assert.deepEqual(filteredSheets.map(a => a.name), ["check", "read", "widget", "export"]);
+  assert.equal(filteredSheets.find(a => a.name === "read").title.includes("showGuide"), false);
   assert.equal("codeFile" in filteredSheets.find(a => a.name === "widget").schema.properties, false);
   assert.equal("file" in filteredSheets.find(a => a.name === "export").schema.properties, false);
   assert.equal("csv" in filteredSheets.find(a => a.name === "export").schema.properties, true);
@@ -392,6 +414,8 @@ test("operate endpoint filters actions and rejects cloud-unsupported action call
   assert.equal(okRes.status, 200);
   assert.deepEqual(roomCalls, [["export", { format: "markdown" }]]);
 
+  assert.ok(validateAlookActionCall("sheets", "read", { payload: { kind: "showGuide", guide: { stops: [] } } }));
+  assert.equal(validateAlookActionCall("sheets", "read", { payload: { kind: "readSheets" } }), null);
   assert.ok(validateAlookActionCall("sheets", "export", { file: "/tmp/a.xlsx" }));
   assert.ok(validateAlookActionCall("sheets", "widget", { verb: "create", codeFile: "/tmp/w.js" }));
   assert.equal(validateAlookActionCall("sheets", "export", { csv: true }), null);

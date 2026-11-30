@@ -33,6 +33,12 @@ function sanitizeDocsExport(action) {
 }
 
 function sanitizeSheetsAction(action) {
+  if (action.name === "read") {
+    return {
+      ...action,
+      title: "A read of the workbook: readSheets (the default), readCells, readCellFormats, readConditionalFormats, readCharts, readInteractive",
+    };
+  }
   if (action.name === "export") {
     return {
       ...action,
@@ -80,6 +86,7 @@ export function validateAlookActionCall(type, name, args) {
     }
   }
   if (type === "sheets" && args && typeof args === "object") {
+    if (name === "read" && args.payload && typeof args.payload === "object" && args.payload.kind === "showGuide") return 'Read kind "showGuide" is not supported on Alook Page';
     if (name === "export" && args.file !== undefined) return 'Export argument "file" is not supported on Alook Page';
     if (name === "widget" && args.codeFile !== undefined) return 'Widget argument "codeFile" is not supported on Alook Page';
   }

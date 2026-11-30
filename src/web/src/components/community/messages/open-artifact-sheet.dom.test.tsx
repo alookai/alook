@@ -329,4 +329,82 @@ describe("OpenArtifactSheet", () => {
       signal: expect.any(AbortSignal),
     })
   })
+
+  it("shows Share popover only for the page owner, toggles public link on/off, and never shows the public badge", async () => {
+    const fetchSpy = vi.spyOn(apiClient, "apiFetch")
+    fetchSpy.mockResolvedValueOnce({
+      embedUrl: "https://oa.alook.ai/a/pg_launch",
+      allowedOrigins: ["https://oa.alook.ai"],
+      expiresAt: "2026-11-27T13:00:00Z",
+      canManageShare: true,
+    })
+    fetchSpy.mockResolvedValueOnce({
+      canManage: true,
+      publicAccess: false,
+      shareUrl: null,
+    })
+    fetchSpy.mockResolvedValueOnce({
+      canManage: true,
+      publicAccess: true,
+      shareUrl: "https://alook.ai/p/share-token-123",
+    })
+    fetchSpy.mockResolvedValueOnce({
+      canManage: true,
+      publicAccess: false,
+      shareUrl: null,
+    })
+
+    renderCommunity(
+      <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />,
+    )
+
+    const shareTrigger = await waitFor(() => screen.getByTestId(tid.openArtifactShareTrigger))
+    expect(screen.queryByTestId(tid.publicPageBadge)).toBeNull()
+
+    fireEvent.click(shareTrigger)
+    const toggle = await waitFor(() => screen.getByTestId(tid.openArtifactShareSwitch))
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith("/api/community/pages/pg_launch/share", {
+        method: "GET",
+        signal: expect.any(AbortSignal),
+      })
+    })
+    expect(screen.queryByTestId(tid.openArtifactShareUrl)).toBeNull()
+
+    fireEvent.click(toggle)
+    const linkBox = await waitFor(() => screen.getByTestId(tid.openArtifactShareUrl))
+    expect(linkBox.textContent).toBe("https://alook.ai/p/share-token-123")
+    expect(fetchSpy).toHaveBeenCalledWith("/api/community/pages/pg_launch/share", {
+      method: "PATCH",
+      body: JSON.stringify({ publicAccess: true }),
+      signal: undefined,
+    })
+
+    fireEvent.click(toggle)
+    await waitFor(() => {
+      expect(screen.queryByTestId(tid.openArtifactShareUrl)).toBeNull()
+    })
+    expect(fetchSpy).toHaveBeenLastCalledWith("/api/community/pages/pg_launch/share", {
+      method: "PATCH",
+      body: JSON.stringify({ publicAccess: false }),
+      signal: undefined,
+    })
+  })
+
+  it("hides Share trigger when viewer is not the page owner", async () => {
+    vi.spyOn(apiClient, "apiFetch").mockResolvedValueOnce({
+      embedUrl: "https://oa.alook.ai/a/pg_launch",
+      allowedOrigins: ["https://oa.alook.ai"],
+      expiresAt: "2026-11-27T13:00:00Z",
+      canManageShare: false,
+    })
+
+    renderCommunity(
+      <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />,
+    )
+
+    await waitFor(() => screen.getByTestId(tid.openArtifactFrame))
+    expect(screen.queryByTestId(tid.openArtifactShareTrigger)).toBeNull()
+    expect(screen.queryByTestId(tid.publicPageBadge)).toBeNull()
+  })
 })
