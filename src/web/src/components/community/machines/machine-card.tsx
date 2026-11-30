@@ -1,8 +1,8 @@
 "use client"
 
 import { PresenceStatus } from "../presence-status"
-import { useMemo, type ReactNode } from "react"
-import { Monitor, MoreVertical } from "@/components/icons/lucide";
+import { useMemo, useState, type ReactNode } from "react"
+import { Check, Copy, Monitor, MoreVertical } from "@/components/icons/lucide";
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import { isPresenceOnline } from "@alook/shared"
 import { Card } from "@/components/ui/card"
@@ -14,8 +14,11 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu"
+import { toast } from "sonner"
 import { timeAgo } from "@/lib/time"
 import { machineName } from "@/lib/community/machine-name"
+import { runtimeLabel } from "@/lib/community/runtime-label"
+import { buildRuntimeFixPrompt } from "@/lib/community/fix-prompt"
 import { tid } from "@/lib/community/testids"
 import { MachineRuntimes } from "./machine-runtimes"
 
@@ -48,12 +51,32 @@ export function MachineCard({
   onRefresh?: () => void
   refreshing?: boolean
 }) {
+  const [copiedFixPrompt, setCopiedFixPrompt] = useState(false)
   const isOnline = isPresenceOnline(machine.status)
   const lastSeenLabel = useMemo(
     () => machine.lastSeenAt === undefined ? "Checking last seen…" : machine.lastSeenAt ? `Last seen · ${timeAgo(machine.lastSeenAt)}` : "Not connected yet",
     [machine.lastSeenAt]
   )
   const platformLabel = formatMachinePlatform(machine.platform, machine.arch)
+  const displayName = machineName(machine)
+  const copyLastRuntimeErrorPrompt = async () => {
+    const requested = machine.lastRuntimeError?.requested?.trim() || null
+    const prompt = buildRuntimeFixPrompt({
+      runtimeLabel: requested ? runtimeLabel(requested) : "your AI agent",
+      runtimeId: requested,
+      machineName: displayName,
+      error: machine.lastRuntimeError
+        ? `Needed ${requested ?? "an AI agent"}, found: ${machine.lastRuntimeError.available.length > 0 ? machine.lastRuntimeError.available.join(", ") : "none"}`
+        : null,
+    })
+    try {
+      await navigator.clipboard.writeText(prompt)
+      setCopiedFixPrompt(true)
+      toast.success("Fix prompt copied")
+    } catch {
+      toast.error("Copy failed")
+    }
+  }
   return (
     <MachineCardFrame>
       <div className="flex items-start justify-between gap-3">
@@ -81,16 +104,28 @@ export function MachineCard({
                 </TooltipContent>
               </Tooltip>
             </span>
-            <MachineRuntimes runtimes={machine.availableRuntimes} />
+            <MachineRuntimes runtimes={machine.availableRuntimes} machineName={displayName} />
             {machine.lastRuntimeError && (
-              <div className="mt-2 rounded-md border border-destructive/20 bg-destructive/5 p-2 text-xs text-destructive">
-                <span className="font-medium">AI agent not ready</span>
-                <span className="ml-1 text-destructive/80">
-                  — needed {machine.lastRuntimeError.requested || "an AI agent"}, found:{" "}
-                  {machine.lastRuntimeError.available.length > 0
-                    ? machine.lastRuntimeError.available.join(", ")
-                    : "none"}
-                </span>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/20 bg-destructive/5 p-2 text-xs text-destructive">
+                <div className="min-w-0 flex-1">
+                  <span className="font-medium">AI agent not ready</span>
+                  <span className="ml-1 text-destructive/80">
+                    — needed {machine.lastRuntimeError.requested || "an AI agent"}, found:{" "}
+                    {machine.lastRuntimeError.available.length > 0
+                      ? machine.lastRuntimeError.available.join(", ")
+                      : "none"}
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-11 shrink-0 gap-1.5 border-destructive/30 bg-background/80 text-xs text-foreground hover:bg-background sm:h-7"
+                  onClick={() => void copyLastRuntimeErrorPrompt()}
+                >
+                  {copiedFixPrompt ? <Check className="size-3" aria-hidden /> : <Copy className="size-3" aria-hidden />}
+                  {copiedFixPrompt ? "Copied" : "Copy fix prompt"}
+                </Button>
               </div>
             )}
           </div>

@@ -766,4 +766,35 @@ describe("BotWebhooksSheet", () => {
     )
     expect(view.getByText("Could not load triggers.")).toBeInTheDocument()
   })
+
+  it("shows collapsible Feishu and Slack setup steps and folds empty sender allowlist by default", () => {
+    mocks.webhooks = []
+    const view = render(
+      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
+    )
+
+    fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
+    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("feishu")))
+
+    const feishuSteps = view.getByRole("button", { name: "How to get a Feishu App ID & Secret" })
+    expect(feishuSteps).toHaveAttribute("aria-expanded", "false")
+    fireEvent.click(feishuSteps)
+    expect(feishuSteps).toHaveAttribute("aria-expanded", "true")
+    expect(view.getByText("Connect in Feishu / Lark")).toBeInTheDocument()
+
+    const preapproveToggle = view.getByRole("button", { name: "Pre-approve sender IDs (optional)" })
+    expect(preapproveToggle).toHaveAttribute("aria-expanded", "false")
+    expect(view.queryByLabelText("Allowed sender IDs")).not.toBeInTheDocument()
+    fireEvent.click(preapproveToggle)
+    expect(preapproveToggle).toHaveAttribute("aria-expanded", "true")
+    expect(view.getByLabelText("Allowed sender IDs")).toBeInTheDocument()
+
+    fireEvent.click(view.getByRole("button", { name: "Choose another source" }))
+    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("slack")))
+    const slackSteps = view.getByRole("button", { name: "How to get a Slack Signing Secret & Bot Token" })
+    expect(slackSteps).toHaveAttribute("aria-expanded", "false")
+    fireEvent.click(slackSteps)
+    expect(slackSteps).toHaveAttribute("aria-expanded", "true")
+    expect(view.getByText("Connect in Slack")).toBeInTheDocument()
+  })
 })

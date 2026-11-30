@@ -296,8 +296,14 @@ describe("PairMachineSheet desktop daemon integration", () => {
     expect(renderer.getByTestId(tid.machinePairCopy)).toBeInTheDocument()
   })
 
-  it("never invokes native commands in a normal browser", async () => {
+  it("defaults to With AI agent in a normal browser, copies prompt, and exposes Manual setup with terminal help", async () => {
     mocks.isTauri.mockReturnValue(false)
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    })
+
     const renderer = render(React.createElement(PairMachineSheet, {
       open: true,
       onOpenChange: vi.fn(),
@@ -307,9 +313,29 @@ describe("PairMachineSheet desktop daemon integration", () => {
     }))
 
     expect(mocks.invoke).not.toHaveBeenCalled()
+    expect(renderer.queryAllByTestId(tid.machinePairDesktopConnect)).toHaveLength(0)
+
+    const promptBox = await renderer.findByRole("textbox", { name: "Prompt for your AI agent" })
+    expect(promptBox.textContent).toContain("cmt_browser_token")
+    expect(promptBox.textContent).toContain("https://alook.ai/agent.md")
+
+    fireEvent.click(renderer.getByRole("button", { name: "Copy prompt" }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledOnce())
+    const copiedPrompt = writeText.mock.calls[0]?.[0] as string
+    expect(copiedPrompt).toContain("npx --yes @alook/daemon@latest daemon start --machine-key cmt_browser_token")
+    expect(copiedPrompt).toContain("Alook agent guide: https://alook.ai/agent.md")
+    expect(mocks.toastSuccess).toHaveBeenCalledWith("Prompt copied")
+
+    fireEvent.click(renderer.getByRole("tab", { name: "Manual setup" }))
     expect(await renderer.findByTestId(tid.machinePairCommand)).toBeInTheDocument()
     expect(renderer.getByTestId(tid.machinePairCopy)).toBeInTheDocument()
-    expect(renderer.queryAllByTestId(tid.machinePairDesktopConnect)).toHaveLength(0)
+
+    const terminalHelpToggle = renderer.getByRole("button", { name: "How do I open Terminal?" })
+    expect(terminalHelpToggle).toHaveAttribute("aria-expanded", "false")
+    fireEvent.click(terminalHelpToggle)
+    expect(terminalHelpToggle).toHaveAttribute("aria-expanded", "true")
+    expect(renderer.getByText(/⌘ \+ Space/)).toBeInTheDocument()
+    expect(renderer.getByText(/PowerShell/)).toBeInTheDocument()
   })
 
   it("keeps the command copy surface in the reusable browser steps", () => {

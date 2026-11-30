@@ -7,12 +7,15 @@ const setupPrompt = "Read https://alook.ai/agent.md and help me configure Alook 
 
 export function AutomationSetupPrompt() {
   const [copyState, setCopyState] = useAtom(useCreateAtom<"idle" | "copied" | "error">("idle"))
-  return <div className="space-y-3 border-t border-border pt-6" data-testid="automation-setup-prompt">
-    <p className="text-xs leading-5 text-muted-foreground">Copy this prompt and paste it into any agent to set up Automation.</p>
+  return <section className="space-y-3" data-testid="automation-setup-prompt">
+    <div className="space-y-1">
+      <h2 className="text-sm font-medium text-foreground">Set up with an AI agent</h2>
+      <p className="text-xs leading-5 text-muted-foreground">Copy this prompt into your AI agent to choose permissions and configure the access code safely.</p>
+    </div>
     <PromptCopyPreview value={setupPrompt} label="Automation setup prompt" copied={copyState === "copied"} onCopy={async () => {
         try { await navigator.clipboard.writeText(setupPrompt); setCopyState("copied") }
         catch { setCopyState("error") }
       }} />
     <span role="status" className={copyState === "error" ? "block text-xs leading-5 text-muted-foreground" : "sr-only"}>{copyState === "copied" ? "Prompt copied" : copyState === "error" ? "Copy failed. Select the prompt and copy it manually." : ""}</span>
-  </div>
+  </section>
 }

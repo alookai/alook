@@ -73,7 +73,7 @@ export function ScheduleWorkspace({
   selectedOccurrenceKey?: string | null
   onSelectedOccurrenceKeyChange?: (key: string | null) => void
   boundMessage?: ScheduleBoundMessageState
-  onAskBot?: (botId: string) => void
+  onAskBot?: (botId: string, prompt?: string) => void
   askingBot?: boolean
   onOpenBots?: () => void
 }) {
@@ -413,6 +413,8 @@ export function ScheduleWorkspace({
           if (!nextOpen) setSelectedOccurrenceKey(null)
         }}
         boundMessage={boundMessage}
+        onAskBot={onAskBot}
+        askingBot={askingBot}
       />
     </section>
   )

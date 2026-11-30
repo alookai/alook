@@ -45,6 +45,7 @@ import type { ServerApi, Cursor, Message, AckFailure } from "../server/contract.
 import { DM_SERVER, parseRef } from "../server/contract.js";
 import { proxyServerApiFromEnv } from "./proxyServerApi.js";
 import { daemonReconnect, daemonResume, daemonRunFromIpc, daemonStart, daemonStartById, daemonStop, daemonList, daemonStatus, type DaemonInfo } from "./daemonStart.js";
+import { daemonProbe, UnknownBackendError } from "./daemonProbe.js";
 import { daemonReplace } from "./daemonUpdate.js";
 import { armMessageReminderFromEnv, parseRemindAfter } from "./messageReminderClient.js";
 import { parseInviteToken } from "@alook/shared/lib/invite-link";
@@ -1477,6 +1478,32 @@ function buildProgram(stdin: CliInputStream): Command {
       // truth (the "state unsynced" blind spot this feature kills). The reader
       // gets the raw fields + an explicit freshness verdict + snapshot age.
       printEnvelope({ success: { status } });
+    });
+
+  daemon
+    .command("probe")
+    .description("probe local AI agent backends the same way the daemon does")
+    .option("--backend <id>", "probe a single backend id instead of all builtin backends")
+    .option("--current-env", "probe using the current process environment instead of loading the login shell environment")
+    .exitOverride()
+    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
+    .action(async function (this: Command) {
+      const localOpts = this.opts();
+      try {
+        const report = await daemonProbe({
+          backend: localOpts.backend as string | undefined,
+          currentEnv: localOpts.currentEnv === true,
+        });
+        printEnvelope({ success: report });
+      } catch (err) {
+        if (err instanceof UnknownBackendError) {
+          throw new CliError(
+            err.message,
+            `available backends: ${err.available.join(", ")}`,
+          );
+        }
+        throw err;
+      }
     });
 
   return program;

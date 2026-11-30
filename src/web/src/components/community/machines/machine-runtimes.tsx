@@ -2,27 +2,37 @@
 
 import { useState, type CSSProperties } from "react"
 import type { CommunityMachineRuntime } from "@alook/shared"
-import { CircleAlert } from "@/components/icons/lucide";
+import { Check, ChevronDown, CircleAlert, Copy } from "@/components/icons/lucide";
 import { ProviderLogo } from "@/components/provider-logo"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
+import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import { runtimeLabel, visibleRuntimes } from "@/lib/community/runtime-label"
+import { buildRuntimeFixPrompt } from "@/lib/community/fix-prompt"
 
 const chipBase =
-  "h-auto max-w-40 gap-2 px-2 py-1 text-[11px]"
+  "h-auto max-w-40 gap-2 px-2 py-1 text-xs"
 
-function UnhealthyRuntimesDisclosure({ runtimes }: { runtimes: CommunityMachineRuntime[] }) {
+function UnhealthyRuntimesDisclosure({
+  runtimes,
+  machineName,
+}: {
+  runtimes: CommunityMachineRuntime[]
+  machineName?: string
+}) {
   const [expanded, setExpanded] = useState(false)
   return (
     <>
-      {expanded && runtimes.map((r) => <RuntimeChip key={r.id} runtime={r} />)}
+      {expanded && runtimes.map((r) => <RuntimeChip key={r.id} runtime={r} machineName={machineName} />)}
       <button
         type="button"
         data-slot="machine-runtimes-unavailable-toggle"
         aria-expanded={expanded}
         onClick={() => setExpanded((open) => !open)}
-        className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium text-muted-foreground/80 transition-[color,background-color,transform] duration-150 hover:bg-muted/70 hover:text-foreground active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+        className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium text-muted-foreground/80 transition-all duration-150 hover:bg-muted/70 hover:text-foreground active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
       >
         {expanded ? "Hide unavailable" : `+${runtimes.length} unavailable`}
       </button>
@@ -30,7 +40,13 @@ function UnhealthyRuntimesDisclosure({ runtimes }: { runtimes: CommunityMachineR
   )
 }
 
-export function MachineRuntimes({ runtimes }: { runtimes: CommunityMachineRuntime[] | undefined }) {
+export function MachineRuntimes({
+  runtimes,
+  machineName,
+}: {
+  runtimes: CommunityMachineRuntime[] | undefined
+  machineName?: string
+}) {
   // Nullish guard — a legacy CommunityMachineSummary cached client-side may
   // still be missing this field. Do not throw; render nothing.
   const list = visibleRuntimes(runtimes ?? [])
@@ -40,11 +56,11 @@ export function MachineRuntimes({ runtimes }: { runtimes: CommunityMachineRuntim
   const unhealthy = list.filter((r) => r.status === "unhealthy")
   const items =
     healthy.length === 0
-      ? unhealthy.map((r) => <RuntimeChip key={r.id} runtime={r} />)
+      ? unhealthy.map((r) => <RuntimeChip key={r.id} runtime={r} machineName={machineName} />)
       : [
-          ...healthy.map((r) => <RuntimeChip key={r.id} runtime={r} />),
+          ...healthy.map((r) => <RuntimeChip key={r.id} runtime={r} machineName={machineName} />),
           ...(unhealthy.length > 0
-            ? [<UnhealthyRuntimesDisclosure key="__unavailable__" runtimes={unhealthy} />]
+            ? [<UnhealthyRuntimesDisclosure key="__unavailable__" runtimes={unhealthy} machineName={machineName} />]
             : []),
         ]
   return (
@@ -71,17 +87,113 @@ export function RuntimeBadge({ id, label = runtimeLabel(id) }: { id: string; lab
   )
 }
 
-function RuntimeChip({ runtime }: { runtime: CommunityMachineRuntime }) {
+function UnhealthyRuntimePopoverChip({
+  runtime,
+  machineName,
+  stickerStyle,
+  chipInner,
+}: {
+  runtime: CommunityMachineRuntime
+  machineName?: string
+  stickerStyle: CSSProperties
+  chipInner: React.ReactNode
+}) {
+  const [copied, setCopied] = useState(false)
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const label = runtimeLabel(runtime.id)
+  const fixPrompt = buildRuntimeFixPrompt({
+    runtimeLabel: label,
+    runtimeId: runtime.id,
+    machineName,
+    error: runtime.lastError,
+  })
+
+  const copyFixPrompt = async () => {
+    try {
+      await navigator.clipboard.writeText(fixPrompt)
+      setCopied(true)
+      toast.success("Fix prompt copied")
+    } catch {
+      toast.error("Copy failed")
+    }
+  }
+
+  return (
+    <Popover onOpenChange={(open) => { if (!open) { setCopied(false); setDetailsOpen(false) } }}>
+      <PopoverTrigger
+        data-slot="badge"
+        render={
+          <Badge
+            variant="ghost"
+            style={stickerStyle}
+            data-machine-runtime
+            render={<button type="button" />}
+            aria-label={`${label} unavailable — view fix instructions`}
+            className={cn(
+              chipBase,
+              "cursor-pointer text-warning opacity-80 transition-opacity hover:opacity-100",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            )}
+          >
+            {chipInner}
+          </Badge>
+        }
+      />
+      <PopoverContent side="bottom" align="start" className="w-80 max-w-[calc(var(--app-safe-width)-2rem)] p-4">
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1">
+            <PopoverTitle className="text-sm font-medium text-foreground">
+              {label} isn&apos;t ready
+            </PopoverTitle>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Make sure {label} is installed and signed in on {machineName || "this machine"}, then restart the connector.
+            </p>
+          </div>
+          {runtime.lastError ? (
+            <div className="flex flex-col gap-1.5">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-expanded={detailsOpen}
+                onClick={() => setDetailsOpen((open) => !open)}
+                className="-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7"
+              >
+                <ChevronDown
+                  aria-hidden
+                  className={cn(
+                    "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                    detailsOpen ? "rotate-0" : "-rotate-90",
+                  )}
+                />
+                Technical details
+              </Button>
+              {detailsOpen ? (
+                <code className="block rounded-md bg-muted/50 p-2 font-mono text-xs leading-relaxed wrap-anywhere text-destructive">
+                  {runtime.lastError}
+                </code>
+              ) : null}
+            </div>
+          ) : null}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-11 w-full gap-1.5 sm:h-8"
+            onClick={() => void copyFixPrompt()}
+          >
+            {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+            {copied ? "Copied fix prompt" : "Copy fix prompt for your AI agent"}
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+function RuntimeChip({ runtime, machineName }: { runtime: CommunityMachineRuntime; machineName?: string }) {
   const unhealthy = runtime.status === "unhealthy"
   const stickerStyle = runtimeStickerTilt(runtimeLabel(runtime.id))
-  // Tooltip content — version by default; "Unavailable — check daemon logs"
-  // when the runtime is flagged unhealthy. Both cases render as a button so
-  // keyboard users can focus and read the tooltip.
-  const tooltipText = unhealthy
-    ? runtime.lastError
-      ? `Unavailable (${runtime.lastError}) — check connector logs`
-      : "Unavailable — check connector logs"
-    : runtime.version
 
   const chipInner = (
     <>
@@ -94,9 +206,21 @@ function RuntimeChip({ runtime }: { runtime: CommunityMachineRuntime }) {
     </>
   )
 
+  if (unhealthy) {
+    return (
+      <UnhealthyRuntimePopoverChip
+        runtime={runtime}
+        machineName={machineName}
+        stickerStyle={stickerStyle}
+        chipInner={chipInner}
+      />
+    )
+  }
+
+  const tooltipText = runtime.version
   if (!tooltipText) {
     return (
-      <Badge style={stickerStyle} variant="ghost" data-machine-runtime className={cn(chipBase, unhealthy && "opacity-40")}>{chipInner}</Badge>
+      <Badge style={stickerStyle} variant="ghost" data-machine-runtime className={chipBase}>{chipInner}</Badge>
     )
   }
   return (
@@ -109,11 +233,10 @@ function RuntimeChip({ runtime }: { runtime: CommunityMachineRuntime }) {
             style={stickerStyle}
             data-machine-runtime
             render={<button type="button" />}
-            aria-label={unhealthy ? `${runtimeLabel(runtime.id)} unavailable` : `${runtimeLabel(runtime.id)} ${runtime.version}`}
+            aria-label={`${runtimeLabel(runtime.id)} ${runtime.version}`}
             className={cn(
               chipBase,
-              unhealthy && "opacity-40 cursor-not-allowed",
-              !unhealthy && "transition-colors",
+              "transition-colors",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             )}
           >

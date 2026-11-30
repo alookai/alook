@@ -246,9 +246,7 @@ export function CreateBotSheet({
       onOpenChange={handleOpenChange}
       dirty={dirty && !isSubmitting}
       title="Create a bot"
-      description={onAskBotToCreate ? (
-        <Button variant="ghost" size="sm" type="button" onClick={() => void onAskBotToCreate()} disabled={askingBotToCreate} aria-busy={askingBotToCreate} className="h-auto w-fit max-w-full whitespace-normal justify-start rounded-sm text-left text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-50"><span aria-hidden="true">👉 </span>Ask your bot to create more bots.</Button>
-      ) : undefined}
+      description="Set up a new bot on one of your connected machines."
       bodyClassName="flex flex-col gap-6"
       footer={(requestClose) => (
         <>
@@ -261,6 +259,25 @@ export function CreateBotSheet({
         </>
       )}
     >
+          {onAskBotToCreate ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/35 p-3">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <p className="text-sm font-medium text-foreground">Prefer to delegate?</p>
+                <p className="text-xs text-muted-foreground">Ask an existing bot to propose and create bots for you.</p>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                type="button"
+                onClick={() => void onAskBotToCreate()}
+                disabled={askingBotToCreate}
+                aria-busy={askingBotToCreate}
+                className="h-11 shrink-0 sm:h-8"
+              >
+                {askingBotToCreate ? "Opening chat…" : "Ask your bot"}
+              </Button>
+            </div>
+          ) : null}
           <BotFormFields
             avatarDraft={avatarDraft}
             onAvatarChange={setAvatarDraft}

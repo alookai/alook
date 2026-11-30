@@ -7,13 +7,16 @@ import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
-import { CircleHelp, Copy, Loader2, RefreshCw, TerminalIcon } from "@/components/icons/lucide";
+import { ChevronDown, CircleHelp, Copy, Loader2, RefreshCw, TerminalIcon } from "@/components/icons/lucide";
 import { isDesktop, isTauri, tauriInvoke } from "@alook/shared"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
+import { PromptCopyPreview } from "@/components/ui/prompt-copy-preview"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toastApiError } from "@/lib/api/client"
+import { buildPairMachineAgentPrompt } from "@/lib/community/fix-prompt"
 import { tid } from "@/lib/community/testids"
 import { isLocalServiceEnvironment, WS_DO_PORT_DEFAULT } from "@/lib/utils"
 import { websocketUrl } from "@/lib/websocket-url"
@@ -200,14 +203,41 @@ export function PairMachineSheet({
   }
 
 
+  const [tabOverride, setTabOverride] = useState<"agent" | "manual" | null>(null)
+  const [promptCopied, setPromptCopied] = useState(false)
+  const defaultTab: "agent" | "manual" = desktopNative ? "manual" : "agent"
+  const activeTab = tabOverride ?? defaultTab
+  const agentPrompt = command ? buildPairMachineAgentPrompt(command, isReconnect) : ""
+
+  const copyAgentPrompt = async () => {
+    if (!agentPrompt) return
+    const assert = source.capture()
+    assert()
+    try {
+      await navigator.clipboard.writeText(agentPrompt)
+      assert()
+      setPromptCopied(true)
+      toast.success("Prompt copied")
+    } catch {
+      try { assert() } catch { return }
+      toast.error("Copy failed")
+    }
+  }
+
   return (
     <CommunitySheet
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          setTabOverride(null)
+          setPromptCopied(false)
+        }
+        onOpenChange(nextOpen)
+      }}
       title={isReconnect ? `Reconnect ${mode.hostname || "machine"}` : "Connect a machine"}
       description={isReconnect
-        ? "Run this command before it expires. It safely replaces the running connector, then rotates its key."
-        : "Run this on the machine you want to connect. The key is good for 15 minutes."}
+        ? "Reconnect this machine before the key expires (15 minutes). It safely replaces the running connector."
+        : "Connect the machine where your bots will run. The pairing key is valid for 15 minutes."}
       bodyClassName="flex flex-col gap-6"
       footer={(requestClose) => (
         <Button variant="secondary" className="min-h-11!" onClick={requestClose}>
@@ -215,6 +245,69 @@ export function PairMachineSheet({
         </Button>
       )}
     >
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) => {
+          if (value === "agent" || value === "manual") setTabOverride(value)
+        }}
+        className="flex flex-col gap-6"
+      >
+        <TabsList aria-label="Machine connection method" className="w-fit">
+          <TabsTrigger value="agent">With AI agent</TabsTrigger>
+          <TabsTrigger value="manual">Manual setup</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="agent" className="flex flex-col gap-6">
+          <section className="flex flex-col gap-3">
+            <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <Marker n={1} done={!(generating || !command)} />
+              <h3 className="font-heading text-sm font-medium leading-tight tracking-tight text-foreground">
+                Paste into your AI agent
+              </h3>
+              <MachinePairHelpPopover triggerLabel="Is this safe? What will it do?" />
+            </header>
+            <p className="text-sm text-muted-foreground">
+              Paste this prompt into Claude Code, Codex, Cursor, or another AI agent on the machine you want to connect.
+            </p>
+            {generationError ? (
+              <div className="flex flex-col items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/5 p-3">
+                <p role="alert" className="text-sm text-destructive">
+                  {generationError}
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid={tid.machinePairRetry}
+                  onClick={() => void generate()}
+                >
+                  <RefreshCw className="size-4" />
+                  Try again
+                </Button>
+              </div>
+            ) : generating || !command ? (
+              <div className="flex items-center gap-2 rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground">
+                <Loader2 className="size-4 animate-spin" />
+                Preparing your setup prompt…
+              </div>
+            ) : (
+              <PromptCopyPreview
+                value={agentPrompt}
+                label="Prompt for your AI agent"
+                copied={promptCopied}
+                onCopy={copyAgentPrompt}
+                onManualCopy={() => setPromptCopied(true)}
+              />
+            )}
+          </section>
+          <Step2
+            ready={Boolean(command)}
+            connectedHostname={connectedHostname}
+            headingAs="h3"
+          />
+        </TabsContent>
+
+        <TabsContent value="manual" className="flex flex-col gap-6">
           <PairMachineSteps
             command={command}
             generating={generating || !command}
@@ -231,6 +324,8 @@ export function PairMachineSheet({
             onConnectDesktop={connectDesktop}
             connectedHostname={connectedHostname}
           />
+        </TabsContent>
+      </Tabs>
     </CommunitySheet>
   )
 }
@@ -310,6 +405,49 @@ export function PairMachineSteps({
   )
 }
 
+function MachinePairHelpPopover({
+  triggerLabel = "Why do I need to run this command?",
+}: {
+  triggerLabel?: string
+}) {
+  return (
+    <Popover>
+      <PopoverTrigger
+        openOnHover
+        delay={150}
+        data-testid={tid.machinePairHelp}
+        render={<Button variant="ghost" size="sm" type="button" />}
+        className="h-11 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-8"
+      >
+        <CircleHelp aria-hidden className="size-3.5 shrink-0" />
+        {triggerLabel}
+      </PopoverTrigger>
+      <PopoverContent
+        data-testid={tid.machinePairHelpContent}
+        side="bottom"
+        align="end"
+        className="flex w-104 max-w-[calc(var(--app-safe-width)-2rem)] max-h-[calc(var(--app-overlay-safe-height)-2rem)] flex-col overflow-hidden p-0"
+      >
+        <ScrollArea
+          className="flex min-h-0 flex-1 flex-col"
+          viewportClassName="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+          contentClassName="flex flex-col gap-4 p-4 sm:p-6"
+        >
+          <div className="flex flex-col gap-2">
+            <PopoverTitle className="text-lg leading-tight tracking-tight">{triggerLabel}</PopoverTitle>
+            <p className="text-sm leading-relaxed text-muted-foreground">Your AI agent runs on your computer. This command only lets your local agent send and receive Alook messages using your existing setup.</p>
+          </div>
+          <MachinePairMessageDiagram />
+          <div className="flex flex-col gap-2">
+            <h4 className="text-base font-semibold leading-tight">Your files stay on your computer</h4>
+            <p className="text-sm leading-relaxed text-muted-foreground">Alook does not automatically upload any of your local file contents.</p>
+          </div>
+        </ScrollArea>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
 function Step1({
   command,
   generating,
@@ -343,47 +481,15 @@ function Step1({
   onConnectDesktop?: () => void
   concise: boolean
 }) {
+  const [terminalHelpOpen, setTerminalHelpOpen] = useState(false)
   return (
     <section className="flex flex-col gap-3">
       <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <Marker n={1} done={!generating} />
-        <Heading className="font-heading text-sm font-medium leading-tight tracking-[-0.015em] text-foreground">
+        <Heading className="font-heading text-sm font-medium leading-tight tracking-tight text-foreground">
           {concise ? "Run one command" : "Run this on your machine"}
         </Heading>
-        <Popover>
-          <PopoverTrigger
-            openOnHover
-            delay={150}
-            data-testid={tid.machinePairHelp}
-            render={<Button variant="ghost" size="sm" type="button" />}
-            className="h-11 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-8"
-          >
-            <CircleHelp aria-hidden className="size-3.5 shrink-0" />
-            Why do I need to run this command?
-          </PopoverTrigger>
-          <PopoverContent
-            data-testid={tid.machinePairHelpContent}
-            side="bottom"
-            align="end"
-            className="flex w-104 max-w-[calc(var(--app-safe-width)-2rem)] max-h-[calc(var(--app-overlay-safe-height)-2rem)] flex-col overflow-hidden p-0"
-          >
-            <ScrollArea
-              className="flex min-h-0 flex-1 flex-col"
-              viewportClassName="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
-              contentClassName="flex flex-col gap-4 p-4 sm:p-6"
-            >
-              <div className="flex flex-col gap-2">
-                <PopoverTitle className="text-lg leading-tight tracking-[-0.015em]">Why do I need to run this command?</PopoverTitle>
-                <p className="text-sm leading-relaxed text-muted-foreground">Your AI agent runs on your computer. This command only lets your local agent send and receive Alook messages using your existing setup.</p>
-              </div>
-              <MachinePairMessageDiagram />
-              <div className="flex flex-col gap-2">
-                <h4 className="text-base font-semibold leading-tight">Your files stay on your computer</h4>
-                <p className="text-sm leading-relaxed text-muted-foreground">Alook does not automatically upload any of your local file contents.</p>
-              </div>
-            </ScrollArea>
-          </PopoverContent>
-        </Popover>
+        <MachinePairHelpPopover />
       </header>
       <p className="text-sm text-muted-foreground">
         {concise
@@ -476,6 +582,29 @@ function Step1({
               <Copy className="size-3.5" />
             </Button>
           </div>
+          <div className="flex flex-col gap-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-expanded={terminalHelpOpen}
+              onClick={() => setTerminalHelpOpen((open) => !open)}
+              className="-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7"
+            >
+              <ChevronDown
+                aria-hidden
+                className={`size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${terminalHelpOpen ? "rotate-0" : "-rotate-90"}`}
+              />
+              How do I open Terminal?
+            </Button>
+            {terminalHelpOpen ? (
+              <ul className="space-y-1 pl-4 list-disc text-xs leading-relaxed text-muted-foreground">
+                <li><span className="font-medium text-foreground">macOS:</span> Press <kbd className="font-mono text-xs">⌘ + Space</kbd>, type <span className="font-mono text-xs">Terminal</span>, and press Return.</li>
+                <li><span className="font-medium text-foreground">Windows:</span> Press the <kbd className="font-mono text-xs">Win</kbd> key, type <span className="font-mono text-xs">Terminal</span> or <span className="font-mono text-xs">PowerShell</span>, and press Enter.</li>
+                <li><span className="font-medium text-foreground">Linux:</span> Press <kbd className="font-mono text-xs">Ctrl + Alt + T</kbd>.</li>
+              </ul>
+            ) : null}
+          </div>
         </>
       )}
     </section>
@@ -496,13 +625,13 @@ function Step2({
       <section data-testid={tid.machinePairStatus} className="flex flex-col gap-3">
         <header className="flex items-center gap-2">
           <Marker n={2} done />
-          <Heading className="font-heading text-sm font-medium leading-tight tracking-[-0.015em] text-foreground">
+          <Heading className="font-heading text-sm font-medium leading-tight tracking-tight text-foreground">
             Connected
           </Heading>
         </header>
         <div className="flex flex-col gap-1 text-sm">
           <span className="flex items-center gap-2">
-            <span className="text-[15px] font-medium text-foreground">{connectedHostname}</span>
+            <span className="text-base font-medium text-foreground">{connectedHostname}</span>
             <PresenceStatus online label="Online" />
           </span>
           <span className="text-muted-foreground">is ready for your bot friends.</span>

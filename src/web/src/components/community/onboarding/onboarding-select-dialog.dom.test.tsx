@@ -17,4 +17,36 @@ describe("agent selection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Finish setup" }))
     expect(submit).toHaveBeenCalledExactlyOnceWith("work")
   })
+  it("folds advanced options behind More AI agents until expanded", () => {
+    const submit = vi.fn()
+    render(
+      <OnboardingSurface>
+        <OnboardingSelectDialog
+          open
+          onOpenChange={() => {}}
+          title="Choose an AI agent"
+          options={[
+            { value: "claude", label: "Claude Code", description: "Anthropic's terminal agent" },
+            { value: "agy", label: "Antigravity CLI", description: "Google's agent CLI" },
+            { value: "codex-cli", label: "Codex CLI", description: "OpenAI's terminal CLI", advanced: true },
+          ]}
+          value=""
+          onValueChange={() => {}}
+          advanceOnSelect
+          submitLabel="Continue"
+          onSubmit={submit}
+        />
+      </OnboardingSurface>,
+    )
+    expect(screen.getByRole("radio", { name: /Claude Code/ })).toBeInTheDocument()
+    expect(screen.getByRole("radio", { name: /Antigravity CLI/ })).toBeInTheDocument()
+    expect(screen.queryByRole("radio", { name: /Codex CLI/ })).not.toBeInTheDocument()
+
+    const toggle = screen.getByRole("button", { name: "More AI agents (1)" })
+    expect(toggle).toHaveAttribute("aria-expanded", "false")
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute("aria-expanded", "true")
+    fireEvent.click(screen.getByRole("radio", { name: /Codex CLI/ }))
+    expect(submit).toHaveBeenCalledExactlyOnceWith("codex-cli")
+  })
 })

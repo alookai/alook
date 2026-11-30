@@ -95,6 +95,15 @@ export function recoverCommunityOnboardingHarness(runtime: CommunityRuntime) {
   return publish(runtime, { ...retainedState, stage: "harness" });
 }
 
+export function switchCommunityOnboardingHarness(runtime: CommunityRuntime, harness: string) {
+  const currentState = readCommunityOnboardingState(runtime);
+  if (currentState?.status !== "active" || currentState.stage !== "machine") {
+    return currentState;
+  }
+  const { machineId: _machineId, ...retainedState } = currentState;
+  return publish(runtime, { ...retainedState, harness, stage: "machine" });
+}
+
 export function completeCommunityOnboarding(runtime: CommunityRuntime, pathname?: string) {
   const currentState = readCommunityOnboardingState(runtime);
   if (currentState?.status !== "active" || currentState.stage !== "initializing") {

@@ -1,12 +1,12 @@
 "use client"
 
 import { useCreateAtom } from "@tanstack/react-store";
-import { useCallback, useEffect, useMemo } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { isPresenceOnline, isTauri } from "@alook/shared"
-import { Check, CircleAlert } from "@/components/icons/lucide";
+import { Check, ChevronDown, CircleAlert, Copy } from "@/components/icons/lucide";
 import { toast } from "sonner"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 
@@ -27,6 +27,8 @@ import {
 } from "./onboarding-surface"
 import { useJoinServer } from "@/hooks/community/mutations/servers"
 import { useMachines } from "@/hooks/community/use-machines"
+import { buildRuntimeFixPrompt } from "@/lib/community/fix-prompt"
+import { runtimeLabel, visibleRuntimes } from "@/lib/community/runtime-label"
 import { tid } from "@/lib/community/testids"
 
 export function OnboardingMachineDialog({
@@ -36,6 +38,7 @@ export function OnboardingMachineDialog({
   totalSteps = 3,
   onConnected,
   onChooseAnotherHarness,
+  onSwitchHarness,
   onManageMachines,
   onExit,
   onAgentSetup,
@@ -48,6 +51,7 @@ export function OnboardingMachineDialog({
   totalSteps?: number
   onConnected: (machineId: string) => void
   onChooseAnotherHarness: () => void
+  onSwitchHarness?: (harnessId: string) => void
   onManageMachines: () => void
   onExit?: () => void
   onAgentSetup?: () => void
@@ -75,6 +79,30 @@ export function OnboardingMachineDialog({
   )
   const unavailableMachine = !previewConnectedMachine && !onlineMachine ? connectedMachine : null
   const runtimeError = unavailableMachine?.availableRuntimes?.find((runtime) => runtime.id === harness)?.lastError
+  const alternativeRuntimes = useMemo(
+    () =>
+      visibleRuntimes(unavailableMachine?.availableRuntimes ?? []).filter(
+        (runtime) => runtime.id !== harness && runtime.status !== "unhealthy",
+      ),
+    [unavailableMachine, harness],
+  )
+  const [copiedFixPrompt, setCopiedFixPrompt] = useState(false)
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const copyFixPrompt = async () => {
+    const prompt = buildRuntimeFixPrompt({
+      runtimeLabel: harnessLabel,
+      runtimeId: harness,
+      machineName: unavailableMachine?.hostname,
+      error: runtimeError,
+    })
+    try {
+      await navigator.clipboard.writeText(prompt)
+      setCopiedFixPrompt(true)
+      toast.success("Fix prompt copied")
+    } catch {
+      toast.error("Copy failed")
+    }
+  }
   const autoMint = useCreateAtom<AbortSignal | null>(null)
   const autoAdvance = useCreateAtom<AbortSignal | null>(null)
   const readyMachineId = previewConnectedMachine?.id ?? onlineMachine?.id
@@ -220,20 +248,71 @@ export function OnboardingMachineDialog({
           ) : null}
           {unavailableMachine ? (
             <section data-testid={tid.onboardingRuntimeUnavailable} className="flex flex-col gap-4" role="status">
-              <div className="flex flex-col gap-2 rounded-lg bg-muted/40 p-4">
-                <p className="text-sm font-medium text-foreground">Couldn’t find {harnessLabel} on this computer</p>
+              <div className="flex flex-col gap-3 rounded-lg bg-muted/40 p-4">
+                <div className="flex flex-col gap-1">
+                  <p className="text-sm font-medium text-foreground">Couldn’t find {harnessLabel} on this computer</p>
+                  <p className="text-sm leading-relaxed text-muted-foreground">
+                    Make sure {harnessLabel} is installed and signed in, then restart the connector. Setup continues automatically once it’s ready.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-11 gap-1.5 sm:h-8"
+                    onClick={() => void copyFixPrompt()}
+                  >
+                    {copiedFixPrompt ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+                    {copiedFixPrompt ? "Copied fix prompt" : "Copy fix prompt for your AI agent"}
+                  </Button>
+                </div>
                 {runtimeError ? (
-                  <code className="font-mono text-sm leading-relaxed wrap-anywhere text-destructive">{runtimeError}</code>
-                ) : (
-                  <p className="text-sm leading-relaxed text-muted-foreground">We couldn’t find this AI agent on your computer yet.</p>
-                )}
+                  <div className="flex flex-col gap-1.5">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-expanded={detailsOpen}
+                      onClick={() => setDetailsOpen((open) => !open)}
+                      className="-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7"
+                    >
+                      <ChevronDown
+                        aria-hidden
+                        className={`size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${detailsOpen ? "rotate-0" : "-rotate-90"}`}
+                      />
+                      Technical details
+                    </Button>
+                    {detailsOpen ? (
+                      <code className="block rounded-md bg-background/60 p-2 font-mono text-xs leading-relaxed wrap-anywhere text-destructive">
+                        {runtimeError}
+                      </code>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
-              <div className="flex flex-col gap-2">
-                <p className="text-base leading-relaxed text-foreground">
-                  Make sure {harnessLabel} is installed and signed in, then run the connect command again from a terminal where {harnessLabel} works.
-                </p>
-                <p className="text-sm leading-relaxed text-muted-foreground">Setup continues automatically when it’s ready.</p>
-              </div>
+              {alternativeRuntimes.length > 0 && onSwitchHarness ? (
+                <div className="flex flex-col gap-2">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    Or switch to an AI agent already ready on this machine
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {alternativeRuntimes.map((runtime) => (
+                      <Button
+                        key={runtime.id}
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-11 gap-2 sm:h-8"
+                        onClick={() => onSwitchHarness(runtime.id)}
+                      >
+                        <ProviderLogo provider={runtime.id} className="size-3.5" />
+                        Use {runtimeLabel(runtime.id)}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
               {joinSupport.isError ? (
                 <p role="alert" className="text-sm leading-relaxed text-destructive">Couldn’t join Alook Support. Try again.</p>
               ) : joinSupport.data ? (

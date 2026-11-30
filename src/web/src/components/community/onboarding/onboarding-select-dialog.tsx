@@ -1,8 +1,8 @@
 "use client"
 
-import { useId, type SubmitEvent } from "react"
+import { useId, useState, type SubmitEvent } from "react"
 import { type LucideIcon } from "lucide-react";
-import { CheckIcon, LoaderCircleIcon, PencilIcon, RefreshCwIcon } from "@/components/icons/lucide";
+import { CheckIcon, ChevronDown, LoaderCircleIcon, PencilIcon, RefreshCwIcon } from "@/components/icons/lucide";
 
 import { Button } from "@/components/ui/button"
 import { ProviderLogo } from "@/components/provider-logo"
@@ -40,6 +40,7 @@ export type OnboardingSelectOption = {
   icon?: LucideIcon
   provider?: string
   accentKey?: string
+  advanced?: boolean
 }
 
 type OnboardingSelectDialogStatus =
@@ -114,6 +115,10 @@ export function OnboardingSelectDialog({
   optionTestId,
 }: OnboardingSelectDialogProps) {
   const id = useId()
+  const primaryOptions = options.filter((option) => !option.advanced)
+  const advancedOptions = options.filter((option) => option.advanced)
+  const [showAdvanced, setShowAdvanced] = useState(false)
+  const advancedExpanded = showAdvanced || advancedOptions.some((option) => option.value === value)
   const busy = status === "loading" || refreshing
   const locked = disabled || busy || status === "success"
   const customSelected = value === customOption?.value
@@ -200,7 +205,7 @@ export function OnboardingSelectDialog({
                 className="gap-3"
               >
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {options.map((option) => {
+                {primaryOptions.map((option) => {
                   const itemId = optionId(id, option.value)
                   const selected = value === option.value
                   const OptionIcon = option.icon
@@ -237,7 +242,7 @@ export function OnboardingSelectDialog({
                         <FieldContent>
                           <FieldTitle>{option.label}</FieldTitle>
                           {option.description ? (
-                            <FieldDescription>{option.description}</FieldDescription>
+                            <FieldDescription className="text-xs">{option.description}</FieldDescription>
                           ) : null}
                         </FieldContent>
                         <RadioGroupItem
@@ -252,6 +257,83 @@ export function OnboardingSelectDialog({
                   )
                 })}
                 </div>
+
+                {advancedOptions.length > 0 ? (
+                  <div className="flex flex-col gap-2 pt-1">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-expanded={advancedExpanded}
+                      onClick={() => setShowAdvanced((open) => !open)}
+                      className="-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-8"
+                    >
+                      <ChevronDown
+                        aria-hidden
+                        className={cn(
+                          "size-3.5 transition-transform duration-150 motion-reduce:transition-none",
+                          advancedExpanded ? "rotate-0" : "-rotate-90",
+                        )}
+                      />
+                      More AI agents ({advancedOptions.length})
+                    </Button>
+                    {advancedExpanded ? (
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {advancedOptions.map((option) => {
+                          const itemId = optionId(id, option.value)
+                          const selected = value === option.value
+                          const OptionIcon = option.icon
+                          return (
+                            <FieldLabel
+                              key={option.value}
+                              data-testid={optionTestId?.(option.value)}
+                              htmlFor={itemId}
+                              data-disabled={option.disabled || locked || undefined}
+                              data-selected={selected || undefined}
+                              className={cn(
+                                "min-h-14 cursor-pointer justify-center rounded-lg border-0 bg-transparent px-2 py-3 text-left shadow-none transition-colors duration-150 has-[>[data-slot=field]]:rounded-lg has-[>[data-slot=field]]:border-0 *:data-[slot=field]:p-0 hover:bg-accent/50 active:bg-accent has-focus-visible:ring-3 has-focus-visible:ring-ring/40 data-[disabled=true]:cursor-not-allowed data-[disabled=true]:bg-muted/40 data-[disabled=true]:text-muted-foreground",
+                                selected && "bg-accent",
+                              )}
+                            >
+                              <Field
+                                orientation="horizontal"
+                                className="items-center gap-3 has-[>[data-slot=field-content]]:items-center"
+                              >
+                                <span
+                                  aria-hidden
+                                  className="grid size-5 shrink-0 place-items-center text-foreground"
+                                >
+                                  {option.provider ? (
+                                    <ProviderLogo provider={option.provider} className="size-5" />
+                                  ) : OptionIcon ? (
+                                    <OptionIcon className="size-5" />
+                                  ) : (
+                                    <span className="text-xs font-semibold uppercase">
+                                      {option.label.slice(0, 1)}
+                                    </span>
+                                  )}
+                                </span>
+                                <FieldContent>
+                                  <FieldTitle>{option.label}</FieldTitle>
+                                  {option.description ? (
+                                    <FieldDescription className="text-xs">{option.description}</FieldDescription>
+                                  ) : null}
+                                </FieldContent>
+                                <RadioGroupItem
+                                  id={itemId}
+                                  value={option.value}
+                                  disabled={option.disabled || locked}
+                                  aria-invalid={invalid || undefined}
+                                  className="shrink-0"
+                                />
+                              </Field>
+                            </FieldLabel>
+                          )
+                        })}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
 
               </RadioGroup>
 

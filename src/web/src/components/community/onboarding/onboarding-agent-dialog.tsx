@@ -151,6 +151,11 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
         </div> : <div className="space-y-3">
           {ready ? <>
             <PromptCopyPreview value={prompt} label={`Prompt for ${harnessLabel}`} testId="onboarding-agent-prompt" onCopy={handleCopy} onManualCopy={handleManualCopy} />
+            <ol className="space-y-1.5 text-xs leading-relaxed text-muted-foreground">
+              <li><span className="font-medium text-foreground">1.</span> Copy the prompt above.</li>
+              <li><span className="font-medium text-foreground">2.</span> Paste it into {harnessLabel} on your computer.</li>
+              <li><span className="font-medium text-foreground">3.</span> Open the Alook link {harnessLabel} gives you once setup finishes.</li>
+            </ol>
             <div className="flex items-center">
               <Popover>
                 <PopoverTrigger
@@ -160,7 +165,7 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
                   className="-mx-2 h-11 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-8"
                 >
                   <CircleHelp aria-hidden className="size-3.5 shrink-0" />
-                  Why do I need to run this command?
+                  Is this safe? What will my AI agent do?
                 </PopoverTrigger>
                 <PopoverContent
                   side="bottom"
@@ -173,7 +178,7 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
                     contentClassName="flex flex-col gap-4 p-4 sm:p-6"
                   >
                     <div className="flex flex-col gap-2">
-                      <PopoverTitle className="text-lg leading-tight tracking-[-0.015em]">Why do I need to run this command?</PopoverTitle>
+                      <PopoverTitle className="text-lg leading-tight tracking-[-0.015em]">Is this safe? What will my AI agent do?</PopoverTitle>
                       <p className="text-sm leading-relaxed text-muted-foreground">Your AI agent runs on your computer. This only lets your local agent send and receive Alook messages using your existing setup.</p>
                     </div>
                     <MachinePairMessageDiagram />

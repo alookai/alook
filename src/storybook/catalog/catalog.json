@@ -3215,6 +3215,7 @@
         "MachineRuntimes",
         "RuntimeBadge",
         "RuntimeChip",
+        "UnhealthyRuntimePopoverChip",
         "UnhealthyRuntimesDisclosure"
       ],
       "kind": "composition",
@@ -3245,6 +3246,7 @@
       "source": "src/web/src/components/community/machines/pair-machine-sheet.tsx",
       "application": "Web",
       "candidates": [
+        "MachinePairHelpPopover",
         "Marker",
         "PairMachineSheet",
         "PairMachineSteps",
@@ -4497,6 +4499,7 @@
       "source": "src/web/src/components/community/onboarding/onboarding-model-dialog.tsx",
       "application": "Web",
       "candidates": [
+        "MachineOnboardingModelField",
         "OnboardingModelDialog"
       ],
       "kind": "composition",

@@ -169,7 +169,10 @@ describe("Agent Setup", () => {
     expect(screen.queryByText(/Your files stay on your computer/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/1 hour/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/one-time/i)).not.toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Why do I need to run this command?" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Is this safe? What will my AI agent do?" })).toBeInTheDocument()
+    expect(screen.getByText(/Copy the prompt above/)).toBeInTheDocument()
+    expect(screen.getByText(/Paste it into Codex on your computer/)).toBeInTheDocument()
+    expect(screen.getByText(/Open the Alook link Codex gives you once setup finishes/)).toBeInTheDocument()
 
     const promptEl = screen.getByTestId("onboarding-agent-prompt")
     const expectedPrompt = [

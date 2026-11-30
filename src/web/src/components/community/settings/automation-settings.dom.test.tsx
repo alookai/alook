@@ -34,8 +34,8 @@ describe("Automation form", () => {
   it("groups seven permissions and defaults only the three reads on", async () => {
     const user = setupUser(), save = vi.fn().mockResolvedValue(undefined)
     render(<AutomationCodeForm pending={false} onCancel={() => {}} onSave={save} />)
-    expect(screen.getByRole("group", { name: /^Read$/ })).toBeInTheDocument()
-    expect(screen.getByRole("group", { name: /^Write$/ })).toBeInTheDocument()
+    expect(screen.getByRole("group", { name: /^View only \(Read\)$/ })).toBeInTheDocument()
+    expect(screen.getByRole("group", { name: /^Take actions \(Write\)$/ })).toBeInTheDocument()
     expect(screen.getAllByRole("switch")).toHaveLength(7)
     for (const name of ["List machines", "List friends", "List servers and members"]) expect(screen.getByRole("switch", { name })).toBeChecked()
     for (const name of ["Create bots", "Create servers", "Invite friends to servers", "Send messages"]) expect(screen.getByRole("switch", { name })).not.toBeChecked()

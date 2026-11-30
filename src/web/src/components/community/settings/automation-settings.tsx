@@ -106,7 +106,9 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
         <legend className="mb-2 text-sm font-medium">Permissions</legend>
         <p className="text-sm text-muted-foreground">Choose what this code can do. Each permission has its own request limit.</p>
         {(["Read", "Write"] as const).map((group) => <fieldset key={group} className="space-y-2">
-          <legend className="mb-2 text-xs font-medium text-muted-foreground">{group}</legend>
+          <legend className="mb-2 text-xs font-medium text-muted-foreground">
+            {group === "Read" ? "View only (Read)" : "Take actions (Write)"}
+          </legend>
           {permissionOptions.map(({ permission, label, group: permissionGroup }, index) => {
           if (permissionGroup !== group) return null
           const policy = policies[index]
@@ -192,11 +194,23 @@ export function AutomationSettings({ userId }: { userId: string }) {
         setEditing(null)
       }} />
     ) : <>
-      <div className="space-y-4">
+      <div className="space-y-6">
         <div className="space-y-2">
-          <p className="max-w-prose text-sm leading-6 text-muted-foreground">Access codes let scripts read your lists, create bots and servers, invite friends, or send messages. You choose the permissions and limits.</p>
+          <p className="max-w-prose text-sm leading-6 text-foreground">
+            For scripts and external tools only — regular Alook bots don&apos;t need access codes.
+          </p>
+          <p className="max-w-prose text-sm leading-6 text-muted-foreground">
+            Access codes let scripts or external AI agents read your lists, create bots and servers, invite friends, or send messages. You control every permission and limit.
+          </p>
         </div>
-        <Button className={control} data-testid={tid.automationCreate} onClick={() => { setError(null); setEditing("new") }}>Create access code</Button>
+        <AutomationSetupPrompt />
+        <div className="flex items-center justify-between gap-4 border-t border-border pt-6">
+          <div className="space-y-0.5">
+            <h2 className="text-sm font-medium text-foreground">Access codes</h2>
+            <p className="text-xs text-muted-foreground">Or create and manage an access code manually.</p>
+          </div>
+          <Button variant="outline" className={control} data-testid={tid.automationCreate} onClick={() => { setError(null); setEditing("new") }}>Create access code</Button>
+        </div>
       </div>
       {list.isError ? <ConversationResolutionErrorFrame as="div" title="Could not load access codes." retrying={list.isFetching} onRetry={() => { void list.refetch() }} /> : null}
       {list.isPending && !list.data ? <div aria-label="Loading access codes" role="status" className="space-y-4">{[0, 1].map((i) => <div key={i} className="space-y-2 py-4"><Skeleton className="h-5 w-40" /><Skeleton className="h-4 w-64 max-w-full" /><Skeleton className="h-4 w-48" /></div>)}</div>
@@ -213,7 +227,6 @@ export function AutomationSettings({ userId }: { userId: string }) {
           <div className="flex flex-wrap gap-2">{(["Read", "Write"] as const).flatMap((group) => permissionOptions.filter((option) => option.group === group && code.permissions.some((policy) => policy.permission === option.permission)).map(({ permission, label }) => <Badge key={permission} variant="secondary" className={group === "Write" ? "automation-write-color" : tagColorClassName} style={permissionColors[group]} aria-label={`${group}: ${label}`} title={group}>{label}</Badge>))}</div>
         </li>)}</ul>}
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
-      <AutomationSetupPrompt />
     </>}
     <ConfirmDialog open={Boolean(deleting)} onOpenChange={(open) => { if (!open && !pending) setDeleting(null) }} title={`Delete “${deleting?.name ?? "access code"}”?`} description="Scripts using this code will lose access. This cannot be undone." confirmLabel="Delete code" loadingLabel="Deleting…" loading={pending} onConfirm={async () => {
       if (!deleting || pending) return

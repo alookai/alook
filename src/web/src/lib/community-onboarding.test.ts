@@ -22,6 +22,7 @@ import { createCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/commu
 
 import {
   finishCommunityOnboardingAgentSetup,
+  switchCommunityOnboardingHarness,
   switchCommunityOnboardingSetup,
   advanceCommunityOnboarding,
   completeCommunityOnboarding,
@@ -176,5 +177,27 @@ describe("community onboarding journey", () => {
     startCommunityOnboarding(runtime());
     expect(completeCommunityOnboarding(runtime())).toEqual({ status: "active", stage: "harness" });
     expect(analytics.completed).not.toHaveBeenCalled();
+  });
+
+  it("switches harness atomically only while on the machine stage", () => {
+    startCommunityOnboarding(runtime());
+    advanceCommunityOnboarding(runtime(), "harness", "machine", { harness: "cursor" });
+    expect(switchCommunityOnboardingHarness(runtime(), "claude")).toEqual({
+      status: "active",
+      stage: "machine",
+      harness: "claude",
+      setupMethod: undefined,
+      machineId: undefined,
+      model: undefined,
+      reasoningEffort: undefined,
+      identity: undefined,
+      goal: undefined,
+    });
+    expect(readCommunityOnboardingState(runtime())?.harness).toBe("claude");
+
+    advanceCommunityOnboarding(runtime(), "machine", "model", { machineId: "m1" });
+    const unchanged = switchCommunityOnboardingHarness(runtime(), "agy");
+    expect(unchanged?.stage).toBe("model");
+    expect(unchanged?.harness).toBe("claude");
   });
 });

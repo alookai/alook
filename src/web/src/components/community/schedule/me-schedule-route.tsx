@@ -115,10 +115,10 @@ export default function MeSchedulePage() {
   )
 
   const handleAskBot = useCallback(
-    (botId: string) => {
+    (botId: string, prompt?: string) => {
       void startBotChat({
         botId,
-        content: ASK_BOT_SCHEDULE_PROMPT,
+        content: prompt ?? ASK_BOT_SCHEDULE_PROMPT,
         errorMessage: "Couldn’t start the schedule chat. Try again.",
       })
     },
