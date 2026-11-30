@@ -10219,6 +10219,12 @@
       "source": "src/storybook/stories/business/open-artifact.stories.tsx"
     },
     {
+      "id": "web-business-open-artifact--public-share-live",
+      "title": "Web/Business/Open Artifact",
+      "name": "Public Share Live",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
       "id": "web-business-open-artifact--public-share-unavailable",
       "title": "Web/Business/Open Artifact",
       "name": "Public Share Unavailable",

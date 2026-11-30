@@ -2,15 +2,57 @@ import { NextRequest, NextResponse } from "next/server"
 import { safeRedirectPath } from "@/lib/safe-redirect"
 import { SIGN_OUT_ENTRY_HEADER } from "@/lib/sign-out-navigation"
 
+const PUBLIC_SHARE_HOSTS = new Set(["alook.page", "alook.page.localhost"])
+const PUBLIC_SHARE_ROOT_TOKEN_PATH = /^\/([A-Za-z0-9_-]{43})$/
+const PUBLIC_SHARE_PREFIX_TOKEN_PATH = /^\/p\/([A-Za-z0-9_-]{43})$/
+const MAIN_SITE_ORIGIN = "https://alook.ai/"
+
+function isLocalHostname(hostname: string): boolean {
+  return hostname === "localhost" || hostname.endsWith(".localhost") || hostname.startsWith("127.")
+}
+
+function handlePublicShareHost(request: NextRequest): NextResponse {
+  const { pathname } = request.nextUrl
+  if (pathname === "/robots.txt") {
+    return new NextResponse("User-agent: *\nDisallow: /\n", {
+      status: 200,
+      headers: {
+        "content-type": "text/plain; charset=utf-8",
+        "cache-control": "public, max-age=3600",
+      },
+    })
+  }
+  if (pathname.startsWith("/api/public/pages/")) {
+    return NextResponse.next()
+  }
+  if (pathname.startsWith("/api/")) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 })
+  }
+  const rootToken = PUBLIC_SHARE_ROOT_TOKEN_PATH.exec(pathname)
+  if (rootToken) {
+    const rewriteUrl = request.nextUrl.clone()
+    rewriteUrl.pathname = `/p/${rootToken[1]}`
+    return NextResponse.rewrite(rewriteUrl)
+  }
+  if (PUBLIC_SHARE_PREFIX_TOKEN_PATH.test(pathname)) {
+    return NextResponse.next()
+  }
+  return NextResponse.redirect(MAIN_SITE_ORIGIN, 302)
+}
+
 export async function middleware(request: NextRequest) {
+  const hostname = request.nextUrl.hostname.toLowerCase()
   if (
     request.headers.get("x-forwarded-proto") === "http" &&
-    !request.nextUrl.hostname.startsWith("localhost") &&
-    !request.nextUrl.hostname.startsWith("127.")
+    !isLocalHostname(hostname)
   ) {
     const httpsUrl = request.nextUrl.clone()
     httpsUrl.protocol = "https:"
     return NextResponse.redirect(httpsUrl, 301)
+  }
+
+  if (PUBLIC_SHARE_HOSTS.has(hostname)) {
+    return handlePublicShareHost(request)
   }
 
   const { pathname } = request.nextUrl

@@ -4,22 +4,22 @@ import { NextResponse } from "next/server"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { getPrimaryDb } from "@/lib/db"
-import { invalidatePageHostAccess } from "@/lib/community/page-viewer.server"
+import { buildPublicShareUrl, invalidatePageHostAccess } from "@/lib/community/page-viewer.server"
 
 const headers = { "Cache-Control": "private, no-store" }
 
-function sharePayload(reqUrl: string, token: string | null) {
+function sharePayload(configuredOrigin: string | undefined, reqUrl: string, token: string | null) {
   return {
     canManage: true as const,
     publicAccess: token !== null,
-    shareUrl: token ? new URL(`/p/${token}`, reqUrl).href : null,
+    shareUrl: token ? buildPublicShareUrl(configuredOrigin, reqUrl, token) : null,
   }
 }
 
 export const GET = withAuth(humanAuthPolicy, async (req, ctx) => {
   const page = await queries.communityPage.getOwnedPage(getPrimaryDb(ctx.env.DB), ctx.params!.id!, ctx.userId)
   if (!page) return NextResponse.json({ error: "Page not found" }, { status: 404, headers })
-  return NextResponse.json(sharePayload(req.url, page.publicShareToken), { headers })
+  return NextResponse.json(sharePayload(ctx.env.ALOOK_PUBLIC_SHARE_ORIGIN, req.url, page.publicShareToken), { headers })
 })
 
 export const PATCH = withAuth(humanAuthPolicy, async (req, ctx) => {
@@ -33,5 +33,5 @@ export const PATCH = withAuth(humanAuthPolicy, async (req, ctx) => {
   if (!parsed.data.publicAccess) {
     await invalidatePageHostAccess(ctx.env, updated.artifactId)
   }
-  return NextResponse.json(sharePayload(req.url, updated.publicShareToken), { headers })
+  return NextResponse.json(sharePayload(ctx.env.ALOOK_PUBLIC_SHARE_ORIGIN, req.url, updated.publicShareToken), { headers })
 })

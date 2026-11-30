@@ -295,6 +295,8 @@ export const tid = {
   openArtifactRetry: "community-open-artifact-retry",
   publicPageFrame: "public-page-frame",
   publicPageBadge: "public-page-badge",
+  publicPageBadgeLink: "public-page-badge-link",
+  publicPageBadgeDismiss: "public-page-badge-dismiss",
   publicPageUnavailable: "public-page-unavailable",
   attachmentCard: (name: string) => `community-attachment-card-${name}`,
   attachmentPreviewSheet: "community-attachment-preview-sheet",

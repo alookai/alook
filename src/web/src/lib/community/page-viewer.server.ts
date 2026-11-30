@@ -3,14 +3,36 @@ import { queries, type Database } from "@alook/shared"
 
 const PAGE_VIEWER_TTL_MS = 60_000
 
+function isLoopbackHostname(hostname: string): boolean {
+  return hostname === "localhost" || hostname.endsWith(".localhost") || hostname === "127.0.0.1" || hostname === "[::1]"
+}
+
 export function pageHostOrigin(value: string | undefined): string | null {
   if (!value) return null
   try {
     const url = new URL(value)
-    const loopback = url.hostname === "localhost" || url.hostname.endsWith(".localhost") || url.hostname === "127.0.0.1" || url.hostname === "[::1]"
+    const loopback = isLoopbackHostname(url.hostname)
     if (url.username || url.password || url.hostname.includes("*") || url.pathname !== "/" || url.search || url.hash || (url.protocol !== "https:" && !(url.protocol === "http:" && loopback))) return null
     return url.origin
   } catch { return null }
+}
+
+export function buildPublicShareUrl(
+  configuredOrigin: string | undefined,
+  requestUrl: string,
+  token: string,
+): string {
+  const reqUrl = new URL(requestUrl)
+  const shareOrigin = pageHostOrigin(configuredOrigin)
+  if (shareOrigin) {
+    const shareUrl = new URL(shareOrigin)
+    if (!isLoopbackHostname(reqUrl.hostname) || isLoopbackHostname(shareUrl.hostname)) {
+      return shareOrigin === reqUrl.origin
+        ? new URL(`/p/${token}`, shareOrigin).href
+        : new URL(`/${token}`, shareOrigin).href
+    }
+  }
+  return new URL(`/p/${token}`, reqUrl.origin).href
 }
 
 export async function fetchPageHost(
