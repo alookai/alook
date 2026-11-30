@@ -82,16 +82,26 @@ describe("unsaved form close guard — create and edit dialogs", () => {
     expect(view.queryByText("Discard unsaved changes?")).not.toBeInTheDocument()
   })
 
-  it("CreateChannelDialog prompts on Escape/X in edit mode and closes on Discard", () => {
+  it("CreateChannelDialog disables Save until modified in edit mode, prompts on Escape/X, and closes on Discard", () => {
     const onClose = vi.fn()
+    const onCreate = vi.fn()
     const view = render(
       <CreateChannelDialog
         category="General"
         initial={{ name: "general", type: "text" }}
         onClose={onClose}
-        onCreate={vi.fn()}
+        onCreate={onCreate}
       />,
     )
+
+    const saveButton = view.getByTestId(tid.createChannelSubmit)
+    expect(saveButton).toBeDisabled()
+
+    // Whitespace-only edits do not enable Save or mark dirty.
+    fireEvent.change(view.getByRole("textbox", { name: "Channel name" }), {
+      target: { value: "  general  " },
+    })
+    expect(saveButton).toBeDisabled()
 
     // Unchanged edit dialog closes directly via header X.
     fireEvent.click(view.getByRole("button", { name: "Close" }))
@@ -100,20 +110,30 @@ describe("unsaved form close guard — create and edit dialogs", () => {
     fireEvent.change(view.getByRole("textbox", { name: "Channel name" }), {
       target: { value: "general-chat" },
     })
+    expect(saveButton).toBeEnabled()
     fireEvent.click(view.getByRole("button", { name: "Close" }))
     expect(onClose).toHaveBeenCalledTimes(1)
     expect(view.getByText("Discard unsaved changes?")).toBeInTheDocument()
 
     fireEvent.click(view.getByRole("button", { name: "Discard" }))
     expect(onClose).toHaveBeenCalledTimes(2)
+    expect(onCreate).not.toHaveBeenCalled()
   })
 
-  it("CategorySettingsDialog prompts on dirty Cancel and closes directly on Save", () => {
+  it("CategorySettingsDialog disables Save when clean, prompts on dirty Cancel, and closes directly on Save", () => {
     const onClose = vi.fn()
     const onSave = vi.fn()
     const view = render(
       <CategorySettingsDialog name="Rooms" isPrivate={false} onClose={onClose} onSave={onSave} />,
     )
+
+    const saveButton = view.getByRole("button", { name: "Save" })
+    expect(saveButton).toBeDisabled()
+
+    fireEvent.change(view.getByRole("textbox", { name: "Category name" }), {
+      target: { value: "  Rooms  " },
+    })
+    expect(saveButton).toBeDisabled()
 
     fireEvent.click(view.getByRole("button", { name: "Cancel" }))
     expect(onClose).toHaveBeenCalledTimes(1)
@@ -121,11 +141,12 @@ describe("unsaved form close guard — create and edit dialogs", () => {
     fireEvent.change(view.getByRole("textbox", { name: "Category name" }), {
       target: { value: "Projects" },
     })
+    expect(saveButton).toBeEnabled()
     fireEvent.click(view.getByRole("button", { name: "Cancel" }))
     expect(view.getByText("Discard unsaved changes?")).toBeInTheDocument()
     fireEvent.click(view.getByRole("button", { name: "Keep editing" }))
 
-    fireEvent.click(view.getByRole("button", { name: "Save" }))
+    fireEvent.click(saveButton)
     expect(onSave).toHaveBeenCalledWith("Projects")
     expect(onClose).toHaveBeenCalledTimes(2)
     expect(view.queryByText("Discard unsaved changes?")).not.toBeInTheDocument()

@@ -44,6 +44,27 @@ function draftFromBot(bot: BotSummary): AvatarDraft {
   return { kind: "procedural", image: parseBeamSeed(bot.image) ? bot.image! : serializeBeamSeed(bot.id) }
 }
 
+type EditBotBaseline = {
+  botId: string
+  name: string
+  description: string
+  model: string | null
+  reasoningEffort: ReasoningEffort | null
+  runtime: string
+  avatarDraft: AvatarDraft
+}
+
+function isAvatarDraftEqual(left: AvatarDraft, right: AvatarDraft): boolean {
+  if (left.kind !== right.kind) return false
+  if (left.kind === "procedural" && right.kind === "procedural") {
+    return left.image === right.image
+  }
+  if (left.kind === "photo" && right.kind === "photo") {
+    return left.file === right.file && left.previewUrl === right.previewUrl
+  }
+  return false
+}
+
 export function EditBotSheet({
   bot,
   open,
@@ -70,6 +91,18 @@ export function EditBotSheet({
   const [nameError, setNameError] = useAtom(useCreateAtom<string | undefined>(undefined))
   const [avatarDraft, setAvatarDraft] = useAtom(useCreateAtom<AvatarDraft>(((): AvatarDraft =>
     bot ? draftFromBot(bot) : { kind: "procedural", image: serializeBeamSeed("initial") })()))
+  const [baseline, setBaseline] = useAtom(useCreateAtom<EditBotBaseline | null>(((): EditBotBaseline | null =>
+    bot
+      ? {
+          botId: bot.id,
+          name: bot.name,
+          description: bot.description ?? "",
+          model: bot.modelName ?? null,
+          reasoningEffort: bot.reasoningEffort ?? null,
+          runtime: bot.runtime,
+          avatarDraft: draftFromBot(bot),
+        }
+      : null)()))
   useAvatarDraftPreview(avatarDraft)
   const update = useUpdateBot()
   const uploadBotAvatar = useUploadBotAvatar()
@@ -92,15 +125,44 @@ export function EditBotSheet({
     if (!open || !bot) return
     if (initialization.get()) return
     initialization.setState(() => true)
+    const initialAvatar = draftFromBot(bot)
+    const initialDescription = bot.description ?? ""
+    const initialModel = bot.modelName ?? null
+    const initialEffort = bot.reasoningEffort ?? null
     setName(bot.name)
-    setDescription(bot.description ?? "")
-    setModel(bot.modelName ?? null)
-    setReasoningEffort(bot.reasoningEffort ?? null)
+    setDescription(initialDescription)
+    setModel(initialModel)
+    setReasoningEffort(initialEffort)
     setRuntime(bot.runtime)
-    setAvatarDraft(draftFromBot(bot))
+    setAvatarDraft(initialAvatar)
+    setBaseline({
+      botId: bot.id,
+      name: bot.name,
+      description: initialDescription,
+      model: initialModel,
+      reasoningEffort: initialEffort,
+      runtime: bot.runtime,
+      avatarDraft: initialAvatar,
+    })
     setNameError(undefined)
     setConfirmProviderSwitch(false)
-  }, [open, bot, initialization, setName, setDescription, setModel, setReasoningEffort, setRuntime, setAvatarDraft, setNameError, setConfirmProviderSwitch])
+  }, [open, bot, initialization, setName, setDescription, setModel, setReasoningEffort, setRuntime, setAvatarDraft, setBaseline, setNameError, setConfirmProviderSwitch])
+
+  const isSubmitting = update.isPending || uploadBotAvatar.isPending
+  const dirty = Boolean(
+    open &&
+    bot &&
+    baseline &&
+    baseline.botId === bot.id &&
+    (
+      name !== baseline.name ||
+      description !== baseline.description ||
+      model !== baseline.model ||
+      reasoningEffort !== baseline.reasoningEffort ||
+      runtime !== baseline.runtime ||
+      !isAvatarDraftEqual(avatarDraft, baseline.avatarDraft)
+    ),
+  )
 
   function updateName(value: string) {
     setName(value)
@@ -184,7 +246,7 @@ export function EditBotSheet({
   }
 
   function submit() {
-    if (!bot) return
+    if (!bot || !dirty) return
     if (!name.trim()) {
       setNameError("Name is required")
       return
@@ -206,6 +268,7 @@ export function EditBotSheet({
       <CommunitySheet
         open={open}
         onOpenChange={handleOpenChange}
+        dirty={dirty && !isSubmitting}
         title={`Edit ${bot?.name ?? "bot"}`}
         description="Name and description edits take effect on the next wake. Reasoning effort applies on the next turn when online, or the next start when offline. Provider and model switches require the bot to be online."
         bodyClassName="flex flex-col gap-6"
@@ -214,7 +277,7 @@ export function EditBotSheet({
             <Button variant="outline" onClick={requestClose}>
               Cancel
             </Button>
-            <Button onClick={submit} disabled={update.isPending || uploadBotAvatar.isPending || !bot || (requiresExplicitModel(runtime) && !model?.trim())}>
+            <Button onClick={submit} disabled={isSubmitting || !bot || !dirty || (requiresExplicitModel(runtime) && !model?.trim())}>
               {update.isPending ? "Saving…" : "Save"}
             </Button>
           </>

@@ -43,7 +43,7 @@ import { toast } from "sonner"
 import { AgentAvatar } from "@/components/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { ConfirmDialog } from "@/components/ui/confirm-dialog"
+import { ConfirmDialog, UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -59,6 +59,7 @@ import {
   useBotWebhooks,
 } from "@/hooks/community/use-bot-webhooks"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
+import { useSyncUnsavedDirty, useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import { getErrorMessage } from "@/lib/api/client"
 import { formatRelativeTime } from "@/lib/community/format-time"
 import { encodeQrCode } from "@/lib/community/qr-code"
@@ -568,6 +569,7 @@ function CredentialsReveal({
   testing,
   savingSecret,
   refreshingPairing,
+  onDirtyChange,
   onSaveExternalSecret,
   onRefreshPairingCode,
   onSendTest,
@@ -579,6 +581,7 @@ function CredentialsReveal({
   testing: boolean
   savingSecret: boolean
   refreshingPairing: boolean
+  onDirtyChange?: (dirty: boolean) => void
   onSaveExternalSecret: (webhookId: string, secret: string) => Promise<void>
   onRefreshPairingCode: (webhookId: string) => Promise<void>
   onSendTest: (webhook: BotWebhookSummary) => Promise<void>
@@ -595,6 +598,13 @@ function CredentialsReveal({
       (liveWebhook.accessPolicy === "allowlist" && liveWebhook.allowedSenders.length === 0) ||
       (revealed.webhook.pairingCode !== null && liveWebhook.allowedSenders.length > 0))
   const needsExternalSecret = !isIm && meta.secretMode === "external"
+  useSyncUnsavedDirty(
+    needsExternalSecret &&
+      !revealed.webhook.hasSigningSecret &&
+      externalSecret.trim().length > 0 &&
+      !savingSecret,
+    onDirtyChange,
+  )
   const hasOneTimeSecret = Boolean(revealed.webhookUrl || revealed.signingSecret)
   const urlLabel =
     liveWebhook.provider === "feishu"
@@ -1055,6 +1065,7 @@ function TriggerForm({
   provider,
   webhook,
   pending,
+  onDirtyChange,
   onChangeProvider,
   onCancel,
   onSubmitCreate,
@@ -1064,6 +1075,7 @@ function TriggerForm({
   provider: BotWebhookProvider
   webhook?: BotWebhookSummary
   pending: boolean
+  onDirtyChange?: (dirty: boolean) => void
   onChangeProvider?: () => void
   onCancel: () => void
   onSubmitCreate: (input: BotWebhookCreateInput) => Promise<void>
@@ -1078,35 +1090,91 @@ function TriggerForm({
       : provider === "feishu"
         ? "Feishu"
         : meta.label
+  const initialRequireSecret = webhook?.hasSigningSecret ?? false
+  const initialFeishuRegion: BotImFeishuRegion = webhook?.region ?? "cn"
+  const initialFeishuAppId = webhook?.feishuAppId ?? ""
+  const initialAccessPolicy: BotImAccessPolicy = webhook?.accessPolicy ?? defaultBotImAccessPolicy(provider)
+  const initialAllowedSendersText = (webhook?.allowedSenders ?? []).join("\n")
+  const initialRequireMentionInGroups = webhook?.requireMentionInGroups ?? true
 
   const [name, setName] = useAtom(useCreateAtom(defaultName))
-  const [requireSecret, setRequireSecret] = useAtom(useCreateAtom(webhook?.hasSigningSecret ?? false))
+  const [requireSecret, setRequireSecret] = useAtom(useCreateAtom(initialRequireSecret))
   const [externalSecret, setExternalSecret] = useAtom(useCreateAtom(""))
   const [botToken, setBotToken] = useAtom(useCreateAtom(""))
   const [feishuRegion, setFeishuRegion] = useAtom(
-    useCreateAtom<BotImFeishuRegion>(webhook?.region ?? "cn"),
+    useCreateAtom<BotImFeishuRegion>(initialFeishuRegion),
   )
-  const [feishuAppId, setFeishuAppId] = useAtom(useCreateAtom(webhook?.feishuAppId ?? ""))
+  const [feishuAppId, setFeishuAppId] = useAtom(useCreateAtom(initialFeishuAppId))
   const [feishuAppSecret, setFeishuAppSecret] = useAtom(useCreateAtom(""))
   const [feishuVerificationToken, setFeishuVerificationToken] = useAtom(useCreateAtom(""))
   const [feishuEncryptKey, setFeishuEncryptKey] = useAtom(useCreateAtom(""))
   const [accessPolicy, setAccessPolicy] = useAtom(
-    useCreateAtom<BotImAccessPolicy>(webhook?.accessPolicy ?? defaultBotImAccessPolicy(provider)),
+    useCreateAtom<BotImAccessPolicy>(initialAccessPolicy),
   )
   const [allowedSendersText, setAllowedSendersText] = useAtom(
-    useCreateAtom((webhook?.allowedSenders ?? []).join("\n")),
+    useCreateAtom(initialAllowedSendersText),
   )
   const [requireMentionInGroups, setRequireMentionInGroups] = useAtom(
-    useCreateAtom(webhook?.requireMentionInGroups ?? true),
+    useCreateAtom(initialRequireMentionInGroups),
   )
   const [error, setError] = useAtom(useCreateAtom<string | null>(null))
+  const [pendingLeaveAction, setPendingLeaveAction] = useAtom(
+    useCreateAtom<"cancel" | "change-provider" | null>(null),
+  )
+
+  const dirty =
+    name !== defaultName ||
+    requireSecret !== initialRequireSecret ||
+    externalSecret.length > 0 ||
+    botToken.length > 0 ||
+    feishuRegion !== initialFeishuRegion ||
+    feishuAppId !== initialFeishuAppId ||
+    feishuAppSecret.length > 0 ||
+    feishuVerificationToken.length > 0 ||
+    feishuEncryptKey.length > 0 ||
+    accessPolicy !== initialAccessPolicy ||
+    allowedSendersText !== initialAllowedSendersText ||
+    requireMentionInGroups !== initialRequireMentionInGroups
+
+  useSyncUnsavedDirty(dirty && !pending, onDirtyChange)
+
+  const leaveGuard = useUnsavedCloseGuard({
+    dirty,
+    disabled: pending,
+    onClose: () => {
+      const action = pendingLeaveAction
+      setPendingLeaveAction(null)
+      if (action === "change-provider" && onChangeProvider) onChangeProvider()
+      else onCancel()
+    },
+  })
+
+  const requestCancel = () => {
+    if (!dirty || pending) {
+      onCancel()
+      return
+    }
+    setPendingLeaveAction("cancel")
+    leaveGuard.requestClose()
+  }
+
+  const requestChangeProvider = () => {
+    if (!onChangeProvider) return
+    if (!dirty || pending) {
+      onChangeProvider()
+      return
+    }
+    setPendingLeaveAction("change-provider")
+    leaveGuard.requestClose()
+  }
 
   return (
-    <form
-      className="space-y-6"
-      onSubmit={async (event) => {
-        event.preventDefault()
-        if (pending) return
+    <>
+      <form
+        className="space-y-6"
+        onSubmit={async (event) => {
+          event.preventDefault()
+          if (pending || (Boolean(webhook) && !dirty)) return
         setError(null)
 
         const trimmedSecret = externalSecret.trim()
@@ -1231,7 +1299,7 @@ function TriggerForm({
               data-testid={tid.botWebhookChangeProvider}
               aria-label="Choose another source"
               className="-ml-1.5 size-11 text-muted-foreground hover:text-foreground sm:size-7"
-              onClick={onChangeProvider}
+              onClick={requestChangeProvider}
               disabled={pending}
             >
               <ChevronLeft className="size-4" aria-hidden />
@@ -1611,10 +1679,15 @@ function TriggerForm({
       ) : null}
 
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" className={control} onClick={onCancel} disabled={pending}>
+        <Button type="button" variant="ghost" className={control} onClick={requestCancel} disabled={pending}>
           Cancel
         </Button>
-        <Button type="submit" className={control} data-testid={tid.botWebhookSubmit} disabled={pending}>
+        <Button
+          type="submit"
+          className={control}
+          data-testid={tid.botWebhookSubmit}
+          disabled={pending || (Boolean(webhook) && !dirty)}
+        >
           {pending
             ? "Saving…"
             : webhook
@@ -1626,7 +1699,18 @@ function TriggerForm({
                   : "Create trigger"}
         </Button>
       </div>
-    </form>
+      </form>
+      {dirty || leaveGuard.confirmOpen ? (
+        <UnsavedChangesDialog
+          open={leaveGuard.confirmOpen}
+          onKeepEditing={() => {
+            setPendingLeaveAction(null)
+            leaveGuard.cancelDiscard()
+          }}
+          onDiscard={leaveGuard.confirmDiscard}
+        />
+      ) : null}
+    </>
   )
 }
 
@@ -1801,6 +1885,7 @@ function BotWebhooksSheetContent({
     useCreateAtom<ConfirmWebhookDialogState>({ open: false, webhook: null }),
   )
   const [actionError, setActionError] = useAtom(useCreateAtom<string | null>(null))
+  const [formDirty, setFormDirty] = useAtom(useCreateAtom(false))
 
   const pollForPairing =
     view.kind === "pair" ||
@@ -1888,12 +1973,16 @@ function BotWebhooksSheetContent({
     )
   }
 
+  const sheetDirty = formDirty && !webhooksApi.creating && !webhooksApi.updating
+
   return (
     <>
       <CommunitySheet
         open={open}
+        dirty={sheetDirty}
         onOpenChange={(next) => {
           if (!next) {
+            setFormDirty(false)
             setConfirmDone((current) => ({ ...current, open: false }))
             setConfirmRotate((current) => ({ ...current, open: false }))
             setConfirmDelete((current) => ({ ...current, open: false }))
@@ -1921,6 +2010,7 @@ function BotWebhooksSheetContent({
             testing={webhooksApi.testingWebhookId === revealed.webhook.id}
             savingSecret={webhooksApi.updating}
             refreshingPairing={webhooksApi.updating}
+            onDirtyChange={setFormDirty}
             onSaveExternalSecret={async (webhookId, signingSecret) => {
               const updated = await webhooksApi.updateWebhook(webhookId, { signingSecret })
               setRevealed((current) =>
@@ -1994,6 +2084,7 @@ function BotWebhooksSheetContent({
             botName={bot.name}
             provider={view.provider}
             pending={webhooksApi.creating}
+            onDirtyChange={setFormDirty}
             onChangeProvider={() =>
               setView({
                 kind: "choose",
@@ -2047,6 +2138,7 @@ function BotWebhooksSheetContent({
             provider={view.webhook.provider}
             webhook={view.webhook}
             pending={webhooksApi.updating}
+            onDirtyChange={setFormDirty}
             onCancel={() => setView({ kind: "list" })}
             onSubmitCreate={async () => {}}
             onSubmitUpdate={async (webhookId, input) => {
