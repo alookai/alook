@@ -5,6 +5,7 @@ import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { withPrivateMediaCache } from "@/lib/middleware/private-media-cache"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
+import { getConditionalMediaResponse } from "@/lib/community/r2-conditional-media"
 import { queries, WS_EVENTS, createLogger } from "@alook/shared"
 import { requireServerAdmin } from "@/lib/community/permissions"
 import { handleServerIconUpload } from "@/lib/community/upload"
@@ -33,25 +34,11 @@ export const GET = withPrivateMediaCache(withAuth(humanAuthPolicy, async (req: N
     })
   }
 
-  const ifNoneMatch = req.headers.get("If-None-Match")
-  const obj = ifNoneMatch
-    ? await ctx.env.COMMUNITY_MEDIA.get(server.icon, { onlyIf: { etagDoesNotMatch: ifNoneMatch } })
-    : await ctx.env.COMMUNITY_MEDIA.get(server.icon)
-  if (!obj) return writeError("not found", 404)
-
-  const headers = new Headers({
-    "Content-Type": obj.httpMetadata?.contentType ?? "image/png",
-    "Cache-Control": ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
+  const response = await getConditionalMediaResponse(ctx.env.COMMUNITY_MEDIA, server.icon, req, {
+    cacheControl: ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
+    includeContentTypeOn304: true,
   })
-  if (obj.httpEtag) headers.set("ETag", obj.httpEtag)
-  const body = "body" in obj ? (obj as R2ObjectBody).body : null
-  if (!body || (obj.httpEtag && ifNoneMatch === obj.httpEtag)) {
-    return new Response(null, { status: 304, headers })
-  }
-
-  return new Response(body, {
-    headers,
-  })
+  return response ?? writeError("not found", 404)
 }))
 
 export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {

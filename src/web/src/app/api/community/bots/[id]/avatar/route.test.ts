@@ -223,7 +223,8 @@ describe("GET /api/community/bots/[id]/avatar", () => {
       headers: { "if-none-match": '"etag-1"' },
     })
     const res = await GET(req, ctx("b1"))
-    expect(mediaGet).toHaveBeenCalledWith("bot-avatar/b1", { onlyIf: { etagDoesNotMatch: '"etag-1"' } })
+    expect(mediaGet).toHaveBeenCalledWith("bot-avatar/b1", { onlyIf: expect.any(Headers) })
+    expect((mediaGet.mock.calls[0]?.[1] as { onlyIf: Headers }).onlyIf.get("if-none-match")).toBe('"etag-1"')
     expect(res.status).toBe(304)
     expect(res.headers.get("Vary")).toBe("Authorization")
     expect(res.headers.get("ETag")).toBe('"etag-1"')
@@ -240,7 +241,8 @@ describe("GET /api/community/bots/[id]/avatar", () => {
       headers: { "if-none-match": '"etag-1"' },
     })
     const res = await GET(req, ctx("b1"))
-    expect(mediaGet).toHaveBeenCalledWith("bot-avatar/b1", { onlyIf: { etagDoesNotMatch: '"etag-1"' } })
+    expect(mediaGet).toHaveBeenCalledWith("bot-avatar/b1", { onlyIf: expect.any(Headers) })
+    expect((mediaGet.mock.calls[0]?.[1] as { onlyIf: Headers }).onlyIf.get("if-none-match")).toBe('"etag-1"')
     expect(res.status).toBe(304)
     expect(res.headers.get("ETag")).toBe('"etag-1"')
   })

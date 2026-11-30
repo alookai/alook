@@ -5,6 +5,7 @@ import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { withPrivateMediaCache } from "@/lib/middleware/private-media-cache"
 import { writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
+import { getConditionalMediaResponse } from "@/lib/community/r2-conditional-media"
 import {
   ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
   buildUserAvatarKey,
@@ -53,26 +54,8 @@ export const GET = withPrivateMediaCache(withAuth(humanAuthPolicy, async (req: N
     })
   }
 
-  const ifNoneMatch = req.headers.get("if-none-match")
-  const obj = ifNoneMatch
-    ? await ctx.env.COMMUNITY_MEDIA.get(key, { onlyIf: { etagDoesNotMatch: ifNoneMatch } })
-    : await ctx.env.COMMUNITY_MEDIA.get(key)
-  if (!obj) return writeError("not found", 404)
-
-  const etag = obj.httpEtag
-  const body = "body" in obj ? (obj as R2ObjectBody).body : null
-  if (!body || (etag && ifNoneMatch === etag)) {
-    return new Response(null, {
-      status: 304,
-      headers: { ...(etag ? { ETag: etag } : {}), "Cache-Control": cacheControl },
-    })
-  }
-
-  return new Response(body, {
-    headers: {
-      "Content-Type": obj.httpMetadata?.contentType ?? "image/png",
-      "Cache-Control": cacheControl,
-      ...(etag ? { ETag: etag } : {}),
-    },
+  const response = await getConditionalMediaResponse(ctx.env.COMMUNITY_MEDIA, key, req, {
+    cacheControl,
   })
+  return response ?? writeError("not found", 404)
 }))
