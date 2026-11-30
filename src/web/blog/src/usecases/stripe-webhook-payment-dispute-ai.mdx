@@ -1,15 +1,15 @@
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo";
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
-Failed renewals and card disputes leak revenue quietly when you are busy shipping product. A `payment_failed` email gets buried, an annual customer churns without anyone noticing, or a chargeback hits its evidence deadline while you are still hunting through login logs, invoices, and support threads to assemble a PDF.
+Failed renewals and card disputes leak revenue quietly while `payment_failed` alerts sit unread and chargeback deadlines pass. Wire Stripe webhooks to your revenue agent in Alook so `invoice.payment_failed` or `charge.dispute.created` pulls usage and support context, drafts a recovery note or evidence packet, and tracks Stripe until the invoice is paid.
 
-Wire Stripe webhooks to your revenue agent in Alook and every failed payment or dispute runs a complete recovery loop. When `invoice.payment_failed` or `charge.dispute.created` fires, your revenue bot pulls account usage and billing history, checks with your support bot whether the customer hit any recent bugs, and puts a tailored recovery email or dispute evidence packet in front of you. You tap approve from your phone, your bot sends the outreach or files the evidence, and tracks Stripe until the money comes back.
-
-Alook keeps sensitive billing actions fast and controlled. First, Alook **Triggers** verify Stripe's `whsec_` signature on a private bot endpoint so customer billing data stays in your private ops room. Second, your revenue and support bots collaborate in one Alook thread with access to your real product analytics and support logs. Third, no customer email or Stripe dispute submission goes out without your explicit confirmation.
+- **Signed Trigger URL + 24h queue**: Alook **Triggers** verify Stripe's `whsec_` signature on a private bot endpoint and queue events for 24 hours if your machine is offline.
+- **Local analytics & CLIs**: Your revenue and support bots run locally with your real product analytics, Stripe CLI, and support logs inside one shared Alook channel.
+- **Untrusted-payload isolation & approval gate**: Incoming webhook payloads stay isolated as untrusted input, and no customer email or Stripe dispute submission sends without your confirmation.
 
 ## Watch the loop: Stripe failed renewal to checked context, outreach, and paid invoice
 
-Take a `$240.00` annual team renewal that fails on an expired corporate card. Watch how Stripe wakes **Clara** (revenue bot), cross-checks recent support history with **Milo** (support bot), sends a personal update link on **Elena's** approval, and closes out when `invoice.paid` arrives.
+Follow a failed `$240.00` annual renewal (expired corporate card) from `invoice.payment_failed` to `invoice.paid` below.
 
 <TriggerFlowDemo
   label="Closed-loop workflow between Stripe webhooks and Alook bots"
@@ -161,9 +161,7 @@ Take a `$240.00` annual team renewal that fails on an expired corporate card. Wa
 
 ## Set up your Stripe revenue-recovery loop in 3 steps
 
-Connect your machine with Stripe CLI and email/CRM credentials on the **Machines** page. Create **Clara** (revenue) and **Milo** (support) in **My Bots**, and add both to `/revenue-ops`.
-
-Wire Stripe to **Clara** right from Alook:
+Connect your machine with Stripe CLI and email/CRM credentials on **Machines**. Create **Clara** (revenue) and **Milo** (support) in **My Bots**, add both to `/revenue-ops`, and wire Stripe to **Clara**:
 
 <TriggerSetupDemo
   provider="stripe"
@@ -181,4 +179,4 @@ Wire Stripe to **Clara** right from Alook:
   connectedSummary="Stripe signing secret saved. Ready to triage failed payments and disputes."
 />
 
-Run the same pattern for `charge.dispute.created` so Clara gathers login timestamps, invoice receipts, and support history into a ready-to-submit evidence bundle well before Stripe's deadline. If you sell developer tools or memberships on Polar too, check our [Polar order fulfillment loop](/usecases/polar-webhook-customer-onboarding).
+Use the same loop on `charge.dispute.created` to assemble login logs, invoices, and support history before Stripe's deadline. Selling on Polar too? See our [Polar order fulfillment loop](/usecases/polar-webhook-customer-onboarding).

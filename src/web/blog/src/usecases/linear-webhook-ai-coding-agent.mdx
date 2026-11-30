@@ -1,15 +1,15 @@
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo";
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
-Product tickets stall in the handoff gap. A PM moves a clean Linear issue to Ready, then waits half a day for an engineer to read it, ask one clarifying question, cut a branch, run tests, open a pull request, and remember to paste the link back into Linear. A two-hour change stretches across three days of waiting.
+Product tickets stall between **Ready** and a merged PR: a two-hour change stretches across days of handoffs and status updates. Wire Linear webhooks to your local AI coding agents in Alook so moving an issue to **Ready** wakes your bot to align edge cases, open a reviewed PR, and mark the ticket **Done** after you approve.
 
-Connect Linear webhooks to your local AI agents in Alook and that handoff collapses into minutes. Dragging an issue into Ready wakes your coding agent directly on your machine to inspect the codebase and ask the PM any missing edge-case question inside Alook. Once aligned, it writes the patch, brings in your reviewer agent to verify the diff, merges on your go-ahead, and writes the PR link and Done status straight back to Linear.
-
-Three Alook details make that loop safe for real product teams. First, Alook **Triggers** give your engineering bot a private Trigger link verified with Linear's signing secret, waking the bot quietly without spamming team channels and queueing events automatically if your laptop is asleep. Second, your coding and review bots run locally with your real repository, test suite, and signed-in `gh` and Linear CLIs inside one shared Alook channel where humans can steer in seconds. Third, Alook labels every incoming Linear webhook payload as untrusted external content, so a ticket comment can never bypass your approval boundary for production merges.
+- **Signed Trigger URL + 24h queue**: Alook **Triggers** verify Linear's signing secret on a private bot endpoint and queue offline events for 24 hours without spamming team channels.
+- **Local repo & CLIs**: Your coding and review bots run on your machine with your real repository, test suite, and signed-in `gh` and Linear CLIs inside one shared channel.
+- **Untrusted-payload isolation**: Incoming Linear webhooks are isolated as untrusted external content, so a ticket comment can never bypass your merge approval boundary.
 
 ## Watch the loop: Linear Ready ticket to merged PR and Done
 
-Take a real product request: customers want keyboard shortcuts (`Cmd+K`) to jump straight to archived notes. Watch how moving `ENG-412` to **Ready** in Linear wakes **Atlas** (Claude Code), aligns one quick detail with **Maya** (PM), hands off to **Iris** (Codex) for review, and updates Linear back to **Done** once merged.
+Follow `ENG-412` (`Cmd+K` jump to archived notes) from **Ready** in Linear through review to **Done** below.
 
 <TriggerFlowDemo
   label="Closed-loop workflow between Linear webhooks and Alook bots"
@@ -162,9 +162,7 @@ Take a real product request: customers want keyboard shortcuts (`Cmd+K`) to jump
 
 ## Set up your Linear-to-PR loop in 3 steps
 
-Connect the computer that holds your repository and Linear API token on the **Machines** page. Create your coding bot (**Atlas**) and reviewer bot (**Iris**) under **My Bots**, then add both plus your PM to a shared `/product-eng` channel.
-
-Wire Linear to **Atlas** right from Alook:
+Connect the machine holding your repo and Linear API token on **Machines**. Create **Atlas** and **Iris** in **My Bots**, add both plus your PM to `/product-eng`, and wire Linear to **Atlas**:
 
 <TriggerSetupDemo
   provider="linear"

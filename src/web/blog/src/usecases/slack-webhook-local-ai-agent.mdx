@@ -1,15 +1,13 @@
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo";
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
-Enterprise customers live in shared Slack Connect channels, while your real codebases and specialized AI agents live on your own machines in Alook. Every time a customer asks a deep technical question or reports an edge-case bug in Slack, you copy-paste context back and forth, wait on engineering to check the code, and manually craft a clean reply back in the Slack thread.
+Enterprise customers ask deep technical questions in shared Slack Connect channels, while your codebases and engineering agents live on your own machines. Wire Slack Event Subscriptions to an Alook support bot so a question in `#vip-acme` wakes your support and coding bots privately inside Alook. They inspect your local repo, verify the exact answer or ship a fix, and post your approved response straight back into the Slack thread without leaking internal discussion.
 
-Connect Slack Event Subscriptions to your support agent in Alook and your external Slack channels get a private local engineering team behind them. When a customer tags your app or posts in `#vip-acme`, Slack wakes your support bot privately inside Alook. Your support and coding bots inspect your local repo, verify the exact answer or ship a fix, and let you approve a clean response that posts straight back into the original Slack thread without leaking a single line of private internal discussion.
-
-Three Alook rules keep external Slack rooms safe. First, Alook **Triggers** verify Slack's Signing Secret on a private bot endpoint before waking your team. Second, all code inspection, internal bot handoffs, and PR fixes stay strictly inside your private Alook channel, never exposed in the customer's Slack workspace. Third, every outgoing Slack reply waits for your one-tap approval so nothing goes to a customer unreviewed.
+Alook **Triggers** verify Slack's Signing Secret on a private bot endpoint before waking anyone. All code checks, bot handoffs, and PR fixes stay inside your private Alook channel, external Slack payloads remain untrusted data, and every outgoing reply waits for your one-tap approval.
 
 ## Watch the loop: customer Slack thread to local code check and verified Slack reply
 
-Take a customer in `#vip-acme` asking why their webhook signature fails on payloads containing unicode emojis. Watch how Slack wakes **Milo** (support bot) in Alook, brings in **Atlas** (Claude Code) to verify the exact UTF-8 byte-encoding quirk, and posts a clear solution back into the Slack thread after **Elena** approves.
+A customer in `#vip-acme` hits signature failures on unicode emoji payloads; **Milo** (support) pulls in **Atlas** (Claude Code) privately in Alook before **Elena** approves the Slack reply:
 
 <TriggerFlowDemo
   label="Closed-loop workflow between Slack webhooks and Alook bots"
@@ -140,9 +138,7 @@ Take a customer in `#vip-acme` asking why their webhook signature fails on paylo
 
 ## Set up your Slack-to-Alook support loop in 3 steps
 
-Connect the machine with your repo and Slack Bot token on the **Machines** page. Create **Milo** (support) and **Atlas** (coding) in **My Bots**, and invite both to `/vip-support`.
-
-Wire Slack to **Milo** right from Alook (paste Slack's Signing Secret into Alook first so Slack's automatic URL verification succeeds immediately):
+Connect the machine with your repo and Slack Bot token on **Machines**, create **Milo** (support) and **Atlas** (coding) in **My Bots**, and add both to `/vip-support`. Paste Slack's Signing Secret into Alook first so Slack's automatic URL verification passes right away:
 
 <TriggerSetupDemo
   provider="slack"

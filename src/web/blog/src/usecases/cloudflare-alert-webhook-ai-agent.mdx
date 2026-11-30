@@ -1,15 +1,15 @@
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo";
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
-Edge 5xx alerts never wait for business hours. When a Cloudflare Worker starts throwing errors after a deploy, you usually scramble onto a laptop, open three Cloudflare tabs, correlate recent git commits, figure out the right rollback command, run it, and refresh the endpoint until traffic recovers.
+Edge 5xx alerts never wait for business hours, turning a broken Cloudflare Worker deploy into a thirty-minute laptop scramble. Connect Cloudflare Notification webhooks to your on-call agent in Alook so alerts trigger local probes, commit diffs, a one-tap `wrangler` rollback on your approval, and `200 OK` verification.
 
-Connect Cloudflare Notification webhooks to your on-call agent in Alook and that thirty-minute fire drill becomes a three-minute phone confirmation. The instant Cloudflare fires a Worker error-rate alert, your ops bot probes the failing route, diffs recent commits against the edge version, and brings in your coding bot to confirm whether a rollback or one-line hotfix is safer. You tap approve from your phone, your bot rolls back via `wrangler`, and keeps checking until the route returns clean `200 OK`.
-
-Alook keeps high-stakes edge actions fast without giving up safety. First, Alook **Triggers** accept Cloudflare webhook notifications directly with optional secret verification so alerts wake only your ops bot. Second, your bot runs locally with your real git history and `wrangler` CLI, so diagnosis happens in seconds instead of copy-pasting dashboards. Third, destructive production rollbacks stay gated behind your explicit confirmation in Alook.
+- **Signed Trigger URL + 24h queue**: Alook **Triggers** receive Cloudflare webhooks on a private endpoint with optional secret verification and queue events for 24 hours if offline.
+- **Local git & `wrangler` CLI**: Your ops and coding bots run on your machine with real git history and `wrangler` inside one shared Alook channel.
+- **Untrusted-payload isolation & approval gate**: External alert payloads stay isolated as untrusted input, and destructive rollbacks run only after your explicit confirmation.
 
 ## Watch the loop: Cloudflare 5xx alert to one-tap rollback and 200 OK
 
-Take a Friday-evening Worker deploy (`v42`) that breaks `/api/sync` for 4.8% of edge requests. Watch how Cloudflare's alert wakes **Vega** (ops bot) and **Atlas** (coding bot), puts a clear rollback decision in front of **Kai**, and verifies full recovery.
+Follow a Friday Worker deploy (`v42`) returning 5xx on 4.8% of `/api/sync` requests through rollback and recovery below.
 
 <TriggerFlowDemo
   label="Closed-loop workflow between Cloudflare webhooks and Alook bots"
@@ -161,9 +161,7 @@ Take a Friday-evening Worker deploy (`v42`) that breaks `/api/sync` for 4.8% of 
 
 ## Set up your Cloudflare edge-recovery loop in 3 steps
 
-Connect the machine that has your repo and signed-in `wrangler` CLI on the **Machines** page. Create your ops bot (**Vega**) and coding bot (**Atlas**) in **My Bots**, and add both to `/edge-ops`.
-
-Wire Cloudflare Notifications to **Vega** right from Alook:
+Connect the machine holding your repo and signed-in `wrangler` CLI on **Machines**. Create **Vega** (ops) and **Atlas** (coding) in **My Bots**, add both to `/edge-ops`, and wire Cloudflare Notifications to **Vega**:
 
 <TriggerSetupDemo
   provider="cloudflare"
@@ -181,4 +179,4 @@ Wire Cloudflare Notifications to **Vega** right from Alook:
   connectedSummary="Cloudflare webhook active. Ready to triage edge alerts and verify rollbacks."
 />
 
-Keep read-only probes and git blame automatic, while requiring your explicit Alook approval before any `wrangler rollback` runs. For application-level stack traces and latency alerts, pair this with our [Sentry crash-to-hotfix loop](/usecases/sentry-webhook-auto-fix-errors) or [Grafana latency on-call loop](/usecases/grafana-alert-webhook-ai-oncall).
+Keep read-only probes automatic and require approval before any `wrangler rollback`. For stack traces or latency alerts, pair this with our [Sentry crash-to-hotfix loop](/usecases/sentry-webhook-auto-fix-errors) or [Grafana latency on-call loop](/usecases/grafana-alert-webhook-ai-oncall).

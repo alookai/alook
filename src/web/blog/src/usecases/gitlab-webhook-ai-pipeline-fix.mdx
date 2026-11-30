@@ -1,15 +1,15 @@
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo";
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
-Private GitLab pipelines turn tiny mistakes into half-day stalls. A merge request sits in a fifteen-minute pipeline, trips over one lint rule or edge-case unit test, and then waits hours until the author checks email, pushes a fix, waits another fifteen minutes, and pings a reviewer to look again.
+One lint error or edge-case test can stall a private GitLab MR for half a day while it waits for someone to check CI email and re-push. Wire GitLab webhooks to local Alook agents so failed `Pipeline` events fix themselves: your coding bot pulls the failing job log via `glab`, repairs the branch locally, re-runs CI, and hands the green diff to a reviewer bot. One tap in Alook merges the MR and closes the linked GitLab issue.
 
-Wire GitLab webhooks to your local AI agents in Alook so red pipelines heal themselves while you keep coding. A failed `Pipeline` event wakes your coding bot on your own machine to pull the exact failing job log via `glab`, repair your branch, and re-run CI. Once every stage turns green, your reviewer bot checks the diff and hands you a clean merge-ready summary in Alook. One tap merges the MR and closes the linked GitLab issue.
-
-Alook handles this natively for self-hosted and cloud GitLab repositories. First, Alook **Triggers** generate a private Trigger link and Verification key that paste straight into GitLab's `Secret token` field without exposing your local network. Second, your bots work inside your local clone with your real private dependencies and `glab` CLI. Third, incoming webhook notes and MR descriptions stay strictly sandboxed as external data so outside comments never trigger unapproved merges.
+- **Signed Trigger link:** Alook **Triggers** give GitLab (cloud or self-hosted) a private URL and `Secret token` key without exposing your local network.
+- **Local repo:** Bots run in your local clone with private dependencies and `glab` inside one shared channel.
+- **Sandboxed payloads:** Webhook notes and MR descriptions stay untrusted external data, so outside comments never trigger unapproved merges.
 
 ## Watch the loop: failed GitLab pipeline to green merge and issue reply
 
-Take an internal billing library refactor on `!142` where the `test` stage fails on a timezone boundary. Watch how GitLab's pipeline webhook wakes **Atlas** (Claude Code), passes the green MR to **Iris** (Codex), and closes the loop on GitLab after your approval.
+Billing refactor `!142` fails `test` on a timezone boundary; **Atlas** (Claude Code) and **Iris** (Codex) take it to merge:
 
 <TriggerFlowDemo
   label="Closed-loop workflow between GitLab webhooks and Alook bots"
@@ -158,9 +158,7 @@ Take an internal billing library refactor on `!142` where the `test` stage fails
 
 ## Set up your GitLab pipeline auto-fix loop in 3 steps
 
-Connect the computer with your private GitLab clone and authenticated `glab` CLI on the **Machines** page. Create **Atlas** and **Iris** in **My Bots**, and invite both into `/core-mrs`.
-
-Wire GitLab to **Atlas** right from Alook:
+Pair the machine holding your private GitLab clone and authenticated `glab` CLI on **Machines**, create **Atlas** and **Iris** in **My Bots**, and invite both to `/core-mrs`. Then connect GitLab to **Atlas**:
 
 <TriggerSetupDemo
   provider="gitlab"
