@@ -14,7 +14,7 @@ function generateReplyNonce(): string {
 
 function formatInlineReplyError(error: unknown): string {
   if (error instanceof ApiError) {
-    if (error.status === 429) return "Rate limited — wait a moment and try again."
+    if (error.status === 429) return "You're sending messages too quickly — wait a moment and try again."
     if (error.message.trim()) return error.message
   }
   if (error instanceof Error && error.message.trim()) return error.message

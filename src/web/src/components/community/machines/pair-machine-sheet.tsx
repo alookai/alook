@@ -195,7 +195,7 @@ export function PairMachineSheet({
       }, { once: true })
     } catch (error) {
       try { assert() } catch { return }
-      if (!(error instanceof DOMException && error.name === "AbortError")) toast.error(nativeErrorMessage(error, "Couldn't start the daemon. Run the command below in a terminal instead."))
+      if (!(error instanceof DOMException && error.name === "AbortError")) toast.error(nativeErrorMessage(error, "Couldn't start the connector. Run the command below in a terminal instead."))
     }
   }
 
@@ -206,8 +206,8 @@ export function PairMachineSheet({
       onOpenChange={onOpenChange}
       title={isReconnect ? `Reconnect ${mode.hostname || "machine"}` : "Connect a machine"}
       description={isReconnect
-        ? "Run this command before it expires. It safely replaces the running daemon, then rotates its key."
-        : "Run this on the computer you want to connect. The key is good for 15 minutes."}
+        ? "Run this command before it expires. It safely replaces the running connector, then rotates its key."
+        : "Run this on the machine you want to connect. The key is good for 15 minutes."}
       bodyClassName="flex flex-col gap-6"
       footer={(requestClose) => (
         <Button variant="secondary" className="min-h-11!" onClick={requestClose}>
@@ -374,7 +374,7 @@ function Step1({
             >
               <div className="flex flex-col gap-2">
                 <PopoverTitle className="text-lg leading-tight tracking-[-0.015em]">Why do I need to run this command?</PopoverTitle>
-                <p className="text-sm leading-relaxed text-muted-foreground">Your AI tool runs on your computer. This command only lets your local agent send and receive Alook messages using your existing setup.</p>
+                <p className="text-sm leading-relaxed text-muted-foreground">Your AI agent runs on your computer. This command only lets your local agent send and receive Alook messages using your existing setup.</p>
               </div>
               <MachinePairMessageDiagram />
               <div className="flex flex-col gap-2">
@@ -452,7 +452,7 @@ function Step1({
                   {launchError
                     ? `${launchError} The terminal command remains available below.`
                     : connectTimedOut
-                      ? "The daemon started, but this computer hasn't connected yet. Retry or run the terminal command below."
+                      ? "The connector started, but this machine hasn't connected yet. Retry or run the terminal command below."
                       : checkingRuntime
                         ? "Checking this computer for Node.js and npm…"
                         : runtimeCapability?.reason ?? "Node.js and npm are required for one-click connection."}

@@ -373,6 +373,7 @@ export function useChannelMemberViewModel({
         actionable: channelMembersHook.observed,
         viewerIsCreator: viewerIsUnitCreator,
         unitLabel: currentChannelMeta?.name ?? channelName,
+        unitKind: isNotifyUnit ? ("thread" as const) : ("channel" as const),
         onLeave: (userId: string, caller?: MemberOriginalView) => {
           if (!isChannelMembersCurrentRead()) throw new DOMException("Member roster changed", "AbortError")
           return removeMember.mutateAsync({ userId, assertActive: leaveView(caller) })
@@ -382,7 +383,7 @@ export function useChannelMemberViewModel({
           return removeMember.mutateAsync({ userId, assertActive: originalView(caller) })
         },
       }
-    : undefined, [channelMembersHook.observed, channelName, currentChannelMeta?.name, currentUser.id, isChannelMembersCurrentRead, leaveView, originalView, removeMember, scopedDrawer, viewerIsUnitCreator])
+    : undefined, [channelMembersHook.observed, channelName, currentChannelMeta?.name, currentUser.id, isChannelMembersCurrentRead, isNotifyUnit, leaveView, originalView, removeMember, scopedDrawer, viewerIsUnitCreator])
 
   const searchLocalMembers = useCallback((query: string) => {
     setMemberUi(current => current.channelId === channelId && current.query === query ? current

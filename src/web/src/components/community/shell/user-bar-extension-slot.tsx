@@ -174,15 +174,15 @@ function DaemonUpdateExtension({
   const retry = update.phase === "retry"
   const description = retry
     ? updatingCount > 0
-      ? `${updatingCount} ${updatingCount === 1 ? "machine is" : "machines are"} updating. ${retryCount} update ${retryCount === 1 ? "request" : "requests"} failed.`
-      : `${retryCount} update ${retryCount === 1 ? "request" : "requests"} failed.`
+      ? `${updatingCount} ${updatingCount === 1 ? "machine is" : "machines are"} updating. ${retryCount} ${retryCount === 1 ? "update" : "updates"} didn’t start.`
+      : `${retryCount} ${retryCount === 1 ? "update" : "updates"} didn’t start.`
     : updating
       ? availableCount > 0
         ? `${updatingCount} ${updatingCount === 1 ? "machine is" : "machines are"} updating. ${availableCount} ${availableCount === 1 ? "machine is" : "machines are"} ready to update.`
-        : `${activeCount} ${activeCount === 1 ? "machine is" : "machines are"} updating. This will disappear when they report the new version.`
+        : `${activeCount} ${activeCount === 1 ? "machine is" : "machines are"} updating. This notice will disappear once finished.`
       : initialCount === 1
-        ? "You can update your machine to get more features."
-        : "You can update your machines to get more features."
+        ? "Update the connector on your machine to get the latest improvements."
+        : "Update the connector on your machines to get the latest improvements."
   const Icon = retry ? CircleAlert : updating ? LoaderCircle : Download
 
   return (
@@ -196,7 +196,7 @@ function DaemonUpdateExtension({
         </div>
         <div className="min-w-0">
           <h2 className="font-semibold">
-            {retry ? "Machine update needs attention" : updating ? "Updating machines" : "Machine update available"}
+            {retry ? "Connector update needs attention" : updating ? "Updating connectors" : "Connector update available"}
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">{description}</p>
           {eligibleMachines.length > 0 && (

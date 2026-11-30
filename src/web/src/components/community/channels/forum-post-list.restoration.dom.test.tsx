@@ -126,3 +126,10 @@ it("keeps subpixel row measurement precision and bounded overscan pagination wit
   resize()
   expect(onLoadMore).toHaveBeenCalledTimes(1)
 })
+
+it("distinguishes an empty forum from an empty tag filter", () => {
+  const view = render(<ForumPostList posts={[]} renderPost={renderPost} loadingContent={<span>Loading</span>} />)
+  expect(view.getByText("No posts yet. Start one with New Post.")).toBeInTheDocument()
+  view.rerender(<ForumPostList posts={[]} tag="bug" renderPost={renderPost} loadingContent={<span>Loading</span>} />)
+  expect(view.getByText("No posts with this tag yet. Start one with New Post.")).toBeInTheDocument()
+})

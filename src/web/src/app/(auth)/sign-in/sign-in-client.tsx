@@ -110,6 +110,7 @@ function SignInForm({
   const [code, setCode] = useAtom(useCreateAtom(""))
   const [viewState, setViewState] = useAtom(useCreateAtom<StepViewState>("methods"))
   const [retryAfter, setRetryAfter] = useAtom(useCreateAtom<number | null>(null))
+  const [resendCooldown, setResendCooldown] = useAtom(useCreateAtom<number | null>(null))
   const [lastUsedMethod, setLastUsedMethod] = useAtom(
     useCreateAtom<LoginMethod | null>(initialLastUsedMethod),
   )
@@ -151,6 +152,7 @@ function SignInForm({
     setCode("")
     setOtpError("")
     setEmailError("")
+    setResendCooldown(null)
     if (!shouldAnimateSlide()) {
       setViewState("email")
       return
@@ -173,6 +175,14 @@ function SignInForm({
     }, 1000)
     return () => clearTimeout(id)
   }, [retryAfter, setRetryAfter])
+
+  useEffect(() => {
+    if (resendCooldown == null) return
+    const id = setTimeout(() => {
+      setResendCooldown((v) => (v == null || v <= 1 ? null : v - 1))
+    }, 1000)
+    return () => clearTimeout(id)
+  }, [resendCooldown, setResendCooldown])
 
   useEffect(() => {
     if (!viewState.startsWith("prepare-")) return
@@ -229,9 +239,11 @@ function SignInForm({
     else void devSignIn(emailInput.value)
   }
 
-  async function sendCode(targetEmail: string) {
-    if (retryAfter != null) return
-    setEmailError("")
+  async function sendCode(targetEmail: string, options?: { resend?: boolean }) {
+    const isResend = options?.resend === true
+    if (retryAfter != null || (isResend && resendCooldown != null)) return
+    if (isResend) setOtpError("")
+    else setEmailError("")
     setRetryAfter(null)
     setLoading(true)
     try {
@@ -242,16 +254,22 @@ function SignInForm({
       })
       if (error) {
         failed("send_code", error)
-        if (error.status !== 429) setEmailError(error.message ?? "Failed to send code")
+        if (error.status !== 429) {
+          const message = error.message ?? "Failed to send code"
+          if (isResend) setOtpError(message)
+          else setEmailError(message)
+        }
       } else {
         setEmail(targetEmail)
         setEmailError("")
         setOtpError("")
-        enterCodeStep()
+        if (isResend) setResendCooldown(30)
+        else enterCodeStep()
       }
     } catch (error) {
       failed("send_code", error)
-      setEmailError("Failed to send code")
+      if (isResend) setOtpError("Failed to send code")
+      else setEmailError("Failed to send code")
     }
     setLoading(false)
   }
@@ -509,15 +527,31 @@ function SignInForm({
                   autoFocus={!deferOtpFocus}
                   onChange={handleVerifyCode}
                 />
-                <Button
-                  variant="ghost"
-                  type="button"
-                  className="h-11 w-full sm:h-9"
-                  disabled={isTransitioning}
-                  onClick={returnToEmailStep}
-                >
-                  Use a different email
-                </Button>
+                <p className="text-center text-xs text-muted-foreground">
+                  Didn&apos;t get it? Check your spam folder or resend.
+                </p>
+                <div className="flex flex-col gap-1.5">
+                  <Button
+                    variant="outline"
+                    type="button"
+                    className="h-11 w-full sm:h-9"
+                    disabled={loading || isTransitioning || retryAfter != null || resendCooldown != null}
+                    onClick={() => void sendCode(email, { resend: true })}
+                  >
+                    {(retryAfter ?? resendCooldown) != null
+                      ? `Resend code (${retryAfter ?? resendCooldown}s)`
+                      : "Resend code"}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    type="button"
+                    className="h-11 w-full sm:h-9"
+                    disabled={isTransitioning}
+                    onClick={returnToEmailStep}
+                  >
+                    Use a different email
+                  </Button>
+                </div>
               </FieldGroup>
             </div>
           </div>

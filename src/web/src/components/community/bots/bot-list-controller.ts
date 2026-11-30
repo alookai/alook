@@ -351,7 +351,7 @@ export function useBotListController(): BotListController {
       const { dispatched } = await resetMachineAgents.mutateAsync({ id: confirmResetMachine, assertActive: assert })
       assert()
       toast.success(
-        `Dispatched restart to ${dispatched} agent${dispatched === 1 ? "" : "s"} on ${name}.`,
+        `Restarting ${dispatched} bot${dispatched === 1 ? "" : "s"} on ${name}.`,
       )
     } catch (e) {
       try { assert() } catch { return }
@@ -360,7 +360,7 @@ export function useBotListController(): BotListController {
       if (status === 409 && message.toLowerCase().includes("offline")) {
         toast.error(`${name} is offline — bring it online before restarting.`)
       } else {
-        toastApiError(e, "Couldn't restart the machine's agents")
+        toastApiError(e, "Couldn't restart the bots on this machine")
       }
     } finally {
       try { assert(); setConfirmResetMachine((current) => current === id ? null : current) } catch {}

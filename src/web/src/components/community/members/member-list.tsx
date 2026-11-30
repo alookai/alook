@@ -220,10 +220,10 @@ export function MemberList({
       <ConfirmDialog
         open={!!kickTargetId}
         onOpenChange={(o) => { if (!o && !kicking) setKickTargetId(null) }}
-        title={`Kick ${kickTarget?.name ?? "this member"}?`}
+        title={`Remove ${kickTarget?.name ?? "this member"} from this server?`}
         description="They will be removed from this server but can rejoin with an invite."
-        confirmLabel="Kick"
-        loadingLabel="Kicking…"
+        confirmLabel="Remove"
+        loadingLabel="Removing…"
         loading={kicking}
         confirmVariant="destructive"
         onConfirm={() => {
@@ -241,9 +241,13 @@ export function MemberList({
               : `Remove ${manageTarget?.name ?? "this member"}?`
           }
           description={
-            manageConfirm.kind === "leave"
-              ? "You'll lose access until you're added back."
-              : "They'll lose access until they're added back."
+            manageContext?.unitKind === "thread"
+              ? manageConfirm.kind === "leave"
+                ? "You'll stop getting notified about new replies. You can still read this thread or reply anytime."
+                : "They'll stop getting notified about new replies, but can still read this thread."
+              : manageConfirm.kind === "leave"
+                ? "You'll lose access until you're added back."
+                : "They'll lose access until they're added back."
           }
           confirmLabel={manageConfirm.kind === "leave" ? "Leave" : "Remove"}
           loadingLabel={manageConfirm.kind === "leave" ? "Leaving…" : "Removing…"}

@@ -250,7 +250,7 @@ describe("EditBotSheet — model switch toast (online-only)", () => {
     expect(updateMutateAsync).toHaveBeenCalledWith(
       expect.objectContaining({ id: "b1", model: "claude-sonnet-4-6" }),
     )
-    expect(toastSuccess).toHaveBeenCalledWith("Model switch to claude-sonnet-4-6 dispatched")
+    expect(toastSuccess).toHaveBeenCalledWith("Switched model to claude-sonnet-4-6")
     expect(toastSuccess.mock.calls.join(" ")).not.toMatch(/offline|next wake|applies when/i)
   })
 
@@ -392,7 +392,7 @@ describe("EditBotSheet — reasoning effort", () => {
       expect.objectContaining({ id: "b1", reasoningEffort: "xhigh" }),
     )
     expect(renderer.queryAllByTestId("provider-confirm")).toHaveLength(0)
-    expect(toastSuccess).toHaveBeenCalledWith("Reasoning effort saved. Next turn takes effect.")
+    expect(toastSuccess).toHaveBeenCalledWith("Reasoning effort saved — applies on the next reply.")
   })
 })
 
@@ -435,7 +435,7 @@ describe("EditBotSheet — provider switch AlertDialog + toast", () => {
         model: null,
       }),
     )
-    expect(toastSuccess).toHaveBeenCalledWith(`Provider switch to ${runtime === "agy" ? "Antigravity CLI" : runtime === "codex-cli" ? "Codex CLI" : runtime} dispatched`)
+    expect(toastSuccess).toHaveBeenCalledWith(`Switched AI agent to ${runtime === "agy" ? "Antigravity CLI" : runtime === "codex-cli" ? "Codex CLI" : runtime}`)
     expect(toastSuccess.mock.calls.join(" ")).not.toMatch(/offline|next wake|applies when/i)
   })
 

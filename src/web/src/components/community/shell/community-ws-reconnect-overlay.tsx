@@ -30,7 +30,7 @@ export function CommunityWsReconnectBoundary({ children }: { children: ReactNode
         >
           <div className="min-w-0 flex-1">
             <p className="font-heading text-sm font-medium">Messages could not refresh</p>
-            <p className="text-xs text-muted-foreground">Cached content is still available.</p>
+            <p className="text-xs text-muted-foreground">You can still read messages already loaded here.</p>
           </div>
           <Button
             type="button"
@@ -57,7 +57,7 @@ export function CommunityWsReconnectBoundary({ children }: { children: ReactNode
           </div>
           <div className="min-w-0 flex-1">
             <p className="font-heading text-sm font-medium">Connection lost</p>
-            <p className="text-xs text-muted-foreground">Cached content is still available.</p>
+            <p className="text-xs text-muted-foreground">You can still read messages already loaded here.</p>
           </div>
           <Button
             type="button"

@@ -11,12 +11,12 @@ it("pairs the selected bot name with its own avatar", () => {
   expect(screen.getByTestId("bot-avatar")).toHaveAttribute("data-image", "/alli.png")
 })
 
-it("scopes the bot selector and its change action to the PII Filters tab", async () => {
+it("scopes the bot selector and its change action to the Privacy filters tab", async () => {
   const user = setupUser()
   const onSelect = vi.fn()
   const view = render(<BotPiiPanel bots={[{ id: "a", name: "First" }, { id: "b", name: "Second" }]} selectedId="a" onSelect={onSelect}><p>Pipeline content</p></BotPiiPanel>)
-  const panel = screen.getByRole("tabpanel", { name: "PII Filters" })
-  expect(within(panel).getByText("Filter sensitive information from messages your bot sends to Alook. Messages people send to your bot are not filtered. All filtering runs on your computer.")).toBeVisible()
+  const panel = screen.getByRole("tabpanel", { name: "Privacy filters" })
+  expect(within(panel).getByText("Automatically hide sensitive information (like phone numbers, emails, or passwords) before your bot sends messages. Messages people send to your bot are not filtered. All filtering runs on your computer.")).toBeVisible()
   const selector = within(panel).getByTestId("pii-bot-select")
   expect(view.container.querySelector("header")).not.toContainElement(selector)
   expect(within(panel).getByText("Pipeline content")).toBeVisible()
@@ -34,7 +34,7 @@ it("keeps pointer selection valid when opening waits for the browser animation f
   const onSelect = vi.fn()
   const view = render(<BotPiiPanel bots={[{ id: "a", name: "First" }, { id: "b", name: "Second" }]} selectedId="a" onSelect={onSelect}><p>Pipeline content</p></BotPiiPanel>)
   try {
-    const panel = screen.getByRole("tabpanel", { name: "PII Filters" })
+    const panel = screen.getByRole("tabpanel", { name: "Privacy filters" })
     const selector = within(panel).getByRole("combobox", { name: "Bot" })
     await user.click(selector)
     expect(frames.size).toBeGreaterThan(0)
@@ -63,7 +63,7 @@ it("retains the privacy category switch while exposing only available tools", ()
   render(<BotPiiPanel bots={[]} selectedId="" onSelect={vi.fn()}><p>Filters</p></BotPiiPanel>)
   expect(screen.getByRole("tablist", { name: "Privacy tools" })).toHaveAttribute("data-single-tab", "switch")
   expect(screen.getAllByRole("tab")).toHaveLength(1)
-  expect(screen.getByRole("tab", { name: "PII Filters" })).toHaveAttribute("aria-selected", "true")
+  expect(screen.getByRole("tab", { name: "Privacy filters" })).toHaveAttribute("aria-selected", "true")
   expect(screen.getByRole("heading", { name: "Create a bot first" })).toBeVisible()
   expect(document.querySelector('[data-slot="scroll-area-viewport"]')).toHaveClass("scroll-fade-y", "scroll-fade-4")
 })

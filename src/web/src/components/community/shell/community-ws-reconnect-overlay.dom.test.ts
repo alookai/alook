@@ -75,7 +75,7 @@ describe("CommunityWsReconnectBoundary", () => {
     expect(status).toHaveAttribute("aria-live", "polite")
     expect(status).not.toHaveAttribute("aria-modal")
     expect(status).toHaveTextContent("Connection lost")
-    expect(status).toHaveTextContent("Cached content is still available.")
+    expect(status).toHaveTextContent("You can still read messages already loaded here.")
     expect(renderer.container.querySelector(".contents")).not.toHaveAttribute("inert")
     const retry = screen.getByTestId(tid.wsRetry)
     expect(retry).toHaveClass("h-11", "sm:h-9")

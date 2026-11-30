@@ -36,7 +36,7 @@ export function BotPiiList({
       {unavailable ? <p role="status" className="text-sm text-muted-foreground">{unavailable}</p> : null}
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       {plugins.length === 0 ? (
-        <EmptyState icon={Shield} label="No filters" description={`${botName} sends message text without PII filtering. Ask your bot to add a filter with Alook PII.`} />
+        <EmptyState icon={Shield} label="No filters yet" description={`Ask ${botName} to automatically hide sensitive info (like phone numbers, emails, or passwords) before sending messages.`} />
       ) : (
         <>
           <ol className="divide-y divide-border rounded-xl border border-border" aria-label="Filter execution order">

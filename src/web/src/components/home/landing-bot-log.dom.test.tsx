@@ -29,7 +29,7 @@ describe("landing bot logs", () => {
     expect(screen.getByRole("region", { name: "Bot log" })).toBeVisible()
     expect(screen.getByText((DEMO_BOT_LOGS["demo-alli"].events[0].payload as { text: string }).text)).toBeVisible()
     expect(screen.getByTestId("community-bot-audit-preview-active")).toBeVisible()
-    expect(screen.queryByTitle("Open full audit log")).not.toBeInTheDocument()
+    expect(screen.queryByTitle("See full activity")).not.toBeInTheDocument()
     await setupUser().click(screen.getByText((DEMO_BOT_LOGS["demo-alli"].events[0].payload as { text: string }).text))
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
     await setupUser().click(screen.getByRole("tab", { name: "Marked messages" }))

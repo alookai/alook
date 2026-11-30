@@ -654,7 +654,7 @@ describe("useSendMessage — 429 rate limit fires a toast + marks failed", () =>
     )
     expect(cache?.pages[0].ids).toEqual([])
     expect(stream.getMessageStreamState(capturedQc, { kind: "channel", id: "ch_1", serverId: "s1" }).outboxByNonce.get("n1")?.status).toBe("failed")
-    expect(toastMock).toHaveBeenCalledWith(expect.stringContaining("Rate limited"))
+    expect(toastMock).toHaveBeenCalledWith(expect.stringContaining("sending messages too quickly"))
   })
 })
 
@@ -673,7 +673,7 @@ describe("useSendDmMessage — 429 rate limit fires a toast + marks failed", () 
     }).catch(() => { })
     expect(stream.getMessageStreamState(capturedQc, { kind: "dm", id: "dm_1" }).outboxByNonce.get("n1")?.status).toBe("failed")
     expect(capturedQc.getQueryData(communityKeys.dmMessages("dm_1"))).toEqual(makeCache([]))
-    expect(toastMock).toHaveBeenCalledWith(expect.stringContaining("Rate limited"))
+    expect(toastMock).toHaveBeenCalledWith(expect.stringContaining("sending messages too quickly"))
   })
 })
 

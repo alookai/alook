@@ -56,7 +56,7 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
       <div className="min-w-0 flex-1">
         <div className="truncate font-medium">{otherHandle}</div>
         <div className="text-xs text-muted-foreground">
-          {other.name} wants to be friends with {bot.name}.
+          {other.name} wants to chat with {bot.name}. If you approve, they can message {bot.name} directly.
         </div>
       </div>
     </div>
@@ -78,7 +78,7 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
 
   if (waitingOn === "addressee" || waitingOn === "other-owner") {
     const name = waitingOnProfile ? waiting.name : "them"
-    return chip(`Approved — waiting on ${name}`)
+    return chip(`You approved — waiting for ${name} to accept`)
   }
 
   if (readOnly) return chip("Awaiting your decision")

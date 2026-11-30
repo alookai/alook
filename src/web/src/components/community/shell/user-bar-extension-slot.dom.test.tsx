@@ -118,8 +118,8 @@ describe("UserBarExtensionSlot", () => {
   })
 
   it.each([
-    [["machine-1"], "You can update your machine to get more features."],
-    [["machine-1", "machine-2"], "You can update your machines to get more features."],
+    [["machine-1"], "Update the connector on your machine to get the latest improvements."],
+    [["machine-1", "machine-2"], "Update the connector on your machines to get the latest improvements."],
   ])("restores the exact initial Update copy for %d eligible Machines", (targetMachineIds, description) => {
     const renderer = render(createElement(UserBarExtensionSlot, {
       active: "update",
@@ -129,7 +129,7 @@ describe("UserBarExtensionSlot", () => {
       onRequestUpdate: vi.fn(),
     }))
 
-    expect(renderer.getByText("Machine update available")).toBeInTheDocument()
+    expect(renderer.getByText("Connector update available")).toBeInTheDocument()
     expect(renderer.getByText(description)).toBeInTheDocument()
     const action = renderer.getByTestId(tid.daemonUpdateAction)
     expect(action).toBeEnabled()
@@ -145,8 +145,8 @@ describe("UserBarExtensionSlot", () => {
       onRequestUpdate: vi.fn(),
     }))
 
-    expect(renderer.getByText("Updating machines")).toBeInTheDocument()
-    expect(renderer.getByText(/disappear when they report the new version/)).toBeInTheDocument()
+    expect(renderer.getByText("Updating connectors")).toBeInTheDocument()
+    expect(renderer.getByText(/disappear once finished/)).toBeInTheDocument()
     expect(renderer.queryByTestId(tid.daemonUpdateAction)).not.toBeInTheDocument()
   })
 
@@ -165,7 +165,7 @@ describe("UserBarExtensionSlot", () => {
       onRequestUpdate,
     }))
 
-    expect(renderer.getByText("1 machine is updating. 1 update request failed.")).toBeInTheDocument()
+    expect(renderer.getByText("1 machine is updating. 1 update didn’t start.")).toBeInTheDocument()
     const action = renderer.getByTestId(tid.daemonUpdateAction)
     expect(action).toHaveTextContent("Retry")
     await act(async () => action.click())

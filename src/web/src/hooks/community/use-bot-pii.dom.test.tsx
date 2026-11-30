@@ -93,7 +93,7 @@ describe("local bot PII management", () => {
   it("does not turn failed loading into an empty list", async () => {
     apiFetch.mockRejectedValueOnce(new Error("UPGRADE_REQUIRED"))
     const h = mount()
-    await waitFor(() => expect(h.result.current.error).toMatch(/Update this machine/))
+    await waitFor(() => expect(h.result.current.error).toMatch(/Update the connector on this machine/))
     expect(h.result.current.snapshot).toBeUndefined()
     expect(h.result.current.pending).toBe(false)
   })

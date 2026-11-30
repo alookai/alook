@@ -53,7 +53,7 @@ describe("Agent Setup", () => {
     await waitFor(() => expect(mocks.copy).toHaveBeenCalledOnce())
     expect(mocks.copy.mock.calls[0][0]).toBe([
       `Follow ${location.origin}/onboard.md to set up my Alook team.`,
-      "Daemon: pair fixture-pair",
+      "Connector: pair fixture-pair",
       "Access code (1h): fixture-code",
     ].join("\n"))
   })
@@ -91,7 +91,7 @@ describe("Agent Setup", () => {
     const input = props()
     render(<OnboardingAgentDialog {...input} />)
     await waitFor(() => expect(mocks.request).toHaveBeenCalledOnce())
-    fireEvent.click(screen.getByRole("button", { name: "Choose another tool" }))
+    fireEvent.click(screen.getByRole("button", { name: "Choose another AI agent" }))
     expect(input.onChooseAgent).toHaveBeenCalledOnce()
     await act(async () => resolvePair(pair()))
     expect(mocks.request).toHaveBeenCalledOnce()
@@ -174,7 +174,7 @@ describe("Agent Setup", () => {
     const promptEl = screen.getByTestId("onboarding-agent-prompt")
     const expectedPrompt = [
       `Follow ${location.origin}/onboard.md to set up my Alook team.`,
-      "Daemon: pair fixture-pair",
+      "Connector: pair fixture-pair",
       "Access code (1h): fixture-code",
     ].join("\n")
 

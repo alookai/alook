@@ -61,9 +61,9 @@ describe("BotApprovalCard states", () => {
     expect(html).not.toContain(">Deny<")
   })
 
-  it("pending + waitingOn=addressee → chip 'Approved — waiting on <name>', no buttons", () => {
+  it("pending + waitingOn=addressee → chip 'You approved — waiting for <name> to accept', no buttons", () => {
     const html = render(base({ status: "pending", waitingOn: "addressee", waitingOnProfile: OTHER }))
-    expect(html).toContain("Approved — waiting on Alice")
+    expect(html).toContain("You approved — waiting for Alice to accept")
     expect(html).not.toContain(">Approve<")
     expect(html).not.toContain(">Deny<")
   })
@@ -71,7 +71,7 @@ describe("BotApprovalCard states", () => {
   it("pending + waitingOn=other-owner → chip with the other owner's name", () => {
     const carol = { id: "u_carol", name: "Carol", discriminator: "0003", image: null }
     const html = render(base({ status: "pending", waitingOn: "other-owner", waitingOnProfile: carol }))
-    expect(html).toContain("Approved — waiting on Carol")
+    expect(html).toContain("You approved — waiting for Carol to accept")
   })
 
   it("accepted → 'Approved' chip", () => {

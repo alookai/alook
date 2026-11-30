@@ -29,7 +29,7 @@ export function validateBotCreateFields({
     errors.machineId = "Pick a machine"
   }
   if (!runtime) {
-    errors.runtime = "Pick a runtime"
+    errors.runtime = "Pick an AI agent"
   }
   errors.model = validateBotModel(model, runtime)
 

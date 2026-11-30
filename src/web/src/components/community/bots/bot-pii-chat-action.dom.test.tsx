@@ -21,7 +21,7 @@ it("sends the requirements-first request to the selected bot before navigating",
   click()
   await waitFor(() => expect(mocks.push).toHaveBeenCalledWith("/c/me/dm-selected"))
   expect(mocks.create).toHaveBeenCalledWith({ userId: "selected-bot", assertActive: mocks.assert })
-  expect(mocks.accept).toHaveBeenCalledWith(expect.objectContaining({ dmId: "dm-selected", content: "Help me create and add a PII filter for yourself. First ask me what information I want you to filter.", author: expect.objectContaining({ id: "owner" }) }))
+  expect(mocks.accept).toHaveBeenCalledWith(expect.objectContaining({ dmId: "dm-selected", content: "Help me set up a privacy filter to hide sensitive info (like phone numbers, emails, or passwords) before you send messages. First ask me what information I want you to filter.", author: expect.objectContaining({ id: "owner" }) }))
   expect(mocks.accept.mock.invocationCallOrder[0]).toBeLessThan(mocks.push.mock.invocationCallOrder[0])
 })
 it("prevents a second message while starting the chat", async () => {

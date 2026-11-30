@@ -259,17 +259,17 @@ describe("renderBotListOverlaySlots", () => {
     expect(resetConfirmedMachine).toHaveBeenCalledOnce()
 
     expect(renders[0]!.container.querySelector("alert-description")?.textContent)
-      .toBe("The bot will leave every server it's in and its runner key will be revoked. Past messages remain in history with the bot's current name and avatar.")
+      .toBe("This bot will be removed from every server and stop working right away. Past messages remain in history with the bot's current name and avatar.")
     expect(renders[0]!.container.querySelector("alert-title")?.textContent)
       .toBe("Delete Blake?")
     expect(renders[0]!.container.querySelector('[data-host="alert-action"]')?.getAttribute("variant"))
       .toBe("destructive")
     expect(renders[1]!.container.querySelector("alert-description")?.textContent)
-      .toBe("Its running process will stop and it'll start a fresh session that picks up unfinished work from its notes.")
+      .toBe("The bot will stop what it's doing and start fresh. Your saved memory and pending tasks will not be lost.")
     expect(renders[1]!.container.querySelector("alert-title")?.textContent)
       .toBe("Restart this bot?")
     expect(renders[2]!.container.querySelector("alert-description")?.textContent)
-      .toBe("Every agent on this machine will start a fresh session. Any that aren't currently running will be woken too.")
+      .toBe("Every bot on this machine will start a fresh session. Any that aren't currently running will wake up too.")
   })
 
   it("keeps reset-machine title fallback and selected machine name", () => {
@@ -279,7 +279,7 @@ describe("renderBotListOverlaySlots", () => {
     const second = render(withMachine.resetMachineDialog)
     const title = (renderer: typeof first) =>
       renderer.container.querySelector("alert-title")?.textContent
-    expect(title(first)).toBe("Restart all agents on this machine?")
-    expect(title(second)).toBe("Restart all agents on My Mac?")
+    expect(title(first)).toBe("Restart all bots on this machine?")
+    expect(title(second)).toBe("Restart all bots on My Mac?")
   })
 })

@@ -188,7 +188,7 @@ function ForumPostListOwner({ posts, loading, tag, positionScope, hasMore, loadi
         className="flex min-h-full flex-col"
       >
         {!posts.length && loading ? <div>{loadingContent}</div>
-          : !posts.length ? <div className="flex min-h-full flex-1 flex-col"><EmptyState icon={ListChevronsUpDown} label="No posts with this tag yet. Start one with New Post." /></div>
+          : !posts.length ? <div className="flex min-h-full flex-1 flex-col"><EmptyState icon={ListChevronsUpDown} label={tag ? "No posts with this tag yet. Start one with New Post." : "No posts yet. Start one with New Post."} /></div>
           : <VirtualRows directDomUpdatesMode="position" items={posts} virtualizer={virtualizer}
             renderItem={(post, index) => <ForumPostListItem first={index === 0} onActivate={onOpenPost ? () => onOpenPost(post.id) : undefined}>{renderPost(post, index)}</ForumPostListItem>}
             containerAttributes={{ [MESSAGE_ROWS_ATTR]: "" }} />}

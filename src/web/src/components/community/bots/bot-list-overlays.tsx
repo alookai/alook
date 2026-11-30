@@ -72,9 +72,8 @@ export function renderBotListOverlaySlots(
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {controller.confirmDelete?.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              The bot will leave every server it&apos;s in and its runner key will be
-              revoked. Past messages remain in history with the bot&apos;s current name
-              and avatar.
+              This bot will be removed from every server and stop working right away. Past
+              messages remain in history with the bot&apos;s current name and avatar.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -98,8 +97,8 @@ export function renderBotListOverlaySlots(
           <AlertDialogHeader>
             <AlertDialogTitle>Restart this bot?</AlertDialogTitle>
             <AlertDialogDescription>
-              Its running process will stop and it&apos;ll start a fresh session
-              that picks up unfinished work from its notes.
+              The bot will stop what it&apos;s doing and start fresh. Your saved memory
+              and pending tasks will not be lost.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -123,13 +122,13 @@ export function renderBotListOverlaySlots(
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              Restart all agents on {controller.confirmResetMachine
+              Restart all bots on {controller.confirmResetMachine
                 ? controller.machineName(controller.confirmResetMachine)
                 : "this machine"}?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Every agent on this machine will start a fresh session. Any that
-              aren&apos;t currently running will be woken too.
+              Every bot on this machine will start a fresh session. Any that
+              aren&apos;t currently running will wake up too.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

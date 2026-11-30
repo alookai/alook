@@ -76,7 +76,7 @@ type BugReportFailure =
   | { type: "deadline" }
 
 const errorMessages: Record<BugReportUiErrorCode, string> = {
-  offline: "Bring the daemon online, then try again.",
+  offline: "Make sure this machine is online in Machines, then try again.",
   timeout: "Collection timed out. Try again.",
   upload_conflict: "The report could not be uploaded safely. Try again.",
   invalid_upload: "The report upload was rejected. Try again.",
@@ -84,13 +84,13 @@ const errorMessages: Record<BugReportUiErrorCode, string> = {
   collector_busy: "Another report is being collected. Try again shortly.",
   bot_not_bound: "This bot is no longer available on that machine.",
   collection_failed: "Diagnostics could not be collected. Try again.",
-  local_artifact_invalid: "The local diagnostic bundle could not be verified.",
-  bundle_too_large: "The diagnostic bundle was too large to upload.",
+  local_artifact_invalid: "Couldn't package the error logs. Try again.",
+  bundle_too_large: "The error logs were too large to send.",
   upload_failed: "The report upload failed. Try again.",
   internal_error: "The report could not be completed. Try again.",
   rate_limited: "You can send another report in a minute.",
   target_unavailable: "Diagnostics aren't available for this bot right now.",
-  nonce_conflict: "That report already belongs to another bot. Try again.",
+  nonce_conflict: "Something got out of sync. Please try sending the report again.",
   network_error: "Unable to connect — check your network",
 }
 

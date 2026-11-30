@@ -247,7 +247,7 @@ describe("BotWebhooksSheet", () => {
     expect(view.getByText("No messaging channels yet")).toBeInTheDocument()
 
     fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
-    expect(view.getByText("No webhooks yet")).toBeInTheDocument()
+    expect(view.getByText("No app triggers yet")).toBeInTheDocument()
     fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
 
     expect(view.getByText("Choose a source")).toBeInTheDocument()

@@ -71,12 +71,12 @@ export function ReasoningEffortField({
     && daemonVersion !== undefined
     && !releaseVersionGte(daemonVersion, REASONING_CATALOG_MIN_DAEMON_VERSION)
   const help = needsCatalogUpgrade
-    ? "Check the daemon version in Machines, then update and restart it there."
+    ? "Update the connector in Machines to adjust reasoning effort."
     : unavailable
-      ? "This runtime/model does not report reasoning effort options."
+      ? "Not adjustable for this AI agent and model."
       : value === null
-        ? "Default sends no override. Your runtime or user configuration stays in control."
-        : selectedDescription ?? "Alook sends this reasoning effort as an explicit override."
+        ? "Recommended — lets the AI agent choose automatically."
+        : selectedDescription ?? "Higher thinks longer for harder tasks. Lower replies faster."
 
   return (
     <div className="flex flex-col gap-2">

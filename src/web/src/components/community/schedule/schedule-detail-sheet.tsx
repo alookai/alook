@@ -147,7 +147,7 @@ function BoundMessageSection({
     <section className="flex flex-col gap-3 px-4 py-4 sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-xs font-medium text-muted-foreground">
-          Bound message
+          Where it replies
         </h3>
         {!unavailable ? (
           <div className="text-xs">
@@ -304,7 +304,7 @@ export function ScheduleDetailSheet({
               {event.recurrence.recurring ? (
                 <>
                   <dt className="text-xs font-medium text-muted-foreground sm:pt-0.5">
-                    Recurrence
+                    Repeats
                   </dt>
                   <dd className="flex min-w-0 flex-col gap-0.5 text-sm">
                     <span className="font-medium text-foreground">{event.recurrence.label}</span>
@@ -344,7 +344,7 @@ export function ScheduleDetailSheet({
                     </div>
                     {event.lastExecution.ackedAt ? (
                       <p className="text-muted-foreground">
-                        Acknowledged by bot at {formatFullDateTime(event.lastExecution.ackedAt)}.
+                        Completed at {formatFullDateTime(event.lastExecution.ackedAt)}.
                       </p>
                     ) : null}
                     {showLastRunAckInline && event.lastExecution.ackResult ? (

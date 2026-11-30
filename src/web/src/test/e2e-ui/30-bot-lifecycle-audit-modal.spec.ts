@@ -293,7 +293,7 @@ let caseJourneyFailure2Present = false
       /^(right|left|top|bottom)$/,
     )
     const openActivity = sticker.getByTestId(tid.botAuditPreviewRow(liveEventId))
-      .getByTitle("Open full audit log", { exact: true })
+      .getByTitle("See full activity", { exact: true })
     await expect(openActivity.locator("time")).toHaveCount(1)
     await openActivity.focus()
     await expect(openActivity).toBeFocused()
