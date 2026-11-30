@@ -2243,14 +2243,15 @@
       "source": "src/web/src/components/community/bots/bot-token-usage-chart.tsx",
       "application": "Web",
       "candidates": [
-        "BotDayTooltipContent",
-        "BotSparkBars",
-        "BotTokenUsageHeatmap",
-        "BotTokenUsageOverviewCard",
-        "MachineTokenUsageSummary",
-        "TokenMixShareBar",
-        "TokenRankingList",
-        "TokenStackedBarChart"
+        "BotTokenUsagePanel",
+        "BotTokenUsageSkeleton",
+        "BotUsageDetailDialog",
+        "DayTooltipBody",
+        "InteractiveUsageChart",
+        "MachineUsageDetailDialog",
+        "RankBadge",
+        "RetroStepMeter",
+        "TokenMixShareBar"
       ],
       "kind": "composition",
       "examples": [

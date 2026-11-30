@@ -86,7 +86,7 @@ export function formatCompactTokens(value: number): string {
 }
 
 export function formatMetricValue(metric: DailyUsageMetric, mode: "compact" | "exact" = "exact"): string {
-  if (metric === null) return "Not reported"
+  if (metric === null) return "No data"
   return mode === "compact" ? formatCompactTokens(metric) : formatExactTokens(metric)
 }
 

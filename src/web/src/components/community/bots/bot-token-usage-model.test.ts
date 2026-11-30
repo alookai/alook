@@ -36,7 +36,7 @@ describe("bot-token-usage-model", () => {
     expect(formatCompactTokens(1_250_000)).toBe("1.3M")
     expect(formatCompactTokens(184_200_000)).toBe("184M")
     expect(formatCompactTokens(1_450_000_000)).toBe("1.5B")
-    expect(formatMetricValue(null)).toBe("Not reported")
+    expect(formatMetricValue(null)).toBe("No data")
     expect(formatMetricValue(12_400, "compact")).toBe("12.4K")
   })
 

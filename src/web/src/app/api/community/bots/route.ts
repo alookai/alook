@@ -7,8 +7,6 @@ import { writeJSON } from "@/lib/middleware/helpers"
 import { createBotForUser } from "@/lib/community/create-bot.server"
 import { readCommunityBots } from "@/lib/community/bots.server"
 
-export { tokenUsageDayWindow } from "@/lib/community/bots.server"
-
 export const GET = withAuth(communityActorPolicy(), async (_req, ctx) => {
   if (ctx.actor.kind === "human") return writeJSON(await readCommunityBots(getDb(ctx.env.DB), ctx.actor.userId))
   const bots = await queries.communityBot.listBotsForOwner(getDb(ctx.env.DB), ctx.actor.ownerUserId)

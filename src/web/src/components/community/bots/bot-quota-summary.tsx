@@ -2,7 +2,7 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
-import { ChevronDown, Gauge } from "@/components/icons/lucide";
+import { ChevronRight, Gauge } from "@/components/icons/lucide";
 import type { QuotaLimit } from "@alook/shared"
 import { ProviderLogo } from "@/components/provider-logo"
 import {
@@ -246,6 +246,7 @@ export function MachineQuotaSummary({
             data-testid={tid.machineQuota(machineId)}
             className="group flex min-h-11 max-w-full min-w-11 flex-wrap items-center gap-x-2 gap-y-1 rounded-md py-2 text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7 sm:min-w-0 sm:py-1"
           >
+            <ChevronRight aria-hidden="true" className="size-3 shrink-0 transition-transform group-data-popup-open:rotate-90" />
             {providerSummaries.map(({ id, title, remaining, stale }) => (
               <span key={id} title={title} aria-hidden="true" className="inline-flex shrink-0 items-center gap-1.5">
                 <ProviderLogo provider={id} className="size-3.5 shrink-0" monochrome />
@@ -256,7 +257,6 @@ export function MachineQuotaSummary({
                 )}
               </span>
             ))}
-            <ChevronDown aria-hidden="true" className="size-3 shrink-0 transition-transform group-data-popup-open:rotate-180" />
           </button>
         }
       />

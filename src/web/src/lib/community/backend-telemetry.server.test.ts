@@ -9,7 +9,7 @@ vi.mock("@alook/shared", async (original) => {
   } }
 })
 import { readCommunityMachines } from "./machines.server"
-import { readCommunityBots } from "./bots.server"
+import { readCommunityBotUsage } from "./bots.server"
 
 const backends = ["qoder", "copilot", "cursor-sdk", "pi-durable"]
 it("reports supported quota readers without inventing observations and keeps unsupported and unknown distinct", async () => {
@@ -35,8 +35,9 @@ it("reports supported quota readers without inventing observations and keeps uns
   expect(mocks.machines).toHaveBeenCalledWith(expect.anything(), "owner")
 })
 it("reports supported usage for all four new backends without inventing measured tokens", async () => {
-  mocks.bots.mockResolvedValue([...backends, "unknown"].map((runtime, index) => ({ id: `bot-${index}`, runtime, name: runtime, discriminator: "1234", description: "", image: null, avatarVersion: 0, presence: "offline", ownerUserId: "owner" })))
-  const result = await readCommunityBots({} as never, "owner")
-  expect(result.bots.map(({ usage }) => usage.capability)).toEqual([...backends.map(() => "supported"), "unknown"])
-  expect(result.bots[0].usage.days.at(-1)?.metrics).toEqual({ input: null, output: null, cache: null })
+  const rows = [...backends, "unknown"].map((runtime, index) => ({ id: `bot-${index}`, runtime, name: runtime, discriminator: "1234", description: "", image: null, avatarVersion: 0, presence: "offline", ownerUserId: "owner" }))
+  mocks.bots.mockResolvedValue(rows)
+  const result = await readCommunityBotUsage({} as never, "owner")
+  expect(rows.map(({ id }) => result.usageByBotId[id]?.capability)).toEqual([...backends.map(() => "supported"), "unknown"])
+  expect(result.usageByBotId["bot-0"]?.days.at(-1)?.metrics).toEqual({ input: null, output: null, cache: null })
 })

@@ -1,28 +1,16 @@
 import React from "react"
-import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { BotSummary, BotTokenUsage, BotUsageDay } from "@/hooks/community/use-bots"
+import { describe, expect, it, vi } from "vitest"
+import type { BotSummary, BotUsageDay } from "@/hooks/community/use-bots"
 import { tid } from "@/lib/community/testids"
 import { fireEvent, render as rtlRender } from "@/test/react-dom-harness"
 
-const mocks = vi.hoisted(() => ({ breakpoint: "desktop" as "unknown" | "desktop" | "mobile" }))
-
-vi.mock("@/hooks/use-mobile", () => ({
-  useBreakpoint: () => mocks.breakpoint,
-}))
-
-vi.mock("@/components/ui/tooltip", () => ({
-  Tooltip: ({ children }: React.PropsWithChildren) => React.createElement(React.Fragment, null, children),
-  TooltipTrigger: ({ render }: { render: React.ReactElement }) =>
-    React.cloneElement(render, { "data-cell": true }),
-  TooltipContent: ({ children }: React.PropsWithChildren) =>
-    React.createElement("tooltip-content", null, children),
+vi.mock("@/components/avatar", () => ({
+  AgentAvatar: ({ name }: { name: string }) => React.createElement("span", { "data-testid": "avatar" }, name[0]),
 }))
 
 vi.mock("@/components/ui/dialog", () => ({
-  Dialog: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
-    React.createElement("mock-dialog", props, children),
-  DialogTrigger: ({ render, children }: { render: React.ReactElement; children?: React.ReactNode }) =>
-    React.cloneElement(render, {}, children),
+  Dialog: ({ children, open }: React.PropsWithChildren<{ open?: boolean }>) =>
+    open ? React.createElement("mock-dialog", null, children) : null,
   DialogContent: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
     React.createElement("dialog-content", props, children),
   DialogDescription: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
@@ -31,15 +19,6 @@ vi.mock("@/components/ui/dialog", () => ({
     React.createElement("dialog-header", props, children),
   DialogTitle: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
     React.createElement("dialog-title", props, children),
-}))
-
-vi.mock("@/components/ui/popover", () => ({
-  Popover: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
-    React.createElement("mock-popover", props, children),
-  PopoverTrigger: ({ render, children }: { render: React.ReactElement; children?: React.ReactNode }) =>
-    children !== undefined ? React.cloneElement(render, {}, children) : render,
-  PopoverContent: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
-    React.createElement("popover-content", props, children),
 }))
 
 vi.mock("@/components/ui/tabs", () => ({
@@ -65,11 +44,7 @@ vi.mock("@/components/ui/tabs", () => ({
     }, children),
 }))
 
-import {
-  BotTokenUsageHeatmap,
-  BotTokenUsageOverviewCard,
-  MachineTokenUsageSummary,
-} from "./bot-token-usage-chart"
+import { BotTokenUsagePanel } from "./bot-token-usage-chart"
 
 const unavailable = null
 const dayFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" })
@@ -90,8 +65,18 @@ function thirtyDays(overrides: Partial<Record<number, BotUsageDay["metrics"]>> =
   ))
 }
 
-function renderUsage(usage?: BotTokenUsage, windowDays: 7 | 30 = 30) {
-  return rtlRender(React.createElement(BotTokenUsageHeatmap, { botId: "bot_1", botName: "Alli", usage, windowDays }))
+function makeBot(id: string, name: string, day30Total: number): BotSummary {
+  return {
+    id,
+    name,
+    image: null,
+    usage: {
+      capability: "supported",
+      days: thirtyDays({
+        30: { input: Math.round(day30Total * 0.2), output: Math.round(day30Total * 0.1), cache: Math.round(day30Total * 0.7) },
+      }),
+    },
+  } as BotSummary
 }
 
 function text(node: Node): string {
@@ -100,83 +85,7 @@ function text(node: Node): string {
     .join(" ")
 }
 
-describe("BotTokenUsageHeatmap", () => {
-  beforeEach(() => {
-    mocks.breakpoint = "desktop"
-  })
-
-  it("renders a visible compact headline total and relative spark-bars oldest to newest on desktop", () => {
-    const usage: BotTokenUsage = {
-      capability: "supported",
-      days: thirtyDays({
-        27: { input: 100_000, output: 20_000, cache: 880_000 },
-        28: { input: 1_000_000, output: 200_000, cache: 8_800_000 },
-        29: { input: 10_000_000, output: 2_000_000, cache: 88_000_000 },
-        30: { input: 50_000_000, output: 10_000_000, cache: 440_000_000 },
-      }),
-    }
-    const renderer = renderUsage(usage)
-    const trigger = renderer.getByTestId(tid.botUsageTrigger("bot_1"))
-    expect(trigger).toHaveTextContent("611M")
-    expect(trigger).toHaveTextContent("30d · 88% cached")
-
-    const cells = Array.from(renderer.container.querySelectorAll<HTMLElement>("[data-cell]"))
-    expect(cells).toHaveLength(30)
-    expect(cells[0]).toHaveAttribute("data-testid", tid.botUsageDay("bot_1", "2026-08-01"))
-    expect(cells[29]).toHaveAttribute("data-testid", tid.botUsageDay("bot_1", "2026-08-30"))
-  })
-
-  it("omits missing and unsupported usage without reserving a slot", () => {
-    expect(renderUsage({ capability: "unsupported", days: [] }).container.firstChild).toBeNull()
-    expect(renderUsage().container.firstChild).toBeNull()
-  })
-
-  it("renders a single mobile trigger and tappable daily bar chart dialog without a horizontal date rail", () => {
-    mocks.breakpoint = "mobile"
-    const usage: BotTokenUsage = {
-      capability: "supported",
-      days: thirtyDays({
-        28: { input: 6_000_000, output: 3_000_000, cache: unavailable },
-        30: { input: 8, output: 2, cache: 10 },
-      }),
-    }
-    const renderer = renderUsage(usage)
-    const trigger = renderer.getByTestId(tid.botUsageTrigger("bot_1"))
-    expect(trigger).toHaveAttribute("aria-haspopup", "dialog")
-    expect(trigger).toHaveTextContent("9M")
-    expect(renderer.queryByTestId(tid.botUsageDateRail("bot_1"))).toBeNull()
-
-    const newestBar = renderer.getByTestId(tid.botUsageDialogDay("bot_1", "2026-08-30"))
-    expect(newestBar).toHaveAttribute("aria-pressed", "true")
-
-    const summary = renderer.getByTestId(tid.botUsageDialogSummary("bot_1"))
-    expect(text(summary)).toContain(dayFormat.format(new Date("2026-08-30T00:00:00Z")))
-    expect(text(summary)).toContain("20")
-
-    const olderBar = renderer.getByTestId(tid.botUsageDialogDay("bot_1", "2026-08-28"))
-    fireEvent.click(olderBar)
-    expect(olderBar).toHaveAttribute("aria-pressed", "true")
-    expect(newestBar).toHaveAttribute("aria-pressed", "false")
-    expect(text(summary)).toContain("9M")
-    expect(text(summary)).toContain("Not reported")
-  })
-
-  it("shows Not reported for an unknown day and preserves explicit zero", () => {
-    mocks.breakpoint = "mobile"
-    const renderer = renderUsage({
-      capability: "supported",
-      days: thirtyDays({ 30: { input: 0, output: 0, cache: 0 } }),
-    })
-    const summary = renderer.getByTestId(tid.botUsageDialogSummary("bot_1"))
-    expect(text(summary)).toContain("0")
-    expect(text(summary)).not.toContain("Not reported")
-
-    fireEvent.click(renderer.getByTestId(tid.botUsageDialogDay("bot_1", "2026-08-25")))
-    expect(text(summary)).toContain("Not reported")
-  })
-})
-
-describe("MachineTokenUsageSummary and BotTokenUsageOverviewCard", () => {
+describe("BotTokenUsagePanel", () => {
   const botOne = {
     id: "b1",
     name: "Alli",
@@ -185,6 +94,7 @@ describe("MachineTokenUsageSummary and BotTokenUsageOverviewCard", () => {
       capability: "supported" as const,
       days: thirtyDays({
         10: { input: 2_000_000, output: 500_000, cache: 17_500_000 },
+        28: { input: 6_000_000, output: 3_000_000, cache: unavailable },
         30: { input: 1_000_000, output: 200_000, cache: 8_800_000 },
       }),
     },
@@ -201,62 +111,118 @@ describe("MachineTokenUsageSummary and BotTokenUsageOverviewCard", () => {
     },
   } as BotSummary
 
-  it("rolls up per-machine totals and per-bot rankings", () => {
-    const renderer = rtlRender(React.createElement(MachineTokenUsageSummary, {
-      machineId: "m1",
-      machineName: "Gus's MacBook",
-      bots: [botOne, botTwo],
-      windowDays: 30,
-    }))
-    const trigger = renderer.getByTestId(tid.machineTokenUsage("m1"))
-    expect(trigger).toHaveTextContent("Tokens 30d")
-    expect(trigger).toHaveTextContent("35M")
-    expect(trigger).toHaveTextContent("88% cached")
-
-    const detail = renderer.getByTestId(tid.machineTokenUsageDetail("m1"))
-    expect(detail).toHaveTextContent("Alli")
-    expect(detail).toHaveTextContent("30M")
-    expect(detail).toHaveTextContent("Evan")
-    expect(detail).toHaveTextContent("5M")
-  })
-
-  it("renders cross-machine overview, switches 7D/30D, and expands machine/bot breakdown", () => {
+  it("renders total overview, switches By bot / By machine leaderboard, and opens machine detail dialog", () => {
     const onWindowDaysChange = vi.fn()
-    const renderer = rtlRender(React.createElement(BotTokenUsageOverviewCard, {
+    const renderer = rtlRender(React.createElement(BotTokenUsagePanel, {
       groups: [
-        { machineId: "m1", machine: null, bots: [botOne] },
-        { machineId: "m2", machine: null, bots: [botTwo] },
+        { machineId: "m1", machine: { id: "m1", status: "online" } as never, bots: [botOne] },
+        { machineId: "m2", machine: { id: "m2", status: "offline" } as never, bots: [botTwo] },
       ],
       machineName: (id: string) => (id === "m1" ? "MacBook" : "Studio"),
       windowDays: 30,
       onWindowDaysChange,
     }))
 
-    const card = renderer.getByTestId(tid.botUsageOverview)
-    expect(card).toHaveTextContent("35M")
-    expect(card).toHaveTextContent("2 machines · 2 bots")
-    expect(card).toHaveTextContent("88% from cached context")
+    const overview = renderer.getByTestId(tid.botUsageOverview)
+    expect(overview).toHaveTextContent("44M")
+    expect(overview).toHaveTextContent("2 machines · 2 bots")
 
     fireEvent.click(renderer.getByTestId(tid.botUsageOverviewPeriod(7)))
     expect(onWindowDaysChange).toHaveBeenCalledWith(7)
 
-    fireEvent.click(renderer.getByRole("button", { name: /Breakdown by machine & bot/ }))
-    expect(card).toHaveTextContent("MacBook")
-    expect(card).toHaveTextContent("Studio")
+    expect(renderer.getByTestId(tid.botUsageTrigger("b1"))).toHaveTextContent("1st")
+    expect(renderer.getByTestId(tid.botUsageTrigger("b2"))).toHaveTextContent("2nd")
+
+    fireEvent.click(renderer.getByRole("tab", { name: /By machine/ }))
+    const macRow = renderer.getByTestId(tid.machineTokenUsage("m1"))
+    expect(macRow).toHaveTextContent("1st")
+    expect(macRow).toHaveTextContent("MacBook")
+    expect(macRow).toHaveTextContent("39M")
+
+    fireEvent.click(macRow)
+    const machineDialog = renderer.getByTestId(tid.machineTokenUsageDetail("m1"))
+    expect(machineDialog).toHaveTextContent("MacBook · Token usage")
+    expect(machineDialog).toHaveTextContent("Alli")
   })
 
-  it("omits overview and machine summary when no bot supports token usage", () => {
+  it("paginates the bot leaderboard beyond 5 entries", () => {
+    const bots = [
+      makeBot("b1", "Bot 1", 6_000_000),
+      makeBot("b2", "Bot 2", 5_000_000),
+      makeBot("b3", "Bot 3", 4_000_000),
+      makeBot("b4", "Bot 4", 3_000_000),
+      makeBot("b5", "Bot 5", 2_000_000),
+      makeBot("b6", "Bot 6", 1_000_000),
+    ]
+    const renderer = rtlRender(React.createElement(BotTokenUsagePanel, {
+      groups: [{ machineId: "m1", machine: null, bots }],
+      machineName: () => "MacBook",
+      windowDays: 30,
+      onWindowDaysChange: vi.fn(),
+    }))
+
+    expect(renderer.getByText(/Page 1 \/ 2/)).toHaveTextContent("Page 1 / 2 · 6 bots")
+    expect(renderer.getByTestId(tid.botUsageTrigger("b1"))).toHaveTextContent("1st")
+    expect(renderer.queryByTestId(tid.botUsageTrigger("b6"))).toBeNull()
+
+    fireEvent.click(renderer.getByRole("button", { name: /Next/ }))
+    expect(renderer.getByText(/Page 2 \/ 2/)).toHaveTextContent("Page 2 / 2 · 6 bots")
+    expect(renderer.getByTestId(tid.botUsageTrigger("b6"))).toHaveTextContent("6th")
+    expect(renderer.queryByTestId(tid.botUsageTrigger("b1"))).toBeNull()
+  })
+
+  it("opens a bot daily detail dialog and updates selected day metrics including unavailable days", () => {
+    const renderer = rtlRender(React.createElement(BotTokenUsagePanel, {
+      groups: [{ machineId: "m1", machine: null, bots: [botOne] }],
+      machineName: () => "MacBook",
+      windowDays: 30,
+      onWindowDaysChange: vi.fn(),
+    }))
+
+    expect(renderer.queryByTestId(tid.botUsageDialog("b1"))).toBeNull()
+    fireEvent.click(renderer.getByTestId(tid.botUsageTrigger("b1")))
+
+    const dialog = renderer.getByTestId(tid.botUsageDialog("b1"))
+    expect(dialog).toHaveTextContent("Alli · Token usage")
+
+    const newestBar = renderer.getByTestId(tid.botUsageDialogDay("b1", "2026-08-30"))
+    expect(newestBar).toHaveAttribute("aria-pressed", "false")
+
+    const summary = renderer.getByTestId(tid.botUsageDialogSummary("b1"))
+    expect(text(summary)).toContain("39M")
+    expect(text(summary)).toContain("Today")
+    expect(text(summary)).toContain("10M")
+
+    fireEvent.click(newestBar)
+    expect(newestBar).toHaveAttribute("aria-pressed", "true")
+    expect(text(summary)).toContain(dayFormat.format(new Date("2026-08-30T00:00:00Z")))
+    expect(text(summary)).toContain("10M")
+
+    const olderBar = renderer.getByTestId(tid.botUsageDialogDay("b1", "2026-08-28"))
+    fireEvent.click(olderBar)
+    expect(olderBar).toHaveAttribute("aria-pressed", "true")
+    expect(newestBar).toHaveAttribute("aria-pressed", "false")
+    expect(text(summary)).toContain("9M")
+    expect(text(dialog)).toContain("No data")
+
+    const emptyBar = renderer.getByTestId(tid.botUsageDialogDay("b1", "2026-08-25"))
+    fireEvent.click(emptyBar)
+    expect(text(summary)).toContain("No data")
+
+    fireEvent.click(renderer.getByRole("button", { name: "All 30d" }))
+    expect(emptyBar).toHaveAttribute("aria-pressed", "false")
+    expect(text(summary)).toContain("39M")
+  })
+
+  it("renders a calm empty state when no bot supports token usage", () => {
     const unsupported = { id: "b3", name: "Cursor", image: null, usage: { capability: "unsupported" as const, days: [] } } as BotSummary
-    expect(rtlRender(React.createElement(MachineTokenUsageSummary, {
-      machineId: "m1",
-      machineName: "MacBook",
-      bots: [unsupported],
-    })).container.firstChild).toBeNull()
-    expect(rtlRender(React.createElement(BotTokenUsageOverviewCard, {
+    const renderer = rtlRender(React.createElement(BotTokenUsagePanel, {
       groups: [{ machineId: "m1", machine: null, bots: [unsupported] }],
       machineName: () => "MacBook",
       windowDays: 30,
       onWindowDaysChange: vi.fn(),
-    })).container.firstChild).toBeNull()
+    }))
+    const panel = renderer.getByTestId(tid.botUsagePanel)
+    expect(panel).toHaveTextContent("No usage yet")
   })
 })

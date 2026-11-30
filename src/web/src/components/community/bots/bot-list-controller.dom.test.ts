@@ -98,6 +98,12 @@ vi.mock("@/hooks/community/use-bots", async (importOriginal) => {
       isPending: mocks.botsLoading,
     }
   },
+  useBotUsage: () => ({
+    data: undefined,
+    isPending: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
   useDeleteBot: () => {
     mocks.hookOrder.push("delete")
     return { mutateAsync: mocks.del }

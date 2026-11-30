@@ -14,8 +14,10 @@ import { toastApiError } from "@/lib/api/client"
 import { removeCommunityParam } from "@/lib/community/community-route"
 import { machineName as resolveMachineName } from "@/lib/community/machine-name"
 import { useMachines } from "@/hooks/community/use-machines"
+import { botUsageOptions } from "@/lib/community/bots"
 import {
   useBots,
+  useBotUsage,
   useDeleteBot,
   useResetBotSession,
   useResetMachineAgents,
@@ -97,7 +99,12 @@ export function useBotListController(): BotListController {
   const setConfirmReset = (bot: BotSummary | null) => setResetBotId(bot?.id ?? null)
   const [confirmResetMachine, setConfirmResetMachine] = useAtom(useCreateAtom<string | null>(null))
   const [collapsedMachines, setCollapsedMachines] = useAtom(useCreateAtom<Set<string>>(new Set<string>()))
+  const [activeTab, setActiveTab] = useAtom(useCreateAtom<"manage" | "usage">("manage"))
   const [usageWindowDays, setUsageWindowDays] = useAtom(useCreateAtom<UsageWindowDays>(30))
+  const botUsageQuery = useBotUsage(activeTab === "usage")
+  const prefetchUsage = useCallback(() => {
+    void client.query(botUsageOptions()).catch(() => undefined)
+  }, [client])
   const [helpOpen, setHelpOpen] = useAtom(useCreateAtom(false))
   const pendingBotIds = useMutationState({ filters: { mutationKey: [...communityKeys.bots(), "active-command"], status: "pending" }, select: (mutation) => (mutation.state.variables as { input: { id: string } }).input.id })
   const pendingActiveBotIds = useMemo(() => new Set(pendingBotIds), [pendingBotIds])
@@ -209,6 +216,7 @@ export function useBotListController(): BotListController {
     if (!routeCommitted || !targetMachineId || bots.length === 0) return
     const assert = source.tryCapture()
     if (!assert) return
+    setActiveTab("manage")
     setCollapsedMachines((current) => {
       if (!current.has(targetMachineId)) return current
       const next = new Set(current)
@@ -221,7 +229,7 @@ export function useBotListController(): BotListController {
     setHighlightId(targetMachineId)
     const timer = setTimeout(() => { try { assert(); setHighlightId(null) } catch {} }, 2000)
     return () => clearTimeout(timer)
-  }, [routeCommitted, targetMachineId, bots.length, setCollapsedMachines, protocol, source, patchProtocol, setHighlightId])
+  }, [routeCommitted, targetMachineId, bots.length, setActiveTab, setCollapsedMachines, protocol, source, patchProtocol, setHighlightId])
 
   useEffect(() => {
     if (!routeCommitted || !botsResolved) return
@@ -359,6 +367,18 @@ export function useBotListController(): BotListController {
     }
   }
 
+  const usageGroups = useMemo(() => {
+    const usageByBotId = botUsageQuery.data?.usageByBotId
+    if (!usageByBotId) return groups
+    return groups.map((group) => ({
+      ...group,
+      bots: group.bots.map((bot) => {
+        const usage = usageByBotId[bot.id]
+        return usage ? { ...bot, usage } : bot
+      }),
+    }))
+  }, [botUsageQuery.data, groups])
+
   return {
     viewPlan,
     billingOpen,
@@ -411,8 +431,15 @@ export function useBotListController(): BotListController {
     setConfirmResetMachine,
     collapsedMachines,
     setCollapsedMachines,
+    activeTab,
+    setActiveTab,
     usageWindowDays,
     setUsageWindowDays,
+    usageGroups,
+    usageLoading: activeTab === "usage" && botUsageQuery.isPending && botUsageQuery.data === undefined,
+    usageError: activeTab === "usage" && botUsageQuery.isError && botUsageQuery.data === undefined,
+    retryUsageLoad: () => { void botUsageQuery.refetch() },
+    prefetchUsage,
     helpOpen,
     setHelpOpen,
     createLabel,

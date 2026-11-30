@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query"
 import { parseCommunityBotsProfileRead, CommunityBotProfileSummarySchema, type CommunityBotsProfileRead } from "@alook/shared"
 import type { DailyUsageMetric, ReasoningEffort, StoredModelObservation } from "@alook/shared"
+import { apiFetch } from "@/lib/api/client"
 import type { CommunityProfilePatch } from "./models/people"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityKeys } from "@/lib/query-keys"
@@ -90,4 +91,14 @@ export const botsOptions = () => queryOptions({
     return { ...botsResource(data), source: "network" }
   },
   staleTime: query => query.state.data?.observed === false ? 0 : 5_000,
+})
+
+export type BotUsageResponse = {
+  usageByBotId: Record<string, BotTokenUsage>
+}
+
+export const botUsageOptions = () => queryOptions({
+  queryKey: communityKeys.botUsage(),
+  queryFn: ({ signal }) => apiFetch<BotUsageResponse>("/api/community/bots/usage", { signal }),
+  staleTime: 30_000,
 })

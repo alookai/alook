@@ -29,6 +29,7 @@ vi.mock("next/navigation", () => ({
 }))
 vi.mock("@/hooks/community/use-bots", () => ({
   useBots: () => ({ bots: [], isLoading: false }),
+  useBotUsage: () => ({ data: undefined, isPending: false, isError: false, refetch: vi.fn() }),
   useDeleteBot: () => ({}),
   useResetBotSession: () => ({}),
   useResetMachineAgents: () => ({}),

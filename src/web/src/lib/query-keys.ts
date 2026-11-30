@@ -149,6 +149,7 @@ export const communityKeys = {
 
   // ── Bots ────────────────────────────────────────────────────────────────
   bots: () => [...communityKeys.all, "bots"] as const,
+  botUsage: () => [...communityKeys.bots(), "usage"] as const,
   schedule: () => [...communityKeys.all, "schedule"] as const,
   scheduleEvents: (params: { from: string; to: string }) =>
     [...communityKeys.schedule(), "events", params.from, params.to] as const,

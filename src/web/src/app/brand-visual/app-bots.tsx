@@ -6,6 +6,8 @@ import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import type { PiiPlugin, QuotaLimit, ReasoningEffort } from "@alook/shared"
 import { Button } from "@/components/ui/button"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { BarChart3, Bot as BotIcon, ChevronDown, Monitor, MoreVertical, RotateCcw } from "@/components/icons/lucide"
 import { CreateBotSheet } from "@/components/community/bots/create-bot-sheet"
 import { EditBotSheet } from "@/components/community/bots/edit-bot-sheet"
 import { BotAvatarPickerDialog } from "@/components/avatar/bot-avatar-picker-dialog"
@@ -14,11 +16,7 @@ import { ReasoningEffortField } from "@/components/community/bots/reasoning-effo
 import { BotRuntimeFields } from "@/components/community/bots/bot-runtime-fields"
 import { BotMachineField } from "@/components/community/bots/bot-machine-field"
 import { BotActivityModal } from "@/components/community/bots/bot-activity-modal"
-import {
-  BotTokenUsageHeatmap,
-  BotTokenUsageOverviewCard,
-  MachineTokenUsageSummary,
-} from "@/components/community/bots/bot-token-usage-chart"
+import { BotTokenUsagePanel, BotTokenUsageSkeleton } from "@/components/community/bots/bot-token-usage-chart"
 import type { UsageWindowDays } from "@/components/community/bots/bot-token-usage-model"
 import { BotCardView } from "@/components/community/bots/bot-card-view"
 import { BotMembershipsSheet } from "@/components/community/bots/bot-memberships-sheet"
@@ -520,8 +518,9 @@ function FormFieldSpecimens() {
 }
 
 function TokenUsageOverviewSpecimen() {
+  const [tab, setTab] = useState<"manage" | "usage">("manage")
   const [windowDays, setWindowDays] = useState<UsageWindowDays>(30)
-  const evanUsage: BotTokenUsage = {
+  const makeMockUsage = (seed: number, scale: number): BotTokenUsage => ({
     capability: "supported",
     days: Array.from({ length: 30 }, (_, i) => 29 - i).map((offset) => ({
       day: dayKey(offset),
@@ -529,71 +528,108 @@ function TokenUsageOverviewSpecimen() {
       metrics: offset % 7 === 6
         ? { input: 0, output: 0, cache: 0 }
         : {
-            input: 85_000 + ((offset * 12_373) % 410_000),
-            output: 18_000 + ((offset * 5_407) % 92_000),
-            cache: 540_000 + ((offset * 41_101) % 3_200_000),
+            input: Math.round((45_000 + ((offset * seed) % 210_000)) * scale),
+            output: Math.round((11_000 + ((offset * (seed + 713)) % 54_000)) * scale),
+            cache: Math.round((310_000 + ((offset * (seed + 9_401)) % 1_900_000)) * scale),
           },
     })),
-  }
-  const studioUsage: BotTokenUsage = {
-    capability: "supported",
-    days: Array.from({ length: 30 }, (_, i) => 29 - i).map((offset) => ({
-      day: dayKey(offset),
-      period: offset === 0 ? "in_progress" as const : "closed" as const,
-      metrics: {
-        input: 32_000 + ((offset * 6_113) % 190_000),
-        output: 9_000 + ((offset * 2_207) % 42_000),
-        cache: 220_000 + ((offset * 19_301) % 1_450_000),
-      },
-    })),
-  }
+  })
   const botEvan: BotSummary = {
-    ...BOT,
-    id: "demo-evan",
-    name: "Evan You",
-    runtime: "codex",
-    modelName: "gpt-5.5-codex",
-    usage: evanUsage,
+    ...BOT, id: "demo-evan", name: "Evan You", runtime: "codex", modelName: "gpt-5.5-codex",
+    usage: makeMockUsage(12_373, 1.8),
   }
   const botClaudette: BotSummary = {
-    ...BOT,
-    id: "demo-claudette",
-    name: "Claudette",
-    machineId: "m-box",
-    runtime: "claude",
-    modelName: "claude-sonnet-5",
-    usage: studioUsage,
+    ...BOT, id: "demo-claudette", name: "Claudette", machineId: "m-box", runtime: "claude", modelName: "claude-sonnet-5",
+    usage: makeMockUsage(6_113, 1.15),
+  }
+  const botCecilia: BotSummary = {
+    ...BOT, id: "demo-cecilia", name: "Cecilia", machineId: "m-mac", runtime: "claude", modelName: "claude-opus-5-5",
+    usage: makeMockUsage(8_419, 0.92),
+  }
+  const botMaia: BotSummary = {
+    ...BOT, id: "demo-maia", name: "Maia", machineId: "m-box", runtime: "codex", modelName: "gpt-5.5-codex",
+    usage: makeMockUsage(4_903, 0.55),
+  }
+  const botElio: BotSummary = {
+    ...BOT, id: "demo-elio", name: "Elio", machineId: "m-mac", runtime: "claude", modelName: "claude-haiku-5",
+    usage: makeMockUsage(3_109, 0.32),
+  }
+  const botBlair: BotSummary = {
+    ...BOT, id: "demo-blair", name: "Blair", machineId: "m-box", runtime: "claude", modelName: "claude-haiku-5",
+    usage: makeMockUsage(1_907, 0.16),
   }
   const groups = [
-    { machineId: "m-mac", machine: MACHINES[0]!, bots: [BOT, botEvan] },
-    { machineId: "m-box", machine: MACHINES[1]!, bots: [botClaudette] },
+    { machineId: "m-mac", machine: MACHINES[0]!, bots: [BOT, botEvan, botCecilia, botElio] },
+    { machineId: "m-box", machine: MACHINES[1]!, bots: [botClaudette, botMaia, botBlair] },
   ]
   const machineLabel = (id: string) =>
     id === "m-mac" ? "Gus's MacBook" : "Studio box"
 
+  const botActions = (
+    <Button
+      variant="ghost"
+      size="icon"
+      aria-label="Bot actions"
+      className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+    >
+      <MoreVertical className="size-4" />
+    </Button>
+  )
+
   return (
-    <Specimen label="Token usage (My Bots)" note="Total overview, per-machine rollup, and bot cards">
+    <Specimen label="My Bots & Usage tabs" note="Switch between clean bot rows and dedicated token usage view">
       <Pad>
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
-          <BotTokenUsageOverviewCard
-            groups={groups}
-            machineName={machineLabel}
-            windowDays={windowDays}
-            onWindowDaysChange={setWindowDays}
-          />
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
-              <MachineQuotaSummary machineId="m-mac" entries={QUOTA} />
-              <MachineTokenUsageSummary
-                machineId="m-mac"
-                machineName="Gus's MacBook"
-                bots={[BOT, botEvan]}
-                windowDays={windowDays}
-              />
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <h2 className="text-xl font-medium text-foreground">My Bots</h2>
+              <BotActiveSummary summary={PLAN} />
             </div>
-            <BotCardView bot={BOT} online statusKnown usageWindowDays={windowDays} />
-            <BotCardView bot={botEvan} online statusKnown usageWindowDays={windowDays} />
+            <Button>Create a bot</Button>
           </div>
+          <Tabs
+            value={tab}
+            onValueChange={(value) => { if (value === "manage" || value === "usage") setTab(value) }}
+            className="gap-6"
+          >
+            <TabsList aria-label="My Bots sections" className="h-auto w-fit shrink-0 scrollbar-none">
+              <TabsTrigger value="manage" data-testid="brand-my-bots-tab-manage" className="min-h-11 px-4 sm:min-h-9">
+                <BotIcon aria-hidden="true" className="size-4" />
+                Manage
+              </TabsTrigger>
+              <TabsTrigger value="usage" data-testid="brand-my-bots-tab-usage" className="min-h-11 px-4 sm:min-h-9">
+                <BarChart3 aria-hidden="true" className="size-4" />
+                Usage
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="manage" className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1 px-1">
+                <div className="flex items-center gap-2">
+                  <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
+                  <Monitor className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="truncate font-mono text-xs font-medium text-muted-foreground">Gus&apos;s MacBook</span>
+                  <span className="inline-block size-1.5 shrink-0 rounded-full bg-status-online" />
+                  <Button variant="ghost" size="sm" className="ml-auto h-7 shrink-0 gap-1.5 px-2 text-xs text-muted-foreground">
+                    <RotateCcw className="size-3.5" />
+                    Restart all
+                  </Button>
+                </div>
+                <div className="pl-5">
+                  <MachineQuotaSummary machineId="m-mac" entries={QUOTA} />
+                </div>
+              </div>
+              <BotCardView bot={BOT} online statusKnown actions={botActions} onClick={() => {}} />
+              <BotCardView bot={botEvan} online statusKnown actions={botActions} onClick={() => {}} />
+            </TabsContent>
+            <TabsContent value="usage" className="flex flex-col">
+              <BotTokenUsagePanel
+                groups={groups}
+                machineName={machineLabel}
+                windowDays={windowDays}
+                onWindowDaysChange={setWindowDays}
+              />
+            </TabsContent>
+          </Tabs>
         </div>
       </Pad>
     </Specimen>
@@ -603,9 +639,13 @@ function TokenUsageOverviewSpecimen() {
 function UsageSpecimens() {
   return (
     <>
-      <Specimen label="Token usage (single bot)" note="Compact total + spark bars; click metric or tap on mobile for daily detail"><Pad>
-        <BotTokenUsageHeatmap botId={BOT.id} botName={BOT.name} usage={USAGE} />
-      </Pad></Specimen>
+      <Specimen label="Token usage skeleton" note="Geometry-matched loading state for Usage tab">
+        <Pad>
+          <div style={{ maxWidth: 672, width: "100%", margin: "0 auto" }}>
+            <BotTokenUsageSkeleton />
+          </div>
+        </Pad>
+      </Specimen>
       <Specimen label="Machine quota" note="Click for details"><Pad>
         <div style={stack}>
           <MachineQuotaSummary machineId="m-mac" entries={QUOTA} />
