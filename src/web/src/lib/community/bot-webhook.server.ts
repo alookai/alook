@@ -475,7 +475,7 @@ export async function resyncSystemPrivateInboxForBots(
   env: Env,
   ownerUserId: string,
   botIds: readonly string[],
-): Promise<{ attempted: number; dispatched: number; blocked: number }> {
+): Promise<{ attempted: number; dispatched: number; blocked: number; dispatchedBotIds: string[] }> {
   return resyncBotPrivateInboxForBots(
     db,
     (machineId, command) => pushBotEventToMachine(env, machineId, command),

@@ -10,7 +10,13 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { writePrivateJsonAtomic } from "../cli/privateJsonFile.js";
-import { interruptedTurnMessage, type AgentMsg } from "../manager/managerPolicy.js";
+import {
+  interruptedTurnMessage,
+  isActivelyWorking,
+  markedReconnectMessage,
+  type AgentMsg,
+  type AgentState,
+} from "../manager/managerPolicy.js";
 import { createRotatingFileSink, type RotatingFileSink } from "../util/rotatingFileSink.js";
 import { createTraceSampler, DEFAULT_TRACE_FILE_MAX_BYTES } from "../util/traceSampler.js";
 import { writeStatusFile } from "../util/statusFile.js";
@@ -482,6 +488,17 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   const recoveryPath = opts.daemonDir ? join(opts.daemonDir, "interrupted-turns.json") : undefined;
   let interruptedTurns: z.infer<typeof interruptedTurn>[] = [];
   const localMessageEpochs = new Map<string, number>();
+  const serverWakeEpochs = new Map<string, number>();
+  const inFlightMarkedRecovery = new Set<string>();
+  let restoreEpoch = 0;
+  const isAgentBusy = (agent: AgentState | undefined): boolean =>
+    agent !== undefined && (
+      agent.status === "starting"
+      || agent.status === "stopping"
+      || agent.resetting
+      || isActivelyWorking(agent)
+      || (agent.status === "running" && agent.sessionActivity !== undefined && agent.sessionActivity.status !== "idle")
+    );
   if (recoveryPath) {
     try {
       const parsed: unknown = JSON.parse(readFileSync(recoveryPath, "utf8"));
@@ -742,47 +759,87 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     return false;
   }
 
-  async function deliverLocalMessage(agentId: string, message: AgentMsg): Promise<void> {
-    if (stopping || !botsById.has(agentId)) return;
-    const epoch = localMessageEpochs.get(agentId);
-    await enrollAgent(agentId);
-    const bot = botsById.get(agentId);
-    if (stopping || !bot || localMessageEpochs.get(agentId) !== epoch) return;
-    const existing = manager.snapshot().agents[agentId];
-    if (message.recovery && existing) { clearInterruptedTurn(agentId); return; }
-    if (message.recovery) {
-      const record = interruptedTurns.find(record => record.agentId === agentId);
-      if (!record || Date.now() - record.interruptedAt >= RECOVERY_TTL_MS) { clearInterruptedTurn(agentId); return; }
-      clearInterruptedTurn(agentId);
+  async function deliverLocalMessage(
+    agentId: string,
+    message: AgentMsg,
+    kind: "default" | "interrupted_turn" | "marked_reconnect" = "default",
+  ): Promise<boolean> {
+    if (stopping || !botsById.has(agentId)) return false;
+    if (kind === "marked_reconnect") {
+      if (inFlightMarkedRecovery.has(agentId) || isAgentBusy(manager.snapshot().agents[agentId])) return false;
+      inFlightMarkedRecovery.add(agentId);
     }
-    if (!existing) {
-      if (!bot.runtime) throw new Error("Bot runtime unavailable for local recovery");
-      manager.register(agentId, {
-        runtimeConfig: makeRuntimeConfig({
-          runtime: bot.runtime, model: resolveModelConfig(bot.modelName ?? null),
-          reasoningEffort: bot.reasoningEffort ?? undefined, runtimeConfigRevision: bot.runtimeConfigRevision,
-          agentName: bot.name, agentHandle: `@${formatHandle(bot.name, bot.discriminator)}`,
-        }),
-        launchId: randomUUID(),
-      });
+    try {
+      const epoch = localMessageEpochs.get(agentId);
+      const wakeEpoch = serverWakeEpochs.get(agentId);
+      await enrollAgent(agentId);
+      const bot = botsById.get(agentId);
+      if (stopping || !bot || localMessageEpochs.get(agentId) !== epoch) return false;
+      const existing = manager.snapshot().agents[agentId];
+      if (kind === "interrupted_turn") {
+        if (existing) { clearInterruptedTurn(agentId); return false; }
+        const record = interruptedTurns.find(record => record.agentId === agentId);
+        if (!record || Date.now() - record.interruptedAt >= RECOVERY_TTL_MS) { clearInterruptedTurn(agentId); return false; }
+        clearInterruptedTurn(agentId);
+      } else if (kind === "marked_reconnect") {
+        if (serverWakeEpochs.get(agentId) !== wakeEpoch || isAgentBusy(existing)) return false;
+      }
+      if (!existing) {
+        if (!bot.runtime) throw new Error("Bot runtime unavailable for local recovery");
+        manager.register(agentId, {
+          runtimeConfig: makeRuntimeConfig({
+            runtime: bot.runtime, model: resolveModelConfig(bot.modelName ?? null),
+            reasoningEffort: bot.reasoningEffort ?? undefined, runtimeConfigRevision: bot.runtimeConfigRevision,
+            agentName: bot.name, agentHandle: `@${formatHandle(bot.name, bot.discriminator)}`,
+          }),
+          launchId: randomUUID(),
+        });
+      }
+      manager.deliver(agentId, message);
+      return true;
+    } finally {
+      if (kind === "marked_reconnect") inFlightMarkedRecovery.delete(agentId);
     }
-    manager.deliver(agentId, message);
   }
 
   async function restoreLocalWork(): Promise<void> {
-    const [warmed] = await Promise.all([coldStartWarmup(), resyncPendingWakes()]);
-    if (!warmed || stopping) return;
+    const myRestoreEpoch = ++restoreEpoch;
+    const startLocalEpochs = new Map(localMessageEpochs);
+    const startWakeEpochs = new Map(serverWakeEpochs);
+    const [warmed, resync] = await Promise.all([coldStartWarmup(), resyncPendingWakes()]);
+    if (!warmed || stopping || myRestoreEpoch !== restoreEpoch) return;
+    const recovered = new Set<string>();
     for (const record of [...interruptedTurns]) {
-      if (stopping) return;
+      if (stopping || myRestoreEpoch !== restoreEpoch) return;
       const age = Date.now() - record.interruptedAt;
       if (age < 0 || age >= RECOVERY_TTL_MS || !botsById.has(record.agentId) || manager.snapshot().agents[record.agentId]) {
         clearInterruptedTurn(record.agentId);
         continue;
       }
-      try { await deliverLocalMessage(record.agentId, interruptedTurnMessage(record.agentId, "daemon_restart", record.interruptedAt)); }
+      try {
+        const delivered = await deliverLocalMessage(
+          record.agentId,
+          interruptedTurnMessage(record.agentId, "daemon_restart", record.interruptedAt),
+          "interrupted_turn",
+        );
+        if (delivered) recovered.add(record.agentId);
+      }
       catch (error) { log.warn("interrupted turn recovery failed", { agentId: record.agentId, error: String(error) }); }
     }
-    if (!stopping) reminderSchedulerRef?.restore();
+    const markedNow = Date.now();
+    for (const agentId of new Set(resync.markedBotIds)) {
+      if (stopping || myRestoreEpoch !== restoreEpoch) return;
+      if (recovered.has(agentId) || !botsById.has(agentId)) continue;
+      if ((localMessageEpochs.get(agentId) ?? 0) !== (startLocalEpochs.get(agentId) ?? 0)) continue;
+      if ((serverWakeEpochs.get(agentId) ?? 0) !== (startWakeEpochs.get(agentId) ?? 0)) continue;
+      if (isAgentBusy(manager.snapshot().agents[agentId])) continue;
+      try {
+        await deliverLocalMessage(agentId, markedReconnectMessage(agentId, markedNow), "marked_reconnect");
+      } catch (error) {
+        log.warn("marked reconnect recovery failed", { agentId, error: String(error) });
+      }
+    }
+    if (!stopping && myRestoreEpoch === restoreEpoch) reminderSchedulerRef?.restore();
   }
 
   /**
@@ -793,10 +850,12 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
    * good once the daemon reconnects. The daemon drives WHEN this runs; the
    * server alone decides WHAT an `agent:wake` looks like (same
    * `dispatchOneUnreadWake` rebuild the queue consumer uses) — this call
-   * carries no addressing/config, just "check now". Best-effort: logged, never
+   * carries no addressing/config, just "check now". Also returns
+   * `markedBotIds` for bots that still hold visible un-cleared marks so the
+   * daemon can wake non-busy ones locally. Best-effort: logged, never
    * thrown, never blocks the rest of connect.
    */
-  async function resyncPendingWakes(): Promise<void> {
+  async function resyncPendingWakes(): Promise<{ attempted: number; markedBotIds: string[] }> {
     try {
       const res = await fetch(`${opts.serverUrl}/api/community/daemon/resync-wakes`, {
         method: "POST",
@@ -804,10 +863,16 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         signal: AbortSignal.any([stopAbort.signal, AbortSignal.timeout(10_000)]),
       });
       if (!res.ok) throw new Error(`resync-wakes ${res.status}`);
-      const json = (await res.json()) as { attempted?: number };
-      log.info("wake resync completed", { attempted: json.attempted ?? 0 });
+      const json = (await res.json()) as { attempted?: number; markedBotIds?: unknown };
+      const markedBotIds = Array.isArray(json.markedBotIds)
+        ? json.markedBotIds.filter((id): id is string => typeof id === "string" && id.length > 0)
+        : [];
+      const attempted = json.attempted ?? 0;
+      log.info("wake resync completed", { attempted, marked: markedBotIds.length });
+      return { attempted, markedBotIds };
     } catch (err) {
       log.warn("wake resync failed", { err: err instanceof Error ? err.message : String(err) });
+      return { attempted: 0, markedBotIds: [] };
     }
   }
 
@@ -1244,11 +1309,21 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   // when an active agent coalesces the wake before AgentRouter. Replayed/old
   // wakes do not create a second observation or enter agent routing.
   channel.onWakeDesiredAdvance((cmd) => {
+    serverWakeEpochs.set(cmd.agentId, (serverWakeEpochs.get(cmd.agentId) ?? 0) + 1);
     selfSleepScheduler?.observeMessage();
     try { reminderSchedulerRef?.observe(cmd.agentId, cmd.unreadNotice.channel, cmd.unreadNotice.latestSeq); }
     catch { log.warn("reminder observation persistence failed"); }
   });
   channel.onCommand((cmd) => {
+    if (
+      cmd.type === "agent:wake"
+      || cmd.type === "agent:event"
+      || cmd.type === "agent:reset"
+      || cmd.type === "agent:model_switch"
+    ) {
+      serverWakeEpochs.set(cmd.agentId, (serverWakeEpochs.get(cmd.agentId) ?? 0) + 1);
+      return;
+    }
     if (cmd.type !== "agent:stop" && cmd.type !== "bot:removed") return;
     const agentId = cmd.type === "agent:stop" ? cmd.agentId : cmd.botId;
     localMessageEpochs.set(agentId, (localMessageEpochs.get(agentId) ?? 0) + 1);
