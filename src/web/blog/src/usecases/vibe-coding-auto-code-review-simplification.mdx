@@ -247,6 +247,8 @@ Alook splits bot memory into four concrete layers on the bot's local workspace s
 3. **`.context_timeline/YYYY-MM-DD.jsonl` (read-only audit footprint)**: Daemon-recorded exchange history that stays out of the active prompt until the bot needs to verify an exact past decision or wording.
 4. **`alook commit` and `.commits.jsonl` (clean self-context reset)**: When a review session gets long or noisy, the bot distills what changed into `memory.md` / `experiences/` and runs `alook commit` to write a concise first-person memory-review log to `.commits.jsonl` and reset its live session. Next time a GitHub webhook wakes it, it starts with a clean context window, reads recent `.commits.jsonl` entries plus `memory.md`, and applies the exact engineering philosophy your team built over the past month.
 
+For the complete architecture behind local workspaces, Channel Alignment Gates, shared `mark` notes, and Git rule graduation, read [How to Build Agent Memory for Collaborative Teams](/blog/team-agent-memory-architecture).
+
 ## Set up your cross-channel Architect reviewer in 4 steps
 
 Before wiring GitHub, connect the computer that holds your repository, test suite, and signed-in `gh` CLI on the **Machines** page. In **My Bots**, create a dedicated Architect bot (for example, **Arch** on Codex or Claude Code) separate from your implementation bots, and add it to the channels where architecture decisions happen (`/prs`, `/uiux`, `/backend`).
