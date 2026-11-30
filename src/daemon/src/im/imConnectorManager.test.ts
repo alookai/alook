@@ -485,4 +485,203 @@ describe("ImConnectorManager + WeChatIlinkAdapter", () => {
 
     manager.stopAll();
   });
+
+  it("sends Hermes-aligned iLink headers, follows scaned_but_redirect, defers cursor on delivery failure, deduplicates, and chunks/retries outbound sends", async () => {
+    const statuses: ImStatusFrame[] = [];
+    const delivered: Array<{ botId: string; line: string }> = [];
+    const seenHeaders: Array<{ url: string; headers: Record<string, string>; body?: any }> = [];
+    let qrCalls = 0;
+    let pollCalls = 0;
+    let deliveryAttempts = 0;
+    let sendCalls = 0;
+    const sentPayloads: any[] = [];
+
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const rawHeaders = (init?.headers ?? {}) as Record<string, string>;
+      seenHeaders.push({
+        url,
+        headers: rawHeaders,
+        body: init?.body && typeof init.body === "string" ? JSON.parse(init.body) : undefined,
+      });
+
+      if (url.includes("/ilink/bot/get_bot_qrcode")) {
+        return new Response(
+          JSON.stringify({
+            qrcode: "qr_redir_1",
+            qrcode_img_content: "https://liteapp.weixin.qq.com/q/test",
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/ilink/bot/get_qrcode_status")) {
+        qrCalls += 1;
+        if (qrCalls === 1) {
+          return new Response(
+            JSON.stringify({ status: "scaned_but_redirect", redirect_host: "sz-ilink.weixin.qq.com" }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            status: "confirmed",
+            bot_token: "wx_redir_tok",
+            ilink_bot_id: "bot_redir@im.bot",
+            ilink_user_id: "owner_wx",
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/ilink/bot/getupdates")) {
+        pollCalls += 1;
+        if (pollCalls === 1) {
+          // Simulate a client long-poll timeout: must immediately resume without backoff.
+          return await new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+          });
+        }
+        if (pollCalls === 2) {
+          // First delivery attempt throws -> cursor must NOT advance so pollCalls === 3 retries it.
+          return new Response(
+            JSON.stringify({
+              ret: 0,
+              longpolling_timeout_ms: 5000,
+              get_updates_buf: "cursor_after_retry",
+              msgs: [
+                {
+                  message_id: "m_quoted_1",
+                  from_user_id: "owner_wx",
+                  context_token: "ctx_stale_1",
+                  item_list: [
+                    {
+                      type: 1,
+                      text_item: { text: "fix this" },
+                      ref_msg: { title: "Alert", message_item: { type: 1, text_item: { text: "CI red" } } },
+                    },
+                  ],
+                },
+                // Duplicate message_id in same batch must be deduplicated once first succeeds.
+                {
+                  message_id: "m_quoted_1",
+                  from_user_id: "owner_wx",
+                  context_token: "ctx_stale_1",
+                  item_list: [{ type: 1, text_item: { text: "fix this" } }],
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        if (pollCalls === 3) {
+          return new Response(
+            JSON.stringify({
+              ret: 0,
+              get_updates_buf: "cursor_after_retry",
+              msgs: [
+                {
+                  message_id: "m_quoted_1",
+                  from_user_id: "owner_wx",
+                  context_token: "ctx_stale_1",
+                  item_list: [
+                    {
+                      type: 1,
+                      text_item: { text: "fix this" },
+                      ref_msg: { title: "Alert", message_item: { type: 1, text_item: { text: "CI red" } } },
+                    },
+                  ],
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        await new Promise((r) => setTimeout(r, 80));
+        return new Response(JSON.stringify({ ret: 0, get_updates_buf: "cursor_after_retry", msgs: [] }), {
+          status: 200,
+        });
+      }
+      if (url.includes("/ilink/bot/sendmessage")) {
+        sendCalls += 1;
+        const parsed = JSON.parse(String(init?.body));
+        sentPayloads.push(parsed);
+        if (sendCalls === 1) {
+          // Simulate stale context_token -2 prepare failed -> adapter retries once tokenless.
+          return new Response(JSON.stringify({ ret: -2, errmsg: "prepare failed" }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ret: 0 }), { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const manager = new ImConnectorManager({
+      stateRootDir: rootDir,
+      onStatus: (frame) => statuses.push(frame),
+      onDeliverImEvent: async (botId, line) => {
+        deliveryAttempts += 1;
+        // Fail all 3 in-memory attempts on pollCalls === 2 to verify cursor deferral,
+        // then fail once and recover in-memory on pollCalls === 3 (attempt 5 succeeds).
+        if (deliveryAttempts <= 4) {
+          throw new Error("transient enrollAgent fetch failed");
+        }
+        delivered.push({ botId, line });
+      },
+      onReportDelivery: async () => undefined,
+      fetchImpl,
+      qrPollIntervalMs: 5,
+      pollTimeoutMs: 25,
+      inboundRetryDelayMs: 5,
+    });
+
+    manager.syncTriggers([
+      {
+        triggerId: "bwh_wx_hermes",
+        botId: "bot_1",
+        provider: "wechat",
+        name: "WeChat",
+        enabled: true,
+        accessPolicy: "anyone",
+        allowedSenders: [],
+        instruction: "",
+      },
+    ]);
+
+    await manager.handleCommand({
+      type: "im:qr_start",
+      requestId: "req_redir",
+      botId: "bot_1",
+      triggerId: "bwh_wx_hermes",
+      provider: "wechat",
+    });
+
+    await vi.waitFor(() => {
+      expect(delivered).toHaveLength(1);
+    }, { timeout: 4000 });
+
+    // 1) Redirect host was followed for QR status + subsequent getupdates.
+    expect(seenHeaders.some((r) => r.url.startsWith("https://sz-ilink.weixin.qq.com/ilink/bot/get_qrcode_status"))).toBe(true);
+    const getUpdatesReqs = seenHeaders.filter((r) => r.url.includes("/ilink/bot/getupdates"));
+    expect(getUpdatesReqs[0]!.url).toBe("https://sz-ilink.weixin.qq.com/ilink/bot/getupdates");
+    expect(getUpdatesReqs[0]!.headers["iLink-App-Id"]).toBe("bot");
+    expect(getUpdatesReqs[0]!.headers["iLink-App-ClientVersion"]).toBe("131584");
+    expect(getUpdatesReqs[0]!.body.base_info.channel_version).toBe("2.2.0");
+
+    // 2) Cursor was NOT advanced on pollCalls===2 failure (pollCalls===3 still sent empty cursor).
+    expect(getUpdatesReqs[2]!.body.get_updates_buf).toBe("");
+
+    // 3) Quoted ref_msg text was extracted even when message_type was omitted.
+    const inbound = JSON.parse(delivered[0]!.line);
+    expect(inbound.text).toBe("[Quoted: Alert | CI red]\nfix this");
+
+    // 4) Outbound reply > 2000 chars chunks cleanly and falls back to tokenless send on -2 prepare failed.
+    const longReply = `${"a".repeat(1500)}\n\n${"b".repeat(1500)}`;
+    const sendRes = await manager.sendExternalReply("bot_1", inbound.ref, longReply);
+    expect(sendRes.ok).toBe(true);
+    // 1 failed attempt with context_token + 1 tokenless retry for chunk 1 + 1 send for chunk 2 = 3 calls.
+    expect(sentPayloads).toHaveLength(3);
+    expect(sentPayloads[0].msg.context_token).toBe("ctx_stale_1");
+    expect(sentPayloads[1].msg.context_token).toBeUndefined();
+    expect(sentPayloads[2].msg.item_list[0].text_item.text).toBe("b".repeat(1500));
+
+    manager.stopAll();
+  });
 });

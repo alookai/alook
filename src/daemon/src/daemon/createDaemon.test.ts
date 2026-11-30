@@ -3849,3 +3849,151 @@ describe("local memory commit daemon wiring", () => {
     } finally { await daemon.stop(); }
   });
 });
+
+describe("WeChat IM cold-start registration parity with Alook agent:wake", () => {
+  it("registers bot with its real runtime/model/revision on cold WeChat inbound so subsequent Alook wakes never hit Conflicting runtime config", async () => {
+    const sockets: FakeSocket[] = [];
+    const sessions: DaemonFakeSession[] = [];
+    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-wx-wake-parity-"));
+    startupSweepDirs.push(workingDirectoryBase);
+    mkdirSync(join(workingDirectoryBase, "bot_wx"), { recursive: true });
+
+    let pollCount = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "runner_wx" });
+      if (url.includes("/daemon/bots")) {
+        return Response.json({
+          bots: [{
+            id: "bot_wx",
+            name: "WxBot",
+            discriminator: "1234",
+            runtime: "codex",
+            modelName: "gpt-5.4",
+            reasoningEffort: "high",
+            runtimeConfigRevision: 0,
+          }],
+        });
+      }
+      if (url.includes("/daemon/im-triggers")) {
+        return Response.json({ triggers: [] });
+      }
+      if (url.includes("/daemon/im-deliveries")) {
+        return Response.json({ ok: true });
+      }
+      if (url.includes("/ilink/bot/get_bot_qrcode")) {
+        return Response.json({ qrcode: "qr_p1", qrcode_img_content: "https://liteapp.weixin.qq.com/q/p1" });
+      }
+      if (url.includes("/ilink/bot/get_qrcode_status")) {
+        return Response.json({
+          status: "confirmed",
+          bot_token: "wx_tok_p1",
+          ilink_bot_id: "wxbot@im.bot",
+          ilink_user_id: "user_wx_1",
+          baseurl: "https://ilinkai.weixin.qq.com",
+        });
+      }
+      if (url.includes("/ilink/bot/getupdates")) {
+        pollCount += 1;
+        if (pollCount === 1) {
+          return Response.json({
+            ret: 0,
+            get_updates_buf: "buf_1",
+            msgs: [{
+              message_id: "wx_msg_1",
+              from_user_id: "user_wx_1",
+              message_type: 1,
+              context_token: "ctx_1",
+              item_list: [{ type: 1, text_item: { text: "hello from wechat" } }],
+            }],
+          });
+        }
+        await new Promise((r) => setTimeout(r, 80));
+        return Response.json({ ret: 0, get_updates_buf: "buf_1", msgs: [] });
+      }
+      return Response.json({ attempted: 0 });
+    }));
+
+    const receivedInputs: string[] = [];
+    const seenDriverRuntimes: string[] = [];
+    const daemon = await createDaemon({
+      machineKey: "cmk_wx_parity",
+      serverUrl: "http://server.invalid",
+      serverWsUrl: "ws://x",
+      webSocketFactory: factory(sockets) as never,
+      // Intentionally put "claude" first to verify cold WeChat delivery uses botMeta.runtime ("codex"), not runtimeReport[0].
+      runtimeReport: [{ id: "claude" }, { id: "codex" }],
+      driverFor: (_agentId, cfg) => {
+        seenDriverRuntimes.push(cfg.runtime);
+        return fullFakeDriver(cfg.runtime);
+      },
+      sessionFactory: () => {
+        const session = daemonFakeSession({
+          onStart: (input) => { receivedInputs.push(input.text); },
+          onSend: (input) => { receivedInputs.push(input.text); },
+        });
+        sessions.push(session);
+        return session;
+      },
+      providerQuotaReader: async () => null,
+      capabilities: [],
+      workingDirectoryBase,
+    });
+
+    try {
+      sockets[0]!.emit("open");
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "im:config_sync",
+        botId: "bot_wx",
+        triggerId: "bwh_wx_1",
+        provider: "wechat",
+        action: "upsert",
+        enabled: true,
+        name: "WeChat",
+        accessPolicy: "anyone",
+        allowedSenders: [],
+        instruction: "",
+      }));
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "im:qr_start",
+        requestId: "req_p1",
+        botId: "bot_wx",
+        triggerId: "bwh_wx_1",
+        provider: "wechat",
+      }));
+
+      // Wait for cold-start WeChat message to spawn and deliver to bot_wx.
+      await vi.waitFor(() => {
+        expect(sessions).toHaveLength(1);
+        expect(receivedInputs.some((m) => m.includes("hello from wechat"))).toBe(true);
+      }, { timeout: 3000 });
+      expect(seenDriverRuntimes).toEqual(["codex"]);
+
+      // Now send a standard Alook agent:wake with the bot's real server runtime config at revision 0.
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_wx",
+        config: {
+          version: 1,
+          runtime: "codex",
+          model: { kind: "named", name: "gpt-5.4" },
+          mode: { kind: "default" },
+          reasoningEffort: "high",
+          runtimeConfigRevision: 0,
+        },
+        launchId: "alook_wake_after_wx",
+        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 10 },
+      }));
+
+      await vi.waitFor(() => {
+        const ack = sockets[0]!.sent
+          .map((raw) => JSON.parse(raw))
+          .find((frame) => frame.type === "agent_wake_ack" && frame.launchId === "alook_wake_after_wx");
+        expect(ack).toBeDefined();
+        expect(ack.status).toBe("ok");
+      }, { timeout: 3000 });
+    } finally {
+      await daemon.stop();
+    }
+  });
+});
