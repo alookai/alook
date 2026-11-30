@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { filterAlookActions, validateAlookActionCall } from "./actions.mjs";
 import { sourceMessageId } from "./source-context.mjs";
 import { alookSubject, alookUserId, alookWebFetch } from "./plugin.mjs";
 
@@ -243,7 +244,7 @@ export async function handlePageHostRequest(request, env, ctx, { site, startSess
       if (role !== "editor" && role !== "viewer") return json({ error: "Page not found" }, 404);
       if ((body.kind === "write" || body.kind === "action") && role !== "editor") return json({ error: "Page is read only" }, 403);
       const room = site.room(artifact.id);
-      if (body.kind === "actions") return json({ actions: actionsOfType(artifact.type) });
+      if (body.kind === "actions") return json({ actions: filterAlookActions(artifact.type, actionsOfType(artifact.type)) });
       if (body.kind === "manifest") return json({ files: await room.manifest() });
       if (body.kind === "read" && typeof body.path === "string") {
         const file = await room.readFile(body.path);
@@ -253,7 +254,11 @@ export async function handlePageHostRequest(request, env, ctx, { site, startSess
       if (body.kind === "write" && Array.isArray(body.writes) && body.writes.length > 0 && body.writes.length <= 16 && body.writes.every(write => Object.hasOwn(write, "if_match"))) {
         return json({ results: await room.writeFiles(body.writes, "agent") });
       }
-      if (body.kind === "action" && typeof body.name === "string" && body.args && typeof body.args === "object") return json({ result: await room.action(body.name, body.args) });
+      if (body.kind === "action" && typeof body.name === "string" && body.args && typeof body.args === "object") {
+        const actionError = validateAlookActionCall(artifact.type, body.name, body.args);
+        if (actionError) return json({ error: actionError }, 400);
+        return json({ result: await room.action(body.name, body.args) });
+      }
       return json({ error: "Invalid Page operation" }, 400);
     }
     const upload = /^\/alook\/import\/(art_[a-z0-9]{10,40})$/.exec(url.pathname);
