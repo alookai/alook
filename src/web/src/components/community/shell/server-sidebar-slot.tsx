@@ -13,7 +13,9 @@ import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
 import { markSwitch } from "@/lib/perf/switch-mark"
+import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import { useCommunityRouteFrame } from "./community-route-context"
 import {
   channelHref,
@@ -497,16 +499,24 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     name: currentServer?.name ?? "", desc: currentServer?.description ?? "",
     onSave: async (name, desc) => { await updateServerMut.mutateAsync({ serverId, name, description: desc }) },
   })
+  const settingsCloseGuard = useUnsavedCloseGuard({
+    open: settingsAdmitted,
+    dirty: settingsEditor.dirty,
+    disabled: settingsEditor.pending,
+    onClose: closeSettings,
+  })
 
   const membersHook = useServerMembers(settingsAdmitted ? serverId : null)
   const serverSettingsDialog = (
-    <Dialog open={settingsAdmitted} onOpenChange={(o) => { if (!o) closeSettings() }}>
-      <DialogContent className="flex h-full max-h-full w-full max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 sm:h-[calc(100%-4rem)] sm:max-h-180 sm:w-[calc(100%-4rem)] sm:max-w-4xl sm:rounded-xl" showCloseButton={false}>
-        <ServerSettings
-          isAdmin={isAdmin}
-          section={settingsSection}
-          setSection={setSettingsSection}
-          onClose={closeSettings}
+    <>
+      <Dialog open={settingsAdmitted} onOpenChange={settingsCloseGuard.onOpenChange}>
+        <DialogContent className="flex h-full max-h-full w-full max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 sm:h-[calc(100%-4rem)] sm:max-h-180 sm:w-[calc(100%-4rem)] sm:max-w-4xl sm:rounded-xl" showCloseButton={false}>
+          <ServerSettings
+            isAdmin={isAdmin}
+            section={settingsSection}
+            setSection={setSettingsSection}
+            guardClose={false}
+            onClose={() => settingsCloseGuard.requestClose()}
           serverId={serverId}
           serverName={currentServer?.name ?? ""}
           serverIcon={currentServer?.icon ?? null}
@@ -582,6 +592,14 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
         />
       </DialogContent>
     </Dialog>
+      {settingsEditor.dirty || settingsCloseGuard.confirmOpen ? (
+        <UnsavedChangesDialog
+          open={settingsCloseGuard.confirmOpen}
+          onKeepEditing={settingsCloseGuard.cancelDiscard}
+          onDiscard={settingsCloseGuard.confirmDiscard}
+        />
+      ) : null}
+    </>
   )
 
   const iconCropDialog = pendingIconCrop && (

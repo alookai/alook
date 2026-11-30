@@ -8972,7 +8972,8 @@
       "source": "src/web/src/components/ui/confirm-dialog.tsx",
       "application": "Web",
       "candidates": [
-        "ConfirmDialog"
+        "ConfirmDialog",
+        "UnsavedChangesDialog"
       ],
       "kind": "direct",
       "examples": [
