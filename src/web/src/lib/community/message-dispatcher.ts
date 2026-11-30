@@ -55,21 +55,36 @@ function unique(values: readonly string[]): string[] {
   return [...new Set(values)]
 }
 
-export async function planCommittedMessage(
+type CommittedMessageCore = {
+  message: NonNullable<Awaited<ReturnType<typeof queries.communityMessage.getMessage>>>
+  channel: NonNullable<Awaited<ReturnType<typeof queries.communityChannel.getChannel>>>
+  attachments: Awaited<ReturnType<typeof queries.communityAttachment.listMessageAttachments>>
+  clientNonce: Awaited<ReturnType<typeof queries.communityMessage.getMessageClientNonceForDelivery>>
+  replyTargetPromise: Promise<Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInScope>>[number] | null>
+  contentUserIds: string[]
+  notificationUserIds: string[]
+  attentionIds: string[]
+  eligibilityUserIds: string[]
+  joinedParticipantUserIds: string[]
+}
+
+type AudienceAndWakePlan = {
+  unreadPlainUserIds: string[]
+  unreadMentionUserIds: string[]
+  mentionUserIds: string[]
+  wakeBotUserIds: string[]
+  candidatePushUserIds: string[]
+}
+
+async function loadCommittedMessageCore(
   db: Database,
   messageId: string,
-  structural: CommittedMessageStructuralOutcome = {},
-  contract: CommunityContract = BUSINESS_SCHEMA_VERSION,
-): Promise<MessageDeliveryPlan> {
-  const message = await withD1Retry(
-    () => queries.communityMessage.getMessage(db, messageId),
-    { route: "message-dispatcher:message" },
-  )
-  if (!message) throw new Error("committed message not found")
-  const [channel, attentionTargets, attachments, clientNonce] = await Promise.all([
+  structural: CommittedMessageStructuralOutcome,
+): Promise<CommittedMessageCore> {
+  const [message, attentionTargets, attachments, clientNonce] = await Promise.all([
     withD1Retry(
-      () => queries.communityChannel.getChannel(db, message.channelId),
-      { route: "message-dispatcher:channel" },
+      () => queries.communityMessage.getMessage(db, messageId),
+      { route: "message-dispatcher:message" },
     ),
     withD1Retry(
       () => queries.communityMention.listMessageAttentionTargets(db, messageId),
@@ -84,55 +99,88 @@ export async function planCommittedMessage(
       { route: "message-dispatcher:client-nonce" },
     ),
   ])
+  if (!message) throw new Error("committed message not found")
+
+  const replyTargetPromise = message.replyToId
+    ? withD1Retry(
+        () => queries.communityMessage
+          .getMessagesByIdsInScope(db, [message.replyToId!], { channelId: message.channelId })
+          .then((rows) => rows[0] ?? null),
+        { route: "message-dispatcher:reply" },
+      )
+    : Promise.resolve(null)
+
+  const [channel, contentCandidates] = await Promise.all([
+    withD1Retry(
+      () => queries.communityChannel.getChannel(db, message.channelId),
+      { route: "message-dispatcher:channel" },
+    ),
+    resolveRecipients(db, message.channelId),
+  ])
   if (!channel || channel.id !== message.channelId) {
+    void replyTargetPromise.catch(() => {})
     throw new Error("committed message scope not found")
   }
 
-  const [contentCandidates, participantCandidates] = await Promise.all([
-    resolveRecipients(db, channel.id),
-    reachIsParticipantSet(channel.type)
-      ? queries.communityMembersResolver.resolveChannelNotificationRecipientUserIds(
-          db, channel.id,
-          (phase, query) => withD1Retry(query, { route: recipientRetryRoute[phase] }),
-        )
-      : Promise.resolve(null),
-  ])
-  const notificationCandidates = participantCandidates ?? contentCandidates
   const contentUserIds = unique(contentCandidates)
+  const contentSet = new Set(contentUserIds)
+  const joinedParticipantUserIds = [...new Set(structural.joinedParticipantUserIds ?? [])]
+  if (joinedParticipantUserIds.some((id) => !channel.serverId || !contentSet.has(id))) {
+    void replyTargetPromise.catch(() => {})
+    throw new Error("committed participant outcome is outside message scope")
+  }
+
+  const participantCandidates = reachIsParticipantSet(channel.type)
+    ? await queries.communityMembersResolver.resolveChannelNotificationRecipientUserIds(
+        db,
+        channel.id,
+        (phase, query) => withD1Retry(query, { route: recipientRetryRoute[phase] }),
+      )
+    : null
+
+  const notificationCandidates = participantCandidates ?? contentCandidates
   const candidateNotificationUserIds = unique(notificationCandidates).filter((id) => id !== message.authorId)
   const attentionIds = unique(attentionTargets.map((target) => target.userId))
     .filter((id) => id !== message.authorId)
   const eligibilityUserIds = unique([...candidateNotificationUserIds, ...attentionIds])
+  const notificationUserIds = candidateNotificationUserIds.filter((id) => contentSet.has(id))
 
-  const [eligibility, replyTarget] = await Promise.all([
+  return {
+    message,
+    channel,
+    attachments,
+    clientNonce,
+    replyTargetPromise,
+    contentUserIds,
+    notificationUserIds,
+    attentionIds,
+    eligibilityUserIds,
+    joinedParticipantUserIds,
+  }
+}
+
+async function resolveAudienceAndWake(
+  db: Database,
+  core: CommittedMessageCore,
+): Promise<AudienceAndWakePlan> {
+  const [eligibility, wakeCandidates] = await Promise.all([
     withD1Retry(
       () => queries.communityNotificationEligibility.resolveNotificationEligibilityForUsers(
         db,
-        eligibilityUserIds,
-        message.id,
+        core.eligibilityUserIds,
+        core.message.id,
       ),
       { route: "message-dispatcher:eligibility" },
     ),
-    message.replyToId
-      ? withD1Retry(
-          () => queries.communityMessage.getMessagesByIdsInScope(db, [message.replyToId!], { channelId: message.channelId }).then(rows => rows[0] ?? null),
-          { route: "message-dispatcher:reply" },
-        )
-      : Promise.resolve(null),
+    withD1Retry(
+      () => queries.communityBot.findWakeCandidates(db, {
+        recipients: core.notificationUserIds,
+        channelId: core.message.channelId,
+        newSeq: core.message.seq,
+      }),
+      { route: "message-dispatcher:wake-candidates" },
+    ),
   ])
-
-  const contentSet = new Set(contentUserIds)
-  const notificationUserIds = candidateNotificationUserIds.filter(
-    (id) => contentSet.has(id),
-  )
-  const wakeCandidates = await withD1Retry(
-    () => queries.communityBot.findWakeCandidates(db, {
-      recipients: notificationUserIds,
-      channelId: message.channelId,
-      newSeq: message.seq,
-    }),
-    { route: "message-dispatcher:wake-candidates" },
-  )
 
   const allowed = (userId: string) => {
     const state = eligibility.get(userId)
@@ -145,19 +193,19 @@ export async function planCommittedMessage(
       )
     )
   }
-  const unreadMentionUserIds = notificationUserIds.filter((id) => {
+  const unreadMentionUserIds = core.notificationUserIds.filter((id) => {
     const state = eligibility.get(id)
     return allowed(id) && Boolean(state?.hasAttention)
   })
   const unreadMentionSet = new Set(unreadMentionUserIds)
-  const unreadPlainUserIds = notificationUserIds.filter(
+  const unreadPlainUserIds = core.notificationUserIds.filter(
     (id) => allowed(id) && !unreadMentionSet.has(id),
   )
-  const mentionUserIds = attentionIds.filter((id) => {
+  const mentionUserIds = core.attentionIds.filter((id) => {
     const state = eligibility.get(id)
     return allowed(id) && Boolean(state?.hasAttention)
   })
-  const notificationSet = new Set(notificationUserIds)
+  const notificationSet = new Set(core.notificationUserIds)
   const eligibleWakeCandidates = wakeCandidates.filter(
     (candidate) => notificationSet.has(candidate.botUserId) && allowed(candidate.botUserId),
   )
@@ -167,19 +215,55 @@ export async function planCommittedMessage(
     ...unreadMentionUserIds,
     ...mentionUserIds,
   ])
-  const pushTargets = candidatePushUserIds.length > 0
-    ? await withD1Retry(
-        () => queries.communityPushDevice.listActivePushTargetsForUsers(db, candidatePushUserIds),
-        { route: "message-dispatcher:push-devices" },
-      )
-    : []
-  const pushUserIds = unique(pushTargets.map((target) => target.userId))
 
-  const relatedContext = (await loadApiMessageContext(db, message.authorId, [], () => Promise.resolve(replyTarget ? [replyTarget] : []), { skipEmpty: true }))(message.channelId)
+  return {
+    unreadPlainUserIds,
+    unreadMentionUserIds,
+    mentionUserIds,
+    wakeBotUserIds,
+    candidatePushUserIds,
+  }
+}
+
+async function resolvePushTargets(
+  db: Database,
+  candidatePushUserIds: readonly string[],
+): Promise<Array<{ userId: string; installationId: string }>> {
+  if (candidatePushUserIds.length === 0) return []
+  return withD1Retry(
+    () => queries.communityPushDevice.listActivePushTargetsForUsers(db, [...candidatePushUserIds]),
+    { route: "message-dispatcher:push-devices" },
+  )
+}
+
+async function hydrateBrowserMessage(
+  db: Database,
+  core: CommittedMessageCore,
+  contract: CommunityContract,
+): Promise<{
+  operationId: CommunityDeliveryOperationId
+  messageEvent: MessageDeliveryBatch["messageEvent"]
+}> {
+  const { message, channel, attachments, clientNonce, replyTargetPromise } = core
+  const creationRequestPromise = channel.type === "dm" && message.type === "bot_creation_request"
+    ? queries.communityBotCreation.hydrateCreationRequestsForDmMessages(db, [message.id], message.authorId)
+        .then((map) => map.get(message.id))
+    : Promise.resolve(undefined)
+
+  const [replyTarget, creationRequest, operationId] = await Promise.all([
+    replyTargetPromise,
+    creationRequestPromise,
+    deriveCommunityDeliveryOperationId(message.id),
+  ])
+
+  const relatedContext = (await loadApiMessageContext(
+    db,
+    message.authorId,
+    [],
+    () => Promise.resolve(replyTarget ? [replyTarget] : []),
+    { skipEmpty: true },
+  ))(message.channelId)
   const replyMap = relatedContext.replyMap
-  const creationRequest = channel.type === "dm" && message.type === "bot_creation_request"
-    ? (await queries.communityBotCreation.hydrateCreationRequestsForDmMessages(db, [message.id], message.authorId)).get(message.id)
-    : undefined
   const messageInput = {
     type: WS_EVENTS.MESSAGE_CREATE,
     channelId: message.channelId,
@@ -196,8 +280,16 @@ export async function planCommittedMessage(
   const profiles = await readCommunityMessageProfiles(db, [messageInput.message, ...(relatedContext.relatedMessages ?? [])])
   const messageResult = validateCommunityWsEvent({ ...messageInput, profiles }, contract)
   if (!messageResult.ok || messageResult.event.type !== WS_EVENTS.MESSAGE_CREATE) throw new Error("Invalid committed message event")
-  const messageEvent = messageResult.event
+  return { operationId, messageEvent: messageResult.event }
+}
 
+function buildBrowserBatch(
+  core: CommittedMessageCore,
+  audience: AudienceAndWakePlan,
+  messageEvent: MessageDeliveryBatch["messageEvent"],
+  contract: CommunityContract,
+): MessageDeliveryBatch {
+  const { message, channel, contentUserIds, joinedParticipantUserIds } = core
   const includeParent = Boolean(channel.parentChannelId)
   const parentProjectionUserIds = includeParent ? contentUserIds : []
   const parentProjection = includeParent
@@ -212,25 +304,45 @@ export async function planCommittedMessage(
       } as const
     : undefined
 
-  const joinedParticipantUserIds = [...new Set(structural.joinedParticipantUserIds ?? [])]
-  if (joinedParticipantUserIds.some((id) => !channel.serverId || !contentSet.has(id))) throw new Error("committed participant outcome is outside message scope")
-
   return {
     communityContract: contract,
-    operationId: await deriveCommunityDeliveryOperationId(message.id),
     messageId: message.id,
     messageEvent,
     contentUserIds,
-    unreadPlainUserIds,
-    unreadMentionUserIds,
-    mentionUserIds,
-    wakeBotUserIds,
-    pushUserIds,
-    pushTargets,
+    unreadPlainUserIds: audience.unreadPlainUserIds,
+    unreadMentionUserIds: audience.unreadMentionUserIds,
+    mentionUserIds: audience.mentionUserIds,
     ...(joinedParticipantUserIds.length ? { joinedParticipantUserIds, rosterRefreshUserId: joinedParticipantUserIds[0]! } : {}),
     ...(parentProjection
       ? { parentProjection, parentProjectionUserIds }
       : {}),
+  }
+}
+
+export async function planCommittedMessage(
+  db: Database,
+  messageId: string,
+  structural: CommittedMessageStructuralOutcome = {},
+  contract: CommunityContract = BUSINESS_SCHEMA_VERSION,
+): Promise<MessageDeliveryPlan> {
+  const core = await loadCommittedMessageCore(db, messageId, structural)
+  const audiencePromise = resolveAudienceAndWake(db, core)
+  const browserPromise = hydrateBrowserMessage(db, core, contract)
+  const pushTargetsPromise = audiencePromise.then((audience) => resolvePushTargets(db, audience.candidatePushUserIds))
+  const [audience, browser, pushTargets] = await Promise.all([
+    audiencePromise,
+    browserPromise,
+    pushTargetsPromise,
+  ])
+  const pushUserIds = unique(pushTargets.map((target) => target.userId))
+  const browserBatch = buildBrowserBatch(core, audience, browser.messageEvent, contract)
+
+  return {
+    ...browserBatch,
+    operationId: browser.operationId,
+    wakeBotUserIds: audience.wakeBotUserIds,
+    pushUserIds,
+    pushTargets,
   }
 }
 
@@ -241,28 +353,43 @@ async function runCommittedMessageDispatch(
 ): Promise<void> {
   const startedAt = Date.now()
   const contract = BUSINESS_SCHEMA_VERSION
-  const plan = await planCommittedMessage(
-    db,
-    messageId,
-    structural,
-    contract,
-  )
-  const { operationId, wakeBotUserIds, pushUserIds, pushTargets, ...browserBatch } = plan
-  const pushTasks: AlookQueueTask[] = pushTargets.map((target) => ({
-    version: 1 as const,
-    kind: "mobile-push" as const,
-    messageId: plan.messageId,
-    userId: target.userId,
-    installationId: target.installationId,
-  }))
-  const browserDelivery = sendMessageDeliveryBatch(browserBatch, operationId)
-  const pushDelivery = enqueueQueueTasks(pushTasks)
-  const botWake = enqueueQueueTasks(wakeBotUserIds.map((botUserId) => ({
-    version: 1 as const,
-    kind: "bot-wake" as const,
-    messageId: plan.messageId,
-    botUserId,
-  }))).then(() => wakeBotUserIds.length)
+  const core = await loadCommittedMessageCore(db, messageId, structural)
+  const audiencePromise = resolveAudienceAndWake(db, core)
+  const browserHydrationPromise = hydrateBrowserMessage(db, core, contract)
+
+  const botWake = audiencePromise.then(async (audience) => {
+    await enqueueQueueTasks(audience.wakeBotUserIds.map((botUserId) => ({
+      version: 1 as const,
+      kind: "bot-wake" as const,
+      messageId: core.message.id,
+      botUserId,
+    })))
+    return audience.wakeBotUserIds.length
+  })
+
+  const pushDelivery = audiencePromise.then(async (audience) => {
+    const pushTargets = await resolvePushTargets(db, audience.candidatePushUserIds)
+    const pushTasks: AlookQueueTask[] = pushTargets.map((target) => ({
+      version: 1 as const,
+      kind: "mobile-push" as const,
+      messageId: core.message.id,
+      userId: target.userId,
+      installationId: target.installationId,
+    }))
+    await enqueueQueueTasks(pushTasks)
+    return unique(pushTargets.map((target) => target.userId)).length
+  })
+
+  const browserDelivery = Promise.all([audiencePromise, browserHydrationPromise]).then(async ([audience, browser]) => {
+    const browserBatch = buildBrowserBatch(core, audience, browser.messageEvent, contract)
+    await sendMessageDeliveryBatch(browserBatch, browser.operationId)
+    return {
+      unreadCount: audience.unreadPlainUserIds.length + audience.unreadMentionUserIds.length,
+      mentionCount: audience.mentionUserIds.length,
+      parentCount: browserBatch.parentProjectionUserIds?.length ?? 0,
+    }
+  })
+
   const [browser, push, wake] = await Promise.allSettled([
     browserDelivery,
     pushDelivery,
@@ -288,12 +415,12 @@ async function runCommittedMessageDispatch(
   }
   log.debug("committed_message_dispatch_complete", {
     messageId,
-    contentCount: plan.contentUserIds.length,
-    unreadCount: plan.unreadPlainUserIds.length + plan.unreadMentionUserIds.length,
-    mentionCount: plan.mentionUserIds.length,
+    contentCount: core.contentUserIds.length,
+    unreadCount: browser.status === "fulfilled" ? browser.value.unreadCount : 0,
+    mentionCount: browser.status === "fulfilled" ? browser.value.mentionCount : 0,
     wakeCount: wake.status === "fulfilled" ? wake.value : 0,
-    pushCount: pushUserIds.length,
-    parentCount: plan.parentProjectionUserIds?.length ?? 0,
+    pushCount: push.status === "fulfilled" ? push.value : 0,
+    parentCount: browser.status === "fulfilled" ? browser.value.parentCount : 0,
     durationMs: Date.now() - startedAt,
   })
 }

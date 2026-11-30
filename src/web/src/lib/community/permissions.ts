@@ -147,10 +147,11 @@ export async function requireDMAccess(
   channelId: string,
   userId: string,
 ): Promise<Result<DMAccess>> {
-  const dm = await queries.communityDm.getDM(db, channelId)
-  if (!dm) return err(404, "dm not found")
-  const peer = await queries.communityDm.getDMPeer(db, channelId, userId)
-  if (!peer) return err(404, "dm not found")
+  const [dm, peer] = await Promise.all([
+    queries.communityDm.getDM(db, channelId),
+    queries.communityDm.getDMPeer(db, channelId, userId),
+  ])
+  if (!dm || !peer) return err(404, "dm not found")
   const otherUserId = peer.otherUserId
   const blocked = await queries.communityFriendship.isBlocked(db, userId, otherUserId)
   if (blocked) return err(403, "blocked")

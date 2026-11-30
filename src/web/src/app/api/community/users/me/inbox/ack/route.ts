@@ -8,6 +8,41 @@ import { resolveTargetForMember } from "@/lib/community/resolve-ref"
 import { isDmTarget } from "@/lib/community/message-handler"
 import { requireChannelMember, requireDMAccess } from "@/lib/community/permissions"
 
+const ACK_CONCURRENCY = 8
+
+type AckFailure = {
+  channel: string
+  seq: number
+  code: "unresolvable" | "forbidden" | "no_such_seq"
+  error: string
+}
+
+type AckCursorOutcome =
+  | { ok: true; channel: string; seq: number }
+  | { ok: false; failure: AckFailure }
+
+type ChannelAuthResolution =
+  | { ok: true; channelId: string }
+  | { ok: false; code: "unresolvable" | "forbidden"; error: string }
+
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) return
+  let nextIndex = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (true) {
+      const current = nextIndex
+      nextIndex += 1
+      if (current >= items.length) return
+      await worker(items[current]!)
+    }
+  })
+  await Promise.all(workers)
+}
+
 /**
  * Bot ack shares the human read-state row, but uses sequence anchors and does
  * not clear mentions or create targets. Apply valid cursors despite sibling
@@ -32,56 +67,98 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
     return NextResponse.json({ error: "invalid payload", details: flattenError(parsed.error) }, { status: 400 })
   }
 
-  const applied: Array<{ channel: string; seq: number }> = []
-  const failed: Array<{ channel: string; seq: number; code: "unresolvable" | "forbidden" | "no_such_seq"; error: string }> = []
+  const cursors = parsed.data.cursors
+  const uniqueChannelRefs = [...new Set(cursors.map((cursor) => cursor.channel))]
+  const channelResolutionByRef = new Map<string, ChannelAuthResolution>()
 
-  for (const cursor of parsed.data.cursors) {
-    const resolved = await resolveTargetForMember(db, botUserId, cursor.channel, {
+  await runWithConcurrency(uniqueChannelRefs, ACK_CONCURRENCY, async (channelRef) => {
+    const resolved = await resolveTargetForMember(db, botUserId, channelRef, {
       createDmIfMissing: false,
       createThreadIfMissing: false,
       callerKind: "bot",
     })
     if ("error" in resolved) {
-      failed.push({ channel: cursor.channel, seq: cursor.seq, code: "unresolvable", error: resolved.message })
-      continue
-    }
-
-    const scopeTarget = { channelId: resolved.channelId }
-
-    if (isDmTarget(resolved)) {
-      const gate = await requireDMAccess(db, resolved.channelId, botUserId)
-      if (!gate.ok) {
-        failed.push({ channel: cursor.channel, seq: cursor.seq, code: "forbidden", error: gate.error })
-        continue
-      }
-    } else {
-      const gate = await requireChannelMember(db, resolved.channelId, botUserId)
-      if (!gate.ok) {
-        failed.push({ channel: cursor.channel, seq: cursor.seq, code: "forbidden", error: gate.error })
-        continue
-      }
-    }
-
-    // Idempotent write — safe to retry a transient D1 blip (same treatment as
-    // the human-facing routes). A real "no such seq" is a structured `null`
-    // return below, not a thrown error, so it is never retried. A genuine D1
-    // exception escaping withD1Retry is NOT caught here — it propagates as a
-    // 500 so the daemon retries the whole batch (never swallow infra failures
-    // into `failed`).
-    const bumped = await withD1Retry(
-      () => queries.communityReadState.bumpReadCursor(db, botUserId, scopeTarget, cursor.seq),
-      { route: "community/users/me/inbox/ack:bump" },
-    )
-    if (!bumped) {
-      failed.push({
-        channel: cursor.channel,
-        seq: cursor.seq,
-        code: "no_such_seq",
-        error: `no message with seq #${cursor.seq} in ${cursor.channel}`,
+      channelResolutionByRef.set(channelRef, {
+        ok: false,
+        code: "unresolvable",
+        error: resolved.message,
       })
+      return
+    }
+
+    const accessGate = isDmTarget(resolved)
+      ? await requireDMAccess(db, resolved.channelId, botUserId)
+      : await requireChannelMember(db, resolved.channelId, botUserId)
+    if (!accessGate.ok) {
+      channelResolutionByRef.set(channelRef, {
+        ok: false,
+        code: "forbidden",
+        error: accessGate.error,
+      })
+      return
+    }
+
+    channelResolutionByRef.set(channelRef, { ok: true, channelId: resolved.channelId })
+  })
+
+  const outcomes: Array<AckCursorOutcome | undefined> = new Array(cursors.length)
+  const cursorsByChannelId = new Map<string, Array<{ index: number; channel: string; seq: number }>>()
+
+  for (let index = 0; index < cursors.length; index += 1) {
+    const cursor = cursors[index]!
+    const resolution = channelResolutionByRef.get(cursor.channel)!
+    if (!resolution.ok) {
+      outcomes[index] = {
+        ok: false,
+        failure: {
+          channel: cursor.channel,
+          seq: cursor.seq,
+          code: resolution.code,
+          error: resolution.error,
+        },
+      }
       continue
     }
-    applied.push({ channel: cursor.channel, seq: cursor.seq })
+    const group = cursorsByChannelId.get(resolution.channelId) ?? []
+    group.push({ index, channel: cursor.channel, seq: cursor.seq })
+    cursorsByChannelId.set(resolution.channelId, group)
+  }
+
+  await runWithConcurrency([...cursorsByChannelId.entries()], ACK_CONCURRENCY, async ([channelId, group]) => {
+    const scopeTarget = { channelId }
+    for (const entry of group) {
+      // Idempotent write — safe to retry a transient D1 blip (same treatment as
+      // the human-facing routes). A real "no such seq" is a structured `null`
+      // return below, not a thrown error, so it is never retried. A genuine D1
+      // exception escaping withD1Retry is NOT caught here — it propagates as a
+      // 500 so the daemon retries the whole batch (never swallow infra failures
+      // into `failed`).
+      const bumped = await withD1Retry(
+        () => queries.communityReadState.bumpReadCursor(db, botUserId, scopeTarget, entry.seq),
+        { route: "community/users/me/inbox/ack:bump" },
+      )
+      if (!bumped) {
+        outcomes[entry.index] = {
+          ok: false,
+          failure: {
+            channel: entry.channel,
+            seq: entry.seq,
+            code: "no_such_seq",
+            error: `no message with seq #${entry.seq} in ${entry.channel}`,
+          },
+        }
+        continue
+      }
+      outcomes[entry.index] = { ok: true, channel: entry.channel, seq: entry.seq }
+    }
+  })
+
+  const applied: Array<{ channel: string; seq: number }> = []
+  const failed: AckFailure[] = []
+  for (const outcome of outcomes) {
+    if (!outcome) continue
+    if (outcome.ok) applied.push({ channel: outcome.channel, seq: outcome.seq })
+    else failed.push(outcome.failure)
   }
 
   const response: CommunityCliAckResponse = { ok: failed.length === 0, applied, failed }

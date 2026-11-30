@@ -224,6 +224,8 @@ describe("POST /api/community/users/me/inbox/pull — bot arm (folds inboxPull)"
       hasMore: false,
       markedCount: 3,
     })
+    expect(mockListByMessageIds).not.toHaveBeenCalled()
+    expect(mockToAgentMessages).not.toHaveBeenCalled()
   })
 
   it("retries a transient D1 error (withD1Retry armor carried over)", async () => {

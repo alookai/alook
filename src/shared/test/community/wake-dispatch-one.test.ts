@@ -140,4 +140,71 @@ describe("dispatchOneUnreadWake", () => {
       dispatchOneUnreadWake(fakeDb, env, { messageId: "msg_1", botUserId: "bot_1" }),
     ).rejects.toThrow();
   });
+
+  it("calls sendWakeToMachine without waiting for writeWakeTriggerAudit to settle while still completing audit best-effort", async () => {
+    seedReady();
+    let releaseAuditSender!: (rows: Array<{ id: string; name: string; discriminator: string }>) => void;
+    mockGetUsersByIds.mockImplementation(
+      () => new Promise((resolve) => { releaseAuditSender = resolve; }),
+    );
+    const urls: string[] = [];
+    const env = makeEnv(async (url) => {
+      urls.push(url);
+      if (url.includes("/forward-agent-wake")) {
+        return new Response(JSON.stringify({ attempted: 1 }), { status: 200 });
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const dispatchPromise = dispatchOneUnreadWake(fakeDb, env, { messageId: "msg_1", botUserId: "bot_1" });
+    await vi.waitFor(() => {
+      expect(urls.some((url) => url.includes("/forward-agent-wake"))).toBe(true);
+    });
+    expect(mockInsertBotAuditWakeTrigger).not.toHaveBeenCalled();
+
+    releaseAuditSender([{ id: "u_human", name: "gustavo", discriminator: "0042" }]);
+    await expect(dispatchPromise).resolves.toEqual({ outcome: "attempted" });
+    expect(mockInsertBotAuditWakeTrigger).toHaveBeenCalledTimes(1);
+    expect(urls.some((url) => url.includes("/internal/broadcast-bot-audit-event"))).toBe(true);
+  });
+
+  it("hands audit completion to waitUntil when provided so wake dispatch returns as soon as sendWakeToMachine completes", async () => {
+    seedReady();
+    let releaseAuditSender!: (rows: Array<{ id: string; name: string; discriminator: string }>) => void;
+    mockGetUsersByIds.mockImplementation(
+      () => new Promise((resolve) => { releaseAuditSender = resolve; }),
+    );
+    const pendingBackground: Promise<unknown>[] = [];
+    const env = makeEnv(async (url) => {
+      if (url.includes("/forward-agent-wake")) {
+        return new Response(JSON.stringify({ attempted: 1 }), { status: 200 });
+      }
+      return new Response(null, { status: 204 });
+    });
+
+    const result = await dispatchOneUnreadWake(
+      fakeDb,
+      env,
+      { messageId: "msg_1", botUserId: "bot_1" },
+      { waitUntil: (promise) => { pendingBackground.push(promise); } },
+    );
+
+    expect(result).toEqual({ outcome: "attempted" });
+    expect(pendingBackground).toHaveLength(1);
+    expect(mockInsertBotAuditWakeTrigger).not.toHaveBeenCalled();
+
+    releaseAuditSender([{ id: "u_human", name: "gustavo", discriminator: "0042" }]);
+    await Promise.all(pendingBackground);
+    expect(mockInsertBotAuditWakeTrigger).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps wake dispatch succeeding when audit fails under concurrent execution", async () => {
+    seedReady();
+    mockInsertBotAuditWakeTrigger.mockRejectedValue(new Error("d1 audit blip"));
+    const env = makeEnv(async () => new Response(JSON.stringify({ attempted: 1 }), { status: 200 }));
+
+    await expect(
+      dispatchOneUnreadWake(fakeDb, env, { messageId: "msg_1", botUserId: "bot_1" }),
+    ).resolves.toEqual({ outcome: "attempted" });
+  });
 });

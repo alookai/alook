@@ -254,4 +254,117 @@ describe("POST /api/community/users/me/inbox/ack", () => {
     expect(body.failed[0]).toMatchObject({ channel: "/.dm/peer_1", seq: 1, code: "unresolvable" })
     expect(mockBumpReadCursor).not.toHaveBeenCalled()
   })
+
+  it("processes distinct channels concurrently while preserving deterministic input order", async () => {
+    mockResolveChannelByNameForMember.mockImplementation(async (_db: unknown, _srv: string, _uid: string, name: string) => [
+      { id: name === "general" ? "ch_1" : "ch_2" },
+    ])
+    mockGetChannelForMember.mockImplementation(async (_db: unknown, channelId: string) => ({
+      id: channelId,
+      serverId: "srv_1",
+      parentChannelId: null,
+    }))
+    let releaseFirst!: (value: unknown) => void
+    const started: string[] = []
+    mockBumpReadCursor.mockImplementation((_db: unknown, _uid: string, scope: { channelId: string }, seq: number) => {
+      started.push(`${scope.channelId}:${seq}`)
+      if (scope.channelId === "ch_1") {
+        return new Promise((resolve) => { releaseFirst = resolve })
+      }
+      return Promise.resolve({ id: "m_2", createdAt: "t", seq })
+    })
+
+    const ackPromise = POST(
+      req(
+        {
+          cursors: [
+            { channel: "/studio#0042/general", seq: 3 },
+            { channel: "/studio#0042/random", seq: 8 },
+          ],
+        },
+        { Authorization: "Bearer crk_abc" },
+      ),
+    )
+
+    await vi.waitFor(() => {
+      expect(started).toEqual(["ch_1:3", "ch_2:8"])
+    })
+    releaseFirst({ id: "m_1", createdAt: "t", seq: 3 })
+
+    const res = await ackPromise
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      ok: true,
+      applied: [
+        { channel: "/studio#0042/general", seq: 3 },
+        { channel: "/studio#0042/random", seq: 8 },
+      ],
+      failed: [],
+    })
+  })
+
+  it("deduplicates channel resolution and serializes bumpReadCursor for duplicate channel refs in one batch", async () => {
+    let releaseFirst!: (value: unknown) => void
+    const events: string[] = []
+    mockBumpReadCursor.mockImplementation((_db: unknown, _uid: string, scope: { channelId: string }, seq: number) => {
+      events.push(`start:${scope.channelId}:${seq}`)
+      if (seq === 3) {
+        return new Promise((resolve) => {
+          releaseFirst = (val) => {
+            events.push(`end:${scope.channelId}:${seq}`)
+            resolve(val)
+          }
+        })
+      }
+      events.push(`end:${scope.channelId}:${seq}`)
+      return Promise.resolve(seq === 99 ? null : { id: `m_${seq}`, createdAt: "t", seq })
+    })
+
+    const ackPromise = POST(
+      req(
+        {
+          cursors: [
+            { channel: "/studio#0042/general", seq: 3 },
+            { channel: "/studio#0042/general", seq: 5 },
+            { channel: "/studio#0042/general", seq: 99 },
+          ],
+        },
+        { Authorization: "Bearer crk_abc" },
+      ),
+    )
+
+    await vi.waitFor(() => {
+      expect(events).toEqual(["start:ch_1:3"])
+    })
+    releaseFirst({ id: "m_3", createdAt: "t", seq: 3 })
+
+    const res = await ackPromise
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      ok: false,
+      applied: [
+        { channel: "/studio#0042/general", seq: 3 },
+        { channel: "/studio#0042/general", seq: 5 },
+      ],
+      failed: [
+        {
+          channel: "/studio#0042/general",
+          seq: 99,
+          code: "no_such_seq",
+          error: "no message with seq #99 in /studio#0042/general",
+        },
+      ],
+    })
+    expect(events).toEqual([
+      "start:ch_1:3",
+      "end:ch_1:3",
+      "start:ch_1:5",
+      "end:ch_1:5",
+      "start:ch_1:99",
+      "end:ch_1:99",
+    ])
+    expect(mockResolveServerByNameForMember).toHaveBeenCalledTimes(1)
+    expect(mockResolveChannelByNameForMember).toHaveBeenCalledTimes(1)
+    expect(mockGetChannelForMember).toHaveBeenCalledTimes(1)
+  })
 })

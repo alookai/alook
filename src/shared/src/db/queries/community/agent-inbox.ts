@@ -112,47 +112,6 @@ async function resolveScopeRefs(
   ).flat();
 
   const dmChannelIds = channels.filter((c) => c.type === "dm").map((c) => c.id);
-  // DM peers: the OTHER access member per DM channel, resolved to a handle.
-  const dmMemberRows = dmChannelIds.length
-    ? (
-        await Promise.all(
-          chunk(dmChannelIds, D1_MAX_IN_PARAMS).map((ids) =>
-            withD1Retry(() => db
-              .select({
-                channelId: communityChannelMember.channelId,
-                userId: communityChannelMember.userId,
-              })
-              .from(communityChannelMember)
-              .where(
-                and(
-                  inArray(communityChannelMember.channelId, ids),
-                  eq(communityChannelMember.relation, "access"),
-                  ne(communityChannelMember.userId, viewerId)
-                )
-              ), { route: "community/agent-inbox:dm-members" })
-          )
-        )
-      ).flat()
-    : [];
-  const peerByDmChannel = new Map<string, string>();
-  for (const m of dmMemberRows) {
-    if (!peerByDmChannel.has(m.channelId)) peerByDmChannel.set(m.channelId, m.userId);
-  }
-  const dmPeerIds = [...new Set([...peerByDmChannel.values()])];
-  const dmPeerUsers = dmPeerIds.length
-    ? (
-        await Promise.all(
-          chunk(dmPeerIds, D1_MAX_IN_PARAMS).map((ids) =>
-            withD1Retry(() => db
-              .select({ id: user.id, name: user.name, discriminator: user.discriminator })
-              .from(user)
-              .where(inArray(user.id, ids)), { route: "community/agent-inbox:dm-peers" })
-          )
-        )
-      ).flat()
-    : [];
-  const dmPeerById = new Map(dmPeerUsers.map((u) => [u.id, u]));
-
   const parentChannelIds = [
     ...new Set(channels.map((c) => c.parentChannelId).filter((x): x is string => !!x)),
   ];
@@ -161,8 +120,6 @@ async function resolveScopeRefs(
   ];
   const serverIds = [...new Set(channels.map((c) => c.serverId).filter((x): x is string => !!x))];
 
-  // Each of these `inArray`s is fed by an unbounded channel set (a page of up to
-  // 201 agent messages), so chunk for D1's 100-param limit; no order/limit → concat.
   const chunkedIn = <T>(
     ids: string[],
     run: (batch: string[]) => Promise<T[]>
@@ -175,7 +132,57 @@ async function resolveScopeRefs(
         ).then((r) => r.flat())
       : Promise.resolve([]);
 
-  const [parentChannels, servers, parentMessages] = await Promise.all([
+  const resolveDmPeers = async () => {
+    if (dmChannelIds.length === 0) {
+      return {
+        peerByDmChannel: new Map<string, string>(),
+        dmPeerById: new Map<string, { id: string; name: string; discriminator: string }>(),
+      };
+    }
+    const dmMemberRows = (
+      await Promise.all(
+        chunk(dmChannelIds, D1_MAX_IN_PARAMS).map((ids) =>
+          withD1Retry(() => db
+            .select({
+              channelId: communityChannelMember.channelId,
+              userId: communityChannelMember.userId,
+            })
+            .from(communityChannelMember)
+            .where(
+              and(
+                inArray(communityChannelMember.channelId, ids),
+                eq(communityChannelMember.relation, "access"),
+                ne(communityChannelMember.userId, viewerId)
+              )
+            ), { route: "community/agent-inbox:dm-members" })
+        )
+      )
+    ).flat();
+    const peerByDmChannel = new Map<string, string>();
+    for (const m of dmMemberRows) {
+      if (!peerByDmChannel.has(m.channelId)) peerByDmChannel.set(m.channelId, m.userId);
+    }
+    const dmPeerIds = [...new Set([...peerByDmChannel.values()])];
+    const dmPeerUsers = dmPeerIds.length
+      ? (
+          await Promise.all(
+            chunk(dmPeerIds, D1_MAX_IN_PARAMS).map((ids) =>
+              withD1Retry(() => db
+                .select({ id: user.id, name: user.name, discriminator: user.discriminator })
+                .from(user)
+                .where(inArray(user.id, ids)), { route: "community/agent-inbox:dm-peers" })
+            )
+          )
+        ).flat()
+      : [];
+    return {
+      peerByDmChannel,
+      dmPeerById: new Map(dmPeerUsers.map((u) => [u.id, u])),
+    };
+  };
+
+  const [{ peerByDmChannel, dmPeerById }, parentChannels, servers, parentMessages] = await Promise.all([
+    resolveDmPeers(),
     chunkedIn(parentChannelIds, (ids) =>
       db
         .select({ id: communityChannel.id, name: communityChannel.name })
@@ -492,8 +499,10 @@ export async function listAccessVisibleChannelIdsForUser(
   db: Database,
   userId: string
 ): Promise<string[]> {
-  const serverChannelIds = await listVisibleChannelIdsForUser(db, userId);
-  const dmChannelIds = await listDmChannelIdsForUser(db, userId);
+  const [serverChannelIds, dmChannelIds] = await Promise.all([
+    listVisibleChannelIdsForUser(db, userId),
+    listDmChannelIdsForUser(db, userId),
+  ]);
   return [...new Set([...serverChannelIds, ...dmChannelIds])];
 }
 

@@ -18,15 +18,22 @@ const defaultDependencies: TaskHandlerDependencies = {
   processMobilePush,
 }
 
+type TaskHandlerOptions = {
+  waitUntil?: (promise: Promise<unknown>) => void
+}
+
 export async function executeQueueTask(
   db: Database,
   env: Env,
   task: AlookQueueTask,
   dependencies: TaskHandlerDependencies = defaultDependencies,
+  options?: TaskHandlerOptions,
 ): Promise<void> {
   if (task.kind === "bot-wake") {
     const payload = { messageId: task.messageId, botUserId: task.botUserId }
-    const result = await dependencies.dispatchWake(db, env, payload)
+    const result = options?.waitUntil
+      ? await dependencies.dispatchWake(db, env, payload, { waitUntil: options.waitUntil })
+      : await dependencies.dispatchWake(db, env, payload)
     if (result.outcome === "skip") {
       log.info("bot_wake_skipped", {
         kind: task.kind,

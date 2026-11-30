@@ -26,10 +26,18 @@ async function waitForDevHttpRetry(delayMs: number): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, delayMs))
 }
 
-async function resolveDevHttpTask(db: Database, env: Env, task: AlookQueueTask): Promise<boolean> {
+async function resolveDevHttpTask(
+  db: Database,
+  env: Env,
+  task: AlookQueueTask,
+  waitUntil?: (promise: Promise<unknown>) => void,
+): Promise<boolean> {
+  const runTask = () => (waitUntil
+    ? executeQueueTask(db, env, task, undefined, { waitUntil })
+    : executeQueueTask(db, env, task))
   for (let retryIndex = 0; retryIndex < DEV_HTTP_RETRY_DELAYS_MS.length; retryIndex++) {
     try {
-      await executeQueueTask(db, env, task)
+      await runTask()
       return true
     } catch (err) {
       const attempt = retryIndex + 1
@@ -46,7 +54,7 @@ async function resolveDevHttpTask(db: Database, env: Env, task: AlookQueueTask):
   }
 
   try {
-    await executeQueueTask(db, env, task)
+    await runTask()
     return true
   } catch (err) {
     log.warn("dev_http_queue_task_exhausted", {
@@ -61,8 +69,9 @@ async function resolveDevHttpTask(db: Database, env: Env, task: AlookQueueTask):
 
 export default {
 
-  async queue(batch: MessageBatch<unknown>, env: Env): Promise<void> {
+  async queue(batch: MessageBatch<unknown>, env: Env, ctx?: ExecutionContext): Promise<void> {
     let db: Database | undefined
+    const waitUntil = ctx ? (promise: Promise<unknown>) => ctx.waitUntil(promise) : undefined
     for (const msg of batch.messages) {
       const parsed = parseQueueTask(msg.body)
       if (!parsed.ok) {
@@ -73,7 +82,11 @@ export default {
 
       if (!db) db = createDb(env.DB)
       try {
-        await executeQueueTask(db, env, parsed.task)
+        if (waitUntil) {
+          await executeQueueTask(db, env, parsed.task, undefined, { waitUntil })
+        } else {
+          await executeQueueTask(db, env, parsed.task)
+        }
         msg.ack()
       } catch (err) {
         // Transient failure (D1 exception, 5xx / network) — retry with
@@ -103,7 +116,7 @@ export default {
    * not a 5xx because the caller's binding/HTTP fallback would otherwise
    * replay the full batch and duplicate already-successful siblings.
    */
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url)
     if (url.pathname === "/health" && request.method === "GET") {
       return Response.json({ status: "ok" })
@@ -124,10 +137,11 @@ export default {
 
     const db = createDb(env.DB)
     const uniqueTasks = dedupeQueueTasks(parsed.tasks)
+    const waitUntil = ctx ? (promise: Promise<unknown>) => ctx.waitUntil(promise) : undefined
     const results = await Promise.all(
       uniqueTasks.map(async (task) => ({
         task,
-        resolved: await resolveDevHttpTask(db, env, task),
+        resolved: await resolveDevHttpTask(db, env, task, waitUntil),
       })),
     )
     const failed = results.filter((result) => !result.resolved).map((result) => result.task)
