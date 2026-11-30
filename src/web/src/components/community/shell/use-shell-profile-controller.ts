@@ -33,6 +33,7 @@ import {
   resolveProfileUserId,
 } from "@/components/community/social/profile-lookup"
 import { useAccountSignOut } from "@/hooks/community/use-account-sign-out"
+import { useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import { SIGN_OUT_ENTRY_PATH } from "@/lib/sign-out-navigation"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 import { disposeAccountReadStateReconciliation } from "@/hooks/community/community-ws/read-state-reconciliation"
@@ -79,8 +80,10 @@ export function useShellProfileController({
   const billingReturn = readBillingReturn(searchParams.get("billing"))
   const billingRequested = searchParams.get("settings") === "billing" || Boolean(billingReturn)
   const [editingProfile, setEditingProfile] = useAtom(useCreateAtom(false))
+  const [userSettingsDirty, setUserSettingsDirty] = useAtom(useCreateAtom(false))
   const [profileTarget, setProfile] = useAtom(useCreateAtom<ShellProfileState | null>(null))
   const closeSettings = useCallback(() => {
+    setUserSettingsDirty(false)
     setEditingProfile(false)
     if (billingRequested) {
       const next = new URLSearchParams(searchParams.toString())
@@ -88,7 +91,13 @@ export function useShellProfileController({
       next.delete("billing")
       window.history.replaceState(null, "", `${pathname}${next.size ? `?${next}` : ""}${window.location.hash}`)
     }
-  }, [billingRequested, pathname, searchParams, setEditingProfile])
+  }, [billingRequested, pathname, searchParams, setEditingProfile, setUserSettingsDirty])
+  const userSettingsOpen = editingProfile || billingRequested
+  const userSettingsCloseGuard = useUnsavedCloseGuard({
+    open: userSettingsOpen,
+    dirty: userSettingsDirty,
+    onClose: closeSettings,
+  })
   const currentUser = useCurrentUser()
   const friendsQuery = useFriends({ includePresence: false })
   const { friends, blocked } = friendsQuery
@@ -337,11 +346,13 @@ export function useShellProfileController({
 
   const onAccountDeleted = async () => {
     clearVolatileAccountState()
+    setUserSettingsDirty(false)
     setEditingProfile(false)
   }
 
   const userSettingsProps: ComponentProps<typeof UserSettings> = {
-    onClose: closeSettings,
+    onClose: () => userSettingsCloseGuard.requestClose(),
+    onDirtyChange: setUserSettingsDirty,
     initialTab: billingRequested ? "billing" : "profile",
     billingReturn,
     userId: currentUser.id,
@@ -394,9 +405,14 @@ export function useShellProfileController({
     if (!open) setActivePage(null)
   }, [setActivePage])
   const openUserSettings = useCallback(() => setEditingProfile(true), [setEditingProfile])
-  const onUserSettingsOpenChange = useCallback((open: boolean) => {
-    if (!open) closeSettings()
-  }, [closeSettings])
+  const onUserSettingsOpenChange = userSettingsCloseGuard.onOpenChange
+  const userSettingsDiscardDialog = userSettingsDirty || userSettingsCloseGuard.confirmOpen
+    ? {
+        open: userSettingsCloseGuard.confirmOpen,
+        onKeepEditing: userSettingsCloseGuard.cancelDiscard,
+        onDiscard: userSettingsCloseGuard.confirmDiscard,
+      }
+    : null
 
   return {
     currentUser,
@@ -417,10 +433,11 @@ export function useShellProfileController({
     onAttachmentPreviewOpenChange,
     activePage,
     onActivePageOpenChange,
-    editingProfile: editingProfile || billingRequested,
+    editingProfile: userSettingsOpen,
     openUserSettings,
     onUserSettingsOpenChange,
     userSettingsProps,
+    userSettingsDiscardDialog,
     pendingAvatarCrop: pendingAvatarCropProps,
   }
 }

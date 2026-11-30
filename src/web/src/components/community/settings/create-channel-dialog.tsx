@@ -24,8 +24,14 @@ export function CreateChannelDialog({ category, initial, onClose, onCreate }: {
   onCreate: (channel: { name: string; type: ChannelType }) => void
 }) {
   const editing = !!initial
-  const [type, setType] = useAtom(useCreateAtom<ChannelType>(initial?.type ?? "text"))
-  const [name, setName] = useAtom(useCreateAtom(initial?.name ?? ""))
+  const initialType: ChannelType = initial?.type ?? "text"
+  const initialName = initial?.name ?? ""
+  const [type, setType] = useAtom(useCreateAtom<ChannelType>(initialType))
+  const [name, setName] = useAtom(useCreateAtom(initialName))
+  const trimmedName = name.trim()
+  const dirty = editing
+    ? trimmedName !== initialName.trim()
+    : name !== initialName || type !== initialType
 
   const options: { value: ChannelType; label: string; desc: string }[] = [
     { value: "text", label: "Text", desc: "Send messages, images, emoji, and opinions" },
@@ -34,22 +40,22 @@ export function CreateChannelDialog({ category, initial, onClose, onCreate }: {
 
   const namePreview = previewSlug(name)
   const submit = () => {
-    const trimmed = name.trim()
-    if (!namePreview.slug) return
-    onCreate({ name: trimmed, type })
+    if (!namePreview.slug || (editing && !dirty)) return
+    onCreate({ name: trimmedName, type })
     onClose()
   }
 
   return (
     <CreateDialogShell
+      dirty={dirty}
       onClose={onClose}
       title={`${editing ? "Edit channel" : "New channel"}${category ? ` in ${category}` : ""}`}
-      footer={
+      footer={(requestClose) => (
         <>
-          <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
-          <Button size="sm" data-testid={tid.createChannelSubmit} onClick={submit} disabled={!namePreview.slug}>{editing ? "Save" : "Create Channel"}</Button>
+          <Button variant="ghost" size="sm" onClick={requestClose}>Cancel</Button>
+          <Button size="sm" data-testid={tid.createChannelSubmit} onClick={submit} disabled={!namePreview.slug || (editing && !dirty)}>{editing ? "Save" : "Create Channel"}</Button>
         </>
-      }
+      )}
     >
         <div className="space-y-6 px-5 pb-5 pt-2">
           {/* Channel name = hero: large inline title input, glyph in front. */}

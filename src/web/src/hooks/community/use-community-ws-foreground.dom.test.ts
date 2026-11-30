@@ -1,5 +1,5 @@
 import { messageReadPageFixture } from "@/test/community-resource-fixtures"
-import { messageResourceFixture, currentCommunityEventFixture } from "@/test/community-resource-fixtures"
+import { messageResourceFixture, currentCommunityEventFixture, forumSidebarEnvelopeFixture } from "@/test/community-resource-fixtures"
 import { getCapturedRuntime } from "./community-ws/test-harness"
 import { act } from "@/test/react-dom-harness"
 import { conversationEntryFixture, conversationEntryTarget } from "@/test/conversation-entry-fixtures"
@@ -8,7 +8,7 @@ import { captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 import { ConversationReadTimeoutError } from "@/lib/community/conversation-read"
 import { useMessages } from "./use-messages"
 import { canonicalRegistry } from "./community-ws/test-harness"
-import { reconcileCommunityWsReconnect } from "./community-ws/reconnect"
+import { FOREGROUND_RECONCILE_DEDUP_WINDOW_MS, reconcileCommunityWsReconnect } from "./community-ws/reconnect"
 import { communityWsReconnectPolicies } from "./community-ws/registry"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { QueryObserver } from "@tanstack/react-query"
@@ -272,11 +272,11 @@ describe("community foreground message reconciliation", () => {
     getCommunityApiFetchMock().mockClear()
     await act(async () => { await capturedUseUserWsOptions!.onForeground!() })
     expect(entries).toHaveLength(1)
-    expect(getCommunityApiFetchMock()).not.toHaveBeenCalled()
+    const entryCalls = getCommunityApiFetchMock().mock.calls.filter(([path]) => String(path).includes("/channels/c1/messages"))
+    expect(entryCalls).toHaveLength(0)
   })
 
-  it.each(["split", "dm"] as const)("starts only focused %s messages while transport access is disconnected", async (layout) => {
-    const store = getCapturedRuntime().ui.get()
+  it.each(["split", "dm"] as const)("reconciles focused %s messages and active attention while transport access is disconnected", async (layout) => {
     const secondary = Symbol("parent")
     if (layout === "split") {
       await act(async () => { getCapturedRuntime().ui.actions.subscribe({ channelId: "primary" }) })
@@ -291,20 +291,33 @@ describe("community foreground message reconciliation", () => {
     await mountHook()
     flushEffects()
     await act(async () => { getCapturedRuntime().ws.actions.markAccessDisconnected() })
-    getCommunityApiFetchMock().mockImplementation(async (path) => page(String(path).split("/")[4]!, String(path)))
+    getCommunityApiFetchMock().mockImplementation(async (path) => {
+      if (path === "/api/community/users/me/attention") {
+        return { resources: { viewerId: "u_me", servers: [], serverMemberships: [], channels: [], memberships: [], profiles: [], messages: [] }, scopes: [], items: [], limit: 50, truncated: false, included: { servers: [], channels: [], dms: [], profiles: [], messages: [] } }
+      }
+      return page(String(path).split("/")[4]!, String(path))
+    })
     const invalidate = vi.spyOn(capturedQueryClient, "invalidateQueries")
     await act(async () => { await capturedUseUserWsOptions!.onForeground!() })
-    const paths = getCommunityApiFetchMock().mock.calls.map(([path]) => path)
-    expect(paths).toEqual(layout === "split" ? [
+    const messagePaths = getCommunityApiFetchMock().mock.calls
+      .map(([path]) => String(path))
+      .filter((path) => path.includes("/messages"))
+    expect(messagePaths).toEqual(layout === "split" ? [
       "/api/community/channels/primary/messages?includeRefs=1",
       "/api/community/channels/parent/messages?includeRefs=1",
     ] : ["/api/community/channels/dm/messages?includeRefs=1"])
-    expect(invalidate).not.toHaveBeenCalled()
+    expect(getCommunityApiFetchMock().mock.calls.some(([path]) => path === "/api/community/users/me/attention")).toBe(true)
+    expect(invalidate.mock.calls.some(([filters]) => {
+      const key = filters.queryKey as unknown[] | undefined
+      return Array.isArray(key) && key.includes("messages")
+    })).toBe(false)
     if (layout === "split") {
       await act(async () => { getCapturedRuntime().ui.actions.releaseSecondaryChannel(secondary) })
       getCommunityApiFetchMock().mockClear()
       await act(async () => { await capturedUseUserWsOptions!.onForeground!() })
-      expect(getCommunityApiFetchMock().mock.calls.map(([path]) => path)).toEqual([
+      expect(getCommunityApiFetchMock().mock.calls
+        .map(([path]) => String(path))
+        .filter((path) => path.includes("/messages"))).toEqual([
         "/api/community/channels/primary/messages?includeRefs=1",
       ])
     }
@@ -397,5 +410,109 @@ describe("community foreground message reconciliation", () => {
     unmountHook()
     await Promise.all([old(), authenticate(), reconnect({ reconnectDurationMs: 1_000 })])
     expect(getCommunityApiFetchMock()).not.toHaveBeenCalled()
+  })
+
+  it("reconciles active core visible lists in parallel on foreground and deduplicates the following reconnect", async () => {
+    vi.useFakeTimers()
+    await act(async () => {
+      getCapturedRuntime().ui.actions.setCurrentServerId("srv_active")
+      getCapturedRuntime().ui.actions.subscribe({ channelId: "ch_visible" })
+    })
+    seed("ch_visible")
+
+    let dmFetches = 0
+    let serversFetches = 0
+    let activeServerFetches = 0
+    const subscribeActive = (queryKey: readonly unknown[], onFetch: () => void) => {
+      const queryFn = async () => {
+        onFetch()
+        return { ok: true }
+      }
+      const observer = new QueryObserver(capturedQueryClient, {
+        queryKey,
+        queryFn,
+        staleTime: Infinity,
+      })
+      subscriptions.push(observer.subscribe(() => undefined))
+    }
+    subscribeActive(communityKeys.dms(), () => { dmFetches += 1 })
+    subscribeActive(communityKeys.servers(), () => { serversFetches += 1 })
+    subscribeActive(communityKeys.server("srv_active"), () => { activeServerFetches += 1 })
+    capturedQueryClient.setQueryData(communityKeys.server("srv_inactive"), { id: "srv_inactive" })
+
+    await vi.waitFor(() => {
+      expect(dmFetches).toBe(1)
+      expect(serversFetches).toBe(1)
+      expect(activeServerFetches).toBe(1)
+    })
+
+    await mountHook({ viewerUserId: "u_me" })
+    flushEffects()
+
+    getCommunityApiFetchMock().mockImplementation(async (path) => {
+      const url = String(path)
+      if (url === "/api/community/users/me/attention") {
+        return { resources: { viewerId: "u_me", servers: [], serverMemberships: [], channels: [], memberships: [], profiles: [], messages: [] }, scopes: [], items: [], limit: 50, truncated: false, included: { servers: [], channels: [], dms: [], profiles: [], messages: [] } }
+      }
+      if (url === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
+      if (url.startsWith("/api/community/servers/srv_active/channels?")) {
+        return { ...forumSidebarEnvelopeFixture("srv_active", [], "u_me"), serverNow: "2026-11-30T00:00:00.000Z" }
+      }
+      if (url === "/api/community/channels/ch_visible/messages?includeRefs=1") {
+        return page("ch_visible", "fg-msg")
+      }
+      if (url === "/api/community/users/u_me/profile") {
+        return { id: "u_me", name: "Me", discriminator: "0001", image: null, avatar: null, avatarVersion: 1, aboutMe: "", bannerColor: null, mutualServers: 0, statusEmoji: null, statusText: null, kind: "human" }
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+    getCommunityApiFetchMock().mockClear()
+
+    // Simulate long-suspend foreground recovery: onForeground starts, then
+    // retireSocket fires onDisconnect in the same synchronous turn before
+    // the replacement WS authenticates and triggers onReconnect.
+    let foregroundWork!: void | Promise<void>
+    act(() => {
+      foregroundWork = capturedUseUserWsOptions!.onForeground!()
+      capturedUseUserWsOptions!.onDisconnect!()
+    })
+    await act(async () => { await foregroundWork })
+
+    expect(dmFetches).toBe(2)
+    expect(serversFetches).toBe(2)
+    expect(activeServerFetches).toBe(2)
+    expect(
+      getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/channels/ch_visible/messages?includeRefs=1"),
+    ).toHaveLength(1)
+
+    await act(async () => { await capturedOnReconnect!({ reconnectDurationMs: 0 }) })
+
+    // Reconnect within the dedup window does not re-fire core lists or focused messages,
+    // while still marking inactive cached servers stale locally.
+    expect(dmFetches).toBe(2)
+    expect(serversFetches).toBe(2)
+    expect(activeServerFetches).toBe(2)
+    expect(
+      getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/channels/ch_visible/messages?includeRefs=1"),
+    ).toHaveLength(1)
+    expect(capturedQueryClient.getQueryState(communityKeys.server("srv_inactive"))?.isInvalidated).toBe(true)
+
+    // A new disconnect AFTER the foreground run completed invalidates dedup so the next reconnect refetches fresh.
+    act(() => { capturedUseUserWsOptions!.onDisconnect!() })
+    await act(async () => { await capturedOnReconnect!({ reconnectDurationMs: 0 }) })
+    expect(dmFetches).toBe(3)
+    expect(serversFetches).toBeGreaterThanOrEqual(3)
+    expect(activeServerFetches).toBe(3)
+    expect(
+      getCommunityApiFetchMock().mock.calls.filter(([path]) => path === "/api/community/channels/ch_visible/messages?includeRefs=1"),
+    ).toHaveLength(2)
+
+    // Dedup also expires naturally once the window elapses.
+    await act(async () => { await capturedUseUserWsOptions!.onForeground!() })
+    expect(dmFetches).toBe(4)
+    vi.advanceTimersByTime(FOREGROUND_RECONCILE_DEDUP_WINDOW_MS + 1)
+    await act(async () => { await capturedOnReconnect!({ reconnectDurationMs: 0 }) })
+    expect(dmFetches).toBe(5)
+    vi.useRealTimers()
   })
 })

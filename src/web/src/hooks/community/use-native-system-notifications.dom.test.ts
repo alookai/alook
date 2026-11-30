@@ -539,4 +539,62 @@ describe("current native conversation",()=>{
     rendered.unmount()
   })
 
+  it("pre-warms the target conversation on desktop notification activation without blocking navigation on failure", async () => {
+    setRoute("/c/me/friends")
+    const owner = await createCommunityQueryOwner("viewer")
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ error: "offline" }), { status: 503 }))
+    vi.stubGlobal("fetch", fetchMock)
+    hookMocks.peek.mockResolvedValueOnce(activation).mockResolvedValueOnce(null)
+    const wrapped = ({ children }: PropsWithChildren) => createElement(
+      CommunityTestProvider,
+      { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
+      createElement(wrapper, null, children),
+    )
+
+    const rendered = renderOwnedHook(useNotifications, { wrapper: wrapped })
+    await waitFor(() => expect(route.navigation.pushImmediate).toHaveBeenCalledExactlyOnceWith("/c/channels/server_1/channel_1"))
+    await waitFor(() => expect(hookMocks.ack).toHaveBeenCalledExactlyOnceWith(activation.notificationId))
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/community/channels/channel_1/messages?entry=1"),
+      expect.anything(),
+    )
+    rendered.unmount()
+  })
+
+  it("pre-warms a cached mobile conversation on activation and skips pre-warm when revoked or offline", async () => {
+    hookMocks.desktop = false
+    hookMocks.mobile = true
+    setRoute("/c/me/friends")
+    const owner = await createCommunityQueryOwner("viewer")
+    await seedConversationEntry(owner.client, dmConversationEntryFixture())
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ error: "unavailable" }), { status: 503 }))
+    vi.stubGlobal("fetch", fetchMock)
+
+    const clicked = { notificationId: activation.notificationId, messageId: "m_new", targetId: "c1", viewerUserId: "viewer" }
+    hookMocks.mobilePeek.mockResolvedValueOnce(clicked).mockResolvedValueOnce(null)
+    const wrapped = ({ children }: PropsWithChildren) => createElement(
+      CommunityTestProvider,
+      { client: owner.client, registry: owner.registry, userId: "viewer", retainOwner: true },
+      createElement(wrapper, null, children),
+    )
+    const rendered = renderOwnedHook(useNotifications, { wrapper: wrapped })
+    await waitFor(() => expect(route.navigation.pushImmediate).toHaveBeenCalledExactlyOnceWith("/c/me/c1"))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/community/channels/c1/messages?entry=1"),
+      expect.anything(),
+    ))
+    rendered.unmount()
+
+    // Revoked channel must not trigger pre-warm even on desktop activation.
+    fetchMock.mockClear()
+    hookMocks.desktop = true
+    hookMocks.mobile = false
+    owner.registry.runtime.ws.actions.revokeChannelAccess("server_1", "channel_1")
+    hookMocks.peek.mockResolvedValueOnce(activation).mockResolvedValueOnce(null)
+    const revokedRender = renderOwnedHook(useNotifications, { wrapper: wrapped })
+    await waitFor(() => expect(hookMocks.ack).toHaveBeenCalledWith(activation.notificationId))
+    expect(fetchMock).not.toHaveBeenCalled()
+    revokedRender.unmount()
+  })
+
 })

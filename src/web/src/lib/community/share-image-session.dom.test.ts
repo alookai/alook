@@ -1373,6 +1373,46 @@ describe("capturePreparedShareImage", () => {
     document.documentElement.classList.remove("dark")
   })
 
+  it("prefers unscaled offsetWidth over transform-scaled bounding rect width during capture", async () => {
+    const preview = sourceCard("<span>scaled card</span>")
+    preview.setAttribute("data-share-sticker", "")
+    vi.spyOn(preview, "offsetWidth", "get").mockReturnValue(640)
+    vi.spyOn(preview, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 608, 220))
+    const rasterize = vi.fn(async (node: HTMLElement) => {
+      expect(node.parentElement?.style.width).toBe("640px")
+      return new Blob(["png"], { type: "image/png" })
+    })
+
+    await capturePreparedShareImage(preview, FONT_CSS, rasterize)
+    expect(rasterize).toHaveBeenCalledTimes(1)
+  })
+
+  it("re-syncs sticker frame and passes final scrollHeight when card grows after preview", async () => {
+    const preview = sourceCard("<span>highlighted card</span>")
+    preview.setAttribute("data-share-sticker", "")
+    const staleFrame = document.createElementNS("http://www.w3.org/2000/svg", "svg")
+    staleFrame.setAttribute("data-share-sticker-frame", "")
+    staleFrame.setAttribute("width", "640")
+    staleFrame.setAttribute("height", "200")
+    preview.insertBefore(staleFrame, preview.firstChild)
+
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(640)
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(342)
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 640, 200))
+    const rasterize = vi.fn(async (node: HTMLElement) => {
+      const frame = node.querySelector("[data-share-sticker-frame]")
+      expect(frame?.getAttribute("height")).toBe("342")
+      expect(frame?.getAttribute("viewBox")).toBe("0 0 640 342")
+      return new Blob(["png"], { type: "image/png" })
+    })
+
+    await capturePreparedShareImage(preview, FONT_CSS, rasterize)
+    expect(rasterize).toHaveBeenCalledWith(
+      expect.any(HTMLElement),
+      expect.objectContaining({ width: 640, height: 342, backgroundColor: undefined, pixelRatio: 2 }),
+    )
+  })
+
   it("rejects a ready preview that still contains a URL-backed image", async () => {
     const preview = sourceCard('<img src="https://cdn.example/not-ready.png">')
     const rasterize = vi.fn()

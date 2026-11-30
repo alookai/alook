@@ -87,6 +87,7 @@ export function CreateServerDialog({ onClose, onCreateServer, previewName }: {
 
   const namePreview = previewSlug(name)
   const initial = name.trim() ? avatarInitial(name) : null
+  const dirty = previewName === undefined && (draftName.trim().length > 0 || iconFile !== null)
   const pickIcon = () => fileRef.current?.click()
   const submit = () => {
     if (!namePreview.slug) return
@@ -122,6 +123,7 @@ export function CreateServerDialog({ onClose, onCreateServer, previewName }: {
     <>
       <CreateDialogShell
         preview={previewName !== undefined}
+        dirty={dirty}
         onClose={onClose}
         title="Create a server"
         footer={(

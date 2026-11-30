@@ -1,9 +1,11 @@
+use crate::ipc_image_payload::{extract_png_bytes, ImagePayloadError};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::{http::HeaderMap, ipc::InvokeBody};
 use unicode_normalization::UnicodeNormalization;
 
 pub const MAX_PNG_BYTES: usize = 10 * 1024 * 1024;
@@ -119,6 +121,36 @@ fn hex_nibble(byte: u8) -> Option<u8> {
         b'A'..=b'F' => Some(byte - b'A' + 10),
         _ => None,
     }
+}
+
+pub fn parse_mobile_share_request(
+    headers: &HeaderMap,
+    body: &InvokeBody,
+) -> Result<(String, Vec<u8>, Option<String>), MobileShareImageError> {
+    let attempt_id = headers
+        .get("x-attempt-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
+        .ok_or_else(|| MobileShareImageError::new("invalid_png", "Missing attempt identifier"))?;
+    let filename = match headers.get("x-filename") {
+        Some(value) => {
+            let raw = value.to_str().map_err(|_| {
+                MobileShareImageError::new("invalid_png", "Invalid filename header")
+            })?;
+            Some(decode_header_filename(raw)?)
+        }
+        None => None,
+    };
+    let bytes = extract_png_bytes(body, MAX_PNG_BYTES).map_err(|error| match error {
+        ImagePayloadError::Empty => {
+            MobileShareImageError::new("invalid_png", "Image payload is empty")
+        }
+        ImagePayloadError::TooLarge => {
+            MobileShareImageError::new("image_too_large", "Image exceeds the mobile limit")
+        }
+        ImagePayloadError::Invalid => invalid_png(),
+    })?;
+    Ok((attempt_id, bytes, filename))
 }
 
 pub fn validate_raw_payload(
@@ -624,6 +656,69 @@ mod tests {
             trailing,
         ] {
             assert_eq!(error_code(bytes, None), "invalid_png");
+        }
+    }
+
+    #[test]
+    fn parses_mobile_headers_and_raw_or_json_ipc_payloads() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use serde_json::json;
+        use tauri::http::HeaderValue;
+
+        let valid = encode_png(1, 1);
+        let mut headers = HeaderMap::new();
+        headers.insert("x-attempt-id", HeaderValue::from_static(ATTEMPT_ID));
+        headers.insert(
+            "x-filename",
+            HeaderValue::from_static("caf%C3%A9%20card.png"),
+        );
+
+        let (id, raw_bytes, filename) =
+            parse_mobile_share_request(&headers, &InvokeBody::Raw(valid.clone())).unwrap();
+        assert_eq!(id, ATTEMPT_ID);
+        assert_eq!(raw_bytes, valid);
+        assert_eq!(filename.as_deref(), Some("café card.png"));
+
+        let json_array = InvokeBody::Json(serde_json::Value::Array(
+            valid.iter().map(|byte| json!(*byte)).collect(),
+        ));
+        let (json_id, json_bytes, json_filename) =
+            parse_mobile_share_request(&headers, &json_array).unwrap();
+        assert_eq!(json_id, ATTEMPT_ID);
+        assert_eq!(json_bytes, valid);
+        assert_eq!(json_filename.as_deref(), Some("café card.png"));
+        assert!(validate_raw_payload(json_id, json_bytes, json_filename).is_ok());
+
+        let json_base64 = InvokeBody::Json(json!({ "pngBase64": STANDARD.encode(&valid) }));
+        let (_, b64_bytes, _) = parse_mobile_share_request(&headers, &json_base64).unwrap();
+        assert_eq!(b64_bytes, valid);
+
+        assert_eq!(
+            parse_mobile_share_request(&HeaderMap::new(), &InvokeBody::Raw(valid.clone()))
+                .unwrap_err()
+                .code,
+            "invalid_png"
+        );
+        assert_eq!(
+            parse_mobile_share_request(&headers, &InvokeBody::Raw(vec![0; MAX_PNG_BYTES + 1]))
+                .unwrap_err()
+                .code,
+            "image_too_large"
+        );
+        for bad_body in [
+            InvokeBody::Json(json!([])),
+            InvokeBody::Json(json!([-1])),
+            InvokeBody::Json(json!([256])),
+            InvokeBody::Json(json!([1.5])),
+            InvokeBody::Json(json!(["x"])),
+            InvokeBody::Json(json!({ "unexpected": 1 })),
+        ] {
+            assert_eq!(
+                parse_mobile_share_request(&headers, &bad_body)
+                    .unwrap_err()
+                    .code,
+                "invalid_png"
+            );
         }
     }
 }

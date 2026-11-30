@@ -15,6 +15,7 @@ interface ConfirmDialogProps {
   onOpenChange: (open: boolean) => void;
   title: string;
   description: string;
+  cancelLabel?: string;
   confirmLabel?: string;
   loadingLabel?: string;
   confirmVariant?: "destructive" | "default";
@@ -28,6 +29,7 @@ export function ConfirmDialog({
   onOpenChange,
   title,
   description,
+  cancelLabel = "Cancel",
   confirmLabel = "Remove",
   loadingLabel,
   confirmVariant = "destructive",
@@ -50,7 +52,7 @@ export function ConfirmDialog({
             onClick={() => onOpenChange(false)}
             disabled={loading}
           >
-            Cancel
+            {cancelLabel}
           </Button>
           <Button
             variant={confirmVariant}
@@ -64,5 +66,30 @@ export function ConfirmDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+export function UnsavedChangesDialog({
+  open,
+  onKeepEditing,
+  onDiscard,
+}: {
+  open: boolean;
+  onKeepEditing: () => void;
+  onDiscard: () => void;
+}) {
+  return (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onKeepEditing();
+      }}
+      title="Discard unsaved changes?"
+      description="Your changes haven't been saved yet. If you close now, they will be lost."
+      cancelLabel="Keep editing"
+      confirmLabel="Discard"
+      confirmVariant="destructive"
+      onConfirm={onDiscard}
+    />
   );
 }

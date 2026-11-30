@@ -27,6 +27,8 @@ const WS_RECONNECT_INIT = Number(process.env.NEXT_PUBLIC_WS_RECONNECT_DELAY_MS) 
 const WS_RECONNECT_MAX = Number(process.env.NEXT_PUBLIC_WS_RECONNECT_MAX_DELAY_MS) || 30_000
 const WS_TOKEN_TIMEOUT_MS = Number(process.env.NEXT_PUBLIC_WS_TOKEN_TIMEOUT_MS) || 10_000
 export const WS_CONNECTION_VALIDATION_TIMEOUT_MS = Number(process.env.NEXT_PUBLIC_WS_CONNECT_TIMEOUT_MS) || 10_000
+export const WS_FOREGROUND_VALIDATION_TIMEOUT_MS = 2_500
+export const WS_LONG_SUSPEND_RECONNECT_MS = 45_000
 export const WS_FOREGROUND_SENTINEL_INTERVAL_MS = 10_000
 export const WS_FOREGROUND_SUSPENSION_GAP_MS = 30_000
 
@@ -165,6 +167,7 @@ export function useUserWs(
   const connectionGenerationRef = useRef(0)
   const connectionValidationRef = useRef<PendingConnectionValidation | null>(null)
   const connectionValidationNeededRef = useRef(isPageHidden())
+  const suspendedAtRef = useRef<number | null>(null)
   const frozenRef = useRef(false)
   const nativeSuspendedRef = useRef(false)
   const isBackground = useCallback(() => isPageHidden() || nativeSuspendedRef.current, [])
@@ -303,13 +306,27 @@ export function useUserWs(
   const recoverTimedOutConnection = useCallback((
     ws: WebSocket,
     generation: number,
+    immediate = false,
   ) => {
     if (!ownsConnection(ws, generation)) return
     retireSocket(true)
     if (generation !== connectionGenerationRef.current || !isCurrentWsAccount(viewerUserId)) return
     publishConnectionPhase(isBackground() || frozenRef.current ? "suspended" : "reconnecting")
+    if (generation !== connectionGenerationRef.current || !isCurrentWsAccount(viewerUserId)) return
+    if (
+      immediate
+      && !credentialRetryRef.current.stopped
+      && !isBackground()
+      && !isOffline()
+      && !frozenRef.current
+    ) {
+      reconnectDelay.current = WS_RECONNECT_INIT
+      reconnectAttemptRef.current = 0
+      void connectRef.current?.()
+      return
+    }
     scheduleReconnect(generation)
-  }, [isBackground, ownsConnection, publishConnectionPhase, retireSocket, scheduleReconnect, viewerUserId])
+  }, [isBackground, isOffline, ownsConnection, publishConnectionPhase, retireSocket, scheduleReconnect, viewerUserId])
 
   const startHeartbeat = useCallback((ws: WebSocket, generation: number) => {
     stopHeartbeat()
@@ -353,7 +370,7 @@ export function useUserWs(
       || ws !== wsRef.current
       || generation !== connectionGenerationRef.current
     ) return
-    recoverTimedOutConnection(ws, generation)
+    recoverTimedOutConnection(ws, generation, true)
   }, [recoverTimedOutConnection])
 
   const validateCurrentConnection = useCallback((ws: WebSocket, generation: number) => {
@@ -379,7 +396,7 @@ export function useUserWs(
       nonce,
       timeout: setTimeout(() => {
         failConnectionValidation(ws, generation, nonce)
-      }, WS_CONNECTION_VALIDATION_TIMEOUT_MS),
+      }, WS_FOREGROUND_VALIDATION_TIMEOUT_MS),
     }
     connectionValidationRef.current = pending
     try {
@@ -405,6 +422,7 @@ export function useUserWs(
       return
     }
     if (pendingTokenRef.current) return
+    suspendedAtRef.current = null
     const previousGeneration = connectionGenerationRef.current
     publishConnectionPhase("reconnecting")
     if (
@@ -731,6 +749,8 @@ export function useUserWs(
       if (generation !== connectionGenerationRef.current) return
       if (protocolRejection === "stop") { credentialRetryRef.current.stopped = true; return }
       if (failedValidation && !isBackground() && !isOffline() && !frozenRef.current) {
+        reconnectDelay.current = WS_RECONNECT_INIT
+        reconnectAttemptRef.current = 0
         void connectRef.current?.()
       } else {
         scheduleReconnect(generation)
@@ -759,6 +779,7 @@ export function useUserWs(
 
   const suspendConnection = useCallback((retireAuthenticatedSocket: boolean) => {
     connectionValidationNeededRef.current = true
+    suspendedAtRef.current ??= Date.now()
     clearConnectionValidation()
     stopHeartbeat()
     publishConnectionPhase("suspended")
@@ -818,6 +839,7 @@ export function useUserWs(
   const requestForegroundRecovery = useCallback((
     trigger: CommunityWsLifecycleRecoveryTrigger,
     forceValidation: boolean,
+    observedSuspendMs?: number,
   ) => {
     if (isOffline()) {
       connectionValidationNeededRef.current = true
@@ -842,6 +864,12 @@ export function useUserWs(
     if (isOffline() || isBackground()) return
     if (pendingTokenRef.current) return
 
+    const trackedSuspendMs = suspendedAtRef.current === null
+      ? 0
+      : Math.max(0, Date.now() - suspendedAtRef.current)
+    const suspendedDurationMs = Math.max(trackedSuspendMs, observedSuspendMs ?? 0)
+    suspendedAtRef.current = null
+
     const ws = wsRef.current
     const generation = connectionGenerationRef.current
     const authenticated = authenticatedGenerationRef.current === generation
@@ -854,6 +882,25 @@ export function useUserWs(
     if (authenticated && ws?.readyState === WebSocket.OPEN) {
       connectionValidationNeededRef.current = false
 
+      if (suspendedDurationMs >= WS_LONG_SUSPEND_RECONNECT_MS) {
+        if (reconnectTimerRef.current !== null) {
+          clearTimeout(reconnectTimerRef.current)
+          reconnectTimerRef.current = null
+        }
+        reconnectDelay.current = WS_RECONNECT_INIT
+        reconnectAttemptRef.current = 0
+        retireSocket(true)
+        if (
+          generation !== connectionGenerationRef.current
+          || isOffline()
+          || isBackground()
+          || frozenRef.current
+          || !isCurrentWsAccount(viewerUserId)
+        ) return
+        void connectRef.current?.()
+        return
+      }
+
       validateCurrentConnection(ws, generation)
       return
     }
@@ -863,6 +910,10 @@ export function useUserWs(
     if (reconnectTimerRef.current !== null) {
       clearTimeout(reconnectTimerRef.current)
       reconnectTimerRef.current = null
+    }
+    if (suspendedDurationMs >= WS_LONG_SUSPEND_RECONNECT_MS) {
+      reconnectDelay.current = WS_RECONNECT_INIT
+      reconnectAttemptRef.current = 0
     }
     retireSocket(true)
     if (generation !== connectionGenerationRef.current || isOffline()) return
@@ -876,6 +927,7 @@ export function useUserWs(
     retireSocket,
     suspendConnection,
     validateCurrentConnection,
+    viewerUserId,
   ])
 
   useEffect(() => {
@@ -886,6 +938,7 @@ export function useUserWs(
       hasAuthenticatedBeforeRef.current = false
       authenticatedGenerationRef.current = null
       disconnectedAtRef.current = null
+      suspendedAtRef.current = null
       reconnectDelay.current = WS_RECONNECT_INIT
       reconnectAttemptRef.current = 0
     }
@@ -915,6 +968,7 @@ export function useUserWs(
   useEffect(() => {
     const mountedAt = Date.now()
     lastSentinelTickAtRef.current = mountedAt
+    if (isPageHidden()) suspendedAtRef.current ??= mountedAt
     const unlistenNative = listenNativeWindowLifecycle({
       suspended: () => {
         nativeSuspendedRef.current = true
@@ -973,11 +1027,12 @@ export function useUserWs(
         || isOffline()
         || elapsedMs < WS_FOREGROUND_SUSPENSION_GAP_MS
       ) return
-      requestForegroundRecovery("sentinel", true)
+      requestForegroundRecovery("sentinel", true, elapsedMs)
     }, WS_FOREGROUND_SENTINEL_INTERVAL_MS)
     return () => {
       unlistenNative()
       nativeSuspendedRef.current = false
+      suspendedAtRef.current = null
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onVisibilityChange)
         document.removeEventListener("freeze", onFreeze)

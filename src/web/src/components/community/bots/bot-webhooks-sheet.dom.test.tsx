@@ -131,6 +131,26 @@ vi.mock("@/components/ui/confirm-dialog", () => ({
         </button>
       </div>
     ) : null,
+  UnsavedChangesDialog: ({
+    open,
+    onKeepEditing,
+    onDiscard,
+  }: {
+    open: boolean
+    onKeepEditing: () => void
+    onDiscard: () => void
+  }) =>
+    open ? (
+      <div role="dialog" aria-label="Discard unsaved changes?">
+        <p>Discard unsaved changes?</p>
+        <button type="button" onClick={onKeepEditing}>
+          Keep editing
+        </button>
+        <button type="button" onClick={onDiscard}>
+          Discard
+        </button>
+      </div>
+    ) : null,
 }))
 
 import { BotWebhooksSheet } from "./bot-webhooks-sheet"

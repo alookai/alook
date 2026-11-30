@@ -4,6 +4,7 @@ import * as React from "react"
 import { XIcon } from "@/components/icons/lucide";
 
 import { Button } from "@/components/ui/button"
+import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import {
   Sheet,
   SheetBody,
@@ -17,6 +18,7 @@ import {
   SheetResizeHandle,
   useSheetResize,
 } from "@/components/ui/sheet-resize-handle"
+import { useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import { cn } from "@/lib/utils"
 
 const COMMUNITY_SHEET_WIDTH = 480
@@ -26,6 +28,7 @@ type CommunitySheetProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   onOpenChangeComplete?: (open: boolean) => void
+  dirty?: boolean
   title: React.ReactNode
   description?: React.ReactNode
   headerLeading?: React.ReactNode
@@ -45,6 +48,7 @@ export function CommunitySheet({
   open,
   onOpenChange,
   onOpenChangeComplete,
+  dirty = false,
   title,
   description,
   headerLeading,
@@ -59,59 +63,69 @@ export function CommunitySheet({
   contentTestId,
   bodyTestId,
 }: CommunitySheetProps) {
-  const requestClose = React.useCallback(() => onOpenChange(false), [onOpenChange])
-  const handleOpenChange = React.useCallback(
-    (nextOpen: boolean) => {
-      if (nextOpen) onOpenChange(true)
-      else requestClose()
-    },
-    [onOpenChange, requestClose],
-  )
+  const onOpen = React.useCallback(() => onOpenChange(true), [onOpenChange])
+  const onClose = React.useCallback(() => onOpenChange(false), [onOpenChange])
+  const closeGuard = useUnsavedCloseGuard({
+    open,
+    dirty,
+    onOpen,
+    onClose,
+  })
+  const requestClose = React.useCallback(() => closeGuard.requestClose(), [closeGuard])
 
   return (
-    <Sheet
-      open={open}
-      onOpenChange={handleOpenChange}
-      onOpenChangeComplete={onOpenChangeComplete}
-      modal
-    >
-      {resizable ? (
-        <ResizableCommunitySheetContent
-          title={title}
-          description={description}
-          headerLeading={headerLeading}
-          footer={footer}
-          bodyClassName={bodyClassName}
-          bodyViewportClassName={bodyViewportClassName}
-          bodyRef={bodyRef}
-          desktopWidth={desktopWidth}
-          closeLabel={closeLabel}
-          contentTestId={contentTestId}
-          bodyTestId={bodyTestId}
-          requestClose={requestClose}
-        >
-          {children}
-        </ResizableCommunitySheetContent>
-      ) : (
-        <CommunitySheetContent
-          width={clampDesktopWidth(desktopWidth)}
-          maxWidth="80vw"
-          title={title}
-          description={description}
-          headerLeading={headerLeading}
-          footer={footer}
-          bodyClassName={bodyClassName}
-          bodyViewportClassName={bodyViewportClassName}
-          bodyRef={bodyRef}
-          closeLabel={closeLabel}
-          contentTestId={contentTestId}
-          bodyTestId={bodyTestId}
-          requestClose={requestClose}
-        >
-          {children}
-        </CommunitySheetContent>
-      )}
-    </Sheet>
+    <>
+      <Sheet
+        open={open}
+        onOpenChange={closeGuard.onOpenChange}
+        onOpenChangeComplete={onOpenChangeComplete}
+        modal
+      >
+        {resizable ? (
+          <ResizableCommunitySheetContent
+            title={title}
+            description={description}
+            headerLeading={headerLeading}
+            footer={footer}
+            bodyClassName={bodyClassName}
+            bodyViewportClassName={bodyViewportClassName}
+            bodyRef={bodyRef}
+            desktopWidth={desktopWidth}
+            closeLabel={closeLabel}
+            contentTestId={contentTestId}
+            bodyTestId={bodyTestId}
+            requestClose={requestClose}
+          >
+            {children}
+          </ResizableCommunitySheetContent>
+        ) : (
+          <CommunitySheetContent
+            width={clampDesktopWidth(desktopWidth)}
+            maxWidth="80vw"
+            title={title}
+            description={description}
+            headerLeading={headerLeading}
+            footer={footer}
+            bodyClassName={bodyClassName}
+            bodyViewportClassName={bodyViewportClassName}
+            bodyRef={bodyRef}
+            closeLabel={closeLabel}
+            contentTestId={contentTestId}
+            bodyTestId={bodyTestId}
+            requestClose={requestClose}
+          >
+            {children}
+          </CommunitySheetContent>
+        )}
+      </Sheet>
+      {dirty || closeGuard.confirmOpen ? (
+        <UnsavedChangesDialog
+          open={closeGuard.confirmOpen}
+          onKeepEditing={closeGuard.cancelDiscard}
+          onDiscard={closeGuard.confirmDiscard}
+        />
+      ) : null}
+    </>
   )
 }
 

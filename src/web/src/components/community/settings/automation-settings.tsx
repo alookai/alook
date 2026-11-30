@@ -54,19 +54,29 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
   onCancel: () => void
   onSave: (data: AutomationAccessCodeCreate, renew: boolean) => Promise<void>
 }) {
+  const initialPolicies = permissionOptions.map(({ permission }) => {
+    const existing = code?.permissions.find((policy) => policy.permission === permission)
+    return { enabled: code ? Boolean(existing) : (AUTOMATION_READ_PERMISSIONS as readonly string[]).includes(permission), limit: String(existing?.limit ?? AUTOMATION_PERMISSION_LIMITS.hour), period: existing?.period ?? "hour" }
+  })
   const [advanced, setAdvanced] = useAtom(useCreateAtom(false))
   const [name, setName] = useAtom(useCreateAtom(code?.name ?? ""))
   const [expiry, setExpiry] = useAtom(useCreateAtom<AutomationExpiry | "keep">(code ? "keep" : "24h"))
-  const [policies, setPolicies] = useAtom(useCreateAtom<DraftPolicy[]>(permissionOptions.map(({ permission }) => {
-    const existing = code?.permissions.find((policy) => policy.permission === permission)
-    return { enabled: code ? Boolean(existing) : (AUTOMATION_READ_PERMISSIONS as readonly string[]).includes(permission), limit: String(existing?.limit ?? AUTOMATION_PERMISSION_LIMITS.hour), period: existing?.period ?? "hour" }
-  })))
+  const [policies, setPolicies] = useAtom(useCreateAtom<DraftPolicy[]>(initialPolicies))
   const [error, setError] = useAtom(useCreateAtom<string | null>(null))
   const updatePolicy = (index: number, patch: Partial<DraftPolicy>) => setPolicies((current) => current.map((policy, i) => i === index ? { ...policy, ...patch } : policy))
+  const dirty = !code ||
+    name !== code.name ||
+    expiry !== "keep" ||
+    policies.some((policy, index) => {
+      const initial = initialPolicies[index]
+      if (policy.enabled !== initial.enabled) return true
+      if (!policy.enabled) return false
+      return policy.limit !== initial.limit || policy.period !== initial.period
+    })
   return (
     <form className="space-y-8" onSubmit={async (event) => {
       event.preventDefault()
-      if (pending) return
+      if (pending || !dirty) return
       setError(null)
       const parsed = AutomationAccessCodeCreateSchema.safeParse({
         name, expiresIn: expiry === "keep" ? "24h" : expiry,
@@ -135,7 +145,7 @@ export function AutomationCodeForm({ code, pending, onCancel, onSave }: {
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" className={control} onClick={onCancel} disabled={pending}>Cancel</Button>
-        <Button type="submit" className={control} data-testid={tid.automationSave} disabled={pending}>{pending ? "Saving…" : code ? "Save changes" : "Create access code"}</Button>
+        <Button type="submit" className={control} data-testid={tid.automationSave} disabled={pending || !dirty}>{pending ? "Saving…" : code ? "Save changes" : "Create access code"}</Button>
       </div>
     </form>
   )

@@ -39,6 +39,14 @@ import type { BotSummary } from "@/hooks/community/use-bots"
 // Stable initial seed avoids hydration mismatch (real seed is rerolled on mount).
 const INITIAL_AVATAR = serializeBeamSeed("initial")
 
+type CreateBotBaseline = {
+  signal: AbortSignal
+  name: string
+  avatarImage: string
+  machineId: string
+  runtime: string
+}
+
 /** First online (selectable) machine id, or "" if none. */
 export function firstOnlineMachineId(machines: MachineSummary[]): string {
   return machines.find((m) => isPresenceOnline(m.status))?.id ?? ""
@@ -76,6 +84,7 @@ export function CreateBotSheet({
     kind: "procedural",
     image: INITIAL_AVATAR,
   }))
+  const [baseline, setBaseline] = useAtom(useCreateAtom<CreateBotBaseline | null>(null))
   useAvatarDraftPreview(avatarDraft)
 
   const selectedMachine = machines.find((m) => m.id === machineId)
@@ -86,10 +95,12 @@ export function CreateBotSheet({
   useEffect(() => {
     if (!open || initialization.get()) return
     initialization.setState(() => true)
-    setName(randomBotName())
+    const initialName = randomBotName()
+    const initialAvatarImage = serializeBeamSeed(avatarSeed ?? crypto.randomUUID())
+    setName(initialName)
     setAvatarDraft({
       kind: "procedural",
-      image: serializeBeamSeed(avatarSeed ?? crypto.randomUUID()),
+      image: initialAvatarImage,
     })
     setDescription("")
     setMachineId("")
@@ -97,7 +108,14 @@ export function CreateBotSheet({
     setModel(null)
     setReasoningEffort(null)
     setFieldErrors({})
-  }, [open, avatarSeed, initialization, setName, setAvatarDraft, setDescription, setMachineId, setRuntime, setModel, setReasoningEffort, setFieldErrors])
+    setBaseline({
+      signal: source.signal,
+      name: initialName,
+      avatarImage: initialAvatarImage,
+      machineId: "",
+      runtime: "",
+    })
+  }, [open, avatarSeed, initialization, source.signal, setName, setAvatarDraft, setDescription, setMachineId, setRuntime, setModel, setReasoningEffort, setFieldErrors, setBaseline])
 
   // Auto-select sensible defaults once machine data arrives. useMachines()
   // loads async, so `machines` is often [] on the open transition and
@@ -107,14 +125,45 @@ export function CreateBotSheet({
     if (!open) return
     if (machineId === "") {
       const next = firstOnlineMachineId(machines)
-      if (next) setMachineId(next)
+      if (next) {
+        setMachineId(next)
+        setBaseline((current) =>
+          current && current.signal === source.signal && current.machineId === ""
+            ? { ...current, machineId: next }
+            : current,
+        )
+      }
       return
     }
     if (runtime === "") {
       const next = firstHealthyRuntimeId(runtimeOptions)
-      if (next) setRuntime(next)
+      if (next) {
+        setRuntime(next)
+        setBaseline((current) =>
+          current && current.signal === source.signal && current.runtime === ""
+            ? { ...current, runtime: next }
+            : current,
+        )
+      }
     }
-  }, [open, machines, runtimeOptions, machineId, runtime, setMachineId, setRuntime])
+  }, [open, machines, runtimeOptions, machineId, runtime, source.signal, setMachineId, setRuntime, setBaseline])
+
+  const isSubmitting = create.isPending || uploadBotAvatar.isPending
+  const dirty = Boolean(
+    open &&
+    baseline &&
+    baseline.signal === source.signal &&
+    (
+      name !== baseline.name ||
+      description !== "" ||
+      machineId !== baseline.machineId ||
+      runtime !== baseline.runtime ||
+      model !== null ||
+      reasoningEffort !== null ||
+      avatarDraft.kind !== "procedural" ||
+      avatarDraft.image !== baseline.avatarImage
+    ),
+  )
 
   function shuffleName() {
     setName(randomBotName())
@@ -195,6 +244,7 @@ export function CreateBotSheet({
     <CommunitySheet
       open={open}
       onOpenChange={handleOpenChange}
+      dirty={dirty && !isSubmitting}
       title="Create a bot"
       description={onAskBotToCreate ? (
         <Button variant="ghost" size="sm" type="button" onClick={() => void onAskBotToCreate()} disabled={askingBotToCreate} aria-busy={askingBotToCreate} className="h-auto w-fit max-w-full whitespace-normal justify-start rounded-sm text-left text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-50"><span aria-hidden="true">👉 </span>Ask your bot to create more bots.</Button>
@@ -205,7 +255,7 @@ export function CreateBotSheet({
           <Button variant="outline" onClick={requestClose}>
             Cancel
           </Button>
-          <Button onClick={submit} disabled={create.isPending || uploadBotAvatar.isPending || (requiresExplicitModel(runtime) && !model?.trim())}>
+          <Button onClick={submit} disabled={isSubmitting || (requiresExplicitModel(runtime) && !model?.trim())}>
             {create.isPending ? "Creating…" : "Create bot"}
           </Button>
         </>

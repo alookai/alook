@@ -29,9 +29,12 @@ function MarkdownImageAttempt({
   node,
   ...rest
 }: MarkdownImageProps) {
-  const sourceProps = useShareImageSource(src ?? "")
+  const sourceProps = useShareImageSource(src ?? "", "content")
+  const byteBacked = sourceProps["data-share-byte-backed"] === "true"
   void node
-  const [status, attempt, , imageRef, onLoad, onError, retry] = useRemoteImageAttempt({ source: sourceProps.src })
+  const [status, attempt, , imageRef, onLoad, onError, retry] = useRemoteImageAttempt({
+    source: byteBacked ? undefined : sourceProps.src,
+  })
   const imageWidth = dimension(width)
   const imageHeight = dimension(height)
   const aspectRatio = imageWidth && imageHeight ? `${imageWidth}/${imageHeight}` : "4/3"
@@ -40,6 +43,30 @@ function MarkdownImageAttempt({
     : imageWidth ? Math.min(imageWidth, 300) : 300
 
   if (!src) return null
+
+  if (byteBacked && sourceProps.src) {
+    return (
+      <div
+        data-streamdown="image-wrapper"
+        data-remote-image-state="ready"
+        className="relative my-4 inline-block max-w-full overflow-hidden rounded-lg bg-muted/30"
+        style={{ width: `min(100%, ${frameWidth}px)`, aspectRatio }}
+      >
+        <img
+          {...rest}
+          data-streamdown="image"
+          data-remote-image-kind="content"
+          data-remote-image-state="ready"
+          data-share-byte-backed="true"
+          src={sourceProps.src}
+          alt={alt}
+          width={imageWidth}
+          height={imageHeight}
+          className={cn("absolute inset-0 size-full rounded-lg object-contain opacity-100", className)}
+        />
+      </div>
+    )
+  }
 
   return (
     <div
@@ -109,6 +136,7 @@ function MarkdownImageAttempt({
 }
 
 export function RemoteMarkdownImage(props: MarkdownImageProps) {
-  const sourceProps = useShareImageSource(props.src ?? "")
-  return props.src ? <MarkdownImageAttempt key={JSON.stringify([props.src, "src" in sourceProps])} {...props} /> : null
+  const sourceProps = useShareImageSource(props.src ?? "", "content")
+  const modeKey = sourceProps["data-share-byte-backed"] ? "byte-backed" : String("src" in sourceProps)
+  return props.src ? <MarkdownImageAttempt key={JSON.stringify([props.src, modeKey])} {...props} /> : null
 }
