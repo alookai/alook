@@ -476,12 +476,13 @@ export async function resyncBotPrivateInboxForBots(
   opts: DispatchPrivateInboxOpts & {
     limitPerBot?: number
   } = {},
-): Promise<{ attempted: number; dispatched: number; blocked: number }> {
-  if (botIds.length === 0) return { attempted: 0, dispatched: 0, blocked: 0 }
+): Promise<{ attempted: number; dispatched: number; blocked: number; dispatchedBotIds: string[] }> {
+  if (botIds.length === 0) return { attempted: 0, dispatched: 0, blocked: 0, dispatchedBotIds: [] }
   const limit = opts.limitPerBot ?? BOT_PRIVATE_INBOX_RESYNC_MAX_PER_BOT
   let attempted = 0
   let dispatched = 0
   let blocked = 0
+  const dispatchedBotIds = new Set<string>()
   for (const botId of botIds) {
     const pendingRuns = await withD1Retry(
       () => communitySchedule.listPendingRunsForBot(db, ownerUserId, botId, limit),
@@ -514,9 +515,12 @@ export async function resyncBotPrivateInboxForBots(
       if (item.ownerUserId !== ownerUserId) continue
       const result = await dispatchBotPrivateInboxEvent(db, pushAgentEvent, item, opts)
       if (result.outcome !== "ignored") attempted += 1
-      if (result.outcome === "dispatched") dispatched += 1
+      if (result.outcome === "dispatched") {
+        dispatched += 1
+        dispatchedBotIds.add(botId)
+      }
       if (result.outcome === "blocked_access") blocked += 1
     }
   }
-  return { attempted, dispatched, blocked }
+  return { attempted, dispatched, blocked, dispatchedBotIds: [...dispatchedBotIds] }
 }

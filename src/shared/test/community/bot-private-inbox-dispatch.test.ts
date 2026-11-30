@@ -261,7 +261,7 @@ describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () 
         },
       },
     )
-    expect(resync).toEqual({ attempted: 1, dispatched: 1, blocked: 0 })
+    expect(resync).toEqual({ attempted: 1, dispatched: 1, blocked: 0, dispatchedBotIds: ["bot_1"] })
     expect(broadcasts).toHaveLength(1)
     expect(broadcasts[0]?.payload).toEqual({
       reason: "webhook",

@@ -568,6 +568,192 @@ describe("daemon durable local work", () => {
       expect(starts).toEqual([expect.stringContaining("normal wake")]);
     } finally { release(); await daemon.stop(); }
   });
+
+  it("wakes an unregistered marked bot on reconnect using current warmup config", async () => {
+    const root = mkdtempSync(join(tmpdir(), "daemon-recover-marked-"));
+    startupSweepDirs.push(root);
+    mkdirSync(join(root, "marked"));
+    const sockets: FakeSocket[] = [];
+    const starts: string[] = [];
+    const configs: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      if (String(input).includes("/daemon/bots")) {
+        return Response.json({ bots: [{ id: "marked", name: "Maia", discriminator: "6751", runtime: "codex", modelName: "gpt-5" }] });
+      }
+      if (String(input).includes("/resync-wakes")) {
+        return Response.json({ attempted: 0, markedBotIds: ["marked"] });
+      }
+      if (String(input).includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
+      return Response.json({});
+    }));
+    const daemon = await createDaemon({
+      daemonDir: join(root, "state"), workingDirectoryBase: root,
+      machineKey: "cmk_marked", serverUrl: "http://server.invalid", serverWsUrl: "ws://x",
+      webSocketFactory: factory(sockets) as never, runtimeReport: [{ id: "codex" }],
+      driverFor: () => fullFakeDriver("codex"), capabilities: [],
+      sessionFactory: ({ runtimeConfig }) => {
+        configs.push(runtimeConfig);
+        return daemonFakeSession({ onStart: input => starts.push(input.text) });
+      },
+    });
+    try {
+      sockets[0].emit("open");
+      await vi.waitFor(() => expect(starts).toHaveLength(1));
+      expect(starts[0]).toContain("[System Recovery]");
+      expect(starts[0]).toContain("alook message mark list");
+      expect(configs[0]).toMatchObject({ runtime: "codex", model: { kind: "named", name: "gpt-5" } });
+      expect(sockets[0].sent.map(frame => JSON.parse(frame)).filter(frame => frame.type === "ready").at(-1).runningAgents).toContain("marked");
+    } finally { await daemon.stop(); }
+  });
+
+  it("wakes an idle in-memory marked session on WS reconnect without double-waking an active bot", async () => {
+    const root = mkdtempSync(join(tmpdir(), "daemon-recover-sleep-"));
+    startupSweepDirs.push(root);
+    for (const id of ["idle_marked", "busy_marked"]) mkdirSync(join(root, id));
+    const sockets: FakeSocket[] = [];
+    const starts: Array<{ id: string; text: string }> = [];
+    const sends: Array<{ id: string; text: string }> = [];
+    const sessions = new Map<string, DaemonFakeSession>();
+    let resyncMarked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      if (String(input).includes("/daemon/bots")) {
+        return Response.json({
+          bots: ["idle_marked", "busy_marked"].map(id => ({ id, name: id, discriminator: "0001", runtime: "codex" })),
+        });
+      }
+      if (String(input).includes("/resync-wakes")) {
+        return Response.json({ attempted: 0, markedBotIds: resyncMarked });
+      }
+      if (String(input).includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
+      return Response.json({});
+    }));
+    const daemon = await createDaemon({
+      daemonDir: join(root, "state"), workingDirectoryBase: root,
+      machineKey: "cmk_sleep", serverUrl: "http://server.invalid", serverWsUrl: "ws://x",
+      webSocketFactory: factory(sockets) as never, runtimeReport: [{ id: "codex" }],
+      driverFor: () => fullFakeDriver("codex"), capabilities: [],
+      sessionFactory: ({ agentId }) => {
+        const session = daemonFakeSession({
+          onStart: input => starts.push({ id: agentId, text: input.text }),
+          onSend: input => sends.push({ id: agentId, text: input.text }),
+        });
+        sessions.set(agentId, session);
+        return session;
+      },
+    });
+    try {
+      sockets[0].emit("open");
+      for (const id of ["idle_marked", "busy_marked"]) {
+        sockets[0].emit("message", JSON.stringify({
+          type: "agent:event", agentId: id,
+          config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+          launchId: `init_${id}`, prompt: `initial ${id}`,
+        }));
+      }
+      await vi.waitFor(() => expect(starts).toHaveLength(2));
+      await sessions.get("idle_marked")!.fire("runtime_event", { kind: "turn_end" });
+      await drainEventTasks();
+
+      resyncMarked = ["idle_marked", "busy_marked"];
+      sockets[0].emit("open");
+      await vi.waitFor(() => expect(sends).toHaveLength(1));
+      await drainEventTasks();
+
+      expect(starts).toHaveLength(2);
+      expect(sends).toEqual([
+        { id: "idle_marked", text: expect.stringContaining("[System Recovery]") },
+      ]);
+      expect(sends[0].text).toContain("alook message mark list");
+    } finally { await daemon.stop(); }
+  });
+
+  it("does not double-wake a bot already recovered by interruptedTurns or a live server wake", async () => {
+    const root = mkdtempSync(join(tmpdir(), "daemon-recover-marked-dedupe-"));
+    startupSweepDirs.push(root);
+    for (const id of ["restarted", "woken"]) mkdirSync(join(root, id));
+    const filePath = join(root, "interrupted-turns.json");
+    writeFileSync(filePath, JSON.stringify([{ agentId: "restarted", sessionId: null, interruptedAt: Date.now() }]));
+    const sockets: FakeSocket[] = [];
+    const starts: Array<{ id: string; text: string }> = [];
+    const sends: Array<{ id: string; text: string }> = [];
+    let releaseResync!: () => void;
+    const resyncGate = new Promise<void>(resolve => { releaseResync = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      if (String(input).includes("/daemon/bots")) {
+        return Response.json({
+          bots: ["restarted", "woken"].map(id => ({ id, name: id, discriminator: "0001", runtime: "codex" })),
+        });
+      }
+      if (String(input).includes("/resync-wakes")) {
+        await resyncGate;
+        return Response.json({ attempted: 0, markedBotIds: ["restarted", "woken"] });
+      }
+      if (String(input).includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
+      return Response.json({});
+    }));
+    const daemon = await createDaemon({
+      daemonDir: root, workingDirectoryBase: root,
+      machineKey: "cmk_dedupe", serverUrl: "http://server.invalid", serverWsUrl: "ws://x",
+      webSocketFactory: factory(sockets) as never, runtimeReport: [{ id: "codex" }],
+      driverFor: () => fullFakeDriver("codex"), capabilities: [],
+      sessionFactory: ({ agentId }) => daemonFakeSession({
+        onStart: input => starts.push({ id: agentId, text: input.text }),
+        onSend: input => sends.push({ id: agentId, text: input.text }),
+      }),
+    });
+    try {
+      sockets[0].emit("open");
+      sockets[0].emit("message", JSON.stringify({
+        type: "agent:wake", agentId: "woken",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "live_wake", unreadNotice: { channel: "/demo#1234/general", latestSeq: 4 },
+      }));
+      await vi.waitFor(() => expect(starts.some(entry => entry.id === "woken")).toBe(true));
+      releaseResync();
+      await vi.waitFor(() => expect(starts).toHaveLength(2));
+      await drainEventTasks();
+      expect(starts).toEqual(expect.arrayContaining([
+        { id: "woken", text: expect.stringContaining("You have unread messages.") },
+        { id: "restarted", text: expect.stringContaining("daemon_restart") },
+      ]));
+      expect(sends).toEqual([]);
+    } finally { releaseResync(); await daemon.stop(); }
+  });
+
+  it.each(["stop", "remove", "shutdown"])("fences pending marked reconnect enrollment on %s", async (action) => {
+    const root = mkdtempSync(join(tmpdir(), "daemon-recover-marked-cancel-"));
+    startupSweepDirs.push(root);
+    const sockets: FakeSocket[] = [];
+    const starts = vi.fn();
+    let release!: () => void;
+    let enrolling = false;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      if (String(input).includes("/daemon/bots")) {
+        return Response.json({ bots: [{ id: "a", name: "A", discriminator: "0001", runtime: "codex" }] });
+      }
+      if (String(input).includes("/resync-wakes")) {
+        return Response.json({ attempted: 0, markedBotIds: ["a"] });
+      }
+      if (String(input).includes("/enroll-agent")) { enrolling = true; await gate; return Response.json({ runnerKey: "runner_test" }); }
+      return Response.json({});
+    }));
+    const daemon = await createDaemon({
+      daemonDir: root, workingDirectoryBase: root, machineKey: "cmk_marked_cancel",
+      serverUrl: "http://server.invalid", serverWsUrl: "ws://x",
+      webSocketFactory: factory(sockets) as never, runtimeReport: [{ id: "codex" }],
+      driverFor: () => fullFakeDriver("codex"), sessionFactory: daemonSessionFactory({ onStart: starts }), capabilities: [],
+    });
+    try {
+      sockets[0].emit("open");
+      await vi.waitFor(() => expect(enrolling).toBe(true));
+      if (action === "shutdown") await daemon.stop();
+      else sockets[0].emit("message", JSON.stringify(action === "stop" ? { type: "agent:stop", agentId: "a" } : { type: "bot:removed", botId: "a" }));
+      release();
+      await drainEventTasks();
+      expect(starts).not.toHaveBeenCalled();
+    } finally { release(); await daemon.stop(); }
+  });
 });
 
 function factory(sockets: FakeSocket[]) {

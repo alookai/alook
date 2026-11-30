@@ -18,7 +18,9 @@ vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }));
 
 const mockFindCred = vi.fn();
 const mockListBotsForMachine = vi.fn();
+const mockListAccessVisibleChannelIdsForUser = vi.fn();
 const mockGetLatestUnreadMessageForAgent = vi.fn();
+const mockCountMarksForUser = vi.fn();
 const mockDispatchOneUnreadWake = vi.fn();
 const mockResyncBotPrivateInboxForBots = vi.fn();
 
@@ -36,8 +38,13 @@ vi.mock("@alook/shared", async () => {
         listBotsForMachine: (...a: unknown[]) => mockListBotsForMachine(...a),
       },
       communityAgentInbox: {
+        listAccessVisibleChannelIdsForUser: (...a: unknown[]) =>
+          mockListAccessVisibleChannelIdsForUser(...a),
         getLatestUnreadMessageForAgent: (...a: unknown[]) =>
           mockGetLatestUnreadMessageForAgent(...a),
+      },
+      communityMessageMark: {
+        countMarksForUser: (...a: unknown[]) => mockCountMarksForUser(...a),
       },
     },
   };
@@ -63,7 +70,11 @@ describe("POST /api/community/daemon/resync-wakes", () => {
     vi.clearAllMocks();
     mockDispatchOneUnreadWake.mockReset();
     mockResyncBotPrivateInboxForBots.mockReset();
-    mockResyncBotPrivateInboxForBots.mockResolvedValue({ attempted: 0, dispatched: 0, blocked: 0 });
+    mockResyncBotPrivateInboxForBots.mockResolvedValue({ attempted: 0, dispatched: 0, blocked: 0, dispatchedBotIds: [] });
+    mockListAccessVisibleChannelIdsForUser.mockReset();
+    mockListAccessVisibleChannelIdsForUser.mockResolvedValue(["ch_1"]);
+    mockCountMarksForUser.mockReset();
+    mockCountMarksForUser.mockResolvedValue(0);
     mockBindingFetch.mockReset();
     mockHttpFetch.mockReset();
     mockFindCred.mockResolvedValue({
@@ -73,16 +84,18 @@ describe("POST /api/community/daemon/resync-wakes", () => {
     });
   });
 
-  it("returns { attempted: 0 } and does nothing when the machine has no bots", async () => {
+  it("returns { attempted: 0, markedBotIds: [] } and does nothing when the machine has no bots", async () => {
     mockListBotsForMachine.mockResolvedValue([]);
     const res = await POST(req({ Authorization: "Bearer cmk_ok" }));
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ attempted: 0 });
+    expect(await res.json()).toEqual({ attempted: 0, markedBotIds: [] });
+    expect(mockListAccessVisibleChannelIdsForUser).not.toHaveBeenCalled();
     expect(mockGetLatestUnreadMessageForAgent).not.toHaveBeenCalled();
+    expect(mockCountMarksForUser).not.toHaveBeenCalled();
     expect(mockDispatchOneUnreadWake).not.toHaveBeenCalled();
   });
 
-  it("dispatches a wake for a bot with pending unread and counts it", async () => {
+  it("dispatches a wake for a bot with pending unread and omits it from markedBotIds", async () => {
     mockListBotsForMachine.mockResolvedValue([
       { id: "bot_1", name: "Gus", description: "" },
     ]);
@@ -90,18 +103,25 @@ describe("POST /api/community/daemon/resync-wakes", () => {
       messageId: "msg_1",
     });
     mockDispatchOneUnreadWake.mockResolvedValue({ outcome: "attempted" });
+    mockCountMarksForUser.mockResolvedValue(2);
 
     const res = await POST(req({ Authorization: "Bearer cmk_ok" }));
 
+    expect(mockGetLatestUnreadMessageForAgent).toHaveBeenCalledWith(
+      expect.anything(),
+      "bot_1",
+      { accessVisibleChannelIds: ["ch_1"] },
+    );
     expect(mockDispatchOneUnreadWake).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
       { messageId: "msg_1", botUserId: "bot_1" },
     );
-    expect(await res.json()).toEqual({ attempted: 1 });
+    expect(mockCountMarksForUser).not.toHaveBeenCalled();
+    expect(await res.json()).toEqual({ attempted: 1, markedBotIds: [] });
   });
 
-  it("skips bots with no pending unread — not counted, dispatch never called for them", async () => {
+  it("skips bots with no pending unread and no marks — not counted, dispatch never called for them", async () => {
     mockListBotsForMachine.mockResolvedValue([
       { id: "bot_1", name: "Gus", description: "" },
     ]);
@@ -110,10 +130,69 @@ describe("POST /api/community/daemon/resync-wakes", () => {
     const res = await POST(req({ Authorization: "Bearer cmk_ok" }));
 
     expect(mockDispatchOneUnreadWake).not.toHaveBeenCalled();
-    expect(await res.json()).toEqual({ attempted: 0 });
+    expect(mockCountMarksForUser).toHaveBeenCalledWith(
+      expect.anything(),
+      "bot_1",
+      { visibleChannelIds: ["ch_1"] },
+    );
+    expect(await res.json()).toEqual({ attempted: 0, markedBotIds: [] });
   });
 
-  it("does not count a skip/attempted_nowhere outcome as attempted", async () => {
+  it("returns markedBotIds for bots with visible un-cleared marks and no unread", async () => {
+    mockListBotsForMachine.mockResolvedValue([
+      { id: "bot_marked", name: "Maia", description: "" },
+      { id: "bot_clean", name: "Clean", description: "" },
+    ]);
+    mockGetLatestUnreadMessageForAgent.mockResolvedValue(null);
+    mockCountMarksForUser.mockImplementation(async (_db, botId: string) =>
+      botId === "bot_marked" ? 2 : 0,
+    );
+
+    const res = await POST(req({ Authorization: "Bearer cmk_ok" }));
+
+    expect(mockDispatchOneUnreadWake).not.toHaveBeenCalled();
+    expect(await res.json()).toEqual({ attempted: 0, markedBotIds: ["bot_marked"] });
+  });
+
+  it("omits bots woken via private inbox from markedBotIds", async () => {
+    mockListBotsForMachine.mockResolvedValue([
+      { id: "bot_priv", name: "Priv", description: "" },
+      { id: "bot_marked", name: "Marked", description: "" },
+    ]);
+    mockGetLatestUnreadMessageForAgent.mockResolvedValue(null);
+    mockResyncBotPrivateInboxForBots.mockResolvedValue({
+      attempted: 1,
+      dispatched: 1,
+      blocked: 0,
+      dispatchedBotIds: ["bot_priv"],
+    });
+    mockCountMarksForUser.mockResolvedValue(1);
+
+    const res = await POST(req({ Authorization: "Bearer cmk_ok" }));
+
+    expect(mockCountMarksForUser).toHaveBeenCalledTimes(1);
+    expect(mockCountMarksForUser).toHaveBeenCalledWith(
+      expect.anything(),
+      "bot_marked",
+      { visibleChannelIds: ["ch_1"] },
+    );
+    expect(await res.json()).toEqual({ attempted: 1, markedBotIds: ["bot_marked"] });
+  });
+
+  it("skips unread and mark queries when a bot has no visible channels", async () => {
+    mockListBotsForMachine.mockResolvedValue([
+      { id: "bot_no_access", name: "Hidden", description: "" },
+    ]);
+    mockListAccessVisibleChannelIdsForUser.mockResolvedValue([]);
+
+    const res = await POST(req({ Authorization: "Bearer cmk_ok" }));
+
+    expect(mockGetLatestUnreadMessageForAgent).not.toHaveBeenCalled();
+    expect(mockCountMarksForUser).not.toHaveBeenCalled();
+    expect(await res.json()).toEqual({ attempted: 0, markedBotIds: [] });
+  });
+
+  it("checks marks when unread dispatch returns skip or attempted_nowhere", async () => {
     mockListBotsForMachine.mockResolvedValue([
       { id: "bot_1", name: "a", description: "" },
       { id: "bot_2", name: "b", description: "" },
@@ -127,10 +206,26 @@ describe("POST /api/community/daemon/resync-wakes", () => {
         outcome: "attempted_nowhere",
         machineId: "cm_1",
       });
+    mockCountMarksForUser.mockImplementation(async (_db, botId: string) =>
+      botId === "bot_1" ? 1 : 0,
+    );
 
     const res = await POST(req({ Authorization: "Bearer cmk_ok" }));
 
-    expect(await res.json()).toEqual({ attempted: 0 });
+    expect(await res.json()).toEqual({ attempted: 0, markedBotIds: ["bot_1"] });
+  });
+
+  it("degrades gracefully when countMarksForUser fails transiently", async () => {
+    mockListBotsForMachine.mockResolvedValue([
+      { id: "bot_1", name: "a", description: "" },
+    ]);
+    mockGetLatestUnreadMessageForAgent.mockResolvedValue(null);
+    mockCountMarksForUser.mockRejectedValue(new Error("d1 timeout"));
+
+    const res = await POST(req({ Authorization: "Bearer cmk_ok" }));
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ attempted: 0, markedBotIds: [] });
   });
 
   it("401 without Authorization", async () => {
@@ -146,11 +241,6 @@ describe("POST /api/community/daemon/resync-wakes", () => {
   });
 
   it("Mellicent regression: bot on a server whose only unread lives in a non-participated forum_post — feeder returns null → attempted: 0", async () => {
-    // Post-fix behaviour: `getLatestUnreadMessageForAgent` applies the
-    // thread-participation post-filter,
-    // so a message in a forum_post the bot isn't a participant of no longer
-    // surfaces. The feeder returns null → resync-wakes reports attempted: 0 and
-    // never touches the wake dispatcher.
     mockListBotsForMachine.mockResolvedValue([
       { id: "bot_Y", name: "Mellicent", description: "" },
     ]);
@@ -158,7 +248,7 @@ describe("POST /api/community/daemon/resync-wakes", () => {
 
     const res = await POST(req({ Authorization: "Bearer cmk_ok" }));
 
-    expect(await res.json()).toEqual({ attempted: 0 });
+    expect(await res.json()).toEqual({ attempted: 0, markedBotIds: [] });
     expect(mockDispatchOneUnreadWake).not.toHaveBeenCalled();
   });
 });
@@ -183,7 +273,9 @@ describe("resync wake transport", () => {
     vi.stubGlobal("fetch", mockHttpFetch);
     mockFindCred.mockResolvedValue({ credentialId: "cmk_ok", userId: "u_1", machineId: "cm_1" });
     mockListBotsForMachine.mockResolvedValue([{ id: "bot_1" }]);
-    mockResyncBotPrivateInboxForBots.mockResolvedValue({ attempted: 0, dispatched: 0, blocked: 0 });
+    mockListAccessVisibleChannelIdsForUser.mockResolvedValue(["ch_1"]);
+    mockCountMarksForUser.mockResolvedValue(0);
+    mockResyncBotPrivateInboxForBots.mockResolvedValue({ attempted: 0, dispatched: 0, blocked: 0, dispatchedBotIds: [] });
     mockGetLatestUnreadMessageForAgent.mockResolvedValue({ messageId: "msg_1" });
     mockDispatchOneUnreadWake.mockImplementation(async (_db, env) => {
       const { attempted } = await sendWakeToMachine(env, "cm_1", command);
@@ -198,7 +290,7 @@ describe("resync wake transport", () => {
 
     const res = await POST(req({ Authorization: "Bearer cmk_ok" }));
 
-    expect(await res.json()).toEqual({ attempted: 1 });
+    expect(await res.json()).toEqual({ attempted: 1, markedBotIds: [] });
     const init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(command) };
     expect(mockBindingFetch).toHaveBeenCalledWith(`http://internal${path}`, init);
     expect(mockHttpFetch).toHaveBeenCalledWith(`http://localhost:8789${path}`, init);
@@ -211,14 +303,14 @@ describe("resync wake transport", () => {
       }
       return receipt();
     });
-    expect(await (await POST(req({ Authorization: "Bearer cmk_ok" }))).json()).toEqual({ attempted: 1 });
+    expect(await (await POST(req({ Authorization: "Bearer cmk_ok" }))).json()).toEqual({ attempted: 1, markedBotIds: [] });
     expect(mockHttpFetch).not.toHaveBeenCalled();
   });
 
   it("flushes pending system private inbox events (schedule + webhook) through one unified resync path", async () => {
     mockGetLatestUnreadMessageForAgent.mockResolvedValue(null);
-    mockResyncBotPrivateInboxForBots.mockResolvedValue({ attempted: 3, dispatched: 2, blocked: 1 });
-    expect(await (await POST(req({ Authorization: "Bearer cmk_ok" }))).json()).toEqual({ attempted: 2 });
+    mockResyncBotPrivateInboxForBots.mockResolvedValue({ attempted: 3, dispatched: 2, blocked: 1, dispatchedBotIds: ["bot_1"] });
+    expect(await (await POST(req({ Authorization: "Bearer cmk_ok" }))).json()).toEqual({ attempted: 2, markedBotIds: [] });
     expect(mockResyncBotPrivateInboxForBots).toHaveBeenCalledWith(
       expect.anything(),
       expect.any(Function),

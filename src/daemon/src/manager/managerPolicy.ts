@@ -791,6 +791,14 @@ export function interruptedTurnMessage(agentId: string, reason: string, nowMs: n
   };
 }
 
+export function markedReconnectMessage(agentId: string, nowMs: number): AgentMsg {
+  return {
+    id: `${agentId}:recovery:reconnect_marked:${nowMs}`,
+    recovery: true,
+    text: "[System Recovery] Daemon reconnected while you still have marked work. Run alook message mark list and continue unfinished work or report what is blocked.",
+  };
+}
+
 function onExit(state: ManagerState, event: Extract<ManagerEvent, { type: "exit" }>): ReduceResult {
   const { agentId } = event;
   const existing = state.agents[agentId];

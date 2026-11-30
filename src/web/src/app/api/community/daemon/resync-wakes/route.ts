@@ -3,6 +3,7 @@ import { NextResponse } from "next/server"
 import { queries, dispatchOneUnreadWake, withD1Retry } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { wsDoFetch } from "@/lib/broadcast"
+import { log } from "@/lib/logger"
 import { resyncSystemPrivateInboxForBots } from "@/lib/community/bot-webhook.server"
 import { machineAuthPolicy } from "@/lib/middleware/community-daemon-auth"
 
@@ -16,14 +17,15 @@ import { machineAuthPolicy } from "@/lib/middleware/community-daemon-auth"
  * than the server pushing a catch-up wake on its own when the daemon's WS
  * reconnects, the DAEMON proactively calls this route right after it opens
  * its control-plane connection (`channel.onOpen()`), asking "do any of my
- * bots still have unread work?".
+ * bots still have unread or marked work?".
  *
- * This route decides nothing new about addressing/config — for every bot
- * bound to `ctx.machineId` with pending unread, it calls the SAME
+ * For unread work, every bot bound to `ctx.machineId` calls the SAME
  * `dispatchOneUnreadWake` the real `alook-queue-worker` queue consumer uses,
  * which re-reads current D1 state and forwards a freshly built `agent:wake`.
- * Because the daemon's WS just connected, `sendWakeToMachine` finds a live
- * socket this time and delivers immediately.
+ * For bots not already woken by unread or private-inbox dispatch, this route
+ * checks visible un-cleared marks and returns `markedBotIds` so the daemon
+ * can wake only idle/unregistered bots locally without interrupting active
+ * turns.
  */
 export const POST = withAuth(machineAuthPolicy, async (_req, ctx) => {
   const db = getDb(ctx.env.DB)
@@ -43,26 +45,67 @@ export const POST = withAuth(machineAuthPolicy, async (_req, ctx) => {
     { route: "community/daemon/resync-wakes:list-bots" },
   )
 
+  if (bots.length === 0) {
+    return NextResponse.json({ attempted: 0, markedBotIds: [] })
+  }
+
   let attempted = 0
+  const wokenBotIds = new Set<string>()
+  const visibleChannelIdsByBot = new Map<string, string[]>()
+
   for (const bot of bots) {
+    const visibleChannelIds = await withD1Retry(
+      () => queries.communityAgentInbox.listAccessVisibleChannelIdsForUser(db, bot.id),
+      { route: "community/daemon/resync-wakes:visibility" },
+    )
+    visibleChannelIdsByBot.set(bot.id, visibleChannelIds)
+    if (visibleChannelIds.length === 0) continue
+
     const latest = await withD1Retry(
-      () => queries.communityAgentInbox.getLatestUnreadMessageForAgent(db, bot.id),
+      () =>
+        queries.communityAgentInbox.getLatestUnreadMessageForAgent(db, bot.id, {
+          accessVisibleChannelIds: visibleChannelIds,
+        }),
       { route: "community/daemon/resync-wakes:latest-unread" },
     )
     if (!latest) continue
     const result = await dispatchOneUnreadWake(db, wakeEnv, { messageId: latest.messageId, botUserId: bot.id })
-    if (result.outcome === "attempted") attempted++
+    if (result.outcome === "attempted") {
+      attempted++
+      wokenBotIds.add(bot.id)
+    }
   }
 
-  if (bots.length > 0) {
-    const privateInboxResync = await resyncSystemPrivateInboxForBots(
-      db,
-      ctx.env,
-      ctx.userId,
-      bots.map((bot) => bot.id),
-    )
-    attempted += privateInboxResync.dispatched
+  const privateInboxResync = await resyncSystemPrivateInboxForBots(
+    db,
+    ctx.env,
+    ctx.userId,
+    bots.map((bot) => bot.id),
+  )
+  attempted += privateInboxResync.dispatched
+  for (const botId of privateInboxResync.dispatchedBotIds ?? []) {
+    wokenBotIds.add(botId)
   }
 
-  return NextResponse.json({ attempted })
+  const markedBotIds: string[] = []
+  for (const bot of bots) {
+    if (wokenBotIds.has(bot.id)) continue
+    const visibleChannelIds = visibleChannelIdsByBot.get(bot.id) ?? []
+    if (visibleChannelIds.length === 0) continue
+    const markedCount = await withD1Retry(
+      () => queries.communityMessageMark.countMarksForUser(db, bot.id, { visibleChannelIds }),
+      { route: "community/daemon/resync-wakes:count-marks" },
+    ).catch((err: unknown) => {
+      log.warn("community_resync_wakes_marked_count_failed", {
+        botUserId: bot.id,
+        err: err instanceof Error ? err.message : String(err),
+      })
+      return 0
+    })
+    if (markedCount > 0) {
+      markedBotIds.push(bot.id)
+    }
+  }
+
+  return NextResponse.json({ attempted, markedBotIds })
 })
