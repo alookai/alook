@@ -19,25 +19,25 @@ import { isLocalServiceEnvironment, WS_DO_PORT_DEFAULT } from "@/lib/utils"
 import { websocketUrl } from "@/lib/websocket-url"
 import { MachinePairMessageDiagram } from "./machine-pair-message-diagram"
 
-// Production daemons use their built-in endpoints. Local development appends
-// the browser origin and local ws-do address so the command stays on the dev stack.
+// The published daemon defaults to alook.ai, so every command pins the daemon to
+// the serving origin; local development points the control channel at local ws-do.
 // Only ever called once `pendingTokenId` is set, which happens from a
-// client-only effect — safe to touch `location` in the local branch.
+// client-only effect — safe to touch `location`.
 export function buildPairCommand(machineKey: string, machineId?: string): string {
-  const isLocal = isLocalServiceEnvironment()
   const bin = "npx --yes @alook/daemon@latest daemon"
   const action = machineId
     ? `reconnect --id ${machineId} --machine-key ${machineKey}`
     : `start --machine-key ${machineKey}`
-  const command = `${bin} ${action}`
-  if (!isLocal) return command
   const { serverUrl, wsUrl } = pairEndpoints()
-  return `${command} --server-url ${serverUrl} --ws-url ${wsUrl}`
+  return `${bin} ${action} --server-url ${serverUrl} --ws-url ${wsUrl}`
 }
 
 function pairEndpoints(): { serverUrl: string; wsUrl: string } {
-  const wsUrl = websocketUrl("community-daemon", { local: true, port: WS_DO_PORT_DEFAULT })
-  return { serverUrl: location.origin, wsUrl }
+  const serverUrl = location.origin
+  const wsUrl = isLocalServiceEnvironment()
+    ? websocketUrl("community-daemon", { local: true, port: WS_DO_PORT_DEFAULT })
+    : websocketUrl("community-daemon", { local: false, origin: serverUrl })
+  return { serverUrl, wsUrl }
 }
 
 export type PairMachineSheetMode =

@@ -165,8 +165,8 @@ describe("PairMachineSheet desktop daemon integration", () => {
     expect(command).toContain("npx --yes @alook/daemon@latest daemon start")
     expect(command).toContain("--machine-key cmt_desktop_token")
     expect(command).not.toContain("npm exec --yes --package=@alook/daemon@latest -- alook-daemon")
-    expect(command).not.toContain("--server-url")
-    expect(command).not.toContain("--ws-url")
+    expect(command).toContain(`--server-url ${location.origin}`)
+    expect(command).toContain(`--ws-url ${location.origin.replace("http", "ws")}/api/ws/community-daemon`)
   })
 
   it("uses the short exact-machine reconnect command in terminal and native paths", async () => {
@@ -182,8 +182,8 @@ describe("PairMachineSheet desktop daemon integration", () => {
     const command = (await renderer.findByTestId(tid.machinePairCommand)).textContent ?? ""
     expect(command).toContain("npx --yes @alook/daemon@latest daemon reconnect")
     expect(command).toContain("--id cm_abcdefgh --machine-key cmt_reconnect_token")
-    expect(command).not.toContain("--server-url")
-    expect(command).not.toContain("--ws-url")
+    expect(command).toContain(`--server-url ${location.origin}`)
+    expect(command).toContain(`--ws-url ${location.origin.replace("http", "ws")}/api/ws/community-daemon`)
 
     fireEvent.click(await renderer.findByTestId(tid.machinePairDesktopConnect))
     await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("daemon_pair", {
@@ -361,10 +361,10 @@ describe("PairMachineSheet desktop daemon integration", () => {
 describe("portable pairing commands", () => {
   it.each([false, true])("uses an installable CLI for start and reconnect (local=%s)", (local) => {
     mocks.isLocalServiceEnvironment.mockReturnValue(local)
-    vi.stubGlobal("location", { origin: "http://localhost:3235" })
+    vi.stubGlobal("location", { origin: local ? "http://localhost:3235" : "https://teams.example.dev" })
     const endpoints = local
       ? " --server-url http://localhost:3235 --ws-url ws://localhost:8788/api/ws/community-daemon"
-      : ""
+      : " --server-url https://teams.example.dev --ws-url wss://teams.example.dev/api/ws/community-daemon"
     expect(buildPairCommand("test-key")).toBe(
       `npx --yes @alook/daemon@latest daemon start --machine-key test-key${endpoints}`,
     )
