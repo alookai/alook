@@ -3,8 +3,13 @@
 import { useState, type CSSProperties, type ReactNode } from "react"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
-import type { BotCreationItem, BotCreationPayload, FriendApprovalPayload, NotifLevel } from "@alook/shared"
+import { PRIVATE_EVENT_EMBED_KIND, type BotCreationItem, type BotCreationPayload, type FriendApprovalPayload, type NotifLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
+import { DateDivider } from "@/components/community/dividers"
+import { Message } from "@/components/community/messages/message"
+import { MutedSystemEventFoldRow } from "@/components/community/messages/muted-system-event"
+import { flattenMessageItems, MESSAGE_ROW_VERTICAL_PADDING_PX } from "@/lib/community/message-list-items"
+import type { Msg } from "@/lib/community/models/message"
 import { FriendsPage } from "@/components/community/social/friends-page"
 import { InviteFriendRow } from "@/components/community/social/invite-dialog"
 import { StatusEditor } from "@/components/community/social/status-editor"
@@ -178,13 +183,134 @@ function FriendsSpecimens() {
   )
 }
 
+const DM_PRIVATE_EVENT_MESSAGES: Msg[] = [
+  {
+    id: "dm-pe-1",
+    type: "chat",
+    authorId: "demo-gus",
+    authorName: profile("demo-gus").name,
+    authorAvatar: profile("demo-gus").avatar ?? "",
+    content: "Check Sentry before the product review and ping me if anything looks P0.",
+    createdAt: iso(95),
+  },
+  {
+    id: "dm-pe-2",
+    type: "chat",
+    authorId: "demo-alli",
+    authorName: profile("demo-alli").name,
+    authorAvatar: profile("demo-alli").avatar ?? "",
+    content: "On it. I will watch Sentry and your upcoming calendar triggers quietly.",
+    createdAt: iso(94),
+  },
+  {
+    id: "dm-pe-3",
+    type: "system",
+    systemKind: "private_event",
+    authorId: "demo-alli",
+    content: "Schedule · Morning metrics check ran quietly",
+    createdAt: iso(64),
+    privateEvent: {
+      kind: PRIVATE_EVENT_EMBED_KIND,
+      eventKind: "schedule",
+      source: "Schedule",
+      summary: "Morning metrics check ran quietly",
+    },
+  },
+  {
+    id: "dm-pe-4",
+    type: "system",
+    systemKind: "private_event",
+    authorId: "demo-alli",
+    content: "GitHub · PR #1552 merged into main",
+    createdAt: iso(42),
+    privateEvent: {
+      kind: PRIVATE_EVENT_EMBED_KIND,
+      eventKind: "webhook",
+      source: "GitHub",
+      summary: "PR #1552 merged into main",
+      provider: "github",
+    },
+  },
+  {
+    id: "dm-pe-5",
+    type: "system",
+    systemKind: "private_event",
+    authorId: "demo-alli",
+    content: "Telegram · Ops Alert Bot — Daily backup finished",
+    createdAt: iso(29),
+    privateEvent: {
+      kind: PRIVATE_EVENT_EMBED_KIND,
+      eventKind: "im",
+      source: "Telegram",
+      summary: "Ops Alert Bot — Daily backup finished",
+      provider: "telegram",
+    },
+  },
+  {
+    id: "dm-pe-6",
+    type: "system",
+    systemKind: "private_event",
+    authorId: "demo-alli",
+    content: "Calendar · Product Review starts in 15m",
+    createdAt: iso(15),
+    privateEvent: {
+      kind: PRIVATE_EVENT_EMBED_KIND,
+      eventKind: "calendar",
+      source: "Calendar",
+      summary: "Product Review starts in 15m",
+    },
+  },
+  {
+    id: "dm-pe-7",
+    type: "system",
+    systemKind: "private_event",
+    authorId: "demo-alli",
+    content: "Sentry · TypeError in /api/ws-do (12 events)",
+    createdAt: iso(13),
+    privateEvent: {
+      kind: PRIVATE_EVENT_EMBED_KIND,
+      eventKind: "webhook",
+      source: "Sentry",
+      summary: "TypeError in /api/ws-do (12 events)",
+      provider: "sentry",
+    },
+  },
+  {
+    id: "dm-pe-8",
+    type: "chat",
+    authorId: "demo-alli",
+    authorName: profile("demo-alli").name,
+    authorAvatar: profile("demo-alli").avatar ?? "",
+    content: "Product Review is in 15 minutes. That ws-do TypeError is a reconnect teardown order bug (not P0) — safe to patch after the meeting.",
+    createdAt: iso(12),
+  },
+]
+
 type Shortcut = "friends" | "machines" | "bots" | "privacy" | null
 function DmSpecimens() {
   const [shortcut, setShortcut] = useState<Shortcut>("friends")
   const [activeDm, setActiveDm] = useState<string | null>(null)
   const [notif, setNotif] = useState<NotifLevel>("All Messages")
+  const [expandedPrivateGroups, setExpandedPrivateGroups] = useState<ReadonlySet<string>>(() => new Set())
   const pick = (next: Exclude<Shortcut, null>) => () => { setShortcut(next); setActiveDm(null) }
   const dm = DMS.find((d) => d.id === activeDm) ?? DMS[0]!
+  const togglePrivateGroup = (groupId: string) => {
+    setExpandedPrivateGroups((prev) => {
+      const next = new Set(prev)
+      if (next.has(groupId)) next.delete(groupId)
+      else next.add(groupId)
+      return next
+    })
+  }
+  const privateEventItems = flattenMessageItems(
+    DM_PRIVATE_EVENT_MESSAGES,
+    undefined,
+    false,
+    false,
+    false,
+    "demo-gus",
+    expandedPrivateGroups,
+  )
   return (
     <>
       <Specimen label="DM sidebar" note="Click Friends, Machines, My Bots, Privacy, or a DM">
@@ -202,6 +328,48 @@ function DmSpecimens() {
           <DmHeader dm={dm} notifLevel={notif} onSetNotifLevel={setNotif} />
           <DmHeader dm={DMS.find((d) => d.userId === "demo-shelly") ?? dm} titleAs="div" notifLevel="Nothing" onRetryIdentity={() => {}} />
           <DmHeader dm={dm} titleAs="div" titleState="pending" />
+        </div>
+      </Specimen>
+      <Specimen label="DM private system events" note="Muted spine-aligned events; burst folds in place without click-to-jump">
+        <div data-testid="brand-visual-dm-private-events" className="bg-background px-4 py-3">
+          {privateEventItems.map((item) => {
+            if (item.kind === "divider") {
+              return (
+                <div key={item.key} className="flow-root py-2 *:my-0">
+                  <DateDivider label={item.dateLabel!} />
+                </div>
+              )
+            }
+            if (item.kind === "private_event_fold") {
+              return (
+                <div
+                  key={item.key}
+                  className="flow-root"
+                  style={{ paddingBlock: `${item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px ${item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px` }}
+                >
+                  <MutedSystemEventFoldRow
+                    count={item.count}
+                    firstAt={item.firstAt}
+                    lastAt={item.lastAt}
+                    expanded={item.expanded}
+                    onToggle={() => togglePrivateGroup(item.groupId)}
+                  />
+                </div>
+              )
+            }
+            if (item.kind === "message") {
+              return (
+                <div
+                  key={item.key}
+                  className="flow-root"
+                  style={{ paddingBlock: `${item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px ${item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px` }}
+                >
+                  <Message m={item.m} readOnly />
+                </div>
+              )
+            }
+            return null
+          })}
         </div>
       </Specimen>
     </>

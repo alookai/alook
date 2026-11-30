@@ -68,6 +68,7 @@ export function buildDesktopSystemNotificationCandidate(
   if (!viewerUserId || bump.userId !== viewerUserId) return null
   if (create.channelId !== bump.channelId || create.serverId !== bump.serverId) return null
   if (create.message.authorId === viewerUserId) return null
+  if (create.message.systemKind === "private_event") return null
 
   const target: DesktopSystemNotificationTarget = create.serverId
     ? {

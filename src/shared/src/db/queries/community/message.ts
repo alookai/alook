@@ -20,6 +20,7 @@ import type { Database } from "../../index";
 import { jsonTextSet } from "../_json-set";
 import type { CommunityMessagePosition } from "../../../community-resources";
 import { DECISION_CARD_MESSAGE_TYPE } from "../../../community-decision-card";
+import { PRIVATE_EVENT_MESSAGE_TYPE } from "../../../community-private-event";
 import { attachmentReadableSql } from "./attachment";
 import { MAX_ATTACHMENTS_PER_MESSAGE } from "../../../constants/community";
 import { createLogger } from "../../../logger";
@@ -147,6 +148,7 @@ export type CreateMessageData = {
    * row on `replyToId` as read in the same atomic batch.
    */
   markReplyMentionRead?: boolean;
+  silent?: boolean;
 };
 
 export async function createMessage(
@@ -233,12 +235,17 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
     })
     .returning();
 
+  const silent = data.silent === true || data.type === PRIVATE_EVENT_MESSAGE_TYPE;
   const scopeUpdate = db
     .update(communityChannel)
-    .set({
-      lastMessageAt: now,
-      messageCount: sql`${communityChannel.messageCount} + 1`,
-    })
+    .set(
+      silent
+        ? { messageCount: sql`${communityChannel.messageCount} + 1` }
+        : {
+            lastMessageAt: now,
+            messageCount: sql`${communityChannel.messageCount} + 1`,
+          },
+    )
     .where(eq(communityChannel.id, data.channelId));
 
   type InsertedMessage = Awaited<typeof insertMsg>[number];
@@ -316,6 +323,7 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
                     and(
                       eq(otherMsg.channelId, data.channelId),
                       ne(otherMsg.authorId, data.authorId),
+                      or(isNull(otherMsg.type), ne(otherMsg.type, PRIVATE_EVENT_MESSAGE_TYPE)),
                       ne(otherMsg.id, messageId),
                       ne(otherMsg.id, data.replyToId),
                       or(
@@ -357,6 +365,7 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
                     and(
                       eq(otherMsg.channelId, data.channelId),
                       ne(otherMsg.authorId, data.authorId),
+                      or(isNull(otherMsg.type), ne(otherMsg.type, PRIVATE_EVENT_MESSAGE_TYPE)),
                       ne(otherMsg.id, messageId),
                       ne(otherMsg.id, data.replyToId),
                       gt(otherMsg.seq, sql<number>`COALESCE(${existingReadState.lastReadSeq}, 0)`),
@@ -381,7 +390,7 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
         setWhere: sql`${communityReadState.lastReadSeq} < excluded.last_read_seq`,
       });
   };
-  const authorWatermarkStatements = [buildAuthorWatermark()];
+  const authorWatermarkStatements = silent ? [] : [buildAuthorWatermark()];
   const markReplyMentionStatements = data.markReplyMentionRead && data.replyToId ? [
     db
       .update(communityMention)
@@ -614,7 +623,7 @@ async function hardDeleteMessageAttempt(
       messageCount: sql`${communityChannel.messageCount} - 1`,
       lastMessageAt: sql<
         string | null
-      >`(SELECT MAX(${communityMessage.createdAt}) FROM ${communityMessage} WHERE ${communityMessage.channelId} = ${msg.channelId} AND ${communityMessage.id} != ${messageId})`,
+      >`(SELECT MAX(${communityMessage.createdAt}) FROM ${communityMessage} WHERE ${communityMessage.channelId} = ${msg.channelId} AND ${communityMessage.id} != ${messageId} AND COALESCE(${communityMessage.type}, '') != ${PRIVATE_EVENT_MESSAGE_TYPE})`,
     })
     .where(and(
       eq(communityChannel.id, msg.channelId),
@@ -1073,6 +1082,7 @@ export async function getFirstPeerMessageAfterSeq(
     .where(and(
       eq(communityMessage.channelId, target.channelId),
       ne(communityMessage.authorId, target.viewerId),
+      or(isNull(communityMessage.type), ne(communityMessage.type, PRIVATE_EVENT_MESSAGE_TYPE)),
       gt(communityMessage.seq, target.afterSeq),
       lte(communityMessage.seq, target.throughSeq),
     ))

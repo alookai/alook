@@ -122,10 +122,20 @@ export function useMessageListController({
   const dividerTarget = lookback.initialized ? lookback.target ?? undefined
     : newBoundary !== undefined ? newBoundary.target?.id : newDividerBefore
 
+  const [expandedPrivateEventGroups, setExpandedPrivateEventGroups] = useState<ReadonlySet<string>>(() => new Set())
+  const togglePrivateEventGroup = useCallback((groupId: string) => {
+    setExpandedPrivateEventGroups((prev) => {
+      const next = new Set(prev)
+      if (next.has(groupId)) next.delete(groupId)
+      else next.add(groupId)
+      return next
+    })
+  }, [])
+
   const rawItems = useMemo(
     () => flattenMessageItems(messages, dividerTarget, !!hasMore, !!hasMoreNewer && (!!isFetchingNewer || !!newerLoadError),
-      !!historyStartKnown || !!isFetchingOlder || !!olderLoadError, viewerUserId ?? positionScope?.proof.viewerId),
-    [messages, dividerTarget, hasMore, hasMoreNewer, isFetchingNewer, newerLoadError, historyStartKnown, isFetchingOlder, olderLoadError, viewerUserId, positionScope?.proof.viewerId],
+      !!historyStartKnown || !!isFetchingOlder || !!olderLoadError, viewerUserId ?? positionScope?.proof.viewerId, expandedPrivateEventGroups),
+    [messages, dividerTarget, hasMore, hasMoreNewer, isFetchingNewer, newerLoadError, historyStartKnown, isFetchingOlder, olderLoadError, viewerUserId, positionScope?.proof.viewerId, expandedPrivateEventGroups],
   )
   const [firstGroupingState, setFirstGroupingState] = useState<{
     scopeKey: string
@@ -567,6 +577,7 @@ export function useMessageListController({
     closeShare,
     onEnterSelectId,
     onToggleSelectId,
+    togglePrivateEventGroup,
     scrollRef,
     scrollIndicatorStore,
     tailPaddingEnd,

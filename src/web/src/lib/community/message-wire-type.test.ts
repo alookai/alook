@@ -10,5 +10,9 @@ describe("projectMessageWireType", () => {
       type: "system",
       systemKind: "thread",
     })
+    expect(projectMessageWireType("private_event")).toEqual({
+      type: "system",
+      systemKind: "private_event",
+    })
   })
 })

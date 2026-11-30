@@ -1,6 +1,6 @@
 import { getAlookPageEmbeds } from "../../../community-page";
 
-import { eq, and, inArray, gt, lt, ne, asc, desc, sql } from "drizzle-orm";
+import { eq, and, inArray, isNull, gt, lt, ne, or, asc, desc, sql } from "drizzle-orm";
 import {
   communityMessage,
   communityChannel,
@@ -28,6 +28,7 @@ import {
   parseRawEmbedsArray,
   toDecisionCardAgentPayload,
 } from "../../../community-decision-card";
+import { PRIVATE_EVENT_MESSAGE_TYPE } from "../../../community-private-event";
 import { formatHandle } from "../../../lib/discriminator";
 import { listVisibleChannelIdsForUser } from "./channel";
 import { listDmChannelIdsForUser } from "./dm";
@@ -593,6 +594,7 @@ export async function listUnreadMessagesForAgent(
         and(
           inArray(communityChannel.id, jsonTextSet(db, ids)),
           ne(communityMessage.authorId, botUserId),
+          or(isNull(communityMessage.type), ne(communityMessage.type, PRIVATE_EVENT_MESSAGE_TYPE)),
           sql`${communityMessage.seq} > COALESCE(${communityReadState.lastReadSeq}, 0)`,
           channelJoinBaselineGuard,
           ...(mentionsOnly ? [hasAttentionSql(botUserId, communityMessage.id)] : []),
@@ -671,6 +673,7 @@ export async function hasDeliverableUnreadForAgentScope(
       and(
         eq(communityMessage.channelId, channelId),
         ne(communityMessage.authorId, botUserId),
+        or(isNull(communityMessage.type), ne(communityMessage.type, PRIVATE_EVENT_MESSAGE_TYPE)),
         gt(communityMessage.seq, seen),
         channelJoinBaselineGuard,
         ...(level === "mentions" ? [hasAttentionSql(botUserId, communityMessage.id)] : []),
@@ -739,6 +742,7 @@ export async function getInboxSnapshotForAgent(
         and(
           inArray(communityChannel.id, jsonTextSet(db, ids)),
           ne(communityMessage.authorId, botUserId),
+          or(isNull(communityMessage.type), ne(communityMessage.type, PRIVATE_EVENT_MESSAGE_TYPE)),
           sql`${communityMessage.seq} > COALESCE(${communityReadState.lastReadSeq}, 0)`,
           channelJoinBaselineGuard,
           ...(mentionsOnly ? [hasAttentionSql(botUserId, communityMessage.id)] : []),
@@ -880,6 +884,7 @@ export async function getLatestUnreadMessageForAgent(
         and(
           inArray(communityChannel.id, jsonTextSet(db, ids)),
           ne(communityMessage.authorId, botUserId),
+          or(isNull(communityMessage.type), ne(communityMessage.type, PRIVATE_EVENT_MESSAGE_TYPE)),
           sql`${communityMessage.seq} > COALESCE(${communityReadState.lastReadSeq}, 0)`,
           channelJoinBaselineGuard,
           ...(mentionsOnly ? [hasAttentionSql(botUserId, communityMessage.id)] : []),

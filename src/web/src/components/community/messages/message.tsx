@@ -23,6 +23,7 @@ import {
 } from "./message-overlay-host"
 import { MessageEmbedList } from "./message-embed-list"
 import { MessageReactions } from "./message-reactions"
+import { MutedSystemEventRow } from "./muted-system-event"
 import { useMessageReactionMotion } from "./message-update-motion"
 import { useMobileAvatarMention } from "./use-mobile-avatar-mention"
 import { useMessageInteractions } from "./use-message-interactions"
@@ -529,6 +530,9 @@ function MessageImpl(props: MessageProps) {
   const overlayHost = useMessageOverlayHost()
 
   if (props.m.type === "system") {
+    if (props.m.systemKind === "private_event") {
+      return <MutedSystemEventRow m={props.m} avatarSize={props.avatarSize} />
+    }
     const Icon = props.m.systemKind === "thread" ? MessagesSquare : UserPlus
     return (
       <div className="flex items-center gap-2 px-2 text-sm text-muted-foreground">

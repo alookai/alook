@@ -255,6 +255,23 @@ describe("projectPostedMessage", () => {
     expect(pageOnly.embeds).toEqual([])
   })
 
+  it("extracts alook_private_event embeds onto privateEvent without duplicating them in generic embeds", () => {
+    const privateEventEmbed = {
+      kind: "alook_private_event",
+      eventKind: "calendar",
+      source: "Calendar",
+      summary: "Product Review starts in 15m",
+    }
+    const presented = presentCanonicalMessage(wire({
+      type: "system",
+      systemKind: "private_event",
+      content: "Calendar · Product Review starts in 15m",
+      embeds: [privateEventEmbed],
+    }))
+    expect(presented.privateEvent).toEqual(privateEventEmbed)
+    expect(presented.embeds).toEqual([])
+  })
+
   it("reuses memoized presented messages for unchanged canonical rows", () => {
     const row = wire({
       id: "m-memo",

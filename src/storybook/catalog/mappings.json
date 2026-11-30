@@ -2530,6 +2530,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/messages/muted-system-event.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-message--private-system-event",
+        "region": "Muted private system event row and in-place burst fold toggle"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/components/community/messages/pdf-preview.tsx": {
     "kind": "composition",
     "examples": [

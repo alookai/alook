@@ -8,6 +8,7 @@ import {
   withD1Retry,
   WS_EVENTS,
   type BotAuditWakeBroadcastEvent,
+  type CommunityMessageCreate,
   type HostCommand,
   type StoredScheduleRun,
 } from "@alook/shared"
@@ -85,6 +86,24 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
     }
   }
 
+  private async broadcastDmPrivateEvent(
+    ownerUserId: string,
+    event: CommunityMessageCreate,
+  ): Promise<void> {
+    try {
+      const doId = this.env.WS_DO.idFromName("user:" + ownerUserId)
+      const stub = this.env.WS_DO.get(doId)
+      await stub.fetch(createInternalBrowserBroadcastRequest(ownerUserId, event))
+    } catch (err) {
+      log.warn("private_inbox_dm_event_broadcast_failed", {
+        ownerUserId,
+        channelId: event.channelId,
+        messageId: event.message.id,
+        err: String(err),
+      })
+    }
+  }
+
   private async pushAgentEventToMachine(
     machineId: string,
     command: Extract<HostCommand, { type: "agent:event" }>,
@@ -156,6 +175,8 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
           notifyScheduleChange: (ownerId, eventId, reason) =>
             this.notifyOwnerChanged(ownerId, eventId, reason),
           broadcastBotAuditEvent: (auditEvent) => this.broadcastBotAuditEvent(auditEvent),
+          broadcastDmPrivateEvent: (ownerId, dmEvent) =>
+            this.broadcastDmPrivateEvent(ownerId, dmEvent),
         },
       )
       if (result.outcome === "dispatched") return "dispatched"
@@ -263,6 +284,8 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
         notifyScheduleChange: (ownerId, eventId, reason) =>
           this.notifyOwnerChanged(ownerId, eventId, reason),
         broadcastBotAuditEvent: (auditEvent) => this.broadcastBotAuditEvent(auditEvent),
+        broadcastDmPrivateEvent: (ownerId, dmEvent) =>
+          this.broadcastDmPrivateEvent(ownerId, dmEvent),
       },
     )
 

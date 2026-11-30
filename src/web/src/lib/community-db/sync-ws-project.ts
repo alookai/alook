@@ -66,7 +66,7 @@ export function projectCommunityWsEventToDb(
         void writeCanonicalProfilePatches(registry, graph.profiles.map(profile => communityUserProfilePatch(profile.id, profile)), true)
         ingestMessages(registry, event.channelId, graph.messages, graph.profiles)
       })
-      if (event.message.createdAt) {
+      if (event.message.createdAt && event.message.systemKind !== "private_event") {
         patchRows(
           registry,
           "channels",

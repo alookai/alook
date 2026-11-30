@@ -383,4 +383,50 @@ describe("stabilizeFirstRowGrouping", () => {
     expect(confirmedRows[1]?.m.grouped).toBe(true)
     expect(confirmedStart.firstMessageGrouping).toEqual({ key: "msg:id:m1", grouped: false })
   })
+
+  it("uses compact spacing for consecutive private events, folds runs >= 4, and excludes them from computeBelowCount", () => {
+    const events = [1, 2, 3, 4, 5].map((n) =>
+      msg({
+        id: `pe-${n}`,
+        type: "system",
+        systemKind: "private_event",
+        authorId: "bot-1",
+        createdAt: `2026-01-01T10:0${n}:00.000Z`,
+      }),
+    )
+    const messages = [
+      msg({ id: "c1", createdAt: "2026-01-01T10:00:00.000Z" }),
+      ...events,
+      msg({ id: "c2", createdAt: "2026-01-01T10:10:00.000Z" }),
+    ]
+
+    const collapsed = flattenMessageItems(messages, undefined)
+    const fold = collapsed.find((item) => item.kind === "private_event_fold")
+    expect(fold).toMatchObject({
+      kind: "private_event_fold",
+      groupId: "pe-1",
+      count: 3,
+      expanded: false,
+    })
+    const visibleIds = collapsed.filter((item) => item.kind === "message").map((item) => item.m.id)
+    expect(visibleIds).toEqual(["c1", "pe-4", "pe-5", "c2"])
+    const pe4 = collapsed.find((item) => item.kind === "message" && item.m.id === "pe-4")
+    const pe5 = collapsed.find((item) => item.kind === "message" && item.m.id === "pe-5")
+    expect(pe4?.kind === "message" && pe4.paddingTop).toBe(2)
+    expect(pe4?.kind === "message" && pe4.paddingBottom).toBe(2)
+    expect(pe5?.kind === "message" && pe5.paddingTop).toBe(2)
+
+    const c1Idx = collapsed.findIndex((item) => item.kind === "message" && item.m.id === "c1")
+    expect(computeBelowCount(collapsed, c1Idx)).toBe(1)
+
+    const expanded = flattenMessageItems(messages, undefined, false, false, true, undefined, new Set(["pe-1"]))
+    expect(expanded.find((item) => item.kind === "private_event_fold")).toMatchObject({
+      groupId: "pe-1",
+      count: 3,
+      expanded: true,
+    })
+    expect(expanded.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual([
+      "c1", "pe-1", "pe-2", "pe-3", "pe-4", "pe-5", "c2",
+    ])
+  })
 })
