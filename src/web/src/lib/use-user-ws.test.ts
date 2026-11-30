@@ -1424,8 +1424,7 @@ describe("useUserWs", () => {
     mockWindow.dispatch("online")
     const [{ nonce }] = connectionPings(first)
 
-    await vi.advanceTimersByTimeAsync(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
-    await vi.advanceTimersByTimeAsync(1_000)
+    await vi.advanceTimersByTimeAsync(mod.WS_FOREGROUND_VALIDATION_TIMEOUT_MS)
     await flushPromises()
     expect(first.closed).toBe(true)
     expect(onReconnect).not.toHaveBeenCalled()
@@ -1439,7 +1438,7 @@ describe("useUserWs", () => {
 
     expect(onReconnect).toHaveBeenCalledOnce()
     expect(onReconnect).toHaveBeenCalledWith({
-      reconnectDurationMs: 2_000 + mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS,
+      reconnectDurationMs: 1_000 + mod.WS_FOREGROUND_VALIDATION_TIMEOUT_MS,
     })
   })
 
@@ -1577,7 +1576,7 @@ describe("useUserWs", () => {
       interval.mockClear()
       ws.simulateMessage({ type: "auth.ok", communityContract: BUSINESS_SCHEMA_VERSION })
       expect(interval.mock.calls.filter(([, delay]) => delay === 25_000 || delay === 5_000)).toHaveLength(0)
-      await vi.advanceTimersByTimeAsync(60_000)
+      await vi.advanceTimersByTimeAsync(30_000)
       expect(ws.sent).not.toContain("ping")
       expect(ws.closed).toBe(false)
       mockDocument.visibilityState = "visible"
@@ -1620,8 +1619,11 @@ describe("useUserWs", () => {
     mockDocument.dispatch("visibilitychange")
     mockWindow.dispatch("pageshow")
     mockWindow.dispatch("online")
-    expect(connectionPings(ws)).toHaveLength(1)
-    expect(onConnectionStateChange).not.toHaveBeenLastCalledWith("reconnecting")
+    await flushPromises()
+    expect(connectionPings(ws)).toEqual([])
+    expect(ws.closed).toBe(true)
+    expect(MockWebSocket.instances).toHaveLength(2)
+    expect(onConnectionStateChange).toHaveBeenLastCalledWith("reconnecting")
   })
 
   it("does not recover for initial pageshow or element focus", async () => {
@@ -1815,8 +1817,7 @@ describe("useUserWs", () => {
     mockWindow.dispatch("online")
     expect(connectionPings(first)).toEqual([{ type: "connection.ping", nonce }])
 
-    await vi.advanceTimersByTimeAsync(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
-    await vi.advanceTimersByTimeAsync(1_000)
+    await vi.advanceTimersByTimeAsync(mod.WS_FOREGROUND_VALIDATION_TIMEOUT_MS)
     await flushPromises()
 
     expect(first.closed).toBe(true)
@@ -2115,7 +2116,7 @@ describe("useUserWs", () => {
     dispatchHiddenToVisible()
     const [{ nonce }] = connectionPings(ws)
     const timeout = timerSpy.mock.calls.find(([, delay]) =>
-      delay === mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)?.[0]
+      delay === mod.WS_FOREGROUND_VALIDATION_TIMEOUT_MS)?.[0]
     expect(timeout).toBeTypeOf("function")
 
     ws.simulateMessage({ type: "connection.pong", nonce })
@@ -2197,13 +2198,12 @@ describe("useUserWs", () => {
     first.simulateMessage({ type: "connection.pong", nonce: "previous_nonce" })
     first.simulateMessage({ type: "connection.pong", nonce: `${nonce}_wrong` })
 
-    await vi.advanceTimersByTimeAsync(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS - 1)
+    await vi.advanceTimersByTimeAsync(mod.WS_FOREGROUND_VALIDATION_TIMEOUT_MS - 1)
     expect(onDisconnect).not.toHaveBeenCalled()
     expect(onConnectionStateChange).not.toHaveBeenCalledWith("reconnecting")
     expect(first.closed).toBe(false)
 
     await vi.advanceTimersByTimeAsync(1)
-    await vi.advanceTimersByTimeAsync(1_000)
     mockWindow.dispatch("pageshow")
     await flushPromises()
 
@@ -2245,7 +2245,7 @@ describe("useUserWs", () => {
     expect(secondNonce).not.toBe(firstNonce)
 
     ws.simulateMessage({ type: "connection.pong", nonce: firstNonce })
-    await vi.advanceTimersByTimeAsync(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS - 1)
+    await vi.advanceTimersByTimeAsync(mod.WS_FOREGROUND_VALIDATION_TIMEOUT_MS - 1)
     expect(onDisconnect).not.toHaveBeenCalled()
 
     ws.simulateMessage({ type: "connection.pong", nonce: secondNonce })
@@ -2291,7 +2291,7 @@ describe("useUserWs", () => {
     dispatchHiddenToVisible()
     const [{ nonce }] = connectionPings(ws)
 
-    vi.setSystemTime(Date.now() + mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
+    vi.setSystemTime(Date.now() + mod.WS_FOREGROUND_VALIDATION_TIMEOUT_MS)
     ws.simulateMessage({ type: "connection.pong", nonce })
     await vi.runOnlyPendingTimersAsync()
 
@@ -2312,8 +2312,7 @@ describe("useUserWs", () => {
     dispatchHiddenToVisible()
     const [{ nonce }] = connectionPings(ws)
 
-    await vi.advanceTimersByTimeAsync(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
-    await vi.advanceTimersByTimeAsync(1_000)
+    await vi.advanceTimersByTimeAsync(mod.WS_FOREGROUND_VALIDATION_TIMEOUT_MS)
     await flushPromises()
     expect(ws.closed).toBe(true)
     expect(MockWebSocket.instances).toHaveLength(2)
@@ -2341,7 +2340,7 @@ describe("useUserWs", () => {
     expect(connectionPings(ws)).toHaveLength(1)
 
     mockNavigator.onLine = false
-    await vi.advanceTimersByTimeAsync(mod.WS_CONNECTION_VALIDATION_TIMEOUT_MS)
+    await vi.advanceTimersByTimeAsync(mod.WS_FOREGROUND_VALIDATION_TIMEOUT_MS)
 
     expect(ws.closed).toBe(true)
     expect(onConnectionStateChange).toHaveBeenLastCalledWith("reconnecting")
@@ -3002,6 +3001,121 @@ describe("useUserWs", () => {
     expect(MockWebSocket.instances).toHaveLength(beforeAdvance)
     for (const effect of effectMemo.values()) effect.cleanup?.()
     expect(invoke).toHaveBeenLastCalledWith("window_lifecycle_unlisten", { registrationId: 5 })
+  })
+
+  it("skips connection.ping and reconnects immediately with zero backoff after long visibility suspend", async () => {
+    setupTokenFetch()
+    const onDisconnect = vi.fn()
+    const onReconnect = vi.fn()
+    const onForeground = vi.fn()
+    const mod = await mountHook(vi.fn(), {
+      onDisconnect,
+      onReconnect,
+      onForeground,
+    })
+    const first = MockWebSocket.instances[0]!
+    first.simulateOpen()
+    first.simulateMessage({ type: "auth.ok", communityContract: BUSINESS_SCHEMA_VERSION })
+
+    mockDocument.visibilityState = "hidden"
+    mockDocument.dispatch("visibilitychange")
+    await vi.advanceTimersByTimeAsync(mod.WS_LONG_SUSPEND_RECONNECT_MS)
+
+    mockDocument.visibilityState = "visible"
+    mockDocument.dispatch("visibilitychange")
+    await flushPromises()
+
+    expect(onForeground).toHaveBeenCalledOnce()
+    expect(connectionPings(first)).toEqual([])
+    expect(first.closed).toBe(true)
+    expect(onDisconnect).toHaveBeenCalledOnce()
+    expect(MockWebSocket.instances).toHaveLength(2)
+
+    const replacement = MockWebSocket.instances[1]!
+    replacement.simulateOpen()
+    replacement.simulateMessage({ type: "auth.ok", communityContract: BUSINESS_SCHEMA_VERSION })
+    expect(onReconnect).toHaveBeenCalledOnce()
+  })
+
+  it("skips connection.ping and reconnects immediately after long native suspend", async () => {
+    const channels: Array<{ onmessage: (payload?: unknown) => void }> = []
+    class Channel {
+      onmessage: (payload?: unknown) => void = () => undefined
+      constructor() { channels.push(this) }
+    }
+    const invoke = vi.fn(async (command: string) => (
+      command === "window_lifecycle_listen" ? { registrationId: 9, suspended: false } : undefined
+    ))
+    Object.assign(mockWindow, {
+      __TAURI__: { core: { Channel, invoke } },
+      __ALOOK_NATIVE_RUNTIME__: { formFactor: "mobile" },
+    })
+    setupTokenFetch()
+    const onForeground = vi.fn()
+    const mod = await mountHook(vi.fn(), { onForeground })
+    const first = MockWebSocket.instances[0]!
+    first.simulateOpen()
+    first.simulateMessage({ type: "auth.ok", communityContract: BUSINESS_SCHEMA_VERSION })
+
+    channels[0]!.onmessage("suspended")
+    await vi.advanceTimersByTimeAsync(mod.WS_LONG_SUSPEND_RECONNECT_MS)
+    channels[0]!.onmessage("resumed")
+    await flushPromises()
+
+    expect(onForeground).toHaveBeenCalledOnce()
+    expect(connectionPings(first)).toEqual([])
+    expect(first.closed).toBe(true)
+    expect(MockWebSocket.instances).toHaveLength(2)
+  })
+
+  it("skips connection.ping and reconnects immediately when sentinel observes a long sleep gap", async () => {
+    setupTokenFetch()
+    const intervalSpy = vi.spyOn(globalThis, "setInterval")
+    const mod = await mountHook(vi.fn())
+    const first = MockWebSocket.instances[0]!
+    first.simulateOpen()
+    first.simulateMessage({ type: "auth.ok", communityContract: BUSINESS_SCHEMA_VERSION })
+
+    const sentinelTick = intervalSpy.mock.calls.find(([, delay]) =>
+      delay === mod.WS_FOREGROUND_SENTINEL_INTERVAL_MS)?.[0]
+    expect(sentinelTick).toBeTypeOf("function")
+    vi.setSystemTime(Date.now() + mod.WS_LONG_SUSPEND_RECONNECT_MS)
+    ;(sentinelTick as () => void)()
+    await flushPromises()
+
+    expect(connectionPings(first)).toEqual([])
+    expect(first.closed).toBe(true)
+    expect(MockWebSocket.instances).toHaveLength(2)
+    intervalSpy.mockRestore()
+  })
+
+  it("uses short foreground validation timeout and reconnects with zero backoff on short-suspend zombie socket", async () => {
+    setupTokenFetch()
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.99)
+    const mod = await mountHook(vi.fn())
+    const first = MockWebSocket.instances[0]!
+    first.simulateOpen()
+    first.simulateMessage({ type: "auth.ok", communityContract: BUSINESS_SCHEMA_VERSION })
+
+    mockDocument.visibilityState = "hidden"
+    mockDocument.dispatch("visibilitychange")
+    await vi.advanceTimersByTimeAsync(mod.WS_LONG_SUSPEND_RECONNECT_MS - 1_000)
+    mockDocument.visibilityState = "visible"
+    mockDocument.dispatch("visibilitychange")
+
+    expect(connectionPings(first)).toHaveLength(1)
+    expect(first.closed).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(mod.WS_FOREGROUND_VALIDATION_TIMEOUT_MS - 1)
+    expect(first.closed).toBe(false)
+    expect(MockWebSocket.instances).toHaveLength(1)
+
+    await vi.advanceTimersByTimeAsync(1)
+    await flushPromises()
+    expect(first.closed).toBe(true)
+    expect(MockWebSocket.instances).toHaveLength(2)
+    expect(mockFetch).toHaveBeenCalledTimes(2)
+    randomSpy.mockRestore()
   })
 
 })

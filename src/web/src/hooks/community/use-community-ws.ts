@@ -15,6 +15,8 @@ import {
 } from "@/lib/use-user-ws"
 
 import {
+  noteCommunityWsDisconnect,
+  reconcileCommunityForeground,
   reconcileCommunityWsReconnect,
   reconcileFocusedCommunityMessages,
 } from "@/hooks/community/community-ws/reconnect"
@@ -320,8 +322,9 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
   const handleDisconnect = useCallback(() => {
     authenticatedRef.current = false
     lastSentFocusKeyRef.current = null
+    noteCommunityWsDisconnect(queryClient)
     runtime.ws.actions.markAccessDisconnected()
-  }, [runtime.ws.actions])
+  }, [queryClient, runtime.ws.actions])
 
   const handleReconnect = useCallback(async ({ reconnectDurationMs }: { reconnectDurationMs: number }) => {
     if (activeViewRef.current !== viewToken || !runtime.lifecycle.get().active) return
@@ -349,6 +352,12 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
     return reconcileFocusedCommunityMessages(queryClient, undefined, initialMode)
   }, [queryClient, runtime.ws, runtime.lifecycle, viewerUserId, viewToken])
   const reconcileInitialMessages = useCallback(() => reconcileActiveMessages("newest"), [reconcileActiveMessages])
+  const reconcileForeground = useCallback(() => {
+    if (activeViewRef.current !== viewToken || !runtime.lifecycle.get().active
+      || viewerUserIdRef.current !== viewerUserId
+      || (viewerUserId !== null && runtime.ws.get().profileViewerId !== viewerUserId)) return
+    return reconcileCommunityForeground(queryClient)
+  }, [queryClient, runtime.ws, runtime.lifecycle, viewerUserId, viewToken])
   const { send, reconnectNow } = useUserWs(handleMessage, {
     viewerUserId: onlineAccount ? viewerUserId : null,
     communityContract: options?.communityContract,
@@ -356,7 +365,7 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
     onDisconnect: handleDisconnect,
     onAuthenticated: handleAuthenticated,
     onInitialAuthenticated: reconcileInitialMessages,
-    onForeground: reconcileActiveMessages,
+    onForeground: reconcileForeground,
     onConnectionStateChange: handleConnectionStateChange,
   })
   useLayoutEffect(() => {
