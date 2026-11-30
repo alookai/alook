@@ -266,6 +266,10 @@ export class OwnerScheduleDurableObject extends DurableObject<Env> {
       },
     )
 
-    return Response.json(result)
+    return Response.json({
+      attempted: result.attempted,
+      dispatched: result.dispatched,
+      blocked: result.blocked,
+    })
   }
 }
