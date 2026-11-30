@@ -14,9 +14,8 @@ import { selectHtmlPreviews } from "@/lib/community/html-preview-markdown"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { ScheduleActorAvatar } from "./schedule-actor"
-import { formatTimeRange } from "./schedule-date"
+import { formatOccurrenceTime, resolveOccurrenceAck } from "./schedule-date"
 import {
-  resolveOccurrenceAck,
   ScheduleBotDot,
   ScheduleRecurrenceBadge,
   ScheduleRunStatusBadge,
@@ -229,7 +228,7 @@ export function ScheduleDetailSheet({
     && !(occurrenceAck?.isFromThisOccurrence && occurrenceAck.ackResult),
   )
   const scheduleSummary = event && occurrence
-    ? `${formatDateOnly(occurrence.startAt)} · ${formatTimeRange(occurrence.startAt, occurrence.endAt)}${event.timeZone ? ` · ${event.timeZone}` : ""}`
+    ? `${formatDateOnly(occurrence.startAt)} · ${formatOccurrenceTime(occurrence)}${event.timeZone ? ` · ${event.timeZone}` : ""}`
     : undefined
 
   return (

@@ -109,7 +109,6 @@ function presentScheduleEventForAgent(event: ScheduleEvent) {
     description: event.description,
     createdBy: event.createdBy.handle,
     startAt: toLocalISO(event.startAt),
-    durationMinutes: event.durationMinutes,
     timeZone: event.timeZone,
     recurrence: event.recurrence
       ? {
@@ -145,7 +144,6 @@ function presentOccurrenceForAgent(occ: ScheduleOccurrence) {
   return {
     eventId: occ.eventId,
     startAt: toLocalISO(occ.startAt),
-    endAt: toLocalISO(occ.endAt),
     runStatus: occ.runStatus,
     ...(occ.ackedAt ? { ackedAt: toLocalISO(occ.ackedAt) } : {}),
     ...(occ.ackResult ? { ackResult: occ.ackResult } : {}),
@@ -203,7 +201,6 @@ export function registerScheduleCommands(
     .requiredOption("--message <ref>", "full message ref bound for reply context (e.g. /Server#1234/chan#42)")
     .option("--description <text>", "instructions/context for the scheduled execution")
     .option("--tz <iana>", "IANA timezone (defaults to local machine timezone)")
-    .option("--duration <minutes>", "event duration in minutes (5-1440, default 30)")
     .option("--repeat <freq>", "recurrence frequency: hourly, daily, weekly, monthly")
     .option("--interval <n>", "recurrence interval (default 1)")
     .option("--weekdays <days>", "comma-separated weekdays for weekly repeat (0-6 or sun..sat)")
@@ -218,7 +215,6 @@ export function registerScheduleCommands(
         message: string;
         description?: string;
         tz?: string;
-        duration?: string;
         repeat?: string;
         interval?: string;
         weekdays?: string;
@@ -234,7 +230,6 @@ export function registerScheduleCommands(
         title: opts.title,
         ...(opts.description !== undefined ? { description: opts.description } : {}),
         startAt: parseIsoOption(opts.at, "--at"),
-        ...(opts.duration !== undefined ? { durationMinutes: parsePositiveIntOption(opts.duration, "--duration") } : {}),
         timeZone,
         ...(recurrence !== undefined ? { recurrence } : {}),
         sourceMessageRef: opts.message,
@@ -251,7 +246,6 @@ export function registerScheduleCommands(
     .option("--description <text>", "new instructions/context")
     .option("--at <iso>", "new start time (ISO-8601)")
     .option("--tz <iana>", "new IANA timezone")
-    .option("--duration <minutes>", "new duration in minutes (5-1440)")
     .option("--repeat <freq>", "hourly, daily, weekly, monthly, or none to clear recurrence")
     .option("--interval <n>", "recurrence interval")
     .option("--weekdays <days>", "comma-separated weekdays for weekly repeat (0-6 or sun..sat)")
@@ -267,7 +261,6 @@ export function registerScheduleCommands(
         description?: string;
         at?: string;
         tz?: string;
-        duration?: string;
         repeat?: string;
         interval?: string;
         weekdays?: string;
@@ -297,7 +290,6 @@ export function registerScheduleCommands(
         ...(opts.description !== undefined ? { description: opts.description } : {}),
         ...(opts.at !== undefined ? { startAt: parseIsoOption(opts.at, "--at") } : {}),
         ...(opts.tz !== undefined ? { timeZone: opts.tz.trim() } : {}),
-        ...(opts.duration !== undefined ? { durationMinutes: parsePositiveIntOption(opts.duration, "--duration") } : {}),
         ...(recurrence !== undefined ? { recurrence } : {}),
         ...(opts.message !== undefined ? { sourceMessageRef: opts.message } : {}),
         ...(ackResult !== undefined ? { ack: true as const, ackResult } : {}),

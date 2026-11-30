@@ -23,11 +23,12 @@ import {
   formatLocalTimeZoneFull,
   formatLocalTimeZoneShort,
   formatMobileDayHeading,
-  formatTimeRange,
+  formatOccurrenceTime,
   formatWeekdayShort,
   isSameLocalDay,
   layoutDayOccurrences,
   localDayKey,
+  resolveOccurrenceAck,
   WEEK_HOUR_HEIGHT_PX,
   WEEK_HOURS,
 } from "./schedule-date"
@@ -40,7 +41,6 @@ import {
 } from "./schedule-mobile-swipe"
 import { ScheduleAgendaInlineSkeleton, ScheduleWeekInlineSkeleton } from "./schedule-skeleton"
 import {
-  resolveOccurrenceAck,
   ScheduleBotDot,
   ScheduleRecurrenceBadge,
   ScheduleRunStatusBadge,
@@ -136,7 +136,7 @@ function MobileDayPane({
             <div className="flex items-center justify-between gap-2">
               <span className="flex items-center gap-2 font-mono text-xs font-medium tabular-nums text-muted-foreground">
                 <ScheduleBotDot actorId={event.creator.id} />
-                <span>{formatTimeRange(occurrence.startAt, occurrence.endAt)}</span>
+                <span>{formatOccurrenceTime(occurrence)}</span>
               </span>
               <div className="flex flex-wrap items-center justify-end gap-1.5">
                 <ScheduleRecurrenceBadge recurrence={event.recurrence} compact />
@@ -717,11 +717,10 @@ export function ScheduleWeekView({
                         const widthPct = 100 / block.columnCount
                         const leftPct = block.column * widthPct
                         const singleLine = block.heightPx < 44
-                        const showAckPreview = Boolean(ack.ackResult) && block.heightPx >= 56
-                        const compactAck = showAckPreview && block.heightPx < 84
-                        const showCreator = showAckPreview ? block.heightPx >= 84 : block.heightPx >= 56
+                        const showCreator = block.heightPx >= 56
+                        const showAckPreview = Boolean(ack.ackResult) && block.heightPx >= 84
                         const multiLineAck = block.heightPx >= 108
-                        const timeLabel = formatTimeRange(item.startAt, item.endAt)
+                        const timeLabel = formatOccurrenceTime(item)
                         const blockTitle = ack.ackResult
                           ? `${event.title} (${timeLabel}) — ${ack.ackResult}`
                           : `${event.title} (${timeLabel})`
@@ -785,9 +784,8 @@ export function ScheduleWeekView({
                                   <p
                                     data-schedule-ack-result="block"
                                     className={cn(
-                                      "pl-3 text-xs text-muted-foreground",
-                                      compactAck ? "mt-auto truncate leading-none" : "pt-0.5 leading-snug",
-                                      !compactAck && (multiLineAck ? "line-clamp-2" : "truncate"),
+                                      "pl-3 pt-0.5 text-xs leading-snug text-muted-foreground",
+                                      multiLineAck ? "line-clamp-2" : "truncate",
                                     )}
                                   >
                                     {ack.ackResult}

@@ -9,12 +9,12 @@ import { cn } from "@/lib/utils"
 import { ScheduleActorAvatar } from "./schedule-actor"
 import {
   formatAgendaDayLabel,
-  formatTimeRange,
+  formatOccurrenceTime,
   groupOccurrencesByDay,
+  resolveOccurrenceAck,
 } from "./schedule-date"
 import { ScheduleAgendaInlineSkeleton } from "./schedule-skeleton"
 import {
-  resolveOccurrenceAck,
   ScheduleBotDot,
   ScheduleRecurrenceBadge,
   ScheduleRunStatusBadge,
@@ -132,7 +132,7 @@ export function ScheduleAgendaView({
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="flex items-center gap-2 font-mono text-xs font-medium tabular-nums text-muted-foreground">
                               <ScheduleBotDot actorId={event.creator.id} />
-                              <span>{formatTimeRange(occurrence.startAt, occurrence.endAt)}</span>
+                              <span>{formatOccurrenceTime(occurrence)}</span>
                             </span>
                             <div className="flex flex-wrap items-center gap-1.5">
                               <ScheduleRecurrenceBadge recurrence={event.recurrence} />

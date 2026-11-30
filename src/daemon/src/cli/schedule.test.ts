@@ -120,6 +120,8 @@ describe("schedule CLI & proxy route policy", () => {
     const rawListed = JSON.stringify(listed);
     expect(rawListed).not.toContain("u_bot_internal_1");
     expect(rawListed).not.toContain("msg_internal_99");
+    expect(rawListed).not.toContain("durationMinutes");
+    expect(rawListed).not.toContain("\"endAt\"");
     expect(listed.success.creators).toEqual(["@Elwira#8700"]);
 
     const created = await runCli([
@@ -133,10 +135,22 @@ describe("schedule CLI & proxy route policy", () => {
       "--weekdays", "mon,wed,fri",
     ]);
     expect(JSON.stringify(created)).not.toContain("msg_internal_99");
+    expect(JSON.stringify(created)).not.toContain("durationMinutes");
     expect((created.success.event as { id: string; createdBy: string }).createdBy).toBe("@Elwira#8700");
+
+    await expect(runCli([
+      "schedule",
+      "create",
+      "--title", "With duration",
+      "--at", "2026-11-26T09:00:00+08:00",
+      "--message", "/Alook#5620/gus-infra#1801",
+      "--duration", "45",
+    ])).rejects.toThrow(/unknown option/i);
 
     const updated = await runCli(["schedule", "update", "sch_test_1", "--title", "Weekly retro v2"]);
     expect((updated.success.event as { title: string }).title).toBe("Weekly retro v2");
+
+    await expect(runCli(["schedule", "update", "sch_test_1", "--duration", "45"])).rejects.toThrow(/unknown option/i);
 
     const acked = await runCli(["schedule", "update", "sch_test_1", "--ack", "Sent retro summary to #1801"]);
     const ackedExec = (acked.success.event as { lastExecution: { status: string; ackedAt?: string; ackResult?: string } }).lastExecution;

@@ -250,16 +250,128 @@ describe("ScheduleWorkspace", () => {
     expect(distinctHues.size).toBeGreaterThanOrEqual(2)
 
     const sch1Rows = view.getAllByTestId(tid.scheduleEvent("sch_1"))
+    expect(sch1Rows[0]).toHaveTextContent("09:30 – 09:34")
+    expect(sch1Rows[1]).toHaveTextContent("09:30")
+    expect(sch1Rows[1]).not.toHaveTextContent("09:30 – 10:00")
     await user.click(sch1Rows[0]!)
     const sheet = view.getByTestId(tid.scheduleDetailSheet)
+    expect(sheet).toHaveTextContent("09:30 – 09:34")
     const sheetResult = sheet.querySelector('[data-schedule-ack-result="sheet"]')
     expect(sheetResult).toHaveTextContent(ackResult)
     expect(view.getByText(/Acknowledged by bot/i)).toBeInTheDocument()
 
     await user.click(sch1Rows[1]!)
     const nextSheet = view.getByTestId(tid.scheduleDetailSheet)
+    expect(nextSheet).toHaveTextContent("09:30")
+    expect(nextSheet).not.toHaveTextContent("09:30 – 10:00")
     expect(nextSheet.querySelector('[data-schedule-ack-result="sheet"]')).toBeNull()
     expect(nextSheet.querySelector('[data-schedule-ack-result="last-run"]')).toHaveTextContent(ackResult)
+  })
+
+  it("renders fixed-height Week cards with title, time, and creator for incomplete and short completed runs, and stretches long completed runs", () => {
+    const startInc = new Date(2026, 10, 25, 9, 30).toISOString()
+    const startShort = new Date(2026, 10, 25, 11, 0).toISOString()
+    const ackShort = new Date(2026, 10, 25, 11, 5).toISOString()
+    const startLong = new Date(2026, 10, 25, 13, 0).toISOString()
+    const ackLong = new Date(2026, 10, 25, 14, 30).toISOString()
+
+    const occurrences: ScheduleOccurrenceItem[] = [
+      {
+        occurrenceKey: `sch_inc:${startInc}`,
+        eventId: "sch_inc",
+        startAt: startInc,
+        endAt: new Date(2026, 10, 25, 10, 0).toISOString(),
+        runStatus: "dispatched",
+        event: {
+          id: "sch_inc",
+          title: "Morning digest",
+          creator: ALLI,
+          startAt: startInc,
+          durationMinutes: 30,
+          endAt: new Date(2026, 10, 25, 10, 0).toISOString(),
+          timeZone: "Asia/Shanghai",
+          recurrence: { recurring: false, label: "One-time" },
+          sourceMessage: { messageId: "m1", accessible: true },
+        },
+      },
+      {
+        occurrenceKey: `sch_short:${startShort}`,
+        eventId: "sch_short",
+        startAt: startShort,
+        endAt: new Date(2026, 10, 25, 11, 30).toISOString(),
+        runStatus: "completed",
+        ackedAt: ackShort,
+        ackResult: "Quick check passed.",
+        event: {
+          id: "sch_short",
+          title: "Quick check",
+          creator: ELWIRA,
+          startAt: startShort,
+          durationMinutes: 30,
+          endAt: new Date(2026, 10, 25, 11, 30).toISOString(),
+          timeZone: "Asia/Shanghai",
+          recurrence: { recurring: false, label: "One-time" },
+          sourceMessage: { messageId: "m2", accessible: true },
+        },
+      },
+      {
+        occurrenceKey: `sch_long:${startLong}`,
+        eventId: "sch_long",
+        startAt: startLong,
+        endAt: new Date(2026, 10, 25, 13, 30).toISOString(),
+        runStatus: "completed",
+        ackedAt: ackLong,
+        ackResult: "Completed full visual QA across light and dark modes.",
+        event: {
+          id: "sch_long",
+          title: "Visual QA sweep",
+          creator: ALLI,
+          startAt: startLong,
+          durationMinutes: 30,
+          endAt: new Date(2026, 10, 25, 13, 30).toISOString(),
+          timeZone: "Asia/Shanghai",
+          recurrence: { recurring: false, label: "One-time" },
+          sourceMessage: { messageId: "m3", accessible: true },
+        },
+      },
+    ]
+
+    const view = render(
+      <ScheduleWorkspace
+        view="week"
+        onViewChange={vi.fn()}
+        anchorDate={ANCHOR}
+        onAnchorDateChange={vi.fn()}
+        selectedBotId={null}
+        onSelectedBotIdChange={vi.fn()}
+        bots={[ALLI, ELWIRA]}
+        occurrences={occurrences}
+      />,
+    )
+
+    const grid = view.getByTestId(tid.scheduleWeekGrid)
+    const incBtn = grid.querySelector<HTMLButtonElement>(`button[data-testid="${tid.scheduleEvent("sch_inc")}"]`)!
+    expect(incBtn.style.height).toBe("58px")
+    expect(incBtn).toHaveTextContent("Morning digest")
+    expect(incBtn).toHaveTextContent("09:30")
+    expect(incBtn).not.toHaveTextContent("09:30 – 10:00")
+    expect(incBtn).toHaveTextContent("Alli")
+
+    const shortBtn = grid.querySelector<HTMLButtonElement>(`button[data-testid="${tid.scheduleEvent("sch_short")}"]`)!
+    expect(shortBtn.style.height).toBe("58px")
+    expect(shortBtn).toHaveTextContent("Quick check")
+    expect(shortBtn).toHaveTextContent("11:00 – 11:05")
+    expect(shortBtn).toHaveTextContent("Elwira")
+    expect(shortBtn.querySelector('[data-schedule-ack-result="block"]')).toBeNull()
+
+    const longBtn = grid.querySelector<HTMLButtonElement>(`button[data-testid="${tid.scheduleEvent("sch_long")}"]`)!
+    expect(longBtn.style.height).toBe("88px")
+    expect(longBtn).toHaveTextContent("Visual QA sweep")
+    expect(longBtn).toHaveTextContent("13:00 – 14:30")
+    expect(longBtn).toHaveTextContent("Alli")
+    expect(longBtn.querySelector('[data-schedule-ack-result="block"]')).toHaveTextContent(
+      "Completed full visual QA across light and dark modes.",
+    )
   })
 
   it("prompts users to ask a bot to schedule, supports single/multi-bot jump, and guides to My Bots when empty", async () => {

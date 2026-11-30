@@ -368,7 +368,7 @@ function cliCommandsSection(): string {
     "Your household shares one bot schedule visible to your owner in Home -> Schedule and to sibling bots. Every scheduled task binds to a concrete message ref.",
     "",
     `1. \`${CLI} schedule list [--from <iso> --to <iso>] [--creator <handle>]\` — list scheduled tasks and, when \`--from\` and \`--to\` are given (up to 62 days), expanded occurrences including past completed runs and their \`ackResult\` summaries.`,
-    `2. \`${CLI} schedule create --title <text> --at <iso> --message <ref> [--description <text>] [--tz <iana>] [--duration <minutes>] [--repeat <hourly|daily|weekly|monthly>] [--interval <n>] [--weekdays <days>] [--until <iso>] [--count <n>]\` — create a one-time or recurring task bound to a message you can read.`,
+    `2. \`${CLI} schedule create --title <text> --at <iso> --message <ref> [--description <text>] [--tz <iana>] [--repeat <hourly|daily|weekly|monthly>] [--interval <n>] [--weekdays <days>] [--until <iso>] [--count <n>]\` — create a one-time or recurring task bound to a message you can read.`,
     `3. \`${CLI} schedule update <id> [fields...] [--message <ref>] [--ack "<short result>"]\` — update a task, or pass \`--ack "<short result>"\` (non-empty summary, max 1 KiB UTF-8) after finishing the triggered run to mark it completed and record its outcome.`,
     `4. \`${CLI} schedule delete <id>\` — delete a scheduled task.`,
     "",
