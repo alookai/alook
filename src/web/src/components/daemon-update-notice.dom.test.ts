@@ -146,10 +146,10 @@ describe("DaemonUpdateNotice", () => {
     await renderNotice()
     const notice = mocks.notificationAdd.mock.calls[0]![0]
 
-    expect(notice.title).toBe("Machine update available")
-    expect(notice.description).toBe("You can update your machine to get more features.")
+    expect(notice.title).toBe("App update available")
+    expect(notice.description).toBe("Update Alook on your computer to get the latest improvements.")
     expect(notice.actionProps.children).toBe("Update")
-    expect(notice.data.closeLabel).toBe("Hide until the next Web update")
+    expect(notice.data.closeLabel).toBe("Dismiss for now")
     expect(notice.data.bareIcon).toBe(true)
     expect(notice.data.icon.props).toMatchObject({
       src: "/alook.svg",
@@ -168,7 +168,7 @@ describe("DaemonUpdateNotice", () => {
     await renderNotice()
 
     expect(mocks.notificationAdd.mock.calls[0]![0].description)
-      .toBe("You can update your machines to get more features.")
+      .toBe("Update Alook on your computers to get the latest improvements.")
   })
 
   it("retries the canceled development pass under React Strict Mode", async () => {

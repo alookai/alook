@@ -120,14 +120,14 @@ export function DaemonUpdateNotice({
         let dispatched = false
         const notificationId = messageNotification.add({
           id: `daemon-update:${userId}:${webVersion}`,
-          title: "Machine update available",
+          title: "App update available",
           description: eligible.length === 1
-            ? "You can update your machine to get more features."
-            : "You can update your machines to get more features.",
+            ? "Update Alook on your computer to get the latest improvements."
+            : "Update Alook on your computers to get the latest improvements.",
           type: "warning",
           timeout: 0,
           data: {
-            closeLabel: "Hide until the next Web update",
+            closeLabel: "Dismiss for now",
             bareIcon: true,
             icon: <Image src="/alook.svg" alt="" width={32} height={32} className="size-8" />,
             testId: tid.daemonUpdateNotice,

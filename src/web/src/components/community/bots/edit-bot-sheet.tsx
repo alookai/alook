@@ -221,17 +221,17 @@ export function EditBotSheet({
       }
       if (!avatarFailed) {
         if ((runtimeChanged || modelChanged) && result.application === "saved_not_applied") {
-          toast.success("Runtime settings saved for next start.")
+          toast.success("AI agent settings saved — applies when the bot comes online.")
         } else if (runtimeChanged) {
-          toast.success(`Provider switch to ${runtimeLabel(runtime)} dispatched`)
+          toast.success(`Switched AI agent to ${runtimeLabel(runtime)}`)
         } else if (modelChanged) {
-          const label = model ?? "the runtime default"
-          toast.success(`Model switch to ${label} dispatched`)
+          const label = model ?? "the default model"
+          toast.success(`Switched model to ${label}`)
         } else if (reasoningEffortChanged) {
           toast.success(
             result.application === "next_turn"
-              ? "Reasoning effort saved. Next turn takes effect."
-              : "Reasoning effort saved for next start.",
+              ? "Reasoning effort saved — applies on the next reply."
+              : "Reasoning effort saved — applies when the bot comes online.",
           )
         } else {
           toast.success("Bot updated")
@@ -270,7 +270,7 @@ export function EditBotSheet({
         onOpenChange={handleOpenChange}
         dirty={dirty && !isSubmitting}
         title={`Edit ${bot?.name ?? "bot"}`}
-        description="Name and description edits take effect on the next wake. Reasoning effort applies on the next turn when online, or the next start when offline. Provider and model switches require the bot to be online."
+        description="Changes apply automatically on the bot's next reply. Your bot must be online to switch its AI agent or model."
         bodyClassName="flex flex-col gap-6"
         footer={(requestClose) => (
           <>
@@ -310,9 +310,9 @@ export function EditBotSheet({
       <AlertDialog open={confirmProviderSwitch} onOpenChange={setConfirmProviderSwitch}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Switch provider and reset this session?</AlertDialogTitle>
+            <AlertDialogTitle>Switch AI agent and start a fresh chat session?</AlertDialogTitle>
             <AlertDialogDescription>
-              Switching from {runtimeLabel(bot?.runtime ?? "")} to {runtimeLabel(runtime)} starts a fresh session. The bot cannot resume its current provider session.
+              Switching from {runtimeLabel(bot?.runtime ?? "")} to {runtimeLabel(runtime)} starts a fresh session. Your chat history and saved memory will not be deleted.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -324,7 +324,7 @@ export function EditBotSheet({
                 void performSubmit()
               }}
             >
-              Switch provider
+              Switch AI agent
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

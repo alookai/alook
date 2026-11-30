@@ -270,7 +270,7 @@ test.describe("mobile layout", () => {
     await page.goto("/c/me")
     await page.getByRole("button", { name: "Inbox" }).click()
     const marks = page.waitForResponse(response => response.url().includes("/api/community/users/me/marks") && response.request().method() === "GET")
-    await page.getByRole("tab", { name: "Marked" }).click()
+    await page.getByRole("tab", { name: "Saved" }).click()
     const marked = await (await marks).json()
     expect(marked.marked.map((row: { m: { id: string } }) => row.m.id)).toEqual([childMessageId])
     expect(marked.resources.messages.map((message: { id: string }) => message.id).sort()).toEqual([childMessageId, childReplyTo].sort())

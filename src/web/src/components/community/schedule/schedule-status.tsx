@@ -119,7 +119,7 @@ export function ScheduleSourceStatusBadge({
   return (
     <span className={cn(PILL_BASE_CLASS, "bg-warning/14 text-warning")}>
       <TriangleAlertIcon className="size-3 shrink-0" aria-hidden />
-      <span>{compact ? "Source lost" : "Source unavailable"}</span>
+      <span>{compact ? "Chat lost" : "Chat unavailable"}</span>
     </span>
   )
 }
@@ -144,7 +144,7 @@ export function ScheduleRunStatusBadge({
       return (
         <span className={cn(PILL_BASE_CLASS, "bg-primary/12 text-primary", className)}>
           <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-primary" />
-          <span>Dispatched</span>
+          <span>Running</span>
         </span>
       )
     case "pending":
@@ -158,7 +158,7 @@ export function ScheduleRunStatusBadge({
       return (
         <span className={cn(PILL_BASE_CLASS, "bg-warning/14 text-warning", className)}>
           <TriangleAlertIcon className="size-3 shrink-0" aria-hidden />
-          <span>Access blocked</span>
+          <span>Can&apos;t post</span>
         </span>
       )
   }
@@ -171,7 +171,7 @@ function parseSourceRefPillParts(ref: string | null | undefined): {
   showIcon: boolean
 } {
   if (!ref) {
-    return { label: "Bound message", showIcon: true }
+    return { label: "Linked chat", showIcon: true }
   }
   try {
     const parsed = parseRef(ref)

@@ -13,6 +13,9 @@ export type MemberManageContext = {
   // The unit's display name (channel/post/thread), used in the Leave confirm
   // dialog title ("Leave /general?"). Optional for back-compat.
   unitLabel?: string
+  // Whether this roster controls access (private channel) or notification
+  // participation (thread), so Leave/Remove confirmation describes the real effect.
+  unitKind?: "channel" | "thread"
   // Return a promise so the confirm dialog can show a loading state until the
   // remove settles. Resolved value is ignored (mutateAsync resolves to the API
   // payload) — the dialog only awaits settlement.

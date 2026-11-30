@@ -166,7 +166,7 @@ describe("BotMarkSticker", () => {
     expect(content.querySelector("br")).not.toBeNull()
     expect(row.querySelector("b")).toBeNull()
     expect(row.querySelector("button")).toHaveAccessibleName(row.querySelector("time")!.textContent!)
-    expect(row.querySelector("button")).toHaveAccessibleDescription("Open full audit log")
+    expect(row.querySelector("button")).toHaveAccessibleDescription("See full activity")
     expect(row.textContent).not.toContain("Truncated")
     expect(row.querySelector("time")?.dateTime).toBe("2026-09-04T00:00:00.000Z")
     fireEvent.click(row.querySelector("button")!)
@@ -196,7 +196,7 @@ describe("BotMarkSticker", () => {
     fireEvent.click(link)
     fireEvent.click(renderer.getByRole("button", { name: "secret" }))
     expect(props.onOpenActivity).not.toHaveBeenCalled()
-    fireEvent.click(row.querySelector('[title="Open full audit log"]')!)
+    fireEvent.click(row.querySelector('[title="See full activity"]')!)
     expect(props.onOpenActivity).toHaveBeenCalledOnce()
     fireEvent.click(content.querySelector("em")!)
     expect(props.onOpenActivity).toHaveBeenCalledTimes(2)
@@ -230,7 +230,7 @@ describe("BotMarkSticker", () => {
     const { renderer, props } = render()
     expect(renderer.container.textContent).toContain("Text unavailable")
     expect(renderer.container.querySelector("script")).toBeNull()
-    fireEvent.click(renderer.container.querySelector('[title="Open full audit log"]')!)
+    fireEvent.click(renderer.container.querySelector('[title="See full activity"]')!)
     expect(props.onOpenActivity).toHaveBeenCalledOnce()
   })
 
@@ -375,7 +375,7 @@ describe("BotMarkSticker", () => {
       '[data-testid="community-bot-mark-sticker-overflow"]',
     )!
     expect(overflow.getAttribute("role")).toBe("status")
-    expect(overflow.querySelector(".sr-only")?.textContent).toBe("More marked work")
+    expect(overflow.querySelector(".sr-only")?.textContent).toBe("More saved items")
     expect(renderer.container.querySelectorAll("square-icon")).toHaveLength(3)
     const location = renderer.container.querySelector('[title="Alook · #planning"]')!
     const locationParts = location.querySelectorAll("span")
@@ -443,7 +443,7 @@ describe("BotMarkSticker", () => {
       '[data-testid="community-bot-mark-sticker-stop"]',
     )!
     expect(stop.disabled).toBe(true)
-    expect(stop.getAttribute("aria-label")).toBe("Stopping current agent turn")
+    expect(stop.getAttribute("aria-label")).toBe("Stopping bot")
     expect(renderer.container.textContent).toContain("Stopping…")
   })
 
@@ -463,9 +463,9 @@ describe("BotMarkSticker", () => {
     const refetch = vi.fn()
     Object.assign(mocks.result, { marks: empty ? [] : [mark("saved")], hasData: true, isError: true, refetch })
     const { renderer } = render()
-    fireEvent.click(renderer.getByRole("tab", { name: "Marked messages" }))
-    expect(renderer.container).toHaveTextContent("Could not refresh marked messages")
-    expect(renderer.container).toHaveTextContent(empty ? "No marked messages" : "Task saved")
+    fireEvent.click(renderer.getByRole("tab", { name: "Saved messages" }))
+    expect(renderer.container).toHaveTextContent("Could not refresh saved messages")
+    expect(renderer.container).toHaveTextContent(empty ? "No saved messages" : "Task saved")
     fireEvent.click(renderer.getByRole("button", { name: "Retry" }))
     expect(refetch).toHaveBeenCalledOnce()
   })

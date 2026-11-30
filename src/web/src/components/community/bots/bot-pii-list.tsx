@@ -36,7 +36,7 @@ export function BotPiiList({
       {unavailable ? <p role="status" className="text-sm text-muted-foreground">{unavailable}</p> : null}
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       {plugins.length === 0 ? (
-        <EmptyState icon={Shield} label="No filters" description={`${botName} sends message text without PII filtering. Ask your bot to add a filter with Alook PII.`} />
+        <EmptyState icon={Shield} label="No filters yet" description={`Ask ${botName} to automatically hide sensitive info (like phone numbers, emails, or passwords) before sending messages.`} />
       ) : (
         <>
           <ol className="divide-y divide-border rounded-xl border border-border" aria-label="Filter execution order">
@@ -74,7 +74,7 @@ export function BotPiiList({
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {deleting?.name}?</AlertDialogTitle>
-            <AlertDialogDescription>This removes the filter from {botName}’s filters on this machine. Disable it instead if you may need it again.</AlertDialogDescription>
+            <AlertDialogDescription>This removes the filter from {botName}’s filters on this computer. Disable it instead if you may need it again.</AlertDialogDescription>
           </AlertDialogHeader>
           {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
           {unavailable ? <p role="status" className="text-sm text-muted-foreground">{unavailable}</p> : null}

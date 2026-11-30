@@ -118,7 +118,7 @@ test("a real WebSocket outage keeps cached content interactive and Retry reconne
     await expect(retry).toBeVisible({ timeout: 40_000 })
     await expect(status).toHaveAttribute("data-ws-status", "failed")
     await expect(status).not.toHaveAttribute("aria-modal")
-    await expect(status).toContainText("Cached content is still available.")
+    await expect(status).toContainText("You can still read messages already loaded here.")
     const rect = await status.boundingBox()
     expect(rect).not.toBeNull()
     expect(rect!.width).toBeLessThan(390)

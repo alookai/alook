@@ -410,6 +410,7 @@ describe("useChannelMemberViewModel", () => {
       viewerUserId: "viewer_1",
       viewerIsCreator: true,
       unitLabel: "general",
+      unitKind: "channel",
     }))
   })
 
@@ -456,6 +457,9 @@ describe("useChannelMemberViewModel", () => {
       retrying: false,
     }))
     await dialogProps.onAdd("bob_1")
+    expect(latestModel().memberPanelProps.manageContext).toEqual(expect.objectContaining({
+      unitKind: "thread",
+    }))
     await latestModel().memberPanelProps.manageContext?.onRemove("alice_1")
     expect(mocks.addThreadParticipant).toHaveBeenCalledWith({ userId: "bob_1", assertActive: expect.any(Function) })
     expect(mocks.removeThreadParticipant).toHaveBeenCalledWith({ userId: "alice_1", assertActive: expect.any(Function) })

@@ -223,7 +223,7 @@ describe("Message memo comparator", () => {
     expect(view.queryByRole("button", { name: "Approve", exact: true })).toBeNull()
     expect(view.queryByRole("button", { name: "Deny", exact: true })).toBeNull()
     if (state === "denied") expect(view.getByText("Denied", { exact: true })).toBeVisible()
-    else expect(view.getByText(/waiting on/i)).toBeVisible()
+    else expect(view.getByText(/waiting for/i)).toBeVisible()
   })
 
 

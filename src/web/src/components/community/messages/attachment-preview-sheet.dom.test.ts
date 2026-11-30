@@ -155,7 +155,7 @@ describe("AttachmentPreviewSheet", () => {
     const { container } = render(loading!())
     const state = container.querySelector('[data-testid="community-code-preview"]')!
     expect(state.getAttribute("role")).toBe("status")
-    expect(state.textContent).toContain("Loading syntax highlighter")
+    expect(state.textContent).toContain("Loading preview")
   })
 
   it("keeps the PDF renderer client-only with a stable loading state", async () => {
@@ -165,7 +165,7 @@ describe("AttachmentPreviewSheet", () => {
     const { container } = render(loading!())
     const state = container.querySelector('[data-testid="community-pdf-preview-status"]')!
     expect(state.getAttribute("role")).toBe("status")
-    expect(state.textContent).toContain("Loading PDF renderer")
+    expect(state.textContent).toContain("Loading PDF")
   })
 
   it("fetches private Markdown, renders it safely, and exposes metadata/download", async () => {

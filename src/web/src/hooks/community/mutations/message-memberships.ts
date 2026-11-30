@@ -87,7 +87,7 @@ function useMarkCommand<T extends { messageId: string; channelId?: string; asser
     onError: (error, args) => {
       if (isAbortError(error)) return
       try { origin.assert(args.original); args.assertActive?.() } catch { return }
-      toastApiError(error, marked ? "Failed to mark message" : "Failed to unmark message", () => { origin.assert(args.original); args.assertActive?.() })
+      toastApiError(error, marked ? "Failed to save message" : "Failed to remove saved message", () => { origin.assert(args.original); args.assertActive?.() })
     },
   })
   const capture = useCallback((input: T): Intent => { input.assertActive?.(); return { ...input, original: origin.begin().token, resources: [communityKeys.messageMarked(input.messageId), communityKeys.inboxMarked()].flatMap((key) => { const query = client.getQueryCache().find({ queryKey: key, exact: true }); return query ? [query] : [] }) } }, [origin, client])
@@ -102,7 +102,7 @@ export function useToggleMark() {
     assertActive?.()
     const pending = client.getMutationCache().findAll({ mutationKey: ["community", "mark-command"], status: "pending", predicate: (mutation) => (mutation.state.variables as { messageId: string }).messageId === messageId }).at(-1)
     const marked = pending ? pending.options.mutationKey?.[2] === true : client.getQueryData<{ marked: boolean }>(communityKeys.messageMarked(messageId))?.marked ?? false
-    if (marked) unmark.mutate({ messageId, assertActive }, { onSuccess: () => { if (current(assertActive)) toast("Removed from marked") } })
-    else mark.mutate({ channelId, messageId, assertActive }, { onSuccess: () => { if (current(assertActive)) toast("Message marked") } })
+    if (marked) unmark.mutate({ messageId, assertActive }, { onSuccess: () => { if (current(assertActive)) toast("Removed from Saved") } })
+    else mark.mutate({ channelId, messageId, assertActive }, { onSuccess: () => { if (current(assertActive)) toast("Message saved") } })
   }, [client, mark, unmark])
 }

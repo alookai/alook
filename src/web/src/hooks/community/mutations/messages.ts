@@ -131,7 +131,7 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
       if (scope.kind === "dm" || args.nonce) stream.dispatch(scope, { type: "postFail", nonce })
       try { args.assertActive?.() } catch { return }
       if (isAbortError(error)) return
-      if (error instanceof ApiError && error.status === 429) toast.error("Rate limited — please wait a moment before trying again")
+      if (error instanceof ApiError && error.status === 429) toast.error("You're sending messages too quickly — wait a moment and try again.")
       else toastApiError(error, "Failed to send message", () => { origin.assert(args.original); args.assertActive?.() })
     },
     onSuccess: async (data, args) => {

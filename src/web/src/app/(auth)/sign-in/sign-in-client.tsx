@@ -229,9 +229,11 @@ function SignInForm({
     else void devSignIn(emailInput.value)
   }
 
-  async function sendCode(targetEmail: string) {
+  async function sendCode(targetEmail: string, options?: { resend?: boolean }) {
     if (retryAfter != null) return
-    setEmailError("")
+    const isResend = options?.resend === true
+    if (isResend) setOtpError("")
+    else setEmailError("")
     setRetryAfter(null)
     setLoading(true)
     try {
@@ -242,16 +244,22 @@ function SignInForm({
       })
       if (error) {
         failed("send_code", error)
-        if (error.status !== 429) setEmailError(error.message ?? "Failed to send code")
+        if (error.status !== 429) {
+          const message = error.message ?? "Failed to send code"
+          if (isResend) setOtpError(message)
+          else setEmailError(message)
+        }
       } else {
         setEmail(targetEmail)
         setEmailError("")
         setOtpError("")
+        if (isResend) setRetryAfter(30)
         enterCodeStep()
       }
     } catch (error) {
       failed("send_code", error)
-      setEmailError("Failed to send code")
+      if (isResend) setOtpError("Failed to send code")
+      else setEmailError("Failed to send code")
     }
     setLoading(false)
   }
@@ -509,15 +517,29 @@ function SignInForm({
                   autoFocus={!deferOtpFocus}
                   onChange={handleVerifyCode}
                 />
-                <Button
-                  variant="ghost"
-                  type="button"
-                  className="h-11 w-full sm:h-9"
-                  disabled={isTransitioning}
-                  onClick={returnToEmailStep}
-                >
-                  Use a different email
-                </Button>
+                <p className="text-center text-xs text-muted-foreground">
+                  Didn&apos;t get it? Check your spam folder or resend.
+                </p>
+                <div className="flex flex-col gap-1.5">
+                  <Button
+                    variant="outline"
+                    type="button"
+                    className="h-11 w-full sm:h-9"
+                    disabled={loading || isTransitioning || retryAfter != null}
+                    onClick={() => void sendCode(email, { resend: true })}
+                  >
+                    {retryAfter != null ? `Resend code (${retryAfter}s)` : "Resend code"}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    type="button"
+                    className="h-11 w-full sm:h-9"
+                    disabled={isTransitioning}
+                    onClick={returnToEmailStep}
+                  >
+                    Use a different email
+                  </Button>
+                </div>
               </FieldGroup>
             </div>
           </div>

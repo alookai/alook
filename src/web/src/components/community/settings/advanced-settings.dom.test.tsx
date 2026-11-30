@@ -80,7 +80,7 @@ describe("AdvancedSettings cache size", () => {
       expect(screen.getByTestId(tid.settingsCacheSize)).toHaveTextContent("2048 B")
     })
 
-    await user.click(screen.getByRole("button", { name: "Clear local cache" }))
+    await user.click(screen.getByRole("button", { name: "Clear temporary files" }))
     await user.click(screen.getByRole("button", { name: "Confirm clear cache" }))
 
     await waitFor(() => {

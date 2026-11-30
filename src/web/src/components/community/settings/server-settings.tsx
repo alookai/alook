@@ -226,7 +226,7 @@ function SettingsOverview({ serverId, serverIcon, onUploadIcon, editor, captureS
 
 const SETTINGS_ROW_HEIGHT = 68
 
-function SettingsMembers({ members, loading, known, failed, retrying, onRetry, loadingMore, hasMore, total, onLoadMore, onSearch, onOpenProfile, onKickMember, onSetRole }: {
+export function SettingsMembers({ members, loading, known, failed, retrying, onRetry, loadingMore, hasMore, total, onLoadMore, onSearch, onOpenProfile, onKickMember, onSetRole }: {
   members: Member[]
   loading?: boolean
   known: boolean
@@ -243,6 +243,7 @@ function SettingsMembers({ members, loading, known, failed, retrying, onRetry, l
   onSetRole?: (memberId: string, role: Role) => void
 }) {
   const [query, setQuery] = useAtom(useCreateAtom(""))
+  const [removingMember, setRemovingMember] = useAtom(useCreateAtom<Member | null>(null))
   const scrollRef = useRef<HTMLDivElement>(null)
   const sentinelRef = useRef<HTMLDivElement>(null)
   const getItemKey = useCallback((index: number) => members[index]?.id ?? index, [members])
@@ -317,15 +318,22 @@ function SettingsMembers({ members, loading, known, failed, retrying, onRetry, l
                     >
                       <Shield className="size-3.5" /> {capitalize(m.role)}
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-32">
+                    <DropdownMenuContent align="end" className="w-60">
                       {SETTABLE_ROLES.map((r) => (
-                        <DropdownMenuItem key={r} onClick={() => onSetRole?.(m.id, r)}>{capitalize(r)}</DropdownMenuItem>
+                        <DropdownMenuItem key={r} onClick={() => onSetRole?.(m.id, r)} className="flex flex-col items-start gap-0.5 py-2">
+                          <span className="font-medium">{capitalize(r)}</span>
+                          <span className="text-xs text-muted-foreground">
+                            {r === "admin"
+                              ? "Manage settings, channels, and members"
+                              : "Chat in public and invited channels"}
+                          </span>
+                        </DropdownMenuItem>
                       ))}
                     </DropdownMenuContent>
                   </DropdownMenu>
                 )}
                 {m.role !== "owner" && (
-                  <Button disabled={!onKickMember} variant="ghost" size="icon-sm" className="size-11 text-muted-foreground hover:text-destructive sm:size-7" aria-label="Kick member" onClick={() => onKickMember?.(m.id)}><Trash2 className="size-4" /></Button>
+                  <Button disabled={!onKickMember} variant="ghost" size="icon-sm" className="size-11 text-muted-foreground hover:text-destructive sm:size-7" aria-label="Remove member" onClick={() => setRemovingMember(m)}><Trash2 className="size-4" /></Button>
                 )}
               </div>
             </div>
@@ -337,6 +345,18 @@ function SettingsMembers({ members, loading, known, failed, retrying, onRetry, l
           </div>
         )}
       </ScrollArea>
+      <ConfirmDialog
+        open={removingMember !== null}
+        onOpenChange={(o) => { if (!o) setRemovingMember(null) }}
+        title={`Remove ${removingMember?.name ?? "this member"} from this server?`}
+        description="They will be removed from this server but can rejoin later with an invite link."
+        confirmLabel="Remove"
+        confirmVariant="destructive"
+        onConfirm={() => {
+          if (removingMember) onKickMember?.(removingMember.id)
+          setRemovingMember(null)
+        }}
+      />
     </div>
   )
 }
@@ -386,13 +406,32 @@ export function SettingsNotifications({ serverId, level, onSetLevel }: { serverI
   const selectedLevel = botId
     ? botSetting.data === undefined ? "" : notifLevelDisplay((botSetting.data.level ?? "all") as "all" | "mentions" | "nothing")
     : resolveServerNotificationDisplayLevel(level)
+  const selectedBot = botId ? bots.find((bot) => bot.id === botId) ?? null : null
+  const botDisplayName = selectedBot?.name ?? "This bot"
   // Server-level dropdown = the three shared levels (no "Use Server Default"
-  // sentinel — that's channel-only). Value/label/hint from the single source.
+  // sentinel — that's channel-only). When a bot is selected, explain wake-up
+  // behavior in plain terms instead of human badge/alert copy.
   const levels = NOTIF_LEVELS.map((l) => ({
     value: l.display,
     raw: l.value,
-    label: l.label,
-    hint: l.value === "all" ? "Notify for every new message on this server" : l.hint,
+    label: botId
+      ? l.value === "all"
+        ? "Respond to all messages"
+        : l.value === "mentions"
+          ? "Only when @mentioned (Recommended)"
+          : "Off"
+      : l.label,
+    hint: botId
+      ? l.value === "all"
+        ? `${botDisplayName} wakes up for every new message in this server`
+        : l.value === "mentions"
+          ? `${botDisplayName} only wakes up when someone mentions @${botDisplayName}`
+          : `${botDisplayName} won't wake up for messages in this server`
+      : l.value === "all"
+        ? "Alert for every new message on this server"
+        : l.value === "mentions"
+          ? "Only alert when someone mentions @you or replies"
+          : l.hint,
   }))
   const update = (display: string, raw: "all" | "mentions" | "nothing") => {
     if (!botId) return onSetLevel?.(display)
@@ -403,7 +442,9 @@ export function SettingsNotifications({ serverId, level, onSetLevel }: { serverI
   }
   return (
     <div className="w-full space-y-2">
-      <div className="mb-3 text-sm text-muted-foreground">Default notifications for this server</div>
+      <div className="mb-3 text-sm text-muted-foreground">
+        {botId ? `When ${botDisplayName} wakes up in this server` : "Default notifications for this server"}
+      </div>
       {bots.length > 0 && (
         <div className="mb-4 flex flex-wrap gap-1" aria-label="Notification actor">
           <Button size="sm" className="h-11 sm:h-8" variant={botId === null ? "secondary" : "ghost"} onClick={() => setBotId(null)}>You</Button>
@@ -433,7 +474,11 @@ export function SettingsNotifications({ serverId, level, onSetLevel }: { serverI
         </FieldLabel>
       ))}
       </RadioGroup>
-      <p className="pt-2 text-xs text-muted-foreground">Changing this setting clears existing unread in every affected channel.</p>
+      <p className="pt-2 text-xs text-muted-foreground">
+        {botId
+          ? "Changing this marks older unread messages for this bot in this server as read."
+          : "Changing this marks older unread messages in this server as read."}
+      </p>
     </div>
   )
 }

@@ -140,7 +140,7 @@ let caseJourneyFailure2Present = false
     await expect(sticker).toBeVisible()
     await expect(sticker).toHaveAttribute("aria-label", "Bot log")
     const activityTab = sticker.getByRole("tab", { name: "Thoughts" })
-    const marksTab = sticker.getByRole("tab", { name: /Marked messages/ })
+    const marksTab = sticker.getByRole("tab", { name: /Saved messages/ })
     const auditRows = alice.page.locator(
       `[data-testid^="${tid.botAuditPreviewRow("")}"]`,
     )
@@ -258,7 +258,7 @@ let caseJourneyFailure2Present = false
     await expect(sticker.getByLabel("Loading thoughts")).toHaveCount(0)
     await expect(sticker.getByText("Open activity log 11", { exact: true })).toBeVisible()
     await attachPageScreenshot(testInfo, "bot-mark-sticker-activity-mobile-dark", alice.page)
-    await sticker.getByRole("tab", { name: "Marked messages" }).click()
+    await sticker.getByRole("tab", { name: "Saved messages" }).click()
     await expect(alice.page.locator(`[data-testid^="${tid.botMarkStickerRow("")}"]`))
       .toHaveCount(3)
     await attachPageScreenshot(testInfo, "bot-mark-sticker-marks-mobile-dark", alice.page)

@@ -453,8 +453,8 @@ function UnreadChannelCard({ channelId, name, identityTestId, identityHref, onOp
       </div>}
       footer={expanded && onReply && (
         <InboxInlineReply
-          placeholder={replyPlaceholder ?? `Reply in #${name}…`}
-          inputLabel={replyLabel ?? `Reply in #${name}`}
+          placeholder={replyPlaceholder ?? `Reply in /${name}…`}
+          inputLabel={replyLabel ?? `Reply in /${name}`}
           inputTestId={tid.inboxReplyInput(channelId)}
           sendTestId={tid.inboxReplySend(channelId)}
           onSend={async (content, nonce) => { await onReply(content, nonce) }}
@@ -625,8 +625,8 @@ function UnreadsTab({ friendRequests, servers, dms, loading, error, retrying, on
             ])) : undefined,
           })}
           onMarkChannelRead={onMarkChannelRead} read={channelReadActions?.get(channel.channelId)}
-          replyPlaceholder={`Reply in #${channel.channelName}…`}
-          replyLabel={`Reply in #${channel.channelName}`}
+          replyPlaceholder={`Reply in /${channel.channelName}…`}
+          replyLabel={`Reply in /${channel.channelName}`}
           onReply={onReplyChannel && channel.type !== "forum" ? (content, nonce) => onReplyChannel(channel.channelId, content, nonce) : undefined}>
           <InboxServerCardIdentity server={server} name={channel.channelName} kind={channel.type}
             location={channelLocation(directory, channel.channelId)} showJumpCue />
@@ -642,8 +642,8 @@ function UnreadsTab({ friendRequests, servers, dms, loading, error, retrying, on
           onToggleExpanded={toggleChannelExpanded}
           renderUnreadMessages={input => renderMessages({ ...input, viewerUserId, onSubmitDecisionCard })}
           onMarkChannelRead={onMarkChannelRead} read={channelReadActions?.get(child.channelId)}
-          replyPlaceholder={`Reply in #${child.channelName}…`}
-          replyLabel={`Reply in #${child.channelName}`}
+          replyPlaceholder={`Reply in /${child.channelName}…`}
+          replyLabel={`Reply in /${child.channelName}`}
           onReply={onReplyChannel ? (content, nonce) => onReplyChannel(child.channelId, content, nonce) : undefined}>
           <InboxServerCardIdentity server={server} name={child.channelName} kind={child.type} location={channel.channelName} showJumpCue />
         </UnreadChannelCard>
@@ -918,7 +918,7 @@ function TodoTab({
           if (receipt.replyToId !== todo.messageId) {
             return {
               accepted: false,
-              error: "Could not link your reply to this question — reload and try again.",
+              error: "Your reply couldn't be attached to this question. Refresh the page and try again.",
             }
           }
         }}
@@ -946,7 +946,7 @@ function TodoTab({
     <InboxScrollBody tab="todo" viewportRef={viewportRef} getScrollOffset={getScrollOffset} onScrollOffsetChange={onScrollOffsetChange}>
       {loading && todos.length === 0 && <InboxRowsSkeleton />}
       {error && todos.length === 0 && <AttentionLoadError onRetry={onRetry} retrying={retrying} />}
-      {!loading && !error && todos.length === 0 && <EmptyState icon={CircleCheck} label="No pending questions" />}
+      {!loading && !error && todos.length === 0 && <EmptyState icon={CircleCheck} label="No pending questions" description="When a bot or teammate asks you to pick an option or confirm a step, it shows up here." />}
       {visibleTodos.length > 0 && (
         todoVirtualized ? (
           <div ref={todoVirtualizer.containerRef} className="relative w-full pb-3" style={{ height: todoVirtualizer.getTotalSize() }}>
@@ -1031,7 +1031,7 @@ function MarkedTab({ marked, loading, error, retrying, onRetry, onOpenMarked, on
                 userId={peer?.userId ?? mk.channelId} discriminator={peer?.discriminator}
                 showJumpCue={Boolean(open)} />}
         </button>}
-        actions={onUnmark && <InboxIconAction aria-label="Unmark" title="Unmark"
+        actions={onUnmark && <InboxIconAction aria-label="Remove from Saved" title="Remove from Saved"
           data-testid={tid.inboxUnmark(mk.m.id)}
           className="-me-1.5 text-muted-foreground hover:text-foreground sm:-me-1"
           onClick={() => onUnmark(mk.m.id)}>
@@ -1048,7 +1048,7 @@ function MarkedTab({ marked, loading, error, retrying, onRetry, onOpenMarked, on
     <InboxScrollBody tab="marked" viewportRef={viewportRef} getScrollOffset={getScrollOffset} onScrollOffsetChange={onScrollOffsetChange}>
       {loading && marked.length === 0 && <InboxRowsSkeleton />}
       {error && marked.length === 0 && <AttentionLoadError onRetry={onRetry} retrying={retrying} />}
-      {!loading && !error && marked.length === 0 && <EmptyState icon={Bookmark} label="No marked messages" />}
+      {!loading && !error && marked.length === 0 && <EmptyState icon={Bookmark} label="No saved messages" description="Save important messages from any chat to find them here later." />}
       {marked.length > 0 && (
         markedVirtualized ? (
           <div ref={markedVirtualizer.containerRef} className="relative w-full" style={{ height: markedVirtualizer.getTotalSize() }}>
@@ -1253,7 +1253,7 @@ export const InboxPopover = memo(function InboxPopover({
         </TabsTrigger>
         <TabsTrigger value="todo">
           <span className="inline-flex items-center gap-1.5">
-            Todo
+            Questions
             {todos.length > 0 && (
               <TabsCount
                 aria-label={`${todos.length}${todosTruncated ? "+" : ""} pending ${todos.length === 1 && !todosTruncated ? "question" : "questions"}`}
@@ -1263,7 +1263,7 @@ export const InboxPopover = memo(function InboxPopover({
             )}
           </span>
         </TabsTrigger>
-        <TabsTrigger value="marked">Marked</TabsTrigger>
+        <TabsTrigger value="marked">Saved</TabsTrigger>
       </TabsList>
       <TabsContent value="unreads" className="min-h-0 flex-1 pt-3">
         <UnreadsTab

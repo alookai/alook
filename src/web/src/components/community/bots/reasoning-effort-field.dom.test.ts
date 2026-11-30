@@ -79,7 +79,7 @@ describe("ReasoningEffortField", () => {
       "minimal",
       "future_level",
     ])
-    expect(screen.getByText("Default sends no override. Your runtime or user configuration stays in control."))
+    expect(screen.getByText("Recommended — lets the AI agent choose automatically."))
       .toBeInTheDocument()
     expect(onChange).not.toHaveBeenCalled()
   })
@@ -87,7 +87,7 @@ describe("ReasoningEffortField", () => {
   it("keeps genuine current-daemon unavailability distinct from upgrade guidance", () => {
     const { renderer } = renderField({ runtime: { reasoning: undefined } })
     expect(renderer.container.querySelector("select")).toBeDisabled()
-    expect(screen.getByText("This runtime/model does not report reasoning effort options."))
+    expect(screen.getByText("Not adjustable for this AI agent and model."))
       .toBeInTheDocument()
   })
 
@@ -104,12 +104,12 @@ describe("ReasoningEffortField", () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
-  it("shows only the Machines guidance when an old daemon has no catalog", () => {
+  it("shows only the Computers guidance when an old daemon has no catalog", () => {
     const { renderer } = renderField({
       runtime: { reasoning: undefined },
       daemonVersion: "0.1.24",
     })
-    expect(screen.getByText("Check the daemon version in Machines, then update and restart it there."))
+    expect(screen.getByText("Update Alook on this computer in Computers to adjust reasoning effort."))
       .toBeInTheDocument()
     expect(renderer.container.querySelectorAll("code")).toHaveLength(0)
     expect(screen.queryByRole("button", { name: "Update daemon…" })).not.toBeInTheDocument()

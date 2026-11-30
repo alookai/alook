@@ -143,7 +143,7 @@ export function BotMarkStickerView({
       </header>
       <div role="tablist" aria-label="Bot log view" className={styles.tabs}>
         {(["thoughts", "marks"] as const).map((tab) => (
-          <button key={tab} type="button" role="tab" aria-label={tab === "thoughts" ? "Thoughts" : "Marked messages"}
+          <button key={tab} type="button" role="tab" aria-label={tab === "thoughts" ? "Thoughts" : "Saved messages"}
             id={`${tabsId}-${tab}-tab`} aria-controls={`${tabsId}-${tab}-panel`}
             ref={(node) => { tabRefs.current[tab === "thoughts" ? 0 : 1] = node }}
             tabIndex={view === tab ? 0 : -1} aria-selected={view === tab}
@@ -156,10 +156,10 @@ export function BotMarkStickerView({
               tabRefs.current[next]?.focus()
             }}
             onClick={() => setView(tab)} className={styles.tab}>
-            <span className={styles.tabLabel}>{tab === "thoughts" ? "Thoughts" : "Marks"}</span>
+            <span className={styles.tabLabel}>{tab === "thoughts" ? "Thoughts" : "Saved"}</span>
             {tab === "marks" && marks.length > 0 && (
               <span data-testid={hasOverflow ? tid.botMarkStickerOverflow : undefined} role={hasOverflow ? "status" : undefined} className="text-[10px] tabular-nums">
-                {hasOverflow && <span className="sr-only">More marked work</span>}{hasOverflow ? "3+" : marks.length}
+                {hasOverflow && <span className="sr-only">More saved items</span>}{hasOverflow ? "3+" : marks.length}
               </span>
             )}
           </button>
@@ -182,7 +182,7 @@ export function BotMarkStickerView({
                   {activity.isLoading && !activityKnown ? <ThoughtsLoading /> : activity.isError && !activityKnown ? <StickerState label="Thoughts unavailable" /> : visibleEvents.length === 0 ? <StickerState label="No recent thoughts" /> : visibleEvents.map((event) => {
                     const parsed = AuditLogTextPayloadSchema.safeParse(event.payload)
                     return <div key={event.id} data-testid={tid.botAuditPreviewRow(event.id)} className={styles.entry}>
-                      <ThoughtTime onClick={onOpenActivity} title={onOpenActivity ? "Open full audit log" : undefined}
+                      <ThoughtTime onClick={onOpenActivity} title={onOpenActivity ? "See full activity" : undefined}
                         className={styles.thoughtTime}>
                         <time dateTime={event.createdAt}>{new Date(event.createdAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time>
                       </ThoughtTime>
@@ -207,17 +207,17 @@ export function BotMarkStickerView({
           <ScrollAreaViewport
             id={`${tabsId}-marks-panel`}
             role="tabpanel"
-            aria-label="Marked messages"
+            aria-label="Saved messages"
             className="size-full overflow-x-hidden overflow-y-auto overscroll-contain pr-1"
           >
             <ScrollAreaContent className="min-h-full">
-              {isError && marksKnown && <div role="status" className="flex items-center gap-2 px-2 text-xs text-(--note-muted)">Could not refresh marked messages{onRetryMarks && <Button variant="ghost" size="sm" className="h-11 sm:h-8" disabled={marksRefreshing} onClick={onRetryMarks}>Retry</Button>}</div>}
+              {isError && marksKnown && <div role="status" className="flex items-center gap-2 px-2 text-xs text-(--note-muted)">Could not refresh saved messages{onRetryMarks && <Button variant="ghost" size="sm" className="h-11 sm:h-8" disabled={marksRefreshing} onClick={onRetryMarks}>Retry</Button>}</div>}
               {isLoading && !marksKnown ? (
-                <StickerState label="Loading marked messages" />
+                <StickerState label="Loading saved messages" />
               ) : isError && !marksKnown ? (
-                <StickerState label="Marked messages unavailable" />
+                <StickerState label="Saved messages unavailable" />
               ) : visibleMarks.length === 0 ? (
-                <StickerState label="No marked messages" />
+                <StickerState label="No saved messages" />
               ) : (
                 <div className="space-y-1 py-1">
                   {visibleMarks.map((mark) => {
@@ -288,7 +288,7 @@ export function BotMarkStickerView({
           {active ? <BotAuditActiveRow showTime={false} /> : <span className="text-xs text-(--note-muted)">Ready when you are</span>}
         </div>
         {showStop && <button type="button" data-testid={tid.botMarkStickerStop} onClick={onStop} disabled={stopPending}
-          aria-label={stopPending ? "Stopping current agent turn" : "Stop current agent turn"} className={styles.stop}>
+          aria-label={stopPending ? "Stopping bot" : "Stop bot"} className={styles.stop}>
           {stopPending ? <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden /> : <CircleStop className="size-3.5" aria-hidden />}
           <span className={styles.stopLabel}>{stopPending ? "Stopping…" : "Stop"}</span>
         </button>}

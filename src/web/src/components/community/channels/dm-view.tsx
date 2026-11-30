@@ -16,6 +16,7 @@ import { DmLoadingFrame } from "@/components/community/channels/dm-loading-frame
 import { DmRouteErrorFrame } from "@/components/community/channels/dm-route-error-frame"
 import { DmHero } from "@/components/community/channels/dm-hero"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Button } from "@/components/ui/button"
 import { MessageContextSheet } from "@/components/community/messages/message-context-sheet"
 import { Composer, ComposerSkeleton, type SendAttachment } from "@/components/community/messages/composer"
 import { ConversationSurface } from "./conversation-surface"
@@ -42,6 +43,7 @@ import {
   useAddReactionApi,
   useToggleReactionApi,
   useToggleMark,
+  useUnblockUser,
 } from "@/hooks/community/mutations"
 import { useDmMessageSender } from "@/hooks/community/use-dm-message-sender"
 import { useCurrentUser } from "@/contexts/community/current-user"
@@ -92,6 +94,7 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
   const uiHandlers = useUiHandlers()
   const notifications = useNotificationSettings(false)
   const setNotification = useSetChannelNotif()
+  const unblockUser = useUnblockUser()
 
   const dmsQuery = useDms(false, true)
   const dms = dmsQuery.dms
@@ -505,9 +508,24 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
       footer={dmBlocked ? (
         <div
           data-testid={tid.dmBlockedNotice}
-          className="flex min-h-15 items-center justify-center border-t border-border/40 px-4 text-sm text-muted-foreground"
+          className="flex min-h-15 flex-wrap items-center justify-center gap-3 border-t border-border/40 px-4 text-sm text-muted-foreground"
         >
-          You have blocked this user. Unblock to send messages.
+          <span>{titleState === "ready" ? `You blocked ${displayName}.` : "You blocked this user."}</span>
+          {peerId ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-9 sm:h-8"
+              disabled={unblockUser.isPending}
+              onClick={() => unblockUser.mutate(
+                { userId: peerId },
+                { onError: (error) => toastApiError(error, "Couldn't unblock this user") },
+              )}
+            >
+              {unblockUser.isPending ? "Unblocking…" : "Unblock"}
+            </Button>
+          ) : null}
         </div>
       ) : readDenied ? null : !sendAllowed ? <ComposerSkeleton /> : (
         <Composer

@@ -124,7 +124,7 @@ export function CodePreview({
   const lines = highlight.kind === "highlighted" ? highlight.lines : fallbackLines
   const useCompactPlainText = highlight.kind === "plain" && fallbackLines.length > MAX_CODE_HIGHLIGHT_LINES
   const label = language ? LANGUAGE_LABELS[language] : "Plain text"
-  const status = highlighting ? "Highlighting…" : highlight.reason
+  const status = highlighting ? "Formatting…" : highlight.reason
 
   return (
     <section

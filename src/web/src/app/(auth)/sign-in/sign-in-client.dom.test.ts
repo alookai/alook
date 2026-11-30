@@ -543,4 +543,22 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     view.unmount()
     expect(mocks.nativeOauthDispose).toHaveBeenCalledOnce()
   })
+
+  it("shows a spam-folder hint and lets the user resend the email code from the OTP pane", async () => {
+    render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+    const user = setupUser()
+    await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+    await user.type(screen.getByRole("textbox", { name: "Email" }), "person@example.com")
+    await user.click(screen.getByRole("button", { name: "Continue", exact: true }))
+
+    expect(screen.getByText(/check your spam folder/i)).toBeInTheDocument()
+    const resend = screen.getByRole("button", { name: "Resend code" })
+    expect(resend).toBeEnabled()
+
+    mocks.send.mockClear()
+    mocks.send.mockResolvedValueOnce({ error: null })
+    await user.click(resend)
+    expect(mocks.send).toHaveBeenCalledOnce()
+    expect(screen.getByRole("button", { name: /Resend code \(30s\)/ })).toBeDisabled()
+  })
 })

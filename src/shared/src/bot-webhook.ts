@@ -145,8 +145,8 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
     secretPlaceholder: "123456789:AA...",
     setupSteps: [
       "Open @BotFather in Telegram and run /newbot to create a bot.",
-      "Copy the HTTP API Bot Token and paste it here.",
-      "Alook registers the webhook automatically — message your bot right away.",
+      "Copy the token BotFather sends you and paste it here.",
+      "Alook finishes connecting automatically — you can message your bot right away.",
     ],
   },
   feishu: {
@@ -191,14 +191,14 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
     category: "im",
     transport: "daemon_poll",
     supportsGroups: false,
-    shortDescription: "1:1 direct messages via personal WeChat (iLink) on your machine",
+    shortDescription: "1:1 direct messages via personal WeChat on your computer",
     defaultNamePlaceholder: "e.g. WeChat",
     protocol: "wechat",
     secretMode: "none",
     secretLabel: "QR Login",
     secretPlaceholder: "",
     setupSteps: [
-      "Make sure your bot's bound machine is online.",
+      "Make sure your bot's computer is online.",
       "Generate a QR code and scan it with WeChat on your phone to connect.",
       "Send a 1:1 message to the linked WeChat bot to chat.",
     ],

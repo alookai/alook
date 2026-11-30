@@ -635,13 +635,13 @@ it("keeps failed marked reads distinct from empty and disables pending retry", (
   const onRetryMarked = vi.fn()
   const props = { unreads: [], unreadDms: [], mentions: [], marked: [], markedError: true, onRetryMarked, hasProjectedUnreads: false, hasProjectedMentions: false }
   const renderer = render(React.createElement(InboxPopover, props))
-  expect(renderer.queryByText("No marked messages")).toBeNull()
+  expect(renderer.queryByText("No saved messages")).toBeNull()
   fireEvent.click(renderer.getByRole("button", { name: "Retry" }))
   expect(onRetryMarked).toHaveBeenCalledOnce()
   renderer.rerender(React.createElement(InboxPopover, { ...props, markedRetrying: true }))
   expect(renderer.getByRole("button", { name: "Retrying…" })).toBeDisabled()
   renderer.rerender(React.createElement(InboxPopover, { ...props, markedError: false }))
-  expect(renderer.getByText("No marked messages")).toBeInTheDocument()
+  expect(renderer.getByText("No saved messages")).toBeInTheDocument()
 })
 
 describe("InboxPopover attention errors", () => {
@@ -652,7 +652,7 @@ describe("InboxPopover attention errors", () => {
       hasProjectedUnreads: false, hasProjectedMentions: false,
     }))
     const marked = renderer.getByTestId(tid.inboxTabScroll("marked"))
-    expect(marked.textContent).not.toContain("No marked messages")
+    expect(marked.textContent).not.toContain("No saved messages")
     expect(marked.querySelector('[role="alert"]')?.textContent).toContain("Couldn't load Inbox")
     fireEvent.click(renderer.getByRole("button", { name: "Retry" }))
     expect(onRetryMarked).toHaveBeenCalledOnce()
@@ -660,7 +660,7 @@ describe("InboxPopover attention errors", () => {
       unreads: [], unreadDms: [], mentions: [], marked: [], markedError: false,
       hasProjectedUnreads: false, hasProjectedMentions: false,
     }))
-    expect(marked.textContent).toContain("No marked messages")
+    expect(marked.textContent).toContain("No saved messages")
   })
 
   it("shows Retry instead of Caught up on an initial attention failure", () => {
@@ -1090,7 +1090,7 @@ describe("InboxPopover Todo tab", () => {
 
       fireEvent.click(send)
       await waitFor(() => {
-        expect(renderer.getByRole("alert")).toHaveTextContent("Could not link your reply")
+        expect(renderer.getByRole("alert")).toHaveTextContent("couldn't be attached to this question")
       })
       expect(input.value).toBe("Hold until afternoon")
       expect(onOpenTodo).not.toHaveBeenCalled()
@@ -1337,7 +1337,7 @@ describe("InboxPopover inline reply in Unreads", () => {
     fireEvent.change(input, { target: { value: "First draft" } })
     fireEvent.click(send)
     await waitFor(() => {
-      expect(renderer.getByRole("alert")).toHaveTextContent("Rate limited — wait a moment and try again.")
+      expect(renderer.getByRole("alert")).toHaveTextContent("You're sending messages too quickly — wait a moment and try again.")
     })
     const firstNonce = onReplyChannel.mock.calls[0]?.[2]
 

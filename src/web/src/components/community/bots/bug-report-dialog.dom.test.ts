@@ -114,7 +114,7 @@ describe("BugReportDialog", () => {
   it.each([
     ["network_error", "Unable to connect — check your network"],
     ["target_unavailable", "Diagnostics aren't available for this bot right now."],
-    ["nonce_conflict", "That report already belongs to another bot. Try again."],
+    ["nonce_conflict", "Something got out of sync. Please try sending the report again."],
   ] as const)("shows semantic %s copy with Close + Try again", (errorCode, copy) => {
     const renderer = render({
       phase: "failed",
@@ -148,7 +148,7 @@ describe("BugReportDialog", () => {
       errorCode: "offline",
       errorDetail: "Bearer secret at /Users/private should leak",
     })
-    expect(text(renderer)).toContain("Bring the daemon online")
+    expect(text(renderer)).toContain("Make sure this computer is online in Computers")
     expect(text(renderer)).not.toContain("Bearer secret")
     expect(text(renderer)).not.toContain("/Users/private")
     expect(text(renderer)).not.toContain("Collecting diagnostics")

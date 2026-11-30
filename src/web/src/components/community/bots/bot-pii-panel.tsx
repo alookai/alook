@@ -31,12 +31,12 @@ export function BotPiiPanel({ bots, selectedId, onSelect, emptyAction, children 
         </header>
         <Tabs defaultValue="filters" className="flex-1 gap-8">
           <TabsList aria-label="Privacy tools" data-single-tab="switch" className="w-fit shrink-0 scrollbar-none">
-            <TabsTrigger value="filters" className="min-h-11 px-4"><ListFilter aria-hidden="true" className="size-4" />PII Filters</TabsTrigger>
+            <TabsTrigger value="filters" className="min-h-11 px-4"><ListFilter aria-hidden="true" className="size-4" />Privacy filters</TabsTrigger>
           </TabsList>
           <TabsContent value="filters" className="flex w-full flex-1 flex-col gap-8">
             <div className="flex max-w-2xl flex-col gap-2">
-              <h2 className="text-lg font-medium">Filter outgoing messages</h2>
-              <p className="text-sm leading-relaxed text-muted-foreground">Filter sensitive information from messages your bot sends to Alook. Messages people send to your bot are not filtered. All filtering runs on your computer.</p>
+              <h2 className="text-lg font-medium">Hide sensitive info before sending</h2>
+              <p className="text-sm leading-relaxed text-muted-foreground">Automatically hide sensitive information (like phone numbers, emails, or passwords) before your bot sends messages. Messages people send to your bot are not filtered. All filtering runs on your computer.</p>
             </div>
             {bots.length ? <div className="flex flex-col items-start gap-2 border-b border-border pb-8">
               <label id="pii-bot-label" className="text-sm font-medium">Bot</label>
@@ -76,7 +76,7 @@ export function BotPiiWorkspace({ action, reload, children, playground }: {
   return <div className="grid min-w-0 gap-8 @min-4xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
     <section className="flex min-w-0 flex-col gap-4" aria-labelledby="pii-filters-heading">
       <div className="flex min-w-0 flex-col gap-2">
-        <h3 id="pii-filters-heading" className="text-base font-medium">Filter pipeline</h3>
+        <h3 id="pii-filters-heading" className="text-base font-medium">Active filters</h3>
         <p className="text-sm text-muted-foreground">Enabled filters run in the order below.</p>
       </div>
       <div className="flex flex-col items-start gap-2">

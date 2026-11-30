@@ -42,8 +42,8 @@ export function messageMenuItems(handlers: {
   // (lazy single-row read) — it defaults to false, so the label reads "Mark"
   // and silently flips to "Unmark" once the read lands (no spinner, per Alli).
   if (handlers.onMark) items.push(handlers.marked
-    ? { label: "Unmark", onClick: handlers.onMark }
-    : { label: "Mark", onClick: handlers.onMark })
+    ? { label: "Remove from Saved", onClick: handlers.onMark }
+    : { label: "Save", onClick: handlers.onMark })
   if (handlers.onCopy) items.push({ label: "Copy Text", onClick: handlers.onCopy })
   if (handlers.onShare) items.push({ label: "Share as Image", icon: Share, onClick: handlers.onShare })
   return items

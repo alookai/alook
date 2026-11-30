@@ -401,7 +401,7 @@ function OpenArtifactSheetSurface({
               </div>
               <p className="max-w-65 text-sm font-medium text-foreground">Blocked untrusted page</p>
               <p className="-mt-1.5 max-w-xs text-xs leading-relaxed text-muted-foreground">
-                This page address is not from an allowed Alook Page host.
+                For your safety, Alook can&apos;t open this link because it isn&apos;t hosted on Alook.
               </p>
             </div>
             <Button

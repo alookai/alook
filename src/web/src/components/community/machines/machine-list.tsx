@@ -106,7 +106,7 @@ function machineBackBar(onBack?: () => void, reserveBackSlot = false) {
         data-testid={tid.machineGuideIntroSource}
         className="ml-1 truncate text-base font-semibold"
       >
-        Machines
+        Computers
       </span>
     </header>
   ) : null
@@ -176,11 +176,10 @@ export function MachineUpdateDialog({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            Update daemon on {machine ? machineName(machine) : "machine"}?
+            Update Alook on {machine ? machineName(machine) : "this computer"}?
           </AlertDialogTitle>
           <AlertDialogDescription>
-            The daemon will restart, and any bots currently running on this machine will stop.
-            The machine will reconnect automatically when the update is ready.
+            Alook will install the latest update and restart. Any active bots on this computer will pause and reconnect automatically when the update finishes.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -190,7 +189,7 @@ export function MachineUpdateDialog({
             data-testid={tid.machineUpdateConfirm}
             onClick={() => machine && onConfirm(machine)}
           >
-            Update daemon
+            Install update
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -225,9 +224,11 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const [deleteMachineId, setDeleteMachineId] = useAtom(useCreateAtom<string | null>(null))
   const [updateMachineId, setUpdateMachineId] = useAtom(useCreateAtom<string | null>(null))
   const [refreshMachineId, setRefreshMachineId] = useAtom(useCreateAtom<string | null>(null))
+  const [stopMachineId, setStopMachineId] = useAtom(useCreateAtom<string | null>(null))
   const pendingCommandsAtom = useCreateAtom(new Map<string, "stop" | "refresh">())
   const [pendingCommands, setPendingCommands] = useAtom(pendingCommandsAtom)
   const confirmRefresh = machines.find((machine) => machine.id === refreshMachineId) ?? null
+  const confirmStop = machines.find((machine) => machine.id === stopMachineId) ?? null
   const confirmDelete = machines.find((machine) => machine.id === deleteMachineId) ?? null
   const confirmUpdate = machines.find((machine) => machine.id === updateMachineId) ?? null
   const setConfirmDelete = (machine: MachineSummary | null) => setDeleteMachineId(machine?.id ?? null)
@@ -348,10 +349,10 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     try {
       await machineCommand.mutateAsync({ kind: "update", id: machine.id, token, assert })
       assert()
-      toast.success("Update requested — the machine will restart and reconnect")
+      toast.success("Update requested — this computer will restart and reconnect")
     } catch (error) {
       try { assert() } catch { return }
-      if (!(error instanceof DOMException && error.name === "AbortError")) toast.error(getErrorMessage(error, "Couldn't request the daemon update"))
+      if (!(error instanceof DOMException && error.name === "AbortError")) toast.error(getErrorMessage(error, "Couldn't start the update"))
     }
   }
 
@@ -363,10 +364,10 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     try {
       await machineCommand.mutateAsync({ kind, id: machine.id, token, assert })
       assert()
-      toast.success(kind === "stop" ? "Stop requested" : "Refresh requested")
+      toast.success(kind === "stop" ? "Disconnect requested" : "Restart requested")
     } catch (error) {
       try { assert() } catch { return }
-      if (!(error instanceof DOMException && error.name === "AbortError")) toast.error(getErrorMessage(error, `Couldn't request the daemon ${kind}`))
+      if (!(error instanceof DOMException && error.name === "AbortError")) toast.error(getErrorMessage(error, kind === "stop" ? "Couldn't disconnect this computer" : "Couldn't restart this computer"))
     } finally {
       setPendingCommands((current) => { const next = new Map(current); next.delete(machine.id); return next })
     }
@@ -401,7 +402,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     return <MachineListSkeleton onBack={onBack} />
   }
 
-  if (queryError && machinesData === undefined) return <ConversationResolutionErrorFrame as="div" retrying={retryingMachines} onRetry={() => { void retryMachines() }} />
+  if (queryError && machinesData === undefined) return <ConversationResolutionErrorFrame as="div" title="Couldn't load your computers" retrying={retryingMachines} onRetry={() => { void retryMachines() }} />
 
   if (machines.length === 0) {
     return (
@@ -414,9 +415,9 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
             </div>
           </div>
           <div className="flex flex-col gap-1">
-            <h2 className="text-lg font-medium text-foreground">No machines yet</h2>
+            <h2 className="text-lg font-medium text-foreground">No computers yet</h2>
             <p className="max-w-md text-sm text-muted-foreground">
-              Connect a machine and your bots run on it always-on — reach them from
+              Connect a computer and your bots run on it always-on — reach them from
               your phone or anywhere, wherever you sign in.
             </p>
           </div>
@@ -430,7 +431,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
               onClick={openPair}
               disabled={capacityPending}
             >
-              Connect a machine
+              Connect a computer
             </Button>
             <span className="community-guide-me">
               {onboardingState === null ? (
@@ -473,7 +474,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         heading={(
           <header data-slot="community-machines-heading" className={MACHINE_LIST_HEADING_CLASS}>
             <div data-slot="community-machines-heading-copy" className={MACHINE_LIST_HEADING_COPY_CLASS}>
-              <h1 className={onBack ? "hidden text-xl font-medium text-foreground sm:block" : "text-xl font-medium text-foreground"}>Machines</h1>
+              <h1 className={onBack ? "hidden text-xl font-medium text-foreground sm:block" : "text-xl font-medium text-foreground"}>Computers</h1>
               {usage}
             </div>
             <div
@@ -487,7 +488,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
                 onClick={openPair}
               disabled={capacityPending}
               >
-                Connect a machine
+                Connect a computer
               </Button>
             </div>
           </header>
@@ -498,7 +499,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
             machine={m}
             onDelete={() => setConfirmDelete(m)}
             onReconnect={() => openReconnect(m)}
-            onStop={isPresenceOnline(m.status) ? () => void dispatchMachineCommand(m, "stop") : undefined}
+            onStop={isPresenceOnline(m.status) ? () => setStopMachineId(m.id) : undefined}
             stopping={pendingCommands.get(m.id) === "stop"}
             onRefresh={isPresenceOnline(m.status) ? () => setRefreshMachineId(m.id) : undefined}
             refreshing={pendingCommands.get(m.id) === "refresh"}
@@ -533,6 +534,32 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         onOpenChange={(open) => !open && setConfirmUpdate(null)}
         onConfirm={onConfirmUpdate}
       />
+      <AlertDialog open={Boolean(confirmStop)} onOpenChange={(open) => !open && setStopMachineId(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Disconnect {confirmStop ? machineName(confirmStop) : "this computer"}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Bots running on this computer will go offline until you reconnect it.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                if (!confirmStop) return
+                const target = confirmStop
+                setStopMachineId(null)
+                void dispatchMachineCommand(target, "stop")
+              }}
+            >
+              Disconnect
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog
         open={!!confirmDelete}
         onOpenChange={(o) => !o && setConfirmDelete(null)}
@@ -541,24 +568,24 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
           <AlertDialogHeader>
             <AlertDialogTitle>
               {botsToDelete.length > 0
-                ? `Can't delete ${confirmDelete?.hostname || "machine"}`
-                : `Delete ${confirmDelete?.hostname || "machine"}?`}
+                ? `Can't delete ${confirmDelete?.hostname || "computer"}`
+                : `Delete ${confirmDelete?.hostname || "computer"}?`}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {botsToDelete.length > 0 ? (
                 <>
-                  This machine still has{" "}
+                  This computer still has{" "}
                   {botsToDelete.length === 1
                     ? `a bot ("${botsToDelete[0].name}")`
                     : `${botsToDelete.length} bots (${botsToDelete
                       .map((b) => b.name)
                       .join(", ")})`}{" "}
-                  bound to it. Delete {botsToDelete.length === 1 ? "it " : "them "} from the
-                  Bots page first — machines can&apos;t be deleted while they still have
+                  running on it. Delete {botsToDelete.length === 1 ? "it " : "them "} from the
+                  My Bots page first — computers can&apos;t be deleted while they still have
                   bots on them.
                 </>
               ) : (
-                "The daemon will be disconnected immediately and the pairing key revoked."
+                "This computer will be disconnected right away. You'll need to connect it again if you want to use it later."
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
