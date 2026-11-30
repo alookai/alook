@@ -1,16 +1,16 @@
 import { defineConfig } from "vitest/config"
-import turbo from "./turbo.json"
+import turbo from "./turbo.json" with { type: "json" }
 
 export default defineConfig({
   test: {
     projects: [
       "src/shared",
       "src/web",
-      "src/web/vitest.contracts.config.ts",
-      "src/web/vitest.tooling.config.ts",
+      "src/web/vitest.contracts.config.mts",
+      "src/web/vitest.tooling.config.mts",
       "src/web/blog/vitest.config.mts",
       "src/web/blog/vitest.dom.config.mts",
-      "src/web/auth/vitest.config.ts",
+      "src/web/auth/vitest.config.mts",
       "src/web/auth/vitest.runtime.config.mts",
       "src/daemon",
       "src/daemon/agent-driver",
@@ -21,7 +21,7 @@ export default defineConfig({
       "src/app",
       "tests/utils",
       "scripts/ci",
-      "src/web/vitest.dom.config.ts",
+      "src/web/vitest.dom.config.mts",
       "src/ws-do/vitest.runtime.config.mts",
       "src/email-worker/vitest.runtime.config.mts",
       "src/queue-worker/vitest.runtime.config.mts",

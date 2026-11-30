@@ -3,12 +3,12 @@ import { instrumentModule } from './source-context.mjs'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
 import { defineConfig, mergeConfig } from 'vitest/config'
-import shared from '../../src/shared/vitest.config.ts'
-import web from '../../src/web/vitest.config.ts'
-import auth from '../../src/web/auth/vitest.config.ts'
-import ws from '../../src/ws-do/vitest.config.ts'
-import email from '../../src/email-worker/vitest.config.ts'
-import queue from '../../src/queue-worker/vitest.config.ts'
+import shared from '../../src/shared/vitest.config.mts'
+import web from '../../src/web/vitest.config.mts'
+import auth from '../../src/web/auth/vitest.config.mts'
+import ws from '../../src/ws-do/vitest.config.mts'
+import email from '../../src/email-worker/vitest.config.mts'
+import queue from '../../src/queue-worker/vitest.config.mts'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const setup = fileURLToPath(new URL('./setup.mjs', import.meta.url))

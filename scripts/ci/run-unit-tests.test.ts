@@ -81,7 +81,7 @@ describe("native unit selection boundary", () => {
     expect(ctx.getRelevantTestSpecifications).not.toHaveBeenCalled()
   })
 
-  it.each(["post.mdx", "migrations/001.sql", "vitest.shared.ts", "react-dom-setup.ts", "next.config.ts", ".env"])("keeps project scope for nonmodule/config input %s", path => {
+  it.each(["post.mdx", "migrations/001.sql", "vitest.shared.mts", "react-dom-setup.ts", "next.config.ts", ".env"])("keeps project scope for nonmodule/config input %s", path => {
     expect(projectFullReason(plan(path))).toBe("nonmodule_input")
   })
 

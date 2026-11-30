@@ -7,7 +7,7 @@
     "deploy": "wrangler deploy",
     "knip": "knip",
     "lint": "eslint src/ test-runtime/ --max-warnings=0",
-    "test": "vitest run --config vitest.config.ts",
+    "test": "vitest run --config vitest.config.mts",
     "typecheck": "tsc --noEmit",
     "test:runtime": "vitest run --config vitest.runtime.config.mts",
     "build": "wrangler deploy --dry-run --outdir dist"

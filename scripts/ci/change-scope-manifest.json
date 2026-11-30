@@ -382,7 +382,7 @@
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
     "turbo.json",
-    "vitest.config.ts",
+    "vitest.config.mts",
     "scripts/ci/assert-gate.mjs",
     "scripts/ci/change-scope-manifest.json",
     "scripts/ci/changed-scopes.mjs",

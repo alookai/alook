@@ -1,5 +1,5 @@
 import { defineConfig, mergeConfig } from "vitest/config"
-import { blogTestConfig } from "./vitest.shared.mjs"
+import { blogTestConfig } from "./vitest.shared.mts"
 
 export default defineConfig(async () => mergeConfig(await blogTestConfig(), defineConfig({
   test: {

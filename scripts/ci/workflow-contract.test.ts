@@ -48,18 +48,18 @@ const directWorkerModules = ["ws-do", "email-worker", "queue-worker", "web"].map
   return {
     name,
     packageJson: JSON.parse(readFileSync(resolve(moduleRoot, "package.json"), "utf8")),
-    nodeConfig: readFileSync(resolve(moduleRoot, "vitest.config.ts"), "utf8"),
+    nodeConfig: readFileSync(resolve(moduleRoot, "vitest.config.mts"), "utf8"),
     runtimeConfig: readFileSync(resolve(moduleRoot, "vitest.runtime.config.mts"), "utf8"),
-    workspaceConfig: readFileSync(resolve(moduleRoot, "vitest.workspace.config.ts"), "utf8"),
+    workspaceConfig: readFileSync(resolve(moduleRoot, "vitest.workspace.config.mts"), "utf8"),
     wranglerConfig: readFileSync(resolve(moduleRoot, "wrangler.toml"), "utf8"),
   }
 })
 const rootVitestConfig = readFileSync(
-  resolve(import.meta.dirname, "../../vitest.config.ts"),
+  resolve(import.meta.dirname, "../../vitest.config.mts"),
   "utf8",
 )
 const daemonVitestConfig = readFileSync(
-  resolve(import.meta.dirname, "../../src/daemon/vitest.config.ts"),
+  resolve(import.meta.dirname, "../../src/daemon/vitest.config.mts"),
   "utf8",
 )
 const rootPackageJson = JSON.parse(
@@ -1009,19 +1009,19 @@ describe("Turbo CI execution", () => {
 
     const projectNames: string[] = []
     for (const module of directWorkerModules) {
-      expect(module.packageJson.scripts.test).toBe("vitest run --config " + (module.name === "web" ? "vitest.workspace.config.ts" : "vitest.config.ts"))
+      expect(module.packageJson.scripts.test).toBe("vitest run --config " + (module.name === "web" ? "vitest.workspace.config.mts" : "vitest.config.mts"))
       expect(module.packageJson.scripts["test:runtime"]).toContain("vitest.runtime.config.mts")
       expect(module.packageJson.scripts).not.toHaveProperty("test:workers")
       expect(module.packageJson.devDependencies["@cloudflare/vitest-plugin"])
         .toBe(vitestPluginVersion)
       const expectedProjects = 1
-      expect(module.workspaceConfig.match(/vitest\.config\.ts/g)).toHaveLength(expectedProjects)
+      expect(module.workspaceConfig.match(/vitest\.config\.mts/g)).toHaveLength(expectedProjects)
       if (module.name === "web") {
         expect(module.workspaceConfig).not.toContain("vitest.runtime.config.mts")
         expect(module.packageJson.scripts["test:runtime"]).toContain("vitest.runtime.config.mts")
       } else expect(module.workspaceConfig.match(/vitest\.runtime\.config\.mts/g)).toHaveLength(expectedProjects)
-      if (module.name === "web") expect(module.workspaceConfig).toContain("./vitest.dom.config.ts")
-      else expect(module.workspaceConfig).not.toContain("vitest.dom.config.ts")
+      if (module.name === "web") expect(module.workspaceConfig).toContain("./vitest.dom.config.mts")
+      else expect(module.workspaceConfig).not.toContain("vitest.dom.config.mts")
 
       const nodeProject = `${module.name}-node`
       const runtimeProject = `${module.name}-runtime`
@@ -1059,8 +1059,8 @@ describe("Turbo CI execution", () => {
     for (const project of [
       "src/shared",
       "src/web",
-      "src/web/vitest.dom.config.ts",
-      "src/web/auth/vitest.config.ts",
+      "src/web/vitest.dom.config.mts",
+      "src/web/auth/vitest.config.mts",
       "src/web/auth/vitest.runtime.config.mts",
       "src/daemon",
       "src/daemon/agent-driver",
@@ -1073,6 +1073,9 @@ describe("Turbo CI execution", () => {
     ]) {
       expect(rootVitestConfig).toContain(`"${project}"`)
     }
+    expect(rootVitestConfig).not.toMatch(/vitest(?:\.[^"']+)?\.config\.ts\b/)
+    expect(rootVitestConfig).toContain('with { type: "json" }')
+    expect(ciWorkflow).not.toContain("VITE_CONFIG_NATIVE_IGNORE_WARNING")
     for (const [index, module] of directWorkerModules.entries()) {
       expect(rootVitestConfig).toContain(`"src/${module.name}"`)
       expect(
@@ -1581,7 +1584,7 @@ describe("Native OAuth association contract", () => {
       .toContain("--outdir dist")
     expect(directWorkerModules[3].packageJson.scripts["build:auth"])
       .not.toContain("--outdir auth/dist")
-    expect(directWorkerModules[3].packageJson.scripts["test:auth"]).toContain("auth/vitest.config.ts")
+    expect(directWorkerModules[3].packageJson.scripts["test:auth"]).toContain("auth/vitest.config.mts")
     expect(directWorkerModules[3].packageJson.scripts["test:auth:runtime"]).toContain("auth/vitest.runtime.config.mts")
   })
 })

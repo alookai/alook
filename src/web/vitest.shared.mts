@@ -1,6 +1,6 @@
 import path from "node:path"
 import { defineConfig, mergeConfig, type ViteUserConfig } from "vitest/config"
-import shared from "../../vitest.shared"
+import shared from "../../vitest.shared.mts"
 
 export function webTestConfig(config: ViteUserConfig) {
   return mergeConfig(mergeConfig(shared, defineConfig({

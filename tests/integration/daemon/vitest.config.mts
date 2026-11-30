@@ -1,6 +1,6 @@
 import { defineConfig, mergeConfig } from "vitest/config"
 import { resolve } from "path"
-import shared from "../../../vitest.shared"
+import shared from "../../../vitest.shared.mts"
 
 const dir = resolve(import.meta.dirname)
 const root = resolve(dir, "../../../")

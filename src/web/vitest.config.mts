@@ -1,4 +1,4 @@
-import { webTestConfig } from "./vitest.shared"
+import { webTestConfig } from "./vitest.shared.mts"
 
 export default webTestConfig({
   test: {

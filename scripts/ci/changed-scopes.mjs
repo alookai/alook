@@ -27,7 +27,7 @@ const GLOBAL_PATHS = new Set([
   "pnpm-workspace.yaml",
   "turbo.json",
   "tsconfig.json",
-  "vitest.config.ts",
+  "vitest.config.mts",
 ])
 const KNOWN_PREFIXES = [".claude/", ".openai/", "docs/"]
 const DB_QUERY_SKIP_DIRECTORIES = [

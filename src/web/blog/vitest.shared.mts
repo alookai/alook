@@ -1,8 +1,8 @@
 import path from "node:path"
 import mdx from "@mdx-js/rollup"
 import { defineConfig, mergeConfig } from "vitest/config"
-import shared from "../../../vitest.shared"
-import { blogMdxOptions } from "./mdx-options"
+import shared from "../../../vitest.shared.mts"
+import { blogMdxOptions } from "./mdx-options.mts"
 
 async function plugins(entries: (string | [string, ...unknown[]])[]) {
   return Promise.all(entries.map(async (entry) => {

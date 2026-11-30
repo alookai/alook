@@ -1,6 +1,6 @@
 import rawContractInput0 from "./wrangler.toml?raw"
 import { describe, expect, it } from "vitest";
-import authVitestConfig from "./vitest.config";
+import authVitestConfig from "./vitest.config.mjs";
 
 const config = rawContractInput0;
 
