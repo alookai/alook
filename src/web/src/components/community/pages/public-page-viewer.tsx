@@ -3,11 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { preconnect } from "react-dom"
 import Image from "next/image"
-import Link from "next/link"
+import { AnimatePresence, LazyMotion, domMin, m } from "motion/react"
 import { useTheme } from "next-themes"
-import { AlertCircle, Loader2, Lock, RefreshCw, Shield } from "@/components/icons/lucide"
+import { AlertCircle, Loader2, Lock, RefreshCw, Shield, X } from "@/components/icons/lucide"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useOpenArtifactShellBridge } from "@/hooks/community/use-open-artifact-shell-bridge"
+import { useReducedMotion } from "@/hooks/use-reduced-motion"
 import { classifyPageViewerError, fetchPublicPageViewerToken } from "@/lib/community/open-artifact"
 import {
   OPEN_ARTIFACT_FRAME_ALLOW,
@@ -17,23 +19,96 @@ import {
 } from "@/lib/community/open-artifact-policy"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
+import styles from "./public-page-viewer.module.css"
+
+const ALOOK_HOME_URL = "https://alook.ai"
+const ICON_MORPH_SPRING = { type: "spring" as const, stiffness: 520, damping: 32, mass: 0.6 }
+const BADGE_EXIT_EASE = [0.2, 0.8, 0.2, 1] as const
 
 function MadeWithAlookBadge() {
+  const reducedMotion = useReducedMotion()
+  const [dismissed, setDismissed] = useState(false)
+  const [hovered, setHovered] = useState(false)
+  const [dismissFocused, setDismissFocused] = useState(false)
+
+  const showDismiss = hovered || dismissFocused
+  const iconTransition = reducedMotion ? { duration: 0 } : ICON_MORPH_SPRING
+
   return (
-    <a
-      href="https://alook.ai"
-      target="_blank"
-      rel="noopener noreferrer"
-      data-testid={tid.publicPageBadge}
-      style={{
-        bottom: "calc(1rem + env(safe-area-inset-bottom))",
-        right: "calc(1rem + env(safe-area-inset-right))",
-      }}
-      className="fixed z-50 inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-background/90 px-3 py-1.5 text-xs font-medium text-foreground shadow-md backdrop-blur-md transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    >
-      <Image src="/alook.svg" alt="" width={16} height={16} aria-hidden="true" />
-      <span>Made with Alook</span>
-    </a>
+    <LazyMotion features={domMin}>
+      <AnimatePresence>
+        {!dismissed && (
+          <m.div
+            key="made-with-alook-badge"
+            className={styles.badgeAnchor}
+            initial={reducedMotion ? false : { opacity: 0, y: 6, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.92 }}
+            transition={reducedMotion ? { duration: 0 } : { duration: 0.18, ease: BADGE_EXIT_EASE }}
+          >
+            <Badge
+              variant="outline"
+              data-testid={tid.publicPageBadge}
+              data-dismiss-visible={showDismiss ? "true" : "false"}
+              className={styles.badgeShell}
+              onPointerEnter={(event) => {
+                if (event.pointerType !== "touch") setHovered(true)
+              }}
+              onPointerLeave={() => setHovered(false)}
+            >
+              <a
+                href={ALOOK_HOME_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid={tid.publicPageBadgeLink}
+                className={styles.brandLink}
+              >
+                <span className={styles.prefix}>Made with</span>
+                <span className={styles.wordmark}>Alook</span>
+              </a>
+
+              <button
+                type="button"
+                data-testid={tid.publicPageBadgeDismiss}
+                data-dismiss-visible={showDismiss ? "true" : "false"}
+                aria-label="Hide Made with Alook badge"
+                onFocus={() => setDismissFocused(true)}
+                onBlur={() => setDismissFocused(false)}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  setDismissed(true)
+                }}
+                className={styles.iconButton}
+              >
+                <m.span
+                  aria-hidden="true"
+                  className={styles.iconLayer}
+                  initial={false}
+                  animate={showDismiss
+                    ? { opacity: 0, scale: 0.45, rotate: -75 }
+                    : { opacity: 1, scale: 1, rotate: 0 }}
+                  transition={iconTransition}
+                >
+                  <Image src="/alook.svg" alt="" width={18} height={18} aria-hidden="true" />
+                </m.span>
+
+                <m.span
+                  aria-hidden="true"
+                  className={styles.iconLayer}
+                  initial={false}
+                  animate={showDismiss
+                    ? { opacity: 1, scale: 1, rotate: 0 }
+                    : { opacity: 0, scale: 0.45, rotate: 75 }}
+                  transition={iconTransition}
+                >
+                  <X className="size-3.5" strokeWidth={2.25} aria-hidden="true" />
+                </m.span>
+              </button>
+            </Badge>
+          </m.div>
+        )}
+      </AnimatePresence>
+    </LazyMotion>
   )
 }
 
@@ -53,7 +128,7 @@ export function PublicPageUnavailable() {
             This page is unavailable or sharing is turned off.
           </p>
         </div>
-        <Button render={<Link href="/" />} nativeButton={false} variant="outline" size="sm">
+        <Button render={<a href={ALOOK_HOME_URL} />} nativeButton={false} variant="outline" size="sm">
           Go to Alook
         </Button>
       </div>

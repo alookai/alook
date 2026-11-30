@@ -1,0 +1,171 @@
+.badgeAnchor {
+  position: fixed;
+  z-index: 50;
+  right: calc(1rem + env(safe-area-inset-right));
+  bottom: calc(1rem + env(safe-area-inset-bottom));
+}
+
+.badgeAnchor .badgeShell {
+  position: relative;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--tn-line, var(--border));
+  border-radius: 9999px;
+  background: var(--tn-paper-raised, var(--card));
+  color: var(--foreground);
+  box-shadow:
+    0 2px 10px rgb(31 26 21 / 9%),
+    0 1px 2px rgb(31 26 21 / 6%);
+  transition:
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 180ms ease-out;
+}
+
+.badgeAnchor .badgeShell:hover,
+.badgeAnchor .badgeShell:focus-within {
+  transform: translateY(-1px);
+  border-color: color-mix(in oklab, var(--foreground) 20%, var(--tn-line, var(--border)));
+  box-shadow:
+    0 6px 18px rgb(31 26 21 / 12%),
+    0 2px 4px rgb(31 26 21 / 7%);
+}
+
+:global(.dark) .badgeAnchor .badgeShell,
+:global([data-tn-mode="dark"]) .badgeAnchor .badgeShell {
+  box-shadow:
+    0 6px 20px rgb(0 0 0 / 55%),
+    0 1px 2px rgb(0 0 0 / 45%);
+}
+
+:global(.dark) .badgeAnchor .badgeShell:hover,
+:global(.dark) .badgeAnchor .badgeShell:focus-within,
+:global([data-tn-mode="dark"]) .badgeAnchor .badgeShell:hover,
+:global([data-tn-mode="dark"]) .badgeAnchor .badgeShell:focus-within {
+  border-color: color-mix(in oklab, var(--foreground) 24%, var(--tn-line, var(--border)));
+  box-shadow:
+    0 10px 26px rgb(0 0 0 / 68%),
+    0 2px 6px rgb(0 0 0 / 50%);
+}
+
+.brandLink {
+  display: inline-flex;
+  height: 34px;
+  align-items: center;
+  gap: 5px;
+  border-radius: 9999px;
+  padding: 0 14px 0 36px;
+  text-decoration: none;
+  color: inherit;
+  outline: none;
+}
+
+.brandLink:focus-visible {
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+.prefix {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  color: var(--muted-foreground);
+  transition: color 150ms ease-out;
+}
+
+.brandLink:hover .prefix {
+  color: var(--foreground);
+}
+
+.wordmark {
+  font-family: var(--font-brand);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  color: var(--tn-blue, var(--primary));
+  transform: translateY(-1px);
+  transition: color 150ms ease-out;
+}
+
+.brandLink:hover .wordmark {
+  color: var(--tn-blue-side, var(--primary));
+}
+
+:global(.dark) .wordmark,
+:global([data-tn-mode="dark"]) .wordmark {
+  color: var(--tn-blue-top, var(--primary));
+}
+
+:global(.dark) .brandLink:hover .wordmark,
+:global([data-tn-mode="dark"]) .brandLink:hover .wordmark {
+  color: color-mix(in oklab, var(--tn-blue-top, var(--primary)) 82%, white);
+}
+
+.iconButton {
+  position: absolute;
+  top: 50%;
+  left: 5px;
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  padding: 0;
+  outline: none;
+  pointer-events: none;
+  transition:
+    background-color 160ms ease-out,
+    color 160ms ease-out,
+    transform 120ms ease-out;
+}
+
+.iconButton[data-dismiss-visible="true"] {
+  pointer-events: auto;
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.iconButton[data-dismiss-visible="true"]:hover {
+  background: color-mix(in oklab, var(--destructive) 14%, var(--muted));
+  color: var(--destructive);
+}
+
+.iconButton[data-dismiss-visible="true"]:active {
+  transform: translateY(-50%) scale(0.92);
+}
+
+.iconButton:focus-visible {
+  pointer-events: auto;
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+.iconLayer {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .badgeAnchor .badgeShell,
+  .prefix,
+  .wordmark,
+  .iconButton {
+    transition: none;
+  }
+
+  .badgeAnchor .badgeShell:hover,
+  .badgeAnchor .badgeShell:focus-within {
+    transform: none;
+  }
+}

@@ -114,6 +114,7 @@ OPENROUTER_JEV_BASE_URL = "https://openrouter.ai"
 OPENROUTER_JEV_MODEL = "typesafe/jev-1.13"
 TYPESAFE_JEV_BASE_URL = "https://api.typesafe.ai"
 TYPESAFE_JEV_MODEL = "jev-1.13.0"
+ALOOK_PUBLIC_SHARE_ORIGIN = "https://alook.page"
 
 [triggers]
 crons = ["17 * * * *"]

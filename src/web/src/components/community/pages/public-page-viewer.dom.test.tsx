@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { render, screen, waitFor } from "@/test/react-dom-harness"
+import { fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { OPEN_ARTIFACT_SANDBOX } from "@/lib/community/open-artifact-policy"
 import { tid } from "@/lib/community/testids"
 import { PublicPageUnavailable, PublicPageViewer } from "./public-page-viewer"
@@ -13,7 +13,7 @@ describe("PublicPageViewer", () => {
     vi.restoreAllMocks()
   })
 
-  it("mounts the verified read-only iframe and renders the floating Made with Alook badge", async () => {
+  it("mounts the verified read-only iframe and renders the stylized Made with Alook Badge", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(JSON.stringify({
       title: "Launch Brief",
       type: "docs",
@@ -28,10 +28,41 @@ describe("PublicPageViewer", () => {
     expect(frame.getAttribute("src")).toBe("https://page.alook.ai/alook/open/art_pub12345678#ticket=abc")
     expect(frame.getAttribute("sandbox")).toBe(OPEN_ARTIFACT_SANDBOX)
 
-    const badge = screen.getByTestId(tid.publicPageBadge) as HTMLAnchorElement
-    expect(badge.getAttribute("href")).toBe("https://alook.ai")
-    expect(badge.getAttribute("target")).toBe("_blank")
-    expect(badge.textContent).toContain("Made with Alook")
+    const badge = screen.getByTestId(tid.publicPageBadge)
+    expect(badge.getAttribute("data-slot")).toBe("badge")
+    expect(badge.getAttribute("data-dismiss-visible")).toBe("false")
+    expect(badge.textContent).toContain("Made with")
+    expect(badge.textContent).toContain("Alook")
+
+    const link = screen.getByTestId(tid.publicPageBadgeLink) as HTMLAnchorElement
+    expect(link.getAttribute("href")).toBe("https://alook.ai")
+    expect(link.getAttribute("target")).toBe("_blank")
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer")
+  })
+
+  it("reveals the dismiss control on hover and dismisses the badge as client-only state", async () => {
+    render(<PublicPageUnavailable />)
+
+    const badge = screen.getByTestId(tid.publicPageBadge)
+    const dismiss = screen.getByTestId(tid.publicPageBadgeDismiss)
+    expect(badge.getAttribute("data-dismiss-visible")).toBe("false")
+    expect(dismiss.getAttribute("data-dismiss-visible")).toBe("false")
+
+    fireEvent.pointerEnter(badge, { pointerType: "mouse" })
+    expect(badge.getAttribute("data-dismiss-visible")).toBe("true")
+    expect(dismiss.getAttribute("data-dismiss-visible")).toBe("true")
+
+    fireEvent.click(dismiss)
+    await waitFor(() => {
+      expect(screen.queryByTestId(tid.publicPageBadge)).toBeNull()
+    })
+  })
+
+  it("keeps touch taps from revealing the hover-only dismiss state", () => {
+    render(<PublicPageUnavailable />)
+    const badge = screen.getByTestId(tid.publicPageBadge)
+    fireEvent.pointerEnter(badge, { pointerType: "touch" })
+    expect(badge.getAttribute("data-dismiss-visible")).toBe("false")
   })
 
   it("renders Page unavailable when public sharing is turned off", async () => {
@@ -64,9 +95,10 @@ describe("PublicPageViewer", () => {
     expect(screen.queryByTestId(tid.publicPageFrame)).toBeNull()
   })
 
-  it("renders standalone unavailable state cleanly", () => {
+  it("renders standalone unavailable state with a direct link to https://alook.ai", () => {
     render(<PublicPageUnavailable />)
     expect(screen.getByTestId(tid.publicPageUnavailable).textContent).toContain("Page unavailable")
-    expect(screen.getByTestId(tid.publicPageBadge).textContent).toContain("Made with Alook")
+    const goToAlook = screen.getByText("Go to Alook").closest("a")
+    expect(goToAlook?.getAttribute("href")).toBe("https://alook.ai")
   })
 })
