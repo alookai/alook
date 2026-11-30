@@ -1,11 +1,11 @@
 use crate::mobile_share_image::{
-    decode_header_filename, stage_validated_png, validate_raw_payload, MobileShareImageError,
+    parse_mobile_share_request, stage_validated_png, validate_raw_payload, MobileShareImageError,
     MobileShareImageResult, MobileShareImageState, StagedMobileShareImage,
 };
 use crate::native_command_guard::guard;
 use std::sync::OnceLock;
 use std::time::Instant;
-use tauri::{ipc::InvokeBody, Manager, WebviewWindow};
+use tauri::{Manager, WebviewWindow};
 use tauri_plugin_mobile_share_image::{CopyRequest, MobileShareImageExt, SaveRequest};
 
 fn monotonic_micros() -> u128 {
@@ -16,31 +16,7 @@ fn monotonic_micros() -> u128 {
 fn parse_raw_request(
     request: tauri::ipc::Request<'_>,
 ) -> Result<(String, Vec<u8>, Option<String>), MobileShareImageError> {
-    let attempt_id = request
-        .headers()
-        .get("x-attempt-id")
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned)
-        .ok_or_else(|| MobileShareImageError::new("invalid_png", "Missing attempt identifier"))?;
-    let filename = match request.headers().get("x-filename") {
-        Some(value) => {
-            let raw = value.to_str().map_err(|_| {
-                MobileShareImageError::new("invalid_png", "Invalid filename header")
-            })?;
-            Some(decode_header_filename(raw)?)
-        }
-        None => None,
-    };
-    let bytes = match request.body() {
-        InvokeBody::Raw(bytes) => bytes.clone(),
-        InvokeBody::Json(_) => {
-            return Err(MobileShareImageError::new(
-                "invalid_png",
-                "Image payload must use binary IPC",
-            ));
-        }
-    };
-    Ok((attempt_id, bytes, filename))
+    parse_mobile_share_request(request.headers(), request.body())
 }
 
 async fn validate_and_stage(

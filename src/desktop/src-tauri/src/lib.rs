@@ -8,6 +8,7 @@ mod file_save;
 #[cfg(desktop)]
 mod file_save_journal;
 mod file_save_runtime;
+mod ipc_image_payload;
 
 use tauri::Manager;
 

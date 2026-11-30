@@ -74,4 +74,90 @@ describe("share-image-export", () => {
     expect(isOutdatedNativeError(new Error("network failed"))).toBe(false)
     expect(DESKTOP_CLIPBOARD_MAX_BYTES).toBe(10 * 1024 * 1024)
   })
+
+  it("falls back to Web Clipboard when desktop native IPC fails with an outdated binary IPC error", async () => {
+    const invoke = vi.fn().mockRejectedValue({
+      code: "invalid_png",
+      message: "Image payload must use binary IPC",
+    })
+    const write = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal("window", { __TAURI__: { core: { invoke } } })
+    vi.stubGlobal("navigator", { userAgent: "Macintosh", clipboard: { write } })
+    vi.stubGlobal("ClipboardItem", ClipboardItemStub)
+    const blob = new Blob(["png"], { type: "image/png" })
+
+    await writeShareCardToClipboard(blob)
+
+    expect(invoke).toHaveBeenCalledTimes(1)
+    expect(write).toHaveBeenCalledTimes(1)
+    expect((write.mock.calls[0]![0]![0] as ClipboardItemStub).items).toEqual({ "image/png": blob })
+  })
+
+  it("preserves outdated_client when desktop native outdated error also fails Web Clipboard fallback", async () => {
+    const invoke = vi.fn().mockRejectedValue({
+      code: "invalid_png",
+      message: "Image payload must use binary IPC",
+    })
+    const write = vi.fn().mockRejectedValue(new Error("web clipboard denied"))
+    vi.stubGlobal("window", { __TAURI__: { core: { invoke } } })
+    vi.stubGlobal("navigator", { userAgent: "Macintosh", clipboard: { write } })
+    vi.stubGlobal("ClipboardItem", ClipboardItemStub)
+
+    await expect(writeShareCardToClipboard(new Blob(["png"], { type: "image/png" }))).rejects.toMatchObject({
+      name: "ShareImageExportError",
+      code: "outdated_client",
+    })
+    expect(invoke).toHaveBeenCalledTimes(1)
+    expect(write).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(["image_too_large", "untrusted_caller"] as const)(
+    "does not mask desktop native %s errors with Web Clipboard fallback",
+    async (code) => {
+      const failure = { code, message: "blocked" }
+      const invoke = vi.fn().mockRejectedValue(failure)
+      const write = vi.fn().mockResolvedValue(undefined)
+      vi.stubGlobal("window", { __TAURI__: { core: { invoke } } })
+      vi.stubGlobal("navigator", { userAgent: "Macintosh", clipboard: { write } })
+      vi.stubGlobal("ClipboardItem", ClipboardItemStub)
+
+      await expect(writeShareCardToClipboard(new Blob(["png"], { type: "image/png" }))).rejects.toBe(failure)
+      expect(invoke).toHaveBeenCalledTimes(1)
+      expect(write).not.toHaveBeenCalled()
+    },
+  )
+
+  it("does not fall back to Web Clipboard when assertActive aborts after desktop native failure", async () => {
+    const invoke = vi.fn().mockRejectedValue(new Error("ipc failed"))
+    const write = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal("window", { __TAURI__: { core: { invoke } } })
+    vi.stubGlobal("navigator", { userAgent: "Macintosh", clipboard: { write } })
+    vi.stubGlobal("ClipboardItem", ClipboardItemStub)
+
+    let calls = 0
+    const abortError = Object.assign(new Error("aborted"), { name: "AbortError" })
+    const assertActive = () => {
+      calls += 1
+      if (calls >= 4) throw abortError
+    }
+
+    await expect(
+      writeShareCardToClipboard(new Blob(["png"], { type: "image/png" }), assertActive),
+    ).rejects.toBe(abortError)
+    expect(invoke).toHaveBeenCalledTimes(1)
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it("propagates fallback error when both non-outdated desktop native IPC and Web Clipboard fail", async () => {
+    const invoke = vi.fn().mockRejectedValue(new Error("write failed"))
+    const fallbackError = new Error("web clipboard denied")
+    const write = vi.fn().mockRejectedValue(fallbackError)
+    vi.stubGlobal("window", { __TAURI__: { core: { invoke } } })
+    vi.stubGlobal("navigator", { userAgent: "Macintosh", clipboard: { write } })
+    vi.stubGlobal("ClipboardItem", ClipboardItemStub)
+
+    await expect(writeShareCardToClipboard(new Blob(["png"], { type: "image/png" }))).rejects.toBe(fallbackError)
+    expect(invoke).toHaveBeenCalledTimes(1)
+    expect(write).toHaveBeenCalledTimes(1)
+  })
 })

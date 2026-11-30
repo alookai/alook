@@ -48,6 +48,30 @@ function isPromiseLike<T>(value: T | Promise<T>): value is Promise<T> {
   return typeof value === "object" && value !== null && "then" in value && typeof value.then === "function"
 }
 
+function isNonRecoverableDesktopClipboardError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false
+  const value = error as { name?: unknown; code?: unknown }
+  if (value.name === "AbortError") return true
+  return value.code === "image_too_large" || value.code === "untrusted_caller"
+}
+
+function canUseWebClipboard(): boolean {
+  return typeof navigator !== "undefined"
+    && typeof navigator.clipboard?.write === "function"
+    && typeof ClipboardItem !== "undefined"
+}
+
+function normalizeDesktopClipboardError(nativeError: unknown, fallbackError?: unknown): unknown {
+  if (isOutdatedNativeError(nativeError)) {
+    return new ShareImageExportError(
+      "outdated_client",
+      "Desktop app update required for image clipboard",
+      nativeError,
+    )
+  }
+  return fallbackError ?? nativeError
+}
+
 export async function writeShareCardToClipboard(
   blobOrPromise: Blob | Promise<Blob>,
   assertActive?: () => void,
@@ -64,17 +88,21 @@ export async function writeShareCardToClipboard(
     assertActive?.()
     try {
       await tauriInvoke("desktop_clipboard_write_image", bytes)
+      return
     } catch (error) {
-      if (isOutdatedNativeError(error)) {
-        throw new ShareImageExportError(
-          "outdated_client",
-          "Desktop app update required for image clipboard",
-          error,
-        )
+      assertActive?.()
+      if (!isNonRecoverableDesktopClipboardError(error) && canUseWebClipboard()) {
+        try {
+          await navigator.clipboard.write([
+            new ClipboardItem({ "image/png": blob }),
+          ])
+          return
+        } catch (fallbackError) {
+          throw normalizeDesktopClipboardError(error, fallbackError)
+        }
       }
-      throw error
+      throw normalizeDesktopClipboardError(error)
     }
-    return
   }
 
   if (isPromiseLike(blobOrPromise)) {
