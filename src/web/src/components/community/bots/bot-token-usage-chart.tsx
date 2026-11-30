@@ -1,7 +1,7 @@
 "use client"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
-import { useEffect, useMemo } from "react"
+import { useMemo } from "react"
 import { formatEstimatedUsd, isPresenceOnline } from "@alook/shared"
 import { BarChart3, Bot as BotIcon, Brain, ChevronLeft, ChevronRight, Monitor, Terminal } from "@/components/icons/lucide"
 import { AgentAvatar } from "@/components/avatar"
@@ -612,6 +612,17 @@ function InteractiveUsageChart({
   )
 }
 
+function useScopedSelectedDay(scope: string) {
+  const [selection, setSelection] = useAtom(
+    useCreateAtom<{ scope: string; day: string } | null>(null),
+  )
+  const selectedDayKey = selection?.scope === scope ? selection.day : null
+  const setSelectedDayKey = (day: string | null) => {
+    setSelection(day === null ? null : { scope, day })
+  }
+  return [selectedDayKey, setSelectedDayKey] as const
+}
+
 function BotUsageDetailDialog({
   bot,
   machineLabel,
@@ -624,11 +635,7 @@ function BotUsageDetailDialog({
   onClose: () => void
 }) {
   const rollup = useMemo(() => rollupBotUsage(bot?.usage, windowDays), [bot?.usage, windowDays])
-  const [selectedDayKey, setSelectedDayKey] = useAtom(useCreateAtom<string | null>(null))
-
-  useEffect(() => {
-    setSelectedDayKey(null)
-  }, [bot?.id, windowDays, setSelectedDayKey])
+  const [selectedDayKey, setSelectedDayKey] = useScopedSelectedDay(`${bot?.id ?? ""}:${windowDays}`)
 
   const rawDaysByKey = useMemo(
     () => new Map(rollup.days.map((day) => [day.day, day])),
@@ -714,11 +721,7 @@ function AgentUsageDetailDialog({
   onSelectModel: (modelKey: string) => void
   onClose: () => void
 }) {
-  const [selectedDayKey, setSelectedDayKey] = useAtom(useCreateAtom<string | null>(null))
-
-  useEffect(() => {
-    setSelectedDayKey(null)
-  }, [agent?.backendId, windowDays, setSelectedDayKey])
+  const [selectedDayKey, setSelectedDayKey] = useScopedSelectedDay(`${agent?.backendId ?? ""}:${windowDays}`)
 
   if (!agent) return null
 
@@ -809,11 +812,7 @@ function ModelUsageDetailDialog({
   onSelectBot: (botId: string) => void
   onClose: () => void
 }) {
-  const [selectedDayKey, setSelectedDayKey] = useAtom(useCreateAtom<string | null>(null))
-
-  useEffect(() => {
-    setSelectedDayKey(null)
-  }, [modelItem?.key, windowDays, setSelectedDayKey])
+  const [selectedDayKey, setSelectedDayKey] = useScopedSelectedDay(`${modelItem?.key ?? ""}:${windowDays}`)
 
   if (!modelItem) return null
 
@@ -913,11 +912,7 @@ function MachineUsageDetailDialog({
     () => rollupCollectionUsage(group?.bots ?? [], windowDays),
     [group?.bots, windowDays],
   )
-  const [selectedDayKey, setSelectedDayKey] = useAtom(useCreateAtom<string | null>(null))
-
-  useEffect(() => {
-    setSelectedDayKey(null)
-  }, [group?.machineId, windowDays, setSelectedDayKey])
+  const [selectedDayKey, setSelectedDayKey] = useScopedSelectedDay(`${group?.machineId ?? ""}:${windowDays}`)
 
   if (!group) return null
 
