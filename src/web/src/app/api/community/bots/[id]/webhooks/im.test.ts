@@ -320,6 +320,7 @@ describe("IM Triggers end-to-end backend routes", () => {
       chat_id: "9001",
       text: "Connected to Alook! You're verified and can chat with this bot now.",
       reply_to_message_id: 42,
+      allow_sending_without_reply: true,
     })
 
     // 1c) Pairing code is single-use: another sender replaying the same code is blocked.
@@ -462,6 +463,7 @@ describe("IM Triggers end-to-end backend routes", () => {
       chat_id: "9001",
       text: "PR #1514 is merged.",
       reply_to_message_id: 43,
+      allow_sending_without_reply: true,
     })
 
     // 5) Delete cleans up Telegram webhook.

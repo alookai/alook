@@ -318,38 +318,40 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   const localPiiStore = new PiiStore(opts.fsmTraceDir ?? workingDirectoryBase);
   const imConnectorManager = new ImConnectorManager({
     stateRootDir: opts.fsmTraceDir ?? workingDirectoryBase,
+    logger: log.child("im"),
     onStatus: (frame) => {
       channelRef?.reportImStatus?.(frame);
     },
     onDeliverImEvent: async (botId, promptLine) => {
-      if (!managerRef) return;
-      if (!botsById.has(botId)) {
-        try {
-          const bots = await listMyBotsHttp();
-          replaceBotCache(bots);
-        } catch {
-          // Best-effort bot cache refresh.
-        }
+      if (!managerRef) {
+        throw new Error("Daemon manager not ready for external IM delivery");
       }
-      if (!botsById.has(botId)) return;
+      if (!botsById.has(botId)) {
+        const bots = await listMyBotsHttp();
+        replaceBotCache(bots);
+      }
+      const botMeta = botsById.get(botId);
+      if (!botMeta) {
+        throw new Error(`Bot ${botId} is not bound to this machine`);
+      }
       await enrollAgent(botId);
       const existing = managerRef.snapshot().agents[botId];
       if (!existing) {
-        const botMeta = botsById.get(botId);
-        const healthyRuntime =
-          opts.runtimeReport.find((r) => r.status !== "unhealthy")?.id ??
-          opts.runtimeReport[0]?.id ??
-          "claude";
+        if (!botMeta.runtime) {
+          throw new Error(`Bot ${botId} runtime unavailable for external IM delivery`);
+        }
         managerRef.register(botId, {
           runtimeConfig: makeRuntimeConfig({
-            runtime: healthyRuntime,
-            ...(botMeta ? {
-              agentName: botMeta.name,
-              agentHandle: `@${formatHandle(botMeta.name, botMeta.discriminator)}`,
-            } : {}),
+            runtime: botMeta.runtime,
+            model: resolveModelConfig(botMeta.modelName ?? null),
+            reasoningEffort: botMeta.reasoningEffort ?? undefined,
+            runtimeConfigRevision: botMeta.runtimeConfigRevision,
+            agentName: botMeta.name,
+            agentHandle: `@${formatHandle(botMeta.name, botMeta.discriminator)}`,
           }),
           launchId: `im_${randomUUID()}`,
         });
+        router?.markLocallyStarted(botId);
       }
       managerRef.deliver(botId, {
         id: `${botId}:im:${randomUUID()}`,
@@ -1201,10 +1203,12 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     if (router) channel.sendReady?.({ ...router.buildReady(), ...(quotas ? { providerQuotas: quotas } : {}) });
   };
 
+  let imCommandGeneration = 0;
   // Machine lifecycle commands are claimed before diagnostics, bot observers,
   // and AgentRouter; updates never enter agent lifecycle routing.
   channel.onCommand((command) => {
     if (command.type !== "im:qr_start" && command.type !== "im:config_sync") return;
+    imCommandGeneration += 1;
     void imConnectorManager.handleCommand(command).catch(() => {
       log.warn("im command failed", { type: command.type });
     });
@@ -1259,19 +1263,32 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
 
   const syncImTriggers = async (): Promise<void> => {
     if (stopping) return;
+    const startGeneration = imCommandGeneration;
     try {
       const res = await fetch(`${opts.serverUrl}/api/community/daemon/im-triggers`, {
         method: "GET",
         headers: { authorization: `Bearer ${opts.machineKey}` },
         signal: stopAbort.signal,
       });
-      if (!res.ok || stopping) return;
+      if (!res.ok || stopping) {
+        if (!stopping) {
+          log.warn("im trigger sync returned non-ok status", { status: res.status });
+        }
+        return;
+      }
       const data = (await res.json()) as { triggers?: DaemonImTriggerConfig[] };
       if (!stopping && Array.isArray(data.triggers)) {
+        // Never let a stale in-flight GET /im-triggers wipe an adapter added by a
+        // newer im:config_sync / im:qr_start that arrived while the fetch was pending.
+        if (imCommandGeneration !== startGeneration) return;
         imConnectorManager.syncTriggers(data.triggers);
       }
-    } catch {
-      // Best-effort IM trigger sync; will retry on reconnect or im:config_sync.
+    } catch (error) {
+      if (!stopping) {
+        log.warn("im trigger sync failed", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
   };
 

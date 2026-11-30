@@ -26,7 +26,7 @@ export type OutboundImCreds =
   | { platform: "slack"; botToken: string }
 
 export type CloudImReplyTarget =
-  | { platform: "telegram"; chatId: string; replyToMessageId?: number }
+  | { platform: "telegram"; chatId: string; replyToMessageId?: number; messageThreadId?: number }
   | { platform: "feishu"; chatId: string; messageId?: string }
   | { platform: "slack"; channel: string; threadTs?: string }
 
@@ -350,7 +350,12 @@ export function parseTelegramInboundUpdate(
   const chat = isRecord(msg.chat) ? msg.chat : null
   if (!chat) return { kind: "ignore", reason: "missing_chat" }
 
-  const text = asString(msg.text) ?? asString(msg.caption) ?? ""
+  const rawText = typeof msg.text === "string"
+    ? msg.text
+    : typeof msg.caption === "string"
+      ? msg.caption
+      : ""
+  const text = rawText.trim()
   const media: ParsedInboundImMedia[] = []
 
   if (Array.isArray(msg.photo) && msg.photo.length > 0) {
@@ -428,6 +433,34 @@ export function parseTelegramInboundUpdate(
       })
     }
   }
+  if (isRecord(msg.video_note)) {
+    const fileId = asString(msg.video_note.file_id)
+    if (fileId) {
+      media.push({
+        platform: "telegram",
+        kind: "video",
+        fileId,
+        filename: "video_note.mp4",
+        contentType: "video/mp4",
+        size: asNumber(msg.video_note.file_size),
+      })
+    }
+  }
+  if (isRecord(msg.animation)) {
+    const fileId = asString(msg.animation.file_id)
+    if (fileId) {
+      const contentType = asString(msg.animation.mime_type) ?? "video/mp4"
+      const filename = asString(msg.animation.file_name) ?? `animation.${extFromContentType(contentType, "mp4")}`
+      media.push({
+        platform: "telegram",
+        kind: contentType.startsWith("image/") ? "image" : "video",
+        fileId,
+        filename,
+        contentType,
+        size: asNumber(msg.animation.file_size),
+      })
+    }
+  }
   if (isRecord(msg.sticker)) {
     const fileId = asString(msg.sticker.file_id)
     if (fileId) {
@@ -460,6 +493,7 @@ export function parseTelegramInboundUpdate(
   const chatType: "dm" | "group" = chatTypeRaw === "private" ? "dm" : "group"
   const chatName = chatType === "group" ? asString(chat.title) : null
   const messageId = asNumber(msg.message_id) ?? undefined
+  const messageThreadId = asNumber(msg.message_thread_id) ?? undefined
   const dateSec = asNumber(msg.date)
   const timeIso = dateSec !== null ? new Date(dateSec * 1000).toISOString() : new Date().toISOString()
 
@@ -477,9 +511,18 @@ export function parseTelegramInboundUpdate(
         const etype = asString(entity.type)
         const offset = asNumber(entity.offset)
         const length = asNumber(entity.length)
-        if (etype === "mention" && offset !== null && length !== null) {
-          const slice = text.slice(offset, offset + length).replace(/^@/, "").toLowerCase()
+        if (offset === null || length === null) continue
+        if (etype === "mention") {
+          // Entity offsets are relative to the untrimmed Telegram text/caption.
+          const slice = rawText.slice(offset, offset + length).replace(/^@/, "").toLowerCase()
           if (slice === normBot) {
+            mentioned = true
+            break
+          }
+        } else if (etype === "bot_command") {
+          const slice = rawText.slice(offset, offset + length).toLowerCase()
+          const atIdx = slice.indexOf("@")
+          if (atIdx !== -1 && slice.slice(atIdx + 1) === normBot) {
             mentioned = true
             break
           }
@@ -514,6 +557,7 @@ export function parseTelegramInboundUpdate(
         platform: "telegram",
         chatId,
         ...(messageId !== undefined ? { replyToMessageId: messageId } : {}),
+        ...(messageThreadId !== undefined ? { messageThreadId } : {}),
       },
     },
   }
@@ -534,8 +578,11 @@ export async function sendTelegramMessage(
         body: JSON.stringify({
           chat_id: target.chatId,
           text,
+          ...(target.messageThreadId !== undefined
+            ? { message_thread_id: target.messageThreadId }
+            : {}),
           ...(target.replyToMessageId !== undefined
-            ? { reply_to_message_id: target.replyToMessageId }
+            ? { reply_to_message_id: target.replyToMessageId, allow_sending_without_reply: true }
             : {}),
         }),
       },
@@ -644,8 +691,12 @@ export async function sendTelegramAttachments(
 
     const form = new FormData()
     form.set("chat_id", target.chatId)
+    if (target.messageThreadId !== undefined) {
+      form.set("message_thread_id", String(target.messageThreadId))
+    }
     if (target.replyToMessageId !== undefined && i === 0) {
       form.set("reply_to_message_id", String(target.replyToMessageId))
+      form.set("allow_sending_without_reply", "true")
     }
     if (remainingCaption && i === 0) {
       form.set("caption", remainingCaption)
@@ -837,18 +888,40 @@ export function parseFeishuInboundEvent(
             })
           }
         } else if (messageType === "post") {
+          // Feishu `post` messages may be flat `{ title, content: [...] }` or locale-wrapped
+          // `{ zh_cn: { title, content: [...] }, en_us: ... }`.
+          let postObj: Record<string, unknown> = parsedContent
+          if (!Array.isArray(parsedContent.content)) {
+            const localeCandidate =
+              (isRecord(parsedContent.zh_cn) ? parsedContent.zh_cn : null) ??
+              (isRecord(parsedContent.en_us) ? parsedContent.en_us : null) ??
+              (isRecord(parsedContent.ja_jp) ? parsedContent.ja_jp : null) ??
+              Object.values(parsedContent).find((v) => isRecord(v) && Array.isArray(v.content))
+            if (isRecord(localeCandidate)) {
+              postObj = localeCandidate
+            }
+          }
           const textParts: string[] = []
-          const title = asString(parsedContent.title)
+          const title = asString(postObj.title)
           if (title) textParts.push(title)
-          const rows = Array.isArray(parsedContent.content) ? parsedContent.content : []
+          const rows = Array.isArray(postObj.content) ? postObj.content : []
           for (const row of rows) {
             if (!Array.isArray(row)) continue
+            const lineParts: string[] = []
             for (const node of row) {
               if (!isRecord(node)) continue
               const tag = asString(node.tag)
-              if (tag === "text") {
+              if (tag === "text" || tag === "md") {
                 const piece = asString(node.text)
-                if (piece) textParts.push(piece)
+                if (piece) lineParts.push(piece)
+              } else if (tag === "a") {
+                const label = asString(node.text)
+                const href = asString(node.href)
+                if (label && href) lineParts.push(`${label} (${href})`)
+                else if (label || href) lineParts.push(label ?? href!)
+              } else if (tag === "at") {
+                const name = asString(node.user_name) ?? asString(node.user_id)
+                if (name) lineParts.push(`@${name}`)
               } else if (tag === "img" && messageId) {
                 const imageKey = asString(node.image_key)
                 if (imageKey) {
@@ -865,6 +938,7 @@ export function parseFeishuInboundEvent(
                 }
               }
             }
+            if (lineParts.length > 0) textParts.push(lineParts.join(" "))
           }
           text = textParts.join("\n").trim()
         } else {
@@ -908,6 +982,9 @@ export function parseFeishuInboundEvent(
   }
 }
 
+const FEISHU_INVALID_TOKEN_CODES = new Set([99991663, 99991661, 99991664, 99991668])
+const FEISHU_REPLY_UNAVAILABLE_CODES = new Set([230002, 230011, 231003])
+
 async function getFeishuTenantAccessToken(
   env: Env,
   triggerId: string,
@@ -915,13 +992,22 @@ async function getFeishuTenantAccessToken(
   appId: string,
   appSecret: string,
   fetchImpl: typeof fetch = fetch,
+  forceRefresh = false,
 ): Promise<{ ok: true; token: string } | { ok: false; error: string }> {
   const kvKey = `im:feishu:tat:${triggerId}:${region}`
-  try {
-    const cached = await env.CACHE_KV?.get(kvKey)
-    if (cached) return { ok: true, token: cached }
-  } catch {
-    // Ignore KV cache read error and fetch live token.
+  if (!forceRefresh) {
+    try {
+      const cached = await env.CACHE_KV?.get(kvKey)
+      if (cached) return { ok: true, token: cached }
+    } catch {
+      // Ignore KV cache read error and fetch live token.
+    }
+  } else {
+    try {
+      await env.CACHE_KV?.delete(kvKey)
+    } catch {
+      // Best-effort KV cache invalidation.
+    }
   }
 
   try {
@@ -962,45 +1048,36 @@ export async function sendFeishuMessage(
   text: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: true; messageId: string | null } | { ok: false; error: string }> {
-  const tokenResult = await getFeishuTenantAccessToken(
-    env,
-    triggerId,
-    region,
-    appId,
-    appSecret,
-    fetchImpl,
-  )
-  if (!tokenResult.ok) return tokenResult
-
   const base = feishuApiBase(region)
-  const url = target.messageId
-    ? `${base}/open-apis/im/v1/messages/${encodeURIComponent(target.messageId)}/reply`
-    : `${base}/open-apis/im/v1/messages?receive_id_type=chat_id`
-  const body = target.messageId
-    ? { msg_type: "text", content: JSON.stringify({ text }) }
-    : { receive_id: target.chatId, msg_type: "text", content: JSON.stringify({ text }) }
-
-  try {
-    const res = await fetchImpl(url, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${tokenResult.token}`,
-      },
-      body: JSON.stringify(body),
-    })
-    const json = (await res.json().catch(() => null)) as {
-      code?: number
-      msg?: string
-      data?: { message_id?: string }
-    } | null
-    if (!res.ok || !json || json.code !== 0) {
-      return { ok: false, error: json?.msg || `Feishu send failed (${res.status})` }
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const tokenResult = await getFeishuTenantAccessToken(
+      env,
+      triggerId,
+      region,
+      appId,
+      appSecret,
+      fetchImpl,
+      attempt > 0,
+    )
+    if (!tokenResult.ok) return tokenResult
+    try {
+      const sent = await sendFeishuTypedMessage(
+        base,
+        tokenResult.token,
+        target,
+        "text",
+        { text },
+        fetchImpl,
+      )
+      if (!sent.ok && attempt === 0 && sent.tokenExpired) {
+        continue
+      }
+      return sent.ok ? { ok: true, messageId: sent.messageId } : { ok: false, error: sent.error }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "Feishu send unreachable" }
     }
-    return { ok: true, messageId: asString(json.data?.message_id) }
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "Feishu send unreachable" }
   }
+  return { ok: false, error: "Feishu send failed" }
 }
 
 export async function downloadFeishuMedia(
@@ -1015,35 +1092,40 @@ export async function downloadFeishuMedia(
   maxBytes: number,
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: true; bytes: Uint8Array; contentType: string | null } | { ok: false; error: string }> {
-  const tokenResult = await getFeishuTenantAccessToken(
-    env,
-    triggerId,
-    region,
-    appId,
-    appSecret,
-    fetchImpl,
-  )
-  if (!tokenResult.ok) return tokenResult
   const base = feishuApiBase(region)
-  try {
-    const res = await fetchImpl(
-      `${base}/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/resources/${encodeURIComponent(fileKey)}?type=${resourceType}`,
-      {
-        method: "GET",
-        headers: { authorization: `Bearer ${tokenResult.token}` },
-      },
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const tokenResult = await getFeishuTenantAccessToken(
+      env,
+      triggerId,
+      region,
+      appId,
+      appSecret,
+      fetchImpl,
+      attempt > 0,
     )
-    if (!res.ok) {
-      return { ok: false, error: `Feishu media download failed (${res.status})` }
+    if (!tokenResult.ok) return tokenResult
+    try {
+      const res = await fetchImpl(
+        `${base}/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/resources/${encodeURIComponent(fileKey)}?type=${resourceType}`,
+        {
+          method: "GET",
+          headers: { authorization: `Bearer ${tokenResult.token}` },
+        },
+      )
+      if (!res.ok) {
+        if (attempt === 0 && res.status === 401) continue
+        return { ok: false, error: `Feishu media download failed (${res.status})` }
+      }
+      const bytes = await readBoundedResponseBytes(res, maxBytes)
+      if (!bytes) {
+        return { ok: false, error: "Feishu media empty or exceeds max size" }
+      }
+      return { ok: true, bytes, contentType: res.headers.get("content-type") }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : "Feishu media download unreachable" }
     }
-    const bytes = await readBoundedResponseBytes(res, maxBytes)
-    if (!bytes) {
-      return { ok: false, error: "Feishu media empty or exceeds max size" }
-    }
-    return { ok: true, bytes, contentType: res.headers.get("content-type") }
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : "Feishu media download unreachable" }
   }
+  return { ok: false, error: "Feishu media download failed" }
 }
 
 function mapFeishuFileType(filename: string, contentType: string): string {
@@ -1064,28 +1146,48 @@ async function sendFeishuTypedMessage(
   msgType: string,
   content: Record<string, string>,
   fetchImpl: typeof fetch,
-): Promise<{ ok: true; messageId: string | null } | { ok: false; error: string }> {
-  const url = target.messageId
-    ? `${base}/open-apis/im/v1/messages/${encodeURIComponent(target.messageId)}/reply`
-    : `${base}/open-apis/im/v1/messages?receive_id_type=chat_id`
-  const body = target.messageId
-    ? { msg_type: msgType, content: JSON.stringify(content) }
-    : { receive_id: target.chatId, msg_type: msgType, content: JSON.stringify(content) }
-  const res = await fetchImpl(url, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify(body),
-  })
-  const json = (await res.json().catch(() => null)) as {
-    code?: number
-    msg?: string
-    data?: { message_id?: string }
-  } | null
+): Promise<{ ok: true; messageId: string | null } | { ok: false; error: string; tokenExpired?: boolean }> {
+  const postOnce = async (useReply: boolean) => {
+    const url = useReply && target.messageId
+      ? `${base}/open-apis/im/v1/messages/${encodeURIComponent(target.messageId)}/reply`
+      : `${base}/open-apis/im/v1/messages?receive_id_type=chat_id`
+    const body = useReply && target.messageId
+      ? { msg_type: msgType, content: JSON.stringify(content) }
+      : { receive_id: target.chatId, msg_type: msgType, content: JSON.stringify(content) }
+    const res = await fetchImpl(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(body),
+    })
+    const json = (await res.json().catch(() => null)) as {
+      code?: number
+      msg?: string
+      data?: { message_id?: string }
+    } | null
+    return { res, json }
+  }
+
+  let { res, json } = await postOnce(Boolean(target.messageId))
+  if (
+    target.messageId &&
+    (!res.ok || !json || json.code !== 0) &&
+    json?.code !== undefined &&
+    FEISHU_REPLY_UNAVAILABLE_CODES.has(json.code)
+  ) {
+    ;({ res, json } = await postOnce(false))
+  }
   if (!res.ok || !json || json.code !== 0) {
-    return { ok: false, error: json?.msg || `Feishu send failed (${res.status})` }
+    const tokenExpired =
+      res.status === 401 ||
+      (json?.code !== undefined && FEISHU_INVALID_TOKEN_CODES.has(json.code))
+    return {
+      ok: false,
+      error: json?.msg || `Feishu send failed (${res.status})`,
+      tokenExpired,
+    }
   }
   return { ok: true, messageId: asString(json.data?.message_id) }
 }
@@ -1224,9 +1326,13 @@ export function parseSlackInboundImEvent(
     return { kind: "ignore", reason: `unsupported_${eventType ?? "event"}` }
   }
 
-  // Drop bot-own or edited/deleted system subtypes to prevent reply loops.
+  // Drop bot-own messages and non-chat system subtypes (channel_join, topic, edits, etc.)
+  // while allowing ordinary messages, file shares, and thread broadcasts.
   const subtype = asString(event.subtype)
-  if (event.bot_id || subtype === "bot_message" || subtype === "message_changed" || subtype === "message_deleted") {
+  if (
+    event.bot_id ||
+    (subtype !== null && subtype !== "file_share" && subtype !== "thread_broadcast")
+  ) {
     return { kind: "ignore", reason: "bot_self_message" }
   }
 
@@ -1269,8 +1375,13 @@ export function parseSlackInboundImEvent(
   const channelType = asString(event.channel_type)
   const chatType: "dm" | "group" = channelType === "im" || channel.startsWith("D") ? "dm" : "group"
   const mentioned = chatType === "dm" || eventType === "app_mention"
-  const threadTs = asString(event.thread_ts) ?? asString(event.ts) ?? undefined
-  const tsSec = Number.parseFloat(asString(event.ts) ?? "")
+  const eventTs = asString(event.ts)
+  // In DMs, only thread when the user already replied inside a thread; in channels/groups,
+  // default to threading replies under the triggering message.
+  const threadTs = chatType === "dm"
+    ? (asString(event.thread_ts) ?? undefined)
+    : (asString(event.thread_ts) ?? eventTs ?? undefined)
+  const tsSec = Number.parseFloat(eventTs ?? "")
   const timeIso = Number.isFinite(tsSec) && tsSec > 0
     ? new Date(Math.floor(tsSec * 1000)).toISOString()
     : new Date().toISOString()
@@ -1279,7 +1390,8 @@ export function parseSlackInboundImEvent(
     kind: "message",
     message: {
       platform: "slack",
-      externalDeliveryId: asString(payload.event_id) ?? (threadTs ? `sl_${channel}_${threadTs}` : null),
+      // Key by channel+ts so paired Slack `app_mention` + `message` callbacks deduplicate cleanly.
+      externalDeliveryId: eventTs ? `sl_${channel}_${eventTs}` : asString(payload.event_id),
       chatType,
       chatId: channel,
       chatName: chatType === "group" ? channel : null,

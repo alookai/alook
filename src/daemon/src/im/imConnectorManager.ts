@@ -1,4 +1,5 @@
 import { defaultBotImAccessPolicy } from "@alook/shared";
+import type { Logger } from "../logger.js";
 import type {
   DaemonImDeliveryReport,
   DaemonImTriggerConfig,
@@ -71,6 +72,9 @@ export interface ImConnectorManagerOpts {
   onReportDelivery: (report: DaemonImDeliveryReport) => Promise<void>;
   fetchImpl?: typeof fetch;
   qrPollIntervalMs?: number;
+  pollTimeoutMs?: number;
+  inboundRetryDelayMs?: number;
+  logger?: Pick<Logger, "debug" | "info" | "warn" | "error">;
 }
 
 export class ImConnectorManager {
@@ -90,6 +94,9 @@ export class ImConnectorManager {
       onBlockedMessage: (event) => this.handleBlocked(event),
       fetchImpl: this.opts.fetchImpl,
       pollIntervalMs: this.opts.qrPollIntervalMs,
+      pollTimeoutMs: this.opts.pollTimeoutMs,
+      inboundRetryDelayMs: this.opts.inboundRetryDelayMs,
+      logger: this.opts.logger,
     });
   }
 
@@ -114,7 +121,12 @@ export class ImConnectorManager {
         occurredAtMs: Date.now(),
         recordAuditWake: true,
       })
-      .catch(() => undefined);
+      .catch((err: unknown) => {
+        this.opts.logger?.warn("failed to report inbound wechat delivery", {
+          triggerId: event.trigger.triggerId,
+          err: err instanceof Error ? err.message : String(err),
+        });
+      });
   }
 
   private async handleBlocked(event: WeChatBlockedEvent): Promise<void> {

@@ -205,7 +205,9 @@ async function handleCloudImInbound(
       webhookId: webhook.id,
       ownerUserId: webhook.ownerUserId,
       botUserId: webhook.botUserId,
-      externalDeliveryId: msg.externalDeliveryId,
+      // Leave externalDeliveryId unset on ignored group non-mentions so a paired Slack
+      // `app_mention` sharing the same channel+ts is never dedup-dropped behind `message`.
+      externalDeliveryId: null,
       direction: "inbound",
       senderId: msg.senderId,
       senderLabel: msg.senderLabel,
