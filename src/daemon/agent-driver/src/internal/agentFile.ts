@@ -27,16 +27,6 @@ function contentHash(content: string): string {
   return createHash("sha256").update(content, "utf-8").digest("hex");
 }
 
-function hasContentChanged(filePath: string, newContent: string): boolean {
-  try {
-    const existing = readFileSync(filePath, "utf-8");
-    return contentHash(existing) !== contentHash(newContent);
-  } catch (err: unknown) {
-    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return true;
-    throw err;
-  }
-}
-
 export function ensureSymlinks(
   workDir: string,
   canonical = CANONICAL_FILE,
@@ -82,6 +72,45 @@ export function ensureSymlinks(
   }
 }
 
+function readExistingContent(filePath: string): string | undefined {
+  try {
+    return readFileSync(filePath, "utf-8");
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return undefined;
+    throw err;
+  }
+}
+
+function removeUnmanagedAliases(
+  workDir: string,
+  canonical: string,
+  aliases: readonly string[],
+  previousCanonical: string | undefined,
+  currentCanonical: string,
+): void {
+  if (canonical !== CANONICAL_FILE) return;
+  for (const alias of SYMLINK_ALIASES) {
+    if (alias === canonical || aliases.includes(alias)) continue;
+    const aliasPath = join(workDir, alias);
+    try {
+      const stat = lstatSync(aliasPath);
+      if (stat.isSymbolicLink()) {
+        if (readlinkSync(aliasPath) === canonical) unlinkSync(aliasPath);
+      } else if (stat.isFile()) {
+        const aliasContent = readFileSync(aliasPath, "utf-8");
+        if (
+          aliasContent === currentCanonical
+          || (previousCanonical !== undefined && aliasContent === previousCanonical)
+        ) {
+          unlinkSync(aliasPath);
+        }
+      }
+    } catch (err: unknown) {
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
+    }
+  }
+}
+
 export function writeAgentFile(
   workDir: string,
   systemPromptContent: string,
@@ -92,11 +121,14 @@ export function writeAgentFile(
 ): boolean {
   assertInstructionFileName(strategy.canonical);
   const filePath = join(workDir, strategy.canonical);
-  const changed = hasContentChanged(filePath, systemPromptContent);
+  const previousCanonical = readExistingContent(filePath);
+  const changed = previousCanonical === undefined
+    || contentHash(previousCanonical) !== contentHash(systemPromptContent);
   if (changed) {
     writeFileSync(filePath, systemPromptContent, "utf-8");
   }
   ensureSymlinks(workDir, strategy.canonical, strategy.aliases);
+  removeUnmanagedAliases(workDir, strategy.canonical, strategy.aliases, previousCanonical, systemPromptContent);
   return changed;
 }
 

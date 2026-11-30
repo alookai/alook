@@ -410,16 +410,17 @@ does not change execution activity or create a terminal. Records use the
 existing Bot text-audit path (Activity and Thoughts). Live tool storage tracks
 only unfinished calls; a bounded 4,096-ID completion cache suppresses duplicates.
 
-Standing instructions use native `systemPrompt.append` metadata on both new and
-resumed sessions. The installed server must advertise that capability. Model
-family and thought level use separate native config selectors, confirmed by
-both the response and a matching notification. Existing native catalog slugs
-with effort suffixes are resolved against the advertised family and options.
+Standing instructions use the workspace `AGENTS.md` file (no `CLAUDE.md` alias
+and no ACP `systemPrompt.append` metadata), updated before both new and resumed
+sessions. Model family and thought level use separate native config selectors,
+confirmed by both the response and a matching notification. Existing native
+catalog slugs with effort suffixes are resolved against the advertised family
+and options.
 
 Resume verifies the exact saved session and working directory through
 `session/list` before `session/resume`. Missing, substituted or mismatched
-sessions require an explicit reset. Requested instructions, model and effort
-are applied again because native resume does not retain all launch settings.
+sessions require an explicit reset. Requested model and effort are applied again
+because native resume does not retain all launch settings.
 
 Token usage comes from settled native ACP prompt responses, once per shared
 loop, including when only an earlier prompt reports it. CLI 1.5.1 through

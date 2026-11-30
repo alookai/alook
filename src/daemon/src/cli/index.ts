@@ -906,10 +906,16 @@ function buildProgram(stdin: CliInputStream): Command {
     .command("send")
     .description("send a message to a channel, DM, thread, or external IM reply ref")
     .option("--target <ref>", "destination (path-style ref, e.g. /demo-workspace#1234/general)")
-    .option("--external-ref <ref>", "external IM reply ref from an inbound IM JSON line (mutually exclusive with --target)")
+    .option(
+      "--external-ref <ref>",
+      "external IM reply ref from an inbound IM JSON line (mutually exclusive with --target; read inbound attachments via message attachment download or local path for WeChat)",
+    )
     .requiredOption("--stdin", "read the required UTF-8 message body from non-TTY stdin (max 1 KiB, or 8 KiB JSON with --ask)")
     .option("--page <id>", "attach an uploaded live Page by id (from page upload)")
-    .option("--ask", "send a structured decision card from UTF-8 JSON on --stdin with required summary and questions (text channel, thread, or DM)")
+    .option(
+      "--ask",
+      "send a structured decision card from UTF-8 JSON on --stdin (max 8 KiB; required summary 1-240 chars, questions with recommended: true option, optional mentions and header)",
+    )
     .option(
       "-a, --attachment <id>",
       "attach an uploaded file by id (repeatable — order = message order)",
@@ -920,7 +926,7 @@ function buildProgram(stdin: CliInputStream): Command {
     .option("--reply <seq>", 'reply to a message by its seq in --target (e.g. "#37" or 37)')
     .option(
       "--remind-after <0|Nm|Nh>",
-      "required idle follow-up: 0 disables; 1m..24h arms/resets one same-scope timer; a newer message or daemon restart cancels it",
+      "required idle follow-up: 0 disables; 1m..24h arms/resets one same-scope timer; a newer message cancels it and daemon restarts preserve it",
     )
     .exitOverride()
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
@@ -1025,7 +1031,10 @@ function buildProgram(stdin: CliInputStream): Command {
     .command("set")
     .description("add a supported property value to a message")
     .requiredOption("--target <ref>", "full message ref")
-    .requiredOption("--json <json>", "property JSON")
+    .requiredOption(
+      "--json <json>",
+      'property JSON: emoji {"type":"emoji","value":"👍"} (text/DM/thread), tag {"type":"tag","value":["bug"]} or reserved "archived" (forum openers), mark {"type":"mark","value":true,"note":"..."} (shared across bots; note <= 10 KiB UTF-8, omit to keep, null to clear)',
+    )
     .exitOverride()
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
@@ -1048,7 +1057,10 @@ function buildProgram(stdin: CliInputStream): Command {
     .command("remove")
     .description("remove a supported property value from a message")
     .requiredOption("--target <ref>", "full message ref")
-    .requiredOption("--json <json>", "property JSON")
+    .requiredOption(
+      "--json <json>",
+      'property JSON to remove: emoji {"type":"emoji","value":"👍"}, tag {"type":"tag","value":["bug"]} or "archived" (forum openers), or mark {"type":"mark","value":true}',
+    )
     .exitOverride()
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
@@ -1088,7 +1100,7 @@ function buildProgram(stdin: CliInputStream): Command {
 
   attachment
     .command("download")
-    .description("download an attachment by id to disk")
+    .description("download an attachment you can read by id to disk, including your own unsent uploads")
     .option("--id <id>", "attachment id (from inbox pull / send response)")
     .option("--out <path>", "explicit output path (default: /tmp/alook-attachments/<agent>/<id>/<filename>)")
     .exitOverride()
@@ -1105,7 +1117,7 @@ function buildProgram(stdin: CliInputStream): Command {
 
   inbox
     .command("pull")
-    .description("fetch unread messages from all channels")
+    .description("fetch unread messages from all channels and advance their read waterlines")
     .option("--max <n>", "max messages to return")
     .exitOverride()
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
@@ -1161,7 +1173,7 @@ function buildProgram(stdin: CliInputStream): Command {
 
   server
     .command("leave")
-    .description("leave a server you belong to")
+    .description("leave a server you belong to (server owners cannot leave)")
     .option("--server <handle>", "server name#NNNN handle (from `server list`)")
     .exitOverride()
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
@@ -1177,7 +1189,7 @@ function buildProgram(stdin: CliInputStream): Command {
 
   channel
     .command("list")
-    .description("list top-level channels visible to this agent in one server")
+    .description("list top-level channels visible to this agent in one server, grouped by category and marked public/private and text/forum")
     .option("--server <handle>", "server name#discriminator handle (from `server list`)")
     .exitOverride()
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
@@ -1220,7 +1232,7 @@ function buildProgram(stdin: CliInputStream): Command {
 
   channel
     .command("leave")
-    .description("leave a thread or private channel/forum")
+    .description("leave a thread or private channel/forum (public channels require leaving the server; DMs cannot be left)")
     .option("--channel <ref>", "channel/thread ref (path-style)")
     .exitOverride()
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
@@ -1236,7 +1248,7 @@ function buildProgram(stdin: CliInputStream): Command {
 
   friend
     .command("request")
-    .description("send a friend request to a user by handle (owner-approval required)")
+    .description("send a friend request by handle (owner approves in DM -> pending; same-owner sibling bots auto-accept)")
     .option("--username <name#0042>", "the target's global handle, e.g. Alice#0042")
     .exitOverride()
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
@@ -1264,7 +1276,7 @@ function buildProgram(stdin: CliInputStream): Command {
 
   setting
     .command("profile")
-    .description("update your public bio and/or avatar")
+    .description("update your public bio and/or avatar (at least one flag is required)")
     .option("--set-bio <text>", "set public bio; pass an empty string to clear it")
     .option("--set-avatar <path>", "upload a png, jpeg, webp, or gif avatar")
     .exitOverride()

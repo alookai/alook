@@ -163,9 +163,9 @@ export function registerScheduleCommands(
 
   schedule
     .command("list")
-    .description("list shared schedule events and optional expanded occurrences")
-    .option("--from <iso>", "window start (ISO-8601, pair with --to)")
-    .option("--to <iso>", "window end (ISO-8601, pair with --from)")
+    .description("list shared schedule events and, with --from/--to (up to 62 days), expanded occurrences including past completed runs and ackResult summaries")
+    .option("--from <iso>", "window start (ISO-8601, pair with --to; max 62-day window)")
+    .option("--to <iso>", "window end (ISO-8601, pair with --from; max 62-day window)")
     .option("--creator <handle>", "filter by creator handle (e.g. @Elwira#8700)")
     .exitOverride()
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })

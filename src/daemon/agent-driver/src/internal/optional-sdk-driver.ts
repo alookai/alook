@@ -16,7 +16,7 @@ export class OptionalSdkDriver<Id extends BuiltinBackendId> implements BackendAd
     private readonly packageName: string,
     private readonly factory: SdkWorkerFactory,
     private readonly resolvePackage = resolveOptionalPackage,
-    readonly instructionDelivery: BackendAdapter["instructionDelivery"] = { kind: "workspace_file", canonical: "AGENTS.md", aliases: ["CLAUDE.md"] },
+    readonly instructionDelivery: BackendAdapter["instructionDelivery"] = { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] },
   ) {
     this.execution = {
       lifetime: "session", transport: { kind: "stdio_rpc", protocol: `${id}.sdk-worker.v1` },
@@ -47,7 +47,8 @@ export class OptionalSdkDriver<Id extends BuiltinBackendId> implements BackendAd
     const fields = resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig);
     const provider = ctx.config.runtimeConfig && "provider" in ctx.config.runtimeConfig ? ctx.config.runtimeConfig.provider : undefined;
     return new SdkWorkerLane(this.factory, {
-      modulePath: installed.entry, cwd: ctx.workingDirectory, sessionId: ctx.config.sessionId, instructions: ctx.standingPrompt,
+      modulePath: installed.entry, cwd: ctx.workingDirectory, sessionId: ctx.config.sessionId,
+      ...(this.instructionDelivery.kind === "native" ? { instructions: ctx.standingPrompt } : {}),
       config: { model: fields.model, command: fields.command, reasoningEffort: fields.reasoningEffort,
         ...(provider && "providerId" in provider ? { provider: { kind: provider.kind, providerId: provider.providerId, apiKey: provider.apiKey } } : {}),
       },

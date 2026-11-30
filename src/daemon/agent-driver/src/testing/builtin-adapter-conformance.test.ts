@@ -39,6 +39,29 @@ describe("builtin adapter protocol conformance", () => {
     expect(actual).toEqual(expected);
   });
 
+  it("locks the exact built-in standing-instruction delivery matrix", () => {
+    const expected = {
+      qoder: { kind: "native" },
+      copilot: { kind: "native" },
+      "cursor-sdk": { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] },
+      "pi-durable": { kind: "native" },
+      claude: { kind: "workspace_file", canonical: "AGENTS.md", aliases: ["CLAUDE.md"] },
+      codex: { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] },
+      "codex-app": { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] },
+      "codex-cli": { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] },
+      cursor: { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] },
+      agy: { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] },
+      grok: { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] },
+      opencode: { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] },
+      pi: { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] },
+    };
+    const actual = Object.fromEntries(registry.backendIds.map((backend) => [
+      backend,
+      registry.get(backend).createAdapter().instructionDelivery,
+    ]));
+    expect(actual).toEqual(expected);
+  });
+
   it("runs the real Claude adapter through the shared normalized-event contract", () => {
     const events = runAgentBackendAdapterConformance(registry.get("claude"), {
       exercise(adapter) {
