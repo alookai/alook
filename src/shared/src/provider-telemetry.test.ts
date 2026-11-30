@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  DAILY_TOKEN_USAGE_MAX_BREAKDOWNS,
   DailyUsageSnapshotSchema,
   providerQuotaCapability,
   ProviderQuotaObservationSchema,
@@ -62,6 +63,49 @@ describe("provider telemetry schemas", () => {
       },
     }
     expect(DailyUsageSnapshotSchema.safeParse(base).success).toBe(false)
+  })
+
+  it("accepts backend/model usage breakdowns and rejects duplicates or invalid models", () => {
+    const parsed = DailyUsageSnapshotSchema.parse({
+      botId: "bot_1",
+      day: "2026-08-29",
+      metrics: { input: 300, output: 120, cache: 50 },
+      breakdowns: [
+        { backendId: "claude", model: "claude-opus-4-6", metrics: { input: 200, output: 80, cache: 50 } },
+        { backendId: "codex", model: null, metrics: { input: 100, output: 40, cache: null } },
+      ],
+    })
+    expect(parsed.breakdowns).toHaveLength(2)
+
+    expect(DailyUsageSnapshotSchema.safeParse({
+      botId: "bot_1",
+      day: "2026-08-29",
+      metrics: { input: 200, output: 80, cache: 0 },
+      breakdowns: [
+        { backendId: "claude", model: "claude-opus-4-6", metrics: { input: 100, output: 40, cache: 0 } },
+        { backendId: "claude", model: "claude-opus-4-6", metrics: { input: 100, output: 40, cache: 0 } },
+      ],
+    }).success).toBe(false)
+
+    expect(DailyUsageSnapshotSchema.safeParse({
+      botId: "bot_1",
+      day: "2026-08-29",
+      metrics: { input: 100, output: 40, cache: 0 },
+      breakdowns: [
+        { backendId: "claude", model: "has whitespace", metrics: { input: 100, output: 40, cache: 0 } },
+      ],
+    }).success).toBe(false)
+
+    expect(DailyUsageSnapshotSchema.safeParse({
+      botId: "bot_1",
+      day: "2026-08-29",
+      metrics: { input: 100, output: 40, cache: 0 },
+      breakdowns: Array.from({ length: DAILY_TOKEN_USAGE_MAX_BREAKDOWNS + 1 }, (_, index) => ({
+        backendId: "claude",
+        model: `model-${index}`,
+        metrics: { input: 1, output: 1, cache: 0 },
+      })),
+    }).success).toBe(false)
   })
 
   it("accepts the Spark two-window fixture as two distinct bucket identities", () => {

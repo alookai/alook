@@ -1,12 +1,20 @@
 import { chmod, mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import type { TokenUsageDelta, TokenUsageIdentity } from "@alook/agent-driver";
-import { calendarDayKeyDaysAgo, dayKeyInTimeZone } from "@alook/shared";
+import type { TokenUsageDelta, TokenUsageIdentity, TokenUsageModelDelta } from "@alook/agent-driver";
+import {
+  DAILY_TOKEN_USAGE_MAX_BREAKDOWNS,
+  calendarDayKeyDaysAgo,
+  dayKeyInTimeZone,
+  type DailyUsageBreakdownEntry,
+} from "@alook/shared";
 
 const TOKEN_USAGE_WINDOW_DAYS = 30;
 const TOKEN_USAGE_RECOVERY_DAYS = 2;
 const TOKEN_USAGE_RETENTION_DAYS = TOKEN_USAGE_WINDOW_DAYS + TOKEN_USAGE_RECOVERY_DAYS;
+const BACKEND_ID_MAX_LENGTH = 100;
+const MODEL_ID_MAX_LENGTH = 256;
+const MODEL_ID_RE = /^[^\s\u0000-\u001f\u007f]+$/;
 
 export type DailyUsageMetric = number | null;
 
@@ -18,6 +26,13 @@ export interface DailyUsageSnapshot {
     output: DailyUsageMetric;
     cache: DailyUsageMetric;
   };
+  breakdowns?: DailyUsageBreakdownEntry[];
+}
+
+interface TokenUsageAttribution {
+  backendId: string;
+  model?: string | null;
+  byModel?: readonly TokenUsageModelDelta[];
 }
 
 type UsageFile = {
@@ -40,10 +55,64 @@ function isMetric(value: unknown): value is DailyUsageMetric {
     || (typeof value === "number" && Number.isSafeInteger(value) && value >= 0);
 }
 
+function normalizeBackendId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length >= 1 && trimmed.length <= BACKEND_ID_MAX_LENGTH ? trimmed : null;
+}
+
+function normalizeModel(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length >= 1 && trimmed.length <= MODEL_ID_MAX_LENGTH && MODEL_ID_RE.test(trimmed)
+    ? trimmed
+    : null;
+}
+
+function isOptionalMetric(value: unknown): value is DailyUsageMetric | undefined {
+  return value === undefined || isMetric(value);
+}
+
+function isBreakdownEntry(value: unknown): value is DailyUsageBreakdownEntry {
+  if (!value || typeof value !== "object") return false;
+  const entry = value as Record<string, unknown>;
+  const metrics = entry.metrics as Record<string, unknown> | undefined;
+  const validModel = entry.model === null
+    || (typeof entry.model === "string"
+      && entry.model.length >= 1
+      && entry.model.length <= MODEL_ID_MAX_LENGTH
+      && MODEL_ID_RE.test(entry.model));
+  return typeof entry.backendId === "string"
+    && entry.backendId.length >= 1
+    && entry.backendId.length <= BACKEND_ID_MAX_LENGTH
+    && validModel
+    && !!metrics
+    && isMetric(metrics.input)
+    && isMetric(metrics.output)
+    && isMetric(metrics.cache)
+    && isOptionalMetric(metrics.cacheRead)
+    && isOptionalMetric(metrics.cacheWrite);
+}
+
 function isSnapshot(value: unknown): value is DailyUsageSnapshot {
   if (!value || typeof value !== "object") return false;
   const snapshot = value as Record<string, unknown>;
   const metrics = snapshot.metrics as Record<string, unknown> | undefined;
+  if (snapshot.breakdowns !== undefined) {
+    if (
+      !Array.isArray(snapshot.breakdowns)
+      || snapshot.breakdowns.length > DAILY_TOKEN_USAGE_MAX_BREAKDOWNS
+      || !snapshot.breakdowns.every(isBreakdownEntry)
+    ) {
+      return false;
+    }
+    const keys = new Set<string>();
+    for (const entry of snapshot.breakdowns) {
+      const key = `${entry.backendId}\u0000${entry.model ?? ""}`;
+      if (keys.has(key)) return false;
+      keys.add(key);
+    }
+  }
   return typeof snapshot.botId === "string"
     && snapshot.botId.length > 0
     && typeof snapshot.day === "string"
@@ -52,6 +121,103 @@ function isSnapshot(value: unknown): value is DailyUsageSnapshot {
     && isMetric(metrics.input)
     && isMetric(metrics.output)
     && isMetric(metrics.cache);
+}
+
+function mergeBreakdownCacheSplit(
+  existing: DailyUsageBreakdownEntry["metrics"] | null,
+  delta: TokenUsageDelta,
+): { cacheRead?: DailyUsageMetric; cacheWrite?: DailyUsageMetric } {
+  const deltaHasSplit = delta.cacheRead !== undefined || delta.cacheWrite !== undefined;
+  const deltaCacheRead: DailyUsageMetric | undefined = deltaHasSplit
+    ? (delta.cacheRead !== undefined ? delta.cacheRead : 0)
+    : delta.cache === 0
+      ? 0
+      : undefined;
+  const deltaCacheWrite: DailyUsageMetric | undefined = deltaHasSplit
+    ? (delta.cacheWrite !== undefined ? delta.cacheWrite : 0)
+    : delta.cache === 0
+      ? 0
+      : undefined;
+
+  if (!existing) {
+    if (!deltaHasSplit) return {};
+    return {
+      cacheRead: mergeMetric(null, deltaCacheRead ?? null, false),
+      cacheWrite: mergeMetric(null, deltaCacheWrite ?? null, false),
+    };
+  }
+
+  const existingHasSplit = existing.cacheRead !== undefined || existing.cacheWrite !== undefined;
+  if (!existingHasSplit && !deltaHasSplit) return {};
+
+  const existingCacheRead: DailyUsageMetric | undefined = existingHasSplit
+    ? (existing.cacheRead ?? 0)
+    : existing.cache === 0
+      ? 0
+      : undefined;
+  const existingCacheWrite: DailyUsageMetric | undefined = existingHasSplit
+    ? (existing.cacheWrite ?? 0)
+    : existing.cache === 0
+      ? 0
+      : undefined;
+
+  if (
+    existingCacheRead === undefined
+    || existingCacheWrite === undefined
+    || deltaCacheRead === undefined
+    || deltaCacheWrite === undefined
+  ) {
+    return {};
+  }
+
+  return {
+    cacheRead: mergeMetric(existingCacheRead, deltaCacheRead, true),
+    cacheWrite: mergeMetric(existingCacheWrite, deltaCacheWrite, true),
+  };
+}
+
+function mergeBreakdown(
+  existing: DailyUsageBreakdownEntry[] | undefined,
+  backendId: string,
+  entries: ReadonlyArray<{ model: string | null; usage: TokenUsageDelta }>,
+): DailyUsageBreakdownEntry[] {
+  const next = existing ? [...existing] : [];
+  for (const item of entries) {
+    const match = next.find((entry) => entry.backendId === backendId && entry.model === item.model);
+    if (match) {
+      match.metrics = {
+        input: mergeMetric(match.metrics.input, item.usage.input, true),
+        output: mergeMetric(match.metrics.output, item.usage.output, true),
+        cache: mergeMetric(match.metrics.cache, item.usage.cache, true),
+        ...mergeBreakdownCacheSplit(match.metrics, item.usage),
+      };
+      continue;
+    }
+    if (next.length < DAILY_TOKEN_USAGE_MAX_BREAKDOWNS) {
+      next.push({
+        backendId,
+        model: item.model,
+        metrics: {
+          input: mergeMetric(null, item.usage.input, false),
+          output: mergeMetric(null, item.usage.output, false),
+          cache: mergeMetric(null, item.usage.cache, false),
+          ...mergeBreakdownCacheSplit(null, item.usage),
+        },
+      });
+      continue;
+    }
+    const fallback = next.find((entry) => entry.backendId === backendId && entry.model === null);
+    if (fallback) {
+      fallback.metrics = {
+        input: mergeMetric(fallback.metrics.input, item.usage.input, true),
+        output: mergeMetric(fallback.metrics.output, item.usage.output, true),
+        cache: mergeMetric(fallback.metrics.cache, item.usage.cache, true),
+        ...mergeBreakdownCacheSplit(fallback.metrics, item.usage),
+      };
+    }
+  }
+  next.sort((a, b) => a.backendId.localeCompare(b.backendId) || (a.model ?? "").localeCompare(b.model ?? ""));
+  return next;
 }
 
 function mergeMetric(
@@ -85,7 +251,7 @@ function emptySnapshot(botId: string, day: string): DailyUsageSnapshot {
 export class DailyTokenUsageStore {
   private tail: Promise<void> = Promise.resolve();
   private loaded = false;
-  private pending: { botId: string; delta: TokenUsageDelta; identity: TokenUsageIdentity }[] = [];
+  private pending: { botId: string; delta: TokenUsageDelta; identity: TokenUsageIdentity; attribution?: TokenUsageAttribution }[] = [];
   private data: UsageFile = { version: 1, bots: {} };
   private readonly filePath: string;
   private readonly resolveTimeZone: () => string;
@@ -106,11 +272,18 @@ export class DailyTokenUsageStore {
     return timeZone;
   }
 
-  record(botId: string, delta: TokenUsageDelta, identity?: TokenUsageIdentity): Promise<void> {
+  record(
+    botId: string,
+    delta: TokenUsageDelta,
+    identity?: TokenUsageIdentity,
+    attribution?: TokenUsageAttribution,
+  ): Promise<void> {
     return this.enqueue(async () => {
       if (identity) {
         if (!identity.source || identity.source.length > 256 || !Number.isSafeInteger(identity.index) || identity.index < 0 || !Number.isFinite(Date.parse(identity.occurredAt))) throw new Error("Invalid token usage identity");
-        if (!this.pending.some((sample) => sample.botId === botId && sample.identity.source === identity.source && sample.identity.index === identity.index)) this.pending.push({ botId, delta, identity });
+        if (!this.pending.some((sample) => sample.botId === botId && sample.identity.source === identity.source && sample.identity.index === identity.index)) {
+          this.pending.push({ botId, delta, identity, ...(attribution ? { attribution } : {}) });
+        }
         await this.load();
         await this.flushPending();
       } else {
@@ -118,7 +291,7 @@ export class DailyTokenUsageStore {
         await this.flushPending();
         const previous = this.data;
         this.data = structuredClone(previous);
-        try { this.apply(botId, delta); await this.persist(); }
+        try { this.apply(botId, delta, undefined, attribution); await this.persist(); }
         catch (error) { this.data = previous; throw error; }
       }
     });
@@ -129,13 +302,18 @@ export class DailyTokenUsageStore {
     const previous = this.data;
     this.data = structuredClone(previous);
     try {
-      for (const sample of this.pending) this.apply(sample.botId, sample.delta, sample.identity);
+      for (const sample of this.pending) this.apply(sample.botId, sample.delta, sample.identity, sample.attribution);
       await this.persist();
       this.pending = [];
     } catch (error) { this.data = previous; throw error; }
   }
 
-  private apply(botId: string, delta: TokenUsageDelta, identity?: TokenUsageIdentity): void {
+  private apply(
+    botId: string,
+    delta: TokenUsageDelta,
+    identity?: TokenUsageIdentity,
+    attribution?: TokenUsageAttribution,
+  ): void {
     const at = this.now();
     const timeZone = this.timeZone;
     const day = dayKeyInTimeZone(identity ? new Date(identity.occurredAt) : at, timeZone);
@@ -150,6 +328,13 @@ export class DailyTokenUsageStore {
       output: mergeMetric(next.metrics.output, delta.output, existing !== undefined),
       cache: mergeMetric(next.metrics.cache, delta.cache, existing !== undefined),
     };
+    const backendId = normalizeBackendId(attribution?.backendId);
+    if (backendId) {
+      const entries = attribution?.byModel && attribution.byModel.length > 0
+        ? attribution.byModel.map((item) => ({ model: normalizeModel(item.model), usage: item.usage }))
+        : [{ model: normalizeModel(attribution?.model), usage: delta }];
+      next.breakdowns = mergeBreakdown(next.breakdowns, backendId, entries);
+    }
     if (!existing) snapshots.push(next);
     snapshots.sort((a, b) => a.day.localeCompare(b.day));
     this.data.bots[botId] = snapshots;

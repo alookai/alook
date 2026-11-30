@@ -18,7 +18,7 @@ describe("Grok telemetry", () => {
       kind: "telemetry",
       name: "token_usage",
       source: "grok.acp",
-      usage: { input: 100, output: 40, cache: 20 },
+      usage: { input: 100, output: 40, cache: 20, cacheRead: 15, cacheWrite: 5 },
     });
     expect(projectGrokUsage(projector, "session", "prompt", usage)).toBeNull();
   });
@@ -37,7 +37,7 @@ describe("Grok telemetry", () => {
       kind: "telemetry",
       name: "token_usage",
       source: "grok.acp",
-      usage: { input: null, output: null, cache: 20 },
+      usage: { input: null, output: null, cache: 20, cacheRead: 20, cacheWrite: 0 },
     });
   });
 

@@ -28,6 +28,7 @@ import type {
   ProviderQuotaObservation,
   TokenUsageDelta,
   TokenUsageIdentity,
+  TokenUsageModelDelta,
 } from "@alook/agent-driver";
 import type { HostLaunchContext } from "./hostContext.js";
 import { runtimeModelName, type RuntimeConfig } from "../runtimeConfig.js";
@@ -244,7 +245,14 @@ export interface ManagerRuntimeOpts {
   onAgentSession?: (info: { agentId: string; sessionId: string; launchId: string }) => void;
   onAgentActivity?: (info: { agentId: string; state: AgentActivityState }) => void;
   onTokenUsageStatus?: (info: { agentId: string; backendId: BuiltinBackendId; status: "available" | "unavailable" }) => void;
-  onTokenUsage?: (info: { agentId: string; backendId: BuiltinBackendId; usage: TokenUsageDelta; identity?: TokenUsageIdentity }) => void;
+  onTokenUsage?: (info: {
+    agentId: string;
+    backendId: BuiltinBackendId;
+    usage: TokenUsageDelta;
+    model?: string | null;
+    byModel?: readonly TokenUsageModelDelta[];
+    identity?: TokenUsageIdentity;
+  }) => void;
   onProviderQuota?: (info: { agentId: string; backendId: BuiltinBackendId; quota: ProviderQuotaObservation }) => void;
   onBotAuditEvent?: (
     agentId: string,
@@ -1001,6 +1009,12 @@ export class AgentProcessManager {
   }
   agentBackendId(agentId: string): BuiltinBackendId | null {
     return this.liveBackendIds.get(agentId) ?? null;
+  }
+  agentCurrentModel(agentId: string): string | null {
+    return this.modelReportFor(agentId)?.model
+      ?? runtimeModelName(this.appliedRuntimeConfigs.get(agentId))
+      ?? runtimeModelName(this.runtimeConfigs.get(agentId))
+      ?? null;
   }
   modelReportFor(agentId: string): AgentModelReport | undefined {
     const owner = this.activeSpawnState.get(agentId);
@@ -2132,7 +2146,14 @@ export class AgentProcessManager {
     }
     if (event.type === "token_usage_status") this.opts.onTokenUsageStatus?.({ agentId, backendId: runtimeId, status: event.status });
     if (event.type === "token_usage") {
-      this.opts.onTokenUsage?.({ agentId, backendId: runtimeId, usage: event.usage, ...(event.identity ? { identity: event.identity } : {}) });
+      this.opts.onTokenUsage?.({
+        agentId,
+        backendId: runtimeId,
+        usage: event.usage,
+        ...(event.model !== undefined ? { model: event.model } : {}),
+        ...(event.byModel && event.byModel.length > 0 ? { byModel: event.byModel } : {}),
+        ...(event.identity ? { identity: event.identity } : {}),
+      });
     }
     if (event.type === "rate_limits") {
       this.opts.onProviderQuota?.({ agentId, backendId: runtimeId, quota: event.quota });

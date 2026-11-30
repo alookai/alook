@@ -225,4 +225,68 @@ describe("BotTokenUsagePanel", () => {
     const panel = renderer.getByTestId(tid.botUsagePanel)
     expect(panel).toHaveTextContent("No usage yet")
   })
+
+  it("renders By agent and By model tabs, drills into dialogs, and handles legacy unattributed usage", () => {
+    const daysWithBreakdown = thirtyDays({
+      29: { input: 1_000_000, output: 500_000, cache: 3_500_000 },
+      30: { input: 2_000_000, output: 500_000, cache: 7_500_000 },
+    })
+    daysWithBreakdown[29] = {
+      ...daysWithBreakdown[29]!,
+      breakdowns: [
+        {
+          backendId: "claude",
+          model: "claude-opus-4-6",
+          metrics: { input: 1_500_000, output: 300_000, cache: 5_200_000, cacheRead: 4_800_000, cacheWrite: 400_000 },
+        },
+        {
+          backendId: "codex-cli",
+          model: "gpt-5.3-codex",
+          metrics: { input: 500_000, output: 200_000, cache: 2_300_000, cacheRead: 2_300_000, cacheWrite: 0 },
+        },
+      ],
+    }
+    const bot = {
+      id: "b_break",
+      name: "Alli",
+      image: null,
+      usage: { capability: "supported" as const, days: daysWithBreakdown },
+    } as BotSummary
+
+    const renderer = rtlRender(React.createElement(BotTokenUsagePanel, {
+      groups: [{ machineId: "m1", machine: null, bots: [bot] }],
+      machineName: () => "MacBook",
+      windowDays: 30,
+      onWindowDaysChange: vi.fn(),
+    }))
+
+    fireEvent.click(renderer.getByRole("tab", { name: /By agent/ }))
+    const claudeRow = renderer.getByTestId(tid.botUsageAgent("claude"))
+    expect(claudeRow).toHaveTextContent("Claude")
+    expect(claudeRow).toHaveTextContent("7M")
+    expect(renderer.getByTestId(tid.botUsagePanel)).toHaveTextContent("5M tokens from earlier days have no agent/model breakdown.")
+
+    fireEvent.click(claudeRow)
+    const agentDialog = renderer.getByTestId(tid.botUsageAgentDetail("claude"))
+    expect(agentDialog).toHaveTextContent("Claude · Token usage")
+    expect(agentDialog).toHaveTextContent("claude-opus-4-6")
+
+    fireEvent.click(renderer.getByRole("button", { name: /claude-opus-4-6/ }))
+    const modelDialog = renderer.getByTestId(tid.botUsageModelDetail("claude:claude-opus-4-6"))
+    expect(modelDialog).toHaveTextContent("claude-opus-4-6")
+    expect(modelDialog).toHaveTextContent("API list rate: $5 in · $25 out · $0.5 read · $6.25 write / 1M")
+    expect(modelDialog).toHaveTextContent("Est. API")
+    expect(modelDialog).toHaveTextContent("~$19.90")
+    expect(modelDialog).toHaveTextContent("(~$0.66/d)")
+    expect(modelDialog).toHaveTextContent("Bots using this model")
+    expect(modelDialog).toHaveTextContent("Alli")
+    expect(modelDialog.className).toContain("overflow-hidden")
+
+    fireEvent.click(renderer.getByRole("tab", { name: /By model/ }))
+    const codexModelRow = renderer.getByTestId(tid.botUsageModel("codex-cli:gpt-5.3-codex"))
+    expect(codexModelRow).toHaveTextContent("gpt-5.3-codex")
+    expect(codexModelRow).toHaveTextContent("Codex CLI")
+    expect(codexModelRow).toHaveTextContent("3M")
+    expect(codexModelRow).toHaveTextContent("~$4.08")
+  })
 })

@@ -346,3 +346,133 @@ it("expires old source ranges together with retained daily counts", async () => 
   expect(await store.snapshots("bot")).toEqual([]);
   expect(JSON.parse(readFileSync(join(root, ".telemetry", "daily-token-usage.json"), "utf8")).sources).toEqual({});
 });
+
+describe("DailyTokenUsageStore backend and model breakdowns", () => {
+  it("accumulates separate (backendId, model) buckets on the same day and preserves legacy snapshots", async () => {
+    const root = mkdtempSync(join(tmpdir(), "alook-usage-breakdowns-"));
+    roots.push(root);
+    const now = new Date("2026-11-30T08:00:00Z");
+    const store = new DailyTokenUsageStore(root, () => now, "UTC");
+
+    await store.record("bot-1", delta(100, 20, 30), undefined, { backendId: "claude", model: "claude-opus-4-6" });
+    await store.record("bot-1", delta(50, 10, 5), undefined, { backendId: "claude", model: "claude-opus-4-6" });
+    await store.record("bot-1", delta(40, 15, 0), undefined, { backendId: "codex", model: "gpt-5.3-codex" });
+    await store.record("bot-1", { input: 10, output: 5, cache: null }, undefined, { backendId: "codex", model: "invalid whitespace" });
+
+    const restarted = new DailyTokenUsageStore(root, () => now, "UTC");
+    expect(await restarted.snapshots("bot-1")).toEqual([{
+      botId: "bot-1",
+      day: "2026-11-30",
+      metrics: { input: 200, output: 50, cache: null },
+      breakdowns: [
+        { backendId: "claude", model: "claude-opus-4-6", metrics: { input: 150, output: 30, cache: 35 } },
+        { backendId: "codex", model: null, metrics: { input: 10, output: 5, cache: null } },
+        { backendId: "codex", model: "gpt-5.3-codex", metrics: { input: 40, output: 15, cache: 0 } },
+      ],
+    }]);
+  });
+
+  it("splits multi-model byModel deltas (Claude result.modelUsage) into separate buckets", async () => {
+    const root = mkdtempSync(join(tmpdir(), "alook-usage-bymodel-"));
+    roots.push(root);
+    const now = new Date("2026-11-30T09:00:00Z");
+    const store = new DailyTokenUsageStore(root, () => now, "UTC");
+
+    await store.record("bot-1", delta(14, 5, 24), undefined, {
+      backendId: "claude",
+      model: "claude-opus-4-6",
+      byModel: [
+        { model: "claude-opus-4-6", usage: delta(10, 4, 20) },
+        { model: "claude-haiku-4-5", usage: delta(4, 1, 4) },
+      ],
+    });
+
+    expect(await store.snapshots("bot-1")).toEqual([{
+      botId: "bot-1",
+      day: "2026-11-30",
+      metrics: { input: 14, output: 5, cache: 24 },
+      breakdowns: [
+        { backendId: "claude", model: "claude-haiku-4-5", metrics: { input: 4, output: 1, cache: 4 } },
+        { backendId: "claude", model: "claude-opus-4-6", metrics: { input: 10, output: 4, cache: 20 } },
+      ],
+    }]);
+  });
+
+  it("preserves attribution when native identity samples retry after persistence failure", async () => {
+    const root = mkdtempSync(join(tmpdir(), "alook-usage-attr-retry-"));
+    roots.push(root);
+    const now = new Date("2026-11-30T10:00:00Z");
+    const store = new DailyTokenUsageStore(root, () => now, "UTC");
+    await store.snapshots("bot-1");
+    const directory = join(root, ".telemetry");
+    mkdirSync(directory);
+    const filePath = join(directory, "daily-token-usage.json");
+    mkdirSync(filePath);
+
+    await expect(store.record(
+      "bot-1",
+      delta(30, 12, 6),
+      { source: "native:session", index: 0, occurredAt: "2026-11-30T09:30:00Z" },
+      { backendId: "codex-cli", model: "gpt-5.3-codex" },
+    )).rejects.toThrow();
+
+    rmSync(filePath, { recursive: true });
+    expect(await store.snapshots("bot-1")).toEqual([{
+      botId: "bot-1",
+      day: "2026-11-30",
+      metrics: { input: 30, output: 12, cache: 6 },
+      breakdowns: [
+        { backendId: "codex-cli", model: "gpt-5.3-codex", metrics: { input: 30, output: 12, cache: 6 } },
+      ],
+    }]);
+  });
+
+  it("accumulates cacheRead and cacheWrite on breakdown entries and drops split safely when merged with unsplit cache", async () => {
+    const root = mkdtempSync(join(tmpdir(), "alook-usage-cache-split-"));
+    roots.push(root);
+    const now = new Date("2026-11-30T11:00:00Z");
+    const store = new DailyTokenUsageStore(root, () => now, "UTC");
+
+    await store.record(
+      "bot-1",
+      { input: 100, output: 40, cache: 500, cacheRead: 400, cacheWrite: 100 },
+      undefined,
+      { backendId: "claude", model: "claude-sonnet-4-6" },
+    );
+    await store.record(
+      "bot-1",
+      { input: 50, output: 20, cache: 250, cacheRead: 200, cacheWrite: 50 },
+      undefined,
+      { backendId: "claude", model: "claude-sonnet-4-6" },
+    );
+
+    expect(await store.snapshots("bot-1")).toEqual([{
+      botId: "bot-1",
+      day: "2026-11-30",
+      metrics: { input: 150, output: 60, cache: 750 },
+      breakdowns: [{
+        backendId: "claude",
+        model: "claude-sonnet-4-6",
+        metrics: { input: 150, output: 60, cache: 750, cacheRead: 600, cacheWrite: 150 },
+      }],
+    }]);
+
+    // Merging a sample with unsplit positive cache drops cacheRead/cacheWrite rather than fabricating values.
+    await store.record(
+      "bot-1",
+      { input: 10, output: 5, cache: 30 },
+      undefined,
+      { backendId: "claude", model: "claude-sonnet-4-6" },
+    );
+    expect(await store.snapshots("bot-1")).toEqual([{
+      botId: "bot-1",
+      day: "2026-11-30",
+      metrics: { input: 160, output: 65, cache: 780 },
+      breakdowns: [{
+        backendId: "claude",
+        model: "claude-sonnet-4-6",
+        metrics: { input: 160, output: 65, cache: 780 },
+      }],
+    }]);
+  });
+});

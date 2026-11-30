@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest"
 import type { BotTokenUsage, BotUsageDay } from "@/hooks/community/use-bots"
 import {
+  breakdownModelKey,
   computeCacheSharePct,
   formatCompactTokens,
+  formatEstimatedCostSummary,
   formatMetricValue,
+  formatModelRateLine,
   rollupBotUsage,
+  rollupBreakdownsUsage,
   rollupCollectionUsage,
   rollupMachinesUsage,
   usageDayPresentation,
@@ -144,5 +148,87 @@ describe("bot-token-usage-model", () => {
       ["Studio", 1, 5_000_000, 63],
       ["MacBook", 1, 3_000_000, 38],
     ])
+  })
+
+  it("rolls up breakdowns by agent and model while tracking unattributed legacy days", () => {
+    const daysA = makeThirtyDays({
+      29: { input: 100_000, output: 50_000, cache: 850_000 },
+      30: { input: 200_000, output: 100_000, cache: 700_000 },
+    })
+    daysA[29] = {
+      ...daysA[29]!,
+      breakdowns: [
+        { backendId: "claude", model: "claude-opus-4-6", metrics: { input: 150_000, output: 75_000, cache: 525_000 } },
+        { backendId: "codex-cli", model: null, metrics: { input: 50_000, output: 25_000, cache: 175_000 } },
+      ],
+    }
+    const daysB = makeThirtyDays({
+      30: { input: 300_000, output: 100_000, cache: 1_600_000 },
+    })
+    daysB[29] = {
+      ...daysB[29]!,
+      breakdowns: [
+        { backendId: "claude", model: "claude-opus-4-6", metrics: { input: 300_000, output: 100_000, cache: 1_600_000 } },
+      ],
+    }
+
+    const botA = { id: "b1", name: "Alli", image: null, usage: { capability: "supported" as const, days: daysA } }
+    const botB = { id: "b2", name: "Evan", image: null, usage: { capability: "supported" as const, days: daysB } }
+
+    const botARollup = rollupBotUsage(botA.usage, 7)
+    expect(botARollup.breakdowns.map((b) => [b.backendId, b.modelLabel, b.total])).toEqual([
+      ["claude", "claude-opus-4-6", 750_000],
+      ["codex-cli", "Default model", 250_000],
+    ])
+
+    const summary = rollupBreakdownsUsage([botA, botB], 7)
+    expect(summary.hasBreakdowns).toBe(true)
+    expect(summary.attributedTotal).toBe(3_000_000)
+    expect(summary.unattributedTotal).toBe(1_000_000)
+    expect(summary.byAgent.map((a) => [a.backendId, a.label, a.botCount, a.modelCount, a.total])).toEqual([
+      ["claude", "Claude", 2, 1, 2_750_000],
+      ["codex-cli", "Codex CLI", 1, 1, 250_000],
+    ])
+    expect(summary.byModel.map((m) => [m.key, m.label, m.backendLabel, m.botCount, m.total])).toEqual([
+      [breakdownModelKey("claude", "claude-opus-4-6"), "claude-opus-4-6", "Claude", 2, 2_750_000],
+      [breakdownModelKey("codex-cli", null), "Default model", "Codex CLI", 1, 250_000],
+    ])
+  })
+
+  it("computes API-equivalent cost with 4-bucket cache split and honest partial/unpriced coverage", () => {
+    const days = makeThirtyDays({
+      29: { input: 1_000_000, output: 0, cache: 0 },
+      30: { input: 1_000_000, output: 500_000, cache: 1_200_000 },
+    })
+    days[29] = {
+      ...days[29]!,
+      breakdowns: [
+        {
+          backendId: "claude",
+          model: "claude-sonnet-4-6",
+          metrics: {
+            input: 1_000_000,
+            output: 500_000,
+            cache: 1_200_000,
+            cacheRead: 1_000_000,
+            cacheWrite: 200_000,
+          },
+        },
+      ],
+    }
+
+    const bot = { id: "b1", name: "Alli", image: null, usage: { capability: "supported" as const, days } }
+    const collection = rollupCollectionUsage([bot], 7)
+    // Day 30 = $11.55, Day 29 has no breakdowns -> partial coverage (~$11.55+)
+    expect(collection.estimatedCost.coverage).toBe("partial")
+    expect(collection.estimatedCost.usd).toBeCloseTo(11.55, 6)
+    expect(formatEstimatedCostSummary(collection.estimatedCost)).toBe("~$11.55+")
+
+    const breakdowns = rollupBreakdownsUsage([bot], 7)
+    const sonnet = breakdowns.byModel[0]!
+    expect(sonnet.estimatedCost.coverage).toBe("full")
+    expect(formatEstimatedCostSummary(sonnet.estimatedCost)).toBe("~$11.55")
+    expect(sonnet.pricing).not.toBeNull()
+    expect(formatModelRateLine(sonnet.pricing!)).toBe("$3 in · $15 out · $0.3 read · $3.75 write / 1M")
   })
 })

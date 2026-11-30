@@ -7,9 +7,10 @@ const USAGE_UPSERT_SQL = `
   INSERT INTO community_bot_daily_token_usage (
     bot_id, day,
     input_tokens, output_tokens, cache_tokens,
+    breakdowns,
     updated_at
   )
-  SELECT ?, ?, ?, ?, ?, ?
+  SELECT ?, ?, ?, ?, ?, ?, ?
   WHERE EXISTS (
     SELECT 1 FROM community_bot_binding
     WHERE user_id = ? AND machine_id = ?
@@ -18,6 +19,7 @@ const USAGE_UPSERT_SQL = `
     input_tokens = excluded.input_tokens,
     output_tokens = excluded.output_tokens,
     cache_tokens = excluded.cache_tokens,
+    breakdowns = excluded.breakdowns,
     updated_at = excluded.updated_at`;
 
 const QUOTA_REPLACE_SQL = `
@@ -45,12 +47,16 @@ export function prepareUsageUpsert(
   snapshot: DailyUsageSnapshot,
   nowIso: string,
 ): D1PreparedStatement {
+  const breakdowns = snapshot.breakdowns && snapshot.breakdowns.length > 0
+    ? JSON.stringify(snapshot.breakdowns)
+    : null;
   return db.prepare(USAGE_UPSERT_SQL).bind(
     snapshot.botId,
     snapshot.day,
     snapshot.metrics.input,
     snapshot.metrics.output,
     snapshot.metrics.cache,
+    breakdowns,
     nowIso,
     snapshot.botId,
     machineId,

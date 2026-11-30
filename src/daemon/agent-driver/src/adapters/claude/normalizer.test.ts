@@ -106,7 +106,8 @@ describe("ClaudeEventNormalizer.normalizeLine", () => {
       kind: "telemetry",
       name: "token_usage",
       source: "claude_result_model_usage",
-      usage: { input: 10, output: 2, cache: 38 },
+      usage: { input: 10, output: 2, cache: 38, cacheRead: 30, cacheWrite: 8 },
+      byModel: [{ model: "opus", usage: { input: 10, output: 2, cache: 38, cacheRead: 30, cacheWrite: 8 } }],
     });
 
     n.beginTurn();
@@ -138,7 +139,11 @@ describe("ClaudeEventNormalizer.normalizeLine", () => {
       kind: "telemetry",
       name: "token_usage",
       source: "claude_result_model_usage",
-      usage: { input: 6, output: 4, cache: 24 },
+      usage: { input: 6, output: 4, cache: 24, cacheRead: 20, cacheWrite: 4 },
+      byModel: [
+        { model: "opus", usage: { input: 4, output: 3, cache: 21, cacheRead: 20, cacheWrite: 1 } },
+        { model: "sonnet", usage: { input: 2, output: 1, cache: 3, cacheRead: 0, cacheWrite: 3 } },
+      ],
     });
     expect(n.normalizeLine(second).filter((event) => event.kind === "telemetry")).toEqual([]);
 
@@ -218,7 +223,11 @@ describe("ClaudeEventNormalizer.normalizeLine", () => {
       kind: "telemetry",
       name: "token_usage",
       source: "claude_result_model_usage",
-      usage: { input: 3, output: 2, cache: 4 },
+      usage: { input: 3, output: 2, cache: 4, cacheRead: 2, cacheWrite: 2 },
+      byModel: [
+        { model: "opus", usage: { input: 2, output: 1, cache: 2, cacheRead: 1, cacheWrite: 1 } },
+        { model: "sonnet", usage: { input: 1, output: 1, cache: 2, cacheRead: 1, cacheWrite: 1 } },
+      ],
     });
 
     const regressed = new ClaudeEventNormalizer();
@@ -252,7 +261,8 @@ describe("ClaudeEventNormalizer.normalizeLine", () => {
       kind: "telemetry",
       name: "token_usage",
       source: "claude_result_model_usage",
-      usage: { input: 5, output: 1, cache: 0 },
+      usage: { input: 5, output: 1, cache: 0, cacheRead: 0, cacheWrite: 0 },
+      byModel: [{ model: "opus", usage: { input: 5, output: 1, cache: 0, cacheRead: 0, cacheWrite: 0 } }],
     });
 
     const mismatchedCost = new ClaudeEventNormalizer();
@@ -268,7 +278,8 @@ describe("ClaudeEventNormalizer.normalizeLine", () => {
       kind: "telemetry",
       name: "token_usage",
       source: "claude_result_model_usage",
-      usage: { input: 10, output: 2, cache: 38 },
+      usage: { input: 10, output: 2, cache: 38, cacheRead: 30, cacheWrite: 8 },
+      byModel: [{ model: "opus", usage: { input: 10, output: 2, cache: 38, cacheRead: 30, cacheWrite: 8 } }],
     });
 
     const legacyThenCumulative = new ClaudeEventNormalizer();

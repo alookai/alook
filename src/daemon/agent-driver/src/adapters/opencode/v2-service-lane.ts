@@ -363,6 +363,7 @@ export class OpenCodeV2ServiceLane extends OpenCodeServiceLane {
     const usage = this.usage.project({
       ...identity, source: "opencode.v2", input: tokens.input, output: tokens.output, reasoning: tokens.reasoning,
       cacheRead: cache?.read, cacheWrite: cache?.write, inputIncludesCache: false, outputIncludesReasoning: false,
+      ...(model ? { model: model.observation.model } : {}),
     });
     if (usage) this.events.emit("runtime_event", usage);
     this.usage.release(identity);

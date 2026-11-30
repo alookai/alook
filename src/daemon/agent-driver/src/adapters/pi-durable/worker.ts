@@ -72,10 +72,22 @@ export async function piDurableWorker(init: SdkWorkerInit, emit: (event: Adapter
             emit({ kind: "tool_call", callId: block.id, name: block.name, input: block.arguments });
           }
         }
-        if (message.usage) emit({ kind: "telemetry", name: "token_usage", source: "pi_durable_assistant_entry", usage: {
-          input: metric(message.usage.input), output: metric(message.usage.output),
-          cache: metric(message.usage.cacheRead) !== null && metric(message.usage.cacheWrite) !== null ? message.usage.cacheRead + message.usage.cacheWrite : null,
-        } });
+        if (message.usage) {
+          const cacheRead = metric(message.usage.cacheRead);
+          const cacheWrite = metric(message.usage.cacheWrite);
+          emit({
+            kind: "telemetry",
+            name: "token_usage",
+            source: "pi_durable_assistant_entry",
+            usage: {
+              input: metric(message.usage.input),
+              output: metric(message.usage.output),
+              cache: cacheRead !== null && cacheWrite !== null ? cacheRead + cacheWrite : null,
+              ...(cacheRead !== null && cacheWrite !== null ? { cacheRead, cacheWrite } : {}),
+            },
+            ...(typeof message.model === "string" && message.model.trim() ? { model: message.model.trim() } : {}),
+          });
+        }
       } else if (message.role === "toolResult" && tools.has(message.toolCallId)) {
         emit({ kind: "tool_output", callId: message.toolCallId, name: tools.get(message.toolCallId)!, outcome: message.isError ? "failed" : "success", output: message.content });
         tools.delete(message.toolCallId);

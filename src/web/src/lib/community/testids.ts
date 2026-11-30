@@ -260,6 +260,10 @@ export const tid = {
   botUsageOverviewSummary: "community-bot-usage-overview-summary",
   machineTokenUsage: (machineId: string) => `community-machine-token-usage-${machineId}`,
   machineTokenUsageDetail: (machineId: string) => `community-machine-token-usage-detail-${machineId}`,
+  botUsageAgent: (backendId: string) => `community-bot-usage-agent-${backendId}`,
+  botUsageAgentDetail: (backendId: string) => `community-bot-usage-agent-detail-${backendId}`,
+  botUsageModel: (key: string) => `community-bot-usage-model-${key}`,
+  botUsageModelDetail: (key: string) => `community-bot-usage-model-detail-${key}`,
   machineQuota: (machineId: string) => `community-machine-quota-${machineId}`,
   machineQuotaDetail: (machineId: string) => `community-machine-quota-detail-${machineId}`,
 

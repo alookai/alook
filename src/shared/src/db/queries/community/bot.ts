@@ -36,7 +36,11 @@ import {
   communityMessage,
   communityReadStateRevision,
 } from "../../community-schema";
-import type { DailyUsageSnapshot } from "../../../provider-telemetry";
+import {
+  DailyUsageBreakdownListSchema,
+  type DailyUsageBreakdownEntry,
+  type DailyUsageSnapshot,
+} from "../../../provider-telemetry";
 import type { AgentModelReport, StoredModelObservation } from "../../../model-observation";
 import { communityMachine } from "../../community-machine-schema";
 import type { Database } from "../../index";
@@ -181,6 +185,21 @@ export async function recordBotModelObservation(
     ));
 }
 
+function parseStoredUsageBreakdowns(raw: string | null): DailyUsageBreakdownEntry[] | undefined {
+  if (!raw) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  const validated = DailyUsageBreakdownListSchema.safeParse(parsed);
+  if (!validated.success || validated.data.length === 0) return undefined;
+  return [...validated.data].sort(
+    (a, b) => a.backendId.localeCompare(b.backendId) || (a.model ?? "").localeCompare(b.model ?? ""),
+  );
+}
+
 export async function getBotDailyTokenUsageForOwner(
   db: Database,
   ownerId: string,
@@ -193,6 +212,7 @@ export async function getBotDailyTokenUsageForOwner(
       inputTokens: communityBotDailyTokenUsage.inputTokens,
       outputTokens: communityBotDailyTokenUsage.outputTokens,
       cacheTokens: communityBotDailyTokenUsage.cacheTokens,
+      breakdowns: communityBotDailyTokenUsage.breakdowns,
     })
     .from(communityBotDailyTokenUsage)
     .innerJoin(user, eq(user.id, communityBotDailyTokenUsage.botId))
@@ -205,6 +225,7 @@ export async function getBotDailyTokenUsageForOwner(
   const byBot = new Map<string, DailyUsageSnapshot[]>();
   for (const row of rows) {
     const snapshots = byBot.get(row.botId) ?? [];
+    const breakdowns = parseStoredUsageBreakdowns(row.breakdowns);
     snapshots.push({
       botId: row.botId,
       day: row.day,
@@ -213,6 +234,7 @@ export async function getBotDailyTokenUsageForOwner(
         output: row.outputTokens,
         cache: row.cacheTokens,
       },
+      ...(breakdowns ? { breakdowns } : {}),
     });
     byBot.set(row.botId, snapshots);
   }

@@ -1438,13 +1438,13 @@ describe("OpenCodeServiceLane authenticated persistent protocol", () => {
         kind: "telemetry",
         name: "token_usage",
         source: "opencode.v2",
-        usage: { input: 10, output: 3, cache: 7 },
+        usage: { input: 10, output: 3, cache: 7, cacheRead: 3, cacheWrite: 4 },
       },
       {
         kind: "telemetry",
         name: "token_usage",
         source: "opencode.v2",
-        usage: { input: 5, output: 7, cache: 0 },
+        usage: { input: 5, output: 7, cache: 0, cacheRead: 0, cacheWrite: 0 },
       },
     ]);
     await lane.stop({ reason: "test", forceAfterMs: 0 });

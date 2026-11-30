@@ -484,7 +484,7 @@ describe("Grok ACP persistent lane", () => {
       kind: "telemetry",
       name: "token_usage",
       source: "grok.acp",
-      usage: { input: 90, output: 20, cache: 10 },
+      usage: { input: 90, output: 20, cache: 10, cacheRead: 10, cacheWrite: 0 },
     }]);
   });
 
@@ -514,7 +514,7 @@ describe("Grok ACP persistent lane", () => {
       kind: "telemetry",
       name: "token_usage",
       source: "grok.acp",
-      usage: { input: 26, output: 8, cache: 4 },
+      usage: { input: 26, output: 8, cache: 4, cacheRead: 4, cacheWrite: 0 },
     }]);
     expect(events.filter((event) => event.kind === "error")).toHaveLength(0);
     expect(events.filter((event) => event.kind === "turn_end")).toHaveLength(1);

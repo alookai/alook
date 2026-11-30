@@ -616,12 +616,34 @@ it("reads daily activity and usage only for live owned bots from the requested d
       { botId: "gone", day: since },
       { botId: "foreign", day: since },
     ]
+    const breakdowns = [
+      { backendId: "codex", model: "gpt-5.3-codex", metrics: { input: 2, output: 1, cache: null } },
+      { backendId: "claude", model: "claude-opus-4-6", metrics: { input: 4, output: 1, cache: null } },
+    ]
     await db.insert(communityBotDailyTokenUsage).values(days.map(row => ({
-      ...row, inputTokens: 6, outputTokens: 2, cacheTokens: null, updatedAt: row.day + "T12:00:00Z",
+      ...row,
+      inputTokens: 6,
+      outputTokens: 2,
+      cacheTokens: null,
+      breakdowns: row.botId === "target" && row.day === "2026-09-08" ? JSON.stringify(breakdowns) : null,
+      updatedAt: row.day + "T12:00:00Z",
     }))).run()
     const usage = await q.getBotDailyTokenUsageForOwner(db, "owner_1", since)
-    const expectedDays = [since, "2026-09-08"]
-    expect([...usage]).toEqual([["target", expectedDays.map(day => ({ botId: "target", day, metrics: { input: 6, output: 2, cache: null } }))]])
+    expect([...usage]).toEqual([["target", [
+      { botId: "target", day: since, metrics: { input: 6, output: 2, cache: null } },
+      {
+        botId: "target",
+        day: "2026-09-08",
+        metrics: { input: 6, output: 2, cache: null },
+        breakdowns: [
+          { backendId: "claude", model: "claude-opus-4-6", metrics: { input: 4, output: 1, cache: null } },
+          { backendId: "codex", model: "gpt-5.3-codex", metrics: { input: 2, output: 1, cache: null } },
+        ],
+      },
+    ]]])
+    expect(() => sqlite.prepare(
+      "INSERT INTO community_bot_daily_token_usage (bot_id, day, input_tokens, output_tokens, cache_tokens, breakdowns, updated_at) VALUES ('target', '2026-09-09', 1, 1, 0, '[]', '2026-09-09T12:00:00Z')"
+    ).run()).toThrow()
   } finally {
     sqlite.close()
   }

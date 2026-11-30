@@ -3294,6 +3294,16 @@
     "examples": [],
     "reason": "Expanded Inbox cards use the canonical conversation message renderer with stored message and profile data. The current Inbox story mounts an empty shell. Actual unread and saved rows require account-backed Web QA."
   },
+  "src/web/src/components/community/shell/inbox-mobile-swipe.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--community-demo",
+        "region": "InboxPopover tab host and swipeable cards in the responsive shell"
+      }
+    ],
+    "reason": "Touch swipe tab switching and card left-swipe action wrappers composed directly inside InboxPopover."
+  },
   "src/web/src/components/community/shell/inbox-unread-messages.tsx": {
     "kind": "environment",
     "examples": [],
