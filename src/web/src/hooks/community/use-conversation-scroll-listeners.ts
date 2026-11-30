@@ -163,14 +163,9 @@ export function useConversationScrollListeners({
       }
 
       if (runtimeRef.current.stateRef.current.mode === "pinned-to-bottom" && !isOwnProgrammaticScroll) {
-        if (dist > CONVERSATION_TAIL_SPACE_PX && delta < -0.5 && !scrollHeightChanged) {
+        if (dist > CONVERSATION_TAIL_SPACE_PX && !scrollHeightChanged) {
           runtimeRef.current.upwardIntentRef.current = true
           transitionToReadingHistory(true)
-        } else if (dist > CONVERSATION_TAIL_SPACE_PX && canRePinBottom && runtimeRef.current.readingTailRef.current) {
-          compensateAnchor(true)
-          syncTailFlags(root)
-          updateNewDividerVisibility(true)
-          return
         }
       } else if (runtimeRef.current.stateRef.current.mode === "reading-history") {
         if (delta > 0.5) {

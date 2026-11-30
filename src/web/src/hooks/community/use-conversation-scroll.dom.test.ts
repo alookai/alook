@@ -1513,4 +1513,84 @@ describe("useConversationScroll", () => {
       h.view.unmount()
     }
   })
+
+  it("transitions explicit positioning beyond CONVERSATION_TAIL_SPACE_PX (41px, including subpixel steps) into reading-history so subsequent composer shrink clamps without preserving 41px tail gap", () => {
+    const onTakeover = vi.fn()
+    const h = mount({ onUserTakeover: onTakeover })
+    try {
+      const baseHeight = scrollFixture.height
+      // Establish 40px tail-zone position first, then step by a subpixel increment to 41px (> CONVERSATION_TAIL_SPACE_PX).
+      const initialMax = h.root.scrollHeight - h.root.clientHeight
+      act(() => {
+        h.root.scrollTop = initialMax - 40
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      runFrames()
+      expect(scrollFixture.latest.followingTail).toBe(true)
+
+      act(() => {
+        h.root.scrollTop = initialMax - 40.6
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      runFrames()
+      expect(scrollFixture.latest.followingTail).toBe(false)
+      expect(onTakeover).toHaveBeenCalledTimes(1)
+
+      // Reset back to pinned 40px, then verify direct 40 -> 41px positioning followed by composer shrink (viewport growth).
+      act(() => {
+        h.root.scrollTop = initialMax
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      runFrames()
+      expect(scrollFixture.latest.followingTail).toBe(true)
+      onTakeover.mockClear()
+
+      act(() => {
+        h.root.scrollTop = initialMax - 40
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      runFrames()
+      expect(scrollFixture.latest.followingTail).toBe(true)
+
+      act(() => {
+        h.root.scrollTop = initialMax - 41
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      runFrames()
+      expect(scrollFixture.latest.followingTail).toBe(false)
+      expect(onTakeover).toHaveBeenCalledTimes(1)
+
+      const beforeShrinkTop = h.root.scrollTop
+      scrollFixture.height = baseHeight + 140
+      resize()
+      const expectedTop = Math.min(beforeShrinkTop, Math.max(0, h.root.scrollHeight - h.root.clientHeight))
+      expect(Math.abs(h.root.scrollTop - expectedTop)).toBeLessThanOrEqual(1)
+      expect(scrollFixture.latest.followingTail).toBe(false)
+
+      // Downward jump from history to 41px (belowCount === 0) followed by an async delta=0 scroll event
+      // must re-enter reading-history so a subsequent composer shrink clamps without preserving a 41px tail gap.
+      scrollFixture.height = baseHeight
+      resize()
+      const restoredMax = h.root.scrollHeight - h.root.clientHeight
+      h.move(restoredMax - 168)
+      expect(scrollFixture.latest.followingTail).toBe(false)
+      act(() => {
+        h.root.scrollTop = restoredMax - 41
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      act(() => {
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      runFrames()
+      expect(scrollFixture.latest.followingTail).toBe(false)
+
+      const beforeSecondShrinkTop = h.root.scrollTop
+      scrollFixture.height = baseHeight + 140
+      resize()
+      const expectedSecondTop = Math.min(beforeSecondShrinkTop, Math.max(0, h.root.scrollHeight - h.root.clientHeight))
+      expect(Math.abs(h.root.scrollTop - expectedSecondTop)).toBeLessThanOrEqual(1)
+    } finally {
+      h.view.unmount()
+    }
+  })
 })

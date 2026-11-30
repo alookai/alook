@@ -310,7 +310,6 @@ export function useConversationScrollAnchor({
         !prevGeo
           ? distanceFromEnd(root) > 1
           : prevGeo.scrollHeight !== root.scrollHeight
-            || (runtimeRef.current.readingTailRef.current && distanceFromEnd(root) > CONVERSATION_TAIL_SPACE_PX)
             || (runtimeRef.current.suspendedTailRef.current !== null && distanceFromEnd(root) > 1)
       )) {
         writeScrollTopInstant(root, maxScroll)
