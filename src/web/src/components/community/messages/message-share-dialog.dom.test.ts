@@ -956,29 +956,46 @@ describe("share image action helpers", () => {
     expect(webWrite).not.toHaveBeenCalled()
   })
 
-  it("does not retry Web Clipboard after a native desktop rejection", async () => {
+  it("falls back to Web Clipboard after a recoverable native desktop rejection when Web Clipboard is available", async () => {
     const failure = new Error("native clipboard rejected")
     const invoke = vi.fn().mockRejectedValue(failure)
-    const webWrite = vi.fn()
+    const webWrite = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal("window", {
       __TAURI__: { core: { invoke } },
     })
     vi.stubGlobal("navigator", { userAgent: "Macintosh", clipboard: { write: webWrite } })
+    vi.stubGlobal("ClipboardItem", ClipboardItemStub)
 
-    await expect(writeShareCardToClipboard(new Blob(["png"]))).rejects.toBe(failure)
+    await writeShareCardToClipboard(new Blob(["png"], { type: "image/png" }))
 
     expect(invoke).toHaveBeenCalledTimes(1)
-    expect(webWrite).not.toHaveBeenCalled()
+    expect(webWrite).toHaveBeenCalledTimes(1)
   })
 
-  it("does not retry Web Clipboard when the native invoke bridge is missing", async () => {
-    const webWrite = vi.fn()
+  it("propagates native desktop rejection when Web Clipboard is unavailable", async () => {
+    const failure = new Error("native clipboard rejected")
+    const invoke = vi.fn().mockRejectedValue(failure)
+    vi.stubGlobal("window", {
+      __TAURI__: { core: { invoke } },
+    })
+    vi.stubGlobal("navigator", { userAgent: "Macintosh" })
+
+    await expect(writeShareCardToClipboard(new Blob(["png"], { type: "image/png" }))).rejects.toBe(failure)
+
+    expect(invoke).toHaveBeenCalledTimes(1)
+  })
+
+  it("falls back to Web Clipboard when the native invoke bridge is missing and fails if Web Clipboard is unavailable", async () => {
+    const webWrite = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal("window", { __TAURI__: {} })
     vi.stubGlobal("navigator", { userAgent: "Macintosh", clipboard: { write: webWrite } })
     vi.stubGlobal("ClipboardItem", ClipboardItemStub)
+    const blob = new Blob(["png"], { type: "image/png" })
 
-    await expect(writeShareCardToClipboard(new Blob(["png"]))).rejects.toThrow()
+    await writeShareCardToClipboard(blob)
+    expect(webWrite).toHaveBeenCalledTimes(1)
 
-    expect(webWrite).not.toHaveBeenCalled()
+    vi.stubGlobal("navigator", { userAgent: "Macintosh" })
+    await expect(writeShareCardToClipboard(blob)).rejects.toThrow()
   })
 })
