@@ -140,9 +140,11 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
     retryInitialLoad,
     retryingInitialLoad,
   } = dmFeed
+  const conversationActive = useConversationActivity()
   const sendAllowed = historyAllowed && !!peerId && !navigationBlocked
   const messages = useMemo(() => historyAllowed ? fetchedMessages : [], [fetchedMessages, historyAllowed])
   const ownedBotId = historyAllowed
+    && conversationActive
     && peerId
     && peerProfile?.kind === "bot"
     && peerProfile.ownerUserId === currentUser.id
@@ -201,7 +203,6 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
   // IntersectionObserver measures against the correct viewport rather
   // than the page viewport. Set once by `MessageList` via `onScrollRoot`.
   const [scrollRootEl, setScrollRootEl] = useState<HTMLDivElement | null>(null)
-  const conversationActive = useConversationActivity()
   const readActive = routeCommitted && conversationActive
   const catchUpReadObserver = useCallback(() => refetchMessages(), [refetchMessages])
   useTimelineReadObserver({

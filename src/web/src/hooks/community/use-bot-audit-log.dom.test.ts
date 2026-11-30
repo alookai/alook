@@ -7,6 +7,8 @@ import { appendBotAuditEvent, useBotAuditLog, useBotPrivateEvents, UNOBSERVED_AU
 import { communityKeys } from "@/lib/query-keys"
 import { ApiError } from "@/lib/errors"
 import { readBotDirectoryWindow } from "@/lib/community/bot-directory-window"
+import { retireBotDirectoryScopes } from "@/lib/community/bot-directory-lifecycle"
+import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 
 const mockApiFetch = vi.fn()
 vi.mock("@/lib/api/client", () => ({
@@ -456,4 +458,17 @@ it("loads wake_trigger private events separately from chat messages and appends 
     provider: "sentry",
     summary: "TypeError in ws-do",
   })
+
+  // Keep wake-triggers strictly in-memory (never persisted) and retire on bot deletion/403/404.
+  const wakeKey = communityKeys.botWakeTriggers("bot-1")
+  const otherWakeKey = communityKeys.botWakeTriggers("bot-2")
+  queryClient.setQueryData(otherWakeKey, queryClient.getQueryData(wakeKey))
+  expect(readBotDirectoryWindow(wakeKey, queryClient.getQueryData(wakeKey))).toBeUndefined()
+
+  const registry = getCommunityDbRegistry(queryClient)!
+  await act(async () => {
+    await retireBotDirectoryScopes(registry, [{ kind: "bot", id: "bot-1" }])
+  })
+  expect(queryClient.getQueryData(wakeKey)).toBeUndefined()
+  expect(queryClient.getQueryData(otherWakeKey)).toBeDefined()
 })

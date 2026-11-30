@@ -3,8 +3,13 @@ import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { isBotDirectoryWindowKey } from "./bot-directory-window"
 import type { AuxiliaryWindowScope } from "./auxiliary-window-contract"
 
+function isBotWakeTriggersKey(key: readonly unknown[]) {
+  return key[0] === "community" && key[1] === "bot" && typeof key[2] === "string" && !!key[2] && key.length === 4 && key[3] === "wake-triggers"
+}
+
 function matches(query: Query, scope: AuxiliaryWindowScope) {
   const key = query.queryKey
+  if (scope.kind === "bot" && isBotWakeTriggersKey(key)) return key[2] === scope.id
   if (!isBotDirectoryWindowKey(key)) return false
   if (scope.kind === "server-admin") return key[1] === "servers" && key[2] === scope.id
   if (scope.kind === "server-resource" && key[1] === "servers") return key[2] === scope.id
