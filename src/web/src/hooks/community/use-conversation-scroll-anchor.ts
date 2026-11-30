@@ -306,9 +306,12 @@ export function useConversationScrollAnchor({
         writeScrollTopInstant(root, resized.scrollTop)
       } else if (!runtimeRef.current.initialSettledRef.current) {
         writeScrollTopInstant(root, maxScroll)
-      } else if (prevGeo && prevGeo.scrollHeight !== root.scrollHeight && !runtimeRef.current.followSuspendedRef.current) {
-        writeScrollTopInstant(root, maxScroll)
-      } else if (!prevGeo && distanceFromEnd(root) > 1 && !runtimeRef.current.followSuspendedRef.current) {
+      } else if (!runtimeRef.current.followSuspendedRef.current && (
+        !prevGeo
+          ? distanceFromEnd(root) > 1
+          : prevGeo.scrollHeight !== root.scrollHeight
+            || (runtimeRef.current.suspendedTailRef.current !== null && distanceFromEnd(root) > 1)
+      )) {
         writeScrollTopInstant(root, maxScroll)
       }
       syncTailFlags(root)
