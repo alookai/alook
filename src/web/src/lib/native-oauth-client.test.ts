@@ -44,7 +44,7 @@ function setup(options?: { readSessionId?: () => Promise<string | null> }) {
     events.push(endpoint)
     if (endpoint === "attempt") return { ok: true, data: { startUrl: `https://alook.ai/auth/native/start?attempt=${snapshot!.attemptId}` } }
     if (endpoint === "exchange") return { ok: true, data: { redirectPath: "/c/me" } }
-    if (endpoint === "status") return { ok: true, data: { status: "ready" } }
+    if (endpoint === "status") return { ok: true, data: { status: "opened" } }
     return { ok: true, data: { status: "cancelled" } }
   })
   const listen = vi.fn(async (callback: (reason?: NativeOauthWakeReason) => void) => { events.push("listen"); ready = callback; return stop })
@@ -126,7 +126,10 @@ afterEach(() => { for (const c of controllers.splice(0)) c.dispose(); vi.unstubA
     const normal = f.post.getMockImplementation()!
     let exchanges = 0
     f.post.mockImplementation(async endpoint => {
-      if (endpoint === "status") throw new Error("offline")
+      if (endpoint === "status") {
+        f.events.push("status")
+        throw new Error("offline")
+      }
       if (endpoint === "exchange" && ++exchanges === 1) return { ok: false, data: { error: "invalid_handoff" } }
       return normal(endpoint)
     })
@@ -135,7 +138,7 @@ afterEach(() => { for (const c of controllers.splice(0)) c.dispose(); vi.unstubA
     await vi.waitFor(() => expect(f.view().message).toBe("invalid_callback"))
     expect(f.snapshot()?.attemptId).toBe(attempt)
     expect(f.hasSession).not.toHaveBeenCalled()
-    expect(f.post.mock.calls.some(([endpoint]) => endpoint === "status")).toBe(false)
+    expect(f.events.indexOf("native_oauth_reject_candidate")).toBeLessThan(f.events.indexOf("status"))
     f.controller.dispose()
     const restored = f.make(); controllers.push(restored); await restored.connect()
     f.queue(); f.wake()
@@ -474,6 +477,120 @@ afterEach(() => { for (const c of controllers.splice(0)) c.dispose(); vi.unstubA
     vi.useFakeTimers(); const g = fixture(); await g.controller.connect(); await g.controller.start("github", "/c/me")
     await vi.advanceTimersByTimeAsync(600_000); expect(g.view().message).toBe("expired")
   })
+  it.each([
+    { status: { status: "failed", failure: "access_denied" }, expectedMessage: "denied" },
+    { status: { status: "failed", failure: "oauth_callback_failed" }, expectedMessage: "retry_required" },
+    { status: { status: "expired" }, expectedMessage: "expired" },
+    { status: { status: "cancelled" }, expectedMessage: "retry_required" },
+    { status: { status: "unknown" }, expectedMessage: "retry_required" },
+  ])("converges out of waiting on window_resumed when server status is $status.status", async ({ status, expectedMessage }) => {
+    const f = fixture(); f.hasSession.mockResolvedValue(false)
+    await f.controller.connect(); await f.controller.start("github", "/c/me")
+    const normal = f.post.getMockImplementation()!
+    f.post.mockImplementation(async (endpoint, body) =>
+      endpoint === "status" ? { ok: true, data: status } : normal(endpoint, body),
+    )
+
+    f.wake("window_resumed")
+
+    await vi.waitFor(() => expect(f.view()).toMatchObject({ phase: "error", message: expectedMessage, attempt: null }))
+    expect(f.snapshot()).toBeNull()
+    const statusCall = f.post.mock.calls.find(([endpoint]) => endpoint === "status")
+    expect(statusCall?.[1]).toEqual({
+      attemptId: expect.any(String),
+      stateHash: "a".repeat(64),
+      codeChallenge: "b".repeat(43),
+    })
+    expect(JSON.stringify(f.views)).not.toContain("a".repeat(64))
+    expect(JSON.stringify(f.views)).not.toContain("b".repeat(43))
+  })
+  it("navigates on window_resumed when server status is consumed and session becomes visible", async () => {
+    const f = fixture()
+    f.hasSession.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    await f.controller.connect(); await f.controller.start("google", "/c/me")
+    const normal = f.post.getMockImplementation()!
+    f.post.mockImplementation(async (endpoint, body) =>
+      endpoint === "status" ? { ok: true, data: { status: "consumed" } } : normal(endpoint, body),
+    )
+
+    f.wake("window_resumed")
+
+    await vi.waitFor(() => expect(f.navigate).toHaveBeenCalledWith("/c/me"))
+    expect(f.snapshot()).toBeNull()
+  })
+  it("reports handoff_incomplete on window_resumed when browser finished OAuth but did not return", async () => {
+    const f = fixture(); f.hasSession.mockResolvedValue(false)
+    await f.controller.connect(); await f.controller.start("google", "/c/me")
+    const normal = f.post.getMockImplementation()!
+    f.post.mockImplementation(async (endpoint, body) =>
+      endpoint === "status" ? { ok: true, data: { status: "ready" } } : normal(endpoint, body),
+    )
+
+    f.wake("window_resumed")
+
+    await vi.waitFor(() =>
+      expect(f.view()).toMatchObject({
+        phase: "waiting",
+        message: "handoff_incomplete",
+        attempt: { provider: "google", waiting: true },
+      }),
+    )
+    expect(f.snapshot()).not.toBeNull()
+
+    f.hasSession.mockResolvedValue(true)
+    f.queue(); f.wake("candidate_ready")
+    await vi.waitFor(() => expect(f.navigate).toHaveBeenCalledWith("/c/me"))
+  })
+  it("drains a late callback instead of flashing handoff_incomplete when candidate_ready races status check", async () => {
+    const f = fixture(); f.hasSession.mockResolvedValueOnce(false).mockResolvedValue(true)
+    await f.controller.connect(); await f.controller.start("github", "/c/me")
+    const statusGate = deferred<{ ok: boolean; data: unknown }>()
+    const normal = f.post.getMockImplementation()!
+    f.post.mockImplementation(async (endpoint, body) =>
+      endpoint === "status" ? statusGate.promise : normal(endpoint, body),
+    )
+
+    f.wake("window_resumed")
+    await vi.waitFor(() => expect(f.post).toHaveBeenCalledWith("status", expect.anything()))
+
+    f.queue(); f.wake("candidate_ready")
+    statusGate.resolve({ ok: true, data: { status: "ready" } })
+
+    await vi.waitFor(() => expect(f.navigate).toHaveBeenCalledWith("/c/me"))
+    expect(f.views.some(v => v.message === "handoff_incomplete")).toBe(false)
+  })
+  it("returns cleanly to idle when native ASWebAuthenticationSession reports user cancellation", async () => {
+    const f = fixture(); f.hasSession.mockResolvedValue(false)
+    await f.controller.connect(); await f.controller.start("apple", "/c/me")
+    await f.invoke("native_oauth_cancel", { attemptId: f.snapshot()!.attemptId })
+
+    f.wake("session_cancelled")
+
+    await vi.waitFor(() => expect(f.view()).toEqual({ phase: "idle", attempt: null }))
+    expect(f.navigate).not.toHaveBeenCalled()
+  })
+  it("exits waiting immediately when exchange returns invalid_handoff for a terminal server attempt", async () => {
+    const f = fixture(); f.hasSession.mockResolvedValue(false)
+    await f.controller.connect(); await f.controller.start("github", "/c/me")
+    const normal = f.post.getMockImplementation()!
+    f.post.mockImplementation(async (endpoint, body) => {
+      if (endpoint === "exchange") {
+        f.events.push("exchange")
+        return { ok: false, data: { error: "invalid_handoff" } }
+      }
+      if (endpoint === "status") {
+        f.events.push("status")
+        return { ok: true, data: { status: "expired" } }
+      }
+      return normal(endpoint, body)
+    })
+
+    f.queue("k".repeat(32)); f.wake("candidate_ready")
+
+    await vi.waitFor(() => expect(f.view()).toEqual({ phase: "error", message: "expired", attempt: null }))
+    expect(f.snapshot()).toBeNull()
+    expect(f.events.indexOf("native_oauth_reject_candidate")).toBeLessThan(f.events.indexOf("status"))
+  })
 })
 
 describe("native browser adapter", () => {
@@ -488,8 +605,9 @@ describe("native browser adapter", () => {
     const ready = vi.fn(); const stop = await nativeOauthBrowserDeps.listen(ready)
     const channel = invoke.mock.calls[0][1].channel as Channel
     channel.onmessage("window_resumed")
+    channel.onmessage("session_cancelled")
     channel.onmessage("candidate_ready")
-    expect(ready.mock.calls).toEqual([["window_resumed"], ["candidate_ready"]])
+    expect(ready.mock.calls).toEqual([["window_resumed"], ["session_cancelled"], ["candidate_ready"]])
     stop()
     expect(invoke.mock.calls.map(([name]) => name)).toEqual(["native_oauth_listen", "native_oauth_unlisten"])
     expect(invoke.mock.calls[1][1]).toEqual({ registrationId: 7 })

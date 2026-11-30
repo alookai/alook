@@ -204,7 +204,8 @@ jobs:
           assert entitlements["application-identifier"] == "5RF24VHDQB.ai.alook.ios"
           assert entitlements["com.apple.developer.team-identifier"] == "5RF24VHDQB"
           assert entitlements["com.apple.developer.associated-domains"] == [
-              "applinks:auth.alook.ai"
+              "applinks:auth.alook.ai",
+              "webcredentials:auth.alook.ai",
           ]
           assert entitlements["aps-environment"] == "production"
           PY

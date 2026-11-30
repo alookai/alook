@@ -22,6 +22,7 @@ const messages = {
   expired: "This sign-in attempt expired. Try again.",
   denied: "Sign-in was cancelled in your browser. You can try again.",
   invalid_callback: "That sign-in link wasn't valid. Waiting for your browser to finish.",
+  handoff_incomplete: "Sign-in finished in your browser, but didn't return to Alook. Open Alook from your browser or try again.",
   retry_required: "Couldn't confirm sign-in. Try again to start a new attempt.",
   unavailable: "Sign-in is unavailable. Try again or use email.",
   apple_update_required: "Update Alook to continue with Apple. GitHub, Google, and email still work.",
@@ -116,7 +117,9 @@ export function SocialSignIn({
     || native?.phase === "exchanging"
     || native?.phase === "checking_status"
   const pendingProvider = browser.provider ?? (
-    native && ["preparing", "waiting", "exchanging", "checking_status"].includes(native.phase)
+    native
+    && ["preparing", "waiting", "exchanging", "checking_status"].includes(native.phase)
+    && !(native.phase === "waiting" && native.message === "handoff_incomplete")
       ? native.phase === "preparing" ? lastProvider : native.attempt?.provider ?? lastProvider
       : null
   )

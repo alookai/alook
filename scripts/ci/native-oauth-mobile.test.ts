@@ -173,9 +173,24 @@ describe("native OAuth mobile activation", () => {
     expect(iosProject).toContain("CFBundleURLSchemes: [ai.alook]")
     expect(iosProject).toContain("com.apple.developer.associated-domains:")
     expect(iosProject).toContain("applinks:auth.alook.ai")
+    expect(iosProject).toContain("webcredentials:auth.alook.ai")
+    expect(iosProject).toContain("AuthenticationServices.framework")
     expect(iosEntitlements).toContain("<string>applinks:auth.alook.ai</string>")
+    expect(iosEntitlements).toContain("<string>webcredentials:auth.alook.ai</string>")
     expect(mobileRelease).toContain('info["CFBundleURLTypes"] ==')
     expect(mobileRelease).toContain("ai.alook")
+    expect(mobileRelease).toContain('"webcredentials:auth.alook.ai"')
+    const iosOauthSource = readTauri(
+      "gen/apple/Sources/alook-desktop/AlookNativeOauth.mm",
+    )
+    expect(iosOauthSource).toContain("ASWebAuthenticationSession")
+    expect(iosOauthSource).toContain("callbackWithHTTPSHost:@\"auth.alook.ai\"")
+    expect(iosOauthSource).toContain("scene:willConnectToSession:options:")
+    expect(iosOauthSource).toContain("alook_native_oauth_intake_url")
+    expect(iosOauthSource).toContain("alook_native_oauth_session_cancelled")
+    expect(iosOauthSource).toContain("ASWebAuthenticationSessionErrorCodePresentationContextNotProvided")
+    expect(iosOauthSource).toContain("ASWebAuthenticationSessionErrorCodePresentationContextInvalid")
+    expect(iosOauthSource).not.toContain("localizedDescription")
   })
 
   it("keeps generated Android verified and fallback intents separate on singleTask", () => {
@@ -200,6 +215,9 @@ describe("native OAuth mobile activation", () => {
         components: [expect.objectContaining({ "/": AUTH_WORKER_RETURN_PATH })],
       }),
     ])
+    expect(APPLE_APP_SITE_ASSOCIATION.webcredentials).toEqual({
+      apps: [`${ios.bundle.iOS.developmentTeam}.${ios.identifier}`],
+    })
     expect(ANDROID_ASSET_LINKS).toEqual([
       expect.objectContaining({
         target: expect.objectContaining({

@@ -53,3 +53,14 @@ export const nativeOauthExchangeSchema = z.object({
 export const nativeOauthProofSchema = nativeOauthExchangeSchema
   .omit({ code: true })
   .strict();
+
+export const nativeOauthStatusDigestSchema = z.object({
+  attemptId: nativeOauthAttemptIdSchema,
+  stateHash: z.string().regex(SHA256_HEX),
+  codeChallenge: z.string().regex(BASE64URL_32_BYTES),
+}).strict();
+
+export const nativeOauthStatusRequestSchema = z.union([
+  nativeOauthProofSchema,
+  nativeOauthStatusDigestSchema,
+]);

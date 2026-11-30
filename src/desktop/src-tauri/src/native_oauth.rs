@@ -137,7 +137,7 @@ pub struct Snapshot {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Proof {
-    attempt_id: String,
+    pub attempt_id: String,
     state: String,
     verifier: String,
 }
@@ -416,6 +416,18 @@ impl Record {
             state: a.state,
             verifier: a.verifier,
         }))
+    }
+
+    #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+    pub fn cancel_if_idle(&mut self, attempt_id: &str) -> Result<bool, &'static str> {
+        if !self
+            .attempt
+            .as_ref()
+            .is_some_and(|a| equal(&a.id, attempt_id) && a.candidates.is_empty())
+        {
+            return Ok(false);
+        }
+        Ok(self.cancel(attempt_id)?.is_some())
     }
 }
 
