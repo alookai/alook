@@ -10,7 +10,7 @@
     "server-output": 11,
     "composition": 383,
     "environment": 14,
-    "direct": 168,
+    "direct": 169,
     "nonvisual": 32
   },
   "entries": [
@@ -265,6 +265,21 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/blog/src/components/blog-image-zoom.tsx",
+      "application": "Blog",
+      "candidates": [
+        "BlogImageZoom"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "blog-image-zoom--default",
+          "region": "Image trigger and native enlarged-image dialog"
+        }
+      ],
+      "reason": "The story mounts the zoom component with an image; runtime interaction and focus still require browser checks."
     },
     {
       "source": "src/web/blog/src/components/blog/blog-cta-link.tsx",
@@ -9552,6 +9567,12 @@
     }
   ],
   "stories": [
+    {
+      "id": "blog-image-zoom--default",
+      "title": "Blog/Image Zoom",
+      "name": "Default",
+      "source": "src/storybook/stories/blog-image-zoom.stories.tsx"
+    },
     {
       "id": "blog-article-byline--published",
       "title": "Blog/Article byline",

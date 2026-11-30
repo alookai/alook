@@ -5940,5 +5940,15 @@
     "kind": "environment",
     "examples": [],
     "reason": "Community route host wiring /c/me/schedule to live read query hooks, bot-chat starter, and router; its full UI renders in ScheduleWorkspace stories."
+  },
+  "src/web/blog/src/components/blog-image-zoom.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "blog-image-zoom--default",
+        "region": "Image trigger and native enlarged-image dialog"
+      }
+    ],
+    "reason": "The story mounts the zoom component with an image; runtime interaction and focus still require browser checks."
   }
 }
