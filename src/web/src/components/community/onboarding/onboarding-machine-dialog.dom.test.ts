@@ -147,23 +147,27 @@ describe("OnboardingMachineDialog", () => {
       hostname: "Work Mac",
       status: "online",
       availableRuntimes: [
-        { id: "codex", status: "unhealthy", lastError: "codex CLI missing" },
+        { id: "codex-app", status: "unhealthy", lastError: "codex CLI missing" },
+        { id: "codex", status: "healthy" },
+        { id: "antigravity", status: "healthy" },
         { id: "claude", status: "healthy" },
       ],
     }]
     const onSwitchHarness = vi.fn()
-    const input = { ...props(), onSwitchHarness }
+    const input = { ...props(), harness: "codex-app", harnessLabel: "Codex App", onSwitchHarness }
     const view = render(React.createElement(OnboardingMachineDialog, input))
 
     fireEvent.click(view.getByRole("button", { name: "Copy fix prompt for your AI agent", hidden: true }))
     await act(async () => { await Promise.resolve() })
     expect(writeText).toHaveBeenCalledOnce()
     const copied = writeText.mock.calls[0]?.[0] as string
-    expect(copied).toContain("Help me fix Codex (codex) on Work Mac")
+    expect(copied).toContain("Help me fix Codex App (codex-app) on Work Mac")
     expect(copied).toContain("https://alook.ai/agent.md")
-    expect(copied).toContain("daemon probe --backend codex")
+    expect(copied).toContain("daemon probe --backend codex-app")
     expect(copied).toContain("Reported error: codex CLI missing")
 
+    expect(view.queryByRole("button", { name: "Use Codex", hidden: true })).not.toBeInTheDocument()
+    expect(view.queryByRole("button", { name: "Use Antigravity", hidden: true })).not.toBeInTheDocument()
     fireEvent.click(view.getByRole("button", { name: "Use Claude", hidden: true }))
     expect(onSwitchHarness).toHaveBeenCalledExactlyOnceWith("claude")
   })

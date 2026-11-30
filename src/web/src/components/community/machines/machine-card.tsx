@@ -60,13 +60,13 @@ export function MachineCard({
   const platformLabel = formatMachinePlatform(machine.platform, machine.arch)
   const displayName = machineName(machine)
   const copyLastRuntimeErrorPrompt = async () => {
-    const requested = machine.lastRuntimeError?.requested || "AI agent"
+    const requested = machine.lastRuntimeError?.requested?.trim() || null
     const prompt = buildRuntimeFixPrompt({
-      runtimeLabel: runtimeLabel(requested),
+      runtimeLabel: requested ? runtimeLabel(requested) : "your AI agent",
       runtimeId: requested,
       machineName: displayName,
       error: machine.lastRuntimeError
-        ? `Needed ${requested}, found: ${machine.lastRuntimeError.available.length > 0 ? machine.lastRuntimeError.available.join(", ") : "none"}`
+        ? `Needed ${requested ?? "an AI agent"}, found: ${machine.lastRuntimeError.available.length > 0 ? machine.lastRuntimeError.available.join(", ") : "none"}`
         : null,
     })
     try {

@@ -31,6 +31,20 @@ describe("buildRuntimeFixPrompt", () => {
     expect(prompt).toContain("Help me fix Claude Code (claude) on this computer so Alook can use it.")
     expect(prompt).not.toContain("Reported error:")
   })
+
+  it("omits runtimeId parenthetical and --backend flag when runtimeId is empty or null", () => {
+    const prompt = buildRuntimeFixPrompt({
+      runtimeLabel: "your AI agent",
+      runtimeId: null,
+      machineName: "Computer",
+      error: "Needed an AI agent, found: none",
+    })
+
+    expect(prompt).toContain("Help me fix your AI agent on Computer so Alook can use it.")
+    expect(prompt).toContain("run `npx --yes @alook/daemon@latest daemon probe` and confirm status")
+    expect(prompt).not.toContain("--backend")
+    expect(prompt).toContain("Reported error: Needed an AI agent, found: none")
+  })
 })
 
 describe("buildPairMachineAgentPrompt", () => {

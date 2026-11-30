@@ -98,4 +98,35 @@ describe("restored machine observations", () => {
     expect(copied).toContain("daemon probe --backend claude")
     expect(copied).toContain("Reported error: Needed claude, found: none")
   })
+
+  it("omits --backend when lastRuntimeError.requested is empty", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    })
+
+    const view = render(
+      <MachineCard
+        machine={{
+          ...stable,
+          status: "online",
+          lastRuntimeError: {
+            requested: "",
+            available: [],
+            at: "2026-11-30T10:00:00Z",
+          },
+        }}
+        onDelete={() => {}}
+        onReconnect={() => {}}
+      />,
+    )
+
+    fireEvent.click(view.getByRole("button", { name: "Copy fix prompt" }))
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce())
+    const copied = writeText.mock.calls[0]?.[0] as string
+    expect(copied).toContain("Help me fix your AI agent on Computer so Alook can use it.")
+    expect(copied).toContain("run `npx --yes @alook/daemon@latest daemon probe`")
+    expect(copied).not.toContain("--backend")
+  })
 })

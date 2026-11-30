@@ -1,15 +1,20 @@
 export function buildRuntimeFixPrompt(input: {
   runtimeLabel: string
-  runtimeId: string
+  runtimeId?: string | null
   machineName?: string | null
   error?: string | null
 }): string {
   const location = input.machineName ? ` on ${input.machineName}` : " on this computer"
+  const runtimeId = input.runtimeId?.trim() || null
+  const target = runtimeId ? `${input.runtimeLabel} (${runtimeId})` : input.runtimeLabel
+  const probeCommand = runtimeId
+    ? `npx --yes @alook/daemon@latest daemon probe --backend ${runtimeId}`
+    : `npx --yes @alook/daemon@latest daemon probe`
   const lines = [
-    `Help me fix ${input.runtimeLabel} (${input.runtimeId})${location} so Alook can use it.`,
+    `Help me fix ${target}${location} so Alook can use it.`,
     `Alook agent guide: https://alook.ai/agent.md`,
     `1. Check whether ${input.runtimeLabel} is installed, on my login shell PATH, and signed in, then fix any missing setup.`,
-    `2. Verify the Alook connector can detect it: run \`npx --yes @alook/daemon@latest daemon probe --backend ${input.runtimeId}\` and confirm status is "healthy" (if your installed CLI does not support \`daemon probe\` yet, verify ${input.runtimeLabel} runs in a fresh login shell).`,
+    `2. Verify the Alook connector can detect it: run \`${probeCommand}\` and confirm status is "healthy" (if your installed CLI does not support \`daemon probe\` yet, verify ${input.runtimeLabel} runs in a fresh login shell).`,
     `3. Restart the Alook connector if needed (see https://alook.ai/agent.md or run \`npx --yes @alook/daemon@latest daemon list\`).`,
   ]
   if (input.error?.trim()) {

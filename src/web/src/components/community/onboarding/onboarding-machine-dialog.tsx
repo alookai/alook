@@ -28,7 +28,7 @@ import {
 import { useJoinServer } from "@/hooks/community/mutations/servers"
 import { useMachines } from "@/hooks/community/use-machines"
 import { buildRuntimeFixPrompt } from "@/lib/community/fix-prompt"
-import { runtimeLabel } from "@/lib/community/runtime-label"
+import { runtimeLabel, visibleRuntimes } from "@/lib/community/runtime-label"
 import { tid } from "@/lib/community/testids"
 
 export function OnboardingMachineDialog({
@@ -81,7 +81,7 @@ export function OnboardingMachineDialog({
   const runtimeError = unavailableMachine?.availableRuntimes?.find((runtime) => runtime.id === harness)?.lastError
   const alternativeRuntimes = useMemo(
     () =>
-      (unavailableMachine?.availableRuntimes ?? []).filter(
+      visibleRuntimes(unavailableMachine?.availableRuntimes ?? []).filter(
         (runtime) => runtime.id !== harness && runtime.status !== "unhealthy",
       ),
     [unavailableMachine, harness],
