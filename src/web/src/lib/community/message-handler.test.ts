@@ -1157,3 +1157,102 @@ describe("trusted message binding", () => {
     expect(data.extraStatements).toContain(binding)
   })
 })
+
+describe("createCommunityMessage — read deduplication and parallelization", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockCreateMessage.mockResolvedValue({ id: "msg_1" })
+    mockGetMessage.mockResolvedValue(messageRow())
+    mockListByMessageIds.mockResolvedValue([])
+    mockIsChannelPrivate.mockResolvedValue(false)
+    mockGetPrivateChannelAudienceUserIds.mockResolvedValue([])
+    mockFindServerMembersByHandles.mockResolvedValue([])
+  })
+
+  it("skips pre-insert nonce lookup when skipNoncePrecheck is set while keeping race recovery", async () => {
+    mockCreateMessage.mockRejectedValueOnce(
+      Object.assign(new Error("UNIQUE constraint failed"), { code: "SQLITE_CONSTRAINT_UNIQUE" }),
+    )
+    mockGetMessageByAuthorAndNonce.mockResolvedValueOnce(
+      messageRow({ id: "msg_replay", clientNonce: "nonce_skip" }),
+    )
+
+    const result = await createCommunityMessage({
+      authorKind: "bot",
+      db: {} as never,
+      authorId: "author_1",
+      target: { kind: "channel", channelId: "c1", serverId: "srv_1" },
+      body: { content: "hello" },
+      clientNonce: "nonce_skip",
+      skipNoncePrecheck: true,
+    })
+
+    expect(result).toMatchObject({ ok: true, deduped: true, row: { id: "msg_replay" } })
+    expect(mockGetMessageByAuthorAndNonce).toHaveBeenCalledTimes(1)
+  })
+
+  it("skips getMessageInScope when resolvedReplyMessage matches replyToId", async () => {
+    const result = await createCommunityMessage({
+      authorKind: "bot",
+      db: {} as never,
+      authorId: "author_1",
+      target: { kind: "channel", channelId: "c1", serverId: "srv_1" },
+      body: { content: "replying", replyToId: "reply_1" },
+      resolvedReplyMessage: { id: "reply_1", authorId: "author_2", type: "default" },
+    })
+
+    expect(result.ok).toBe(true)
+    expect(mockGetMessageInScope).not.toHaveBeenCalled()
+    expect(mockCreateMessage).toHaveBeenCalledWith({}, expect.objectContaining({
+      replyToId: "reply_1",
+      mentions: [{ userId: "author_2", kind: "reply" }],
+    }))
+  })
+
+  it("runs findServerMembersByHandles in parallel with private-channel audience lookups and filters non-members", async () => {
+    let releasePrivate!: (value: boolean) => void
+    mockIsChannelPrivate.mockImplementationOnce(() => new Promise<boolean>((resolve) => { releasePrivate = resolve }))
+    mockGetPrivateChannelAudienceUserIds.mockResolvedValueOnce(["author_1", "cara_1"])
+    mockFindServerMembersByHandles.mockResolvedValueOnce([
+      { userId: "bob_1", userName: "Bob", discriminator: "0001" },
+      { userId: "cara_1", userName: "Cara", discriminator: "0002" },
+    ])
+
+    const pending = createCommunityMessage({
+      authorKind: "human",
+      db: {} as never,
+      authorId: "author_1",
+      target: { kind: "channel", channelId: "c1", serverId: "srv_1" },
+      body: { content: "hi @Bob#0001 and @Cara#0002" },
+    })
+
+    await vi.waitFor(() => expect(mockFindServerMembersByHandles).toHaveBeenCalledTimes(1))
+    releasePrivate(true)
+
+    const result = await pending
+    expect(result.ok).toBe(true)
+    expect(mockCreateMessage.mock.calls[0]![1].mentions).toEqual([
+      { userId: "cara_1", kind: "mention" },
+    ])
+  })
+
+  it("hydrates stored attachments and reads back the inserted message in parallel", async () => {
+    let releaseAttachments!: (value: unknown[]) => void
+    mockListByMessageIds.mockImplementationOnce(() => new Promise((resolve) => { releaseAttachments = resolve }))
+
+    const pending = createCommunityMessage({
+      authorKind: "human",
+      db: {} as never,
+      authorId: "author_1",
+      target: { kind: "channel", channelId: "c1", serverId: "srv_1" },
+      body: { content: "with file" },
+      attachmentIds: ["att_1"],
+    })
+
+    await vi.waitFor(() => expect(mockGetMessage).toHaveBeenCalledWith({}, "msg_1"))
+    releaseAttachments([])
+
+    const result = await pending
+    expect(result.ok).toBe(true)
+  })
+})

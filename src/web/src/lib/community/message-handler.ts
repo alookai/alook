@@ -165,6 +165,8 @@ export async function createCommunityMessage(params: {
    * and fires no side effects. Absent = today's behavior (no dedup lookup).
    */
   clientNonce?: string
+  skipNoncePrecheck?: boolean
+  resolvedReplyMessage?: { id: string; authorId?: string | null; type?: string | null }
   extraStatementsForMessage?: (messageId: string) => unknown[]
   forumThread?: Parameters<typeof queries.communityMessage.createMessage>[1]["forumThread"]
   type?: string
@@ -193,6 +195,8 @@ export async function createCommunityMessage(params: {
     deferBroadcast,
     attachmentIds,
     clientNonce,
+    skipNoncePrecheck,
+    resolvedReplyMessage,
     extraStatementsForMessage,
     type,
     embeds,
@@ -232,7 +236,7 @@ export async function createCommunityMessage(params: {
   // original row. Absent nonce = today's behavior (no lookup at all). The
   // race where two concurrent first-sends both pass this check is caught at
   // insert time by the partial-unique-index handler below.
-  if (clientNonce !== undefined) {
+  if (clientNonce !== undefined && !skipNoncePrecheck) {
     const replay = await getCommunityMessageReplay({ db, authorId, channelId: target.channelId, clientNonce })
     if (replay) return replay
   }
@@ -254,13 +258,15 @@ export async function createCommunityMessage(params: {
   let replyToId = rawReplyToId
 
   let resolvedReplyMsg:
-    | Awaited<ReturnType<typeof queries.communityMessage.getMessageInScope>>
+    | { id: string; authorId?: string | null; type?: string | null }
     | null = null
   if (rawReplyToId !== undefined) {
-    resolvedReplyMsg = await withD1Retry(
-      () => queries.communityMessage.getMessageInScope(db, rawReplyToId, { channelId: target.channelId }),
-      { route: "message-handler:reply-scope" },
-    )
+    resolvedReplyMsg = resolvedReplyMessage && resolvedReplyMessage.id === rawReplyToId
+      ? resolvedReplyMessage
+      : await withD1Retry(
+          () => queries.communityMessage.getMessageInScope(db, rawReplyToId, { channelId: target.channelId }),
+          { route: "message-handler:reply-scope" },
+        )
     if (!resolvedReplyMsg) {
       if (preserveReadState && authorKind === "human") {
         return { ok: false, status: 404, error: "question message not found" }
@@ -334,33 +340,35 @@ export async function createCommunityMessage(params: {
         if (!visibleIds.has(id)) replyTargets.delete(id)
       }
     } else {
-      const isPrivate = await withD1Retry(
-        () => queries.communityChannel.isChannelPrivate(db, target.channelId),
-        { route: "message-handler:is-private" },
-      )
-      const audienceIds = isPrivate
-        ? new Set(
-            await withD1Retry(
-              () => queries.communityChannel.getPrivateChannelAudienceUserIds(db, target.channelId),
-              { route: "message-handler:private-audience" },
-            ),
-          )
-        : null
-
       const mentionedHandles = typeof content === "string" && content.includes("@")
         ? extractChatMentionHandles(content)
         : []
-      if (mentionedHandles.length > 0) {
-        const matchedMembers = await withD1Retry(
-          () => queries.communityMember.findServerMembersByHandles(db, target.serverId, mentionedHandles),
-          { route: "message-handler:find-members-by-handles" },
-        )
-        for (const member of matchedMembers) {
-          if (member.userId === authorId) continue
-          if (audienceIds && !audienceIds.has(member.userId)) continue
-          mentionTargets.add(member.userId)
-          explicitMentionTargets.add(member.userId)
-        }
+      const [audienceIds, matchedMembers] = await Promise.all([
+        withD1Retry(
+          () => queries.communityChannel.isChannelPrivate(db, target.channelId),
+          { route: "message-handler:is-private" },
+        ).then(async (isPrivate) =>
+          isPrivate
+            ? new Set(
+                await withD1Retry(
+                  () => queries.communityChannel.getPrivateChannelAudienceUserIds(db, target.channelId),
+                  { route: "message-handler:private-audience" },
+                ),
+              )
+            : null,
+        ),
+        mentionedHandles.length > 0
+          ? withD1Retry(
+              () => queries.communityMember.findServerMembersByHandles(db, target.serverId, mentionedHandles),
+              { route: "message-handler:find-members-by-handles" },
+            )
+          : Promise.resolve([]),
+      ])
+      for (const member of matchedMembers) {
+        if (member.userId === authorId) continue
+        if (audienceIds && !audienceIds.has(member.userId)) continue
+        mentionTargets.add(member.userId)
+        explicitMentionTargets.add(member.userId)
       }
       if (mentionType === "everyone") {
         const userIds = audienceIds
@@ -547,14 +555,13 @@ export async function createCommunityMessage(params: {
     })
   }
 
-  const attachments = attachmentIds?.length
-    ? await hydrateStoredAttachments(db, created.id)
-    : []
-
-  const row = await withD1Retry(
-    () => queries.communityMessage.getMessage(db, created.id),
-    { route: "message-handler:read-back" },
-  )
+  const [attachments, row] = await Promise.all([
+    attachmentIds?.length ? hydrateStoredAttachments(db, created.id) : Promise.resolve([]),
+    withD1Retry(
+      () => queries.communityMessage.getMessage(db, created.id),
+      { route: "message-handler:read-back" },
+    ),
+  ])
   if (!row) {
     // createMessage just inserted this row; getMessage returning null means
     // the DB is gone — surface that to the caller instead of inventing data.

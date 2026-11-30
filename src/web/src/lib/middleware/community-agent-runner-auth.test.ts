@@ -77,6 +77,43 @@ describe("resolveBotActor active entitlement gate", () => {
       },
     })
   })
+
+  it("queries user and bot binding in parallel while preserving error precedence", async () => {
+    let releaseUser!: (value: unknown) => void
+    mockGetUserInternal.mockImplementationOnce(() => new Promise((resolve) => { releaseUser = resolve }))
+
+    const pending = resolveBotActor({} as never, "Bearer crk_valid")
+    await vi.waitFor(() => expect(mockGetBotBinding).toHaveBeenCalledWith({}, "bot_1"))
+    expect(mockGetUserInternal).toHaveBeenCalledWith({}, "bot_1")
+
+    releaseUser({ isBot: true, deletedAt: null })
+    await expect(pending).resolves.toMatchObject({ kind: "bot", actor: { botUserId: "bot_1" } })
+  })
+
+  it("preserves bot-user 401 precedence even if binding lookup also fails with 503", async () => {
+    mockGetUserInternal.mockResolvedValue({ isBot: false, deletedAt: null })
+    mockGetBotBinding.mockRejectedValue(new Error("D1 unavailable"))
+
+    const result = await resolveBotActor({} as never, "Bearer crk_valid")
+    expect(result.kind).toBe("error")
+    if (result.kind !== "error") throw new Error("expected auth error")
+    expect(result.response.status).toBe(401)
+    await expect(result.response.json()).resolves.toEqual({ error: "bot not found or inactive" })
+  })
+
+  it("returns 503 when user lookup or binding lookup fails", async () => {
+    mockGetUserInternal.mockRejectedValueOnce(new Error("D1 unavailable"))
+    const userErr = await resolveBotActor({} as never, "Bearer crk_valid")
+    expect(userErr.kind).toBe("error")
+    if (userErr.kind !== "error") throw new Error("expected auth error")
+    expect(userErr.response.status).toBe(503)
+
+    mockGetBotBinding.mockRejectedValueOnce(new Error("D1 unavailable"))
+    const bindingErr = await resolveBotActor({} as never, "Bearer crk_valid")
+    expect(bindingErr.kind).toBe("error")
+    if (bindingErr.kind !== "error") throw new Error("expected auth error")
+    expect(bindingErr.response.status).toBe(503)
+  })
 })
 
 

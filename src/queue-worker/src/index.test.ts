@@ -146,6 +146,64 @@ describe("queue-worker queue consumer", () => {
     passedWaitUntil(bg)
     expect(waitUntil).toHaveBeenCalledWith(bg)
   })
+
+  it("caps batch concurrency at six and prioritizes bot-wake ahead of mobile-push", async () => {
+    let inFlight = 0
+    let maxInFlight = 0
+    const startedKinds: string[] = []
+    const startedIds: string[] = []
+    const releases: Array<() => void> = []
+
+    mockExecuteQueueTask.mockImplementation(async (_db, _env, task) => {
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      startedKinds.push(task.kind)
+      startedIds.push(task.kind === "bot-wake" ? task.botUserId : task.userId)
+      await new Promise<void>((resolve) => {
+        releases.push(() => {
+          inFlight -= 1
+          resolve()
+        })
+      })
+    })
+
+    const messages = [
+      ...Array.from({ length: 8 }, (_, index) => makeMessage({ ...mobilePush, userId: `user-${index}` })),
+      ...Array.from({ length: 4 }, (_, index) => makeMessage({ ...botWake, botUserId: `bot-${index}` })),
+    ]
+
+    const runPromise = handler.queue({ messages } as never, env)
+    await vi.waitFor(() => expect(releases).toHaveLength(6))
+
+    expect(maxInFlight).toBe(6)
+    expect(startedKinds).toEqual([
+      "bot-wake",
+      "bot-wake",
+      "bot-wake",
+      "bot-wake",
+      "mobile-push",
+      "mobile-push",
+    ])
+    expect(startedIds).toEqual(["bot-0", "bot-1", "bot-2", "bot-3", "user-0", "user-1"])
+
+    while (releases.length > 0 || startedKinds.length < messages.length) {
+      const release = releases.shift()
+      if (release) {
+        release()
+        await Promise.resolve()
+      } else {
+        await vi.waitFor(() => expect(releases.length).toBeGreaterThan(0))
+      }
+    }
+    await runPromise
+
+    expect(maxInFlight).toBe(6)
+    expect(startedKinds).toHaveLength(messages.length)
+    for (const msg of messages) {
+      expect(msg.ack).toHaveBeenCalledTimes(1)
+      expect(msg.retry).not.toHaveBeenCalled()
+    }
+  })
 })
 
 describe("queue-worker development HTTP entrypoint", () => {
@@ -264,5 +322,42 @@ describe("queue-worker development HTTP entrypoint", () => {
       method: "POST",
       body: "not-json",
     }), env)).status).toBe(400)
+  })
+
+  it("caps dev HTTP batch execution concurrency at six", async () => {
+    let inFlight = 0
+    let maxInFlight = 0
+    const releases: Array<() => void> = []
+
+    mockExecuteQueueTask.mockImplementation(async () => {
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      await new Promise<void>((resolve) => {
+        releases.push(() => {
+          inFlight -= 1
+          resolve()
+        })
+      })
+    })
+
+    const tasks = Array.from({ length: 10 }, (_, index) => ({ ...botWake, botUserId: `bot-${index}` }))
+    const responsePromise = handler.fetch!(request("POST", tasks), env)
+    await vi.waitFor(() => expect(releases).toHaveLength(6))
+    expect(maxInFlight).toBe(6)
+
+    while (releases.length > 0 || mockExecuteQueueTask.mock.calls.length < tasks.length) {
+      const release = releases.shift()
+      if (release) {
+        release()
+        await Promise.resolve()
+      } else {
+        await vi.waitFor(() => expect(releases.length).toBeGreaterThan(0))
+      }
+    }
+
+    const response = await responsePromise
+    expect(response.status).toBe(202)
+    expect(maxInFlight).toBe(6)
+    expect(mockExecuteQueueTask).toHaveBeenCalledTimes(10)
   })
 })

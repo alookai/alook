@@ -27,14 +27,25 @@ export async function handleHumanSend(
   contract: CommunityContract,
   options: { prepare?: () => Promise<{ content: string; attachments: string[] }> } = {},
 ): Promise<NextResponse> {
-  const rateLimit = await checkRateLimit(env, "community:msgSend", userId)
+  const canParallelizeTargetResolve = descriptor.ref === undefined
+    || (!descriptor.createDmIfMissing && !descriptor.createThreadIfMissing)
+  let rateLimit: Awaited<ReturnType<typeof checkRateLimit>>
+  let resolved: Awaited<ReturnType<typeof resolveMessageTarget>>
+  if (canParallelizeTargetResolve) {
+    ;[rateLimit, resolved] = await Promise.all([
+      checkRateLimit(env, "community:msgSend", userId),
+      resolveMessageTarget(db, userId, descriptor, "human", "communicate"),
+    ])
+  } else {
+    rateLimit = await checkRateLimit(env, "community:msgSend", userId)
+    if (!rateLimit.allowed) {
+      return NextResponse.json({ error: "rate limited" }, { status: 429, headers: { "Retry-After": String(rateLimit.retryAfterSec) } })
+    }
+    resolved = await resolveMessageTarget(db, userId, descriptor, "human", "communicate")
+  }
   if (!rateLimit.allowed) {
     return NextResponse.json({ error: "rate limited" }, { status: 429, headers: { "Retry-After": String(rateLimit.retryAfterSec) } })
   }
-
-  // SINGLE authorization entry — resolveMessageTarget's communication intent
-  // subsumes member/DM friendship + returns the target (no standalone gate).
-  const resolved = await resolveMessageTarget(db, userId, descriptor, "human", "communicate")
   if (!resolved.ok) return NextResponse.json({ error: resolved.error }, { status: resolved.status })
 
   const body = raw as { nonce?: unknown; attachments?: unknown; preserveReadState?: unknown }
@@ -95,6 +106,7 @@ export async function handleHumanSend(
     body: raw as Record<string, unknown>,
     source: "web",
     clientNonce,
+    skipNoncePrecheck: true,
     attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
     ...(preserveReadState ? { preserveReadState: true } : {}),
   })
@@ -146,7 +158,7 @@ export async function handleBotSend(
   const target = resolved.value.target
   const channelId = target.channelId
   let pagePublication: Extract<Awaited<ReturnType<typeof preparePagePublication>>, { ok: true }> | undefined
-  const createForumOpener = (serverId: string, expectedSeq?: number) =>
+  const createForumOpener = (serverId: string, expectedSeq?: number, skipNoncePrecheck = false) =>
     createMessageWithThread({
       db,
       authorId: botUserId,
@@ -155,6 +167,7 @@ export async function handleBotSend(
       serverId,
       body: { content: body.content.text },
       clientNonce: body.nonce,
+      ...(skipNoncePrecheck ? { skipNoncePrecheck: true } : {}),
       ...(expectedSeq !== undefined ? { expectedSeq } : {}),
       source: "cli",
       ...(pagePublication ? { embeds: pagePublication.embeds, extraStatementsForMessage: pagePublication.statements } : {}),
@@ -219,10 +232,12 @@ export async function handleBotSend(
     ])
     latestSeq = currentLatestSeq
     seen = body.seenUpToSeq ?? readState?.lastReadSeq ?? 0
-    const hasUnread = await withD1Retry(
-      () => queries.communityAgentInbox.hasDeliverableUnreadForAgentScope(db, botUserId, channelId, seen),
-      { route: "community/messages:has-unread" },
-    )
+    const hasUnread = latestSeq > seen
+      ? await withD1Retry(
+          () => queries.communityAgentInbox.hasDeliverableUnreadForAgentScope(db, botUserId, channelId, seen),
+          { route: "community/messages:has-unread" },
+        )
+      : false
     if (hasUnread) {
       const replay = await replayResponse()
       if (replay) return replay
@@ -258,7 +273,7 @@ export async function handleBotSend(
   }
 
   if (target.kind === "forum") {
-    const created = await createForumOpener(target.serverId, latestSeq)
+    const created = await createForumOpener(target.serverId, latestSeq, true)
     if (!created.ok) {
       if (requireAlignment && created.status === 409) {
         const freshLatestSeq = await withD1Retry(
@@ -284,6 +299,7 @@ export async function handleBotSend(
   }
 
   let replyToId: string | undefined
+  let resolvedReplyMessage: { id: string; authorId?: string | null; type?: string | null } | undefined
   if (body.replyToSeq !== undefined) {
     const replyTarget = await withD1Retry(
       () => queries.communityMessage.getMessageByChannelAndSeq(db, scopeTarget, body.replyToSeq!),
@@ -293,6 +309,7 @@ export async function handleBotSend(
       return NextResponse.json({ error: `reply target #${body.replyToSeq} not found in ${body.channel}` }, { status: 400 })
     }
     replyToId = replyTarget.id
+    resolvedReplyMessage = replyTarget
   }
 
   const result = await createCommunityMessage({
@@ -305,6 +322,8 @@ export async function handleBotSend(
     ...(latestSeq !== undefined ? { expectedSeq: latestSeq } : {}),
     attachmentIds: body.attachments.length > 0 ? body.attachments : undefined,
     clientNonce: body.nonce,
+    skipNoncePrecheck: true,
+    ...(resolvedReplyMessage ? { resolvedReplyMessage } : {}),
     ...(preparedQuestion ? {
       type: preparedQuestion.type,
       embeds: preparedQuestion.embeds,
