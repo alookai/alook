@@ -450,6 +450,8 @@ describe("message send --remind-after", () => {
     { argv: ["platform", "bot", "-h"], match: /repeat up to 20.*machineId.*backendId.*reason/s },
     { argv: ["pii", "add", "-h"], match: /pure sync TS default export.*immutable copy/s },
     { argv: ["schedule", "list", "-h"], match: /62 days.*ackResult/s },
+    { argv: ["page", "-h"], match: /"kind":"manifest".*"if_match":"<etag>\|null"/s },
+    { argv: ["page", "upload", "-h"], match: /16\s+MiB\s+compressed.*32\s+MiB\s+unpacked.*2,000\s+files/s },
   ])("documents exact JSON schemas and limits in $argv", async ({ argv, match }) => {
     await main(argv);
     expect(cap.lines().join("")).toMatch(match);

@@ -911,7 +911,10 @@ function buildProgram(stdin: CliInputStream): Command {
       "external IM reply ref from an inbound IM JSON line (mutually exclusive with --target; read inbound attachments via message attachment download or local path for WeChat)",
     )
     .requiredOption("--stdin", "read the required UTF-8 message body from non-TTY stdin (max 1 KiB, or 8 KiB JSON with --ask)")
-    .option("--page <id>", "attach an uploaded live Page by id (from page upload)")
+    .option(
+      "--page <id>",
+      "attach or forward an uploaded live Page by id across channels without re-uploading (all linked cards share one live cloud Page)",
+    )
     .option(
       "--ask",
       "send a structured decision card from UTF-8 JSON on --stdin (max 8 KiB; required summary 1-240 chars, questions with recommended: true option, optional mentions and header)",
@@ -939,7 +942,10 @@ function buildProgram(stdin: CliInputStream): Command {
 
   const pageCommand = program.command("page").description("read or change a published Page through its native file or editor actions")
     .option("--id <id>", "Page id from upload or a message card")
-    .option("--stdin", "operation JSON: actions (native schemas), manifest, read, write (requires if_match), or action")
+    .option(
+      "--stdin",
+      'operation JSON on stdin: {"kind":"manifest"}, {"kind":"read","path":"..."}, {"kind":"write","writes":[{"path":"...","content":"<base64>","if_match":"<etag>|null"}]} (read first; use null for new files), {"kind":"actions"}, or {"kind":"action","name":"...","args":{...}}',
+    )
     .option("--out <path>", "write a read operation's base64 file response to this local path")
     .exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
@@ -956,7 +962,7 @@ function buildProgram(stdin: CliInputStream): Command {
       } else printEnvelope({ success: result });
     });
 
-  pageCommand.command("guide").description("read the official authoring SKILL.md and reference docs for any of the 9 Page artifact types (lazily caches the shared runtime)")
+  pageCommand.command("guide").description("ensure the shared Open Artifact runtime (~/.alook/page-runtime/) and read the official authoring SKILL.md and reference docs for any of the 9 Page artifact types")
     .option("--type <type>", "artifact type: docs, slides, sheets, whiteboard, design, data, motion, design-system, or page")
     .option("--ref <file>", "reference markdown filename under the type's reference/ folder (requires --type)")
     .exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
@@ -967,7 +973,7 @@ function buildProgram(stdin: CliInputStream): Command {
       printEnvelope({ success: await readPageGuide(runtime, opts.type as string | undefined, opts.ref as string | undefined) });
     });
 
-  pageCommand.command("local [args...]").description("run a local Open Artifact authoring or validation command (create, update, read, batch, write-db, read-db, check, upload, info, open, stop) via the cached runtime; forwards piped stdin")
+  pageCommand.command("local [args...]").description("run a local Open Artifact authoring or validation command (create, update, read, batch, write-db, read-db, check, generate, upload, info) via the cached runtime; forwards piped stdin (e.g. - <<'EOF') and upstream flags verbatim")
     .allowUnknownOption()
     .allowExcessArguments()
     .exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
@@ -998,7 +1004,7 @@ function buildProgram(stdin: CliInputStream): Command {
       printEnvelope({ success: await writeLocalPagePreviewFile(String(this.opts().dir), String(outPath)) });
     });
 
-  pageCommand.command("upload").description("validate a local artifact directory, capture its 16:10 homepage cover locally before upload (or use --cover), and return its reusable live Page id")
+  pageCommand.command("upload").description("validate and auto-zip a local artifact directory (auto-detects doc/doc.json, sheet/sheet.json, project/deck.json, db/board/meta.json, or root .artifact.json; generic page requires .artifact.json + index.html; auto-excludes .git, node_modules, .DS_Store, _agent; rejects symlinks; limits: 16 MiB compressed, 32 MiB unpacked, 2,000 files), capture its 16:10 homepage cover locally before upload (or use --cover), and return its reusable live Page id")
     .requiredOption("--dir <directory>", "directory containing .artifact.json and artifact files")
     .option("--cover <image>", "optional 16:10 cover image override (PNG, JPEG or WebP, max 2 MiB); auto-rendered locally before upload when omitted")
     .exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
@@ -1015,7 +1021,7 @@ function buildProgram(stdin: CliInputStream): Command {
       if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 100)) throw new CliError("page list: --limit must be an integer from 1 to 100");
       printEnvelope({ success: await getApi().pageList({ ...(limit === undefined ? {} : { limit }), ...(opts.cursor ? { cursor: String(opts.cursor) } : {}) }) });
     });
-  pageCommand.command("delete").description("permanently delete a Page created by this bot and all its message associations")
+  pageCommand.command("delete").description("permanently delete a Page created by this bot, destroy its cloud data and cover, and unlink all messages (deleting a message removes only that link)")
     .option("--id <id>", "required Page id to delete")
     .exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
