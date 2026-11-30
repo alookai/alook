@@ -39,9 +39,12 @@ binding = "DB"
 database_id = "1593b87c-d8a8-4cdf-b6c0-c80d94442654"
 database_name = "alook-app"
 
+# Flush bot-wake and mobile-push deliveries immediately instead of waiting on
+# Cloudflare Queues' default 5s batch window.
 [[queues.consumers]]
 queue = "alook-queue"
 max_batch_size = 25
+max_batch_timeout = 0
 max_retries = 3
 dead_letter_queue = "alook-queue-dlq"
 

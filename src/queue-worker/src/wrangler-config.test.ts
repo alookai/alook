@@ -1,0 +1,41 @@
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
+import { describe, expect, it } from "vitest"
+
+function readQueueConsumers(toml: string): Array<Record<string, string>> {
+  const consumers: Array<Record<string, string>> = []
+  let active: Record<string, string> | null = null
+  for (const rawLine of toml.split(/\r?\n/)) {
+    const line = rawLine.replace(/#.*$/, "").trim()
+    if (!line) continue
+    if (line.startsWith("[")) {
+      if (line === "[[queues.consumers]]") {
+        active = {}
+        consumers.push(active)
+      } else {
+        active = null
+      }
+      continue
+    }
+    if (!active) continue
+    const match = /^([A-Za-z0-9_]+)\s*=\s*(.+)$/.exec(line)
+    if (match) active[match[1]] = match[2].trim()
+  }
+  return consumers
+}
+
+describe("queue-worker wrangler.toml", () => {
+  it("dispatches alook-queue batches immediately with max_batch_timeout = 0", () => {
+    const toml = readFileSync(resolve(import.meta.dirname, "../wrangler.toml"), "utf8")
+    const consumers = readQueueConsumers(toml).filter((entry) => entry.queue === '"alook-queue"')
+
+    expect(consumers).toHaveLength(1)
+    expect(consumers[0]).toMatchObject({
+      queue: '"alook-queue"',
+      max_batch_size: "25",
+      max_batch_timeout: "0",
+      max_retries: "3",
+      dead_letter_queue: '"alook-queue-dlq"',
+    })
+  })
+})
