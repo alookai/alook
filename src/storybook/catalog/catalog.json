@@ -10,7 +10,7 @@
     "server-output": 11,
     "composition": 384,
     "environment": 14,
-    "direct": 171,
+    "direct": 172,
     "nonvisual": 33
   },
   "entries": [
@@ -436,6 +436,21 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/blog/src/components/guides/alook-diagram.tsx",
+      "application": "Blog",
+      "candidates": [
+        "AlookDiagram"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "blog-components--diagram",
+          "region": "Dot-matrix Technostalgia architecture diagram reusing shared Card, Kbd, Badge, and DOM-measured SVG connectors"
+        }
+      ],
+      "reason": "The authored story mounts the original AlookDiagram component directly."
     },
     {
       "source": "src/web/blog/src/components/guides/deferred-demo.tsx",
@@ -9731,6 +9746,12 @@
       "id": "blog-components--trigger-setup",
       "title": "Blog/Components",
       "name": "Trigger Setup",
+      "source": "src/storybook/stories/blog/components.stories.tsx"
+    },
+    {
+      "id": "blog-components--diagram",
+      "title": "Blog/Components",
+      "name": "Diagram",
       "source": "src/storybook/stories/blog/components.stories.tsx"
     },
     {

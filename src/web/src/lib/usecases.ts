@@ -20,6 +20,14 @@ type UseCaseDefinition = {
 
 const definitions: readonly UseCaseDefinition[] = [
   {
+    slug: "vibe-coding-auto-code-review-simplification",
+    title: "Auto-review and simplify vibe-coded PRs with a cross-channel Architect agent",
+    description: "Wire GitHub PR webhooks to a dedicated Architect bot in Alook that reviews diffs across channels, cuts duplicate vibe-coded bloat against AGENTS.md, and evolves long-term team memory.",
+    date: "2026-12-01",
+    category: "triggers",
+    image: "/usecases/vibe-coding-auto-code-review-simplification/hero-vibe-coding-architect-review.webp",
+  },
+  {
     slug: "github-issue-to-reviewed-pr",
     title: "Turn GitHub issues into merged PRs with webhooks and AI agents",
     description: "Connect GitHub webhooks to your local AI coding agents in Alook. One trigger wakes them to open a PR, fix failed CI, review the diff, merge, and reply.",

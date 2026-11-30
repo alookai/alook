@@ -43,6 +43,7 @@ export const blogTopics = [
       { slug: "claude-agent-teams", userJob: "Find stalled Claude teammates and review a team’s work" },
       { slug: "vercel-board", userJob: "Understand how teams use Vercel Board for agent tasks and conversations" },
       { slug: "claude-code-slack-integration", userJob: "Connect Claude Code and Slack using Claude Tag or Slack MCP" },
+      { slug: "vibe-coding-technical-debt", userJob: "Cut vibe coding technical debt with stability-phase AGENTS.md rules and engineering guardrails" },
       { slug: "cursor-agent-teams", userJob: "Choose Cursor subagents, independent agents, or Projects for a task" },
       { slug: "opencode-vs-claude-code", userJob: "Choose OpenCode or Claude Code by model choice, cost, memory and migration needs" },
       { slug: "cursor-vs-claude-code", userJob: "Choose Cursor or Claude Code by editing workflow, models, pricing and first-project needs" },

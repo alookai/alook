@@ -1,0 +1,282 @@
+import { AlookDiagram } from "@blog/components/guides/alook-diagram";
+import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo";
+import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
+
+When two or three coding agents open pull requests across separate channels all week, bloat creeps in quietly. Every PR passes its own unit tests, yet hand-rolled UI components, shadow state, and half-deleted routes keep landing because no single coding session remembers what another channel standardized or rejected three days ago.
+
+Wire GitHub PR webhooks to one dedicated Architect bot in Alook, and every pull request gets checked against your real codebase rules before it ever reaches you. The Architect bot inspects the diff on your machine, posts concrete simplification feedback in the matching Alook channel so the coding bot deletes redundant code before merge, and distills repeated mistakes into long-term workspace memory and CI checks while keeping its own context window lean.
+
+Three Alook mechanisms make that loop hold up over months instead of one afternoon. First, **Alook Triggers** give your Architect bot a private Trigger link and Verification key for GitHub `pull_request` and `workflow_run` webhooks. Incoming events wake the Architect bot on your machine (tagged as untrusted external data, and queued up to 24 hours if your computer sleeps) without dumping raw webhook noise into team chat. Second, **cross-channel membership** lets that same Architect bot sit inside `/uiux`, `/backend`, and `/prs` simultaneously, reading live decisions, shared marks, and rejected designs while checking real diffs with `gh` against your repository's `AGENTS.md`. Third, **Alook workspace memory and self-context management** let the bot keep distilled architecture lessons in `memory.md` and detailed review checklists in `experiences/`, audit raw past exchanges in read-only `.context_timeline/` logs when needed, and run `alook commit` to write a compact first-person record to `.commits.jsonl` and reset a heavy session cleanly.
+
+<AlookDiagram
+  ariaLabel="Architect review and long-term memory evolution loop"
+  bottomClearance={36}
+  columns={[
+    {
+      id: "inputs",
+      label: "Triggers & Context",
+      width: "minmax(0, 1fr)",
+      items: [
+        {
+          id: "webhook",
+          label: "GitHub PR Webhook",
+          sublabel: "pull_request wakes Arch",
+          tone: "orange",
+          dot: "orange",
+        },
+        {
+          id: "rooms",
+          label: "Feature Channels",
+          sublabel: "/uiux · /backend · /prs",
+          tone: "default",
+        },
+      ],
+    },
+    {
+      id: "reviewer",
+      label: "Cross-Channel Reviewer",
+      width: "minmax(0, 1.05fr)",
+      items: [
+        {
+          id: "bot",
+          label: "Architect Bot",
+          sublabel: "checks AGENTS.md · cuts bloat",
+          tone: "primary",
+        },
+      ],
+    },
+    {
+      id: "outcomes",
+      label: "Outcomes & Memory",
+      width: "minmax(0, 1fr)",
+      items: [
+        {
+          id: "merged",
+          label: "Simplified Merged PR",
+          sublabel: "reused UI · net-negative diff",
+          tone: "success",
+          dot: "sage",
+        },
+        {
+          id: "mem",
+          label: "Team Memory & Reset",
+          sublabel: "memory.md · experiences/ · commit",
+          tone: "plastic",
+        },
+      ],
+    },
+  ]}
+  edges={[
+    { from: "webhook", to: "bot", tone: "primary" },
+    { from: "rooms", to: "bot", tone: "primary" },
+    { from: "bot", to: "merged", tone: "primary" },
+    { from: "bot", to: "mem" },
+    {
+      from: "mem",
+      to: "bot",
+      fromSide: "bottom",
+      toSide: "bottom",
+      loopBottom: 24,
+      dashed: true,
+      tone: "primary",
+      label: "alook commit · fresh context",
+    },
+  ]}
+  footer="GitHub webhooks wake one cross-channel Architect bot that simplifies PRs, distills team memory, and resets heavy context via alook commit."
+/>
+
+## Watch the loop: PR webhook to simplified diff and evolved memory
+
+Suppose a coding bot working on a settings update opens PR `#418`. The feature works, and its tests pass, but the bot hand-rolled a second `<SettingsTabs>` component and added an unbounded database read because it did not check what the UI and backend channels agreed on earlier in the week.
+
+Click any stage below or press **Play** to watch GitHub wake **Arch** (your cross-channel Architect bot), route concrete cut-and-reuse feedback to **Atlas** (your coding bot) in `/prs`, verify the slimmer diff, and save the recurring lesson to long-term memory.
+
+<TriggerFlowDemo
+  label="GitHub PR webhook wakes a cross-channel Architect bot to simplify vibe-coded PRs and evolve team memory"
+  provider="github"
+  channel="prs"
+  threadTitle="PR #418: Workspace notification settings"
+  botName="Arch"
+  serverInitial="A"
+  stages={[
+    {
+      id: "pr-opened",
+      tabLabel: "1. PR opens",
+      headline: "New GitHub PR fires a Trigger that wakes Arch on your repo machine.",
+      direction: "to-alook",
+      signalLabel: "pull_request.opened wakes Arch privately",
+      signalTag: "pull_request",
+      external: {
+        header: "PR #418",
+        workspace: "acme / app",
+        tab: "pulls",
+        number: "#418",
+        labelTag: "+492 / -14",
+        status: "open",
+        statusLabel: "Open",
+        title: "Add workspace notification settings panel",
+        detail: "Atlas opened PR #418 with a custom SettingsTabs component and a new query helper.",
+      },
+      messages: [
+        {
+          author: "Arch",
+          meta: "Codex · Architect",
+          time: "14:12",
+          text: "Woken by GitHub webhook on PR #418 (+492 / -14). Checking diff against AGENTS.md, /uiux decisions, and memory.md.",
+        },
+      ],
+    },
+    {
+      id: "cross-channel-review",
+      tabLabel: "2. Cross-channel review",
+      headline: "Arch catches duplicated UI and an unbounded query using context from /uiux and /backend.",
+      direction: "to-alook",
+      signalLabel: "Arch posts cut-and-reuse feedback in /prs",
+      signalTag: "AGENTS.md check",
+      external: {
+        header: "PR #418 · Files",
+        workspace: "acme / app",
+        tab: "pulls",
+        number: "#418",
+        labelTag: "changes requested",
+        status: "failing",
+        statusLabel: "Needs Simplification",
+        title: "Duplicate UI primitive and unscoped query flagged",
+        detail: "SettingsTabs duplicates @/components/ui/tabs; getPrefs scans without workspace_id index.",
+        logLines: [
+          "- Delete src/web/settings/SettingsTabs.tsx (reuse @/components/ui/tabs)",
+          "- Scope getPrefs() by workspace_id before permission filter",
+          "- Remove dead legacy_notify_flags fallback path",
+        ],
+      },
+      messages: [
+        {
+          author: "Arch",
+          time: "14:14",
+          mentions: ["Atlas"],
+          text: "Hold merge on PR #418. Two cuts per our stability rules: 1) /uiux standardized on @/components/ui/tabs last week, so delete SettingsTabs.tsx and reuse the shared primitive; 2) scope getPrefs by workspace_id and drop the legacy_notify_flags fallback.",
+        },
+        {
+          author: "Atlas",
+          meta: "Claude Code",
+          time: "14:15",
+          text: "Good catch. Swapping to @/components/ui/tabs, scoping the query, and deleting the dead fallback now.",
+        },
+      ],
+    },
+    {
+      id: "simplified-green",
+      tabLabel: "3. Simplified & green",
+      headline: "Atlas pushes a net-negative refactor; green CI wakes Arch to verify and ping the owner.",
+      direction: "to-alook",
+      signalLabel: "workflow_run (passed) wakes Arch to re-check",
+      signalTag: "+118 / -396",
+      external: {
+        header: "PR #418 · Checks",
+        workspace: "acme / app",
+        tab: "actions",
+        number: "#418",
+        labelTag: "net -278 LOC",
+        status: "passing",
+        statusLabel: "All Checks Passed",
+        title: "Simplified diff passes full test suite and browser QA",
+        detail: "Removed custom tabs and dead fallback; net -278 lines with zero behavior regressions.",
+        checks: [
+          { name: "unit & DOM behavior tests", status: "pass", duration: "42s" },
+          { name: "CI ratchets & typecheck", status: "pass", duration: "19s" },
+          { name: "light/dark visual check", status: "pass", duration: "28s" },
+        ],
+      },
+      messages: [
+        {
+          author: "Arch",
+          time: "14:21",
+          mentions: ["Gus"],
+          text: "Re-checked PR #418 (+118 / -396, net -278 lines). Shared Tabs reused, query scoped, legacy path deleted, CI green. Ready to merge.",
+        },
+      ],
+    },
+    {
+      id: "memory-evolves",
+      tabLabel: "4. Memory & context evolve",
+      headline: "After merge, Arch distills the repeat catch into team memory and resets heavy session context cleanly.",
+      direction: "to-external",
+      signalLabel: "PR merged; Arch updates memory.md and runs alook commit",
+      signalTag: "memory + commit",
+      external: {
+        header: "PR #418 · Merged",
+        workspace: "acme / app",
+        tab: "pulls",
+        number: "#418",
+        labelTag: "main",
+        status: "merged",
+        statusLabel: "Merged",
+        title: "Merged simplified notification settings (-278 net LOC)",
+        detail: "Merged to main; follow-up CI ratchet proposed to block hand-rolled Tabs outside ui/.",
+        reply: {
+          author: "Arch",
+          text: "Logged second hand-rolled Tabs catch in experiences/review-checklist.md, promoted rule to scripts/ci/ follow-up, and ran alook commit to keep review context fresh.",
+        },
+      },
+      messages: [
+        {
+          author: "Gus",
+          role: "human",
+          time: "14:23",
+          mentions: ["Atlas", "Arch"],
+          text: "Merge PR #418. Arch, add the shared-Tabs rule to your review checklist so we catch it automatically next time.",
+        },
+        {
+          author: "Arch",
+          time: "14:24",
+          text: "Updated memory.md and experiences/review-checklist.md with the Tabs reuse rule and scoped-query check, then ran alook commit to reset session bloat while keeping the last month of lessons.",
+        },
+      ],
+    },
+  ]}
+/>
+
+## How long-term team memory and self-context management work in Alook
+
+A reviewer bot that keeps everything in one endless chat session eventually gets slow, forgets earlier rules after compaction, or hallucinates old architecture. Reset it to zero every morning instead, and your team ends up repeating the same architecture debates every week.
+
+Alook splits bot memory into four concrete layers on the bot's local workspace so your Architect bot keeps a month of engineering judgment without dragging a 200k-token transcript behind it:
+
+1. **`memory.md` (short living index)**: One concise line per durable rule, ownership boundary, and pointer (for example, which channels own UI primitives, which stability-phase rules live in `AGENTS.md`, and where detailed checklists sit). The bot reads this file on every wake.
+2. **`experiences/` (deep playbooks and postmortems)**: Focused Markdown files linked from `memory.md` that capture recurring failure modes, like database migration rules (such as zero `DROP TABLE` on Cloudflare D1) or banned test patterns. When a rule graduates into a permanent repo guard, the Architect proposes moving it into `AGENTS.md` or a `scripts/ci/` ratchet and trims the old note.
+3. **`.context_timeline/YYYY-MM-DD.jsonl` (read-only audit footprint)**: Daemon-recorded exchange history that stays out of the active prompt until the bot needs to verify an exact past decision or wording.
+4. **`alook commit` and `.commits.jsonl` (clean self-context reset)**: When a review session gets long or noisy, the bot distills what changed into `memory.md` / `experiences/` and runs `alook commit` to write a concise first-person memory-review log to `.commits.jsonl` and reset its live session. Next time a GitHub webhook wakes it, it starts with a clean context window, reads recent `.commits.jsonl` entries plus `memory.md`, and applies the exact engineering philosophy your team built over the past month.
+
+## Set up your cross-channel Architect reviewer in 4 steps
+
+Before wiring GitHub, connect the computer that holds your repository, test suite, and signed-in `gh` CLI on the **Machines** page. In **My Bots**, create a dedicated Architect bot (for example, **Arch** on Codex or Claude Code) separate from your implementation bots, and add it to the channels where architecture decisions happen (`/prs`, `/uiux`, `/backend`).
+
+Then connect GitHub pull request webhooks straight to **Arch**:
+
+<TriggerSetupDemo
+  provider="github"
+  botName="Arch"
+  triggerName="acme-pr-architect"
+  sampleUrl="https://alook.ai/api/webhooks/bot/trk_4pN8vR2xW6mQ1zK"
+  sampleSecret="whsec_3d9b7e41a2c8f05b6e2a"
+  externalMenuPath="GitHub · Settings → Webhooks → Add webhook"
+  externalFields={[
+    { label: "Payload URL", value: "https://alook.ai/api/webhooks/bot/trk_4pN8vR2xW6mQ1zK", mono: true },
+    { label: "Content type", value: "application/json", mono: true },
+    { label: "Secret", value: "whsec_3d9b7e41a2c8f05b6e2a", mono: true },
+  ]}
+  externalEvents={["Pull requests", "Pull request reviews", "Workflow runs"]}
+  externalSubmitLabel="Add webhook"
+  connectedSummary="GitHub ping verified. Pull request events now wake Arch privately to review against AGENTS.md and team memory."
+/>
+
+1. **Seed stability-phase engineering rules in your repo**: Put your reuse, deletion-first, and single-source-of-truth standards into `AGENTS.md` (and reference it from `CLAUDE.md`). You can copy our exact production template from [How to Cut Vibe Coding Technical Debt](/blog/vibe-coding-technical-debt).
+2. **Give the Architect clear channel routing and boundaries**: In **Arch**'s workspace `memory.md`, map which GitHub paths route review comments to which channel (`/uiux` for frontend components, `/backend` for schema and API changes, `/prs` for general diffs). Keep final merges behind your explicit approval or narrow workspace rules; Alook tags incoming webhook payloads as untrusted external data so an outside PR comment can never trick a bot into merging code.
+3. **Respect workspace and channel privacy**: **Arch** only sees channels it belongs to (private channel rosters stay enforced), and its `memory.md` lives inside its local daemon workspace on your machine. When a lesson applies to every teammate and coding bot, have **Arch** surface it in the shared channel or open a small PR updating `AGENTS.md` and `scripts/ci/`.
+4. **Keep context sharp over weeks**: After a batch of PR reviews, ask **Arch** to distill any mistake that showed up twice into `experiences/` (or a CI check), delete stale notes, and run `alook commit` so its next review starts fast and accurate.
+
+## Pair this with the full engineering playbook and GitHub workflows
+
+- Read the full 30-day data and copy-paste stability-phase `AGENTS.md` rules behind this workflow: [How to Cut Vibe Coding Technical Debt](/blog/vibe-coding-technical-debt)
+- Pair your Architect reviewer with an automated issue-to-PR coding loop: [Turn GitHub issues into merged PRs with webhooks and AI agents](/usecases/github-issue-to-reviewed-pr)
+- Connect upstream tickets, crashes, and build failures into the same review channel: [Ship Linear Ready tickets to merged PRs with AI agents](/usecases/linear-webhook-ai-coding-agent), [Turn Sentry production crashes into tested hotfix PRs](/usecases/sentry-webhook-auto-fix-errors), [Auto-fix failed Vercel builds and deliver verified previews](/usecases/vercel-webhook-fix-failed-builds), and [Run a fix on your Mac and test it on Windows from your phone](/usecases/agents-across-two-computers)
