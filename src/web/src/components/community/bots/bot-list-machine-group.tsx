@@ -86,6 +86,7 @@ export function renderBotMachineGroup(
               bot={bot}
               online={online === true}
               statusKnown={statusKnown}
+              onClick={() => { void controller.chatWithBot(bot) }}
               statusAction={statusKnown && (!bot.isActive || (!online && machine?.status !== undefined)) && (
                 <Button
                   size="sm"
@@ -119,7 +120,11 @@ export function renderBotMachineGroup(
                       </Button>
                     }
                   />
-                  <DropdownMenuContent align="end" className="w-auto min-w-36 max-w-56">
+                  <DropdownMenuContent
+                    align="end"
+                    className="w-auto min-w-36 max-w-56"
+                    onClick={(event) => event.stopPropagation()}
+                  >
                     <DropdownMenuItem onClick={() => controller.chatWithBot(bot)}>
                       <span className="size-4" aria-hidden /> Chat
                     </DropdownMenuItem>
