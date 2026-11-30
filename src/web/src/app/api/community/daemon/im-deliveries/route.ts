@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server"
-import { DaemonImDeliveryReportSchema, queries } from "@alook/shared"
+import { DaemonImDeliveryReportSchema, queries, recordPrivateEventInOwnerDm } from "@alook/shared"
+import { broadcastToUser } from "@/lib/broadcast"
 import { getPrimaryDb } from "@/lib/db"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { machineAuthPolicy } from "@/lib/middleware/community-daemon-auth"
@@ -79,6 +80,16 @@ export const POST = withAuth(machineAuthPolicy, async (req: NextRequest, ctx) =>
           launchId: delivery.id,
         }).catch(() => undefined)
       }
+      await recordPrivateEventInOwnerDm(
+        db,
+        (ownerUserId, event) => broadcastToUser(ownerUserId, event),
+        {
+          botId: body.botId,
+          ownerUserId: ctx.userId,
+          launchId: delivery.id,
+          payload,
+        },
+      )
     } catch {
       // Best-effort Activity Log recording.
     }

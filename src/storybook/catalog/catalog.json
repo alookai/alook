@@ -3988,9 +3988,9 @@
       "source": "src/web/src/components/community/messages/muted-system-event.tsx",
       "application": "Web",
       "candidates": [
-        "Icon",
         "MutedSystemEventFoldRow",
-        "MutedSystemEventRow"
+        "MutedSystemEventRow",
+        "PrivateEventIcon"
       ],
       "kind": "direct",
       "examples": [

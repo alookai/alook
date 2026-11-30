@@ -27,36 +27,60 @@ function privateEventMsg(overrides: Partial<RenderMsg> = {}): RenderMsg {
     type: "system",
     systemKind: "private_event",
     authorId: "bot-1",
-    content: "Calendar · Product Review starts in 15m",
+    content: "Sentry · TypeError in /api/ws-do (12 events)",
     createdAt: "2026-11-30T05:45:00.000Z",
     grouped: false,
     privateEvent: {
       kind: PRIVATE_EVENT_EMBED_KIND,
-      eventKind: "calendar",
-      source: "Calendar",
-      summary: "Product Review starts in 15m",
+      eventKind: "webhook",
+      source: "Sentry",
+      summary: "TypeError in /api/ws-do (12 events)",
+      provider: "sentry",
     },
     ...overrides,
   }
 }
 
 describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
-  it("renders a muted, spine-aligned, non-interactive row for private system events", () => {
+  it("renders a single-line, spine-aligned, non-interactive row with the real provider icon", () => {
     const { container } = render(
       <Message m={privateEventMsg()} onReply={vi.fn()} onReact={vi.fn()} onOpenThread={vi.fn()} />,
     )
 
-    const row = container.querySelector('[data-private-system-event="calendar"]')
+    const row = container.querySelector('[data-private-system-event="webhook"]')
     expect(row).not.toBeNull()
-    expect(row?.textContent).toContain("Calendar")
-    expect(row?.textContent).toContain("Product Review starts in 15m")
+    expect(row?.querySelector('[data-private-event-provider="sentry"]')).not.toBeNull()
+    expect(row?.textContent).toContain("Sentry")
+    expect(row?.textContent).toContain("TypeError in /api/ws-do (12 events)")
+    expect(row?.querySelector(".truncate")).not.toBeNull()
     expect(row?.querySelector("a")).toBeNull()
     expect(row?.querySelector("button")).toBeNull()
     expect(row?.querySelector(".w-10")).not.toBeNull()
   })
 
-  it("matches compact avatar gutter width and falls back gracefully when embed is absent", () => {
-    const { container } = render(
+  it("uses Schedule icon, matches compact gutter width, and falls back gracefully without embed", () => {
+    const { container, rerender } = render(
+      <Message
+        m={privateEventMsg({
+          id: "pe-schedule",
+          content: "Schedule · Product review prep",
+          privateEvent: {
+            kind: PRIVATE_EVENT_EMBED_KIND,
+            eventKind: "schedule",
+            source: "Schedule",
+            summary: "Product review prep",
+          },
+        })}
+        avatarSize={32}
+      />,
+    )
+
+    const schedRow = container.querySelector('[data-private-system-event="schedule"]')
+    expect(schedRow).not.toBeNull()
+    expect(schedRow?.querySelector(".w-8")).not.toBeNull()
+    expect(schedRow?.querySelector('[data-private-event-provider]')).toBeNull()
+
+    rerender(
       <Message
         m={privateEventMsg({
           id: "pe-fallback",
@@ -68,39 +92,35 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
       />,
     )
 
-    const row = container.querySelector('[data-private-system-event="system"]')
-    expect(row).not.toBeNull()
-    expect(row?.querySelector(".w-8")).not.toBeNull()
-    expect(row?.textContent).toContain("Webhook · Generic event received")
+    const fallbackRow = container.querySelector('[data-private-system-event="system"]')
+    expect(fallbackRow).not.toBeNull()
+    expect(fallbackRow?.textContent).toContain("Webhook · Generic event received")
   })
 
-  it("toggles collapsed/expanded burst state in place without navigation", () => {
+  it("toggles collapsed/expanded burst state in place with concise single-line copy", () => {
     const onToggle = vi.fn()
     const { rerender } = render(
       <MutedSystemEventFoldRow
         count={3}
-        firstAt="2026-11-30T02:00:00.000Z"
-        lastAt="2026-11-30T04:04:00.000Z"
         expanded={false}
         onToggle={onToggle}
       />,
     )
 
-    const button = screen.getByRole("button", { name: /3 earlier private events/i })
+    const button = screen.getByRole("button", { name: "3 earlier events" })
     expect(button.getAttribute("aria-expanded")).toBe("false")
+    expect(button.className).toContain("truncate")
     fireEvent.click(button)
     expect(onToggle).toHaveBeenCalledTimes(1)
 
     rerender(
       <MutedSystemEventFoldRow
         count={3}
-        firstAt="2026-11-30T02:00:00.000Z"
-        lastAt="2026-11-30T04:04:00.000Z"
         expanded={true}
         onToggle={onToggle}
       />,
     )
-    const hideBtn = screen.getByRole("button", { name: /Hide 3 earlier private events/i })
+    const hideBtn = screen.getByRole("button", { name: "Hide 3 earlier events" })
     expect(hideBtn.getAttribute("aria-expanded")).toBe("true")
   })
 })

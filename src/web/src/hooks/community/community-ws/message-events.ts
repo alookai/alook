@@ -62,13 +62,14 @@ export function handleMessageCreate(
 ) {
   warmLiveForumChildOwner(queryClient, event)
   const viewerId = viewerUserIdRef.current
+  const isPrivateEvent = event.message.systemKind === "private_event"
   const hasSeenMessage = wsStore.actions.hasSeenMessage(event.message.id)
   const isForeignFocused = event.message.authorId !== viewerId
     && matchesFocus(event)
   const projected = projectCommunityWsEventToDb(queryClient, event, contract)
   if (!projected) return
   appendContiguousTailMessageToWindow(queryClient, event.channelId, projected)
-  if (isForeignFocused && !hasSeenMessage) {
+  if (isForeignFocused && !hasSeenMessage && !isPrivateEvent) {
     armInboxReadReservationCandidate(queryClient, {
       channelId: event.channelId,
       lastMessageAt: event.message.createdAt,
@@ -118,7 +119,9 @@ export function handleMessageCreate(
     })
   }
 
-  clearTypingIndicator(queryClient, typingScopeKey(event, sub), event.message.authorId)
+  if (!isPrivateEvent) {
+    clearTypingIndicator(queryClient, typingScopeKey(event, sub), event.message.authorId)
+  }
 
   if (
     event.serverId &&

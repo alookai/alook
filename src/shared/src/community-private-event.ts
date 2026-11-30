@@ -4,7 +4,6 @@ import { truncateMessagePreview } from "./constants/community"
 export const PRIVATE_EVENT_MESSAGE_TYPE = "private_event" as const
 export const PRIVATE_EVENT_EMBED_KIND = "alook_private_event" as const
 export const PRIVATE_EVENT_KINDS = [
-  "calendar",
   "schedule",
   "webhook",
   "im",

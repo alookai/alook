@@ -258,14 +258,14 @@ describe("projectPostedMessage", () => {
   it("extracts alook_private_event embeds onto privateEvent without duplicating them in generic embeds", () => {
     const privateEventEmbed = {
       kind: "alook_private_event",
-      eventKind: "calendar",
-      source: "Calendar",
-      summary: "Product Review starts in 15m",
+      eventKind: "schedule",
+      source: "Schedule",
+      summary: "Product review prep",
     }
     const presented = presentCanonicalMessage(wire({
       type: "system",
       systemKind: "private_event",
-      content: "Calendar · Product Review starts in 15m",
+      content: "Schedule · Product review prep",
       embeds: [privateEventEmbed],
     }))
     expect(presented.privateEvent).toEqual(privateEventEmbed)

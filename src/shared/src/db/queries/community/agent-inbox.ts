@@ -917,7 +917,10 @@ export async function listMessagesBySeq(
 ): Promise<{ items: RawAgentMessage[]; hasMore: boolean; latestSeq?: Seq }> {
   const limit = Math.min(opts.limit ?? 50, 200);
   const scopeCond = eq(communityMessage.channelId, target.channelId);
-  const excludeSentinel = gt(communityMessage.seq, 0);
+  const excludeSentinel = and(
+    gt(communityMessage.seq, 0),
+    or(isNull(communityMessage.type), ne(communityMessage.type, PRIVATE_EVENT_MESSAGE_TYPE)),
+  );
 
   let items: RawAgentMessage[];
   if (opts.around !== undefined) {

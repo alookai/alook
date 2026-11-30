@@ -37,11 +37,11 @@ describe("community-private-event helpers", () => {
   it("formats content cleanly and extracts private event embeds without leaking into generic embeds", () => {
     const embed = {
       kind: PRIVATE_EVENT_EMBED_KIND,
-      eventKind: "calendar" as const,
-      source: "Calendar",
-      summary: "Product Review starts in 15m",
+      eventKind: "schedule" as const,
+      source: "Schedule",
+      summary: "Product review prep",
     }
-    expect(buildPrivateEventMessageContent(embed)).toBe("Calendar · Product Review starts in 15m")
+    expect(buildPrivateEventMessageContent(embed)).toBe("Schedule · Product review prep")
     expect(buildPrivateEventMessageContent({ source: "Schedule", summary: "Schedule" })).toBe("Schedule")
     expect(buildPrivateEventMessageContent({ source: "", summary: "Only summary" })).toBe("Only summary")
 
@@ -57,8 +57,8 @@ describe("community-private-event helpers", () => {
       event: null,
       otherEmbeds: [{ kind: PRIVATE_EVENT_EMBED_KIND, eventKind: "bad" }],
     })
-    expect(messagePreviewText({ embeds: [embed] })).toBe("Calendar · Product Review starts in 15m")
-    expect(messagePreviewText({ privateEvent: embed })).toBe("Calendar · Product Review starts in 15m")
+    expect(messagePreviewText({ embeds: [embed] })).toBe("Schedule · Product review prep")
+    expect(messagePreviewText({ privateEvent: embed })).toBe("Schedule · Product review prep")
   })
 })
 
@@ -148,9 +148,9 @@ describe("silent DM private system events — unread, new-boundary, agent-inbox,
 
     const embed = {
       kind: PRIVATE_EVENT_EMBED_KIND,
-      eventKind: "calendar" as const,
-      source: "Calendar",
-      summary: "Product Review starts in 15m",
+      eventKind: "schedule" as const,
+      source: "Schedule",
+      summary: "Product review prep",
     }
     const silentEvent = await communityMessage.createMessage(db, {
       authorId: "bot_1",
@@ -204,6 +204,8 @@ describe("silent DM private system events — unread, new-boundary, agent-inbox,
     expect(
       await communityAgentInbox.getLatestUnreadMessageForAgent(db, "bot_1"),
     ).toEqual({ messageId: initialChat.id })
+    const history = await communityAgentInbox.listMessagesBySeq(db, { channelId: dm.id }, { limit: 10 })
+    expect(history.items.map((item) => item.id)).toEqual([initialChat.id])
     expect(peerPrivateEvent.seq).toBeGreaterThan(silentEvent.seq)
   })
 
@@ -212,9 +214,9 @@ describe("silent DM private system events — unread, new-boundary, agent-inbox,
     const createdWebhook = await communityBotWebhook.createBotWebhook(db, {
       ownerUserId: "owner_1",
       botUserId: "bot_1",
-      name: "Google Calendar",
-      provider: "generic",
-      tokenHash: "tok_cal_1",
+      name: "Sentry",
+      provider: "sentry",
+      tokenHash: "tok_sentry_1",
       signingSecretEnc: null,
       eventFilter: null,
       instruction: "",
@@ -223,14 +225,14 @@ describe("silent DM private system events — unread, new-boundary, agent-inbox,
     expect(createdWebhook.ok).toBe(true)
     if (!createdWebhook.ok) return
 
-    const calDelivery = await communityBotWebhook.createBotWebhookDelivery(db, {
+    const sentryDelivery = await communityBotWebhook.createBotWebhookDelivery(db, {
       ownerUserId: "owner_1",
       botUserId: "bot_1",
       webhookId: createdWebhook.webhook.id,
-      externalDeliveryId: "cal_ext_1",
-      eventType: "calendar.event_starting",
-      summary: "Product Review starts in 15m",
-      promptText: "[Calendar]\nProduct Review starts in 15m",
+      externalDeliveryId: "sentry_ext_1",
+      eventType: "issue.created",
+      summary: "TypeError in /api/ws-do",
+      promptText: "[Sentry]\nTypeError in /api/ws-do",
       status: "pending",
       nowMs: 1_700_000_001_000,
     })
@@ -238,7 +240,7 @@ describe("silent DM private system events — unread, new-boundary, agent-inbox,
     const res1 = await dispatchBotPrivateInboxEvent(
       db,
       async () => ({ sent: 1 }),
-      calDelivery.delivery,
+      sentryDelivery.delivery,
       {
         broadcastDmPrivateEvent: async (ownerUserId, event) => {
           dmEvents.push({ ownerUserId, event })
@@ -256,10 +258,10 @@ describe("silent DM private system events — unread, new-boundary, agent-inbox,
     expect(parsedWs.message.embeds).toEqual([
       {
         kind: PRIVATE_EVENT_EMBED_KIND,
-        eventKind: "calendar",
-        source: "Google Calendar",
-        summary: "Product Review starts in 15m",
-        provider: "generic",
+        eventKind: "webhook",
+        source: "Sentry",
+        summary: "TypeError in /api/ws-do",
+        provider: "sentry",
       },
     ])
 

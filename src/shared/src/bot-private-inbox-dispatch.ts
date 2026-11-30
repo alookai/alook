@@ -82,12 +82,9 @@ function buildPrivateEventFromWakePayload(payload: WakeTriggerPayload): PrivateE
         ? `${triggerName} — ${rawSummary}`
         : rawSummary
     ).slice(0, 240)
-    const eventKind = payload.eventType.trim().toLowerCase().startsWith("calendar")
-      ? "calendar"
-      : "webhook"
     return {
       kind: PRIVATE_EVENT_EMBED_KIND,
-      eventKind,
+      eventKind: "webhook",
       source,
       summary,
       ...(payload.provider ? { provider: payload.provider.slice(0, 64) } : {}),
@@ -123,7 +120,7 @@ function buildPrivateEventFromWakePayload(payload: WakeTriggerPayload): PrivateE
   return null
 }
 
-async function recordPrivateEventInOwnerDm(
+export async function recordPrivateEventInOwnerDm(
   db: Database,
   broadcastDmPrivateEvent: BroadcastDmPrivateEventFn | undefined,
   input: {

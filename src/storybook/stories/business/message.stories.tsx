@@ -41,14 +41,32 @@ export const PrivateSystemEvent: Story = {
           type: "system",
           systemKind: "private_event",
           authorId: "demo-alli",
-          content: "Calendar · Product Review starts in 15m",
+          content: "Schedule · Product review prep",
           createdAt: "2026-11-30T05:51:00.000Z",
           grouped: false,
           privateEvent: {
             kind: PRIVATE_EVENT_EMBED_KIND,
-            eventKind: "calendar",
-            source: "Calendar",
-            summary: "Product Review starts in 15m",
+            eventKind: "schedule",
+            source: "Schedule",
+            summary: "Product review prep",
+          },
+        }}
+      />
+      <MutedSystemEventRow
+        m={{
+          id: "story-pe-2",
+          type: "system",
+          systemKind: "private_event",
+          authorId: "demo-alli",
+          content: "Sentry · TypeError in /api/ws-do (12 events)",
+          createdAt: "2026-11-30T05:53:00.000Z",
+          grouped: false,
+          privateEvent: {
+            kind: PRIVATE_EVENT_EMBED_KIND,
+            eventKind: "webhook",
+            source: "Sentry",
+            summary: "TypeError in /api/ws-do (12 events)",
+            provider: "sentry",
           },
         }}
       />
