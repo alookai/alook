@@ -10,7 +10,7 @@
     "server-output": 11,
     "composition": 383,
     "environment": 14,
-    "direct": 169,
+    "direct": 170,
     "nonvisual": 32
   },
   "entries": [
@@ -3995,6 +3995,23 @@
         {
           "story": "web-business-message--text",
           "region": "Actual typed message controls; Markdown/Reply/Long content variants"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/muted-system-event.tsx",
+      "application": "Web",
+      "candidates": [
+        "MutedSystemEventFoldRow",
+        "MutedSystemEventRow",
+        "PrivateEventIcon"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-message--private-system-event",
+          "region": "Muted private system event row and in-place burst fold toggle"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -10099,6 +10116,12 @@
       "id": "web-business-message--long-content",
       "title": "Web/Business/Message",
       "name": "Long Content",
+      "source": "src/storybook/stories/business/message.stories.tsx"
+    },
+    {
+      "id": "web-business-message--private-system-event",
+      "title": "Web/Business/Message",
+      "name": "Private System Event",
       "source": "src/storybook/stories/business/message.stories.tsx"
     },
     {

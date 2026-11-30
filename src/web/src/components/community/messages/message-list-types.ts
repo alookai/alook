@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 import type { FileAttachment, ImagePreview, Msg } from "@/lib/community/models/message"
+import type { PrivateEventItem } from "@/lib/community/private-events"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { MessageNeighborhood, MessagePositionState, MessageRequest } from "@/lib/community/message-position"
 import type { ConversationListScope } from "@/lib/community/conversation-qualification"
@@ -10,6 +11,7 @@ export type MessageListProps = {
   channelId?: string
   channel: string
   messages: Msg[]
+  privateEvents?: readonly PrivateEventItem[]
   loading?: boolean
   initialLoadError?: Error | null
   targetLoadError?: Error | null

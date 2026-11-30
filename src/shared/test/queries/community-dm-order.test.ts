@@ -51,6 +51,8 @@ describe("listDMs ordering", () => {
         image TEXT,
         avatarVersion INTEGER NOT NULL DEFAULT 0,
         discriminator TEXT NOT NULL DEFAULT '0000',
+        isBot INTEGER NOT NULL DEFAULT 0,
+        ownerUserId TEXT,
         deletedAt TEXT
       );
     `)

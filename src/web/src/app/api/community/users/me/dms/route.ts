@@ -18,7 +18,23 @@ export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
   const conversations = rows.map((r) => ({
     id: r.id,
     channel: communityChannelResourceFromStorage(r.channel),
-    profile: CommunityResourceProfileSchema.parse({ id: r.otherUserId, name: r.otherUserName, discriminator: r.otherUserDiscriminator, avatar: canonicalUserImage(r.otherUserId, r.otherUserImage, r.otherUserAvatarVersion), avatarVersion: r.otherUserAvatarVersion }),
+    profile: CommunityResourceProfileSchema.parse({
+      id: r.otherUserId,
+      name: r.otherUserName,
+      discriminator: r.otherUserDiscriminator,
+      avatar: canonicalUserImage(r.otherUserId, r.otherUserImage, r.otherUserAvatarVersion),
+      avatarVersion: r.otherUserAvatarVersion,
+      ...(r.otherUserIsBot === true
+        ? {
+            kind: "bot" as const,
+            ...(r.otherUserOwnerUserId === ctx.userId
+              ? { ownerUserId: ctx.userId, ownedByViewer: true }
+              : {}),
+          }
+        : r.otherUserIsBot === false
+          ? { kind: "human" as const }
+          : {}),
+    }),
     memberships: [
       CommunityMemberRelationSchema.parse({ channelId: r.id, userId: ctx.userId, relation: "access", source: r.selfSource, isCreator: r.channel?.creatorId === ctx.userId, role: null, memberId: null }),
       CommunityMemberRelationSchema.parse({ channelId: r.id, userId: r.otherUserId, relation: "access", source: r.peerSource, isCreator: r.channel?.creatorId === r.otherUserId, role: null, memberId: null }),

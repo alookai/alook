@@ -1672,6 +1672,29 @@ describe("GET explicit conversation entry", () => {
     expect(mockCreateOrGetDM).not.toHaveBeenCalled()
   })
 
+  it("enriches DM entry peer with bot ownership only when owned by the viewer", async () => {
+    mockGetChannel.mockResolvedValue({ ...channel, type: "dm", serverId: null, name: null })
+    mockGetDM.mockResolvedValue({ id: "c1", lastMessageAt: null, createdAt: channel.createdAt })
+    mockGetDMPeer.mockResolvedValue({ otherUserId: "peer" })
+    mockGetUserInternal.mockResolvedValueOnce({ id: "peer", isBot: true, ownerUserId: "u1" })
+    const ownedRes = await GET(request(), ctx)
+    expect(ownedRes.status).toBe(200)
+    expect((await ownedRes.json()).peer).toMatchObject({
+      id: "peer",
+      kind: "bot",
+      ownerUserId: "u1",
+      ownedByViewer: true,
+    })
+
+    mockGetUserInternal.mockResolvedValueOnce({ id: "peer", isBot: true, ownerUserId: "u_other" })
+    const foreignRes = await GET(request(), ctx)
+    expect(foreignRes.status).toBe(200)
+    const foreignPeer = (await foreignRes.json()).peer
+    expect(foreignPeer).toMatchObject({ id: "peer", kind: "bot" })
+    expect(foreignPeer).not.toHaveProperty("ownerUserId")
+    expect(foreignPeer).not.toHaveProperty("ownedByViewer")
+  })
+
   it("reuses each full profile across the DM peer and first page", async () => {
     mockGetChannel.mockResolvedValue({ ...channel, type: "dm", serverId: null, name: null })
     mockGetDM.mockResolvedValue({ id: "c1", lastMessageAt: null, createdAt: channel.createdAt })

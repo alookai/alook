@@ -23,6 +23,33 @@ import { isReadRectVisible } from "@/hooks/community/use-read-observer"
 import { useLatestRef } from "@/hooks/community/use-latest-ref"
 import { useConversationFooterSlot } from "./conversation-footer-shell"
 
+const MAX_REMEMBERED_PRIVATE_EVENT_GROUPS = 500
+const rememberedPrivateEventGroups = new Set<string>()
+
+function readRememberedPrivateEventGroups(scopeKey: string): ReadonlySet<string> {
+  const prefix = `${scopeKey}:`
+  const matched = new Set<string>()
+  for (const entry of rememberedPrivateEventGroups) {
+    if (entry.startsWith(prefix)) matched.add(entry.slice(prefix.length))
+  }
+  return matched
+}
+
+function setRememberedPrivateEventGroup(scopeKey: string, groupId: string, expanded: boolean): void {
+  const key = `${scopeKey}:${groupId}`
+  if (!expanded) {
+    rememberedPrivateEventGroups.delete(key)
+    return
+  }
+  rememberedPrivateEventGroups.delete(key)
+  rememberedPrivateEventGroups.add(key)
+  while (rememberedPrivateEventGroups.size > MAX_REMEMBERED_PRIVATE_EVENT_GROUPS) {
+    const oldest = rememberedPrivateEventGroups.values().next().value
+    if (oldest === undefined) break
+    rememberedPrivateEventGroups.delete(oldest)
+  }
+}
+
 function maxMessageSeq(messages: readonly { seq?: number }[], floor: number): number {
   let max = floor
   for (const message of messages) {
@@ -35,6 +62,7 @@ function maxMessageSeq(messages: readonly { seq?: number }[], floor: number): nu
 export function useMessageListController({
   channelId,
   messages,
+  privateEvents,
   viewerUserId,
   onOpenContextId,
   loading,
@@ -122,10 +150,32 @@ export function useMessageListController({
   const dividerTarget = lookback.initialized ? lookback.target ?? undefined
     : newBoundary !== undefined ? newBoundary.target?.id : newDividerBefore
 
+  const [expandedPrivateEventState, setExpandedPrivateEventState] = useState<{
+    scopeKey: string
+    groups: ReadonlySet<string>
+  }>(() => ({ scopeKey, groups: readRememberedPrivateEventGroups(scopeKey) }))
+  const expandedPrivateEventGroups = useMemo(
+    () => (expandedPrivateEventState.scopeKey === scopeKey
+      ? expandedPrivateEventState.groups
+      : readRememberedPrivateEventGroups(scopeKey)),
+    [expandedPrivateEventState, scopeKey],
+  )
+  const togglePrivateEventGroup = useCallback((groupId: string) => {
+    setExpandedPrivateEventState((prev) => {
+      const base = prev.scopeKey === scopeKey ? prev.groups : readRememberedPrivateEventGroups(scopeKey)
+      const next = new Set(base)
+      const willExpand = !next.has(groupId)
+      if (willExpand) next.add(groupId)
+      else next.delete(groupId)
+      setRememberedPrivateEventGroup(scopeKey, groupId, willExpand)
+      return { scopeKey, groups: next }
+    })
+  }, [scopeKey])
+
   const rawItems = useMemo(
     () => flattenMessageItems(messages, dividerTarget, !!hasMore, !!hasMoreNewer && (!!isFetchingNewer || !!newerLoadError),
-      !!historyStartKnown || !!isFetchingOlder || !!olderLoadError, viewerUserId ?? positionScope?.proof.viewerId),
-    [messages, dividerTarget, hasMore, hasMoreNewer, isFetchingNewer, newerLoadError, historyStartKnown, isFetchingOlder, olderLoadError, viewerUserId, positionScope?.proof.viewerId],
+      !!historyStartKnown || !!isFetchingOlder || !!olderLoadError, viewerUserId ?? positionScope?.proof.viewerId, expandedPrivateEventGroups, privateEvents, !!hasMoreNewer),
+    [messages, dividerTarget, hasMore, hasMoreNewer, isFetchingNewer, newerLoadError, historyStartKnown, isFetchingOlder, olderLoadError, viewerUserId, positionScope?.proof.viewerId, expandedPrivateEventGroups, privateEvents],
   )
   const [firstGroupingState, setFirstGroupingState] = useState<{
     scopeKey: string
@@ -567,6 +617,7 @@ export function useMessageListController({
     closeShare,
     onEnterSelectId,
     onToggleSelectId,
+    togglePrivateEventGroup,
     scrollRef,
     scrollIndicatorStore,
     tailPaddingEnd,

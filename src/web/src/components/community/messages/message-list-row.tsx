@@ -3,6 +3,7 @@ import { DateDivider, NewDivider } from "../dividers"
 import { EntityIcon } from "../entity-icon"
 import { tid } from "@/lib/community/testids"
 import { MessageRow } from "./message-row"
+import { MutedSystemEventFoldRow, MutedSystemEventRow } from "./muted-system-event"
 import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem } from "@/lib/community/message-list-items"
 import type { MessageListController } from "./message-list-controller"
 import type { ResolvedMessageListProps } from "./message-list-types"
@@ -66,6 +67,32 @@ export function renderMessageListRow(
     return (
       <div className="flow-root py-2 *:my-0" data-message-row-key={item.key} data-message-divider-for={item.messageId}>
         {item.newDivider ? <NewDivider dateLabel={item.dateLabel} /> : <DateDivider label={item.dateLabel!} />}
+      </div>
+    )
+  }
+  if (item.kind === "private_event_fold") {
+    return (
+      <div
+        className="flow-root"
+        style={{ paddingBlock: `${item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px ${item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px` }}
+        data-message-row-key={item.key}
+      >
+        <MutedSystemEventFoldRow
+          count={item.count}
+          expanded={item.expanded}
+          onToggle={() => controller.togglePrivateEventGroup(item.groupId)}
+        />
+      </div>
+    )
+  }
+  if (item.kind === "private_event") {
+    return (
+      <div
+        className="flow-root"
+        style={{ paddingBlock: `${item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px ${item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px` }}
+        data-message-row-key={item.key}
+      >
+        <MutedSystemEventRow event={item.event} />
       </div>
     )
   }

@@ -255,6 +255,8 @@ export async function listDMs(db: Database, userId: string) {
       otherUserImage: user.image,
       otherUserAvatarVersion: user.avatarVersion,
       otherUserDiscriminator: user.discriminator,
+      otherUserIsBot: user.isBot,
+      otherUserOwnerUserId: user.ownerUserId,
       lastMessageAt: communityChannel.lastMessageAt,
       createdAt: communityChannel.createdAt,
     })

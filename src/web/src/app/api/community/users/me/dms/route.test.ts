@@ -125,4 +125,47 @@ describe("GET /api/community/users/me/dms — name projection", () => {
       lastUnreadSeq: 9,
     })
   })
+
+  it("projects bot ownership only for the viewer's own bots and never leaks other bot owners", async () => {
+    mockListDMs.mockResolvedValue([
+      {
+        id: "d_owned_bot",
+        channel: channelResourceFixture({ id: "d_owned_bot", type: "dm", serverId: null, createdAt: "2026-06-30T00:00:00.000Z", name: null }),
+        selfSource: "added", peerSource: "added",
+        otherUserId: "bot_mine", otherUserName: "My Bot", otherUserEmail: "mine@example.com",
+        otherUserImage: null, otherUserAvatarVersion: 0, otherUserDiscriminator: "0002",
+        otherUserIsBot: true, otherUserOwnerUserId: "u1",
+        lastMessageAt: null, createdAt: "2026-06-30T00:00:00.000Z",
+      },
+      {
+        id: "d_other_bot",
+        channel: channelResourceFixture({ id: "d_other_bot", type: "dm", serverId: null, createdAt: "2026-06-30T00:00:00.000Z", name: null }),
+        selfSource: "added", peerSource: "added",
+        otherUserId: "bot_other", otherUserName: "Other Bot", otherUserEmail: "other@example.com",
+        otherUserImage: null, otherUserAvatarVersion: 0, otherUserDiscriminator: "0003",
+        otherUserIsBot: true, otherUserOwnerUserId: "u999",
+        lastMessageAt: null, createdAt: "2026-06-30T00:00:00.000Z",
+      },
+      {
+        id: "d_human",
+        channel: channelResourceFixture({ id: "d_human", type: "dm", serverId: null, createdAt: "2026-06-30T00:00:00.000Z", name: null }),
+        selfSource: "added", peerSource: "added",
+        otherUserId: "u2", otherUserName: "Alice", otherUserEmail: "alice@example.com",
+        otherUserImage: null, otherUserAvatarVersion: 0, otherUserDiscriminator: "0001",
+        otherUserIsBot: false, otherUserOwnerUserId: null,
+        lastMessageAt: null, createdAt: "2026-06-30T00:00:00.000Z",
+      },
+    ])
+
+    const res = await GET(getReq(), {} as any)
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { conversations: Array<{ id: string; profile: Record<string, unknown> }> }
+    const byId = new Map(body.conversations.map((c) => [c.id, c.profile]))
+    expect(byId.get("d_owned_bot")).toMatchObject({ kind: "bot", ownerUserId: "u1", ownedByViewer: true })
+    expect(byId.get("d_other_bot")).toMatchObject({ kind: "bot" })
+    expect(byId.get("d_other_bot")).not.toHaveProperty("ownerUserId")
+    expect(byId.get("d_other_bot")).not.toHaveProperty("ownedByViewer")
+    expect(byId.get("d_human")).toMatchObject({ kind: "human" })
+    expect(byId.get("d_human")).not.toHaveProperty("ownerUserId")
+  })
 })
