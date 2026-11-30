@@ -3,6 +3,10 @@ import { createMigratedDb } from "../helpers/migrated-db";
 import { assertNoBusinessTableScans, type BoundQuery, queryPlan } from "../helpers/query-plan";
 import { createAttachment, getOwnedAttachmentById } from "../../src/db/queries/community/attachment";
 import {
+  getPageCapacitySummary,
+  isPageEntitlementLimitError,
+} from "../../src/db/queries/product-plan";
+import {
   consumePageViewerTicket,
   createPage,
   createPageViewerTicket,
@@ -129,6 +133,7 @@ describe("Page ownership, bindings, and public share", () => {
     await expect(getReadablePage(store.db, "dm-page", "reader")).resolves.not.toBeNull();
     store.sqlite.prepare("INSERT INTO community_friendship (id,requester_id,addressee_id,status,created_at,updated_at) VALUES ('block','reader','bot','blocked','now','now')").run();
     await expect(getReadablePage(store.db, "dm-page", "reader")).resolves.toBeNull();
+    store.sqlite.exec("UPDATE product_plan_entitlement SET value_json='2000' WHERE plan_id='free' AND entitlement_key='pages.max';");
     store.sqlite.exec("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000) INSERT INTO community_message(id,channel_id,author_id,content,type,seq,created_at) SELECT 'noise-'||x,'public','bot','','default',x+1,'now' FROM n;");
     store.sqlite.exec("INSERT INTO community_attachment(id,uploader_id,r2_key,filename,content_type,size,created_at) SELECT 'noise-archive-'||seq,'bot',id,'page.zip','application/zip',128,'now' FROM community_message WHERE channel_id='public' AND seq>1;");
     store.sqlite.exec("INSERT INTO community_page(id,artifact_id,archive_attachment_id,owner_user_id,bot_id,type,title,created_at) SELECT 'noise-page-'||seq,'noise-art-'||seq,'noise-archive-'||seq,'owner','bot','page','Noise','now' FROM community_message WHERE channel_id='public' AND seq>1;");
@@ -209,6 +214,7 @@ describe("Page ownership, bindings, and public share", () => {
     await pageBindingStatement(store.db, binding("page-a")); await pageBindingStatement(store.db, binding("page-a", "private-message"));
     store.sqlite.prepare('INSERT INTO user(id,name,email,"createdAt","updatedAt","isBot","ownerUserId") VALUES (?,?,?,?,?,?,?)').run("other-owner", "OtherOwner", "other-owner@invalid", "now", "now", 0, null);
     store.sqlite.prepare('INSERT INTO user(id,name,email,"createdAt","updatedAt","isBot","ownerUserId") VALUES (?,?,?,?,?,?,?)').run("other-bot", "Other", "other@invalid", "now", "now", 1, "other-owner");
+    store.sqlite.exec("UPDATE product_plan_entitlement SET value_json='2000' WHERE plan_id='free' AND entitlement_key='pages.max';");
     store.sqlite.exec("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000) INSERT INTO community_attachment(id,uploader_id,r2_key,filename,content_type,size,created_at) SELECT 'other-archive-'||x,'other-bot','other-key-'||x,'page.zip','application/zip',128,'now' FROM n;");
     store.sqlite.exec("INSERT INTO community_page(id,artifact_id,archive_attachment_id,owner_user_id,bot_id,type,title,created_at) SELECT 'other-page-'||id,'other-art-'||id,id,'other-owner','other-bot','page','Other','now' FROM community_attachment WHERE uploader_id='other-bot';");
     reads = [];
@@ -288,5 +294,63 @@ describe("Page ownership, bindings, and public share", () => {
     expect(denied.page).toBeNull();
     expect(denied.isHouseholdMember).toBe(false);
     expect(denied.channels).toEqual([]);
+  });
+
+  it("enforces per-owner hidden Page quotas across Free (8), Studio (32), House (64), sibling bots, deletes, downgrades, and idempotent retries", async () => {
+    const createForBot = async (id: string, botId = "bot") => {
+      const archive = await createAttachment(store.db, { uploaderId: botId, r2Key: `attachments/${id}.zip`, filename: "page.zip", contentType: "application/zip", size: 128 });
+      return createPage(store.db, { id, artifactId: `art_${id}`, archiveAttachmentId: archive.id, ownerUserId: "owner", botId, type: "page", title: id, createdAt: "now" });
+    };
+
+    expect(await getPageCapacitySummary(store.db, "owner")).toEqual({
+      plan: { id: "free", displayName: "Free" },
+      isFounder: false,
+      limit: 8,
+      ownedCount: 0,
+    });
+
+    for (let i = 1; i <= 7; i++) await createForBot(`free-${i}`);
+    await createForBot("free-8", "sibling-bot");
+
+    reads = [];
+    expect(await getPageCapacitySummary(store.db, "owner")).toMatchObject({ plan: { id: "free" }, limit: 8, ownedCount: 8 });
+    for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
+
+    let freeOverflow: unknown;
+    try { await createForBot("free-9"); } catch (error) { freeOverflow = error; }
+    expect(isPageEntitlementLimitError(freeOverflow)).toBe(true);
+
+    let siblingOverflow: unknown;
+    try { await createForBot("free-9-sibling", "sibling-bot"); } catch (error) { siblingOverflow = error; }
+    expect(isPageEntitlementLimitError(siblingOverflow)).toBe(true);
+
+    const existingArchive = store.sqlite.prepare("SELECT archive_attachment_id AS id FROM community_page WHERE id='free-1'").get() as { id: string };
+    await expect(createPage(store.db, {
+      id: "free-1", artifactId: "art_free-1", archiveAttachmentId: existingArchive.id, ownerUserId: "owner", botId: "bot", type: "page", title: "free-1", createdAt: "now",
+    })).resolves.toMatchObject({ id: "free-1" });
+
+    await expect(deleteOwnedPage(store.db, "free-8", "owner")).resolves.toEqual({ id: "free-8" });
+    await expect(createForBot("free-replacement")).resolves.toMatchObject({ id: "free-replacement" });
+
+    store.sqlite.prepare("INSERT INTO user_product_plan (user_id, plan_id) VALUES ('owner', 'studio')").run();
+    expect(await getPageCapacitySummary(store.db, "owner")).toMatchObject({ plan: { id: "studio" }, limit: 32, ownedCount: 8 });
+    for (let i = 9; i <= 32; i++) await createForBot(`studio-${i}`);
+    let studioOverflow: unknown;
+    try { await createForBot("studio-33"); } catch (error) { studioOverflow = error; }
+    expect(isPageEntitlementLimitError(studioOverflow)).toBe(true);
+
+    store.sqlite.prepare("UPDATE user_product_plan SET plan_id='free' WHERE user_id='owner'").run();
+    expect(await getPageCapacitySummary(store.db, "owner")).toMatchObject({ plan: { id: "free" }, limit: 8, ownedCount: 32 });
+    let downgradedOverflow: unknown;
+    try { await createForBot("after-downgrade"); } catch (error) { downgradedOverflow = error; }
+    expect(isPageEntitlementLimitError(downgradedOverflow)).toBe(true);
+    await expect(getReadableResource(store.db, "studio-32", "owner")).resolves.not.toBeNull();
+
+    store.sqlite.prepare("UPDATE user_product_plan SET plan_id='house', is_founder=1 WHERE user_id='owner'").run();
+    expect(await getPageCapacitySummary(store.db, "owner")).toMatchObject({ plan: { id: "house" }, isFounder: true, limit: 64, ownedCount: 32 });
+    for (let i = 33; i <= 64; i++) await createForBot(`house-${i}`);
+    let houseOverflow: unknown;
+    try { await createForBot("house-65"); } catch (error) { houseOverflow = error; }
+    expect(isPageEntitlementLimitError(houseOverflow)).toBe(true);
   });
 });

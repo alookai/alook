@@ -1,17 +1,19 @@
 import { beforeEach, expect, it, vi } from "vitest"
-const mocks = vi.hoisted(() => ({ owned: vi.fn(), binding: vi.fn(), resource: vi.fn(), create: vi.fn() }))
+const mocks = vi.hoisted(() => ({ owned: vi.fn(), binding: vi.fn(), resource: vi.fn(), create: vi.fn(), capacity: vi.fn() }))
 vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
   return { ...actual, queries: { ...actual.queries,
     communityAttachment: { getOwnedAttachmentById: (...args: unknown[]) => mocks.owned(...args) },
     communityPage: { pageBindingStatement: (...args: unknown[]) => mocks.binding(...args), getReadableResource: (...args: unknown[]) => mocks.resource(...args), createPage: (...args: unknown[]) => mocks.create(...args) },
+    productPlan: { ...actual.queries.productPlan, getPageCapacitySummary: (...args: unknown[]) => mocks.capacity(...args) },
   } }
 })
+import { queries } from "@alook/shared"
 import { preparePagePublication, registerPageArchive } from "./page-publish.server"
 const host = vi.fn(async (request: Request) => Response.json({ artifactId: new URL(request.url).pathname.split("/").at(-1), type: "page", title: "My Page" }))
 const media = vi.fn(async () => ({ body: new Blob(["archive"]).stream(), size: 7 }))
 const env = { ALOOK_PAGE_ORIGIN: "https://pages.invalid", ALOOK_PAGE_SERVICE_KEY: "test-key-that-is-at-least-32-bytes", ALOOK_PAGE_HOST: { fetch: host }, COMMUNITY_MEDIA: { get: media } } as unknown as RuntimeEnv
-beforeEach(() => { vi.clearAllMocks(); mocks.resource.mockResolvedValue(null); mocks.create.mockImplementation(async (_db, value) => value); mocks.owned.mockResolvedValue({ r2Key: "uploaded", contentType: "application/zip", size: 7 }); mocks.binding.mockReturnValue("binding") })
+beforeEach(() => { vi.clearAllMocks(); mocks.resource.mockResolvedValue(null); mocks.create.mockImplementation(async (_db, value) => value); mocks.owned.mockResolvedValue({ r2Key: "uploaded", contentType: "application/zip", size: 7 }); mocks.binding.mockReturnValue("binding"); mocks.capacity.mockResolvedValue({ plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 8, ownedCount: 0 }) })
 it("registers an owned archive under ownerUserId and repeats registration without reimport or overwriting edits", async () => {
   const result = await registerPageArchive({} as never, env, "owner", "bot", "attachment")
   expect(result.ok).toBe(true)
@@ -44,4 +46,49 @@ it("does not register when ownership or host publication fails", async () => {
   host.mockResolvedValueOnce(Response.json({ error: "unavailable" }, { status: 503 }))
   expect(await registerPageArchive({} as never, env, "owner", "bot", "attachment")).toMatchObject({ ok: false, status: 503 })
   expect(mocks.create).not.toHaveBeenCalled()
+})
+it("rejects creation before touching R2 or page-host when the owner reaches their Page limit, while allowing idempotent retries", async () => {
+  mocks.capacity.mockResolvedValueOnce({ plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 8, ownedCount: 8 })
+  const limited = await registerPageArchive({} as never, env, "owner", "bot", "attachment")
+  expect(limited).toMatchObject({
+    ok: false,
+    status: 409,
+    code: "PAGE_LIMIT_REACHED",
+    limit: 8,
+    ownedCount: 8,
+  })
+  expect(limited.ok === false && limited.error).toContain("8/8")
+  expect(limited.ok === false && limited.error).toContain("Delete an existing Page")
+  expect(media).not.toHaveBeenCalled()
+  expect(host).not.toHaveBeenCalled()
+  expect(mocks.create).not.toHaveBeenCalled()
+
+  mocks.resource.mockResolvedValueOnce({ id: "page_existing", type: "page", title: "Existing" })
+  expect(await registerPageArchive({} as never, env, "owner", "bot", "attachment")).toEqual({
+    ok: true,
+    page: { kind: "alook_page", id: "page_existing", type: "page", title: "Existing" },
+  })
+})
+it("cleans up the imported artifact and returns 409 when a concurrent insert hits the database Page limit trigger", async () => {
+  mocks.capacity
+    .mockResolvedValueOnce({ plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 8, ownedCount: 7 })
+    .mockResolvedValueOnce({ plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 8, ownedCount: 8 })
+  mocks.create.mockRejectedValueOnce(new Error("query failed", { cause: new Error("PAGE_LIMIT_REACHED") }))
+  const raced = await registerPageArchive({} as never, env, "owner", "bot", "attachment")
+  expect(raced).toMatchObject({ ok: false, status: 409, code: "PAGE_LIMIT_REACHED", limit: 8, ownedCount: 8 })
+  expect(host).toHaveBeenCalledTimes(2)
+  const cleanupReq = host.mock.calls[1]![0] as Request
+  expect(cleanupReq.method).toBe("DELETE")
+  expect(new URL(cleanupReq.url).pathname).toMatch(/^\/alook\/resources\/art_[0-9a-f]{32}$/)
+  expect(cleanupReq.headers.get("x-alook-subject")).toBe("owner")
+})
+it("fails closed with 503 when Page quota entitlement data is unavailable", async () => {
+  mocks.capacity.mockRejectedValueOnce(new queries.productPlan.ProductEntitlementUnavailableError("pages.max", "entitlement_missing"))
+  expect(await registerPageArchive({} as never, env, "owner", "bot", "attachment")).toMatchObject({
+    ok: false,
+    status: 503,
+    code: "PAGE_LIMIT_UNAVAILABLE",
+  })
+  expect(media).not.toHaveBeenCalled()
+  expect(host).not.toHaveBeenCalled()
 })

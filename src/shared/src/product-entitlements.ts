@@ -23,6 +23,7 @@ export const NonNegativeIntegerEntitlementSchema = z.number().int().nonnegative(
 
 export const BOTS_MAX_ENTITLEMENT_KEY = "bots.max";
 export const MACHINES_MAX_ENTITLEMENT_KEY = "machines.max";
+export const PAGES_MAX_ENTITLEMENT_KEY = "pages.max";
 
 export const CommunityBotActivationRequestSchema = z.strictObject({
   active: z.boolean(),
@@ -52,4 +53,11 @@ export type MachineCapacitySummary = {
   limit: number;
   ownedCount: number;
   onlineCount: number;
+};
+
+export type PageCapacitySummary = {
+  isFounder: boolean;
+  plan: ResolvedProductPlan;
+  limit: number;
+  ownedCount: number;
 };

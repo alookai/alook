@@ -15,7 +15,18 @@ export const POST = withAuth(communityActorPolicy(), async (req, ctx) => {
   const body = bodySchema.safeParse(raw.ok ? raw.value : null)
   if (!body.success) return NextResponse.json({ error: "Invalid Page archive" }, { status: 400 })
   const result = await registerPageArchive(getPrimaryDb(ctx.env.DB), ctx.env, actor.bot.ownerUserId, actor.bot.userId, body.data.archiveAttachmentId)
-  return NextResponse.json(result.ok ? result.page : { error: result.error }, { status: result.ok ? 201 : result.status, headers: { "Cache-Control": "private, no-store" } })
+  return NextResponse.json(
+    result.ok
+      ? result.page
+      : {
+          error: result.error,
+          ...("code" in result && result.code ? { code: result.code } : {}),
+          ...("hint" in result && result.hint ? { hint: result.hint } : {}),
+          ...("limit" in result && result.limit !== undefined ? { limit: result.limit } : {}),
+          ...("ownedCount" in result && result.ownedCount !== undefined ? { ownedCount: result.ownedCount } : {}),
+        },
+    { status: result.ok ? 201 : result.status, headers: { "Cache-Control": "private, no-store" } },
+  )
 })
 
 const listSchema = z.strictObject({ limit: z.coerce.number().int().min(1).max(100).default(50), cursor: z.string().max(512).optional() })
