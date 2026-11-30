@@ -376,6 +376,36 @@ describe("renderMessageListView", () => {
     expect(renderer.getByText(/Beginning of the channel/)).toBeInTheDocument()
     renderer.rerender(renderMessageListView(props({ messages: [] }), state, renderRows))
     expect(renderer.queryByText(/Beginning of the channel/)).toBeNull()
+    renderer.rerender(renderMessageListView(
+      props({
+        messages: [],
+        historyStartKnown: true,
+        privateEvents: [{
+          id: "pe-1",
+          eventKind: "schedule",
+          source: "Schedule",
+          summary: "Daily check",
+          createdAt: new Date(0).toISOString(),
+        }],
+      }),
+      controller({
+        readPositionReady: false,
+        items: [{
+          kind: "private_event",
+          key: "pe:pe-1",
+          event: {
+            id: "pe-1",
+            eventKind: "schedule",
+            source: "Schedule",
+            summary: "Daily check",
+            createdAt: new Date(0).toISOString(),
+          },
+        }],
+      }),
+      renderRows,
+    ))
+    expect(content).not.toHaveClass("pt-8")
+    expect(renderer.container.querySelectorAll("virtual-rows")).toHaveLength(1)
   })
 
   it("keeps the original scroller mounted through a cold error and retry, without rendering an empty hero", () => {
