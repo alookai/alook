@@ -188,6 +188,9 @@ describe("native OAuth mobile activation", () => {
     expect(iosOauthSource).toContain("scene:willConnectToSession:options:")
     expect(iosOauthSource).toContain("alook_native_oauth_intake_url")
     expect(iosOauthSource).toContain("alook_native_oauth_session_cancelled")
+    expect(iosOauthSource).toContain("ASWebAuthenticationSessionErrorCodePresentationContextNotProvided")
+    expect(iosOauthSource).toContain("ASWebAuthenticationSessionErrorCodePresentationContextInvalid")
+    expect(iosOauthSource).not.toContain("localizedDescription")
   })
 
   it("keeps generated Android verified and fallback intents separate on singleTask", () => {

@@ -205,24 +205,24 @@ static void alookSceneWillConnect(
                 alookForwardURLToRust(callbackURL);
                 return;
             }
-            BOOL isUserCancel = error != nil &&
-                [error.domain isEqualToString:ASWebAuthenticationSessionErrorDomain] &&
+            BOOL isSessionError = error != nil &&
+                [error.domain isEqualToString:ASWebAuthenticationSessionErrorDomain];
+            BOOL isUserCancel = isSessionError &&
                 error.code == ASWebAuthenticationSessionErrorCodeCanceledLogin;
-            if (preferHTTPS && !self.usedSchemeFallback && !isUserCancel && error != nil) {
-                NSString *description = error.localizedDescription.lowercaseString ?: @"";
-                if ([description containsString:@"webcredentials"] ||
-                    [description containsString:@"associated"]) {
-                    self.usedSchemeFallback = YES;
-                    if ([self beginSessionWithHTTPS:NO]) {
-                        return;
-                    }
+            BOOL isPresentationError = isSessionError && (
+                error.code == ASWebAuthenticationSessionErrorCodePresentationContextNotProvided ||
+                error.code == ASWebAuthenticationSessionErrorCodePresentationContextInvalid
+            );
+            if (preferHTTPS && !self.usedSchemeFallback && error != nil &&
+                !isUserCancel && !isPresentationError) {
+                self.usedSchemeFallback = YES;
+                if ([self beginSessionWithHTTPS:NO]) {
+                    return;
                 }
             }
             self.activeAttemptId = nil;
             self.activeStartURL = nil;
-            if (isUserCancel) {
-                alookNotifySessionCancelledToRust(attemptId);
-            }
+            alookNotifySessionCancelledToRust(attemptId);
         };
         if ([NSThread isMainThread]) {
             handle();
