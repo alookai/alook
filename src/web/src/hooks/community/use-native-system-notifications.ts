@@ -6,10 +6,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 
 import { useQueryClient, QueryObserver, type QueryClient } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 import { useCommunityViewSource } from "./use-community-view-source"
 import { isAbortError } from "@/lib/errors"
-import { normalizeCommunityHref, type CommunityCommittedFrame } from "@/lib/community/community-route"
+import { normalizeCommunityHref, resolveCommunityModulePlan, type CommunityCommittedFrame } from "@/lib/community/community-route"
+import { conversationEntryOptions, type ConversationEntryResource } from "@/lib/community/conversation-entry"
 import { cachedConversationNavigationHref } from "@/lib/community/navigation-metadata"
 import { useCommunityRouteFrame, type NativeNotificationConversationConsumer, type CommunityNavigationController } from "@/contexts/community/route-frame"
 import { isDesktop, isMobile } from "@alook/shared"
@@ -268,7 +270,48 @@ export type DesktopSystemNotificationActivationDeps = {
   ack?: (notificationId: string) => Promise<void>
   expectedViewerUserId?: string
   queueDismiss: (notificationId: string, href: string, targetId?: string) => void
+  prewarm?: (activation: DesktopSystemNotificationActivation, href: string) => void
   navigate: (href: string) => void
+}
+
+function prewarmNotificationConversation(
+  client: QueryClient,
+  viewerUserId: string,
+  original: OriginalView,
+  target: {
+    channelId: string
+    serverId: string | null
+    messageId?: string
+    seq?: number
+  },
+) {
+  try { original() } catch { return }
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return
+  const registry = getCommunityDbRegistry(client)
+  if (
+    !registry
+    || registry.accountId !== viewerUserId
+    || !registry.isOnlineAccount()
+    || !registry.runtime.lifecycle.get().active
+  ) return
+  const sessionViewer = registry.sessionViewer()
+  if (sessionViewer !== undefined && sessionViewer !== viewerUserId) return
+  if (registry.runtime.ws.actions.isChannelAccessRevoked(target.channelId, target.serverId)) return
+  const options = conversationEntryOptions(client, {
+    channelId: target.channelId,
+    serverId: target.serverId,
+  })
+  const cached = client.getQueryData<ConversationEntryResource>(options.queryKey)
+  const missingNotifiedMessage = Boolean(
+    (target.messageId && !registry.collections.messages.has(target.messageId))
+    || (target.seq !== undefined && (!cached || cached.latestSeqAtEntry < target.seq)),
+  )
+  void client.query({
+    ...options,
+    ...(missingNotifiedMessage ? { staleTime: 0 } : {}),
+    retry: false,
+    select: undefined,
+  }).catch(() => undefined)
 }
 
 export function createDesktopSystemNotificationActivationController(
@@ -281,6 +324,7 @@ export function createDesktopSystemNotificationActivationController(
     hrefFor: (value) => systemNotificationHref(value.target),
     targetIdFor: (value) => value.target.channelId,
     queueDismiss: (id, href, targetId) => deps.queueDismiss(id, href, targetId),
+    prewarm: deps.prewarm,
     navigate: (href) => deps.navigate(href),
   })
   let unlisten: (() => void) | undefined
@@ -412,6 +456,14 @@ export function useNativeSystemNotifications(
         queueDismiss: (notificationId, href, targetId) => {
           original(); dismissal.queue("desktop", viewerUserId, notificationId, href, targetId)
         },
+        prewarm: (activation) => {
+          prewarmNotificationConversation(client, viewerUserId, original, {
+            channelId: activation.target.channelId,
+            serverId: activation.target.kind === "server" ? activation.target.serverId : null,
+            messageId: activation.target.messageId,
+            seq: activation.target.seq,
+          })
+        },
         navigate: (href) => { original(); currentRoute.current.navigation.pushImmediate(href); dismissPending() },
       }
       const controller = createDesktopSystemNotificationActivationController(browserDeps)
@@ -456,6 +508,15 @@ export function useNativeSystemNotifications(
       },
       queueDismiss: (notificationId, href, targetId) => {
         original(); dismissal.queue("mobile", viewerUserId, notificationId, href, targetId)
+      },
+      prewarm: (activation, href) => {
+        const main = resolveCommunityModulePlan(href).main
+        if (main.kind !== "dm" && main.kind !== "server-conversation") return
+        prewarmNotificationConversation(client, viewerUserId, original, {
+          channelId: main.kind === "dm" ? main.dmId : main.leafId,
+          serverId: main.kind === "dm" ? null : main.serverId,
+          messageId: activation.messageId,
+        })
       },
       navigate: (href) => { original(); currentRoute.current.navigation.pushImmediate(href); dismissPending() },
     })

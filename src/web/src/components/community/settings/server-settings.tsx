@@ -13,7 +13,8 @@ import {
   notifLevelDisplay,
   type CommunityRole as Role,
 } from "@alook/shared"
-import { ConfirmDialog } from "@/components/ui/confirm-dialog"
+import { ConfirmDialog, UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
+import { useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { FieldLabel } from "@/components/ui/field"
@@ -56,7 +57,7 @@ function capitalize(s: string): string {
 }
 
 export function ServerSettings({
-  section, setSection, onClose, serverId, serverName, serverIcon,
+  section, setSection, onClose, guardClose = true, serverId, serverName, serverIcon,
   isAdmin = false,
   members, membersLoading, membersLoadingMore, membersHasMore, membersTotal, onLoadMoreMembers, onSearchMembers,
   membersKnown = true, membersFailed, membersRefreshing, onRetryMembers,
@@ -66,6 +67,7 @@ export function ServerSettings({
   section: SettingsSection
   setSection: (s: SettingsSection) => void
   onClose: () => void
+  guardClose?: boolean
   serverId: string
   serverName: string
   serverIcon?: string | null
@@ -94,6 +96,11 @@ export function ServerSettings({
   onSetNotifLevel?: (l: string) => void
 }) {
   const [confirmDelete, setConfirmDelete] = useAtom(useCreateAtom(false))
+  const standaloneCloseGuard = useUnsavedCloseGuard({
+    dirty: editor.dirty,
+    disabled: !guardClose || editor.pending,
+    onClose,
+  })
   const visibleSection = section === "channels" && !isAdmin ? "overview" : section
 
   // Invites are low-frequency, admin-only panel data. Fetch them only when
@@ -127,7 +134,7 @@ export function ServerSettings({
         label={serverName}
         title={<span className="capitalize">{visibleSection}</span>}
         tabs={nav}
-        onClose={onClose}
+        onClose={guardClose ? () => standaloneCloseGuard.requestClose() : onClose}
       >
         <SettingsShellPanel value="overview"><SettingsOverview key={serverId} serverId={serverId} serverIcon={serverIcon} onUploadIcon={onUploadIcon} editor={editor} captureSaveFeedback={captureSaveFeedback} onRequestDelete={() => setConfirmDelete(true)} /></SettingsShellPanel>
         {isAdmin && section === "channels" && <SettingsShellPanel value="channels" fill><ServerSettingsChannels key={serverId} serverId={serverId} /></SettingsShellPanel>}
@@ -138,6 +145,13 @@ export function ServerSettings({
         </>}</SettingsShellPanel>
         <SettingsShellPanel value="notifications"><SettingsNotifications serverId={serverId} level={notifLevel} onSetLevel={onSetNotifLevel} /></SettingsShellPanel>
       </SettingsShell>
+      {guardClose && (editor.dirty || standaloneCloseGuard.confirmOpen) ? (
+        <UnsavedChangesDialog
+          open={standaloneCloseGuard.confirmOpen}
+          onKeepEditing={standaloneCloseGuard.cancelDiscard}
+          onDiscard={standaloneCloseGuard.confirmDiscard}
+        />
+      ) : null}
     </>
   )
 }

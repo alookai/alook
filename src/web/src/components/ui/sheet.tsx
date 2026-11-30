@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "./scroll-area"
 import { AppEdgeFade, appBackdropClassName } from "./app-edge-fade"
 import { XIcon } from "@/components/icons/lucide";
-import { SwipeRoot, SwipeViewport, SwipePopup, SwipeBackdrop, type SwipeRootProps } from "./swipe-container"
+import { SwipeRoot, SwipePortal, SwipeViewport, SwipePopup, SwipeBackdrop, type SwipeRootProps } from "./swipe-container"
 import type { SwipeDirection } from "./swipe-gesture-policy"
 
 const SheetDirectionContext = React.createContext<React.Dispatch<React.SetStateAction<SwipeDirection>> | null>(null)
@@ -27,7 +27,7 @@ function SheetClose({ ...props }: SheetPrimitive.Close.Props) {
 }
 
 function SheetPortal({ ...props }: SheetPrimitive.Portal.Props) {
-  return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />
+  return <SwipePortal data-slot="sheet-portal" {...props} />
 }
 
 function SheetOverlay({ className, children, ...props }: SheetPrimitive.Backdrop.Props) {

@@ -517,6 +517,7 @@ export type MobileSystemNotificationActivationDeps = {
   expectedViewerUserId?: string
   resolveHref?: (activation: MobileSystemNotificationActivation) => string | undefined
   queueDismiss: (notificationId: string, href: string, targetId?: string) => void
+  prewarm?: (activation: MobileSystemNotificationActivation, href: string) => void
   navigate: (href: string) => void
 }
 
@@ -530,6 +531,7 @@ export function createMobileSystemNotificationActivationController(
     hrefFor: (value) => deps.resolveHref?.(value) ?? mobileSystemNotificationHref(value),
     targetIdFor: (value) => value.targetId,
     queueDismiss: (id, href, targetId) => deps.queueDismiss(id, href, targetId),
+    prewarm: deps.prewarm,
     navigate: (href) => deps.navigate(href),
   })
   return { drain: activation.drain, dispose: activation.dispose }

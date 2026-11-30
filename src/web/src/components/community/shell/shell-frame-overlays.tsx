@@ -2,6 +2,7 @@
 
 import { useId, type ReactNode } from "react"
 import type { Breakpoint } from "@/hooks/use-mobile"
+import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { UserSettings } from "../settings/user-settings"
 import { ProfileCard } from "../social/profile-card"
@@ -68,6 +69,9 @@ export function ShellFrameOverlays({
           <UserSettings {...controller.userSettingsProps} titleId={settingsTitleId} />
         </DialogContent>
       </Dialog>
+      {controller.userSettingsDiscardDialog && (
+        <UnsavedChangesDialog {...controller.userSettingsDiscardDialog} />
+      )}
       {pendingAvatarCrop && (
         <ImageCropDialog
           {...pendingAvatarCrop}

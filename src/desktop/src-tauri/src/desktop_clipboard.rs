@@ -1,3 +1,4 @@
+use crate::ipc_image_payload::{extract_png_bytes, ImagePayloadError};
 use crate::native_command_guard::guard;
 use serde::Serialize;
 use std::io::Cursor;
@@ -165,33 +166,25 @@ pub fn decode_validated_png(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), Desktop
     Ok((rgba, frame.width, frame.height))
 }
 
+pub fn parse_clipboard_png_body(body: &InvokeBody) -> Result<Vec<u8>, DesktopClipboardError> {
+    extract_png_bytes(body, MAX_PNG_BYTES).map_err(|error| match error {
+        ImagePayloadError::Empty => {
+            DesktopClipboardError::new("invalid_png", "Image payload is empty")
+        }
+        ImagePayloadError::TooLarge => {
+            DesktopClipboardError::new("image_too_large", "Image exceeds the desktop limit")
+        }
+        ImagePayloadError::Invalid => invalid_png(),
+    })
+}
+
 #[tauri::command]
 pub async fn desktop_clipboard_write_image(
     window: WebviewWindow,
     request: tauri::ipc::Request<'_>,
 ) -> Result<(), DesktopClipboardError> {
     guard(&window).map_err(|code| DesktopClipboardError::new(code, "Caller is not trusted"))?;
-    let bytes = match request.body() {
-        InvokeBody::Raw(bytes) => bytes.clone(),
-        InvokeBody::Json(_) => {
-            return Err(DesktopClipboardError::new(
-                "invalid_png",
-                "Image payload must use binary IPC",
-            ));
-        }
-    };
-    if bytes.is_empty() {
-        return Err(DesktopClipboardError::new(
-            "invalid_png",
-            "Image payload is empty",
-        ));
-    }
-    if bytes.len() > MAX_PNG_BYTES {
-        return Err(DesktopClipboardError::new(
-            "image_too_large",
-            "Image exceeds the desktop limit",
-        ));
-    }
+    let bytes = parse_clipboard_png_body(request.body())?;
 
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -335,5 +328,80 @@ mod tests {
                 "invalid_png"
             );
         }
+    }
+
+    #[test]
+    fn parses_raw_and_bounded_json_ipc_bodies_for_clipboard_writes() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use serde_json::json;
+
+        let valid = encode_png(
+            1,
+            1,
+            png::ColorType::Rgba,
+            png::BitDepth::Eight,
+            &[10, 20, 30, 40],
+        );
+        let raw_bytes = parse_clipboard_png_body(&InvokeBody::Raw(valid.clone())).unwrap();
+        assert_eq!(decode_validated_png(&raw_bytes).unwrap().0, vec![10, 20, 30, 40]);
+
+        let json_array = InvokeBody::Json(serde_json::Value::Array(
+            valid.iter().map(|byte| json!(*byte)).collect(),
+        ));
+        let array_bytes = parse_clipboard_png_body(&json_array).unwrap();
+        assert_eq!(array_bytes, valid);
+        assert_eq!(decode_validated_png(&array_bytes).unwrap().0, vec![10, 20, 30, 40]);
+
+        let json_base64 = InvokeBody::Json(json!({ "pngBase64": STANDARD.encode(&valid) }));
+        assert_eq!(parse_clipboard_png_body(&json_base64).unwrap(), valid);
+
+        assert_eq!(
+            parse_clipboard_png_body(&InvokeBody::Raw(vec![]))
+                .unwrap_err()
+                .code,
+            "invalid_png"
+        );
+        assert_eq!(
+            parse_clipboard_png_body(&InvokeBody::Raw(vec![0; MAX_PNG_BYTES + 1]))
+                .unwrap_err()
+                .code,
+            "image_too_large"
+        );
+        assert_eq!(
+            parse_clipboard_png_body(&InvokeBody::Json(json!([])))
+                .unwrap_err()
+                .code,
+            "invalid_png"
+        );
+        assert_eq!(
+            parse_clipboard_png_body(&InvokeBody::Json(json!([-1])))
+                .unwrap_err()
+                .code,
+            "invalid_png"
+        );
+        assert_eq!(
+            parse_clipboard_png_body(&InvokeBody::Json(json!([256])))
+                .unwrap_err()
+                .code,
+            "invalid_png"
+        );
+        assert_eq!(
+            parse_clipboard_png_body(&InvokeBody::Json(json!([1.5])))
+                .unwrap_err()
+                .code,
+            "invalid_png"
+        );
+        assert_eq!(
+            parse_clipboard_png_body(&InvokeBody::Json(json!(["1"])))
+                .unwrap_err()
+                .code,
+            "invalid_png"
+        );
+        assert_eq!(
+            parse_clipboard_png_body(&InvokeBody::Json(json!({ "wrong": [] })))
+                .unwrap_err()
+                .code,
+            "invalid_png"
+        );
     }
 }

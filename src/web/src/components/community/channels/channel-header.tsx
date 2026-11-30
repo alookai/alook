@@ -349,18 +349,16 @@ function HeaderRename({ label, onRename, className = "" }: {
     if (!open) setDraft(label)
   }, [label, open, setDraft])
   const draftPreview = previewSlug(draft)
+  const trimmedDraft = draft.trim()
   const validDraft = Boolean(draftPreview.slug)
+  const dirty = trimmedDraft !== label
   const save = async () => {
     if (savingRef.current) return
-    const trimmed = draft.trim()
-    if (!validDraft || trimmed === label) {
-      setOpen(false)
-      return
-    }
+    if (!validDraft || !dirty) return
     savingRef.current = true
     setSaving(true)
     try {
-      await onRename(trimmed)
+      await onRename(trimmedDraft)
       setOpen(false)
     } catch {
       // The owner surfaces the API error. Keep the dialog and draft open so
@@ -384,7 +382,7 @@ function HeaderRename({ label, onRename, className = "" }: {
           footer={(
             <>
               <Button variant="ghost" size="sm" onClick={() => setOpen(false)} disabled={saving}>Cancel</Button>
-              <Button size="sm" onClick={() => void save()} disabled={!validDraft || saving}>Save</Button>
+              <Button size="sm" onClick={() => void save()} disabled={!validDraft || !dirty || saving}>Save</Button>
             </>
           )}
         >

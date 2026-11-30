@@ -19,6 +19,7 @@ export function CreateCategoryDialog({ onClose, onCreate, canTogglePrivate = tru
 }) {
   const [name, setName] = useAtom(useCreateAtom(""))
   const [isPrivate, setIsPrivate] = useAtom(useCreateAtom(false))
+  const dirty = name.length > 0 || isPrivate
   const submit = () => {
     const trimmed = name.trim()
     if (!trimmed) return
@@ -27,14 +28,15 @@ export function CreateCategoryDialog({ onClose, onCreate, canTogglePrivate = tru
   }
   return (
     <CreateDialogShell
+      dirty={dirty}
       onClose={onClose}
       title="New category"
-      footer={
+      footer={(requestClose) => (
         <>
-          <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
+          <Button variant="ghost" size="sm" onClick={requestClose}>Cancel</Button>
           <Button size="sm" onClick={submit} disabled={!name.trim()}>Create category</Button>
         </>
-      }
+      )}
     >
       <div className="space-y-6 px-5 pb-5 pt-2">
         {/* Category name = hero: large inline title input. */}

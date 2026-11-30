@@ -9,6 +9,7 @@ export function createNotificationActivationDrain<
   hrefFor: (activation: Activation) => string
   targetIdFor?: (activation: Activation) => string | undefined
   queueDismiss: (notificationId: string, href: string, targetId?: string) => void
+  prewarm?: (activation: Activation, href: string) => void
   navigate: (href: string) => void
 }) {
   let disposed = false
@@ -45,6 +46,9 @@ export function createNotificationActivationDrain<
           const targetId = deps.targetIdFor?.(activation)
           try { deps.queueDismiss(activation.notificationId, href, targetId) }
           catch { /* Activation navigation survives unavailable dismissal storage. */ }
+          if (disposed) break
+          try { deps.prewarm?.(activation, href) }
+          catch { /* Pre-warm is best-effort and must never block navigation. */ }
           if (disposed) break
           deps.navigate(href)
           if (!deps.ack) break

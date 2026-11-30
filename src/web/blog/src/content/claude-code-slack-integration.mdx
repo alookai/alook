@@ -1,0 +1,234 @@
+import { BlogImageZoom } from "../components/blog-image-zoom";
+
+export const metadata = {
+  "slug": "claude-code-slack-integration",
+  "title": "Claude Code Slack Integration: Set Up Claude Tag or Slack MCP (2026)",
+  "date": "2026-11-30",
+  "author": "Alook Team",
+  "excerpt": "Choose Claude Tag or Slack MCP, set up the connection, and understand how each works with Claude Code and your team.",
+  "readingTime": "10 min read",
+  "image": "/blog/claude-code-slack-integration/hero.webp"
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Why can Claude reply but not see my repository?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Check that the GitHub organization is connected and the repository is granted to this channel. Start a fresh thread and name the repository."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can Slack MCP push a teammate's reply into my local session?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Slack MCP gives Claude tools to call during a task. It does not push new Slack replies into the running session on its own."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does Claude Tag use my local Claude Code setup?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Tag runs in a cloud sandbox, so your local settings and MCP servers do not load into that session."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can Pro, Max, or Ultra users use Claude Tag?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. Claude Tag is available on Team and Enterprise plans. Individual-plan users can start cloud sessions, use Projects if available, or use Remote Control for a local session."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is the earlier Claude Code in Slack still available?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. Anthropic has retired it. In a workspace without Claude Tag, @Claude says the workspace isn't set up. Team and Enterprise organizations can use Claude Tag after setup."
+        }
+      }
+    ]
+  }
+];
+
+<BlogImageZoom alt="Claude Tag and Slack MCP: two ways to connect Slack and Claude Code">
+<img src="/blog/claude-code-slack-integration/hero.webp" alt="Claude Tag and Slack MCP: two ways to connect Slack and Claude Code" width={1200} height={630} />
+</BlogImageZoom>
+
+[Anthropic's Claude Tag guide](https://claude.com/docs/claude-tag/users/use-cases/fix-bugs) starts with a bug report already in a Slack thread. The example asks Claude to reproduce the bug, fix it, and open a draft pull request. That keeps the report and follow-up in the thread where teammates can see them.
+
+Which connection you need depends on where the work starts. **Claude Tag** brings Claude into Slack channels for Team and Enterprise organizations. **Slack MCP** connects a local Claude Code session to your Slack workspace. The earlier Claude Code in Slack integration has been retired.
+
+Claude Tag isn't available on Pro, Max, or Ultra. Cloud sessions and Remote Control offer other ways to start or steer coding work on those plans, though the task begins outside the Slack thread.
+
+## Claude Tag vs Slack MCP: Which connection do you need?
+
+<div className="overflow-x-auto thin-scrollbar" role="region" aria-label="Comparison table, scroll horizontally" tabIndex={0}>
+  <table style={{ minWidth: "640px" }}>
+    <thead><tr><th>Your task</th><th>Start here</th><th>Where the work runs</th></tr></thead>
+    <tbody>
+      <tr><td>Let a team ask Claude to work from a Slack thread</td><td>Claude Tag</td><td>An organization-configured cloud sandbox</td></tr>
+      <tr><td>Give a local Claude Code session access to Slack conversations</td><td>Slack MCP plugin</td><td>Your existing Claude Code session</td></tr>
+      <tr><td>Reach an agent on your own machine from Slack</td><td>A third-party bridge</td><td>Depends on the bridge you set up</td></tr>
+      <tr><td>Search Slack from a Claude app conversation</td><td>Slack connector</td><td>Claude app, with the connector enabled</td></tr>
+    </tbody>
+  </table>
+</div>
+
+Start with [Claude Tag setup](#how-to-set-up-claude-tag-in-slack) for the first route or [Slack MCP setup](#connect-claude-code-to-slack-with-the-mcp-plugin) for the second. If you have an individual plan, see [plan options](#can-pro-max-or-ultra-users-use-claude-tag). To reach a local session from Slack, see [Slack-to-local bridges](#can-slack-reach-a-claude-code-session-on-your-machine).
+
+<BlogImageZoom alt="Claude Tag starts in Slack and runs in the cloud, while Slack MCP connects a local Claude Code session to Slack.">
+<picture>
+  <source media="(max-width: 640px)" srcSet="/blog/claude-code-slack-integration/connections-mobile.svg" />
+  <img src="/blog/claude-code-slack-integration/connections.svg" alt="Claude Tag starts in Slack and runs in the cloud, while Slack MCP connects a local Claude Code session to Slack." width={1128} height={888} />
+</picture>
+</BlogImageZoom>
+
+We'd start where the work already lives. Tag brings Claude into a team discussion, so colleagues can follow the thread. MCP brings Slack context into an existing local Claude Code session, keeping the checkout and local tools close at hand. Each route needs its own setup.
+
+## How to set up Claude Tag in Slack
+
+Claude Tag is in public beta for Team and Enterprise plans. Setup takes a Claude organization Owner and a Slack workspace admin, who may be different people. The pairing code expires after 15 minutes, so we'd have both people available. Once setup is finished, team members can ask Claude to work in an enabled channel. The organization also needs Routines enabled. Claude Tag isn't available to organizations using Zero Data Retention, customer-managed encryption, or the HIPAA configuration for Claude Code and Cowork local mode.
+
+Team organizations need a funded usage balance before Claude can work in a channel. Self-serve Enterprise organizations paying by US-dollar card without an existing balance may also see a purchase step. Usage bills to the organization.
+
+Pairing the workspace is only part of setup: Anthropic says Claude won't answer in Slack until you finish **Launch Claude Tag**.
+
+1. **Start setup.** The Claude organization Owner opens [Claude Tag settings](https://claude.ai/admin-settings/claude-tag) and clicks **Start setup**. The page links to the Claude app listing.
+2. **Install and pair.** The Slack workspace admin installs the app, invites `@Claude` to a channel without guests that belongs only to this workspace, and sends `@Claude connect` by itself. The Owner enters the code on the setup page within 15 minutes.
+3. **Connect GitHub if needed.** Whoever links a GitHub organization must be both an owner of that GitHub organization and an Owner in the Claude organization. You can skip this step if your first tasks don't need GitHub.
+4. **Fund usage if prompted, then launch.** Complete the purchase step if it appears, choose a public launch channel, and finish setup. After launch, an Owner or, on Enterprise, a Claude Tag admin grants the connections and repositories needed for the work. A channel manager can grant repositories to their own channel.
+5. **Verify the channel.** Ask Claude to summarize the channel's decisions from the week. Anthropic's setup guide says a threaded reply with a model footer and **Configure** link confirms it is responding. After connecting a tool, ask `@Claude what can you access from this channel?` and check its reply.
+6. **Check repository access.** Anthropic's setup guide suggests asking `@Claude list the open pull requests in your-org/your-repo and who each one is waiting on`, replacing the placeholder with a granted repository. A returned list confirms repository read access. Then try a code task such as the bug-fix request above and review any proposed changes.
+
+If setup included a credit purchase, the launch screen does not show a spend-limit picker. Set the limit afterward in Claude Tag usage settings.
+
+If the pairing code expires, the Slack admin can send `@Claude connect` again. The setup guide also maps these messages to their causes:
+
+- **“Claude Tag is unavailable because Routines aren't enabled”**: a Claude organization admin enables Routines under **Organization settings → Capabilities → Remote sessions → Routines**.
+- **“Claude isn't on in this channel yet”**: return to Claude Tag settings, complete the launch step, and click **Launch Claude Tag**.
+- **No reply**: open **Claude Tag settings → Claude's access → Channels**, check that the paired workspace appears and the channel is covered, then use the troubleshooting link if it still does not reply.
+- **“This workspace isn't set up for Claude Tag yet”**: check the connected workspace in Claude Tag settings and complete pairing if it is missing. The Slack admin can request a new code with `@Claude connect`.
+
+For a repository error, check both the GitHub organization connection and the repository grant to the channel. The [setup guide](https://claude.com/docs/claude-tag/admins/setup-overview) has the current troubleshooting paths.
+
+<BlogImageZoom alt="Claude Tag setup from workspace pairing through launch and verification.">
+<picture>
+  <source media="(max-width: 640px)" srcSet="/blog/claude-code-slack-integration/tag-setup-mobile.svg" />
+  <img src="/blog/claude-code-slack-integration/tag-setup.svg" alt="Claude Tag setup from workspace pairing through launch and verification." width={1128} height={1228} />
+</picture>
+</BlogImageZoom>
+
+### Who can use Claude Tag in a Slack channel?
+
+By default, anyone in a channel where Claude has been added can ask it to work, even without their own Claude account. An Owner can restrict access to members of the Claude organization, with role-based controls on Enterprise. In channels with Slack guests, Claude does not respond by default. An Owner or, on Enterprise, a Claude Tag admin can change the guest setting.
+
+A [Hacker News commenter](https://news.ycombinator.com/item?id=48657064) raised a concern about connecting an organization's GitHub access to Claude in a public channel: other people in that channel could ask it to work on code. Channel work uses organization connections. We'd set a spend limit and decide who can use Claude before adding it to a busy channel, because the default lets a broad group ask Claude to work. When the channel and the requester meet Claude Tag's access settings, an @mention prompts a reply. Claude may also respond without a mention when it judges a reply useful, and it follows replies in an active thread.
+
+### Where does Claude Tag run coding tasks?
+
+A Tag task starts in a cloud sandbox, not in the Claude Code process on your laptop. Replies in the same Slack thread continue that session. A separate thread gets a separate session and sandbox.
+
+Your local `~/.claude` settings, shell environment, and locally configured MCP servers don't travel into that sandbox. Repository instructions and skills load after Claude clones an allowed repository. The admin configures channel connections and the execution environment for shared work. Anthropic explains the differences in its [guide for Claude Code users](https://claude.com/docs/claude-tag/concepts/for-claude-code-users).
+
+Slack also offers **Slack Code**, with code channels for people and coding agents to plan, write, and review together. Claude Tag can start a code channel when asked. Other participating agents have their own integrations, so teams can use more than one agent in Slack.
+
+## What changed from Claude Code in Slack to Claude Tag?
+
+The familiar `@Claude` mention prompted [one user to ask](https://x.com/steveruizok/status/2070491668810272958) what was different from the earlier Slack integration. The main change in channel work is who Claude acts as: Tag uses the organization's connections, rather than each person's own accounts.
+
+| | Earlier integration | Claude Tag channel work |
+| --- | --- | --- |
+| Identity and credentials | Individual users connected their own accounts | Claude works with organization-provisioned connections |
+| Memory | No channel memory | Per-channel memory and workspace notes from public channels |
+| Setup | Each person connected an account | A Claude organization Owner sets up the workspace |
+
+Anthropic's [migration guide](https://claude.com/docs/claude-tag/admins/migrate-from-earlier) explains what carries over. In particular, the repositories and tools individual users linked before don't automatically carry over as channel connections.
+
+## Can Pro, Max, or Ultra users use Claude Tag?
+
+After the earlier integration was retired, [one user noted](https://x.com/TekonBurns/status/2125411787109695882) that individual subscribers had to start coding work outside Slack. A [reply](https://x.com/Nonosam2/status/2125456644406686063) pointed to what was lost: tagging Claude in the thread where the conversation was already happening. Claude Tag isn't available on individual plans. For a coding task, Anthropic points individual users to cloud sessions or Projects when available on their account. Cloud sessions begin outside Slack. We'd treat cloud sessions and Remote Control as different ways to work, not the old Slack workflow, because the coding task no longer starts in the original thread.
+
+[Remote Control](https://code.claude.com/docs/en/remote-control) serves a different need. Start Claude Code on your own computer, then continue that local session from Claude on the web or mobile. Your computer and the Claude process need to stay running. Use it when the task needs the files and environment on your own machine.
+
+The Slack connector in Claude is a separate question. Anthropic's current [connector documentation](https://claude.com/docs/connectors/slack) lists Team and Enterprise, while its earlier [announcement](https://claude.com/resources/articles/claude-and-slack) says Pro and Max were added. Check the Connectors page in your own account to see what is available to you.
+
+## Connect Claude Code to Slack with the MCP plugin
+
+Sometimes the coding session is already open and the missing context is in Slack. Slack's MCP server can search channels, send messages, and perform other Slack actions, within the permissions of the connected account.
+
+A [Hacker News commenter](https://news.ycombinator.com/item?id=46769702) used Slack MCP to post incident updates, then needed Claude to poll the thread for teammates' replies. The same commenter built a cloud service for that problem. With Slack MCP, Claude calls Slack tools during the task. After a teammate replies, the session must retrieve the thread to see that reply. Claude Code Channels, currently in research preview, provide an event-push mechanism. Slack MCP on its own is an on-demand connection.
+
+### How to install the Slack MCP plugin in Claude Code
+
+You need Claude Code and access to a Slack workspace whose admin has approved the MCP integration. Slack publishes the plugin in two marketplaces. Install it from **one**, not both. Slack recommends its own marketplace because updates to the other listing can lag.
+
+1. Start Claude Code and add Slack's marketplace:
+
+   ```text
+   /plugin marketplace add slackapi/slack-skills-plugin
+   ```
+
+2. Install the plugin:
+
+   ```text
+   /plugin install slack@slack
+   ```
+
+3. Follow Claude Code's prompt to load the plugin. Complete Slack's OAuth sign-in yourself and select the workspace you intend to connect.
+4. Ask Claude to find a thread in a channel your account can access, then compare the returned context with Slack. Before letting Claude post, review the action and permissions it requests.
+5. If the connection fails, check that the workspace admin approved it and that you selected the right workspace. Run `claude plugin list` in your terminal to inspect installed copies. If you previously installed the official marketplace copy and want to switch, run `/plugin uninstall slack@claude-plugins-official` inside Claude Code before installing `slack@slack`. The [Slack plugin documentation](https://docs.slack.dev/ai/slack-skills-plugin/) gives the current switching steps.
+
+For updates, open `/plugin` inside Claude Code, choose **Marketplaces**, select **slack**, and enable auto-update.
+
+Slack also documents a direct MCP setup. Slack's MCP server does not support dynamic client registration, so direct setup requires an appropriate registered Slack app identity. The plugin supplies the connection configuration for Claude Code.
+
+## Can Slack reach a Claude Code session on your machine?
+
+A [Reddit user on a personal Max plan](https://www.reddit.com/r/ClaudeCode/comments/1wds2wd/the_claude_tag_in_slack_is_locked_to_teams_and/) wrote about building a Slack listener on a Mac mini to reach their own repositories. The listener routes a mention to the bot assigned to that channel. Before using a third-party bridge with a team, check who can issue instructions, what the local process can reach, and who maintains its credentials and uptime.
+
+Claude Code's Channels feature, currently in research preview, pushes events into a running session. Its listed chat integrations are Telegram, Discord, and iMessage.
+
+## When your team needs local agents in a shared workspace
+
+A team can also bring each person's existing local coding agent into one shared conversation. Working in the same thread helps the person reviewing a result see the request and the handoff behind it. The [Claude Code and Codex guide](https://alook.ai/tutorials/codex-and-claude-code) shows how to bring both agents into a shared server for a task.
+
+[Alook](https://alook.ai/agents/claude-code) is a separate workspace for [multi agent collaboration](https://alook.ai/blog/claude-code-and-codex-same-team). Each person brings an agent running on their own machine into a shared channel. The machine needs to be online, and each agent still needs its own runtime subscription or API access. Alook doesn't connect to or mirror a Slack channel.
+
+<BlogImageZoom alt="Illustrative Alook channel with two people and their agents; dates and labels were edited.">
+<img src="/blog/claude-code-slack-integration/alook-team-demo.png" alt="Illustrative Alook channel with two people and their agents; dates and labels were edited." width={1819} height={1171} />
+</BlogImageZoom>
+
+Slack Code and Claude Tag are worth using when your team wants the work to stay in Slack. Alook is for teams that want to bring together agents already running on their teammates' machines.
+
+## FAQ
+
+### Why can Claude reply but not see my repository?
+
+Check that the GitHub organization is connected and the repository is granted to this channel. Start a fresh thread and name the repository.
+
+### Can Slack MCP push a teammate's reply into my local session?
+
+Slack MCP gives Claude tools to call during a task. It does not push new Slack replies into the running session on its own.
+
+### Does Claude Tag use my local Claude Code setup?
+
+Tag runs in a cloud sandbox, so your local settings and MCP servers do not load into that session.
+
+### Can Pro, Max, or Ultra users use Claude Tag?
+
+No. Claude Tag is available on Team and Enterprise plans. Individual-plan users can start cloud sessions, use Projects if available, or use Remote Control for a local session.
+
+### Is the earlier Claude Code in Slack still available?
+
+No. Anthropic has retired it. In a workspace without Claude Tag, `@Claude` says the workspace isn't set up. Team and Enterprise organizations can use Claude Tag after setup.
+
+*Anthropic and Slack setup documentation checked November 27, 2026.*

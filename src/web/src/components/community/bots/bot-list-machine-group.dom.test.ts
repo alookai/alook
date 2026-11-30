@@ -410,6 +410,7 @@ describe("renderBotMachineGroup", () => {
     expect(items[5]!.querySelectorAll("reset-icon")).toHaveLength(1)
     expect(items[8]).toHaveAttribute("data-variant", "destructive")
     for (const item of items) fireEvent.click(item)
+    expect(chatWithBot).toHaveBeenCalledTimes(1)
     expect(chatWithBot).toHaveBeenCalledWith(item)
     expect(openMemberships).toHaveBeenCalledWith(item)
     expect(openWebhooks).toHaveBeenCalledWith(item)
@@ -420,6 +421,35 @@ describe("renderBotMachineGroup", () => {
     expect(setBugReportBot).toHaveBeenCalledWith({ id: "b1", name: "Blake" })
     expect(setBugReportOpen).toHaveBeenCalledWith(true)
     expect(setConfirmDelete).toHaveBeenCalledWith(item)
+  })
+
+  it("opens chat when clicking or activating a bot card without triggering on nested controls", async () => {
+    const chatWithBot = vi.fn()
+    const bringMachineOnline = vi.fn()
+    const setEditingBot = vi.fn()
+    const item = bot()
+    const renderer = render(renderBotMachineGroup(
+      group({ bots: [item] }),
+      controller({ chatWithBot, bringMachineOnline, setEditingBot }),
+    ))
+
+    const card = renderer.getByRole("button", { name: "Chat with Blake" })
+    fireEvent.click(renderer.getByText("Blake"))
+    expect(chatWithBot).toHaveBeenCalledTimes(1)
+    expect(chatWithBot).toHaveBeenCalledWith(item)
+
+    const user = setupUser()
+    card.focus()
+    await user.keyboard("{Enter}")
+    await user.keyboard(" ")
+    expect(chatWithBot).toHaveBeenCalledTimes(3)
+
+    fireEvent.click(renderer.getByRole("button", { name: "Bring online" }))
+    fireEvent.click(renderer.getByRole("button", { name: "Bot actions" }))
+    fireEvent.click(renderer.getByRole("button", { name: "Edit" }))
+    expect(bringMachineOnline).toHaveBeenCalledWith("mac1")
+    expect(setEditingBot).toHaveBeenCalledWith(item)
+    expect(chatWithBot).toHaveBeenCalledTimes(3)
   })
 
   it("uses the global profile for bot status and omits reconnect for unknown machines", () => {

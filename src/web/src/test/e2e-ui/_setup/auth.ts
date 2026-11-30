@@ -79,7 +79,7 @@ export async function loginAndSaveState(
       sameSite: "Lax",
     }])
 
-    await context.clearCookies({ name: /^(?:is_new_signup|is_sign_in)$/ })
+    await context.clearCookies({ name: /^(?:is_new_signup|is_sign_in|is_pending_onboarding)$/ })
     await context.storageState({ path: storageStatePath })
     outcome = { value: { key, email, name, userId: me.userId, storageState: storageStatePath } }
   } catch (error) {

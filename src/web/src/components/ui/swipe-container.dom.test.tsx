@@ -74,7 +74,7 @@ describe("shared Drawer interaction", () => {
         touch(target, "touchStart", 35, 33)
         pointer(target, "pointerup", 35, 33)
         touch(target, "touchEnd", 35, 33)
-        expect(events.map(event => event.type)).toEqual(kind === "page" ? types : [])
+        expect(events.map(event => event.type)).toEqual(types)
         expect(events.every(event => !event.defaultPrevented)).toBe(true)
         expect(screen.getByTestId("swipe-popup")).toHaveAttribute("data-open")
         expect(screen.getByTestId("swipe-popup")).not.toHaveAttribute("data-swiping")
@@ -82,6 +82,81 @@ describe("shared Drawer interaction", () => {
       expect(changed).not.toHaveBeenCalled()
     } finally {
       for (const type of types) window.removeEventListener(type, observed)
+    }
+  })
+
+  it("isolates a portaled overlay from an ancestor page swipe while keeping document drag listeners working", async () => {
+    const pageChanged = vi.fn()
+    const overlayChanged = vi.fn()
+    const docTypes = ["pointermove", "pointerup", "touchmove", "touchend"] as const
+    const observedDoc: string[] = []
+    const onDocEvent = (event: Event) => { observedDoc.push(event.type) }
+    for (const type of docTypes) document.addEventListener(type, onDocEvent)
+
+    render(
+      <SwipeRoot kind="page" open onOpenChange={pageChanged}>
+        <SwipePortal>
+          <SwipeViewport data-testid="page-viewport">
+            <SwipePopup data-testid="page-popup">
+              <SwipeTitle>Page</SwipeTitle>
+              <SwipeRoot kind="overlay" open onOpenChange={overlayChanged}>
+                <SwipePortal>
+                  <SwipeViewport data-testid="overlay-viewport">
+                    <SwipePopup data-testid="overlay-popup">
+                      <SwipeTitle>Overlay</SwipeTitle>
+                      <div data-testid="overlay-drag-area">Overlay body</div>
+                      <div data-base-ui-swipe-ignore="" data-testid="overlay-control">Control</div>
+                    </SwipePopup>
+                  </SwipeViewport>
+                </SwipePortal>
+              </SwipeRoot>
+            </SwipePopup>
+          </SwipeViewport>
+        </SwipePortal>
+      </SwipeRoot>,
+    )
+
+    const pagePopup = screen.getByTestId("page-popup")
+    const overlayPopup = screen.getByTestId("overlay-popup")
+    const overlayControl = screen.getByTestId("overlay-control")
+    const overlayArea = screen.getByTestId("overlay-drag-area")
+    const restorePage = mockElementGeometry(pagePopup, { width: 390, height: 600, offsetWidth: 390, offsetHeight: 600, clientWidth: 390, clientHeight: 600 })
+    const restoreOverlay = mockElementGeometry(overlayPopup, { width: 390, height: 600, offsetWidth: 390, offsetHeight: 600, clientWidth: 390, clientHeight: 600 })
+
+    try {
+      Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => overlayControl })
+      pointer(overlayControl, "pointerdown", 40, 100)
+      const moveEvent = new Event("pointermove", { bubbles: true, cancelable: true })
+      Object.defineProperties(moveEvent, {
+        pointerType: { value: "touch" }, pointerId: { value: 1 }, isPrimary: { value: true },
+        clientX: { value: 240 }, clientY: { value: 100 }, button: { value: 0 }, buttons: { value: 1 },
+      })
+      fireEvent(overlayControl, moveEvent)
+      pointer(overlayControl, "pointerup", 240, 100)
+      touch(overlayControl, "touchStart", 40, 100)
+      touch(overlayControl, "touchMove", 240, 100)
+      touch(overlayControl, "touchEnd", 240, 100)
+
+      expect(observedDoc).toEqual(["pointermove", "pointerup", "touchmove", "touchend"])
+      expect(overlayPopup).not.toHaveAttribute("data-swiping")
+      expect(pagePopup).not.toHaveAttribute("data-swiping")
+      expect(overlayChanged).not.toHaveBeenCalled()
+      expect(pageChanged).not.toHaveBeenCalled()
+
+      Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => overlayArea })
+      touch(overlayArea, "touchStart", 40, 100)
+      touch(overlayArea, "touchMove", 160, 100)
+      touch(overlayArea, "touchMove", 360, 100)
+      touch(overlayArea, "touchEnd", 360, 100)
+
+      await waitFor(() => expect(overlayChanged).toHaveBeenCalledOnce())
+      expect(overlayChanged.mock.calls[0]?.[0]).toBe(false)
+      expect(pagePopup).not.toHaveAttribute("data-swiping")
+      expect(pageChanged).not.toHaveBeenCalled()
+    } finally {
+      restoreOverlay()
+      restorePage()
+      for (const type of docTypes) document.removeEventListener(type, onDocEvent)
     }
   })
 

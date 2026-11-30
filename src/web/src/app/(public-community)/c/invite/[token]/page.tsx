@@ -13,5 +13,5 @@ export default async function InvitePage({
   params: Promise<{ token: string }>
 }) {
   const { token } = await params
-  return <><SignupTracker /><InviteAcceptClient token={token} /></>
+  return <><SignupTracker deferOnboarding /><InviteAcceptClient token={token} /></>
 }

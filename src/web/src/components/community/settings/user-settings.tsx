@@ -10,7 +10,8 @@ import { toastApiError } from "@/lib/api/client"
 import { User, LogOut, Palette, Database, Camera, Shield, CreditCard, FileText, KeyRound } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { AutoResizeTextarea } from "@/components/ui/auto-resize-textarea"
-import { ConfirmDialog } from "@/components/ui/confirm-dialog"
+import { ConfirmDialog, UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
+import { useSyncUnsavedDirty, useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import { PrivacyPolicyContent } from "@/components/privacy/privacy-policy-content"
 import { TermsContent } from "@/components/terms/terms-content"
 import {
@@ -141,11 +142,12 @@ export function AdvancedSettings() {
   )
 }
 
-export function UserSettings({ titleId, initialTab = "profile", billingReturn = null, onClose, userId, userName, userEmail, aboutMe, avatar, statusEmoji, statusText, onSave, onLogout, onAccountDeleted, onUploadAvatar }: {
+export function UserSettings({ titleId, initialTab = "profile", billingReturn = null, onClose, onDirtyChange, userId, userName, userEmail, aboutMe, avatar, statusEmoji, statusText, onSave, onLogout, onAccountDeleted, onUploadAvatar }: {
   titleId?: string
   initialTab?: UserSettingsTab
   billingReturn?: BillingReturn
   onClose: () => void
+  onDirtyChange?: (dirty: boolean) => void
   userId: string | null
   userName: string
   userEmail: string
@@ -176,6 +178,13 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
     value !== baseline.aboutMe ||
     status.emoji !== baseline.emoji ||
     status.text !== baseline.text
+  const hasUnsavedChanges = dirty && !deletionOpen
+  useSyncUnsavedDirty(hasUnsavedChanges, onDirtyChange)
+  const standaloneCloseGuard = useUnsavedCloseGuard({
+    dirty: hasUnsavedChanges,
+    disabled: Boolean(onDirtyChange),
+    onClose,
+  })
 
   const view = useCommunityViewSource(JSON.stringify(["user-settings", userId]))
   const save = useMutation({
@@ -205,15 +214,16 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
   }
 
   return (
-    <SettingsShell
-      titleId={titleId}
-      value={tab}
-      onValueChange={setTab}
-      label="User Settings"
-      title={tab === "automation" ? "Automation" : tab === "billing" ? "Subscription & billing" : deletionOpen ? "Delete account" : tab === "appearance" ? "Appearance" : tab === "advanced" ? "Advanced" : tab === "privacy" ? "Privacy Policy" : tab === "terms" ? "Terms of Service" : "My Profile"}
-      tabs={USER_SETTINGS_TABS}
-      onClose={onClose}
-      disabled={deletionOpen}
+    <>
+      <SettingsShell
+        titleId={titleId}
+        value={tab}
+        onValueChange={setTab}
+        label="User Settings"
+        title={tab === "automation" ? "Automation" : tab === "billing" ? "Subscription & billing" : deletionOpen ? "Delete account" : tab === "appearance" ? "Appearance" : tab === "advanced" ? "Advanced" : tab === "privacy" ? "Privacy Policy" : tab === "terms" ? "Terms of Service" : "My Profile"}
+        tabs={USER_SETTINGS_TABS}
+        onClose={onDirtyChange ? onClose : () => standaloneCloseGuard.requestClose()}
+        disabled={deletionOpen}
       navFooter={
         <Button variant="ghost" className={SETTINGS_LOGOUT_CLASS} size="sm" onClick={onLogout} aria-label="Log out" disabled={deletionOpen}>
           <LogOut className="size-4" /> <span className="sr-only sm:not-sr-only">Log Out</span>
@@ -322,5 +332,13 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
         </>
       )}
     </SettingsShell>
+      {!onDirtyChange && (hasUnsavedChanges || standaloneCloseGuard.confirmOpen) ? (
+        <UnsavedChangesDialog
+          open={standaloneCloseGuard.confirmOpen}
+          onKeepEditing={standaloneCloseGuard.cancelDiscard}
+          onDiscard={standaloneCloseGuard.confirmDiscard}
+        />
+      ) : null}
+    </>
   )
 }

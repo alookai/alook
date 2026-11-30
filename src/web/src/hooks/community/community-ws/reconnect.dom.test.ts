@@ -924,4 +924,33 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     }
     queryClient.clear()
   })
+
+  it("starts visible list policies immediately without waiting for background jitter", async () => {
+    vi.useFakeTimers()
+    const { reconcileCommunityWsReconnect } = await import("./reconnect")
+    const started: string[] = []
+    const originalInvalidate = capturedQueryClient.invalidateQueries.bind(capturedQueryClient)
+    vi.spyOn(capturedQueryClient, "invalidateQueries").mockImplementation((filters, options) => {
+      if (filters.queryKey) started.push(JSON.stringify(filters.queryKey))
+      return originalInvalidate(filters, options)
+    })
+
+    const work = reconcileCommunityWsReconnect(capturedQueryClient, 1_000, { jitterMs: 500 })
+    await flushMicrotasks()
+
+    expect(started).toContain(JSON.stringify(communityKeys.dms()))
+    expect(started).toContain(JSON.stringify(communityKeys.inboxMarked()))
+    expect(started).toContain(JSON.stringify(communityKeys.servers()))
+    expect(started).not.toContain(JSON.stringify(communityKeys.friends()))
+    expect(started).not.toContain(JSON.stringify(communityKeys.machines()))
+    expect(started).not.toContain(JSON.stringify(communityKeys.schedule()))
+
+    await vi.advanceTimersByTimeAsync(500)
+    await work
+
+    expect(started).toContain(JSON.stringify(communityKeys.friends()))
+    expect(started).toContain(JSON.stringify(communityKeys.machines()))
+    expect(started).toContain(JSON.stringify(communityKeys.schedule()))
+    vi.useRealTimers()
+  })
 })

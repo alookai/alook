@@ -2600,6 +2600,26 @@
     ],
     "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
   },
+  "src/web/src/components/community/messages/share-card.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-message-tools--share-card",
+        "region": "Live ShareCard mounted inside MessageShareDialog; clipboard/save outcome is not implied"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/messages/share-sticker-frame.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-message-tools--share-card",
+        "region": "Adaptive die-cut SVG sticker frame mounted inside ShareCard; clipboard/save outcome is not implied"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/components/community/messages/standalone-message-menu-shell.tsx": {
     "kind": "composition",
     "examples": [
@@ -5930,5 +5950,15 @@
     "kind": "environment",
     "examples": [],
     "reason": "Community route host wiring /c/me/schedule to live read query hooks, bot-chat starter, and router; its full UI renders in ScheduleWorkspace stories."
+  },
+  "src/web/blog/src/components/blog-image-zoom.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "blog-image-zoom--default",
+        "region": "Image trigger and native enlarged-image dialog"
+      }
+    ],
+    "reason": "The story mounts the zoom component with an image; runtime interaction and focus still require browser checks."
   }
 }
