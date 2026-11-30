@@ -40,9 +40,8 @@ patch("packages/host-cloudflare/src/site.ts", (text) => {
   text = replaceOnce(text, "import { startCloudflarePlugins, type PluginModules }", "import { alookPluginFetch, startCloudflarePlugins, type PluginModules }");
   return replaceOnce(text, "vars: stringVars(env),\n        modules:", "vars: stringVars(env),\n        fetch: alookPluginFetch(env),\n        modules:");
 });
-patch("packages/host-cloudflare/src/worker.ts", (text) => {
+function patchWorkerBase(text) {
   text = `import { deliverPageRequest } from ${JSON.stringify(resolve(here, "src/comments.mjs"))};\n${text}`;
-  text = replaceOnce(text, "    this.#host = host;", "    host.host.typeApi.wake = (id, body) => deliverPageRequest(env, id, body);\n    host.host.mayAskAgent = (_id, viewer) => viewer.role === 'editor';\n    host.host.dataRefresh = async (id, viewer, request) => { await deliverPageRequest(env, id, { requests: [{ id: crypto.randomUUID(), text: 'Refresh live data' + (request.queries ? ': ' + JSON.stringify(request.queries) : ''), from: { userId: viewer.id, sourceMessageId: viewer.sourceMessageId, name: viewer.name, role: viewer.role } }] }); return { online: false }; };\n    this.#host = host;");
   text = replaceOnce(text, "import { startCloudflarePlugins }", "import { alookPluginFetch, startCloudflarePlugins }");
   text = replaceOnce(text, "const ROOM_IMPORT_MAX_BYTES = 256 * 1024 * 1024;", "const ROOM_IMPORT_MAX_BYTES = 32 * 1024 * 1024;");
   text = replaceOnce(text, "const ROOM_IMPORT_MAX_FILES = 20_000;", "const ROOM_IMPORT_MAX_FILES = 2000;");
@@ -64,7 +63,13 @@ patch("packages/host-cloudflare/src/worker.ts", (text) => {
   text = replaceOnce(text, "      return handleRoomCall(this.#room, {", "      const response = await handleRoomCall(this.#room, {");
   text = replaceOnce(text, "      }, request);\n    }\n    return this.#room.fetch(request);", "      }, request);\n      this.#alookWatchAccess(alookId);\n      return response;\n    }\n    const response = await this.#room.fetch(request);\n    this.#alookWatchAccess(alookId);\n    return response;");
   return text;
-});
+}
+function patchWorkerPrevious(text) {
+  return patchWorkerBase(replaceOnce(text, "    this.#host = host;", "    host.host.typeApi.wake = (id, body) => deliverPageRequest(env, id, body);\n    host.host.mayAskAgent = (_id, viewer) => viewer.role === 'editor';\n    host.host.dataRefresh = async (id, viewer, request) => { await deliverPageRequest(env, id, { requests: [{ id: crypto.randomUUID(), text: 'Refresh live data' + (request.queries ? ': ' + JSON.stringify(request.queries) : ''), from: { userId: viewer.id, sourceMessageId: viewer.sourceMessageId, name: viewer.name, role: viewer.role } }] }); return { online: false }; };\n    this.#host = host;"));
+}
+patch("packages/host-cloudflare/src/worker.ts", (text) =>
+  patchWorkerBase(replaceOnce(text, "    this.#host = host;", "    host.host.typeApi.wake = (id, body) => deliverPageRequest(env, id, body);\n    host.host.typeApi.presence = async () => ({ presence: 'online', canSend: true, canSendSession: true, busy: false, agentName: 'Agent' });\n    host.host.mayAskAgent = (_id, viewer) => viewer.role === 'editor';\n    host.host.dataRefresh = async (id, viewer, request) => { await deliverPageRequest(env, id, { requests: [{ id: crypto.randomUUID(), text: 'Refresh live data' + (request.queries ? ': ' + JSON.stringify(request.queries) : ''), from: { userId: viewer.id, sourceMessageId: viewer.sourceMessageId, name: viewer.name, role: viewer.role } }] }); return { online: false }; };\n    this.#host = host;")),
+patchWorkerPrevious);
 
 patch("packages/host-cloudflare/src/room.ts", text => {
   const signature = "  async importArtifact(bytes: Uint8Array, options: { id: string; limits?: ImportLimits }): Promise<{ type: string; title: string }> {";
@@ -248,7 +253,8 @@ patch("packages/host/src/core/authz/access.ts", text => {
     }
   }`);
 });
-patch("packages/host/src/core/app/views.ts", text => replaceOnce(text,
+function patchViewsPrevious(text) {
+  return replaceOnce(text,
 `export async function shellBoot(ctx: AppCtx, artifact: ArtifactRow, principal: Principal, role: ArtifactRole): Promise<ShellBoot> {
   const page = await ctx.pageFor(artifact, principal, role);
   const owner = await ctx.catalog.getUser(artifact.ownerUser);
@@ -300,7 +306,289 @@ patch("packages/host/src/core/app/views.ts", text => replaceOnce(text,
     version: ctx.version,
     cloud: { ...cloudAccount(ctx, principal, shellPath(artifact.id)), role, settings: { ...artifact.settings }, agent },
   };
-}`));
+}`);
+}
+patch("packages/host/src/core/app/views.ts", (text) => {
+  text = replaceOnce(text,
+`export async function artifactViewFor(ctx: AppCtx, row: ArtifactRow, role: ArtifactRole, person: UserPrincipal | null): Promise<ArtifactView> {
+  const pinned = person ? (await ctx.catalog.pinnedBy(person.id)).has(row.id) : false;
+  return artifactView(ctx, row, role, { pinned, shared: await isShared(ctx, row) });
+}`,
+`export async function artifactViewFor(ctx: AppCtx, row: ArtifactRow, role: ArtifactRole, _person: UserPrincipal | null): Promise<ArtifactView> {
+  return artifactView(ctx, row, role, { pinned: false, shared: false });
+}`);
+  text = replaceOnce(text,
+`export async function cloudAgent(ctx: AppCtx, userId: string): Promise<CloudAgentView> {
+  const [tokens, online] = await Promise.all([ctx.catalog.listAgentTokens(userId), Promise.resolve(ctx.linkOnline?.(userId) ?? false).catch(() => false)]);
+  const live = tokens.filter((t) => t.revokedAt === null);
+  const latest = (list: typeof live) => [...list].sort((a, b) => (b.usedAt ?? b.createdAt).localeCompare(a.usedAt ?? a.createdAt))[0];
+  const computer = latest(live.filter((t) => t.harness !== MCP_HARNESS));
+  if (online) return { state: 'online', name: computer?.label || DEFAULT_AGENT_NAME };
+  const since = ctx.now().getTime() - MCP_PRESENT_MS;
+  const mcp = latest(live.filter((t) => t.harness === MCP_HARNESS && t.usedAt !== null && Date.parse(t.usedAt) >= since));
+  if (mcp) return { state: 'mcp', name: mcp.label || DEFAULT_AGENT_NAME };
+  if (computer) return { state: 'offline', name: computer.label || DEFAULT_AGENT_NAME };
+  return { state: 'none', name: DEFAULT_AGENT_NAME };
+}`,
+`export async function cloudAgent(_ctx: AppCtx, _userId: string): Promise<CloudAgentView> {
+  return { state: 'none', name: DEFAULT_AGENT_NAME };
+}`);
+  text = replaceOnce(text,
+`async function agentNameOf(ctx: AppCtx, userId: string): Promise<string> {
+  const tokens = (await ctx.catalog.listAgentTokens(userId)).filter((t) => t.revokedAt === null);
+  tokens.sort((a, b) => (b.usedAt ?? b.createdAt).localeCompare(a.usedAt ?? a.createdAt));
+  return tokens[0]?.label || DEFAULT_AGENT_NAME;
+}`,
+`async function agentNameOf(_ctx: AppCtx, _userId: string): Promise<string> {
+  return DEFAULT_AGENT_NAME;
+}`);
+  return replaceOnce(text,
+`export async function shellBoot(ctx: AppCtx, artifact: ArtifactRow, principal: Principal, role: ArtifactRole): Promise<ShellBoot> {
+  const page = await ctx.pageFor(artifact, principal, role);
+  const owner = await ctx.catalog.getUser(artifact.ownerUser);
+  const type = ctx.typeInfo(artifact.type);
+  return {
+    id: artifact.id,
+    url: artifactUrl(ctx, artifact.id),
+    title: artifact.title,
+    type: artifact.type,
+    typeTitle: type?.title ?? artifact.type,
+    root: '',
+    page: page.url,
+    pageUrl: page.pageUrl,
+    pageKind: 'server',
+    problem: type ? null : \`The \${artifact.type} type is not installed on this host.\`,
+    empty: false,
+    prompt: null,
+    owner: null,
+    agentName: await agentNameOf(ctx, artifact.ownerUser),
+    userName: owner?.name ?? 'Owner',
+    version: ctx.version,
+    cloud: { ...cloudAccount(ctx, principal, shellPath(artifact.id)), role, settings: { ...artifact.settings }, agent: await cloudAgent(ctx, artifact.ownerUser) },
+  };
+}`,
+`export async function shellBoot(ctx: AppCtx, artifact: ArtifactRow, principal: Principal, role: ArtifactRole): Promise<ShellBoot> {
+  const [page, owner] = await Promise.all([
+    ctx.pageFor(artifact, principal, role),
+    ctx.catalog.getUser(artifact.ownerUser),
+  ]);
+  const type = ctx.typeInfo(artifact.type);
+  return {
+    id: artifact.id,
+    url: artifactUrl(ctx, artifact.id),
+    title: artifact.title,
+    type: artifact.type,
+    typeTitle: type?.title ?? artifact.type,
+    root: '',
+    page: page.url,
+    pageUrl: page.pageUrl,
+    pageKind: 'server',
+    problem: type ? null : \`The \${artifact.type} type is not installed on this host.\`,
+    empty: false,
+    prompt: null,
+    owner: null,
+    agentName: DEFAULT_AGENT_NAME,
+    userName: owner?.name ?? 'Owner',
+    version: ctx.version,
+    cloud: { ...cloudAccount(ctx, principal, shellPath(artifact.id)), role, settings: { ...artifact.settings }, agent: { state: 'none', name: DEFAULT_AGENT_NAME } },
+  };
+}`);
+}, patchViewsPrevious);
+patch("packages/shell/src/shell/App.tsx", (text) => {
+  text = replaceOnce(text,
+    "if (params.get('chat') === '1' || params.get('ask') === '1') store.setAskOpen(true);",
+    "if (!isCloud(store.boot) && (params.get('chat') === '1' || params.get('ask') === '1')) store.setAskOpen(true);");
+  text = replaceOnce(text,
+    "if (!useShell.getState().barHidden) store.openShare(panel, { wait: true });",
+    "if (!useShell.getState().barHidden && (!isCloud(store.boot) || panel === 'export')) store.openShare(panel, { wait: true });");
+  text = replaceOnce(text,
+    "if (store.boot?.typeServer) return stopBridge;",
+    "if (store.boot?.typeServer || isCloud(store.boot)) return stopBridge;");
+  return replaceOnce(text,
+    "{askOpen && !barHidden ? <AskPane /> : null}",
+    "{askOpen && !barHidden && !isCloud(useShell.getState().boot) ? <AskPane /> : null}");
+});
+patch("packages/shell/src/shell/components/TopBar.tsx", (text) => {
+  text = replaceOnce(text,
+    "{cloud?.site?.brand ? (",
+    "{false && cloud?.site?.brand ? (");
+  return replaceOnce(text,
+    "        {askable ? <AskButton /> : null}\n        {cloud ? <Account cloud={cloud} /> : null}",
+    "        {!cloud && askable ? <AskButton /> : null}");
+});
+patch("packages/shell/src/shell/components/SharePanel.tsx", (text) => {
+  text = replaceOnce(text,
+    "    if (standalone && !standalone.sharePath) return;",
+    "    if (boot.cloud || (standalone && !standalone.sharePath)) return;");
+  text = replaceOnce(text,
+    "    if (next) return store.openShare('share');",
+    "    if (next) return store.openShare(boot.cloud ? 'export' : 'share');");
+  text = replaceOnce(text,
+    "  return (\n    <BasePopover.Root open={open} onOpenChange={onOpenChange}>",
+    "  if (boot.cloud && !exportTab) return null;\n  return (\n    <BasePopover.Root open={open} onOpenChange={onOpenChange}>");
+  text = replaceOnce(text,
+`            title={[t('share'), shared ? t(view?.cloud ? 'sharedWithOthers' : 'sharedOnNetwork') : '', webUrl ? t('pubCloudAt', { url: webUrl }) : ''].filter(Boolean).join(' · ')}
+            aria-label={t('share')}
+            className="gap-1.5 px-2 font-normal data-[popup-open]:bg-hover"
+            icon={<Share2 className="size-4" />}
+          >
+            <span className={boot.type === 'docs' ? undefined : 'max-sm:hidden'}>{t('share')}</span>
+            {shared ? <span aria-hidden data-share-dot="" className="size-1.5 shrink-0 rounded-full bg-success max-sm:absolute max-sm:right-1 max-sm:top-1" /> : null}`,
+`            title={boot.cloud ? t('export') : [t('share'), shared ? t(view?.cloud ? 'sharedWithOthers' : 'sharedOnNetwork') : '', webUrl ? t('pubCloudAt', { url: webUrl }) : ''].filter(Boolean).join(' · ')}
+            aria-label={boot.cloud ? t('export') : t('share')}
+            className="gap-1.5 px-2 font-normal data-[popup-open]:bg-hover"
+            icon={boot.cloud ? <Download className="size-4" /> : <Share2 className="size-4" />}
+          >
+            <span className={boot.type === 'docs' ? undefined : 'max-sm:hidden'}>{boot.cloud ? t('export') : t('share')}</span>
+            {!boot.cloud && shared ? <span aria-hidden data-share-dot="" className="size-1.5 shrink-0 rounded-full bg-success max-sm:absolute max-sm:right-1 max-sm:top-1" /> : null}`);
+  text = replaceOnce(text,
+    "            aria-label={t('shareTitle')}",
+    "            aria-label={boot.cloud ? t('export') : t('shareTitle')}");
+  text = replaceOnce(text,
+    "                  <h2 className=\"m-0 min-w-0 flex-1 truncate text-[17px] font-semibold tracking-[-0.01em]\">{title || t('shareTitle')}</h2>",
+    "                  <h2 className=\"m-0 min-w-0 flex-1 truncate text-[17px] font-semibold tracking-[-0.01em]\">{boot.cloud ? t('export') : title || t('shareTitle')}</h2>");
+  text = replaceOnce(text,
+    "                {exportTab ? (",
+    "                {!boot.cloud && exportTab ? (");
+  return replaceOnce(text,
+    "                {tab === 'export' && exportTab ? <ExportTab /> : <ShareTab />}",
+    "                {boot.cloud ? <ExportRows /> : tab === 'export' && exportTab ? <ExportTab /> : <ShareTab />}");
+});
+patch("packages/shell/src/shell/components/TitleMenu.tsx", (text) => {
+  text = replaceOnce(text,
+    "  const canRename = mayEdit(role);\n  const canPin = local || !!cloudInfo?.user;",
+    "  const canRename = local && mayEdit(role);\n  const canPin = local;");
+  text = replaceOnce(text,
+    "    if (next) {",
+    "    if (next && !cloud) {");
+  text = replaceOnce(text,
+`        <MenuLabel>
+          <span className="flex items-center gap-2">
+            <Clock className="size-3.5" />
+            {t('updated', { when: ago(updatedAt) || t('never') })}
+          </span>
+        </MenuLabel>
+        <MenuSeparator />
+        <MenuItem icon={<Share className="size-3.5" />} onSelect={() => store.openShare('share')}>
+          {t('share')}
+        </MenuItem>`,
+`        {!cloud ? (
+          <>
+            <MenuLabel>
+              <span className="flex items-center gap-2">
+                <Clock className="size-3.5" />
+                {t('updated', { when: ago(updatedAt) || t('never') })}
+              </span>
+            </MenuLabel>
+            <MenuSeparator />
+            <MenuItem icon={<Share className="size-3.5" />} onSelect={() => store.openShare('share')}>
+              {t('share')}
+            </MenuItem>
+          </>
+        ) : null}`);
+  return replaceOnce(text,
+`        {hasPage ? (
+          <MenuItem
+            icon={<ExternalLink className="size-3.5" />}
+            onSelect={() => openExternal(boot.pageUrl || new URL(boot.page!, location.href).href)}
+          >
+            {t('openInNewTab')}
+          </MenuItem>
+        ) : null}
+        <MenuItem icon={<Link className="size-3.5" />} onSelect={() => void copyGivenLink()}>
+          {t('copyLink')}
+        </MenuItem>`,
+`        {!cloud && hasPage ? (
+          <MenuItem
+            icon={<ExternalLink className="size-3.5" />}
+            onSelect={() => openExternal(boot.pageUrl || new URL(boot.page!, location.href).href)}
+          >
+            {t('openInNewTab')}
+          </MenuItem>
+        ) : null}
+        {!cloud ? (
+          <MenuItem icon={<Link className="size-3.5" />} onSelect={() => void copyGivenLink()}>
+            {t('copyLink')}
+          </MenuItem>
+        ) : null}`);
+});
+patch("packages/docs-editor/src/topbar/ExportMenu.tsx", (text) => replaceOnce(text,
+`      <ChromeSubmenu label={FILE_LABEL.pdf}>
+        <Item choice={{ format: 'pdf', scope, paper: 'letter' }} label={paper === 'letter' ? 'Letter (default)' : 'Letter'} description="8.5 × 11 in" />
+        <Item choice={{ format: 'pdf', scope, paper: 'a4' }} label={paper === 'a4' ? 'A4 (default)' : 'A4'} description="210 × 297 mm" />
+      </ChromeSubmenu>`,
+`      {maybeSession()?.downloads?.browser ? null : (
+        <ChromeSubmenu label={FILE_LABEL.pdf}>
+          <Item choice={{ format: 'pdf', scope, paper: 'letter' }} label={paper === 'letter' ? 'Letter (default)' : 'Letter'} description="8.5 × 11 in" />
+          <Item choice={{ format: 'pdf', scope, paper: 'a4' }} label={paper === 'a4' ? 'A4 (default)' : 'A4'} description="210 × 297 mm" />
+        </ChromeSubmenu>
+      )}`));
+patch("packages/docs-editor/src/app/shell.ts", (text) => replaceOnce(text,
+  "  return Object.entries(labels).map(([format, label]) => ({",
+  "  return Object.entries(labels).filter(([format]) => !(format === 'pdf' && maybeSession()?.downloads?.browser)).map(([format, label]) => ({"));
+patch("packages/data-editor/src/data/fixes.ts", (text) => replaceOnce(text,
+  "    text: `${problem}, so this dashboard’s queries can’t load. Tell me what to add or fix for it in my connectors.json (~/.agents/open-artifact/connectors.json unless configured elsewhere); I’ll add the server and its credentials myself.`,",
+  "    text: `${problem}, so this dashboard’s live queries aren’t available here. Please refresh or update this dashboard’s dataset snapshot directly in Alook.`,"));
+patch("packages/data-editor/src/data/live-snapshot.ts", (text) => {
+  text = replaceOnce(text,
+`  if (zh) return \`数据截至 \${time}，来自\${status.owner ? \` \${status.owner} 的\` : '所有者的'}电脑\`;
+  return \`Data as of \${time}, from \${status.owner ? \`\${status.owner}’s\` : 'the owner’s'} computer\`;`,
+`  if (zh) return \`数据截至 \${time}\`;
+  return \`Data as of \${time}\`;`);
+  return replaceOnce(text,
+`export function snapshotWords(owner: string, zh = chinese()): { label: string; tip: string; sending: string; waiting: string; offline: string } {
+  const who = owner || (zh ? '所有者' : 'the owner');
+  return zh
+    ? {
+        label: '刷新',
+        tip: \`请 \${who} 的电脑重新运行实时查询。\`,
+        sending: '正在请求刷新…',
+        waiting: \`正在 \${who} 的电脑上刷新…\`,
+        offline: \`\${who} 的电脑现在不在线：刷新请求会等它上线后执行。\`,
+      }
+    : {
+        label: 'Refresh',
+        tip: \`Ask \${owner ? \`\${owner}’s\` : 'the owner’s'} computer to run the live queries again.\`,
+        sending: 'Asking for a refresh…',
+        waiting: \`Refreshing on \${owner ? \`\${owner}’s\` : 'the owner’s'} computer…\`,
+        offline: \`\${owner ? \`\${owner}’s\` : 'The owner’s'} computer isn’t online: the refresh waits until it is.\`,
+      };
+}`,
+`export function snapshotWords(_owner: string, zh = chinese()): { label: string; tip: string; sending: string; waiting: string; offline: string } {
+  return zh
+    ? {
+        label: '刷新',
+        tip: '在原对话中通知机器人刷新数据。',
+        sending: '正在请求刷新…',
+        waiting: '已发送刷新请求，等待机器人更新…',
+        offline: '刷新请求已发送到原对话，等待机器人更新数据。',
+      }
+    : {
+        label: 'Refresh',
+        tip: 'Ask the bot in the original conversation to refresh this dashboard.',
+        sending: 'Requesting refresh…',
+        waiting: 'Refresh requested; waiting for the bot to update…',
+        offline: 'Refresh request sent to the conversation; waiting for the bot to update.',
+      };
+}`);
+});
+patch("packages/data-editor/src/app/Toolbar.tsx", (text) => replaceOnce(text,
+  "  const failure = current.viewer.role === 'owner' ? snapshotFailure(status) : null;",
+  "  const failure = current.viewer.role === 'owner' || current.viewer.role === 'editor' ? snapshotFailure(status) : null;"));
+patch("packages/design-editor/src/components/BoardErrors.tsx", (text) => {
+  text = replaceOnce(text,
+    "  return !readOnly && Boolean(session().agent) && session().viewer.role === 'owner';",
+    "  return !readOnly && Boolean(session().agent) && (session().viewer.role === 'owner' || session().viewer.role === 'editor');");
+  return replaceOnce(text,
+    "  const guest = session().viewer.role !== 'owner';",
+    "  const guest = session().viewer.role !== 'owner' && session().viewer.role !== 'editor';");
+});
+patch("packages/design-editor/src/App.tsx", (text) => replaceOnce(text,
+  "{!readOnly && session().agent && session().viewer.role === 'owner' ? <button className=\"ml-2 underline\" onClick={() => void askAgentToFixIndex(canvasError)}>Ask agent to fix</button> : null}",
+  "{!readOnly && session().agent && (session().viewer.role === 'owner' || session().viewer.role === 'editor') ? <button className=\"ml-2 underline\" onClick={() => void askAgentToFixIndex(canvasError)}>Ask agent to fix</button> : null}"));
+patch("packages/design-editor/src/services/comments.ts", (text) => replaceOnce(text,
+  "  canSendToAgent: () => session().viewer.role === 'owner' && Boolean(session().agent),",
+  "  canSendToAgent: () => (session().viewer.role === 'owner' || session().viewer.role === 'editor') && Boolean(session().agent),"));
 patch("packages/shell/src/lib/api.ts", text => replaceOnce(text,
   "    let response: Response;",
   "    const source = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('sourceMessageId');\n    if (source) { const headers = new Headers(init.headers); headers.set('x-alook-source-message', source); init.headers = headers; }\n    let response: Response;"));

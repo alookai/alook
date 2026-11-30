@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { alookUserId } from "./plugin.mjs";
+import { filterAlookActions, validateAlookActionCall } from "./actions.mjs";
 import { allowContentEmbedding, allowShellEmbedding, embedOrigins, handlePageHostRequest, pageSessionCookie, adaptSessionResponse } from "./host.mjs";
 
 const id = "art_1234567890abcdef";
@@ -274,4 +275,110 @@ test("whole-resource deletion requires the creator and retains a failed destruct
   assert.equal(f.artifacts.has(id), false);
   assert.ok(f.calls.some(([kind, targetId]) => kind === "invalidate" && targetId === id));
   assert.equal((await f.run(req("creator"))).status, 200);
+});
+
+test("filterAlookActions strips cloud-unsupported actions and arguments without mutating upstream schemas", () => {
+  const serverActions = [
+    { name: "check", title: "Check", effect: "read", schema: { type: "object", properties: {} } },
+    { name: "upload", title: "Upload", effect: "write", schema: { type: "object", properties: { file: { type: "string" } }, required: ["file"] } },
+    { name: "context", title: "Context", effect: "read", schema: { type: "object", properties: {} } },
+    { name: "asking", title: "Asking", effect: "read", schema: { type: "object", properties: {} } },
+    { name: "snapshot", title: "Snapshot", effect: "read", schema: { type: "object", properties: {} } },
+  ];
+  const docsExport = {
+    name: "export",
+    title: "The doc as markdown, Word, PDF or a page to print",
+    effect: "read",
+    schema: {
+      type: "object",
+      properties: {
+        format: { type: "string", enum: ["markdown", "docx", "pdf", "html"] },
+        tab: { type: "string" },
+        paper: { type: "string", enum: ["a4", "letter"] },
+        out: { type: "string" },
+      },
+    },
+  };
+  const docsActions = [
+    ...serverActions,
+    { name: "duplicate", title: "Duplicate", effect: "write", schema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } },
+    { name: "read", title: "Read", effect: "read", schema: { type: "object", properties: {} } },
+    docsExport,
+    { name: "import", title: "Import", effect: "write", schema: { type: "object", properties: { file: { type: "string" } }, required: ["file"] } },
+  ];
+
+  const filteredDocs = filterAlookActions("docs", docsActions);
+  assert.deepEqual(filteredDocs.map(a => a.name), ["check", "read", "export"]);
+  const filteredDocsExport = filteredDocs.find(a => a.name === "export");
+  assert.deepEqual(filteredDocsExport.schema.properties.format.enum, ["markdown", "docx", "html"]);
+  assert.equal("out" in filteredDocsExport.schema.properties, false);
+  assert.deepEqual(docsExport.schema.properties.format.enum, ["markdown", "docx", "pdf", "html"]);
+  assert.equal("out" in docsExport.schema.properties, true);
+
+  const sheetsActions = [
+    ...serverActions,
+    { name: "read", title: "Read", effect: "read", schema: { type: "object", properties: {} } },
+    { name: "widget", title: "Widget", effect: "write", schema: { type: "object", properties: { verb: { type: "string" }, code: { type: "string" }, codeFile: { type: "string" } }, required: ["verb"] } },
+    { name: "export", title: "Export", effect: "write", schema: { type: "object", properties: { file: { type: "string" }, csv: { type: "boolean" }, sheet: { type: "string" } } } },
+  ];
+  const filteredSheets = filterAlookActions("sheets", sheetsActions);
+  assert.deepEqual(filteredSheets.map(a => a.name), ["check", "read", "widget", "export"]);
+  assert.equal("codeFile" in filteredSheets.find(a => a.name === "widget").schema.properties, false);
+  assert.equal("file" in filteredSheets.find(a => a.name === "export").schema.properties, false);
+  assert.equal("csv" in filteredSheets.find(a => a.name === "export").schema.properties, true);
+
+  assert.deepEqual(filterAlookActions("slides", serverActions).map(a => a.name), ["check"]);
+  const pageActions = [{ name: "info", title: "Info", effect: "read", schema: {} }];
+  assert.deepEqual(filterAlookActions("page", pageActions), pageActions);
+});
+
+test("operate endpoint filters actions and rejects cloud-unsupported action calls before hitting the room", async () => {
+  const f = fixture();
+  f.artifacts.set(id, { id, type: "docs", title: "Doc", ownerUser: alookUserId("bot"), trashedAt: null });
+  const roomCalls = [];
+  f.site.room = () => ({
+    action: async (name, args) => { roomCalls.push([name, args]); return { ok: true }; },
+  });
+  f.deps.actionsOfType = () => [
+    { name: "check", title: "Check", effect: "read", schema: { type: "object", properties: {} } },
+    { name: "upload", title: "Upload", effect: "write", schema: { type: "object", properties: {} } },
+    { name: "duplicate", title: "Duplicate", effect: "write", schema: { type: "object", properties: {} } },
+    { name: "export", title: "Export", effect: "read", schema: { type: "object", properties: { format: { type: "string", enum: ["markdown", "pdf"] }, out: { type: "string" } } } },
+  ];
+  f.env.ALOOK_WEB.fetch = async () => Response.json({ role: "editor" });
+  const operate = (body) => f.run(new Request(`${app}/alook/operate/${id}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${serviceKey}`, "x-alook-subject": "bot", "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }));
+
+  const listed = await operate({ kind: "actions" });
+  assert.equal(listed.status, 200);
+  const { actions } = await listed.json();
+  assert.deepEqual(actions.map(a => a.name), ["check", "export"]);
+  assert.deepEqual(actions[1].schema.properties.format.enum, ["markdown"]);
+
+  for (const body of [
+    { kind: "action", name: "upload", args: { file: "/etc/passwd" } },
+    { kind: "action", name: "snapshot", args: {} },
+    { kind: "action", name: "asking", args: {} },
+    { kind: "action", name: "context", args: {} },
+    { kind: "action", name: "duplicate", args: { name: "Copy" } },
+    { kind: "action", name: "import", args: { file: "/tmp/a.md" } },
+    { kind: "action", name: "export", args: { format: "pdf" } },
+    { kind: "action", name: "export", args: { format: "markdown", out: "/tmp/a.md" } },
+  ]) {
+    const res = await operate(body);
+    assert.equal(res.status, 400, JSON.stringify(body));
+  }
+  assert.equal(roomCalls.length, 0);
+
+  const okRes = await operate({ kind: "action", name: "export", args: { format: "markdown" } });
+  assert.equal(okRes.status, 200);
+  assert.deepEqual(roomCalls, [["export", { format: "markdown" }]]);
+
+  assert.ok(validateAlookActionCall("sheets", "export", { file: "/tmp/a.xlsx" }));
+  assert.ok(validateAlookActionCall("sheets", "widget", { verb: "create", codeFile: "/tmp/w.js" }));
+  assert.equal(validateAlookActionCall("sheets", "export", { csv: true }), null);
+  assert.equal(validateAlookActionCall("page", "info", {}), null);
 });

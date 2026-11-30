@@ -236,6 +236,10 @@ try {
     };
     assert.ok(await hasBundlePattern(shellBundleDir, /cap_ack.*want:/), "Built Shell bundle must emit cap_ack for cap_want");
     assert.ok(await hasBundlePattern(sharedBundleDir, /cap_ack[\s\S]{0,120}want:/), "Built shared editor bundle must handle cap_ack want handshake");
+    assert.equal(await hasBundlePattern(sharedBundleDir, /connectors\.json/), false, "Built shared editor bundle must not tell Alook users to edit connectors.json");
+    assert.equal(await hasBundlePattern(sharedBundleDir, /owner[’']s computer/i), false, "Built shared editor bundle must not claim data comes from the owner's computer");
+    assert.equal(await hasBundlePattern(sharedBundleDir, /来自.{0,20}电脑/), false, "Built shared editor bundle must not show Chinese owner-computer wording");
+    assert.ok(await hasBundlePattern(sharedBundleDir, /dataset snapshot directly in Alook/), "Built shared editor bundle must use Alook dataset snapshot wording");
 
     const { createRuntime, createShellProvider } = await import(pathToFileURL(resolve(root, "src/page-host/.cache/upstream/packages/runtime/src/index.ts")).href);
     const { resetBroker, want: shellBrokerWant } = await import(pathToFileURL(resolve(root, "src/page-host/.cache/upstream/packages/shell/src/shell/broker.ts")).href);
@@ -428,7 +432,35 @@ try {
     assert.equal((await docsRequest.json()).status, "delivered");
     assert.equal(feedback.at(-1).subject, "native-reader");
     assert.equal(feedback.at(-1).sourceMessageId, "docs-entry");
-    console.log("Real Docs type-server feedback preserves authenticated source token: PASS");
+    const docsArtifactDetailRes = await mf.dispatchFetch(`${app}/api/open-artifact.artifact?id=${artifactId}`, { headers: { cookie: docsCookie } });
+    assert.equal(docsArtifactDetailRes.status, 200);
+    const docsArtifactDetail = await docsArtifactDetailRes.json();
+    assert.equal(docsArtifactDetail.pinned, false);
+    assert.equal(docsArtifactDetail.shared, false);
+    assert.deepEqual(docsArtifactDetail.agent, { state: "none", name: "Agent" });
+    const docsAgentStatusRes = await mf.dispatchFetch(new URL("_api/session", docsInner), { headers: { origin: app } });
+    assert.equal(docsAgentStatusRes.status, 200);
+    const docsAgentStatus = await docsAgentStatusRes.json();
+    assert.equal(docsAgentStatus.agent?.available, true);
+    assert.equal(docsAgentStatus.agent?.wakesIdle, undefined);
+    const docsActionsRes = await mf.dispatchFetch(`${app}/alook/operate/${artifactId}`, {
+      method: "POST", headers: { authorization: `Bearer ${key}`, "x-alook-subject": "forwarding-bot", "content-type": "application/json" }, body: JSON.stringify({ kind: "actions" }),
+    });
+    assert.equal(docsActionsRes.status, 200);
+    const docsActionsBody = await docsActionsRes.json();
+    const docsActionNames = docsActionsBody.actions.map(a => a.name);
+    for (const removed of ["upload", "snapshot", "asking", "context", "duplicate", "import"]) {
+      assert.equal(docsActionNames.includes(removed), false, `Docs actions must omit ${removed}`);
+    }
+    assert.ok(docsActionNames.includes("check") && docsActionNames.includes("read") && docsActionNames.includes("export"));
+    const docsExportAction = docsActionsBody.actions.find(a => a.name === "export");
+    assert.deepEqual(docsExportAction.schema.properties.format.enum, ["markdown", "docx", "html"]);
+    assert.equal("out" in docsExportAction.schema.properties, false);
+    const blockedPdfExport = await mf.dispatchFetch(`${app}/alook/operate/${artifactId}`, {
+      method: "POST", headers: { authorization: `Bearer ${key}`, "x-alook-subject": "forwarding-bot", "content-type": "application/json" }, body: JSON.stringify({ kind: "action", name: "export", args: { format: "pdf" } }),
+    });
+    assert.equal(blockedPdfExport.status, 400);
+    console.log("Real Docs type-server feedback preserves authenticated source token and filtered cloud actions: PASS");
   }
   if (process.env.KEEP_NATIVE_PAGE_HOST !== "1") {
     artifactId = "art_native1234567890"; allowed = true;
