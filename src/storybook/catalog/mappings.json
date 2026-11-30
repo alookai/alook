@@ -4455,6 +4455,16 @@
     ],
     "reason": "The authored story mounts the original visual component inside TriggerFlowDemo."
   },
+  "src/web/blog/src/components/guides/alook-diagram.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "blog-components--diagram",
+        "region": "Dot-matrix Technostalgia architecture diagram reusing shared Card, Kbd, Badge, and DOM-measured SVG connectors"
+      }
+    ],
+    "reason": "The authored story mounts the original AlookDiagram component directly."
+  },
   "src/web/blog/src/components/guides/trigger-flow-demo.tsx": {
     "kind": "direct",
     "examples": [

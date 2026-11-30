@@ -7,6 +7,7 @@ import { ConnectDemo, BotsDemo } from "@blog/components/guides/mock-scenes"
 import { ServerDemo } from "@blog/components/guides/server-demo"
 import { MessageDemo } from "@blog/components/guides/message-demo"
 import { StoryDemo } from "@blog/components/guides/story-demo"
+import { AlookDiagram } from "@blog/components/guides/alook-diagram"
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo"
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo"
 import { Prerequisites } from "@blog/components/guides/prerequisites"
@@ -68,6 +69,43 @@ export const TriggerSetup: Story = {
       externalFields={[{ label: "Payload URL", value: "https://alook.ai/api/webhooks/bot/trk_demo", mono: true }]}
       externalEvents={["Issues", "Workflow runs"]}
       connectedSummary="GitHub ping verified."
+    />
+  ),
+}
+export const Diagram: Story = {
+  render: () => (
+    <AlookDiagram
+      ariaLabel="Shared-channel multi-agent coordination topology"
+      columns={[
+        {
+          id: "participants",
+          label: "Participants",
+          items: [
+            { id: "owner", label: "Owner (@Gus)", sublabel: "direction & sign-off", tone: "orange", dot: "orange" },
+            { id: "coders", label: "Coding Agents", sublabel: "PRs, refactors & tests" },
+          ],
+        },
+        {
+          id: "hub",
+          label: "Shared Hub",
+          items: [
+            { id: "channel", label: "Alook Channel & Marks", sublabel: "live PRs · claims · rejected paths", tone: "primary" },
+          ],
+        },
+        {
+          id: "outputs",
+          label: "Outputs",
+          items: [
+            { id: "repo", label: "origin/main", sublabel: "18,661 tests · net-negative diffs", tone: "success", dot: "sage" },
+          ],
+        },
+      ]}
+      edges={[
+        { from: "owner", to: "channel", tone: "primary" },
+        { from: "coders", to: "channel", tone: "primary" },
+        { from: "channel", to: "repo", tone: "primary" },
+      ]}
+      footer="Static AGENTS.md rules plus shared Alook channels keep parallel agents aligned."
     />
   ),
 }

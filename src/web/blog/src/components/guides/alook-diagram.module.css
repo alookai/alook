@@ -1,0 +1,252 @@
+.frame {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--tn-line);
+  border-radius: 18px;
+  padding: 28px 24px;
+  background-color: var(--tn-paper-raised);
+  background-image: radial-gradient(
+    circle,
+    color-mix(in oklab, var(--tn-text) 13%, transparent) 1px,
+    transparent 1.4px
+  );
+  background-size: 16px 16px;
+  background-position: center;
+}
+
+.edgeLabelBg {
+  fill: var(--tn-paper-raised);
+}
+
+.stage {
+  position: relative;
+  width: 100%;
+}
+
+.columns {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  align-items: center;
+  gap: 28px 40px;
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.colLabel {
+  margin: 0 0 2px;
+  color: var(--tn-muted);
+  font-family: var(--font-dm-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.colItems {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.colItemsSpacious {
+  gap: 30px;
+}
+
+.frame [data-slot="card"].node {
+  position: relative;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--tn-line);
+  box-shadow: 0 1px 0 color-mix(in oklab, var(--tn-ink) 6%, transparent);
+  background: var(--tn-paper-raised);
+  color: var(--tn-text);
+}
+
+.frame [data-slot="card"].nodePrimary {
+  border-color: var(--tn-blue-side);
+  background: linear-gradient(180deg, var(--tn-blue-top), var(--tn-blue) 52%, var(--tn-blue));
+  color: #fffdf8;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 32%),
+    0 var(--tn-key-depth) 0 var(--tn-blue-side);
+}
+
+:global([data-tn-mode="dark"]) .frame [data-slot="card"].nodePrimary,
+[data-tn-mode="dark"] .frame [data-slot="card"].nodePrimary {
+  border-color: rgb(129 159 255 / 65%);
+  background:
+    radial-gradient(ellipse at 50% 45%, rgb(129 159 255 / 26%), transparent 80%),
+    linear-gradient(#2b43b4, #3b55d2 50%, #2b40ac);
+  color: #f4f7fc;
+  box-shadow:
+    inset 0 0 12px rgb(91 124 255 / 28%),
+    0 var(--tn-key-depth) 0 rgb(91 124 255 / 45%),
+    0 6px 18px rgb(91 124 255 / 24%);
+}
+
+.frame [data-slot="card"].nodeRecessed {
+  border: 1px dashed var(--tn-hair);
+  background: var(--tn-recessed-background);
+  box-shadow: var(--tn-recessed-shadow);
+  color: var(--tn-muted);
+}
+
+.frame [data-slot="card"].nodePlastic {
+  border-color: var(--tn-plastic-side);
+  background: linear-gradient(180deg, var(--tn-plastic-top), var(--tn-plastic));
+  color: var(--tn-ink);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 45%),
+    0 var(--tn-key-depth) 0 var(--tn-plastic-side);
+}
+
+:global([data-tn-mode="dark"]) .frame [data-slot="card"].nodePlastic,
+[data-tn-mode="dark"] .frame [data-slot="card"].nodePlastic {
+  border-color: rgb(140 160 200 / 35%);
+  background: linear-gradient(#1c1c1c, #121212);
+  color: var(--tn-text);
+  box-shadow:
+    inset 0 0 10px rgb(140 160 200 / 12%),
+    0 var(--tn-key-depth) 0 rgb(140 160 200 / 22%);
+}
+
+.frame [data-slot="card"].nodeScreen {
+  border-color: color-mix(in oklab, var(--tn-blue) 35%, var(--tn-line));
+  background: var(--tn-screen);
+  color: var(--tn-text);
+}
+
+.frame [data-slot="card"].nodeDanger {
+  border-color: color-mix(in oklab, var(--tn-rose) 48%, var(--tn-line));
+  background: color-mix(in oklab, var(--tn-rose) 12%, var(--tn-paper-raised));
+  color: var(--tn-text);
+}
+
+.frame [data-slot="card"].nodeSuccess {
+  border-color: color-mix(in oklab, var(--tn-sage) 52%, var(--tn-line));
+  background: color-mix(in oklab, var(--tn-sage) 14%, var(--tn-paper-raised));
+  color: var(--tn-text);
+}
+
+.frame [data-slot="card"].nodeOrange {
+  border-color: color-mix(in oklab, var(--tn-orange) 58%, var(--tn-line));
+  background: color-mix(in oklab, var(--tn-orange) 15%, var(--tn-paper-raised));
+  color: var(--tn-text);
+}
+
+.nodeRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.nodeBody {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.nodeHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.nodeTitle {
+  margin: 0;
+  font-family: var(--font-dm-sans), system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+}
+
+.nodeSub {
+  margin: 0;
+  font-family: var(--font-dm-mono), ui-monospace, monospace;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--tn-muted);
+}
+
+.nodePrimary .nodeSub {
+  color: rgb(255 253 248 / 88%);
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+}
+
+.dotBlue { background: var(--tn-blue); }
+.dotOrange { background: var(--tn-orange); }
+.dotSage { background: var(--tn-sage); }
+.dotRose { background: var(--tn-rose); }
+.dotLight { background: #fffdf8; }
+
+.svgLayer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.edgePath {
+  fill: none;
+  stroke: var(--tn-muted);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.edgePrimary {
+  stroke: var(--tn-blue);
+  stroke-width: 1.75;
+}
+
+.edgeDashed {
+  stroke-dasharray: 4 4;
+}
+
+.edgeLabelText {
+  fill: var(--tn-muted);
+  font-family: var(--font-dm-mono), ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.footer {
+  margin: 10px 4px 0;
+  color: var(--tn-muted);
+  font-family: var(--font-dm-mono), ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+@media (max-width: 639px) {
+  .frame {
+    padding: 20px 14px;
+  }
+  .columns {
+    grid-template-columns: 1fr !important;
+    gap: 20px;
+  }
+  .svgLayer {
+    display: none;
+  }
+}

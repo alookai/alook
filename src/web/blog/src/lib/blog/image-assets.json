@@ -116,6 +116,7 @@
   "/blog/vercel-board/hero.webp": {"width":1200,"height":630,"srcSet":"/blog/_generated/ca6d4d81ed6aee7a-480.webp 480w, /blog/_generated/ca6d4d81ed6aee7a-960.webp 960w, /blog/vercel-board/hero.webp 1200w"},
   "/blog/vercel-board/sync.svg": {"width":800,"height":920},
   "/blog/vercel-board/tasks.svg": {"width":800,"height":920},
+  "/blog/vibe-coding-technical-debt/hero.webp": {"width":1200,"height":675,"srcSet":"/blog/_generated/4ce9d0d27ad2b735-480.webp 480w, /blog/_generated/4ce9d0d27ad2b735-960.webp 960w, /blog/vibe-coding-technical-debt/hero.webp 1200w"},
   "/blog/why-we-built-alook/agent-company.svg": {"width":800,"height":400},
   "/blog/why-we-built-alook/hero.svg": {"width":800,"height":400},
   "/blog/why-we-built-alook/wrong-axis.svg": {"width":800,"height":400}
