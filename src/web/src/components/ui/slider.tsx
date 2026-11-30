@@ -11,6 +11,7 @@ function Slider<Value extends number | readonly number[]>({
   return (
     <SliderPrimitive.Root
       data-slot="slider"
+      data-base-ui-swipe-ignore=""
       className={cn("relative flex w-full touch-none items-center select-none", className)}
       {...props}
     />

@@ -45,6 +45,24 @@ export function SwipeRoot({
   return kind === "overlay" ? <NativeBackRoot value={back.owner}>{root}</NativeBackRoot> : root
 }
 
+// Stop React portal bubbling without calling native Event.prototype.stopPropagation,
+// so document/window listeners owned by controls inside overlays still receive events.
+function stopReactPropagation(event: React.SyntheticEvent) {
+  const native = event.nativeEvent
+  if (!Object.isExtensible(native)) {
+    event.stopPropagation()
+    return
+  }
+  const descriptor = Object.getOwnPropertyDescriptor(native, "stopPropagation")
+  Object.defineProperty(native, "stopPropagation", { configurable: true, value: () => {} })
+  try {
+    event.stopPropagation()
+  } finally {
+    if (descriptor) Object.defineProperty(native, "stopPropagation", descriptor)
+    else Reflect.deleteProperty(native, "stopPropagation")
+  }
+}
+
 const SwipeViewportElement = React.forwardRef<HTMLDivElement, React.ComponentProps<"div">>(function SwipeViewportElement({
   onPointerDown, onPointerMove, onPointerUp, onPointerCancel,
   onTouchStart, onTouchMove, onTouchEnd, onTouchCancel, onClick, onContextMenu, ...props
@@ -58,6 +76,10 @@ const SwipeViewportElement = React.forwardRef<HTMLDivElement, React.ComponentPro
   const finish = () => {
     sequence.current = { started: false, owned: false, touch: false, retired: false }
   }
+  const isolate = (event: React.SyntheticEvent) => {
+    if (sequence.current.owned) event.stopPropagation()
+    else if (kind === "overlay") stopReactPropagation(event)
+  }
   const cancelTouch = (event: React.TouchEvent<HTMLDivElement>) => {
     cancelledRef.current = true
     if (!sequence.current.retired) {
@@ -67,111 +89,70 @@ const SwipeViewportElement = React.forwardRef<HTMLDivElement, React.ComponentPro
   }
   return <div {...props} ref={ref} data-swipe-viewport={kind}
     onPointerDown={(event) => {
-      if (kind === "page" && sequence.current.started && sequence.current.touch && event.isPrimary === false) {
-        if (sequence.current.owned) {
-          cancelledRef.current = true
-          event.stopPropagation()
-        }
+      if (sequence.current.started && sequence.current.touch && event.isPrimary === false) {
+        if (sequence.current.owned) cancelledRef.current = true
+        isolate(event)
         return
       }
       const admitted = canStartSwipe({ target: event.target, x: event.clientX, y: event.clientY, root: event.currentTarget,
         enabled, kind, pointerType: event.pointerType })
-      if (kind === "page") begin(admitted, event.pointerType === "touch")
-      else cancelledRef.current = !admitted
+      begin(admitted, event.pointerType === "touch")
       if (admitted) onPointerDown?.(event)
-      if (kind === "overlay" || sequence.current.owned) event.stopPropagation()
+      isolate(event)
     }}
     onTouchStart={(event) => {
       const touch = event.touches[0]
       const admitted = !!touch && canStartSwipe({ target: event.target, x: touch.clientX, y: touch.clientY, root: event.currentTarget,
         enabled, kind, pointerType: "touch", touches: event.touches.length })
-      if (kind === "overlay") {
-        cancelledRef.current = !admitted
-        if (cancelledRef.current) onTouchCancel?.(event)
-        else onTouchStart?.(event)
-        event.stopPropagation()
-        return
-      }
       if (!sequence.current.started) begin(admitted, true)
       sequence.current.touch = true
-      if (!sequence.current.owned) return
-      if (!admitted || cancelledRef.current) cancelTouch(event)
-      else onTouchStart?.(event)
-      event.stopPropagation()
+      if (sequence.current.owned) {
+        if (!admitted || cancelledRef.current) cancelTouch(event)
+        else onTouchStart?.(event)
+      }
+      isolate(event)
     }}
     onPointerMove={(event) => {
-      if (kind === "overlay") {
-        onPointerMove?.(event)
-        event.stopPropagation()
-      } else if (sequence.current.owned) {
-        if (!cancelledRef.current && !sequence.current.retired) onPointerMove?.(event)
-        event.stopPropagation()
-      }
+      if (sequence.current.owned && !cancelledRef.current && !sequence.current.retired) onPointerMove?.(event)
+      isolate(event)
     }}
     onPointerUp={(event) => {
-      if (kind === "overlay") {
-        onPointerUp?.(event)
-        event.stopPropagation()
-      } else {
-        if (sequence.current.owned) {
-          if (!cancelledRef.current && !sequence.current.retired) onPointerUp?.(event)
-          event.stopPropagation()
-        }
-        if (!sequence.current.touch) finish()
-      }
+      if (sequence.current.owned && !cancelledRef.current && !sequence.current.retired) onPointerUp?.(event)
+      isolate(event)
+      if (!sequence.current.touch) finish()
     }}
     onPointerCancel={(event) => {
-      if (kind === "overlay") {
-        onPointerCancel?.(event)
-        event.stopPropagation()
-      } else {
-        if (sequence.current.owned) {
-          cancelledRef.current = true
-          if (!sequence.current.retired) onPointerCancel?.(event)
-          event.stopPropagation()
-        }
-        if (!sequence.current.touch) finish()
+      if (sequence.current.owned) {
+        cancelledRef.current = true
+        if (!sequence.current.retired) onPointerCancel?.(event)
       }
+      isolate(event)
+      if (!sequence.current.touch) finish()
     }}
     onTouchMove={(event) => {
-      if (kind === "page" && !sequence.current.owned) return
-      const selection = event.currentTarget.ownerDocument.getSelection()
-      if ((event.touches.length > 1 || selection && !selection.isCollapsed) && !cancelledRef.current) {
-        if (kind === "page") cancelTouch(event)
-        else {
-          cancelledRef.current = true
-          onTouchCancel?.(event)
-        }
-      } else if (!cancelledRef.current) onTouchMove?.(event)
-      event.stopPropagation()
+      if (sequence.current.owned) {
+        const selection = event.currentTarget.ownerDocument.getSelection()
+        if ((event.touches.length > 1 || selection && !selection.isCollapsed) && !cancelledRef.current) {
+          cancelTouch(event)
+        } else if (!cancelledRef.current) onTouchMove?.(event)
+      }
+      isolate(event)
     }}
     onTouchEnd={(event) => {
-      if (kind === "overlay") {
-        onTouchEnd?.(event)
-        event.stopPropagation()
-      } else {
-        if (sequence.current.owned) {
-          if (cancelledRef.current) cancelTouch(event)
-          else if (!sequence.current.retired) {
-            sequence.current.retired = true
-            onTouchEnd?.(event)
-          }
-          event.stopPropagation()
+      if (sequence.current.owned) {
+        if (cancelledRef.current) cancelTouch(event)
+        else if (!sequence.current.retired) {
+          sequence.current.retired = true
+          onTouchEnd?.(event)
         }
-        if (event.touches.length === 0) finish()
       }
+      isolate(event)
+      if (event.touches.length === 0) finish()
     }}
     onTouchCancel={(event) => {
-      if (kind === "overlay") {
-        onTouchCancel?.(event)
-        event.stopPropagation()
-      } else {
-        if (sequence.current.owned) {
-          cancelTouch(event)
-          event.stopPropagation()
-        }
-        if (event.touches.length === 0) finish()
-      }
+      if (sequence.current.owned) cancelTouch(event)
+      isolate(event)
+      if (event.touches.length === 0) finish()
     }}
     onClick={(event) => { onClick?.(event); if (kind === "overlay") event.stopPropagation() }}
     onContextMenu={(event) => { onContextMenu?.(event); if (kind === "overlay") event.stopPropagation() }} />
@@ -218,7 +199,30 @@ export function SwipeBackdrop({ className, ...props }: Drawer.Backdrop.Props) {
   return <Drawer.Backdrop {...props} {...(!active ? { hidden: true } : {})} className={cn(styles.backdrop, className)} />
 }
 
-export const SwipePortal = Drawer.Portal
+export function SwipePortal({
+  onPointerDown, onPointerMove, onPointerUp, onPointerCancel,
+  onTouchStart, onTouchMove, onTouchEnd, onTouchCancel,
+  onClick, onContextMenu, ...props
+}: Drawer.Portal.Props) {
+  const { kind } = React.useContext(SwipeContext)
+  if (kind !== "overlay") {
+    return <Drawer.Portal {...props}
+      onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel}
+      onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchCancel}
+      onClick={onClick} onContextMenu={onContextMenu} />
+  }
+  return <Drawer.Portal {...props}
+    onPointerDown={(event) => { onPointerDown?.(event); stopReactPropagation(event) }}
+    onPointerMove={(event) => { onPointerMove?.(event); stopReactPropagation(event) }}
+    onPointerUp={(event) => { onPointerUp?.(event); stopReactPropagation(event) }}
+    onPointerCancel={(event) => { onPointerCancel?.(event); stopReactPropagation(event) }}
+    onTouchStart={(event) => { onTouchStart?.(event); stopReactPropagation(event) }}
+    onTouchMove={(event) => { onTouchMove?.(event); stopReactPropagation(event) }}
+    onTouchEnd={(event) => { onTouchEnd?.(event); stopReactPropagation(event) }}
+    onTouchCancel={(event) => { onTouchCancel?.(event); stopReactPropagation(event) }}
+    onClick={(event) => { onClick?.(event); event.stopPropagation() }}
+    onContextMenu={(event) => { onContextMenu?.(event); event.stopPropagation() }} />
+}
 export const SwipeTrigger = Drawer.Trigger
 export const SwipeClose = Drawer.Close
 export const SwipeTitle = Drawer.Title
