@@ -15,10 +15,11 @@ import {
   type ReactNode,
   type Ref,
 } from "react"
-import type { ServerRailEntry } from "@alook/shared"
-import { Plus } from "@/components/icons/lucide";
+import { isTauri, type ServerRailEntry } from "@alook/shared"
+import { Download, Plus } from "@/components/icons/lucide";
 import { CommunityDndProvider, useCommunityDndScrolling } from "../community-dnd"
 import { RailIcon } from "./rail-icon"
+import { useHydratedClient } from "./use-hydrated-client"
 import { AnimatedAlookLogo } from "./animated-alook-logo"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { useNativeSafeAreaTop } from "@/hooks/use-native-safe-area-top"
@@ -94,7 +95,7 @@ function ServerRailFrame({
         {add && (
           <div
             data-slot="community-server-rail-add"
-            className="flex w-full shrink-0 justify-center pt-2 pb-[calc(var(--community-rail-bottom-inset)+0.5rem)]"
+            className="flex w-full shrink-0 flex-col items-center gap-2 pt-2 pb-[calc(var(--community-rail-bottom-inset)+0.5rem)]"
             style={{
               "--community-rail-bottom-inset": `${bottomInset ?? 0}px`,
             } as CSSProperties}
@@ -151,6 +152,8 @@ function ServerRailContent({
   const safeAreaTop = useNativeSafeAreaTop()
   const characterOnly = breakpoint === "desktop" && safeAreaTop === 0
   const isPreview = useCommunityPreviewNavigation()
+  const hydratedClient = useHydratedClient()
+  const showDownload = !isPreview && hydratedClient && !isTauri()
   const expandedAtom = useCreateAtom<string[]>([])
   const [expanded, setExpanded] = useAtom(expandedAtom)
   const expansionOverrides = useCreateAtom(new Map<string, boolean>())
@@ -423,17 +426,38 @@ function ServerRailContent({
       bottomInset={bottomInset}
       scrollRef={scrollRef}
       add={serverListPending ? undefined : (
-        <RailIcon
-          label={<Plus className="size-6" />}
-          round
-          accent
-          tooltip="Add a Server"
-          testId={tid.serverAdd}
-          onboardingTarget="add-server"
-          onClick={() => {
-            setCreateOpen(true)
-          }}
-        />
+        <>
+          <RailIcon
+            label={<Plus className="size-6" />}
+            round
+            accent
+            tooltip="Add a Server"
+            testId={tid.serverAdd}
+            onboardingTarget="add-server"
+            onClick={() => {
+              setCreateOpen(true)
+            }}
+          />
+          {showDownload && (
+            <>
+              <div
+                aria-hidden="true"
+                data-slot="community-server-rail-download-divider"
+                className="my-0.5 w-6 border-t border-border/50"
+              />
+              <RailIcon
+                label={<Download className="size-5" />}
+                round
+                muted
+                tooltip="Download App"
+                testId={tid.serverRailDownload}
+                href="/download"
+                target="_blank"
+                rel="noopener noreferrer"
+              />
+            </>
+          )}
+        </>
       )}
     >
       <ServerRailDragPreview dnd={dnd} servers={serverById} folderNames={folderNames} state={renderState} activeServerId={view === "dm" ? "" : activeId} />

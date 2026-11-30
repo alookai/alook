@@ -61,4 +61,30 @@ describe("RailIndicator", () => {
     expect(html).toContain("group-has-[:focus-visible]:h-5")
     expect(html).not.toContain("h-8")
   })
+
+  it("renders RailIcon as an external link with indicator and testId when href is provided", () => {
+    const html = renderToStaticMarkup(createElement(RailIcon, {
+      label: "D",
+      round: true,
+      muted: true,
+      tooltip: "Download App",
+      testId: tid.serverRailDownload,
+      href: "/download",
+      target: "_blank",
+      rel: "noopener noreferrer",
+    }))
+
+    expect(html).toContain("<a ")
+    expect(html).not.toContain("<button")
+    expect(html).toContain('href="/download"')
+    expect(html).toContain('target="_blank"')
+    expect(html).toContain('rel="noopener noreferrer"')
+    expect(html).toContain('aria-label="Download App"')
+    expect(html).toContain(`data-testid="${tid.serverRailDownload}"`)
+    expect(html).toContain('data-slot="community-server-rail-indicator"')
+    expect(html).toContain("bg-secondary")
+    expect(html).toContain("text-muted-foreground")
+    expect(html).not.toContain("border-dashed")
+    expect(html).toContain("rounded-[20px]")
+  })
 })
