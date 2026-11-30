@@ -339,9 +339,41 @@ export function validateScopeManifest(manifest, options = {}) {
       throw new Error(`missing main smoke test: ${path}`)
     }
   }
+  if (!Array.isArray(manifest.ci_contract_tests) || manifest.ci_contract_tests.length === 0) {
+    throw new Error("CI contract tests must be a nonempty array")
+  }
+  const contractFiles = manifest.ci_contract_tests.map((entry) => entry?.file)
+  if (new Set(contractFiles).size !== contractFiles.length) {
+    throw new Error("CI contract test files must be unique")
+  }
+  for (const entry of manifest.ci_contract_tests) {
+    if (!entry || typeof entry.file !== "string" || entry.file.includes("..") || entry.file.includes("\\")
+      || !/^scripts\/ci\/.+\.test\.[cm]?[jt]sx?$/.test(entry.file)) {
+      throw new Error(`invalid CI contract test path: ${entry?.file}`)
+    }
+    if (!statSync(resolve(root, entry.file), { throwIfNoEntry: false })?.isFile()) {
+      throw new Error(`missing CI contract test: ${entry.file}`)
+    }
+    if (!Array.isArray(entry.prefixes) || entry.prefixes.length === 0
+      || entry.prefixes.some((prefix) => typeof prefix !== "string" || !prefix.startsWith("src/")
+        || prefix.includes("..") || prefix.includes("\\"))) {
+      throw new Error(`invalid CI contract prefixes for ${entry.file}`)
+    }
+  }
   validateCodecovTargets(manifest, root)
   sorted(manifest.integrity_paths)
   return manifest
+}
+
+export function matchedCiContractTests(paths, manifest = loadScopeManifest()) {
+  if (!Array.isArray(paths) || paths.length === 0) return []
+  const sourcePaths = paths.filter((path) => !isMarkdown(path))
+  if (sourcePaths.length === 0) return []
+  return sorted(
+    (manifest.ci_contract_tests || [])
+      .filter((entry) => entry.prefixes.some((prefix) => sourcePaths.some((path) => path.startsWith(prefix))))
+      .map((entry) => entry.file),
+  )
 }
 
 function findPackage(path, manifest) {
@@ -507,6 +539,9 @@ export function buildExecutionPlan(inputChanges, options = {}) {
     suites.unit = sorted(tasks("test").map((task) => task.package.path))
   }
   suites.smoke = []
+  suites.ci_contracts = !full && !mainSmoke && !docsOnly && !benchmarkOnly
+    ? matchedCiContractTests(paths, manifest)
+    : []
   const testOwners = nativeTasks
     ? new Set(tasks("test").map((task) => task.package.name))
     : new Set(affectedNames)
@@ -565,6 +600,7 @@ export function buildExecutionPlan(inputChanges, options = {}) {
     suites.integration = []
     suites.linux = []
     for (const key of ["static_tasks", "build_tasks", "knip_tasks", "unit_tasks", "unit_build_tasks"]) suites[key] = []
+    suites.ci_contracts = []
     suites.smoke = [...manifest.smoke_tests]
     coverage.targets = []
     coverage.include_roots = []
@@ -577,7 +613,7 @@ export function buildExecutionPlan(inputChanges, options = {}) {
   jobs.auth_build = authBuild
   jobs.blog_build = blogBuild
   jobs.static_checks = suites.static.length > 0
-  jobs.test_linux = suites.unit.length > 0 || suites.linux.length > 0 || suites.smoke.length > 0
+  jobs.test_linux = suites.unit.length > 0 || suites.linux.length > 0 || suites.smoke.length > 0 || suites.ci_contracts.length > 0
   jobs.db_query_check = full || paths.some(isDbQueryCheckPath)
   jobs.test_windows = suites.windows.length > 0
   jobs.app_packed_artifact = appArtifact
@@ -650,9 +686,15 @@ export function validateExecutionPlan(plan, options = {}) {
     || (plan.execution_mode !== "main-smoke" && plan.suites.smoke.length > 0)) {
     throw new Error("execution plan smoke tests do not match its mode")
   }
+  const declaredCiContracts = new Set(manifest.ci_contract_tests.map((entry) => entry.file))
+  if (!Array.isArray(plan.suites.ci_contracts)
+    || plan.suites.ci_contracts.some((path) => !declaredCiContracts.has(path))
+    || (plan.execution_mode !== "affected" && plan.suites.ci_contracts.length > 0)) {
+    throw new Error("execution plan CI contract tests do not match its mode")
+  }
   if (plan.execution_mode === "main-smoke" && !plan.docs_only && plan.change_class !== "benchmark") {
     if (JSON.stringify(plan.suites.smoke) !== JSON.stringify(manifest.smoke_tests)
-      || ["static", "build", "knip", "unit", "windows", "integration", "linux"].some((kind) => plan.suites[kind].length > 0)
+      || ["static", "build", "knip", "unit", "windows", "integration", "linux", "ci_contracts"].some((kind) => plan.suites[kind].length > 0)
       || plan.coverage.targets.length > 0 || plan.coverage.include_roots.length > 0) {
       throw new Error("main smoke plan must keep the complete smoke set without full package suites")
     }
@@ -753,6 +795,7 @@ export function projectPlan(plan) {
     build_packages: JSON.stringify(plan.suites.build),
     knip_packages: JSON.stringify(plan.suites.knip),
     unit_test_roots: JSON.stringify(plan.suites.unit),
+    ci_contract_tests: JSON.stringify(plan.suites.ci_contracts),
     smoke_test_files: JSON.stringify(plan.suites.smoke),
     windows_suites: JSON.stringify(plan.suites.windows),
     integration_suites: JSON.stringify(plan.suites.integration),

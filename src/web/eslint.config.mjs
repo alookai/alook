@@ -1,9 +1,63 @@
+import { readFileSync } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 import tseslint from "typescript-eslint";
 import tailwindCanonicalClasses from "eslint-plugin-tailwind-canonical-classes";
 import { plugin as shadcn } from "@shadcn/lint";
+
+const repoRoot = resolve(import.meta.dirname, "../..");
+const viewEffectRatchet = JSON.parse(
+  readFileSync(resolve(repoRoot, "scripts/ci/fixtures/web-view-effect-ratchet.json"), "utf8"),
+);
+const guardedEffectNames = new Set(["useEffect", "useLayoutEffect"]);
+const viewEffectGuardFiles = viewEffectRatchet.guardedRoots.map(
+  (root) => `${root.replace(/^src\/web\//, "")}/**/*.{ts,tsx}`,
+);
+
+const alookViewEffectPlugin = {
+  rules: {
+    "no-view-raw-effect": {
+      meta: {
+        type: "problem",
+        schema: [],
+      },
+      create(context) {
+        const filename = context.filename;
+        const resolvedFilename = isAbsolute(filename)
+          ? filename
+          : resolve(import.meta.dirname, filename);
+        const repoRelativePath = relative(repoRoot, resolvedFilename).split(sep).join("/");
+        const maxAllowed = viewEffectRatchet.maxEffectsByFile[repoRelativePath] ?? 0;
+        let count = 0;
+
+        return {
+          CallExpression(node) {
+            const callee = node.callee;
+            const effectName =
+              callee.type === "Identifier"
+                ? callee.name
+                : callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier"
+                  ? callee.property.name
+                  : null;
+            if (!effectName || !guardedEffectNames.has(effectName)) return;
+            count += 1;
+            if (count > maxAllowed) {
+              context.report({
+                node,
+                message:
+                  maxAllowed === 0
+                    ? `New view-layer raw ${effectName} is forbidden in ${repoRelativePath}. Move external-system synchronization into src/web/src/hooks/** or src/web/src/lib/**.`
+                    : `Raw useEffect/useLayoutEffect count in ${repoRelativePath} exceeds ratchet cap (${count} > ${maxAllowed}). Move new external-system synchronization into src/web/src/hooks/** or src/web/src/lib/**.`,
+              });
+            }
+          },
+        };
+      },
+    },
+  },
+};
 
 const eslintConfig = defineConfig([
   ...nextVitals,
@@ -136,6 +190,21 @@ const eslintConfig = defineConfig([
     ],
     rules: {
       "shadcn/no-raw-colors": "off",
+    },
+  },
+  {
+    files: viewEffectGuardFiles,
+    ignores: [
+      "**/*.test.{ts,tsx}",
+      "**/*.spec.{ts,tsx}",
+      "**/__tests__/**",
+      "**/test/**",
+      "**/tests/**",
+      "**/test-harness.ts",
+    ],
+    plugins: { alook: alookViewEffectPlugin },
+    rules: {
+      "alook/no-view-raw-effect": "error",
     },
   },
 ]);

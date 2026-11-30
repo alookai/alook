@@ -42,7 +42,9 @@ export function localCheckCommands(plan) {
   turbo(plan.suites.static_tasks.filter((task) => task.split("#")[1].startsWith("typecheck")))
   turbo(plan.suites.static_tasks.filter((task) => task.split("#")[1].startsWith("lint")))
   turbo(plan.suites.unit_build_tasks)
-  if (plan.suites.unit_tasks.length) commands.push(["node", "scripts/ci/run-unit-tests.mjs", "--plan", ".ci/local-execution-plan.json"])
+  if (plan.suites.unit_tasks.length || plan.suites.ci_contracts?.length) {
+    commands.push(["node", "scripts/ci/run-unit-tests.mjs", "--plan", ".ci/local-execution-plan.json"])
+  }
   if (plan.suites.static.some((name) => ["@alook/web", "@alook/shared", "@alook/ws-do"].includes(name))) {
     commands.push(["pnpm", "typegrep:ws"])
   }
@@ -54,7 +56,7 @@ export function localCheckCommands(plan) {
 }
 
 export function runLocalChecks(plan, { root = ROOT, execute = spawnSync } = {}) {
-  if (!plan.full && plan.suites.unit_tasks.length) {
+  if (!plan.full && (plan.suites.unit_tasks.length || plan.suites.ci_contracts?.length)) {
     const file = resolve(root, ".ci/local-execution-plan.json")
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, stablePlanJson(plan) + "\n")

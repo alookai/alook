@@ -411,6 +411,134 @@
     "src/web/src/lib/session.test.ts",
     "src/web/src/test/e2e-service-lifecycle.test.ts"
   ],
+  "ci_contract_tests": [
+    {
+      "file": "scripts/ci/android-toolchain.test.ts",
+      "prefixes": [
+        "src/desktop/src-tauri/gen/android/"
+      ]
+    },
+    {
+      "file": "scripts/ci/artwork-manifest.test.ts",
+      "prefixes": [
+        "src/web/app-store-capture/"
+      ]
+    },
+    {
+      "file": "scripts/ci/community-architecture-contract.test.ts",
+      "prefixes": [
+        "src/web/src/components/community/",
+        "src/web/src/lib/community/",
+        "src/web/src/hooks/community/",
+        "src/web/src/stores/community/"
+      ]
+    },
+    {
+      "file": "scripts/ci/d1-dynamic-bind-contract.test.ts",
+      "prefixes": [
+        "src/shared/src/db/queries/"
+      ]
+    },
+    {
+      "file": "scripts/ci/dev-registry-isolation.test.ts",
+      "prefixes": [
+        "src/web/package.json",
+        "src/ws-do/package.json",
+        "src/queue-worker/package.json",
+        "src/email-worker/package.json"
+      ]
+    },
+    {
+      "file": "scripts/ci/e2e-selector-contract.test.ts",
+      "prefixes": [
+        "src/web/src/test/e2e-ui/"
+      ]
+    },
+    {
+      "file": "scripts/ci/e2e-setup-work.test.ts",
+      "prefixes": [
+        "src/web/src/test/e2e-ui/_setup/"
+      ]
+    },
+    {
+      "file": "scripts/ci/eslint-deprecation.test.ts",
+      "prefixes": [
+        "src/web/eslint.config.mjs",
+        "src/web/tsconfig.eslint.json",
+        "src/web/blog/tsconfig.eslint.json",
+        "src/web/auth/tsconfig.eslint.json",
+        "src/app/eslint.config.mjs",
+        "src/daemon/eslint.config.ts",
+        "src/daemon/tsconfig.eslint.json",
+        "src/daemon/agent-driver/eslint.config.ts",
+        "src/daemon/agent-driver/tsconfig.eslint.json"
+      ]
+    },
+    {
+      "file": "scripts/ci/native-oauth-desktop.test.ts",
+      "prefixes": [
+        "src/desktop/src-tauri/"
+      ]
+    },
+    {
+      "file": "scripts/ci/native-oauth-mobile.test.ts",
+      "prefixes": [
+        "src/desktop/src-tauri/",
+        "src/web/auth/"
+      ]
+    },
+    {
+      "file": "scripts/ci/sync-release-manifest.test.ts",
+      "prefixes": [
+        "src/web/src/lib/release-manifest.ts"
+      ]
+    },
+    {
+      "file": "scripts/ci/verify-android-project.test.ts",
+      "prefixes": [
+        "src/desktop/src-tauri/gen/android/"
+      ]
+    },
+    {
+      "file": "scripts/ci/web-view-effect-contract.test.ts",
+      "prefixes": [
+        "src/web/src/components/",
+        "src/web/src/app/",
+        "src/web/blog/src/app/",
+        "src/web/blog/src/components/"
+      ]
+    },
+    {
+      "file": "scripts/ci/workflow-contract.test.ts",
+      "prefixes": [
+        "src/desktop/",
+        "src/web/playwright.config.ts",
+        "src/web/wrangler.toml",
+        "src/web/auth/",
+        "src/web/src/app/.well-known/",
+        "src/web/src/app/api/desktop/update/",
+        "src/web/src/lib/native-oauth.ts",
+        "src/web/src/lib/worker-runtime.ts",
+        "src/web/src/lib/release-manifest.ts",
+        "src/web/src/lib/download-catalog-cache.ts",
+        "src/web/src/lib/github-releases.ts",
+        "src/web/vitest",
+        "src/ws-do/vitest",
+        "src/ws-do/wrangler.toml",
+        "src/email-worker/vitest",
+        "src/email-worker/wrangler.toml",
+        "src/queue-worker/vitest",
+        "src/queue-worker/wrangler.toml",
+        "src/daemon/vitest.config.mts",
+        "src/daemon/package.json",
+        "src/daemon/agent-driver/package.json",
+        "src/web/package.json",
+        "src/ws-do/package.json",
+        "src/email-worker/package.json",
+        "src/queue-worker/package.json"
+      ]
+    }
+  ],
   "unit_tasks": {
     "@alook/shared#test": {
       "projects": [
