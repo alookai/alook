@@ -690,6 +690,46 @@ describe("native OAuth routes", () => {
     expect(response.headers.get("Cache-Control")).toContain("no-store");
   });
 
+  it("accepts non-secret status digests without releasing raw state or verifier", async () => {
+    queryMocks.getAttemptStatus.mockResolvedValue({
+      ...attemptRow,
+      status: "ready",
+      attemptExpiresAt: Date.now() + 60_000,
+      handoffExpiresAt: Date.now() + 60_000,
+    });
+    const stateHash = await sha256Hex(STATE);
+    const codeChallenge = await pkceChallenge(VERIFIER);
+    const route = await loadStatusRoute();
+    const response = await route(
+      post("/api/auth/native/status", {
+        attemptId: ATTEMPT,
+        stateHash,
+        codeChallenge,
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: "ready" });
+    expect(queryMocks.getAttemptStatus).toHaveBeenCalledWith(db, {
+      attemptId: ATTEMPT,
+      stateHash,
+      pkceChallenge: codeChallenge,
+    });
+  });
+
+  it("rejects mixed or malformed status payloads before D1", async () => {
+    const route = await loadStatusRoute();
+    const response = await route(
+      post("/api/auth/native/status", {
+        ...proof(),
+        stateHash: "a".repeat(64),
+      }),
+    );
+
+    expect(response.status).toBe(400);
+    expect(queryMocks.getAttemptStatus).not.toHaveBeenCalled();
+  });
+
   it("makes stale cancellation a proof-bound no-op", async () => {
     queryMocks.cancelAttempt.mockResolvedValue(null);
     const route = await loadCancelRoute();

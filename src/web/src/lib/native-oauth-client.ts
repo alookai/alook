@@ -12,13 +12,39 @@ import { nativeOauthSnapshotSchema, type NativeOauthSnapshot } from "@/lib/nativ
 const exchangeSchema = nativeOauthProofSchema.extend({
   candidateId: z.string(), code: z.string().nullable(), status: z.string().nullable(), wasDispatched: z.boolean(),
 }).strict()
+const statusResponseSchema = z.object({
+  status: z.enum(["pending", "opened", "ready", "exchanging", "consumed", "failed", "cancelled", "replaced", "expired", "unknown"]),
+  failure: z.string().optional(),
+}).strict()
+type NativeOauthStatusResponse = z.infer<typeof statusResponseSchema>
+type NativeOauthStatusDigest = {
+  attemptId: string
+  stateHash: string
+  codeChallenge: string
+}
+const TERMINAL_ATTEMPT_STATUSES = new Set<NativeOauthStatusResponse["status"]>([
+  "failed",
+  "cancelled",
+  "replaced",
+  "expired",
+  "unknown",
+  "consumed",
+])
+function isTerminalAttemptStatus(status: NativeOauthStatusResponse["status"]): boolean {
+  return TERMINAL_ATTEMPT_STATUSES.has(status)
+}
+function terminalErrorMessage(status: NativeOauthStatusResponse): "denied" | "expired" | "retry_required" {
+  if (status.failure === "access_denied") return "denied"
+  if (status.status === "expired") return "expired"
+  return "retry_required"
+}
 export type { NativeOauthSnapshot } from "@/lib/native-oauth-schema"
 export type NativeOauthView = {
   phase: "initializing" | "idle" | "preparing" | "waiting" | "exchanging" | "checking_status" | "error" | "unsupported"
-  message?: "start_failed" | "expired" | "denied" | "invalid_callback" | "retry_required" | "unavailable" | "apple_update_required"
+  message?: "start_failed" | "expired" | "denied" | "invalid_callback" | "handoff_incomplete" | "retry_required" | "unavailable" | "apple_update_required"
   attempt: NativeOauthSnapshot | null
 }
-export type NativeOauthWakeReason = "candidate_ready" | "window_resumed"
+export type NativeOauthWakeReason = "candidate_ready" | "window_resumed" | "session_cancelled"
 export type NativeOauthDeps = {
   invoke: <T>(command: string, args?: Record<string, unknown>) => Promise<T>
   listen: (ready: (reason?: NativeOauthWakeReason) => void) => Promise<() => void>
@@ -38,6 +64,7 @@ export function createNativeOauthController(deps: NativeOauthDeps, changed: (vie
   let wakeAgain = false
   let wakeReasonAgain: NativeOauthWakeReason | undefined
   let baselineSessionId: string | null = null
+  let statusDigest: NativeOauthStatusDigest | null = null
   let startQueue = Promise.resolve()
   let expiry: ReturnType<typeof setTimeout> | undefined
   const publish = (next: NativeOauthView) => {
@@ -47,6 +74,9 @@ export function createNativeOauthController(deps: NativeOauthDeps, changed: (vie
   const current = (version: number) => !disposed && generation === version
   const setAttempt = (attempt: NativeOauthSnapshot | null) => {
     clearTimeout(expiry)
+    if (!attempt || (statusDigest && statusDigest.attemptId !== attempt.attemptId)) {
+      statusDigest = null
+    }
     if (attempt) expiry = setTimeout(() => {
       if (!disposed && view.attempt?.attemptId === attempt.attemptId) {
         generation += 1
@@ -58,6 +88,16 @@ export function createNativeOauthController(deps: NativeOauthDeps, changed: (vie
   const readSnapshot = async () => {
     const result = nativeOauthSnapshotSchema.nullable().parse(await deps.invoke("native_oauth_snapshot"))
     return result
+  }
+  const readAttemptStatus = async (body: unknown): Promise<NativeOauthStatusResponse | null> => {
+    try {
+      const response = await deps.post("status", body)
+      if (!response.ok) return null
+      const parsed = statusResponseSchema.safeParse(response.data)
+      return parsed.success ? parsed.data : null
+    } catch {
+      return null
+    }
   }
   const finish = async (attemptId: string, candidateId: string) => {
     await deps.invoke("native_oauth_finish", { attemptId, candidateId })
@@ -95,6 +135,7 @@ export function createNativeOauthController(deps: NativeOauthDeps, changed: (vie
     incoming: NativeOauthWakeReason | undefined,
   ): NativeOauthWakeReason | undefined => {
     if (existing === "candidate_ready" || incoming === "candidate_ready") return "candidate_ready"
+    if (existing === "session_cancelled" || incoming === "session_cancelled") return "session_cancelled"
     return incoming ?? existing
   }
   const drain = async (reason?: NativeOauthWakeReason) => {
@@ -132,13 +173,44 @@ export function createNativeOauthController(deps: NativeOauthDeps, changed: (vie
             }
             setAttempt(null)
             deps.navigate(attempt.redirectPath)
-          } else if (activeReason === "window_resumed" && snapshot) {
-            publish({ phase: "waiting", attempt: snapshot })
-          } else if (!snapshot) {
-            publish({ phase: "error", message: "retry_required", attempt: null })
-          } else {
-            publish({ phase: "waiting", attempt: snapshot })
+            return
           }
+          if (!snapshot) {
+            if (activeReason === "session_cancelled") {
+              publish({ phase: "idle", attempt: null })
+            } else {
+              publish({ phase: "error", message: "retry_required", attempt: null })
+            }
+            return
+          }
+          if (activeReason === "window_resumed") {
+            const digest = statusDigest?.attemptId === snapshot.attemptId ? statusDigest : null
+            if (digest) {
+              const status = await readAttemptStatus(digest)
+              if (!current(version)) return
+              if (status && isTerminalAttemptStatus(status.status)) {
+                const signedInAfterStatus = status.status === "consumed" && await confirmSession()
+                if (!current(version)) return
+                await deps.invoke("native_oauth_cancel", { attemptId: snapshot.attemptId }).catch(() => null)
+                if (!current(version)) return
+                setAttempt(null)
+                if (signedInAfterStatus) deps.navigate(snapshot.redirectPath)
+                else publish({ phase: "error", message: terminalErrorMessage(status), attempt: null })
+                return
+              }
+              if (wakeAgain) {
+                activeReason = undefined
+                continue
+              }
+              if (status?.status === "ready") {
+                publish({ phase: "waiting", message: "handoff_incomplete", attempt: snapshot })
+                return
+              }
+            }
+            publish({ phase: "waiting", attempt: snapshot })
+            return
+          }
+          publish({ phase: "waiting", attempt: snapshot })
           return
         }
         activeReason = undefined
@@ -185,22 +257,34 @@ export function createNativeOauthController(deps: NativeOauthDeps, changed: (vie
             if (!failure.success) throw new Error("exchange_unconfirmed")
             await deps.invoke("native_oauth_reject_candidate", { attemptId, candidateId })
             if (!current(version)) return
+            const status = await readAttemptStatus(proof)
+            if (!current(version)) return
+            if (status && isTerminalAttemptStatus(status.status)) {
+              const signedInAfterStatus = status.status === "consumed" && await confirmSession()
+              if (!current(version)) return
+              await deps.invoke("native_oauth_cancel", { attemptId }).catch(() => null)
+              if (!current(version)) return
+              setAttempt(null)
+              if (signedInAfterStatus) deps.navigate(snapshot.redirectPath)
+              else publish({ phase: "error", message: terminalErrorMessage(status), attempt: null })
+              return
+            }
             publish({ phase: "waiting", message: "invalid_callback", attempt: snapshot })
             wakeAgain = true
             continue
           }
           const statusResponse = await deps.post("status", proof)
           if (!current(version)) return
-          const status = z.object({ status: z.enum(["pending", "opened", "ready", "exchanging", "consumed", "failed", "cancelled", "replaced", "expired", "unknown"]), failure: z.string().optional() }).strict().parse(statusResponse.data)
+          const status = statusResponseSchema.parse(statusResponse.data)
           if (!statusResponse.ok) throw new Error("status_unavailable")
-          if (["failed", "cancelled", "replaced", "expired", "unknown", "consumed"].includes(status.status)) {
+          if (isTerminalAttemptStatus(status.status)) {
             const signedIn = status.status === "consumed" && await confirmSession()
             if (!current(version)) return
             await finish(attemptId, candidateId)
             if (!current(version)) return
             setAttempt(null)
             if (signedIn) deps.navigate(snapshot.redirectPath)
-            else publish({ phase: "error", message: status.failure === "access_denied" ? "denied" : "retry_required", attempt: null })
+            else publish({ phase: "error", message: terminalErrorMessage(status), attempt: null })
             return
           }
           await deps.invoke("native_oauth_reject_candidate", { attemptId, candidateId })
@@ -281,6 +365,11 @@ export function createNativeOauthController(deps: NativeOauthDeps, changed: (vie
           if (!current(version)) return
           const registration = nativeOauthRegistrationSchema.parse(await deps.invoke("native_oauth_prepare", { provider, redirectPath }))
           attemptId = registration.attemptId
+          statusDigest = {
+            attemptId: registration.attemptId,
+            stateHash: registration.stateHash,
+            codeChallenge: registration.codeChallenge,
+          }
           if (!current(version)) {
             await cancelOrphanedAttempt(attemptId)
             return
@@ -372,7 +461,13 @@ export const nativeOauthBrowserDeps: NativeOauthDeps = {
     if (!Channel) throw new Error("native_bridge_unavailable")
     const channel = new Channel()
     channel.onmessage = (payload?: unknown) => {
-      ready(payload === "window_resumed" ? "window_resumed" : "candidate_ready")
+      ready(
+        payload === "window_resumed"
+          ? "window_resumed"
+          : payload === "session_cancelled"
+          ? "session_cancelled"
+          : "candidate_ready",
+      )
     }
     const registrationId = await tauriInvoke<number>("native_oauth_listen", { channel })
     return () => { void tauriInvoke("native_oauth_unlisten", { registrationId }).catch(() => {}) }

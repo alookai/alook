@@ -405,4 +405,26 @@ describe("social sign-in stack and native boundary", () => {
     expect(retry.disabled).toBe(retryDisabled)
     expect(cancel).toBeEnabled()
   })
+
+  it("stops the button spinner and renders actionable guidance when handoff is incomplete", () => {
+    mocks.tauri = true
+    render(createElement(SocialSignIn, { postLoginUrl: "/c/me", appleEnabled: true }))
+
+    act(() =>
+      mocks.emit!({
+        phase: "waiting",
+        message: "handoff_incomplete",
+        attempt,
+      }),
+    )
+
+    expect(button("native-oauth-google")).toHaveAttribute("aria-busy", "false")
+    expect(button("native-oauth-google")).toBeEnabled()
+    expect(button("native-oauth-google").querySelector(".animate-spin")).not.toBeInTheDocument()
+    expect(screen.getByTestId("native-oauth-status")).toHaveTextContent(
+      "Sign-in finished in your browser, but didn't return to Alook.",
+    )
+    expect(button("native-oauth-retry")).toBeEnabled()
+    expect(button("native-oauth-cancel")).toBeEnabled()
+  })
 })

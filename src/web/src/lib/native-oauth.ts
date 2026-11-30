@@ -3,6 +3,7 @@ import {
   nativeOauthExchangeSchema,
   nativeOauthProofSchema,
   nativeOauthRegistrationSchema,
+  nativeOauthStatusRequestSchema,
   type NativeOauthFailureCode,
   type NativeOauthPlatform,
   type NativeOauthProvider,
@@ -12,6 +13,7 @@ export {
   nativeOauthExchangeSchema,
   nativeOauthProofSchema,
   nativeOauthRegistrationSchema,
+  nativeOauthStatusRequestSchema,
 };
 export type { NativeOauthPlatform, NativeOauthProvider };
 

@@ -3,7 +3,7 @@ import { getPrimaryDb } from "@/lib/db";
 import { withEnv } from "@/lib/middleware/env";
 import {
   nativeOauthJson,
-  nativeOauthProofSchema,
+  nativeOauthStatusRequestSchema,
   parseNativeOauthJson,
   pkceChallenge,
   sha256Hex,
@@ -15,18 +15,24 @@ export const POST = withEnv(async (request, ctx) => {
   const parsed = await parseNativeOauthJson(
     request,
     ctx.env.BETTER_AUTH_URL,
-    nativeOauthProofSchema,
+    nativeOauthStatusRequestSchema,
   );
   if (!parsed.ok) return parsed.response;
 
   let row;
   try {
+    const stateHash = "state" in parsed.data
+      ? await sha256Hex(parsed.data.state)
+      : parsed.data.stateHash;
+    const challenge = "verifier" in parsed.data
+      ? await pkceChallenge(parsed.data.verifier)
+      : parsed.data.codeChallenge;
     row = await queries.nativeOauth.getAttemptStatus(
       getPrimaryDb(ctx.env.DB),
       {
         attemptId: parsed.data.attemptId,
-        stateHash: await sha256Hex(parsed.data.state),
-        pkceChallenge: await pkceChallenge(parsed.data.verifier),
+        stateHash,
+        pkceChallenge: challenge,
       },
     );
   } catch {

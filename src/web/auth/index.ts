@@ -18,6 +18,9 @@ export const APPLE_APP_SITE_ASSOCIATION = {
       },
     ],
   },
+  webcredentials: {
+    apps: ["5RF24VHDQB.ai.alook.ios"],
+  },
 } as const;
 
 export const ANDROID_ASSET_LINKS = [

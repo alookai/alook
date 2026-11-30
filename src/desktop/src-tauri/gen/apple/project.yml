@@ -65,6 +65,7 @@ targets:
       properties:
         com.apple.developer.associated-domains:
           - applinks:auth.alook.ai
+          - webcredentials:auth.alook.ai
         aps-environment: $(APS_ENVIRONMENT)
     scheme:
       environmentVariables:
@@ -93,6 +94,7 @@ targets:
     dependencies:
       - framework: libapp.a
         embed: false
+      - sdk: AuthenticationServices.framework
       - sdk: CoreGraphics.framework
       - sdk: Metal.framework
       - sdk: MetalKit.framework

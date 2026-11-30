@@ -5,14 +5,44 @@ use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use tauri::{ipc::Channel, AppHandle, Manager, WebviewWindow};
 use tauri_plugin_deep_link::DeepLinkExt;
+#[cfg(not(target_os = "ios"))]
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_store::{Store, StoreExt};
+
+const MAX_PENDING_BRIDGE_URLS: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NativeOauthSignal {
     CandidateReady,
     WindowResumed,
+    #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+    SessionCancelled,
+}
+
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+#[derive(Default)]
+struct PendingUrlBuffer {
+    ready: bool,
+    urls: Vec<String>,
+}
+
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+impl PendingUrlBuffer {
+    fn push_or_ready(&mut self, raw: String) -> bool {
+        if self.ready {
+            return true;
+        }
+        if self.urls.len() < MAX_PENDING_BRIDGE_URLS && !self.urls.contains(&raw) {
+            self.urls.push(raw);
+        }
+        false
+    }
+
+    fn mark_ready_and_drain(&mut self) -> Vec<String> {
+        self.ready = true;
+        std::mem::take(&mut self.urls)
+    }
 }
 
 pub struct NativeOauthState {
@@ -105,6 +135,149 @@ fn intake(app: &AppHandle, url: &url::Url) {
     }
 }
 
+#[cfg(target_os = "ios")]
+fn on_ios_session_cancelled(app: &AppHandle, attempt_id: &str) {
+    let Some(state) = app.try_state::<NativeOauthState>() else {
+        return;
+    };
+    let cancelled = state
+        .transact(|record| record.cancel_if_idle(attempt_id))
+        .unwrap_or(false);
+    if cancelled {
+        state.notify(NativeOauthSignal::SessionCancelled);
+    }
+}
+
+#[cfg(target_os = "ios")]
+mod ios_bridge {
+    use super::{intake, on_ios_session_cancelled, PendingUrlBuffer};
+    use objc2::{msg_send, runtime::AnyClass};
+    use objc2_foundation::NSString;
+    use std::sync::{Mutex, OnceLock};
+    use tauri::AppHandle;
+
+    struct Bridge {
+        app: Option<AppHandle>,
+        buffer: PendingUrlBuffer,
+    }
+
+    static BRIDGE: OnceLock<Mutex<Bridge>> = OnceLock::new();
+
+    fn bridge() -> &'static Mutex<Bridge> {
+        BRIDGE.get_or_init(|| {
+            Mutex::new(Bridge {
+                app: None,
+                buffer: PendingUrlBuffer::default(),
+            })
+        })
+    }
+
+    pub fn attach(app: &AppHandle) {
+        let pending = {
+            let Ok(mut guard) = bridge().lock() else {
+                return;
+            };
+            guard.app = Some(app.clone());
+            guard.buffer.mark_ready_and_drain()
+        };
+        for raw in pending {
+            if let Ok(url) = url::Url::parse(&raw) {
+                intake(app, &url);
+            }
+        }
+        unsafe {
+            if let Some(class) = AnyClass::get(c"AlookNativeOauth") {
+                let _: () = msg_send![class, installSceneColdLaunchHook];
+            }
+        }
+    }
+
+    pub fn start_session(attempt_id: &str, start_url: &str) -> Result<(), &'static str> {
+        unsafe {
+            let Some(class) = AnyClass::get(c"AlookNativeOauth") else {
+                return Err("browser_unavailable");
+            };
+            let ns_attempt = NSString::from_str(attempt_id);
+            let ns_url = NSString::from_str(start_url);
+            let started: bool = msg_send![
+                class,
+                startSessionForAttempt: &*ns_attempt,
+                startURL: &*ns_url
+            ];
+            if started {
+                Ok(())
+            } else {
+                Err("browser_unavailable")
+            }
+        }
+    }
+
+    pub fn cancel_session(attempt_id: Option<&str>) {
+        unsafe {
+            let Some(class) = AnyClass::get(c"AlookNativeOauth") else {
+                return;
+            };
+            match attempt_id {
+                Some(id) => {
+                    let ns_attempt = NSString::from_str(id);
+                    let _: () = msg_send![class, cancelSessionForAttempt: &*ns_attempt];
+                }
+                None => {
+                    let nil: *const NSString = std::ptr::null();
+                    let _: () = msg_send![class, cancelSessionForAttempt: nil];
+                }
+            }
+        }
+    }
+
+    #[no_mangle]
+    pub extern "C" fn alook_native_oauth_intake_url(bytes: *const u8, len: usize) {
+        if bytes.is_null() || len == 0 || len > 2048 {
+            return;
+        }
+        let slice = unsafe { std::slice::from_raw_parts(bytes, len) };
+        let Ok(raw) = std::str::from_utf8(slice) else {
+            return;
+        };
+        let raw = raw.to_string();
+        let app = {
+            let Ok(mut guard) = bridge().lock() else {
+                return;
+            };
+            if guard.buffer.push_or_ready(raw.clone()) {
+                guard.app.clone()
+            } else {
+                None
+            }
+        };
+        if let Some(app) = app {
+            if let Ok(url) = url::Url::parse(&raw) {
+                intake(&app, &url);
+            }
+        }
+    }
+
+    #[no_mangle]
+    pub extern "C" fn alook_native_oauth_session_cancelled(bytes: *const u8, len: usize) {
+        if bytes.is_null() || len == 0 || len > 128 {
+            return;
+        }
+        let slice = unsafe { std::slice::from_raw_parts(bytes, len) };
+        let Ok(attempt_id) = std::str::from_utf8(slice) else {
+            return;
+        };
+        let app = {
+            let Ok(guard) = bridge().lock() else {
+                return;
+            };
+            guard.app.clone()
+        };
+        if let Some(app) = app {
+            on_ios_session_cancelled(&app, attempt_id);
+        }
+    }
+}
+
 pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let path = app.path().app_data_dir()?.join("native-oauth.json");
     std::fs::create_dir_all(path.parent().ok_or("store_unavailable")?)?;
@@ -144,6 +317,8 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             intake(app, &url);
         }
     }
+    #[cfg(target_os = "ios")]
+    ios_bridge::attach(app);
     Ok(())
 }
 
@@ -204,12 +379,15 @@ pub fn native_oauth_open_start(
     guard(&window)?;
     let state = oauth_state(&window)?;
     state.transact(|record| record.open(&attempt_id, &start_url, tauri::is_dev()))?;
-    if window
+    #[cfg(target_os = "ios")]
+    let opened = ios_bridge::start_session(&attempt_id, &start_url);
+    #[cfg(not(target_os = "ios"))]
+    let opened = window
         .app_handle()
         .opener()
         .open_url(start_url, None::<&str>)
-        .is_err()
-    {
+        .map_err(|_| "browser_unavailable");
+    if opened.is_err() {
         let _ = state.transact(|record| {
             record.rollback_open(&attempt_id);
             Ok(())
@@ -263,13 +441,18 @@ pub fn native_oauth_cancel(
 ) -> Result<Option<Proof>, &'static str> {
     guard(&window)?;
     let state = oauth_state(&window)?;
-    state.transact(|record| {
+    let cancelled = state.transact(|record| {
         let id = attempt_id.or_else(|| record.snapshot().map(|a| a.attempt_id));
         match id {
             Some(id) => record.cancel(&id),
             None => Ok(None),
         }
-    })
+    })?;
+    #[cfg(target_os = "ios")]
+    if let Some(proof) = &cancelled {
+        ios_bridge::cancel_session(Some(&proof.attempt_id));
+    }
+    Ok(cancelled)
 }
 
 #[cfg(test)]
@@ -375,6 +558,62 @@ mod tests {
             serde_json::to_value(NativeOauthSignal::WindowResumed).unwrap(),
             serde_json::json!("window_resumed")
         );
+        assert_eq!(
+            serde_json::to_value(NativeOauthSignal::SessionCancelled).unwrap(),
+            serde_json::json!("session_cancelled")
+        );
+    }
+
+    #[test]
+    fn cold_launch_url_buffer_deduplicates_bounds_and_drains_once_ready() {
+        let mut buffer = PendingUrlBuffer::default();
+        assert!(!buffer.push_or_ready("https://auth.alook.ai/auth/native/return?a=1".into()));
+        assert!(!buffer.push_or_ready("https://auth.alook.ai/auth/native/return?a=1".into()));
+        for index in 0..20 {
+            assert!(!buffer.push_or_ready(format!("ai.alook://auth/native/return?n={index}")));
+        }
+        let drained = buffer.mark_ready_and_drain();
+        assert_eq!(drained.len(), MAX_PENDING_BRIDGE_URLS);
+        assert_eq!(drained[0], "https://auth.alook.ai/auth/native/return?a=1");
+        assert!(buffer.mark_ready_and_drain().is_empty());
+        assert!(buffer.push_or_ready("https://auth.alook.ai/auth/native/return?after=1".into()));
+    }
+
+    #[test]
+    fn cancel_if_idle_clears_matching_attempt_only_when_no_candidates_are_queued() {
+        let time = 1_000_000;
+        let mut record = Record::new().unwrap();
+        let attempt = record
+            .prepare("github", "/c/me", std::env::consts::OS, time)
+            .unwrap();
+        let start_url = format!(
+            "https://alook.ai/auth/native/start?attempt={}",
+            attempt.attempt_id
+        );
+        record.open(&attempt.attempt_id, &start_url, false).unwrap();
+
+        assert!(!record.cancel_if_idle("other-attempt").unwrap());
+        assert!(record.snapshot().is_some());
+
+        let mut with_candidate = record.clone();
+        let prefix = if matches!(std::env::consts::OS, "ios" | "android") {
+            "https://auth.alook.ai/auth/native/return"
+        } else {
+            "ai.alook.desktop://auth/native/return"
+        };
+        let callback = format!(
+            "{prefix}?attempt={}&code={}",
+            attempt.attempt_id,
+            "c".repeat(32)
+        );
+        assert!(with_candidate
+            .intake(&url::Url::parse(&callback).unwrap(), time)
+            .unwrap());
+        assert!(!with_candidate.cancel_if_idle(&attempt.attempt_id).unwrap());
+        assert!(with_candidate.snapshot().is_some());
+
+        assert!(record.cancel_if_idle(&attempt.attempt_id).unwrap());
+        assert!(record.snapshot().is_none());
     }
 
     #[test]
