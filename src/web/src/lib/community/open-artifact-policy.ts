@@ -53,7 +53,6 @@ export type OpenArtifactShellMessage =
   | { openArtifact: "close" }
   | { openArtifact: "place"; artifact: string; hash: string }
   | { openArtifact: "saved"; state: OpenArtifactSavedState | null; leaveLosesWork: boolean }
-  | { openArtifact: "comment_summon"; text: string }
   | { openArtifact: "open_external"; url: string }
 
 export function normalizeAllowedOrigin(raw: string): string | null {
@@ -178,11 +177,6 @@ export function parseTrustedShellMessage(
         openArtifact: "place",
         artifact: hostText(data.artifact, 200),
         hash: hostText(data.hash, 2000),
-      }
-    case "comment_summon":
-      return {
-        openArtifact: "comment_summon",
-        text: hostText(data.text),
       }
     case "open_external": {
       const safeUrl = isSafeExternalHttpUrl(hostText(data.url, 4000))

@@ -9,7 +9,6 @@ import {
   extractAlookPagesFromEmbeds,
   fetchPageViewerToken,
   resolvePageHostPreconnectOrigin,
-  submitPageComment,
 } from "./open-artifact"
 
 describe("open-artifact", () => {
@@ -81,28 +80,6 @@ describe("open-artifact", () => {
     expect(spy).toHaveBeenLastCalledWith("/api/community/pages/pg_1/viewer-token", {
       method: "POST",
       body: JSON.stringify({ sourceMessageId: "msg_42" }),
-      signal: undefined,
-    })
-  })
-
-  it("calls POST /api/community/pages/:id/comments with trimmed text, location, and optional sourceMessageId", async () => {
-    const spy = vi.spyOn(apiClient, "apiFetch").mockResolvedValue({ id: "m_1", seq: 12 })
-
-    await submitPageComment("pg_1", {
-      text: "  Tighten slide 2  ",
-      location: " #slide-2 ",
-      sourceMessageId: " msg_99 ",
-    })
-    expect(spy).toHaveBeenCalledWith("/api/community/pages/pg_1/comments", {
-      method: "POST",
-      body: JSON.stringify({ text: "Tighten slide 2", location: "#slide-2", sourceMessageId: "msg_99" }),
-      signal: undefined,
-    })
-
-    await submitPageComment("pg_1", { text: "Looks good" })
-    expect(spy).toHaveBeenLastCalledWith("/api/community/pages/pg_1/comments", {
-      method: "POST",
-      body: JSON.stringify({ text: "Looks good" }),
       signal: undefined,
     })
   })

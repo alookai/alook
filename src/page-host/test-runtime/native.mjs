@@ -24,7 +24,6 @@ const sources = new Set(["entry-a", "entry-b"]);
 let allowed = true;
 let checks = 0;
 let holdAccess = null;
-const feedback = [];
 const ticket = (source = "entry-b") => { const value = randomBytes(32).toString("base64url"); tickets.set(value, source); return value; };
 const assets = resolve(root, "src/page-host/dist/assets");
 const types = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml", ".json": "application/json", ".woff2": "font/woff2", ".png": "image/png" };
@@ -65,11 +64,6 @@ try {
             return Response.json({ role: gate.role });
           }
           return Response.json({ role: allowed && sources.size > 0 && ["native-reader", "native-bot", "forwarding-bot"].includes(body.subject) && body.artifactId === artifactId ? "editor" : null });
-        }
-        if (new URL(request.url).pathname.endsWith("/artifact-comment")) {
-          if (!allowed || !sources.has(body.sourceMessageId) || body.subject !== "native-reader" || body.artifactId !== artifactId) return Response.json({ error: "denied" }, { status: 404 });
-          feedback.push(body);
-          return Response.json({ message: { id: "ordinary-comment" } }, { status: 201 });
         }
         return new Response(null, { status: 404 });
       },
@@ -157,49 +151,41 @@ try {
   assert.match(shellText, /Native Page/);
   assert.ok(checks > 0);
   console.log("Real Worker cookie bootstrap, live permission check and Shell policy: PASS");
-  const ask = await mf.dispatchFetch(`${app}/api/open-artifact.artifacts.ask`, {
-    method: "POST", headers: { cookie, origin: app, "x-alook-source-message": "entry-a", "content-type": "application/json" }, body: JSON.stringify({ id: artifactId, text: "Change the heading", subject: "forged" }),
-  });
-  assert.equal(ask.status, 200, await ask.text());
-  assert.equal(feedback.length, 1);
-  assert.equal(feedback[0].subject, "native-reader");
-  assert.equal(feedback[0].sourceMessageId, "entry-a");
-  console.log("Real Shell Ask account-to-ordinary-message callback: PASS");
+  for (const [method, path] of [
+    ["GET", "/"],
+    ["GET", "/auth/sign-in"],
+    ["POST", "/api/open-artifact.artifacts.ask"],
+    ["GET", `/api/open-artifact.artifact?id=${artifactId}`],
+    ["POST", "/api/open-artifact.artifacts.update"],
+    ["POST", "/api/open-artifact.artifacts.delete"],
+    ["POST", "/api/open-artifact.share"],
+    ["GET", "/api/open-artifact.events"],
+    ["GET", "/admin"],
+    ["POST", "/mcp"],
+  ]) {
+    const blocked = await mf.dispatchFetch(`${app}${path}`, { method, headers: { cookie, origin: app } });
+    assert.equal(blocked.status, 404, `Expected 404 for ${method} ${path}, got ${blocked.status}`);
+  }
+  assert.equal((await mf.dispatchFetch(`${app}/__open-artifact/health`)).status, 200);
+  assert.equal((await mf.dispatchFetch(`${app}/api/open-artifact.artifacts.boot?id=${artifactId}`, { headers: { cookie } })).status, 200);
+  console.log("App-origin allowlist blocks dead upstream routes and keeps Shell/boot/health alive: PASS");
   const bootMatch = /window\.__OPEN_ARTIFACT_BOOT__\s*=\s*(.*?);<\/script>/.exec(shellText);
   assert.ok(bootMatch, "real Shell boot must be present");
   const page = JSON.parse(bootMatch[1]);
   const inner = new URL(page.page);
+  const frameSessionRes = await mf.dispatchFetch(new URL("api/frame/session", inner), { headers: { origin: inner.origin } });
+  assert.equal(frameSessionRes.status, 200);
+  const frameSession = await frameSessionRes.json();
+  assert.equal(frameSession.comments?.available, false);
+  assert.equal(frameSession.agent?.available, false);
+  assert.equal(frameSession.grants?.includes("comments"), false);
   const positioned = await mf.dispatchFetch(new URL("api/frame/cap", inner), {
     method: "POST", headers: { origin: inner.origin, "content-type": "application/json" },
     body: JSON.stringify({ cap: "comments", method: "sendToAgent", shell: true, args: { text: "Fix the first heading", label: "First heading", anchor: "h1" } }),
   });
   const positionedBody = await positioned.json();
-  assert.equal(positioned.status, 200, JSON.stringify(positionedBody));
-  assert.equal(positionedBody.error, undefined, JSON.stringify(positionedBody));
-  assert.equal(feedback.at(-1).subject, "native-reader");
-  assert.equal(feedback.at(-1).text, "Fix the first heading");
-  assert.equal(feedback.at(-1).sourceMessageId, "entry-a");
-  assert.match(feedback.at(-1).location, /First heading/);
-  console.log("Native positioned comment authenticated author through frame boundary: PASS");
-  const secondShell = await mf.dispatchFetch(`${app}/a/${artifactId}?sourceMessageId=entry-b`, { headers: { cookie } });
-  const secondBoot = JSON.parse(/window\.__OPEN_ARTIFACT_BOOT__\s*=\s*(.*?);<\/script>/.exec(await secondShell.text())[1]);
-  const secondInner = new URL(secondBoot.page);
-  const sendPositioned = (url, text) => mf.dispatchFetch(new URL("api/frame/cap", url), {
-    method: "POST", headers: { origin: url.origin, "content-type": "application/json" },
-    body: JSON.stringify({ cap: "comments", method: "sendToAgent", shell: true, args: { text, label: "Source proof" } }),
-  });
-  assert.equal((await sendPositioned(secondInner, "From B")).status, 200);
-  assert.equal(feedback.at(-1).sourceMessageId, "entry-b");
-  assert.equal((await sendPositioned(inner, "Still A")).status, 200);
-  assert.equal(feedback.at(-1).sourceMessageId, "entry-a");
-  sources.delete("entry-a");
-  const before = feedback.length;
-  const removedSource = await sendPositioned(inner, "A removed");
-  assert.ok(removedSource.status >= 400 || (await removedSource.json()).error);
-  assert.equal(feedback.length, before);
-  assert.equal((await sendPositioned(secondInner, "B remains")).status, 200);
-  assert.equal(feedback.at(-1).sourceMessageId, "entry-b");
-  console.log("Concurrent signed source contexts, removed-source feedback denied, other source retained: PASS");
+  assert.ok(positioned.status >= 400 || positionedBody.error, `Expected comments.sendToAgent to be rejected, got ${positioned.status}: ${JSON.stringify(positionedBody)}`);
+  console.log("Page frame disables comments/agent grants and rejects comments.sendToAgent: PASS");
   const operate = async (body) => {
     const response = await mf.dispatchFetch(`${app}/alook/operate/${artifactId}`, {
       method: "POST", headers: { authorization: `Bearer ${key}`, "x-alook-subject": "forwarding-bot", "content-type": "application/json" }, body: JSON.stringify(body),
@@ -239,7 +225,19 @@ try {
     assert.equal(await hasBundlePattern(sharedBundleDir, /connectors\.json/), false, "Built shared editor bundle must not tell Alook users to edit connectors.json");
     assert.equal(await hasBundlePattern(sharedBundleDir, /owner[’']s computer/i), false, "Built shared editor bundle must not claim data comes from the owner's computer");
     assert.equal(await hasBundlePattern(sharedBundleDir, /来自.{0,20}电脑/), false, "Built shared editor bundle must not show Chinese owner-computer wording");
+    assert.equal(await hasBundlePattern(sharedBundleDir, /Build from connectors/), false, "Built shared editor bundle must not expose Build from connectors");
+    assert.equal(await hasBundlePattern(sharedBundleDir, /Sync from GitHub/), false, "Built shared editor bundle must not expose Sync from GitHub");
+    assert.equal(await hasBundlePattern(sharedBundleDir, /from-code\.md/), false, "Built shared editor bundle must not reference from-code.md");
     assert.ok(await hasBundlePattern(sharedBundleDir, /dataset snapshot directly in Alook/), "Built shared editor bundle must use Alook dataset snapshot wording");
+
+    const { cloudProvider } = await import(pathToFileURL(resolve(root, "src/page-host/.cache/upstream/packages/shell/src/shell/cloud-provider.ts")).href);
+    const wrapped = cloudProvider({ get: (name) => ({ name }) }, { mayExport: () => true });
+    assert.equal(wrapped.get("mcp"), null);
+    assert.equal(wrapped.get("agent"), null);
+    assert.equal(wrapped.get("comments"), null);
+    assert.ok(wrapped.get("artifact"));
+    assert.ok(wrapped.get("downloads"));
+    console.log("Cloud provider disables mcp, agent, and comments across all built-in editors: PASS");
 
     const { createRuntime, createShellProvider } = await import(pathToFileURL(resolve(root, "src/page-host/.cache/upstream/packages/runtime/src/index.ts")).href);
     const { resetBroker, want: shellBrokerWant } = await import(pathToFileURL(resolve(root, "src/page-host/.cache/upstream/packages/shell/src/shell/broker.ts")).href);
@@ -428,21 +426,13 @@ try {
     const docsDocument = await mf.dispatchFetch(docsInner);
     assert.equal(docsDocument.status, 200, await docsDocument.clone().text());
     const docsRequest = await mf.dispatchFetch(new URL("_api/agent/send", docsInner), { method: "POST", headers: { origin: app, "content-type": "application/json" }, body: JSON.stringify({ request: { text: "Revise this real document" }, deliver: "send" }) });
-    assert.equal(docsRequest.status, 200, await docsRequest.clone().text());
-    assert.equal((await docsRequest.json()).status, "delivered");
-    assert.equal(feedback.at(-1).subject, "native-reader");
-    assert.equal(feedback.at(-1).sourceMessageId, "docs-entry");
+    assert.equal(docsRequest.status, 403, await docsRequest.clone().text());
     const docsArtifactDetailRes = await mf.dispatchFetch(`${app}/api/open-artifact.artifact?id=${artifactId}`, { headers: { cookie: docsCookie } });
-    assert.equal(docsArtifactDetailRes.status, 200);
-    const docsArtifactDetail = await docsArtifactDetailRes.json();
-    assert.equal(docsArtifactDetail.pinned, false);
-    assert.equal(docsArtifactDetail.shared, false);
-    assert.deepEqual(docsArtifactDetail.agent, { state: "none", name: "Agent" });
+    assert.equal(docsArtifactDetailRes.status, 404);
     const docsAgentStatusRes = await mf.dispatchFetch(new URL("_api/session", docsInner), { headers: { origin: app } });
     assert.equal(docsAgentStatusRes.status, 200);
     const docsAgentStatus = await docsAgentStatusRes.json();
-    assert.equal(docsAgentStatus.agent?.available, true);
-    assert.equal(docsAgentStatus.agent?.wakesIdle, undefined);
+    assert.equal(docsAgentStatus.agent?.available, false);
     const docsActionsRes = await mf.dispatchFetch(`${app}/alook/operate/${artifactId}`, {
       method: "POST", headers: { authorization: `Bearer ${key}`, "x-alook-subject": "forwarding-bot", "content-type": "application/json" }, body: JSON.stringify({ kind: "actions" }),
     });
@@ -460,7 +450,7 @@ try {
       method: "POST", headers: { authorization: `Bearer ${key}`, "x-alook-subject": "forwarding-bot", "content-type": "application/json" }, body: JSON.stringify({ kind: "action", name: "export", args: { format: "pdf" } }),
     });
     assert.equal(blockedPdfExport.status, 400);
-    console.log("Real Docs type-server feedback preserves authenticated source token and filtered cloud actions: PASS");
+    console.log("Real Docs type-server blocks agent wake, reports agent unavailable, and filters cloud actions: PASS");
   }
   if (process.env.KEEP_NATIVE_PAGE_HOST !== "1") {
     artifactId = "art_native1234567890"; allowed = true;
