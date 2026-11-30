@@ -127,6 +127,25 @@ describe("queue-worker queue consumer", () => {
     expect(messages[1]!.retry).toHaveBeenCalledWith({ delaySeconds: 5 })
     expect(messages[2]!.ack).toHaveBeenCalledTimes(1)
   })
+
+  it("threads ctx.waitUntil into executeQueueTask when ExecutionContext is provided", async () => {
+    const waitUntil = vi.fn()
+    const message = makeMessage(botWake)
+
+    await handler.queue({ messages: [message] } as never, env, { waitUntil } as never)
+
+    expect(mockExecuteQueueTask).toHaveBeenCalledWith(
+      { database: true },
+      env,
+      botWake,
+      undefined,
+      { waitUntil: expect.any(Function) },
+    )
+    const passedWaitUntil = mockExecuteQueueTask.mock.calls[0]![4].waitUntil as (p: Promise<unknown>) => void
+    const bg = Promise.resolve()
+    passedWaitUntil(bg)
+    expect(waitUntil).toHaveBeenCalledWith(bg)
+  })
 })
 
 describe("queue-worker development HTTP entrypoint", () => {

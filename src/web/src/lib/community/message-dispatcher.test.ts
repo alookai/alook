@@ -5,6 +5,7 @@ vi.mock("@opennextjs/cloudflare", () => ({
   getCloudflareContext: () => ({ ctx: { waitUntil: mockWaitUntil }, env: {} }),
 }))
 
+const mockGetResourceProfiles = vi.fn()
 const mockGetMessage = vi.fn()
 const mockGetMessagesByIdsInScope = vi.fn()
 const mockGetMessageClientNonceForDelivery = vi.fn()
@@ -34,7 +35,7 @@ vi.mock("@alook/shared", async () => {
     }),
     withD1Retry: (run: () => Promise<unknown>) => run(),
     queries: {
-      communityUserProfile: { getResourceProfiles: async (_db: unknown, ids: string[]) => ids.map(id => ({ id, name: "Alice", discriminator: "0042", avatar: null, avatarVersion: 0 })) },
+      communityUserProfile: { getResourceProfiles: (...args: unknown[]) => mockGetResourceProfiles(...args) },
       communityMessage: {
         getMessage: (...args: unknown[]) => mockGetMessage(...args),
         getMessagesByIdsInScope: (...args: unknown[]) =>
@@ -167,6 +168,9 @@ function state(overrides: Partial<{
 describe("planCommittedMessage", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockGetResourceProfiles.mockImplementation(async (_db: unknown, ids: string[]) =>
+      ids.map(id => ({ id, name: "Alice", discriminator: "0042", avatar: null, avatarVersion: 0 })),
+    )
     mockGetMessage.mockResolvedValue(message)
     mockHydrateCreation.mockResolvedValue(new Map())
     mockGetMessagesByIdsInScope.mockResolvedValue([])
@@ -584,6 +588,9 @@ describe("planCommittedMessage", () => {
 describe("dispatchCommittedMessage", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockGetResourceProfiles.mockImplementation(async (_db: unknown, ids: string[]) =>
+      ids.map(id => ({ id, name: "Alice", discriminator: "0042", avatar: null, avatarVersion: 0 })),
+    )
     mockGetMessage.mockResolvedValue(message)
     mockGetChannel.mockResolvedValue(channel)
     mockGetMessagesByIdsInScope.mockResolvedValue([])
@@ -682,11 +689,12 @@ describe("dispatchCommittedMessage", () => {
 
     await dispatchCommittedMessage({} as never, "msg_1")
 
-    expect(mockEnqueueQueueTasks).toHaveBeenNthCalledWith(1, [
-      { version: 1, kind: "mobile-push", messageId: "msg_1", userId: "u_all", installationId: "inst_u_all" },
-    ])
-    expect(mockEnqueueQueueTasks).toHaveBeenNthCalledWith(2, [
+    expect(mockEnqueueQueueTasks).toHaveBeenCalledTimes(2)
+    expect(mockEnqueueQueueTasks).toHaveBeenCalledWith([
       { version: 1, kind: "bot-wake", messageId: "msg_1", botUserId: "bot_1" },
+    ])
+    expect(mockEnqueueQueueTasks).toHaveBeenCalledWith([
+      { version: 1, kind: "mobile-push", messageId: "msg_1", userId: "u_all", installationId: "inst_u_all" },
     ])
   })
 
@@ -700,7 +708,16 @@ describe("dispatchCommittedMessage", () => {
   })
 
   it("logs a queue rejection while preserving fail-open dispatch", async () => {
-    mockEnqueueQueueTasks.mockRejectedValueOnce(new Error("queue unavailable"))
+    mockResolveRecipients.mockResolvedValue(["author_1", "u_all"])
+    mockResolveEligibility.mockResolvedValue(new Map([["u_all", state()]]))
+    mockListActivePushTargetsForUsers.mockResolvedValue([
+      { userId: "u_all", installationId: "inst_u_all" },
+    ])
+    mockEnqueueQueueTasks.mockImplementation(async (tasks: Array<{ kind: string }>) => {
+      if (tasks.some((task) => task.kind === "mobile-push")) {
+        throw new Error("queue unavailable")
+      }
+    })
 
     await expect(dispatchCommittedMessage({} as never, "msg_1")).resolves.toBeUndefined()
 
@@ -721,9 +738,11 @@ describe("dispatchCommittedMessage", () => {
       machineId: "m1",
       runtime: "codex",
     }])
-    mockEnqueueQueueTasks
-      .mockResolvedValueOnce(undefined)
-      .mockRejectedValueOnce(new Error("wake queue unavailable"))
+    mockEnqueueQueueTasks.mockImplementation(async (tasks: Array<{ kind: string }>) => {
+      if (tasks.some((task) => task.kind === "bot-wake")) {
+        throw new Error("wake queue unavailable")
+      }
+    })
 
     await expect(dispatchCommittedMessage({} as never, "msg_1")).resolves.toBeUndefined()
 
@@ -772,12 +791,73 @@ describe("dispatchCommittedMessage", () => {
     await dispatchCommittedMessage({} as never, "msg_1")
 
     expect(mockSendMessageDeliveryBatch).toHaveBeenCalledOnce()
-    expect(mockEnqueueQueueTasks).toHaveBeenNthCalledWith(1, [
-      { version: 1, kind: "mobile-push", messageId: "msg_1", userId: "u_all", installationId: "inst_u_all" },
-    ])
-    expect(mockEnqueueQueueTasks).toHaveBeenNthCalledWith(2, [
+    expect(mockEnqueueQueueTasks).toHaveBeenCalledTimes(2)
+    expect(mockEnqueueQueueTasks).toHaveBeenCalledWith([
       { version: 1, kind: "bot-wake", messageId: "msg_1", botUserId: "bot_1" },
     ])
+    expect(mockEnqueueQueueTasks).toHaveBeenCalledWith([
+      { version: 1, kind: "mobile-push", messageId: "msg_1", userId: "u_all", installationId: "inst_u_all" },
+    ])
+  })
+
+  it("enqueues bot-wake without waiting for reply hydration, profile hydration, or push device lookups", async () => {
+    mockGetMessage.mockResolvedValue({ ...message, replyToId: "reply_1" })
+    mockResolveRecipients.mockResolvedValue(["author_1", "u_all", "bot_1"])
+    mockResolveEligibility.mockResolvedValue(new Map([
+      ["u_all", state()],
+      ["bot_1", state()],
+    ]))
+    mockFindWakeCandidates.mockResolvedValue([{
+      botUserId: "bot_1",
+      name: "Bot",
+      discriminator: "0001",
+      instruction: "",
+      machineId: "m1",
+      runtime: "codex",
+    }])
+
+    let releaseReply!: (rows: unknown[]) => void
+    let releaseProfiles!: (rows: unknown[]) => void
+    let releasePushTargets!: (rows: Array<{ userId: string; installationId: string }>) => void
+    mockGetMessagesByIdsInScope.mockImplementation(
+      () => new Promise((resolve) => { releaseReply = resolve }),
+    )
+    mockGetResourceProfiles.mockImplementation(
+      () => new Promise((resolve) => { releaseProfiles = resolve }),
+    )
+    mockListActivePushTargetsForUsers.mockImplementation(
+      () => new Promise((resolve) => { releasePushTargets = resolve }),
+    )
+
+    const work = dispatchCommittedMessage({} as never, "msg_1")
+
+    await vi.waitFor(() => {
+      expect(mockEnqueueQueueTasks).toHaveBeenCalledWith([
+        { version: 1, kind: "bot-wake", messageId: "msg_1", botUserId: "bot_1" },
+      ])
+    })
+    expect(mockSendMessageDeliveryBatch).not.toHaveBeenCalled()
+    expect(mockEnqueueQueueTasks).toHaveBeenCalledTimes(1)
+
+    releasePushTargets([{ userId: "u_all", installationId: "inst_u_all" }])
+    await vi.waitFor(() => {
+      expect(mockEnqueueQueueTasks).toHaveBeenCalledWith([
+        { version: 1, kind: "mobile-push", messageId: "msg_1", userId: "u_all", installationId: "inst_u_all" },
+      ])
+    })
+    expect(mockSendMessageDeliveryBatch).not.toHaveBeenCalled()
+
+    releaseReply([messageContextRow({ id: "reply_1" })])
+    await vi.waitFor(() => {
+      expect(mockGetResourceProfiles).toHaveBeenCalledTimes(1)
+    })
+    releaseProfiles([
+      { id: "author_1", name: "Author", discriminator: "0001", avatar: null, avatarVersion: 0 },
+      { id: "human_1", name: "Human", discriminator: "1234", avatar: null, avatarVersion: 0 },
+    ])
+
+    await expect(work).resolves.toBeUndefined()
+    expect(mockSendMessageDeliveryBatch).toHaveBeenCalledOnce()
   })
 
 })

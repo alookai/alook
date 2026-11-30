@@ -52,18 +52,16 @@ describe("getLatestSeqForScope", () => {
 });
 
 describe("listAccessVisibleChannelIdsForUser", () => {
-  it("sequentially unions server and readable-DM visibility once", async () => {
+  it("unions server and readable-DM visibility concurrently once", async () => {
     const db = createSequentialDb([
       [{ serverId: "srv_1" }],
+      [{ channelId: "dm_1" }],
+      [],
       [{ id: "ch_1", type: "text", categoryId: null, categoryPrivate: null, creatorId: "u_owner", parentChannelId: null }],
       [],
-      [{ channelId: "dm_1" }],
-      [], // blocked-DM anti-join inner builder; same SQL statement as the outer DM select
     ])
     await expect(agentInbox.listAccessVisibleChannelIdsForUser(db, "bot_1"))
       .resolves.toEqual(["ch_1", "dm_1"])
-    // Three server-visibility builders plus the DM outer + embedded anti-join
-    // builders. The latter two compile into one statement (real-SQLite test).
     expect(db.select).toHaveBeenCalledTimes(5)
   })
 });
@@ -279,8 +277,8 @@ describe("toAgentMessages", () => {
       ],
       [{ id: "u_1", name: "Alice", discriminator: "1234" }],
       [{ channelId: "dm_orphan", userId: "peer_internal_1" }],
-      [], // orphan peer hydration
       [{ id: "srv_1", name: "studio", discriminator: "0042" }],
+      [],
     ]);
     await expect(agentInbox.toAgentMessages(db, rows, "viewer_1"))
       .rejects.toThrow("DM peer identity unavailable");
@@ -1000,20 +998,16 @@ describe("toInboxRows", () => {
         hasMention: false,
       },
     ];
-    // Call order (resolveScopeRefs): 1. channels query (channelIds=[dm_ch_1,
-    // thread_1]), 2. the DM-peer access-member lookup (the OTHER member),
-    // 3. that peer's name+discriminator lookup, 4. parentChannels, 5. servers,
-    // 6. parentMessages.
     const db = createSequentialDb([
       [
         { id: "dm_ch_1", name: null, type: "dm", serverId: null, parentChannelId: null, parentMessageId: null },
         { id: "thread_1", name: "thread-x", type: "thread", serverId: "srv_1", parentChannelId: "ch_parent", parentMessageId: "m_root" },
       ],
       [{ channelId: "dm_ch_1", userId: "peer_1" }],
-      [{ id: "peer_1", name: "Bob", discriminator: "9999" }],
       [{ id: "ch_parent", name: "general" }],
       [{ id: "srv_1", name: "studio", discriminator: "0042" }],
       [{ id: "m_root", seq: 3 }],
+      [{ id: "peer_1", name: "Bob", discriminator: "9999" }],
     ]);
     const result = await agentInbox.toInboxRows(db, rows, "viewer_1");
     expect(result[0]).toMatchObject({

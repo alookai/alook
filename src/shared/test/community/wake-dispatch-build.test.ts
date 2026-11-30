@@ -243,7 +243,8 @@ describe("buildUnreadWakeCommand", () => {
     const result = await buildUnreadWakeCommand(fakeDb, { messageId: "msg_gone", botUserId: "bot_1" });
 
     expect(result).toEqual({ state: "skip", reason: "message_missing" });
-    expect(mockGetBotWakeContext).not.toHaveBeenCalled();
+    expect(mockCanBotReadWakeScope).not.toHaveBeenCalled();
+    expect(mockResolveUnreadNoticeChannel).not.toHaveBeenCalled();
   });
 
   // Deleted: "skip: invalid_message_scope when the message has neither channelId
@@ -256,7 +257,8 @@ describe("buildUnreadWakeCommand", () => {
     const result = await buildUnreadWakeCommand(fakeDb, { messageId: "msg_1", botUserId: "bot_1" });
 
     expect(result).toEqual({ state: "skip", reason: "self_authored" });
-    expect(mockGetBotWakeContext).not.toHaveBeenCalled();
+    expect(mockCanBotReadWakeScope).not.toHaveBeenCalled();
+    expect(mockResolveUnreadNoticeChannel).not.toHaveBeenCalled();
   });
 
   it("skip: bot_missing when the bot user row is gone/never existed", async () => {
@@ -293,7 +295,17 @@ describe("buildUnreadWakeCommand", () => {
     const result = await buildUnreadWakeCommand(fakeDb, { messageId: "msg_1", botUserId: "bot_1" });
 
     expect(result).toEqual({ state: "skip", reason: "forbidden" });
-    expect(mockResolveNotificationEligibilityForUsers).not.toHaveBeenCalled();
+    expect(mockInsertBotAuditWakeTrigger).not.toHaveBeenCalled();
+  });
+
+  it("preserves forbidden precedence over already_read while skipping notice channel resolution", async () => {
+    seedHappyPath({ canRead: false, isUnread: false });
+
+    const result = await buildUnreadWakeCommand(fakeDb, { messageId: "msg_1", botUserId: "bot_1" });
+
+    expect(result).toEqual({ state: "skip", reason: "forbidden" });
+    expect(mockResolveUnreadNoticeChannel).not.toHaveBeenCalled();
+    expect(mockInsertBotAuditWakeTrigger).not.toHaveBeenCalled();
   });
 
   it("skip: already_read when lastReadSeq >= message.seq (an earlier inboxPull already caught the bot up)", async () => {

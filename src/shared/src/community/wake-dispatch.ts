@@ -159,48 +159,71 @@ export type BuildUnreadWakeResult =
  * fail the wake). Callers that don't run in a Workers env (unit tests
  * exercising just the command-building) may omit `env`.
  */
-export async function buildUnreadWakeCommand(
+type WakeAuditInput = {
+  botUserId: string;
+  ownerUserId: string | null;
+  launchId: string;
+  messageId: string;
+  channel: string;
+  seq: number;
+  authorId: string;
+};
+
+type PreparedUnreadWake =
+  | {
+      state: "ready";
+      machineId: string;
+      command: HostCommand;
+      audit: WakeAuditInput;
+    }
+  | { state: "skip"; reason: SkipReason };
+
+async function prepareUnreadWakeCommand(
   db: Database,
   input: { messageId: string; botUserId: string },
-  env?: WakeDispatchEnv
-): Promise<BuildUnreadWakeResult> {
-  const msg = await message.getWakeMessageScopeById(db, input.messageId);
+): Promise<PreparedUnreadWake> {
+  const [msg, botCtx, policyByUser] = await Promise.all([
+    message.getWakeMessageScopeById(db, input.messageId),
+    bot.getBotWakeContext(db, input.botUserId),
+    notificationEligibility.resolveNotificationEligibilityForUsers(
+      db,
+      [input.botUserId],
+      input.messageId,
+    ),
+  ]);
   if (!msg) return { state: "skip", reason: "message_missing" };
-
-  const scope = { channelId: msg.channelId };
-
-  // Producer filtering already excludes self-wakes; the consumer must still
-  // be robust to malformed/internal queue items that point a bot at its own
-  // message.
   if (msg.authorId === input.botUserId) return { state: "skip", reason: "self_authored" };
-
-  const botCtx = await bot.getBotWakeContext(db, input.botUserId);
   if (botCtx.state !== "ready") return { state: "skip", reason: botCtx.state };
 
-  const canRead = await member.canBotReadWakeScope(db, input.botUserId, scope);
-  if (!canRead) return { state: "skip", reason: "forbidden" };
-
-  // Queue items are hints, not authority. Re-check current policy, persisted
-  // attention, and the read cursor in one snapshot so a concurrent setting
-  // mutation cannot clear this message between separate gates.
-  const policyByUser = await notificationEligibility.resolveNotificationEligibilityForUsers(
-    db,
-    [input.botUserId],
-    input.messageId,
-  );
+  const scope = { channelId: msg.channelId };
   const policy = policyByUser.get(input.botUserId);
+  const policyEligible = Boolean(
+    policy
+    && policy.isReadable
+    && policy.isUnread
+    && policyAllows(policy.currentLevel, policy.hasAttention),
+  );
+
+  const [canRead, channel, launchId] = await Promise.all([
+    member.canBotReadWakeScope(db, input.botUserId, scope),
+    policyEligible
+      ? agentInbox.resolveUnreadNoticeChannel(db, scope, input.botUserId)
+      : Promise.resolve(null),
+    policyEligible
+      ? unreadWakeLaunchId({ botUserId: botCtx.botUserId, messageId: msg.id })
+      : Promise.resolve(""),
+  ]);
+
+  if (!canRead) return { state: "skip", reason: "forbidden" };
   if (!policy) return { state: "skip", reason: "message_missing" };
   if (!policy.isReadable) return { state: "skip", reason: "forbidden" };
   if (!policy.isUnread) return { state: "skip", reason: "already_read" };
-  const currentAllowed = policyAllows(policy.currentLevel, policy.hasAttention);
-  if (!currentAllowed) {
+  if (!policyAllows(policy.currentLevel, policy.hasAttention)) {
     return {
       state: "skip",
       reason: policy.currentLevel === "nothing" ? "muted" : "mention_only",
     };
   }
-
-  const channel = await agentInbox.resolveUnreadNoticeChannel(db, scope, input.botUserId);
   if (!channel) return { state: "skip", reason: "notice_channel_unresolvable" };
 
   const unreadNotice: UnreadNotice = {
@@ -222,18 +245,15 @@ export async function buildUnreadWakeCommand(
     type: "agent:wake",
     agentId: botCtx.botUserId,
     config,
-    launchId: await unreadWakeLaunchId({
-      botUserId: botCtx.botUserId,
-      messageId: msg.id,
-    }),
+    launchId,
     unreadNotice,
   };
 
-  // Audit trail (best-effort) — commit that this wake fired for a specific
-  // trigger message. MUST NOT block or fail the wake: on retry (D1 blip) a
-  // second row is preferable to a silently lost wake.
-  try {
-    await writeWakeTriggerAudit(db, env, {
+  return {
+    state: "ready",
+    machineId: botCtx.machineId,
+    command,
+    audit: {
       botUserId: input.botUserId,
       ownerUserId: botCtx.ownerUserId,
       launchId: command.launchId,
@@ -241,16 +261,35 @@ export async function buildUnreadWakeCommand(
       channel,
       seq: msg.seq,
       authorId: msg.authorId,
-    });
+    },
+  };
+}
+
+async function runWakeTriggerAuditSafe(
+  db: Database,
+  env: WakeDispatchEnv | undefined,
+  audit: WakeAuditInput,
+): Promise<void> {
+  try {
+    await writeWakeTriggerAudit(db, env, audit);
   } catch (err) {
     console.warn("wake_trigger_audit_failed", {
-      botUserId: input.botUserId,
-      messageId: msg.id,
+      botUserId: audit.botUserId,
+      messageId: audit.messageId,
       err: String(err),
     });
   }
+}
 
-  return { state: "ready", machineId: botCtx.machineId, command };
+export async function buildUnreadWakeCommand(
+  db: Database,
+  input: { messageId: string; botUserId: string },
+  env?: WakeDispatchEnv
+): Promise<BuildUnreadWakeResult> {
+  const prepared = await prepareUnreadWakeCommand(db, input);
+  if (prepared.state === "skip") return prepared;
+  await runWakeTriggerAuditSafe(db, env, prepared.audit);
+  return { state: "ready", machineId: prepared.machineId, command: prepared.command };
 }
 
 async function writeWakeTriggerAudit(
@@ -340,13 +379,26 @@ export type DispatchOneWakeResult =
  * swallows a `buildUnreadWakeCommand`/`sendWakeToMachine` throw (a transient
  * D1/network failure) — it propagates so the caller can retry.
  */
+export interface DispatchOneWakeOptions {
+  waitUntil?: (promise: Promise<unknown>) => void;
+}
+
 export async function dispatchOneUnreadWake(
   db: Database,
   env: { WS_DO_WORKER: FetcherLike },
-  input: { messageId: string; botUserId: string }
+  input: { messageId: string; botUserId: string },
+  options?: DispatchOneWakeOptions,
 ): Promise<DispatchOneWakeResult> {
-  const result = await buildUnreadWakeCommand(db, input, env);
-  if (result.state === "skip") return { outcome: "skip", reason: result.reason };
-  const { attempted } = await sendWakeToMachine(env, result.machineId, result.command);
-  return attempted ? { outcome: "attempted" } : { outcome: "attempted_nowhere", machineId: result.machineId };
+  const prepared = await prepareUnreadWakeCommand(db, input);
+  if (prepared.state === "skip") return { outcome: "skip", reason: prepared.reason };
+
+  const wakePromise = sendWakeToMachine(env, prepared.machineId, prepared.command);
+  const auditPromise = runWakeTriggerAuditSafe(db, env, prepared.audit);
+  if (options?.waitUntil) {
+    options.waitUntil(auditPromise);
+    const { attempted } = await wakePromise;
+    return attempted ? { outcome: "attempted" } : { outcome: "attempted_nowhere", machineId: prepared.machineId };
+  }
+  const [{ attempted }] = await Promise.all([wakePromise, auditPromise]);
+  return attempted ? { outcome: "attempted" } : { outcome: "attempted_nowhere", machineId: prepared.machineId };
 }

@@ -74,6 +74,9 @@ export const POST = withAuth(communityActorPolicy({ allowInactiveBot: true }), a
   ])
   const hasMore = rows.length > max
   const page = hasMore ? rows.slice(0, max) : rows
+  if (page.length === 0) {
+    return NextResponse.json({ messages: [], hasMore: false, markedCount })
+  }
 
   // Batch-fetch attachments in one query. Pending rows (message_id = NULL) never
   // match this inArray, so agent-uploaded pending rows are naturally excluded.
