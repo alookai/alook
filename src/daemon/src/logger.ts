@@ -105,8 +105,17 @@ export function createLogger(options: LoggerOptions = {}): Logger {
   const header = options.header ?? DEFAULT_HEADER;
   const minRank = LEVEL_RANK[options.level ?? envLevel() ?? "info"];
   const now = options.now ?? (() => new Date().toISOString());
-  const out = options.out ?? ((line) => process.stdout.write(line + "\n"));
-  const err = options.err ?? ((line) => process.stderr.write(line + "\n"));
+  const useConsoleUnderVitest = process.env.VITEST === "true";
+  const out =
+    options.out ??
+    (useConsoleUnderVitest
+      ? (line: string) => console.log(line)
+      : (line: string) => process.stdout.write(line + "\n"));
+  const err =
+    options.err ??
+    (useConsoleUnderVitest
+      ? (line: string) => console.error(line)
+      : (line: string) => process.stderr.write(line + "\n"));
   const record = options.record;
 
   const emit = (level: LogLevel, message: string, data: unknown[]): void => {

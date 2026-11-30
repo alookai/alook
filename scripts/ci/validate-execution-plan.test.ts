@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
-import { buildExecutionPlan, projectPlan, stablePlanJson } from "./changed-scopes.mjs"
+import { buildExecutionPlan, hashProjectionValue, projectPlan, stablePlanJson } from "./changed-scopes.mjs"
 import { queryNativeUiFacts } from "./e2e-shards.mjs"
 import { runCli, runIfMain, validatePlanEnvelope } from "./validate-execution-plan.mjs"
 
@@ -31,16 +31,27 @@ describe("execution plan consumer envelope", () => {
     } finally { rmSync(directory, { recursive: true, force: true }) }
   })
 
-  it("validates the canonical hash and a mechanical projection", () => {
+  it("validates the canonical hash and a mechanical projection by value or SHA-256 hash", () => {
+    const projected = projectPlan(plan)
     expect(validatePlanEnvelope({
       planJson: stablePlanJson(plan),
       planHash: plan.plan_hash,
       projectionName: "integration_suites",
-      projectionValue: projectPlan(plan).integration_suites,
+      projectionValue: projected.integration_suites,
+    })).toEqual(plan)
+
+    const hashes = JSON.parse(projected.projection_hashes) as Record<string, string>
+    expect(hashes.e2e_matrix).toBe(hashProjectionValue(projected.e2e_matrix))
+    expect(hashes.e2e_matrix).toMatch(/^[a-f0-9]{64}$/)
+    expect(validatePlanEnvelope({
+      planJson: stablePlanJson(plan),
+      planHash: plan.plan_hash,
+      projectionName: "e2e_matrix",
+      projectionHash: hashes.e2e_matrix,
     })).toEqual(plan)
   })
 
-  it("rejects stale hashes, unknown projections, and altered selections", () => {
+  it("rejects stale hashes, unknown projections, dual verifiers, and altered selections", () => {
     expect(() => validatePlanEnvelope({})).toThrow("required")
     expect(() => validatePlanEnvelope({
       planJson: stablePlanJson(plan),
@@ -55,19 +66,40 @@ describe("execution plan consumer envelope", () => {
     expect(() => validatePlanEnvelope({
       planJson: stablePlanJson(plan),
       planHash: plan.plan_hash,
+      projectionName: "projection_hashes",
+      projectionHash: "0".repeat(64),
+    })).toThrow("unknown")
+    expect(() => validatePlanEnvelope({
+      planJson: stablePlanJson(plan),
+      planHash: plan.plan_hash,
+      projectionName: "integration_suites",
+      projectionValue: projectPlan(plan).integration_suites,
+      projectionHash: hashProjectionValue(projectPlan(plan).integration_suites),
+    })).toThrow("choose one")
+    expect(() => validatePlanEnvelope({
+      planJson: stablePlanJson(plan),
+      planHash: plan.plan_hash,
       projectionName: "integration_suites",
       projectionValue: "[]",
     })).toThrow("projection mismatch")
+    expect(() => validatePlanEnvelope({
+      planJson: stablePlanJson(plan),
+      planHash: plan.plan_hash,
+      projectionName: "e2e_matrix",
+      projectionHash: "0".repeat(64),
+    })).toThrow("projection hash mismatch")
   })
 
-  it("runs the environment-backed consumer and reports the validated contract", () => {
+  it("runs the environment-backed consumer with CI_PROJECTION_HASH and reports the validated contract", () => {
     const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true)
     try {
+      const projected = projectPlan(plan)
+      const hashes = JSON.parse(projected.projection_hashes) as Record<string, string>
       const env = {
         CI_EXECUTION_PLAN: stablePlanJson(plan),
         CI_PLAN_HASH: plan.plan_hash,
         CI_PROJECTION_NAME: "integration_suites",
-        CI_PROJECTION_VALUE: projectPlan(plan).integration_suites,
+        CI_PROJECTION_HASH: hashes.integration_suites,
       }
       runCli(env)
       runIfMain(

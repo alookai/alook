@@ -1,5 +1,7 @@
 import { defineConfig } from "vitest/config";
 
+const isCi = Boolean(process.env.CI && process.env.CI !== "0" && process.env.CI !== "false");
+
 export default defineConfig({
   test: {
     name: "daemon-node",
@@ -9,6 +11,7 @@ export default defineConfig({
     include: ["src/**/*.test.ts"],
     environment: "node",
     testTimeout: 10_000,
+    ...(isCi ? { silent: "passed-only" as const } : {}),
     // Process-authority fixtures send real signals. Keep daemon files serial
     // and out of the root workspace's concurrent project group.
     maxWorkers: 1,

@@ -2,6 +2,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { buildExecutionPlan, stablePlanJson } from "./changed-scopes.mjs"
+import { resolvePlaywrightVersion } from "./e2e-shards.mjs"
 import {
   createShardManifest,
   expectedMatrix,
@@ -459,6 +461,46 @@ describe("runCli", () => {
 
   it("requires the matrix for merged report verification", async () => {
     await expect(runCli(["verify-merged"], {})).rejects.toThrow("E2E_MATRIX is required")
+  })
+
+  it("loads e2e_matrix from a validated --plan file without E2E_MATRIX env", async () => {
+    const root = mkdtempSync(join(tmpdir(), "alook-shard-plan-"))
+    roots.push(root)
+    const specFile = "auth.spec.ts"
+    const caseKey = key(specFile)
+    const nativeUi = {
+      version: 2,
+      selection: ["all"],
+      files: [specFile],
+      cases: [{ key: caseKey, file: specFile, project: "chromium", title: "case" }],
+      weights: { [specFile]: 1 },
+      shards: [{ current: 1, total: 1, files: [specFile], cases: [caseKey], weight: 1 }],
+      playwright_version: resolvePlaywrightVersion(),
+    }
+    const plan = buildExecutionPlan(
+      [{ status: "M", path: "src/web/src/components/community/shell/server-rail.tsx" }],
+      { baseSha: "a".repeat(40), headSha: "b".repeat(40), nativeUi },
+    )
+    const planFile = join(root, "execution-plan.json")
+    writeFileSync(planFile, stablePlanJson(plan))
+    const report = join(root, "report.json")
+    writeFileSync(report, JSON.stringify(reportFor(specFile)))
+
+    await expect(runCli([
+      "verify-merged",
+      "--plan", planFile,
+      "--report", report,
+    ], {
+      CI_PLAN_HASH: "0".repeat(64),
+    })).rejects.toThrow("envelope hash mismatch")
+
+    await expect(runCli([
+      "verify-merged",
+      "--plan", planFile,
+      "--report", report,
+    ], {
+      CI_PLAN_HASH: plan.plan_hash,
+    })).resolves.toBeUndefined()
   })
 
   it("rejects an unknown command", async () => {

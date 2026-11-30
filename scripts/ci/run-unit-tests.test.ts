@@ -1,6 +1,12 @@
 import { resolve } from "node:path"
 import { describe, expect, it, vi } from "vitest"
-import { projectFullReason, selectUnitSpecifications, unitProjects } from "./run-unit-tests.mjs"
+import {
+  buildUnitVitestOptions,
+  formatReceiptOutput,
+  projectFullReason,
+  selectUnitSpecifications,
+  unitProjects,
+} from "./run-unit-tests.mjs"
 
 const spec = (project: string, file: string) => ({ project: { name: project }, moduleId: resolve(file) })
 const plan = (path: string, status = "M") => ({
@@ -92,5 +98,49 @@ describe("native unit selection boundary", () => {
     const contracts = plan("source.ts")
     contracts.suites.unit_tasks = ["@alook/web#test:contracts"]
     expect(unitProjects(contracts)).toEqual({ projects: ["web-contracts"], fullProjects: ["web-contracts"], smoke: [] })
+  })
+
+  it("uses silent passed-only, minimal reporter, and text-summary coverage in CI while preserving json and blob", () => {
+    const fixture = { ...plan("source.ts"), coverage: { include_roots: ["src/web/src/**"] } }
+    const scope = { projects: ["web-node"], fullProjects: [], smoke: [] }
+
+    const ciCoverage = buildUnitVitestOptions(fixture, scope, { ci: true, coverage: true })
+    expect(ciCoverage.silent).toBe("passed-only")
+    expect(ciCoverage.reporters).toEqual(["minimal", "blob"])
+    expect(ciCoverage.coverage?.reporter).toEqual(["json", "text-summary"])
+
+    const ciSmoke = buildUnitVitestOptions(fixture, scope, { ci: true, coverage: false })
+    expect(ciSmoke.silent).toBe("passed-only")
+    expect(ciSmoke.reporters).toEqual(["minimal"])
+
+    const local = buildUnitVitestOptions(fixture, scope, { ci: false, coverage: true })
+    expect(local.silent).toBeUndefined()
+    expect(local.reporters).toEqual(["default", "blob"])
+    expect(local.coverage?.reporter).toEqual(["json", "text"])
+  })
+
+  it("prints a one-line summary when writing --receipt in run mode and full JSON for --list", () => {
+    const receipt = {
+      plan_hash: "abcdef1234567890",
+      mode: "native_related",
+      discovered_files: 1600,
+      selected_files: 12,
+      delegated_files: [{ project: "daemon-node", file: "src/daemon/src/cli/daemonStop.test.ts" }],
+      projects: ["web-node", "web-dom"],
+      files: [{ project: "web-node", file: "src/web/src/a.test.ts" }],
+    }
+
+    const summary = formatReceiptOutput(receipt, { list: false, receiptFile: ".ci/unit-execution.json" })
+    expect(summary.trim().split("\n")).toHaveLength(1)
+    expect(summary).toContain("12/1600 files")
+    expect(summary).toContain("1 delegated")
+    expect(summary).toContain("abcdef123456")
+    expect(summary).toContain(".ci/unit-execution.json")
+
+    const listed = formatReceiptOutput(receipt, { list: true, receiptFile: ".ci/unit-execution.json" })
+    expect(JSON.parse(listed)).toEqual(receipt)
+
+    const withoutReceipt = formatReceiptOutput(receipt, { list: false })
+    expect(JSON.parse(withoutReceipt)).toEqual(receipt)
   })
 })

@@ -53,6 +53,7 @@ if (printInputHash) {
   process.exit(0)
 }
 
+const isCi = Boolean(process.env.CI && process.env.CI !== '0' && process.env.CI !== 'false')
 const output = resolve(root, '.ci/db-query-check')
 const capture = mkdtempSync(join(tmpdir(), 'alook-db-query-check-'))
 mkdirSync(output, { recursive: true })
@@ -61,7 +62,8 @@ let db
 try {
   const workspaceDependencies = verifyWorkspaceDependencies(root)
   const selfTests = readdirSync(new URL('./', import.meta.url)).filter(file => file.endsWith('.test.mjs')).map(file => fileURLToPath(new URL(file, import.meta.url)))
-  const checks = spawnSync(process.execPath, ['--test', '--test-concurrency=1', ...selfTests], { cwd: root, stdio: 'inherit' })
+  const selfTestArgs = ['--test', '--test-concurrency=1', ...(isCi ? ['--test-reporter=dot'] : []), ...selfTests]
+  const checks = spawnSync(process.execPath, selfTestArgs, { cwd: root, stdio: 'inherit' })
   if (checks.error || checks.status !== 0) throw new Error('DB query checker self-tests failed', { cause: checks.error })
   const inventory = inventoryQueries(root, undefined, { includeFixtures: true })
   const queryFiles = [...new Set(inventory.sites.map(site => site.file))].sort()
@@ -94,7 +96,13 @@ try {
     process.exitCode = 0
   } else {
     writeFileSync(join(capture, 'inventory.data'), JSON.stringify(inventory))
-    const child = spawnSync(process.execPath, [resolve(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', 'scripts/db-query-check/vitest.config.mjs', ...filters], { cwd: root, env: { ...process.env, ALOOK_DB_QUERY_CAPTURE_DIR: capture, ALOOK_DB_QUERY_ROOT: root, ALOOK_DB_QUERY_INVENTORY: join(capture, 'inventory.data') }, stdio: 'inherit' })
+    const hasSilentFlag = filters.some(value => value === '--silent' || value.startsWith('--silent='))
+    const hasReporterFlag = filters.some(value => value === '--reporter' || value.startsWith('--reporter='))
+    const ciVitestFlags = isCi ? [
+      ...(hasSilentFlag ? [] : ['--silent=passed-only']),
+      ...(hasReporterFlag ? [] : ['--reporter=minimal']),
+    ] : []
+    const child = spawnSync(process.execPath, [resolve(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', 'scripts/db-query-check/vitest.config.mjs', ...ciVitestFlags, ...filters], { cwd: root, env: { ...process.env, ALOOK_DB_QUERY_CAPTURE_DIR: capture, ALOOK_DB_QUERY_ROOT: root, ALOOK_DB_QUERY_INVENTORY: join(capture, 'inventory.data') }, stdio: 'inherit' })
     db = migratedDatabase(root)
     const report = buildReport(db, inventory, capture, child.status ?? 1)
     report.source = { head, ...fingerprint }
