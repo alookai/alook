@@ -169,7 +169,7 @@ function workspaceFixture({
       readFileSync(join(scopePackage.root, "package.json"), "utf8"),
     )
   }
-  for (const path of manifest.smoke_tests) {
+  for (const path of [...manifest.smoke_tests, ...manifest.ci_contract_tests.map((entry) => entry.file)]) {
     mkdirSync(dirname(join(root, path)), { recursive: true })
     writeFileSync(join(root, path), "")
   }
@@ -938,6 +938,26 @@ describe("scope manifest", () => {
     expect(() => validateScopeManifest(codecovDrift)).toThrow("Codecov target")
 
     expect(() => validateScopeManifest(manifest, { specs: [] })).toThrow("unknown UI spec")
+
+    const emptyContracts = structuredClone(manifest)
+    emptyContracts.ci_contract_tests = []
+    expect(() => validateScopeManifest(emptyContracts)).toThrow("CI contract tests")
+
+    const duplicateContracts = structuredClone(manifest)
+    duplicateContracts.ci_contract_tests.push(structuredClone(duplicateContracts.ci_contract_tests[0]))
+    expect(() => validateScopeManifest(duplicateContracts)).toThrow("CI contract test files must be unique")
+
+    const invalidContractPath = structuredClone(manifest)
+    invalidContractPath.ci_contract_tests[0].file = "src/web/bad.test.ts"
+    expect(() => validateScopeManifest(invalidContractPath)).toThrow("invalid CI contract test path")
+
+    const missingContractFile = structuredClone(manifest)
+    missingContractFile.ci_contract_tests[0].file = "scripts/ci/nonexistent-contract.test.ts"
+    expect(() => validateScopeManifest(missingContractFile)).toThrow("missing CI contract test")
+
+    const invalidContractPrefix = structuredClone(manifest)
+    invalidContractPrefix.ci_contract_tests[0].prefixes = ["../outside"]
+    expect(() => validateScopeManifest(invalidContractPrefix)).toThrow("invalid CI contract prefixes")
   })
 
   it("validates the same Codecov contracts from a CRLF checkout", () => {
@@ -1235,7 +1255,49 @@ describe("compatibility and CLI fail-closed behavior", () => {
   it("keeps classifyPaths as a canonical-plan adapter", () => {
     const result = classifyPaths(["src/desktop/src-tauri/src/lib.rs"])
     expect(result.jobs.rust).toBe(true)
+    expect(result.jobs.test_linux).toBe(true)
+    expect(result.suites.ci_contracts).toEqual([
+      "scripts/ci/native-oauth-desktop.test.ts",
+      "scripts/ci/native-oauth-mobile.test.ts",
+      "scripts/ci/workflow-contract.test.ts",
+    ])
     expect(result.ui.specs).toEqual([])
+  })
+
+  it("matches source-scanning CI contract tests incrementally without widening unrelated paths", () => {
+    const communityView = plan(["src/web/src/components/community/messages/example.tsx"])
+    expect(communityView.full).toBe(false)
+    expect(communityView.suites.ci_contracts).toEqual([
+      "scripts/ci/community-architecture-contract.test.ts",
+      "scripts/ci/web-view-effect-contract.test.ts",
+    ])
+    expect(projectPlan(communityView).ci_contract_tests).toBe(JSON.stringify(communityView.suites.ci_contracts))
+
+    const blogView = plan(["src/web/blog/src/app/page.tsx"])
+    expect(blogView.suites.ci_contracts).toEqual(["scripts/ci/web-view-effect-contract.test.ts"])
+
+    const dbQuery = plan(["src/shared/src/db/queries/messages.ts"])
+    expect(dbQuery.suites.ci_contracts).toEqual(["scripts/ci/d1-dynamic-bind-contract.test.ts"])
+
+    const eslintConfig = plan(["src/web/eslint.config.mjs"])
+    expect(eslintConfig.suites.ci_contracts).toEqual(["scripts/ci/eslint-deprecation.test.ts"])
+
+    const unrelatedDaemon = plan(["src/daemon/src/config.ts"])
+    expect(unrelatedDaemon.suites.ci_contracts).toEqual([])
+
+    const docsOnly = plan(["README.md"])
+    expect(docsOnly.suites.ci_contracts).toEqual([])
+
+    const mainSmoke = plan(["src/web/src/components/community/messages/example.tsx"], { mainSmoke: true })
+    expect(mainSmoke.suites.ci_contracts).toEqual([])
+
+    const tamperedUnknown = structuredClone(communityView)
+    tamperedUnknown.suites.ci_contracts.push("scripts/ci/not-declared.test.ts")
+    expect(() => validateExecutionPlan(resignPlan(tamperedUnknown))).toThrow("CI contract tests")
+
+    const tamperedMainSmoke = structuredClone(mainSmoke)
+    tamperedMainSmoke.suites.ci_contracts = ["scripts/ci/web-view-effect-contract.test.ts"]
+    expect(() => validateExecutionPlan(resignPlan(tamperedMainSmoke))).toThrow("CI contract tests")
   })
 
   it("writes a full plan when the diff cannot be resolved", () => {

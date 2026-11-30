@@ -136,6 +136,28 @@ describe("local canonical checks", () => {
     expect(launch).toHaveBeenCalledTimes(1)
   })
 
+  it("runs unit runner locally when only ci_contracts match", () => {
+    const desktopPlan = buildExecutionPlan([{ status: "M", path: "src/desktop/src-tauri/src/lib.rs" }], {
+      nativeTasks: { inventory: [], affected: [], reason: null },
+    })
+    expect(desktopPlan.full).toBe(false)
+    expect(desktopPlan.suites.unit_tasks).toEqual([])
+    expect(desktopPlan.suites.ci_contracts).toContain("scripts/ci/native-oauth-desktop.test.ts")
+    expect(localCheckCommands(desktopPlan)).toEqual([
+      ["node", "scripts/ci/run-unit-tests.mjs", "--plan", ".ci/local-execution-plan.json"],
+    ])
+    const root = mkdtempSync(join(tmpdir(), "alook-local-ci-contracts-"))
+    const execute = vi.fn().mockReturnValue({ status: 0 })
+    try {
+      runLocalChecks(desktopPlan, { root, execute })
+      expect(execute).toHaveBeenCalledTimes(1)
+      expect(JSON.parse(readFileSync(join(root, ".ci/local-execution-plan.json"), "utf8")).suites.ci_contracts)
+        .toEqual(desktopPlan.suites.ci_contracts)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it("uses the real CLI in plan-only mode without starting package checks", () => {
     const output = execFileSync(process.execPath, ["scripts/ci/check-local.mjs", "--base", "HEAD", "--full", "--plan"], { encoding: "utf8" })
     const result = JSON.parse(output)

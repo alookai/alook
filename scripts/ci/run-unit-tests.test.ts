@@ -97,7 +97,93 @@ describe("native unit selection boundary", () => {
     expect(() => unitProjects(unknown)).toThrow("no execution project")
     const contracts = plan("source.ts")
     contracts.suites.unit_tasks = ["@alook/web#test:contracts"]
-    expect(unitProjects(contracts)).toEqual({ projects: ["web-contracts"], fullProjects: ["web-contracts"], smoke: [] })
+    expect(unitProjects(contracts)).toEqual({
+      projects: ["web-contracts"],
+      fullProjects: ["web-contracts"],
+      smoke: [],
+      ciContractTests: [],
+    })
+  })
+
+  it("runs only matched ci-scripts contract files on incremental PRs in both native_related and project-full modes", async () => {
+    const webContract = spec("ci-scripts", "scripts/ci/web-view-effect-contract.test.ts")
+    const communityContract = spec("ci-scripts", "scripts/ci/community-architecture-contract.test.ts")
+    const slowUnrelatedContract = spec("ci-scripts", "scripts/ci/eslint-deprecation.test.ts")
+    const unrelatedWebTest = spec("web-node", "src/web/src/lib/unrelated.test.ts")
+    const relatedWebTest = spec("web-dom", "src/web/src/components/community/example.dom.test.tsx")
+    const allDiscovered = [webContract, communityContract, slowUnrelatedContract, unrelatedWebTest, relatedWebTest]
+
+    const modifiedPlan = {
+      ...plan("src/web/src/components/community/example.tsx", "M"),
+      suites: {
+        unit_tasks: ["@alook/web#test"],
+        smoke: [],
+        ci_contracts: [
+          "scripts/ci/community-architecture-contract.test.ts",
+          "scripts/ci/web-view-effect-contract.test.ts",
+        ],
+      },
+    }
+    const modifiedScope = unitProjects(modifiedPlan)
+    expect(modifiedScope).toEqual({
+      projects: ["ci-scripts", "web-dom", "web-node"],
+      fullProjects: [],
+      smoke: [],
+      ciContractTests: [
+        "scripts/ci/community-architecture-contract.test.ts",
+        "scripts/ci/web-view-effect-contract.test.ts",
+      ],
+    })
+    const relatedCtx = {
+      globTestSpecifications: vi.fn(async () => allDiscovered),
+      getRelevantTestSpecifications: vi.fn(async () => [relatedWebTest]),
+    }
+    const relatedSelection = await selectUnitSpecifications(relatedCtx, modifiedPlan, modifiedScope)
+    expect(relatedSelection.receipt.mode).toBe("native_related")
+    expect(relatedSelection.specs).toEqual(expect.arrayContaining([webContract, communityContract, relatedWebTest]))
+    expect(relatedSelection.specs).not.toContain(slowUnrelatedContract)
+    expect(relatedSelection.specs).not.toContain(unrelatedWebTest)
+
+    const addedPlan = { ...modifiedPlan, changes: [{ path: "src/web/src/components/community/new-card.tsx", status: "A" }] }
+    const addedCtx = {
+      globTestSpecifications: vi.fn(async () => allDiscovered),
+      getRelevantTestSpecifications: vi.fn(),
+    }
+    const addedSelection = await selectUnitSpecifications(addedCtx, addedPlan, unitProjects(addedPlan))
+    expect(addedSelection.receipt.mode).toBe("added_deleted_or_renamed_input")
+    expect(addedSelection.specs).toEqual(expect.arrayContaining([webContract, communityContract, unrelatedWebTest, relatedWebTest]))
+    expect(addedSelection.specs).not.toContain(slowUnrelatedContract)
+    expect(addedCtx.getRelevantTestSpecifications).not.toHaveBeenCalled()
+
+    const desktopOnlyPlan = {
+      ...plan("src/desktop/src-tauri/src/lib.rs", "M"),
+      suites: {
+        unit_tasks: [],
+        smoke: [],
+        ci_contracts: ["scripts/ci/native-oauth-desktop.test.ts"],
+      },
+    }
+    const desktopContract = spec("ci-scripts", "scripts/ci/native-oauth-desktop.test.ts")
+    const desktopScope = unitProjects(desktopOnlyPlan)
+    expect(desktopScope).toEqual({
+      projects: ["ci-scripts"],
+      fullProjects: [],
+      smoke: [],
+      ciContractTests: ["scripts/ci/native-oauth-desktop.test.ts"],
+    })
+    const desktopSelection = await selectUnitSpecifications(
+      { globTestSpecifications: async () => [desktopContract, slowUnrelatedContract, unrelatedWebTest] },
+      desktopOnlyPlan,
+      desktopScope,
+    )
+    expect(desktopSelection.receipt.mode).toBe("nonmodule_input")
+    expect(desktopSelection.specs).toEqual([desktopContract])
+
+    const unrelatedDaemon = {
+      ...plan("src/daemon/src/config.ts", "M"),
+      suites: { unit_tasks: ["@alook/daemon#test"], smoke: [], ci_contracts: [] },
+    }
+    expect(unitProjects(unrelatedDaemon).projects).toEqual(["daemon-node"])
   })
 
   it("uses silent passed-only, minimal reporter, and text-summary coverage in CI while preserving json and blob", () => {

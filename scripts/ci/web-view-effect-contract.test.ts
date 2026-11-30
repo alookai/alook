@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { relative, resolve, sep } from "node:path"
 import ts from "typescript"
@@ -204,5 +205,82 @@ describe("web view-layer bare effect ratchet contract", () => {
     const roots = fixture.guardedRoots.map((root) => resolve(repositoryRoot, root))
     const actualCounts = collectViewEffectCounts(roots, repositoryRoot)
     expect(validateViewEffectRatchet(actualCounts, fixture.maxEffectsByFile)).toEqual([])
+  })
+
+  it("enforces the same view-effect ratchet through @alook/web eslint.config.mjs", async () => {
+    const webDir = resolve(repositoryRoot, "src/web")
+    const requireFromWeb = createRequire(resolve(webDir, "package.json"))
+    const { Linter } = requireFromWeb("eslint") as {
+      Linter: new (options: { configType: "flat"; cwd: string }) => {
+        verify: (
+          code: string,
+          config: unknown[],
+          options: { filename: string },
+        ) => Array<{ ruleId: string | null; severity: number; message: string }>
+      }
+    }
+    const tseslint = requireFromWeb("typescript-eslint") as { parser: unknown }
+    const { default: webEslintConfig } = (await import("../../src/web/eslint.config.mjs")) as {
+      default: Array<Record<string, unknown>>
+    }
+    const viewEffectConfig = webEslintConfig.find(
+      (entry) => Boolean(entry.plugins && typeof entry.plugins === "object" && "alook" in entry.plugins),
+    )
+    expect(viewEffectConfig).toBeDefined()
+
+    const linter = new Linter({ configType: "flat", cwd: webDir })
+    const lintConfig = [
+      {
+        files: ["**/*.{ts,tsx}"],
+        languageOptions: {
+          parser: tseslint.parser,
+          parserOptions: { ecmaFeatures: { jsx: true } },
+        },
+      },
+      viewEffectConfig!,
+    ]
+    const lintFile = (relFromWeb: string, code: string) =>
+      linter
+        .verify(code, lintConfig, { filename: resolve(webDir, relFromWeb) })
+        .filter((msg) => msg.ruleId === "alook/no-view-raw-effect")
+
+    // New web component with bare useEffect fails.
+    expect(
+      lintFile(
+        "src/components/__probe-new-view.tsx",
+        `import { useEffect } from "react"\nexport function Probe() { useEffect(() => {}, []); return null }\n`,
+      ),
+    ).toHaveLength(1)
+
+    // New blog component with React.useLayoutEffect fails.
+    expect(
+      lintFile(
+        "blog/src/components/__probe-new-blog-view.tsx",
+        `import * as React from "react"\nexport function Probe() { React.useLayoutEffect(() => {}, []); return null }\n`,
+      ),
+    ).toHaveLength(1)
+
+    // Allowlisted legacy file passes at cap and fails when exceeding cap.
+    const fixture = loadRatchetFixture()
+    const [allowlistedRepoPath, cap] = Object.entries(fixture.maxEffectsByFile)[0]!
+    const allowlistedFromWeb = allowlistedRepoPath.replace(/^src\/web\//, "")
+    const calls = (count: number) =>
+      `import { useEffect } from "react"\nexport function Legacy() { ${Array.from({ length: count }, () => "useEffect(() => {}, []);").join(" ")} return null }\n`
+    expect(lintFile(allowlistedFromWeb, calls(cap))).toEqual([])
+    expect(lintFile(allowlistedFromWeb, calls(cap + 1))).toHaveLength(1)
+
+    // Hooks and test files remain outside the view-layer rule.
+    expect(
+      lintFile(
+        "src/hooks/use-probe-effect.ts",
+        `import { useEffect } from "react"\nexport function useProbe() { useEffect(() => {}, []) }\n`,
+      ),
+    ).toEqual([])
+    expect(
+      lintFile(
+        "src/components/__probe-view.dom.test.tsx",
+        `import { useEffect } from "react"\nexport function ProbeTest() { useEffect(() => {}, []); return null }\n`,
+      ),
+    ).toEqual([])
   })
 })

@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createVitest } from "vitest/node"
-import { loadScopeManifest, validateExecutionPlan } from "./changed-scopes.mjs"
+import { loadScopeManifest, matchedCiContractTests, validateExecutionPlan } from "./changed-scopes.mjs"
 import { validatePlanEnvelope } from "./validate-execution-plan.mjs"
 
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)))
@@ -18,11 +18,14 @@ export const CI_DEDICATED_TEST_FILES = [
 const dedicatedFiles = new Set(CI_DEDICATED_TEST_FILES.map(file => resolve(ROOT, file)))
 
 export function unitProjects(plan, manifest = loadScopeManifest()) {
-  if (plan.suites.smoke.length) return { projects: undefined, fullProjects: [], smoke: plan.suites.smoke }
+  if (plan.suites.smoke.length) return { projects: undefined, fullProjects: [], smoke: plan.suites.smoke, ciContractTests: [] }
   const tasks = plan.full
     ? Object.keys(manifest.unit_tasks)
     : plan.suites.unit_tasks
-  const projects = new Set(plan.full ? ["ci-scripts"] : [])
+  const ciContractTests = plan.full
+    ? []
+    : (plan.suites.ci_contracts ?? matchedCiContractTests(plan.paths ?? [], manifest))
+  const projects = new Set(plan.full || ciContractTests.length ? ["ci-scripts"] : [])
   const fullProjects = new Set(plan.full ? ["ci-scripts"] : [])
   for (const task of tasks) {
     const entry = manifest.unit_tasks[task]
@@ -32,7 +35,7 @@ export function unitProjects(plan, manifest = loadScopeManifest()) {
       if (entry.selection === "project") fullProjects.add(project)
     }
   }
-  return { projects: [...projects].sort(), fullProjects: [...fullProjects].sort(), smoke: [] }
+  return { projects: [...projects].sort(), fullProjects: [...fullProjects].sort(), smoke: [], ciContractTests }
 }
 
 function moduleInput(path) {
@@ -49,7 +52,16 @@ export function projectFullReason(plan) {
 
 export async function selectUnitSpecifications(ctx, plan, scope, { ci = false } = {}) {
   const allowedProjects = scope.projects && new Set(scope.projects)
-  const inScope = (spec) => !allowedProjects || allowedProjects.has(spec.project.name)
+  const allowedCiContractFiles = !plan.full && scope.ciContractTests?.length
+    ? new Set(scope.ciContractTests.map((file) => resolve(ROOT, file)))
+    : null
+  const inScope = (spec) => {
+    if (allowedProjects && !allowedProjects.has(spec.project.name)) return false
+    if (allowedCiContractFiles && spec.project.name === "ci-scripts") {
+      return allowedCiContractFiles.has(spec.moduleId)
+    }
+    return true
+  }
   const discovered = (await ctx.globTestSpecifications(scope.smoke)).filter(inScope)
   const delegated = ci ? discovered.filter(spec => dedicatedFiles.has(spec.moduleId)) : []
   const eligible = spec => inScope(spec) && (!ci || !dedicatedFiles.has(spec.moduleId))
@@ -69,7 +81,11 @@ export async function selectUnitSpecifications(ctx, plan, scope, { ci = false } 
     const directlyChanged = new Set(plan.changes.flatMap((change) => [
       resolve(ROOT, change.path), ...(change.old_path ? [resolve(ROOT, change.old_path)] : []),
     ]))
-    selected.push(...all.filter((spec) => fullProjects.has(spec.project.name) || directlyChanged.has(spec.moduleId)))
+    selected.push(...all.filter((spec) =>
+      fullProjects.has(spec.project.name)
+      || directlyChanged.has(spec.moduleId)
+      || (allowedCiContractFiles?.has(spec.moduleId) ?? false),
+    ))
   }
   const identity = (spec) => JSON.stringify([spec.project.name, spec.moduleId])
   const specs = [...new Map(selected.map((spec) => [identity(spec), spec])).values()]
