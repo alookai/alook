@@ -208,7 +208,7 @@ function cliCommandsSection(): string {
     "- `channel list|history|member|leave` — list channels, page message history, inspect rosters, or leave threads/private channels.",
     "- `friend request|list` — send a friend request or inspect friends and pending requests.",
     "- `platform machine|bot|feedback` — inspect machines, AI agents (`backends`), and models; list bots or request owner-approved bot creation; send product feedback.",
-    "- `pii list|add` — inspect or append local outgoing-text privacy filters (PII filters, shown in My Bots -> Privacy -> Privacy filters).",
+    "- `pii list|add` — inspect or append local outgoing-text privacy filters (PII filters, shown in Home -> Privacy -> Privacy filters).",
     "- `schedule list|create|update|delete` — manage the shared household bot schedule and acknowledge triggered runs.",
     "- `page` — author, preview, upload, list, live-edit, or delete persistent collaborative Alook Pages (read `@alook-rich-format.md`).",
     "- `setting profile` — update or clear your public bio and avatar.",
