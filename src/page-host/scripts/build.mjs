@@ -34,14 +34,9 @@ export function alookPluginFetch(env: ProductEnv): typeof fetch | undefined {
   return (input, init) => alookWebFetch(env, input, init);
 }\n`;
 });
-function patchSitePrevious(text) {
-  text = `import { currentPageSource } from ${JSON.stringify(resolve(here, "src/source-context.mjs"))};\n${text}`;
-  text = replaceOnce(text, "const token = await signPageToken(claims, config.signingKeys);", "const token = await signPageToken({ ...claims, sourceMessageId: currentPageSource() }, config.signingKeys);");
+function patchSiteCore(text) {
   text = replaceOnce(text, "import { startCloudflarePlugins, type PluginModules }", "import { alookPluginFetch, startCloudflarePlugins, type PluginModules }");
-  return replaceOnce(text, "vars: stringVars(env),\n        modules:", "vars: stringVars(env),\n        fetch: alookPluginFetch(env),\n        modules:");
-}
-patch("packages/host-cloudflare/src/site.ts", (text) => {
-  text = patchSitePrevious(text);
+  text = replaceOnce(text, "vars: stringVars(env),\n        modules:", "vars: stringVars(env),\n        fetch: alookPluginFetch(env),\n        modules:");
   return replaceOnce(text,
 `  async scheduled(): Promise<void> {
     if (this.configError) return;
@@ -67,7 +62,8 @@ patch("packages/host-cloudflare/src/site.ts", (text) => {
     await this.plugins?.idle();
     if (sessions) this.#log(\`upkeep: purged \${sessions} expired session(s)\`);
   }`);
-}, patchSitePrevious);
+}
+patch("packages/host-cloudflare/src/site.ts", patchSiteCore);
 function patchWorkerCore(text) {
   text = replaceOnce(text, "import { startCloudflarePlugins }", "import { alookPluginFetch, startCloudflarePlugins }");
   text = replaceOnce(text, "const ROOM_IMPORT_MAX_BYTES = 256 * 1024 * 1024;", "const ROOM_IMPORT_MAX_BYTES = 32 * 1024 * 1024;");
@@ -113,14 +109,7 @@ patch("packages/host-cloudflare/src/room.ts", text => {
   }
   private async alookImportNew(bytes: Uint8Array, options: { id: string; limits?: ImportLimits }): Promise<{ type: string; title: string }> {`);
 });
-patch("packages/protocol/src/wake.ts", text => replaceOnce(text, "export interface WakeSender {", "export interface WakeSender {\n  userId?: string;\n  sourceMessageId?: string;"));
-function patchFramesPrevious(text) {
-  text = replaceOnce(text, "export interface PlacedPage {", "export interface PlacedPage {\n  sourceMessageId?: string;");
-  text = replaceOnce(text, "{ name: string; role: ArtifactRole } | undefined =>", "{ name: string; role: ArtifactRole; userId?: string; sourceMessageId?: string } | undefined =>");
-  return replaceOnce(text, "{ name: by.name, role: placed?.role ?? 'editor' }", "{ name: by.name, role: placed?.role ?? 'editor', ...(placed?.ref.kind === 'user' ? { userId: placed.ref.id, sourceMessageId: placed.sourceMessageId } : {}) }");
-}
 patch("packages/host-cloudflare/src/frames.ts", text => {
-  text = patchFramesPrevious(text);
   text = replaceOnce(text,
 `    case 'owner':
       return { level: 'owner', canComment: true };
@@ -140,32 +129,16 @@ patch("packages/host-cloudflare/src/frames.ts", text => {
   return replaceOnce(text,
     "      daemon: { available: true, touch: (aid, body) => typeApi.touch(aid, body), presence: (aid) => typeApi.presence(aid) },",
     "      daemon: { available: false, touch: () => Promise.resolve({}), presence: () => Promise.resolve({ presence: 'none', canSend: false, canSendSession: false, busy: false, agentName: 'Agent' }) },");
-}, patchFramesPrevious);
-function withPageSenderIdentity(text) {
-  text = replaceOnce(text, "{ name: who.name, role: who.role });", "{ name: who.name, role: who.role, userId: who.id, sourceMessageId: who.sourceMessageId });");
-  return replaceOnce(text, "{ name: who.name, client: author, id: who.id, role: who.role }", "{ name: who.name, client: author, id: who.id, role: who.role, sourceMessageId: who.sourceMessageId }");
-}
+});
 patch("packages/type-server/src/server.ts", text => {
-  text = withPageSenderIdentity(text);
   text = replaceOnce(text,
     "if (!isTypeName(type) || !hosted.has(type)) throw new HttpError(404, 'not_found', 'Not found.');",
     "if (type !== '_shared' && (!isTypeName(type) || !hosted.has(type))) throw new HttpError(404, 'not_found', 'Not found.');");
   return replaceOnce(text,
     "inside(resolve(editorDir(type), 'assets'), file)",
     "inside(resolve(options.assetsDir, 'editors/_shared/assets'), file)");
-}, withPageSenderIdentity);
-patch("packages/type-server/src/db-host.ts", text => {
-  text = replaceOnce(text, "export interface DbGuest {", "export interface DbGuest {\n  sourceMessageId?: string;");
-  return replaceOnce(text, "{ name: as.name, role: as.role } : undefined", "{ name: as.name, role: as.role, userId: as.id, sourceMessageId: as.sourceMessageId } : undefined");
 });
-patch("packages/runtime/src/capabilities.ts", text => replaceOnce(text, "export interface Viewer {", "export interface Viewer {\n  sourceMessageId?: string;"));
-patch("packages/host/src/core/page-token.ts", text => {
-  text = replaceOnce(text, "export interface PageTokenClaims {", "export interface PageTokenClaims {\n  sourceMessageId?: string;");
-  text = replaceOnce(text, "a: claims.a, p: claims.p,", "sourceMessageId: claims.sourceMessageId, a: claims.a, p: claims.p,");
-  text = replaceOnce(text, "  if (v.s !== undefined", "  if (v.sourceMessageId !== undefined && (typeof v.sourceMessageId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(v.sourceMessageId))) return null;\n  if (v.s !== undefined");
-  return replaceOnce(text, "return { a: v.a, p: v.p,", "return { sourceMessageId: v.sourceMessageId as string | undefined, a: v.a, p: v.p,");
-});
-function patchRoomHostPrevious(text) {
+patch("packages/host-cloudflare/src/room-host.ts", text => {
   text = replaceOnce(text,
 `  const memo = new Map<string, { value: CachedAccess | null; until: number }>();
   const lookUp = async (id: string, ref: PrincipalRef): Promise<CachedAccess | null> => {
@@ -211,11 +184,6 @@ function patchRoomHostPrevious(text) {
     for (const key of [...memo.keys()]) if (key.startsWith(\`\${id}\\n\`)) memo.delete(key);
     for (const key of [...inflight.keys()]) if (key.startsWith(\`\${id}\\n\`)) inflight.delete(key);
   };`);
-  text = replaceOnce(text, "return placed(found, ref, opaque);", "return { ...placed(found, ref, opaque), sourceMessageId: claims.sourceMessageId };");
-  return replaceOnce(text, "return { title: artifact.title, type: artifact.type, viewer, principal: ref };", "return { title: artifact.title, type: artifact.type, viewer: { ...viewer, sourceMessageId: claims.sourceMessageId }, principal: ref };");
-}
-patch("packages/host-cloudflare/src/room-host.ts", text => {
-  text = patchRoomHostPrevious(text);
   text = replaceOnce(text,
 `  const tellAwake = (id: string): void => {
     if (plugins?.hasRoleHook && !told.has(id) && hub.awake) {
@@ -259,7 +227,7 @@ patch("packages/host-cloudflare/src/room-host.ts", text => {
       presence.clear();
       told.delete(id);
     },`);
-}, patchRoomHostPrevious);
+});
 function patchAccessPrevious(text) {
   text = replaceOnce(text,
     "  readonly #pluginAnswers = new Map<string, { role: ArtifactRole | null; until: number; generation: number; grantsVersion: number }>();",
@@ -790,15 +758,6 @@ patch("packages/design-system-editor/src/components/PreviewFrame.tsx", (text) =>
             </Button>
           ) : null}`);
 });
-patch("packages/design-editor/src/App.tsx", (text) => replaceOnce(text,
-  "{!readOnly && session().agent && session().viewer.role === 'owner' ? <button className=\"ml-2 underline\" onClick={() => void askAgentToFixIndex(canvasError)}>Ask agent to fix</button> : null}",
-  "{!readOnly && session().agent && (session().viewer.role === 'owner' || session().viewer.role === 'editor') ? <button className=\"ml-2 underline\" onClick={() => void askAgentToFixIndex(canvasError)}>Ask agent to fix</button> : null}"));
-patch("packages/design-editor/src/services/comments.ts", (text) => replaceOnce(text,
-  "  canSendToAgent: () => session().viewer.role === 'owner' && Boolean(session().agent),",
-  "  canSendToAgent: () => (session().viewer.role === 'owner' || session().viewer.role === 'editor') && Boolean(session().agent),"));
-patch("packages/shell/src/lib/api.ts", text => replaceOnce(text,
-  "    let response: Response;",
-  "    const source = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('sourceMessageId');\n    if (source) { const headers = new Headers(init.headers); headers.set('x-alook-source-message', source); init.headers = headers; }\n    let response: Response;"));
 patch("packages/shell/src/shell/broker.ts", text => replaceOnce(text,
   "  const target = backendFor(base.toString(), post);\n  const ns = await namespaceOf(target, cap as CapabilityName);",
   "  const target = backendFor(base.toString(), post);\n  post({ openArtifact: 'cap_ack', id: `want:${cap}` });\n  const ns = await namespaceOf(target, cap as CapabilityName);"));
@@ -872,13 +831,6 @@ patch("packages/runtime/src/broker.ts", text => {
       timer = setTimeout(onTimeout, brokered === true ? grantTimeoutMs : wantTimeoutMs);
     });`);
 });
-patch("packages/type-server/src/agent.ts", text => {
-  text = replaceOnce(text, "  if (daemon && request.deliver === 'send') {", "  if (daemon) {");
-  text = replaceOnce(text, "        text: request.text,", "        text: request.deliver === 'stage' ? 'Prepared request; wait for confirmation before acting.\\n\\n' + request.text : request.text,");
-  text = replaceOnce(text, "return { status: 'delivered', ...('drafted' in result", "return { status: request.deliver === 'stage' ? 'staged' : 'delivered', ...('drafted' in result");
-  return replaceOnce(text, "    // The daemon could not take it: keep it locally so `wait` still finds it.", "    return { status: 'failed', reason: 'Page feedback could not be sent. Retry from the Page.' };");
-});
-
 const entry = resolve(upstream, "packages/host-cloudflare/src/alook-worker.ts");
 writeFileSync(entry, `
 import BUILD from 'open-artifact:build';
@@ -887,14 +839,13 @@ import { Site } from './site.ts';
 import { startSession, purgeArtifact } from '@open-artifact/host';
 import { actionsOfType } from '@open-artifact/type-server';
 import { frameActions } from '@open-artifact/server-sdk/frame/core';
-import { withPageSource } from ${JSON.stringify(resolve(here, "src/source-context.mjs"))};
 import { handlePageHostRequest } from ${JSON.stringify(resolve(here, "src/host.mjs"))};
 export { ArtifactObject, SiteHubObject } from './worker.ts';
 let site: Site | null = null;
 export default {
   async fetch(request, env, ctx) {
     site ??= new Site(env, BUILD, { pluginModules: PLUGINS });
-    return withPageSource(request, () => handlePageHostRequest(request, env, ctx, { site, startSession, purgeArtifact, actionsOfType: type => type === 'page' ? Object.entries(frameActions).map(([name, action]) => ({ name, title: action.title, effect: action.effect, schema: action.schema })) : actionsOfType(type) }));
+    return handlePageHostRequest(request, env, ctx, { site, startSession, purgeArtifact, actionsOfType: type => type === 'page' ? Object.entries(frameActions).map(([name, action]) => ({ name, title: action.title, effect: action.effect, schema: action.schema })) : actionsOfType(type) });
   },
   async scheduled(event, env, ctx) {
     site ??= new Site(env, BUILD, { pluginModules: PLUGINS });

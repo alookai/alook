@@ -24,15 +24,17 @@ export function getAlookPageEmbeds(embeds: readonly unknown[] | undefined): Aloo
 
 export const AlookPageSourceSchema = z.strictObject({ sourceMessageId: z.string().min(1).max(128).optional() });
 
-export const AlookPageCommentSchema = AlookPageSourceSchema.extend({
-  text: z.string().trim().min(1).max(8000),
-  location: z.string().trim().min(1).max(1024).optional(),
+export const AlookPagePublicTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+
+export const AlookPageSharePatchSchema = z.strictObject({
+  publicAccess: z.boolean(),
 });
 
 export const AlookPageViewerSchema = z.strictObject({
   embedUrl: z.url(),
   allowedOrigins: z.array(z.url()).min(1).max(2),
   expiresAt: z.iso.datetime(),
+  canManageShare: z.boolean().optional(),
 });
 
 export type AlookPageViewer = z.infer<typeof AlookPageViewerSchema>;

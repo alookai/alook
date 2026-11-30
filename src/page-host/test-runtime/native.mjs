@@ -52,7 +52,7 @@ try {
         if (new URL(request.url).pathname.endsWith("/viewer-exchange")) {
           const sourceMessageId = tickets.get(body.ticket); tickets.delete(body.ticket);
           if (!allowed || !sources.has(sourceMessageId) || body.origin !== app) return Response.json({ error: "denied" }, { status: 404 });
-          return Response.json({ subject: "native-reader", name: "Native reader", pageId: "native-page", artifactId, sourceMessageId });
+          return Response.json({ subject: "native-reader", name: "Native reader", pageId: "native-page", artifactId });
         }
         if (new URL(request.url).pathname.endsWith("/access")) {
           checks++;
@@ -143,7 +143,7 @@ try {
   assert.equal(session.status, 200, await session.text());
   const cookie = session.headers.get("set-cookie")?.split(";")[0];
   assert.ok(cookie);
-  const shell = await mf.dispatchFetch(`${app}/a/${artifactId}?sourceMessageId=entry-a`, { headers: { cookie } });
+  const shell = await mf.dispatchFetch(`${app}/a/${artifactId}`, { headers: { cookie } });
   assert.equal(shell.status, 200, await shell.clone().text());
   assert.equal(shell.headers.get("x-frame-options"), null);
   assert.ok(shell.headers.get("content-security-policy").includes(`frame-ancestors ${parent}`));
@@ -355,6 +355,17 @@ try {
     assert.ok(revokeElapsedMs <= 3_500, `Expected post-cache-hit revocation <= 3500ms, got ${revokeElapsedMs}ms`);
     console.log(`Post-cache-hit revocation expired cleanly (${revokeElapsedMs}ms): PASS`);
 
+    // Explicit /alook/invalidate/:artifactId must clear AccessCache and room memo immediately (used when disabling public sharing).
+    allowed = false;
+    const inv = await mf.dispatchFetch(`${app}/alook/invalidate/${artifactId}`, {
+      method: "POST", headers: { authorization: `Bearer ${key}` },
+    });
+    assert.equal(inv.status, 200);
+    const immediateAfterInv = await mf.dispatchFetch(new URL("api/frame/session", inner), { headers: { origin: inner.origin } });
+    assert.equal(immediateAfterInv.status, 403, `Expected immediate 403 after /alook/invalidate, got ${immediateAfterInv.status}`);
+    allowed = true;
+    console.log("POST /alook/invalidate/:artifactId immediately revokes cached access: PASS");
+
     // Denials are never negatively cached: re-granting access succeeds immediately, and a cold 6-request burst coalesces to 1 /access check.
     allowed = true;
     const coldBurstStartChecks = checks;
@@ -414,7 +425,7 @@ try {
     const docsCookie = docsSession.headers.get("set-cookie").split(";")[0];
     const siteBurstStartChecks = checks;
     const siteBurst = await Promise.all(
-      Array.from({ length: 4 }, () => mf.dispatchFetch(`${app}/a/${artifactId}?sourceMessageId=docs-entry`, { headers: { cookie: docsCookie } })),
+      Array.from({ length: 4 }, () => mf.dispatchFetch(`${app}/a/${artifactId}`, { headers: { cookie: docsCookie } })),
     );
     for (const res of siteBurst) assert.equal(res.status, 200);
     const siteBurstDelta = checks - siteBurstStartChecks;

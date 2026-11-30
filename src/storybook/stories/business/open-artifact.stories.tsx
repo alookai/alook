@@ -5,6 +5,7 @@ import { AccountFixtures } from "../../preview/business-fixtures"
 import { Message } from "@/components/community/messages/message"
 import { OpenArtifactCard } from "@/components/community/messages/open-artifact-card"
 import { OpenArtifactSheet } from "@/components/community/messages/open-artifact-sheet"
+import { PublicPageUnavailable } from "@/components/community/pages/public-page-viewer"
 import type { AlookPageEmbed } from "@/lib/community/open-artifact"
 
 const docPage: AlookPageEmbed = {
@@ -96,4 +97,8 @@ export const SideContainer: Story = {
 
 export const RevokedState: Story = {
   render: () => <OpenSheetExample page={revokedPage} />,
+}
+
+export const PublicShareUnavailable: Story = {
+  render: () => <PublicPageUnavailable />,
 }

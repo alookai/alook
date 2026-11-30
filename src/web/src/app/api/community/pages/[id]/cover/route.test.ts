@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest"
 import { NextRequest, NextResponse } from "next/server"
-const m = vi.hoisted(() => ({ actor: { kind: "bot", userId: "creator" }, readable: vi.fn(), own: vi.fn(), get: vi.fn(), put: vi.fn(), remove: vi.fn(), host: vi.fn() }))
+const m = vi.hoisted(() => ({ actor: { kind: "bot", userId: "creator", ownerUserId: "owner" }, readable: vi.fn(), own: vi.fn(), get: vi.fn(), put: vi.fn(), remove: vi.fn(), host: vi.fn() }))
 const env = { DB: {}, COMMUNITY_MEDIA: { get: m.get, put: m.put, delete: m.remove }, ALOOK_PAGE_HOST: { fetch: m.host } }
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({}) }))
 vi.mock("@/lib/middleware/auth", () => ({ humanAuthPolicy: { resolve: async () => ({ context: { userId: "reader", env } }) } }))
@@ -25,10 +25,10 @@ it("checks revocation before 304 and refuses inaccessible or missing covers", as
  expect((await GET(read(undefined, "?unknown=x"), context)).status).toBe(400)
  m.readable.mockResolvedValue({ id: "page_cover" }); m.get.mockResolvedValue(null); expect((await GET(read(), context)).status).toBe(404)
 })
-it("stores creator raster bytes with stable content revisions and rejects other actors", async () => {
+it("stores owner-scoped raster bytes with stable content revisions and rejects other actors", async () => {
  const first = await (await PUT(put(), context)).json(); expect(await (await PUT(put(), context)).json()).toEqual(first)
  expect(first.etag).toMatch(/^"[a-f0-9]{64}"$/)
- expect(m.put).toHaveBeenCalledWith("page-covers/page_cover", new Uint8Array(png), { httpMetadata: { contentType: "image/png" }, customMetadata: { ownerId: "creator", sha256: first.etag.slice(1, -1) } })
+ expect(m.put).toHaveBeenCalledWith("page-covers/page_cover", new Uint8Array(png), { httpMetadata: { contentType: "image/png" }, customMetadata: { ownerId: "owner", sha256: first.etag.slice(1, -1) } })
  m.put.mockClear(); m.own.mockResolvedValue(null); expect((await PUT(put(), context)).status).toBe(404); expect(m.put).not.toHaveBeenCalled()
  m.actor.kind = "human"; expect((await PUT(put(), context)).status).toBe(403)
 })

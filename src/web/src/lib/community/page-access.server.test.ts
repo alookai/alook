@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest"
-const mocks = vi.hoisted(() => ({ resource: vi.fn(), channels: vi.fn(), context: vi.fn(), communicate: vi.fn() }))
+const mocks = vi.hoisted(() => ({ resource: vi.fn(), channels: vi.fn(), context: vi.fn(), publicCheck: vi.fn(), communicate: vi.fn() }))
 vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
   return {
@@ -7,24 +7,32 @@ vi.mock("@alook/shared", async () => {
     queries: {
       ...actual.queries,
       communityPage: {
+        ...actual.queries.communityPage,
         getReadableResource: (...args: unknown[]) => mocks.resource(...args),
         listReadablePageChannels: (...args: unknown[]) => mocks.channels(...args),
         getPageAccessContext: (...args: unknown[]) => mocks.context(...args),
+        getPageByArtifactIdForPublicCheck: (...args: unknown[]) => mocks.publicCheck(...args),
       },
     },
   }
 })
 vi.mock("./permissions", () => ({ requireMessageSurfaceCommunicationAccess: (...args: unknown[]) => mocks.communicate(...args) }))
+import { queries } from "@alook/shared"
 import { pageAccessRole } from "./page-access.server"
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mocks.resource.mockResolvedValue({ botId: "publisher" })
+  mocks.resource.mockResolvedValue({ ownerUserId: "owner", botId: "publisher" })
   mocks.channels.mockResolvedValue([{ channelId: "read-only-dm", channelType: "dm" }, { channelId: "editable-dm", channelType: "dm" }])
-  mocks.context.mockImplementation(async () => ({
-    page: await mocks.resource(),
-    channels: await mocks.channels(),
-  }))
+  mocks.context.mockImplementation(async (_db, _artifactId, subject) => {
+    const page = await mocks.resource()
+    return {
+      page,
+      channels: await mocks.channels(),
+      isHouseholdMember: Boolean(page && (subject === page.ownerUserId || subject === page.botId || subject === "sibling-bot")),
+    }
+  })
+  mocks.publicCheck.mockResolvedValue(null)
   mocks.communicate.mockImplementation(async (_db, id) => ({ ok: id === "editable-dm" }))
 })
 
@@ -43,8 +51,24 @@ it("short-circuits to editor without redundant channel lookups when any readable
   expect(mocks.communicate).not.toHaveBeenCalled()
 })
 
-it("keeps an independent upload available to its publisher before any message links exist", async () => {
+it("grants editor access to the owner and household sibling bots before any message links exist", async () => {
   mocks.channels.mockResolvedValue([])
+  expect(await pageAccessRole({} as never, "artifact", "owner")).toBe("editor")
   expect(await pageAccessRole({} as never, "artifact", "publisher")).toBe("editor")
+  expect(await pageAccessRole({} as never, "artifact", "sibling-bot")).toBe("editor")
   expect(mocks.communicate).not.toHaveBeenCalled()
+})
+
+it("grants strictly viewer access to matching public share subjects and denies stale or disabled tokens", async () => {
+  const token = "T".repeat(43)
+  const subject = await queries.communityPage.publicShareSubject(token)
+  mocks.publicCheck.mockResolvedValueOnce({ id: "page", artifactId: "artifact", ownerUserId: "owner", publicShareToken: token })
+  expect(await pageAccessRole({} as never, "artifact", subject)).toBe("viewer")
+  expect(mocks.context).not.toHaveBeenCalled()
+
+  mocks.publicCheck.mockResolvedValueOnce({ id: "page", artifactId: "artifact", ownerUserId: "owner", publicShareToken: "X".repeat(43) })
+  expect(await pageAccessRole({} as never, "artifact", subject)).toBeNull()
+
+  mocks.publicCheck.mockResolvedValueOnce({ id: "page", artifactId: "artifact", ownerUserId: "owner", publicShareToken: null })
+  expect(await pageAccessRole({} as never, "artifact", subject)).toBeNull()
 })

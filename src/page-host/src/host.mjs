@@ -1,7 +1,6 @@
 import { Buffer } from "node:buffer";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { filterAlookActions, validateAlookActionCall } from "./actions.mjs";
-import { sourceMessageId } from "./source-context.mjs";
 import { alookUserId, alookWebFetch } from "./plugin.mjs";
 
 const artifactIdPattern = /^art_[a-z0-9]{10,40}$/;
@@ -170,7 +169,7 @@ function bootstrap(artifactId, origins, hints = {}) {
 const ticket = new URLSearchParams(location.hash.slice(1)).get('ticket');
 history.replaceState(null, '', location.pathname);
 fetch('/alook/session', {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({ticket,artifactId:${JSON.stringify(artifactId)}})})
-.then(async response => { if (!response.ok) throw new Error('This Page could not be opened. Return to Alook and try again.'); const identity = await response.json(); location.replace('/a/'+${JSON.stringify(artifactId)}+'?'+new URLSearchParams({sourceMessageId:identity.sourceMessageId})); })
+.then(async response => { if (!response.ok) throw new Error('This Page could not be opened. Return to Alook and try again.'); location.replace('/a/'+${JSON.stringify(artifactId)}); })
 .catch(error => { document.body.textContent=error.message; });`;
   const connectSrc = preconnect ? `'self' ${preconnect}` : "'self'";
   const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Alook Page</title>${preconnectTag}${preloadTags}<body>Opening Page…<script nonce="${nonce}">${script}</script>`;
@@ -206,24 +205,33 @@ export async function handlePageHostRequest(request, env, ctx, { site, startSess
       const response = await measure("alook_exchange", () => webFetch(env, "/api/community/pages/viewer-exchange", { ticket: body.ticket, origin: url.origin }));
       if (!response.ok) return json({ error: "Page access expired" }, response.status === 404 ? 404 : 503, { "server-timing": sessionTiming() });
       const identity = await bodyJson(response);
-      if (typeof identity.subject !== "string" || !identity.subject || identity.subject.length > 128 || typeof identity.name !== "string" || identity.artifactId !== body.artifactId || !sourceMessageId(identity.sourceMessageId)) return json({ error: "Invalid Page identity" }, 403, { "server-timing": sessionTiming() });
+      if (typeof identity.subject !== "string" || !identity.subject || identity.subject.length > 128 || typeof identity.name !== "string" || identity.artifactId !== body.artifactId) return json({ error: "Invalid Page identity" }, 403, { "server-timing": sessionTiming() });
       const catalog = await catalogPromise;
       const user = await measure("oa_user", () => ensureUser(catalog, identity.subject, identity.name.slice(0, 256)));
       const cookie = await measure("oa_session", () => startSession(user, request, { catalog, config: site.config, now: () => new Date(), log: () => {} }));
-      return json({ ok: true, sourceMessageId: identity.sourceMessageId }, 200, { "set-cookie": pageSessionCookie(cookie, url.origin), "server-timing": sessionTiming() });
+      return json({ ok: true }, 200, { "set-cookie": pageSessionCookie(cookie, url.origin), "server-timing": sessionTiming() });
+    }
+    const invalidation = /^\/alook\/invalidate\/(art_[a-z0-9]{10,40})$/.exec(url.pathname);
+    if (invalidation && request.method === "POST") {
+      if (!serviceAuthorized(request, env.ALOOK_PAGE_SERVICE_KEY)) return json({ error: "Unauthorized" }, 401);
+      site.access?.invalidate?.(invalidation[1]);
+      await site.room?.(invalidation[1])?.refresh?.().catch(() => {});
+      return json({ invalidated: true });
     }
     const deletion = /^\/alook\/resources\/(art_[a-z0-9]{10,40})$/.exec(url.pathname);
     if (deletion && request.method === "DELETE") {
       if (!serviceAuthorized(request, env.ALOOK_PAGE_SERVICE_KEY)) return json({ error: "Unauthorized" }, 401);
       const subject = request.headers.get("x-alook-subject");
       if (!subject) return json({ error: "Unauthorized" }, 401);
+      const legacySubject = request.headers.get("x-alook-legacy-subject");
       const catalog = await site.ready();
       const artifact = await catalog.getArtifact(deletion[1]);
-      if (artifact && artifact.ownerUser !== alookUserId(subject)) return json({ error: "Page not found" }, 404);
+      const allowedOwners = new Set([alookUserId(subject), ...(legacySubject ? [alookUserId(legacySubject)] : [])]);
+      if (artifact && !allowedOwners.has(artifact.ownerUser)) return json({ error: "Page not found" }, 404);
       if (artifact) {
         site.access?.invalidate?.(artifact.id);
         await catalog.trashArtifact(artifact.id);
-        await purgeArtifact(catalog, id => site.removeArtifact(id), { id: artifact.id, actor: { kind: "user", id: alookUserId(subject) }, reason: "owner" });
+        await purgeArtifact(catalog, id => site.removeArtifact(id), { id: artifact.id, actor: { kind: "user", id: artifact.ownerUser }, reason: "owner" });
       }
       return json({ deleted: true });
     }

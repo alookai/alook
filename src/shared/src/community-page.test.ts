@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AlookPageOperationSchema, AlookPageCommentSchema, getAlookPageEmbeds } from "./community-page";
+import { AlookPageOperationSchema, AlookPagePublicTokenSchema, AlookPageSharePatchSchema, getAlookPageEmbeds } from "./community-page";
 
 describe("Alook Page wire contract", () => {
   it("extracts valid cards while preserving unrelated embeds and refusing injected destinations", () => {
@@ -12,13 +12,13 @@ describe("Alook Page wire contract", () => {
     expect(getAlookPageEmbeds(undefined)).toEqual([]);
   });
 
-  it("accepts positioned comments but never caller-selected identities or conversations", () => {
-    expect(AlookPageCommentSchema.parse({ text: "  Fix this paragraph  ", location: "section=2" }))
-      .toEqual({ text: "Fix this paragraph", location: "section=2" });
-    for (const value of [
-      { text: " " }, { text: "x".repeat(8001) }, { text: "hello", authorId: "owner" },
-      { text: "hello", botId: "other" }, { text: "hello", channelId: "other" },
-    ]) expect(AlookPageCommentSchema.safeParse(value).success).toBe(false);
+  it("validates public share toggles and 43-char base64url public tokens strictly", () => {
+    expect(AlookPageSharePatchSchema.parse({ publicAccess: true })).toEqual({ publicAccess: true });
+    expect(AlookPageSharePatchSchema.parse({ publicAccess: false })).toEqual({ publicAccess: false });
+    expect(AlookPageSharePatchSchema.safeParse({ publicAccess: true, extra: 1 }).success).toBe(false);
+    expect(AlookPagePublicTokenSchema.safeParse("a".repeat(43)).success).toBe(true);
+    expect(AlookPagePublicTokenSchema.safeParse("short").success).toBe(false);
+    expect(AlookPagePublicTokenSchema.safeParse(`${"a".repeat(42)}/`).success).toBe(false);
   });
 });
 
