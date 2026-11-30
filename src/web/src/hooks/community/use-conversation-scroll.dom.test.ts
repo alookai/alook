@@ -1319,4 +1319,198 @@ describe("useConversationScroll", () => {
       preference.mockRestore()
     }
   })
+
+  it("keeps pinned-to-bottom across async layout growth, shrink clamps, and WebKit scroll-before-ResizeObserver without false user takeover", () => {
+    const onTakeover = vi.fn()
+    const h = mount({
+      initialScrollReady: true,
+      positionDataState: "pending",
+      onUserTakeover: onTakeover,
+    })
+    try {
+      const initialMax = h.root.scrollHeight - h.root.clientHeight
+      expect(h.root.scrollTop).toBe(initialMax)
+      expect(scrollFixture.latest.followingTail).toBe(true)
+
+      // Async preview/image growth increases scrollHeight before ResizeObserver runs,
+      // and a queued WebKit scroll event fires while scrollTop is still at the previous bottom.
+      scrollFixture.bodyHeights.set("m13", 360)
+      act(() => {
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      const grownMax = h.root.scrollHeight - h.root.clientHeight
+      expect(grownMax).toBeGreaterThan(initialMax + 200)
+      expect(h.root.scrollHeight - h.root.clientHeight - h.root.scrollTop).toBeLessThanOrEqual(1)
+      expect(scrollFixture.latest.followingTail).toBe(true)
+      expect(onTakeover).not.toHaveBeenCalled()
+
+      resize()
+      expect(h.root.scrollHeight - h.root.clientHeight - h.root.scrollTop).toBeLessThanOrEqual(1)
+      expect(scrollFixture.latest.followingTail).toBe(true)
+      expect(onTakeover).not.toHaveBeenCalled()
+
+      // Subsequent async shrink clamps scrollTop downward (delta < -0.5) before ResizeObserver runs.
+      scrollFixture.bodyHeights.set("m13", 120)
+      const shrunkMax = h.root.scrollHeight - h.root.clientHeight
+      expect(shrunkMax).toBeLessThan(grownMax - 150)
+      act(() => {
+        h.root.scrollTop = shrunkMax
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      resize()
+      expect(h.root.scrollTop).toBe(shrunkMax)
+      expect(scrollFixture.latest.followingTail).toBe(true)
+      expect(onTakeover).not.toHaveBeenCalled()
+
+      // Non-upward scroll event while stranded away from bottom without user gesture re-pins instead of detaching.
+      scrollFixture.bodyHeights.set("m12", 260)
+      const secondGrownMax = h.root.scrollHeight - h.root.clientHeight
+      expect(secondGrownMax - h.root.scrollTop).toBeGreaterThan(40)
+      act(() => {
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      expect(h.root.scrollHeight - h.root.clientHeight - h.root.scrollTop).toBeLessThanOrEqual(1)
+      expect(scrollFixture.latest.followingTail).toBe(true)
+      expect(onTakeover).not.toHaveBeenCalled()
+
+      // Reconciled newer messages arriving next must still follow to the newest tail.
+      const newerBatch = Array.from({ length: 20 }, (_, index) => message(`new-${index}`))
+      h.update({
+        items: [...h.input.items, ...newerBatch],
+        positionDataState: "ready",
+      })
+      expect(h.root.scrollHeight - h.root.clientHeight - h.root.scrollTop).toBeLessThanOrEqual(1)
+      expect(scrollFixture.latest.followingTail).toBe(true)
+      expect(scrollFixture.latest.readingTail).toBe(true)
+      expect(onTakeover).not.toHaveBeenCalled()
+    } finally {
+      h.view.unmount()
+    }
+  })
+
+  it("keeps pinTail instant when onLoadOlder resolves alongside a concurrent messageWindow update and never smooth-scrolls prepended history", async () => {
+    const preference = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }) as unknown as MediaQueryList)
+    const smoothCalls: ScrollToOptions[] = []
+    const originalScrollTo = HTMLElement.prototype.scrollTo
+    vi.spyOn(HTMLElement.prototype, "scrollTo").mockImplementation(function (this: HTMLElement, options?: ScrollToOptions | number) {
+      if (typeof options === "object" && options?.behavior === "smooth") {
+        smoothCalls.push(options)
+        return
+      }
+      return Reflect.apply(originalScrollTo, this, [options])
+    })
+
+    const onTakeover = vi.fn()
+    const beforeWindow = { tag: "initial" }
+    const olderResultWindow = { tag: "older-fetched" }
+    const concurrentLiveWindow = { tag: "older-plus-live" }
+    const h = mount({
+      messageWindow: beforeWindow,
+      onUserTakeover: onTakeover,
+    })
+    try {
+      expect(scrollFixture.latest.followingTail).toBe(true)
+      let complete!: (result: MessageRequestResult) => void
+      const completed = new Promise<MessageRequestResult>((resolve) => { complete = resolve })
+      let receive!: false | ((req: { accepted: true; completed: Promise<MessageRequestResult> }) => void)
+      act(() => { receive = scrollFixture.latest.captureOlderPageAnchor(false) })
+      expect(receive).toBeTypeOf("function")
+      act(() => { if (typeof receive === "function") receive({ accepted: true, completed }) })
+
+      smoothCalls.length = 0
+      await act(async () => {
+        complete({ status: "success", window: olderResultWindow })
+        await completed
+      })
+
+      const olderBatch = Array.from({ length: 30 }, (_, index) => message(`older-${index}`))
+      h.update({
+        items: [...olderBatch, ...h.input.items, message("live-concurrent-1")],
+        messageWindow: concurrentLiveWindow,
+      })
+
+      expect(smoothCalls).toHaveLength(0)
+      expect(scrollFixture.latest.paginationRequestPending).toBe(false)
+      expect(scrollFixture.latest.followingTail).toBe(true)
+      expect(scrollFixture.latest.readingTail).toBe(true)
+      expect(h.root.scrollHeight - h.root.clientHeight - h.root.scrollTop).toBeLessThanOrEqual(1)
+      expect(onTakeover).not.toHaveBeenCalled()
+
+      // Even outside a tracked pagination receipt, a commit that prepends older rows alongside a tail append
+      // must compensate instantaneously rather than smooth-scrolling across the prepended history.
+      smoothCalls.length = 0
+      h.update({
+        items: [message("older-extra-0"), message("older-extra-1"), ...h.input.items, message("live-concurrent-2")],
+        messageWindow: { tag: "prepend-and-append" },
+      })
+      expect(smoothCalls).toHaveLength(0)
+      expect(scrollFixture.latest.followingTail).toBe(true)
+      expect(h.root.scrollHeight - h.root.clientHeight - h.root.scrollTop).toBeLessThanOrEqual(1)
+      expect(onTakeover).not.toHaveBeenCalled()
+    } finally {
+      h.view.unmount()
+      preference.mockRestore()
+    }
+  })
+
+  it("restores bottom immediately on hidden-to-visible resume during pending state without mistaking WebKit scrollTop=0 reset for user scroll", () => {
+    const onTakeover = vi.fn()
+    const h = mount({ onUserTakeover: onTakeover })
+    try {
+      expect(scrollFixture.latest.readPositionReady).toBe(true)
+      expect(scrollFixture.latest.followingTail).toBe(true)
+
+      h.update({ active: false })
+      // Simulate WebKit resetting scrollTop to 0 when the hidden container leaves display:none.
+      h.root.scrollTop = 0
+      h.stage({
+        active: true,
+        positionDataState: "pending",
+      })
+
+      const maxWhilePending = h.root.scrollHeight - h.root.clientHeight
+      expect(h.root.scrollTop).toBe(maxWhilePending)
+      expect(scrollFixture.latest.followingTail).toBe(true)
+      expect(scrollFixture.latest.readPositionReady).toBe(false)
+      expect(onTakeover).not.toHaveBeenCalled()
+
+      // A delayed WebKit scroll event with scrollTop=0 before dataState becomes ready must not trigger user takeover.
+      act(() => {
+        h.root.scrollTop = 0
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      runFrames()
+      expect(h.root.scrollTop).toBe(maxWhilePending)
+      expect(scrollFixture.latest.followingTail).toBe(true)
+      expect(onTakeover).not.toHaveBeenCalled()
+
+      // Once revalidation settles with newer messages, resume completes cleanly at the newest tail.
+      h.update({
+        positionDataState: "ready",
+        items: [...h.input.items, message("resume-new-1"), message("resume-new-2")],
+      })
+      expect(scrollFixture.latest.readPositionReady).toBe(true)
+      expect(scrollFixture.latest.followingTail).toBe(true)
+      expect(h.root.scrollHeight - h.root.clientHeight - h.root.scrollTop).toBeLessThanOrEqual(1)
+      expect(onTakeover).not.toHaveBeenCalled()
+
+      // Genuine user wheel scroll during a subsequent pending resume still takes over immediately.
+      h.update({ active: false })
+      h.root.scrollTop = 0
+      h.stage({ active: true, positionDataState: "pending" })
+      fireEvent.wheel(h.root, { deltaY: -80 })
+      runFrames()
+      expect(onTakeover).toHaveBeenCalledTimes(1)
+      expect(scrollFixture.latest.followingTail).toBe(false)
+    } finally {
+      h.view.unmount()
+    }
+  })
 })

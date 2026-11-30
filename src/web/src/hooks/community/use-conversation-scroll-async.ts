@@ -308,19 +308,30 @@ export function useConversationScrollAsync({
       const result = page.receipt.result
       if (!result) return
       if (page.fillingViewport && result.status === "retired") runtimeRef.current.olderFillRetiredRef.current = true
-      if (result.status !== "success" || result.window === page.receipt.before
-        || (messageWindow !== result.window && messageWindow !== page.receipt.before)) {
+      const windowState = result.status === "success" ? result.windowState?.(messageWindow) : undefined
+      if (result.status !== "success" || result.window === page.receipt.before || windowState === "retired") {
         finish()
         return
       }
-      if (messageWindow !== result.window || waitingForRows || (messageRows ?? items) === page.beforeRows) return
-      if (page.pinTail && scrollRef.current
-        && ((runtimeRef.current.stateRef.current.mode === "pinned-to-bottom" && !runtimeRef.current.followSuspendedRef.current) || runtimeRef.current.suspendedTailRef.current !== null)) {
-        runtimeRef.current.stateRef.current = { mode: "pinned-to-bottom" }
-        runtimeRef.current.followSuspendedRef.current = false
-        writeScrollTopInstant(scrollRef.current, scrollRef.current.scrollHeight - scrollRef.current.clientHeight)
-        syncTailFlags(scrollRef.current)
+      const rowsChanged = (messageRows ?? items) !== page.beforeRows
+      const windowAdvancedConcurrently = messageWindow !== result.window && messageWindow !== page.receipt.before
+      const applyPinTail = () => {
+        const root = scrollRef.current
+        if (page.pinTail && root && root.clientHeight > 0
+          && ((runtimeRef.current.stateRef.current.mode === "pinned-to-bottom" && !runtimeRef.current.followSuspendedRef.current) || runtimeRef.current.suspendedTailRef.current !== null)) {
+          runtimeRef.current.stateRef.current = { mode: "pinned-to-bottom" }
+          runtimeRef.current.followSuspendedRef.current = false
+          writeScrollTopInstant(root, root.scrollHeight - root.clientHeight)
+          syncTailFlags(root)
+        }
       }
+      if (windowAdvancedConcurrently) {
+        if (rowsChanged) applyPinTail()
+        finish()
+        return
+      }
+      if (messageWindow !== result.window || waitingForRows || !rowsChanged) return
+      applyPinTail()
       finish()
       return
     }

@@ -181,6 +181,7 @@ export type ConversationScrollRuntime = {
   olderFillRetiredRef: { current: boolean }
   consumedPresentVersionRef: { current: number }
   consumedLocalSubmitVersionRef: { current: number }
+  prevFirstKeyRef: { current: string | null }
   prevTailKeyRef: { current: string | undefined }
   prevDataStateRef: { current: MessagePositionState }
   prevGeometryRef: { current: ScrollGeometrySnapshot | null }

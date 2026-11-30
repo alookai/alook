@@ -10,6 +10,7 @@ import {
   distanceFromEnd,
   findMessageIndex,
   findMountScrollTargetIndex,
+  firstMessageKeyOf,
   getDocumentVisible,
   getServerDocumentVisible,
   measureMessageRow,
@@ -111,6 +112,7 @@ export function useConversationScroll({
   const hasMessages = items.some((item) => item.kind === "message")
   const dataState: MessagePositionState = positionDataState ?? (initialScrollReady ? (hasMessages ? "ready" : "empty") : "pending")
   const targetDataState: MessagePositionState = targetPositionDataState ?? dataState
+  const firstMessageKey = firstMessageKeyOf(items)
   const tailMessageKey = items.findLast((item) => item.kind === "message")?.key
 
   const [uiStore] = useState(() => createStore<ScrollUiState>({
@@ -199,6 +201,7 @@ export function useConversationScroll({
     olderFillRetiredRef: { current: false },
     consumedPresentVersionRef: { current: presentVersion ?? 0 },
     consumedLocalSubmitVersionRef: { current: localSubmitVersion ?? 0 },
+    prevFirstKeyRef: { current: firstMessageKey },
     prevTailKeyRef: { current: tailMessageKey },
     prevDataStateRef: { current: dataState },
     prevGeometryRef: { current: null },
@@ -432,9 +435,10 @@ export function useConversationScroll({
       runtimeRef.current.initialSettledRef.current = true
       runtimeRef.current.entryResolvedRef.current = true
     }
+    runtimeRef.current.prevFirstKeyRef.current = firstMessageKey
     runtimeRef.current.prevTailKeyRef.current = tailMessageKey
     bumpState()
-  }, [bumpState, committedEntry, finishNewOp, localSubmitVersion, positionEntry, preserveInitialPresentation, presentVersion, setCommittedEntry, setPaginationDirection, setPositionOutcome, tailMessageKey, writeReadReady])
+  }, [bumpState, committedEntry, finishNewOp, firstMessageKey, localSubmitVersion, positionEntry, preserveInitialPresentation, presentVersion, setCommittedEntry, setPaginationDirection, setPositionOutcome, tailMessageKey, writeReadReady])
 
   useLayoutEffect(() => {
     const root = scrollRef.current
@@ -471,6 +475,10 @@ export function useConversationScroll({
         setResumeValidated(true)
         writeReadReady(true)
         updateNewDividerVisibility(false)
+      } else if (initialScrollReady && hasMessages && root && root.clientHeight > 0) {
+        writeScrollTopInstant(root, root.scrollHeight - root.clientHeight)
+        syncTailFlags(root)
+        setResumeValidated(false)
       }
     } else {
       setResumeValidated(true)
@@ -524,8 +532,10 @@ export function useConversationScroll({
 
   useLayoutEffect(() => {
     const root = scrollRef.current
+    const prevFirstKey = runtimeRef.current.prevFirstKeyRef.current
     const prevTailKey = runtimeRef.current.prevTailKeyRef.current
     const prevData = runtimeRef.current.prevDataStateRef.current
+    runtimeRef.current.prevFirstKeyRef.current = firstMessageKey
     runtimeRef.current.prevTailKeyRef.current = tailMessageKey
     runtimeRef.current.prevDataStateRef.current = dataState
 
@@ -596,6 +606,7 @@ export function useConversationScroll({
     }
 
     if (runtimeRef.current.stateRef.current.mode === "pinned-to-bottom") {
+      const messagesPrepended = firstMessageKey !== null && prevFirstKey !== null && firstMessageKey !== prevFirstKey
       const settledTailAppend = runtimeRef.current.initialSettledRef.current
         && runtimeRef.current.readReadyRef.current
         && dataState === "ready"
@@ -603,6 +614,7 @@ export function useConversationScroll({
         && tailMessageKey !== undefined
         && prevTailKey !== undefined
         && tailMessageKey !== prevTailKey
+        && !messagesPrepended
         && !hasMoreNewer
         && !isFetchingOlder
         && !isFetchingNewer
@@ -634,6 +646,7 @@ export function useConversationScroll({
   }, [
     compensateAnchor,
     dataState,
+    firstMessageKey,
     hasMessages,
     hasMoreNewer,
     initialPositionMessageId,

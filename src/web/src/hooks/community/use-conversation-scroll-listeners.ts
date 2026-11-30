@@ -134,6 +134,27 @@ export function useConversationScrollListeners({
       }
 
       const dist = distanceFromEnd(root)
+      const scrollHeightChanged = !!prevGeo && prevGeo.scrollHeight !== root.scrollHeight
+      const canRePinBottom = runtimeRef.current.stateRef.current.mode === "pinned-to-bottom"
+        && !runtimeRef.current.followSuspendedRef.current
+        && !(ctx.hasMoreNewer && ctx.dataState === "ready" && runtimeRef.current.initialSettledRef.current)
+
+      if (runtimeRef.current.stateRef.current.mode === "pinned-to-bottom" && runtimeRef.current.suspendedTailRef.current !== null && !isOwnProgrammaticScroll) {
+        if (canRePinBottom && ctx.initialScrollReady && ctx.items.some((item) => item.kind === "message") && !ctx.hasMoreNewer && !ctx.presentPending && root.clientHeight > 0) {
+          compensateAnchor(true)
+        }
+        syncTailFlags(root)
+        updateNewDividerVisibility(true)
+        return
+      }
+
+      if (scrollHeightChanged && canRePinBottom) {
+        compensateAnchor(true)
+        syncTailFlags(root)
+        updateNewDividerVisibility(true)
+        return
+      }
+
       let capturedAnchor: CapturedAnchor | null | undefined
 
       if (!isOwnProgrammaticScroll && Math.abs(delta) > 0.5) {
@@ -142,9 +163,14 @@ export function useConversationScrollListeners({
       }
 
       if (runtimeRef.current.stateRef.current.mode === "pinned-to-bottom" && !isOwnProgrammaticScroll) {
-        if (dist > CONVERSATION_TAIL_SPACE_PX && (delta < -0.5 || !prevGeo || prevGeo.scrollHeight === root.scrollHeight)) {
+        if (dist > CONVERSATION_TAIL_SPACE_PX && delta < -0.5 && !scrollHeightChanged) {
           runtimeRef.current.upwardIntentRef.current = true
           transitionToReadingHistory(true)
+        } else if (dist > CONVERSATION_TAIL_SPACE_PX && canRePinBottom && runtimeRef.current.readingTailRef.current) {
+          compensateAnchor(true)
+          syncTailFlags(root)
+          updateNewDividerVisibility(true)
+          return
         }
       } else if (runtimeRef.current.stateRef.current.mode === "reading-history") {
         if (delta > 0.5) {
