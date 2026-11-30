@@ -21,7 +21,7 @@
     "bindings": [{ "name": "ROOMS", "class_name": "ArtifactObject" }, { "name": "HUB", "class_name": "SiteHubObject" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ArtifactObject", "SiteHubObject"] }],
-  "services": [{ "binding": "ALOOK_WEB", "service": "alook-web" }],
+  "services": [{ "binding": "ALOOK_WEB", "service": "teams" }],
   "observability": { "enabled": true, "head_sampling_rate": 1 },
   "triggers": { "crons": ["17 * * * *"] },
   "vars": {

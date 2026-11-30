@@ -1,4 +1,4 @@
-name = "alook-web"
+name = "teams"
 workers_dev = true
 preview_urls = false
 main = "custom-worker.ts"
@@ -37,7 +37,7 @@ binding = "ASSETS"
 
 [[services]]
 binding = "WORKER_SELF_REFERENCE"
-service = "alook-web"
+service = "teams"
 
 # [[services]]
 # binding = "ALOOK_PAGE_HOST"
