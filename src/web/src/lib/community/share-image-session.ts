@@ -1,6 +1,7 @@
 import type { Options as HtmlToImageOptions } from "html-to-image/lib/types"
 import { getFontEmbedCSS } from "html-to-image"
 import { renderFaceSvg } from "@/lib/avatar/face"
+import { syncShareStickerFrame } from "./share-sticker-frame"
 
 const SHARE_IMAGE_ASSET_TIMEOUT_MS = 5_000
 const SHARE_IMAGE_RENDER_TIMEOUT_MS = 15_000
@@ -76,6 +77,7 @@ export class ShareImageSessionError extends Error {
 
 export type PreparedShareImageSession = Readonly<{
   markup: string
+  assets: ReadonlyMap<string, string | null>
   width: number
   height: number
   backgroundColor: string
@@ -654,102 +656,6 @@ function installImageBytes(image: HTMLImageElement, dataUrl: string): void {
   for (const status of frame.querySelectorAll(':scope > [role="status"]')) status.remove()
 }
 
-const STICKER_WOBBLE = [-0.55, 0.4, -0.2, 0.6, -0.45, 0.3, -0.5, 0.35] as const
-
-function buildDieCutStickerPath(
-  x0: number,
-  y0: number,
-  w: number,
-  h: number,
-  r: number,
-  nHoriz: number,
-  nVert: number,
-  amplitude: number,
-): string {
-  const safeR = Math.max(4, Math.min(r, w / 3, h / 3))
-  const f = (n: number) => Math.round(n * 100) / 100
-  const parts: string[] = [`M ${f(x0 + safeR)} ${f(y0)}`]
-  for (let i = 1; i < nHoriz; i += 1) {
-    const x = x0 + safeR + ((w - 2 * safeR) * i) / nHoriz
-    const dy = STICKER_WOBBLE[(i - 1) % STICKER_WOBBLE.length]! * amplitude
-    parts.push(`L ${f(x)} ${f(y0 + dy)}`)
-  }
-  parts.push(`L ${f(x0 + w - safeR)} ${f(y0)}`)
-  parts.push(`Q ${f(x0 + w - 0.4)} ${f(y0 + 0.4)} ${f(x0 + w)} ${f(y0 + safeR)}`)
-  for (let i = 1; i < nVert; i += 1) {
-    const y = y0 + safeR + ((h - 2 * safeR) * i) / nVert
-    const dx = STICKER_WOBBLE[(i + 2) % STICKER_WOBBLE.length]! * amplitude
-    parts.push(`L ${f(x0 + w + dx)} ${f(y)}`)
-  }
-  parts.push(`L ${f(x0 + w)} ${f(y0 + h - safeR)}`)
-  parts.push(`Q ${f(x0 + w - 0.4)} ${f(y0 + h - 0.4)} ${f(x0 + w - safeR)} ${f(y0 + h)}`)
-  for (let i = nHoriz - 1; i >= 1; i -= 1) {
-    const x = x0 + safeR + ((w - 2 * safeR) * i) / nHoriz
-    const dy = STICKER_WOBBLE[(i + 4) % STICKER_WOBBLE.length]! * amplitude
-    parts.push(`L ${f(x)} ${f(y0 + h + dy)}`)
-  }
-  parts.push(`L ${f(x0 + safeR)} ${f(y0 + h)}`)
-  parts.push(`Q ${f(x0 + 0.4)} ${f(y0 + h - 0.4)} ${f(x0)} ${f(y0 + h - safeR)}`)
-  for (let i = nVert - 1; i >= 1; i -= 1) {
-    const y = y0 + safeR + ((h - 2 * safeR) * i) / nVert
-    const dx = STICKER_WOBBLE[(i + 5) % STICKER_WOBBLE.length]! * amplitude
-    parts.push(`L ${f(x0 + dx)} ${f(y)}`)
-  }
-  parts.push(`L ${f(x0)} ${f(y0 + safeR)}`)
-  parts.push(`Q ${f(x0 + 0.4)} ${f(y0 + 0.4)} ${f(x0 + safeR)} ${f(y0)} Z`)
-  return parts.join(" ")
-}
-
-function isDarkShareTheme(root: HTMLElement): boolean {
-  const doc = root.ownerDocument.documentElement
-  if (doc.classList.contains("dark") || doc.getAttribute("data-tn-mode") === "dark") {
-    return true
-  }
-  return root.closest('[data-tn-mode="dark"], .dark') !== null
-}
-
-function installShareStickerFrame(root: HTMLElement, width: number, height: number): void {
-  root.querySelector("[data-share-sticker-frame]")?.remove()
-  const dark = isDarkShareTheme(root)
-  const w = Math.max(80, Math.round(width * 10) / 10)
-  const h = Math.max(60, Math.round(height * 10) / 10)
-  const nHoriz = Math.max(3, Math.round((w - 48) / 52))
-  const nVert = Math.max(2, Math.round((h - 48) / 52))
-  const outerD = buildDieCutStickerPath(3.5, 3, w - 7, h - 7.5, 21, nHoriz, nVert, 1)
-  const innerD = buildDieCutStickerPath(10, 9.5, w - 20, h - 20.5, 15, nHoriz, nVert, 1)
-
-  const rimFill = dark ? "#2c2f38" : "#fffdf8"
-  const rimStroke = dark ? "rgba(255, 255, 255, 0.13)" : "rgba(40, 30, 15, 0.14)"
-  const faceFill = dark ? "#121317" : "#f6efe2"
-  const shadowFill = dark ? "rgba(0, 0, 0, 0.46)" : "rgba(40, 30, 15, 0.16)"
-  const shadowHalo = dark ? "rgba(0, 0, 0, 0.22)" : "rgba(40, 30, 15, 0.06)"
-  const sheenPeak = dark ? "rgba(255, 255, 255, 0.055)" : "rgba(255, 255, 255, 0.44)"
-  const sheenMid = dark ? "rgba(255, 255, 255, 0.015)" : "rgba(255, 255, 255, 0.1)"
-  const gradId = `alook-share-sheen-${dark ? "d" : "l"}`
-
-  const ns = "http://www.w3.org/2000/svg"
-  const svg = root.ownerDocument.createElementNS(ns, "svg")
-  svg.setAttribute("data-share-sticker-frame", "")
-  svg.setAttribute("aria-hidden", "true")
-  svg.setAttribute("width", String(w))
-  svg.setAttribute("height", String(h))
-  svg.setAttribute("viewBox", `0 0 ${w} ${h}`)
-  svg.style.cssText = "position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:-1;overflow:visible"
-  svg.innerHTML = [
-    `<defs><linearGradient id="${gradId}" x1="0%" y1="0%" x2="100%" y2="62%">`,
-    `<stop offset="26%" stop-color="rgba(255, 255, 255, 0)"/>`,
-    `<stop offset="39%" stop-color="${sheenPeak}"/>`,
-    `<stop offset="50%" stop-color="${sheenMid}"/>`,
-    `<stop offset="60%" stop-color="rgba(255, 255, 255, 0)"/>`,
-    `</linearGradient></defs>`,
-    `<path d="${outerD}" transform="translate(0 1.75)" fill="${shadowFill}" stroke="${shadowHalo}" stroke-width="2.5" stroke-linejoin="round"/>`,
-    `<path d="${outerD}" fill="${rimFill}" stroke="${rimStroke}" stroke-width="0.8" stroke-linejoin="round"/>`,
-    `<path d="${innerD}" fill="${faceFill}"/>`,
-    `<path d="${innerD}" fill="url(#${gradId})"/>`,
-  ].join("")
-  root.insertBefore(svg, root.firstChild)
-}
-
 function freezeTree(root: HTMLElement): { width: number; height: number; backgroundColor: string } {
   const tables = [...root.querySelectorAll<HTMLTableElement>("table")]
   for (const table of tables) {
@@ -768,7 +674,11 @@ function freezeTree(root: HTMLElement): { width: number; height: number; backgro
       viewport.style.overflow = "visible"
     }
     for (const cell of table.querySelectorAll<HTMLElement>("th, td")) {
+      if (cell.firstElementChild instanceof HTMLElement && cell.firstElementChild.hasAttribute("data-share-table-cell")) {
+        continue
+      }
       const content = document.createElement("div")
+      content.setAttribute("data-share-table-cell", "")
       content.style.cssText = `width:max-content;max-width:${maxCellWidth}px;white-space:normal;overflow-wrap:anywhere;word-break:normal`
       while (cell.firstChild) content.appendChild(cell.firstChild)
       cell.appendChild(content)
@@ -777,22 +687,22 @@ function freezeTree(root: HTMLElement): { width: number; height: number; backgro
   const extraWidth = Math.max(0, ...tables.map((table) => (
     table.getBoundingClientRect().right - (table.closest<HTMLElement>("[data-share-body-id]") ?? table.parentElement)!.getBoundingClientRect().right
   )))
-  if (extraWidth > 0) root.style.width = `${Math.ceil(root.getBoundingClientRect().width + extraWidth)}px`
-  const rect = root.getBoundingClientRect()
-  if (rect.width <= 0 || rect.height <= 0) throw new Error("Share card has no layout")
+  if (extraWidth > 0) {
+    const currentWidth = Math.max(root.offsetWidth, root.getBoundingClientRect().width)
+    root.style.width = `${Math.ceil(currentWidth + extraWidth)}px`
+    root.style.maxWidth = "none"
+  }
+  const initialRect = root.getBoundingClientRect()
+  if (initialRect.width <= 0 || initialRect.height <= 0) throw new Error("Share card has no layout")
   const rootStyle = getComputedStyle(root)
   for (const property of THEME_PROPERTIES) {
     const value = rootStyle.getPropertyValue(property).trim()
     if (value) root.style.setProperty(property, value)
   }
-  root.style.width = `${rect.width}px`
-  root.style.height = `${rect.height}px`
-  root.style.minWidth = `${rect.width}px`
-  root.style.maxWidth = `${rect.width}px`
-  root.style.boxSizing = "border-box"
 
   const elements = [root, ...root.querySelectorAll<HTMLElement>("*")]
   for (const element of elements) {
+    if (element.closest("[data-share-sticker-frame]")) continue
     const computed = getComputedStyle(element)
     for (const property of FROZEN_PROPERTIES) {
       const value = computed.getPropertyValue(property)
@@ -802,14 +712,24 @@ function freezeTree(root: HTMLElement): { width: number; height: number; backgro
     element.style.setProperty("transition", "none", "important")
     element.style.setProperty("caret-color", "transparent")
   }
+
+  const finalRect = root.getBoundingClientRect()
+  const finalWidth = Math.ceil(Math.max(root.offsetWidth, root.scrollWidth, finalRect.width))
+  const finalHeight = Math.ceil(Math.max(root.offsetHeight, root.scrollHeight, finalRect.height))
+  root.style.width = `${finalWidth}px`
+  root.style.height = `${finalHeight}px`
+  root.style.minWidth = `${finalWidth}px`
+  root.style.maxWidth = `${finalWidth}px`
+  root.style.boxSizing = "border-box"
+
   const isSticker = root.hasAttribute("data-share-sticker")
   if (isSticker) {
-    installShareStickerFrame(root, rect.width, rect.height)
+    syncShareStickerFrame(root, finalWidth, finalHeight)
   }
   root.dataset.shareSessionState = "ready"
   return {
-    width: rect.width,
-    height: rect.height,
+    width: finalWidth,
+    height: finalHeight,
     backgroundColor: isSticker
       ? "transparent"
       : rootStyle.getPropertyValue("--card").trim() || rootStyle.backgroundColor,
@@ -817,7 +737,7 @@ function freezeTree(root: HTMLElement): { width: number; height: number; backgro
 }
 
 function mountDetached(source: HTMLElement): { host: HTMLDivElement; card: HTMLElement } {
-  const sourceRect = source.getBoundingClientRect()
+  const measuredWidth = source.offsetWidth || source.getBoundingClientRect().width
   const host = document.createElement("div")
   host.dataset.shareDetachedTree = "true"
   host.setAttribute("aria-hidden", "true")
@@ -825,7 +745,7 @@ function mountDetached(source: HTMLElement): { host: HTMLDivElement; card: HTMLE
     "position:fixed",
     "left:-10000px",
     "top:0",
-    `width:${Math.max(1, sourceRect.width)}px`,
+    `width:${Math.max(1, Math.ceil(measuredWidth))}px`,
     "pointer-events:none",
     "opacity:0",
     "z-index:-1",
@@ -933,9 +853,21 @@ export async function prepareShareImageSession(
       options.signal?.removeEventListener("abort", abortAssets)
       abortAssets()
     }
+    const resolvedAssets = new Map<string, string | null>()
     for (let index = 0; index < images.length; index += 1) {
       const image = images[index]!
-      const dataUrl = resolved[index]
+      const rawSource = imageSource(image)
+      const kind = imageKind(image)
+      const dataUrl = resolved[index] ?? null
+      if (rawSource) {
+        resolvedAssets.set(`${kind}:${rawSource}`, dataUrl)
+        try {
+          const normalized = new URL(rawSource, window.location.href).href
+          resolvedAssets.set(`${kind}:${normalized}`, dataUrl)
+        } catch {
+          // keep raw key only
+        }
+      }
       if (dataUrl) installImageBytes(image, dataUrl)
       else replaceIdentityWithFallback(image)
     }
@@ -957,6 +889,7 @@ export async function prepareShareImageSession(
     })
     return Object.freeze({
       markup: card.outerHTML,
+      assets: resolvedAssets,
       ...frozen,
       fontEmbedCSS,
     })
@@ -988,13 +921,12 @@ export async function capturePreparedShareImage(
     signal.addEventListener("abort", removeHost, { once: true })
     try {
       card.dataset.shareCaptureTree = "true"
-      for (const element of [card, ...card.querySelectorAll<HTMLElement>("*")]) {
-        element.style.setProperty("animation", "none", "important")
-        element.style.setProperty("transition", "none", "important")
-      }
+      const frozen = freezeTree(card)
       throwIfAborted(signal)
       const isSticker = card.hasAttribute("data-share-sticker")
-      const rasterizeOptions = {
+      const rasterizeOptions: HtmlToImageOptions = {
+        width: frozen.width,
+        height: frozen.height,
         pixelRatio: SHARE_IMAGE_PIXEL_RATIO,
         backgroundColor: isSticker
           ? undefined

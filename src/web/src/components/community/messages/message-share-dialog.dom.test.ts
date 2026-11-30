@@ -101,13 +101,14 @@ function message(overrides: Partial<RenderMsg> = {}): RenderMsg {
   }
 }
 
-function preparedFrom(source: HTMLElement) {
+function preparedFrom(source: HTMLElement, assets = new Map<string, string | null>()) {
   const card = source.cloneNode(true) as HTMLElement
   card.removeAttribute("data-share-card-source")
   card.setAttribute("data-share-card", "")
   card.dataset.shareSessionState = "ready"
   return Object.freeze({
     markup: card.outerHTML,
+    assets,
     width: 672,
     height: 240,
     backgroundColor: "rgb(255, 255, 255)",
@@ -464,6 +465,24 @@ describe("MessageShareDialog message projection", () => {
     expect(contextOrder).toEqual(["message-share-images-m1", "message-share-reactions-m1"])
   })
 
+  it("renders resolved byte-backed attachment data URLs in the live ShareCard", async () => {
+    const dataUrl = "data:image/png;base64,iVBORw0KGgo="
+    sessionMocks.prepare.mockImplementationOnce(async (source: HTMLElement) => (
+      preparedFrom(source, new Map([["content:/original-photo.png", dataUrl]]))
+    ))
+    const renderer = await renderReady(message({
+      attachments: [
+        { kind: "image", name: "photo.png", url: "/original-photo.png", width: 800, height: 600 },
+      ],
+    }))
+    const image = renderer.container.querySelector<HTMLImageElement>(
+      `[data-testid="${tid.messageShareImage("m1", 0)}"]`,
+    )!
+    expect(image.getAttribute("src")).toBe(dataUrl)
+    expect(image.getAttribute("data-share-byte-backed")).toBe("true")
+    expect(renderer.container.querySelector("[data-share-sticker-frame]")).not.toBeNull()
+  })
+
   it("does not add empty context containers", async () => {
     const renderer = await renderReady(message())
     const card = renderer.container.querySelector("[data-share-card]")!
@@ -572,9 +591,9 @@ describe("MessageShareDialog exports", () => {
     expect(revokeObjectURL).not.toHaveBeenCalled()
   })
 
-  it("reports rasterization failure without invoking clipboard", async () => {
-    const write = vi.fn()
-    vi.stubGlobal("ClipboardItem", class ClipboardItem {})
+  it("reports rasterization failure and rejects the clipboard item promise", async () => {
+    const write = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal("ClipboardItem", ClipboardItemStub)
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: { write },
@@ -586,15 +605,17 @@ describe("MessageShareDialog exports", () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(
       "Couldn't generate image — rendering the image took too long",
     ))
-    expect(write).not.toHaveBeenCalled()
+    const item = write.mock.calls[0]?.[0]?.[0] as ClipboardItemStub | undefined
+    await expect(item?.items["image/png"]).rejects.toMatchObject({ stage: "rasterize", timedOut: true })
+    expect(toast.success).not.toHaveBeenCalled()
     expect(buttonWithText(renderer.container, "Copy image").disabled).toBe(false)
   })
 
-  it("aborts an active export and suppresses its late receipt after close", async () => {
+  it("aborts an active export and rejects late clipboard bytes after close", async () => {
     const rendered = deferred<Blob>()
     sessionMocks.capture.mockReturnValueOnce(rendered.promise)
-    const write = vi.fn()
-    vi.stubGlobal("ClipboardItem", class ClipboardItem {})
+    const write = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal("ClipboardItem", ClipboardItemStub)
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: { write },
@@ -608,7 +629,8 @@ describe("MessageShareDialog exports", () => {
     await act(async () => dialogProps.onOpenChange(false))
     await act(async () => rendered.resolve(new Blob(["late"], { type: "image/png" })))
 
-    expect(write).not.toHaveBeenCalled()
+    const item = write.mock.calls[0]?.[0]?.[0] as ClipboardItemStub | undefined
+    await expect(item?.items["image/png"]).rejects.toThrow()
     expect(toast.success).not.toHaveBeenCalled()
     expect(toast.error).not.toHaveBeenCalled()
   })
@@ -824,7 +846,8 @@ describe("MessageShareDialog exports", () => {
     renderer.unmount()
     await act(async () => rendered.resolve(new Blob(["late"], { type: "image/png" })))
 
-    expect(write).not.toHaveBeenCalled()
+    const item = write.mock.calls[0]?.[0]?.[0] as ClipboardItemStub | undefined
+    await expect(item?.items["image/png"]).rejects.toThrow()
     expect(toast.success).not.toHaveBeenCalled()
     expect(toast.error).not.toHaveBeenCalled()
   })
