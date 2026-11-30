@@ -155,7 +155,15 @@ export function useConversationScrollListeners({
         }
         capturedAnchor = captureCurrentAnchor()
       } else if (runtimeRef.current.stateRef.current.mode === "jumping-to-target") {
-        settleJumpIfLanded(true)
+        const scrollHeightUnchanged = !prevGeo || prevGeo.scrollHeight === root.scrollHeight
+        if (!isOwnProgrammaticScroll && Math.abs(delta) > 0.5 && !viewportChangedBeforeScroll && scrollHeightUnchanged && (!!prog || runtimeRef.current.initialSettledRef.current)) {
+          runtimeRef.current.upwardIntentRef.current = delta < -0.5
+          transitionToReadingHistory(true)
+          if (delta > 0.5) tryRestorePinnedOnDownward(false)
+          capturedAnchor = captureCurrentAnchor()
+        } else {
+          settleJumpIfLanded(true)
+        }
       }
 
       runtimeRef.current.prevGeometryRef.current = {

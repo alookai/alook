@@ -1221,4 +1221,102 @@ describe("useConversationScroll", () => {
       h.view.unmount()
     }
   })
+
+  it("cancels an in-flight smooth jump on non-programmatic scroll takeover instead of re-launching scrollTo", () => {
+    const preference = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }) as unknown as MediaQueryList)
+    const smoothTargets: number[] = []
+    const originalScrollTo = HTMLElement.prototype.scrollTo
+    vi.spyOn(HTMLElement.prototype, "scrollTo").mockImplementation(function (this: HTMLElement, options?: ScrollToOptions | number) {
+      if (typeof options === "object" && options?.behavior === "smooth") {
+        smoothTargets.push(options.top ?? this.scrollTop)
+        return
+      }
+      return Reflect.apply(originalScrollTo, this, [options])
+    })
+
+    const onTakeover = vi.fn()
+    const items = Array.from({ length: 40 }, (_, index) => message(`m${index}`))
+    const h = mount({ items, onUserTakeover: onTakeover })
+    try {
+      const maxScroll = h.root.scrollHeight - h.root.clientHeight
+      expect(h.root.scrollTop).toBe(maxScroll)
+
+      smoothTargets.length = 0
+      act(() => { scrollFixture.latest.jumpTo("m12", "smooth") })
+      expect(smoothTargets).toHaveLength(1)
+      const jumpTarget = smoothTargets[0]!
+      expect(jumpTarget).toBeLessThan(maxScroll - 200)
+
+      const midFrameTop = Math.round((maxScroll + jumpTarget) / 2)
+      act(() => {
+        h.root.scrollTop = midFrameTop
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      expect(onTakeover).not.toHaveBeenCalled()
+      expect(smoothTargets).toHaveLength(1)
+
+      act(() => {
+        h.root.scrollTop = maxScroll
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      resize()
+      runFrames(4)
+      expect(onTakeover).toHaveBeenCalledTimes(1)
+      expect(smoothTargets).toHaveLength(1)
+      expect(h.root.scrollTop).toBe(maxScroll)
+      expect(scrollFixture.latest.followingTail).toBe(true)
+
+      onTakeover.mockClear()
+      smoothTargets.length = 0
+      act(() => { scrollFixture.latest.jumpTo("m12", "smooth") })
+      expect(smoothTargets).toHaveLength(1)
+      act(() => {
+        h.root.scrollTop = midFrameTop
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      const midHistoryTop = maxScroll - 200
+      act(() => {
+        h.root.scrollTop = midHistoryTop
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      resize()
+      runFrames(4)
+      expect(onTakeover).toHaveBeenCalledTimes(1)
+      expect(smoothTargets).toHaveLength(1)
+      expect(h.root.scrollTop).toBe(midHistoryTop)
+      expect(scrollFixture.latest.followingTail).toBe(false)
+
+      onTakeover.mockClear()
+      smoothTargets.length = 0
+      act(() => {
+        h.root.scrollTop = maxScroll
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      runFrames()
+      act(() => { scrollFixture.latest.jumpTo("m20", "smooth") })
+      expect(smoothTargets).toHaveLength(1)
+      const secondTarget = smoothTargets[0]!
+      expect(secondTarget).toBeGreaterThan(200)
+      act(() => {
+        h.root.scrollTop = 0
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      resize()
+      runFrames(4)
+      expect(onTakeover).toHaveBeenCalledTimes(1)
+      expect(smoothTargets).toHaveLength(1)
+      expect(h.root.scrollTop).toBe(0)
+      expect(scrollFixture.latest.followingTail).toBe(false)
+    } finally {
+      h.view.unmount()
+      preference.mockRestore()
+    }
+  })
 })
