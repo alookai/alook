@@ -541,7 +541,10 @@ describe("CI workflow graph", () => {
     expect(e2e).toContain("- name: Create local bindings\n        run:")
     expect(e2e).toContain("cp src/queue-worker/.dev.vars.example src/queue-worker/.dev.vars")
     expect(e2e.match(/ci-e2e-encryption-key-32chars!!/g)).toHaveLength(2)
-    expect(e2e).toContain("- run: pnpm run db:migrate")
+    expect(e2e).toContain("- name: Apply local D1 migrations\n        run: |")
+    expect(e2e).toContain('log="${RUNNER_TEMP:-/tmp}/db-migrate.log"')
+    expect(e2e).toContain('if pnpm run db:migrate >"$log" 2>&1; then')
+    expect(e2e).toContain('cat "$log"')
     expect(e2e).toContain("- name: Start dev servers\n        run: |")
     expect(e2e).toContain("- name: Wait for services\n        run: |")
     expect(e2e.indexOf("pnpm --filter @alook/ws-do dev &")).toBeLessThan(
@@ -736,10 +739,10 @@ describe("CI test budgets", () => {
   it("runs the Windows process fixtures before their complete test suites", () => {
     const driver = ciJob("test-windows-agent-driver")
     const processAuthority = driver.indexOf(
-      "pnpm --filter @alook/agent-driver exec vitest run src/internal/killTree.test.ts",
+      "pnpm --filter @alook/agent-driver exec vitest run --silent=passed-only --reporter=dot src/internal/killTree.test.ts",
     )
     const driverTests = driver.indexOf(
-      "pnpm --filter @alook/agent-driver exec vitest run --no-file-parallelism --coverage --coverage.reporter=json --coverage.reporter=text",
+      "pnpm --filter @alook/agent-driver exec vitest run --silent=passed-only --reporter=dot --no-file-parallelism --coverage --coverage.reporter=json --coverage.reporter=text-summary",
     )
     const coverageUpload = driver.indexOf("files: ./src/daemon/agent-driver/coverage/coverage-final.json")
     expect(processAuthority).toBeGreaterThan(0)
@@ -749,7 +752,7 @@ describe("CI test budgets", () => {
     const daemon = ciJob("test-windows-daemon")
     const driverBuild = daemon.indexOf("pnpm --filter @alook/agent-driver build")
     const focusedAdmission = daemon.indexOf(
-      "pnpm --filter @alook/daemon exec vitest run src/daemon/createDaemon.test.ts",
+      "pnpm --filter @alook/daemon exec vitest run --silent=passed-only --reporter=dot src/daemon/createDaemon.test.ts",
     )
     const daemonTests = daemon.indexOf("pnpm --filter @alook/daemon test")
     expect(driverBuild).toBeGreaterThan(0)
@@ -956,7 +959,13 @@ describe("Turbo CI execution", () => {
     expect(scope).toContain("head_sha: ${{ steps.scope.outputs.head_sha }}")
     expect(scope).toContain("plan_artifact_name: execution-plan-${{ github.run_id }}-${{ github.run_attempt }}")
     expect(scope).toContain("plan_hash: ${{ steps.scope.outputs.plan_hash }}")
+    expect(scope).toContain("projection_hashes: ${{ steps.scope.outputs.projection_hashes }}")
     expect(ciWorkflow).not.toContain("--affected")
+    expect(ciWorkflow).not.toContain("CI_PROJECTION_VALUE:")
+    expect(ciWorkflow).toContain("CI_PROJECTION_HASH:")
+    expect(ciJob("merge-reports")).not.toContain("E2E_MATRIX:")
+    expect(ciJob("merge-reports")).toContain("--plan .ci/execution-plan.json")
+    expect(ciJob("desktop-rust")).toContain("DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -qq")
     expect(ciJob("static-checks")).toContain("CI_PROJECTION_NAME: static_tasks")
     for (const job of windowsTestJobs) {
       expect(ciJob(job)).toContain("CI_PROJECTION_NAME: windows_suites")

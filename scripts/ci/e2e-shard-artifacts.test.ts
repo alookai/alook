@@ -2,6 +2,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { buildExecutionPlan, projectPlan, stablePlanJson } from "./changed-scopes.mjs"
+import { queryNativeUiFacts } from "./e2e-shards.mjs"
 import {
   createShardManifest,
   expectedMatrix,
@@ -459,6 +461,51 @@ describe("runCli", () => {
 
   it("requires the matrix for merged report verification", async () => {
     await expect(runCli(["verify-merged"], {})).rejects.toThrow("E2E_MATRIX is required")
+  })
+
+  it("loads e2e_matrix from a validated --plan file without E2E_MATRIX env", async () => {
+    const root = mkdtempSync(join(tmpdir(), "alook-shard-plan-"))
+    roots.push(root)
+    const plan = buildExecutionPlan(
+      [{ status: "M", path: "src/web/src/components/community/shell/server-rail.tsx" }],
+      { baseSha: "a".repeat(40), headSha: "b".repeat(40), nativeUi: queryNativeUiFacts(["all"], { shardCount: 1 }) },
+    )
+    const planFile = join(root, "execution-plan.json")
+    writeFileSync(planFile, stablePlanJson(plan))
+    const parsed = JSON.parse(projectPlan(plan).e2e_matrix) as { include: Array<{ specs: string[]; case_keys: string[] }> }
+    const allCases = parsed.include.flatMap((entry) => entry.case_keys.map((raw) => JSON.parse(raw) as string[]))
+    const buildNestedSuite = (file: string, projectName: string, titles: string[]): Record<string, unknown> => {
+      if (titles.length === 1) {
+        return { file, specs: [{ file, title: titles[0], tests: [{ projectName }] }] }
+      }
+      const buildChild = (rest: string[]): Record<string, unknown> => (
+        rest.length === 2
+          ? { title: rest[0], specs: [{ file, title: rest[1], tests: [{ projectName }] }] }
+          : { title: rest[0], suites: [buildChild(rest.slice(1))] }
+      )
+      return { file, suites: [buildChild(titles)] }
+    }
+    const report = join(root, "report.json")
+    writeFileSync(report, JSON.stringify({
+      errors: [],
+      suites: allCases.map((parts) => buildNestedSuite(parts[0]!, parts[1]!, parts.slice(2))),
+    }))
+
+    await expect(runCli([
+      "verify-merged",
+      "--plan", planFile,
+      "--report", report,
+    ], {
+      CI_PLAN_HASH: "0".repeat(64),
+    })).rejects.toThrow("envelope hash mismatch")
+
+    await expect(runCli([
+      "verify-merged",
+      "--plan", planFile,
+      "--report", report,
+    ], {
+      CI_PLAN_HASH: plan.plan_hash,
+    })).resolves.toBeUndefined()
   })
 
   it("rejects an unknown command", async () => {

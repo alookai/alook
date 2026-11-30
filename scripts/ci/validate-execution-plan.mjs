@@ -1,8 +1,15 @@
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
-import { projectPlan, validateExecutionPlan } from "./changed-scopes.mjs"
+import { hashProjectionValue, projectPlan, validateExecutionPlan } from "./changed-scopes.mjs"
 
-export function validatePlanEnvelope({ planJson, planFile, planHash, projectionName, projectionValue }) {
+export function validatePlanEnvelope({
+  planJson,
+  planFile,
+  planHash,
+  projectionName,
+  projectionValue,
+  projectionHash,
+}) {
   if (planJson && planFile) throw new Error("choose one execution plan input")
   const body = planFile ? readFileSync(planFile, "utf8") : planJson
   if (!body) throw new Error("CI execution plan is required")
@@ -11,10 +18,17 @@ export function validatePlanEnvelope({ planJson, planFile, planHash, projectionN
 
   if (projectionName) {
     const projections = projectPlan(plan)
-    if (!Object.hasOwn(projections, projectionName)) {
+    if (!Object.hasOwn(projections, projectionName) || projectionName === "projection_hashes") {
       throw new Error(`unknown CI execution plan projection: ${projectionName}`)
     }
-    if (projections[projectionName] !== projectionValue) {
+    if (projectionValue !== undefined && projectionHash !== undefined) {
+      throw new Error("choose one CI execution plan projection verifier")
+    }
+    if (projectionHash !== undefined) {
+      if (hashProjectionValue(projections[projectionName]) !== projectionHash) {
+        throw new Error(`CI execution plan projection hash mismatch: ${projectionName}`)
+      }
+    } else if (projections[projectionName] !== projectionValue) {
       throw new Error(`CI execution plan projection mismatch: ${projectionName}`)
     }
   }
@@ -28,6 +42,7 @@ export function runCli(env = process.env) {
     planHash: env.CI_PLAN_HASH,
     projectionName: env.CI_PROJECTION_NAME,
     projectionValue: env.CI_PROJECTION_VALUE,
+    projectionHash: env.CI_PROJECTION_HASH,
   })
   process.stdout.write(
     `Validated execution plan ${plan.plan_hash} (schema ${plan.schema_version}, policy ${plan.policy_version}).\n`,

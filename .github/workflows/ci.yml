@@ -103,6 +103,7 @@ jobs:
       coverage_required_changed_files: ${{ steps.scope.outputs.coverage_required_changed_files }}
       ui_specs: ${{ steps.scope.outputs.ui_specs }}
       e2e_matrix: ${{ steps.scope.outputs.e2e_matrix }}
+      projection_hashes: ${{ steps.scope.outputs.projection_hashes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -190,7 +191,7 @@ jobs:
           CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
           CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
           CI_PROJECTION_NAME: run_auth_build
-          CI_PROJECTION_VALUE: ${{ needs.scope.outputs.run_auth_build }}
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).run_auth_build }}
         run: node scripts/ci/validate-execution-plan.mjs
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -234,7 +235,7 @@ jobs:
           CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
           CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
           CI_PROJECTION_NAME: run_blog_build
-          CI_PROJECTION_VALUE: ${{ needs.scope.outputs.run_blog_build }}
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).run_blog_build }}
         run: node scripts/ci/validate-execution-plan.mjs
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -304,7 +305,7 @@ jobs:
           CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
           CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
           CI_PROJECTION_NAME: static_tasks
-          CI_PROJECTION_VALUE: ${{ needs.scope.outputs.static_tasks }}
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).static_tasks }}
         run: node scripts/ci/validate-execution-plan.mjs
       - name: Check selected application tasks
         run: node scripts/ci/run-turbo.mjs --plan-group static_tasks
@@ -357,7 +358,7 @@ jobs:
           CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
           CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
           CI_PROJECTION_NAME: unit_test_roots
-          CI_PROJECTION_VALUE: ${{ needs.scope.outputs.unit_test_roots }}
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).unit_test_roots }}
         run: node scripts/ci/validate-execution-plan.mjs
       - name: Build native unit prerequisites
         if: needs.scope.outputs.unit_build_tasks != '[]'
@@ -397,17 +398,17 @@ jobs:
         run: |
           pnpm --filter @alook/daemon exec vitest run --no-file-parallelism \
             src/cli/daemonLifecycle.real.test.ts src/cli/diagnosticsLifecycle.real.test.ts \
-            src/cli/daemonStop.test.ts
+            src/cli/daemonStop.test.ts --silent=passed-only --reporter=dot
       - name: Run selected package artifact tests
         if: contains(fromJSON(needs.scope.outputs.linux_suites), 'agent-driver-packed') || contains(fromJSON(needs.scope.outputs.linux_suites), 'daemon-packed')
         env:
           LINUX_SUITES: ${{ needs.scope.outputs.linux_suites }}
         run: |
           if node -e 'process.exit(JSON.parse(process.env.LINUX_SUITES).includes("agent-driver-packed") ? 0 : 1)'; then
-            pnpm --filter @alook/agent-driver exec vitest run --no-file-parallelism src/pack.test.ts
+            pnpm --filter @alook/agent-driver exec vitest run --no-file-parallelism src/pack.test.ts --silent=passed-only --reporter=dot
           fi
           if node -e 'process.exit(JSON.parse(process.env.LINUX_SUITES).includes("daemon-packed") ? 0 : 1)'; then
-            pnpm --filter @alook/daemon exec vitest run --no-file-parallelism src/version.packed.test.ts src/agent-driver-bundle.packed.test.ts src/cli/daemonSelfUpdate.real.test.ts
+            pnpm --filter @alook/daemon exec vitest run --no-file-parallelism src/version.packed.test.ts src/agent-driver-bundle.packed.test.ts src/cli/daemonSelfUpdate.real.test.ts --silent=passed-only --reporter=dot
           fi
       - name: Upload coverage
         if: env.RUN_COVERAGE == 'true'
@@ -457,12 +458,12 @@ jobs:
           CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
           CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
           CI_PROJECTION_NAME: windows_suites
-          CI_PROJECTION_VALUE: ${{ needs.scope.outputs.windows_suites }}
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).windows_suites }}
         run: node scripts/ci/validate-execution-plan.mjs
       - name: Run Windows process authority fixtures
-        run: pnpm --filter @alook/agent-driver exec vitest run src/internal/killTree.test.ts
+        run: pnpm --filter @alook/agent-driver exec vitest run --silent=passed-only --reporter=dot src/internal/killTree.test.ts
       - name: Run agent-driver tests in isolation
-        run: pnpm --filter @alook/agent-driver exec vitest run --no-file-parallelism --coverage --coverage.reporter=json --coverage.reporter=text
+        run: pnpm --filter @alook/agent-driver exec vitest run --silent=passed-only --reporter=dot --no-file-parallelism --coverage --coverage.reporter=json --coverage.reporter=text-summary
       - name: Upload Windows agent-driver coverage
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
         with:
@@ -501,12 +502,12 @@ jobs:
           CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
           CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
           CI_PROJECTION_NAME: windows_suites
-          CI_PROJECTION_VALUE: ${{ needs.scope.outputs.windows_suites }}
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).windows_suites }}
         run: node scripts/ci/validate-execution-plan.mjs
       - name: Run Windows daemon admission fixture
         run: |
           pnpm --filter @alook/agent-driver build
-          pnpm --filter @alook/daemon exec vitest run src/daemon/createDaemon.test.ts -t "starts the builtin Codex lane from a fresh nested daemon workspace"
+          pnpm --filter @alook/daemon exec vitest run --silent=passed-only --reporter=dot src/daemon/createDaemon.test.ts -t "starts the builtin Codex lane from a fresh nested daemon workspace"
       - name: Run daemon tests in isolation
         env:
           VITEST_MAX_WORKERS: 1
@@ -547,7 +548,7 @@ jobs:
           CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
           CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
           CI_PROJECTION_NAME: windows_suites
-          CI_PROJECTION_VALUE: ${{ needs.scope.outputs.windows_suites }}
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).windows_suites }}
         run: node scripts/ci/validate-execution-plan.mjs
       - name: Run selected Windows workspace tests
         shell: bash
@@ -582,7 +583,7 @@ jobs:
           CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
           CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
           CI_PROJECTION_NAME: run_app_packed_artifact
-          CI_PROJECTION_VALUE: ${{ needs.scope.outputs.run_app_packed_artifact }}
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).run_app_packed_artifact }}
         run: node scripts/ci/validate-execution-plan.mjs
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -646,14 +647,24 @@ jobs:
           CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
           CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
           CI_PROJECTION_NAME: integration_suites
-          CI_PROJECTION_VALUE: ${{ needs.scope.outputs.integration_suites }}
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).integration_suites }}
         run: node scripts/ci/validate-execution-plan.mjs
       - name: Create local bindings
         run: |
           printf 'BETTER_AUTH_SECRET=ci-e2e-secret\nBETTER_AUTH_URL=http://localhost:3000\nENCRYPTION_KEY=ci-e2e-encryption-key-32chars!!\n' > src/web/.dev.vars
           cp src/queue-worker/.dev.vars.example src/queue-worker/.dev.vars
           sed -i 's|^ENCRYPTION_KEY=$|ENCRYPTION_KEY=ci-e2e-encryption-key-32chars!!|' src/queue-worker/.dev.vars
-      - run: pnpm run db:migrate
+      - name: Apply local D1 migrations
+        run: |
+          log="${RUNNER_TEMP:-/tmp}/db-migrate.log"
+          if pnpm run db:migrate >"$log" 2>&1; then
+            lines=$(wc -l < "$log")
+            echo "Applied local D1 migrations successfully (${lines} lines redirected to ${log})."
+          else
+            status=$?
+            cat "$log"
+            exit "$status"
+          fi
       - name: Start dev servers
         run: |
           wait_for() {
@@ -714,7 +725,7 @@ jobs:
           CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
           CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
           CI_PROJECTION_NAME: run_rust
-          CI_PROJECTION_VALUE: ${{ needs.scope.outputs.run_rust }}
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).run_rust }}
         run: node scripts/ci/validate-execution-plan.mjs
       - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
         with:
@@ -731,8 +742,8 @@ jobs:
           trap 'sudo rm -f /etc/systemd/resolved.conf.d/ubuntu-ci.conf; sudo systemctl restart systemd-resolved' EXIT
           sudo systemctl restart systemd-resolved
           printf 'https://archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://security.ubuntu.com/ubuntu/\tpriority:2\n' | sudo tee /etc/apt/apt-mirrors.txt
-          sudo apt-get -o APT::Update::Error-Mode=any update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev
+          sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -qq -o APT::Update::Error-Mode=any update
+          sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -qq install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev
       - if: runner.os == 'Linux'
         run: cargo test --locked
       - if: runner.os == 'Linux'
@@ -772,7 +783,7 @@ jobs:
           CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
           CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
           CI_PROJECTION_NAME: worker_zones
-          CI_PROJECTION_VALUE: ${{ needs.scope.outputs.worker_zones }}
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).worker_zones }}
         run: node scripts/ci/validate-execution-plan.mjs
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -846,7 +857,7 @@ jobs:
           CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
           CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
           CI_PROJECTION_NAME: e2e_matrix
-          CI_PROJECTION_VALUE: ${{ needs.scope.outputs.e2e_matrix }}
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).e2e_matrix }}
         run: node scripts/ci/validate-execution-plan.mjs
       - env:
           E2E_SPECS: ${{ toJSON(matrix.specs) }}
@@ -943,7 +954,7 @@ jobs:
           CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
           CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
           CI_PROJECTION_NAME: e2e_matrix
-          CI_PROJECTION_VALUE: ${{ needs.scope.outputs.e2e_matrix }}
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).e2e_matrix }}
         run: node scripts/ci/validate-execution-plan.mjs
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -1007,7 +1018,7 @@ jobs:
           CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
           CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
           CI_PROJECTION_NAME: e2e_matrix
-          CI_PROJECTION_VALUE: ${{ needs.scope.outputs.e2e_matrix }}
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).e2e_matrix }}
         run: node scripts/ci/validate-execution-plan.mjs
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -1025,10 +1036,11 @@ jobs:
       - name: Extract report archives using central-directory metadata
         run: python3 scripts/ci/extract-report-artifacts.py --root downloaded-blob-report-archives --output downloaded-blob-reports
       - env:
-          E2E_MATRIX: ${{ needs.scope.outputs.e2e_matrix }}
+          CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           node scripts/ci/e2e-shard-artifacts.mjs verify-artifacts \
+            --plan .ci/execution-plan.json \
             --root downloaded-blob-reports \
             --output verified-blob-reports \
             --run-id "${{ github.run_id }}" \
@@ -1039,8 +1051,8 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/merged-report.json
         run: pnpm --filter @alook/web exec playwright merge-reports --reporter html,json "${{ github.workspace }}/verified-blob-reports"
       - env:
-          E2E_MATRIX: ${{ needs.scope.outputs.e2e_matrix }}
-        run: node scripts/ci/e2e-shard-artifacts.mjs verify-merged --report merged-report.json
+          CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+        run: node scripts/ci/e2e-shard-artifacts.mjs verify-merged --plan .ci/execution-plan.json --report merged-report.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: playwright-report-${{ github.run_id }}-${{ github.run_attempt }}

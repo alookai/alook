@@ -91,6 +91,36 @@ export async function selectUnitSpecifications(ctx, plan, scope, { ci = false } 
   }
 }
 
+export function buildUnitVitestOptions(plan, scope, { ci = false, coverage = false } = {}) {
+  return {
+    root: ROOT,
+    watch: false,
+    project: coverage ? undefined : scope.projects,
+    passWithNoTests: coverage,
+    related: plan.full || scope.smoke.length ? undefined : plan.paths.map((path) => resolve(ROOT, path)),
+    ...(ci ? { silent: "passed-only" } : {}),
+    ...(coverage ? {
+      coverage: {
+        enabled: true,
+        provider: "istanbul",
+        include: plan.coverage.include_roots,
+        reporter: ["json", ci ? "text-summary" : "text"],
+        reportOnFailure: true,
+      },
+      reporters: [ci ? "dot" : "default", "blob"],
+      outputFile: { blob: resolve(ROOT, ".vitest-reports/unit.blob") },
+    } : ci ? {
+      reporters: ["dot"],
+    } : {}),
+  }
+}
+
+export function formatReceiptOutput(receipt, { list = false, receiptFile } = {}) {
+  if (list || !receiptFile) return JSON.stringify(receipt, null, 2) + "\n"
+  const { plan_hash, mode, discovered_files, selected_files, delegated_files, projects } = receipt
+  return `Unit selection (${mode}): ${selected_files}/${discovered_files} files across ${projects.length} project(s), ${delegated_files.length} delegated, plan ${String(plan_hash).slice(0, 12)} -> ${receiptFile}\n`
+}
+
 export async function runUnitTests(plan, { ci = false, list = false, receiptFile, coverage = false } = {}) {
   validateExecutionPlan(plan)
   const scope = unitProjects(plan)
@@ -98,24 +128,7 @@ export async function runUnitTests(plan, { ci = false, list = false, receiptFile
   process.env.TEST = "true"
   process.env.VITEST = "true"
   process.env.NODE_ENV ??= "test"
-  const opts = {
-    root: ROOT,
-    watch: false,
-    project: coverage ? undefined : scope.projects,
-    passWithNoTests: coverage,
-    related: plan.full || scope.smoke.length ? undefined : plan.paths.map((path) => resolve(ROOT, path)),
-    ...(coverage ? {
-      coverage: {
-        enabled: true,
-        provider: "istanbul",
-        include: plan.coverage.include_roots,
-        reporter: ["json", "text"],
-        reportOnFailure: true,
-      },
-      reporters: ["default", "blob"],
-      outputFile: { blob: resolve(ROOT, ".vitest-reports/unit.blob") },
-    } : {}),
-  }
+  const opts = buildUnitVitestOptions(plan, scope, { ci, coverage })
   const ctx = await createVitest(opts)
   try {
     if (coverage && !list) await ctx.standalone()
@@ -124,7 +137,7 @@ export async function runUnitTests(plan, { ci = false, list = false, receiptFile
       mkdirSync(dirname(resolve(receiptFile)), { recursive: true })
       writeFileSync(receiptFile, JSON.stringify(selected.receipt, null, 2) + "\n")
     }
-    process.stdout.write(JSON.stringify(selected.receipt, null, 2) + "\n")
+    process.stdout.write(formatReceiptOutput(selected.receipt, { list, receiptFile }))
     if (list || (selected.specs.length === 0 && !coverage)) return selected.receipt
     if (!coverage) await ctx.standalone()
     const result = await ctx.runTestSpecifications(selected.specs, true)

@@ -7,7 +7,6 @@ import { createDb, queries } from "@alook/shared";
 const runtimeEnv = env as unknown as CloudflareEnv;
 const prefixes: string[] = [];
 const triggers: string[] = [];
-const evidence: { label: string; statements: { sql: string; bindings: unknown[] }[]; batches: number[] }[] = [];
 const baseline = "2026-09-01T00:00:00.000Z";
 const later = "2026-09-02T00:00:00.000Z";
 
@@ -31,7 +30,6 @@ async function seedBatch(statements: D1PreparedStatement[]) {
 
 function recordedDb(label: string, beforeBatch?: (attempt: number, statements: { sql: string; bindings: unknown[] }[]) => Promise<void>) {
   const record = { label, statements: [] as { sql: string; bindings: unknown[] }[], batches: [] as number[] };
-  evidence.push(record);
   const d1 = new Proxy(runtimeEnv.DB, {
     get(target, key) {
       if (key === "prepare") return (sql: string) => new Proxy(target.prepare(sql), {
@@ -103,7 +101,6 @@ afterEach(async () => {
     await run("DELETE FROM user WHERE id GLOB ?", `${prefix}*`);
   }
   expect(await rows("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name GLOB 'sql171_*'")).toEqual([]);
-  for (const record of evidence.splice(0)) console.log("SQL171_NATIVE_BINDINGS", JSON.stringify(record));
 });
 
 describe("whole-statement SQL correctness on native D1", () => {

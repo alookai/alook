@@ -708,13 +708,17 @@ export function validateExecutionPlan(plan, options = {}) {
   return plan
 }
 
+export function hashProjectionValue(value) {
+  return createHash("sha256").update(String(value)).digest("hex")
+}
+
 export function projectPlan(plan) {
   validateExecutionPlan(plan)
   if (plan.jobs.ui_e2e && !plan.ui.native) throw new Error("UI execution requires native partitions")
   const e2eMatrix = plan.ui.native ? createE2eMatrix(plan.ui.native) : { include: [] }
   const manifest = loadScopeManifest()
   e2eMatrix.include = e2eMatrix.include.map(entry => ({ ...entry, zones: browserZonesForSpecs(entry.specs, manifest) }))
-  return {
+  const projections = {
     plan_hash: plan.plan_hash,
     plan_schema_version: String(plan.schema_version),
     full: String(plan.full),
@@ -758,6 +762,13 @@ export function projectPlan(plan) {
     coverage_required_changed_files: JSON.stringify(plan.coverage.required_changed_files),
     ui_specs: JSON.stringify(plan.ui.specs),
     e2e_matrix: JSON.stringify(e2eMatrix),
+  }
+  const projectionHashes = Object.fromEntries(
+    Object.entries(projections).map(([key, value]) => [key, hashProjectionValue(value)]),
+  )
+  return {
+    ...projections,
+    projection_hashes: JSON.stringify(projectionHashes),
   }
 }
 

@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { createLogger } from "./logger";
 
 function capture() {
@@ -141,5 +141,36 @@ describe("createLogger — ALOOK_LOG_LEVEL env fallback", () => {
     log.debug("hidden");
     log.info("shown");
     expect(c.out).toEqual(["2026-06-25T12:00:00.000Z @alook/daemon INFO  shown"]);
+  });
+});
+
+describe("createLogger — default sink routing", () => {
+  const ORIGINAL_VITEST = process.env.VITEST;
+  afterEach(() => {
+    vi.restoreAllMocks();
+    if (ORIGINAL_VITEST === undefined) delete process.env.VITEST;
+    else process.env.VITEST = ORIGINAL_VITEST;
+  });
+
+  it("routes default sinks through console under Vitest so silent=passed-only captures logs", () => {
+    process.env.VITEST = "true";
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = createLogger({ now: FIXED });
+    log.info("started");
+    log.warn("retrying");
+    expect(logSpy).toHaveBeenCalledWith("2026-06-25T12:00:00.000Z @alook/daemon INFO  started");
+    expect(errorSpy).toHaveBeenCalledWith("2026-06-25T12:00:00.000Z @alook/daemon WARN  retrying");
+  });
+
+  it("writes directly to process streams outside Vitest", () => {
+    delete process.env.VITEST;
+    const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const log = createLogger({ now: FIXED });
+    log.info("started");
+    log.error("boom");
+    expect(stdoutSpy).toHaveBeenCalledWith("2026-06-25T12:00:00.000Z @alook/daemon INFO  started\n");
+    expect(stderrSpy).toHaveBeenCalledWith("2026-06-25T12:00:00.000Z @alook/daemon ERROR boom\n");
   });
 });

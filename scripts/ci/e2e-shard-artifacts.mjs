@@ -11,6 +11,8 @@ import { basename, join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { collectPlaywrightCases } from "./e2e-shards.mjs"
+import { projectPlan } from "./changed-scopes.mjs"
+import { validatePlanEnvelope } from "./validate-execution-plan.mjs"
 
 export const SHARD_ARTIFACT_PREFIX = "blob-report"
 export const SHARD_MANIFEST_VERSION = 3
@@ -256,6 +258,16 @@ function parseArgs(argv) {
   return args
 }
 
+function resolveMatrixInput(args, env) {
+  if (args.plan) {
+    const plan = validatePlanEnvelope({ planFile: args.plan, planHash: env.CI_PLAN_HASH })
+    return projectPlan(plan).e2e_matrix
+  }
+  const matrix = env.E2E_MATRIX
+  if (!matrix) throw new Error("E2E_MATRIX is required")
+  return matrix
+}
+
 export async function runCli(argv, env = process.env) {
   const args = parseArgs(argv)
   if (args.command === "write-manifest") {
@@ -273,8 +285,7 @@ export async function runCli(argv, env = process.env) {
     return
   }
   if (args.command === "verify-artifacts") {
-    const matrix = env.E2E_MATRIX
-    if (!matrix) throw new Error("E2E_MATRIX is required")
+    const matrix = resolveMatrixInput(args, env)
     const parsedMatrix = expectedMatrix(matrix)
     const executedShards = await fetchExecutedShards({
       repository: env.GITHUB_REPOSITORY,
@@ -296,8 +307,7 @@ export async function runCli(argv, env = process.env) {
     return
   }
   if (args.command === "verify-merged") {
-    const matrix = env.E2E_MATRIX
-    if (!matrix) throw new Error("E2E_MATRIX is required")
+    const matrix = resolveMatrixInput(args, env)
     verifyMergedReport({ report: readFileSync(args.report, "utf8"), matrix })
     return
   }
