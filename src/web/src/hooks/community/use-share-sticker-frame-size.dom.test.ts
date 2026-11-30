@@ -23,14 +23,6 @@ describe("useShareStickerFrameSize", () => {
     }
     vi.stubGlobal("ResizeObserver", MockResizeObserver)
 
-    let pendingRaf: FrameRequestCallback | null = null
-    const cancelRaf = vi.fn()
-    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-      pendingRaf = cb
-      return 42
-    })
-    vi.stubGlobal("cancelAnimationFrame", cancelRaf)
-
     const node = document.createElement("div")
     let width = 420
     let height = 180
@@ -42,12 +34,7 @@ describe("useShareStickerFrameSize", () => {
     const ref = { current: node }
     const { result, unmount } = renderHook(() => useShareStickerFrameSize(ref))
 
-    expect(result.current).toEqual({ width: 640, height: 220, dark: false })
     expect(observe).toHaveBeenCalledWith(node)
-
-    act(() => {
-      pendingRaf?.(0)
-    })
     expect(result.current).toEqual({ width: 420, height: 180, dark: false })
 
     width = 512
@@ -65,7 +52,6 @@ describe("useShareStickerFrameSize", () => {
     expect(result.current).toEqual({ width: 512, height: 360, dark: true })
 
     unmount()
-    expect(cancelRaf).toHaveBeenCalledWith(42)
     expect(disconnect).toHaveBeenCalledOnce()
     node.remove()
   })

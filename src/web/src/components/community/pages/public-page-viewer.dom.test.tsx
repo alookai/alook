@@ -101,4 +101,24 @@ describe("PublicPageViewer", () => {
     const goToAlook = screen.getByText("Go to Alook").closest("a")
     expect(goToAlook?.getAttribute("href")).toBe("https://alook.ai")
   })
+
+  it("retries after a transient viewer-token error and mounts the iframe", async () => {
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "Host unavailable" }), { status: 503 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        title: "Launch Brief",
+        type: "docs",
+        embedUrl: "https://page.alook.ai/alook/open/art_retry#ticket=ok",
+        allowedOrigins: ["https://page.alook.ai"],
+        expiresAt: "2026-11-30T13:00:00Z",
+      }), { status: 200, headers: { "content-type": "application/json" } }))
+
+    render(<PublicPageViewer token={"D".repeat(43)} title="Launch Brief" />)
+
+    const retryButton = await waitFor(() => screen.getByRole("button", { name: /retry/i }))
+    fireEvent.click(retryButton)
+
+    const frame = await waitFor(() => screen.getByTestId(tid.publicPageFrame) as HTMLIFrameElement)
+    expect(frame.getAttribute("src")).toBe("https://page.alook.ai/alook/open/art_retry#ticket=ok")
+  })
 })

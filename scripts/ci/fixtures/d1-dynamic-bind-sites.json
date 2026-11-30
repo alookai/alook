@@ -144,6 +144,12 @@
     "key": "src/shared/src/db/queries/community/agent-inbox.ts:resolveAgentDeliverableChannelsByPolicy:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/agent-inbox.ts:resolveDmPeers:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/agent-inbox.ts:resolveDmPeers:inArray:2"
+  },
+  {
     "key": "src/shared/src/db/queries/community/agent-inbox.ts:resolveScopeRefs:inArray:1"
   },
   {
@@ -154,12 +160,6 @@
   },
   {
     "key": "src/shared/src/db/queries/community/agent-inbox.ts:resolveScopeRefs:inArray:4"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/agent-inbox.ts:resolveScopeRefs:inArray:5"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/agent-inbox.ts:resolveScopeRefs:inArray:6"
   },
   {
     "key": "src/shared/src/db/queries/community/agent-inbox.ts:runPolicyGroup:inArray:1"

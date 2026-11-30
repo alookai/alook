@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useMemo, useRef, useState } from "react"
 import { preconnect } from "react-dom"
 import Image from "next/image"
 import { AnimatePresence, LazyMotion, domMin, m } from "motion/react"
@@ -9,8 +9,9 @@ import { AlertCircle, Loader2, Lock, RefreshCw, Shield, X } from "@/components/i
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useOpenArtifactShellBridge } from "@/hooks/community/use-open-artifact-shell-bridge"
+import { usePublicPageViewerToken } from "@/hooks/community/use-public-page-viewer-token"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
-import { classifyPageViewerError, fetchPublicPageViewerToken } from "@/lib/community/open-artifact"
+import { classifyPageViewerError } from "@/lib/community/open-artifact"
 import {
   OPEN_ARTIFACT_FRAME_ALLOW,
   OPEN_ARTIFACT_SANDBOX,
@@ -147,32 +148,9 @@ export function PublicPageViewer({
   const { resolvedTheme } = useTheme()
   const frameRef = useRef<HTMLIFrameElement>(null)
   const [frameLoaded, setFrameLoaded] = useState(false)
-  const [attempt, setAttempt] = useState(0)
-  const [state, setState] = useState<
-    | { status: "loading" }
-    | { status: "ready"; embedUrl: string; allowedOrigins: string[] }
-    | { status: "error"; error: unknown }
-  >({ status: "loading" })
+  const { state, retry } = usePublicPageViewerToken(token)
 
   const themeScheme: OpenArtifactThemeScheme = resolvedTheme === "dark" ? "dark" : "light"
-
-  useEffect(() => {
-    const controller = new AbortController()
-    let active = true
-    fetchPublicPageViewerToken(token, { signal: controller.signal })
-      .then((data) => {
-        if (!active) return
-        setState({ status: "ready", embedUrl: data.embedUrl, allowedOrigins: data.allowedOrigins })
-      })
-      .catch((error: unknown) => {
-        if (!active || controller.signal.aborted) return
-        setState({ status: "error", error })
-      })
-    return () => {
-      active = false
-      controller.abort()
-    }
-  }, [token, attempt])
 
   const verifiedEmbed = useMemo(() => {
     if (state.status !== "ready") return null
@@ -216,9 +194,8 @@ export function PublicPageViewer({
               variant="outline"
               size="sm"
               onClick={() => {
-                setState({ status: "loading" })
                 setFrameLoaded(false)
-                setAttempt((count) => count + 1)
+                retry()
               }}
             >
               <RefreshCw className="mr-1.5 size-3.5" aria-hidden="true" />
