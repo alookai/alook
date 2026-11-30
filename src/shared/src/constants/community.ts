@@ -26,7 +26,7 @@ export const MAX_ATTACHMENTS_PER_MESSAGE = 10
 export const MAX_ATTACHMENT_SIZE_BYTES = 25 * 1024 * 1024
 export const MAX_ATTACHMENT_THUMBNAIL_EDGE_PX = 720
 export const MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES = 256 * 1024
-export const MAX_SERVER_ICON_SIZE_BYTES = 5 * 1024 * 1024
+export const MAX_SERVER_ICON_SIZE_BYTES = 1 * 1024 * 1024
 export const ALLOWED_ICON_MIME_TYPES = [
   "image/png",
   "image/jpeg",
@@ -38,7 +38,7 @@ export const ALLOWED_ICON_MIME_TYPES = [
 // server-side upload handlers still enforce `MAX_SERVER_ICON_SIZE_BYTES` /
 // `ALLOWED_ICON_MIME_TYPES` above; these are the pre-cropper picker gates.
 export const MAX_ICON_SOURCE_FILE_SIZE_BYTES = 15 * 1024 * 1024
-export const ICON_CROP_OUTPUT_SIZE = 512
+export const ICON_CROP_OUTPUT_SIZE = 256
 export const ICON_CROP_MIN_ZOOM = 1
 export const ICON_CROP_MAX_ZOOM = 3
 export const ALLOWED_ICON_SOURCE_MIME_TYPES = [

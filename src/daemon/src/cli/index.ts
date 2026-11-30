@@ -48,14 +48,11 @@ import { daemonReconnect, daemonResume, daemonRunFromIpc, daemonStart, daemonSta
 import { daemonReplace } from "./daemonUpdate.js";
 import { armMessageReminderFromEnv, parseRemindAfter } from "./messageReminderClient.js";
 import { parseInviteToken } from "@alook/shared/lib/invite-link";
-import {
-  ALLOWED_ICON_MIME_TYPES,
-  MAX_PROFILE_ABOUT_LENGTH,
-  MAX_SERVER_ICON_SIZE_BYTES,
-} from "@alook/shared/constants/community";
+import { MAX_PROFILE_ABOUT_LENGTH } from "@alook/shared/constants/community";
 import { nowLocalISO, toLocalISO } from "../util/localTime.js";
 import { MESSAGE_SEND_STDIN_POLICY } from "../drivers/systemPrompt.js";
 import { prepareCommunityImageUpload } from "./imageThumbnail.js";
+import { prepareCliAvatarUpload } from "./avatarImage.js";
 
 /**
  * Rewrite every message's UTC `.time` (server-stamped) into local-tz ISO with
@@ -671,19 +668,14 @@ async function cmdSettingProfile(opts: Record<string, unknown>): Promise<unknown
     } catch (err) {
       throw new CliError(`setting profile: cannot read avatar: ${(err as Error).message}`);
     }
-    if (bytes.byteLength === 0) throw new CliError("setting profile: avatar file is empty");
-    if (bytes.byteLength > MAX_SERVER_ICON_SIZE_BYTES) {
-      throw new CliError(
-        `setting profile: avatar too large — ${bytes.byteLength} bytes, max ${MAX_SERVER_ICON_SIZE_BYTES}`,
-      );
-    }
     const pathMod = await import("path");
     const filename = pathMod.basename(avatarPath);
     const contentType = contentTypeFromFilename(filename);
-    if (!(ALLOWED_ICON_MIME_TYPES as readonly string[]).includes(contentType)) {
-      throw new CliError("setting profile: avatar must be png / jpeg / webp / gif");
+    try {
+      avatar = await prepareCliAvatarUpload(filename, bytes, contentType);
+    } catch (err) {
+      throw new CliError((err as Error).message);
     }
-    avatar = { filename, contentType, data: new Uint8Array(bytes) };
   }
 
   const api = getApi();

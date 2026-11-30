@@ -60,13 +60,20 @@ export const GET = withPrivateMediaCache(withAuth(humanAuthPolicy, async (req: N
     })
   }
 
-  const obj = await ctx.env.COMMUNITY_MEDIA.get(key)
+  const ifNoneMatch = req.headers.get("if-none-match")
+  const obj = ifNoneMatch
+    ? await ctx.env.COMMUNITY_MEDIA.get(key, { onlyIf: { etagDoesNotMatch: ifNoneMatch } })
+    : await ctx.env.COMMUNITY_MEDIA.get(key)
   if (!obj) return writeError("not found", 404)
   const etag = obj.httpEtag
-  if (etag && req.headers.get("if-none-match") === etag) {
-    return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": cacheControl } })
+  const body = "body" in obj ? (obj as R2ObjectBody).body : null
+  if (!body || (etag && ifNoneMatch === etag)) {
+    return new Response(null, {
+      status: 304,
+      headers: { ...(etag ? { ETag: etag } : {}), "Cache-Control": cacheControl },
+    })
   }
-  return new Response(obj.body, {
+  return new Response(body, {
     headers: {
       "Content-Type": obj.httpMetadata?.contentType ?? "image/png",
       "Cache-Control": cacheControl,

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest"
 import { MAX_ICON_SOURCE_FILE_SIZE_BYTES } from "@alook/shared"
-import { acquireIconCropSource, validateIconSourceFile, deriveCroppedFileName, buildCroppedIconFile } from "./image-crop"
+import { acquireIconCropSource, validateIconSourceFile, deriveCroppedFileName, buildCroppedIconFile, getCroppedIconBlob } from "./image-crop"
 
 function fakeFile(name: string, type: string, size: number): File {
   return {
@@ -65,4 +65,24 @@ it("validates before acquiring an object URL and releases the exact source once"
     result.source.release(); result.source.release()
     expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:owned-source")
   } finally { vi.restoreAllMocks() }
+})
+
+it("encodes cropped icons as image/webp at quality 0.8", async () => {
+  const toBlob = vi.fn((cb: (blob: Blob | null) => void) => cb(new Blob(["webp"], { type: "image/webp" })))
+  const drawImage = vi.fn()
+  const canvas = { width: 0, height: 0, getContext: () => ({ drawImage }), toBlob }
+  vi.stubGlobal("document", { createElement: vi.fn(() => canvas) })
+  vi.stubGlobal("Image", class {
+    onload: (() => void) | null = null
+    set src(_value: string) { queueMicrotask(() => this.onload?.()) }
+  })
+  try {
+    const blob = await getCroppedIconBlob("blob:src", { x: 0, y: 0, width: 512, height: 512 }, 256)
+    expect(blob).toBeInstanceOf(Blob)
+    expect(canvas.width).toBe(256)
+    expect(canvas.height).toBe(256)
+    expect(toBlob).toHaveBeenCalledWith(expect.any(Function), "image/webp", 0.8)
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

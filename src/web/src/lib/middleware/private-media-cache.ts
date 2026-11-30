@@ -33,11 +33,17 @@ export function withPrivateMediaCache(handler: MediaRouteHandler): MediaRouteHan
     if (directives.some((directive) => directive.trim().toLowerCase() === "no-store")) return response
 
     const vary = response.headers.get("Vary")?.split(",").map((field) => field.trim()).filter(Boolean) ?? []
-    if (vary.some((field) => field === "*")) return response
+    if (vary.some((field) => field === "*")) {
+      if (!response.headers.has("Set-Cookie")) return response
+      const result = new Response(response.body, response)
+      result.headers.delete("Set-Cookie")
+      return result
+    }
     const fields = vary.filter((field) => field.toLowerCase() !== "cookie")
     if (!fields.some((field) => field.toLowerCase() === "authorization")) fields.push("Authorization")
     const result = new Response(response.body, response)
     result.headers.set("Vary", fields.join(", "))
+    result.headers.delete("Set-Cookie")
     return result
   }
 }

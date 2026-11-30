@@ -49,7 +49,7 @@ export async function getCroppedIconBlob(
     outputSize,
     outputSize,
   )
-  return new Promise((resolve) => canvas.toBlob(resolve, "image/webp", 0.9))
+  return new Promise((resolve) => canvas.toBlob(resolve, "image/webp", 0.8))
 }
 
 export function buildCroppedIconFile(blob: Blob, originalName: string): File {

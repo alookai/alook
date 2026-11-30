@@ -33,7 +33,10 @@ export const GET = withPrivateMediaCache(withAuth(humanAuthPolicy, async (req: N
     })
   }
 
-  const obj = await ctx.env.COMMUNITY_MEDIA.get(server.icon)
+  const ifNoneMatch = req.headers.get("If-None-Match")
+  const obj = ifNoneMatch
+    ? await ctx.env.COMMUNITY_MEDIA.get(server.icon, { onlyIf: { etagDoesNotMatch: ifNoneMatch } })
+    : await ctx.env.COMMUNITY_MEDIA.get(server.icon)
   if (!obj) return writeError("not found", 404)
 
   const headers = new Headers({
@@ -41,11 +44,12 @@ export const GET = withPrivateMediaCache(withAuth(humanAuthPolicy, async (req: N
     "Cache-Control": ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
   })
   if (obj.httpEtag) headers.set("ETag", obj.httpEtag)
-  if (obj.httpEtag && req.headers.get("If-None-Match") === obj.httpEtag) {
+  const body = "body" in obj ? (obj as R2ObjectBody).body : null
+  if (!body || (obj.httpEtag && ifNoneMatch === obj.httpEtag)) {
     return new Response(null, { status: 304, headers })
   }
 
-  return new Response(obj.body, {
+  return new Response(body, {
     headers,
   })
 }))

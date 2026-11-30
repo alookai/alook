@@ -5,6 +5,7 @@ import {
   ICON_CROP_MAX_ZOOM,
   ICON_CROP_OUTPUT_SIZE,
   MAX_ICON_SOURCE_FILE_SIZE_BYTES,
+  MAX_SERVER_ICON_SIZE_BYTES,
   ALLOWED_ICON_SOURCE_MIME_TYPES,
   MAX_ATTACHMENT_THUMBNAIL_EDGE_PX,
   MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
@@ -26,8 +27,10 @@ describe("icon-crop constants", () => {
     expect(ICON_CROP_MIN_ZOOM).toBeLessThan(ICON_CROP_MAX_ZOOM)
   })
 
-  it("ICON_CROP_OUTPUT_SIZE is a positive number", () => {
-    expect(ICON_CROP_OUTPUT_SIZE).toBeGreaterThan(0)
+  it("ICON_CROP_OUTPUT_SIZE is 256 and MAX_SERVER_ICON_SIZE_BYTES is 1 MiB", () => {
+    expect(ICON_CROP_OUTPUT_SIZE).toBe(256)
+    expect(MAX_SERVER_ICON_SIZE_BYTES).toBe(1 * 1024 * 1024)
+    expect(alook.MAX_SERVER_ICON_SIZE_BYTES).toBe(MAX_SERVER_ICON_SIZE_BYTES)
   })
 
   it("MAX_ICON_SOURCE_FILE_SIZE_BYTES is a positive number", () => {

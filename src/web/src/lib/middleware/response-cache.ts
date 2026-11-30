@@ -1,15 +1,22 @@
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_ACTOR_HEADER, COMMUNITY_CONTRACT_HEADER, requestedCommunityContract, communityReadSchemas, requestsCommunityContract } from "@alook/shared"
 
+export function isCommunityMediaReadRequest(request: Request): boolean {
+  if (request.method !== "GET" && request.method !== "HEAD") return false
+  const path = new URL(request.url).pathname
+  if (!path.startsWith("/api/community/")) return false
+  return (
+    /\/(?:users|servers|bots)\/[^/]+\/(?:avatar|icon)$/.test(path)
+    || /^\/api\/community\/share-image\/avatar\//.test(path)
+    || /^\/api\/community\/pages\/[^/]+\/cover$/.test(path)
+    || /\/channels\/[^/]+\/attachments\/[^/]+(?:\/thumbnail)?$/.test(path)
+  )
+}
+
 export function rejectUnknownCommunityContract(request: Request, independentActor = false): Response | null {
   const version = request.headers.get(COMMUNITY_CONTRACT_HEADER)
   const path = new URL(request.url).pathname
   if (!path.startsWith("/api/community/")) return null
-  const mediaRead = ["GET", "HEAD"].includes(request.method)
-    && (/\/(?:users|servers|bots)\/[^/]+\/(?:avatar|icon)$/.test(path)
-      || /^\/api\/community\/share-image\/avatar\//.test(path)
-      || /^\/api\/community\/pages\/[^/]+\/cover$/.test(path)
-      || /\/channels\/[^/]+\/attachments\/[^/]+(?:\/thumbnail)?$/.test(path))
-  if (version === null && (independentActor || mediaRead)) return null
+  if (version === null && (independentActor || isCommunityMediaReadRequest(request))) return null
   return requestedCommunityContract(request.headers) === BUSINESS_SCHEMA_VERSION ? null
     : Response.json({ error: "unsupported community contract", schemaVersion: BUSINESS_SCHEMA_VERSION }, { status: 400 })
 }
