@@ -739,10 +739,10 @@ describe("CI test budgets", () => {
   it("runs the Windows process fixtures before their complete test suites", () => {
     const driver = ciJob("test-windows-agent-driver")
     const processAuthority = driver.indexOf(
-      "pnpm --filter @alook/agent-driver exec vitest run --silent=passed-only --reporter=dot src/internal/killTree.test.ts",
+      "pnpm --filter @alook/agent-driver exec vitest run --silent=passed-only --reporter=minimal src/internal/killTree.test.ts",
     )
     const driverTests = driver.indexOf(
-      "pnpm --filter @alook/agent-driver exec vitest run --silent=passed-only --reporter=dot --no-file-parallelism --coverage --coverage.reporter=json --coverage.reporter=text-summary",
+      "pnpm --filter @alook/agent-driver exec vitest run --silent=passed-only --reporter=minimal --no-file-parallelism --coverage --coverage.reporter=json --coverage.reporter=text-summary",
     )
     const coverageUpload = driver.indexOf("files: ./src/daemon/agent-driver/coverage/coverage-final.json")
     expect(processAuthority).toBeGreaterThan(0)
@@ -752,7 +752,7 @@ describe("CI test budgets", () => {
     const daemon = ciJob("test-windows-daemon")
     const driverBuild = daemon.indexOf("pnpm --filter @alook/agent-driver build")
     const focusedAdmission = daemon.indexOf(
-      "pnpm --filter @alook/daemon exec vitest run --silent=passed-only --reporter=dot src/daemon/createDaemon.test.ts",
+      "pnpm --filter @alook/daemon exec vitest run --silent=passed-only --reporter=minimal src/daemon/createDaemon.test.ts",
     )
     const daemonTests = daemon.indexOf("pnpm --filter @alook/daemon test")
     expect(driverBuild).toBeGreaterThan(0)
@@ -961,6 +961,7 @@ describe("Turbo CI execution", () => {
     expect(scope).toContain("plan_hash: ${{ steps.scope.outputs.plan_hash }}")
     expect(scope).toContain("projection_hashes: ${{ steps.scope.outputs.projection_hashes }}")
     expect(ciWorkflow).not.toContain("--affected")
+    expect(ciWorkflow).not.toContain("--reporter=dot")
     expect(ciWorkflow).not.toContain("CI_PROJECTION_VALUE:")
     expect(ciWorkflow).toContain("CI_PROJECTION_HASH:")
     expect(ciJob("merge-reports")).not.toContain("E2E_MATRIX:")

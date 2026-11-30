@@ -398,17 +398,17 @@ jobs:
         run: |
           pnpm --filter @alook/daemon exec vitest run --no-file-parallelism \
             src/cli/daemonLifecycle.real.test.ts src/cli/diagnosticsLifecycle.real.test.ts \
-            src/cli/daemonStop.test.ts --silent=passed-only --reporter=dot
+            src/cli/daemonStop.test.ts --silent=passed-only --reporter=minimal
       - name: Run selected package artifact tests
         if: contains(fromJSON(needs.scope.outputs.linux_suites), 'agent-driver-packed') || contains(fromJSON(needs.scope.outputs.linux_suites), 'daemon-packed')
         env:
           LINUX_SUITES: ${{ needs.scope.outputs.linux_suites }}
         run: |
           if node -e 'process.exit(JSON.parse(process.env.LINUX_SUITES).includes("agent-driver-packed") ? 0 : 1)'; then
-            pnpm --filter @alook/agent-driver exec vitest run --no-file-parallelism src/pack.test.ts --silent=passed-only --reporter=dot
+            pnpm --filter @alook/agent-driver exec vitest run --no-file-parallelism src/pack.test.ts --silent=passed-only --reporter=minimal
           fi
           if node -e 'process.exit(JSON.parse(process.env.LINUX_SUITES).includes("daemon-packed") ? 0 : 1)'; then
-            pnpm --filter @alook/daemon exec vitest run --no-file-parallelism src/version.packed.test.ts src/agent-driver-bundle.packed.test.ts src/cli/daemonSelfUpdate.real.test.ts --silent=passed-only --reporter=dot
+            pnpm --filter @alook/daemon exec vitest run --no-file-parallelism src/version.packed.test.ts src/agent-driver-bundle.packed.test.ts src/cli/daemonSelfUpdate.real.test.ts --silent=passed-only --reporter=minimal
           fi
       - name: Upload coverage
         if: env.RUN_COVERAGE == 'true'
@@ -461,9 +461,9 @@ jobs:
           CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).windows_suites }}
         run: node scripts/ci/validate-execution-plan.mjs
       - name: Run Windows process authority fixtures
-        run: pnpm --filter @alook/agent-driver exec vitest run --silent=passed-only --reporter=dot src/internal/killTree.test.ts
+        run: pnpm --filter @alook/agent-driver exec vitest run --silent=passed-only --reporter=minimal src/internal/killTree.test.ts
       - name: Run agent-driver tests in isolation
-        run: pnpm --filter @alook/agent-driver exec vitest run --silent=passed-only --reporter=dot --no-file-parallelism --coverage --coverage.reporter=json --coverage.reporter=text-summary
+        run: pnpm --filter @alook/agent-driver exec vitest run --silent=passed-only --reporter=minimal --no-file-parallelism --coverage --coverage.reporter=json --coverage.reporter=text-summary
       - name: Upload Windows agent-driver coverage
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
         with:
@@ -507,7 +507,7 @@ jobs:
       - name: Run Windows daemon admission fixture
         run: |
           pnpm --filter @alook/agent-driver build
-          pnpm --filter @alook/daemon exec vitest run --silent=passed-only --reporter=dot src/daemon/createDaemon.test.ts -t "starts the builtin Codex lane from a fresh nested daemon workspace"
+          pnpm --filter @alook/daemon exec vitest run --silent=passed-only --reporter=minimal src/daemon/createDaemon.test.ts -t "starts the builtin Codex lane from a fresh nested daemon workspace"
       - name: Run daemon tests in isolation
         env:
           VITEST_MAX_WORKERS: 1

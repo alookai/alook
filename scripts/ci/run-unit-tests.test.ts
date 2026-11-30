@@ -100,18 +100,18 @@ describe("native unit selection boundary", () => {
     expect(unitProjects(contracts)).toEqual({ projects: ["web-contracts"], fullProjects: ["web-contracts"], smoke: [] })
   })
 
-  it("uses silent passed-only, dot reporter, and text-summary coverage in CI while preserving json and blob", () => {
+  it("uses silent passed-only, minimal reporter, and text-summary coverage in CI while preserving json and blob", () => {
     const fixture = { ...plan("source.ts"), coverage: { include_roots: ["src/web/src/**"] } }
     const scope = { projects: ["web-node"], fullProjects: [], smoke: [] }
 
     const ciCoverage = buildUnitVitestOptions(fixture, scope, { ci: true, coverage: true })
     expect(ciCoverage.silent).toBe("passed-only")
-    expect(ciCoverage.reporters).toEqual(["dot", "blob"])
+    expect(ciCoverage.reporters).toEqual(["minimal", "blob"])
     expect(ciCoverage.coverage?.reporter).toEqual(["json", "text-summary"])
 
     const ciSmoke = buildUnitVitestOptions(fixture, scope, { ci: true, coverage: false })
     expect(ciSmoke.silent).toBe("passed-only")
-    expect(ciSmoke.reporters).toEqual(["dot"])
+    expect(ciSmoke.reporters).toEqual(["minimal"])
 
     const local = buildUnitVitestOptions(fixture, scope, { ci: false, coverage: true })
     expect(local.silent).toBeUndefined()

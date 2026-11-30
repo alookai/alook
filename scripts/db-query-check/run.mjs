@@ -100,7 +100,7 @@ try {
     const hasReporterFlag = filters.some(value => value === '--reporter' || value.startsWith('--reporter='))
     const ciVitestFlags = isCi ? [
       ...(hasSilentFlag ? [] : ['--silent=passed-only']),
-      ...(hasReporterFlag ? [] : ['--reporter=dot']),
+      ...(hasReporterFlag ? [] : ['--reporter=minimal']),
     ] : []
     const child = spawnSync(process.execPath, [resolve(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', 'scripts/db-query-check/vitest.config.mjs', ...ciVitestFlags, ...filters], { cwd: root, env: { ...process.env, ALOOK_DB_QUERY_CAPTURE_DIR: capture, ALOOK_DB_QUERY_ROOT: root, ALOOK_DB_QUERY_INVENTORY: join(capture, 'inventory.data') }, stdio: 'inherit' })
     db = migratedDatabase(root)

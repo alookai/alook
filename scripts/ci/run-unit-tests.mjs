@@ -107,10 +107,10 @@ export function buildUnitVitestOptions(plan, scope, { ci = false, coverage = fal
         reporter: ["json", ci ? "text-summary" : "text"],
         reportOnFailure: true,
       },
-      reporters: [ci ? "dot" : "default", "blob"],
+      reporters: [ci ? "minimal" : "default", "blob"],
       outputFile: { blob: resolve(ROOT, ".vitest-reports/unit.blob") },
     } : ci ? {
-      reporters: ["dot"],
+      reporters: ["minimal"],
     } : {}),
   }
 }
