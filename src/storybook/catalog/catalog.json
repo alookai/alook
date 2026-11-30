@@ -822,6 +822,7 @@
         "PiiSpecimen",
         "Seeded",
         "SheetLaunchers",
+        "TokenUsageOverviewSpecimen",
         "UsageSpecimens"
       ],
       "kind": "composition",
@@ -2257,9 +2258,15 @@
       "source": "src/web/src/components/community/bots/bot-token-usage-chart.tsx",
       "application": "Web",
       "candidates": [
-        "BotTokenUsageHeatmap",
-        "UsageDayDetail",
-        "UsageHeatmapGrid"
+        "BotTokenUsagePanel",
+        "BotTokenUsageSkeleton",
+        "BotUsageDetailDialog",
+        "DayTooltipBody",
+        "InteractiveUsageChart",
+        "MachineUsageDetailDialog",
+        "RankBadge",
+        "RetroStepMeter",
+        "TokenMixShareBar"
       ],
       "kind": "composition",
       "examples": [

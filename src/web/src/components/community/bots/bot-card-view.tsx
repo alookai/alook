@@ -9,9 +9,8 @@ import { tid } from "@/lib/community/testids"
 import { runtimeLabel } from "@/lib/community/runtime-label"
 import type { BotSummary } from "@/lib/community/bots"
 import { PresenceStatus } from "../presence-status"
-import { BotTokenUsageHeatmap } from "./bot-token-usage-chart"
 
-type BotCardData = Pick<BotSummary, "id" | "name" | "image" | "runtime" | "modelName" | "modelObservation" | "lastRefreshContextAt" | "usage">
+type BotCardData = Pick<BotSummary, "id" | "name" | "image" | "runtime" | "modelName" | "modelObservation" | "lastRefreshContextAt">
 
 const INTERACTIVE_DESCENDANT_SELECTOR =
   'button, a[href], input, select, textarea, [role="button"], [role="menuitem"], [role="link"], [role="dialog"], [data-bot-card-stop]'
@@ -121,15 +120,6 @@ export function BotCardView({ bot, online, statusKnown, statusLabel, statusActio
               )}
             </span>
           </div>
-          {bot.usage?.capability === "supported" && (
-            <div data-bot-card-stop="" className="self-center cursor-default">
-              <BotTokenUsageHeatmap
-                botId={bot.id}
-                usage={bot.usage}
-                className="self-center"
-              />
-            </div>
-          )}
         </div>
         {actions ? (
           <div data-bot-card-stop="" className="shrink-0 cursor-default">

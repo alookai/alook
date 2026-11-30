@@ -1,13 +1,15 @@
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
-import { ChevronLeft, HelpCircle } from "@/components/icons/lucide";
+import { BarChart3, Bot, ChevronLeft, HelpCircle } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { CreateTile } from "@/components/community/onboarding-tiles/create-tile"
 import { tid } from "@/lib/community/testids"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
 import { BotActiveSummary } from "./bot-active-summary"
+import { BotTokenUsagePanel, BotTokenUsageSkeleton } from "./bot-token-usage-chart"
 import { renderBotMachineGroup } from "./bot-list-machine-group"
 import { renderBotListOverlaySlots } from "./bot-list-overlays"
 import type { BotListController, BotListProps } from "./bot-list-types"
@@ -53,9 +55,11 @@ function botBackBar(onBack?: () => void, reserveBackSlot = false) {
 export function BotListSkeleton({
   onBack,
   reserveBackSlot = false,
+  activeTab = "manage",
 }: {
   onBack?: () => void
   reserveBackSlot?: boolean
+  activeTab?: BotListController["activeTab"]
 } = {}) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -72,22 +76,27 @@ export function BotListSkeleton({
               <Skeleton className="h-9 w-28 rounded-md" />
             </div>
           </header>
-          <div className="flex flex-col gap-6">
-            <div className="flex flex-col gap-3 rounded-lg p-1">
-              <div className="flex h-7 items-center gap-2 px-1">
-                <Skeleton className="size-3 rounded" />
-                <Skeleton className="size-3.5 rounded" />
-                <Skeleton className="h-3 w-28 rounded" />
-                <Skeleton className="size-1.5 rounded-full" />
-                <Skeleton className="ml-auto h-7 w-20 rounded-md" />
-              </div>
-              <div className="flex flex-col gap-3">
-                <BotCardSkeleton />
-                <BotCardSkeleton />
-                <BotCardSkeleton />
+          <Skeleton className="h-11 w-48 rounded-lg sm:h-9" />
+          {activeTab === "usage" ? (
+            <BotTokenUsageSkeleton />
+          ) : (
+            <div className="flex flex-col gap-6">
+              <div className="flex flex-col gap-3 rounded-lg p-1">
+                <div className="flex h-7 items-center gap-2 px-1">
+                  <Skeleton className="size-3 rounded" />
+                  <Skeleton className="size-3.5 rounded" />
+                  <Skeleton className="h-3 w-28 rounded" />
+                  <Skeleton className="size-1.5 rounded-full" />
+                  <Skeleton className="ml-auto h-7 w-20 rounded-md" />
+                </div>
+                <div className="flex flex-col gap-3">
+                  <BotCardSkeleton />
+                  <BotCardSkeleton />
+                  <BotCardSkeleton />
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </div>
       </ScrollArea>
     </div>
@@ -102,7 +111,7 @@ export function renderBotListView(
   const backBar = botBackBar(onBack)
 
   if (controller.isLoading && controller.bots.length === 0) {
-    return <BotListSkeleton onBack={onBack} />
+    return <BotListSkeleton onBack={onBack} activeTab={controller.activeTab} />
   }
 
   if (controller.initialError) return <ConversationResolutionErrorFrame as="div" retrying={controller.retryingInitialLoad} onRetry={controller.retryInitialLoad} />
@@ -178,9 +187,54 @@ export function renderBotListView(
             </div>
           </header>
 
-          <div className="flex flex-col gap-6">
-            {controller.groups.map((group) => renderBotMachineGroup(group, controller))}
-          </div>
+          <Tabs
+            value={controller.activeTab ?? "manage"}
+            onValueChange={(value) => {
+              if (value === "manage" || value === "usage") controller.setActiveTab?.(value)
+            }}
+            className="flex-1 gap-6"
+          >
+            <TabsList aria-label="My Bots sections" className="h-auto w-fit shrink-0 scrollbar-none">
+              <TabsTrigger value="manage" data-testid={tid.myBotsTab("manage")} className="min-h-11 px-4 sm:min-h-9">
+                <Bot aria-hidden="true" className="size-4" />
+                Manage
+              </TabsTrigger>
+              <TabsTrigger
+                value="usage"
+                data-testid={tid.myBotsTab("usage")}
+                onMouseEnter={() => controller.prefetchUsage?.()}
+                onFocus={() => controller.prefetchUsage?.()}
+                className="min-h-11 px-4 sm:min-h-9"
+              >
+                <BarChart3 aria-hidden="true" className="size-4" />
+                Usage
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="manage" className="flex flex-col">
+              <div className="flex flex-col gap-6">
+                {controller.groups.map((group) => renderBotMachineGroup(group, controller))}
+              </div>
+            </TabsContent>
+            <TabsContent value="usage" className="flex flex-col">
+              {controller.usageLoading ? (
+                <BotTokenUsageSkeleton />
+              ) : controller.usageError ? (
+                <Card data-shell="cassette" className="flex flex-col items-center justify-center gap-3 p-8 text-center">
+                  <p className="text-sm font-medium text-foreground">Couldn&apos;t load token usage</p>
+                  <Button variant="outline" size="sm" onClick={() => controller.retryUsageLoad?.()}>
+                    Retry
+                  </Button>
+                </Card>
+              ) : (
+                <BotTokenUsagePanel
+                  groups={controller.usageGroups ?? controller.groups}
+                  machineName={controller.machineName}
+                  windowDays={controller.usageWindowDays ?? 30}
+                  onWindowDaysChange={(days) => controller.setUsageWindowDays?.(days)}
+                />
+              )}
+            </TabsContent>
+          </Tabs>
         </div>
       </ScrollArea>
 

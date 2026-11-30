@@ -97,8 +97,8 @@ export const DmSidebar = memo(function DmSidebar({
       ariaLabel: requestCount ? `Friends, ${friendRequestCount} new requests` : "Friends", badge: requestCount },
     ...(onShowMachines ? [{ href: "/c/me/machines", label: "Machines", Icon: Monitor, active: machinesActive, onActivate: onShowMachines, testId: tid.machineGuideIntroSource }] : []),
     ...(onShowBots ? [{ href: "/c/me/bots", label: "My Bots", Icon: Bot, active: botsActive, onActivate: onShowBots }] : []),
-    ...(onShowPrivacy ? [{ href: "/c/me/privacy", label: "Privacy", Icon: Shield, active: privacyActive, onActivate: onShowPrivacy }] : []),
     ...(onShowSchedule ? [{ href: "/c/me/schedule", label: "Schedule", Icon: CalendarDays, active: scheduleActive, onActivate: onShowSchedule, testId: tid.scheduleShortcut }] : []),
+    ...(onShowPrivacy ? [{ href: "/c/me/privacy", label: "Privacy", Icon: Shield, active: privacyActive, onActivate: onShowPrivacy }] : []),
   ]
   const activeShortcut = shortcuts.findIndex((shortcut) => shortcut.active)
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter

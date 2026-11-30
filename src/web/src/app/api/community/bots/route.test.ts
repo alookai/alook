@@ -69,7 +69,7 @@ vi.mock("@/lib/middleware/helpers", async () => {
   }
 })
 
-import { GET, POST, tokenUsageDayWindow } from "./route"
+import { GET, POST } from "./route"
 
 function getReq() {
   return new NextRequest("http://localhost/api/community/bots", { method: "GET" })
@@ -397,97 +397,20 @@ describe("GET /api/community/bots — heatmap activity", () => {
     })
   })
 
-  it("returns 30 oldest-to-newest usage days with nullable metrics and capability", async () => {
-    const today = new Date().toISOString().slice(0, 10)
-    mockListBotsForOwner.mockResolvedValue([
-      catalogBot("bot_claude", "claude"),
-      catalogBot("bot_codex", "codex-cli"),
-      catalogBot("bot_cursor", "cursor"),
-      catalogBot("bot_antigravity", "antigravity"),
-      catalogBot("bot_agy", "agy"),
-      catalogBot("bot_grok", "grok"),
-      catalogBot("bot_opencode", "opencode"),
-      catalogBot("bot_pi", "pi"),
-      catalogBot("bot_unknown", "custom"),
-    ])
-    mockGetBotDailyTokenUsageForOwner.mockResolvedValue(new Map([
-      ["bot_pi", [{
-        botId: "bot_pi",
-        day: today,
-        metrics: {
-          input: 8,
-          output: 3,
-          cache: null,
-        },
-      }]],
-    ]))
+  it("omits daily token usage and internal timezone from the lightweight GET /api/community/bots payload", async () => {
+    mockListBotsForOwner.mockResolvedValue([{
+      ...catalogBot("bot_1", "codex-cli"),
+      tokenUsageTimeZone: "Asia/Shanghai",
+    }])
 
     const res = await GET(getReq(), ctx)
+    expect(res.status).toBe(200)
     const body = await res.json() as {
-      bots: Array<{
-        id: string
-        usage: { capability: string; days: Array<{ day: string; period: string; metrics: unknown }> }
-      }>
+      bots: Array<Record<string, unknown>>
     }
-    const supported = body.bots.find((bot) => bot.id === "bot_pi")!
-    expect(supported.usage.capability).toBe("supported")
-    expect(supported.usage.days).toHaveLength(30)
-    expect(supported.usage.days.at(-1)).toEqual({
-      day: today,
-      period: "in_progress",
-      metrics: {
-        input: 8,
-        output: 3,
-        cache: null,
-      },
-    })
-    expect(supported.usage.days.slice(0, -1).every((day) => day.period === "closed")).toBe(true)
-    expect(Object.fromEntries(body.bots.map((bot) => [bot.id, bot.usage.capability]))).toEqual({
-      bot_claude: "supported",
-      bot_codex: "supported",
-      bot_cursor: "unsupported",
-      bot_antigravity: "unknown",
-      bot_agy: "supported",
-      bot_grok: "supported",
-      bot_opencode: "supported",
-      bot_pi: "supported",
-      bot_unknown: "unknown",
-    })
-    expect(mockGetBotDailyTokenUsageForOwner).toHaveBeenCalledWith(
-      expect.anything(),
-      "u1",
-      expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
-    )
-  })
-
-  it("uses the daemon computer timezone for the 30-day token window", () => {
-    const now = new Date("2026-08-29T16:00:01Z")
-    const shanghaiDays = tokenUsageDayWindow(now, "Asia/Shanghai")
-    expect(shanghaiDays).toHaveLength(30)
-    expect(shanghaiDays.at(0)).toBe("2026-08-01")
-    expect(shanghaiDays.at(-1)).toBe("2026-08-30")
-    expect(tokenUsageDayWindow(now, "America/Los_Angeles").at(-1)).toBe("2026-08-29")
-    expect(tokenUsageDayWindow(now, "not/a-time-zone").at(-1)).toBe("2026-08-29")
-  })
-
-  it("projects the GET response from the joined machine timezone without exposing it", async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date("2026-08-29T16:00:01Z"))
-    try {
-      mockListBotsForOwner.mockResolvedValue([{
-        ...catalogBot("bot_1", "codex-cli"),
-        tokenUsageTimeZone: "Asia/Shanghai",
-      }])
-      mockGetBotDailyTokenUsageForOwner.mockResolvedValue(new Map())
-
-      const res = await GET(getReq(), ctx)
-      const body = await res.json() as {
-        bots: Array<Record<string, unknown> & { usage: { days: Array<{ day: string }> } }>
-      }
-      expect(body.bots[0]?.usage.days.at(-1)?.day).toBe("2026-08-30")
-      expect(body.bots[0]).not.toHaveProperty("tokenUsageTimeZone")
-    } finally {
-      vi.useRealTimers()
-    }
+    expect(body.bots).toHaveLength(1)
+    expect(body.bots[0]).not.toHaveProperty("usage")
+    expect(body.bots[0]).not.toHaveProperty("tokenUsageTimeZone")
+    expect(mockGetBotDailyTokenUsageForOwner).not.toHaveBeenCalled()
   })
 })

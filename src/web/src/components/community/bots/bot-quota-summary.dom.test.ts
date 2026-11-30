@@ -4,7 +4,7 @@ import { fireEvent, render as renderDom } from "@/test/react-dom-harness"
 import type { QuotaLimit } from "@alook/shared"
 import type { MachineBackendQuota } from "@/hooks/community/use-machines"
 
-vi.mock("@/components/icons/lucide", () => ({ ChevronDown: "chevron-icon", Gauge: "gauge-icon" }))
+vi.mock("@/components/icons/lucide", () => ({ ChevronRight: "chevron-icon", Gauge: "gauge-icon" }))
 vi.mock("@/components/provider-logo", () => ({
   ProviderLogo: ({ provider }: { provider: string }) => React.createElement("span", {
     "data-provider-logo": provider,

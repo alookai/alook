@@ -1471,6 +1471,29 @@
   }
 }
 
+@keyframes token-bar-rise {
+  from {
+    transform: scaleY(0);
+    opacity: 0.35;
+  }
+
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.animate-token-bar-rise {
+  transform-origin: bottom;
+  animation: token-bar-rise 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-token-bar-rise {
+    animation: none;
+  }
+}
+
 
 /* iMessage-style typing dots for the presence line. */
 @keyframes typing-dot {

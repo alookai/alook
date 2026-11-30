@@ -8,7 +8,6 @@ import { Message } from "@/components/community/messages/message"
 import { CommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { LANDING_HUMAN_AVATARS } from "@/components/home/landing-human-avatars"
 import { LandingShellMotion } from "@/components/home/landing-shell-motion"
-import type { BotTokenUsage } from "@/hooks/community/use-bots"
 import type { RenderMsg } from "@/lib/community/models/message"
 import type { Category, Server } from "@/lib/community/models/navigation"
 import type { CommunityProfile, DM } from "@/lib/community/models/people"
@@ -114,19 +113,6 @@ const ONLINE_MEMBERS = [
   { id: "ov-shelly", name: "Shelly", avatar: LANDING_HUMAN_AVATARS.shelly },
 ]
 
-const ALLI_USAGE: BotTokenUsage = {
-  capability: "supported",
-  days: Array.from({ length: 14 }, (_, i) => ({
-    day: `2026-10-${String(i + 8).padStart(2, "0")}`,
-    period: i === 13 ? "in_progress" : "closed",
-    metrics: {
-      input: 65_000 + ((i * 29_173) % 180_000),
-      output: 12_000 + ((i * 5_307) % 32_000),
-      cache: 180_000 + ((i * 41_101) % 420_000),
-    },
-  })),
-}
-
 export function OverviewCapture() {
   return (
     <>
@@ -219,7 +205,6 @@ export function OverviewCapture() {
                   runtime: "claude",
                   modelName: "claude-opus-5-5",
                   lastRefreshContextAt: null,
-                  usage: ALLI_USAGE,
                 }}
                 online={true}
                 statusKnown={true}

@@ -27,6 +27,7 @@ vi.mock("@/hooks/community/use-billing", () => ({
 }))
 vi.mock("@/hooks/community/use-bots", () => ({
   useBots: () => useBotsMock(),
+  useBotUsage: () => ({ data: undefined, isPending: false, isError: false, refetch: vi.fn() }),
   useSetBotActive: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useDeleteBot: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useResetBotSession: () => ({ mutateAsync: vi.fn(), isPending: false }),
@@ -146,12 +147,13 @@ describe("BotList — card model segment", () => {
     const collapse = renderer.getByRole("button", { name: "Collapse Mac" })
 
     fireEvent.click(collapse)
-    expect(renderer.container.querySelectorAll("[hidden]")).toHaveLength(1)
+    const managePanel = renderer.getByRole("tabpanel")
+    expect(managePanel.querySelectorAll("[hidden]")).toHaveLength(1)
     const expand = renderer.getByRole("button", { name: "Expand Mac" })
     expect(expand).toHaveAttribute("aria-expanded", "false")
 
     fireEvent.click(expand)
-    expect(renderer.container.querySelectorAll("[hidden]")).toHaveLength(0)
+    expect(managePanel.querySelectorAll("[hidden]")).toHaveLength(0)
     expect(modelSegments(renderer)).toEqual(["local default"])
   })
 })
