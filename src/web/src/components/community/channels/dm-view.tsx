@@ -144,13 +144,12 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
   const sendAllowed = historyAllowed && !!peerId && !navigationBlocked
   const messages = useMemo(() => historyAllowed ? fetchedMessages : [], [fetchedMessages, historyAllowed])
   const ownedBotId = historyAllowed
-    && conversationActive
     && peerId
     && peerProfile?.kind === "bot"
-    && peerProfile.ownerUserId === currentUser.id
+    && (peerProfile.ownedByViewer === true || peerProfile.ownerUserId === currentUser.id)
     ? peerId
     : null
-  const privateEvents = useBotPrivateEvents(ownedBotId)
+  const privateEvents = useBotPrivateEvents(ownedBotId, conversationActive)
 
 
   const [contextSheetId, setContextSheetId] = useAtom(useCreateAtom<string | null>(null))

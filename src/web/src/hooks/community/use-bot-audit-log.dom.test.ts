@@ -428,7 +428,10 @@ it("loads wake_trigger private events separately from chat messages and appends 
   function Wrapper({ children }: PropsWithChildren) {
     return createElement(QueryClientProvider, { client: queryClient }, children)
   }
-  const { result } = renderHook(() => useBotPrivateEvents("bot-1"), { wrapper: Wrapper })
+  const { result, rerender } = renderHook(
+    ({ enabled }: { enabled: boolean }) => useBotPrivateEvents("bot-1", enabled),
+    { wrapper: Wrapper, initialProps: { enabled: true } },
+  )
   await waitFor(() => expect(result.current).toHaveLength(1))
   expect(result.current[0]).toMatchObject({
     id: "wt-1",
@@ -439,6 +442,12 @@ it("loads wake_trigger private events separately from chat messages and appends 
   const requestedUrl = new URL(mockApiFetch.mock.calls[0]![0], "https://alook.invalid")
   expect(requestedUrl.pathname).toBe("/api/community/bots/bot-1/audit-log")
   expect(requestedUrl.searchParams.get("kind")).toBe("wake_trigger")
+
+  // Switching a keep-alive DM inactive must keep cached events mounted without extra fetches.
+  rerender({ enabled: false })
+  expect(result.current.map((event) => event.id)).toEqual(["wt-1"])
+  expect(mockApiFetch).toHaveBeenCalledTimes(1)
+  rerender({ enabled: true })
 
   act(() => {
     appendBotAuditEvent(queryClient, "bot-1", {

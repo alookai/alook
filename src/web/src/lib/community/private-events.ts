@@ -1,3 +1,4 @@
+import { BOT_WEBHOOK_PROVIDER_META, type BotWebhookProvider } from "@alook/shared"
 import type { AuditEvent } from "@/lib/community/models/audit"
 
 export type PrivateEventKind = "schedule" | "webhook" | "im" | "system"
@@ -9,27 +10,11 @@ export type PrivateEventItem = {
   summary: string
   provider?: string
   createdAt: string
+  repeatCount?: number
 }
 
-const PROVIDER_LABELS: Record<string, string> = {
-  github: "GitHub",
-  sentry: "Sentry",
-  linear: "Linear",
-  stripe: "Stripe",
-  vercel: "Vercel",
-  gitlab: "GitLab",
-  slack: "Slack",
-  telegram: "Telegram",
-  feishu: "Feishu",
-  wechat: "WeChat",
-  openai: "OpenAI",
-  resend: "Resend",
-  clerk: "Clerk",
-  polar: "Polar",
-  supabase: "Supabase",
-  cloudflare: "Cloudflare",
-  posthog: "PostHog",
-  discord: "Discord",
+function isKnownProvider(key: string): key is BotWebhookProvider {
+  return Object.prototype.hasOwnProperty.call(BOT_WEBHOOK_PROVIDER_META, key)
 }
 
 function cleanText(value: unknown, maxLen: number): string {
@@ -39,8 +24,8 @@ function cleanText(value: unknown, maxLen: number): string {
 
 function formatProviderSource(provider: string | undefined, fallbackName: string | undefined, defaultLabel: string): string {
   const key = provider?.trim().toLowerCase()
-  if (key && key !== "custom" && PROVIDER_LABELS[key]) {
-    return PROVIDER_LABELS[key]
+  if (key && key !== "custom" && isKnownProvider(key)) {
+    return BOT_WEBHOOK_PROVIDER_META[key].label
   }
   return cleanText(fallbackName, 48) || cleanText(provider, 48) || defaultLabel
 }

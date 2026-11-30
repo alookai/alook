@@ -44,6 +44,14 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
     expect(row?.querySelector("a")).toBeNull()
     expect(row?.querySelector("button")).toBeNull()
     expect(row?.querySelector(".w-10")).not.toBeNull()
+    expect(row?.querySelector("[data-private-event-repeat-count]")).toBeNull()
+  })
+
+  it("renders a quiet repeat multiplier when consecutive identical events are collapsed", () => {
+    const { container } = render(<MutedSystemEventRow event={privateEvent({ repeatCount: 4 })} />)
+
+    const badge = container.querySelector('[data-private-event-repeat-count="4"]')
+    expect(badge?.textContent).toBe("×4")
   })
 
   it("uses Schedule icon, matches compact gutter width, and supports fallback kinds", () => {

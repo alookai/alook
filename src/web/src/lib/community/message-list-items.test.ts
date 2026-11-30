@@ -470,4 +470,32 @@ describe("stabilizeFirstRowGrouping", () => {
     )
     expect(tail.filter((item) => item.kind === "private_event").map((item) => item.event.id)).toEqual(["pe-after"])
   })
+
+  it("collapses consecutive identical private events into a single row with repeatCount and latest timestamp without crossing messages or dates", () => {
+    const events = [
+      { id: "dup-1", eventKind: "webhook" as const, source: "Sentry", provider: "sentry", summary: "TypeError in ws-do", createdAt: "2026-01-01T10:01:00.000Z" },
+      { id: "dup-2", eventKind: "webhook" as const, source: "Sentry", provider: "sentry", summary: "TypeError in ws-do", createdAt: "2026-01-01T10:02:00.000Z" },
+      { id: "dup-3", eventKind: "webhook" as const, source: "Sentry", provider: "sentry", summary: "TypeError in ws-do", createdAt: "2026-01-01T10:03:00.000Z" },
+      { id: "dup-4", eventKind: "webhook" as const, source: "Sentry", provider: "sentry", summary: "TypeError in ws-do", createdAt: "2026-01-01T10:04:00.000Z" },
+      { id: "after-msg", eventKind: "webhook" as const, source: "Sentry", provider: "sentry", summary: "TypeError in ws-do", createdAt: "2026-01-01T10:06:00.000Z" },
+      { id: "next-day", eventKind: "webhook" as const, source: "Sentry", provider: "sentry", summary: "TypeError in ws-do", createdAt: "2026-01-02T10:00:00.000Z" },
+    ]
+    const messages = [
+      msg({ id: "m-between", authorId: "bot-1", createdAt: "2026-01-01T10:05:00.000Z" }),
+    ]
+
+    const flattened = flattenMessageItems(messages, undefined, false, false, true, undefined, undefined, events, false)
+    // 4 consecutive identical events collapse into 1 row instead of triggering a burst fold.
+    expect(flattened.some((item) => item.kind === "private_event_fold")).toBe(false)
+    const privateRows = flattened.filter((item) => item.kind === "private_event")
+    expect(privateRows).toHaveLength(3)
+    expect(privateRows[0]).toMatchObject({
+      key: "pe:dup-1",
+      event: { id: "dup-1", repeatCount: 4, createdAt: "2026-01-01T10:04:00.000Z" },
+    })
+    expect(privateRows[1]?.event).toMatchObject({ id: "after-msg" })
+    expect(privateRows[1]?.event.repeatCount).toBeUndefined()
+    expect(privateRows[2]?.event).toMatchObject({ id: "next-day" })
+    expect(privateRows[2]?.event.repeatCount).toBeUndefined()
+  })
 })

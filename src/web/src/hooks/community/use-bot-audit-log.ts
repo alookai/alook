@@ -78,8 +78,12 @@ function appendAuditEventsToCache(queryClient: QueryClient, key: QueryKey, rows:
 
 type BotAuditLogMode = "all" | "text" | "wake_trigger"
 
-function useBotAuditLogQuery(botId: string | null | undefined, mode: BotAuditLogMode) {
-  const enabled = Boolean(botId)
+function useBotAuditLogQuery(
+  botId: string | null | undefined,
+  mode: BotAuditLogMode,
+  active = true,
+) {
+  const enabled = Boolean(botId) && active
   const qc = useQueryClient()
   const queryKey = botId
     ? mode === "text"
@@ -160,8 +164,11 @@ export function useBotAuditLog(botId: string | null | undefined, textOnly = fals
   return useBotAuditLogQuery(botId, textOnly ? "text" : "all")
 }
 
-export function useBotPrivateEvents(botId: string | null | undefined): PrivateEventItem[] {
-  const { events } = useBotAuditLogQuery(botId, "wake_trigger")
+export function useBotPrivateEvents(
+  botId: string | null | undefined,
+  enabled = true,
+): PrivateEventItem[] {
+  const { events } = useBotAuditLogQuery(botId, "wake_trigger", enabled)
   return useMemo(() => {
     if (!botId || events.length === 0) return []
     const out: PrivateEventItem[] = []

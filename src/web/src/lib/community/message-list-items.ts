@@ -106,6 +106,13 @@ export function stabilizeFirstRowGrouping(
 
 type PrivateEventFlatItem = Extract<FlatItem, { kind: "private_event" }>
 
+function isSamePrivateEvent(left: PrivateEventItem, right: PrivateEventItem): boolean {
+  return left.eventKind === right.eventKind
+    && (left.provider ?? "") === (right.provider ?? "")
+    && left.source === right.source
+    && left.summary === right.summary
+}
+
 function flushPrivateEventRun(
   items: FlatItem[],
   run: PrivateEventFlatItem[],
@@ -216,7 +223,24 @@ export function flattenMessageItems(
       })
     }
     if (joinsRun && privateEventRun.length > 0) {
-      privateEventRun[privateEventRun.length - 1]!.paddingBottom = PRIVATE_EVENT_ROW_PADDING_PX
+      const lastIndex = privateEventRun.length - 1
+      const previous = privateEventRun[lastIndex]!
+      if (isSamePrivateEvent(previous.event, event)) {
+        const previousCount = previous.event.repeatCount ?? 1
+        const addedCount = event.repeatCount ?? 1
+        privateEventRun[lastIndex] = {
+          ...previous,
+          event: {
+            ...previous.event,
+            createdAt: event.createdAt,
+            repeatCount: previousCount + addedCount,
+          },
+        }
+        if (curDate) prevDate = curDate
+        emittedPrivateSincePrevChat = true
+        return
+      }
+      previous.paddingBottom = PRIVATE_EVENT_ROW_PADDING_PX
     }
     privateEventRun.push({
       kind: "private_event",

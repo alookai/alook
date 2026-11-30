@@ -35,7 +35,7 @@ export async function readCommunityConversationEntry(db: Database, input: Conver
     target.access.surface === "dm"
       ? queries.communityFriendship.areFriends(db, viewerId, target.access.dm.otherUserId)
       : Promise.resolve(true),
-    target.access.surface === "dm" ? readPeer(db, target.access.dm.otherUserId, readProfiles) : Promise.resolve(null),
+    target.access.surface === "dm" ? readPeer(db, viewerId, target.access.dm.otherUserId, readProfiles) : Promise.resolve(null),
     channel.parentChannelId && channel.parentMessageId ? readOpener(db, viewerId, channel.parentChannelId, channel.parentMessageId) : Promise.resolve(undefined),
     channel.parentChannelId ? readParent(db, viewerId, channel.parentChannelId) : Promise.resolve(undefined),
   ])
@@ -103,10 +103,21 @@ async function readEntryWindow(db: Database, { viewerId, target, window, preferT
   return { ok: true as const, page: result.page, readState, revision, newBoundary: { afterSeq: boundarySeq, target: newTarget }, selection }
 }
 
-async function readPeer(db: Database, peerId: string, readProfiles: CommunityResourceProfileReader) {
-  const [peer] = await withD1Retry(() => readProfiles([peerId]), { route: "community/messages:entry-peer" })
+async function readPeer(db: Database, viewerId: string, peerId: string, readProfiles: CommunityResourceProfileReader) {
+  const [[peer], internal] = await Promise.all([
+    withD1Retry(() => readProfiles([peerId]), { route: "community/messages:entry-peer" }),
+    withD1Retry(() => queries.user.getUserInternal(db, peerId), { route: "community/messages:entry-peer-identity" }),
+  ])
   if (!peer) throw new Error("Conversation peer resource missing")
-  return peer
+  if (!internal) return peer
+  if (internal.isBot) {
+    return {
+      ...peer,
+      kind: "bot" as const,
+      ...(internal.ownerUserId === viewerId ? { ownerUserId: viewerId, ownedByViewer: true } : {}),
+    }
+  }
+  return { ...peer, kind: "human" as const }
 }
 
 async function readOpener(db: Database, viewerId: string, channelId: string, messageId: string) {

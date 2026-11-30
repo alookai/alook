@@ -70,6 +70,29 @@ describe("privateEventFromAuditEvent", () => {
       provider: "custom",
       createdAt: "2026-11-30T06:02:00.000Z",
     })
+
+    expect(privateEventFromAuditEvent({
+      id: "bae_wh_3",
+      kind: "wake_trigger",
+      sessionId: null,
+      launchId: "del_3",
+      createdAt: "2026-11-30T06:02:30.000Z",
+      payload: {
+        reason: "webhook",
+        triggerId: "wh_3",
+        triggerName: "Alerts",
+        provider: "grafana",
+        eventType: "alert.firing",
+        summary: "High p99 latency",
+      },
+    })).toEqual({
+      id: "bae_wh_3",
+      eventKind: "webhook",
+      source: "Grafana",
+      summary: "High p99 latency",
+      provider: "grafana",
+      createdAt: "2026-11-30T06:02:30.000Z",
+    })
   })
 
   it("maps inbound IM triggers including WeChat and Telegram", () => {
