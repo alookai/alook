@@ -10,8 +10,8 @@
     "server-output": 11,
     "composition": 383,
     "environment": 14,
-    "direct": 170,
-    "nonvisual": 32
+    "direct": 171,
+    "nonvisual": 33
   },
   "entries": [
     {
@@ -758,6 +758,21 @@
       "reason": "Server parameter/tracking wrapper delegates visual output to the original InviteAcceptClient, mounted by the invitation stories. The wrapper and SignupTracker are not claimed as mounted or validated."
     },
     {
+      "source": "src/web/src/app/(public-community)/p/[token]/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "PublicSharedPage"
+      ],
+      "kind": "nonvisual",
+      "examples": [
+        {
+          "story": "web-business-open-artifact--public-share-unavailable",
+          "region": "Server route wrapper delegating to PublicPageViewer / PublicPageUnavailable"
+        }
+      ],
+      "reason": "Server token-lookup wrapper delegates visual output to PublicPageViewer and PublicPageUnavailable."
+    },
+    {
       "source": "src/web/src/app/_og/render-og-image.tsx",
       "application": "Web",
       "candidates": [
@@ -807,6 +822,7 @@
         "PiiSpecimen",
         "Seeded",
         "SheetLaunchers",
+        "TokenUsageOverviewSpecimen",
         "UsageSpecimens"
       ],
       "kind": "composition",
@@ -2242,9 +2258,15 @@
       "source": "src/web/src/components/community/bots/bot-token-usage-chart.tsx",
       "application": "Web",
       "candidates": [
-        "BotTokenUsageHeatmap",
-        "UsageDayDetail",
-        "UsageHeatmapGrid"
+        "BotTokenUsagePanel",
+        "BotTokenUsageSkeleton",
+        "BotUsageDetailDialog",
+        "DayTooltipBody",
+        "InteractiveUsageChart",
+        "MachineUsageDetailDialog",
+        "RankBadge",
+        "RetroStepMeter",
+        "TokenMixShareBar"
       ],
       "kind": "composition",
       "examples": [
@@ -4041,7 +4063,8 @@
       "candidates": [
         "OpenArtifactSheet",
         "OpenArtifactSheetSurface",
-        "PageHeaderIcon"
+        "PageHeaderIcon",
+        "PageSharePopover"
       ],
       "kind": "direct",
       "examples": [
@@ -4554,6 +4577,23 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/pages/public-page-viewer.tsx",
+      "application": "Web",
+      "candidates": [
+        "MadeWithAlookBadge",
+        "PublicPageUnavailable",
+        "PublicPageViewer"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-open-artifact--public-share-unavailable",
+          "region": "Public Page unavailable state and floating Made with Alook badge"
+        }
+      ],
+      "reason": "The authored story mounts PublicPageUnavailable and MadeWithAlookBadge directly; live cross-origin OA iframe rendering requires runtime verification."
     },
     {
       "source": "src/web/src/components/community/people-picker.tsx",
@@ -10176,6 +10216,18 @@
       "id": "web-business-open-artifact--revoked-state",
       "title": "Web/Business/Open Artifact",
       "name": "Revoked State",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--public-share-live",
+      "title": "Web/Business/Open Artifact",
+      "name": "Public Share Live",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--public-share-unavailable",
+      "title": "Web/Business/Open Artifact",
+      "name": "Public Share Unavailable",
       "source": "src/storybook/stories/business/open-artifact.stories.tsx"
     },
     {

@@ -51,7 +51,7 @@ function KindTag({ kind }: { kind: AuditKind }) {
 }
 
 function kindMeta(kind: AuditKind): { label: string; tone: string } {
-  if (kind === "cli_invocation") return { label: "daemon", tone: "text-foreground/70" }
+  if (kind === "cli_invocation") return { label: "connector", tone: "text-foreground/70" }
   if (kind === "tool_call") return { label: "tool", tone: "text-muted-foreground" }
   if (kind === "text") return { label: "text", tone: "text-foreground/70" }
   if (kind === "turn_interrupt") return { label: "stop", tone: "text-foreground/70" }
@@ -59,13 +59,13 @@ function kindMeta(kind: AuditKind): { label: string; tone: string } {
   if (kind === "session_reset") return { label: "reset", tone: "text-foreground/70" }
   if (kind === "nap") return { label: "nap", tone: "text-foreground/70" }
   if (kind === "model_changed") return { label: "model", tone: "text-foreground/70" }
-  if (kind === "provider_changed") return { label: "provider", tone: "text-foreground/70" }
+  if (kind === "provider_changed") return { label: "AI agent", tone: "text-foreground/70" }
   if (kind === "error") return { label: "err", tone: "text-destructive" }
   return { label: "think", tone: "text-muted-foreground/70" }
 }
 
 const lifecycleText: Partial<Record<AuditKind, { lead: string; detail: string }>> = {
-  turn_interrupt: { lead: "Stop accepted by daemon", detail: "— waiting for the active turn to become idle." },
+  turn_interrupt: { lead: "Stop accepted by connector", detail: "— waiting for the active turn to become idle." },
   session_reset: { lead: "Session reset requested", detail: "— the bot will start a fresh session on its next message." },
   nap: { lead: "Reset its own session", detail: "— the bot napped and will start fresh on its next message." },
 }

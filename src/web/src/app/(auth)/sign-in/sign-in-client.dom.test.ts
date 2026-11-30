@@ -543,4 +543,58 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     view.unmount()
     expect(mocks.nativeOauthDispose).toHaveBeenCalledOnce()
   })
+
+  it("shows a spam-folder hint, resends without replaying slide animation, and clears cooldown on email switch", async () => {
+    window.matchMedia = vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })) as never
+    const rafQueue: FrameRequestCallback[] = []
+    const origRaf = window.requestAnimationFrame
+    const origCancelRaf = window.cancelAnimationFrame
+    window.requestAnimationFrame = (cb) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    }
+    window.cancelAnimationFrame = () => {}
+    const flushSlide = (track: Element) => {
+      act(() => {
+        while (rafQueue.length > 0) rafQueue.shift()?.(16)
+      })
+      act(() => {
+        const ev = new Event("transitionend", { bubbles: true })
+        Object.defineProperty(ev, "propertyName", { value: "transform" })
+        fireEvent(track, ev)
+      })
+    }
+    try {
+      const view = render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+      const user = setupUser()
+      await user.click(screen.getByRole("button", { name: "Continue with email", exact: true }))
+      const track = view.container.querySelector("[data-step-view]")!
+      flushSlide(track)
+      await user.type(screen.getByRole("textbox", { name: "Email" }), "person@example.com")
+      await user.click(screen.getByRole("button", { name: "Continue", exact: true }))
+      flushSlide(track)
+      expect(track).toHaveAttribute("data-step-view", "code")
+
+      expect(screen.getByText(/check your spam folder/i)).toBeInTheDocument()
+      const resend = screen.getByRole("button", { name: "Resend code" })
+      expect(resend).toBeEnabled()
+
+      mocks.send.mockClear()
+      mocks.send.mockResolvedValueOnce({ error: null })
+      await user.click(resend)
+      expect(mocks.send).toHaveBeenCalledOnce()
+      // Resend must stay on "code" without flashing back to "prepare-to-code"
+      expect(track).toHaveAttribute("data-step-view", "code")
+      expect(screen.getByRole("button", { name: /Resend code \(30s\)/ })).toBeDisabled()
+
+      // Switching email clears resend cooldown and does not leak a 429 rate-limit error
+      await user.click(screen.getByRole("button", { name: "Use a different email" }))
+      flushSlide(track)
+      expect(screen.queryByText(/Too many requests/i)).toBeNull()
+      expect(screen.getByRole("button", { name: "Continue", exact: true })).toBeEnabled()
+    } finally {
+      window.requestAnimationFrame = origRaf
+      window.cancelAnimationFrame = origCancelRaf
+    }
+  })
 })

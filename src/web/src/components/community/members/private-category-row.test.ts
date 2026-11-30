@@ -38,7 +38,7 @@ describe("PrivateCategoryRow", () => {
 
   it("draws its copy from the shared constant", () => {
     expect(PRIVATE_CATEGORY_DESC).toBe(
-      "Making a category private limits it to invited members. Each stays visible only to its creator and invited members.",
+      "Channels created here are private by default — only the creator and invited members can see them.",
     )
   })
 })

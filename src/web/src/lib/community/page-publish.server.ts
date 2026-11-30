@@ -2,9 +2,9 @@ import { createHash } from "node:crypto"
 import { AlookPageEmbedSchema, queries, type Database } from "@alook/shared"
 import { fetchPageHost, pageHostOrigin } from "./page-viewer.server"
 
-export async function registerPageArchive(db: Database, env: RuntimeEnv, botId: string, attachmentId: string) {
+export async function registerPageArchive(db: Database, env: RuntimeEnv, ownerUserId: string, botId: string, attachmentId: string) {
   const fail = (status: number, error: string) => ({ ok: false as const, status, error })
-  const identity = createHash("sha256").update(JSON.stringify([botId, attachmentId])).digest("hex").slice(0, 32)
+  const identity = createHash("sha256").update(JSON.stringify([ownerUserId, attachmentId])).digest("hex").slice(0, 32)
   const id = `page_${identity}`
   const existing = await queries.communityPage.getReadableResource(db, id, botId)
   if (existing) return { ok: true as const, page: { kind: "alook_page" as const, id: existing.id, type: existing.type, title: existing.title } }
@@ -20,7 +20,7 @@ export async function registerPageArchive(db: Database, env: RuntimeEnv, botId: 
     const body = process.env.NODE_ENV === "development" ? await object.arrayBuffer() : object.body
     const init: RequestInit & { duplex?: "half" } = {
       method: "POST",
-      headers: { authorization: `Bearer ${env.ALOOK_PAGE_SERVICE_KEY}`, "x-alook-subject": botId, "content-type": "application/zip" },
+      headers: { authorization: `Bearer ${env.ALOOK_PAGE_SERVICE_KEY}`, "x-alook-subject": ownerUserId, "content-type": "application/zip" },
       body, ...(process.env.NODE_ENV === "development" ? {} : { duplex: "half" }), signal: AbortSignal.timeout(30_000),
     }
     response = await fetchPageHost(env.ALOOK_PAGE_HOST, origin, `/alook/import/${artifactId}`, init)
@@ -32,7 +32,9 @@ export async function registerPageArchive(db: Database, env: RuntimeEnv, botId: 
   const metadata = raw as { type?: unknown; title?: unknown }
   const embed = AlookPageEmbedSchema.safeParse({ kind: "alook_page", id: `page_${identity}`, type: metadata.type, title: metadata.title })
   if (!embed.success) return fail(503, "Invalid Page host response")
-  const page = await queries.communityPage.createPage(db, { id, artifactId, botId, archiveAttachmentId: attachmentId, type: embed.data.type, title: embed.data.title, createdAt: new Date().toISOString() })
+  const page = await queries.communityPage.createPage(db, {
+    id, artifactId, ownerUserId, botId, archiveAttachmentId: attachmentId, type: embed.data.type, title: embed.data.title, createdAt: new Date().toISOString(),
+  })
   return page ? { ok: true as const, page: embed.data } : fail(404, "Publisher unavailable")
 }
 

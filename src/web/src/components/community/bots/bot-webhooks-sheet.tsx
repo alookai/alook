@@ -930,7 +930,7 @@ function WeChatQrPanel({
           <h3 className="text-base font-medium">{webhook.name}</h3>
         </div>
         <p className="text-xs leading-5 text-muted-foreground">
-          Runs on {machineLabel} while online. Supports 1:1 DMs only — WeChat iLink bots cannot join group chats.
+          Runs on {machineLabel} while online. Supports 1:1 DMs only — group chats aren&apos;t supported.
         </p>
       </div>
 
@@ -1316,7 +1316,7 @@ function TriggerForm({
         </div>
         <p className="text-xs leading-5 text-muted-foreground">
           {provider === "wechat"
-            ? "Runs on your bot's machine while online. Supports 1:1 DMs only — WeChat iLink bots cannot join group chats."
+            ? "Runs on your bot's machine while online. Supports 1:1 DMs only — group chats aren't supported."
             : meta.shortDescription}
         </p>
       </div>
@@ -1538,7 +1538,7 @@ function TriggerForm({
           </Label>
           <p className="text-xs leading-5 text-muted-foreground">
             {requireSecret
-              ? "Callers must include the verification key shown once after saving."
+              ? "Other apps must include the verification key shown once after saving."
               : webhook
                 ? "Anyone with the private trigger link can wake this bot."
                 : "Next: Alook creates a private link. Anyone with this link can wake this bot."}
@@ -1766,7 +1766,7 @@ function TriggerHistoryPanel({
         <p className="text-xs text-muted-foreground">
           {isIm
             ? `No messages yet. Message your bot in ${meta.label} to verify the connection.`
-            : "Not triggered yet. Send a test to verify the wake path."}
+            : "No triggers yet. Click Send test to verify it works."}
         </p>
       ) : (
         <ul className="divide-y divide-border/50">
@@ -1940,7 +1940,7 @@ function BotWebhooksSheetContent({
     const target = confirmRotate.webhook
     if (!target) return ""
     if (target.provider === "telegram") {
-      return "Alook will rotate the webhook link and secret token and re-register them with Telegram automatically."
+      return "Alook will create a new private link and reconnect Telegram automatically."
     }
     const meta = BOT_WEBHOOK_PROVIDER_META[target.provider]
     if (meta.secretMode === "generated" || (meta.secretMode === "optional" && target.hasSigningSecret)) {
@@ -2208,10 +2208,10 @@ function BotWebhooksSheetContent({
                     </TabsTrigger>
                     <TabsTrigger value="webhook" data-testid={tid.botTriggersTab("webhook")}>
                       <span className="inline-flex items-center gap-1.5">
-                        Webhooks
+                        Apps
                         {webhookTriggers.length > 0 ? (
                           <TabsCount
-                            aria-label={`${webhookTriggers.length} ${webhookTriggers.length === 1 ? "webhook" : "webhooks"}`}
+                            aria-label={`${webhookTriggers.length} app ${webhookTriggers.length === 1 ? "trigger" : "triggers"}`}
                           >
                             {webhookTriggers.length}
                           </TabsCount>
@@ -2226,7 +2226,7 @@ function BotWebhooksSheetContent({
                     <div className="flex flex-col items-center">
                       <EmptyState
                         icon={activeTab === "im" ? MessageSquare : Link2}
-                        label={activeTab === "im" ? "No messaging channels yet" : "No webhooks yet"}
+                        label={activeTab === "im" ? "No messaging channels yet" : "No app triggers yet"}
                         description={
                           activeTab === "im"
                             ? `Connect Telegram, Feishu, Slack, or WeChat to chat with ${bot.name}.`
@@ -2245,7 +2245,7 @@ function BotWebhooksSheetContent({
                         }}
                       >
                         <Plus className="size-4" aria-hidden />
-                        {activeTab === "im" ? "Connect messaging" : "New webhook"}
+                        {activeTab === "im" ? "Connect messaging" : "Connect an app"}
                       </Button>
                     </div>
                   </div>
@@ -2269,7 +2269,7 @@ function BotWebhooksSheetContent({
                         }}
                       >
                         <Plus className="size-4" aria-hidden />
-                        {activeTab === "im" ? "Connect messaging" : "New webhook"}
+                        {activeTab === "im" ? "Connect messaging" : "Connect an app"}
                       </Button>
                     </div>
 
@@ -2575,7 +2575,7 @@ function BotWebhooksSheetContent({
         title={`Delete “${confirmDelete.webhook?.name ?? "trigger"}”?`}
         description={
           confirmDelete.webhook?.category === "im"
-            ? "This IM connection and its saved reply links will stop working right away."
+            ? `Messages from this app will stop reaching ${bot.name} right away.`
             : "This trigger link will stop working right away and its history will be removed."
         }
         confirmLabel="Delete trigger"

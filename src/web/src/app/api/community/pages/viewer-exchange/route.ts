@@ -18,9 +18,15 @@ export async function POST(req: NextRequest) {
   const db = getPrimaryDb(env.DB)
   const result = hash ? await queries.communityPage.consumePageViewerTicket(db, hash, origin, new Date().toISOString()) : null
   if (!result) return NextResponse.json({ error: "Invalid viewer ticket" }, { status: 404, headers: { "Cache-Control": "private, no-store" } })
-  const user = result.user !== undefined ? result.user : await queries.user.getUserPublic(db, result.userId)
-  if (!user) return NextResponse.json({ error: "Invalid viewer ticket" }, { status: 404 })
-  return NextResponse.json({ subject: user.id, name: user.name, pageId: result.page.id, artifactId: result.page.artifactId, sourceMessageId: result.page.messageId }, {
+  if (result.kind === "public") {
+    return NextResponse.json({ subject: result.subject, name: result.name, pageId: result.page.id, artifactId: result.page.artifactId }, {
+      headers: { "Cache-Control": "private, no-store" },
+    })
+  }
+  const resolvedUser = (result as { user?: { id: string; name: string } | null }).user
+    ?? await queries.user.getUserPublic(db, result.userId)
+  if (!resolvedUser) return NextResponse.json({ error: "Invalid viewer ticket" }, { status: 404 })
+  return NextResponse.json({ subject: resolvedUser.id, name: resolvedUser.name, pageId: result.page.id, artifactId: result.page.artifactId }, {
     headers: { "Cache-Control": "private, no-store" },
   })
 }

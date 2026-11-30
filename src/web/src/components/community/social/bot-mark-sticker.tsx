@@ -182,7 +182,7 @@ export function BotMarkStickerView({
                   {activity.isLoading && !activityKnown ? <ThoughtsLoading /> : activity.isError && !activityKnown ? <StickerState label="Thoughts unavailable" /> : visibleEvents.length === 0 ? <StickerState label="No recent thoughts" /> : visibleEvents.map((event) => {
                     const parsed = AuditLogTextPayloadSchema.safeParse(event.payload)
                     return <div key={event.id} data-testid={tid.botAuditPreviewRow(event.id)} className={styles.entry}>
-                      <ThoughtTime onClick={onOpenActivity} title={onOpenActivity ? "Open full audit log" : undefined}
+                      <ThoughtTime onClick={onOpenActivity} title={onOpenActivity ? "See full activity" : undefined}
                         className={styles.thoughtTime}>
                         <time dateTime={event.createdAt}>{new Date(event.createdAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time>
                       </ThoughtTime>
@@ -288,7 +288,7 @@ export function BotMarkStickerView({
           {active ? <BotAuditActiveRow showTime={false} /> : <span className="text-xs text-(--note-muted)">Ready when you are</span>}
         </div>
         {showStop && <button type="button" data-testid={tid.botMarkStickerStop} onClick={onStop} disabled={stopPending}
-          aria-label={stopPending ? "Stopping current agent turn" : "Stop current agent turn"} className={styles.stop}>
+          aria-label={stopPending ? "Stopping bot" : "Stop bot"} className={styles.stop}>
           {stopPending ? <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden /> : <CircleStop className="size-3.5" aria-hidden />}
           <span className={styles.stopLabel}>{stopPending ? "Stopping…" : "Stop"}</span>
         </button>}

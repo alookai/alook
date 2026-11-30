@@ -6,8 +6,12 @@ import { useQuery } from "@tanstack/react-query"
 import { useTheme } from "next-themes"
 import {
   AlertCircle,
+  Check,
+  Copy,
+  ExternalLink,
   File,
   FileText,
+  Globe,
   Loader2,
   Lock,
   Maximize,
@@ -18,6 +22,7 @@ import {
   XIcon,
 } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
   Sheet,
   SheetContent,
@@ -25,6 +30,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { SheetResizeHandle, useSheetResize } from "@/components/ui/sheet-resize-handle"
+import { Switch } from "@/components/ui/switch"
 import {
   applicationKey,
   assertApplicationOwner,
@@ -39,6 +45,7 @@ import {
   type AlookPageOpenTarget,
 } from "@/lib/community/open-artifact"
 import { useOpenArtifactShellBridge } from "@/hooks/community/use-open-artifact-shell-bridge"
+import { usePageSharePopover } from "@/hooks/community/use-page-share-popover"
 import {
   OPEN_ARTIFACT_FRAME_ALLOW,
   OPEN_ARTIFACT_SANDBOX,
@@ -55,6 +62,106 @@ function PageHeaderIcon({ kind }: { kind: "doc" | "slides" | "other" }) {
   if (kind === "doc") return <FileText className="size-4 shrink-0" aria-hidden="true" />
   if (kind === "slides") return <Presentation className="size-4 shrink-0" aria-hidden="true" />
   return <File className="size-4 shrink-0" aria-hidden="true" />
+}
+
+function PageSharePopover({ pageId }: { pageId: string }) {
+  const {
+    open,
+    share,
+    loading,
+    pending,
+    copied,
+    error,
+    publicAccess,
+    shareUrl,
+    handleOpenChange,
+    handleToggle,
+    handleCopy,
+  } = usePageSharePopover(pageId)
+
+  return (
+    <Popover open={open} onOpenChange={handleOpenChange}>
+      <PopoverTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-testid={tid.openArtifactShareTrigger}
+            className="h-11 gap-1.5 px-2.5 text-xs font-medium sm:h-8"
+          />
+        }
+      >
+        <Globe className="size-3.5 shrink-0" aria-hidden="true" />
+        <span className="hidden sm:inline">Share</span>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-80 p-3">
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-foreground">Public link</p>
+              <p className="text-xs text-muted-foreground">Anyone with the link can view</p>
+            </div>
+            <Switch
+              data-testid={tid.openArtifactShareSwitch}
+              aria-label="Public link"
+              checked={publicAccess}
+              disabled={loading || pending}
+              onCheckedChange={(checked) => void handleToggle(checked)}
+            />
+          </div>
+
+          {loading && !share && (
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+              <span>Loading…</span>
+            </div>
+          )}
+
+          {error && (
+            <p role="alert" className="text-xs text-destructive">
+              {error}
+            </p>
+          )}
+
+          {publicAccess && shareUrl && (
+            <div className="flex flex-col gap-2">
+              <div
+                data-testid={tid.openArtifactShareUrl}
+                className="truncate rounded-md border border-border bg-muted/50 px-2.5 py-1.5 font-mono text-xs text-foreground select-all"
+                title={shareUrl}
+              >
+                {shareUrl}
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  data-testid={tid.openArtifactShareCopy}
+                  className="flex-1 gap-1.5"
+                  onClick={() => void handleCopy()}
+                >
+                  {copied ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+                  <span>{copied ? "Copied" : "Copy link"}</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  data-testid={tid.openArtifactShareOpen}
+                  aria-label="Open public link"
+                  onClick={() => window.open(shareUrl, "_blank", "noopener,noreferrer")}
+                >
+                  <ExternalLink className="size-3.5" aria-hidden="true" />
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
 }
 
 export function OpenArtifactSheet({
@@ -289,6 +396,10 @@ function OpenArtifactSheetSurface({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {page && tokenQuery.data?.canManageShare && (
+            <PageSharePopover pageId={page.id} />
+          )}
+
           <Button
             type="button"
             variant="ghost"
@@ -401,7 +512,7 @@ function OpenArtifactSheetSurface({
               </div>
               <p className="max-w-65 text-sm font-medium text-foreground">Blocked untrusted page</p>
               <p className="-mt-1.5 max-w-xs text-xs leading-relaxed text-muted-foreground">
-                This page address is not from an allowed Alook Page host.
+                For your safety, Alook can&apos;t open this link because it isn&apos;t hosted on Alook.
               </p>
             </div>
             <Button

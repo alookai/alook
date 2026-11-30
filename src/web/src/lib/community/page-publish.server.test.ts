@@ -12,19 +12,19 @@ const host = vi.fn(async (request: Request) => Response.json({ artifactId: new U
 const media = vi.fn(async () => ({ body: new Blob(["archive"]).stream(), size: 7 }))
 const env = { ALOOK_PAGE_ORIGIN: "https://pages.invalid", ALOOK_PAGE_SERVICE_KEY: "test-key-that-is-at-least-32-bytes", ALOOK_PAGE_HOST: { fetch: host }, COMMUNITY_MEDIA: { get: media } } as unknown as RuntimeEnv
 beforeEach(() => { vi.clearAllMocks(); mocks.resource.mockResolvedValue(null); mocks.create.mockImplementation(async (_db, value) => value); mocks.owned.mockResolvedValue({ r2Key: "uploaded", contentType: "application/zip", size: 7 }); mocks.binding.mockReturnValue("binding") })
-it("registers an owned archive independently and repeats registration without reimport or overwriting edits", async () => {
-  const result = await registerPageArchive({} as never, env, "bot", "attachment")
+it("registers an owned archive under ownerUserId and repeats registration without reimport or overwriting edits", async () => {
+  const result = await registerPageArchive({} as never, env, "owner", "bot", "attachment")
   expect(result.ok).toBe(true)
   expect(mocks.owned).toHaveBeenCalledWith({}, "attachment", "bot")
   if (!result.ok) return
   expect(result.page).toEqual({ kind: "alook_page", id: expect.stringMatching(/^page_[0-9a-f]{32}$/), type: "page", title: "My Page" })
-  expect(mocks.create).toHaveBeenCalledWith({}, expect.objectContaining({ id: result.page.id, archiveAttachmentId: "attachment", botId: "bot" }))
+  expect(mocks.create).toHaveBeenCalledWith({}, expect.objectContaining({ id: result.page.id, archiveAttachmentId: "attachment", ownerUserId: "owner", botId: "bot" }))
   expect(mocks.binding).not.toHaveBeenCalled()
-  mocks.resource.mockResolvedValue({ ...result.page, botId: "bot" })
-  expect(await registerPageArchive({} as never, env, "bot", "attachment")).toEqual(result)
+  mocks.resource.mockResolvedValue({ ...result.page, ownerUserId: "owner", botId: "bot" })
+  expect(await registerPageArchive({} as never, env, "owner", "bot", "attachment")).toEqual(result)
   expect(host).toHaveBeenCalledOnce()
   expect(media).toHaveBeenCalledOnce()
-  expect(host.mock.calls[0]![0].headers.get("x-alook-subject")).toBe("bot")
+  expect(host.mock.calls[0]![0].headers.get("x-alook-subject")).toBe("owner")
 })
 it("links an authorized reader's existing resource with no archive read or import", async () => {
   mocks.resource.mockResolvedValue({ id: "page_existing", artifactId: "art_live", botId: "original-bot", type: "docs", title: "Shared" })
@@ -39,9 +39,9 @@ it("links an authorized reader's existing resource with no archive read or impor
 })
 it("does not register when ownership or host publication fails", async () => {
   mocks.owned.mockResolvedValueOnce(null)
-  expect(await registerPageArchive({} as never, env, "bot", "foreign")).toMatchObject({ ok: false, status: 400 })
+  expect(await registerPageArchive({} as never, env, "owner", "bot", "foreign")).toMatchObject({ ok: false, status: 400 })
   expect(host).not.toHaveBeenCalled()
   host.mockResolvedValueOnce(Response.json({ error: "unavailable" }, { status: 503 }))
-  expect(await registerPageArchive({} as never, env, "bot", "attachment")).toMatchObject({ ok: false, status: 503 })
+  expect(await registerPageArchive({} as never, env, "owner", "bot", "attachment")).toMatchObject({ ok: false, status: 503 })
   expect(mocks.create).not.toHaveBeenCalled()
 })

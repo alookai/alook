@@ -1,4 +1,15 @@
-import { tokenUsageCapability, parseCommunityBotsProfileRead, queries, DAILY_TOKEN_USAGE_WINDOW_DAYS, calendarDayKeyDaysAgo, dayKeyInTimeZone, utcDayKey, utcDayKeyDaysAgo, type Database } from "@alook/shared"
+import {
+  tokenUsageCapability,
+  parseCommunityBotsProfileRead,
+  queries,
+  DAILY_TOKEN_USAGE_WINDOW_DAYS,
+  calendarDayKeyDaysAgo,
+  dayKeyInTimeZone,
+  utcDayKey,
+  utcDayKeyDaysAgo,
+  type Database,
+} from "@alook/shared"
+import type { BotTokenUsage } from "./bots"
 import { canonicalUserImage } from "./storage"
 
 export function tokenUsageDayWindow(now: Date, timeZone: string | null | undefined): string[] {
@@ -14,44 +25,20 @@ export function tokenUsageDayWindow(now: Date, timeZone: string | null | undefin
   )
 }
 
-
 export async function readCommunityBots(db: Database, userId: string) {
   const [bots, capacity] = await Promise.all([
     queries.communityBot.listBotsForOwner(db, userId),
     queries.productPlan.getBotCapacitySummary(db, userId),
   ])
-  const now = new Date()
-  const usageSinceDay = utcDayKeyDaysAgo(now, DAILY_TOKEN_USAGE_WINDOW_DAYS)
-  const usageByBot = await queries.communityBot.getBotDailyTokenUsageForOwner(
-    db,
-    userId,
-    usageSinceDay,
-  )
-  const withUsage = bots.map((bot) => {
-    const { tokenUsageTimeZone, ...publicBot } = bot
-    const usageDays = tokenUsageDayWindow(now, tokenUsageTimeZone)
+  const publicBots = bots.map((bot) => {
+    const { tokenUsageTimeZone: _tokenUsageTimeZone, ...publicBot } = bot
     return {
       ...publicBot,
       image: canonicalUserImage(bot.id, bot.image, bot.avatarVersion),
-      usage: {
-        capability: tokenUsageCapability(bot.runtime),
-        days: usageDays.map((day, index) => {
-          const stored = usageByBot.get(bot.id)?.find((snapshot) => snapshot.day === day)
-          return {
-            day,
-            period: index === usageDays.length - 1 ? "in_progress" as const : "closed" as const,
-            metrics: stored?.metrics ?? {
-              input: null,
-              output: null,
-              cache: null,
-            },
-          }
-        }),
-      },
     }
   })
   const result = {
-    bots: withUsage,
+    bots: publicBots,
     plan: capacity.plan,
     isFounder: capacity.isFounder,
     limit: capacity.limit,
@@ -60,4 +47,36 @@ export async function readCommunityBots(db: Database, userId: string) {
   }
   parseCommunityBotsProfileRead(result, userId)
   return result
+}
+
+export async function readCommunityBotUsage(
+  db: Database,
+  userId: string,
+): Promise<{ usageByBotId: Record<string, BotTokenUsage> }> {
+  const now = new Date()
+  const usageSinceDay = utcDayKeyDaysAgo(now, DAILY_TOKEN_USAGE_WINDOW_DAYS)
+  const [bots, usageByBot] = await Promise.all([
+    queries.communityBot.listBotsForOwner(db, userId),
+    queries.communityBot.getBotDailyTokenUsageForOwner(db, userId, usageSinceDay),
+  ])
+  const usageByBotId: Record<string, BotTokenUsage> = {}
+  for (const bot of bots) {
+    const usageDays = tokenUsageDayWindow(now, bot.tokenUsageTimeZone)
+    usageByBotId[bot.id] = {
+      capability: tokenUsageCapability(bot.runtime),
+      days: usageDays.map((day, index) => {
+        const stored = usageByBot.get(bot.id)?.find((snapshot) => snapshot.day === day)
+        return {
+          day,
+          period: index === usageDays.length - 1 ? "in_progress" : "closed",
+          metrics: stored?.metrics ?? {
+            input: null,
+            output: null,
+            cache: null,
+          },
+        }
+      }),
+    }
+  }
+  return { usageByBotId }
 }

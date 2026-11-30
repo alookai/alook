@@ -23,16 +23,15 @@ export function MachineRefreshDialog({ machine, onOpenChange, onConfirm }: {
     <AlertDialog open={Boolean(machine)} onOpenChange={onOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Refresh {machine ? machineName(machine) : "machine"}?</AlertDialogTitle>
+          <AlertDialogTitle>Restart &amp; reload {machine ? machineName(machine) : "machine"}?</AlertDialogTitle>
           <AlertDialogDescription>
-            Restart the daemon with the latest shell environment. Running bots will be interrupted.
-            The machine will reconnect on the same daemon version.
+            Restarts the connector on this machine so it picks up newly installed AI agents or sign-in changes. Active bots will pause briefly and reconnect automatically.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction variant="destructive" data-testid={tid.machineRefreshConfirm} onClick={() => machine && onConfirm(machine)}>
-            Refresh machine
+            Restart &amp; reload
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

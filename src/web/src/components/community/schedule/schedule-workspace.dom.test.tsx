@@ -150,7 +150,7 @@ describe("ScheduleWorkspace", () => {
     expect(view.queryByRole("button", { name: "Edit event" })).toBeNull()
     expect(view.queryByRole("button", { name: "Delete event" })).toBeNull()
     expect(view.queryByRole("button", { name: "Open original message" })).toBeNull()
-    expect(view.getAllByText("Dispatched").length).toBeGreaterThan(0)
+    expect(view.getAllByText("Running").length).toBeGreaterThan(0)
 
     const detailPill = view.getByTestId(tid.scheduleSourceLink)
     expect(detailPill.tagName).toBe("SPAN")
@@ -165,7 +165,7 @@ describe("ScheduleWorkspace", () => {
 
     await user.click(view.getByTestId(tid.scheduleEvent("sch_2")))
     expect(view.getByText("Original message is unavailable")).toBeInTheDocument()
-    expect(view.getAllByText("Access blocked").length).toBeGreaterThan(0)
+    expect(view.getAllByText("Can't post").length).toBeGreaterThan(0)
     expect(view.queryByTestId(tid.scheduleSourceLink)).toBeNull()
   })
 
@@ -258,7 +258,7 @@ describe("ScheduleWorkspace", () => {
     expect(sheet).toHaveTextContent("09:30 – 09:34")
     const sheetResult = sheet.querySelector('[data-schedule-ack-result="sheet"]')
     expect(sheetResult).toHaveTextContent(ackResult)
-    expect(view.getByText(/Acknowledged by bot/i)).toBeInTheDocument()
+    expect(view.getByText(/Completed at/i)).toBeInTheDocument()
 
     await user.click(sch1Rows[1]!)
     const nextSheet = view.getByTestId(tid.scheduleDetailSheet)

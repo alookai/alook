@@ -3,6 +3,7 @@ import type { Atom } from "@tanstack/react-store"
 import type { BotPlanSummary, BotSummary } from "@/hooks/community/use-bots"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import type { CommunityProfile } from "@/lib/community/models/people"
+import type { UsageWindowDays } from "./bot-token-usage-model"
 
 export type BotListProps = {
   onBack?: () => void
@@ -66,6 +67,15 @@ export type BotListController = {
   setConfirmResetMachine: Atom<string | null>["set"]
   collapsedMachines: Set<string>
   setCollapsedMachines: Atom<Set<string>>["set"]
+  activeTab?: "manage" | "usage"
+  setActiveTab?: Atom<"manage" | "usage">["set"]
+  usageWindowDays?: UsageWindowDays
+  setUsageWindowDays?: Atom<UsageWindowDays>["set"]
+  usageGroups?: BotMachineGroup[]
+  usageLoading?: boolean
+  usageError?: boolean
+  retryUsageLoad?: () => void
+  prefetchUsage?: () => void
   helpOpen: boolean
   setHelpOpen: Atom<boolean>["set"]
   createLabel: string

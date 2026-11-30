@@ -13,7 +13,7 @@ import { useCallback,useMemo } from "react"
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 import { readCommunityProfile } from "@/lib/community/profile-read"
 import { useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
-import { botProfilePatch, botsOptions, type BotSummary, type BotsResourceResponse } from "@/lib/community/bots"
+import { botProfilePatch, botUsageOptions, botsOptions, type BotSummary, type BotUsageResponse, type BotsResourceResponse } from "@/lib/community/bots"
 
 
 import { useCommunityMutationOrigin as useBotMutationOrigin } from "./community-origin"
@@ -32,6 +32,10 @@ export function useBots(): UseQueryResult<BotsResourceResponse> & { bots: BotSum
   }), [profiles, query.data])
   const missingProfiles = query.data?.bots.some(bot => !profiles.get(bot.id)?.name) === true
   return { ...query, bots, profilesPending: missingProfiles }
+}
+
+export function useBotUsage(enabled = true): UseQueryResult<BotUsageResponse> {
+  return useQuery({ ...botUsageOptions(), enabled })
 }
 
 type BotCommandContext = {

@@ -225,7 +225,7 @@ export function OnboardingMachineDialog({
                 {runtimeError ? (
                   <code className="font-mono text-sm leading-relaxed wrap-anywhere text-destructive">{runtimeError}</code>
                 ) : (
-                  <p className="text-sm leading-relaxed text-muted-foreground">We couldn’t find this tool on your computer yet.</p>
+                  <p className="text-sm leading-relaxed text-muted-foreground">We couldn’t find this AI agent on your computer yet.</p>
                 )}
               </div>
               <div className="flex flex-col gap-2">
@@ -250,13 +250,13 @@ export function OnboardingMachineDialog({
                 <div className="flex min-w-0 flex-col gap-1">
                   <h3 className="text-sm font-medium text-foreground">Computer limit reached</h3>
                   <p className="text-sm leading-relaxed text-muted-foreground">
-                    Your plan can’t connect another computer. Choose a tool on a computer that’s already connected, or manage your machines first.
+                    Your plan can’t connect another computer. Choose an AI agent on a computer that’s already connected, or manage your machines first.
                   </p>
                 </div>
               </div>
               <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
                 <Button type="button" variant="outline" onClick={onChooseAnotherHarness}>
-                  Choose another tool
+                  Choose another AI agent
                 </Button>
                 <Button type="button" onClick={onManageMachines}>
                   Manage machines
@@ -296,7 +296,7 @@ export function OnboardingMachineDialog({
                 data-testid={tid.onboardingChooseHarness}
                 onClick={onChooseAnotherHarness}
               >
-                Choose another tool
+                Choose another AI agent
               </Button>
               {joinSupport.data ? (
                 (() => {

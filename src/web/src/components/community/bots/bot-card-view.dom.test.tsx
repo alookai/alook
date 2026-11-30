@@ -1,17 +1,8 @@
 import React from "react"
 import { createPortal } from "react-dom"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { BotTokenUsage } from "@/hooks/community/use-bots"
 import { tid } from "@/lib/community/testids"
 import { fireEvent, render, setupUser } from "@/test/react-dom-harness"
-
-const mocks = vi.hoisted(() => ({
-  breakpoint: "desktop" as "unknown" | "desktop" | "mobile",
-}))
-
-vi.mock("@/hooks/use-mobile", () => ({
-  useBreakpoint: () => mocks.breakpoint,
-}))
 
 vi.mock("@/components/avatar", () => ({
   AgentAvatar: ({ name }: { name: string }) => <span data-testid="avatar">{name[0]}</span>,
@@ -21,41 +12,7 @@ vi.mock("@/components/provider-logo", () => ({
   ProviderLogo: () => <span data-testid="provider-logo" />,
 }))
 
-vi.mock("@/components/ui/tooltip", () => ({
-  Tooltip: ({ children }: React.PropsWithChildren) => <>{children}</>,
-  TooltipTrigger: ({ render: trigger }: { render: React.ReactElement }) => trigger,
-  TooltipContent: ({ children }: React.PropsWithChildren) =>
-    createPortal(<div data-testid="portaled-tooltip">{children}</div>, document.body),
-}))
-
-vi.mock("@/components/ui/dialog", () => ({
-  Dialog: ({ children }: React.PropsWithChildren) => <>{children}</>,
-  DialogTrigger: ({ render: trigger, children }: { render: React.ReactElement; children?: React.ReactNode }) =>
-    React.cloneElement(trigger, {}, children),
-  DialogContent: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
-    createPortal(<div role="dialog" {...props}>{children}</div>, document.body),
-  DialogDescription: ({ children }: React.PropsWithChildren) => <p>{children}</p>,
-  DialogHeader: ({ children }: React.PropsWithChildren) => <div>{children}</div>,
-  DialogTitle: ({ children }: React.PropsWithChildren) => <h2>{children}</h2>,
-}))
-
 import { BotCardView } from "./bot-card-view"
-
-const USAGE: BotTokenUsage = {
-  capability: "supported",
-  days: [
-    {
-      day: "2026-08-29",
-      period: "closed",
-      metrics: { input: 100, output: 50, cache: 25 },
-    },
-    {
-      day: "2026-08-30",
-      period: "in_progress",
-      metrics: { input: 200, output: 100, cache: 50 },
-    },
-  ],
-}
 
 type BotCardProps = React.ComponentProps<typeof BotCardView>["bot"]
 
@@ -67,14 +24,12 @@ function makeBot(overrides: Partial<BotCardProps> = {}): BotCardProps {
     runtime: "claude",
     modelName: "claude-opus-4-6",
     lastRefreshContextAt: null,
-    usage: USAGE,
     ...overrides,
   }
 }
 
 describe("BotCardView", () => {
   beforeEach(() => {
-    mocks.breakpoint = "desktop"
     window.getSelection()?.removeAllRanges()
   })
 
@@ -231,25 +186,5 @@ describe("BotCardView", () => {
     // Clicking the portaled Chat item must invoke chatWithBot once, never twice.
     fireEvent.click(view.getByRole("button", { name: "Chat" }))
     expect(onClick).toHaveBeenCalledTimes(1)
-  })
-
-  it("isolates BotTokenUsageHeatmap interactions on both desktop and mobile", () => {
-    const onClick = vi.fn()
-    const view = render(
-      <BotCardView bot={makeBot()} online statusKnown onClick={onClick} />,
-    )
-
-    fireEvent.click(view.getByTestId(tid.botUsageDay("bot_1", "2026-08-30")))
-    expect(onClick).not.toHaveBeenCalled()
-
-    mocks.breakpoint = "mobile"
-    view.rerender(
-      <BotCardView bot={makeBot()} online statusKnown onClick={onClick} />,
-    )
-
-    fireEvent.click(view.getByTestId(tid.botUsageTrigger("bot_1")))
-    fireEvent.click(view.getByTestId(tid.botUsageDialog("bot_1")))
-    fireEvent.click(view.getByTestId(tid.botUsageDialogDay("bot_1", "2026-08-29")))
-    expect(onClick).not.toHaveBeenCalled()
   })
 })

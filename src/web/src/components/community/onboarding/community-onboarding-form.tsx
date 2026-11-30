@@ -41,7 +41,7 @@ import { useMachines } from "@/hooks/community/use-machines"
 import { OnboardingModelDialog } from "./onboarding-model-dialog"
 
 function harnessLabel(value?: string) {
-  return ONBOARDING_HARNESSES.find((option) => option.value === value)?.label ?? "your AI tool"
+  return ONBOARDING_HARNESSES.find((option) => option.value === value)?.label ?? "your AI agent"
 }
 
 function CommunityOnboardingSteps() {
@@ -166,8 +166,8 @@ function CommunityOnboardingSteps() {
         onOpenChange={(open) => { if (!open) skipCommunityOnboarding(communityRuntime) }}
         step={{ current: 1, total: 2 }}
         dismissible
-        title="Which AI coding tool do you use?"
-        description="Connect a tool on your computer so it can chat and work with you in Alook."
+        title="Which AI agent do you use?"
+        description="Connect an AI agent on your computer so it can chat and work with you in Alook."
         options={[...ONBOARDING_HARNESSES]}
         value={harness}
         onValueChange={setHarness}

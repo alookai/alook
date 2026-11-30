@@ -34,11 +34,35 @@ export const previewNetworkHandlers = [
       embedUrl: `${origin}/preview/attachment.html`,
       allowedOrigins: [origin],
       expiresAt: "2026-11-27T14:00:00Z",
+      canManageShare: true,
     })
   }),
-  http.post("*/api/community/pages/:id/comments", () =>
-    communityJson({ id: "storybook-comment-1", seq: 42 }),
+  http.get("*/api/community/pages/:id/share", () =>
+    communityJson({
+      canManage: true,
+      publicAccess: false,
+      shareUrl: null,
+    }),
   ),
+  http.patch("*/api/community/pages/:id/share", async ({ request }) => {
+    const body = await request.json().catch(() => null) as { publicAccess?: boolean } | null
+    const publicAccess = Boolean(body?.publicAccess)
+    return communityJson({
+      canManage: true,
+      publicAccess,
+      shareUrl: publicAccess ? "https://alook.page/Xk9mP2qR7vW4nL8zA3cF6hJ0bN5tY1uE2dG8sK4wM7p" : null,
+    })
+  }),
+  http.post("*/api/public/pages/:token/viewer-token", ({ request }) => {
+    const origin = new URL(request.url).origin
+    return HttpResponse.json({
+      title: "Q4 Architecture Brief",
+      type: "doc",
+      embedUrl: `${origin}/preview/attachment.html`,
+      allowedOrigins: [origin],
+      expiresAt: "2026-11-27T14:00:00Z",
+    })
+  }),
   ...readHandlers,
   http.all("*", ({ request }) => {
     const path = new URL(request.url).pathname

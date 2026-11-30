@@ -1090,7 +1090,7 @@ describe("InboxPopover Todo tab", () => {
 
       fireEvent.click(send)
       await waitFor(() => {
-        expect(renderer.getByRole("alert")).toHaveTextContent("Could not link your reply")
+        expect(renderer.getByRole("alert")).toHaveTextContent("couldn't be attached to this question")
       })
       expect(input.value).toBe("Hold until afternoon")
       expect(onOpenTodo).not.toHaveBeenCalled()
@@ -1337,7 +1337,7 @@ describe("InboxPopover inline reply in Unreads", () => {
     fireEvent.change(input, { target: { value: "First draft" } })
     fireEvent.click(send)
     await waitFor(() => {
-      expect(renderer.getByRole("alert")).toHaveTextContent("Rate limited — wait a moment and try again.")
+      expect(renderer.getByRole("alert")).toHaveTextContent("You're sending messages too quickly — wait a moment and try again.")
     })
     const firstNonce = onReplyChannel.mock.calls[0]?.[2]
 

@@ -98,6 +98,12 @@ vi.mock("@/hooks/community/use-bots", async (importOriginal) => {
       isPending: mocks.botsLoading,
     }
   },
+  useBotUsage: () => ({
+    data: undefined,
+    isPending: false,
+    isError: false,
+    refetch: vi.fn(),
+  }),
   useDeleteBot: () => {
     mocks.hookOrder.push("delete")
     return { mutateAsync: mocks.del }
@@ -1028,14 +1034,14 @@ describe("useBotListController", () => {
     select()
     await act(async () => { await latest.resetConfirmedMachine() })
     expect(mocks.resetMachine).toHaveBeenCalledWith({ id: "mac1", assertActive: expect.any(Function) })
-    expect(mocks.toastSuccess).toHaveBeenCalledWith("Dispatched restart to 1 agent on One.")
+    expect(mocks.toastSuccess).toHaveBeenCalledWith("Restarting 1 bot on One.")
     expect(latest.confirmResetMachine).toBeNull()
 
     vi.clearAllMocks()
     mocks.resetMachine.mockResolvedValueOnce({ dispatched: 3 })
     select()
     await act(async () => { await latest.resetConfirmedMachine() })
-    expect(mocks.toastSuccess).toHaveBeenCalledWith("Dispatched restart to 3 agents on One.")
+    expect(mocks.toastSuccess).toHaveBeenCalledWith("Restarting 3 bots on One.")
     expect(latest.confirmResetMachine).toBeNull()
 
     for (const generic of [
@@ -1048,7 +1054,7 @@ describe("useBotListController", () => {
       await act(async () => { await latest.resetConfirmedMachine() })
       expect(mocks.toastApiError).toHaveBeenCalledWith(
         generic,
-        "Couldn't restart the machine's agents",
+        "Couldn't restart the bots on this machine",
       )
       expect(mocks.toastError).not.toHaveBeenCalled()
       expect(latest.confirmResetMachine).toBeNull()

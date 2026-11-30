@@ -68,9 +68,9 @@ export function AdvancedSettings() {
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={(o) => { if (!o) setConfirmOpen(false) }}
-        title="Clear local cache?"
-        description="This removes locally cached messages and public files for every account used on this device. The next channel or DM you open will refetch from the server. Nothing on the server is deleted."
-        confirmLabel="Clear cache"
+        title="Clear temporary files?"
+        description="Removes temporary copies of messages and images on this device to free up space or fix loading glitches. Your messages stay safe in your account and reload automatically."
+        confirmLabel="Clear temporary files"
         loadingLabel="Clearing..."
         loading={clearing}
         onConfirm={async () => {
@@ -99,10 +99,10 @@ export function AdvancedSettings() {
       />
       <div className="flex min-h-full w-full flex-col">
         <section className="space-y-2">
-          <h2 className="text-base font-medium tracking-tight">Clear local cache</h2>
+          <h2 className="text-base font-medium tracking-tight">Temporary files on this device</h2>
           {clearError && <p role="alert" className="text-sm text-destructive">{clearError}</p>}
           <p className="flex items-baseline justify-between gap-4 text-sm">
-            <span className="text-muted-foreground">Cached messages and public files</span>
+            <span className="text-muted-foreground">Temporary messages and files</span>
             <span
               data-testid={tid.settingsCacheSize}
               className="font-mono tabular-nums text-foreground"
@@ -115,17 +115,17 @@ export function AdvancedSettings() {
             </span>
           </p>
           <p className="max-w-[65ch] text-sm leading-6 text-muted-foreground">
-            Removes locally cached messages and public files for every account used
-            on this device. The next channel or DM you open will refetch from the server.
-            Nothing on the server is deleted.
+            Clears temporary copies of messages and images on this device to free up
+            space or fix loading glitches. Your messages stay safe in your account and
+            reload automatically.
           </p>
           <Button
-            variant="destructive"
+            variant="outline"
             size="sm"
             className="mt-2 h-11 sm:h-8"
             onClick={() => setConfirmOpen(true)}
           >
-            Clear local cache
+            Clear temporary files
           </Button>
         </section>
         {webVersion ? (

@@ -46,9 +46,14 @@ vi.mock("@/lib/api/client", () => ({
     error instanceof Error && error.message ? error.message : fallback,
 }))
 
+const alertDialogCloseContext = vi.hoisted(() => ({ current: null as ((open: boolean) => void) | null }))
+
 vi.mock("@/components/ui/alert-dialog", () => ({
-  AlertDialog: ({ children }: React.PropsWithChildren) =>
-    React.createElement("div", {}, children),
+  AlertDialog: ({ open, onOpenChange, children }: React.PropsWithChildren<{ open?: boolean; onOpenChange?: (open: boolean) => void }>) => {
+    if (open === false) return null
+    alertDialogCloseContext.current = onOpenChange ?? null
+    return React.createElement("div", {}, children)
+  },
   AlertDialogContent: ({ children }: React.PropsWithChildren) =>
     React.createElement("section", {}, children),
   AlertDialogHeader: ({ children }: React.PropsWithChildren) =>
@@ -61,8 +66,15 @@ vi.mock("@/components/ui/alert-dialog", () => ({
     React.createElement("footer", {}, children),
   AlertDialogAction: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
     React.createElement("button", { ...props, "data-kind": "confirm" }, children),
-  AlertDialogCancel: ({ children, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
-    React.createElement("button", { ...props, "data-kind": "cancel" }, children),
+  AlertDialogCancel: ({ children, onClick, ...props }: React.PropsWithChildren<{ onClick?: () => void } & Record<string, unknown>>) =>
+    React.createElement("button", {
+      ...props,
+      "data-kind": "cancel",
+      onClick: () => {
+        onClick?.()
+        alertDialogCloseContext.current?.(false)
+      },
+    }, children),
 }))
 
 vi.mock("next/navigation", () => ({
@@ -234,18 +246,29 @@ describe("machine daemon update UI", () => {
     expect(oldIntent()).toBe(false)
   })
 
+  it("cancels Disconnect without sending a command", () => {
+    mocks.machines.current = [machine()]
+    const view = render(React.createElement(MachineList))
+    fireEvent.click(view.getByRole("button", { name: "Stop" }))
+    expect(view.getByText("Disconnect Studio Mac?")).toBeInTheDocument()
+    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
+    expect(view.queryByText("Disconnect Studio Mac?")).toBeNull()
+    expect(mocks.apiFetch).not.toHaveBeenCalled()
+  })
+
   it("dispatches Stop once while pending and waits for observed offline status", async () => {
     mocks.machines.current = [machine()]
     let finish!: (value: unknown) => void
     mocks.apiFetch.mockReturnValue(new Promise(resolve => { finish = resolve }))
     const view = render(React.createElement(MachineList))
     fireEvent.click(view.getByRole("button", { name: "Stop" }))
+    fireEvent.click(view.getByRole("button", { name: "Disconnect" }))
     fireEvent.click(view.getByRole("button", { name: "Stop" }))
     await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledOnce())
     expect(mocks.apiFetch).toHaveBeenCalledWith("/api/community/machines/machine-1/stop", expect.objectContaining({ method: "POST" }))
     expect(view.getByRole("button", { name: "Stop" })).toBeDisabled()
     await act(async () => { finish({ dispatched: true }) })
-    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Stop requested"))
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Disconnect requested"))
     expect(view.getByTestId("machine-row-machine-1")).toHaveAttribute("data-status", "online")
     expect(view.getByRole("button", { name: "Stop" })).toBeEnabled()
     mocks.machines.current = [machine({ status: "offline" })]
@@ -259,11 +282,13 @@ describe("machine daemon update UI", () => {
     mocks.apiFetch.mockRejectedValueOnce(new Error(message)).mockResolvedValueOnce({ dispatched: true })
     const view = render(React.createElement(MachineList))
     fireEvent.click(view.getByRole("button", { name: "Stop" }))
+    fireEvent.click(view.getByRole("button", { name: "Disconnect" }))
     await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(message))
     expect(mocks.toastSuccess).not.toHaveBeenCalled()
     expect(view.getByTestId("machine-row-machine-1")).toHaveAttribute("data-status", "online")
     fireEvent.click(view.getByRole("button", { name: "Stop" }))
-    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Stop requested"))
+    fireEvent.click(view.getByRole("button", { name: "Disconnect" }))
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Disconnect requested"))
     expect(mocks.apiFetch).toHaveBeenCalledTimes(2)
   })
 
@@ -291,7 +316,7 @@ describe("machine daemon update UI", () => {
     expect(view.getByRole("button", { name: "Stop" })).toBeDisabled()
     expect(mocks.toastSuccess).not.toHaveBeenCalled()
     await act(async () => { finish({ dispatched: true }) })
-    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledExactlyOnceWith("Refresh requested"))
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledExactlyOnceWith("Restart requested"))
     expect(view.getByRole("button", { name: "Refresh", exact: true })).toBeEnabled()
     expect(view.getByTestId("machine-row-machine-1")).toHaveAttribute("data-status", "online")
   })
@@ -306,7 +331,7 @@ describe("machine daemon update UI", () => {
     expect(mocks.toastSuccess).not.toHaveBeenCalled()
     fireEvent.click(view.getByRole("button", { name: "Refresh", exact: true }))
     fireEvent.click(view.getByRole("button", { name: "Confirm refresh" }))
-    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Refresh requested"))
+    await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledWith("Restart requested"))
     expect(mocks.apiFetch).toHaveBeenCalledTimes(2)
   })
 

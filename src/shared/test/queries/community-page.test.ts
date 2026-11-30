@@ -2,18 +2,37 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createMigratedDb } from "../helpers/migrated-db";
 import { assertNoBusinessTableScans, type BoundQuery, queryPlan } from "../helpers/query-plan";
 import { createAttachment, getOwnedAttachmentById } from "../../src/db/queries/community/attachment";
-import { getOwnedPage, deleteOwnedPage, listOwnedPages, createPage, getReadableResource, getPageAccessContext, listReadablePageChannels, consumePageViewerTicket, createPageViewerTicket, getReadablePage, getReadablePageForArtifact, pageBindingStatement } from "../../src/db/queries/community/page";
+import {
+  consumePageViewerTicket,
+  createPage,
+  createPageViewerTicket,
+  deleteOwnedPage,
+  getOwnedPage,
+  getPageAccessContext,
+  getPageByArtifactIdForPublicCheck,
+  getPageByPublicShareToken,
+  getReadablePage,
+  getReadableResource,
+  listOwnedPages,
+  listReadablePageChannels,
+  matchesPublicShareSubject,
+  pageBindingStatement,
+  publicShareSubject,
+  publicShareTokenHash,
+  setPagePublicShareToken,
+} from "../../src/db/queries/community/page";
 
-describe("Page bindings use current message access", () => {
+describe("Page ownership, bindings, and public share", () => {
   let store: ReturnType<typeof createMigratedDb>;
   let reads: BoundQuery[];
   beforeEach(() => {
     reads = [];
     store = createMigratedDb({ logQuery(sql, params) { reads.push({ sql, params }); } });
     const { sqlite } = store;
-    for (const id of ["owner", "bot", "reader", "outsider"]) {
+    for (const id of ["owner", "bot", "sibling-bot", "reader", "outsider"]) {
+      const isBot = id === "bot" || id === "sibling-bot";
       sqlite.prepare('INSERT INTO user (id,name,email,"createdAt","updatedAt","isBot","ownerUserId") VALUES (?,?,?,?,?,?,?)')
-        .run(id, id, `${id}@example.invalid`, "now", "now", id === "bot" ? 1 : 0, id === "bot" ? "owner" : null);
+        .run(id, id, `${id}@example.invalid`, "now", "now", isBot ? 1 : 0, isBot ? "owner" : null);
     }
     sqlite.exec(`
       INSERT INTO community_server (id,name,owner_id,created_at) VALUES ('server','server','owner','now');
@@ -36,16 +55,18 @@ describe("Page bindings use current message access", () => {
   const binding = (id = "page", messageId = "public-message", authorId = "bot") => ({ id, messageId, authorId });
   async function resource(id = "page") {
     const archive = await createAttachment(store.db, { uploaderId: "bot", r2Key: `attachments/${id}.zip`, filename: "page.zip", contentType: "application/zip", size: 128 });
-    return createPage(store.db, { id, artifactId: `art_${id}`, archiveAttachmentId: archive.id, botId: "bot", type: "page", title: "Test", createdAt: "now" });
+    return createPage(store.db, { id, artifactId: `art_${id}`, archiveAttachmentId: archive.id, ownerUserId: "owner", botId: "bot", type: "page", title: "Test", createdAt: "now" });
   }
 
-  it("stores a Page independently and links only the specified author's messages", async () => {
-    await resource();
+  it("stores a Page owned by ownerUserId, shares household access with sibling bots, and links only the author's messages", async () => {
+    const created = await resource();
+    expect(created).toMatchObject({ id: "page", ownerUserId: "owner", botId: "bot", publicShareToken: null });
+    await expect(getReadableResource(store.db, "page", "owner")).resolves.not.toBeNull();
     await expect(getReadableResource(store.db, "page", "bot")).resolves.not.toBeNull();
+    await expect(getReadableResource(store.db, "page", "sibling-bot")).resolves.not.toBeNull();
     await expect(getReadableResource(store.db, "page", "reader")).resolves.toBeNull();
     await pageBindingStatement(store.db, binding());
-    await expect(getReadablePage(store.db, "page", "reader")).resolves.toMatchObject({ messageId: "public-message", channelId: "public", botId: "bot", sourceBotId: "bot" });
-    await expect(getReadablePageForArtifact(store.db, "art_page", "outsider")).resolves.toBeNull();
+    await expect(getReadablePage(store.db, "page", "reader")).resolves.toMatchObject({ messageId: "public-message", channelId: "public", ownerUserId: "owner", botId: "bot", sourceBotId: "bot" });
     expect(() => pageBindingStatement(store.db, binding()).run()).toThrow(/UNIQUE/);
     expect(() => pageBindingStatement(store.db, binding("page", "private-message", "owner")).run()).toThrow(/NOT NULL/);
     expect(store.sqlite.prepare("SELECT count(*) AS n FROM community_message_page").get()).toEqual({ n: 1 });
@@ -65,14 +86,15 @@ describe("Page bindings use current message access", () => {
     await expect(getReadablePage(store.db, "page", "reader", "public-message")).resolves.toBeNull();
     store.sqlite.prepare("DELETE FROM community_message WHERE id=?").run("private-message");
     await expect(getReadableResource(store.db, "page", "reader")).resolves.toBeNull();
+    await expect(getReadableResource(store.db, "page", "owner")).resolves.not.toBeNull();
     await expect(getReadableResource(store.db, "page", "bot")).resolves.not.toBeNull();
     expect(store.sqlite.prepare("SELECT count(*) AS n FROM community_page").get()).toEqual({ n: 1 });
     expect(store.sqlite.prepare("SELECT count(*) AS n FROM community_attachment").get()).toEqual({ n: 1 });
   });
 
-  it("rechecks resource access inside the atomic link mutation", async () => {
+  it("rechecks resource access inside the atomic link mutation for external bots", async () => {
     await resource(); await pageBindingStatement(store.db, binding());
-    store.sqlite.prepare('INSERT INTO user (id,name,email,"createdAt","updatedAt","isBot","ownerUserId") VALUES (?,?,?,?,?,?,?)').run("forwarder", "forwarder", "forwarder@invalid", "now", "now", 1, "owner");
+    store.sqlite.prepare('INSERT INTO user (id,name,email,"createdAt","updatedAt","isBot","ownerUserId") VALUES (?,?,?,?,?,?,?)').run("forwarder", "forwarder", "forwarder@invalid", "now", "now", 1, "reader");
     store.sqlite.prepare("INSERT INTO community_server_member(id,server_id,user_id,role,joined_at) VALUES ('forwarder-member','server','forwarder','member','now')").run();
     await expect(getReadableResource(store.db, "page", "forwarder")).resolves.not.toBeNull();
     const pendingLink = pageBindingStatement(store.db, binding("page", "forwarded-message", "forwarder"));
@@ -109,13 +131,12 @@ describe("Page bindings use current message access", () => {
     await expect(getReadablePage(store.db, "dm-page", "reader")).resolves.toBeNull();
     store.sqlite.exec("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000) INSERT INTO community_message(id,channel_id,author_id,content,type,seq,created_at) SELECT 'noise-'||x,'public','bot','','default',x+1,'now' FROM n;");
     store.sqlite.exec("INSERT INTO community_attachment(id,uploader_id,r2_key,filename,content_type,size,created_at) SELECT 'noise-archive-'||seq,'bot',id,'page.zip','application/zip',128,'now' FROM community_message WHERE channel_id='public' AND seq>1;");
-    store.sqlite.exec("INSERT INTO community_page(id,artifact_id,archive_attachment_id,bot_id,type,title,created_at) SELECT 'noise-page-'||seq,'noise-art-'||seq,'noise-archive-'||seq,'bot','page','Noise','now' FROM community_message WHERE channel_id='public' AND seq>1;");
+    store.sqlite.exec("INSERT INTO community_page(id,artifact_id,archive_attachment_id,owner_user_id,bot_id,type,title,created_at) SELECT 'noise-page-'||seq,'noise-art-'||seq,'noise-archive-'||seq,'owner','bot','page','Noise','now' FROM community_message WHERE channel_id='public' AND seq>1;");
     reads = [];
     await getReadablePage(store.db, "dm-page", "reader");
-    await getReadablePageForArtifact(store.db, "art_dm-page", "reader");
     await getReadableResource(store.db, "dm-page", "reader");
     await listReadablePageChannels(store.db, "art_dm-page", "reader");
-    expect(reads).toHaveLength(4);
+    expect(reads).toHaveLength(3);
     for (const query of reads) {
       assertNoBusinessTableScans(store.sqlite, query);
       expect(queryPlan(store.sqlite, query).some(row => /SEARCH community_page USING INDEX/.test(row.detail))).toBe(true);
@@ -133,7 +154,7 @@ describe("Page bindings use current message access", () => {
       consumePageViewerTicket(store.db, ticket.hash, ticket.origin, now),
     ]);
     expect(consumed.filter(Boolean)).toHaveLength(1);
-    expect(consumed.find(Boolean)).toMatchObject({ userId: "reader", page: { id: "page" }, user: { id: "reader", name: "reader" } });
+    expect(consumed.find(Boolean)).toMatchObject({ kind: "user", userId: "reader", subject: "reader", name: "reader", page: { id: "page" } });
     await createPageViewerTicket(store.db, { ...ticket, hash: "expired" });
     await expect(consumePageViewerTicket(store.db, "expired", ticket.origin, ticket.expiresAt)).resolves.toBeNull();
     await createPageViewerTicket(store.db, { ...ticket, hash: "wrong-origin" });
@@ -143,43 +164,89 @@ describe("Page bindings use current message access", () => {
     await expect(consumePageViewerTicket(store.db, "removed-reader", ticket.origin, now)).resolves.toBeNull();
   });
 
-  it("lists only the creator's resources with total, bounded pagination and indexed message counts", async () => {
+  it("manages public share tokens with owner-only control, indexed lookup, and instant ticket revocation", async () => {
+    await resource();
+    const tokenA = "A".repeat(43);
+    const tokenB = "B".repeat(43);
+    await expect(setPagePublicShareToken(store.db, "page", "reader", tokenA)).resolves.toBeNull();
+    const enabled = await setPagePublicShareToken(store.db, "page", "owner", tokenA);
+    expect(enabled).toEqual({ id: "page", artifactId: "art_page", publicShareToken: tokenA });
+    const idempotent = await setPagePublicShareToken(store.db, "page", "owner", tokenB);
+    expect(idempotent?.publicShareToken).toBe(tokenA);
+    reads = [];
+    const byToken = await getPageByPublicShareToken(store.db, tokenA);
+    const byArtifact = await getPageByArtifactIdForPublicCheck(store.db, "art_page");
+    expect(byToken).toMatchObject({ id: "page", ownerUserId: "owner", publicShareToken: tokenA });
+    expect(byArtifact).toMatchObject({ id: "page", artifactId: "art_page", publicShareToken: tokenA });
+    for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
+    expect(queryPlan(store.sqlite, reads[0]!).some(row => /uq_community_page_public_share_token/.test(row.detail))).toBe(true);
+    expect(await matchesPublicShareSubject(tokenA, await publicShareSubject(tokenA))).toBe(true);
+    expect(await matchesPublicShareSubject(tokenA, await publicShareSubject(tokenB))).toBe(false);
+    expect(await matchesPublicShareSubject(null, await publicShareSubject(tokenA))).toBe(false);
+
+    const now = "2026-11-27T00:00:00.000Z";
+    const expiresAt = "2026-11-27T00:01:00.000Z";
+    const origin = "https://pages.example.invalid";
+    await createPageViewerTicket(store.db, { hash: "pub-1", kind: "public", publicTokenHash: await publicShareTokenHash(tokenA), pageId: "page", origin, now, expiresAt });
+    const ok = await consumePageViewerTicket(store.db, "pub-1", origin, now);
+    expect(ok).toMatchObject({ kind: "public", subject: await publicShareSubject(tokenA), name: "Guest", page: { id: "page" } });
+
+    await createPageViewerTicket(store.db, { hash: "pub-2", kind: "public", publicTokenHash: await publicShareTokenHash(tokenA), pageId: "page", origin, now, expiresAt });
+    const disabled = await setPagePublicShareToken(store.db, "page", "owner", null);
+    expect(disabled).toEqual({ id: "page", artifactId: "art_page", publicShareToken: null });
+    await expect(getPageByPublicShareToken(store.db, tokenA)).resolves.toBeNull();
+    await expect(consumePageViewerTicket(store.db, "pub-2", origin, now)).resolves.toBeNull();
+
+    await setPagePublicShareToken(store.db, "page", "owner", tokenB);
+    await expect(getPageByPublicShareToken(store.db, tokenA)).resolves.toBeNull();
+    await expect(getPageByPublicShareToken(store.db, tokenB)).resolves.toMatchObject({ id: "page", publicShareToken: tokenB });
+    store.sqlite.prepare('UPDATE user SET "deletedAt"=? WHERE id=?').run("now", "owner");
+    await expect(getPageByPublicShareToken(store.db, tokenB)).resolves.toBeNull();
+  });
+
+  it("lists only the owner's resources with total, bounded pagination and indexed message counts", async () => {
     for (const id of ["page-a", "page-b", "page-c"]) await resource(id);
     await pageBindingStatement(store.db, binding("page-a")); await pageBindingStatement(store.db, binding("page-a", "private-message"));
-    store.sqlite.prepare('INSERT INTO user(id,name,email,"createdAt","updatedAt","isBot") VALUES (?,?,?,?,?,?)').run("other-bot", "Other", "other@invalid", "now", "now", 1);
+    store.sqlite.prepare('INSERT INTO user(id,name,email,"createdAt","updatedAt","isBot","ownerUserId") VALUES (?,?,?,?,?,?,?)').run("other-owner", "OtherOwner", "other-owner@invalid", "now", "now", 0, null);
+    store.sqlite.prepare('INSERT INTO user(id,name,email,"createdAt","updatedAt","isBot","ownerUserId") VALUES (?,?,?,?,?,?,?)').run("other-bot", "Other", "other@invalid", "now", "now", 1, "other-owner");
     store.sqlite.exec("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000) INSERT INTO community_attachment(id,uploader_id,r2_key,filename,content_type,size,created_at) SELECT 'other-archive-'||x,'other-bot','other-key-'||x,'page.zip','application/zip',128,'now' FROM n;");
-    store.sqlite.exec("INSERT INTO community_page(id,artifact_id,archive_attachment_id,bot_id,type,title,created_at) SELECT 'other-page-'||id,'other-art-'||id,id,'other-bot','page','Other','now' FROM community_attachment WHERE uploader_id='other-bot';");
+    store.sqlite.exec("INSERT INTO community_page(id,artifact_id,archive_attachment_id,owner_user_id,bot_id,type,title,created_at) SELECT 'other-page-'||id,'other-art-'||id,id,'other-owner','other-bot','page','Other','now' FROM community_attachment WHERE uploader_id='other-bot';");
     reads = [];
-    const first = await listOwnedPages(store.db, "bot", { limit: 2 });
-    expect(first.total).toBe(3); expect(first.pages.map(page => [page.id, page.messageCount])).toEqual([["page-c", 0], ["page-b", 0]]);
-    const last = await listOwnedPages(store.db, "bot", { limit: 2, cursor: first.nextCursor });
+    const first = await listOwnedPages(store.db, "owner", { limit: 2 });
+    expect(first.total).toBe(3); expect(first.pages.map(page => [page.id, page.messageCount, page.botId])).toEqual([["page-c", 0, "bot"], ["page-b", 0, "bot"]]);
+    const last = await listOwnedPages(store.db, "owner", { limit: 2, cursor: first.nextCursor });
     expect(last.pages.map(page => [page.id, page.messageCount])).toEqual([["page-a", 2]]); expect(last.nextCursor).toBeUndefined();
     await expect(listOwnedPages(store.db, "reader")).resolves.toMatchObject({ total: 0, pages: [] });
     for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
-    expect(queryPlan(store.sqlite, reads[1]!).some(row => /idx_community_page_bot_id/.test(row.detail))).toBe(true);
+    expect(queryPlan(store.sqlite, reads[1]!).some(row => /idx_community_page_owner_user_id/.test(row.detail))).toBe(true);
   });
 
-  it("deletes only a creator's resource and immediately revokes every linked viewer", async () => {
+  it("deletes only the owner's resource and immediately revokes every linked viewer", async () => {
     await resource(); await pageBindingStatement(store.db, binding()); await pageBindingStatement(store.db, binding("page", "private-message"));
     await expect(getOwnedPage(store.db, "page", "reader")).resolves.toBeNull();
     await expect(deleteOwnedPage(store.db, "page", "reader")).resolves.toBeNull();
-    await expect(getOwnedPage(store.db, "page", "bot")).resolves.toMatchObject({ id: "page" });
-    reads = []; await expect(deleteOwnedPage(store.db, "page", "bot")).resolves.toEqual({ id: "page" });
+    await expect(getOwnedPage(store.db, "page", "owner")).resolves.toMatchObject({ id: "page", ownerUserId: "owner" });
+    reads = []; await expect(deleteOwnedPage(store.db, "page", "owner")).resolves.toEqual({ id: "page" });
     for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
     expect(store.sqlite.prepare("SELECT count(*) AS n FROM community_message_page").get()).toEqual({ n: 0 });
     await expect(getReadablePage(store.db, "page", "reader", "public-message")).resolves.toBeNull();
     await expect(getReadableResource(store.db, "art_page", "reader", "artifactId")).resolves.toBeNull();
-    await expect(deleteOwnedPage(store.db, "page", "bot")).resolves.toBeNull();
+    await expect(deleteOwnedPage(store.db, "page", "owner")).resolves.toBeNull();
   });
 
-  it("protects a linked archive and preserves account deletion and existing attachment retention", async () => {
+  it("retains owner's Page with bot_id=NULL when creator bot is deleted, and cascades only when owner is deleted", async () => {
     await resource(); await pageBindingStatement(store.db, binding());
     expect(() => store.sqlite.prepare("DELETE FROM community_attachment WHERE uploader_id='bot'").run()).toThrow(/FOREIGN KEY/);
     store.sqlite.prepare("DELETE FROM user WHERE id='bot'").run();
-    expect(store.sqlite.prepare("SELECT count(*) AS n FROM community_page").get()).toEqual({ n: 0 });
-    expect(store.sqlite.prepare("SELECT count(*) AS n FROM community_message_page").get()).toEqual({ n: 0 });
+    const afterBotDelete = store.sqlite.prepare("SELECT id, owner_user_id, bot_id FROM community_page WHERE id='page'").get() as { id: string; owner_user_id: string; bot_id: string | null };
+    expect(afterBotDelete).toEqual({ id: "page", owner_user_id: "owner", bot_id: null });
     expect(store.sqlite.prepare("SELECT count(*) AS n FROM community_attachment").get()).toEqual({ n: 1 });
     await expect(getOwnedAttachmentById(store.db, (store.sqlite.prepare("SELECT id FROM community_attachment").get() as { id: string }).id, "bot")).resolves.toBeNull();
+    store.sqlite.prepare("DELETE FROM community_server WHERE id='server'").run();
+    store.sqlite.prepare("DELETE FROM user WHERE id='sibling-bot'").run();
+    store.sqlite.prepare("DELETE FROM user WHERE id='owner'").run();
+    expect(store.sqlite.prepare("SELECT count(*) AS n FROM community_page").get()).toEqual({ n: 0 });
+    expect(store.sqlite.prepare("SELECT count(*) AS n FROM community_message_page").get()).toEqual({ n: 0 });
   });
 
   it("reads owned Page archives only for their active uploader", async () => {
@@ -198,22 +265,28 @@ describe("Page bindings use current message access", () => {
     await expect(getOwnedAttachmentById(store.db, uploaded.id, "bot")).resolves.toBeNull();
   });
 
-  it("fetches page access context with channel types using indexed lookups", async () => {
+  it("fetches page access context with household membership and channel types using indexed lookups", async () => {
     await resource("ctx-page");
     await pageBindingStatement(store.db, binding("ctx-page", "public-message"));
     await pageBindingStatement(store.db, binding("ctx-page", "dm-message"));
     reads = [];
-    const ctx = await getPageAccessContext(store.db, "art_ctx-page", "reader");
-    expect(ctx.page).toMatchObject({ id: "ctx-page", botId: "bot" });
-    expect(ctx.channels).toEqual(expect.arrayContaining([
+    const readerCtx = await getPageAccessContext(store.db, "art_ctx-page", "reader");
+    expect(readerCtx.page).toMatchObject({ id: "ctx-page", ownerUserId: "owner", botId: "bot" });
+    expect(readerCtx.isHouseholdMember).toBe(false);
+    expect(readerCtx.channels).toEqual(expect.arrayContaining([
       { channelId: "public", channelType: "text" },
       { channelId: "dm", channelType: "dm" },
     ]));
+    const ownerCtx = await getPageAccessContext(store.db, "art_ctx-page", "owner");
+    expect(ownerCtx.isHouseholdMember).toBe(true);
+    const siblingCtx = await getPageAccessContext(store.db, "art_ctx-page", "sibling-bot");
+    expect(siblingCtx.isHouseholdMember).toBe(true);
     for (const query of reads) {
       assertNoBusinessTableScans(store.sqlite, query);
     }
     const denied = await getPageAccessContext(store.db, "art_ctx-page", "outsider");
     expect(denied.page).toBeNull();
+    expect(denied.isHouseholdMember).toBe(false);
     expect(denied.channels).toEqual([]);
   });
 });

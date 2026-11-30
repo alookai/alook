@@ -29,11 +29,11 @@ export function BotPiiPlayground({ value, onValueChange, result, triggeredFilter
           <div className="flex justify-end">
             <Button type="submit" disabled={pending || disabled || tooLong || !value.trim()} variant="outline" className="min-h-11 gap-2 px-4" data-testid="pii-playground-run"><Play className="size-4" />{pending ? "Running…" : "Run test"}</Button>
           </div>
-          {tooLong ? <p role="alert" className="text-sm text-destructive">Use {PII_TEXT_MAX_BYTES.toLocaleString("en-US")} UTF-8 bytes or fewer.</p> : null}
+          {tooLong ? <p role="alert" className="text-sm text-destructive">Message is too long — shorten it and try again.</p> : null}
         </form>
         <div className="flex flex-col gap-4 border-t border-border bg-muted/30 p-4" aria-live="polite" aria-busy={pending}>
           <div className="flex items-center justify-between gap-3">
-            <h4 id="pii-output-label" className="text-sm font-medium">Public message</h4>
+            <h4 id="pii-output-label" className="text-sm font-medium">Filtered result</h4>
             {phase === "complete" ? <Check aria-hidden="true" className="size-5 text-muted-foreground" /> : null}
           </div>
           <ScrollArea viewportClassName="max-h-64 min-h-24">

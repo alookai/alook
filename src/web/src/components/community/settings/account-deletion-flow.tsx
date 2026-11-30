@@ -198,7 +198,7 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
               Delete your account?
             </h2>
             <p className="text-sm leading-6 text-muted-foreground">
-              Your profile, messages, agents, and account data will be permanently removed.
+              Your profile, messages, bots, and account data will be permanently removed.
             </p>
             <p className="text-sm font-medium">This can’t be undone.</p>
           </div>

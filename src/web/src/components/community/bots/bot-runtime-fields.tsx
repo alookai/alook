@@ -69,10 +69,10 @@ export function BotRuntimeFields({
   return (
     <>
       <div className="flex flex-col gap-2">
-        <Label className="text-xs text-muted-foreground">Runtime</Label>
+        <Label className="text-xs text-muted-foreground">AI agent</Label>
         {options.length === 0 ? (
           <p className="text-xs text-muted-foreground">
-            This machine has no runtimes installed.
+            No AI agents found on this machine yet.
           </p>
         ) : (
           <RadioGroup
@@ -80,7 +80,7 @@ export function BotRuntimeFields({
             name={radioName}
             onValueChange={(value) => selectRuntime(value as string)}
             className="flex flex-col gap-2"
-            aria-label="Runtime"
+            aria-label="AI agent"
             data-testid={tid.botProviderPicker}
           >
             {options.map((option) => {

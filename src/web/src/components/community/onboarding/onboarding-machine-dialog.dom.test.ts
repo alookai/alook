@@ -121,7 +121,7 @@ describe("OnboardingMachineDialog", () => {
     const support = view.getByTestId(tid.onboardingJoinSupport)
     expect(support).toHaveAccessibleName("Need Help")
     expect(view.getByTestId(tid.onboardingRuntimeUnavailable)).toHaveTextContent(
-      availableRuntimes.find((runtime) => runtime.id === "codex")?.lastError || "We couldn’t find this tool on your computer yet.",
+      availableRuntimes.find((runtime) => runtime.id === "codex")?.lastError || "We couldn’t find this AI agent on your computer yet.",
     )
     expect(mockedSteps).not.toHaveBeenCalled()
     expect(mocks.apiFetch).not.toHaveBeenCalled()
@@ -307,7 +307,7 @@ describe("OnboardingMachineDialog", () => {
     expect(view.getByRole("alert", { hidden: true })).not.toHaveTextContent("Couldn’t prepare the command")
     expect(mocks.refetch).toHaveBeenCalledOnce()
 
-    fireEvent.click(view.getByRole("button", { name: "Choose another tool", hidden: true }))
+    fireEvent.click(view.getByRole("button", { name: "Choose another AI agent", hidden: true }))
     fireEvent.click(view.getByRole("button", { name: "Manage machines", hidden: true }))
     expect(onChooseAnotherHarness).toHaveBeenCalledOnce()
     expect(onManageMachines).toHaveBeenCalledOnce()

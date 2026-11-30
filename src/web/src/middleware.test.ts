@@ -211,4 +211,54 @@ describe("middleware", () => {
       expect(res.headers.get("location")).toBeNull();
     });
   });
+
+  describe("alook.page public share host routing", () => {
+    const validToken = "A".repeat(43);
+
+    it("rewrites /<43-char-token> on alook.page to /p/<token>", async () => {
+      const res = await middleware(makeReq(`https://alook.page/${validToken}`, { "x-forwarded-proto": "https" }));
+      expect(res.headers.get("x-middleware-rewrite")).toBe(`https://alook.page/p/${validToken}`);
+      expect(res.headers.get("location")).toBeNull();
+      expect(mockGetSession).not.toHaveBeenCalled();
+    });
+
+    it("keeps /p/<43-char-token> and /api/public/pages/* working on alook.page", async () => {
+      const compat = await middleware(makeReq(`https://alook.page/p/${validToken}`, { "x-forwarded-proto": "https" }));
+      expect(compat.headers.get("x-middleware-next")).toBe("1");
+      expect(compat.headers.get("location")).toBeNull();
+
+      const api = await middleware(makeReq(`https://alook.page/api/public/pages/${validToken}/viewer-token`, { "x-forwarded-proto": "https" }));
+      expect(api.headers.get("x-middleware-next")).toBe("1");
+      expect(api.headers.get("location")).toBeNull();
+    });
+
+    it("serves Disallow-all robots.txt on alook.page", async () => {
+      const res = await middleware(makeReq("https://alook.page/robots.txt", { "x-forwarded-proto": "https" }));
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe("User-agent: *\nDisallow: /\n");
+    });
+
+    it("returns 404 for non-public API paths on alook.page", async () => {
+      for (const path of ["/api/auth/get-session", "/api/community/pages/p1/share", "/api/health"]) {
+        const res = await middleware(makeReq(`https://alook.page${path}`, { "x-forwarded-proto": "https" }));
+        expect(res.status).toBe(404);
+      }
+      expect(mockGetSession).not.toHaveBeenCalled();
+    });
+
+    it("302-redirects root and non-public routes on alook.page to https://alook.ai/", async () => {
+      for (const path of ["/", "/sign-in", "/c/me", "/pricing", "/sitemap.xml", "/too-short"]) {
+        const res = await middleware(makeReq(`https://alook.page${path}`, { "x-forwarded-proto": "https" }));
+        expect(res.status).toBe(302);
+        expect(res.headers.get("location")).toBe("https://alook.ai/");
+      }
+      expect(mockGetSession).not.toHaveBeenCalled();
+    });
+
+    it("301-upgrades http://alook.page/<token> to https before rewriting", async () => {
+      const res = await middleware(makeReq(`http://alook.page/${validToken}`, { "x-forwarded-proto": "http" }));
+      expect(res.status).toBe(301);
+      expect(res.headers.get("location")).toBe(`https://alook.page/${validToken}`);
+    });
+  });
 });
