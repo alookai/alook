@@ -748,7 +748,7 @@ describe("canonical execution plan", () => {
 
 describe("coverage name-status contract", () => {
   it("excludes E2E support files according to Web's Vitest project boundary", () => {
-    const webConfig = readFileSync("src/web/vitest.config.ts", "utf8")
+    const webConfig = readFileSync("src/web/vitest.config.mts", "utf8")
     expect(webConfig).toContain('"src/test/e2e/**"')
     expect(webConfig).toContain('"src/test/e2e-ui/**"')
     const fixtures = [
@@ -791,10 +791,10 @@ describe("coverage name-status contract", () => {
       "src/app/scripts/app-packed-artifact.mjs",
       "src/app/scripts/bundle-daemon.mjs",
       "src/shared/src/index.ts",
-      "src/web/auth/vitest.config.ts",
-      "src/web/vitest.config.ts",
+      "src/web/auth/vitest.config.mts",
+      "src/web/vitest.config.mts",
       "src/web/vitest.runtime.config.mts",
-      "src/web/vitest.workspace.config.ts",
+      "src/web/vitest.workspace.config.mts",
       "src/web/src/components/community/bots/bot-list-types.ts",
     ]) {
       expect(coveragePlan(path).coverage.required_changed_files).toEqual([])

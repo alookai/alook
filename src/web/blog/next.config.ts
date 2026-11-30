@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 
-const { blogMdxOptions } = createRequire(path.resolve(__dirname, "next.config.ts"))("./mdx-options.ts") as typeof import("./mdx-options");
+const { blogMdxOptions } = createRequire(path.resolve(__dirname, "next.config.ts"))("./mdx-options.mts") as typeof import("./mdx-options.mjs");
 
 const blogRedirectRules = JSON.parse(
 	readFileSync(path.resolve(__dirname, "src/lib/blog/redirects.json"), "utf8"),

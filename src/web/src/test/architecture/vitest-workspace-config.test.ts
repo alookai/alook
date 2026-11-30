@@ -72,16 +72,16 @@ describe("service test project ownership", () => {
       }
       const projects: string[] = []
       for (const dir of ["src/web", "src/web/auth", "src/daemon"]) {
-        const name = dir + "/vitest.cold-fixture.config.ts"
+        const name = dir + "/vitest.cold-fixture.config.mts"
         const include = files.filter(file => file.startsWith(dir + "/") && (dir !== "src/web" || file.startsWith("src/web/src/")))
           .map(file => path.relative(dir, file).replaceAll("\\", "/"))
-        writeFileSync(path.join(fixture, name), 'import source from "./vitest.config"\nexport default {...source,cacheDir:'
+        writeFileSync(path.join(fixture, name), 'import source from "./vitest.config.mts"\nexport default {...source,cacheDir:'
           + JSON.stringify(path.join(scratch, "vite-cache", dir)) + ',test:{...source.test,include:' + JSON.stringify(include)
           + ',fsModuleCachePath:' + JSON.stringify(path.join(scratch, "native-cache")) + '}}\n')
         projects.push(name)
       }
-      copyFileSync(path.join(fixture, "vitest.config.ts"), path.join(fixture, "vitest.source-fixture.config.ts"))
-      writeFileSync(path.join(fixture, "vitest.config.ts"), 'import source from "./vitest.source-fixture.config"\nexport default {...source,test:{...source.test,projects:'
+      copyFileSync(path.join(fixture, "vitest.config.mts"), path.join(fixture, "vitest.source-fixture.config.mts"))
+      writeFileSync(path.join(fixture, "vitest.config.mts"), 'import source from "./vitest.source-fixture.config.mts"\nexport default {...source,test:{...source.test,projects:'
         + JSON.stringify(projects) + ',fsModuleCachePath:' + JSON.stringify(path.join(scratch, "native-cache")) + '}}\n')
       for (const file of files) expect(readFileSync(path.join(fixture, file)).equals(readFileSync(path.join(root, file)))).toBe(true)
       execFileSync(process.execPath, ["--input-type=module", "-e", source, planFile], { cwd: fixture, env, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 })

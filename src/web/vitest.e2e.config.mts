@@ -1,11 +1,11 @@
 import path from "path"
 import { defineConfig, mergeConfig } from "vitest/config"
-import shared from "../../vitest.shared"
+import shared from "../../vitest.shared.mts"
 
 export default mergeConfig(shared, defineConfig({
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "src"),
+      "@": path.resolve(import.meta.dirname, "src"),
     },
   },
   test: {

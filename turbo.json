@@ -28,8 +28,8 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/vitest.shared.ts",
-        "$TURBO_ROOT$/vitest.config.ts"
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts"
       ],
       "outputs": []
     },
@@ -39,8 +39,8 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/vitest.shared.ts",
-        "$TURBO_ROOT$/vitest.config.ts"
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts"
       ],
       "outputs": [],
       "cache": false
@@ -94,8 +94,8 @@
         "wrangler*.toml",
         "readme-capture/**",
         "app-store-capture/**",
-        "$TURBO_ROOT$/vitest.shared.ts",
-        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts",
         "cloudflare-env.d.ts",
         "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
@@ -135,8 +135,8 @@
         "wrangler*.toml",
         "readme-capture/**",
         "app-store-capture/**",
-        "$TURBO_ROOT$/vitest.shared.ts",
-        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts",
         "cloudflare-env.d.ts",
         "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
@@ -175,8 +175,8 @@
         "wrangler*.toml",
         "readme-capture/**",
         "app-store-capture/**",
-        "$TURBO_ROOT$/vitest.shared.ts",
-        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts",
         "$TURBO_ROOT$/assets/**",
         "$TURBO_ROOT$/README.md",
         "$TURBO_ROOT$/src/desktop/src-tauri/{tauri.conf.json,Cargo.toml}",
@@ -219,8 +219,8 @@
         "src/stores/**",
         "src/lib/**",
         "src/test/{react-dom*,test-harness*,testids*}",
-        "$TURBO_ROOT$/vitest.shared.ts",
-        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts",
         "cloudflare-env.d.ts",
         "src/components/**",
         "!src/components/auth/**",
@@ -265,8 +265,8 @@
         "src/stores/**",
         "src/lib/**",
         "src/test/{react-dom*,test-harness*,testids*}",
-        "$TURBO_ROOT$/vitest.shared.ts",
-        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts",
         "cloudflare-env.d.ts",
         "src/components/**",
         "!src/components/auth/**",
@@ -311,8 +311,8 @@
         "src/stores/**",
         "src/lib/**",
         "src/test/{react-dom*,test-harness*,testids*}",
-        "$TURBO_ROOT$/vitest.shared.ts",
-        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts",
         "cloudflare-env.d.ts",
         "src/components/**",
         "!src/components/auth/**",
@@ -346,8 +346,8 @@
         "vitest*.{ts,mts}",
         "auth/**",
         "src/lib/avatar/**",
-        "$TURBO_ROOT$/vitest.shared.ts",
-        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts",
         "cloudflare-env.d.ts",
         "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
@@ -374,8 +374,8 @@
         "vitest*.{ts,mts}",
         "auth/**",
         "src/lib/avatar/**",
-        "$TURBO_ROOT$/vitest.shared.ts",
-        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts",
         "cloudflare-env.d.ts",
         "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
@@ -402,8 +402,8 @@
         "vitest*.{ts,mts}",
         "auth/**",
         "src/lib/avatar/**",
-        "$TURBO_ROOT$/vitest.shared.ts",
-        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts",
         "public/alook.svg",
         "cloudflare-env.d.ts",
         "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
@@ -444,8 +444,8 @@
         "wrangler*.toml",
         "readme-capture/**",
         "app-store-capture/**",
-        "$TURBO_ROOT$/vitest.shared.ts",
-        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts",
         "cloudflare-env.d.ts",
         "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
@@ -474,8 +474,8 @@
         "vitest*.{ts,mts}",
         "auth/**",
         "src/lib/avatar/**",
-        "$TURBO_ROOT$/vitest.shared.ts",
-        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts",
         "cloudflare-env.d.ts",
         "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
@@ -694,8 +694,8 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/vitest.shared.ts",
-        "$TURBO_ROOT$/vitest.config.ts"
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts"
       ],
       "outputs": []
     },
@@ -706,8 +706,8 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/vitest.shared.ts",
-        "$TURBO_ROOT$/vitest.config.ts"
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts"
       ],
       "outputs": []
     },
@@ -733,8 +733,8 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/vitest.shared.ts",
-        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts",
         "$TURBO_ROOT$/src/web/migrations/**"
       ],
       "outputs": [],
@@ -746,8 +746,8 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/vitest.shared.ts",
-        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts",
         "$TURBO_ROOT$/src/web/migrations/**"
       ],
       "outputs": [],
@@ -759,8 +759,8 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/vitest.shared.ts",
-        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts",
         "$TURBO_ROOT$/src/web/migrations/**"
       ],
       "outputs": [],
@@ -773,8 +773,8 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/vitest.shared.ts",
-        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts",
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/.github/workflows/**",
         "cloudflare-env.d.ts",
@@ -801,8 +801,8 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/vitest.shared.ts",
-        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts",
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/.github/workflows/**",
         "$TURBO_ROOT$/assets/**",
@@ -875,8 +875,8 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/vitest.shared.ts",
-        "$TURBO_ROOT$/vitest.config.ts",
+        "$TURBO_ROOT$/vitest.shared.mts",
+        "$TURBO_ROOT$/vitest.config.mts",
         "$TURBO_ROOT$/src/web/package.json",
         "$TURBO_ROOT$/src/web/src/lib/**"
       ],

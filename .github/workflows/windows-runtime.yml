@@ -12,7 +12,7 @@ on:
       - pnpm-workspace.yaml
       - turbo.json
       - tsconfig.json
-      - vitest.config.ts
+      - vitest.config.mts
       - scripts/ci/**
       - .github/workflows/windows-runtime.yml
   workflow_dispatch:

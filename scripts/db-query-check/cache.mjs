@@ -9,14 +9,14 @@ export const CACHE_SCHEMA_VERSION = 'v1'
 const EXTRA_CHECKER_FILES = [
   'scripts/ci/changed-scopes.mjs',
   'scripts/workspace-packages.mjs',
-  'vitest.shared.ts',
-  'src/shared/vitest.config.ts',
-  'src/web/vitest.shared.ts',
-  'src/web/vitest.config.ts',
-  'src/web/auth/vitest.config.ts',
-  'src/ws-do/vitest.config.ts',
-  'src/email-worker/vitest.config.ts',
-  'src/queue-worker/vitest.config.ts',
+  'vitest.shared.mts',
+  'src/shared/vitest.config.mts',
+  'src/web/vitest.shared.mts',
+  'src/web/vitest.config.mts',
+  'src/web/auth/vitest.config.mts',
+  'src/ws-do/vitest.config.mts',
+  'src/email-worker/vitest.config.mts',
+  'src/queue-worker/vitest.config.mts',
 ]
 
 function walkMatchingFiles(root, relativeDirectory, filter) {
