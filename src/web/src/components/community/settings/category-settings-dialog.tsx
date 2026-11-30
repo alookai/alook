@@ -20,6 +20,7 @@ export function CategorySettingsDialog({ name, isPrivate, onClose, onSave }: {
 }) {
   const [nameDraft, setNameDraft] = useAtom(useCreateAtom(name))
   const trimmedName = nameDraft.trim()
+  const dirty = nameDraft !== name
   const save = () => {
     if (!trimmedName) return
     onSave(trimmedName)
@@ -27,14 +28,15 @@ export function CategorySettingsDialog({ name, isPrivate, onClose, onSave }: {
   }
   return (
     <CreateDialogShell
+      dirty={dirty}
       onClose={onClose}
       title="Category settings"
-      footer={
+      footer={(requestClose) => (
         <>
-          <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
+          <Button variant="ghost" size="sm" onClick={requestClose}>Cancel</Button>
           <Button size="sm" onClick={save} disabled={!trimmedName}>Save</Button>
         </>
-      }
+      )}
     >
       <div className="space-y-6 px-5 pb-5 pt-2">
         {/* Category name = hero: large inline title input. */}

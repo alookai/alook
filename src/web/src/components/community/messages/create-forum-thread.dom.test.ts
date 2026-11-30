@@ -155,4 +155,43 @@ describe("CreateForumThread — copy + structure", () => {
       expect(post.attachments).toEqual([expect.objectContaining({ hasThumbnail: true })])
     }
   })
+
+  it("closes immediately when empty and prompts before discarding unsaved forum post drafts", () => {
+    const onCancel = vi.fn()
+    const renderer = renderDom(createElement(
+      CommunityTestProvider,
+      { client: owner.client, registry: owner.registry, retainOwner: true },
+      createElement(CreateForumThread, {
+        forumChannelId: "cha_forum",
+        members: [],
+        onCancel,
+        onCreatePost: async () => {},
+      }),
+    ))
+
+    // Empty composer closes immediately on X and Escape.
+    fireEvent.click(renderer.getByRole("button", { name: "Cancel post" }))
+    expect(onCancel).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(renderer.getByRole("region", { name: "Create post" }), { key: "Escape" })
+    expect(onCancel).toHaveBeenCalledTimes(2)
+
+    // Typing a title triggers the discard confirmation on X and Escape.
+    const titleInput = renderer.getByPlaceholderText("New post")
+    fireEvent.change(titleInput, { target: { value: "Release notes" } })
+    fireEvent.click(renderer.getByRole("button", { name: "Cancel post" }))
+    expect(onCancel).toHaveBeenCalledTimes(2)
+    expect(renderer.getByText("Discard unsaved changes?")).toBeInTheDocument()
+
+    fireEvent.click(renderer.getByRole("button", { name: "Keep editing" }))
+    expect(titleInput).toHaveValue("Release notes")
+    expect(onCancel).toHaveBeenCalledTimes(2)
+
+    // Body-only dirty state also prompts on Escape, then closes on Discard.
+    fireEvent.change(titleInput, { target: { value: "" } })
+    act(() => (composerCapture.current?.onDirty as (dirty: boolean) => void)(true))
+    fireEvent.keyDown(renderer.getByRole("region", { name: "Create post" }), { key: "Escape" })
+    expect(renderer.getByText("Discard unsaved changes?")).toBeInTheDocument()
+    fireEvent.click(renderer.getByRole("button", { name: "Discard" }))
+    expect(onCancel).toHaveBeenCalledTimes(3)
+  })
 })

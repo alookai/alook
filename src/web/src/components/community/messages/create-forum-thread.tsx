@@ -8,7 +8,9 @@ import { useCommunityViewSource } from "@/hooks/community/use-community-view-sou
 import type { UploadFileArgs, UploadFileResult } from "@/lib/community/attachment-upload"
 import { PlusCircle, Upload, X } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
+import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { Kbd } from "@/components/ui/kbd"
+import { useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -98,10 +100,18 @@ export function CreateForumThread({
     onError: (error, input) => toastApiError(error, "Failed to create post", input.original),
   })
   const isSubmitting = command.isPending
+  const dirty = title.trim().length > 0 || bodyHasContent
+  const closeGuard = useUnsavedCloseGuard({
+    dirty,
+    disabled: isSubmitting,
+    onClose: () => {
+      source.retire()
+      onCancel()
+    },
+  })
   const onCancelGuarded = () => {
     if (client.getMutationCache().findAll({ mutationKey: key, status: "pending" }).length) return
-    source.retire()
-    onCancel()
+    closeGuard.requestClose()
   }
   const focusBody = () => bodyComposerRef.current?.focusEditor()
   const doSubmit = async (markdown: string, attachments: SendAttachment[] | undefined, mentionType: MentionType | undefined) => {
@@ -116,83 +126,92 @@ export function CreateForumThread({
   }
 
   return (
-    <div
-      role="region"
-      aria-label="Create post"
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && !e.defaultPrevented) {
-          e.stopPropagation()
-          onCancelGuarded()
-        }
-      }}
-      className="flex w-full min-w-0 shrink-0 flex-col border-b border-border px-4 py-3"
-    >
-      <div className="flex items-center gap-2 px-2">
-        <Input variant="frameless"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          onKeyDown={(event) => onEnterSubmit(focusBody, { onEscape: onCancelGuarded })(event)}
-          placeholder="New post"
-          autoFocus
-          maxLength={MAX_CHANNEL_NAME_LENGTH}
-          className="w-full min-w-0 bg-transparent text-2xl font-semibold outline-none placeholder:text-muted-foreground"
-        />
-        <Button variant="ghost" size="icon-sm"
-          type="button"
-          onClick={onCancelGuarded}
-          className="grid size-6 shrink-0 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-          aria-label="Cancel post"
-        >
-          <X className="size-5" />
-        </Button>
-      </div>
-      <Composer
-        sendContract="deferred"
-        ref={bodyComposerRef}
-        mode="forumThreadBody"
-        hideEmoji
-        hideAttach
-        channel=""
-        context="channel"
-        members={members}
-        mentionCandidates={mentionCandidates}
-        channelRefCandidates={[]}
-        placeholder="What do you want to discuss?"
-        onDeferredSubmit={handleBodySubmit}
-        onDirty={setBodyHasContent}
-      />
-      <div className="mt-2 flex items-center gap-3">
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={(
-              <Button variant="ghost" size="icon"
-                type="button"
-                className="grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
-                aria-label="Add"
-              />
-            )}
+    <>
+      <div
+        role="region"
+        aria-label="Create post"
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && !e.defaultPrevented) {
+            e.stopPropagation()
+            onCancelGuarded()
+          }
+        }}
+        className="flex w-full min-w-0 shrink-0 flex-col border-b border-border px-4 py-3"
+      >
+        <div className="flex items-center gap-2 px-2">
+          <Input variant="frameless"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            onKeyDown={(event) => onEnterSubmit(focusBody, { onEscape: onCancelGuarded })(event)}
+            placeholder="New post"
+            autoFocus
+            maxLength={MAX_CHANNEL_NAME_LENGTH}
+            className="w-full min-w-0 bg-transparent text-2xl font-semibold outline-none placeholder:text-muted-foreground"
+          />
+          <Button variant="ghost" size="icon-sm"
+            type="button"
+            onClick={onCancelGuarded}
+            className="grid size-6 shrink-0 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+            aria-label="Cancel post"
           >
-            <PlusCircle className="size-5" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent side="top" align="start" className="w-44">
-            <DropdownMenuItem onClick={() => bodyComposerRef.current?.openFilePicker()}>
-              <Upload className="size-4" /> Upload a File
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
-          <Kbd>⇧</Kbd>
-          <span>+</span>
-          <Kbd>⏎</Kbd>
-        </span>
-        <Button
-          size="sm"
-          onClick={() => bodyComposerRef.current?.submitNow()}
-          disabled={!canSubmit || isSubmitting}
-        >
-          {isSubmitting ? "Creating…" : "Create post"}
-        </Button>
+            <X className="size-5" />
+          </Button>
+        </div>
+        <Composer
+          sendContract="deferred"
+          ref={bodyComposerRef}
+          mode="forumThreadBody"
+          hideEmoji
+          hideAttach
+          channel=""
+          context="channel"
+          members={members}
+          mentionCandidates={mentionCandidates}
+          channelRefCandidates={[]}
+          placeholder="What do you want to discuss?"
+          onDeferredSubmit={handleBodySubmit}
+          onDirty={setBodyHasContent}
+        />
+        <div className="mt-2 flex items-center gap-3">
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={(
+                <Button variant="ghost" size="icon"
+                  type="button"
+                  className="grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
+                  aria-label="Add"
+                />
+              )}
+            >
+              <PlusCircle className="size-5" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent side="top" align="start" className="w-44">
+              <DropdownMenuItem onClick={() => bodyComposerRef.current?.openFilePicker()}>
+                <Upload className="size-4" /> Upload a File
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
+            <Kbd>⇧</Kbd>
+            <span>+</span>
+            <Kbd>⏎</Kbd>
+          </span>
+          <Button
+            size="sm"
+            onClick={() => bodyComposerRef.current?.submitNow()}
+            disabled={!canSubmit || isSubmitting}
+          >
+            {isSubmitting ? "Creating…" : "Create post"}
+          </Button>
+        </div>
       </div>
-    </div>
+      {dirty || closeGuard.confirmOpen ? (
+        <UnsavedChangesDialog
+          open={closeGuard.confirmOpen}
+          onKeepEditing={closeGuard.cancelDiscard}
+          onDiscard={closeGuard.confirmDiscard}
+        />
+      ) : null}
+    </>
   )
 }

@@ -148,6 +148,47 @@ describe("CommunitySheet contracts", () => {
     expect(onOpenChange).toHaveBeenNthCalledWith(3, false)
   })
 
+  it("guards dirty sheets across swipe, header close, and footer requestClose before discarding", () => {
+    const onOpenChange = vi.fn()
+    const cancel = vi.fn()
+    const { renderer } = renderSheet({
+      dirty: true,
+      onOpenChange,
+      footer: (requestClose) => React.createElement(
+        "button",
+        { "data-footer-close": true, onClick: requestClose },
+        "Cancel",
+      ),
+    })
+
+    // Swipe dismissal cancels and prompts.
+    act(() => {
+      ;(sheetProps.get("sheet-root")?.onOpenChange as (
+        open: boolean,
+        details?: { cancel?: () => void; reason?: string },
+      ) => void)(false, { cancel, reason: "swipe" })
+    })
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(renderer.getByText("Discard unsaved changes?")).toBeInTheDocument()
+
+    // Keep editing closes the confirmation without closing the sheet.
+    fireEvent.click(renderer.getByRole("button", { name: "Keep editing" }))
+    expect(onOpenChange).not.toHaveBeenCalled()
+
+    // Header X and footer Cancel also prompt rather than closing directly.
+    fireEvent.click(renderer.getByRole("button", { name: "Close" }))
+    expect(renderer.getByText("Discard unsaved changes?")).toBeInTheDocument()
+    fireEvent.click(renderer.getByRole("button", { name: "Keep editing" }))
+
+    fireEvent.click(renderer.container.querySelector('[data-footer-close="true"]')!)
+    expect(renderer.getByText("Discard unsaved changes?")).toBeInTheDocument()
+
+    // Confirming Discard closes the sheet.
+    fireEvent.click(renderer.getByRole("button", { name: "Discard" }))
+    expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false)
+  })
+
   it("adds a shrink-safe leading column without replacing the standard title primitives", () => {
     const leading = React.createElement("leading-avatar", { size: 32 })
     const { renderer } = renderSheet({

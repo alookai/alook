@@ -234,6 +234,28 @@ describe("useShellProfileController", () => {
     expect(hook.router.replace).not.toHaveBeenCalled()
   })
 
+  it("guards dirty UserSettings close requests including swipe cancel before discarding", async () => {
+    const hook = await renderController()
+    await act(async () => hook.current.openUserSettings())
+    expect(hook.current.editingProfile).toBe(true)
+
+    await act(async () => hook.current.userSettingsProps.onDirtyChange?.(true))
+    const cancel = vi.fn()
+    await act(async () => hook.current.onUserSettingsOpenChange(false, { cancel, reason: "swipe" }))
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(hook.current.editingProfile).toBe(true)
+    expect(hook.current.userSettingsDiscardDialog?.open).toBe(true)
+
+    await act(async () => hook.current.userSettingsDiscardDialog?.onKeepEditing())
+    expect(hook.current.editingProfile).toBe(true)
+    expect(hook.current.userSettingsDiscardDialog?.open).toBe(false)
+
+    await act(async () => hook.current.userSettingsProps.onClose())
+    expect(hook.current.userSettingsDiscardDialog?.open).toBe(true)
+    await act(async () => hook.current.userSettingsDiscardDialog?.onDiscard())
+    expect(hook.current.editingProfile).toBe(false)
+  })
+
   it("opens self synchronously only for the exact target id", async () => {
     const hook = await renderController()
     await act(async () => hook.current.openProfile("Self", { clientX: 2, clientY: 3 } as never, undefined, "self"))
