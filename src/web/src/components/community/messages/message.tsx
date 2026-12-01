@@ -207,11 +207,11 @@ function useMessageRowView({
       tabIndex={interactive && interactions.contextMenuEnabled ? -1 : undefined}
       data-message-context-menu={interactive && interactions.contextMenuEnabled ? "true" : undefined}
       className={[
-        "group relative -mx-2 -my-1 flex gap-2 rounded-md px-2 py-1 transition-colors duration-150 ease-out",
+        "group relative -mx-2 -my-1 flex gap-2 rounded-md px-2 py-1 transition-colors duration-100 ease-out",
         interactions.swipeReplyEnabled ? "z-10 touch-pan-y bg-background" : "",
         interactions.swipeVisual.active ? "transition-none" : "transition-transform duration-150 ease-out",
         selectable ? "cursor-pointer" : "",
-        selected || highlighted ? "bg-ring/8" : "hover:bg-foreground/[0.02]",
+        selected || highlighted ? "bg-primary-tint" : "hover:bg-surface-hover",
       ].join(" ")}
       style={interactions.swipeVisual.offset < 0
         ? { transform: `translate3d(${interactions.swipeVisual.offset}px, 0, 0)` }
@@ -254,7 +254,7 @@ function useMessageRowView({
         slots={{
           actions: <>
             {interactions.toolbarMounted && (
-              <div className={`absolute right-2 z-20 flex items-center gap-1 rounded-md bg-popover px-1 py-1 shadow-md transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none ${m.grouped ? "bottom-full" : m.replyTo ? "top-5" : "-top-2"} ${interactions.toolbarOpen ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-0.5 opacity-0 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100"}`}>
+              <div className={`absolute right-2 z-20 flex items-center gap-1 rounded-lg border border-border bg-popover px-1 py-1 shadow-md transition-[opacity,translate] duration-150 ease-out motion-reduce:transition-none ${m.grouped ? "bottom-full" : m.replyTo ? "top-5" : "-top-2"} ${interactions.toolbarOpen ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-0.5 opacity-0 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100"}`}>
                 {m.seq != null && m.seq > 0 && (
                   <span className="mr-0.5 select-none font-mono text-xs text-muted-foreground" aria-label={`Message ${m.seq}`}>
                     <span className="opacity-60">#</span>{m.seq}

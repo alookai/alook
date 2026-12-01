@@ -97,7 +97,7 @@ export function AdvancedSettings() {
         }}
       />
       <div className="flex min-h-full w-full flex-col">
-        <section className="space-y-2">
+        <section className="rounded-xl border border-border bg-card p-6 shadow-sm space-y-2">
           <h2 className="text-base font-medium tracking-tight">Clear local cache</h2>
           {clearError && <p role="alert" className="text-sm text-destructive">{clearError}</p>}
           <p className="flex items-baseline justify-between gap-4 text-sm">

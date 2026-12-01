@@ -40,7 +40,7 @@ describe("ToasterProvider", () => {
     expect(props.richColors).toBeUndefined()
     expect(props.closeButton).toBe(true)
     expect(props.theme).toBe("light")
-    expect(props.position).toBe("bottom-right")
+    expect(props.position).toBe("top-right")
     const icons = props.icons as Record<string, unknown>
     expect(Object.keys(icons).sort()).toEqual(["close", "error", "info", "loading", "success", "warning"])
   })

@@ -18,7 +18,7 @@ export function AgentAvatar({ name, avatarUrl, seed, size = 32, className, alt }
   // Prefer a stable id as the beam seed; fall back to the name when no id is
   // available (rename would then shift the face — a known tradeoff).
   const resolved = resolveAvatar(avatarUrl, seed || name || "?");
-  const avatarClassName = cn("shrink-0 rounded-lg", className);
+  const avatarClassName = cn("shrink-0 rounded-md", className);
   if (resolved.kind === "photo") {
     return (
       <span

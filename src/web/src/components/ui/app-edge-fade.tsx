@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils"
 
-export const appBackdropClassName = "isolate bg-black/10 supports-backdrop-filter:backdrop-blur-xs"
+export const appBackdropClassName = "isolate bg-slate-900/50 supports-backdrop-filter:backdrop-blur-xs"
 
 export function AppEdgeFade({ className, ...props }: React.ComponentProps<"div">) {
   return (

@@ -369,8 +369,8 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       expect(button).toHaveClass(
         "h-11",
         "justify-center",
-        "border-foreground/12",
-        "bg-transparent",
+        "border-border",
+        "bg-surface-base",
         "w-full",
       )
       expect(button.querySelector("svg")).toBeNull()

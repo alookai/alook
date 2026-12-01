@@ -69,7 +69,7 @@ const FriendRow = memo(function FriendRow({
       onKeyDownCapture={(event) => {
         if (isKeyboardContextMenu(event.nativeEvent)) selectTarget()
       }}
-      className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left transition-[background-color,transform] duration-150 hover:bg-accent active:scale-[0.99] motion-reduce:transition-none"
+      className="flex w-full items-center gap-3 rounded-lg border border-transparent px-3 py-2.5 text-left transition-[background-color,border-color,box-shadow,translate,scale] duration-200 ease-out hover:-translate-y-px hover:border-border hover:bg-surface-base hover:shadow-md active:scale-[0.99] motion-reduce:transition-none"
     >
       <Avatar label={friend.avatar} seed={friend.userId} size={32} presence={friend.status} dim={offline} />
       <div className="min-w-0 flex-1">
@@ -85,7 +85,7 @@ const FriendRow = memo(function FriendRow({
           <div className="truncate text-xs text-muted-foreground">{friend.statusEmoji} {friend.statusText}</div>
         )}
       </div>
-      <span className="grid size-8 place-items-center rounded-full bg-secondary text-muted-foreground"><MessagesSquare className="size-4" /></span>
+      <span className="grid size-8 place-items-center rounded-md bg-primary-tint text-primary"><MessagesSquare className="size-4" /></span>
     </button>
   )
 })
@@ -98,7 +98,7 @@ const BlockedFriendRow = memo(function BlockedFriendRow({
   onUnblock?: (id: string) => void
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-md px-2 py-2 hover:bg-accent">
+    <div className="flex items-center gap-3 rounded-lg border border-transparent px-3 py-2.5 transition-[background-color,border-color,box-shadow] duration-200 ease-out hover:border-border hover:bg-surface-base hover:shadow-sm">
       <Avatar label={user.avatar} seed={user.userId} size={32} dim />
       <div className="min-w-0 flex-1 truncate text-sm font-medium">{user.name}</div>
       <Button variant="secondary" size="sm" onClick={() => onUnblock?.(user.userId ?? user.id)}>Unblock</Button>
@@ -114,7 +114,7 @@ const OutgoingRequestRow = memo(function OutgoingRequestRow({
   onCancelRequest?: (req: { id: string }) => void
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-md px-2 py-2 hover:bg-accent">
+    <div className="flex items-center gap-3 rounded-lg border border-transparent px-3 py-2.5 transition-[background-color,border-color,box-shadow] duration-200 ease-out hover:border-border hover:bg-surface-base hover:shadow-sm">
       <Avatar label={request.avatar} seed={request.userId} size={32} />
       <div className="min-w-0 flex-1 truncate text-sm font-medium">{request.name}</div>
       {request.needsOwnerApproval ? (
@@ -536,7 +536,7 @@ export function FriendsPage({
                         >
                           <div
                             aria-busy={actionPending || undefined}
-                            className="rounded-md px-2 py-2 hover:bg-accent"
+                            className="rounded-lg border border-transparent px-3 py-2.5 transition-[background-color,border-color,box-shadow] duration-200 ease-out hover:border-border hover:bg-surface-base hover:shadow-sm"
                           >
                             <div className="flex items-center gap-3">
                               <button

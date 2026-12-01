@@ -306,7 +306,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
                 <>
                   <Badge
                     data-testid={tid.profileBotBadge}
-                    variant="secondary"
+                    variant="purple"
                     title={botRuntimeLabel ?? undefined}
                     className="h-5 max-w-full shrink gap-1 text-xs"
                   >
@@ -340,7 +340,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
                 </>
               )}
               {data.contextLabel && (
-                <Badge data-testid={tid.profileContextBadge} variant="secondary" className="h-5 gap-1 text-xs">
+                <Badge data-testid={tid.profileContextBadge} variant="amber" className="h-5 gap-1 text-xs">
                   <Shield className="size-3" /> {data.contextLabel}
                 </Badge>
               )}

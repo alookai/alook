@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils"
 const INPUT_VARIANTS = {
 
   default:
-    "h-9 rounded-md border border-input bg-surface-base px-3 py-2 text-base hover:border-(--input-border-hover) focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/15 disabled:bg-input/50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:bg-surface-sunken dark:disabled:bg-input/80 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40",
+    "h-10 rounded-md border border-input bg-surface-base px-3.5 py-2.5 text-base shadow-xs hover:border-(--input-border-hover) focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/15 disabled:bg-input/50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:bg-surface-sunken dark:disabled:bg-input/80 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40",
 
   frameless:
     "border-0 bg-transparent px-0 py-1 shadow-none placeholder:font-normal placeholder:text-muted-foreground/40 focus-visible:ring-0",

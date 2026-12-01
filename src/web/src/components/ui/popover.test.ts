@@ -26,6 +26,6 @@ describe("Popover primitive surface", () => {
     expect(source).toContain("sideOffset = 6")
     expect(source).toContain("align = \"start\"")
     expect(source).toContain('style={{ zIndex: 60 }}')
-    expect(source).toContain("w-72 origin-(--transform-origin) rounded-lg bg-popover")
+    expect(source).toContain("w-72 origin-(--transform-origin) rounded-lg border border-border bg-popover")
   })
 })

@@ -621,12 +621,12 @@ const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
     className: [
       "relative ml-4 flex w-[calc(100%-1rem)] min-w-0 items-center rounded-md px-2 text-left text-xs font-medium focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
       active
-        ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+        ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground shadow-[inset_3px_0_0_var(--sidebar-primary)]"
         : muted
-          ? "text-muted-foreground/50 hover:bg-foreground/4 hover:text-muted-foreground"
+          ? "text-muted-foreground/50 hover:bg-primary/6 hover:text-muted-foreground"
           : unread.emphasize
-            ? "text-foreground hover:bg-foreground/4"
-            : "text-muted-foreground hover:bg-foreground/4 hover:text-foreground",
+            ? "text-foreground hover:bg-primary/6"
+            : "text-muted-foreground hover:bg-primary/6 hover:text-foreground",
     ].join(" "),
   }
   const content = (<>

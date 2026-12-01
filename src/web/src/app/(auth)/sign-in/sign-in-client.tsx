@@ -658,8 +658,9 @@ export default function SignInPageClient({
       className="app-safe-auth-page relative flex min-h-svh flex-col sm:items-center sm:justify-center"
     >
       <GradientBackground />
-      <div className="flex min-h-0 w-full flex-1 flex-col sm:max-w-5xl sm:flex-none">
-        <Card className="min-h-0 flex-1 overflow-visible rounded-none bg-transparent p-0 shadow-none ring-0 sm:flex-none sm:overflow-hidden sm:rounded-xl sm:bg-card sm:ring-1 sm:ring-foreground/10">
+      <div aria-hidden className="pointer-events-none fixed inset-0 bg-[radial-gradient(1100px_520px_at_50%_-8%,var(--primary-tint-strong),transparent_62%)]" />
+      <div className="relative flex min-h-0 w-full flex-1 flex-col sm:max-w-5xl sm:flex-none">
+        <Card className="min-h-0 flex-1 overflow-visible rounded-none border-0 bg-transparent p-0 shadow-none ring-0 hover:shadow-none sm:flex-none sm:overflow-hidden sm:rounded-2xl sm:border sm:bg-card sm:shadow-xl sm:hover:shadow-xl">
           <CardContent className="flex min-h-0 flex-1 flex-col p-0 sm:grid sm:flex-none sm:grid-cols-[minmax(352px,0.88fr)_minmax(0,1.25fr)]">
             <SignInForm
               postLoginUrl={postLoginUrl}
@@ -670,7 +671,7 @@ export default function SignInPageClient({
               githubEnabled={githubEnabled}
               initialLastUsedMethod={initialLastUsedMethod}
             />
-            <div className="relative hidden min-h-124 overflow-hidden bg-muted sm:block">
+            <div className="relative hidden min-h-124 overflow-hidden bg-primary-tint sm:block">
               <ProductGallery />
             </div>
           </CardContent>

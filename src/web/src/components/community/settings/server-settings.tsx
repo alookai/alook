@@ -155,7 +155,7 @@ function SettingsOverview({ serverId, serverIcon, onUploadIcon, editor, captureS
   }
   return (
     <div className="w-full space-y-8">
-      <section className="space-y-8">
+      <section className="rounded-xl border border-border bg-card p-6 shadow-sm space-y-8">
         {/* Server icon and the shared change-icon action. */}
         <div className="flex flex-col items-center gap-2">
           <span className="block overflow-hidden rounded-2xl ring-1 ring-border/50">
@@ -197,7 +197,7 @@ function SettingsOverview({ serverId, serverIcon, onUploadIcon, editor, captureS
         </div>
       </section>
 
-      <section className="space-y-4">
+      <section className="rounded-xl border border-destructive/25 bg-danger-tint p-6 shadow-sm space-y-4">
         <h2 className="text-base font-medium tracking-tight text-destructive">Danger Zone</h2>
         {/* Unframed — the red heading + destructive button carry the signal;
             the extra border/box just added weight. */}
@@ -294,7 +294,7 @@ function SettingsMembers({ members, loading, known, failed, retrying, onRetry, l
                   <div className="text-xs text-muted-foreground">{capitalize(m.role)}</div>
                 </div>
                 {isServerOwner(m.role) ? (
-                  <Badge variant="secondary" className="gap-1"><Shield className="size-3.5" /> Owner</Badge>
+                  <Badge variant="purple" className="gap-1"><Shield className="size-3.5" /> Owner</Badge>
                 ) : (
                   <DropdownMenu>
                     <DropdownMenuTrigger

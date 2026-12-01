@@ -145,7 +145,7 @@ function CreatedCode({ result, onDone }: { result: AutomationAccessCodeCreateRes
   const [copyState, setCopyState] = useAtom(useCreateAtom<"idle" | "copied" | "error">("idle"))
   const [confirmDone, setConfirmDone] = useAtom(useCreateAtom(false))
   const source = useCommunityViewSource("automation-secret")
-  return <section className="space-y-8">
+  return <section className="rounded-xl border border-border bg-card p-6 shadow-sm space-y-8">
     <div className="space-y-2">
       <h2 className="text-base font-medium">Access code created</h2>
       <p className="text-sm leading-6 text-muted-foreground">Copy this code now. You cannot view it again after leaving this screen.</p>

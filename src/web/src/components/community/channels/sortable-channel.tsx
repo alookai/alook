@@ -114,12 +114,12 @@ export const SortableChannel = memo(function SortableChannel({
       "group relative flex h-8 w-full cursor-pointer touch-manipulation items-center gap-2 rounded-md px-2 text-sm select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
       canReorder ? "active:cursor-grabbing" : "",
       active
-        ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+        ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground shadow-[inset_3px_0_0_var(--sidebar-primary)]"
         : isMuted
-        ? "text-muted-foreground/50 hover:bg-foreground/4 hover:text-muted-foreground"
+        ? "text-muted-foreground/50 hover:bg-primary/6 hover:text-muted-foreground"
         : unread.emphasize
-          ? "text-foreground hover:bg-foreground/4"
-          : "text-muted-foreground hover:bg-foreground/4 hover:text-foreground",
+          ? "text-foreground hover:bg-primary/6"
+          : "text-muted-foreground hover:bg-primary/6 hover:text-foreground",
     ].join(" "),
   }
   const content = (

@@ -51,7 +51,7 @@ export function MachineCard({
     <MachineCardFrame>
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-1 items-start gap-3">
-          <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-secondary text-muted-foreground">
+          <div className="grid size-10 shrink-0 place-items-center rounded-md bg-primary-tint text-primary">
             <Monitor className="size-5" />
           </div>
           <div className="flex min-w-0 flex-1 flex-col gap-1">

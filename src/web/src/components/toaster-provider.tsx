@@ -20,7 +20,7 @@ export function ToasterProvider() {
     <Toaster
       theme={(resolvedTheme as "light" | "dark") ?? "system"}
       closeButton
-      position={isMobile ? "top-center" : "bottom-right"}
+      position={isMobile ? "top-center" : "top-right"}
       icons={{
         success: <CircleCheckIcon isAnimated={false} className="size-4" />,
         info: <InfoIcon isAnimated={false} className="size-4" />,
