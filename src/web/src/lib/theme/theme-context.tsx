@@ -142,9 +142,11 @@ export function ThemePackProvider({
     }
     wasForcedRef.current = modeForced
 
-    root.style.setProperty("--app-startup-background", activePack.startupBackground[effectiveMode])
+    const prevStartupBg = root.style.getPropertyValue("--app-startup-background")
+    const nextStartupBg = activePack.startupBackground[effectiveMode]
+    root.style.setProperty("--app-startup-background", nextStartupBg)
 
-    if (prevPackAttr !== activePackId || modeForced) {
+    if (prevPackAttr !== activePackId || modeForced || prevStartupBg !== nextStartupBg) {
       window.dispatchEvent(new CustomEvent(THEME_PACK_CHANGE_EVENT, { detail: { packId: activePackId, mode: effectiveMode } }))
     }
   }, [activePack, activePackId, effectiveMode, forcedPackId, hydrated])

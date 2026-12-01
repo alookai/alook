@@ -192,6 +192,7 @@ export function MessageShareDialog({ m, open, onClose }: {
     },
     onError: (error, intent) => {
       try { intent.original() } catch { return }
+      console.error("[share-image] export failed", intent.action, error)
       const message = shareImageErrorMessage(error, intent.action, mobileNative)
       if (message) toast.error(message)
     },

@@ -61,6 +61,9 @@ describe("share-image-export", () => {
       name: "ShareImageExportError",
       code: "outdated_client",
     })
+    expect(invoke).toHaveBeenCalledWith("desktop_clipboard_write_image", {
+      pngBase64: Buffer.from("png").toString("base64"),
+    })
     expect(shareImageErrorMessage(
       new ShareImageExportError("outdated_client", "old desktop"),
       "copy",

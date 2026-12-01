@@ -19,15 +19,14 @@ describe("mobile share image transport", () => {
     vi.restoreAllMocks()
   })
 
-  it("routes copy through the mobile command with raw binary IPC and attempt header", async () => {
+  it("routes copy through the mobile command with base64 JSON IPC and attempt header", async () => {
     vi.mocked(tauriInvoke).mockImplementation(async (command, args, options) => {
       const headers = options?.headers ?? {}
       const attemptId = headers["x-attempt-id"]
       expect(command).toBe("mobile_share_image_copy")
       expect(attemptId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
       expect(headers["x-filename"]).toBeUndefined()
-      expect(args).toBeInstanceOf(Uint8Array)
-      expect(args).toEqual(bytes(7))
+      expect(args).toEqual({ pngBase64: Buffer.from(bytes(7)).toString("base64") })
       return {
         attemptId,
         status: "copied",
@@ -52,8 +51,7 @@ describe("mobile share image transport", () => {
       const headers = options?.headers ?? {}
       expect(command).toBe("mobile_share_image_save")
       expect(headers["x-filename"]).toBe(encodeURIComponent("café card.png"))
-      expect(args).toBeInstanceOf(Uint8Array)
-      expect(args).toEqual(bytes(3))
+      expect(args).toEqual({ pngBase64: Buffer.from(bytes(3)).toString("base64") })
       return {
         attemptId: headers["x-attempt-id"],
         status: "saved",
@@ -149,6 +147,19 @@ describe("mobile share image transport", () => {
       copyMobileShareImage(new Blob([bytes(4)], { type: "image/png" })),
     ).rejects.toEqual(new MobileShareImageError(code, "Native image operation failed"))
     expect(tauriInvoke).toHaveBeenCalledOnce()
+  })
+
+  it("maps outdated binary IPC or missing command rejections to outdated_client", async () => {
+    vi.mocked(tauriInvoke).mockRejectedValue({
+      code: "invalid_png",
+      message: "Image payload must use binary IPC",
+    })
+
+    await expect(
+      saveMobileShareImage(new Blob([bytes(4)], { type: "image/png" }), "card.png"),
+    ).rejects.toEqual(
+      new MobileShareImageError("outdated_client", "Mobile app update required for image export"),
+    )
   })
 
   it("maps unknown bridge failures to unavailable", async () => {
