@@ -9,6 +9,7 @@ import {
   buildBotErrorEmbed,
   extractBotErrorFromEmbeds,
   formatBotErrorFallbackContent,
+  formatBotErrorFixPrompt,
 } from "./community-bot-error-card";
 import { messagePreviewText } from "./lib/message-preview";
 
@@ -107,5 +108,42 @@ describe("community-bot-error-card", () => {
   it("builds an encoded Bot Activity navigation href", () => {
     expect(botErrorActivityHref("bot_1")).toBe("/c/me/bots?audit=bot_1");
     expect(botErrorActivityHref("bot/a&b")).toBe("/c/me/bots?audit=bot%2Fa%26b");
+  });
+
+  it("formats a clean diagnostic fix prompt from scrubbed fields", () => {
+    const full = buildBotErrorEmbed({
+      botId: "bot_1",
+      eventId: "ev_1",
+      scope: "runtime",
+      code: "provider_overloaded",
+      message: "Upstream provider returned 529.",
+      model: "claude-sonnet-4-6",
+      occurredAt: "2026-09-09T06:24:12.000Z",
+    });
+    expect(formatBotErrorFixPrompt(full)).toBe([
+      "My Alook bot encountered an error. Please diagnose the root cause and help me fix it.",
+      "",
+      "Code: provider_overloaded",
+      "Scope: runtime",
+      "Model: claude-sonnet-4-6",
+      "Time: 2026-09-09T06:24:12.000Z",
+      "Message: Upstream provider returned 529.",
+    ].join("\n"));
+
+    const minimal = buildBotErrorEmbed({
+      botId: "bot_2",
+      eventId: null,
+      scope: null,
+      code: "abnormal_exit",
+      message: "",
+      model: null,
+      occurredAt: "2026-09-09T06:29:04.000Z",
+    });
+    expect(formatBotErrorFixPrompt(minimal)).toBe([
+      "My Alook bot encountered an error. Please diagnose the root cause and help me fix it.",
+      "",
+      "Code: abnormal_exit",
+      "Time: 2026-09-09T06:29:04.000Z",
+    ].join("\n"));
   });
 });

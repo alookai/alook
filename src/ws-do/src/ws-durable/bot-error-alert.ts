@@ -9,94 +9,35 @@ import {
 import type { WsDurableContext } from "./internal"
 import { notifyUserDO } from "./presence-typing"
 
-const BOT_ERROR_CODE_COOLDOWN_MS = 60_000
+const BOT_ERROR_CODE_WINDOW_MS = 60_000
+const BOT_ERROR_CODE_MAX = 1
 const BOT_ERROR_STORM_WINDOW_MS = 5 * 60_000
-const BOT_ERROR_STORM_MAX_PER_WINDOW = 5
-const BOT_ERROR_MAX_TRACKED_KEYS = 256
+const BOT_ERROR_STORM_MAX = 5
 
-export interface BotErrorAlertState {
-  readonly lastByBotCode: Map<string, number>
-  readonly recentByBot: Map<string, number[]>
-}
-
-export function createBotErrorAlertState(): BotErrorAlertState {
-  return {
-    lastByBotCode: new Map(),
-    recentByBot: new Map(),
+async function checkBotErrorRateLimit(
+  env: Env,
+  name: string,
+  key: string,
+  windowMs: number,
+  max: number,
+): Promise<boolean> {
+  const doId = env.RATE_LIMIT_DO.idFromName(`${name}:${key}`)
+  const stub = env.RATE_LIMIT_DO.get(doId)
+  const response = await stub.fetch(
+    new Request("http://internal/check", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ windowMs, max }),
+    }),
+  )
+  if (!response.ok) {
+    throw new Error(`rate limit check failed (${response.status})`)
   }
-}
-
-interface CooldownReservation {
-  readonly pairKey: string
-  readonly previousPairTs: number | undefined
-  readonly botId: string
-  readonly reservedTs: number
-}
-
-function pruneAlertState(state: BotErrorAlertState, nowMs: number): void {
-  if (state.lastByBotCode.size > BOT_ERROR_MAX_TRACKED_KEYS) {
-    for (const [key, ts] of state.lastByBotCode) {
-      if (nowMs - ts >= BOT_ERROR_CODE_COOLDOWN_MS) {
-        state.lastByBotCode.delete(key)
-      }
-    }
+  const result = (await response.json()) as { allowed?: unknown }
+  if (typeof result?.allowed !== "boolean") {
+    throw new Error("rate limit check returned invalid payload")
   }
-  if (state.recentByBot.size > BOT_ERROR_MAX_TRACKED_KEYS) {
-    for (const [botId, timestamps] of state.recentByBot) {
-      const kept = timestamps.filter((ts) => nowMs - ts < BOT_ERROR_STORM_WINDOW_MS)
-      if (kept.length === 0) {
-        state.recentByBot.delete(botId)
-      } else {
-        state.recentByBot.set(botId, kept)
-      }
-    }
-  }
-}
-
-function reserveBotErrorAlertSlot(
-  state: BotErrorAlertState,
-  botId: string,
-  code: string,
-  nowMs: number,
-): CooldownReservation | null {
-  pruneAlertState(state, nowMs)
-  const pairKey = `${botId}\u0000${code}`
-  const previousPairTs = state.lastByBotCode.get(pairKey)
-  if (previousPairTs !== undefined && nowMs - previousPairTs < BOT_ERROR_CODE_COOLDOWN_MS) {
-    return null
-  }
-  const existing = state.recentByBot.get(botId) ?? []
-  const recent = existing.filter((ts) => nowMs - ts < BOT_ERROR_STORM_WINDOW_MS)
-  if (recent.length >= BOT_ERROR_STORM_MAX_PER_WINDOW) {
-    state.recentByBot.set(botId, recent)
-    return null
-  }
-  state.lastByBotCode.set(pairKey, nowMs)
-  recent.push(nowMs)
-  state.recentByBot.set(botId, recent)
-  return { pairKey, previousPairTs, botId, reservedTs: nowMs }
-}
-
-function rollbackBotErrorAlertSlot(
-  state: BotErrorAlertState,
-  reservation: CooldownReservation,
-): void {
-  if (state.lastByBotCode.get(reservation.pairKey) === reservation.reservedTs) {
-    if (reservation.previousPairTs === undefined) {
-      state.lastByBotCode.delete(reservation.pairKey)
-    } else {
-      state.lastByBotCode.set(reservation.pairKey, reservation.previousPairTs)
-    }
-  }
-  const existing = state.recentByBot.get(reservation.botId)
-  if (!existing) return
-  const idx = existing.lastIndexOf(reservation.reservedTs)
-  if (idx !== -1) {
-    existing.splice(idx, 1)
-    if (existing.length === 0) {
-      state.recentByBot.delete(reservation.botId)
-    }
-  }
+  return result.allowed
 }
 
 interface DeliverBotErrorDmAlertInput {
@@ -111,26 +52,21 @@ interface DeliverBotErrorDmAlertInput {
   model: string | null
   occurredAt: string
   notifyUser?: (userId: string, payload: unknown) => Promise<void>
-  nowMs?: number
 }
 
 /**
  * Emits a bot_error alert card into the owner <-> bot DM, authored by the bot.
- * Passes `skipAuthorWatermark: true` so unread owner DMs sent before the bot
- * failed are preserved; bot inbox/alignment queries already exclude
- * self-authored rows (`ne(authorId, botUserId)`), and WS fan-out targets only
- * `ownerUserId` so the bot never wakes on or pulls its own error cards.
- * Cooldown slots are reserved synchronously before awaiting D1 and rolled back
- * if persistence fails. All errors are caught and logged so audit writes and
- * acks are never disrupted.
+ * Enforces durable per-(botId, code) 60s and per-botId 5m storm throttling via
+ * `RATE_LIMIT_DO`, passes `skipAuthorWatermark: true` so unread owner DMs sent
+ * before the bot failed are preserved, and fans out WS events strictly to
+ * `ownerUserId` so the bot never wakes on or pulls its own error cards. All
+ * errors are caught and logged so audit writes and acks are never disrupted.
  */
 export async function deliverBotErrorDmAlert(
   context: WsDurableContext,
   db: Database,
   input: DeliverBotErrorDmAlertInput,
 ): Promise<boolean> {
-  let reservation: CooldownReservation | null = null
-  let committed = false
   try {
     if (!input.ownerUserId || !input.botId || input.ownerUserId === input.botId) {
       return false
@@ -144,11 +80,24 @@ export async function deliverBotErrorDmAlert(
       model: input.model,
       occurredAt: input.occurredAt,
     })
-    const nowMs = input.nowMs ?? Date.now()
-    reservation = reserveBotErrorAlertSlot(context.botErrorAlertState, input.botId, embed.code, nowMs)
-    if (!reservation) {
-      return false
-    }
+
+    const codeAllowed = await checkBotErrorRateLimit(
+      context.env,
+      "bot-error-alert-code",
+      `${input.botId}:${embed.code}`,
+      BOT_ERROR_CODE_WINDOW_MS,
+      BOT_ERROR_CODE_MAX,
+    )
+    if (!codeAllowed) return false
+
+    const stormAllowed = await checkBotErrorRateLimit(
+      context.env,
+      "bot-error-alert-storm",
+      input.botId,
+      BOT_ERROR_STORM_WINDOW_MS,
+      BOT_ERROR_STORM_MAX,
+    )
+    if (!stormAllowed) return false
 
     const fallbackContent = formatBotErrorFallbackContent(embed)
     const dm = await withD1Retry(
@@ -169,11 +118,7 @@ export async function deliverBotErrorDmAlert(
       }),
       { route: "ws-do:bot-error-dm-message" },
     )
-    if (!created) {
-      rollbackBotErrorAlertSlot(context.botErrorAlertState, reservation)
-      return false
-    }
-    committed = true
+    if (!created) return false
 
     const fetchedProfiles = await withD1Retry(
       () => queries.communityUserProfile.getResourceProfiles(db, [input.botId]),
@@ -221,9 +166,6 @@ export async function deliverBotErrorDmAlert(
 
     return true
   } catch (err) {
-    if (!committed && reservation) {
-      rollbackBotErrorAlertSlot(context.botErrorAlertState, reservation)
-    }
     context.log.warn("bot_error_dm_alert_failed", {
       botId: input.botId,
       ownerUserId: input.ownerUserId,

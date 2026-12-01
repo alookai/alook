@@ -47,6 +47,7 @@ import {
   mockLogWarn,
   mockMarkMachineOffline,
   mockMarkMachineOnlineIfOffline,
+  mockRateLimitFetch,
   mockReconcileBotActivityFromRunningAgents,
   mockResolveScopeMemberUserIds,
   mockStubFetch,
@@ -1694,7 +1695,7 @@ describe("WebSocketDurableObject", () => {
       }))
     })
 
-    it("applies per-(botId, code) 60s cooldown and per-botId 5-per-5m storm cap", async () => {
+    it("enforces per-(botId, code) 60s and per-botId 5m caps via RATE_LIMIT_DO", async () => {
       vi.useFakeTimers()
       vi.setSystemTime(new Date("2026-09-09T06:00:00.000Z"))
       const { durable, ws } = setup()
@@ -1718,9 +1719,17 @@ describe("WebSocketDurableObject", () => {
           }),
         )
 
-      // 1st code_a emits; immediate duplicate code_a is suppressed by 60s cooldown.
+      // 1st code_a checks per-(botId, code) then per-botId storm bucket and emits.
       await sendError("code_a")
+      expect(mockRateLimitFetch).toHaveBeenCalledTimes(2)
+      expect(mockRateLimitFetch.mock.calls[0]![0]).toBe("bot-error-alert-code:bot_1:code_a")
+      expect(await mockRateLimitFetch.mock.calls[0]![1].clone().json()).toEqual({ windowMs: 60_000, max: 1 })
+      expect(mockRateLimitFetch.mock.calls[1]![0]).toBe("bot-error-alert-storm:bot_1")
+      expect(await mockRateLimitFetch.mock.calls[1]![1].clone().json()).toEqual({ windowMs: 300_000, max: 5 })
+
+      // Duplicate code_a within 60s is denied at the code bucket without burning a storm slot.
       await sendError("code_a")
+      expect(mockRateLimitFetch).toHaveBeenCalledTimes(3)
       expect(mockCreateMessage).toHaveBeenCalledTimes(1)
 
       // Distinct codes emit up to the 5-per-5m storm cap.
@@ -1745,7 +1754,7 @@ describe("WebSocketDurableObject", () => {
       expect(mockCreateMessage).toHaveBeenCalledTimes(6)
     })
 
-    it("isolates DM delivery failures so audit persistence and bot_audit_event_ack still succeed", async () => {
+    it("isolates DM and RATE_LIMIT_DO failures so audit persistence and bot_audit_event_ack still succeed", async () => {
       const { durable, ws } = setup()
       mockGetBotBindingWithOwner.mockResolvedValue(binding)
       mockInsertBotActivityEventAndPrune.mockResolvedValue({
@@ -1781,27 +1790,31 @@ describe("WebSocketDurableObject", () => {
         eventId: "ev_err_fail",
       }))
 
-      // Cooldown reservation rolled back on persistence failure, so a retry succeeds immediately.
+      // RATE_LIMIT_DO failure is also isolated from audit write and ack.
+      mockRateLimitFetch.mockRejectedValueOnce(new Error("RATE_LIMIT_DO unavailable"))
       mockInsertBotActivityEventAndPrune.mockResolvedValue({
-        id: "audit_err_retry",
+        id: "audit_err_rl_fail",
         createdAt: "2026-09-09T06:00:01.000Z",
       })
       await durable.webSocketMessage(
         ws as any,
         JSON.stringify({
           type: "bot_audit_event",
-          eventId: "ev_err_retry",
+          eventId: "ev_err_rl_fail",
           agentId: "bot_1",
           event: {
             kind: "error",
-            payload: { scope: "exit", code: "exit_1", message: "Process exited", model: null },
+            payload: { scope: "exit", code: "exit_2", message: "Process exited", model: null },
           },
         }),
       )
-      expect(mockCreateMessage).toHaveBeenCalledTimes(2)
+      expect(ws.send).toHaveBeenCalledWith(JSON.stringify({
+        type: "bot_audit_event_ack",
+        eventId: "ev_err_rl_fail",
+      }))
     })
 
-    it("reserves cooldown synchronously before awaiting D1 so concurrent duplicate frames emit only one card", async () => {
+    it("deduplicates concurrent identical-code frames via RATE_LIMIT_DO before awaiting D1", async () => {
       const { durable, ws } = setup()
       mockGetBotBindingWithOwner.mockResolvedValue(binding)
       let auditSeq = 0

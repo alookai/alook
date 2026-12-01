@@ -6,6 +6,8 @@ export const tid = {
   botCreationApprove: "community-bot-creation-approve",
   botCreationDecline: "community-bot-creation-decline",
   botErrorCard: "community-bot-error-card",
+  botErrorCardOpen: "community-bot-error-card-open",
+  botErrorCardCopy: "community-bot-error-card-copy",
   decisionCard: "community-decision-card",
   decisionCardTab: (questionId: string) => `community-decision-card-tab-${questionId}`,
   decisionCardNext: "community-decision-card-next",

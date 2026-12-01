@@ -49,6 +49,8 @@ export class CFResponse {
     return JSON.parse(await this.text())
   }
 
+  get ok() { return this.status >= 200 && this.status < 300 }
+
   get headers() { return this._headers }
 }
 
@@ -551,6 +553,24 @@ const { WebSocketDurableObject } = await import("../ws-durable")
 export const mockStubFetch = vi.fn().mockResolvedValue(new (globalThis.Response as any)(JSON.stringify({ sent: 1 })))
 export const mockCheckAliveFetch = vi.fn().mockResolvedValue(new (globalThis.Response as any)(JSON.stringify({ alive: true })))
 
+const rateLimitWindows = new Map<string, { count: number; windowStart: number }>()
+async function defaultRateLimitCheck(doName: string, req: Request): Promise<Response> {
+  const { windowMs, max } = (await req.clone().json()) as { windowMs: number; max: number }
+  const now = Date.now()
+  const existing = rateLimitWindows.get(doName)
+  if (!existing || now - existing.windowStart >= windowMs) {
+    rateLimitWindows.set(doName, { count: 1, windowStart: now })
+    return new (globalThis.Response as any)(JSON.stringify({ allowed: true }))
+  }
+  if (existing.count >= max) {
+    const retryAfterSec = Math.max(1, Math.ceil((existing.windowStart + windowMs - now) / 1000))
+    return new (globalThis.Response as any)(JSON.stringify({ allowed: false, retryAfterSec }))
+  }
+  existing.count += 1
+  return new (globalThis.Response as any)(JSON.stringify({ allowed: true }))
+}
+export const mockRateLimitFetch = vi.fn(defaultRateLimitCheck)
+
 export function createDO() {
   const { ctx, getWebSockets, storage, store } = createMockCtx()
   const stubGet = vi.fn().mockReturnValue({ fetch: mockStubFetch })
@@ -564,7 +584,12 @@ export function createDO() {
       idFromName: vi.fn().mockReturnValue("mock-do-id"),
       get: stubGet,
     } as unknown as DurableObjectNamespace,
-    RATE_LIMIT_DO: {} as DurableObjectNamespace,
+    RATE_LIMIT_DO: {
+      idFromName: vi.fn((name: string) => name as unknown as DurableObjectId),
+      get: vi.fn((id: DurableObjectId) => ({
+        fetch: (req: Request) => mockRateLimitFetch(String(id), req),
+      })),
+    } as unknown as DurableObjectNamespace,
   }
   const durable = new WebSocketDurableObject(ctx, env)
   return { durable, ctx, getWebSockets, env, stubGet, storage, store }
@@ -576,6 +601,8 @@ export const flushAsyncWork = async () => {
 }
 export function resetHarness() {
     vi.clearAllMocks()
+    rateLimitWindows.clear()
+    mockRateLimitFetch.mockReset().mockImplementation(defaultRateLimitCheck)
     mockGetValidSessionByIdForUser.mockReset().mockResolvedValue({ expiresAt: "2099-01-01T00:00:00.000Z" })
     mockD1WithSession.mockReturnValue({})
     mockAssertMachineCapacity.mockReset().mockResolvedValue(undefined)

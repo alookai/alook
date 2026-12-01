@@ -77,6 +77,27 @@ export function formatBotErrorFallbackContent(
   return truncateCodepoints(full, BOT_ERROR_FALLBACK_MAX_LENGTH);
 }
 
+export function formatBotErrorFixPrompt(
+  embed: Pick<BotErrorEmbed, "scope" | "code" | "message" | "model" | "occurredAt">,
+): string {
+  const lines = [
+    "My Alook bot encountered an error. Please diagnose the root cause and help me fix it.",
+    "",
+    `Code: ${embed.code}`,
+  ];
+  if (embed.scope) {
+    lines.push(`Scope: ${embed.scope}`);
+  }
+  if (embed.model) {
+    lines.push(`Model: ${embed.model}`);
+  }
+  lines.push(`Time: ${embed.occurredAt}`);
+  if (embed.message) {
+    lines.push(`Message: ${embed.message}`);
+  }
+  return lines.join("\n");
+}
+
 export function extractBotErrorFromEmbeds(
   embeds: readonly unknown[] | undefined,
 ): { card: BotErrorEmbed | undefined; otherEmbeds: unknown[] } {
