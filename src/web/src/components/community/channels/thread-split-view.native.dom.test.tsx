@@ -14,6 +14,16 @@ import { ThreadPanelActions } from "./thread-panel-actions"
 const storageKey = "react-resizable-panels:community-thread-split-layout"
 const saved = { parent: 57.538, thread: 42.462 }
 
+function panelFlexShare(container: HTMLElement, panelId: string): number {
+  const panels = Array.from(container.querySelectorAll<HTMLElement>("[data-panel]"))
+  const target = container.querySelector<HTMLElement>(`#${panelId}`)
+  const grow = Number(target?.style.flexGrow)
+  const total = panels.reduce((sum, node) => sum + Number(node.style.flexGrow), 0)
+  return Number.isFinite(grow) && grow > 0 && Number.isFinite(total) && total >= 1
+    ? (grow / total) * 100
+    : Number.NaN
+}
+
 function nativeGeometry(initialWidth: number) {
   let width = initialWidth
   const observers = new Set<{ notify: () => void }>()
@@ -264,7 +274,7 @@ describe("ThreadSplitView actual native persistence", () => {
         }
         await waitFor(() => expect(read).toHaveBeenCalledWith(storageKey))
         const panel = container.querySelector("#thread") as HTMLElement
-        await waitFor(() => expect(Number(panel.style.flexGrow)).toBeCloseTo(saved.thread, 2))
+        await waitFor(() => expect(panelFlexShare(container, "thread")).toBeCloseTo(saved.thread, 2))
         expect(panel.style.flexBasis).toBe("0px")
         expect(error.mock.calls.filter(call => call.some(value => /hydrat/i.test(String(value))))).toEqual([])
         expect(localStorage.getItem(storageKey)).toBe(JSON.stringify(saved))
@@ -301,7 +311,7 @@ describe("ThreadSplitView actual native persistence", () => {
       act(() => { groupRef.current?.setLayout(saved) })
       expect(groupRef.current?.getLayout()).toEqual(saved)
       const panel = view.container.querySelector("#thread") as HTMLElement
-      expect(panel.style.flexGrow).toBe("42.462")
+      expect(panelFlexShare(view.container, "thread")).toBeCloseTo(saved.thread, 2)
       expect(panel.style.flexBasis).toBe("0px")
     } finally {
       view.unmount()
@@ -315,15 +325,14 @@ describe("ThreadSplitView actual native persistence", () => {
     localStorage.setItem(storageKey, JSON.stringify(saved))
     const view = render(createElement(ThreadSplitView, { split: true, parent: "Parent", thread: "Child" }))
     try {
-      const panel = view.container.querySelector("#thread") as HTMLElement
-      await waitFor(() => expect(Number(panel.style.flexGrow)).toBeCloseTo(saved.thread, 2))
+      await waitFor(() => expect(panelFlexShare(view.container, "thread")).toBeCloseTo(saved.thread, 2))
       expect(localStorage.getItem(storageKey)).toBe(JSON.stringify(saved))
       const separator = view.container.querySelector("[data-separator]") as HTMLElement
       act(() => { separator.focus() })
       fireEvent.keyDown(separator, { key: "ArrowLeft" })
       await waitFor(() => expect(localStorage.getItem(storageKey)).not.toBe(JSON.stringify(saved)))
       const stored = JSON.parse(localStorage.getItem(storageKey)!) as typeof saved
-      expect(stored.thread).toBeCloseTo(Number(panel.style.flexGrow), 2)
+      expect(stored.thread).toBeCloseTo(panelFlexShare(view.container, "thread"), 2)
       expect(stored.parent + stored.thread).toBeCloseTo(100, 2)
     } finally {
       view.unmount()
