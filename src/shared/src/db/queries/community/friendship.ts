@@ -15,6 +15,7 @@ import type {
   FriendApprovalPayload,
   FriendApprovalProfile,
 } from "../../../community-ws-events";
+import { communityMessageProfileIds } from "../../../community-resources";
 import { getResourceProfiles } from "./user-profile"
 import { createOrGetDM } from "./dm";
 import { createMessage, listMessagesReferencingFriendship } from "./message";
@@ -152,6 +153,21 @@ function projectApproval(
     botProfile: toProfile(botProfile),
     waitingOnProfile,
   };
+}
+
+async function loadApprovalMessageProfiles(
+  db: Database,
+  authorId: string,
+  approval: FriendApprovalPayload | undefined,
+) {
+  const requiredIds = communityMessageProfileIds([{ authorId, approval }]);
+  const resourceProfiles = await getResourceProfiles(db, requiredIds);
+  const byId = new Map(resourceProfiles.map((profile) => [profile.id, profile]));
+  const authorProfile = byId.get(authorId);
+  if (!authorProfile || requiredIds.some((id) => !byId.has(id))) {
+    throw new Error("Approval message profile resource missing");
+  }
+  return { authorProfile, profiles: resourceProfiles };
 }
 
 /** Pending-state fallback content stored on a card message. */
@@ -442,14 +458,13 @@ export async function sendRequest(
     });
     const approval =
       projectApproval(inserted, needsOwnerApproval, [botId, needsOwnerApproval], profiles) ?? undefined;
-    const [authorProfile] = await getResourceProfiles(db, [botId])
-    if (!authorProfile) throw new Error("Approval message author resource missing")
+    const { authorProfile, profiles: messageProfiles } = await loadApprovalMessageProfiles(db, botId, approval);
     broadcasts.push({
       userId: needsOwnerApproval,
       event: {
         type: WS_EVENTS.MESSAGE_CREATE,
         channelId: dm.id,
-        profiles: [authorProfile],
+        profiles: messageProfiles,
         message: {
           id: msg.id,
           channelId: dm.id, replyToId: null, clientNonce: null, attachments: [],
@@ -1149,14 +1164,13 @@ export async function ownerDecideOnRow(
         });
         const approval = projectApproval(updated, addresseeOwner, [row.addresseeId, addresseeOwner], profiles);
         if (approval) {
-          const [authorProfile] = await getResourceProfiles(db, [row.addresseeId])
-          if (!authorProfile) throw new Error("Approval message author resource missing")
+          const { authorProfile, profiles: messageProfiles } = await loadApprovalMessageProfiles(db, row.addresseeId, approval);
           broadcasts.push({
             userId: addresseeOwner,
             event: {
               type: WS_EVENTS.MESSAGE_CREATE,
               channelId: dm.id,
-              profiles: [authorProfile],
+              profiles: messageProfiles,
               message: {
                 id: msg.id,
                 channelId: dm.id, replyToId: null, clientNonce: null, attachments: [],

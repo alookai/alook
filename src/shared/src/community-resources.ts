@@ -124,8 +124,16 @@ const CommunityMessagePositionSchema = CommunityMessageResourceSchema.pick({
   id: true, channelId: true, seq: true, authorId: true,
 })
 
-export function communityMessageProfileIds(messages: readonly Pick<CommunityMessageResource, "authorId" | "replyTo">[]) {
-  return [...new Set(messages.flatMap(message => [message.authorId, ...(message.replyTo?.authorId && message.replyTo.deleted !== true ? [message.replyTo.authorId] : [])]))]
+export function communityMessageProfileIds(messages: readonly Pick<CommunityMessageResource, "authorId" | "replyTo" | "approval">[]) {
+  return [...new Set(messages.flatMap(message => [
+    message.authorId,
+    ...(message.replyTo?.authorId && message.replyTo.deleted !== true ? [message.replyTo.authorId] : []),
+    ...(message.approval ? [
+      message.approval.otherProfile.id,
+      message.approval.botProfile.id,
+      ...(message.approval.waitingOnProfile ? [message.approval.waitingOnProfile.id] : []),
+    ] : []),
+  ]))]
 }
 
 export const CommunityMessageResourcesSchema = z.strictObject({

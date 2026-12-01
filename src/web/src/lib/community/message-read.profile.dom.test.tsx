@@ -87,7 +87,7 @@ it.each(["messages", "entry", "committed-ws"].flatMap(scenario => [false, true].
   expect(frames.every(name => name === expectedName)).toBe(true)
 })
 
-it.each(["initial", "two-hop"])("carries the actual SQL approval author through strict encoding and first native consumption (%s)", async scenario => {
+it.each(["initial", "bot-outbound", "two-hop"])("carries actual SQL approval author and stranger target through strict encoding and first native consumption (%s)", async scenario => {
   const { queries } = await import("@alook/shared")
   const store = createCommunitySqliteDb(); stores.push(store)
   const { sqlite, db } = store
@@ -95,12 +95,18 @@ it.each(["initial", "two-hop"])("carries the actual SQL approval author through 
   const insert = sqlite.prepare('INSERT INTO user (id,email,name,discriminator,image,"avatarVersion","createdAt","updatedAt","isBot","ownerUserId") VALUES (?,?,?,?,?,?,?,?,?,?)')
   for (const [id, name, bot, owner, version] of [["human1","Human",0,null,0],["owner1","Owner One",0,null,0],["owner2","Owner Two",0,null,0],["bot1","First Bot",1,"owner1",7],["bot2","Second Bot",1,"owner2",9]] as const) insert.run(id, `${id}@example.test`, name, "0042", null, version, stamp, stamp, bot, owner)
   sqlite.exec("INSERT INTO community_user_profile (user_id,about_me,status_emoji,status_text) VALUES ('bot1','First real about',null,null),('bot2','Second real about',null,null)")
-  const request = await queries.communityFriendship.sendRequest(db, { requesterId: scenario === "initial" ? "human1" : "bot1", addresseeId: scenario === "initial" ? "bot1" : "bot2" })
-  const result = scenario === "initial" ? request : await queries.communityFriendship.ownerDecideOnRow(db, { friendshipId: request.friendship.id, actorId: "owner1", decision: "approve" })
+  const request = await queries.communityFriendship.sendRequest(db, scenario === "initial"
+    ? { requesterId: "human1", addresseeId: "bot1" }
+    : scenario === "bot-outbound"
+      ? { requesterId: "bot1", addresseeId: "human1" }
+      : { requesterId: "bot1", addresseeId: "bot2" })
+  const result = scenario === "two-hop" ? await queries.communityFriendship.ownerDecideOnRow(db, { friendshipId: request.friendship.id, actorId: "owner1", decision: "approve" }) : request
   if ("ok" in result && !result.ok) throw new Error(result.reason)
-  const viewer = scenario === "initial" ? "owner1" : "owner2"
-  const author = scenario === "initial" ? "bot1" : "bot2"
-  const expectedName = scenario === "initial" ? "First Bot" : "Second Bot"
+  const viewer = scenario === "two-hop" ? "owner2" : "owner1"
+  const author = scenario === "two-hop" ? "bot2" : "bot1"
+  const other = scenario === "two-hop" ? "bot1" : "human1"
+  const expectedName = scenario === "two-hop" ? "Second Bot" : "First Bot"
+  const expectedOtherName = scenario === "two-hop" ? "First Bot" : "Human"
   const creates = result.broadcasts.filter(broadcast => broadcast.event.type === "community:message.create")
   expect(creates).toHaveLength(1)
   expect(creates[0].userId).toBe(viewer)
@@ -110,14 +116,16 @@ it.each(["initial", "two-hop"])("carries the actual SQL approval author through 
   if (!decoded.ok || decoded.event.type !== "community:message.create") throw new Error(JSON.stringify(decoded))
   const event = decoded.event
   expect(event.message.authorId).toBe(author)
-  expect(event.message.approval).toMatchObject({ friendshipId: request.friendship.id, status: "pending", waitingOn: "you", botProfile: { id: author, name: expectedName, discriminator: "0042", image: null, avatarVersion: scenario === "initial" ? 7 : 9 } })
+  expect(event.profiles.map(profile => profile.id)).toEqual(expect.arrayContaining([author, other]))
+  expect(event.message.approval).toMatchObject({ friendshipId: request.friendship.id, status: "pending", waitingOn: "you", otherProfile: { id: other, name: expectedOtherName, discriminator: "0042" }, botProfile: { id: author, name: expectedName, discriminator: "0042", image: null, avatarVersion: scenario === "two-hop" ? 9 : 7 } })
   expect(event.message.content).toContain(expectedName)
-  expect(sqlite.prepare("SELECT COUNT(*) AS count FROM community_message").get()).toMatchObject({ count: scenario === "initial" ? 1 : 2 })
+  expect(sqlite.prepare("SELECT COUNT(*) AS count FROM community_message").get()).toMatchObject({ count: scenario === "two-hop" ? 2 : 1 })
   expect(sqlite.prepare("SELECT status,needs_owner_approval AS owner FROM community_friendship WHERE id=?").get(request.friendship.id)).toMatchObject({ status: "pending", owner: viewer })
   const { client, registry } = await createCommunityQueryOwner(viewer)
   const structure = await readCommunityResourceBundle(db, viewer, { channelIds: [event.channelId] })
   await publishCommunityResourceBundle(client, structure, { token: captureCommunityLiveSnapshotToken(client) })
   expect(registry.collections.profiles.get(author)).toBeUndefined()
+  expect(registry.collections.profiles.get(other)).toBeUndefined()
   function Consumer() {
     useCanonicalCommunityProfile(author)
     const rows = useCanonicalMessagesById([event.message.id])
@@ -125,16 +133,36 @@ it.each(["initial", "two-hop"])("carries the actual SQL approval author through 
     return message ? createElement(Message, { m: { ...message, grouped: false }, onOpenThread: () => {}, viewerUserId: viewer }) : createElement("span", null, "Waiting")
   }
   const frames: string[] = []
+  const cardFrames: string[] = []
   const container = document.createElement("div"); document.body.appendChild(container)
   const view = render(createElement(Profiler, { id: "approval-author", onRender: () => {
     const name = container.querySelector("[data-message-author-line] button")?.textContent
     if (name) frames.push(name)
+    const card = container.querySelector('[data-testid="bot-approval-card"]')?.textContent
+    if (card) cardFrames.push(card)
   } }, createElement(Consumer)), { container, wrapper: ({ children }) => createElement(CommunityTestProvider, { client, registry, userId: viewer, retainOwner: true }, children) })
   await act(async () => { projectCommunityWsEventToDb(client, event) })
   await waitFor(() => expect(view.container.querySelector("[data-message-author-line]")?.textContent).toContain(expectedName))
+  await waitFor(() => expect(view.container.querySelector('[data-testid="bot-approval-card"]')?.textContent).toContain(`${expectedOtherName}#0042`))
   expect(frames.length).toBeGreaterThan(0)
   expect(frames.every(name => name === expectedName)).toBe(true)
-  expect(registry.collections.profiles.get(author)).toMatchObject({ name: expectedName, discriminator: "0042", avatar: null, avatarVersion: scenario === "initial" ? 7 : 9, aboutMe: scenario === "initial" ? "First real about" : "Second real about", statusEmoji: null, statusText: null })
+  expect(cardFrames.length).toBeGreaterThan(0)
+  expect(cardFrames.every(text => text.includes(`${expectedOtherName}#0042`) && !text.includes("Deleted user"))).toBe(true)
+  expect(registry.collections.profiles.get(author)).toMatchObject({ name: expectedName, discriminator: "0042", avatar: null, avatarVersion: scenario === "two-hop" ? 9 : 7, aboutMe: scenario === "two-hop" ? "Second real about" : "First real about", statusEmoji: null, statusText: null })
+  expect(registry.collections.profiles.get(other)).toMatchObject({ id: other, name: expectedOtherName, discriminator: "0042" })
+
+  // Verify HTTP message read also includes the unseen stranger's profile before approval.
+  const target = await resolveMessageTarget(db, viewer, { id: event.channelId }, "human")
+  if (!target.ok) throw new Error(JSON.stringify(target))
+  const windowRead = await readCommunityMessageWindow(db, {
+    viewerId: viewer,
+    target: target.value,
+    window: parseCommunityMessageWindow(new URLSearchParams()),
+    contract: COMMUNITY_CONTRACT_VERSION,
+  })
+  if (!windowRead.ok) throw new Error(JSON.stringify(windowRead))
+  const httpBody = CommunityMessagesReadSchema.parse(await writeCommunityMessagesRead(event.channelId, windowRead.page).json())
+  expect(httpBody.profiles.map(profile => profile.id)).toEqual(expect.arrayContaining([author, other]))
 })
 
 it.each([false, true])("keeps current actual DB profile facts on first native consumption of a retained old create (warm=%s)", async warm => {

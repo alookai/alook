@@ -240,6 +240,27 @@ describe("complete message author dependency graphs", () => {
     expect(communityMessageProfileIds([sentinel])).toEqual([author.id])
   })
 
+  it("requires approval otherProfile, botProfile, and waitingOnProfile in the message dependency graph", () => {
+    const other = { ...author, id: "stranger", name: "Bruce", discriminator: "3303" }
+    const waiting = { ...author, id: "other-owner", name: "Other Owner", discriminator: "0099" }
+    const approvalMessage = {
+      ...communityResourceMessageFixture.message,
+      authorId: author.id,
+      approval: {
+        friendshipId: "fr_1",
+        status: "pending" as const,
+        waitingOn: "other-owner" as const,
+        otherProfile: { id: other.id, name: other.name, discriminator: other.discriminator, image: null, avatarVersion: 0 },
+        botProfile: { id: author.id, name: author.name, discriminator: author.discriminator, image: null, avatarVersion: 0 },
+        waitingOnProfile: { id: waiting.id, name: waiting.name, discriminator: waiting.discriminator, image: null, avatarVersion: 0 },
+      },
+    }
+    expect(communityMessageProfileIds([approvalMessage])).toEqual([author.id, other.id, waiting.id])
+    expect(CommunityMessageResourcesSchema.parse({ messages: [approvalMessage], profiles: [author, other, waiting] }).profiles).toHaveLength(3)
+    expect(CommunityMessageResourcesSchema.safeParse({ messages: [approvalMessage], profiles: [author] }).success).toBe(false)
+    expect(CommunityMessageResourcesSchema.safeParse({ messages: [approvalMessage], profiles: [author, other] }).success).toBe(false)
+  })
+
   it.each([CommunityMessageReadSchema, CommunityMessagePostedSchema])("validates the complete current single-message envelope and its graph issues", schema => {
     const value = { contractVersion: BUSINESS_SCHEMA_VERSION, channelId: message.channelId, message, profiles: [author, replyAuthor],
       ...(schema === CommunityMessagePostedSchema ? { deduped: false } : {}) }
