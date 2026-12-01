@@ -18,6 +18,12 @@
   fill: var(--tn-paper-raised);
 }
 
+.viewport {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+}
+
 .stage {
   position: relative;
   width: 100%;
@@ -240,13 +246,7 @@
 
 @media (max-width: 639px) {
   .frame {
-    padding: 20px 14px;
-  }
-  .columns {
-    grid-template-columns: 1fr !important;
-    gap: 20px;
-  }
-  .svgLayer {
-    display: none;
+    padding: 14px 12px;
+    border-radius: 14px;
   }
 }

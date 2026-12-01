@@ -76,7 +76,7 @@ export default async function BlogPostPage({
           }}
         />
       )}
-      <div className="mx-auto max-w-3xl px-6 py-12 sm:py-16 lg:max-w-290 lg:px-14">
+      <div className="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-16 lg:max-w-290 lg:px-14">
         <div className="lg:grid lg:grid-cols-[minmax(0,720px)_260px] lg:justify-between lg:gap-8 xl:grid-cols-[minmax(0,720px)_280px] xl:gap-12">
           <article className="blog-article min-w-0">
             <Link

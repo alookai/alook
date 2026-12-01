@@ -8,6 +8,7 @@ import { ServerDemo } from "@blog/components/guides/server-demo"
 import { MessageDemo } from "@blog/components/guides/message-demo"
 import { StoryDemo } from "@blog/components/guides/story-demo"
 import { AlookDiagram } from "@blog/components/guides/alook-diagram"
+import { BlogCodeBlock } from "@blog/components/blog/blog-code-block"
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo"
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo"
 import { Prerequisites } from "@blog/components/guides/prerequisites"
@@ -107,6 +108,17 @@ export const Diagram: Story = {
       ]}
       footer="Static AGENTS.md rules plus shared Alook channels keep parallel agents aligned."
     />
+  ),
+}
+export const CodeBlock: Story = {
+  render: () => (
+    <div className="blog-shell p-4">
+      <div className="blog-prose">
+        <BlogCodeBlock>
+          <code>{"pnpm check\nalook inbox pull"}</code>
+        </BlogCodeBlock>
+      </div>
+    </div>
   ),
 }
 export const Requirements: Story = { render: () => <Prerequisites><p>A local machine and an available coding agent.</p></Prerequisites> }

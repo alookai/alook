@@ -23,7 +23,7 @@ export default async function UseCasePage({ params }: { params: Promise<{ slug: 
   const useCase = getUseCase((await params).slug);
   if (!useCase) notFound();
   const { default: Content } = await import(`@blog/usecases/${useCase.slug}.mdx`);
-  return <article className="blog-article mx-auto max-w-3xl px-6 py-12 sm:py-16" data-usecase={useCase.slug}>
+  return <article className="blog-article mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-16" data-usecase={useCase.slug}>
     <ZoneLink href="/usecases" zone="blog" className="tn-blog-back mb-8 inline-flex items-center gap-2 text-sm text-muted-foreground transition-colors hover:text-foreground">
       <ArrowLeft className="size-3.5" />All use cases
     </ZoneLink>

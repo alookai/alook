@@ -73,12 +73,87 @@
 :scope blockquote > :first-child { margin-top: 0; }
 :scope blockquote > :last-child { margin-bottom: 0; }
 :scope code { font-family: var(--font-dm-mono); font-size: 0.875em; background: var(--muted); border-radius: 0.25rem; padding: 0.125rem 0.25rem; }
-:scope pre { overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; border-radius: 0.5rem; background: var(--muted); padding: 1rem; }
-:scope pre code { padding: 0; background: transparent; }
+:scope pre { overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: var(--border) transparent; border-radius: 12px; background: var(--tn-paper-raised); padding: 0.9rem 1rem; font-size: 0.875rem; line-height: 1.65; }
+:scope pre code { display: block; padding: 0; background: transparent; border-radius: 0; box-shadow: none; font-size: inherit; }
+:scope .blog-code-block {
+  position: relative;
+  margin-block: 1.25rem;
+  border: 1px solid var(--tn-line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--tn-paper-raised);
+}
+:scope [data-rehype-pretty-code-figure] { margin-block: 1.25rem; }
+:scope [data-rehype-pretty-code-figure] .blog-code-block { margin-block: 0; }
+:scope .blog-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.4rem 0.5rem 0.4rem 0.875rem;
+  border-bottom: 1px solid var(--tn-line);
+  background: color-mix(in oklab, var(--muted) 55%, var(--tn-paper-raised));
+}
+:scope .blog-code-lang {
+  font-family: var(--font-dm-mono), ui-monospace, monospace;
+  font-size: 0.7rem;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--tn-muted);
+  user-select: none;
+}
+:scope .blog-code-block > pre {
+  margin-block: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0.875rem 1rem;
+}
+:scope .blog-code-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 1.75rem;
+  padding-inline: 0.55rem;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--tn-muted);
+  font-family: var(--font-dm-mono), ui-monospace, monospace;
+  font-size: 0.72rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 120ms ease-out, border-color 120ms ease-out, background-color 120ms ease-out, translate 90ms ease-out;
+}
+:scope .blog-code-copy:hover {
+  color: var(--tn-ink);
+  border-color: var(--tn-line);
+  background: var(--tn-paper-raised);
+}
+:scope .blog-code-copy:active { translate: 0 1px; }
+:scope .blog-code-copy[data-copied="true"] {
+  color: var(--tn-blue-side);
+  border-color: color-mix(in oklab, var(--tn-blue) 40%, transparent);
+  background: color-mix(in oklab, var(--tn-blue) 10%, transparent);
+}
+:scope .blog-code-copy:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 :scope img { width: 100%; height: auto; border-radius: 0.5rem; margin-block: 2rem; }
-:scope table { display: block; max-width: 100%; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; border-collapse: collapse; font-size: 0.875rem; }
-:scope :where(th, td) { border: 1px solid var(--border); padding: 0.5rem 1rem; text-align: left; }
-:scope th { background: var(--muted); font-weight: 600; }
+:scope .blog-table-scroll {
+  margin-block: 1.5rem;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+  border: 1px solid var(--tn-line);
+  border-radius: 12px;
+  background: var(--tn-paper-raised);
+}
+:scope table { display: block; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; overflow-wrap: normal; word-break: normal; scrollbar-width: thin; scrollbar-color: var(--border) transparent; border-collapse: collapse; font-size: 0.875rem; }
+:scope :where(th, td) { border: 1px solid var(--border); padding: 0.5rem 0.875rem; text-align: left; vertical-align: top; overflow-wrap: normal; word-break: normal; }
+:scope th { background: var(--muted); font-weight: 600; white-space: nowrap; }
 :scope hr { margin-block: 2rem; border-color: var(--border); }
 :scope [data-footnote-ref] { padding-inline: 0.125rem; scroll-margin-top: 5rem; }
 :scope [data-footnotes] {
@@ -118,12 +193,17 @@
 
 :scope a { text-decoration-color: color-mix(in oklab, var(--tn-blue) 55%, transparent); }
 :scope a:hover { color: var(--tn-blue-side); text-decoration-color: currentColor; }
-:scope code { background: var(--tn-well); box-shadow: inset 0 1px 1px rgb(60 45 20 / 10%); }
-:scope pre { border: 1px solid var(--tn-line); border-radius: 14px; background: var(--tn-well); box-shadow: inset 0 1.5px 3px rgb(60 45 20 / 10%); }
-:scope pre code { box-shadow: none; }
+:scope :not(pre) > code { background: var(--tn-well); box-shadow: inset 0 1px 1px rgb(60 45 20 / 10%); }
+:scope pre { border: 1px solid var(--tn-line); border-radius: 12px; background: var(--tn-paper-raised); box-shadow: none; }
+:scope pre code { box-shadow: none; background: transparent; }
 :scope blockquote { border: 1px solid var(--tn-line); border-left: 3px solid var(--tn-blue); border-radius: 0 12px 12px 0; padding: 0.75rem 1rem; background: var(--tn-well); box-shadow: inset 0 1px 2px rgb(60 45 20 / 8%); }
 :scope img { border: 1px solid var(--tn-line); border-radius: 14px; }
-.dark :scope :is(code, pre) { box-shadow: inset 0 1.5px 4px rgb(0 0 0 / 70%); }
+.dark :scope :not(pre) > code { box-shadow: inset 0 1px 2px rgb(0 0 0 / 50%); }
+.dark :scope pre { background: #111520; box-shadow: none; }
+.dark :scope .blog-code-block { background: #111520; }
+.dark :scope .blog-code-block > pre { background: transparent; }
+.dark :scope .blog-code-header { background: #161b28; }
+.dark :scope .blog-code-copy:hover { background: #1e2536; }
 
 /* Sections: each top-level H2 opens with a # keycap that is part of its
  * permalink; it hangs in the left margin when there is room. */
@@ -174,6 +254,9 @@
 
 /* Tables: one hairline case with an unbroken rounded edge and a header seam. */
 :scope table { width: fit-content; border: 1px solid var(--tn-line); border-collapse: separate; border-spacing: 0; border-radius: 12px; }
+:scope .blog-table-scroll > table { display: table; width: 100%; min-width: 100%; max-width: none; margin-block: 0; border: 0; border-radius: 0; overflow-x: visible; }
+:scope .blog-table-scroll > table:has(tr > :nth-child(3)) { min-width: 30rem; }
+:scope .blog-table-scroll > table:has(tr > :nth-child(4)) { min-width: 40rem; }
 :scope :where(th, td) { border: 0; border-right: 1px solid var(--tn-line); border-bottom: 1px solid var(--tn-line); }
 :scope tr > :last-child { border-right: 0; }
 :scope tbody tr:last-child > * { border-bottom: 0; }
