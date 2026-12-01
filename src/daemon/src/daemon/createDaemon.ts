@@ -22,8 +22,14 @@ import { createTraceSampler, DEFAULT_TRACE_FILE_MAX_BYTES } from "../util/traceS
 import { writeStatusFile } from "../util/statusFile.js";
 import { WS_CONTROL_COMMAND_CONSUMED, WsControlChannel } from "../server/wsControlChannel.js";
 import { CredentialBroker, startCredentialProxy } from "../credentials/index.js";
-import { AgentProcessManager, AgentRouter, createTypingScopeTracker } from "../manager/index.js";
-import type { ManagerTraceRecord, SessionFactory, TypingScopeTracker } from "../manager/index.js";
+import {
+  AgentProcessManager,
+  AgentRouter,
+  createTypingScopeTracker,
+  mergeTypingChannelScopes,
+  normalizeTypingChannelRefKey,
+} from "../manager/index.js";
+import type { ManagerTraceRecord, SessionFactory, TypingChannelScope, TypingScopeTracker } from "../manager/index.js";
 import { UnknownBotError, BotEnrollFailedError, UnknownRuntimeError } from "../manager/agentRouter.js";
 import { createTimelineRecorder, sweepTimelineHistory } from "../timeline/index.js";
 import { resolveAlookCliPathWithFallback } from "../discovery.js";
@@ -147,31 +153,49 @@ export function deriveAuditLogSubcommand(pathname: string, method?: string): str
 }
 
 /**
- * Implicit typing.stop on `alook message send`. Emits `agent_typing_stop` for
- * every DM scope currently tracked for the agent, and DELIBERATELY leaves the
- * `typingTracker` + heartbeat interval untouched. Semantics:
- *   - Client pill drops immediately (nice UX when the reply just landed).
- *   - If the agent is still working, the next scheduled `agent_typing` frame
- *     (≤5s later, from the heartbeat) re-arms the pill.
- *   - If `turn_end` follows shortly, the normal FSM path (`onAgentActivity` →
- *     `emitTypingStopsAndClear`) clears the tracker and stops the heartbeat,
- *     so the pill stays down.
- * Guards a driver stream that never emits `turn_end` (a known Claude Code
- * failure mode: `type:"result"` never lands, `turnActive` stays `true`
- * forever, pill would dangle without this fallback).
+ * Implicit typing.stop on `alook message send`. Resolves the sent target ref
+ * (or direct channelId) to the agent's tracked channelId, removes ONLY that
+ * channel from `typingTracker` so the 5s heartbeat does not re-light the
+ * replied channel, and emits `agent_typing_stop` for that channel alone.
+ * Sibling active channels remain tracked until replied or cleared on turn end / idle.
  */
 export function emitImplicitTypingStopOnSend(args: {
   subcommand: string;
   agentId: string;
-  typingTracker: Pick<TypingScopeTracker, "snapshot">;
+  targetChannel?: string;
+  targetChannelId?: string;
+  typingTracker: Pick<TypingScopeTracker, "remove" | "resolveChannelId">;
   reportAgentTypingStop?: (info: { agentId: string; channelId: string }) => void;
 }): void {
   if (args.subcommand !== "send") return;
-  const emit = args.reportAgentTypingStop;
-  if (!emit) return;
-  for (const channelId of args.typingTracker.snapshot(args.agentId)) {
-    emit({ agentId: args.agentId, channelId });
+  const channelId = args.targetChannelId
+    ?? (args.targetChannel ? args.typingTracker.resolveChannelId(args.agentId, args.targetChannel) : undefined);
+  if (!channelId) return;
+  if (!args.typingTracker.remove(args.agentId, channelId)) return;
+  args.reportAgentTypingStop?.({ agentId: args.agentId, channelId });
+}
+
+function resolveInlinedTypingChannels(
+  ackCursors: ReadonlyArray<Cursor>,
+  fallbackTypingChannels?: readonly TypingChannelScope[],
+): TypingChannelScope[] {
+  const fallbackByRef = new Map<string, string>();
+  for (const scope of fallbackTypingChannels ?? []) {
+    if (!scope.channelId || !scope.channel) continue;
+    const key = normalizeTypingChannelRefKey(scope.channel);
+    if (key) fallbackByRef.set(key, scope.channelId);
   }
+  const scopes: TypingChannelScope[] = [];
+  for (const cursor of ackCursors) {
+    const channelId = cursor.channelId ?? (() => {
+      const key = normalizeTypingChannelRefKey(cursor.channel);
+      return key ? fallbackByRef.get(key) : undefined;
+    })();
+    if (channelId) {
+      scopes.push({ channelId, channel: cursor.channel });
+    }
+  }
+  return mergeTypingChannelScopes(scopes);
 }
 
 export type DaemonWebSocketFactory = (url: string, headers: Record<string, string>) => unknown;
@@ -698,13 +722,19 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onInboxPullStart: (agentId) => ({
       owner: managerRef?.timelineTurnOwner(agentId) ?? null,
     }),
-    onInboxPullResponse: (agentId, messages, observationToken) => {
+    onInboxPullResponse: (agentId, messages, observationToken, ackCursors) => {
       const token = observationToken && typeof observationToken === "object"
         ? observationToken as {
             owner?: ReturnType<AgentProcessManager["timelineTurnOwner"]>;
           }
         : null;
       timeline.recordInboxPull(agentId, token?.owner ?? null, messages);
+      if (!stopping && ackCursors && ackCursors.length > 0 && typingHeartbeats.has(agentId)) {
+        activateTypingChannels(
+          agentId,
+          ackCursors.map(({ channelId, channel: channelRef }) => ({ channelId, channel: channelRef })),
+        );
+      }
     },
     onInboxPullObservationError: ({ agentId, reason, contentEncoding }) => {
       log.warn("inbox pull timeline observation failed", { agentId, reason, contentEncoding });
@@ -728,7 +758,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       imConnectorManager.sendExternalReply(agentId, externalRef, text, attachments),
     // Bot audit log — Producer B (authoritative for `alook <sub>`). Fires
     // ONLY on `verdict.ok === true`, before the upstream request is written.
-    onProxyRequest: (agentId, _method, _pathname, metadata, subcommand) => {
+    onProxyRequest: (agentId, _method, _pathname, metadata, subcommand, sendTarget) => {
       if (!subcommand) return;
 
       const context = managerRef?.auditContext(agentId);
@@ -740,6 +770,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       emitImplicitTypingStopOnSend({
         subcommand,
         agentId,
+        targetChannel: sendTarget?.channel,
+        targetChannelId: sendTarget?.channelId,
         typingTracker,
         reportAgentTypingStop: channelRef?.reportAgentTypingStop?.bind(channelRef),
       });
@@ -918,16 +950,35 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     timer.unref?.();
     typingHeartbeats.set(agentId, timer);
   }
+  function activateTypingChannels(agentId: string, channels: readonly TypingChannelScope[]): void {
+    if (stopping || channels.length === 0) return;
+    const added: string[] = [];
+    for (const scope of channels) {
+      if (!scope.channelId) continue;
+      if (typingTracker.add(agentId, scope.channelId, scope.channel)) {
+        added.push(scope.channelId);
+      }
+    }
+    if (added.length === 0) return;
+    if (typingHeartbeats.has(agentId)) {
+      for (const channelId of added) {
+        channel.reportAgentTyping?.({ agentId, channelId });
+      }
+    }
+  }
+  function emitTypingStopsForActiveScopes(agentId: string): void {
+    for (const channelId of typingTracker.snapshot(agentId)) {
+      channel.reportAgentTypingStop?.({ agentId, channelId });
+    }
+    typingTracker.clear(agentId);
+  }
   function emitTypingStopsAndClear(agentId: string): void {
     // Order: emit stops FIRST, then clear tracker. If two transitions fire
     // (running→stopping→idle), the second sees an empty tracker and
     // per-scope loop no-ops — matches the "emit-then-clear" rule in the
     // plan's race-handling section.
     stopTypingHeartbeat(agentId);
-    for (const channelId of typingTracker.snapshot(agentId)) {
-      channel.reportAgentTypingStop?.({ agentId, channelId });
-    }
-    typingTracker.clear(agentId);
+    emitTypingStopsForActiveScopes(agentId);
   }
 
   // ── Bot cache ──────────────────────────────────────────────────────────
@@ -1384,6 +1435,10 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         emitTypingStopsAndClear(info.agentId);
       }
     },
+    onTypingChannelsActivated: ({ agentId, channels }) => activateTypingChannels(agentId, channels),
+    onTurnCompleted: ({ agentId }) => {
+      if (!stopping) emitTypingStopsForActiveScopes(agentId);
+    },
     onTokenUsageStatus: ({ agentId, backendId, status }) => { tokenUsageAvailability.set(agentId, { backendId, status }); reportTelemetryForIdleAgent(agentId); },
     onTokenUsage: ({ agentId, backendId, usage, model, byModel, identity }) => {
       if (usageSealed) return;
@@ -1427,12 +1482,17 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     wakePromptFooter: "Use `alook inbox pull` to read your messages.",
     stampWakePromptTime: true,
     sessionSupportsBatchPreparation: opts.sessionSupportsBatchPreparation ?? !opts.sessionFactory,
-    prepareUnreadDelivery: async (agentId, message) => {
+    prepareUnreadDelivery: async (agentId, message, fallbackTypingChannels) => {
       const generation = channelRef?.modelSeenGeneration(agentId);
       await waitForInFlightBackgroundAcks(agentId);
       const pull = await pullAgentInboxForDelivery(agentId);
       if (!pull) {
-        return { kind: "deliver", text: message.text, includeWakeFooter: true };
+        return {
+          kind: "deliver",
+          text: message.text,
+          includeWakeFooter: true,
+          ...(fallbackTypingChannels?.length ? { typingChannels: fallbackTypingChannels } : {}),
+        };
       }
       const formatted = formatInlinedUnreadWakePrompt(pull, { fallbackText: message.text });
       if (formatted.kind === "empty") {
@@ -1446,13 +1506,20 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         };
       }
       if (formatted.kind === "fallback") {
-        return { kind: "deliver", text: formatted.text, includeWakeFooter: true };
+        return {
+          kind: "deliver",
+          text: formatted.text,
+          includeWakeFooter: true,
+          ...(fallbackTypingChannels?.length ? { typingChannels: fallbackTypingChannels } : {}),
+        };
       }
+      const typingChannels = resolveInlinedTypingChannels(formatted.ackCursors, fallbackTypingChannels);
       return {
         kind: "deliver",
         text: formatted.text,
         includeWakeFooter: false,
         inlinedMessages: formatted.inlinedMessages,
+        typingChannels,
         onAccepted: () => {
           if (typeof generation === "number") {
             ackAgentInboxInBackground(agentId, formatted.ackCursors, generation);
@@ -1530,7 +1597,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         );
       })());
     },
-    typingTracker,
     logger: log.child("router"),
     appendRecentContext,
     // onBeforeAgent gate — reject unknown bots BEFORE enroll to keep the

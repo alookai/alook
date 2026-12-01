@@ -5,7 +5,6 @@ import { IM_CONNECTOR_CAPABILITY, MACHINE_REFRESH_CAPABILITY, PII_CAPABILITY, ty
 import { CONTROL_HEARTBEAT_CAPABILITY, MACHINE_STOP_CAPABILITY, RUNTIME_MODEL_DISCOVERY_CAPABILITY } from "../server/contract.js";
 import { getDriver, type AgentBackend } from "../drivers/index.js";
 import type { AgentProcessManager } from "./managerRuntime.js";
-import type { TypingScopeTracker } from "./typingScopeTracker.js";
 import { createLogger, type Logger } from "../logger.js";
 
 type ModelDiscovery = Awaited<ReturnType<AgentBackend["discoverModels"]>> | null;
@@ -104,8 +103,6 @@ export interface AgentRouterOpts {
    * into one wire frame. Tests inject a synchronous scheduler.
    */
   scheduleReadyResend?: (fn: () => void) => void;
-
-  typingTracker?: TypingScopeTracker;
 
   logger?: Logger;
 }
@@ -429,17 +426,8 @@ export class AgentRouter {
         });
         try {
           await this.pendingAgentEvents.get(cmd.agentId);
-          // Capture pre-transition FSM status + tracker state BEFORE
-          // register/deliver so we can decide whether the FSM's
-          // `onAgentActivity` callback owns the first typing frame or this
-          // router does. The FSM path OWNS the first frame
-          // whenever a transition into a running-family state fires; the
-          // router emits only on a true mid-turn wake (`beforeStatus ===
-          // "running"` AND `wasActive`) where no FSM edge would leave the
-          // newly-added scope silent for up to 5s.
           const beforeStatus =
             this.opts.manager.snapshot?.().agents?.[cmd.agentId]?.status ?? "unregistered";
-          const wasActive = this.opts.typingTracker?.hasAny(cmd.agentId) ?? false;
           await this.opts.onBeforeAgent?.(cmd.agentId);
           this.opts.manager.register(cmd.agentId, {
             runtimeConfig: cmd.config,
@@ -447,21 +435,21 @@ export class AgentRouter {
             launchId: cmd.launchId,
           });
           this.running.add(cmd.agentId);
-          // Track the channel scope AFTER register succeeds (register may throw
-          // on an unknown runtime) but BEFORE deliver, so the FSM callback
-          // installed synchronously inside deliver sees the scope in its
-          // snapshot. Adding before register would leak a stale scope into
-          // the shared tracker on any register-time throw.
           const channelScope = cmd.unreadNotice.channelId;
-          if (channelScope) this.opts.typingTracker?.add(cmd.agentId, channelScope);
+          const typingChannels = channelScope
+            ? [{ channelId: channelScope, channel: cmd.unreadNotice.channel }]
+            : undefined;
           const text = (this.opts.formatUnreadNoticeText ?? defaultFormatUnreadNoticeText)(cmd.unreadNotice);
           // The manager (not this router) decides spawn vs. in-process notify
-          // vs. coalesce — see managerPolicy's `onWake`.
+          // vs. coalesce — see managerPolicy's `onWake`. Typing scopes travel
+          // on the delivered message and activate only when the command is
+          // actually admitted to the runtime (never while queued/coalesced).
           const producedEffect = this.opts.manager.deliver(cmd.agentId, {
             id: `${cmd.agentId}:wake:${cmd.unreadNotice.channel}:${cmd.unreadNotice.latestSeq}:admission:${this.nextWakeAdmissionOrdinal++}`,
             seq: cmd.unreadNotice.latestSeq,
             text,
             includeWakeFooter: true,
+            ...(typingChannels ? { typingChannels } : {}),
           });
           // Honest-ack diagnostic: a wake that produced NO executable effect was only
           // coalesced into the inbox. Coalescing is BENIGN and routine for the
@@ -481,12 +469,6 @@ export class AgentRouter {
             this.log.info("agent:wake produced no effect (coalesced onto running agent)", {
               agentId: cmd.agentId,
               latestSeq: cmd.unreadNotice.latestSeq,
-            });
-          }
-          if (channelScope && wasActive && beforeStatus === "running") {
-            this.opts.channel.reportAgentTyping?.({
-              agentId: cmd.agentId,
-              channelId: channelScope,
             });
           }
           await this.opts.channel.reportWakeAck?.({

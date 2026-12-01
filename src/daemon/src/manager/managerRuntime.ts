@@ -42,6 +42,7 @@ import type { SystemEntryType } from "../timeline/types.js";
 import { randomUUID } from "node:crypto";
 import type { TimelineTurnOwner } from "../timeline/recorder.js";
 import type { Message } from "../server/contract.js";
+import { mergeTypingChannelScopes, type TypingChannelScope } from "./typingScopeTracker.js";
 const SESSION_STOP_GRACE_MS = 2_000;
 export type AgentActivityState = "idle" | "starting" | "running" | "stopping";
 export type DaemonAgentSession = AgentSession<BuiltinBackendSpecs, BuiltinBackendId>;
@@ -53,6 +54,7 @@ export type PreparedUnreadDelivery =
       text: string;
       includeWakeFooter: boolean;
       inlinedMessages?: Message[];
+      typingChannels?: readonly TypingChannelScope[];
       onAccepted?: () => void;
     };
 type ManagedEvent = AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>;
@@ -110,7 +112,8 @@ interface ActiveSpawnState {
   pendingDeliverySpans: Map<string, PendingDeliveryTrace>;
   inputDeliveries: Map<string, AgentMsg>;
   pendingUnreadMessages: Map<string, AgentMsg>;
-  acceptedCallbacks: Map<string, { onAccepted?: () => void; inlinedMessages?: Message[] }>;
+  acceptedCallbacks: Map<string, { onAccepted?: () => void; inlinedMessages?: Message[]; typingChannels?: readonly TypingChannelScope[] }>;
+  pendingTypingChannels: Map<string, readonly TypingChannelScope[]>;
   pendingTimelineInboxPulls: Map<string, Message[]>;
 }
 interface ManagedSessionLifecycle {
@@ -262,6 +265,8 @@ export interface ManagerRuntimeOpts {
   now?: () => number;
   onAgentSession?: (info: { agentId: string; sessionId: string; launchId: string }) => void;
   onAgentActivity?: (info: { agentId: string; state: AgentActivityState }) => void;
+  onTypingChannelsActivated?: (info: { agentId: string; channels: readonly TypingChannelScope[] }) => void;
+  onTurnCompleted?: (info: { agentId: string }) => void;
   onTokenUsageStatus?: (info: { agentId: string; backendId: BuiltinBackendId; status: "available" | "unavailable" }) => void;
   onTokenUsage?: (info: {
     agentId: string;
@@ -308,7 +313,11 @@ export interface ManagerRuntimeOpts {
    * inside `LogicalSession` at actual dequeue time so multi-batch queued wakes
    * and mixed `agent:event` (external IM / webhook) messages coalesce cleanly.
    */
-  prepareUnreadDelivery?: (agentId: string, message: AgentMsg) => Promise<PreparedUnreadDelivery>;
+  prepareUnreadDelivery?: (
+    agentId: string,
+    message: AgentMsg,
+    fallbackTypingChannels?: readonly TypingChannelScope[],
+  ) => Promise<PreparedUnreadDelivery>;
   /**
    * True when `sessionFactory` forwards `prepareDeliveryBatch` to
    * `LogicalSession` (`AgentDriverHost.prepareDeliveryBatch`).
@@ -531,6 +540,8 @@ export class AgentProcessManager {
       | "credentialProxy"
       | "onAgentSession"
       | "onAgentActivity"
+      | "onTypingChannelsActivated"
+      | "onTurnCompleted"
       | "onTokenUsageStatus"
       | "onTokenUsage"
       | "onProviderQuota"
@@ -554,6 +565,8 @@ export class AgentProcessManager {
       | "credentialProxy"
       | "onAgentSession"
       | "onAgentActivity"
+      | "onTypingChannelsActivated"
+      | "onTurnCompleted"
       | "onTokenUsageStatus"
       | "onTokenUsage"
       | "onProviderQuota"
@@ -1405,6 +1418,9 @@ export class AgentProcessManager {
     const sessionInstanceId = owner.sessionInstanceId;
     if (!sessionInstanceId || owner.pendingDeliverySpans.has(commandId)) return false;
     owner.inputDeliveries.set(commandId, message);
+    if (message.typingChannels && message.typingChannels.length > 0) {
+      owner.pendingTypingChannels.set(commandId, message.typingChannels);
+    }
     owner.pendingDeliverySpans.set(commandId, {
       sessionInstanceId,
       span,
@@ -1467,8 +1483,18 @@ export class AgentProcessManager {
   private notifyCommandAccepted(agentId: string, owner: ActiveSpawnState, commandId: string): void {
     owner.pendingUnreadMessages.delete(commandId);
     const accepted = owner.acceptedCallbacks.get(commandId);
+    if (accepted) owner.acceptedCallbacks.delete(commandId);
+    const pendingTyping = owner.pendingTypingChannels.get(commandId);
+    if (pendingTyping) owner.pendingTypingChannels.delete(commandId);
+    const typingChannels = accepted?.typingChannels ?? pendingTyping;
+    if (typingChannels && typingChannels.length > 0) {
+      try {
+        this.opts.onTypingChannelsActivated?.({ agentId, channels: typingChannels });
+      } catch {
+        // Post-acceptance hook must never disrupt runtime event processing.
+      }
+    }
     if (!accepted) return;
-    owner.acceptedCallbacks.delete(commandId);
     try {
       accepted.onAccepted?.();
     } catch {
@@ -1510,7 +1536,11 @@ export class AgentProcessManager {
               let prepared: PreparedUnreadDelivery | null = null;
               if (effect.message.includeWakeFooter && this.opts.prepareUnreadDelivery) {
                 try {
-                  prepared = await this.opts.prepareUnreadDelivery(effect.agentId, effect.message);
+                  prepared = await this.opts.prepareUnreadDelivery(
+                    effect.agentId,
+                    effect.message,
+                    effect.message.typingChannels,
+                  );
                 } catch {
                   prepared = { kind: "deliver", text: effect.message.text, includeWakeFooter: true };
                 }
@@ -1523,6 +1553,7 @@ export class AgentProcessManager {
                 || this.activeSpawnState.get(effect.agentId) !== exactOwner
                 || !this.canSend(effect.agentId)
               ) {
+                exactOwner.pendingTypingChannels.delete(baseId);
                 if (exactOwner.pendingDeliverySpans.has(baseId)) {
                   this.settlePendingDelivery(exactOwner, baseId, "rejected");
                   exactOwner.inputDeliveries.delete(baseId);
@@ -1530,6 +1561,7 @@ export class AgentProcessManager {
                 return;
               }
               if (prepared?.kind === "skip") {
+                exactOwner.pendingTypingChannels.delete(baseId);
                 if (exactOwner.pendingDeliverySpans.has(baseId)) {
                   this.settlePendingDelivery(exactOwner, baseId, "accepted");
                   exactOwner.inputDeliveries.delete(baseId);
@@ -1559,13 +1591,19 @@ export class AgentProcessManager {
               const pendingTrace = exactOwner.pendingDeliverySpans.get(input.id);
               if (pendingTrace) pendingTrace.span = associatedSpan;
               exactOwner.inputDeliveries.set(input.id, finalMsg);
-              if (prepared && (prepared.onAccepted || prepared.inlinedMessages?.length)) {
-                exactOwner.acceptedCallbacks.set(input.id, {
-                  onAccepted: prepared.onAccepted,
-                  inlinedMessages: prepared.inlinedMessages,
-                });
+              if (prepared) {
+                const resolvedTypingChannels = prepared.typingChannels ?? effect.message.typingChannels;
+                exactOwner.pendingTypingChannels.delete(input.id);
+                if (prepared.onAccepted || prepared.inlinedMessages?.length || resolvedTypingChannels?.length) {
+                  exactOwner.acceptedCallbacks.set(input.id, {
+                    onAccepted: prepared.onAccepted,
+                    inlinedMessages: prepared.inlinedMessages,
+                    ...(resolvedTypingChannels?.length ? { typingChannels: resolvedTypingChannels } : {}),
+                  });
+                }
               }
               const rejectDelivery = (code: string, detail: string) => {
+                exactOwner.pendingTypingChannels.delete(input.id);
                 exactOwner.acceptedCallbacks.delete(input.id);
                 exactOwner.pendingTimelineInboxPulls.delete(input.id);
                 if (!exactOwner.pendingDeliverySpans.has(input.id)) return;
@@ -1634,6 +1672,7 @@ export class AgentProcessManager {
           const rejectDelivery = (code: string, detail: string) => {
             if (!exactOwner) return;
             exactOwner.pendingUnreadMessages.delete(input.id);
+            exactOwner.pendingTypingChannels.delete(input.id);
             exactOwner.acceptedCallbacks.delete(input.id);
             exactOwner.pendingTimelineInboxPulls.delete(input.id);
             if (!exactOwner.pendingDeliverySpans.has(input.id)) return;
@@ -1954,6 +1993,7 @@ export class AgentProcessManager {
       inputDeliveries: new Map(),
       pendingUnreadMessages: new Map(),
       acceptedCallbacks: new Map(),
+      pendingTypingChannels: new Map(),
       pendingTimelineInboxPulls: new Map(),
     };
     const previousOwner = this.activeSpawnState.get(agentId);
@@ -2022,6 +2062,7 @@ export class AgentProcessManager {
       state.pendingDeliverySpans.clear();
       state.pendingUnreadMessages.clear();
       state.acceptedCallbacks.clear();
+      state.pendingTypingChannels.clear();
       state.pendingTimelineInboxPulls.clear();
       if (state.session && this.sessions.get(agentId) === state.session) this.sessions.delete(agentId);
       this.liveSessions.delete(agentId);
@@ -2138,13 +2179,14 @@ export class AgentProcessManager {
       previousOwner?.pendingDeliverySpans.clear();
       const startAttachedSession = (
         launchMsg: AgentMsg & { preparedInput: NonNullable<AgentMsg["preparedInput"]> },
-        acceptedHook?: { onAccepted?: () => void; inlinedMessages?: Message[] },
+        acceptedHook?: { onAccepted?: () => void; inlinedMessages?: Message[]; typingChannels?: readonly TypingChannelScope[] },
         deferOpenTurn = false,
       ) => {
         const startedSpan = deferOpenTurn ? null : this.openTurn(state);
         const commandId = launchMsg.id!;
         this.beginPendingDelivery(state, commandId, launchMsg, "idle", startedSpan, false);
-        if (acceptedHook && (acceptedHook.onAccepted || acceptedHook.inlinedMessages?.length)) {
+        if (acceptedHook && (acceptedHook.onAccepted || acceptedHook.inlinedMessages?.length || acceptedHook.typingChannels?.length)) {
+          state.pendingTypingChannels.delete(commandId);
           state.acceptedCallbacks.set(commandId, acceptedHook);
         }
         let startResult: Promise<DeliveryReceipt>;
@@ -2153,6 +2195,7 @@ export class AgentProcessManager {
           this.markPendingDeliveryObserved(state, commandId);
         } catch (error) {
           state.pendingUnreadMessages.delete(commandId);
+          state.pendingTypingChannels.delete(commandId);
           state.acceptedCallbacks.delete(commandId);
           state.pendingTimelineInboxPulls.delete(commandId);
           this.settlePendingDelivery(state, commandId);
@@ -2163,6 +2206,7 @@ export class AgentProcessManager {
           if (this.sessions.get(agentId) !== session || state.torndown || state.superseded
             || this.activeSpawnState.get(agentId) !== state) return;
           if (receipt?.status === "skipped") {
+            state.pendingTypingChannels.delete(commandId);
             state.suppressExitLog = true;
             state.hasReportedSpawnFailure = true;
             void this.stopManagedSession(lifecycle);
@@ -2170,6 +2214,7 @@ export class AgentProcessManager {
           }
           if (receipt?.status === "rejected") {
             state.pendingUnreadMessages.delete(commandId);
+            state.pendingTypingChannels.delete(commandId);
             state.acceptedCallbacks.delete(commandId);
             state.pendingTimelineInboxPulls.delete(commandId);
             this.settlePendingDelivery(state, commandId);
@@ -2202,6 +2247,7 @@ export class AgentProcessManager {
           }, this.opts.handshakeTimeoutMs);
         }).catch((error: unknown) => {
           state.pendingUnreadMessages.delete(commandId);
+          state.pendingTypingChannels.delete(commandId);
           state.acceptedCallbacks.delete(commandId);
           state.pendingTimelineInboxPulls.delete(commandId);
           this.closeTurn(state, startedSpan ?? state.activeSpan, { event: "turn_abort", abortCause: "start_rejected" });
@@ -2218,7 +2264,7 @@ export class AgentProcessManager {
         this.enqueueDeliveryStep(agentId, async () => {
           let prepared: PreparedUnreadDelivery;
           try {
-            prepared = await this.opts.prepareUnreadDelivery!(agentId, first);
+            prepared = await this.opts.prepareUnreadDelivery!(agentId, first, first.typingChannels);
           } catch {
             prepared = { kind: "deliver", text: first.text, includeWakeFooter: true };
           }
@@ -2243,17 +2289,20 @@ export class AgentProcessManager {
             }
             return;
           }
+          const resolvedTypingChannels = prepared.typingChannels ?? first.typingChannels;
           const finalFirst = this.prepareDelivery({
             ...first,
             id: first.id!,
             text: prepared.text,
             includeWakeFooter: prepared.includeWakeFooter,
+            typingChannels: resolvedTypingChannels,
             preparedInput: undefined,
           });
           try {
             startAttachedSession(finalFirst, {
               onAccepted: prepared.onAccepted,
               inlinedMessages: prepared.inlinedMessages,
+              ...(resolvedTypingChannels?.length ? { typingChannels: resolvedTypingChannels } : {}),
             });
           } catch (error) {
             const code = (error as { code?: string } | undefined)?.code ?? "spawn_threw";
@@ -2287,9 +2336,13 @@ export class AgentProcessManager {
           const keptId = batch[firstUnreadIdx]!.id;
           const lastUnreadId = batch[unreadIndices[unreadIndices.length - 1]!]!.id;
           const representativeMsg = state.pendingUnreadMessages.get(lastUnreadId)!;
+          const fallbackTypingChannels = mergeTypingChannelScopes(
+            ...unreadIndices.map((idx) => state.pendingUnreadMessages.get(batch[idx]!.id)?.typingChannels),
+          );
           for (const dupIdx of unreadIndices.slice(1)) {
             const dupId = batch[dupIdx]!.id;
             state.pendingUnreadMessages.delete(dupId);
+            state.pendingTypingChannels.delete(dupId);
             state.acceptedCallbacks.delete(dupId);
             state.pendingTimelineInboxPulls.delete(dupId);
             if (state.pendingDeliverySpans.has(dupId)) {
@@ -2299,7 +2352,7 @@ export class AgentProcessManager {
           }
           let prepared: PreparedUnreadDelivery;
           try {
-            prepared = await this.opts.prepareUnreadDelivery!(agentId, representativeMsg);
+            prepared = await this.opts.prepareUnreadDelivery!(agentId, representativeMsg, fallbackTypingChannels);
           } catch {
             prepared = { kind: "deliver", text: representativeMsg.text, includeWakeFooter: true };
           }
@@ -2313,6 +2366,7 @@ export class AgentProcessManager {
           }
           if (prepared.kind === "skip") {
             state.pendingUnreadMessages.delete(keptId);
+            state.pendingTypingChannels.delete(keptId);
             state.acceptedCallbacks.delete(keptId);
             state.pendingTimelineInboxPulls.delete(keptId);
             if (state.pendingDeliverySpans.has(keptId)) {
@@ -2333,18 +2387,22 @@ export class AgentProcessManager {
             }
             return remaining;
           }
+          const resolvedTypingChannels = prepared.typingChannels ?? fallbackTypingChannels;
           const formattedMsg = this.prepareDelivery({
             ...representativeMsg,
             id: keptId,
             text: prepared.text,
             includeWakeFooter: prepared.includeWakeFooter,
+            typingChannels: resolvedTypingChannels,
             preparedInput: undefined,
           });
           state.inputDeliveries.set(keptId, formattedMsg);
-          if (prepared.onAccepted || prepared.inlinedMessages?.length) {
+          state.pendingTypingChannels.delete(keptId);
+          if (prepared.onAccepted || prepared.inlinedMessages?.length || resolvedTypingChannels.length > 0) {
             state.acceptedCallbacks.set(keptId, {
               onAccepted: prepared.onAccepted,
               inlinedMessages: prepared.inlinedMessages,
+              ...(resolvedTypingChannels.length > 0 ? { typingChannels: resolvedTypingChannels } : {}),
             });
           } else {
             state.acceptedCallbacks.delete(keptId);
@@ -2580,6 +2638,7 @@ export class AgentProcessManager {
     }
     if (event.type === "command_failed") {
       owner.pendingUnreadMessages.delete(event.commandId);
+      owner.pendingTypingChannels.delete(event.commandId);
       owner.acceptedCallbacks.delete(event.commandId);
       owner.pendingTimelineInboxPulls.delete(event.commandId);
       const inputFailure = event.scope === "input" || (event.scope !== "turn" && owner.pendingDeliverySpans.get(event.commandId)?.mode === "busy");
@@ -2685,8 +2744,14 @@ export class AgentProcessManager {
       for (const commandId of event.commandIds) {
         owner.inputDeliveries.delete(commandId);
         owner.pendingUnreadMessages.delete(commandId);
+        owner.pendingTypingChannels.delete(commandId);
         owner.acceptedCallbacks.delete(commandId);
         owner.pendingTimelineInboxPulls.delete(commandId);
+      }
+      try {
+        this.opts.onTurnCompleted?.({ agentId });
+      } catch {
+        // Post-turn hook must never disrupt runtime event processing.
       }
       this.logSessionEnded(agentId, "turn_end");
       const marker = this.nonCleanEndMarker.get(agentId);

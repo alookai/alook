@@ -33,7 +33,14 @@ function fakeManager(
   initialStatuses: Record<string, "idle" | "starting" | "running" | "stopping"> = {},
   deliverReturns?: boolean,
 ) {
-  const delivers: Array<{ agentId: string; id?: string; text: string; seq?: number; includeWakeFooter?: boolean }> = [];
+  const delivers: Array<{
+    agentId: string;
+    id?: string;
+    text: string;
+    seq?: number;
+    includeWakeFooter?: boolean;
+    typingChannels?: ReadonlyArray<{ channelId: string; channel?: string }>;
+  }> = [];
   const registers: Array<{ agentId: string; sessionId?: string; launchId?: string }> = [];
   const forgets: string[] = [];
   const resets: Array<{ agentId: string; rewakePrompt: string; launchId: string; barrierType?: string }> = [];
@@ -46,13 +53,23 @@ function fakeManager(
       registers.push({ agentId, sessionId: launch?.sessionId, launchId: launch?.launchId });
       order.push(`register:${agentId}`);
     },
-    deliver(agentId: string, m: { id?: string; seq?: number; text: string; includeWakeFooter?: boolean }) {
+    deliver(
+      agentId: string,
+      m: {
+        id?: string;
+        seq?: number;
+        text: string;
+        includeWakeFooter?: boolean;
+        typingChannels?: ReadonlyArray<{ channelId: string; channel?: string }>;
+      },
+    ) {
       delivers.push({
         agentId,
         id: m.id,
         text: m.text,
         seq: m.seq,
         ...(m.includeWakeFooter !== undefined ? { includeWakeFooter: m.includeWakeFooter } : {}),
+        ...(m.typingChannels !== undefined ? { typingChannels: m.typingChannels } : {}),
       });
       order.push(`deliver:${agentId}`);
       return deliverReturns;
@@ -1126,35 +1143,13 @@ describe("AgentRouter — logging", () => {
 });
 
 describe("AgentRouter — bot typing indicator", () => {
-  function makeTracker() {
-    const scopes = new Map<string, Set<string>>();
-    return {
-      add(agentId: string, dm: string) {
-        let s = scopes.get(agentId);
-        if (!s) { s = new Set(); scopes.set(agentId, s); }
-        s.add(dm);
-      },
-      snapshot(agentId: string) {
-        return [...(scopes.get(agentId) ?? [])];
-      },
-      hasAny(agentId: string) {
-        return (scopes.get(agentId)?.size ?? 0) > 0;
-      },
-      clear(agentId: string) {
-        scopes.delete(agentId);
-      },
-    };
-  }
-
-  it("first wake (unregistered → running): router does NOT emit typing (FSM owns first frame)", async () => {
-    const { mgr } = fakeManager();
+  it("first wake (unregistered → running): forwards typingChannels on deliver and emits NO premature typing frame", async () => {
+    const { mgr, delivers } = fakeManager();
     const { ch, typings, fire } = fakeChannel();
-    const tracker = makeTracker();
     const router = new AgentRouter({
       manager: mgr,
       channel: ch,
       runtimeReport: [{ id: "mock" }],
-      typingTracker: tracker,
     });
     await router.start();
     await fire({
@@ -1170,22 +1165,21 @@ describe("AgentRouter — bot typing indicator", () => {
       },
     });
     expect(typings).toEqual([]);
-    expect(tracker.snapshot("bot_1")).toEqual(["dm_1"]);
+    expect(delivers).toHaveLength(1);
+    expect(delivers[0]!.typingChannels).toEqual([
+      { channelId: "dm_1", channel: "/.dm/peer#0042" },
+    ]);
   });
 
-  it("mid-turn wake (beforeStatus=running AND wasActive=true): router emits ONCE for the newly-added scope", async () => {
-    const { mgr, statuses } = fakeManager({ bot_1: "running" });
+  it("mid-turn wake on running agent: forwards typingChannels without emitting premature typing before admission", async () => {
+    const { mgr, statuses, delivers } = fakeManager({ bot_1: "running" });
     const { ch, typings, fire } = fakeChannel();
-    const tracker = makeTracker();
-    tracker.add("bot_1", "dm_1"); // wasActive=true — bot already handling dm_1
     const router = new AgentRouter({
       manager: mgr,
       channel: ch,
       runtimeReport: [{ id: "mock" }],
-      typingTracker: tracker,
     });
     await router.start();
-    // Sanity: statuses map preserved after start
     expect(statuses.bot_1).toBe("running");
     await fire({
       type: "agent:wake",
@@ -1199,19 +1193,20 @@ describe("AgentRouter — bot typing indicator", () => {
         channelId: "dm_2",
       },
     });
-    expect(typings).toEqual([{ agentId: "bot_1", channelId: "dm_2" }]);
+    expect(typings).toEqual([]);
+    expect(delivers).toHaveLength(1);
+    expect(delivers[0]!.typingChannels).toEqual([
+      { channelId: "dm_2", channel: "/.dm/peer2#0042" },
+    ]);
   });
 
-  it("wake during stopping (beforeStatus=stopping): router does NOT emit — FSM will fire stopping→running", async () => {
-    const { mgr } = fakeManager({ bot_1: "stopping" });
+  it("wake during stopping (beforeStatus=stopping): forwards typingChannels and emits NO typing frame", async () => {
+    const { mgr, delivers } = fakeManager({ bot_1: "stopping" });
     const { ch, typings, fire } = fakeChannel();
-    const tracker = makeTracker();
-    tracker.add("bot_1", "dm_prev"); // wasActive=true (stale from prior turn)
     const router = new AgentRouter({
       manager: mgr,
       channel: ch,
       runtimeReport: [{ id: "mock" }],
-      typingTracker: tracker,
     });
     await router.start();
     await fire({
@@ -1227,17 +1222,18 @@ describe("AgentRouter — bot typing indicator", () => {
       },
     });
     expect(typings).toEqual([]);
+    expect(delivers[0]!.typingChannels).toEqual([
+      { channelId: "dm_1", channel: "/.dm/peer#0042" },
+    ]);
   });
 
-  it("wake without dmConversationId (channel/thread scope): tracker untouched, no typing frame", async () => {
-    const { mgr } = fakeManager();
+  it("wake without channelId: omits typingChannels and emits NO typing frame", async () => {
+    const { mgr, delivers } = fakeManager();
     const { ch, typings, fire } = fakeChannel();
-    const tracker = makeTracker();
     const router = new AgentRouter({
       manager: mgr,
       channel: ch,
       runtimeReport: [{ id: "mock" }],
-      typingTracker: tracker,
     });
     await router.start();
     await fire({
@@ -1252,8 +1248,7 @@ describe("AgentRouter — bot typing indicator", () => {
       },
     });
     expect(typings).toEqual([]);
-    expect(tracker.snapshot("bot_1")).toEqual([]);
-    expect(tracker.hasAny("bot_1")).toBe(false);
+    expect(delivers[0]!.typingChannels).toBeUndefined();
   });
 });
 

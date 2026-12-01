@@ -9,12 +9,43 @@ describe("typingScopeTracker", () => {
     expect(t.snapshot("bot_1").sort()).toEqual(["dm_a", "dm_b"]);
   });
 
-  it("add is idempotent — set semantics prevent duplicate scopes", () => {
+  it("add is idempotent — set semantics prevent duplicate scopes and report new additions", () => {
     const t = createTypingScopeTracker();
-    t.add("bot_1", "dm_a");
-    t.add("bot_1", "dm_a");
-    t.add("bot_1", "dm_a");
+    expect(t.add("bot_1", "dm_a")).toBe(true);
+    expect(t.add("bot_1", "dm_a")).toBe(false);
+    expect(t.add("bot_1", "dm_a", "/.dm/alice#0001")).toBe(false);
     expect(t.snapshot("bot_1")).toEqual(["dm_a"]);
+    expect(t.resolveChannelId("bot_1", "/.dm/Alice#0001")).toBe("dm_a");
+  });
+
+  it("maps channel refs (DM, channel, thread, case-insensitive) and removes only the targeted channel", () => {
+    const t = createTypingScopeTracker();
+    t.add("bot_1", "dm_a", "/.dm/Alice#0001");
+    t.add("bot_1", "thread_42", "/Demo#1234/fix/#42");
+    t.add("bot_2", "dm_a", "/.dm/Alice#0001");
+
+    expect(t.resolveChannelId("bot_1", "/.dm/alice#0001")).toBe("dm_a");
+    expect(t.resolveChannelId("bot_1", "/demo#1234/fix/#42")).toBe("thread_42");
+    expect(t.resolveChannelId("bot_1", "/demo#1234/fix/#42#7")).toBe("thread_42");
+    expect(t.resolveChannelId("bot_1", "/.dm/bob#0002")).toBeUndefined();
+
+    expect(t.remove("bot_1", "dm_a")).toBe(true);
+    expect(t.remove("bot_1", "dm_a")).toBe(false);
+    expect(t.snapshot("bot_1")).toEqual(["thread_42"]);
+    expect(t.resolveChannelId("bot_1", "/.dm/alice#0001")).toBeUndefined();
+    expect(t.resolveChannelId("bot_1", "/Demo#1234/fix/#42")).toBe("thread_42");
+    expect(t.resolveChannelId("bot_2", "/.dm/alice#0001")).toBe("dm_a");
+  });
+
+  it("clear removes both active scopes and ref mappings for one agent", () => {
+    const t = createTypingScopeTracker();
+    t.add("bot_1", "dm_a", "/.dm/alice#0001");
+    t.add("bot_2", "dm_b", "/.dm/bob#0002");
+    t.clear("bot_1");
+    expect(t.snapshot("bot_1")).toEqual([]);
+    expect(t.resolveChannelId("bot_1", "/.dm/alice#0001")).toBeUndefined();
+    expect(t.snapshot("bot_2")).toEqual(["dm_b"]);
+    expect(t.resolveChannelId("bot_2", "/.dm/bob#0002")).toBe("dm_b");
   });
 
   it("hasAny reflects presence — false for unknown agents and after clear", () => {
