@@ -23,7 +23,7 @@ import { createMigratedDb } from "../helpers/migrated-db";
  */
 function createSequentialDb(responses: unknown[][]) {
   let call = 0;
-  const methods = ["from", "where", "leftJoin", "innerJoin", "orderBy", "limit", "groupBy", "as"];
+  const methods = ["from", "where", "leftJoin", "innerJoin", "crossJoin", "orderBy", "limit", "groupBy", "as"];
   const select = vi.fn((fields: any) => {
     if (fields?.value) return createDb({} as any).select(fields);
     const idx = call++;
@@ -650,9 +650,12 @@ describe("listUnreadMessagesForAgent", () => {
     const chainResult = db.select.mock.results
       .map((r: { value: any }) => r.value)
       .find((value: any) => value?.limit?.mock?.calls?.length > 0);
-    expect(chainResult.innerJoin).toHaveBeenCalledTimes(1);
+    expect(chainResult.crossJoin).toHaveBeenCalledTimes(1);
     expect(chainResult.leftJoin).toHaveBeenCalledTimes(3);
-    expect(chainResult.leftJoin.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(chainResult.leftJoin.mock.invocationCallOrder[2]).toBeLessThan(
+      chainResult.crossJoin.mock.invocationCallOrder[0]
+    );
+    expect(chainResult.crossJoin.mock.invocationCallOrder[0]).toBeLessThan(
       chainResult.where.mock.invocationCallOrder[0]
     );
   });
@@ -826,9 +829,12 @@ describe("getLatestUnreadMessageForAgent", () => {
     const chainResult = db.select.mock.results
       .map((r: { value: any }) => r.value)
       .find((value: any) => value?.limit?.mock?.calls?.length > 0);
-    expect(chainResult.innerJoin).toHaveBeenCalledTimes(1);
+    expect(chainResult.crossJoin).toHaveBeenCalledTimes(1);
     expect(chainResult.leftJoin).toHaveBeenCalledTimes(3);
-    expect(chainResult.leftJoin.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(chainResult.leftJoin.mock.invocationCallOrder[2]).toBeLessThan(
+      chainResult.crossJoin.mock.invocationCallOrder[0]
+    );
+    expect(chainResult.crossJoin.mock.invocationCallOrder[0]).toBeLessThan(
       chainResult.where.mock.invocationCallOrder[0]
     );
   });
@@ -959,9 +965,12 @@ describe("getInboxSnapshotForAgent", () => {
     const chainResult = db.select.mock.results
       .map((r: { value: any }) => r.value)
       .find((value: any) => value?.groupBy?.mock?.calls?.length > 0);
-    expect(chainResult.innerJoin).toHaveBeenCalledTimes(1);
+    expect(chainResult.crossJoin).toHaveBeenCalledTimes(1);
     expect(chainResult.leftJoin).toHaveBeenCalledTimes(3);
-    expect(chainResult.leftJoin.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(chainResult.leftJoin.mock.invocationCallOrder[2]).toBeLessThan(
+      chainResult.crossJoin.mock.invocationCallOrder[0]
+    );
+    expect(chainResult.crossJoin.mock.invocationCallOrder[0]).toBeLessThan(
       chainResult.where.mock.invocationCallOrder[0]
     );
   });

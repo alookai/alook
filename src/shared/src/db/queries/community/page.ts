@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, exists, getTableColumns, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, getTableColumns, gt, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../../index";
 import { communityMessagePage, communityPage } from "../../page-schema";
@@ -184,7 +184,7 @@ export async function listOwnedPages(db: Database, ownerUserId: string, options:
     botId: communityPage.botId,
     publicShareToken: communityPage.publicShareToken,
     createdAt: communityPage.createdAt,
-  }).from(communityPage).where(and(owned, ...(cursor ? [or(lt(communityPage.createdAt, cursor.createdAt), and(eq(communityPage.createdAt, cursor.createdAt), lt(communityPage.id, cursor.id)))] : [])))
+  }).from(communityPage).where(and(owned, ...(cursor ? [lte(communityPage.createdAt, cursor.createdAt), or(lt(communityPage.createdAt, cursor.createdAt), and(eq(communityPage.createdAt, cursor.createdAt), lt(communityPage.id, cursor.id)))] : [])))
     .orderBy(desc(communityPage.createdAt), desc(communityPage.id)).limit(limit + 1);
   const selected = rows.slice(0, limit);
   const ids = selected.map(row => row.id);

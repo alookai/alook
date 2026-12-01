@@ -453,9 +453,6 @@
     "key": "src/shared/src/db/queries/community/message.ts:eligibleAttachments:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/message.ts:getFirstMessageResourcesByChannelIds:inArray:1"
-  },
-  {
     "key": "src/shared/src/db/queries/community/message.ts:getMessagesByIdsInChannels:inArray:1"
   },
   {
@@ -484,9 +481,6 @@
   },
   {
     "key": "src/shared/src/db/queries/community/message.ts:listReplierUserIdsByReplyTargets:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/message.ts:runChunk:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/notification-eligibility.ts:resolveNotificationEligibilityForUsers:inArray:1"

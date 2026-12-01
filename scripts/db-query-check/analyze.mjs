@@ -191,7 +191,324 @@ function literalNullSeeks(db, bytecode, index, constraints, lowCardinality) {
   return seeks
 }
 
-function unscopedSearches(db, plan, schema, bytecode, params) {
+function findSubroutineRanges(bytecode) {
+  const ranges = []
+  for (let start = 0; start < bytecode.length; start++) {
+    const row = bytecode[start]
+    if (row.opcode !== 'BeginSubrtn') continue
+    const retReg = row.p2
+    for (let end = start + 1; end < bytecode.length; end++) {
+      const candidate = bytecode[end]
+      if (candidate.addr === 0) break
+      if (candidate.opcode === 'Return' && candidate.p1 === retReg && candidate.p3 === 1) {
+        ranges.push({ start, end, entryAddr: bytecode[start + 1]?.addr, endAddr: candidate.addr })
+        break
+      }
+    }
+  }
+  return ranges
+}
+
+function insideNestedSubroutine(offset, outerStart, outerEnd, ranges) {
+  return ranges.some(range => range.start > outerStart && range.end < outerEnd && offset >= range.start && offset <= range.end)
+}
+
+function propagateRegisterTaint(row, tainted) {
+  if (row.opcode === 'Copy' || row.opcode === 'SCopy') {
+    const count = row.opcode === 'Copy' ? row.p3 + 1 : 1
+    for (let slot = 0; slot < count; slot++) {
+      if (tainted.has(row.p1 + slot)) tainted.add(row.p2 + slot)
+      else tainted.delete(row.p2 + slot)
+    }
+    return true
+  }
+  if (row.opcode === 'Move') {
+    for (let slot = 0; slot < row.p3; slot++) {
+      if (tainted.has(row.p1 + slot)) tainted.add(row.p2 + slot)
+      else tainted.delete(row.p2 + slot)
+      tainted.delete(row.p1 + slot)
+    }
+    return true
+  }
+  if (row.opcode === 'Affinity' || row.opcode === 'RealAffinity' || row.opcode === 'Cast' || row.opcode === 'MustBeInt') {
+    return true
+  }
+  if (['Variable', 'Integer', 'Int64', 'Real', 'String8', 'String', 'Blob'].includes(row.opcode)) {
+    tainted.delete(row.p2)
+    return true
+  }
+  if (row.opcode === 'Null') {
+    for (let reg = row.p2; reg <= Math.max(row.p2, row.p3); reg++) tainted.delete(reg)
+    return true
+  }
+  if (['Function', 'PureFunc'].includes(row.opcode)) {
+    const match = /\((\d+)\)\s*$/.exec(String(row.p4 ?? ''))
+    const argCount = Number(row.p5 || (match ? Number(match[1]) : 0))
+    let any = false
+    for (let slot = 0; slot < argCount; slot++) {
+      if (tainted.has(row.p2 + slot)) any = true
+    }
+    if (any) tainted.add(row.p3)
+    else tainted.delete(row.p3)
+    return true
+  }
+  if (['Add', 'Subtract', 'Multiply', 'Divide', 'Remainder', 'Concat'].includes(row.opcode)) {
+    if (tainted.has(row.p1) || tainted.has(row.p2)) tainted.add(row.p3)
+    else tainted.delete(row.p3)
+    return true
+  }
+  return false
+}
+
+function droppedRangeBoundSeeks(db, bytecode, roots, params, recordBound) {
+  const ranges = findSubroutineRanges(bytecode)
+  const indexCursors = new Map()
+  const tableCursors = new Map()
+  const indexInfoCache = new Map()
+  const risks = []
+  const getIndexColumns = name => {
+    if (!indexInfoCache.has(name)) {
+      indexInfoCache.set(name, db.prepare('SELECT seqno, cid, name FROM pragma_index_info(?) ORDER BY seqno').all(name))
+    }
+    return indexInfoCache.get(name)
+  }
+
+  for (const [offset, row] of bytecode.entries()) {
+    if (row.addr === 0) {
+      indexCursors.clear()
+      tableCursors.clear()
+    }
+    if (indexCursorOpens.includes(row.opcode)) {
+      const source = row.p3 === 0 ? roots.get(row.p2) : undefined
+      if (source?.type === 'index') {
+        indexCursors.set(row.p1, { openOffset: offset, source })
+        tableCursors.delete(row.p1)
+      } else if (source?.type === 'table') {
+        tableCursors.set(row.p1, { openOffset: offset, source })
+        indexCursors.delete(row.p1)
+      } else {
+        indexCursors.delete(row.p1)
+        tableCursors.delete(row.p1)
+      }
+    } else if (cursorReplacements.includes(row.opcode)) {
+      indexCursors.delete(row.p1)
+      tableCursors.delete(row.p1)
+    }
+
+    const active = indexCursors.get(row.p1)
+    if (!active || !['SeekGE', 'SeekLE'].includes(row.opcode)) continue
+    const boundCols = Number(row.p4)
+    if (!Number.isInteger(boundCols) || boundCols <= 0) continue
+    const end = bytecode[offset + 1]
+    const exactEquality = end?.addr === row.addr + 1 &&
+      end.opcode === (row.opcode === 'SeekGE' ? 'IdxGT' : 'IdxLT') &&
+      end.p1 === row.p1 && end.p2 === row.p2 && end.p3 === row.p3 && end.p4 === row.p4
+    if (!exactEquality) continue
+
+    const indexColumns = getIndexColumns(active.source.name)
+    if (boundCols >= indexColumns.length) continue
+    const nextCol = indexColumns[boundCols]
+    if (!nextCol?.name) continue
+
+    const stepOpcode = row.opcode === 'SeekGE' ? 'Next' : 'Prev'
+    let stepOffset = -1
+    for (let i = offset + 2; i < bytecode.length; i++) {
+      const candidate = bytecode[i]
+      if (candidate.addr === 0) break
+      if (candidate.p1 === row.p1 && (indexCursorOpens.includes(candidate.opcode) || cursorReplacements.includes(candidate.opcode))) break
+      if (candidate.opcode === stepOpcode && candidate.p1 === row.p1 && candidate.p2 === end.addr) {
+        stepOffset = i
+        break
+      }
+    }
+    if (stepOffset < 0) continue
+
+    const seek = { offset, openOffset: active.openOffset }
+    const location = { cursor: row.p1, opcode: row.opcode, address: row.addr }
+
+    let companionTableCursor
+    const nextColRegs = new Set()
+    let droppedFilter = false
+    let unboundedAgg = false
+    for (let i = offset + 2; i < stepOffset; i++) {
+      if (insideNestedSubroutine(i, offset, stepOffset, ranges)) continue
+      const op = bytecode[i]
+      if (op.opcode === 'DeferredSeek' && op.p1 === row.p1 && tableCursors.get(op.p3)?.source.tbl_name === active.source.tbl_name) {
+        companionTableCursor = op.p3
+        continue
+      }
+      if (op.opcode === 'Column') {
+        const isNextIndexCol = op.p1 === row.p1 && op.p2 === boundCols
+        const isNextTableCol = companionTableCursor !== undefined && op.p1 === companionTableCursor && nextCol.cid >= 0 && op.p2 === nextCol.cid
+        if (isNextIndexCol || isNextTableCol) nextColRegs.add(op.p3)
+        else nextColRegs.delete(op.p3)
+        continue
+      }
+      if (propagateRegisterTaint(op, nextColRegs)) continue
+      if (['Lt', 'Le', 'Gt', 'Ge'].includes(op.opcode) && (nextColRegs.has(op.p1) || nextColRegs.has(op.p3))) {
+        droppedFilter = true
+        break
+      }
+      if (['AggStep', 'AggStep1'].includes(op.opcode) && /^(?:max|min)\(/i.test(String(op.p4 ?? '')) && nextColRegs.has(op.p2)) {
+        const afterAgg = bytecode[i + 1]
+        const exitsLoopImmediately = afterAgg?.opcode === 'Goto' && afterAgg.p2 > bytecode[stepOffset].addr
+        if (!exitsLoopImmediately) {
+          unboundedAgg = true
+          break
+        }
+      }
+    }
+    if (!droppedFilter && !unboundedAgg) continue
+    if (recordBound(active.source, boundedIndexWork(bytecode, active.source.rootpage, params, seek), location)) continue
+
+    risks.push({
+      table: active.source.tbl_name,
+      index: active.source.name,
+      columns: indexColumns.slice(0, boundCols).map(col => col.name),
+      unboundedColumn: nextCol.name,
+      ...location,
+      detail: `${row.opcode} on index ${active.source.name} at bytecode address ${row.addr}, cursor ${row.p1}`,
+      reason: droppedFilter
+        ? `index seek binds only prefix (${indexColumns.slice(0, boundCols).map(col => col.name).join(', ')}); subsequent index column ${nextCol.name} is range-filtered post-seek instead of bounding the index range`
+        : `index seek binds only prefix (${indexColumns.slice(0, boundCols).map(col => col.name).join(', ')}) and scans the full partition to compute ${nextCol.name} extremum instead of a bounded seek`,
+    })
+  }
+  return risks
+}
+
+function isUniqueExactSeek(db, bytecode, offset, source, uniqueIndexCache) {
+  const row = bytecode[offset]
+  if (row.opcode === 'SeekRowid') return true
+  if (source.type !== 'index' || !['SeekGE', 'SeekLE'].includes(row.opcode)) return false
+  const end = bytecode[offset + 1]
+  const exactEquality = end?.addr === row.addr + 1 &&
+    end.opcode === (row.opcode === 'SeekGE' ? 'IdxGT' : 'IdxLT') &&
+    end.p1 === row.p1 && end.p2 === row.p2 && end.p3 === row.p3 && end.p4 === row.p4
+  if (!exactEquality) return false
+  const key = `${source.tbl_name}:${source.name}`
+  if (!uniqueIndexCache.has(key)) {
+    const quoted = `"${source.tbl_name.replaceAll('"', '""')}"`
+    const meta = db.prepare(`PRAGMA index_list(${quoted})`).all().find(item => item.name === source.name)
+    const cols = meta?.unique ? db.prepare('SELECT name FROM pragma_index_info(?) ORDER BY seqno').all(source.name).length : 0
+    uniqueIndexCache.set(key, cols)
+  }
+  const uniqueColCount = uniqueIndexCache.get(key)
+  return uniqueColCount > 0 && Number(row.p4) >= uniqueColCount
+}
+
+function uncorrelatedSubquerySeeks(db, bytecode, roots, plan, params, recordBound) {
+  if (!plan.some(row => /^CORRELATED\b/.test(row.detail))) return []
+  const ranges = findSubroutineRanges(bytecode)
+  const uniqueIndexCache = new Map()
+  const risks = []
+
+  for (const range of ranges) {
+    const firstOp = bytecode.slice(range.start + 1, range.end).find(op => op.opcode !== 'Noop')
+    if (firstOp?.opcode === 'Once' && firstOp.p2 === range.endAddr) continue
+
+    const gosubSites = []
+    for (let i = 0; i < bytecode.length; i++) {
+      if (bytecode[i].opcode === 'Gosub' && bytecode[i].p2 === range.entryAddr) gosubSites.push(i)
+    }
+    if (gosubSites.length > 0 && gosubSites.every(site => bytecode[site - 1]?.opcode === 'Once')) continue
+
+    const innerCursors = new Map()
+    const outerTainted = new Set()
+    let readsOuterColumn = false
+    const seeks = []
+
+    // Seed registers passed right before Gosub into this correlated subroutine.
+    for (const i of gosubSites) {
+      for (let k = i - 1; k >= 0; k--) {
+        const prev = bytecode[k]
+        if (prev.addr + 1 !== bytecode[k + 1].addr) break
+        if (['Column', 'VColumn'].includes(prev.opcode)) outerTainted.add(prev.p3)
+        else if (['Rowid', 'IdxRowid'].includes(prev.opcode)) outerTainted.add(prev.p2)
+        else if (['Copy', 'SCopy', 'Move', 'Affinity', 'Cast', 'RealAffinity', 'Noop'].includes(prev.opcode)) propagateRegisterTaint(prev, outerTainted)
+        else break
+      }
+    }
+
+    let skipOnceUntil = -1
+    const coalesceGuardedUntil = new Map()
+    for (let i = range.start + 1; i < range.end; i++) {
+      if (insideNestedSubroutine(i, range.start, range.end, ranges)) continue
+      const op = bytecode[i]
+      if (op.addr < skipOnceUntil) continue
+      if (op.opcode === 'Once' && op.p2 > op.addr && op.p2 <= range.endAddr) {
+        skipOnceUntil = op.p2
+        continue
+      }
+      if (op.opcode === 'NotNull' && outerTainted.has(op.p1) && op.p2 > op.addr) {
+        coalesceGuardedUntil.set(op.p1, Math.max(coalesceGuardedUntil.get(op.p1) ?? -1, op.p2))
+        continue
+      }
+      if (indexCursorOpens.includes(op.opcode)) {
+        const source = op.p3 === 0 ? roots.get(op.p2) : undefined
+        innerCursors.set(op.p1, { openOffset: i, source })
+        continue
+      }
+      if (cursorReplacements.includes(op.opcode)) {
+        if (op.opcode !== 'Close') innerCursors.set(op.p1, { openOffset: i, source: undefined })
+        else innerCursors.delete(op.p1)
+        continue
+      }
+      if (['Column', 'VColumn'].includes(op.opcode)) {
+        if (!innerCursors.has(op.p1)) {
+          outerTainted.add(op.p3)
+          readsOuterColumn = true
+        } else if ((coalesceGuardedUntil.get(op.p3) ?? -1) <= op.addr) {
+          outerTainted.delete(op.p3)
+        }
+        continue
+      }
+      if (['Rowid', 'IdxRowid'].includes(op.opcode)) {
+        if (!innerCursors.has(op.p1)) {
+          outerTainted.add(op.p2)
+          readsOuterColumn = true
+        } else if ((coalesceGuardedUntil.get(op.p2) ?? -1) <= op.addr) {
+          outerTainted.delete(op.p2)
+        }
+        continue
+      }
+      if (propagateRegisterTaint(op, outerTainted)) {
+        for (const [reg, until] of coalesceGuardedUntil) {
+          if (op.addr < until) outerTainted.add(reg)
+        }
+        continue
+      }
+      if (['SeekGE', 'SeekGT', 'SeekLE', 'SeekLT', 'SeekRowid'].includes(op.opcode)) {
+        const inner = innerCursors.get(op.p1)
+        if (!inner?.source) continue
+        const keyCount = op.opcode === 'SeekRowid' ? 1 : Number(op.p4)
+        let bindsOuter = false
+        for (let slot = 0; slot < keyCount; slot++) {
+          if (outerTainted.has(op.p3 + slot)) bindsOuter = true
+        }
+        const uniqueExact = isUniqueExactSeek(db, bytecode, i, inner.source, uniqueIndexCache)
+        seeks.push({ offset: i, openOffset: inner.openOffset, source: inner.source, bindsOuter, uniqueExact })
+      }
+    }
+
+    if (!readsOuterColumn || !seeks.length || seeks.some(seek => seek.bindsOuter)) continue
+    for (const seek of seeks) {
+      if (seek.source.type !== 'index' || seek.uniqueExact) continue
+      const row = bytecode[seek.offset]
+      const location = { cursor: row.p1, opcode: row.opcode, address: row.addr }
+      if (recordBound(seek.source, boundedIndexWork(bytecode, seek.source.rootpage, params, seek), location)) continue
+      risks.push({
+        table: seek.source.tbl_name,
+        index: seek.source.name,
+        ...location,
+        detail: `${row.opcode} on index ${seek.source.name} inside correlated subquery at bytecode address ${row.addr}, cursor ${row.p1}`,
+        reason: 'correlated subquery index seek binds no outer column; inner index is re-scanned for every outer row',
+      })
+    }
+  }
+  return risks
+}
+
+function unscopedSearches(db, plan, schema, bytecode, params, roots) {
   const quote = value => `"${value.replaceAll('"', '""')}"`
   function userOwned(table, seen = new Set()) {
     if (table === 'user') return true
@@ -247,7 +564,9 @@ function unscopedSearches(db, plan, schema, bytecode, params) {
       }]
     })
   })
-  return { risks, bounded }
+  const rangeRisks = droppedRangeBoundSeeks(db, bytecode, roots, params, recordBound)
+  const correlatedRisks = uncorrelatedSubquerySeeks(db, bytecode, roots, plan, params, recordBound)
+  return { risks: [...risks, ...rangeRisks, ...correlatedRisks], bounded }
 }
 
 export function analyzeQuery(db, sql, params = [], context = { inTransaction: db.inTransaction, deferForeignKeys: db.pragma('defer_foreign_keys', { simple: true }) === 1 }) {
@@ -266,7 +585,7 @@ export function analyzeQuery(db, sql, params = [], context = { inTransaction: db
       if (bytecode.some(row => row.opcode === 'VOpen' && pointers.includes(row.p4))) throw new Error(`Persisted virtual table ${name} requires explicit index-bound analysis`)
     }
     if (haltsBeforeRowAccess(bytecode)) return { ...result, noAccessProof: 'constant guard halts before business row access' }
-    const prefixes = unscopedSearches(db, result.plan, schema, bytecode, params)
+    const prefixes = unscopedSearches(db, result.plan, schema, bytecode, params, roots)
     result.unscopedSearches = prefixes.risks
     if (prefixes.bounded.length) result.boundedSearches = prefixes.bounded
     const firstSubprogram = bytecode.findIndex((row, index) => index > 0 && row.addr === 0)
