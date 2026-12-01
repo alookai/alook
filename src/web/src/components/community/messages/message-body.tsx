@@ -45,7 +45,7 @@ function PlainTextMessageBody({ text }: { text: string }) {
     <div
       data-community-message-body
       data-message-body-mode="plain"
-      className="markdown markdown-chat flex flex-col gap-2 wrap-anywhere select-text text-[15px] leading-snug text-foreground"
+      className="markdown markdown-chat flex flex-col gap-2 wrap-anywhere select-text text-md leading-[1.55] text-foreground"
     >
       <div className="message-markdown-blocks flex flex-col gap-2 space-y-0">
         <p>

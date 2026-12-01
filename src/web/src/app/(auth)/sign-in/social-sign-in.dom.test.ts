@@ -66,7 +66,7 @@ describe("social sign-in stack and native boundary", () => {
   it.each(["github", "google", "apple"])("shows immediate %s progress until browser navigation", async (provider) => {
     let complete!: (value: { error: null }) => void
     mocks.social.mockReturnValueOnce(new Promise((resolve) => { complete = resolve }))
-    render(createElement(SocialSignIn, { postLoginUrl: "/c/me", appleEnabled: true }))
+    render(createElement(SocialSignIn, { githubEnabled: true, postLoginUrl: "/c/me", appleEnabled: true }))
     const selected = button(`native-oauth-${provider}`)
 
     await setupUser().click(selected)
@@ -91,11 +91,17 @@ describe("social sign-in stack and native boundary", () => {
     expect(selected).toBeDisabled()
   })
 
+  it("hides GitHub until GitHub OAuth is configured", () => {
+    render(createElement(SocialSignIn, { postLoginUrl: "/c/me" }))
+    expect(screen.queryByRole("button", { name: "Continue with GitHub" })).toBeNull()
+    expect(screen.getByRole("button", { name: "Continue with Google" })).toBeInTheDocument()
+  })
+
   it("restores browser controls on Back and ignores an obsolete request's late failure", async () => {
     let rejectOld!: (reason: Error) => void
     mocks.social.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectOld = reject }))
     mocks.social.mockReturnValueOnce(new Promise(() => {}))
-    render(createElement(SocialSignIn, { postLoginUrl: "/c/me" }))
+    render(createElement(SocialSignIn, { githubEnabled: true, postLoginUrl: "/c/me" }))
     await setupUser().click(button("native-oauth-google"))
     act(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false })))
     expect(button("native-oauth-google")).toBeDisabled()
@@ -113,7 +119,7 @@ describe("social sign-in stack and native boundary", () => {
 
   it.each(["preparing", "waiting", "exchanging", "checking_status"] as const)("shows the native provider's progress while %s and clears it on cancellation", async (phase) => {
     mocks.tauri = true
-    render(createElement(SocialSignIn, { postLoginUrl: "/c/me", appleEnabled: true }))
+    render(createElement(SocialSignIn, { githubEnabled: true, postLoginUrl: "/c/me", appleEnabled: true }))
     const providerIcon = button("native-oauth-google").querySelector("svg")!.outerHTML
     await setupUser().click(button("native-oauth-google"))
     act(() => mocks.emit!({ phase, attempt: phase === "preparing" ? null : attempt }))
@@ -129,7 +135,7 @@ describe("social sign-in stack and native boundary", () => {
 
   it("spins the newly clicked native provider while preparation still carries the old attempt", async () => {
     mocks.tauri = true
-    render(createElement(SocialSignIn, { postLoginUrl: "/c/me", appleEnabled: true }))
+    render(createElement(SocialSignIn, { githubEnabled: true, postLoginUrl: "/c/me", appleEnabled: true }))
     act(() => mocks.emit!({ phase: "waiting", attempt }))
     await setupUser().click(button("native-oauth-apple"))
     act(() => mocks.emit!({ phase: "preparing", attempt }))
@@ -146,6 +152,7 @@ describe("social sign-in stack and native boundary", () => {
       mocks.tauri = native
       render(
         createElement(SocialSignIn, {
+          githubEnabled: true,
           postLoginUrl: "/c/me?tab=1",
           appleEnabled: true,
           lastUsedMethod: "github",
@@ -169,7 +176,7 @@ describe("social sign-in stack and native boundary", () => {
     async (provider) => {
       const error = { code: "PROVIDER_NOT_FOUND", message: "Provider not found", status: 404 }
       mocks.social.mockResolvedValueOnce({ error })
-      render(createElement(SocialSignIn, { postLoginUrl: "/c/me", appleEnabled: true }))
+      render(createElement(SocialSignIn, { githubEnabled: true, postLoginUrl: "/c/me", appleEnabled: true }))
       const providerIcon = button(`native-oauth-${provider}`).querySelector("svg")!.outerHTML
       await setupUser().click(button(`native-oauth-${provider}`))
       expect(mocks.capture).toHaveBeenCalledExactlyOnceWith({
@@ -191,7 +198,7 @@ describe("social sign-in stack and native boundary", () => {
   it("forwards a social fetch rejection instead of discarding the error", async () => {
     const error = new TypeError("Failed to fetch")
     mocks.social.mockRejectedValueOnce(error)
-    render(createElement(SocialSignIn, { postLoginUrl: "/c/me" }))
+    render(createElement(SocialSignIn, { githubEnabled: true, postLoginUrl: "/c/me" }))
     await setupUser().click(button("native-oauth-google"))
     expect(mocks.capture).toHaveBeenCalledExactlyOnceWith({
       event: "sign_in_failed",
@@ -208,6 +215,7 @@ describe("social sign-in stack and native boundary", () => {
     const user = setupUser()
     render(
       createElement(SocialSignIn, {
+        githubEnabled: true,
         postLoginUrl: "/c/me?tab=1",
         appleEnabled: true,
         lastUsedMethod: "google",
@@ -278,6 +286,7 @@ describe("social sign-in stack and native boundary", () => {
   it("does not expose Apple or an Apple Last used badge when server configuration is absent", () => {
     render(
       createElement(SocialSignIn, {
+        githubEnabled: true,
         postLoginUrl: "/c/me",
         appleEnabled: false,
         lastUsedMethod: "apple",
@@ -290,7 +299,7 @@ describe("social sign-in stack and native boundary", () => {
   it("never falls back to embedded social OAuth in Tauri, including unsupported apps", async () => {
     const user = setupUser()
     mocks.tauri = true
-    render(createElement(SocialSignIn, { postLoginUrl: "/%5cevil" }))
+    render(createElement(SocialSignIn, { githubEnabled: true, postLoginUrl: "/%5cevil" }))
 
     await user.click(button("native-oauth-github"))
     expect(mocks.start).toHaveBeenCalledWith("github", "/c/me")
@@ -306,6 +315,7 @@ describe("social sign-in stack and native boundary", () => {
     mocks.tauri = true
     render(
       createElement(SocialSignIn, {
+        githubEnabled: true,
         postLoginUrl: "/c/me",
         appleEnabled: true,
       }),
@@ -329,7 +339,7 @@ describe("social sign-in stack and native boundary", () => {
   it("shows bounded progress, Cancel and Retry controls without rendering proof data", async () => {
     const user = setupUser()
     mocks.tauri = true
-    render(createElement(SocialSignIn, { postLoginUrl: "/c/me" }))
+    render(createElement(SocialSignIn, { githubEnabled: true, postLoginUrl: "/c/me" }))
     act(() => mocks.emit!({ phase: "exchanging", attempt }))
     expect(button("native-oauth-retry")).toBeDisabled()
     expect(button("native-oauth-cancel")).toBeEnabled()
@@ -373,7 +383,7 @@ describe("social sign-in stack and native boundary", () => {
     retryDisabled,
   }) => {
     mocks.tauri = true
-    render(createElement(SocialSignIn, { postLoginUrl: "/c/me" }))
+    render(createElement(SocialSignIn, { githubEnabled: true, postLoginUrl: "/c/me" }))
 
     act(() => mocks.emit!(view))
 

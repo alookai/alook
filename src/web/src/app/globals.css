@@ -26,16 +26,45 @@
 }
 
 @theme inline {
-  --text-base: 0.9375rem;
-  --text-base--line-height: 1.6;
+  --text-xs: 11px;
+  --text-xs--line-height: 1.4;
+  --text-sm: 13px;
+  --text-sm--line-height: 1.4;
+  --text-base: 14px;
+  --text-base--line-height: 1.55;
+  --text-md: 15px;
+  --text-md--line-height: 1.55;
+  --text-lg: 17px;
+  --text-lg--line-height: 1.25;
+  --text-xl: 20px;
+  --text-xl--line-height: 1.25;
+  --text-xl--letter-spacing: -0.01em;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 1.25;
+  --text-2xl--letter-spacing: -0.01em;
+  --text-3xl: 32px;
+  --text-3xl--line-height: 1.25;
+  --text-3xl--letter-spacing: -0.01em;
+  --shadow-2xs: none;
+  --shadow-xs: none;
+  --shadow-sm: none;
+  --shadow: none;
+  --shadow-md: var(--elevation-float);
+  --shadow-lg: var(--elevation-float);
+  --shadow-xl: var(--elevation-modal);
+  --shadow-2xl: var(--elevation-modal);
+  --color-surface-canvas: var(--surface-canvas);
+  --color-surface-base: var(--surface-base);
+  --color-surface-raised: var(--surface-raised);
+  --color-surface-sunken: var(--surface-sunken);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-dm-sans);
-  --font-mono: var(--font-dm-mono);
-  --font-heading: var(--font-dm-sans);
-  --font-display: var(--font-instrument-serif);
+  --font-sans: var(--font-inter), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, "SFMono-Regular", monospace;
+  --font-heading: var(--font-inter), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: var(--font-inter), system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-news: var(--font-literata);
-  --font-brand: var(--font-caveat);
+  --font-brand: var(--font-inter), system-ui, -apple-system, "Segoe UI", sans-serif;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -71,13 +100,14 @@
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
   --color-card: var(--card);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+  --radius-xs: 6px;
+  --radius-sm: 6px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 12px;
+  --radius-3xl: 12px;
+  --radius-4xl: 12px;
 }
 
 .community-ws-connecting-loader {
@@ -455,15 +485,25 @@
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-in: cubic-bezier(0.8, 0, 0.8, 0.2);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
-  --background: #FAFAFA;
+  --surface-canvas: #FAFAFA;
+  --surface-base: #FFFFFF;
+  --surface-raised: #F8FAFC;
+  --surface-sunken: #F1F5F9;
+  --surface-overlay: rgb(255 255 255 / 95%);
+  --hairline: rgb(15 23 42 / 6%);
+  --input-border-hover: rgb(15 23 42 / 14%);
+  --focus-ring: 0 0 0 3px rgb(59 130 246 / 25%);
+  --elevation-float: 0 0 0 1px rgb(15 23 42 / 5%);
+  --elevation-modal: 0 8px 24px rgb(15 23 42 / 8%), 0 0 0 1px rgb(15 23 42 / 5%);
+  --background: var(--surface-canvas);
   --app-bg: var(--background);
   --app-frame: var(--sidebar);
   --app-startup-background: #FAFAFA;
   --app-edge-fade-size: 60px;
   --foreground: #1E293B;
-  --card: #FFFFFF;
+  --card: var(--surface-base);
   --card-foreground: #1E293B;
-  --popover: #FFFFFF;
+  --popover: var(--surface-base);
   --popover-foreground: #1E293B;
   --primary: #0F172A;
   --primary-foreground: #F8FAFC;
@@ -473,28 +513,28 @@
   --composer-send-active-foreground: #fff;
   --apple-signin: oklch(0 0 0);
   --apple-signin-foreground: oklch(1 0 0);
-  --secondary: #F1F5F9;
+  --secondary: var(--surface-sunken);
   --secondary-foreground: #0F172A;
   --shimmer: rgba(0, 0, 0, 0.06);
   --shimmer-peak: rgba(0, 0, 0, 0.12);
   --bubble-glow: rgba(255, 255, 255, 0.5);
-  --muted: #F1F5F9;
+  --muted: var(--surface-sunken);
   --muted-foreground: #64748B;
-  --accent: #EEF2F7;
+  --accent: rgb(15 23 42 / 4%);
   --accent-foreground: #0F172A;
   --link: #2563EB;
   --destructive: oklch(0.577 0.245 27.325);
   --warning: #F59E0B;
   --approval-pass: #059669;
-  --border: #E2E8F0;
-  --input: #E2E8F0;
+  --border: rgb(15 23 42 / 6%);
+  --input: rgb(15 23 42 / 8%);
   --ring: #3B82F6;
   --chart-1: oklch(0.85 0.01 80);
   --chart-2: oklch(0.55 0.01 60);
   --chart-3: oklch(0.44 0.01 60);
   --chart-4: oklch(0.37 0.01 60);
   --chart-5: oklch(0.27 0.01 60);
-  --radius: 0.625rem;
+  --radius: 0.5rem;
   --status-online: #10B981;
   --status-offline: #666666;
   --forum-tag-text-l: 0.46;
@@ -506,48 +546,58 @@
   --tc: oklch(0.57 0.15 28);
   --tf: oklch(0.5 0.05 255);
   --paper: #F8FAFC;
-  --e1: 0 1px 2px rgb(15 23 42 / 6%);
-  --e2: 0 10px 20px -6px rgb(15 23 42 / 18%);
-  --sidebar: #F1F5F9;
+  --e1: none;
+  --e2: var(--elevation-float);
+  --sidebar: var(--surface-base);
   --sidebar-foreground: #1E293B;
   --sidebar-primary: #0F172A;
   --sidebar-primary-foreground: #F8FAFC;
-  --sidebar-accent: #E2E8F0;
-  --sidebar-accent-foreground: #0F172A;
-  --sidebar-border: #E2E8F0;
+  --sidebar-accent: rgb(59 130 246 / 8%);
+  --sidebar-accent-foreground: #3B82F6;
+  --sidebar-border: rgb(15 23 42 / 6%);
   --sidebar-ring: #3B82F6;
 }
 
 .dark {
   --app-startup-background: #020617;
-  --background: #020617;
+  --surface-canvas: #020617;
+  --surface-base: #0F172A;
+  --surface-raised: #1E293B;
+  --surface-sunken: #0F172A;
+  --surface-overlay: rgb(15 23 42 / 95%);
+  --hairline: rgb(241 245 249 / 8%);
+  --input-border-hover: rgb(241 245 249 / 20%);
+  --focus-ring: 0 0 0 3px rgb(59 130 246 / 35%);
+  --elevation-float: 0 0 0 1px rgb(241 245 249 / 8%);
+  --elevation-modal: 0 8px 24px rgb(0 0 0 / 40%), 0 0 0 1px rgb(241 245 249 / 8%);
+  --background: var(--surface-canvas);
   --app-bg: var(--background);
   --app-frame: var(--sidebar);
   --foreground: #F1F5F9;
-  --card: #0F172A;
+  --card: var(--surface-base);
   --card-foreground: #F1F5F9;
-  --popover: #0F172A;
+  --popover: var(--surface-raised);
   --popover-foreground: #F1F5F9;
   --primary: #F1F5F9;
   --primary-foreground: #0F172A;
   --apple-signin: oklch(1 0 0);
   --apple-signin-foreground: oklch(0 0 0);
-  --secondary: #1E293B;
+  --secondary: var(--surface-raised);
   --secondary-foreground: #F1F5F9;
   --shimmer: rgba(255, 255, 255, 0.06);
   --shimmer-peak: rgba(255, 255, 255, 0.12);
   --bubble-glow: rgba(255, 255, 255, 0.5);
-  --muted: #1E293B;
+  --muted: var(--surface-raised);
   --muted-foreground: #94A3B8;
-  --accent: #1E293B;
+  --accent: rgb(241 245 249 / 6%);
   --accent-foreground: #F1F5F9;
   --link: #60A5FA;
   --running-bots-accent: var(--link);
   --destructive: oklch(0.704 0.191 22.216);
   --warning: #FBBF24;
   --approval-pass: #34D399;
-  --border: rgb(148 163 184 / 16%);
-  --input: rgb(148 163 184 / 22%);
+  --border: rgb(241 245 249 / 8%);
+  --input: rgb(241 245 249 / 12%);
   --ring: #3B82F6;
   --chart-1: oklch(0.85 0.01 80);
   --chart-2: oklch(0.55 0.01 60);
@@ -565,15 +615,15 @@
   --tc: oklch(0.72 0.14 28);
   --tf: oklch(0.72 0.05 255);
   --paper: #0F172A;
-  --e1: 0 1px 3px oklch(0 0 0 / 15%);
-  --e2: 0 12px 24px -8px oklch(0 0 0 / 50%);
-  --sidebar: #0F172A;
+  --e1: none;
+  --e2: var(--elevation-float);
+  --sidebar: var(--surface-base);
   --sidebar-foreground: #F1F5F9;
   --sidebar-primary: #3B82F6;
   --sidebar-primary-foreground: #F8FAFC;
-  --sidebar-accent: #1E293B;
-  --sidebar-accent-foreground: #F1F5F9;
-  --sidebar-border: rgb(148 163 184 / 16%);
+  --sidebar-accent: rgb(59 130 246 / 14%);
+  --sidebar-accent-foreground: #60A5FA;
+  --sidebar-border: rgb(241 245 249 / 8%);
   --sidebar-ring: #3B82F6;
 }
 
@@ -1641,7 +1691,42 @@
   html {
     @apply font-sans;
     font-size: 16px;
-    line-height: 1.6;
+    line-height: 1.55;
+    scroll-behavior: smooth;
+    font-optical-sizing: auto;
+  }
+
+  :focus {
+    outline: none;
+  }
+
+  :focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+
+  button,
+  a,
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  summary,
+  label {
+    touch-action: manipulation;
+  }
+
+  :is(h1, h2, h3, h4, h5, h6) {
+    font-weight: 600;
+  }
+
+  ::placeholder {
+    color: #94A3B8;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
   }
 
   h1,
@@ -2021,7 +2106,7 @@
 
 .tiptap h1 {
   font-size: 1.5em;
-  font-weight: 700;
+  font-weight: 600;
   margin: 0.5em 0 0.25em;
   line-height: 1.3;
 }
@@ -2427,7 +2512,7 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
   border: 1px solid var(--border) !important;
   border-radius: var(--radius-md) !important;
   color: var(--foreground) !important;
-  box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1) !important;
+  box-shadow: var(--elevation-float) !important;
   padding: 0.25rem !important;
 }
 
@@ -3151,4 +3236,22 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   min-height: 0;
   max-height: var(--app-auth-available-height);
   overflow-y: auto;
+}
+
+/* ─── AmeyaTeams toasts: flat surface, spring entrance ─── */
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--elevation-modal);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  transition: transform 250ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 200ms ease-out, height 250ms ease-out, box-shadow 200ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
+    transition: opacity 150ms ease-out;
+  }
 }

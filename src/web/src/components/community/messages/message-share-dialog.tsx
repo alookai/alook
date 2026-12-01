@@ -410,7 +410,7 @@ export function MessageShareDialog({ m, open, onClose }: {
               <span
                 data-share-brand
                 data-share-brand-font="caveat"
-                className="text-sm font-bold tracking-tight text-muted-foreground"
+                className="text-sm font-semibold tracking-tight text-muted-foreground"
                 style={{ fontFamily: "var(--font-brand)" }}
               >
                 AmeyaTeams

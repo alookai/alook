@@ -54,13 +54,13 @@ export function ProfileAvatar({
           identityKey={seed ? `profile:${seed}` : undefined}
           src={resolved.url}
           alt={accessibleLabel}
-          className="aspect-square rounded-full"
-          placeholderClassName="rounded-full"
+          className="aspect-square rounded-lg"
+          placeholderClassName="rounded-lg"
           profilePhoto
         />
       ) : resolved.kind === "beam" ? (
-        <span className="size-full overflow-hidden rounded-full">
-          <GeneratedAvatar seed={resolved.seed} size={size} className="size-full rounded-full" />
+        <span className="size-full overflow-hidden rounded-lg">
+          <GeneratedAvatar seed={resolved.seed} size={size} className="size-full rounded-lg" />
         </span>
       ) : (
         <AvatarFallback className="font-medium" style={{ fontSize: size * 0.4 }}>

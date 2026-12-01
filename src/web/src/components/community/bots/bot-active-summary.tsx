@@ -34,7 +34,7 @@ export function BotActiveSummary({ summary, isFounder = false, onViewPlan }: { s
         <div className="flex flex-col gap-4 p-5">
           <div className="flex items-baseline justify-between gap-3">
             <span className="text-sm font-medium">Active bots</span>
-            <span className="font-brand text-xl font-bold leading-none">{isFounder ? "Founder" : summary?.plan.displayName}</span>
+            <span className="font-brand text-xl font-semibold leading-none">{isFounder ? "Founder" : summary?.plan.displayName}</span>
           </div>
           <p className="text-2xl font-semibold leading-none tracking-tight tabular-nums" aria-label={`${active} of ${limit} active bot slots used`}>
             {active}<span className="text-lg font-normal text-muted-foreground"> / {limit}</span>

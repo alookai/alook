@@ -2,7 +2,7 @@ import type React from "react"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { RailIndicator } from "./rail-indicator"
 
-export function RailIcon({ label, round, accent, active, onClick, tooltip, testId, onboardingTarget }: {
+export function RailIcon({ label, accent, active, onClick, tooltip, testId, onboardingTarget }: {
   label: React.ReactNode
   round?: boolean
   accent?: boolean
@@ -23,13 +23,13 @@ export function RailIcon({ label, round, accent, active, onClick, tooltip, testI
         aria-label={tooltip}
         onClick={onClick}
         className={[
-          "grid size-10 shrink-0 place-items-center transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-          round ? "rounded-[20px]" : "rounded-xl",
+          "grid size-10 shrink-0 place-items-center transition-[background-color,color,box-shadow,border-color] duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+          "rounded-xl",
           active
-            ? "rounded-2xl bg-primary text-primary-foreground"
+            ? "bg-primary text-primary-foreground"
             : accent
-              ? "border border-dashed border-foreground/15 text-muted-foreground hover:border-foreground/30 hover:text-foreground hover:bg-accent hover:rounded-2xl"
-              : "bg-secondary text-foreground hover:bg-accent hover:rounded-2xl",
+              ? "border border-dashed border-foreground/15 text-muted-foreground hover:border-foreground/30 hover:text-foreground hover:bg-accent"
+              : "bg-secondary text-foreground hover:bg-accent",
         ].join(" ")}
       >
         {label}

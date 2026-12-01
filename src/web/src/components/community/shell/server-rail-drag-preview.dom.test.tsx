@@ -90,6 +90,6 @@ describe("server rail moving preview", () => {
     expect(preview.querySelector('[data-slot="community-server-rail-drag-folder"]')).toHaveClass("size-10", "rounded-xl")
     expect(preview.firstElementChild).toHaveClass("size-11")
     view.rerender(<ServerRailDragPreview {...props} activeServerId="other" />)
-    expect(preview.querySelector('[data-slot="community-server-rail-drag-folder"]')).toHaveClass("size-10", "rounded-[18px]")
+    expect(preview.querySelector('[data-slot="community-server-rail-drag-folder"]')).toHaveClass("size-10", "rounded-xl")
   })
 })

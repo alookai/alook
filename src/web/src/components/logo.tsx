@@ -43,7 +43,7 @@ export function Logo({
       />
       {!iconOnly && (
         <span
-          className={cn(text, "font-black tracking-tight")}
+          className={cn(text, "font-semibold tracking-tight")}
           style={{ fontFamily: "var(--font-brand)" }}
         >
           AmeyaTeams

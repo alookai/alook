@@ -346,7 +346,7 @@ function ServerRailContent({
           navigationDisabled={dragSource !== null}
           aria-label="Home"
           data-testid={tid.homeButton}
-          className="group/alook grid size-10 shrink-0 place-items-center rounded-[20px] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="group/alook grid size-10 shrink-0 place-items-center rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
           <AnimatedAlookLogo className="size-10" characterOnly={characterOnly} />
         </CommunityNavigationLink>
@@ -388,7 +388,7 @@ function ServerRailContent({
             className={`group/folder relative w-full ${open ? "py-1" : ""}`}>
             <RailFolderGapDropTarget dnd={dnd} folderId={folderId} operation="reorder-before" testId={tid.serverRailFolderBefore(folderId)} />
             {index < entries.length - 1 && <RailFolderGapDropTarget dnd={dnd} folderId={folderId} operation="reorder-after" testId={tid.serverRailFolderAfter(folderId)} />}
-            <div data-slot="community-rail-folder-backdrop" className={`pointer-events-none absolute bg-accent/50 dark:bg-accent ${open ? "inset-x-1 inset-y-0 rounded-[12px]" : `left-1/2 top-0 size-10 -translate-x-1/2 transition-[border-radius] duration-150 ${active ? "rounded-xl" : "rounded-[18px] group-hover/folder:rounded-xl"}`} ${operation === "combine" ? "ring-2 ring-primary" : ""}`} />
+            <div data-slot="community-rail-folder-backdrop" className={`pointer-events-none absolute bg-accent/50 dark:bg-accent ${open ? "inset-x-1 inset-y-0 rounded-[12px]" : `left-1/2 top-0 size-10 -translate-x-1/2 transition-[border-radius] duration-150 ${active ? "rounded-xl" : "rounded-xl group-hover/folder:rounded-xl"}`} ${operation === "combine" ? "ring-2 ring-primary" : ""}`} />
             {operation && operation !== "combine" && <span data-slot="community-server-rail-insert" className={`pointer-events-none absolute inset-x-2 z-10 h-0.5 rounded-full bg-primary ${operation === "reorder-before" ? "-top-1 -translate-y-1/2" : "-bottom-1 translate-y-1/2"}`} />}
             <RailFolder folderId={folderId} name={folderNames.get(folderId) ?? "Group"} open={open}
               active={!open && active}
@@ -463,7 +463,7 @@ export function ServerRailPending({ bottomInset }: { bottomInset?: number }) {
       home={(
         <Skeleton
           data-slot="community-home-logo-pending"
-          className="size-10 shrink-0 rounded-[9px]"
+          className="size-10 shrink-0 rounded-md"
         />
       )}
       items={<ServerRailSkeleton />}
@@ -479,7 +479,7 @@ export function ServerRailSkeleton() {
       className="flex w-full flex-col items-center gap-2"
     >
       {Array.from({ length: 1 }).map((_, index) => (
-        <Skeleton key={index} className="size-10 rounded-[20px]" />
+        <Skeleton key={index} className="size-10 rounded-xl" />
       ))}
     </div>
   )

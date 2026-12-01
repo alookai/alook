@@ -291,7 +291,7 @@ function ServerCrumb({ id, name, icon, className = "" }: { id: string; name: str
       icon={icon}
       size={24}
       fontSize={14}
-      className={`relative grid size-6 shrink-0 place-items-center overflow-hidden rounded-md ${icon ? "font-semibold text-[0.6875rem] bg-secondary text-foreground" : "font-brand font-bold text-sm text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.35)]"} ${className}`}
+      className={`relative grid size-6 shrink-0 place-items-center overflow-hidden rounded-md ${icon ? "font-semibold text-[0.6875rem] bg-secondary text-foreground" : "font-brand font-semibold text-sm text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.35)]"} ${className}`}
       title={name}
     />
   )

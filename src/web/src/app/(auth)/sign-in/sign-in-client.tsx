@@ -400,7 +400,7 @@ function SignInForm({
 
                   <h1
                     aria-label="Welcome to AmeyaTeams"
-                    className="mb-0 flex w-full items-center justify-start gap-2 text-left text-[1.375rem] leading-7 font-semibold tracking-tight whitespace-nowrap sm:mb-4 sm:text-2xl sm:leading-8 [@media(min-height:740px)]:mb-4"
+                    className="mb-0 flex w-full items-center justify-start gap-2 text-left text-2xl leading-[1.25] font-semibold tracking-[-0.01em] whitespace-nowrap sm:mb-4 [@media(min-height:740px)]:mb-4"
                   >
                     <span>Welcome to</span>
                     <Image
@@ -411,7 +411,7 @@ function SignInForm({
                       priority
                       className="size-5.5 shrink-0 sm:size-6"
                     />
-                    <span className="font-brand text-[1.5625rem] leading-none font-bold tracking-tight sm:text-[1.6875rem]">
+                    <span className="text-2xl leading-none font-semibold tracking-[-0.01em]">
                       AmeyaTeams
                     </span>
                   </h1>
@@ -619,7 +619,7 @@ function ProductGallery() {
               aria-pressed={i === active}
             >
               <span
-                className="h-1.5 rounded-full transition-all duration-300"
+                className="h-1.5 rounded-full transition-[width,background-color] duration-300"
                 style={{
                   width: i === active ? 16 : 6,
                   backgroundColor: i === active

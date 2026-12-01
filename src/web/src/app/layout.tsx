@@ -16,7 +16,7 @@ import { siteMetadata, siteStructuredData, siteViewport } from "@/lib/seo/site-m
 import { communityShellLayoutBootstrapScript } from "@/components/community/shell/shell-frame-geometry";
 import { businessDocumentVersionBootstrapScript } from "@/lib/service-worker/business-upgrade";
 import { WEB_BUILD_ID } from "@/lib/web-build";
-import { caveat, dmMono, dmSans, instrumentSerif, literata, vt323 } from "./fonts";
+import { caveat, dmMono, dmSans, instrumentSerif, inter, jetbrainsMono, literata, vt323 } from "./fonts";
 
 export const viewport: Viewport = siteViewport;
 export const metadata: Metadata = siteMetadata;
@@ -29,7 +29,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${dmSans.variable} ${dmMono.variable} ${instrumentSerif.variable} ${caveat.variable} ${vt323.variable} ${literata.variable} h-full antialiased`}
+      className={`${inter.variable} ${jetbrainsMono.variable} ${dmSans.variable} ${dmMono.variable} ${instrumentSerif.variable} ${caveat.variable} ${vt323.variable} ${literata.variable} h-full antialiased`}
       suppressHydrationWarning
     >
       <head>

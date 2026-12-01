@@ -6,7 +6,7 @@ export const dmSans = localFont({
   weight: "400 900",
   style: "normal",
   display: "swap",
-  preload: true,
+  preload: false,
 });
 
 export const dmMono = localFont({
@@ -15,7 +15,7 @@ export const dmMono = localFont({
   weight: "400",
   style: "normal",
   display: "swap",
-  preload: true,
+  preload: false,
 });
 
 export const instrumentSerif = localFont({
@@ -58,6 +58,24 @@ export const literata = localFont({
   src: "./fonts/literata-latin.woff2",
   variable: "--font-literata",
   weight: "400 600",
+  style: "normal",
+  display: "swap",
+  preload: false,
+});
+
+export const inter = localFont({
+  src: "./fonts/inter-latin-var.woff2",
+  variable: "--font-inter",
+  weight: "400 600",
+  style: "normal",
+  display: "swap",
+  preload: true,
+});
+
+export const jetbrainsMono = localFont({
+  src: "./fonts/jetbrains-mono-latin-var.woff2",
+  variable: "--font-jetbrains-mono",
+  weight: "400 500",
   style: "normal",
   display: "swap",
   preload: false,

@@ -27,7 +27,7 @@ function ScrollAreaViewport({
     <ScrollAreaPrimitive.Viewport
       ref={ref}
       data-slot="scroll-area-viewport"
-      className={cn("size-full rounded-[inherit] scrollbar-none", className)}
+      className={cn("size-full rounded-[inherit] scrollbar-none overscroll-contain", className)}
       style={{ overflow: undefined, ...style }}
       {...props}
     />

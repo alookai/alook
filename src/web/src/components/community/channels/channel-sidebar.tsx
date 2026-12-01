@@ -452,7 +452,7 @@ function ChannelSidebarContent({
           <OfficialServerBadge official={official} className="absolute left-1 top-0.5 z-1" />
           <DropdownMenu disabled={!onOpenSettings} actionsRef={headerMenuActionsRef}>
             <DropdownMenuTrigger disabled={!onOpenSettings} className="flex h-11 min-w-0 max-w-full items-center gap-2 rounded-md px-2 enabled:hover:bg-accent disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-auto sm:py-1">
-              <span data-slot="community-sidebar-server-name" className="min-w-0 truncate pr-1 font-brand text-[1.75rem] leading-none font-bold">{serverName || "\u00a0"}</span>
+              <span data-slot="community-sidebar-server-name" className="min-w-0 truncate pr-1 font-brand text-[1.75rem] leading-none font-semibold">{serverName || "\u00a0"}</span>
               <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
             </DropdownMenuTrigger>
             {onOpenSettings && (
@@ -621,12 +621,12 @@ const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
     className: [
       "relative ml-4 flex w-[calc(100%-1rem)] min-w-0 items-center rounded-md px-2 text-left text-xs font-medium focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
       active
-        ? "bg-sidebar-accent text-foreground"
+        ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
         : muted
-          ? "text-muted-foreground/50 hover:bg-sidebar-accent/60 hover:text-muted-foreground"
+          ? "text-muted-foreground/50 hover:bg-foreground/4 hover:text-muted-foreground"
           : unread.emphasize
-            ? "text-foreground hover:bg-sidebar-accent/60"
-            : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+            ? "text-foreground hover:bg-foreground/4"
+            : "text-muted-foreground hover:bg-foreground/4 hover:text-foreground",
     ].join(" "),
   }
   const content = (<>

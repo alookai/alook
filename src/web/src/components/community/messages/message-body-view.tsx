@@ -130,7 +130,7 @@ export function MessageBodyView({
   return (
     <div
       data-community-message-body
-      className="markdown markdown-chat flex flex-col gap-2 wrap-anywhere select-text text-[15px] leading-snug text-foreground"
+      className="markdown markdown-chat flex flex-col gap-2 wrap-anywhere select-text text-md leading-[1.55] text-foreground"
     >
       <HtmlPreviewAttachments.Provider value={selected}>
         <Streamdown

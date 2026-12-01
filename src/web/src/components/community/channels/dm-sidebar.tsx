@@ -48,7 +48,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
       onActivate={handleActivate}
       className={[
         "flex w-full items-center gap-3 rounded-md px-2 py-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-        active ? "bg-sidebar-accent text-foreground" : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+        active ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground" : "text-muted-foreground hover:bg-foreground/4 hover:text-foreground",
       ].join(" ")}
     >
       <Avatar label={dm.avatar} seed={dm.userId} size={32} presence={isBlocked ? undefined : dm.status} ringColor="var(--sidebar)" />
@@ -134,7 +134,7 @@ export const DmSidebar = memo(function DmSidebar({
               onActivate={shortcut.onActivate}
               className={[
                 "flex h-9 w-full items-center gap-3 rounded-md px-2 text-sm font-medium transition-[color,background-color,transform] duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none",
-                shortcut.active ? "text-foreground" : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+                shortcut.active ? "font-medium text-sidebar-accent-foreground" : "text-muted-foreground hover:bg-foreground/4 hover:text-foreground",
               ].join(" ")}
             >
               <span className="flex size-8 shrink-0 items-center justify-center">

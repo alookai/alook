@@ -23,7 +23,7 @@ export function MachineCapacityUsage({ summary, onViewPlan }: { summary: Machine
     </button>} />
     <PopoverContent className="w-64 overflow-hidden p-0" side="bottom" align="start">
       <div className="flex flex-col gap-4 p-5">
-        <div className="flex items-baseline justify-between gap-3"><span className="text-sm font-medium">Online machines</span><span className="font-brand text-xl font-bold leading-none">{name}</span></div>
+        <div className="flex items-baseline justify-between gap-3"><span className="text-sm font-medium">Online machines</span><span className="font-brand text-xl font-semibold leading-none">{name}</span></div>
         <p className="text-2xl font-semibold leading-none tracking-tight tabular-nums" aria-label={`${online} of ${limit} online machine slots used`}>{online}<span className="text-lg font-normal text-muted-foreground"> / {limit}</span></p>
         <p className="text-sm text-muted-foreground">{summary?.ownedCount ?? 0} {summary?.ownedCount === 1 ? "machine" : "machines"} owned</p>
         <PopoverClose onClick={onViewPlan} render={<Button variant="ghost" size="sm" className="-mx-2 min-h-11 justify-between sm:min-h-8" />}>View plan<ArrowRight className="size-3.5" /></PopoverClose>

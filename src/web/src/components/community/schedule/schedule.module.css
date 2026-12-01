@@ -113,17 +113,13 @@
   padding: 3px;
   border-radius: 999px;
   background: var(--muted);
-  box-shadow:
-    inset 0 1.5px 2px rgb(60 45 20 / 14%),
-    inset 0 -1px 0 rgb(255 255 255 / 50%);
+  box-shadow: none;
 }
 
 :global(.dark) .navTray,
 :global([data-tn-mode="dark"]) .navTray {
   background: #0b0b0d;
-  box-shadow:
-    inset 0 1px 2px rgb(0 0 0 / 80%),
-    inset 0 0 0 1px rgb(255 255 255 / 8%);
+  box-shadow: none;
 }
 
 .navStep {
@@ -160,10 +156,7 @@
   font-size: 13px;
   font-weight: 600;
   line-height: 20px;
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 90%),
-    0 1.5px 0 color-mix(in oklab, var(--border) 95%, rgb(120 95 60 / 35%)),
-    0 2px 4px rgb(60 45 20 / 12%);
+  box-shadow: none;
   transition:
     box-shadow 140ms ease-out,
     filter 140ms ease-out;
@@ -174,9 +167,7 @@
 }
 
 .todayKey:active {
-  box-shadow:
-    inset 0 1px 2px rgb(60 45 20 / 16%),
-    0 0 0 transparent;
+  box-shadow: none;
 }
 
 :global(.dark) .todayKey,
@@ -185,17 +176,12 @@
     radial-gradient(120% 140% at 50% 120%, rgb(91 124 255 / 22%), transparent 65%),
     #161618;
   color: #f2f5ff;
-  box-shadow:
-    inset 0 0 0 1px rgb(140 160 220 / 28%),
-    0 1.5px 0 rgb(140 160 220 / 24%),
-    0 4px 12px -4px rgb(91 124 255 / 26%);
+  box-shadow: none;
 }
 
 :global(.dark) .todayKey:active,
 :global([data-tn-mode="dark"]) .todayKey:active {
-  box-shadow:
-    inset 0 1px 3px rgb(0 0 0 / 60%),
-    inset 0 0 0 1px rgb(140 160 220 / 32%);
+  box-shadow: none;
 }
 
 .filterPill {
@@ -204,9 +190,7 @@
   padding-inline: 12px 10px !important;
   border: 0 !important;
   background: var(--muted) !important;
-  box-shadow:
-    inset 0 1.5px 2px rgb(60 45 20 / 12%),
-    inset 0 -1px 0 rgb(255 255 255 / 50%) !important;
+  box-shadow: none;
   font-size: 13px !important;
   font-weight: 500 !important;
   transition: background-color 140ms ease-out, box-shadow 140ms ease-out;
@@ -219,9 +203,7 @@
 :global(.dark) .filterPill,
 :global([data-tn-mode="dark"]) .filterPill {
   background: #0b0b0d !important;
-  box-shadow:
-    inset 0 1px 2px rgb(0 0 0 / 80%),
-    inset 0 0 0 1px rgb(255 255 255 / 8%) !important;
+  box-shadow: none;
 }
 
 :global(.dark) .filterPill:hover,
@@ -268,17 +250,13 @@
   padding: 5px;
   border-radius: 18px;
   background: var(--muted);
-  box-shadow:
-    inset 0 1.5px 2px rgb(60 45 20 / 14%),
-    inset 0 -1px 0 rgb(255 255 255 / 55%);
+  box-shadow: none;
 }
 
 :global(.dark) .dayStrip,
 :global([data-tn-mode="dark"]) .dayStrip {
   background: #0b0b0d;
-  box-shadow:
-    inset 0 1px 2px rgb(0 0 0 / 85%),
-    inset 0 0 0 1px rgb(255 255 255 / 8%);
+  box-shadow: none;
 }
 
 .dayStripTrack {
@@ -300,10 +278,7 @@
     transform 190ms cubic-bezier(0.2, 0.8, 0.2, 1),
     box-shadow 150ms ease-out;
   background: linear-gradient(var(--tn-paper-raised, var(--card)), color-mix(in oklab, var(--muted) 70%, var(--card)));
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 90%),
-    0 1.5px 0 color-mix(in oklab, var(--border) 95%, rgb(120 95 60 / 35%)),
-    0 3px 6px -2px rgb(60 45 20 / 16%);
+  box-shadow: none;
 }
 
 .dayStripPillDragging {
@@ -311,11 +286,8 @@
 }
 
 .dayStripPillToday {
-  background: linear-gradient(color-mix(in oklab, var(--primary) 86%, white), var(--primary));
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 35%),
-    0 1.5px 0 var(--tn-blue-side, var(--primary)),
-    0 4px 10px -3px color-mix(in oklab, var(--primary) 50%, transparent);
+  background: var(--primary);
+  box-shadow: none;
 }
 
 :global(.dark) .dayStripPill,
@@ -323,9 +295,7 @@
   background:
     radial-gradient(120% 140% at 50% 120%, rgb(91 124 255 / 26%), transparent 65%),
     #16161a;
-  box-shadow:
-    inset 0 0 0 1px rgb(140 160 220 / 34%),
-    0 4px 12px -4px rgb(91 124 255 / 32%);
+  box-shadow: none;
 }
 
 :global(.dark) .dayStripPillToday,
@@ -333,9 +303,7 @@
   background:
     radial-gradient(120% 120% at 50% 0%, rgb(150 175 255 / 28%), transparent 65%),
     var(--primary);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 24%),
-    0 0 16px -2px rgb(91 124 255 / 55%);
+  box-shadow: none;
 }
 
 .desktopDayPillSlot {
@@ -387,18 +355,14 @@
 }
 
 .todayDisc {
-  background: linear-gradient(color-mix(in oklab, var(--primary) 88%, white), var(--primary));
+  background: var(--primary);
   color: var(--primary-foreground);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 35%),
-    0 2px 6px -2px color-mix(in oklab, var(--primary) 55%, transparent);
+  box-shadow: none;
 }
 
 :global(.dark) .todayDisc,
 :global([data-tn-mode="dark"]) .todayDisc {
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 25%),
-    0 0 14px -2px rgb(91 124 255 / 60%);
+  box-shadow: none;
 }
 
 .hourCell {
@@ -423,12 +387,12 @@
 }
 
 .eventBlock:hover {
-  box-shadow: 0 3px 10px -4px rgb(31 26 21 / 14%);
+  box-shadow: none;
 }
 
 :global(.dark) .eventBlock:hover,
 :global([data-tn-mode="dark"]) .eventBlock:hover {
-  box-shadow: 0 4px 12px -4px rgb(0 0 0 / 50%);
+  box-shadow: none;
 }
 
 .ledgerRow {

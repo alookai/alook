@@ -35,7 +35,7 @@ export function ServerIcon({
   return (
     <div
       className={cn(
-        "relative grid place-items-center overflow-hidden rounded-xl font-brand font-bold",
+        "relative grid place-items-center overflow-hidden rounded-xl font-brand font-semibold",
         icon ? "bg-secondary text-foreground" : "text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.35)]",
         className,
       )}

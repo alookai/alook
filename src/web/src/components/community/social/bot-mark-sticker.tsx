@@ -136,7 +136,7 @@ export function BotMarkStickerView({
       <NotebookBinding front />
       <div className={styles.content}>
       <header className={`${styles.header} flex shrink-0 items-center gap-2`}>
-        <span className="font-brand text-[34px] font-bold leading-none">Bot log</span>
+        <span className="font-brand text-[34px] font-semibold leading-none">Bot log</span>
         <span className="ml-auto flex items-center gap-1 whitespace-nowrap text-[10px]" style={{ color: "var(--note-muted)" }}>
           <Lock className="size-3" aria-hidden />Only you
         </span>
