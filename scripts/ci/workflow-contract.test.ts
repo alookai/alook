@@ -284,19 +284,63 @@ describe("E2E UI workflow", () => {
     expect(dependabotConfig).not.toMatch(/^[ ]{6}- dependency-name: "react-resizable-panels"$/m)
   })
 
+  function dependabotUpdateBlock(ecosystem: string): string {
+    const marker = `  - package-ecosystem: "${ecosystem}"`
+    const start = dependabotConfig.indexOf(marker)
+    expect(start, ecosystem).toBeGreaterThan(-1)
+    const rest = dependabotConfig.slice(start + marker.length)
+    const next = rest.search(/^  - package-ecosystem: /m)
+    return next === -1 ? dependabotConfig.slice(start) : dependabotConfig.slice(start, start + marker.length + next)
+  }
+
   it("enables weekly grouped Cargo Dependabot updates for desktop Tauri without majors", () => {
-    const cargoBlock = dependabotConfig.slice(
-      dependabotConfig.indexOf('  - package-ecosystem: "cargo"'),
-    )
+    const cargoBlock = dependabotUpdateBlock("cargo")
     expect(cargoBlock).toContain('package-ecosystem: "cargo"')
     expect(cargoBlock).toContain('directory: "/src/desktop/src-tauri"')
     expect(cargoBlock).toContain('interval: "weekly"')
+    expect(cargoBlock).toContain('open-pull-requests-limit: 5')
     expect(cargoBlock).toContain('target-branch: "main"')
     expect(cargoBlock).toContain('prefix: "chore(deps):"')
     expect(cargoBlock).toMatch(/^[ ]{6}tauri:\n[ ]{8}patterns:\n[ ]{10}- "tauri"\n[ ]{10}- "tauri-\*"$/m)
     expect(cargoBlock).toMatch(/^[ ]{6}dependencies:\n[ ]{8}patterns:\n[ ]{10}- "\*"\n[ ]{8}exclude-patterns:\n[ ]{10}- "tauri"\n[ ]{10}- "tauri-\*"$/m)
     expect(cargoBlock).toContain('dependency-name: "*"')
     expect(cargoBlock).toContain('update-types: ["version-update:semver-major"]')
+  })
+
+  it("enables weekly grouped Android Gradle Dependabot updates across gen/android, app, and plugins with Google Maven resolution", () => {
+    const gradleBlock = dependabotUpdateBlock("gradle")
+    expect(gradleBlock).toContain('package-ecosystem: "gradle"')
+    expect(gradleBlock).toContain('interval: "weekly"')
+    expect(gradleBlock).toContain('open-pull-requests-limit: 5')
+    expect(gradleBlock).toContain('target-branch: "main"')
+    expect(gradleBlock).toContain('prefix: "chore(deps):"')
+    expect(gradleBlock).toMatch(/^[ ]{6}dependencies:\n[ ]{8}patterns:\n[ ]{10}- "\*"$/m)
+    expect(gradleBlock).toContain('dependency-name: "*"')
+    expect(gradleBlock).toContain('update-types: ["version-update:semver-major"]')
+
+    const pluginsDir = resolve(repositoryRoot, "src/desktop/src-tauri/plugins")
+    const pluginGradleDirs = readdirSync(pluginsDir, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && existsSync(resolve(pluginsDir, entry.name, "android/build.gradle.kts")))
+      .map(entry => `/src/desktop/src-tauri/plugins/${entry.name}/android`)
+      .sort()
+    expect(pluginGradleDirs.length).toBeGreaterThan(0)
+
+    const expectedDirs = [
+      "/src/desktop/src-tauri/gen/android",
+      "/src/desktop/src-tauri/gen/android/app",
+      ...pluginGradleDirs,
+    ]
+    const directoriesMatch = gradleBlock.match(/^    directories:\n((?:      - "[^"]+"\n)+)/m)
+    expect(directoriesMatch).not.toBeNull()
+    const dirLines = [...directoriesMatch![1].matchAll(/^[ ]{6}- "([^"]+)"$/gm)].map(match => match[1])
+    expect(dirLines).toEqual(expectedDirs)
+
+    for (const dir of expectedDirs) {
+      const buildFilePath = resolve(repositoryRoot, dir.slice(1), "build.gradle.kts")
+      expect(existsSync(buildFilePath), dir).toBe(true)
+      const buildFile = normalizeWorkflow(readFileSync(buildFilePath, "utf8"))
+      expect(buildFile, dir).toMatch(/repositories\s*\{[\s\S]*?\bgoogle\(\)[\s\S]*?\bmavenCentral\(\)[\s\S]*?\}/)
+    }
   })
 
   it("keeps local Tauri plugins with links as Cargo workspace members with explicit build scripts", () => {
