@@ -328,7 +328,7 @@ mod tests {
 
     #[test]
     fn windows_reapplies_restored_zoom_only_when_main_finishes_loading_business_origin() {
-        let prod = url::Url::parse("https://alook.ai/c").unwrap();
+        let prod = url::Url::parse("https://teams.ameyacloud.workers.dev/c").unwrap();
         let dev = url::Url::parse("http://localhost:3000/c").unwrap();
         let bootstrap = url::Url::parse("alook-recovery://localhost/bootstrap").unwrap();
         let blank = url::Url::parse("about:blank").unwrap();

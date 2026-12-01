@@ -6,7 +6,7 @@
   "platforms": ["android"],
   "local": false,
   "remote": {
-    "urls": ["https://alook.ai"]
+    "urls": ["https://teams.ameyacloud.workers.dev"]
   },
   "permissions": [
     "core:app:allow-register-listener",

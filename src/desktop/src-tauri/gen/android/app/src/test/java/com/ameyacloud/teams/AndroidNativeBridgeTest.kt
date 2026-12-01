@@ -1,4 +1,4 @@
-package ai.alook.android
+package com.ameyacloud.teams
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,10 +10,10 @@ class AndroidNativeBridgeTest {
     @Test
     fun trustedOriginsExcludeWildcardsAndUntrustedHosts() {
         val prod = AndroidNativeBridge.allowedOriginRules(isDebug = false)
-        assertEquals(setOf("https://alook.ai", "http://alook-recovery.localhost"), prod)
+        assertEquals(setOf("https://teams.ameyacloud.workers.dev", "http://alook-recovery.localhost"), prod)
         assertFalse(prod.contains("*"))
         assertFalse(AndroidNativeBridge.isAllowedOrigin("http://localhost:3000", isDebug = false))
-        assertTrue(AndroidNativeBridge.isAllowedOrigin("https://alook.ai", isDebug = false))
+        assertTrue(AndroidNativeBridge.isAllowedOrigin("https://teams.ameyacloud.workers.dev", isDebug = false))
         assertTrue(AndroidNativeBridge.isAllowedOrigin("http://alook-recovery.localhost", isDebug = false))
 
         val debug = AndroidNativeBridge.allowedOriginRules(isDebug = true)
@@ -25,9 +25,9 @@ class AndroidNativeBridgeTest {
             "",
             "null",
             "about:blank",
-            "http://alook.ai",
-            "https://alook.ai.evil.example",
-            "https://alook.ai:8443",
+            "http://teams.ameyacloud.workers.dev",
+            "https://teams.ameyacloud.workers.dev.evil.example",
+            "https://teams.ameyacloud.workers.dev:8443",
             "http://localhost:3001",
             "http://127.0.0.1:3000",
             "alook-recovery://localhost",

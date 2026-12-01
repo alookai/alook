@@ -5,6 +5,6 @@
   "windows": ["main"],
   "platforms": ["android", "iOS"],
   "local": false,
-  "remote": { "urls": ["https://alook.ai"] },
+  "remote": { "urls": ["https://teams.ameyacloud.workers.dev"] },
   "permissions": ["window-lifecycle"]
 }

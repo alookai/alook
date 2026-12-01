@@ -314,14 +314,14 @@ mod tests {
             .open(
                 &attempt.attempt_id,
                 &format!(
-                    "https://alook.ai/auth/native/start?attempt={}",
+                    "https://teams.ameyacloud.workers.dev/auth/native/start?attempt={}",
                     attempt.attempt_id
                 ),
                 false,
             )
             .unwrap();
         let raw = format!(
-            "ai.alook.desktop://auth/native/return?attempt={}&code={}",
+            "ameyateams-desktop://auth/native/return?attempt={}&code={}",
             attempt.attempt_id,
             "c".repeat(32)
         );
@@ -351,13 +351,13 @@ mod tests {
     #[test]
     fn commands_require_main_and_exact_build_origin() {
         for (url, debug, expected) in [
-            ("https://alook.ai/sign-in", false, true),
+            ("https://teams.ameyacloud.workers.dev/sign-in", false, true),
             ("http://localhost:3000/sign-in", true, true),
             ("http://localhost:3000/sign-in", false, false),
-            ("https://alook.ai.evil.test", false, false),
-            ("https://auth.alook.ai", false, false),
-            ("https://alook.ai:8443", false, false),
-            ("https://user@alook.ai", false, false),
+            ("https://teams.ameyacloud.workers.dev.evil.test", false, false),
+            ("https://auth.teams.ameyacloud.workers.dev", false, false),
+            ("https://teams.ameyacloud.workers.dev:8443", false, false),
+            ("https://user@teams.ameyacloud.workers.dev", false, false),
         ] {
             let url = url::Url::parse(url).unwrap();
             assert_eq!(caller_allowed("main", &url, debug), expected);
@@ -383,7 +383,7 @@ mod tests {
         let mut record = Record::new().unwrap();
         let attempt = record.prepare("github", "/c/me", "macos", time).unwrap();
         let start_url = format!(
-            "https://alook.ai/auth/native/start?attempt={}",
+            "https://teams.ameyacloud.workers.dev/auth/native/start?attempt={}",
             attempt.attempt_id
         );
         record.open(&attempt.attempt_id, &start_url, false).unwrap();

@@ -11,7 +11,7 @@ val alookToolchain = Properties().apply {
     rootProject.file("gradle.properties").inputStream().use { load(it) }
 }
 
-val generatedWebViewClient = file("src/main/java/ai/alook/android/generated/RustWebViewClient.kt")
+val generatedWebViewClient = file("src/main/java/com/ameyacloud/teams/generated/RustWebViewClient.kt")
 val modernErrorFallback = """
         } else {
             super.onReceivedError(view, request, error)
@@ -148,10 +148,10 @@ android {
     compileSdk = alookToolchain.getProperty("alook.compileSdk").toInt()
     buildToolsVersion = alookToolchain.getProperty("alook.buildTools")
     ndkVersion = alookToolchain.getProperty("alook.ndk")
-    namespace = "ai.alook.android"
+    namespace = "com.ameyacloud.teams"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "ai.alook.android"
+        applicationId = "com.ameyacloud.teams"
         minSdk = 24
         targetSdk = alookToolchain.getProperty("alook.compileSdk").toInt()
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()

@@ -173,11 +173,11 @@ fn parse_callback(
     }
     let query = match platform {
         "macos" | "windows" | "linux" => {
-            serialized.strip_prefix("ai.alook.desktop://auth/native/return?")
+            serialized.strip_prefix("ameyateams-desktop://auth/native/return?")
         }
         "ios" | "android" => serialized
-            .strip_prefix("https://auth.alook.ai/auth/native/return?")
-            .or_else(|| serialized.strip_prefix("ai.alook://auth/native/return?")),
+            .strip_prefix("https://auth.teams.ameyacloud.workers.dev/auth/native/return?")
+            .or_else(|| serialized.strip_prefix("ameyateams://auth/native/return?")),
         _ => None,
     }?;
     let mut attempt = None;
@@ -208,7 +208,7 @@ pub fn valid_start(raw: &str, attempt: &str, debug: bool) -> bool {
     let origin = if debug {
         "http://localhost:3000"
     } else {
-        "https://alook.ai"
+        "https://teams.ameyacloud.workers.dev"
     };
     token(attempt, 22, 64) && raw == format!("{origin}/auth/native/start?attempt={attempt}")
 }
@@ -429,7 +429,7 @@ mod tests {
         r.open(
             &p.attempt_id,
             &format!(
-                "https://alook.ai/auth/native/start?attempt={}",
+                "https://teams.ameyacloud.workers.dev/auth/native/start?attempt={}",
                 p.attempt_id
             ),
             false,
@@ -439,7 +439,7 @@ mod tests {
     }
     fn callback(r: &Record, value: &str) -> String {
         format!(
-            "ai.alook.desktop://auth/native/return?attempt={}&code={value}",
+            "ameyateams-desktop://auth/native/return?attempt={}&code={value}",
             r.attempt.as_ref().unwrap().id
         )
     }
@@ -498,7 +498,7 @@ mod tests {
             good.replace("/native/", "/x/../native/"),
             good.replace("attempt=", "attempt=x&attempt="),
             good.replace("code=", "code=&code="),
-            good.replace("ai.alook.desktop", "ai.alook"),
+            good.replace("ameyateams-desktop", "ameyateams"),
             good.replace("code=", "c%6fde="),
         ] {
             assert!(parse_callback(&bad, "macos").is_none());
@@ -550,7 +550,7 @@ mod tests {
         let good = callback(&record, &"d".repeat(32));
         let id = &record.attempt.as_ref().unwrap().id;
         for raw in [
-            good.replace("ai.alook.desktop:", "ai.alook:"),
+            good.replace("ameyateams-desktop:", "ameyateams:"),
             good.replace("//auth/", "//evil/"),
             good.replace("//auth/", "//auth.evil/"),
             good.replace("//auth/", "//user@auth/"),
@@ -671,13 +671,13 @@ mod tests {
         let mut r = Record::new().unwrap();
         let p = r.prepare("github", "/c/me", "macos", NOW).unwrap();
         let good = format!(
-            "https://alook.ai/auth/native/start?attempt={}",
+            "https://teams.ameyacloud.workers.dev/auth/native/start?attempt={}",
             p.attempt_id
         );
         assert!(!valid_start(&good, &p.attempt_id, true));
         for url in [
             format!("{good}&extra=1"),
-            good.replace("alook.ai", "evil.test"),
+            good.replace("teams.ameyacloud.workers.dev", "evil.test"),
             format!("{good}#x"),
         ] {
             assert!(!valid_start(&url, &p.attempt_id, false));
@@ -711,15 +711,15 @@ mod tests {
                 .open(
                     &attempt.attempt_id,
                     &format!(
-                        "https://alook.ai/auth/native/start?attempt={}",
+                        "https://teams.ameyacloud.workers.dev/auth/native/start?attempt={}",
                         attempt.attempt_id
                     ),
                     false,
                 )
                 .unwrap();
             for prefix in [
-                "https://auth.alook.ai/auth/native/return",
-                "ai.alook://auth/native/return",
+                "https://auth.teams.ameyacloud.workers.dev/auth/native/return",
+                "ameyateams://auth/native/return",
             ] {
                 let raw = format!(
                     "{prefix}?attempt={}&code={}",
@@ -734,27 +734,27 @@ mod tests {
             let before = serde_json::to_value(&record).unwrap();
             for raw in [
                 format!(
-                    "http://auth.alook.ai/auth/native/return?attempt={}&code={}",
+                    "http://auth.teams.ameyacloud.workers.dev/auth/native/return?attempt={}&code={}",
                     attempt.attempt_id,
                     "c".repeat(32)
                 ),
                 format!(
-                    "https://auth.alook.ai:8443/auth/native/return?attempt={}&code={}",
+                    "https://auth.teams.ameyacloud.workers.dev:8443/auth/native/return?attempt={}&code={}",
                     attempt.attempt_id,
                     "c".repeat(32)
                 ),
                 format!(
-                    "https://user@auth.alook.ai/auth/native/return?attempt={}&code={}",
+                    "https://user@auth.teams.ameyacloud.workers.dev/auth/native/return?attempt={}&code={}",
                     attempt.attempt_id,
                     "c".repeat(32)
                 ),
                 format!(
-                    "ai.alook.desktop://auth/native/return?attempt={}&code={}",
+                    "ameyateams-desktop://auth/native/return?attempt={}&code={}",
                     attempt.attempt_id,
                     "c".repeat(32)
                 ),
                 format!(
-                    "ai.alook://auth/auth/native/return?attempt={}&code={}",
+                    "ameyateams://auth/auth/native/return?attempt={}&code={}",
                     attempt.attempt_id,
                     "c".repeat(32)
                 ),
@@ -772,8 +772,8 @@ mod tests {
         let mut record = waiting();
         let id = record.attempt.as_ref().unwrap().id.clone();
         for prefix in [
-            "https://auth.alook.ai/auth/native/return",
-            "ai.alook://auth/native/return",
+            "https://auth.teams.ameyacloud.workers.dev/auth/native/return",
+            "ameyateams://auth/native/return",
         ] {
             let raw = format!("{prefix}?attempt={id}&code={}", "c".repeat(32));
             assert!(!record

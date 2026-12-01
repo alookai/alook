@@ -1,6 +1,6 @@
 {
   "$schema": "./gen/schemas/desktop-schema.json",
-  "identifier": "ai.alook.desktop",
+  "identifier": "com.ameyacloud.teams.desktop",
   "bundle": {
     "targets": ["app", "dmg"],
     "macOS": {

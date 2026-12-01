@@ -319,7 +319,7 @@ mod tests {
             document: LocalDocument::Bootstrap,
         };
         for target in [
-            "https://alook.ai/c",
+            "https://teams.ameyacloud.workers.dev/c",
             "alook-recovery://evil.test/bootstrap",
             "alook-recovery://localhost/unknown",
             "alook-recovery://localhost/network-error",

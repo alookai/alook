@@ -1,4 +1,4 @@
-package ai.alook.android
+package com.ameyacloud.teams
 
 import android.app.Application
 import androidx.webkit.WebViewCompat

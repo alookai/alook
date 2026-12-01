@@ -1,4 +1,4 @@
-package ai.alook.android
+package com.ameyacloud.teams
 
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicLong
 internal object WebviewRecovery {
     private const val RECOVERY_ORIGIN = "alook-recovery.localhost"
     private const val RECOVERY_URL = "http://$RECOVERY_ORIGIN/network-error#target="
-    private const val PRODUCTION_TARGET = "https://alook.ai/c"
+    private const val PRODUCTION_TARGET = "https://teams.ameyacloud.workers.dev/c"
     private const val CRASH_LOOP_WINDOW_MS = 30_000L
 
     private val attemptCounter = AtomicLong(0L)

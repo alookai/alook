@@ -4,7 +4,7 @@ pub fn caller_allowed(label: &str, url: &url::Url, development: bool) -> bool {
     let expected = if development {
         "http://localhost:3000"
     } else {
-        "https://alook.ai"
+        "https://teams.ameyacloud.workers.dev"
     };
     label == "main"
         && url.origin().ascii_serialization() == expected
@@ -36,7 +36,7 @@ mod tests {
                 "http://127.0.0.1:3000/c",
                 "http://user@localhost:3000/c",
                 "http://user:password@localhost:3000/c",
-                "https://alook.ai:8443/c",
+                "https://teams.ameyacloud.workers.dev:8443/c",
                 "https://page.alook.ai/a/art_1234567890",
                 "https://art-1234567890.alook.page/slides/token/",
                 "http://localhost:8795/a/art_1234567890",
@@ -57,7 +57,7 @@ mod tests {
     fn accepts_only_the_main_window_and_exact_origin() {
         assert!(caller_allowed(
             "main",
-            &url::Url::parse("https://alook.ai/c").unwrap(),
+            &url::Url::parse("https://teams.ameyacloud.workers.dev/c").unwrap(),
             false,
         ));
         assert!(caller_allowed(
@@ -67,17 +67,17 @@ mod tests {
         ));
         assert!(!caller_allowed(
             "other",
-            &url::Url::parse("https://alook.ai/c").unwrap(),
+            &url::Url::parse("https://teams.ameyacloud.workers.dev/c").unwrap(),
             false,
         ));
         assert!(!caller_allowed(
             "main",
-            &url::Url::parse("https://alook.ai.evil.example/c").unwrap(),
+            &url::Url::parse("https://teams.ameyacloud.workers.dev.evil.example/c").unwrap(),
             false,
         ));
         assert!(!caller_allowed(
             "main",
-            &url::Url::parse("https://user@alook.ai/c").unwrap(),
+            &url::Url::parse("https://user@teams.ameyacloud.workers.dev/c").unwrap(),
             false,
         ));
     }

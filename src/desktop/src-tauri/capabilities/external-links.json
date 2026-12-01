@@ -6,7 +6,7 @@
   "platforms": ["linux", "macOS", "windows", "android", "iOS"],
   "local": false,
   "remote": {
-    "urls": ["https://alook.ai"]
+    "urls": ["https://teams.ameyacloud.workers.dev"]
   },
   "permissions": [
     {

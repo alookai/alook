@@ -128,7 +128,7 @@ fn daemon_endpoints_for(is_debug: bool) -> (&'static str, &'static str) {
             "ws://localhost:8789/api/ws/community-daemon",
         )
     } else {
-        ("https://alook.ai", "wss://alook.ai/api/ws/community-daemon")
+        ("https://teams.ameyacloud.workers.dev", "wss://teams.ameyacloud.workers.dev/api/ws/community-daemon")
     }
 }
 
@@ -957,9 +957,9 @@ mod tests {
                 "--machine-key",
                 key,
                 "--server-url",
-                "https://alook.ai",
+                "https://teams.ameyacloud.workers.dev",
                 "--ws-url",
-                "wss://alook.ai/api/ws/community-daemon",
+                "wss://teams.ameyacloud.workers.dev/api/ws/community-daemon",
             ]
         );
     }
@@ -983,7 +983,7 @@ mod tests {
         );
         assert_eq!(
             daemon_endpoints_for(false),
-            ("https://alook.ai", "wss://alook.ai/api/ws/community-daemon")
+            ("https://teams.ameyacloud.workers.dev", "wss://teams.ameyacloud.workers.dev/api/ws/community-daemon")
         );
     }
 
@@ -1002,9 +1002,9 @@ mod tests {
                     "--machine-key",
                     key,
                     "--server-url",
-                    "https://alook.ai",
+                    "https://teams.ameyacloud.workers.dev",
                     "--ws-url",
-                    "wss://alook.ai/api/ws/community-daemon",
+                    "wss://teams.ameyacloud.workers.dev/api/ws/community-daemon",
                 ]
             );
             assert!(!args.iter().any(|arg| arg == "--base-dir"));

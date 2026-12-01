@@ -1,0 +1,155 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/desktop/**"
+      - ".github/workflows/android-build.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build signed AmeyaTeams APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      APP_ID: com.ameyacloud.teams
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: Install Android SDK components
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          yes | "$sdkmanager" --licenses >/dev/null || [[ ${PIPESTATUS[1]} -eq 0 ]]
+          sdk_components=()
+          while IFS= read -r component; do sdk_components+=("$component"); done <<< "$(node scripts/ci/android-toolchain.mjs)"
+          test "${#sdk_components[@]}" -eq 3
+          "$sdkmanager" "${sdk_components[@]}"
+          ndk_home="$ANDROID_HOME/ndk/${sdk_components[2]#ndk;}"
+          test -x "$ndk_home/ndk-build"
+          echo "NDK_HOME=$ndk_home" >> "$GITHUB_ENV"
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src/desktop/src-tauri
+          key: ameyateams-android
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: src/desktop
+
+      - name: Generate Android project support files
+        working-directory: src/desktop
+        run: pnpm tauri android init --ci --skip-targets-install
+
+      - name: Add Firebase configuration (optional, enables push)
+        env:
+          ANDROID_GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -z "$ANDROID_GOOGLE_SERVICES_JSON" ]; then
+            echo "::warning::ANDROID_GOOGLE_SERVICES_JSON is not set; building without Firebase push."
+            exit 0
+          fi
+          printf '%s' "$ANDROID_GOOGLE_SERVICES_JSON" > src/desktop/src-tauri/gen/android/app/google-services.json
+          node -e 'const c=require("./src/desktop/src-tauri/gen/android/app/google-services.json"); if(!c.client?.some(e=>e?.client_info?.android_client_info?.package_name===process.env.APP_ID)) { console.error("google-services.json has no Android client for " + process.env.APP_ID); process.exit(1) }'
+
+      - name: Prepare release signing
+        shell: bash
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_KEYSTORE"
+          test -n "$ANDROID_KEYSTORE_PASSWORD"
+          test -n "$ANDROID_KEY_ALIAS"
+          keystore_path="$RUNNER_TEMP/ameyateams-release.p12"
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE" | base64 --decode > "$keystore_path"
+          {
+            echo "SIGNING_STORE_FILE=$keystore_path"
+            echo "SIGNING_STORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+            echo "SIGNING_KEY_ALIAS=$ANDROID_KEY_ALIAS"
+            echo "SIGNING_KEY_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - name: Build signed universal APK
+        working-directory: src/desktop
+        run: |
+          set -euo pipefail
+          pnpm tauri android build \
+            --apk \
+            --ci \
+            --target aarch64 armv7 \
+            --config "{\"bundle\":{\"android\":{\"versionCode\":${GITHUB_RUN_NUMBER}}}}"
+
+      - name: Locate and verify APK
+        id: apk
+        shell: bash
+        env:
+          EXPECTED_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          apk_source=$(find src/desktop/src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print -quit)
+          test -n "$apk_source"
+          build_tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -print | sort -V | tail -1)
+          "$build_tools/aapt" dump badging "$apk_source" | grep -F "package: name='${APP_ID}'"
+          signature=$("$build_tools/apksigner" verify --verbose --print-certs "$apk_source")
+          grep -F 'Verifies' <<<"$signature"
+          if [ -n "$EXPECTED_CERT_SHA256" ]; then
+            tr '[:lower:]' '[:upper:]' <<<"$signature" | tr -d ':' | grep -F "$EXPECTED_CERT_SHA256"
+          fi
+          mkdir -p dist
+          cp "$apk_source" dist/AmeyaTeams.apk
+          echo "path=dist/AmeyaTeams.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: AmeyaTeams-android
+          path: ${{ steps.apk.outputs.path }}
+          retention-days: 30
+
+      - name: Create release (manual runs)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="apk-$(date -u +%Y%m%d-%H%M%S)"
+          gh release create "$tag" "${{ steps.apk.outputs.path }}" \
+            --title "AmeyaTeams Android ${tag#apk-}" \
+            --notes "Signed AmeyaTeams APK built from ${GITHUB_SHA::9}. Install on Android with 'Install unknown apps' allowed."

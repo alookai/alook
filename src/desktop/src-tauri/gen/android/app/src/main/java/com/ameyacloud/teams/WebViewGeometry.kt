@@ -1,4 +1,4 @@
-package ai.alook.android
+package com.ameyacloud.teams
 
 data class WebViewGeometry(val top: Int, val right: Int, val bottom: Int, val left: Int, val viewportWidth: Int, val viewportHeight: Int) {
     fun toJson(windowHeight: Int? = null, windowBottom: Int = 0, viewTop: Int = 0): String {

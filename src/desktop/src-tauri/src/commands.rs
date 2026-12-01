@@ -771,7 +771,7 @@ mod tests {
     #[test]
     fn desktop_remote_capability_has_no_plugin_permissions_or_localhost() {
         let capability = include_str!("../capabilities/desktop.json");
-        assert!(capability.contains("https://alook.ai"));
+        assert!(capability.contains("https://teams.ameyacloud.workers.dev"));
         assert!(!capability.contains("localhost"));
         for rejected in [
             "shell:",

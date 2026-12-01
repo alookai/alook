@@ -292,9 +292,9 @@ function createEnv({ desktop, responses }) {
     #[test]
     fn permits_only_trusted_main_documents_and_owned_recovery_routes() {
         for target in [
-            "https://alook.ai/c",
+            "https://teams.ameyacloud.workers.dev/c",
             "alook-recovery://localhost/bootstrap",
-            "alook-recovery://localhost/network-error#target=https%3A%2F%2Falook.ai%2Fc",
+            "alook-recovery://localhost/network-error#target=https%3A%2F%2Fteams.ameyacloud.workers.dev%2Fc",
         ] {
             let url = Url::parse(target).unwrap();
             assert!(caller_allowed("main", &url, false), "rejected {target}");
@@ -309,10 +309,10 @@ function createEnv({ desktop, responses }) {
         assert!(caller_allowed("main", &local, true));
         assert!(!caller_allowed("main", &local, false));
         for target in [
-            "https://alook.ai.evil.example/c",
-            "https://alook.ai:8443/c",
-            "http://alook.ai/c",
-            "https://user@alook.ai/c",
+            "https://teams.ameyacloud.workers.dev.evil.example/c",
+            "https://teams.ameyacloud.workers.dev:8443/c",
+            "http://teams.ameyacloud.workers.dev/c",
+            "https://user@teams.ameyacloud.workers.dev/c",
             "http://localhost:3001/c",
             "alook-recovery://elsewhere/bootstrap",
             "alook-recovery://localhost/unknown",

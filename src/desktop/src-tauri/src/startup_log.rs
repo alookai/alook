@@ -342,7 +342,7 @@ pub extern "C" fn alook_startup_native_entry() {
 
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "system" fn Java_ai_alook_android_StartupLog_recordTiming(
+pub extern "system" fn Java_com_ameyacloud_teams_StartupLog_recordTiming(
     _env: *mut std::ffi::c_void,
     _class: *mut std::ffi::c_void,
     requested: i64,
@@ -379,7 +379,7 @@ pub extern "system" fn Java_ai_alook_android_StartupLog_recordTiming(
 
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "system" fn Java_ai_alook_android_StartupLog_foregroundChanged(
+pub extern "system" fn Java_com_ameyacloud_teams_StartupLog_foregroundChanged(
     _env: *mut std::ffi::c_void,
     _class: *mut std::ffi::c_void,
     active: u8,
@@ -389,7 +389,7 @@ pub extern "system" fn Java_ai_alook_android_StartupLog_foregroundChanged(
 
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "system" fn Java_ai_alook_android_StartupLog_handoffBegin(
+pub extern "system" fn Java_com_ameyacloud_teams_StartupLog_handoffBegin(
     _env: *mut std::ffi::c_void,
     _class: *mut std::ffi::c_void,
 ) {
@@ -398,7 +398,7 @@ pub extern "system" fn Java_ai_alook_android_StartupLog_handoffBegin(
 
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "system" fn Java_ai_alook_android_StartupLog_handoffReturned(
+pub extern "system" fn Java_com_ameyacloud_teams_StartupLog_handoffReturned(
     _env: *mut std::ffi::c_void,
     _class: *mut std::ffi::c_void,
 ) {
@@ -573,8 +573,8 @@ mod tests {
         let mut recorder = Recorder::new();
         recorder.mark(Phase::RustEntry, 0);
         recorder.request(10);
-        recorder.document(true, "https://alook.ai/c", 20);
-        recorder.document(false, "https://alook.ai/c", 30);
+        recorder.document(true, "https://teams.ameyacloud.workers.dev/c", 20);
+        recorder.document(false, "https://teams.ameyacloud.workers.dev/c", 30);
         let canonical = serde_json::to_string(&recorder.summary()).unwrap();
         let multibyte = serde_json::json!({"value":"é🦀".repeat(700)}).to_string();
         for summary in [canonical, multibyte] {
@@ -605,11 +605,11 @@ mod tests {
     fn completion_uses_matched_endpoints_and_never_overwrites_them() {
         let mut recorder = Recorder::new();
         recorder.request(20);
-        recorder.document(true, "https://alook.ai/c", 30);
-        recorder.document(false, "https://alook.ai/c", 120);
+        recorder.document(true, "https://teams.ameyacloud.workers.dev/c", 30);
+        recorder.document(false, "https://teams.ameyacloud.workers.dev/c", 120);
         recorder.request(150);
-        recorder.document(true, "https://alook.ai/c/another", 160);
-        recorder.document(false, "https://alook.ai/c/another", 800);
+        recorder.document(true, "https://teams.ameyacloud.workers.dev/c/another", 160);
+        recorder.document(false, "https://teams.ameyacloud.workers.dev/c/another", 800);
         let summary = recorder.summary();
         assert_eq!(
             summary.navigation_outcome,
@@ -731,7 +731,7 @@ mod tests {
     fn serialized_summary_omits_document_contents_and_reports_missing_observations() {
         let mut recorder = Recorder::new();
         recorder.request(1);
-        recorder.document(true, "https://alook.ai/c?credential=private-value", 2);
+        recorder.document(true, "https://teams.ameyacloud.workers.dev/c?credential=private-value", 2);
         let value = serde_json::to_value(recorder.summary()).unwrap();
         let encoded = value.to_string();
         assert!(!encoded.contains("private-value"));

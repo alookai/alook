@@ -1,4 +1,4 @@
-package ai.alook.android
+package com.ameyacloud.teams
 
 object WebViewAvailableHeight {
     fun fromWindow(windowHeight: Int, parentHeight: Int, viewWindowTop: Int, viewParentTop: Int, imeBottom: Int): Int? {

@@ -1,4 +1,4 @@
-package ai.alook.android
+package com.ameyacloud.teams
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

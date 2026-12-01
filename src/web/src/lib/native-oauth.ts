@@ -16,8 +16,8 @@ export {
 export type { NativeOauthPlatform, NativeOauthProvider };
 
 const MAX_JSON_BODY_BYTES = 4096;
-const NATIVE_OAUTH_RETURN_ORIGIN = "https://auth.alook.ai";
-const NATIVE_OAUTH_RETURN_PATH = "/auth/native/return";
+const NATIVE_OAUTH_MOBILE_RETURN_URL = "ameyateams://auth/native/return";
+const NATIVE_OAUTH_DESKTOP_RETURN_URL = "ameyateams-desktop://auth/native/return";
 export const nativeOauthSecurityHeaders = {
   "Cache-Control": "no-store, max-age=0",
   Pragma: "no-cache",
@@ -218,9 +218,7 @@ export function nativeOauthReturnUrl(
   attemptId: string,
   result: { code: string } | { status: NativeOauthFailureCode },
 ): string {
-  const url = isMobilePlatform(platform)
-    ? new URL(NATIVE_OAUTH_RETURN_PATH, NATIVE_OAUTH_RETURN_ORIGIN)
-    : new URL("ai.alook.desktop://auth/native/return");
+  const url = new URL(isMobilePlatform(platform) ? NATIVE_OAUTH_MOBILE_RETURN_URL : NATIVE_OAUTH_DESKTOP_RETURN_URL);
   url.searchParams.set("attempt", attemptId);
   if ("code" in result) url.searchParams.set("code", result.code);
   else url.searchParams.set("status", result.status);

@@ -1,4 +1,4 @@
-package ai.alook.android
+package com.ameyacloud.teams
 
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration

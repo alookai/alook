@@ -1,4 +1,4 @@
-package ai.alook.android
+package com.ameyacloud.teams
 
 import android.webkit.WebViewClient
 import java.net.URLDecoder
@@ -49,7 +49,7 @@ class WebviewRecoveryTest {
 
     @Test
     fun recoveryFragmentRoundTripsExactTargetWithMonotonicAttempt() {
-        val target = "https://alook.ai/c/channel?after=%23one&name=hello+world#message-7"
+        val target = "https://teams.ameyacloud.workers.dev/c/channel?after=%23one&name=hello+world#message-7"
         val first = WebviewRecovery.recoveryUrl(target)!!
         val second = WebviewRecovery.recoveryUrl(target)!!
         assertEquals("http://alook-recovery.localhost/network-error", first.substringBefore('#'))
@@ -62,7 +62,7 @@ class WebviewRecoveryTest {
     @Test
     fun mainDocumentComparisonIgnoresFragmentAndKeepsExactCurrentUrl() {
         val current = "https://Alook.ai:443/c/room?after=%23one#message-7"
-        val failing = "https://alook.ai/c/room?after=%23one"
+        val failing = "https://teams.ameyacloud.workers.dev/c/room?after=%23one"
         val recovery = WebviewRecovery.recoveryUrlForMainDocument(current, failing)!!
         assertEquals(current, extractTarget(recovery))
     }
@@ -71,8 +71,8 @@ class WebviewRecoveryTest {
     fun differentMainDocumentsAreRejectedForLegacyErrors() {
         assertNull(
             WebviewRecovery.recoveryUrlForMainDocument(
-                "https://alook.ai/c/one#message-7",
-                "https://alook.ai/c/two",
+                "https://teams.ameyacloud.workers.dev/c/one#message-7",
+                "https://teams.ameyacloud.workers.dev/c/two",
             ),
         )
     }
@@ -81,35 +81,35 @@ class WebviewRecoveryTest {
     fun sslFailureRecoversFromBootstrapDocumentWithoutStaleUrlMismatch() {
         val recovery = WebviewRecovery.recoveryUrlForSslFailure(
             "http://alook-recovery.localhost/bootstrap",
-            "https://alook.ai/c",
+            "https://teams.ameyacloud.workers.dev/c",
         )!!
-        assertEquals("https://alook.ai/c", extractTarget(recovery))
+        assertEquals("https://teams.ameyacloud.workers.dev/c", extractTarget(recovery))
         assertNull(
             WebviewRecovery.recoveryUrlForSslFailure(
-                "https://alook.ai/c/one",
-                "https://alook.ai/c/two",
+                "https://teams.ameyacloud.workers.dev/c/one",
+                "https://teams.ameyacloud.workers.dev/c/two",
             ),
         )
     }
 
     @Test
     fun renderProcessRecoveryReloadsOnceThenEscalatesOnCrashLoop() {
-        WebviewRecovery.recordAllowedUrl("https://alook.ai/c/room")
-        val first = WebviewRecovery.recordRenderProcessCrash("https://alook.ai/c/room", nowMs = 1_000L)
-        assertEquals(WebviewRecovery.CrashRecoveryAction.Reload("https://alook.ai/c/room"), first)
-        assertEquals("https://alook.ai/c/room", WebviewRecovery.consumePendingCrashNavigationUrl())
+        WebviewRecovery.recordAllowedUrl("https://teams.ameyacloud.workers.dev/c/room")
+        val first = WebviewRecovery.recordRenderProcessCrash("https://teams.ameyacloud.workers.dev/c/room", nowMs = 1_000L)
+        assertEquals(WebviewRecovery.CrashRecoveryAction.Reload("https://teams.ameyacloud.workers.dev/c/room"), first)
+        assertEquals("https://teams.ameyacloud.workers.dev/c/room", WebviewRecovery.consumePendingCrashNavigationUrl())
         assertNull(WebviewRecovery.consumePendingCrashNavigationUrl())
 
-        val second = WebviewRecovery.recordRenderProcessCrash("https://alook.ai/c/room", nowMs = 5_000L)
+        val second = WebviewRecovery.recordRenderProcessCrash("https://teams.ameyacloud.workers.dev/c/room", nowMs = 5_000L)
         assertTrue(second is WebviewRecovery.CrashRecoveryAction.Recovery)
         val expectedRecovery = (second as WebviewRecovery.CrashRecoveryAction.Recovery).recoveryUrl
-        assertEquals("https://alook.ai/c/room", extractTarget(expectedRecovery))
+        assertEquals("https://teams.ameyacloud.workers.dev/c/room", extractTarget(expectedRecovery))
         assertEquals(expectedRecovery, WebviewRecovery.consumePendingCrashNavigationUrl())
         assertNull(WebviewRecovery.consumePendingCrashNavigationUrl())
 
-        val afterWindow = WebviewRecovery.recordRenderProcessCrash("https://alook.ai/c/room", nowMs = 40_000L)
-        assertEquals(WebviewRecovery.CrashRecoveryAction.Reload("https://alook.ai/c/room"), afterWindow)
-        assertEquals("https://alook.ai/c/room", WebviewRecovery.consumePendingCrashNavigationUrl())
+        val afterWindow = WebviewRecovery.recordRenderProcessCrash("https://teams.ameyacloud.workers.dev/c/room", nowMs = 40_000L)
+        assertEquals(WebviewRecovery.CrashRecoveryAction.Reload("https://teams.ameyacloud.workers.dev/c/room"), afterWindow)
+        assertEquals("https://teams.ameyacloud.workers.dev/c/room", WebviewRecovery.consumePendingCrashNavigationUrl())
         assertNull(WebviewRecovery.consumePendingCrashNavigationUrl())
     }
 

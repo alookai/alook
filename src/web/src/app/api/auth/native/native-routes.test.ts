@@ -354,7 +354,7 @@ describe("native OAuth routes", () => {
 
     expect(response.status).toBe(302);
     expect(response.headers.get("Location")).toBe(
-      `https://auth.alook.ai/auth/native/return?attempt=${ATTEMPT}&code=${CODE}`,
+      `ameyateams://auth/native/return?attempt=${ATTEMPT}&code=${CODE}`,
     );
     expect(queryMocks.attachHandoff).toHaveBeenCalledWith(db, {
       attemptId: ATTEMPT,

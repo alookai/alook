@@ -10,7 +10,7 @@
   "local": true,
   "remote": {
     "urls": [
-      "https://alook.ai",
+      "https://teams.ameyacloud.workers.dev",
       "http://alook-recovery.localhost"
     ]
   },

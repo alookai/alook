@@ -187,10 +187,10 @@ describe("native OAuth protocol helpers", () => {
       errorCallbackURL: `https://alook.ai/auth/native/callback?attempt=${ATTEMPT}&kind=error`,
     });
     expect(mobile).toBe(
-      `https://auth.alook.ai/auth/native/return?attempt=${ATTEMPT}&code=${"z".repeat(32)}`,
+      `ameyateams://auth/native/return?attempt=${ATTEMPT}&code=${"z".repeat(32)}`,
     );
     expect(desktop).toBe(
-      `ai.alook.desktop://auth/native/return?attempt=${ATTEMPT}&status=access_denied`,
+      `ameyateams-desktop://auth/native/return?attempt=${ATTEMPT}&status=access_denied`,
     );
     for (const url of [...Object.values(callbacks), mobile, desktop]) {
       expect(url).not.toContain(STATE);

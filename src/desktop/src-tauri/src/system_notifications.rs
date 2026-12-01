@@ -12,7 +12,7 @@ const MAX_RECENT: usize = 256;
 const MAX_PENDING_ACTIVATIONS: usize = 32;
 #[cfg(target_os = "linux")]
 const MAX_LINUX_HANDLES: usize = 64;
-const ACTIVATION_SCHEME: &str = "ai.alook.desktop";
+const ACTIVATION_SCHEME: &str = "ameyateams-desktop";
 const ACTIVATION_HOST: &str = "notification";
 const ACTIVATION_PATH: &str = "/open";
 
@@ -171,7 +171,7 @@ pub(crate) fn diagnose_qa_store(window: &WebviewWindow) {
     }
 }
 #[cfg(windows)]
-const WINDOWS_APP_ID: &str = "ai.alook.desktop";
+const WINDOWS_APP_ID: &str = "com.ameyacloud.teams.desktop";
 #[cfg(windows)]
 const WINDOWS_NOTIFICATION_GROUP: &str = "messages";
 

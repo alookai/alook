@@ -1,4 +1,4 @@
-package ai.alook.android
+package com.ameyacloud.teams
 
 object AndroidNativeBridge {
     const val BRIDGE_NAME = "alookNativeBridge"
@@ -81,7 +81,7 @@ object AndroidNativeBridge {
     }
 
     private val PRODUCTION_ORIGINS = setOf(
-        "https://alook.ai",
+        "https://teams.ameyacloud.workers.dev",
         "http://alook-recovery.localhost",
     )
 

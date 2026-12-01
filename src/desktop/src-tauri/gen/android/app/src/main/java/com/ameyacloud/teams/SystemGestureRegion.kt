@@ -1,4 +1,4 @@
-package ai.alook.android
+package com.ameyacloud.teams
 
 data class SystemGestureRegion(val left: Int, val right: Int, val width: Int) {
     fun toJson(): String = "{\"left\":$left,\"right\":$right,\"width\":$width}"

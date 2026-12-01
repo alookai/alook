@@ -1,7 +1,7 @@
 {
-  "productName": "Alook",
-  "version": "0.1.77",
-  "identifier": "ai.alook.desktop",
+  "productName": "AmeyaTeams",
+  "version": "0.1.0",
+  "identifier": "com.ameyacloud.teams.desktop",
   "build": {
     "devUrl": "http://localhost:3000",
     "frontendDist": "alook-recovery://localhost/bootstrap"
@@ -27,7 +27,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Alook",
+        "title": "AmeyaTeams",
         "dragDropEnabled": false,
         "width": 1200,
         "height": 800,
@@ -65,7 +65,7 @@
   "plugins": {
     "updater": {
       "endpoints": [
-        "https://alook.ai/api/desktop/update/{{target}}/{{arch}}/{{current_version}}?bundle_type={{bundle_type}}"
+        "https://teams.ameyacloud.workers.dev/api/desktop/update/{{target}}/{{arch}}/{{current_version}}?bundle_type={{bundle_type}}"
       ],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg4QUQ2RTkxNENEOTZGRDEKUldUUmI5bE1rVzZ0aUY5SGgxVmRjZkUxeTNUKzlpZC8rQXQ3R0xDTFBsUFV4Kzc0U3pXc3hRV1MK"
     },
@@ -73,16 +73,7 @@
       "mobile": [
         {
           "scheme": [
-            "https"
-          ],
-          "host": "auth.alook.ai",
-          "path": [
-            "/auth/native/return"
-          ]
-        },
-        {
-          "scheme": [
-            "ai.alook"
+            "ameyateams"
           ],
           "host": "auth",
           "path": [
@@ -93,7 +84,7 @@
       ],
       "desktop": {
         "schemes": [
-          "ai.alook.desktop"
+          "ameyateams-desktop"
         ]
       }
     }

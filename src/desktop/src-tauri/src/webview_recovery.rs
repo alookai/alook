@@ -31,7 +31,7 @@ pub(crate) const WINDOWS_BOOTSTRAP_URL: &str = "http://alook-recovery.localhost/
 const FRAME_READY_PATH: &str = "/frame-ready";
 const FRAME_READY_SCRIPT: &str = r#"(()=>{let sent=false;const ready=()=>{if(sent)return;sent=true;requestAnimationFrame(()=>requestAnimationFrame(()=>{const image=new Image();image.onerror=()=>{if(location.pathname==='/bootstrap')location.replace(new URL('/network-error#reason=initialization',location.href))};image.src=new URL('/frame-ready',location.href).href}))};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ready,{once:true});else ready()})()"#;
 const RECOVERY_PATH: &str = "/network-error";
-const PRODUCTION_TARGET: &str = "https://alook.ai/c";
+const PRODUCTION_TARGET: &str = "https://teams.ameyacloud.workers.dev/c";
 const DEVELOPMENT_TARGET: &str = "http://localhost:3000/c";
 const SPLASH_BACKGROUND_LIGHT: &str = "#faf6ee";
 const SPLASH_BACKGROUND_DARK: &str = "#000";
@@ -358,7 +358,7 @@ fn navigation_allowed_with_transports(
     }
 
     let production = url.scheme() == "https"
-        && url.host_str() == Some("alook.ai")
+        && url.host_str() == Some("teams.ameyacloud.workers.dev")
         && url.port_or_known_default() == Some(443);
     let recovery = url.query().is_none()
         && matches!(url.path(), BOOTSTRAP_PATH | RECOVERY_PATH)
@@ -1670,7 +1670,7 @@ fn recovery_html_for(development: bool) -> String {
       message.textContent=originalMessage;
       try{
         const parsed=new URL(candidate);
-        const allowedOrigin=parsed.origin==="https://alook.ai"||(devAllowed&&parsed.origin==="http://localhost:3000");
+        const allowedOrigin=parsed.origin==="https://teams.ameyacloud.workers.dev"||(devAllowed&&parsed.origin==="http://localhost:3000");
         if((parsed.protocol==="http:"||parsed.protocol==="https:")&&parsed.hostname!=="alook-recovery.localhost"&&allowedOrigin&&!parsed.username&&!parsed.password)target=candidate;
       }catch(_error){}
       if(params.get("reason")==="initialization")target="";
@@ -1814,8 +1814,8 @@ mod tests {
     #[test]
     fn exact_http_targets_round_trip_through_both_protocol_transports() {
         let targets = [
-            "https://alook.ai/c",
-            "https://alook.ai/c/channel?after=%23€&view=all#message-7",
+            "https://teams.ameyacloud.workers.dev/c",
+            "https://teams.ameyacloud.workers.dev/c/channel?after=%23€&view=all#message-7",
             "http://127.0.0.1:4317/path?a=hello%20world#end",
         ];
         for target in targets {
@@ -1838,9 +1838,9 @@ mod tests {
             "javascript:alert(1)",
             "data:text/html,hello",
             "file:///tmp/page.html",
-            "alook-recovery://localhost/network-error?target=https://alook.ai/c",
-            "http://alook-recovery.localhost/network-error?target=https://alook.ai/c",
-            "https://alook-recovery.localhost/network-error?target=https://alook.ai/c",
+            "alook-recovery://localhost/network-error?target=https://teams.ameyacloud.workers.dev/c",
+            "http://alook-recovery.localhost/network-error?target=https://teams.ameyacloud.workers.dev/c",
+            "https://alook-recovery.localhost/network-error?target=https://teams.ameyacloud.workers.dev/c",
         ] {
             assert!(!accepts_target(target), "accepted {target}");
             assert!(recovery_url_for(target, false).is_none());
@@ -2109,7 +2109,7 @@ mod tests {
         let mut context: tauri::Context<tauri::Wry> = tauri::generate_context!();
         let authority = context.runtime_authority_mut();
         let production = Origin::Remote {
-            url: Url::parse("https://alook.ai/c").unwrap(),
+            url: Url::parse("https://teams.ameyacloud.workers.dev/c").unwrap(),
         };
         for command in [
             "native_geometry_snapshot",
@@ -2228,11 +2228,11 @@ for(const state of ['loading','complete']) {
     #[test]
     fn main_navigation_policy_is_fail_closed() {
         for target in [
-            "https://alook.ai/",
-            "https://alook.ai/c/channel?after=1#message-2",
-            "https://alook.ai:443/c",
+            "https://teams.ameyacloud.workers.dev/",
+            "https://teams.ameyacloud.workers.dev/c/channel?after=1#message-2",
+            "https://teams.ameyacloud.workers.dev:443/c",
             "alook-recovery://localhost/bootstrap",
-            "alook-recovery://localhost/network-error#target=https%3A%2F%2Falook.ai%2Fc",
+            "alook-recovery://localhost/network-error#target=https%3A%2F%2Fteams.ameyacloud.workers.dev%2Fc",
         ] {
             assert!(
                 navigation_allowed(&Url::parse(target).unwrap(), false),
@@ -2241,7 +2241,7 @@ for(const state of ['loading','complete']) {
         }
 
         let http_recovery =
-            Url::parse("http://alook-recovery.localhost/network-error#target=https%3A%2F%2Falook.ai%2Fc")
+            Url::parse("http://alook-recovery.localhost/network-error#target=https%3A%2F%2Fteams.ameyacloud.workers.dev%2Fc")
                 .unwrap();
         assert!(navigation_allowed_with_transports(
             &http_recovery,
@@ -2261,10 +2261,10 @@ for(const state of ['loading','complete']) {
         );
 
         for target in [
-            "http://alook.ai/c",
-            "https://alook.ai.evil.test/c",
-            "https://user@alook.ai/c",
-            "https://alook.ai:444/c",
+            "http://teams.ameyacloud.workers.dev/c",
+            "https://teams.ameyacloud.workers.dev.evil.test/c",
+            "https://user@teams.ameyacloud.workers.dev/c",
+            "https://teams.ameyacloud.workers.dev:444/c",
             "javascript:alert(1)",
             "about:blank",
             "alook-recovery://evil.test/bootstrap",
@@ -2369,7 +2369,7 @@ for(const state of ['loading','complete']) {
     fn ios_release_app_bound_domains_include_alook_ai_and_alook_page() {
         let plist = include_str!("../Info.ios.release.plist");
         assert!(plist.contains("<key>WKAppBoundDomains</key>"));
-        assert!(plist.contains("<string>alook.ai</string>"));
+        assert!(plist.contains("<string>teams.ameyacloud.workers.dev</string>"));
         assert!(plist.contains("<string>alook.page</string>"));
     }
 
@@ -2382,7 +2382,7 @@ for(const state of ['loading','complete']) {
         );
         assert_eq!(
             initial_replace_script(false, None),
-            Ok(r#"location.replace("https://alook.ai/c")"#.to_string())
+            Ok(r#"location.replace("https://teams.ameyacloud.workers.dev/c")"#.to_string())
         );
         assert_eq!(
             initial_replace_script(false, Some(&root)),
@@ -2549,7 +2549,7 @@ for(const state of ['loading','complete']) {
             );
             assert_eq!(
                 initial_replace_script(false, config.build.dev_url.as_ref()),
-                Ok(r#"location.replace("https://alook.ai/c")"#.to_string())
+                Ok(r#"location.replace("https://teams.ameyacloud.workers.dev/c")"#.to_string())
             );
         }
     }
@@ -2568,7 +2568,7 @@ for(const state of ['loading','complete']) {
         assert!(!apple.contains("takeSnapshot"));
         assert!(!apple.contains("document.readyState"));
         let activity =
-            include_str!("../gen/android/app/src/main/java/ai/alook/android/MainActivity.kt");
+            include_str!("../gen/android/app/src/main/java/com/ameyacloud/teams/MainActivity.kt");
         assert!(activity.contains("webView.addOnAttachStateChangeListener(listener)"));
         assert!(activity
             .contains("if (webView.isAttachedToWindow) listener.onViewAttachedToWindow(webView)"));
@@ -2789,7 +2789,7 @@ for (const state of ['loading', 'complete']) {
         assert!(!gradle.contains("applicationIdSuffix"));
 
         let activity =
-            include_str!("../gen/android/app/src/main/java/ai/alook/android/MainActivity.kt");
+            include_str!("../gen/android/app/src/main/java/com/ameyacloud/teams/MainActivity.kt");
         assert!(!activity.contains("addJavascriptInterface"));
         assert!(!activity.contains("setOf(\"*\")"));
         assert!(activity.contains("WebViewCompat.addWebMessageListener"));
@@ -2798,8 +2798,8 @@ for (const state of ['loading', 'complete']) {
 
     #[test]
     fn recovery_url_attempt_increments_and_hashchange_resets_retrying_state() {
-        let first = recovery_url_for("https://alook.ai/c", false).unwrap();
-        let second = recovery_url_for("https://alook.ai/c", false).unwrap();
+        let first = recovery_url_for("https://teams.ameyacloud.workers.dev/c", false).unwrap();
+        let second = recovery_url_for("https://teams.ameyacloud.workers.dev/c", false).unwrap();
         assert_ne!(first.as_str(), second.as_str());
         let first_attempt: u64 =
             url::form_urlencoded::parse(first.fragment().unwrap_or_default().as_bytes())
@@ -2873,28 +2873,28 @@ const prodScript = process.argv[1];
 const devScript = process.argv[2];
 
 // 1. Repeated retry recovers via hashchange when attempt increments
-const session = run(prodScript, '#target=https%3A%2F%2Falook.ai%2Fc&attempt=1');
+const session = run(prodScript, '#target=https%3A%2F%2Fteams.ameyacloud.workers.dev%2Fc&attempt=1');
 assert.equal(session.attrs['aria-disabled'], 'false');
 session.emit('surface', 'click');
-assert.deepEqual(session.replacements, ['https://alook.ai/c']);
+assert.deepEqual(session.replacements, ['https://teams.ameyacloud.workers.dev/c']);
 assert.equal(session.attrs['aria-disabled'], 'true');
 assert.equal(session.message.textContent, 'Retrying…');
 // While retrying, duplicate click is ignored
 session.emit('surface', 'click');
 assert.equal(session.replacements.length, 1);
 // Native navigates to attempt=2 -> hashchange resets retrying state
-session.location.hash = '#target=https%3A%2F%2Falook.ai%2Fc&attempt=2';
+session.location.hash = '#target=https%3A%2F%2Fteams.ameyacloud.workers.dev%2Fc&attempt=2';
 session.emit('window', 'hashchange');
 assert.equal(session.attrs['aria-disabled'], 'false');
 assert.equal(session.message.textContent, 'Network connection failed. Click to refresh');
 session.emit('surface', 'click');
-assert.deepEqual(session.replacements, ['https://alook.ai/c', 'https://alook.ai/c']);
+assert.deepEqual(session.replacements, ['https://teams.ameyacloud.workers.dev/c', 'https://teams.ameyacloud.workers.dev/c']);
 
 // 2. Untrusted origins and localhost in production fail closed
 for (const hash of [
   '#target=https%3A%2F%2Fevil.example%2Fc&attempt=1',
   '#target=http%3A%2F%2Flocalhost%3A3000%2Fc&attempt=1',
-  '#target=https%3A%2F%2Fuser%40alook.ai%2Fc&attempt=1',
+  '#target=https%3A%2F%2Fuser%40teams.ameyacloud.workers.dev%2Fc&attempt=1',
 ]) {
   const blocked = run(prodScript, hash);
   assert.equal(blocked.attrs['aria-disabled'], 'true');
@@ -2956,15 +2956,15 @@ assert.deepEqual(dev.replacements, ['http://localhost:3000/c']);
     fn render_process_crash_recovery_reloads_once_then_escalates_on_loop() {
         let mut state = CrashRecoveryState::default();
         let t0 = Instant::now();
-        let room = Url::parse("https://alook.ai/c/room").unwrap();
+        let room = Url::parse("https://teams.ameyacloud.workers.dev/c/room").unwrap();
         state.record_allowed_url(&room);
 
-        let first = state.on_process_terminated(t0, Some("https://alook.ai/c/room"), false, false);
+        let first = state.on_process_terminated(t0, Some("https://teams.ameyacloud.workers.dev/c/room"), false, false);
         assert_eq!(first, CrashRecoveryAction::Reload(room.clone()));
 
         let second = state.on_process_terminated(
             t0 + Duration::from_secs(5),
-            Some("https://alook.ai/c/room"),
+            Some("https://teams.ameyacloud.workers.dev/c/room"),
             false,
             false,
         );
@@ -2975,7 +2975,7 @@ assert.deepEqual(dev.replacements, ['http://localhost:3000/c']);
                 let target =
                     url::form_urlencoded::parse(url.fragment().unwrap_or_default().as_bytes())
                         .find_map(|(k, v)| (k == "target").then(|| v.into_owned()));
-                assert_eq!(target.as_deref(), Some("https://alook.ai/c/room"));
+                assert_eq!(target.as_deref(), Some("https://teams.ameyacloud.workers.dev/c/room"));
             }
             other => panic!("expected recovery escalation, got {other:?}"),
         }
