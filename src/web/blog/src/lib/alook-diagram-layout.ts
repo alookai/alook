@@ -135,7 +135,10 @@ export function useAlookDiagramLayout(
             { x: ex, y: ey },
           ];
           labelPos = { x: (sx + ex) / 2, y: bottomY };
-        } else if (fromSide === "right" && toSide === "left") {
+        } else if (
+          (fromSide === "right" && toSide === "left") ||
+          (fromSide === "left" && toSide === "right")
+        ) {
           if (Math.abs(sy - ey) < 2) {
             points = [
               { x: sx, y: sy },
