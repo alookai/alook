@@ -2242,7 +2242,9 @@
       "source": "src/web/src/components/community/bots/bot-quota-summary.tsx",
       "application": "Web",
       "candidates": [
-        "MachineQuotaSummary"
+        "MachineQuotaCard",
+        "MachineQuotaSummary",
+        "QuotaHistoryBarStrip"
       ],
       "kind": "composition",
       "examples": [

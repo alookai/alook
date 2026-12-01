@@ -78,7 +78,7 @@ const QUOTA: MachineBackendQuota[] = [
     capability: "supported", runtimeState: "healthy",
     snapshot: {
       status: "available",
-      observedAt: iso(0),
+      observedAt: iso(2),
       limits: [
         {
           bucket: { limitId: "gemini-5h", product: { kind: "reported", id: "antigravity", displayName: "Antigravity" }, model: { kind: "reported", id: "Gemini Models" }, window: { kind: "provider_defined", id: "5h", displayName: "Five Hour Limit Remaining" } },
@@ -96,16 +96,69 @@ const QUOTA: MachineBackendQuota[] = [
         },
       ],
     },
+    dailyHistory: Array.from({ length: 16 }, (_, i) => 15 - i).map((offset) => {
+      const day = dayKey(offset)
+      const cyclePos = (29 - offset) % 7
+      const geminiWeeklyUsed = offset === 0 ? 35.1 : Math.min(92, 10 + cyclePos * 12)
+      return {
+        day,
+        observedAt: `${day}T19:55:00.000Z`,
+        limits: [
+          {
+            bucket: { limitId: "gemini-5h", product: { kind: "reported" as const, id: "antigravity", displayName: "Antigravity" }, model: { kind: "reported" as const, id: "Gemini Models" }, window: { kind: "provider_defined" as const, id: "5h", displayName: "Five Hour Limit Remaining" } },
+            usedPercent: offset === 0 ? 4.4 : (offset * 11 + 6) % 55,
+          },
+          {
+            bucket: { limitId: "gemini-weekly", product: { kind: "reported" as const, id: "antigravity", displayName: "Antigravity" }, model: { kind: "reported" as const, id: "Gemini Models" }, window: { kind: "provider_defined" as const, id: "weekly", displayName: "Weekly Limit Remaining" } },
+            usedPercent: geminiWeeklyUsed,
+          },
+          {
+            bucket: { limitId: "3p-weekly", product: { kind: "reported" as const, id: "antigravity", displayName: "Antigravity" }, model: { kind: "reported" as const, id: "Claude and GPT models" }, window: { kind: "provider_defined" as const, id: "weekly", displayName: "Weekly Limit Remaining" } },
+            usedPercent: offset === 0 ? 0 : Math.min(48, cyclePos * 7),
+          },
+        ],
+      }
+    }),
   },
   {
     scope: { kind: "machine_backend", machineId: "m-mac", agentBackendId: "claude" },
     capability: "supported", runtimeState: "healthy",
     snapshot: { status: "available", observedAt: iso(3), planName: "Max", limits: [quotaLimit("five-hour", "5-hour", 18000, 42, 2), quotaLimit("weekly", "Weekly", 604800, 71, 70)] },
+    dailyHistory: Array.from({ length: 30 }, (_, i) => 29 - i)
+      .filter((offset) => offset !== 18 && offset !== 17)
+      .map((offset) => {
+        const day = dayKey(offset)
+        const cyclePos = (29 - offset) % 7
+        const weeklyUsed = offset === 0 ? 71 : Math.min(96, 12 + cyclePos * 14 + (offset % 3) * 2)
+        const fiveHourUsed = offset === 0 ? 42 : (offset * 19 + 14) % 88
+        return {
+          day,
+          planName: "Max",
+          observedAt: `${day}T21:14:00.000Z`,
+          limits: [
+            quotaLimit("five-hour", "5-hour", 18000, fiveHourUsed, 2),
+            quotaLimit("weekly", "Weekly", 604800, weeklyUsed, 70),
+          ],
+        }
+      }),
   },
   {
     scope: { kind: "machine_backend", machineId: "m-mac", agentBackendId: "codex" },
     capability: "supported", runtimeState: "healthy",
-    snapshot: { status: "stale", observedAt: iso(90), planName: "Pro", limits: [quotaLimit("codex-five-hour", "5-hour", 18000, 12, 4)] },
+    snapshot: { status: "stale", observedAt: iso(90), planName: "Pro", limits: [quotaLimit("codex-five-hour", "5-hour", 18000, 12, 4), quotaLimit("codex-weekly", "Weekly", 604800, 34, 88)] },
+    dailyHistory: Array.from({ length: 22 }, (_, i) => 21 - i).map((offset) => {
+      const day = dayKey(offset)
+      const cyclePos = (29 - offset) % 7
+      return {
+        day,
+        planName: "Pro",
+        observedAt: `${day}T20:40:00.000Z`,
+        limits: [
+          quotaLimit("codex-five-hour", "5-hour", 18000, offset === 0 ? 12 : (offset * 13 + 7) % 64, 4),
+          quotaLimit("codex-weekly", "Weekly", 604800, offset === 0 ? 34 : Math.min(85, 8 + cyclePos * 11), 88),
+        ],
+      }
+    }),
   },
 ]
 const QUOTA_PENDING: MachineBackendQuota[] = [

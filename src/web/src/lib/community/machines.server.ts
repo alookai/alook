@@ -1,4 +1,27 @@
-import { providerQuotaCapability, queries, type Database } from "@alook/shared"
+import {
+  calendarDayKeyDaysAgo,
+  DAILY_QUOTA_HISTORY_WINDOW_DAYS,
+  dayKeyInTimeZone,
+  providerQuotaCapability,
+  queries,
+  utcDayKey,
+  type Database,
+} from "@alook/shared"
+
+function quotaHistoryDayWindow(now: Date, timeZone: string | null | undefined): Set<string> {
+  let today = utcDayKey(now)
+  if (timeZone) {
+    try {
+      today = dayKeyInTimeZone(now, timeZone)
+    } catch { }
+  }
+  return new Set(
+    Array.from(
+      { length: DAILY_QUOTA_HISTORY_WINDOW_DAYS },
+      (_, index) => calendarDayKeyDaysAgo(today, DAILY_QUOTA_HISTORY_WINDOW_DAYS - 1 - index),
+    ),
+  )
+}
 
 export async function readCommunityMachines(db: Database, userId: string) {
     const [machines, entitlement] = await Promise.all([
@@ -13,7 +36,8 @@ export async function readCommunityMachines(db: Database, userId: string) {
       onlineCount: machines.filter((machine) => machine.status === "online").length,
     }
     const quotaByMachine = await queries.communityMachine.listMachineBackendQuotasForUser(db, userId)
-    const now = Date.now()
+    const nowDate = new Date()
+    const now = nowDate.getTime()
     const withQuota = machines.map((machine) => {
       const stored = quotaByMachine.get(machine.id) ?? []
       const quota = machine.availableRuntimes.map((runtime) => {
@@ -39,11 +63,20 @@ export async function readCommunityMachines(db: Database, userId: string) {
                 ...(observation.planName ? { planName: observation.planName } : {}),
                 limits: observation.limits,
               }
+        const allowedDays = current?.dailyHistory && current.dailyHistory.length > 0
+          ? quotaHistoryDayWindow(nowDate, current.timeZone)
+          : null
+        const dailyHistory = allowedDays && current?.dailyHistory
+          ? current.dailyHistory
+              .filter((item) => allowedDays.has(item.day))
+              .toSorted((a, b) => a.day.localeCompare(b.day))
+          : []
         return {
           scope: { kind: "machine_backend" as const, machineId: machine.id, agentBackendId: runtime.id },
           capability,
           runtimeState,
           snapshot,
+          ...(dailyHistory.length > 0 ? { dailyHistory } : {}),
         }
       })
       return { ...machine, quota }

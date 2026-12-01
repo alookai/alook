@@ -413,3 +413,71 @@ it("renders multi-group agy quota with model group labels and omitted reset fall
   expect(text(agySection)).toContain("Reset unavailable")
   expect(text(agySection)).not.toContain("Model unavailable")
 })
+
+it("renders 30-day daily quota history bars in Manage quota cards and lets users inspect a past day and return to Live", () => {
+  const fiveHour = limit({
+    limitId: "five-hour",
+    productId: "claude",
+    productName: "Claude",
+    window: { kind: "rolling", durationSeconds: 18_000, displayName: "5-hour" },
+    usedPercent: 42,
+    resetsAt: "2026-12-01T18:00:00.000Z",
+  })
+  const weekly = limit({
+    limitId: "weekly",
+    productId: "claude",
+    productName: "Claude",
+    window: { kind: "rolling", durationSeconds: 604_800, displayName: "Weekly" },
+    usedPercent: 71,
+    resetsAt: "2026-12-05T00:00:00.000Z",
+  })
+  const pastWeekly = limit({
+    limitId: "weekly",
+    productId: "claude",
+    productName: "Claude",
+    window: { kind: "rolling", durationSeconds: 604_800, displayName: "Weekly" },
+    usedPercent: 16,
+  })
+  const pastFiveHour = limit({
+    limitId: "five-hour",
+    productId: "claude",
+    productName: "Claude",
+    window: { kind: "rolling", durationSeconds: 18_000, displayName: "5-hour" },
+    usedPercent: 85,
+  })
+  const claude: MachineBackendQuota = {
+    ...quotaEntry([fiveHour, weekly], "available", "claude"),
+    dailyHistory: [
+      {
+        day: "2026-11-29",
+        planName: "Max",
+        observedAt: "2026-11-29T21:14:00.000Z",
+        limits: [pastFiveHour, pastWeekly],
+      },
+      {
+        day: "2026-12-01",
+        planName: "Max",
+        observedAt: "2026-12-01T14:00:00.000Z",
+        limits: [fiveHour, weekly],
+      },
+    ],
+  }
+  const renderer = render([claude])
+  fireEvent.click(renderer.getByTestId("community-machine-quota-m1"))
+  const detail = renderer.getByTestId("community-machine-quota-detail-m1")
+  expect(text(detail)).toContain("30d daily history")
+
+  // Prefers Weekly (84% left) over 5-hour (15% left) on the historical bar
+  const pastBar = detail.querySelector('button[aria-label*="84% quota left"]') as HTMLButtonElement
+  expect(pastBar).not.toBeNull()
+  fireEvent.click(pastBar)
+  expect(pastBar).toHaveAttribute("aria-pressed", "true")
+  expect(text(detail)).toContain("84% left")
+  expect(text(detail)).toContain("15% left")
+  expect(text(detail)).toContain("Live")
+
+  fireEvent.click(renderer.getByRole("button", { name: "Live" }))
+  expect(pastBar).toHaveAttribute("aria-pressed", "false")
+  expect(text(detail)).toContain("29% left")
+  expect(text(detail)).toContain("58% left")
+})

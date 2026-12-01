@@ -5,7 +5,7 @@ import { CommunityResourceError } from "@/lib/errors"
 import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import { assertCommunityLiveSnapshotTokenCurrent, captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
-import { isPresenceOnline, type CommunityMachineRuntime, CommunityMachineListReadSchema, type CommunityMachineIdentityCache, type CommunityMachineSummary, type MachineCapacitySummary, type ProviderQuotaObservation, type QuotaLimit } from "@alook/shared"
+import { isPresenceOnline, type CommunityMachineRuntime, CommunityMachineListReadSchema, type CommunityMachineIdentityCache, type CommunityMachineSummary, type DailyQuotaHistoryEntry, type MachineCapacitySummary, type ProviderQuotaObservation, type QuotaLimit } from "@alook/shared"
 
 type MachineQuotaSnapshot =
   | { status: "pending" }
@@ -29,6 +29,7 @@ export type MachineBackendQuota = {
   capability: "supported" | "unsupported" | "unknown"
   runtimeState: "healthy" | "unhealthy" | "offline"
   snapshot: MachineQuotaSnapshot
+  dailyHistory?: DailyQuotaHistoryEntry[]
 }
 
 export type MachineSummary = CommunityMachineIdentityCache & Partial<Pick<CommunityMachineSummary, "status" | "lastSeenAt" | "availableRuntimes" | "lastRuntimeError">> & {

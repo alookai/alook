@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { user } from "./schema";
 import type { CommunityMachineRuntime } from "../schemas";
-import type { ProviderQuotaBackend, QuotaLimit } from "../provider-telemetry";
+import type { DailyQuotaHistoryEntry, ProviderQuotaBackend, QuotaLimit } from "../provider-telemetry";
 import type { StoredModelObservation } from "../model-observation";
 
 import type { DiagnosticReportFailureCode } from "../diagnostics-contract";
@@ -279,6 +279,7 @@ export const communityMachineBackendQuota = sqliteTable(
     planName: text("plan_name"),
     freshForSeconds: integer("fresh_for_seconds"),
     limits: text("limits", { mode: "json" }).$type<QuotaLimit[]>(),
+    dailyHistory: text("daily_history", { mode: "json" }).$type<DailyQuotaHistoryEntry[] | null>(),
     errorCode: text("error_code"),
     retryable: integer("retryable", { mode: "boolean" }),
     observedAt: text("observed_at").notNull(),

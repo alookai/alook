@@ -1,6 +1,8 @@
-import type {
-  DailyUsageSnapshot,
-  ProviderQuotaSnapshot,
+import {
+  calendarDayKeyDaysAgo,
+  DAILY_QUOTA_HISTORY_WINDOW_DAYS,
+  type DailyUsageSnapshot,
+  type ProviderQuotaSnapshot,
 } from "@alook/shared";
 
 const USAGE_UPSERT_SQL = `
@@ -25,9 +27,9 @@ const USAGE_UPSERT_SQL = `
 const QUOTA_REPLACE_SQL = `
   INSERT INTO community_machine_backend_quota (
     machine_id, agent_backend_id, source_epoch, status, plan_name,
-    fresh_for_seconds, limits, error_code, retryable, observed_at, updated_at
+    fresh_for_seconds, limits, daily_history, error_code, retryable, observed_at, updated_at
   )
-  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
   FROM community_machine
   WHERE id = ? AND user_id = ?
   ON CONFLICT(machine_id, agent_backend_id) DO UPDATE SET
@@ -36,6 +38,29 @@ const QUOTA_REPLACE_SQL = `
     plan_name = CASE WHEN community_machine_backend_quota.source_epoch = excluded.source_epoch AND community_machine_backend_quota.status = 'available' AND excluded.status = 'error' THEN community_machine_backend_quota.plan_name ELSE excluded.plan_name END,
     fresh_for_seconds = CASE WHEN community_machine_backend_quota.source_epoch = excluded.source_epoch AND community_machine_backend_quota.status = 'available' AND excluded.status = 'error' THEN community_machine_backend_quota.fresh_for_seconds ELSE excluded.fresh_for_seconds END,
     limits = CASE WHEN community_machine_backend_quota.source_epoch = excluded.source_epoch AND community_machine_backend_quota.status = 'available' AND excluded.status = 'error' THEN community_machine_backend_quota.limits ELSE excluded.limits END,
+    daily_history = CASE
+      WHEN excluded.status = 'available' THEN (
+        SELECT json_group_array(json(entry_json))
+        FROM (
+          SELECT entry_json, entry_day
+          FROM (
+            SELECT entry_json, entry_day
+            FROM (
+              SELECT value AS entry_json, json_extract(value, '$.day') AS entry_day
+              FROM json_each(COALESCE(community_machine_backend_quota.daily_history, '[]'))
+              WHERE json_extract(value, '$.day') >= ?
+                AND json_extract(value, '$.day') != ?
+              ORDER BY entry_day DESC
+              LIMIT ${DAILY_QUOTA_HISTORY_WINDOW_DAYS - 1}
+            )
+            UNION ALL
+            SELECT json_extract(excluded.daily_history, '$[0]') AS entry_json, ? AS entry_day
+          )
+          ORDER BY entry_day ASC
+        )
+      )
+      ELSE community_machine_backend_quota.daily_history
+    END,
     error_code = CASE WHEN community_machine_backend_quota.source_epoch = excluded.source_epoch AND community_machine_backend_quota.status = 'available' AND excluded.status = 'error' THEN community_machine_backend_quota.error_code ELSE excluded.error_code END,
     retryable = CASE WHEN community_machine_backend_quota.source_epoch = excluded.source_epoch AND community_machine_backend_quota.status = 'available' AND excluded.status = 'error' THEN community_machine_backend_quota.retryable ELSE excluded.retryable END,
     observed_at = CASE WHEN community_machine_backend_quota.source_epoch = excluded.source_epoch AND community_machine_backend_quota.status = 'available' AND excluded.status = 'error' THEN community_machine_backend_quota.observed_at ELSE excluded.observed_at END,
@@ -96,8 +121,19 @@ export function prepareQuotaReplace(
   identity: { machineId: string; userId: string },
   snapshot: ProviderQuotaSnapshot,
   nowIso: string,
+  day?: string,
 ): D1PreparedStatement {
   const observation = snapshot.observation;
+  const resolvedDay = day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : nowIso.slice(0, 10);
+  const cutoffDay = calendarDayKeyDaysAgo(resolvedDay, DAILY_QUOTA_HISTORY_WINDOW_DAYS - 1);
+  const dailyHistory = observation.status === "available"
+    ? JSON.stringify([{
+      day: resolvedDay,
+      ...(observation.planName ? { planName: observation.planName } : {}),
+      limits: observation.limits,
+      observedAt: nowIso,
+    }])
+    : null;
   return db.prepare(QUOTA_REPLACE_SQL).bind(
     identity.machineId,
     snapshot.agentBackendId,
@@ -106,12 +142,16 @@ export function prepareQuotaReplace(
     observation.status === "available" ? observation.planName ?? null : null,
     observation.status === "available" ? observation.freshForSeconds : null,
     observation.status === "available" ? JSON.stringify(observation.limits) : null,
+    dailyHistory,
     observation.status === "error" ? observation.code : null,
     observation.status === "error" ? (observation.retryable ? 1 : 0) : null,
     nowIso,
     nowIso,
     identity.machineId,
     identity.userId,
+    cutoffDay,
+    resolvedDay,
+    resolvedDay,
   );
 }
 

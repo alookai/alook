@@ -1,25 +1,42 @@
 "use client"
 
-import { useAtom, useCreateAtom } from "@tanstack/react-store";
-
-import { ChevronRight, Gauge } from "@/components/icons/lucide";
-import type { QuotaLimit } from "@alook/shared"
+import { useAtom, useCreateAtom } from "@tanstack/react-store"
+import { ChevronRight, Gauge } from "@/components/icons/lucide"
+import {
+  calendarDayKeyDaysAgo,
+  DAILY_QUOTA_HISTORY_WINDOW_DAYS,
+  type DailyQuotaHistoryEntry,
+  type QuotaLimit,
+} from "@alook/shared"
 import { ProviderLogo } from "@/components/provider-logo"
+import { Badge } from "@/components/ui/badge"
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { runtimeLabel } from "@/lib/community/runtime-label"
 import { timeAgo } from "@/lib/time"
 import { tid } from "@/lib/community/testids"
+import { cn } from "@/lib/utils"
 import type { MachineBackendQuota } from "@/hooks/community/use-machines"
 
 const RESET_FMT = new Intl.DateTimeFormat(undefined, {
   month: "short",
   day: "numeric",
   hour: "numeric",
+  minute: "2-digit",
+})
+
+const DAY_LABEL_FMT = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+})
+
+const OBSERVED_TIME_FMT = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
   minute: "2-digit",
 })
 
@@ -76,6 +93,25 @@ export function selectMostConstrainedLimit(limits: QuotaLimit[]): QuotaLimit | n
   })[0] ?? null
 }
 
+function dailyHistoryWindowPriority(limit: QuotaLimit): number {
+  const window = limit.bucket.window
+  if (window.kind === "calendar") return 2
+  if (window.kind === "rolling") return window.durationSeconds >= 86_400 ? 2 : 1
+  if ((window.durationSeconds ?? 0) >= 86_400) return 2
+  return /week|month|7d|30d|daily|day/i.test(`${window.id} ${window.displayName}`) ? 2 : 1
+}
+
+function selectPrimaryDailyQuotaLimit(limits: QuotaLimit[]): QuotaLimit | null {
+  if (limits.length === 0) return null
+  return limits.toSorted((a, b) => {
+    const priorityDiff = dailyHistoryWindowPriority(b) - dailyHistoryWindowPriority(a)
+    if (priorityDiff !== 0) return priorityDiff
+    const remainingDiff = remainingPercent(a) - remainingPercent(b)
+    if (remainingDiff !== 0) return remainingDiff
+    return quotaBucketIdentity(a).localeCompare(quotaBucketIdentity(b))
+  })[0] ?? null
+}
+
 function productLabel(limit: QuotaLimit): string {
   return limit.bucket.product.displayName
 }
@@ -86,12 +122,48 @@ function modelLabel(limit: QuotaLimit): string | null {
   return model.kind === "unknown" ? "Model unavailable" : model.id
 }
 
+function quotaWindowShortLabel(limit: QuotaLimit): string {
+  return limit.bucket.window.displayName
+    .replace(/\s+limit\s+remaining$/i, "")
+    .replace(/\s+remaining$/i, "")
+    .trim() || limit.bucket.window.displayName
+}
+
+function quotaLimitCompactLabel(limit: QuotaLimit): string {
+  const win = quotaWindowShortLabel(limit)
+  const model = modelLabel(limit)
+  return model ? `${model} · ${win}` : win
+}
+
 function resetLabel(limit: QuotaLimit): string {
   if (!limit.resetsAt) return "Reset unavailable"
   const parsed = new Date(limit.resetsAt)
   return Number.isNaN(parsed.getTime())
     ? "Reset unavailable"
     : `Resets ${RESET_FMT.format(parsed)}`
+}
+
+function formatDayShort(day: string): string {
+  const parsed = new Date(`${day}T12:00:00Z`)
+  return Number.isNaN(parsed.getTime()) ? day : DAY_LABEL_FMT.format(parsed)
+}
+
+function formatObservedClock(observedAt: string | null | undefined): string | null {
+  if (!observedAt) return null
+  const parsed = new Date(observedAt)
+  return Number.isNaN(parsed.getTime()) ? null : OBSERVED_TIME_FMT.format(parsed)
+}
+
+function quotaToneTextClass(remainingPct: number): string {
+  if (remainingPct <= 10) return "text-destructive"
+  if (remainingPct <= 25) return "text-warning"
+  return "text-foreground"
+}
+
+function quotaToneBarClass(remainingPct: number, isSelected: boolean): string {
+  if (remainingPct <= 10) return isSelected ? "bg-destructive" : "bg-destructive/85"
+  if (remainingPct <= 25) return isSelected ? "bg-warning" : "bg-warning/85"
+  return isSelected ? "bg-primary" : "bg-primary/70 group-hover:bg-primary/90"
 }
 
 type QuotaGroup = {
@@ -178,6 +250,315 @@ export function sortQuotaEntries(entries: MachineBackendQuota[]): MachineBackend
   })
 }
 
+type QuotaHistoryPoint = {
+  day: string
+  entry: DailyQuotaHistoryEntry | null
+  primaryLimit: QuotaLimit | null
+  primaryRemainingPct: number | null
+}
+
+function buildQuotaHistoryPoints(history: readonly DailyQuotaHistoryEntry[] | undefined): QuotaHistoryPoint[] {
+  if (!history || history.length === 0) return []
+  const sorted = history.toSorted((a, b) => a.day.localeCompare(b.day))
+  const anchorDay = sorted.at(-1)!.day
+  const byDay = new Map(sorted.map((item) => [item.day, item]))
+  return Array.from({ length: DAILY_QUOTA_HISTORY_WINDOW_DAYS }, (_, idx) => {
+    const day = calendarDayKeyDaysAgo(anchorDay, DAILY_QUOTA_HISTORY_WINDOW_DAYS - 1 - idx)
+    const entry = byDay.get(day) ?? null
+    const primaryLimit = entry ? selectPrimaryDailyQuotaLimit(entry.limits) : null
+    return {
+      day,
+      entry,
+      primaryLimit,
+      primaryRemainingPct: primaryLimit ? remainingPercent(primaryLimit) : null,
+    }
+  })
+}
+
+function QuotaHistoryBarStrip({
+  backendId,
+  label,
+  points,
+  selectedDay,
+  onSelectDay,
+}: {
+  backendId: string
+  label: string
+  points: QuotaHistoryPoint[]
+  selectedDay: string | null
+  onSelectDay: (day: string | null) => void
+}) {
+  if (points.length === 0) return null
+  const firstDay = points[0]?.day
+  const lastDay = points.at(-1)?.day
+
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <TooltipProvider delay={120}>
+        <div
+          role="group"
+          aria-label={`Daily remaining quota for ${label}`}
+          className="flex h-10 w-full items-end gap-0.5 border-b border-border/60 pb-1"
+        >
+          {points.map((point) => {
+            const isSelected = selectedDay === point.day
+            const hasSelection = selectedDay !== null
+            const pct = point.primaryRemainingPct
+            const barHeight = pct !== null ? Math.max(10, Math.round(pct)) : 0
+            const observed = formatObservedClock(point.entry?.observedAt)
+            const ariaLabel = pct !== null
+              ? `${formatDayShort(point.day)}: ${pct}% quota left`
+              : `${formatDayShort(point.day)}: No quota snapshot`
+
+            return (
+              <Tooltip key={point.day}>
+                <TooltipTrigger
+                  delay={80}
+                  closeOnClick={false}
+                  render={
+                    <button
+                      type="button"
+                      aria-label={ariaLabel}
+                      aria-pressed={isSelected}
+                      onClick={() => onSelectDay(isSelected ? null : point.day)}
+                      className={cn(
+                        "group relative flex h-full min-w-0 flex-1 flex-col justify-end rounded-t-xs px-px outline-none transition-opacity motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring",
+                        hasSelection
+                          ? isSelected
+                            ? "opacity-100"
+                            : "opacity-45 hover:opacity-85"
+                          : "opacity-90 hover:opacity-100",
+                      )}
+                    />
+                  }
+                >
+                  {pct !== null ? (
+                    <span className="flex h-full w-full flex-col justify-end overflow-hidden rounded-t-xs bg-foreground/8">
+                      <span
+                        className={cn(
+                          "w-full rounded-t-xs transition-colors motion-reduce:transition-none",
+                          quotaToneBarClass(pct, isSelected),
+                        )}
+                        style={{ height: `${barHeight}%` }}
+                      />
+                    </span>
+                  ) : (
+                    <span className="h-0.5 w-full rounded-full bg-muted-foreground/25" />
+                  )}
+                  {isSelected && (
+                    <span aria-hidden className="pointer-events-none absolute inset-x-0.5 -bottom-1 h-0.5 rounded-full bg-foreground" />
+                  )}
+                </TooltipTrigger>
+                <TooltipContent side="top" sideOffset={6} className="max-w-72">
+                  <div className="flex flex-col gap-1 text-xs">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span className="font-medium">
+                        {formatDayShort(point.day)}
+                        {observed ? ` · ${observed}` : ""}
+                      </span>
+                      {point.entry?.planName && <span className="opacity-75">{point.entry.planName}</span>}
+                    </div>
+                    {!point.entry || point.entry.limits.length === 0 ? (
+                      <span className="opacity-75">No quota snapshot recorded</span>
+                    ) : (
+                      <div className="flex flex-col gap-0.5 opacity-90">
+                        {point.entry.limits.map((limit, idx) => (
+                          <div key={`${backendId}-tip-${limit.bucket.limitId}-${idx}`} className="flex items-baseline justify-between gap-3">
+                            <span className="truncate opacity-85">{quotaLimitCompactLabel(limit)}</span>
+                            <span className="shrink-0 font-mono tabular-nums">{percentLabel(limit)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </TooltipContent>
+              </Tooltip>
+            )
+          })}
+        </div>
+      </TooltipProvider>
+
+      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+        <span>{firstDay ? formatDayShort(firstDay) : ""}</span>
+        <span>{lastDay ? formatDayShort(lastDay) : ""}</span>
+      </div>
+    </div>
+  )
+}
+
+function MachineQuotaCard({
+  entry,
+  selectedDay,
+  onSelectDay,
+}: {
+  entry: MachineBackendQuota
+  selectedDay: string | null
+  onSelectDay: (day: string | null) => void
+}) {
+  const backendId = entry.scope.agentBackendId
+  const label = backendLabel(backendId)
+  const snapshot = entry.snapshot
+  const isAvailable = entry.capability === "supported"
+    && (snapshot.status === "available" || snapshot.status === "stale")
+  const historyPoints = entry.capability === "supported" ? buildQuotaHistoryPoints(entry.dailyHistory) : []
+  const hasHistory = historyPoints.some((point) => point.primaryRemainingPct !== null)
+  const selectedPoint = selectedDay
+    ? historyPoints.find((point) => point.day === selectedDay) ?? null
+    : null
+
+  if (!isAvailable || snapshot.limits.length === 0) {
+    return (
+      <section
+        data-quota-backend={backendId}
+        className="flex min-w-0 flex-col gap-2 rounded-lg border border-border/60 bg-secondary/35 p-3"
+      >
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <span className="grid size-6 shrink-0 place-items-center rounded-md bg-secondary text-foreground">
+              <ProviderLogo provider={backendId} className="size-3.5" />
+            </span>
+            <span title={label} className="truncate text-sm font-medium text-foreground">
+              {label}
+            </span>
+          </div>
+          <span className="shrink-0 text-xs text-muted-foreground">
+            {isAvailable ? "Unavailable" : backendPlaceholder(entry)}
+          </span>
+        </div>
+        {hasHistory && (
+          <QuotaHistoryBarStrip
+            backendId={backendId}
+            label={label}
+            points={historyPoints}
+            selectedDay={selectedDay}
+            onSelectDay={onSelectDay}
+          />
+        )}
+      </section>
+    )
+  }
+
+  const primaryLiveLimit = selectPrimaryDailyQuotaLimit(snapshot.limits)
+  const headlineLimit = selectedPoint ? selectedPoint.primaryLimit : primaryLiveLimit
+  const headlinePct = headlineLimit ? remainingPercent(headlineLimit) : null
+  const primaryWindow = primaryLiveLimit ? quotaWindowShortLabel(primaryLiveLimit) : null
+  const selectedClock = formatObservedClock(selectedPoint?.entry?.observedAt)
+  const groups = groupQuotaLimits(snapshot.limits)
+
+  return (
+    <section
+      data-quota-backend={backendId}
+      className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-border/60 bg-secondary/35 p-3"
+    >
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <span className="grid size-6 shrink-0 place-items-center rounded-md bg-secondary text-foreground">
+              <ProviderLogo provider={backendId} className="size-3.5" />
+            </span>
+            <span title={label} className="truncate text-sm font-medium text-foreground">
+              {label}
+            </span>
+            {snapshot.planName && (
+              <Badge variant="secondary" className="shrink-0">
+                {snapshot.planName}
+              </Badge>
+            )}
+            {snapshot.status === "stale" && (
+              <span className="shrink-0 text-xs font-medium text-warning">Stale</span>
+            )}
+          </div>
+
+          <div className="shrink-0 text-right">
+            {headlinePct !== null ? (
+              <span className={cn("font-mono text-sm font-semibold tabular-nums", quotaToneTextClass(headlinePct))}>
+                {headlinePct}% left
+              </span>
+            ) : (
+              <span className="text-xs text-muted-foreground">No snapshot</span>
+            )}
+          </div>
+        </div>
+
+        <div className="flex min-w-0 items-baseline justify-between gap-2 pl-8 text-xs text-muted-foreground">
+          <span className="truncate">
+            {selectedPoint
+              ? `${formatDayShort(selectedPoint.day)}${selectedClock ? ` · ${selectedClock}` : ""}`
+              : (primaryWindow ?? "")}
+          </span>
+          {selectedPoint ? (
+            <button
+              type="button"
+              onClick={() => onSelectDay(null)}
+              className="shrink-0 text-xs font-medium text-foreground underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            >
+              Live
+            </button>
+          ) : (
+            <span className="shrink-0 text-xs tabular-nums">
+              Updated {timeAgo(snapshot.observedAt)}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {hasHistory && (
+        <QuotaHistoryBarStrip
+          backendId={backendId}
+          label={label}
+          points={historyPoints}
+          selectedDay={selectedDay}
+          onSelectDay={onSelectDay}
+        />
+      )}
+
+      {selectedPoint ? (
+        <div className="flex min-w-0 flex-col gap-1 border-t border-border/50 pt-2 text-xs">
+          {!selectedPoint.entry || selectedPoint.entry.limits.length === 0 ? (
+            <span className="text-muted-foreground">No quota snapshot recorded for this day</span>
+          ) : (
+            selectedPoint.entry.limits.map((limit, idx) => (
+              <div key={`${backendId}-hist-${limit.bucket.limitId}-${idx}`} className="flex min-w-0 items-baseline justify-between gap-3">
+                <span className="truncate text-muted-foreground">{quotaLimitCompactLabel(limit)}</span>
+                <span className={cn("shrink-0 font-mono font-medium tabular-nums", quotaToneTextClass(remainingPercent(limit)))}>
+                  {percentLabel(limit)}
+                </span>
+              </div>
+            ))
+          )}
+        </div>
+      ) : (
+        <div className="flex min-w-0 flex-col gap-2 border-t border-border/50 pt-2">
+          {groups.map((group) => (
+            <div key={group.key} className="flex min-w-0 flex-col gap-1">
+              {group.model && (
+                <span className="truncate font-mono text-xs text-muted-foreground">
+                  {group.model}
+                </span>
+              )}
+              {group.limits.map((limit) => (
+                <div key={quotaBucketIdentity(limit)} className="flex min-w-0 flex-col gap-0.5">
+                  <div className="flex min-w-0 items-baseline justify-between gap-3">
+                    <span className="truncate text-xs text-foreground">
+                      {limit.bucket.window.displayName}
+                    </span>
+                    <span className={cn("shrink-0 font-mono text-xs font-medium tabular-nums", quotaToneTextClass(remainingPercent(limit)))}>
+                      {percentLabel(limit)}
+                    </span>
+                  </div>
+                  <span className="text-xs text-muted-foreground">
+                    {resetLabel(limit)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
 export function MachineQuotaSummary({
   machineId,
   entries,
@@ -186,6 +567,9 @@ export function MachineQuotaSummary({
   entries?: MachineBackendQuota[]
 }) {
   const [open, setOpen] = useAtom(useCreateAtom(false))
+  const [selectedDaysByBackend, setSelectedDaysByBackend] = useAtom(
+    useCreateAtom<Record<string, string | null>>({}),
+  )
   const hasExplicitCodex = entries?.some(({ scope }) => (
     scope.agentBackendId === "codex-app" || scope.agentBackendId === "codex-cli"
   ))
@@ -234,9 +618,18 @@ export function MachineQuotaSummary({
         }
       })
   const sortedEntries = sortQuotaEntries(entries)
+  const hasAnyHistory = sortedEntries.some(
+    (entry) => entry.capability === "supported" && (entry.dailyHistory?.length ?? 0) > 0,
+  )
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        if (!next) setSelectedDaysByBackend({})
+      }}
+    >
       <PopoverTrigger
         render={
           <button
@@ -262,91 +655,31 @@ export function MachineQuotaSummary({
       />
       <PopoverContent
         align="start"
-        className="flex max-h-[min(32rem,calc(var(--app-overlay-safe-height)-2rem))] w-80 max-w-[calc(var(--app-safe-width)-1rem)] flex-col overflow-hidden p-0"
+        className="flex max-h-[min(34rem,calc(var(--app-overlay-safe-height)-2rem))] w-96 max-w-[calc(var(--app-safe-width)-1rem)] flex-col overflow-hidden p-0"
         data-testid={tid.machineQuotaDetail(machineId)}
       >
         <ScrollArea
           className="flex min-h-0 flex-1 flex-col"
           viewportClassName="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
-          contentClassName="flex flex-col gap-4 p-4"
+          contentClassName="flex flex-col gap-3 p-4"
         >
-          <h3 className="text-sm font-medium text-foreground">Machine quota</h3>
+          <div className="flex items-baseline justify-between gap-2">
+            <h3 className="text-sm font-medium text-foreground">Machine quota</h3>
+            {hasAnyHistory && (
+              <span className="text-xs text-muted-foreground">30d daily history</span>
+            )}
+          </div>
           {sortedEntries.map((entry) => {
-            const snapshot = entry.snapshot
-            if (entry.capability !== "supported" || (snapshot.status !== "available" && snapshot.status !== "stale")) {
-              return (
-                <section
-                  key={entry.scope.agentBackendId}
-                  data-quota-backend={entry.scope.agentBackendId}
-                  className="flex flex-col gap-2"
-                >
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <ProviderLogo provider={entry.scope.agentBackendId} className="size-3.5 shrink-0" />
-                    <span className="truncate text-xs font-medium text-foreground">
-                      {backendLabel(entry.scope.agentBackendId)}
-                    </span>
-                  </div>
-                  <div className="rounded-md border border-border/70 px-3 py-2 text-xs text-muted-foreground">
-                    {backendPlaceholder(entry)}
-                  </div>
-                </section>
-              )
-            }
-            const groups = groupQuotaLimits(snapshot.limits)
+            const key = entry.scope.agentBackendId
             return (
-              <section
-                key={entry.scope.agentBackendId}
-                data-quota-backend={entry.scope.agentBackendId}
-                className="flex flex-col gap-2"
-              >
-                <div className="flex min-w-0 items-center justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <ProviderLogo provider={entry.scope.agentBackendId} className="size-3.5 shrink-0" />
-                    <span className="truncate text-xs font-medium text-foreground">
-                      {backendLabel(entry.scope.agentBackendId)}
-                    </span>
-                  </div>
-                  <span className={snapshot.status === "stale" ? "shrink-0 text-[11px] text-warning" : "shrink-0 text-[11px] text-muted-foreground"}>
-                    {[snapshot.planName, snapshot.status === "stale" ? "Stale" : null]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                </div>
-                {groups.length === 0 ? (
-                  <div className="rounded-md border border-border/70 px-3 py-2 text-xs text-muted-foreground">
-                    Unavailable
-                  </div>
-                ) : groups.map((group) => (
-                  <div key={group.key} className="flex flex-col gap-2">
-                    <div className="flex min-w-0 flex-col">
-                      <span className="truncate text-xs text-foreground">{group.product}</span>
-                      {group.model && (
-                        <span className="truncate font-mono text-[11px] text-muted-foreground">
-                          {group.model}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex flex-col divide-y divide-border/60 rounded-md border border-border/70">
-                      {group.limits.map((limit) => (
-                        <div key={quotaBucketIdentity(limit)} className="flex flex-col gap-1 p-3">
-                          <div className="flex items-start justify-between gap-4">
-                            <span className="text-xs text-foreground">
-                              {limit.bucket.window.displayName}
-                            </span>
-                            <span className="shrink-0 font-mono text-xs font-medium tabular-nums text-foreground">
-                              {percentLabel(limit)}
-                            </span>
-                          </div>
-                          <div className="flex items-center justify-between gap-4 text-[11px] text-muted-foreground">
-                            <span>{resetLabel(limit)}</span>
-                            <span className="shrink-0">Updated {timeAgo(snapshot.observedAt)}</span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </section>
+              <MachineQuotaCard
+                key={key}
+                entry={entry}
+                selectedDay={selectedDaysByBackend[key] ?? null}
+                onSelectDay={(day) => {
+                  setSelectedDaysByBackend((current) => ({ ...current, [key]: day }))
+                }}
+              />
             )
           })}
         </ScrollArea>

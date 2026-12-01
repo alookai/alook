@@ -19,7 +19,12 @@ import type {
   CommunityMachineRuntime,
   CommunityMachineSummary,
 } from "../../../schemas";
-import type { ProviderQuotaObservation, ProviderQuotaSnapshot } from "../../../provider-telemetry";
+import {
+  DailyQuotaHistorySchema,
+  type DailyQuotaHistoryEntry,
+  type ProviderQuotaObservation,
+  type ProviderQuotaSnapshot,
+} from "../../../provider-telemetry";
 
 // ---------------------------------------------------------------------------
 // Credential hashing
@@ -196,16 +201,23 @@ export interface MachineRow {
 export async function listMachineBackendQuotasForUser(
   db: Database,
   userId: string,
-): Promise<Map<string, Array<{ quota: ProviderQuotaSnapshot; observedAt: string }>>> {
+): Promise<Map<string, Array<{
+  quota: ProviderQuotaSnapshot;
+  observedAt: string;
+  timeZone?: string | null;
+  dailyHistory?: DailyQuotaHistoryEntry[];
+}>>> {
   const rows = await db
     .select({
       machineId: communityMachineBackendQuota.machineId,
+      timeZone: communityMachine.timeZone,
       agentBackendId: communityMachineBackendQuota.agentBackendId,
       status: communityMachineBackendQuota.status,
       sourceEpoch: communityMachineBackendQuota.sourceEpoch,
       planName: communityMachineBackendQuota.planName,
       freshForSeconds: communityMachineBackendQuota.freshForSeconds,
       limits: communityMachineBackendQuota.limits,
+      dailyHistory: communityMachineBackendQuota.dailyHistory,
       errorCode: communityMachineBackendQuota.errorCode,
       retryable: communityMachineBackendQuota.retryable,
       observedAt: communityMachineBackendQuota.observedAt,
@@ -213,7 +225,12 @@ export async function listMachineBackendQuotasForUser(
     .from(communityMachineBackendQuota)
     .innerJoin(communityMachine, eq(communityMachine.id, communityMachineBackendQuota.machineId))
     .where(eq(communityMachine.userId, userId));
-  const byMachine = new Map<string, Array<{ quota: ProviderQuotaSnapshot; observedAt: string }>>();
+  const byMachine = new Map<string, Array<{
+    quota: ProviderQuotaSnapshot;
+    observedAt: string;
+    timeZone?: string | null;
+    dailyHistory?: DailyQuotaHistoryEntry[];
+  }>>();
   for (const row of rows) {
     const observation: ProviderQuotaObservation = row.status === "available"
       ? {
@@ -230,7 +247,16 @@ export async function listMachineBackendQuotasForUser(
           retryable: row.retryable ?? false,
         };
     const snapshots = byMachine.get(row.machineId) ?? [];
-    snapshots.push({ quota: { agentBackendId: row.agentBackendId, observation }, observedAt: row.observedAt });
+    const parsedHistory = row.dailyHistory ? DailyQuotaHistorySchema.safeParse(row.dailyHistory) : null;
+    const dailyHistory = parsedHistory?.success && parsedHistory.data.length > 0
+      ? parsedHistory.data
+      : undefined;
+    snapshots.push({
+      quota: { agentBackendId: row.agentBackendId, observation },
+      observedAt: row.observedAt,
+      ...(row.timeZone ? { timeZone: row.timeZone } : {}),
+      ...(dailyHistory ? { dailyHistory } : {}),
+    });
     byMachine.set(row.machineId, snapshots);
   }
   return byMachine;

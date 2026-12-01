@@ -97,6 +97,42 @@ describe("GET /api/community/machines — provider quota", () => {
     expect(JSON.stringify(body)).not.toContain("retryable")
   })
 
+  it("includes 30-day bounded dailyHistory alongside live quota when stored", async () => {
+    const today = new Date().toISOString().slice(0, 10)
+    const observedAt = `${today}T12:00:00.000Z`
+    const limits = [{
+      bucket: {
+        limitId: "weekly",
+        product: { kind: "reported" as const, id: "claude", displayName: "Claude" },
+        model: { kind: "not_applicable" as const },
+        window: { kind: "rolling" as const, durationSeconds: 604_800, displayName: "Weekly" },
+      },
+      usedPercent: 30,
+    }]
+    mockListMachinesForUser.mockResolvedValue([{ id: "cm_1", status: "online", availableRuntimes: [{ id: "claude", status: "healthy" }] }])
+    mockListMachineBackendQuotasForUser.mockResolvedValue(new Map([[
+      "cm_1", [{
+        observedAt,
+        timeZone: null,
+        quota: {
+          agentBackendId: "claude",
+          observation: { status: "available", sourceEpoch: "A".repeat(22), planName: "Max", freshForSeconds: 300, limits },
+        },
+        dailyHistory: [
+          { day: "2020-01-01", planName: "Max", observedAt: "2020-01-01T12:00:00.000Z", limits },
+          { day: today, planName: "Max", observedAt, limits },
+        ],
+      }],
+    ]]))
+
+    const response = await GET(new NextRequest("http://localhost/api/community/machines?view=observations"))
+    expect(response.status).toBe(200)
+    const body = await response.json() as {
+      quotas: Array<{ machineId: string; quota: Array<{ dailyHistory?: Array<{ day: string }> }> }>
+    }
+    expect(body.quotas[0]?.quota[0]?.dailyHistory?.map((item) => item.day)).toEqual([today])
+  })
+
   it("reports agy quota as supported while keeping legacy antigravity unsupported and ignoring legacy stored rows", async () => {
     mockListMachinesForUser.mockResolvedValue([{ id: "machine", status: "online", availableRuntimes: [{ id: "agy", status: "healthy" }, { id: "antigravity", status: "healthy" }] }])
     mockListMachineBackendQuotasForUser.mockResolvedValue(new Map([[

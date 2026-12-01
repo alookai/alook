@@ -64,6 +64,7 @@ function quotaSqlite(database: D1Database) {
       plan_name TEXT,
       fresh_for_seconds INTEGER,
       limits TEXT,
+      daily_history TEXT CHECK (daily_history IS NULL OR (json_valid(daily_history) AND json_type(daily_history) = 'array' AND json_array_length(daily_history) BETWEEN 1 AND 30)),
       error_code TEXT,
       retryable INTEGER,
       observed_at TEXT NOT NULL,
@@ -110,7 +111,11 @@ function quotaSqlite(database: D1Database) {
 
 function quotaRows(sqlite: DatabaseSync) {
   return sqlite.prepare("SELECT * FROM community_machine_backend_quota WHERE machine_id = 'cm_1' ORDER BY agent_backend_id")
-    .all().map(({ limits, ...row }) => ({ ...row, limits: typeof limits === "string" ? JSON.parse(limits) : limits }))
+    .all().map(({ limits, daily_history, ...row }) => ({
+      ...row,
+      limits: typeof limits === "string" ? JSON.parse(limits) : limits,
+      daily_history: typeof daily_history === "string" ? JSON.parse(daily_history) : daily_history,
+    }))
 }
 
 function availableQuota(agentBackendId: ProviderQuotaSnapshot["agentBackendId"], sourceEpoch: string, usedPercent: number) {
@@ -407,6 +412,7 @@ describe("WebSocketDurableObject", () => {
           expect(quotaRows(sqlite)).toEqual([{
             machine_id: "cm_1", agent_backend_id: "codex", source_epoch: "Q".repeat(22),
             status: "error", plan_name: null, fresh_for_seconds: null, limits: null,
+            daily_history: null,
             error_code: "network", retryable: 1, observed_at: expect.any(String), updated_at: expect.any(String),
           }])
           const before = quotaRows(sqlite)
@@ -463,7 +469,14 @@ describe("WebSocketDurableObject", () => {
             .map(({ agentBackendId, observation }) => ({
               machine_id: "cm_1", agent_backend_id: agentBackendId, source_epoch: observation.sourceEpoch,
               status: "available", plan_name: observation.planName, fresh_for_seconds: observation.freshForSeconds,
-              limits: observation.limits, error_code: null, retryable: null,
+              limits: observation.limits,
+              daily_history: [{
+                day: expect.any(String),
+                observedAt: expect.any(String),
+                planName: observation.planName,
+                limits: observation.limits,
+              }],
+              error_code: null, retryable: null,
               observed_at: expect.any(String), updated_at: expect.any(String),
             }))
 
@@ -519,6 +532,12 @@ describe("WebSocketDurableObject", () => {
               plan_name: agyQuota.observation.planName,
               fresh_for_seconds: agyQuota.observation.freshForSeconds,
               limits: agyQuota.observation.limits,
+              daily_history: [{
+                day: expect.any(String),
+                observedAt: expect.any(String),
+                planName: agyQuota.observation.planName,
+                limits: agyQuota.observation.limits,
+              }],
               error_code: null,
               retryable: null,
               observed_at: expect.any(String),
@@ -532,6 +551,12 @@ describe("WebSocketDurableObject", () => {
               plan_name: claudeQuota.observation.planName,
               fresh_for_seconds: claudeQuota.observation.freshForSeconds,
               limits: claudeQuota.observation.limits,
+              daily_history: [{
+                day: expect.any(String),
+                observedAt: expect.any(String),
+                planName: claudeQuota.observation.planName,
+                limits: claudeQuota.observation.limits,
+              }],
               error_code: null,
               retryable: null,
               observed_at: expect.any(String),
