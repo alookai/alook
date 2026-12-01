@@ -103,6 +103,7 @@ export const blogTopics = [
         userJob: "See how people and AI agents talk directly in shared rooms",
       },
       { slug: "human-agent-collaboration", userJob: "Keep questions, evidence and decisions connected when teammates bring their own agents" },
+      { slug: "team-agent-memory-architecture", userJob: "Design a four-layer agent memory system with private workspaces, aligned channels, shared task marks, and Git rules" },
       { slug: "shared-context-between-agents", userJob: "Understand why agents drift without shared context" },
       {
         slug: "alook-vs-buzz",

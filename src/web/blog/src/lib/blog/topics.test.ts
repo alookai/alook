@@ -46,14 +46,14 @@ describe("blogTopics", () => {
     expect(registrySlugs).toEqual(publishedSlugs);
   });
 
-  it("covers all 39 published slugs exactly once", () => {
+  it("covers all 40 published slugs exactly once", () => {
     const orderedSlugs = blogTopics.map((topic) =>
       topic.entries.map((entry) => entry.slug)
     );
     const slugs = orderedSlugs.flat();
 
-    expect(slugs).toHaveLength(39);
-    expect(new Set(slugs).size).toBe(39);
+    expect(slugs).toHaveLength(40);
+    expect(new Set(slugs).size).toBe(40);
     expect(orderedSlugs).toEqual([
       [
         "ai-agent-vs-chatbot",
@@ -92,6 +92,7 @@ describe("blogTopics", () => {
         "ai-agent-communication",
         "introducing-alook",
         "human-agent-collaboration",
+        "team-agent-memory-architecture",
         "shared-context-between-agents",
         "alook-vs-buzz",
         "alook-vs-grok-bot",
@@ -172,6 +173,8 @@ describe("blogTopics", () => {
         "See how people and AI agents talk directly in shared rooms",
       "human-agent-collaboration":
         "Keep questions, evidence and decisions connected when teammates bring their own agents",
+      "team-agent-memory-architecture":
+        "Design a four-layer agent memory system with private workspaces, aligned channels, shared task marks, and Git rules",
       "shared-context-between-agents":
         "Understand why agents drift without shared context",
       "alook-vs-buzz":
