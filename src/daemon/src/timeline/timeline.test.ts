@@ -739,13 +739,15 @@ describe("durable pending idle reset validation", () => {
 });
 
 describe("timeline O(1) append fast path", () => {
-  it("appends clean rows in place without fsyncSync or full-file re-reads while preserving handles and 0o600 mode", () => {
+  it("appends clean rows in place without fsyncSync or JSON re-parsing while preserving handles and 0o600 mode", () => {
     const dir = mkDir();
     const file = path.join(dir, filenameForDate(NOW));
     const originalFsync = nodeFs.fsyncSync;
     const originalReadFile = nodeFs.readFileSync;
+    const originalJsonParse = JSON.parse;
     let fsyncCount = 0;
     let readFileCount = 0;
+    let jsonParseCount = 0;
     nodeFs.fsyncSync = ((fd: number) => {
       fsyncCount += 1;
       return originalFsync(fd);
@@ -754,6 +756,10 @@ describe("timeline O(1) append fast path", () => {
       if (String(args[0]) === file) readFileCount += 1;
       return originalReadFile(...args);
     }) as typeof nodeFs.readFileSync;
+    JSON.parse = ((...args: Parameters<typeof JSON.parse>) => {
+      jsonParseCount += 1;
+      return originalJsonParse(...args);
+    }) as typeof JSON.parse;
     syncBuiltinESMExports();
     try {
       const first = appendTrackedEntry(dir, createTimelineEntry({ messages: [msg("one")], sessionId: "s1", provider: "claude" }), NOW);
@@ -765,12 +771,14 @@ describe("timeline O(1) append fast path", () => {
       }
 
       const readsAfterFirst = readFileCount;
+      const parsesAfterFirst = jsonParseCount;
       const second = appendTrackedEntry(dir, createTimelineEntry({ messages: [msg("two")], sessionId: "s1", provider: "claude" }), NOW);
       const third = appendTrackedEntry(dir, createTimelineEntry({ messages: [msg("three")], sessionId: "s1", provider: "claude" }), NOW);
       expect(second.status).toBe("written");
       expect(third.status).toBe("written");
       expect(fs.statSync(file).ino).toBe(initialInode);
       expect(readFileCount).toBe(readsAfterFirst);
+      expect(jsonParseCount).toBe(parsesAfterFirst);
       expect(fsyncCount).toBe(0);
 
       if (first.handle && second.status === "written" && third.status === "written") {
@@ -793,6 +801,7 @@ describe("timeline O(1) append fast path", () => {
     } finally {
       nodeFs.fsyncSync = originalFsync;
       nodeFs.readFileSync = originalReadFile;
+      JSON.parse = originalJsonParse;
       syncBuiltinESMExports();
     }
   });
@@ -818,5 +827,102 @@ describe("timeline O(1) append fast path", () => {
     expect(fs.statSync(file).ino).not.toBe(beforeCompactInode);
     const compactedRows = readRecentEntries(dir, { now: NOW });
     expect(compactedRows.some((row) => row.system?.type === "reset_session")).toBe(true);
+  });
+
+  it("detects same-size in-place external overwrites even when all stat fields stay identical", () => {
+    const withFrozenStat = (
+      file: string,
+      frozenStat: fs.BigIntStats,
+      run: () => void,
+    ) => {
+      const originalLstat = nodeFs.lstatSync;
+      const originalFstat = nodeFs.fstatSync;
+      const freezeTimestamps = <T extends fs.Stats | fs.BigIntStats>(stat: T): T => {
+        if (typeof stat.mtimeNs === "bigint") {
+          return Object.assign(Object.create(Object.getPrototypeOf(stat)), stat, {
+            mtimeNs: frozenStat.mtimeNs,
+            ctimeNs: frozenStat.ctimeNs,
+          }) as T;
+        }
+        return stat;
+      };
+      nodeFs.lstatSync = ((target: fs.PathLike, options?: fs.StatSyncOptions) => {
+        const result = originalLstat(target, options as never);
+        if (result && String(target) === file) return freezeTimestamps(result);
+        return result;
+      }) as typeof nodeFs.lstatSync;
+      nodeFs.fstatSync = ((fd: number, options?: fs.StatOptions) => {
+        const result = originalFstat(fd, options as never);
+        if (result && typeof result.ino === "bigint" && result.ino === frozenStat.ino && result.dev === frozenStat.dev) {
+          return freezeTimestamps(result);
+        }
+        return result;
+      }) as typeof nodeFs.fstatSync;
+      syncBuiltinESMExports();
+      try {
+        run();
+      } finally {
+        nodeFs.lstatSync = originalLstat;
+        nodeFs.fstatSync = originalFstat;
+        syncBuiltinESMExports();
+      }
+    };
+
+    // Case 1: warm cache hit followed by same-size same-stat overwrite before appendTrackedEntry must fence prior handle.
+    const appendDir = mkDir();
+    const appendFile = path.join(appendDir, filenameForDate(NOW));
+    const appendFirst = appendTrackedEntry(
+      appendDir,
+      createTimelineEntry({ messages: [msg("captured")], sessionId: "s1", provider: "claude" }),
+      NOW,
+    );
+    expect(appendFirst.status).toBe("written");
+    if (appendFirst.status !== "written" || !appendFirst.handle) return;
+    const appendFrozenStat = fs.lstatSync(appendFile, { bigint: true });
+    const appendOriginal = fs.readFileSync(appendFile, "utf8");
+    const appendExternal = appendOriginal.replace("captured", "external");
+    expect(Buffer.byteLength(appendExternal, "utf8")).toBe(Buffer.byteLength(appendOriginal, "utf8"));
+    withFrozenStat(appendFile, appendFrozenStat, () => {
+      fs.writeFileSync(appendFile, appendExternal, "utf8");
+      const appendSecond = appendTrackedEntry(
+        appendDir,
+        createTimelineEntry({ messages: [msg("unrelated")], sessionId: "s2", provider: "claude" }),
+        NOW,
+      );
+      expect(appendSecond.status).toBe("written");
+      if (appendSecond.status !== "written") return;
+      expect(refreshTimelineEntryHandle(appendFirst.handle!, appendSecond.rewrite)).toBeNull();
+    });
+    expect(readRecentEntries(appendDir, { now: NOW }).map((row) => row.messages[0]?.content.text)).toEqual([
+      "external",
+      "unrelated",
+    ]);
+
+    // Case 2: warm cache hit followed by same-size same-stat overwrite before updateTrackedEntry must reject with generation.
+    const updateDir = mkDir();
+    const updateFile = path.join(updateDir, filenameForDate(NOW));
+    const updateFirst = appendTrackedEntry(
+      updateDir,
+      createTimelineEntry({ messages: [msg("original")], sessionId: "s1", provider: "claude" }),
+      NOW,
+    );
+    expect(updateFirst.status).toBe("written");
+    if (updateFirst.status !== "written" || !updateFirst.handle) return;
+    const updateFrozenStat = fs.lstatSync(updateFile, { bigint: true });
+    const updateOriginal = fs.readFileSync(updateFile, "utf8");
+    const updateExternal = updateOriginal.replace("original", "external");
+    expect(Buffer.byteLength(updateExternal, "utf8")).toBe(Buffer.byteLength(updateOriginal, "utf8"));
+    withFrozenStat(updateFile, updateFrozenStat, () => {
+      fs.writeFileSync(updateFile, updateExternal, "utf8");
+      const updateAttempt = updateTrackedEntry(updateDir, updateFirst.handle!, (current) => ({
+        ...current,
+        agent_responses: ["must not overwrite external"],
+      }));
+      expect(updateAttempt).toEqual({ status: "rejected", reason: "generation" });
+    });
+    const updateRows = readRecentEntries(updateDir, { now: NOW });
+    expect(updateRows).toHaveLength(1);
+    expect(updateRows[0]?.messages[0]?.content.text).toBe("external");
+    expect(updateRows[0]?.agent_responses).toEqual([]);
   });
 });
