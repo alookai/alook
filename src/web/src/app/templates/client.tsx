@@ -70,6 +70,9 @@ export function TemplatesClient({
         <p className="mt-3 max-w-lg text-sm leading-relaxed text-muted-foreground">
           Pre-configured AI companies, ready to work. Choose a template, make it yours, and deploy in minutes.
         </p>
+        <p className="mt-3 max-w-lg text-sm leading-relaxed text-muted-foreground">
+          Explore how to <Link href="/blog/personal-ai-company" className="underline underline-offset-4">run a one-person company with an AI agent team</Link>.
+        </p>
       </div>
 
       {/* Category Filter */}

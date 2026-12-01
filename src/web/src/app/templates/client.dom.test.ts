@@ -23,6 +23,17 @@ vi.mock("next/link", () => ({
 }))
 
 describe("TemplatesClient heading outline", () => {
+  it("links to the one-person company guide", () => {
+    const rendered = render(createElement(TemplatesClient, {
+      templates: [devopsMonitor],
+      categories: ["Developer"],
+    }))
+    const guide = Array.from(rendered.container.querySelectorAll("a")).find(
+      (link) => link.textContent?.includes("run a one-person company with an AI agent team"),
+    )
+    expect(guide?.getAttribute("href")).toBe("/blog/personal-ai-company")
+  })
+
   it("steps H1 → H2 → H3 without skipping a level", () => {
     const rendered = render(createElement(TemplatesClient, {
       templates: [devopsMonitor],

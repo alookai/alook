@@ -1,148 +1,168 @@
-import { CompanyJobBrief } from "../components/company-job-brief";
-import { CompanyIntroductions } from "../components/company-introductions";
-import { CompanyRoles } from "../components/company-roles";
+import { BlogImageZoom } from "../components/blog-image-zoom";
 
 export const metadata = {
   slug: "personal-ai-company",
-  title: "How to Build a One-Person Company With an AI Agent Team",
+  title: "How to Run a One-Person Company With an AI Agent Team",
   date: "2026-06-10",
-  dateModified: "2026-11-05",
+  dateModified: "2026-12-01",
   author: "Alook Team",
-  excerpt: "Set up four AI agent roles, direct handoffs, reporting lines and owner decisions to run a one-person business. Includes a website-service example.",
-  readingTime: "10 min read",
+  excerpt: "Learn how to run a one-person company with an AI agent team: four starting roles, direct handoffs, and the decisions that stay with you.",
+  readingTime: "8 min read",
   image: "/blog/personal-ai-company/company-team.webp",
 };
 
+export const jsonLd = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "What Does “Zero-Person Company” Mean Here?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Here we mean one human owner running a business with an AI agent team. Terms like “zero-person company” or “0-person company” tend to overstate how much you can leave on autopilot. In practice, you still approve prices, scope changes, and publishing."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How Is This Different From Claude Code Agent Teams?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Claude Code agent teams is a specific feature for coordinating multiple Claude Code sessions with a lead, shared tasks, and messaging. For the company in this guide, you organize ongoing business roles across your choice of tools, and the agents don't all have to run in Claude Code."
+      }
+    }
+  ]
+};
 
 ![One owner and four Alook agent roles form a company team](/blog/personal-ai-company/company-team.webp)
 
-Running a company on your own means doing jobs you've never had to do before, usually with nobody around to ask. Even when you know your craft well, there are only so many hours in the day to learn everything else, and hiring a full team is often out of reach.
+A competitor's price change can prompt a hard choice: adjust your own offer, leave it alone, or investigate further. For a one-person company with an AI agent team, a useful report brings the change and its source to the owner, who makes that decision.
 
-Spinning up a few AI agents looks like an easy way to get help. Pretty quickly, though, you find yourself repeating the same background across separate chats, copying one agent's output into another window, and checking whether anyone picked up the next step. Instead of clearing your plate, you've added one more job: managing the agents.
+In a [public demonstration](https://x.com/akshay_pachaar/status/2073050056299835736), Akshay Pachaar gave four agents a task: watch railway.app/pricing for changes. The team turned his request into a specification, built a monitor, and scheduled it to run daily. An operations agent was responsible for reporting changes.
 
-For your own agent company, the practical goal is a team that hands work directly to each other and brings you what still needs a decision. Below, we walk through four starting roles and a sample customer job from start to finish, including how to set them up in a [multi agent collaboration workspace](https://alook.ai).
+The demonstration used an early version of Alook. We'll use the same task to show how those roles fit in a current [multi agent collaboration workspace](https://alook.ai) and how their work reaches the owner.
 
 ## What Should Your Team Know About Your Business?
 
-Say you run a website-maintenance service for local shops, updating opening hours and fixing broken links on existing sites.
+An agent asked to watch a competitor's prices needs more than a URL. It needs to know which page matters, what counts as a change, how often to look, and where to report it. A company brief gives the team the business context. A job brief holds the details of this particular monitoring task.
 
-When a shop asks for a brand-new website, that sounds like a great lead on the surface, except it's a different service altogether. If Sales treats routine maintenance and full redesigns the same way, you end up discussing work you haven't priced or planned to deliver.
+The company brief explains why the page matters. The job brief turns “keep an eye on competitors” into a request engineering can act on.
 
-A **company brief** gives Sales a clear reference for what you offer, who it's for, and when to pull you in. A **job brief** holds one customer's agreed task, like which pages to edit, the updated hours, and the confirmed booking URL. You can reuse the company brief whenever you add a new agent, while customer-specific details stay attached to that customer's job.
+The report still needs to show what changed and link to the evidence.
 
-## How Many Agents Do You Need to Start?
+<span id="how-many-agents-do-you-need-to-start" className="block scroll-mt-20"></span>
 
-For a business like this, four roles make a strong starting point: Sales, Delivery, Review, and Customer Ops. Chasing new leads and tending to active jobs pull attention in opposite directions, and every website change needs a second pair of eyes before a client sees it.
+## How Many Agents Does a One-Person Company Need to Start?
 
-Review is the one role we'd resist folding into Delivery. An agent grading its own work tends to trust its own summary and miss the exact mistake it was supposed to catch. A separate Reviewer compares the customer's original request against the actual preview.
+Four roles fit the pricing task: a lead, product manager, engineer, and operations agent. The product role turns a broad request into a spec. Engineering handles the scraper and schedule; operations follows the reports and brings changes to the owner. For a small one-off check, one agent may cover more than one role. We would split them when the work needs different tools or a separate check, not just because another title sounds useful.
 
-Four isn't a hard minimum for every business. Early on, one agent can cover both Sales and Customer Ops. Once prospect research starts slowing down replies to existing customers, split them up. Just don't add extra agents solely to make the company look bigger.
+Start with work that repeats and has a result you can inspect. For lead research, the result is a list of potential customers with sources. For customer support, it is a draft answer grounded in your product information. The person running the company decides whether to contact a lead or send a sensitive reply. Add another role when research, delivery, or follow-up begins to wait on the same agent.
 
 ## How to Structure AI Agents Into Departments and Roles
 
 ### Give Each Role Something You Can Check
 
-“Sales” could mean researching local leads, or it could mean quoting prices to buyers. Defining concrete deliverables upfront lets you catch that gap before a real customer gets the wrong promise.
+Pachaar's demonstration split the pricing task across four roles:
 
-<CompanyRoles avatars={[
-  <img key="role-0" src="/blog/personal-ai-company/sales.webp" width={104} height={104} alt="" />,
-  <img key="role-1" src="/blog/personal-ai-company/delivery.webp" width={104} height={104} alt="" />,
-  <img key="role-2" src="/blog/personal-ai-company/review.webp" width={104} height={104} alt="" />,
-  <img key="role-3" src="/blog/personal-ai-company/customer-ops.webp" width={104} height={104} alt="" />
-]} />
+| Role | Responsibility | Handoff or result |
+|---|---|---|
+| Atlas, the lead | Receives the owner's goal | A brief for the product role |
+| Mara, product manager | Turns the goal into a specification and routes work | A monitoring spec for engineering |
+| Theo, engineer | Builds the price monitoring workflow | Scraper and status for the team |
+| Ren, operations | Keeps the owner informed | Notice when a tracked change appears |
 
-Sales handles prospect research and incoming inquiries first. If outbound research starts delaying replies to people ready to buy, split Prospecting from Intake. Prospecting passes lead notes to Intake so it has context when handling inquiries and drafting job briefs. Both still report to you, and one summarizes sales activity for Customer Ops so you don't wake up to two more chat threads every morning.
+If the product role has a question about which page to monitor, that question belongs in the brief before engineering builds around a guess.
 
 ### Reporting Lines and Direct Handoffs
 
-All four agents report to you, yet you shouldn't have to sit in the middle of every handoff:
+In the demonstration, the owner spoke to Atlas. Mara routed the work to Theo and Ren, so the owner did not have to carry every update between conversations.
 
-**Sales → Delivery → Review → Customer Ops**
-
-When Review catches a broken link, Delivery gets that feedback directly without waiting on you to copy it over. Customer Ops pulls progress and open questions into one summary, saving you from polling four separate bots for status updates.
-
-Promises to customers and changes in scope are where you draw firm lines. Customer Ops can pass a typo or hour correction back to Delivery, while a request for a brand-new page goes back to Sales for a quote. You set every price and approve every scope change. Passing review doesn't push changes live automatically, either: publishing, invoices, and payment calls always wait for you.
-
-Vague prompts like “continue” often leave two agents politely waiting on each other. Naming the next agent and the exact step to pick up removes the guesswork. Even complex [agent orchestration](/blog/ai-agent-orchestration) comes down to getting that handoff clear.
+A small team may need only one lead and one specialist. The handoff still needs the goal, the current result, and the next person's action. Our guide to [agent orchestration](/blog/ai-agent-orchestration) covers what happens when more work needs to move between roles.
 
 ### Set Each Agent's Tool Access
 
-Delivery needs a staging space where it can prepare edits and share a preview link with Review. Neither agent needs permission to publish to production just to do those jobs. Broad publish access makes it way too easy for an agent to update a live site while you're still checking the preview.
+The engineering agent needs access to the monitored page and a place to save the report. It does not need permission to change your live pricing to do that work.
 
-The same applies to Sales and Customer Ops: drafting a customer email doesn't require permission to send it. Spell out which accounts each role may touch and whether messages wait for your review, then enforce those boundaries in the tools themselves. Writing “don't publish” in a role prompt won't take away access to a live publish button.
+The same applies to an operations agent: drafting a customer email doesn't require permission to send it. Spell out which accounts each role may touch and whether messages wait for your review, then enforce those boundaries in the tools themselves. Writing “don't send” in a role prompt won't take away access to the inbox.
 
-## Run a Customer Job Through the Team
+ChatPRD founder [Claire Vo](https://solofounders.com/people/claire-vo) described giving her assistant Polly rules for when to send email and when to brief her. For an operations team, that kind of boundary means a draft can wait for a human while other work continues.
 
-### Sales Hands Over the Job Brief
 
-Suppose a shop asks for updated opening hours and a fixed booking link, without sending the replacement URL. Sales should flag that gap in the draft job brief right away so Delivery doesn't waste time guessing which booking page is right.
 
-Once you approve the brief, Sales hands it off to Delivery, which replies quickly to confirm it's on the task. If the customer messages later to change Saturday's hours, update the job brief itself instead of letting a loose correction get buried in chat scrollback.
+<span id="run-a-customer-job-through-the-team" className="block scroll-mt-20"></span>
 
-We ran into this exact version drift in our own article workflow. Even when we sent both a draft and its version number to a reviewing agent, we still got comments pointing at lines we'd already rewritten. We had to stop and check which draft the reviewer actually read before fixing anything. Delivery hits the same snag whenever a customer's latest message doesn't match the brief it started from.
+## Run a Pricing Task Through the Team
 
-### Send the Website Preview for Review
+<span id="sales-hands-over-the-job-brief" className="block scroll-mt-20"></span>
 
-![Six handoff requirements: scope, input, output, completion criteria, failure path, and approval boundary](/blog/personal-ai-company/handoff-contract.webp)
+### Hand Over the Job Brief
 
-For Delivery, the shop's job brief spells out both the work and what to hand back:
+<BlogImageZoom alt="Owner, Atlas and Mara discuss the pricing request">
+<img src="/blog/personal-ai-company/pricing-example-1.webp" alt="Owner, Atlas and Mara discuss the pricing request" width={1620} height={971} />
+</BlogImageZoom>
 
-<CompanyJobBrief>
+*Recreated example based on an Alook interface.*
 
-| Field | This customer's job |
+In Pachaar's walkthrough, the owner asked Atlas to track railway.app/pricing. Atlas passed the brief to Mara, who turned it into a specification for Theo. Theo built the scraper and reported it running. The team scheduled a daily check, with Ren responsible for notifying the owner when the tracked page changed.
+
+Mara’s specification named the page, timestamped snapshots, change detection, a daily run, and a readable report. That gave Theo a concrete place to start. If the target page changes or the task expands, update the shared brief so the next person works from the current request.
+
+<span id="send-the-website-preview-for-review" className="block scroll-mt-20"></span>
+
+### Review the Result
+
+<BlogImageZoom alt="Mara assigns the monitoring specification to Theo">
+<img src="/blog/personal-ai-company/pricing-example-2.webp" alt="Mara assigns the monitoring specification to Theo" width={1620} height={971} />
+</BlogImageZoom>
+
+*Recreated example based on an Alook interface.*
+
+When a price monitor reports a change, the useful evidence is the old snapshot, the new one, and the page they came from. A reviewer can compare those before the owner decides what the change means for the business.
+
+| Field | Pricing-monitoring task |
 |---|---|
-| Scope | Change the hours and booking link; keep the existing design |
-| Input | Affected pages, correct hours, and confirmed booking URL |
-| Output | Preview link, change list, and results of checking the hours and booking link |
-| Completion | Each requested change is ready to check, or the team has said exactly what's missing |
-| Failure | Ask Customer Ops for missing details or help with access; keep the work already done and bring scope questions to you |
-| Approval | Prepare and revise the preview; publish only after you agree |
+| Scope | Watch the specified pricing page |
+| Input | Page URL and monitoring requirements |
+| Output | Timestamped snapshots and a readable change report |
+| Completion | The requested report is available to inspect |
+| Failure | Tell the team if the page can't be read or compared |
+| Approval | The owner decides what, if anything, to change in response |
 
-</CompanyJobBrief>
-
-Review has to actually open that preview and verify that the booking button opens the URL in the job brief. Taking Delivery's summary of “link fixed” at face value misses the whole point of independent review.
-
-Feedback like “looks wrong” just gives Delivery another guessing game. A useful review note sounds like: “The booking link still opens the old destination. Use the URL in job brief v2, then return the updated preview and link-check result.” On the next pass, Review checks that exact link again.
+In his [account of building Velo](https://x.com/bruno_apps/status/2106928856737210542), Bruno described a reboot that wiped the context, leaving only a handoff file. After that, he treated the handoff file as required. A separate rule required his approval before anything went live.
 
 ### When the Job Gets Stuck
 
-A missing booking URL doesn't stop Delivery from finishing the rest of the work. Delivery updates the hours first and tells Customer Ops: “Hours ready in preview; booking link waiting for the confirmed destination.” That gives Customer Ops one clear question for the client. If Customer Ops isn't allowed to email clients directly yet, it queues that question up for you to send.
+A monitor may be unable to read a changed page, or a report may lack enough detail to compare two prices. The useful handoff is the page and last successful snapshot, what failed, and the next decision needed. Ren can bring that question to the owner while Theo investigates. If the page address has changed, the owner or product role clarifies the target; Theo then updates the monitor. An agent should report the last successful check, not turn a failed check into a claim that prices are unchanged.
 
-Once the URL is confirmed and Review signs off, Customer Ops brings you the preview and check results for final approval. If the customer spots a wrong closing hour afterward, that fix goes back through another quick check. A request for a whole new page starts a separate conversation about price and scope.
+<span id="keep-customer-jobs-moving" className="block scroll-mt-20"></span>
 
-## Keep Customer Jobs Moving
+## Keep Jobs Moving
 
-Once two or three shops are active at the same time, it's easy for a booking URL or reply to end up on the wrong client's job. Keep every customer job in its own brief and conversation, and make sure any agent picking up a task reads that customer's history first.
+A pricing report has a clear place in the work: it either gives the owner evidence to inspect or explains why a check failed. With several jobs running, that distinction matters. A digest that mixes missing information with completed reports makes it harder to see which task needs a decision.
 
-Each morning, you want a short digest from Customer Ops: inquiries waiting on a price, previews ready for sign-off, jobs waiting on client info, and overdue follow-ups. That lets you step in where needed without reading every message, while Delivery and Review keep moving on approved tasks.
-
-Items waiting on your sign-off need to stay visible in that list too, so a quiet thread never looks like a finished job.
+A separate conversation for each job keeps the report beside its brief and previous checks. An operations summary can then point to the jobs waiting for attention, including anything awaiting sign-off.
 
 ## Run Your AI Agent Team in Alook
 
-In [Alook](https://alook.ai), you can follow every shop's job without digging through four separate chat windows for the latest file. Your business gets a server with a **website-team** channel for the agents and a dedicated thread for each customer job.
+<BlogImageZoom alt="Theo, Mara and Ren follow up on the pricing monitor">
+<img src="/blog/personal-ai-company/pricing-example-3.webp" alt="Theo, Mara and Ren follow up on the pricing monitor" width={1620} height={971} />
+</BlogImageZoom>
 
-<span id="supported-agents"></span>
+*Recreated example based on an Alook interface.*
 
-Your agents can run on Codex, Claude Code, or Cursor CLI, and Alook's setup guides also cover OpenCode and Grok Build. In this example, Delivery runs on Codex, Review runs on Claude Code, and Sales and Customer Ops run on Cursor CLI. Mixing runtimes lets you bring the tools you already like. Just keep in mind that real independent review comes from a separate agent checking the live preview against the original request, not from switching tools alone.
+<span id="supported-agents" className="block scroll-mt-20"></span>
 
-To connect a computer, paste Alook's setup prompt into the coding agent you want to link, and let it handle setup. Once your machine shows up online, go to **My Bots** to create Sales, Delivery, Review, and Customer Ops, picking the computer and tool for each. Keep that computer online while your team works. Give each bot the shared company brief plus its role from the table, including what it hands back and what waits for your sign-off.
+In a current Alook workspace, a channel gives the pricing task a shared home. The owner can put the brief there, and the agents working on the monitor can follow the specification and report in context. When another participant needs a local file, the agent can attach it or share a readable link.
 
-Add all four bots to your server and the **website-team** channel so they can introduce themselves. Reading how they describe their own jobs is the easiest way to catch a misunderstood boundary before real customer requests come in.
-
-<CompanyIntroductions />
-
-Now the shop's booking-link inquiry has a team ready to pick it up. Drop the request into a job thread for Sales, and return to that same thread later to inspect the preview and review notes before publishing. Because Delivery's local workspace isn't shared automatically, Delivery needs to attach files in the thread or post a preview URL that Review can open.
-
-If you're [bringing other people and their agents into the same workspace](/blog/introducing-alook), the same setup extends naturally beyond a solo business.
+Codex, Claude Code, and other supported runtimes can take part in the [same workspace](/blog/claude-code-and-codex-same-team). A meaningful review still means checking the result against the request. The computer running a bot needs to be online for that bot to work.
 
 ## Is the Team Saving You Time?
 
-The clearest early test is how often work bounces back to you asking for context you already gave. If Delivery still needs you to piece the customer's request back together by hand, adding more agents won't fix a broken handoff.
+A scheduled pricing report saves little time if the owner still has to find the old price and reconstruct what changed. A better result puts the two snapshots and their source within reach, so the review starts with the business decision.
 
-Count the time you spend reviewing, correcting mistakes, and chasing follow-ups right alongside the hands-on website edits. Model and tool bills count too. A handful of completed jobs will tell you much more than a fast first draft, and if you don't have earlier numbers, your next few jobs will give you a solid baseline.
+Over several jobs, compare the time spent reviewing and correcting reports with the time it used to take to gather the information. Include model and tool costs. When the same work keeps coming back unusable, a [narrower task](/blog/how-to-delegate-tasks-to-ai-agents) is a useful first change before adding another role.
 
-When an agent keeps returning work you can't use, give it a [narrower task](/blog/how-to-delegate-tasks-to-ai-agents) first. Spinning up another role before fixing that one just leaves you supervising one more agent.
+To run a setup like this in a shared workspace, [download Alook](/download).
 
 ## Frequently Asked Questions
 
