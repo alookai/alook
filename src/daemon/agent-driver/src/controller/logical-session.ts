@@ -245,6 +245,7 @@ implements AgentSession<Specs, Id> {
   private turnError?: AgentDriverError;
   private interruptedTurnId?: string;
   private processTurnEnded = false;
+  private preparingTurn = false;
   private retiringLane: RuntimeLane | null = null;
   private laneCleanupFailure?: Extract<HostCleanupResult, { status: "failed" | "timed_out" }>;
   private stopRequestId?: string;
@@ -525,7 +526,7 @@ implements AgentSession<Specs, Id> {
     this.latestCommands.set(message.id, record);
     this.commandAdmittedAt.set(message.id, this.metricNow());
     void this.admitFresh(method, message).then((receipt) => {
-      if (receipt.status === "rejected") this.commandAdmittedAt.delete(message.id);
+      if (receipt.status === "rejected" || receipt.status === "skipped") this.commandAdmittedAt.delete(message.id);
       resolve(receipt);
     }, reject);
     return promise;
@@ -577,7 +578,8 @@ implements AgentSession<Specs, Id> {
     if (
       this.state === "idle"
       && (
-        this.queued.length > 0
+        this.preparingTurn
+        || this.queued.length > 0
         || this.safeBoundaryFlush !== undefined
         || this.safeBoundaryDelivery !== undefined
         || this.settingsUpdatePending
@@ -601,10 +603,41 @@ implements AgentSession<Specs, Id> {
     return { status: "queued", reason, commandId: message.id };
   }
 
+  private async prepareBatchForDelivery(messages: readonly AgentMessage[]): Promise<AgentMessage[]> {
+    const hook = this.host.prepareDeliveryBatch;
+    if (!hook) return [...messages];
+    try {
+      return [...await hook(messages)];
+    } catch {
+      return [...messages];
+    }
+  }
+
   private async startTurn(
-    messages: AgentMessage[],
+    rawMessages: AgentMessage[],
     delivery: "prompt" | "steer",
   ): Promise<DeliveryReceipt> {
+    let messages = rawMessages;
+    if (this.host.prepareDeliveryBatch) {
+      this.preparingTurn = true;
+      try {
+        messages = await this.prepareBatchForDelivery(rawMessages);
+      } finally {
+        this.preparingTurn = false;
+      }
+      if (this.state === "closed" || this.state === "stopping" || this.finishing) {
+        return { status: "rejected", reason: "closed" };
+      }
+      if (messages.length === 0) {
+        for (const dropped of rawMessages) this.commandAdmittedAt.delete(dropped.id);
+        void this.startNextQueued();
+        return { status: "skipped", commandId: rawMessages.at(-1)!.id };
+      }
+      const keptIds = new Set(messages.map((message) => message.id));
+      for (const dropped of rawMessages) {
+        if (!keptIds.has(dropped.id)) this.commandAdmittedAt.delete(dropped.id);
+      }
+    }
     const turnId = this.host.createId();
     const commandIds = messages.map((message) => message.id);
     const terminalOwner = this.adapter.beginTurn?.();
@@ -1267,13 +1300,31 @@ implements AgentSession<Specs, Id> {
       const activeTurn = this.activeTurn!;
       const delivery: SafeBoundaryDelivery = { items, activeTurn, finalized: false };
       this.safeBoundaryDelivery = delivery;
-      const messages = items.map((item) => item.message);
+      const rawMessages = items.map((item) => item.message);
+      const messages = this.host.prepareDeliveryBatch
+        ? await this.prepareBatchForDelivery(rawMessages)
+        : rawMessages;
+      if (delivery.finalized || this.activeTurn !== activeTurn || this.state === "closed" || this.state === "stopping" || this.finishing) {
+        if (this.safeBoundaryDelivery === delivery) this.safeBoundaryDelivery = undefined;
+        return;
+      }
+      if (messages.length === 0) {
+        delivery.finalized = true;
+        for (const item of items) {
+          this.recordQueueDwell(item);
+          this.commandAdmittedAt.delete(item.message.id);
+        }
+        if (this.safeBoundaryDelivery === delivery) this.safeBoundaryDelivery = undefined;
+        continue;
+      }
+      const keptIds = new Set(messages.map((message) => message.id));
       const text = messages.map((message) => message.text).join(QUEUED_BATCH_SEPARATOR);
       try {
         await this.sendLane(text, "busy", messages);
       } catch (error) {
         if (error instanceof StructuredLaneAdmissionError && error.code === "runtime_busy") {
-          this.queued.unshift(...items);
+          const retained = items.filter((item) => keptIds.has(item.message.id));
+          if (retained.length > 0) this.queued.unshift(...retained);
           this.toolBoundaryFlushDisabled = true;
           return;
         }
@@ -1282,6 +1333,10 @@ implements AgentSession<Specs, Id> {
           const failure = driverError("process", "delivery_failed", String(error), true);
           for (const item of items) {
             this.recordQueueDwell(item);
+            if (!keptIds.has(item.message.id)) {
+              this.commandAdmittedAt.delete(item.message.id);
+              continue;
+            }
             this.emit({
               type: "command_failed",
               scope: "input",
@@ -1299,6 +1354,10 @@ implements AgentSession<Specs, Id> {
       delivery.finalized = true;
       for (const item of items) {
         this.recordQueueDwell(item);
+        if (!keptIds.has(item.message.id)) {
+          this.commandAdmittedAt.delete(item.message.id);
+          continue;
+        }
         activeTurn.commandIds.push(item.message.id);
         this.emit({
           type: "command_accepted",
@@ -1385,7 +1444,7 @@ implements AgentSession<Specs, Id> {
   }
 
   private async startNextQueued(): Promise<void> {
-    if (this.state !== "idle" || this.queued.length === 0 || this.processTurnEnded || this.retiringLane) return;
+    if (this.state !== "idle" || this.preparingTurn || this.queued.length === 0 || this.processTurnEnded || this.retiringLane) return;
     const items = this.takeBatch(this.queued, (entry) => entry.message);
     if (items.length === 0) return;
     for (const item of items) this.recordQueueDwell(item);
@@ -1640,7 +1699,29 @@ implements AgentSession<Specs, Id> {
             "Turn closed before command acceptance",
           );
         }
-        const messages = batch.map((entry) => entry.message);
+        const rawMessages = batch.map((entry) => entry.message);
+        const messages = this.host.prepareDeliveryBatch
+          ? await this.prepareBatchForDelivery(rawMessages)
+          : rawMessages;
+        if (this.activeTurn !== activeTurn) {
+          throw driverError(
+            "cancelled",
+            "turn_closed_before_command_acceptance",
+            "Turn closed before command acceptance",
+          );
+        }
+        const keptIds = new Set(messages.map((msg) => msg.id));
+        const keptEntries: SteeringDelivery[] = [];
+        for (const entry of batch) {
+          if (keptIds.has(entry.message.id)) {
+            keptEntries.push(entry);
+          } else if (!entry.finalized) {
+            entry.finalized = true;
+            this.commandAdmittedAt.delete(entry.message.id);
+            entry.resolve({ status: "skipped", commandId: entry.message.id });
+          }
+        }
+        if (messages.length === 0) return;
         const text = messages.map((msg) => msg.text).join(QUEUED_BATCH_SEPARATOR);
         await this.sendLane(text, "busy", messages);
         if (this.activeTurn !== activeTurn) {
@@ -1650,7 +1731,7 @@ implements AgentSession<Specs, Id> {
             "Turn closed before command acceptance",
           );
         }
-        for (const entry of batch) {
+        for (const entry of keptEntries) {
           if (entry.finalized) continue;
           entry.finalized = true;
           activeTurn.commandIds.push(entry.message.id);

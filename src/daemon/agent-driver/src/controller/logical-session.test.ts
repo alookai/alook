@@ -7,7 +7,9 @@ import { describe, expect, it, vi } from "vitest";
 import type { ChildProcess } from "node:child_process";
 import type {
   AgentDriverError,
+  AgentDriverHost,
   AgentEvent,
+  AgentMessage,
   BackendCapabilities,
   BuiltinBackendId,
   BuiltinBackendSpecs,
@@ -299,6 +301,7 @@ function makeSession<Id extends BuiltinBackendId>(
     capabilities?: BackendCapabilities;
     promptAdmissionTimeoutMs?: number;
     now?: () => number;
+    prepareDeliveryBatch?: AgentDriverHost["prepareDeliveryBatch"];
   } = {},
 ) {
   const driver = new FakeDriver(backend, options.execution ?? executionFor(backend));
@@ -306,7 +309,11 @@ function makeSession<Id extends BuiltinBackendId>(
   driver.promptAdmissionTimeoutMs = options.promptAdmissionTimeoutMs;
   if (options.authoritativeOwner) driver.beginTurn = undefined;
   const baseHost = createFakeAgentDriverHost(options.prepared);
-  const host = options.now ? { ...baseHost, now: options.now } : baseHost;
+  const host = {
+    ...baseHost,
+    ...(options.now ? { now: options.now } : {}),
+    ...(options.prepareDeliveryBatch ? { prepareDeliveryBatch: options.prepareDeliveryBatch } : {}),
+  };
   const prepared: PreparedExecutionResource = {
     environmentLayers: {
       base: {}, hostStatic: {}, identityProtected: {}, platformProtected: {},
@@ -2793,4 +2800,154 @@ it("flushes a pending session fragment once when close arrives before its delive
     expect(events.filter(event => event.type === "activity")).toMatchObject([{ text: "LAST_FRAGMENT" }]);
     expect(events.filter(event => event.type === "session_closed")).toHaveLength(1);
   } finally { await session.stop({ reason: "shutdown", forceAfterMs: 0 }); vi.useRealTimers(); }
+});
+
+describe("dequeue-time host.prepareDeliveryBatch", () => {
+  it("defers prepareDeliveryBatch until next_turn_queue dequeue, collapses unread wakes, and merges external IM + webhook into one prompt", async () => {
+    const lane = new ControlledRuntimeLane();
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:1" };
+    lane.sendAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:2" };
+    const sentTexts: string[] = [];
+    lane.onSend = (input) => sentTexts.push(input.text);
+    const prepareDeliveryBatch = vi.fn(async (batch: readonly AgentMessage[]) => {
+      const out: AgentMessage[] = [];
+      let sawWake = false;
+      for (const m of batch) {
+        if (m.id.startsWith("wake_")) {
+          if (sawWake) continue;
+          sawWake = true;
+          out.push({ ...m, text: "JIT_INLINED(#10,#11)" });
+        } else {
+          out.push(m);
+        }
+      }
+      return out;
+    });
+
+    const { session } = makeSession("codex", {
+      lane,
+      capabilities: { ...capabilitiesFor("codex"), midTurnDelivery: "next_turn_queue" },
+      prepareDeliveryBatch,
+    });
+    const events: AgentEvent<BuiltinBackendSpecs, "codex">[] = [];
+    const collect = (async () => { for await (const event of session.events) events.push(event); })();
+
+    try {
+      await session.start({ id: "turn_1", kind: "user", text: "initial work" });
+      expect(prepareDeliveryBatch).toHaveBeenCalledTimes(1);
+
+      // Queue 2 unread wakes + external IM + webhook while Turn 1 is still active:
+      // prepareDeliveryBatch MUST NOT run while queued!
+      expect(await session.send({ id: "wake_1", kind: "user", text: "placeholder 1" })).toMatchObject({ status: "queued" });
+      expect(await session.send({ id: "im_1", kind: "user", text: '{"kind":"im","platform":"telegram","text":"hi from tg"}' })).toMatchObject({ status: "queued" });
+      expect(await session.send({ id: "wake_2", kind: "user", text: "placeholder 2" })).toMatchObject({ status: "queued" });
+      expect(await session.send({ id: "wh_1", kind: "user", text: "[Webhook: GitHub] PR opened" })).toMatchObject({ status: "queued" });
+      expect(prepareDeliveryBatch).toHaveBeenCalledTimes(1);
+
+      // Finish Turn 1 -> dequeue triggers ONE prepareDeliveryBatch over the whole mixed batch.
+      lane.emit({ kind: "turn_end", turnOwner: "codex:test:1", outcome: "success" });
+      await vi.waitFor(() => expect(sentTexts).toHaveLength(1));
+
+      expect(prepareDeliveryBatch).toHaveBeenCalledTimes(2);
+      expect(prepareDeliveryBatch.mock.calls[1]![0]!.map((m) => m.id)).toEqual(["wake_1", "im_1", "wake_2", "wh_1"]);
+      expect(sentTexts[0]).toBe(
+        'JIT_INLINED(#10,#11)\n\n{"kind":"im","platform":"telegram","text":"hi from tg"}\n\n[Webhook: GitHub] PR opened',
+      );
+      const acceptedIds = events
+        .filter((e): e is Extract<AgentEvent<BuiltinBackendSpecs, "codex">, { type: "command_accepted" }> => e.type === "command_accepted")
+        .map((e) => e.commandId);
+      expect(acceptedIds).toEqual(["turn_1", "wake_1", "im_1", "wh_1"]);
+    } finally {
+      await session.stop({ reason: "shutdown", forceAfterMs: 0 });
+      await collect;
+    }
+  });
+
+  it("defers prepareDeliveryBatch until safe_boundary_queue drain and merges queued batch on tool_output", async () => {
+    const lane = new ControlledRuntimeLane();
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:1" };
+    lane.sendAdmission = { ok: true, acceptedAs: "steer", receipt: "codex:test:1" };
+    const sentTexts: string[] = [];
+    lane.onSend = (input) => sentTexts.push(input.text);
+    const prepareDeliveryBatch = vi.fn(async (batch: readonly AgentMessage[]) =>
+      batch.map((m) => (m.id === "wake_sb" ? { ...m, text: "JIT_SAFE_BOUNDARY(#20)" } : m)),
+    );
+
+    const { session } = makeSafeBoundarySession("codex", { lane, prepareDeliveryBatch });
+    try {
+      await session.start({ id: "turn_1", kind: "user", text: "initial work" });
+      lane.emit({ kind: "tool_call", name: "Bash", input: { cmd: "sleep 1" } });
+      expect(await session.send({ id: "wake_sb", kind: "user", text: "placeholder" })).toMatchObject({ status: "queued" });
+      expect(await session.send({ id: "im_sb", kind: "user", text: '{"kind":"im","text":"sb im"}' })).toMatchObject({ status: "queued" });
+      expect(prepareDeliveryBatch).toHaveBeenCalledTimes(1);
+
+      lane.emit({ kind: "tool_output", name: "Bash", output: "ok" });
+      await vi.waitFor(() => expect(sentTexts).toHaveLength(1));
+
+      expect(prepareDeliveryBatch).toHaveBeenCalledTimes(2);
+      expect(sentTexts[0]).toBe('JIT_SAFE_BOUNDARY(#20)\n\n{"kind":"im","text":"sb im"}');
+    } finally {
+      await session.stop({ reason: "shutdown", forceAfterMs: 0 });
+    }
+  });
+
+  it("drops only empty unread wakes in a mixed batch while still delivering external IM and webhook", async () => {
+    const lane = new ControlledRuntimeLane();
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:1" };
+    lane.sendAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:2" };
+    const sentTexts: string[] = [];
+    lane.onSend = (input) => sentTexts.push(input.text);
+    const prepareDeliveryBatch = vi.fn(async (batch: readonly AgentMessage[]) =>
+      batch.filter((m) => !m.id.startsWith("empty_wake_")),
+    );
+
+    const { session } = makeSession("codex", {
+      lane,
+      capabilities: { ...capabilitiesFor("codex"), midTurnDelivery: "next_turn_queue" },
+      prepareDeliveryBatch,
+    });
+    try {
+      await session.start({ id: "turn_1", kind: "user", text: "initial" });
+      await session.send({ id: "empty_wake_1", kind: "user", text: "stale unread" });
+      await session.send({ id: "im_1", kind: "user", text: '{"kind":"im","text":"must survive"}' });
+      await session.send({ id: "wh_1", kind: "user", text: "[Webhook] must survive" });
+
+      lane.emit({ kind: "turn_end", turnOwner: "codex:test:1", outcome: "success" });
+      await vi.waitFor(() => expect(sentTexts).toHaveLength(1));
+      expect(sentTexts[0]).toBe('{"kind":"im","text":"must survive"}\n\n[Webhook] must survive');
+    } finally {
+      await session.stop({ reason: "shutdown", forceAfterMs: 0 });
+    }
+  });
+
+  it("skips starting a turn without touching the lane when prepareDeliveryBatch returns empty", async () => {
+    const lane = new ControlledRuntimeLane();
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:1" };
+    const sendSpy = vi.spyOn(lane, "send");
+    const prepareDeliveryBatch = vi.fn(async (batch: readonly AgentMessage[]) =>
+      batch.filter((m) => m.id !== "empty_only"),
+    );
+
+    const { session } = makeSession("codex", {
+      lane,
+      capabilities: { ...capabilitiesFor("codex"), midTurnDelivery: "next_turn_queue" },
+      prepareDeliveryBatch,
+    });
+    const events: AgentEvent<BuiltinBackendSpecs, "codex">[] = [];
+    const collect = (async () => { for await (const event of session.events) events.push(event); })();
+    try {
+      await session.start({ id: "turn_1", kind: "user", text: "initial" });
+      lane.emit({ kind: "turn_end", turnOwner: "codex:test:1", outcome: "success" });
+      await vi.waitFor(() => expect(session.snapshot().state).toBe("idle"));
+
+      const receipt = await session.send({ id: "empty_only", kind: "user", text: "stale" });
+      expect(receipt).toEqual({ status: "skipped", commandId: "empty_only" });
+      expect(sendSpy).not.toHaveBeenCalled();
+      expect(events.filter((e) => e.type === "turn_started")).toHaveLength(1);
+      expect(session.snapshot().state).toBe("idle");
+    } finally {
+      await session.stop({ reason: "shutdown", forceAfterMs: 0 });
+      await collect;
+    }
+  });
 });

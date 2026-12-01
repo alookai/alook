@@ -1634,3 +1634,47 @@ describe("native session activity without a root lease", () => {
     expect(state.agents.a?.sessionActivity).toBeUndefined();
   });
 });
+
+describe("drainInbox unread wake collapsing", () => {
+  it("collapses multiple queued unread wakes into one while preserving FIFO order of external IM and webhook messages", () => {
+    let state = register(createInitialManagerState(), "a", PERSISTENT_GATED);
+    state = reduceManager(state, { type: "wake", agentId: "a", message: { text: "boot" }, nowMs: 0 }).state;
+    // Queue a mixed batch while status === "starting":
+    state = reduceManager(state, {
+      type: "wake",
+      agentId: "a",
+      message: { id: "wake_1", text: "unread 1", includeWakeFooter: true },
+      nowMs: 1,
+    }).state;
+    state = reduceManager(state, {
+      type: "wake",
+      agentId: "a",
+      message: { id: "im_1", text: '{"kind":"im","text":"tg"}' },
+      nowMs: 2,
+    }).state;
+    state = reduceManager(state, {
+      type: "wake",
+      agentId: "a",
+      message: { id: "wake_2", text: "unread 2", includeWakeFooter: true },
+      nowMs: 3,
+    }).state;
+    state = reduceManager(state, {
+      type: "wake",
+      agentId: "a",
+      message: { id: "wh_1", text: "[Webhook] build passed" },
+      nowMs: 4,
+    }).state;
+
+    const drained = reduceManager(state, {
+      type: "spawned",
+      agentId: "a",
+      sessionId: "sess-1",
+      sessionInstanceId: SESSION_INSTANCE,
+      nowMs: 5,
+    });
+    const delivered = drained.effects
+      .filter((e): e is Extract<typeof e, { type: "send" }> => e.type === "send")
+      .map((e) => e.message.id);
+    expect(delivered).toEqual(["wake_1", "im_1", "wh_1"]);
+  });
+});

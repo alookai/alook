@@ -18,6 +18,7 @@ import {
 } from "./managerPolicy.js";
 import type {
   AgentEvent,
+  AgentMessage,
   AgentSession,
   AgentSessionSnapshot,
   AgentSessionResult,
@@ -108,6 +109,7 @@ interface ActiveSpawnState {
   timelineTurnOwner: TimelineTurnOwner | null;
   pendingDeliverySpans: Map<string, PendingDeliveryTrace>;
   inputDeliveries: Map<string, AgentMsg>;
+  pendingUnreadMessages: Map<string, AgentMsg>;
   acceptedCallbacks: Map<string, { onAccepted?: () => void; inlinedMessages?: Message[] }>;
   pendingTimelineInboxPulls: Map<string, Message[]>;
 }
@@ -233,10 +235,14 @@ function normalizeTerminationSemantics(value: unknown): TraceTerminationSemantic
       return "other";
   }
 }
+export type DeliveryBatchPreparer = (
+  messages: readonly AgentMessage[],
+) => Promise<readonly AgentMessage[]>;
 export type SessionFactory = (args: {
   agentId: string;
   ctx: HostLaunchContext;
   runtimeConfig: RuntimeConfig;
+  prepareDeliveryBatch?: DeliveryBatchPreparer;
 }) => DaemonAgentSession | Promise<DaemonAgentSession>;
 export interface ManagerRuntimeOpts {
   driverFor: (agentId: string, runtimeConfig?: RuntimeConfig) => { readonly id: BuiltinBackendId };
@@ -297,10 +303,17 @@ export interface ManagerRuntimeOpts {
   stampWakePromptTime?: boolean;
   /**
    * Optional just-in-time hook invoked right before an unread-wake prompt
-   * (`includeWakeFooter === true`) enters `session.send` / `session.start`.
-   * Runs AFTER in-queue coalescing/dedup, NEVER while waiting in queue.
+   * (`includeWakeFooter === true`) enters the runtime lane. When
+   * `sessionSupportsBatchPreparation` is true (real `LogicalSession`), runs
+   * inside `LogicalSession` at actual dequeue time so multi-batch queued wakes
+   * and mixed `agent:event` (external IM / webhook) messages coalesce cleanly.
    */
   prepareUnreadDelivery?: (agentId: string, message: AgentMsg) => Promise<PreparedUnreadDelivery>;
+  /**
+   * True when `sessionFactory` forwards `prepareDeliveryBatch` to
+   * `LogicalSession` (`AgentDriverHost.prepareDeliveryBatch`).
+   */
+  sessionSupportsBatchPreparation?: boolean;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
   onRuntimeSessionEstablished?: (runtimeId: string) => void;
   logger?: Logger;
@@ -528,6 +541,7 @@ export class AgentProcessManager {
       | "timeline"
       | "wakePromptFooter"
       | "prepareUnreadDelivery"
+      | "sessionSupportsBatchPreparation"
       | "onRuntimeSpawnFailed"
       | "onRuntimeSessionEstablished"
       | "logger"
@@ -550,6 +564,7 @@ export class AgentProcessManager {
       | "timeline"
       | "wakePromptFooter"
       | "prepareUnreadDelivery"
+      | "sessionSupportsBatchPreparation"
       | "onRuntimeSpawnFailed"
       | "onRuntimeSessionEstablished"
       | "logger"
@@ -1450,6 +1465,7 @@ export class AgentProcessManager {
     });
   }
   private notifyCommandAccepted(agentId: string, owner: ActiveSpawnState, commandId: string): void {
+    owner.pendingUnreadMessages.delete(commandId);
     const accepted = owner.acceptedCallbacks.get(commandId);
     if (!accepted) return;
     owner.acceptedCallbacks.delete(commandId);
@@ -1479,6 +1495,7 @@ export class AgentProcessManager {
           const exactOwner = owner?.session === session ? owner : undefined;
           const needsAsyncPrep = Boolean(
             exactOwner
+            && !this.opts.sessionSupportsBatchPreparation
             && (
               (this.opts.prepareUnreadDelivery && effect.message.includeWakeFooter)
               || this.deliveryPreparationTails.has(effect.agentId)
@@ -1597,16 +1614,29 @@ export class AgentProcessManager {
           const message = this.prepareDelivery(effect.message);
           effect.message = message;
           const input = message.preparedInput;
+          const deferUnreadInSession = Boolean(
+            exactOwner
+            && this.opts.sessionSupportsBatchPreparation
+            && this.opts.prepareUnreadDelivery
+            && message.includeWakeFooter,
+          );
+          if (deferUnreadInSession && exactOwner) {
+            exactOwner.pendingUnreadMessages.set(input.id, message);
+          }
           const hasExistingRoot = exactOwner?.activeSpan != null;
           const deliveryMode = hasExistingRoot ? "busy" : "idle";
           const associatedSpan = exactOwner
-            ? effect.mode === "idle"
+            ? effect.mode === "idle" && !deferUnreadInSession
               ? this.openTurn(exactOwner)
               : exactOwner.activeSpan
             : null;
           if (exactOwner) this.beginPendingDelivery(exactOwner, input.id, message, deliveryMode, associatedSpan);
           const rejectDelivery = (code: string, detail: string) => {
-            if (!exactOwner || !exactOwner.pendingDeliverySpans.has(input.id)) return;
+            if (!exactOwner) return;
+            exactOwner.pendingUnreadMessages.delete(input.id);
+            exactOwner.acceptedCallbacks.delete(input.id);
+            exactOwner.pendingTimelineInboxPulls.delete(input.id);
+            if (!exactOwner.pendingDeliverySpans.has(input.id)) return;
             this.settlePendingDelivery(exactOwner, input.id, hasExistingRoot ? "rejected" : "failed");
             exactOwner.inputDeliveries.delete(input.id);
             this.emitErrorAudit(effect.agentId, "runtime", code, detail);
@@ -1922,6 +1952,7 @@ export class AgentProcessManager {
       timelineTurnOwner: null,
       pendingDeliverySpans: new Map(),
       inputDeliveries: new Map(),
+      pendingUnreadMessages: new Map(),
       acceptedCallbacks: new Map(),
       pendingTimelineInboxPulls: new Map(),
     };
@@ -1989,6 +2020,7 @@ export class AgentProcessManager {
         this.dispatch({ type: "session_closed", agentId, sessionInstanceId: state.sessionInstanceId }, state);
       }
       state.pendingDeliverySpans.clear();
+      state.pendingUnreadMessages.clear();
       state.acceptedCallbacks.clear();
       state.pendingTimelineInboxPulls.clear();
       if (state.session && this.sessions.get(agentId) === state.session) this.sessions.delete(agentId);
@@ -2107,8 +2139,9 @@ export class AgentProcessManager {
       const startAttachedSession = (
         launchMsg: AgentMsg & { preparedInput: NonNullable<AgentMsg["preparedInput"]> },
         acceptedHook?: { onAccepted?: () => void; inlinedMessages?: Message[] },
+        deferOpenTurn = false,
       ) => {
-        const startedSpan = this.openTurn(state);
+        const startedSpan = deferOpenTurn ? null : this.openTurn(state);
         const commandId = launchMsg.id!;
         this.beginPendingDelivery(state, commandId, launchMsg, "idle", startedSpan, false);
         if (acceptedHook && (acceptedHook.onAccepted || acceptedHook.inlinedMessages?.length)) {
@@ -2119,16 +2152,24 @@ export class AgentProcessManager {
           startResult = session.start(launchMsg.preparedInput);
           this.markPendingDeliveryObserved(state, commandId);
         } catch (error) {
+          state.pendingUnreadMessages.delete(commandId);
           state.acceptedCallbacks.delete(commandId);
           state.pendingTimelineInboxPulls.delete(commandId);
           this.settlePendingDelivery(state, commandId);
-          this.closeTurn(state, startedSpan, { event: "turn_abort", abortCause: "start_threw" });
+          this.closeTurn(state, startedSpan ?? state.activeSpan, { event: "turn_abort", abortCause: "start_threw" });
           throw error;
         }
         void startResult.then((receipt) => {
           if (this.sessions.get(agentId) !== session || state.torndown || state.superseded
             || this.activeSpawnState.get(agentId) !== state) return;
+          if (receipt?.status === "skipped") {
+            state.suppressExitLog = true;
+            state.hasReportedSpawnFailure = true;
+            void this.stopManagedSession(lifecycle);
+            return;
+          }
           if (receipt?.status === "rejected") {
+            state.pendingUnreadMessages.delete(commandId);
             state.acceptedCallbacks.delete(commandId);
             state.pendingTimelineInboxPulls.delete(commandId);
             this.settlePendingDelivery(state, commandId);
@@ -2160,14 +2201,20 @@ export class AgentProcessManager {
             void session.stop({ reason: "stalled", forceAfterMs: SESSION_STOP_GRACE_MS });
           }, this.opts.handshakeTimeoutMs);
         }).catch((error: unknown) => {
+          state.pendingUnreadMessages.delete(commandId);
           state.acceptedCallbacks.delete(commandId);
           state.pendingTimelineInboxPulls.delete(commandId);
-          this.closeTurn(state, startedSpan, { event: "turn_abort", abortCause: "start_rejected" });
+          this.closeTurn(state, startedSpan ?? state.activeSpan, { event: "turn_abort", abortCause: "start_rejected" });
           const code = (error as { code?: string } | undefined)?.code ?? "spawn_threw";
           reportSpawnFailure(String(code), { message: String(error) });
         });
       };
       if (this.opts.prepareUnreadDelivery && first.includeWakeFooter) {
+        if (this.opts.sessionSupportsBatchPreparation) {
+          state.pendingUnreadMessages.set(first.id!, first);
+          startAttachedSession(first, undefined, true);
+          return;
+        }
         this.enqueueDeliveryStep(agentId, async () => {
           let prepared: PreparedUnreadDelivery;
           try {
@@ -2227,12 +2274,102 @@ export class AgentProcessManager {
         this.dispatch({ type: "exit", agentId, spawnFailureReason: state.spawnFailureReason }, state);
       }
     };
+    const prepareDeliveryBatch: DeliveryBatchPreparer | undefined = this.opts.prepareUnreadDelivery
+      ? async (batch) => {
+          const unreadIndices: number[] = [];
+          for (let i = 0; i < batch.length; i += 1) {
+            if (state.pendingUnreadMessages.has(batch[i]!.id)) {
+              unreadIndices.push(i);
+            }
+          }
+          if (unreadIndices.length === 0) return batch;
+          const firstUnreadIdx = unreadIndices[0]!;
+          const keptId = batch[firstUnreadIdx]!.id;
+          const lastUnreadId = batch[unreadIndices[unreadIndices.length - 1]!]!.id;
+          const representativeMsg = state.pendingUnreadMessages.get(lastUnreadId)!;
+          for (const dupIdx of unreadIndices.slice(1)) {
+            const dupId = batch[dupIdx]!.id;
+            state.pendingUnreadMessages.delete(dupId);
+            state.acceptedCallbacks.delete(dupId);
+            state.pendingTimelineInboxPulls.delete(dupId);
+            if (state.pendingDeliverySpans.has(dupId)) {
+              this.settlePendingDelivery(state, dupId, "accepted");
+              state.inputDeliveries.delete(dupId);
+            }
+          }
+          let prepared: PreparedUnreadDelivery;
+          try {
+            prepared = await this.opts.prepareUnreadDelivery!(agentId, representativeMsg);
+          } catch {
+            prepared = { kind: "deliver", text: representativeMsg.text, includeWakeFooter: true };
+          }
+          if (
+            this.shuttingDown
+            || state.torndown
+            || state.superseded
+            || this.activeSpawnState.get(agentId) !== state
+          ) {
+            return [];
+          }
+          if (prepared.kind === "skip") {
+            state.pendingUnreadMessages.delete(keptId);
+            state.acceptedCallbacks.delete(keptId);
+            state.pendingTimelineInboxPulls.delete(keptId);
+            if (state.pendingDeliverySpans.has(keptId)) {
+              this.settlePendingDelivery(state, keptId, "accepted");
+              state.inputDeliveries.delete(keptId);
+            }
+            try {
+              prepared.onSkipped?.();
+            } catch {
+              // Release callback must not disrupt manager state.
+            }
+            const dropSet = new Set(unreadIndices);
+            const remaining = batch.filter((_, idx) => !dropSet.has(idx));
+            if (remaining.length > 0 && state.activeSpan == null) {
+              const opened = this.openTurn(state);
+              const pending = state.pendingDeliverySpans.get(remaining[0]!.id);
+              if (pending) pending.span = opened;
+            }
+            return remaining;
+          }
+          const formattedMsg = this.prepareDelivery({
+            ...representativeMsg,
+            id: keptId,
+            text: prepared.text,
+            includeWakeFooter: prepared.includeWakeFooter,
+            preparedInput: undefined,
+          });
+          state.inputDeliveries.set(keptId, formattedMsg);
+          if (prepared.onAccepted || prepared.inlinedMessages?.length) {
+            state.acceptedCallbacks.set(keptId, {
+              onAccepted: prepared.onAccepted,
+              inlinedMessages: prepared.inlinedMessages,
+            });
+          } else {
+            state.acceptedCallbacks.delete(keptId);
+          }
+          if (state.activeSpan == null) {
+            const opened = this.openTurn(state);
+            const pending = state.pendingDeliverySpans.get(keptId);
+            if (pending) pending.span = opened;
+          }
+          const dupSet = new Set(unreadIndices.slice(1));
+          const resolved: AgentMessage[] = [];
+          for (let i = 0; i < batch.length; i += 1) {
+            if (dupSet.has(i)) continue;
+            resolved.push(i === firstUnreadIdx ? formattedMsg.preparedInput : batch[i]!);
+          }
+          return resolved;
+        }
+      : undefined;
     let created: ReturnType<SessionFactory>;
     try {
       created = this.opts.sessionFactory({
         agentId,
         ctx,
         runtimeConfig,
+        ...(prepareDeliveryBatch ? { prepareDeliveryBatch } : {}),
       });
     } catch (error) {
       if (this.activeSpawnState.get(agentId) === state) this.activeSpawnState.delete(agentId);
@@ -2442,6 +2579,7 @@ export class AgentProcessManager {
       this.notifyCommandAccepted(agentId, owner, event.commandId);
     }
     if (event.type === "command_failed") {
+      owner.pendingUnreadMessages.delete(event.commandId);
       owner.acceptedCallbacks.delete(event.commandId);
       owner.pendingTimelineInboxPulls.delete(event.commandId);
       const inputFailure = event.scope === "input" || (event.scope !== "turn" && owner.pendingDeliverySpans.get(event.commandId)?.mode === "busy");
@@ -2546,6 +2684,7 @@ export class AgentProcessManager {
     if (event.type === "turn_completed") {
       for (const commandId of event.commandIds) {
         owner.inputDeliveries.delete(commandId);
+        owner.pendingUnreadMessages.delete(commandId);
         owner.acceptedCallbacks.delete(commandId);
         owner.pendingTimelineInboxPulls.delete(commandId);
       }

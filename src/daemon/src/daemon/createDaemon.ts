@@ -203,6 +203,8 @@ export interface CreateDaemonOptions {
   driverFor: (agentId: string, runtimeConfig?: RuntimeConfig) => AgentBackend;
   /** Public-session construction seam used by deterministic daemon tests. */
   sessionFactory?: SessionFactory;
+  /** Override whether `sessionFactory` executes `prepareDeliveryBatch` at dequeue time. */
+  sessionSupportsBatchPreparation?: boolean;
   /** Default capability set granted to each agent's voucher. */
   capabilities: string[];
   /** Working directory base for agent launch contexts. */
@@ -300,7 +302,7 @@ export function createBuiltinDaemonSessionFactory(
   onRuntimeRawLine?: (agentId: string, line: string) => void,
   onRuntimeStderr?: (agentId: string, text: string) => void,
 ): SessionFactory {
-  return async ({ ctx, runtimeConfig }) => {
+  return async ({ ctx, runtimeConfig, prepareDeliveryBatch }) => {
     syncWorkspaceGuides(ctx.workingDirectory);
     const selected = toAgentBackendSelection(runtimeConfig);
     const sdk = createBuiltinAgentDriverSdk({
@@ -308,6 +310,7 @@ export function createBuiltinDaemonSessionFactory(
         ctx,
         onRuntimeRawLine?.bind(null, ctx.agentId),
         onRuntimeStderr?.bind(null, ctx.agentId),
+        prepareDeliveryBatch,
       ),
     });
     const opened = await sdk.open({
@@ -1380,6 +1383,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     timeline,
     wakePromptFooter: "Use `alook inbox pull` to read your messages.",
     stampWakePromptTime: true,
+    sessionSupportsBatchPreparation: opts.sessionSupportsBatchPreparation ?? !opts.sessionFactory,
     prepareUnreadDelivery: async (agentId, message) => {
       const generation = channelRef?.modelSeenGeneration(agentId);
       await waitForInFlightBackgroundAcks(agentId);
