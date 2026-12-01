@@ -8,7 +8,6 @@ import { createCommunityMessage, getCommunityMessageReplay } from "./message-han
 import { createMessageWithThread } from "./create-channels"
 import { resolveMessageTarget, type MessageTargetDescriptor } from "./message-door"
 import { fanOutToUsers } from "./fanout"
-import { isDuplicateBotMessage, DUPLICATE_MESSAGE_ERROR } from "./jev-send-dedup"
 import { preparePagePublication } from "./page-publish.server"
 import { prepareBotDecisionCard } from "./decision-card.server"
 
@@ -132,7 +131,7 @@ async function humanMessageConfirmation(db: ReturnType<typeof getDb>, contract: 
 export async function handleBotSend(
   db: ReturnType<typeof getDb>,
   botUserId: string,
-  env: RuntimeEnv,
+  _env: RuntimeEnv,
   raw: unknown,
   options: { requireAlignment?: boolean } = {},
 ): Promise<NextResponse> {
@@ -255,16 +254,6 @@ export async function handleBotSend(
   }
 
   const effectiveContent = preparedQuestion ? preparedQuestion.content : body.content.text
-
-  if (!body.force && target.kind !== "dm" && await isDuplicateBotMessage({
-    db, env, channelId, authorId: botUserId,
-    content: effectiveContent,
-    ...(preparedQuestion ? { question: preparedQuestion.questionPayload } : {}),
-  })) {
-    const replay = await replayResponse()
-    if (replay) return replay
-    return NextResponse.json({ error: DUPLICATE_MESSAGE_ERROR, code: "duplicate_message" }, { status: 422 })
-  }
 
   if (body.page) {
     const prepared = await preparePagePublication(db, botUserId, body.page.id)

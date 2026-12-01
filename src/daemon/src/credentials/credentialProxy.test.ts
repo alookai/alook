@@ -1632,4 +1632,84 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     });
     expect(Buffer.from(sentCall!.attachments![0]!.bytes)).toEqual(fileBytes);
   });
+
+  it("reuses one upstream keep-alive connection across sequential requests even when downstream sends Connection: close", async () => {
+    let connections = 0;
+    const seenConnectionHeaders: Array<string | undefined> = [];
+    const server = http.createServer((req, res) => {
+      seenConnectionHeaders.push(req.headers["connection"]);
+      res.writeHead(200, { "content-type": "application/json", connection: "keep-alive" });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    server.keepAliveTimeout = 60_000;
+    server.on("connection", () => { connections += 1; });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    upstreamClose = () => new Promise<void>((resolve) => server.close(() => resolve()));
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
+    proxy = await startCredentialProxy(broker, { upstreamKeepAliveTimeoutMs: 60_000 });
+    const reg = broker.mint("agent-ka", "l", ["read"], REAL_KEY);
+
+    for (let i = 0; i < 3; i += 1) {
+      const res = await fetch(`${proxy.url}/api/community/users/me/inbox/pull`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${reg.voucher}`,
+          "content-type": "application/json",
+          connection: "close",
+        },
+        body: "{}",
+      });
+      expect(res.status).toBe(200);
+      await res.json();
+    }
+
+    expect(connections).toBe(1);
+    expect(seenConnectionHeaders).toEqual(["keep-alive", "keep-alive", "keep-alive"]);
+  });
+
+  it("honors upstreamKeepAliveTimeoutMs for idle pooled sockets and destroys them on proxy.close()", async () => {
+    let connections = 0;
+    let closedSockets = 0;
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json", connection: "keep-alive" });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    server.keepAliveTimeout = 60_000;
+    server.on("connection", (socket) => {
+      connections += 1;
+      socket.on("close", () => { closedSockets += 1; });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    upstreamClose = () => new Promise<void>((resolve) => server.close(() => resolve()));
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
+    proxy = await startCredentialProxy(broker, { upstreamKeepAliveTimeoutMs: 120 });
+    const reg = broker.mint("agent-ka-timeout", "l", ["read"], REAL_KEY);
+
+    const callOnce = async () => {
+      const res = await fetch(`${proxy!.url}/api/community/users/me/inbox/pull`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+        body: "{}",
+      });
+      expect(res.status).toBe(200);
+      await res.json();
+    };
+
+    await callOnce();
+    await callOnce();
+    expect(connections).toBe(1);
+
+    await new Promise((resolve) => setTimeout(resolve, 220));
+    await callOnce();
+    expect(connections).toBe(2);
+
+    await proxy.close();
+    proxy = undefined;
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(closedSockets).toBe(2);
+  });
 });
