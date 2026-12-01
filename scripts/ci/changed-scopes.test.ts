@@ -1264,6 +1264,31 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(result.ui.specs).toEqual([])
   })
 
+  it("scopes Cargo Dependabot manifest and lock updates to Rust and desktop contracts without affecting non-desktop PRs", () => {
+    const cargoUpdate = plan([
+      "src/desktop/src-tauri/Cargo.toml",
+      "src/desktop/src-tauri/Cargo.lock",
+    ])
+    expect(cargoUpdate.full).toBe(false)
+    expect(cargoUpdate.jobs.rust).toBe(true)
+    expect(cargoUpdate.jobs.test_linux).toBe(true)
+    expect(cargoUpdate.jobs.static_checks).toBe(false)
+    expect(cargoUpdate.jobs.db_query_check).toBe(false)
+    expect(cargoUpdate.jobs.test_windows).toBe(false)
+    expect(cargoUpdate.jobs.ui_e2e).toBe(false)
+    expect(cargoUpdate.jobs.auth_build).toBe(false)
+    expect(cargoUpdate.jobs.blog_build).toBe(false)
+    expect(cargoUpdate.suites.ci_contracts).toEqual([
+      "scripts/ci/native-oauth-desktop.test.ts",
+      "scripts/ci/native-oauth-mobile.test.ts",
+      "scripts/ci/workflow-contract.test.ts",
+    ])
+
+    const nonDesktop = plan(["src/daemon/src/config.ts"])
+    expect(nonDesktop.full).toBe(false)
+    expect(nonDesktop.jobs.rust).toBe(false)
+  })
+
   it("matches source-scanning CI contract tests incrementally without widening unrelated paths", () => {
     const communityView = plan(["src/web/src/components/community/messages/example.tsx"])
     expect(communityView.full).toBe(false)

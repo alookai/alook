@@ -284,6 +284,21 @@ describe("E2E UI workflow", () => {
     expect(dependabotConfig).not.toMatch(/^[ ]{6}- dependency-name: "react-resizable-panels"$/m)
   })
 
+  it("enables weekly grouped Cargo Dependabot updates for desktop Tauri without majors", () => {
+    const cargoBlock = dependabotConfig.slice(
+      dependabotConfig.indexOf('  - package-ecosystem: "cargo"'),
+    )
+    expect(cargoBlock).toContain('package-ecosystem: "cargo"')
+    expect(cargoBlock).toContain('directory: "/src/desktop/src-tauri"')
+    expect(cargoBlock).toContain('interval: "weekly"')
+    expect(cargoBlock).toContain('target-branch: "main"')
+    expect(cargoBlock).toContain('prefix: "chore(deps):"')
+    expect(cargoBlock).toMatch(/^[ ]{6}tauri:\n[ ]{8}patterns:\n[ ]{10}- "tauri"\n[ ]{10}- "tauri-\*"$/m)
+    expect(cargoBlock).toMatch(/^[ ]{6}dependencies:\n[ ]{8}patterns:\n[ ]{10}- "\*"\n[ ]{8}exclude-patterns:\n[ ]{10}- "tauri"\n[ ]{10}- "tauri-\*"$/m)
+    expect(cargoBlock).toContain('dependency-name: "*"')
+    expect(cargoBlock).toContain('update-types: ["version-update:semver-major"]')
+  })
+
 
   it("keeps selected browser runs read-only without a separate main history", () => {
     expect(workflow).toContain("actions: read")
@@ -508,7 +523,7 @@ describe("CI workflow graph", () => {
     for (const job of [
       "auth-build", "blog-build", "static-checks", "test-linux", ...windowsTestJobs,
       "app-packed-artifact",
-      "e2e", "desktop-rust", "ui-e2e-build", "e2e-ui", "resizable-panels-compat", "merge-reports",
+      "e2e", "desktop-rust", "desktop-apple", "desktop-android", "ui-e2e-build", "e2e-ui", "resizable-panels-compat", "merge-reports",
       "ci-gate", "ui-e2e-gate",
     ]) {
       const definition = ciJob(job)
@@ -803,6 +818,47 @@ describe("CI dependency setup", () => {
     expect(desktopRust).toContain("run: cargo test --locked")
     expect(desktopRust).not.toContain("secrets.")
     expect(desktopRust).not.toContain("tauri-action")
+  })
+
+  it("checks macOS, unsigned iOS, and unsigned Android under run_rust without secrets and gates them in CI Gate", () => {
+    const desktopApple = ciJob("desktop-apple")
+    expect(desktopApple).toContain("runs-on: macos-latest")
+    expect(desktopApple).toContain("if: needs.scope.outputs.run_rust == 'true'")
+    expect(desktopApple).toContain("CI_PROJECTION_NAME: run_rust")
+    expect(desktopApple).toContain("targets: aarch64-apple-ios")
+    expect(desktopApple).toContain("run: cargo test --locked")
+    expect(desktopApple).toContain("pnpm tauri ios init --ci --skip-targets-install")
+    expect(desktopApple).toContain("pnpm tauri ios build")
+    expect(desktopApple).toContain("--no-sign")
+    expect(desktopApple).toContain("--target aarch64")
+    expect(desktopApple).toContain("--config src-tauri/tauri.ios.release.conf.json")
+    expect(desktopApple).toContain("python3 scripts/ci/verify-ios-unsigned-build.py")
+    expect(desktopApple).toContain("git diff --exit-code -- src-tauri/Cargo.lock")
+    expect(desktopApple).not.toContain("secrets.")
+    expect(desktopApple).not.toContain("altool")
+    expect(desktopApple).not.toContain("tauri-action")
+
+    const desktopAndroid = ciJob("desktop-android")
+    expect(desktopAndroid).toContain("runs-on: ubuntu-latest")
+    expect(desktopAndroid).toContain("if: needs.scope.outputs.run_rust == 'true'")
+    expect(desktopAndroid).toContain("CI_PROJECTION_NAME: run_rust")
+    expect(desktopAndroid).toContain('sdk_selection="$(node scripts/ci/android-toolchain.mjs)"')
+    expect(desktopAndroid).toContain("targets: aarch64-linux-android")
+    expect(desktopAndroid).toContain("pnpm tauri android init --ci --skip-targets-install")
+    expect(desktopAndroid).toContain("node scripts/ci/verify-android-project.mjs --project src/desktop/src-tauri/gen/android")
+    expect(desktopAndroid).toContain("pnpm tauri android build --apk --debug --ci --target aarch64")
+    expect(desktopAndroid).toContain("git diff --exit-code -- src-tauri/Cargo.lock")
+    expect(desktopAndroid).not.toContain("secrets.")
+    expect(desktopAndroid).not.toContain("upload-google-play")
+    expect(desktopAndroid).not.toContain("prepare-android-firebase")
+
+    const gate = ciJob("ci-gate")
+    for (const job of ["desktop-rust", "desktop-apple", "desktop-android"]) {
+      expect(gate).toContain(`- ${job}\n`)
+      expect(gate).toContain(
+        `{"name":"${job}","expected":\${{ needs.scope.outputs.run_rust == 'true' }},"result":"\${{ needs.${job}.result }}"}`,
+      )
+    }
   })
 
   it("notarizes the final DMG before immutable staging and keeps the final macOS verifier", () => {
