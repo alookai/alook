@@ -3,12 +3,9 @@ import { randomUUID } from "node:crypto"
 import type { Command } from "commander"
 import { readFile, stat } from "node:fs/promises"
 import { z } from "zod"
-import { CommunityBotCreateRequestSchema, MAX_SERVER_DESCRIPTION_LENGTH, MAX_SERVER_NAME_LENGTH, parseNameAndTag, AutomationMessageSendSchema, AutomationMessageSentSchema, MAX_MESSAGE_CONTENT_LENGTH } from "@alook/shared"
+import { MAX_SERVER_DESCRIPTION_LENGTH, MAX_SERVER_NAME_LENGTH, MAX_MESSAGE_CONTENT_LENGTH } from "@alook/shared/constants/community"
+import { parseNameAndTag } from "@alook/shared/lib/discriminator"
 
-const BotInput = z.strictObject({
-  ...CommunityBotCreateRequestSchema.omit({ runtime: true, image: true }).shape,
-  backendId: z.string().min(1).max(64),
-})
 const ServerInput = z.strictObject({ name: z.string().trim().min(1).max(MAX_SERVER_NAME_LENGTH), description: z.string().max(MAX_SERVER_DESCRIPTION_LENGTH).optional() })
 const BackendList = z.array(z.object({
   id: z.string().min(1), version: z.string().optional(), health: z.enum(["healthy", "unhealthy"]),
@@ -114,6 +111,7 @@ export function registerUseCommands(program: Command, output: (value: { success:
       const bytes = await readFile(options.file)
       if (bytes.length > MAX_MESSAGE_CONTENT_LENGTH * 4) throw new Error("Message file is too large")
       const content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes)
+      const { AutomationMessageSendSchema, AutomationMessageSentSchema } = await import("@alook/shared")
       const body = parseInput(JSON.stringify({ target: options.target, as: options.as, content, nonce: randomUUID() }), AutomationMessageSendSchema)
       const { result } = await request("/api/community/automation/messages", body)
       if (result.state === "blocked") throw Object.assign(new Error("Bot has unread messages; use its normal inbox pull before sending"), { code: "unaligned" })
@@ -183,6 +181,11 @@ export function registerUseCommands(program: Command, output: (value: { success:
       }
       let body: unknown
       if (kind === "bot") {
+        const { CommunityBotCreateRequestSchema } = await import("@alook/shared")
+        const BotInput = z.strictObject({
+          ...CommunityBotCreateRequestSchema.omit({ runtime: true, image: true }).shape,
+          backendId: z.string().min(1).max(64),
+        })
         const { backendId, ...bot } = parseInput(options.create!, BotInput)
         body = { ...bot, runtime: backendId }
       } else body = parseInput(options.create!, ServerInput)

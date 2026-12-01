@@ -1,6 +1,5 @@
 import type { Command } from "commander"
 import { randomUUID } from "node:crypto"
-import { BotCreationSubmitSchema, BOT_CREATION_BODY_MAX_BYTES, BotFeedbackSchema, BOT_FEEDBACK_MAX_BYTES } from "@alook/shared"
 import type { ServerApi } from "../server/contract.js"
 
 const failure = (message: string, code: string, details?: Record<string, unknown>) => Object.assign(new Error(message), { code, platformDetails: details })
@@ -10,6 +9,7 @@ export function registerPlatformCommands(program: Command, getApi: () => ServerA
   const feedback = platform.command("feedback").description("send product feedback to Alook (max 10 KiB UTF-8; goes to Alook, not a chat channel; never include credentials or private conversations)").exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .requiredOption("--stdin", "read feedback text from non-TTY stdin")
   feedback.action(async () => {
+    const { BotFeedbackSchema, BOT_FEEDBACK_MAX_BYTES } = await import("@alook/shared")
     const text = await readFeedbackInput?.()
     if (typeof text === "string" && Buffer.byteLength(text, "utf8") > BOT_FEEDBACK_MAX_BYTES) throw failure("Feedback must be at most 10 KiB of UTF-8 text", "FEEDBACK_TOO_LARGE")
     const parsed = BotFeedbackSchema.safeParse({ text })
@@ -53,6 +53,7 @@ export function registerPlatformCommands(program: Command, getApi: () => ServerA
     const api = getApi()
     if (!api.platformBot) throw failure("Platform bot commands are unavailable", "UPGRADE_REQUIRED")
     if (opts.list) { output({ success: await api.platformBot({ action: "list" }) }); return }
+    const { BotCreationSubmitSchema, BOT_CREATION_BODY_MAX_BYTES } = await import("@alook/shared")
     if (Buffer.byteLength(values.join(""), "utf8") > BOT_CREATION_BODY_MAX_BYTES) throw failure("Creation request is too large", "REQUEST_TOO_LARGE")
     const bots = values.map((value, index) => {
       try { return JSON.parse(value) as unknown } catch { throw failure("Invalid bot JSON", "INVALID_PROPOSAL", { itemIndex: index + 1 }) }

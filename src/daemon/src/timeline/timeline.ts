@@ -12,7 +12,7 @@
  * except behind the default param.
  */
 import * as fs from "node:fs";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, type Hash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { acquireLock, releaseLock, lockPathFor } from "./filelock.js";
 import type { ContextTimelineEntry, SystemEntryType } from "./types.js";
@@ -136,35 +136,72 @@ function timelineLine(entry: ContextTimelineEntry): TimelineLine | null {
   return { text, bytes, entry: boundedEntry, barrier: isBarrier(boundedEntry) };
 }
 
+interface CachedTimelineFile {
+  dev: bigint;
+  ino: bigint;
+  size: bigint;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+  totalBytes: number;
+  lines: TimelineLine[];
+  rowHashes: string[];
+  contentHash: Hash;
+  fileGeneration: string;
+}
+
+const TIMELINE_CACHE_MAX_ENTRIES = 64;
+const timelineCache = new Map<string, CachedTimelineFile>();
+
+function setCachedTimeline(filePath: string, entry: CachedTimelineFile): void {
+  timelineCache.delete(filePath);
+  timelineCache.set(filePath, entry);
+  if (timelineCache.size > TIMELINE_CACHE_MAX_ENTRIES) {
+    const oldestKey = timelineCache.keys().next().value;
+    if (oldestKey !== undefined) timelineCache.delete(oldestKey);
+  }
+}
+
+function getCachedTimeline(filePath: string, stat: fs.BigIntStats): CachedTimelineFile | null {
+  const cached = timelineCache.get(filePath);
+  if (!cached) return null;
+  if (
+    cached.dev === stat.dev
+    && cached.ino === stat.ino
+    && cached.size === stat.size
+    && cached.mtimeNs === stat.mtimeNs
+    && cached.ctimeNs === stat.ctimeNs
+  ) {
+    return cached;
+  }
+  timelineCache.delete(filePath);
+  return null;
+}
+
 function timelineRowHash(line: TimelineLine): string {
   return createHash("sha256").update(line.text, "utf8").digest("hex");
+}
+
+function createContentHash(lines: readonly TimelineLine[]): Hash {
+  const digest = createHash("sha256");
+  for (const line of lines) digest.update(line.text, "utf8").update("\n");
+  return digest;
+}
+
+function fileGenerationFromStat(stat: fs.BigIntStats, contentDigestHex: string): string {
+  return createHash("sha256")
+    .update(`${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}\n`)
+    .update(contentDigestHex)
+    .digest("hex");
 }
 
 function timelineFileGeneration(filePath: string, lines: readonly TimelineLine[]): string | null {
   try {
     const stat = fs.lstatSync(filePath, { bigint: true });
     if (!stat.isFile()) return null;
-    const digest = createHash("sha256");
-    digest.update(`${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}\n`);
-    for (const line of lines) digest.update(line.text, "utf8").update("\n");
-    return digest.digest("hex");
+    return fileGenerationFromStat(stat, createContentHash(lines).digest("hex"));
   } catch {
     return null;
   }
-}
-
-function handleFor(
-  filename: string,
-  generation: string,
-  lines: readonly TimelineLine[],
-  rowOrdinal: number,
-): TimelineEntryHandle {
-  return {
-    filename,
-    fileGeneration: generation,
-    rowOrdinal,
-    expectedHash: timelineRowHash(lines[rowOrdinal]!),
-  };
 }
 
 export function refreshTimelineEntryHandle(
@@ -237,12 +274,21 @@ export function prepareTimelineDirectory(timelineDir: string): boolean {
   return timelineDirectoryState(timelineDir) === "safe";
 }
 
-function scanTimelineFile(filePath: string): TimelineLine[] | null {
-  let source: fs.Stats;
+interface ScannedTimelineFile {
+  lines: TimelineLine[];
+  totalBytes: number;
+  clean: boolean;
+  stat: fs.BigIntStats | null;
+}
+
+function scanTimelineFileWithStatus(filePath: string): ScannedTimelineFile | null {
+  let source: fs.BigIntStats;
   try {
-    source = fs.lstatSync(filePath);
+    source = fs.lstatSync(filePath, { bigint: true });
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? [] : null;
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+      ? { lines: [], totalBytes: 0, clean: true, stat: null }
+      : null;
   }
   if (!source.isFile()) return null;
 
@@ -263,11 +309,13 @@ function scanTimelineFile(filePath: string): TimelineLine[] | null {
     let oversized = false;
     let stop = false;
     let discardIncompleteTail = false;
+    let dirty = false;
 
     if (stat.size > 0) {
       const last = Buffer.allocUnsafe(1);
       fs.readSync(fd, last, 0, 1, stat.size - 1);
       discardIncompleteTail = last[0] !== 10;
+      if (discardIncompleteTail) dirty = true;
     }
 
     const resetPhysicalLine = (): void => {
@@ -281,6 +329,7 @@ function scanTimelineFile(filePath: string): TimelineLine[] | null {
         parts = [];
         partBytes = 0;
         oversized = true;
+        dirty = true;
         return;
       }
       if (part.length > 0) parts.push(Buffer.from(part));
@@ -294,6 +343,7 @@ function scanTimelineFile(filePath: string): TimelineLine[] | null {
         return;
       }
       overflowed = true;
+      dirty = true;
       if (suffixHasBarrier) {
         stop = true;
       } else if (line.barrier) {
@@ -310,16 +360,29 @@ function scanTimelineFile(filePath: string): TimelineLine[] | null {
       }
       if (!oversized && partBytes > 0) {
         let physical = Buffer.concat([...parts].reverse(), partBytes);
-        if (physical[physical.length - 1] === 13) physical = physical.subarray(0, -1);
+        if (physical[physical.length - 1] === 13) {
+          physical = physical.subarray(0, -1);
+          dirty = true;
+        }
         if (physical.length > 0) {
           try {
-            const entry = canonicalTimelineEntry(JSON.parse(physical.toString("utf8")));
+            const raw = physical.toString("utf8");
+            const entry = canonicalTimelineEntry(JSON.parse(raw));
             const line = entry ? timelineLine(entry) : null;
-            if (line) retain(line);
+            if (line) {
+              if (line.text !== raw) dirty = true;
+              retain(line);
+            } else {
+              dirty = true;
+            }
           } catch {
-            /* malformed historical row */
+            dirty = true;
           }
+        } else {
+          dirty = true;
         }
+      } else if (partBytes === 0 && !oversized) {
+        dirty = true;
       }
       resetPhysicalLine();
     };
@@ -356,9 +419,14 @@ function scanTimelineFile(filePath: string): TimelineLine[] | null {
       }
     }
     const chronological = newest.reverse();
-    return sentinel && !suffixHasBarrier
+    const lines = sentinel && !suffixHasBarrier
       ? [sentinel, ...chronological]
       : chronological;
+    const totalBytes = sentinel && !suffixHasBarrier
+      ? sentinel.bytes + retainedBytes
+      : retainedBytes;
+    const clean = !dirty && !overflowed && Number(source.size) === totalBytes;
+    return { lines, totalBytes, clean, stat: source };
   } catch {
     return null;
   } finally {
@@ -366,6 +434,10 @@ function scanTimelineFile(filePath: string): TimelineLine[] | null {
       try { fs.closeSync(fd); } catch {  }
     }
   }
+}
+
+function scanTimelineFile(filePath: string): TimelineLine[] | null {
+  return scanTimelineFileWithStatus(filePath)?.lines ?? null;
 }
 
 function atomicReplaceTimeline(filePath: string, lines: readonly TimelineLine[]): boolean {
@@ -378,7 +450,6 @@ function atomicReplaceTimeline(filePath: string, lines: readonly TimelineLine[])
     fd = fs.openSync(tempPath, "wx", 0o600);
     const body = lines.map((line) => line.text).join("\n") + (lines.length > 0 ? "\n" : "");
     fs.writeFileSync(fd, body, "utf8");
-    fs.fsyncSync(fd);
     fs.closeSync(fd);
     fd = null;
     fs.renameSync(tempPath, filePath);
@@ -393,6 +464,32 @@ function atomicReplaceTimeline(filePath: string, lines: readonly TimelineLine[])
   }
 }
 
+function appendSingleTimelineLine(filePath: string, line: TimelineLine): fs.BigIntStats | null {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(filePath, fs.constants.O_WRONLY | fs.constants.O_APPEND | (fs.constants.O_NOFOLLOW ?? 0));
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) return null;
+    const payload = Buffer.from(line.text + "\n", "utf8");
+    let written = 0;
+    while (written < payload.length) {
+      const count = fs.writeSync(fd, payload, written, payload.length - written);
+      if (count <= 0) return null;
+      written += count;
+    }
+    fs.closeSync(fd);
+    fd = null;
+    const nextStat = fs.lstatSync(filePath, { bigint: true });
+    return nextStat.isFile() ? nextStat : null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch {  }
+    }
+  }
+}
+
 function writeTrackedTimeline(
   filePath: string,
   filename: string,
@@ -400,15 +497,50 @@ function writeTrackedTimeline(
   input: readonly TimelineLine[],
   required: TimelineLine,
   replacement?: { oldOrdinal: number; line: TimelineLine },
+  previousCache?: { fileGeneration: string | null; rowHashes: readonly string[] },
 ): TimelineTrackedWriteResult {
-  const previousFileGeneration = timelineFileGeneration(filePath, existing);
-  const previousRowHashes = existing.map(timelineRowHash);
+  const previousFileGeneration = previousCache ? previousCache.fileGeneration : timelineFileGeneration(filePath, existing);
+  const previousRowHashes = previousCache ? previousCache.rowHashes : existing.map(timelineRowHash);
   const compacted = compactLines(input);
   const targetOrdinal = compacted.indexOf(required);
   if (targetOrdinal < 0) return { status: "rejected", reason: "evicted" };
-  if (!atomicReplaceTimeline(filePath, compacted)) return { status: "rejected", reason: "write" };
-  const fileGeneration = timelineFileGeneration(filePath, compacted);
-  if (!fileGeneration) return { status: "rejected", reason: "write" };
+  if (!atomicReplaceTimeline(filePath, compacted)) {
+    timelineCache.delete(filePath);
+    return { status: "rejected", reason: "write" };
+  }
+  let stat: fs.BigIntStats;
+  try {
+    stat = fs.lstatSync(filePath, { bigint: true });
+    if (!stat.isFile()) {
+      timelineCache.delete(filePath);
+      return { status: "rejected", reason: "write" };
+    }
+  } catch {
+    timelineCache.delete(filePath);
+    return { status: "rejected", reason: "write" };
+  }
+  const contentHash = createContentHash(compacted);
+  const fileGeneration = fileGenerationFromStat(stat, contentHash.copy().digest("hex"));
+  const rowHashes = compacted.map((line) => {
+    if (previousCache) {
+      const prevIdx = existing.indexOf(line);
+      if (prevIdx >= 0 && previousRowHashes[prevIdx]) return previousRowHashes[prevIdx]!;
+    }
+    return timelineRowHash(line);
+  });
+  const totalBytes = compacted.reduce((total, line) => total + line.bytes, 0);
+  setCachedTimeline(filePath, {
+    dev: stat.dev,
+    ino: stat.ino,
+    size: stat.size,
+    mtimeNs: stat.mtimeNs,
+    ctimeNs: stat.ctimeNs,
+    totalBytes,
+    lines: [...compacted],
+    rowHashes,
+    contentHash,
+    fileGeneration,
+  });
   const rowOrdinals = existing.map((line, oldOrdinal) => {
     if (replacement?.oldOrdinal === oldOrdinal) return compacted.indexOf(replacement.line);
     const nextOrdinal = compacted.indexOf(line);
@@ -420,12 +552,17 @@ function writeTrackedTimeline(
     fileGeneration,
     previousRowHashes,
     rowOrdinals,
-    rowHashes: compacted.map(timelineRowHash),
+    rowHashes,
   };
   return {
     status: "written",
     rewrite,
-    handle: handleFor(filename, fileGeneration, compacted, targetOrdinal),
+    handle: {
+      filename,
+      fileGeneration,
+      rowOrdinal: targetOrdinal,
+      expectedHash: rowHashes[targetOrdinal]!,
+    },
   };
 }
 
@@ -601,6 +738,61 @@ export function updateResumeControlState(
   }
 }
 
+function appendToCleanTimeline(
+  filePath: string,
+  filename: string,
+  previous: {
+    lines: readonly TimelineLine[];
+    totalBytes: number;
+    rowHashes: readonly string[];
+    contentHash: Hash;
+    fileGeneration: string;
+  },
+  required: TimelineLine,
+): TimelineTrackedWriteResult {
+  const nextStat = appendSingleTimelineLine(filePath, required);
+  if (!nextStat) {
+    timelineCache.delete(filePath);
+    return { status: "rejected", reason: "write" };
+  }
+  const newRowHash = timelineRowHash(required);
+  const nextContentHash = previous.contentHash.copy().update(required.text, "utf8").update("\n");
+  const fileGeneration = fileGenerationFromStat(nextStat, nextContentHash.copy().digest("hex"));
+  const nextLines = [...previous.lines, required];
+  const nextRowHashes = [...previous.rowHashes, newRowHash];
+  const targetOrdinal = nextLines.length - 1;
+  setCachedTimeline(filePath, {
+    dev: nextStat.dev,
+    ino: nextStat.ino,
+    size: nextStat.size,
+    mtimeNs: nextStat.mtimeNs,
+    ctimeNs: nextStat.ctimeNs,
+    totalBytes: previous.totalBytes + required.bytes,
+    lines: nextLines,
+    rowHashes: nextRowHashes,
+    contentHash: nextContentHash,
+    fileGeneration,
+  });
+  const rewrite: TimelineFileRewrite = {
+    filename,
+    previousFileGeneration: previous.fileGeneration,
+    fileGeneration,
+    previousRowHashes: previous.rowHashes,
+    rowOrdinals: previous.lines.map((_, index) => index),
+    rowHashes: nextRowHashes,
+  };
+  return {
+    status: "written",
+    rewrite,
+    handle: {
+      filename,
+      fileGeneration,
+      rowOrdinal: targetOrdinal,
+      expectedHash: newRowHash,
+    },
+  };
+}
+
 export function appendTrackedEntry(
   timelineDir: string,
   entry: ContextTimelineEntry,
@@ -616,12 +808,71 @@ export function appendTrackedEntry(
     return { status: "rejected", reason: "write" };
   }
   try {
-    const existing = scanTimelineFile(filePath);
     const required = timelineLine(entry);
-    if (!existing) return { status: "rejected", reason: "unsafe" };
     if (!required) return { status: "rejected", reason: "oversized" };
-    return writeTrackedTimeline(filePath, filename, existing, [...existing, required], required);
+
+    let stat: fs.BigIntStats | null = null;
+    try {
+      stat = fs.lstatSync(filePath, { bigint: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        timelineCache.delete(filePath);
+        return { status: "rejected", reason: "unsafe" };
+      }
+    }
+    if (stat && !stat.isFile()) {
+      timelineCache.delete(filePath);
+      return { status: "rejected", reason: "unsafe" };
+    }
+    if (!stat) {
+      timelineCache.delete(filePath);
+      return writeTrackedTimeline(filePath, filename, [], [required], required, undefined, {
+        fileGeneration: null,
+        rowHashes: [],
+      });
+    }
+
+    const cached = getCachedTimeline(filePath, stat);
+    if (cached) {
+      if (cached.totalBytes + required.bytes <= TIMELINE_MAX_BYTES) {
+        return appendToCleanTimeline(filePath, filename, cached, required);
+      }
+      return writeTrackedTimeline(
+        filePath,
+        filename,
+        cached.lines,
+        [...cached.lines, required],
+        required,
+        undefined,
+        cached,
+      );
+    }
+
+    const scanned = scanTimelineFileWithStatus(filePath);
+    if (!scanned) {
+      timelineCache.delete(filePath);
+      return { status: "rejected", reason: "unsafe" };
+    }
+    if (scanned.clean && scanned.stat && scanned.totalBytes + required.bytes <= TIMELINE_MAX_BYTES) {
+      const contentHash = createContentHash(scanned.lines);
+      const fileGeneration = fileGenerationFromStat(scanned.stat, contentHash.copy().digest("hex"));
+      const rowHashes = scanned.lines.map(timelineRowHash);
+      return appendToCleanTimeline(
+        filePath,
+        filename,
+        {
+          lines: scanned.lines,
+          totalBytes: scanned.totalBytes,
+          rowHashes,
+          contentHash,
+          fileGeneration,
+        },
+        required,
+      );
+    }
+    return writeTrackedTimeline(filePath, filename, scanned.lines, [...scanned.lines, required], required);
   } catch {
+    timelineCache.delete(filePath);
     return { status: "rejected", reason: "write" };
   } finally {
     releaseLock(lockPath);
@@ -650,16 +901,34 @@ export function updateTrackedEntry(
     return { status: "rejected", reason: "write" };
   }
   try {
-    const existing = scanTimelineFile(filePath);
+    let stat: fs.BigIntStats | null = null;
+    try {
+      stat = fs.lstatSync(filePath, { bigint: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        timelineCache.delete(filePath);
+        return { status: "rejected", reason: "missing" };
+      }
+      timelineCache.delete(filePath);
+      return { status: "rejected", reason: "unsafe" };
+    }
+    if (!stat.isFile()) {
+      timelineCache.delete(filePath);
+      return { status: "rejected", reason: "unsafe" };
+    }
+
+    const cached = getCachedTimeline(filePath, stat);
+    const existing = cached ? cached.lines : scanTimelineFile(filePath);
     if (!existing) return { status: "rejected", reason: "unsafe" };
     if (existing.length === 0) return { status: "rejected", reason: "missing" };
-    const generation = timelineFileGeneration(filePath, existing);
+    const generation = cached ? cached.fileGeneration : timelineFileGeneration(filePath, existing);
     if (!generation || generation !== handle.fileGeneration) {
       return { status: "rejected", reason: "generation" };
     }
     const captured = existing[handle.rowOrdinal];
     if (!captured) return { status: "rejected", reason: "ordinal" };
-    if (timelineRowHash(captured) !== handle.expectedHash) {
+    const capturedHash = cached ? cached.rowHashes[handle.rowOrdinal] : timelineRowHash(captured);
+    if (capturedHash !== handle.expectedHash) {
       return { status: "rejected", reason: "hash" };
     }
     if (captured.entry.system) return { status: "rejected", reason: "system" };
@@ -679,6 +948,7 @@ export function updateTrackedEntry(
       input,
       replacement,
       { oldOrdinal: handle.rowOrdinal, line: replacement },
+      cached ?? undefined,
     );
   } catch {
     return { status: "rejected", reason: "write" };
@@ -738,7 +1008,10 @@ export async function sweepTimelineHistory(
         if (acquireLock(lockPath)) {
           try {
             const lines = scanTimelineFile(filePath);
-            if (lines) atomicReplaceTimeline(filePath, lines);
+            if (lines) {
+              atomicReplaceTimeline(filePath, lines);
+              timelineCache.delete(filePath);
+            }
           } finally {
             releaseLock(lockPath);
           }

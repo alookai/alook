@@ -2533,6 +2533,82 @@ describe("createDaemon — terminal usage shutdown contract", () => {
     }
   });
 
+  it("releases WakeCoordinator immediately on idle while DailyTokenUsageStore is blocked and drops the stale idle frame", async () => {
+    const readStarted = gate<void>();
+    const read = gate<void>();
+    let holdRead = false;
+    const originalWindow = DailyTokenUsageStore.prototype.usageWindow;
+    vi.spyOn(DailyTokenUsageStore.prototype, "usageWindow").mockImplementation(async function (...args) {
+      if (holdRead) {
+        readStarted.resolve();
+        await read.promise;
+      }
+      return originalWindow.apply(this, args);
+    });
+
+    const starts: Array<{ id: string; text: string }> = [];
+    const sends: Array<{ id: string; text: string }> = [];
+    const sessions: DaemonFakeSession[] = [];
+    const ctx = await setup({
+      driverFor: () => ({
+        ...fullFakeDriver("codex"),
+        supportsStdinNotification: false,
+        busyDeliveryMode: "none",
+      } as Driver),
+      sessionFactory: () => {
+        const session = daemonFakeSession({
+          onStart: (input) => starts.push(input),
+          onSend: (input) => sends.push(input),
+        });
+        sessions.push(session);
+        return session;
+      },
+    }, "codex");
+    const activityFrames = () => ctx.sockets[0]!.sent
+      .map((raw) => JSON.parse(raw))
+      .filter((frame) => frame.type === "agent_activity" && frame.agentId === "bot_1");
+
+    try {
+      ctx.wake("bot_1", 1);
+      await vi.waitFor(() => expect(starts).toHaveLength(1));
+      await vi.waitFor(() => expect(activityFrames().at(-1)?.state).toBe("running"));
+
+      // Queue a second wake while bot_1 is busy so WakeCoordinator waits for idle.
+      ctx.sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_1",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_queued_while_usage_blocked",
+        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 2 },
+      }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(sends).toHaveLength(0);
+
+      holdRead = true;
+      await sessions[0]!.fire("runtime_event", { kind: "turn_end" });
+      await readStarted.promise;
+
+      // While DailyTokenUsageStore.usageWindow is still blocked, WakeCoordinator must
+      // immediately admit the queued wake and deliver it to the session.
+      await vi.waitFor(() => expect(sends).toHaveLength(1));
+      await sessions[0]!.fire("agent_event", {
+        type: "turn_started",
+        turnId: "daemon-test-turn-2",
+        commandIds: [sends[0]!.id],
+      });
+      await vi.waitFor(() => expect(activityFrames().filter((f) => f.state === "running")).toHaveLength(2));
+
+      // Now unblock the stale idle usageWindow read: it must not overwrite running with stale idle.
+      holdRead = false;
+      read.resolve();
+      await drainEventTasks();
+      expect(activityFrames().at(-1)?.state).toBe("running");
+    } finally {
+      read.resolve();
+      await ctx.daemon.stop();
+    }
+  });
+
   it("joins an accepted resync root through its usage-window read after stop", async () => {
     const resync = vi.spyOn(WsControlChannel.prototype, "onResync");
     const ctx = await setup();

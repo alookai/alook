@@ -50,6 +50,7 @@ import { URL } from "url";
 import { formatRef, parseRef, type Cursor, type ExternalSendResponse, type Message } from "../server/contract.js";
 import { parseNameAndTag } from "@alook/shared/lib/discriminator";
 import { LOCAL_PII_PATH, handleLocalPii, filterPiiRequest, filterPiiExternalSendRequest, forwardPiiSendResponse, writePiiError, type PiiProxy } from "../pii/proxy.js";
+import { LOCAL_REMIND_AFTER_HEADER, LOCAL_REMINDER_CLEARED_HEADER } from "../cli/proxyServerApi.js";
 
 export const LOCAL_MESSAGE_REMINDER_PATH = "/__alook/local/message-reminder";
 const LOCAL_MESSAGE_REMINDER_BODY_MAX_BYTES = 4 * 1024;
@@ -312,6 +313,8 @@ export interface CredentialProxyOptions {
   onMessageReminderArm?: (
     input: LocalMessageReminderArmInput,
   ) => LocalMessageReminderArmResult | Promise<LocalMessageReminderArmResult>;
+  /** O(1) in-memory check whether the agent currently holds any armed reminder. */
+  hasActiveMessageReminder?: (agentId: string) => boolean;
   /** Handle local daemon-hosted IM replies (e.g. WeChat `ext_wx_*`) without leaking tokens to cloud. */
   onLocalExternalSend?: (input: {
     agentId: string;
@@ -604,6 +607,7 @@ export async function startCredentialProxy(
   const onPull = options.onInboxPullResponse;
   const onAck = options.onInboxAckResponse;
   const onProxyRequest = options.onProxyRequest;
+  const pendingPullObservations = new Map<ReturnType<typeof setImmediate>, () => void>();
   const reportInboxPullObservationError = (failure: InboxPullObservationFailure): void => {
     try {
       options.onInboxPullObservationError?.(failure);
@@ -817,11 +821,21 @@ export async function startCredentialProxy(
     delete outHeaders["host"];
     delete outHeaders["connection"];
     delete outHeaders["keep-alive"];
+    delete outHeaders[LOCAL_REMIND_AFTER_HEADER];
     outHeaders["authorization"] = `Bearer ${reg.runnerKey}`;
     outHeaders[broker.headerNames.agentId.toLowerCase()] = reg.agentId;
     outHeaders[broker.headerNames.client.toLowerCase()] = broker.clientLabel;
     outHeaders[broker.headerNames.capabilities.toLowerCase()] = [...reg.capabilities].join(",");
-    if (isInboxPull || isInboxAck) outHeaders["accept-encoding"] = "identity";
+    const wantsZeroReminderClear = Boolean(
+      route.filterPiiSend
+      && req.headers[LOCAL_REMIND_AFTER_HEADER] === "0"
+      && options.onMessageReminderArm,
+    );
+    const needsActiveReminderInspection = Boolean(
+      wantsZeroReminderClear
+      && (options.hasActiveMessageReminder ? options.hasActiveMessageReminder(reg.agentId) : true),
+    );
+    if (isInboxPull || isInboxAck || needsActiveReminderInspection) outHeaders["accept-encoding"] = "identity";
     if (filteredBody) {
       delete outHeaders["transfer-encoding"];
       outHeaders["content-length"] = filteredBody.byteLength;
@@ -870,27 +884,32 @@ export async function startCredentialProxy(
           && res_.statusCode >= 200
           && res_.statusCode < 300
         ) {
-          // Buffer observed inbox responses so the daemon can track pull and ack boundaries.
+          // Buffer observed inbox responses, flush the HTTP response to the CLI first,
+          // and run pull observation off the response critical path.
           const chunks: Buffer[] = [];
           res_.on("data", (chunk: Buffer) => chunks.push(chunk));
           res_.on("end", () => {
             const body = Buffer.concat(chunks);
             const contentEncoding = normalizeContentEncoding(res_.headers["content-encoding"]);
-            if (contentEncoding !== "identity") {
-              if (shouldObserveInboxPull) {
-                reportInboxPullObservationError({
-                  agentId: reg.agentId,
-                  reason: "unexpected_content_encoding",
-                  contentEncoding,
-                });
-              } else {
-                reportInboxAckObservationError({
-                  agentId: reg.agentId,
-                  reason: "unexpected_content_encoding",
-                  contentEncoding,
-                });
+            res.writeHead(res_.statusCode!, res_.headers);
+            res.end(body);
+            const runObservation = () => {
+              if (contentEncoding !== "identity") {
+                if (shouldObserveInboxPull) {
+                  reportInboxPullObservationError({
+                    agentId: reg.agentId,
+                    reason: "unexpected_content_encoding",
+                    contentEncoding,
+                  });
+                } else {
+                  reportInboxAckObservationError({
+                    agentId: reg.agentId,
+                    reason: "unexpected_content_encoding",
+                    contentEncoding,
+                  });
+                }
+                return;
               }
-            } else {
               let parsed: unknown;
               try {
                 parsed = JSON.parse(body.toString("utf8"));
@@ -900,62 +919,27 @@ export async function startCredentialProxy(
                 } else {
                   reportInboxAckObservationError({ agentId: reg.agentId, reason: "invalid_json", contentEncoding });
                 }
+                return;
               }
-              if (parsed !== undefined) {
-                if (shouldObserveInboxPull) {
-                  if (
-                    !parsed
-                    || typeof parsed !== "object"
-                    || Array.isArray(parsed)
-                    || !Array.isArray((parsed as { messages?: unknown }).messages)
-                  ) {
-                    reportInboxPullObservationError({
-                      agentId: reg.agentId,
-                      reason: "invalid_inbox_shape",
-                      contentEncoding,
-                    });
-                  } else {
-                    const messages = (parsed as { messages: Message[] }).messages;
-                    if (messages.length > 0) {
-                      try {
-                        onPull!(reg.agentId, messages, inboxPullObservationToken);
-                      } catch {
-                        reportInboxPullObservationError({
-                          agentId: reg.agentId,
-                          reason: "observer_failed",
-                          contentEncoding,
-                        });
-                      }
-                    }
-                  }
-                } else if (
+              if (shouldObserveInboxPull) {
+                if (
                   !parsed
                   || typeof parsed !== "object"
                   || Array.isArray(parsed)
-                  || !Array.isArray((parsed as { applied?: unknown }).applied)
-                  || !(parsed as { applied: unknown[] }).applied.every((cursor) => (
-                    Boolean(cursor)
-                    && typeof cursor === "object"
-                    && !Array.isArray(cursor)
-                    && typeof (cursor as { channel?: unknown }).channel === "string"
-                    && (cursor as { channel: string }).channel.length > 0
-                    && typeof (cursor as { seq?: unknown }).seq === "number"
-                    && Number.isSafeInteger((cursor as { seq: number }).seq)
-                    && (cursor as { seq: number }).seq > 0
-                  ))
+                  || !Array.isArray((parsed as { messages?: unknown }).messages)
                 ) {
-                  reportInboxAckObservationError({
+                  reportInboxPullObservationError({
                     agentId: reg.agentId,
-                    reason: "invalid_ack_shape",
+                    reason: "invalid_inbox_shape",
                     contentEncoding,
                   });
                 } else {
-                  const applied = (parsed as { applied: Cursor[] }).applied;
-                  if (applied.length > 0) {
+                  const messages = (parsed as { messages: Message[] }).messages;
+                  if (messages.length > 0) {
                     try {
-                      onAck!(reg.agentId, applied, inboxAckObservationToken);
+                      onPull!(reg.agentId, messages, inboxPullObservationToken);
                     } catch {
-                      reportInboxAckObservationError({
+                      reportInboxPullObservationError({
                         agentId: reg.agentId,
                         reason: "observer_failed",
                         contentEncoding,
@@ -963,16 +947,146 @@ export async function startCredentialProxy(
                     }
                   }
                 }
+              } else if (
+                !parsed
+                || typeof parsed !== "object"
+                || Array.isArray(parsed)
+                || !Array.isArray((parsed as { applied?: unknown }).applied)
+                || !(parsed as { applied: unknown[] }).applied.every((cursor) => (
+                  Boolean(cursor)
+                  && typeof cursor === "object"
+                  && !Array.isArray(cursor)
+                  && typeof (cursor as { channel?: unknown }).channel === "string"
+                  && (cursor as { channel: string }).channel.length > 0
+                  && typeof (cursor as { seq?: unknown }).seq === "number"
+                  && Number.isSafeInteger((cursor as { seq: number }).seq)
+                  && (cursor as { seq: number }).seq > 0
+                ))
+              ) {
+                reportInboxAckObservationError({
+                  agentId: reg.agentId,
+                  reason: "invalid_ack_shape",
+                  contentEncoding,
+                });
+              } else {
+                const applied = (parsed as { applied: Cursor[] }).applied;
+                if (applied.length > 0) {
+                  try {
+                    onAck!(reg.agentId, applied, inboxAckObservationToken);
+                  } catch {
+                    reportInboxAckObservationError({
+                      agentId: reg.agentId,
+                      reason: "observer_failed",
+                      contentEncoding,
+                    });
+                  }
+                }
               }
+            };
+            if (shouldObserveInboxPull) {
+              const handle = setImmediate(() => {
+                pendingPullObservations.delete(handle);
+                runObservation();
+              });
+              pendingPullObservations.set(handle, runObservation);
+            } else {
+              runObservation();
             }
-            res.writeHead(res_.statusCode!, res_.headers);
-            res.end(body);
+          });
+        } else if (
+          needsActiveReminderInspection
+          && res_.statusCode !== undefined
+          && res_.statusCode >= 200
+          && res_.statusCode < 300
+          && normalizeContentEncoding(res_.headers["content-encoding"]) === "identity"
+        ) {
+          const chunks: Buffer[] = [];
+          let bytes = 0;
+          let streaming = false;
+          const writeChunk = (chunk: Buffer) => {
+            if (!res.write(chunk)) {
+              res_.pause();
+              res.once("drain", () => res_.resume());
+            }
+          };
+          res_.on("data", (chunk: Buffer) => {
+            if (streaming) { writeChunk(chunk); return; }
+            chunks.push(Buffer.from(chunk));
+            bytes += chunk.byteLength;
+            if (bytes > 64 * 1024) {
+              streaming = true;
+              res.writeHead(res_.statusCode ?? 502, res_.headers);
+              chunks.forEach(writeChunk);
+              chunks.length = 0;
+            }
+          });
+          res_.on("end", () => {
+            void (async () => {
+              if (streaming) { res.end(); return; }
+              const body = Buffer.concat(chunks);
+              let output = body;
+              let cleared = false;
+              try {
+                const value: unknown = JSON.parse(body.toString("utf8"));
+                if (
+                  value
+                  && typeof value === "object"
+                  && !Array.isArray(value)
+                  && (value as { state?: unknown }).state === "sent"
+                  && (value as { message?: unknown }).message
+                  && typeof (value as { message: unknown }).message === "object"
+                ) {
+                  const message = (value as { message: { channel?: unknown; seq?: unknown } }).message;
+                  if (typeof message.channel === "string" && typeof message.seq === "string") {
+                    const seqText = message.seq.replace(/^#/, "");
+                    const sentSeq = Number(seqText);
+                    if (/^\d+$/.test(seqText) && Number.isSafeInteger(sentSeq) && sentSeq >= 1 && isCanonicalChannelScope(message.channel)) {
+                      try {
+                        await options.onMessageReminderArm!({
+                          agentId: reg.agentId,
+                          channel: message.channel,
+                          sentSeq,
+                          remindAfterMs: 0,
+                        });
+                        cleared = true;
+                      } catch {
+                        cleared = false;
+                      }
+                    }
+                    if (piiTriggeredFilters.length) {
+                      output = Buffer.from(JSON.stringify({ ...value, pii: { triggeredFilters: piiTriggeredFilters } }));
+                    }
+                  }
+                }
+              } catch {}
+              const headers: http.OutgoingHttpHeaders = { ...res_.headers };
+              if (cleared) headers[LOCAL_REMINDER_CLEARED_HEADER] = "1";
+              if (output !== body) {
+                delete headers["transfer-encoding"];
+                delete headers.etag;
+                headers["content-length"] = String(output.byteLength);
+              }
+              res.writeHead(res_.statusCode ?? 502, headers);
+              res.end(output);
+            })();
           });
         } else if (piiTriggeredFilters.length && res_.statusCode !== undefined && res_.statusCode >= 200 && res_.statusCode < 300
           && normalizeContentEncoding(res_.headers["content-encoding"]) === "identity") {
+          if (wantsZeroReminderClear && !needsActiveReminderInspection) {
+            res_.headers[LOCAL_REMINDER_CLEARED_HEADER] = "1";
+          }
           forwardPiiSendResponse(res_, res, piiTriggeredFilters);
         } else {
-          res.writeHead(res_.statusCode ?? 502, res_.headers);
+          const downstreamHeaders: http.OutgoingHttpHeaders = (
+            wantsZeroReminderClear
+            && !needsActiveReminderInspection
+            && res_.statusCode !== undefined
+            && res_.statusCode >= 200
+            && res_.statusCode < 300
+          )
+            ? { ...res_.headers, [LOCAL_REMINDER_CLEARED_HEADER]: "1" }
+            : res_.headers;
+          res.writeHead(res_.statusCode ?? 502, downstreamHeaders);
           res_.pipe(res);
         }
       },
@@ -1044,6 +1158,11 @@ export async function startCredentialProxy(
     port,
     close: () =>
       new Promise<void>((resolve) => {
+        for (const [handle, runObservation] of [...pendingPullObservations]) {
+          clearImmediate(handle);
+          pendingPullObservations.delete(handle);
+          runObservation();
+        }
         upstreamAgent.destroy();
         server.close(() => resolve());
       }),

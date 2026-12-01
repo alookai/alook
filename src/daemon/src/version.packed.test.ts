@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -77,5 +77,24 @@ describe("packed daemon version", () => {
 
     expect(activationBody).toEqual(expect.objectContaining({ daemonVersion: packageVersion }));
     expect(packageVersion.length).toBeGreaterThan(0);
+
+    const cliDir = join(root, "package", "dist", "cli");
+    const cliEntry = join(cliDir, "index.js");
+    const cliFiles = readdirSync(cliDir).filter((name) => name.endsWith(".js"));
+    expect(cliFiles.length).toBeGreaterThan(1);
+    expect(statSync(cliEntry).size).toBeLessThan(512 * 1024);
+
+    const helpRun = await execFileAsync(process.execPath, [cliEntry, "--help"], {
+      maxBuffer: 10 * 1024 * 1024,
+    });
+    expect(helpRun.stdout).toContain("inbox");
+    expect(helpRun.stdout).toContain("daemon");
+
+    const listRun = await execFileAsync(
+      process.execPath,
+      [cliEntry, "daemon", "list", "--base-dir", join(root, "empty-daemon-data")],
+      { maxBuffer: 10 * 1024 * 1024 },
+    );
+    expect(listRun.stdout).toContain("No daemons");
   });
 });

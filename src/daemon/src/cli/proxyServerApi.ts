@@ -1,15 +1,14 @@
-import { AlookPageEmbedSchema } from "@alook/shared";
 import { LOCAL_MEMORY_COMMIT_PATH } from "../memory/commit.js";
 import { communityProxyRoutes } from "../credentials/route-policy.js";
 import { withTransientMutationRetry } from "./transientMutationRetry.js";
-import {
-  type BotFeedbackInput,
-  type PlatformBotRequest,
-  type PlatformMachineRequest,
-  type ScheduleCreateRequest,
-  type ScheduleEvent,
-  type ScheduleListResponse,
-  type ScheduleUpdateRequest,
+import type {
+  BotFeedbackInput,
+  PlatformBotRequest,
+  PlatformMachineRequest,
+  ScheduleCreateRequest,
+  ScheduleEvent,
+  ScheduleListResponse,
+  ScheduleUpdateRequest,
 } from "@alook/shared";
 /**
  * Proxy-routed `ServerApi` client — the agent's REAL data-plane path.
@@ -64,11 +63,22 @@ import type {
   LeaveChannelResult,
   LeaveServerResult,
 } from "../server/contract.js";
-import {
-  CommunityAgentUpdateProfileRequestSchema,
-  formatHandle,
-  parseRef,
-} from "@alook/shared";
+import { parseRef } from "../server/contract.js";
+import { formatHandle } from "@alook/shared/lib/discriminator";
+
+export const LOCAL_REMIND_AFTER_HEADER = "x-alook-remind-after-ms";
+export const LOCAL_REMINDER_CLEARED_HEADER = "x-alook-reminder-cleared";
+
+const zeroReminderRequests = new WeakSet<object>();
+const proxyClearedReminderResponses = new WeakSet<object>();
+
+export function markSendClearReminder(req: object): void {
+  zeroReminderRequests.add(req);
+}
+
+export function wasReminderClearedByProxy(res: object): boolean {
+  return proxyClearedReminderResponses.has(res);
+}
 
 export interface ProxyServerApiConfig {
   /** The credential proxy base URL (from `<PREFIX>_PROXY_URL`). */
@@ -195,15 +205,21 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     // signature, so a direct `as Record<string, unknown>` is rejected (call()
     // gets this for free because its param is already `unknown`).
     const { agentId: _omit, ...wire } = (req ?? {}) as unknown as Record<string, unknown>;
+    const clearReminder = req !== null && typeof req === "object" && zeroReminderRequests.has(req);
     const res = await fetchImpl(`${base}${communityProxyRoutes.channelMessages(REF_PLACEHOLDER_ID)}`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
         authorization: `Bearer ${config.voucher}`,
+        ...(clearReminder ? { [LOCAL_REMIND_AFTER_HEADER]: "0" } : {}),
       },
       body: JSON.stringify(wire),
     });
-    return parseJsonResponse<SendResponse>(res, "send");
+    const parsed = await parseJsonResponse<SendResponse>(res, "send");
+    if (clearReminder && res.headers.get(LOCAL_REMINDER_CLEARED_HEADER) === "1" && parsed && typeof parsed === "object") {
+      proxyClearedReminderResponses.add(parsed);
+    }
+    return parsed;
   }
 
   async function callExternalSend(
@@ -448,6 +464,7 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
   }
 
   async function callUpdateProfile(req: UpdateProfileRequest): Promise<UpdateProfileResult> {
+    const { CommunityAgentUpdateProfileRequestSchema } = await import("@alook/shared");
     const parsed = CommunityAgentUpdateProfileRequestSchema.safeParse(req);
     if (!parsed.success) {
       throw new Error(parsed.error.issues[0]?.message ?? "invalid profile update");
@@ -732,7 +749,10 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
       });
       return parseJsonResponse<{ id: string; etag: string }>(response, "pageCover");
     },
-    pageCreate: async (req) => AlookPageEmbedSchema.parse(await platformCall("/pages", "POST", req)),
+    pageCreate: async (req) => {
+      const { AlookPageEmbedSchema } = await import("@alook/shared");
+      return AlookPageEmbedSchema.parse(await platformCall("/pages", "POST", req));
+    },
     page: (req) => platformCall(`/pages/${encodeURIComponent(req.id)}/operations`, "POST", req.operation),
     read: callRead,
     resolve: callResolve,

@@ -283,8 +283,17 @@ export class WsControlChannel implements HostControlChannel {
     this.sendFrame({ type: "agent_session", ...info });
   }
 
-  async reportAgentActivity(info: HostAgentActivity): Promise<void> {
-    this.wakeCoordinator.recordAgentActivity(info.agentId, info.state);
+  recordAgentActivity(agentId: AgentId, state: HostAgentActivity["state"]): void {
+    this.wakeCoordinator.recordAgentActivity(agentId, state);
+  }
+
+  async reportAgentActivity(
+    info: HostAgentActivity,
+    options?: { syncWakeCoordinator?: boolean },
+  ): Promise<void> {
+    if (options?.syncWakeCoordinator !== false) {
+      this.wakeCoordinator.recordAgentActivity(info.agentId, info.state);
+    }
     this.sendFrame({ type: "agent_activity", ...info });
   }
 

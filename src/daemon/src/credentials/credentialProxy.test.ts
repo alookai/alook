@@ -1,6 +1,8 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import * as http from "http";
 import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
 import { gzipSync } from "node:zlib";
 import {
   CredentialBroker,
@@ -9,6 +11,13 @@ import {
   startCredentialProxy,
   type RunningProxy,
 } from "./credentialProxy";
+import {
+  createProxyServerApi,
+  LOCAL_REMIND_AFTER_HEADER,
+  markSendClearReminder,
+  wasReminderClearedByProxy,
+} from "../cli/proxyServerApi";
+import { MessageReminderScheduler } from "../daemon/messageReminderScheduler";
 
 const REAL_KEY = "sk_real_SUPER_SECRET";
 
@@ -17,6 +26,7 @@ interface SeenRequest {
   agentId?: string;
   client?: string;
   capabilities?: string;
+  remindAfter?: string;
   method?: string;
   path?: string;
   contentLength?: string;
@@ -41,6 +51,7 @@ async function startUpstream(response: {
         agentId: req.headers["x-agent-id"] as string | undefined,
         client: req.headers["x-client"] as string | undefined,
         capabilities: req.headers["x-agent-active-capabilities"] as string | undefined,
+        remindAfter: req.headers[LOCAL_REMIND_AFTER_HEADER] as string | undefined,
         method: req.method,
         path: req.url,
         contentLength: req.headers["content-length"],
@@ -1711,5 +1722,99 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     proxy = undefined;
     await new Promise((resolve) => setTimeout(resolve, 40));
     expect(closedSockets).toBe(2);
+  });
+
+  it("flushes the inbox pull HTTP response before running onInboxPullResponse and drains pending pull observation on close", async () => {
+    const messages = [{ seq: "#1", channel: "/s#0001/c", sender: "@a#0001", content: { text: "fast" } }];
+    const body = JSON.stringify({ messages });
+    const upstream = await startUpstream({ body });
+    upstreamClose = upstream.close;
+
+    const events: string[] = [];
+    const originalEnd = http.ServerResponse.prototype.end;
+    vi.spyOn(http.ServerResponse.prototype, "end").mockImplementation(function (
+      this: http.ServerResponse,
+      ...args: unknown[]
+    ) {
+      const chunk = args[0];
+      if (Buffer.isBuffer(chunk) && chunk.toString("utf8") === body) {
+        events.push("response_ended");
+      }
+      return (originalEnd as (...callArgs: unknown[]) => http.ServerResponse).apply(this, args);
+    });
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
+    const onInboxPullResponse = vi.fn(() => {
+      events.push("observed");
+    });
+    proxy = await startCredentialProxy(broker, { onInboxPullResponse });
+    const reg = broker.mint("agent-pull-order", "l", ["read"], REAL_KEY);
+
+    try {
+      const response = await post(proxy.url, reg.voucher, "/api/community/users/me/inbox/pull");
+      expect(response).toEqual({ status: 200, body });
+      await proxy.close();
+      proxy = undefined;
+      expect(onInboxPullResponse).toHaveBeenCalledTimes(1);
+      expect(events).toEqual(["response_ended", "observed"]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("handles --remind-after 0 on the send hop without disk I/O when idle, and cancels only the sent channel when active", async () => {
+    const sentBody = JSON.stringify({
+      state: "sent",
+      message: { seq: "#7", channel: "/s#0001/c1", sender: "@a", content: { text: "ok" }, time: "" },
+    });
+    const upstream = await startUpstream({ body: sentBody });
+    upstreamClose = upstream.close;
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "proxy-remind-zero-"));
+    const reminderFile = path.join(tmpDir, "reminders.json");
+    const deliver = vi.fn();
+    const scheduler = new MessageReminderScheduler({ deliver, filePath: reminderFile });
+    const onMessageReminderArm = vi.fn((input: { agentId: string; channel: string; sentSeq: number; remindAfterMs: number }) =>
+      scheduler.arm(input));
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
+    proxy = await startCredentialProxy(broker, {
+      hasActiveMessageReminder: (agentId) => scheduler.hasAgentReminder(agentId),
+      onMessageReminderArm,
+    });
+    const reg = broker.mint("agent-rem", "l", ["send", "read"], REAL_KEY);
+    const api = createProxyServerApi({ proxyUrl: proxy.url, voucher: reg.voucher });
+
+    try {
+      // No active reminder: proxy skips reminder handler & persistence and marks cleared.
+      const firstReq = { agentId: "agent-rem", channel: "/s#0001/c1", content: { text: "ok" } };
+      markSendClearReminder(firstReq);
+      const firstRes = await api.send(firstReq);
+      expect(wasReminderClearedByProxy(firstRes)).toBe(true);
+      expect(upstream.seen[0]?.remindAfter).toBeUndefined();
+      expect(onMessageReminderArm).not.toHaveBeenCalled();
+      expect(fs.existsSync(reminderFile)).toBe(false);
+
+      // Active reminders on two channels: send with --remind-after 0 cancels only /s#0001/c1 and persists.
+      scheduler.arm({ agentId: "agent-rem", channel: "/s#0001/c1", sentSeq: 5, remindAfterMs: 60_000 });
+      scheduler.arm({ agentId: "agent-rem", channel: "/s#0001/c2", sentSeq: 6, remindAfterMs: 60_000 });
+      const secondReq = { agentId: "agent-rem", channel: "/s#0001/c1", content: { text: "ok" } };
+      markSendClearReminder(secondReq);
+      const secondRes = await api.send(secondReq);
+      expect(wasReminderClearedByProxy(secondRes)).toBe(true);
+      expect(upstream.seen[1]?.remindAfter).toBeUndefined();
+      expect(onMessageReminderArm).toHaveBeenCalledTimes(1);
+      expect(onMessageReminderArm).toHaveBeenCalledWith({
+        agentId: "agent-rem",
+        channel: "/s#0001/c1",
+        sentSeq: 7,
+        remindAfterMs: 0,
+      });
+      const persisted = JSON.parse(fs.readFileSync(reminderFile, "utf8")) as Array<{ channel: string }>;
+      expect(persisted.map((item) => item.channel)).toEqual(["/s#0001/c2"]);
+    } finally {
+      scheduler.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

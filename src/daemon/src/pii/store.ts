@@ -124,6 +124,23 @@ export class PiiStore {
     return this.filterPipelineWithResult(pipeline, text);
   }
 
+  async filterBatchWithResult(botId: string, texts: readonly string[]): Promise<{ texts: string[]; triggeredFilters: { id: string; name: string }[] }> {
+    const pipeline = this.read(botId);
+    const plugins = this.compiledPlugins(pipeline);
+    const evaluations = await this.runner.evaluateBatchWithResult(plugins, texts);
+    const triggeredById = new Map<string, { id: string; name: string }>();
+    const filteredTexts: string[] = [];
+    for (const evaluation of evaluations) {
+      filteredTexts.push(evaluation.text);
+      for (const trigger of evaluation.triggers) {
+        if (!trigger.triggered || triggeredById.has(trigger.pluginId)) continue;
+        const plugin = pipeline.plugins.find((candidate) => candidate.id === trigger.pluginId)!;
+        triggeredById.set(plugin.id, { id: plugin.id, name: plugin.name });
+      }
+    }
+    return { texts: filteredTexts, triggeredFilters: [...triggeredById.values()] };
+  }
+
   private async filterPipelineWithResult(pipeline: Pipeline, text: string) {
     const result = await this.runWithResult(pipeline, text);
     return { text: result.text, triggeredFilters: result.triggers.filter(trigger => trigger.triggered).map(trigger => {
@@ -136,7 +153,7 @@ export class PiiStore {
     return this.runWithResult(pipeline, text).then(result => result.text);
   }
 
-  private runWithResult(pipeline: Pipeline, text: string) {
+  private compiledPlugins(pipeline: Pipeline): readonly { id: string; code: string }[] {
     let plugins = this.compiled.get(pipeline);
     if (!plugins) {
       plugins = pipeline.plugins.filter((plugin) => plugin.enabled).map((plugin) => {
@@ -145,6 +162,10 @@ export class PiiStore {
       });
       this.compiled.set(pipeline, plugins);
     }
-    return this.runner.evaluateWithResult(plugins, text);
+    return plugins;
+  }
+
+  private runWithResult(pipeline: Pipeline, text: string) {
+    return this.runner.evaluateWithResult(this.compiledPlugins(pipeline), text);
   }
 }

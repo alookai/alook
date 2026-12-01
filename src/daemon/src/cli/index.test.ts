@@ -32,6 +32,7 @@ vi.mock("./daemonRefresh.js", async (importOriginal) => ({
   daemonRefreshFromIpc: mockDaemonRefreshFromIpc,
 }));
 import { main, setApiForTesting, setLocalPageCoverCapturerForTesting, decodeTextEscapes, type CliInputStream } from "./index";
+import { createProxyServerApi, LOCAL_REMIND_AFTER_HEADER, LOCAL_REMINDER_CLEARED_HEADER } from "./proxyServerApi";
 import type { ServerApi } from "../server/contract";
 import { MAX_ICON_SOURCE_FILE_SIZE_BYTES } from "@alook/shared/constants/community";
 import { MESSAGE_SEND_STDIN_POLICY } from "../drivers/systemPrompt";
@@ -356,6 +357,36 @@ describe("message send --remind-after", () => {
       sentSeq: 7,
       remindAfterMs: 0,
     });
+    expect(parseEnvelope(cap.lines())).toEqual({
+      success: {
+        sent: "/s#0042/general/#3#7",
+        reminder: { armed: false, reason: "disabled" },
+      },
+    });
+  });
+
+  it("skips the extra local reminder HTTP call when proxyServerApi reports the send hop already cleared it", async () => {
+    const seenHeaders: Array<Record<string, string>> = [];
+    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+      seenHeaders.push((init?.headers as Record<string, string>) ?? {});
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ [LOCAL_REMINDER_CLEARED_HEADER]: "1" }),
+        text: async () => JSON.stringify(ok),
+      } as unknown as Response;
+    });
+    setApiForTesting(createProxyServerApi({
+      proxyUrl: "http://proxy.test",
+      voucher: "vch_test",
+      fetchImpl: fetchImpl as typeof fetch,
+    }));
+    await mainWithStdin([
+      "message", "send", "--target", "/alias#0042/input", "--stdin", "--remind-after", "0",
+    ]);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(seenHeaders[0]?.[LOCAL_REMIND_AFTER_HEADER]).toBe("0");
+    expect(mockArmMessageReminder).not.toHaveBeenCalled();
     expect(parseEnvelope(cap.lines())).toEqual({
       success: {
         sent: "/s#0042/general/#3#7",

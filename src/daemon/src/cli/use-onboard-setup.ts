@@ -1,6 +1,6 @@
 import { readFile, stat } from "node:fs/promises"
 import type { Command } from "commander"
-import { AutomationSetupInputSchema, AutomationSetupResultSchema, MAX_MESSAGE_CONTENT_LENGTH } from "@alook/shared"
+import { MAX_MESSAGE_CONTENT_LENGTH } from "@alook/shared/constants/community"
 
 type AutomationRequest = (path: string, body?: unknown, timeoutMs?: number) => Promise<{ result: Record<string, unknown>; origin: string }>
 type SetupOptions = { server: string; description?: string; bot: string[]; taskFile: string }
@@ -17,6 +17,7 @@ export function registerOnboardSetup(use: Command, request: AutomationRequest, o
       const bytes = await readFile(options.taskFile)
       if (bytes.length > (MAX_MESSAGE_CONTENT_LENGTH - 512) * 4) throw new Error("Task file is too large")
       const firstTask = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes).trim()
+      const { AutomationSetupInputSchema, AutomationSetupResultSchema } = await import("@alook/shared")
       const input = AutomationSetupInputSchema.parse({ server: { name: options.server, ...(options.description ? { description: options.description } : {}) }, bots: options.bot, firstTask })
       try {
         const { result } = await request("/api/community/automation/onboard-setup", input)
