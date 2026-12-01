@@ -48,10 +48,10 @@ export const ShareCard = memo(function ShareCard({
       data-share-card-source={mode === "prepare" ? "" : undefined}
       data-share-session-state={mode === "ready" ? "ready" : undefined}
       data-share-sticker=""
-      className="relative isolate mx-auto w-full max-w-160 rounded-2xl bg-transparent p-3"
+      className="relative isolate mx-auto w-full min-w-0 max-w-160 overflow-hidden rounded-2xl bg-transparent p-2.5 sm:p-3"
     >
       {mode === "ready" && <ShareStickerFrame targetRef={internalRef} />}
-      <div className="relative z-10 flex flex-col p-5 sm:p-6">
+      <div className="relative z-10 flex min-w-0 flex-col p-4 sm:p-6">
         <ShareImagePreparationContext value={mode === "prepare"}>
           <ShareImageResolvedAssetsContext value={mode === "ready" ? resolvedAssets : null}>
             {messages.map((msg) => {
@@ -85,7 +85,7 @@ export const ShareCard = memo(function ShareCard({
                       )}
                     </div>
                   )}
-                  <div className="flex gap-3">
+                  <div className="flex min-w-0 gap-2.5 sm:gap-3">
                     {msg.grouped
                       ? <div className="w-10 shrink-0" aria-hidden />
                       : (
@@ -111,7 +111,7 @@ export const ShareCard = memo(function ShareCard({
                       {visibleContent && (
                         <div
                           data-share-body-id={msg.id}
-                          className="max-h-164 overflow-hidden [&_mark[data-hl]]:rounded-xs [&_mark[data-hl]]:bg-warning/40 [&_mark[data-hl]]:px-0.5 [&_mark[data-hl]]:text-inherit [&_mark[data-hl]]:[box-decoration-break:clone] [&_mark[data-hl]]:[-webkit-box-decoration-break:clone]"
+                          className="max-h-164 min-w-0 overflow-hidden wrap-anywhere [&_code]:wrap-anywhere [&_mark[data-hl]]:rounded-xs [&_mark[data-hl]]:bg-warning/40 [&_mark[data-hl]]:px-0.5 [&_mark[data-hl]]:text-inherit [&_mark[data-hl]]:[box-decoration-break:clone] [&_mark[data-hl]]:[-webkit-box-decoration-break:clone] [&_pre]:overflow-x-hidden [&_pre]:whitespace-pre-wrap [&_pre]:wrap-break-word"
                         >
                           <MessageBody
                             text={visibleContent}

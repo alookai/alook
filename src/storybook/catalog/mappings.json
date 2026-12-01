@@ -3299,10 +3299,10 @@
     "examples": [
       {
         "story": "web-pages-public-pages--community-demo",
-        "region": "InboxPopover tab host and swipeable cards in the responsive shell"
+        "region": "InboxPopover tab host in the responsive shell"
       }
     ],
-    "reason": "Touch swipe tab switching and card left-swipe action wrappers composed directly inside InboxPopover."
+    "reason": "Touch swipe tab switching host composed directly inside InboxPopover."
   },
   "src/web/src/components/community/shell/inbox-unread-messages.tsx": {
     "kind": "environment",

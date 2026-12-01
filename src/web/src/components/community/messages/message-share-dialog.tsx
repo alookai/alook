@@ -262,21 +262,22 @@ export function MessageShareDialog({ m, open, onClose }: {
 
   return (
     <Dialog open={visible} onOpenChange={(o) => !o && close()} onOpenChangeComplete={(next) => { if (!next) onClose() }}>
-      <DialogContent className="w-180 max-w-[calc(var(--app-safe-width)-2rem)] gap-0 p-0 sm:max-w-[calc(var(--app-safe-width)-2rem)]">
-        <DialogHeader className="px-5 pt-5 pb-3">
+      <DialogContent className="flex w-180 min-w-0 max-w-[calc(var(--app-safe-width)-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[calc(var(--app-safe-width)-2rem)]">
+        <DialogHeader className="shrink-0 px-5 pt-5 pb-3">
           <DialogTitle>{snapshot.messages.length > 1 ? `Share ${snapshot.messages.length} messages` : "Share message"}</DialogTitle>
         </DialogHeader>
 
         <ScrollArea
-          orientation="both"
-          className="bg-muted/40"
-          viewportClassName="max-h-[60vh]"
-          contentClassName="px-4 py-5 sm:px-6 sm:py-6"
+          orientation="vertical"
+          className="flex min-h-0 min-w-0 flex-auto flex-col overflow-hidden bg-muted/40"
+          viewportClassName="min-h-0 flex-1"
+          contentClassName="min-w-0 px-3 py-4 sm:px-6 sm:py-6"
         >
           {session.status === "ready" ? (
             <div
               ref={previewRef}
               onMouseUp={onPreviewMouseUp}
+              className="min-w-0"
             >
               <ShareCard
                 messages={snapshot.messages}
@@ -308,7 +309,7 @@ export function MessageShareDialog({ m, open, onClose }: {
           {open && session.status !== "ready" && (
             <div
               aria-hidden
-              className="pointer-events-none fixed top-0 left-[-10000px] w-[calc(var(--app-safe-width)-5rem)] max-w-160 opacity-0"
+              className="pointer-events-none fixed top-0 left-[-10000px] w-[calc(var(--app-safe-width)-4rem)] max-w-160 opacity-0"
             >
               <ShareCard
                 messages={snapshot.messages}
@@ -320,7 +321,7 @@ export function MessageShareDialog({ m, open, onClose }: {
           )}
         </ScrollArea>
 
-        <div className="flex items-center justify-between gap-2 px-5 pt-3 pb-5">
+        <div className="flex shrink-0 items-center justify-between gap-2 px-5 pt-3 pb-5">
           <div>
             {highlighted && (
               <Button variant="ghost" size="sm" onClick={resetHighlights} disabled={busy !== null}>

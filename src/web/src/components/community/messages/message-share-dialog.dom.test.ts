@@ -83,7 +83,8 @@ vi.mock("@/components/ui/dialog", () => {
       componentMocks.dialogProps(props)
       return children
     },
-    DialogContent: Passthrough,
+    DialogContent: ({ children, className }: { children?: React.ReactNode; className?: string }) =>
+      React.createElement("div", { "data-mock-dialog-content": "", className }, children),
     DialogHeader: Passthrough,
     DialogTitle: Passthrough,
   }
@@ -488,6 +489,19 @@ describe("MessageShareDialog message projection", () => {
     const card = renderer.container.querySelector("[data-share-card]")!
 
     expect(card.querySelectorAll('[data-testid^="message-share-"]')).toHaveLength(0)
+  })
+
+  it("keeps mobile share dialog flex-constrained with vertical scroll and wrappable inline code", async () => {
+    const renderer = await renderReady(message({
+      content: "Check `DAILY_TOKEN_USAGE_MAX_BREAKDOWNS` on narrow phones.",
+    }))
+    const dialog = renderer.container.querySelector("[data-mock-dialog-content]")!
+    const body = renderer.container.querySelector("[data-share-body-id]")!
+    expect(dialog.className).toContain("flex-col")
+    expect(dialog.className).toContain("overflow-hidden")
+    expect(dialog.className).toContain("min-w-0")
+    expect(body.className).toContain("[&_code]:wrap-anywhere")
+    expect(body.className).toContain("wrap-anywhere")
   })
 })
 

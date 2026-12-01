@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/reac
 import { communityKeys } from "@/lib/query-keys"
 import { Dialog } from "@/components/ui/dialog"
 import { ReactionDetailsDialog } from "@/components/community/messages/message-reactions"
+import { MessageShareDialog } from "@/components/community/messages/message-share-dialog"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
@@ -25,7 +26,7 @@ import { ConversationResolutionErrorFrame } from "@/components/community/channel
 import { MessageListSkeleton } from "@/components/community/messages/message-list-view"
 import { Button } from "@/components/ui/button"
 import { messageNotification } from "@/components/ui/toast"
-import { applyMessageReaction, type Msg } from "@/lib/community/models/message"
+import { applyMessageReaction, type Msg, type RenderMsg } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
 import { Inbox } from "@/components/icons/lucide";
 import { BotFormFields } from "@/components/community/bots/bot-form-fields"
@@ -191,6 +192,68 @@ function ReactionDetailsLauncher() {
   )
 }
 
+const SHARE_LONG_MESSAGES: RenderMsg[] = [
+  {
+    id: "share-demo-1",
+    type: "chat",
+    authorId: "demo-alli",
+    grouped: false,
+    content: [
+      "Re-verified dialog scroll containment and mobile horizontal overflow across all viewports.",
+      "",
+      "- **Dialog scroll containment**: outer `[data-slot=\"dialog-content\"]` uses `overflow-hidden` so Technostalgia's `::before/::after` sticker border stays locked on tall lists.",
+      "- **Long inline code wrap**: `https://alook.ai/c/Studio#1042/design-review?share=long_unbroken_token_for_mobile_wrap_regression_check_20261201` stays cleanly inside the card.",
+    ].join("\n"),
+    createdAt: "2026-10-21T14:15:00.000Z",
+  },
+  {
+    id: "share-demo-2",
+    type: "chat",
+    authorId: "demo-gus",
+    grouped: false,
+    content: "Great — ship once CI passes and send the mobile screenshots here.",
+    createdAt: "2026-10-21T14:17:00.000Z",
+  },
+]
+
+const SHARE_IMAGE_MESSAGE: RenderMsg = {
+  id: "share-demo-img",
+  type: "chat",
+  authorId: "demo-gus",
+  grouped: false,
+  content: "Portrait screenshot without explicit width/height metadata:",
+  createdAt: "2026-10-21T14:20:00.000Z",
+  attachments: [
+    {
+      id: "att-share-portrait",
+      kind: "image",
+      name: "mobile-screenshot.png",
+      url: "/icon-512.png",
+      contentType: "image/png",
+      sizeBytes: 184320,
+    },
+  ],
+}
+
+function ShareImageLauncher() {
+  const [mode, setMode] = useState<"long" | "image" | null>(null)
+  return (
+    <>
+      <Button variant="outline" onClick={() => setMode("long")}>Share 2 messages</Button>
+      <Button variant="outline" onClick={() => setMode("image")}>Share image message</Button>
+      {mode ? (
+        <Fixtures accountId="demo-gus">
+          <MessageShareDialog
+            m={mode === "long" ? SHARE_LONG_MESSAGES : SHARE_IMAGE_MESSAGE}
+            open
+            onClose={() => setMode(null)}
+          />
+        </Fixtures>
+      ) : null}
+    </>
+  )
+}
+
 export function AppComponents() {
   const [server, setServer] = useState(DEMO_SERVERS[0]?.id ?? "")
   const [channel, setChannel] = useState("demo-general")
@@ -249,7 +312,7 @@ export function AppComponents() {
             </ConversationFooterSlotProvider>
           </div>
         </Specimen>
-        <Specimen label="UserBar and Inbox" note="Open the inbox · swipe left on a card or swipe across tabs on mobile" className={s.specUser}>
+        <Specimen label="UserBar and Inbox" note="Open the inbox · swipe across tabs on mobile" className={s.specUser}>
           <div className={s.userHost}>
             {inboxOpen ? (
               <div className={s.inboxHost}>
@@ -337,6 +400,7 @@ export function AppComponents() {
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
               <Button variant="outline" onClick={() => setChannelOpen(true)}>Open Create channel</Button>
               <ReactionDetailsLauncher />
+              <ShareImageLauncher />
             </div>
             {channelOpen ? <CreateChannelDialog category="Product" onClose={() => setChannelOpen(false)} onCreate={() => {}} /> : null}
           </div>
