@@ -11,7 +11,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 import { isAbortError } from "@/lib/errors"
 import type React from "react"
-import { Users, MessagesSquare, ChevronLeft, Check, LoaderCircle, X, AtSign, UserMinus, Ban, UserPlus, Search } from "@/components/icons/lucide";
+import { Users, MessagesSquare, ChevronLeft, Check, LoaderCircle, X, AtSign, UserMinus, Ban, UserPlus, Search, MoreVertical } from "@/components/icons/lucide";
 import { toastApiError } from "@/lib/api/client"
 
 import { Button } from "@/components/ui/button"
@@ -20,6 +20,8 @@ import { FieldError } from "@/components/ui/field"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsList, TabsTrigger, TabsCount, TabsContent } from "@/components/ui/tabs"
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, isKeyboardContextMenu } from "@/components/ui/context-menu"
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Avatar } from "../avatar"
 import { EmptyState } from "../empty-state"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
@@ -50,18 +52,20 @@ const FriendRow = memo(function FriendRow({
   friend,
   onDm,
   onSelectContextFriend,
+  onRequestRemove,
+  onBlock,
 }: {
   friend: Friend
   onDm?: (userId: string) => void
   onSelectContextFriend: (friend: Friend | null) => void
+  onRequestRemove: (friend: Friend) => void
+  onBlock?: (id: string) => void
 }) {
   const isSelfBot = isSelfBotFriendship(friend.id)
   const offline = isPresenceOffline(friend.status)
   const selectTarget = () => onSelectContextFriend(isSelfBot ? null : friend)
   return (
-    <button
-      type="button"
-      onClick={() => { if (friend.userId) onDm?.(friend.userId) }}
+    <div
       onPointerDownCapture={(event) => {
         if (event.button === 2 || (event.button === 0 && event.ctrlKey)) selectTarget()
       }}
@@ -69,24 +73,67 @@ const FriendRow = memo(function FriendRow({
       onKeyDownCapture={(event) => {
         if (isKeyboardContextMenu(event.nativeEvent)) selectTarget()
       }}
-      className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left transition-[background-color,transform] duration-150 hover:bg-accent active:scale-[0.99] motion-reduce:transition-none"
+      className="flex w-full items-center gap-2 rounded-md px-2 py-2 transition-colors duration-150 hover:bg-accent motion-reduce:transition-none"
     >
-      <Avatar label={friend.avatar} seed={friend.userId} size={32} presence={friend.status} dim={offline} />
-      <div className="min-w-0 flex-1">
-        <div className={`truncate text-sm font-medium ${offline ? "text-muted-foreground" : ""}`}>
-          {friend.name}
-          {friend.discriminator && (
-            <span className="ml-1 text-xs font-normal tracking-wide text-muted-foreground">
-              #{friend.discriminator}
-            </span>
+      <button
+        type="button"
+        onClick={() => { if (friend.userId) onDm?.(friend.userId) }}
+        className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0"
+      >
+        <Avatar label={friend.avatar} seed={friend.userId} size={32} presence={friend.status} dim={offline} />
+        <div className="min-w-0 flex-1">
+          <div className={`truncate text-sm font-medium ${offline ? "text-muted-foreground" : ""}`}>
+            {friend.name}
+            {friend.discriminator && (
+              <span className="ml-1 text-xs font-normal tracking-wide text-muted-foreground">
+                #{friend.discriminator}
+              </span>
+            )}
+          </div>
+          {hasStatus(friend.statusEmoji, friend.statusText) && (
+            <div className="truncate text-xs text-muted-foreground">{friend.statusEmoji} {friend.statusText}</div>
           )}
         </div>
-        {hasStatus(friend.statusEmoji, friend.statusText) && (
-          <div className="truncate text-xs text-muted-foreground">{friend.statusEmoji} {friend.statusText}</div>
-        )}
-      </div>
-      <span className="grid size-8 place-items-center rounded-full bg-secondary text-muted-foreground"><MessagesSquare className="size-4" /></span>
-    </button>
+        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground"><MessagesSquare className="size-4" /></span>
+      </button>
+      {!isSelfBot && (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={`More actions for ${friend.name}`}
+                data-testid={tid.friendActionsMenu(friend.id)}
+                onClick={(event) => event.stopPropagation()}
+                className="size-11 shrink-0 rounded-full text-muted-foreground hover:text-foreground sm:size-8"
+              >
+                <MoreVertical className="size-4" />
+              </Button>
+            }
+          />
+          <DropdownMenuContent
+            align="end"
+            className="w-44"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <DropdownMenuItem
+              data-testid={tid.friendRemoveMenuItem(friend.id)}
+              onClick={() => onRequestRemove(friend)}
+            >
+              <UserMinus className="size-4" /> Remove friend
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              variant="destructive"
+              onClick={() => onBlock?.(friend.userId ?? friend.id)}
+            >
+              <Ban className="size-4" /> Block
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </div>
   )
 })
 
@@ -159,7 +206,7 @@ export function FriendsPage({
   onUnblock?: (id: string) => void
   /** Resolves false when the request failed, so the field can say so inline. */
   onSendRequest?: (target: { userId: string; username: string }) => void | Promise<boolean | void>
-  onRemoveFriend?: (id: string) => void
+  onRemoveFriend?: (id: string) => void | Promise<unknown>
   onBlock?: (id: string) => void
   onDm?: (userId: string) => void
 }) {
@@ -184,6 +231,30 @@ export function FriendsPage({
     contextFriendRef.current = friend
     setContextFriend((current) => (current === friend ? current : friend))
   }, [])
+  const [pendingRemove, setPendingRemove] = useState<Friend | null>(null)
+  const [removing, setRemoving] = useState(false)
+  const removingRef = useRef(false)
+  const activeRemoveTarget = pendingRemove && (removing || friends.some((f) => f.id === pendingRemove.id))
+    ? pendingRemove
+    : null
+  const handleRequestRemove = useCallback((friend: Friend) => {
+    if (isSelfBotFriendship(friend.id) || removingRef.current) return
+    setPendingRemove(friend)
+  }, [])
+  const confirmRemove = async () => {
+    if (!activeRemoveTarget || removingRef.current) return
+    removingRef.current = true
+    setRemoving(true)
+    try {
+      await onRemoveFriend?.(activeRemoveTarget.id)
+      setPendingRemove(null)
+    } catch {
+      // Caller surfaces the API error; keep the dialog interactive for retry/cancel.
+    } finally {
+      removingRef.current = false
+      setRemoving(false)
+    }
+  }
 
   const [addValue, setAddValue] = useAtom(useCreateAtom(""))
 
@@ -401,6 +472,8 @@ export function FriendsPage({
                           friend={f}
                           onDm={onDm}
                           onSelectContextFriend={handleSelectContextFriend}
+                          onRequestRemove={handleRequestRemove}
+                          onBlock={onBlock}
                         />
                       </div>
                     )
@@ -408,7 +481,7 @@ export function FriendsPage({
                 </ContextMenuTrigger>
                 {contextFriend && !isSelfBotFriendship(contextFriend.id) && (
                   <ContextMenuContent className="w-44">
-                    <ContextMenuItem onClick={() => onRemoveFriend?.(contextFriend.id)}><UserMinus className="size-4" /> Remove friend</ContextMenuItem>
+                    <ContextMenuItem onClick={() => handleRequestRemove(contextFriend)}><UserMinus className="size-4" /> Remove friend</ContextMenuItem>
                     <ContextMenuSeparator />
                     <ContextMenuItem onClick={() => onBlock?.(contextFriend.userId ?? contextFriend.id)} className="text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive"><Ban className="size-4" /> Block</ContextMenuItem>
                   </ContextMenuContent>
@@ -596,6 +669,38 @@ export function FriendsPage({
         </TabsContent>
         </div>
       </ScrollArea>
+      <AlertDialog
+        open={activeRemoveTarget !== null}
+        onOpenChange={(next) => {
+          if (!next && !removingRef.current) setPendingRemove(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="wrap-break-word">
+              Remove {activeRemoveTarget?.name} from friends?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              You won&apos;t be able to DM each other unless you share a server or add each other again. Past messages will remain.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="min-h-11 sm:min-h-0" disabled={removing}>
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              data-testid={tid.friendRemoveConfirm}
+              disabled={removing}
+              onClick={() => void confirmRemove()}
+              className="min-h-11 sm:min-h-0"
+            >
+              {removing && <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />}
+              {removing ? "Removing…" : "Remove friend"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Tabs>
   )
 }

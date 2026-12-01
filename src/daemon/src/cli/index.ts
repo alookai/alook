@@ -866,6 +866,14 @@ async function cmdFriendList(opts: Record<string, unknown>): Promise<unknown> {
   return await api.listFriends({ agentId: agent });
 }
 
+async function cmdFriendRemove(opts: Record<string, unknown>): Promise<unknown> {
+  const api = getApi();
+  const agent = agentId(opts);
+  const username = opts.username as string;
+  if (!username) throw new CliError("friend remove: --username <name#0042> is required");
+  return await api.friendRemove({ agentId: agent, username });
+}
+
 async function cmdCommit(opts: Record<string, unknown>, stdin: CliInputStream): Promise<unknown> {
   const log = await readLiteralInput({
     command: "commit",
@@ -1276,6 +1284,19 @@ function buildProgram(stdin: CliInputStream): Command {
       const localOpts = this.opts();
       const globalOpts = program.opts();
       const result = await cmdFriendList({ ...globalOpts, ...localOpts });
+      printEnvelope({ success: result });
+    });
+
+  friend
+    .command("remove")
+    .description("remove an accepted external friend or cancel your outgoing friend request by handle")
+    .option("--username <name#0042>", "the target's global handle, e.g. Alice#0042")
+    .exitOverride()
+    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
+    .action(async function (this: Command) {
+      const localOpts = this.opts();
+      const globalOpts = program.opts();
+      const result = await cmdFriendRemove({ ...globalOpts, ...localOpts });
       printEnvelope({ success: result });
     });
 

@@ -682,6 +682,13 @@ export type FriendRequestResult =
   | { friendshipId: string; status: "pending"; hint: string }
   | { friendshipId: string; status: "accepted"; hint: null };
 
+export interface FriendRemoveResult {
+  removed: true;
+  friendshipId: string;
+  username: string;
+  previousStatus: "accepted" | "pending";
+}
+
 /**
  * One friend/pending entry as surfaced to the agent CLI (`friend list`).
  * `handle` is derived at projection time (`${name}#${discriminator}`) — there
@@ -808,6 +815,13 @@ export interface ServerApi {
    * blocked / not-found / bad-handle) with `.code` set.
    */
   friendRequest(req: { agentId: AgentId; username: string }): Promise<FriendRequestResult>;
+
+  /**
+   * Remove an accepted external friend or cancel the bot's own outgoing pending
+   * request by `username` (`name#0042`). Refuses self, owner, and same-owner
+   * sibling bots with 4xx.
+   */
+  friendRemove(req: { agentId: AgentId; username: string }): Promise<FriendRemoveResult>;
 
   /** The bot's friends + pending, in three buckets. Never carries `isBot`. */
   listFriends(req: { agentId: AgentId }): Promise<{

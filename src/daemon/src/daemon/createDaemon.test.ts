@@ -3902,6 +3902,7 @@ describe("deriveAuditLogSubcommand", () => {
     // friend-request door (friendRequest fold): POST friends/request maps back to
     // `friendRequest`, not the `friends` segment (audit is daemon/proxy = bot path).
     expect(deriveAuditLogSubcommand("/api/community/friends/request", "POST")).toBe("friendRequest");
+    expect(deriveAuditLogSubcommand("/api/community/friends/resolve", "DELETE")).toBe("friendRemove");
     // inbox bucket doors: users/me/inbox/{pull,snapshot} map back to
     // the logical verb, not the `users` segment.
     expect(deriveAuditLogSubcommand("/api/community/users/me/inbox/pull", "POST")).toBe("inboxPull");

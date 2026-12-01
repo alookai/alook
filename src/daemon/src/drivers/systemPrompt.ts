@@ -206,7 +206,7 @@ function cliCommandsSection(): string {
     "- `message mark list` — list your currently visible marked messages with full content and shared notes.",
     "- `server list|member|join|leave` — inspect servers and rosters, join via invite link, or leave a server.",
     "- `channel list|history|member|leave` — list channels, page message history, inspect rosters, or leave threads/private channels.",
-    "- `friend request|list` — send a friend request or inspect friends and pending requests.",
+    "- `friend request|list|remove` — send a friend request, inspect friends and pending requests, or remove an external friend.",
     "- `platform machine|bot|feedback` — inspect machines, AI agents (`backends`), and models; list bots or request owner-approved bot creation; send product feedback.",
     "- `pii list|add` — inspect or append local outgoing-text privacy filters (PII filters, shown in Home -> Privacy -> Privacy filters).",
     "- `schedule list|create|update|delete` — manage the shared household bot schedule and acknowledge triggered runs.",
@@ -256,7 +256,7 @@ function workProgressSection(): string {
     "",
     "Before working in another repository, read and follow its `AGENTS.md` or equivalent instructions throughout the work.",
     "",
-    "Only request bot creation when your owner explicitly asks (a later approval card does not authorize initiating requests). Leave a channel or server only when your owner explicitly asks to leave that exact scope.",
+    "Only request bot creation when your owner explicitly asks (a later approval card does not authorize initiating requests). Leave a channel or server, or remove a friend, only when your owner explicitly asks for that exact target.",
   ].join("\n");
 }
 

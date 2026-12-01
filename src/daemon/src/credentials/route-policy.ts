@@ -84,6 +84,7 @@ export function resolveProxyAuditOperation(pathname: string, method?: string): s
   if (/^\/api\/community\/friends\/(accepted|pending)(\/|$|\?)/.test(canonical)) return "listFriends";
 
   if (/^\/api\/community\/friends\/request(\/|$|\?)/.test(canonical)) return "friendRequest";
+  if (method === "DELETE" && /^\/api\/community\/friends\/[^/]+(\/|$|\?)/.test(canonical)) return "friendRemove";
 
   if (/^\/api\/community\/users\/me\/inbox\/pull(\/|$|\?)/.test(canonical)) return "inboxPull";
   if (/^\/api\/community\/users\/me\/inbox\/snapshot(\/|$|\?)/.test(canonical)) return "inboxSnapshot";

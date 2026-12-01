@@ -783,6 +783,35 @@ describe("createProxyServerApi — friendRequest / listFriends", () => {
       /upstream returned 500 with non-JSON body during listFriends/,
     );
   });
+
+  it("friendRemove DELETEs /api/community/friends/resolve?username=... with voucher bearer and decodes the envelope", async () => {
+    const seen: Array<{ url: string; method?: string; auth?: string }> = [];
+    const fetchImpl: FetchLike = vi.fn(async (url, init) => {
+      const headers = new Headers(init?.headers);
+      seen.push({ url: String(url), method: init?.method, auth: headers.get("authorization") ?? undefined });
+      return jsonBody(JSON.stringify({
+        removed: true,
+        friendshipId: "fr_ext_1",
+        username: "Alice#0042",
+        previousStatus: "accepted",
+      }));
+    });
+    const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
+    const res = await api.friendRemove({ agentId: "a1" as never, username: "Alice#0042" });
+    expect(res).toEqual({
+      removed: true,
+      friendshipId: "fr_ext_1",
+      username: "Alice#0042",
+      previousStatus: "accepted",
+    });
+    expect(seen).toEqual([
+      {
+        url: "http://proxy.test/api/community/friends/resolve?username=Alice%230042",
+        method: "DELETE",
+        auth: `Bearer ${cfg.voucher}`,
+      },
+    ]);
+  });
 });
 
 it("sends cover bytes unchanged through the credential proxy with attach capability", async () => {

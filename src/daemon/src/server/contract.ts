@@ -59,6 +59,7 @@ export type {
   MemberStatus,
   ServerApi,
   FriendRequestResult,
+  FriendRemoveResult,
   FriendCard,
   UnreadNotice,
   HostCommand,
