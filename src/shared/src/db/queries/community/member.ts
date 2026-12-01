@@ -1,4 +1,4 @@
-import { eq, and, ne, inArray, count, asc, or, gt, isNull, notExists, sql } from "drizzle-orm";
+import { eq, and, ne, inArray, count, asc, or, gt, gte, isNull, notExists, sql } from "drizzle-orm";
 import {
   communityChannel,
   communityChannelMember,
@@ -273,6 +273,7 @@ export async function listMembersPaginated(
 
   if (opts.cursor) {
     conditions.push(
+      gte(communityServerMember.joinedAt, opts.cursor.joinedAt) as ReturnType<typeof eq>,
       or(
         gt(communityServerMember.joinedAt, opts.cursor.joinedAt),
         and(
