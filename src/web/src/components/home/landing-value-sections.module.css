@@ -5,8 +5,6 @@
   background: var(--landing-section-bg, var(--landing-surface));
   color: var(--landing-text);
   scroll-margin-top: 72px;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 1800px;
 }
 
 .row {

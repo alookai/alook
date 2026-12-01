@@ -9,8 +9,6 @@
     var(--gallery-surface);
   color: var(--gallery-ink);
   scroll-margin-top: 72px;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 840px;
 }
 .dark {
   --gallery-ink: var(--landing-phosphor);
