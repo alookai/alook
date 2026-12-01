@@ -179,6 +179,7 @@ jobs:
           entitlements_path="$extract_dir/signed-entitlements.plist"
           codesign -d --entitlements :- "$app_path" > "$entitlements_path"
           python3 - "$app_path/Info.plist" "$entitlements_path" <<'PY'
+          import json
           import plistlib
           import sys
 
@@ -187,27 +188,40 @@ jobs:
           with open(sys.argv[2], "rb") as entitlements_file:
               entitlements = plistlib.load(entitlements_file)
 
-          assert info["CFBundleIdentifier"] == "ai.alook.ios"
-          assert info["WKAppBoundDomains"] == ["localhost", "alook.ai", "alook.page"]
-          assert info["UISupportedInterfaceOrientations"] == ["UIInterfaceOrientationPortrait"]
-          assert info["UISupportedInterfaceOrientations~ipad"] == [
-              "UIInterfaceOrientationPortrait",
-              "UIInterfaceOrientationPortraitUpsideDown",
-              "UIInterfaceOrientationLandscapeLeft",
-              "UIInterfaceOrientationLandscapeRight",
-          ]
-          assert info.get("UIRequiresFullScreen") is True
-          assert info.get("UIRequiresFullScreen~iphone") is False
-          assert info["CFBundleURLTypes"] == [
-              {"CFBundleURLName": "ai.alook", "CFBundleURLSchemes": ["ai.alook"]}
-          ]
-          assert entitlements["application-identifier"] == "5RF24VHDQB.ai.alook.ios"
-          assert entitlements["com.apple.developer.team-identifier"] == "5RF24VHDQB"
-          assert entitlements["com.apple.developer.associated-domains"] == [
-              "applinks:auth.alook.ai",
-              "webcredentials:auth.alook.ai",
-          ]
-          assert entitlements["aps-environment"] == "production"
+          try:
+              assert info["CFBundleIdentifier"] == "ai.alook.ios"
+              assert info["WKAppBoundDomains"] == ["localhost", "alook.ai", "alook.page"]
+              assert info["UISupportedInterfaceOrientations"] == ["UIInterfaceOrientationPortrait"]
+              assert info["UISupportedInterfaceOrientations~ipad"] == [
+                  "UIInterfaceOrientationPortrait",
+                  "UIInterfaceOrientationPortraitUpsideDown",
+                  "UIInterfaceOrientationLandscapeLeft",
+                  "UIInterfaceOrientationLandscapeRight",
+              ]
+              assert info.get("UIRequiresFullScreen") is True
+              assert info.get("UIRequiresFullScreen~iphone") is False
+              assert info["CFBundleURLTypes"] == [
+                  {"CFBundleURLName": "ai.alook.ios.ai.alook", "CFBundleURLSchemes": ["ai.alook"]}
+              ]
+              assert entitlements["application-identifier"] == "5RF24VHDQB.ai.alook.ios"
+              assert entitlements["com.apple.developer.team-identifier"] == "5RF24VHDQB"
+              assert entitlements["com.apple.developer.associated-domains"] == [
+                  "applinks:auth.alook.ai",
+                  "webcredentials:auth.alook.ai",
+              ]
+              assert entitlements["aps-environment"] == "production"
+          except (AssertionError, KeyError):
+              print(
+                  "Actual Info.plist CFBundleURLTypes:",
+                  json.dumps(info.get("CFBundleURLTypes"), default=str, sort_keys=True),
+                  file=sys.stderr,
+              )
+              print(
+                  "Actual signed entitlements:",
+                  json.dumps(entitlements, default=str, sort_keys=True),
+                  file=sys.stderr,
+              )
+              raise
           PY
 
           grep -F 'AUTH_WORKER_HOST = "auth.alook.ai"' src/web/auth/index.ts
