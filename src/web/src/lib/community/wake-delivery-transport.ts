@@ -69,6 +69,7 @@ export async function sendDirectMachineWakes(
 export async function recordDirectWakeAudits(
   db: Database,
   audits: readonly WakeAuditInput[],
+  senderHandleByAuthorId: Map<string, Promise<string | null>> = new Map(),
 ): Promise<void> {
   if (audits.length === 0) return
   let wakeEnv: ReturnType<typeof createWakeWsDoEnv> | undefined
@@ -78,11 +79,12 @@ export async function recordDirectWakeAudits(
   } catch {
     wakeEnv = undefined
   }
+  const auditOptions = { senderHandleByAuthorId }
   let next = 0
   const workers = Array.from({ length: Math.min(AUDIT_CONCURRENCY, audits.length) }, async () => {
     while (next < audits.length) {
       const index = next++
-      await runWakeTriggerAuditSafe(db, wakeEnv, audits[index]!)
+      await runWakeTriggerAuditSafe(db, wakeEnv, audits[index]!, auditOptions)
     }
   })
   await Promise.all(workers)

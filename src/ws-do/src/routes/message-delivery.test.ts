@@ -386,8 +386,8 @@ describe("message delivery route", () => {
     await expect(response.json()).resolves.toEqual({ failedUserIds: ["overlap"] })
   })
 
-  it("delivers the maximum 1,000 distinct targets exactly once", async () => {
-    const userIds = Array.from({ length: 1_000 }, (_, index) => `user-${index}`)
+  it("delivers the maximum 400 distinct targets exactly once and rejects 401 targets", async () => {
+    const userIds = Array.from({ length: 400 }, (_, index) => `user-${index}`)
     doMock.stubFetch.mockImplementation(successfulReceipt)
     const response = await handler.fetch(await deliveryRequest({
       ...batch,
@@ -401,7 +401,21 @@ describe("message delivery route", () => {
 
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toEqual({ failedUserIds: [] })
-    expect(doMock.stubFetch).toHaveBeenCalledTimes(1_000)
+    expect(doMock.stubFetch).toHaveBeenCalledTimes(400)
+
+    doMock.stubFetch.mockClear()
+    const oversizedResponse = await handler.fetch(await deliveryRequest({
+      ...batch,
+      contentUserIds: userIds,
+      unreadPlainUserIds: [],
+      unreadMentionUserIds: [],
+      mentionUserIds: ["user-400"],
+      parentProjection: undefined,
+      parentProjectionUserIds: undefined,
+    }), env as never)
+    expect(oversizedResponse.status).toBe(400)
+    await expect(oversizedResponse.json()).resolves.toMatchObject({ reason: "too-many-targets" })
+    expect(doMock.stubFetch).not.toHaveBeenCalled()
   })
 
   it.each([

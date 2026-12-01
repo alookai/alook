@@ -170,8 +170,17 @@ describe("sendMessageDeliveryBatch", () => {
     expect(bindingFetch).not.toHaveBeenCalled()
   })
 
-  it("chunks 1,000 targets without dropping or duplicating a target", async () => {
+  it("chunks 1,000 targets into 400-user chunks with bounded concurrency without dropping or duplicating a target", async () => {
     const ids = Array.from({ length: 1_000 }, (_, index) => `user-${index}`)
+    let active = 0
+    let maxActive = 0
+    bindingFetch.mockImplementation(async () => {
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      active -= 1
+      return Response.json({ failedUserIds: [] })
+    })
     await sendMessageDeliveryBatch(batch({
       contentUserIds: ids,
       unreadPlainUserIds: [],
@@ -182,13 +191,16 @@ describe("sendMessageDeliveryBatch", () => {
       parentProjectionUserIds: undefined,
     }))
 
-    expect(bindingFetch).toHaveBeenCalledTimes(1)
-    expect(requestBatch(0).contentUserIds).toEqual(ids)
+    expect(bindingFetch).toHaveBeenCalledTimes(3)
+    expect(maxActive).toBeLessThanOrEqual(3)
+    const delivered = bindingFetch.mock.calls.flatMap((_, index) => requestBatch(index).contentUserIds)
+    expect(delivered).toEqual(ids)
+    expect(bindingFetch.mock.calls.map((_, index) => requestBatch(index).contentUserIds.length)).toEqual([400, 400, 200])
   })
 
-  it("splits fewer than 1,000 targets when repeated escaped ids exceed the byte cap", async () => {
+  it("splits fewer than 400 targets when repeated escaped ids exceed the byte cap", async () => {
     const ids = Array.from(
-      { length: 500 },
+      { length: 300 },
       (_, index) => `u${index}-${String.fromCharCode(1).repeat(120)}`,
     )
     const oversized = batch({
@@ -336,13 +348,13 @@ describe("sendMessageDeliveryBatch", () => {
     expect(globalFetch).not.toHaveBeenCalled()
   })
 
-  it("serializes a fitting 1000-recipient batch once without binary-search probes", async () => {
-    const recipients = Array.from({ length: 1000 }, (_, i) => `user_${String(i).padStart(4, "0")}`)
+  it("serializes a fitting 400-recipient batch once without binary-search probes", async () => {
+    const recipients = Array.from({ length: 400 }, (_, i) => `user_${String(i).padStart(4, "0")}`)
     const stringifySpy = vi.spyOn(JSON, "stringify")
     try {
       await sendMessageDeliveryBatch(batch({
         contentUserIds: recipients,
-        unreadPlainUserIds: recipients.slice(1, 500),
+        unreadPlainUserIds: recipients.slice(1, 200),
         unreadMentionUserIds: [],
         mentionUserIds: [],
         joinedParticipantUserIds: undefined,

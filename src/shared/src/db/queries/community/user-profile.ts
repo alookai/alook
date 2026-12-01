@@ -165,8 +165,12 @@ export async function updateProfile(
 
 
 export async function getResourceProfiles(db: Database, userIds: readonly string[]) {
-  const users = await getUsersByIds(db, [...new Set(userIds)])
-  const profileRows = await getProfilesByUserIds(db, users.map(row => row.id))
+  const uniqueIds = [...new Set(userIds)]
+  if (uniqueIds.length === 0) return []
+  const [users, profileRows] = await Promise.all([
+    getUsersByIds(db, uniqueIds),
+    getProfilesByUserIds(db, uniqueIds),
+  ])
   const profiles = new Map(profileRows.map(row => [row.userId, row]))
   return users.map(row => CommunityResourceProfileSchema.parse({
     id: row.id, name: row.name, discriminator: row.discriminator,

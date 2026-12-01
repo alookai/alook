@@ -591,6 +591,103 @@ export async function getDirectChildThreadsByIds(
 // Private-channel membership and visibility.
 // ---------------------------------------------------------------------------
 
+export type ChannelScopeDescriptor = {
+  id: string;
+  type: string;
+  serverId: string | null;
+  categoryId: string | null;
+  parentChannelId: string | null;
+  creatorId: string | null;
+  anchorId: string;
+  anchorCreatorId: string | null;
+  isPrivate: boolean;
+};
+
+/**
+ * Single-query scope metadata for a channel or thread: resolves the target's
+ * type/server/parent/creator together with its privacy anchor's creator and
+ * category privacy flag in one SQL round-trip.
+ */
+export async function getChannelScopeDescriptor(
+  db: Database,
+  channelId: string,
+): Promise<ChannelScopeDescriptor | null> {
+  const anchorChannel = db
+    .select({
+      id: communityChannel.id,
+      creatorId: communityChannel.creatorId,
+      categoryId: communityChannel.categoryId,
+    })
+    .from(communityChannel)
+    .as("scope_anchor");
+  const rows = await db
+    .select({
+      id: communityChannel.id,
+      type: communityChannel.type,
+      serverId: communityChannel.serverId,
+      categoryId: communityChannel.categoryId,
+      parentChannelId: communityChannel.parentChannelId,
+      creatorId: communityChannel.creatorId,
+      anchorId: anchorChannel.id,
+      anchorCreatorId: anchorChannel.creatorId,
+      anchorPrivate: communityCategory.private,
+    })
+    .from(communityChannel)
+    .leftJoin(
+      anchorChannel,
+      sql`${anchorChannel.id} = coalesce(${communityChannel.parentChannelId}, ${communityChannel.id})`,
+    )
+    .leftJoin(communityCategory, eq(communityCategory.id, anchorChannel.categoryId))
+    .where(eq(communityChannel.id, channelId))
+    .limit(1);
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    id: row.id,
+    type: row.type,
+    serverId: row.serverId,
+    categoryId: row.categoryId,
+    parentChannelId: row.parentChannelId,
+    creatorId: row.creatorId,
+    anchorId: row.anchorId ?? row.parentChannelId ?? row.id,
+    anchorCreatorId: row.anchorCreatorId ?? null,
+    isPrivate: (row.anchorPrivate ?? 0) === 1,
+  };
+}
+
+export async function isCategoryPrivate(
+  db: Database,
+  categoryId: string,
+): Promise<boolean> {
+  const rows = await db
+    .select({ private: communityCategory.private })
+    .from(communityCategory)
+    .where(eq(communityCategory.id, categoryId))
+    .limit(1);
+  return (rows[0]?.private ?? 0) === 1;
+}
+
+export async function getChannelAnchorScope(
+  db: Database,
+  anchorId: string,
+): Promise<{ creatorId: string | null; isPrivate: boolean } | null> {
+  const rows = await db
+    .select({
+      creatorId: communityChannel.creatorId,
+      private: communityCategory.private,
+    })
+    .from(communityChannel)
+    .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
+    .where(eq(communityChannel.id, anchorId))
+    .limit(1);
+  const row = rows[0];
+  if (!row) return null;
+  return {
+    creatorId: row.creatorId,
+    isPrivate: (row.private ?? 0) === 1,
+  };
+}
+
 /**
  * A channel is PRIVATE when its (anchor's) category has `private = 1`.
  * Uncategorized channels (`categoryId IS NULL`) and channels in public
@@ -598,22 +695,22 @@ export async function getDirectChildThreadsByIds(
  * inherits its parent's privacy (a thread's own `categoryId` is always NULL).
  */
 export async function isChannelPrivate(db: Database, channelId: string): Promise<boolean> {
-  const target = await db
+  const anchorChannel = db
     .select({
       id: communityChannel.id,
-      parentChannelId: communityChannel.parentChannelId,
+      categoryId: communityChannel.categoryId,
     })
     .from(communityChannel)
-    .where(eq(communityChannel.id, channelId))
-    .limit(1);
-  if (target.length === 0) return false;
-  const anchorId = target[0]!.parentChannelId ?? target[0]!.id;
-
+    .as("privacy_anchor");
   const rows = await db
     .select({ private: communityCategory.private })
     .from(communityChannel)
-    .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
-    .where(eq(communityChannel.id, anchorId))
+    .leftJoin(
+      anchorChannel,
+      sql`${anchorChannel.id} = coalesce(${communityChannel.parentChannelId}, ${communityChannel.id})`,
+    )
+    .leftJoin(communityCategory, eq(communityCategory.id, anchorChannel.categoryId))
+    .where(eq(communityChannel.id, channelId))
     .limit(1);
   return (rows[0]?.private ?? 0) === 1;
 }
@@ -899,42 +996,50 @@ export async function isChannelMember(
  * audience only if they created it or were explicitly added, exactly like a
  * member. Admins have no implicit content access.
  */
+export async function listPrivateAnchorAudienceUserIds(
+  db: Database,
+  anchorId: string,
+  anchorCreatorId: string | null | undefined,
+): Promise<string[]> {
+  const set = new Set<string>(await listChannelMemberUserIds(db, anchorId));
+  if (anchorCreatorId) set.add(anchorCreatorId);
+  return [...set];
+}
+
 export async function getPrivateChannelAudienceUserIds(
   db: Database,
   channelId: string
 ): Promise<string[]> {
-  const target = await db
+  const anchorChannel = db
     .select({
       id: communityChannel.id,
-      serverId: communityChannel.serverId,
       creatorId: communityChannel.creatorId,
-      parentChannelId: communityChannel.parentChannelId,
     })
     .from(communityChannel)
+    .as("audience_anchor");
+  const rows = await db
+    .select({
+      id: communityChannel.id,
+      parentChannelId: communityChannel.parentChannelId,
+      anchorCreatorId: anchorChannel.creatorId,
+    })
+    .from(communityChannel)
+    .leftJoin(
+      anchorChannel,
+      sql`${anchorChannel.id} = coalesce(${communityChannel.parentChannelId}, ${communityChannel.id})`,
+    )
     .where(eq(communityChannel.id, channelId))
     .limit(1);
-  if (target.length === 0) return [];
-
-  const set = new Set<string>();
+  const target = rows[0];
+  if (!target) return [];
 
   // Unified access model — a unit's roster is always its anchor's roster:
   //   - forum / text channel → its OWN explicit members ∪ its OWN creator.
   //   - child thread → climbs `parentChannelId` to the anchor and uses that
   //     forum or channel roster.
   // No derived union and no per-thread roster.
-  const rosterAnchorId = target[0]!.parentChannelId ?? target[0]!.id;
-  const rosterCreatorId =
-    rosterAnchorId === target[0]!.id
-      ? target[0]!.creatorId
-      : (await db
-          .select({ creatorId: communityChannel.creatorId })
-          .from(communityChannel)
-          .where(eq(communityChannel.id, rosterAnchorId))
-          .limit(1))[0]?.creatorId;
-
-  for (const m of await listChannelMemberUserIds(db, rosterAnchorId)) set.add(m);
-  if (rosterCreatorId) set.add(rosterCreatorId);
-  return [...set];
+  const rosterAnchorId = target.parentChannelId ?? target.id;
+  return listPrivateAnchorAudienceUserIds(db, rosterAnchorId, target.anchorCreatorId);
 }
 
 export async function filterChannelVisibleUserIds(

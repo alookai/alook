@@ -10,7 +10,7 @@ import type {
   CommunityMessageCreate,
 } from "./community-ws-events";
 
-export const MESSAGE_DELIVERY_MAX_USERS = 1_000;
+export const MESSAGE_DELIVERY_MAX_USERS = 400;
 export const MESSAGE_DELIVERY_BODY_MAX_BYTES = 837_347;
 export const MESSAGE_DELIVERY_MAX_EVENTS_PER_USER = 5;
 

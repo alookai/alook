@@ -140,6 +140,7 @@ export type NotificationEligibilityState = {
   hasAttention: boolean;
   isUnread: boolean;
   isReadable: boolean;
+  isBot?: boolean;
 };
 
 /** Resolve current policy, attention, and cursor state in one batched snapshot. */
@@ -161,6 +162,7 @@ export async function resolveNotificationEligibilityForUsers(
   const rows = await db
     .select({
       userId: user.id,
+      isBot: user.isBot,
       currentLevel: currentEffectiveLevelSql(user.id, channelSql),
       hasAttention: attention,
       isUnread: sql<boolean>`${communityMessage.seq} > coalesce(${communityReadState.lastReadSeq}, 0)`,
@@ -188,6 +190,7 @@ export async function resolveNotificationEligibilityForUsers(
       hasAttention: Boolean(row.hasAttention),
       isUnread: Boolean(row.isUnread),
       isReadable: Boolean(row.isReadable),
+      ...(row.isBot !== undefined ? { isBot: Boolean(row.isBot) } : {}),
     });
   }
   return result;

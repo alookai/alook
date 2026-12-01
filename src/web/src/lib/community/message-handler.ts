@@ -1,3 +1,4 @@
+import { getCloudflareContext } from "@opennextjs/cloudflare"
 import {
   queries,
   isMentionType,
@@ -343,20 +344,26 @@ export async function createCommunityMessage(params: {
       const mentionedHandles = typeof content === "string" && content.includes("@")
         ? extractChatMentionHandles(content)
         : []
+      const needsPrivacyScope =
+        mentionedHandles.length > 0
+        || mentionType === "everyone"
+        || replyTargets.size > 0
       const [audienceIds, matchedMembers] = await Promise.all([
-        withD1Retry(
-          () => queries.communityChannel.isChannelPrivate(db, target.channelId),
-          { route: "message-handler:is-private" },
-        ).then(async (isPrivate) =>
-          isPrivate
-            ? new Set(
-                await withD1Retry(
-                  () => queries.communityChannel.getPrivateChannelAudienceUserIds(db, target.channelId),
-                  { route: "message-handler:private-audience" },
-                ),
-              )
-            : null,
-        ),
+        needsPrivacyScope
+          ? withD1Retry(
+              () => queries.communityChannel.isChannelPrivate(db, target.channelId),
+              { route: "message-handler:is-private" },
+            ).then(async (isPrivate) =>
+              isPrivate
+                ? new Set(
+                    await withD1Retry(
+                      () => queries.communityChannel.getPrivateChannelAudienceUserIds(db, target.channelId),
+                      { route: "message-handler:private-audience" },
+                    ),
+                  )
+                : null,
+            )
+          : Promise.resolve(null),
         mentionedHandles.length > 0
           ? withD1Retry(
               () => queries.communityMember.findServerMembersByHandles(db, target.serverId, mentionedHandles),
@@ -550,9 +557,14 @@ export async function createCommunityMessage(params: {
   }
 
   if (!deferBroadcast) {
-    void doBroadcast().catch((error) => {
+    const broadcastWork = doBroadcast().catch((error) => {
       log.warn("post_commit_notification_failed", { messageId: created.id, error: String(error) })
     })
+    try {
+      getCloudflareContext().ctx?.waitUntil(broadcastWork)
+    } catch {
+      // Unit tests and non-Cloudflare callers may not expose a request context.
+    }
   }
 
   const [attachments, row] = await Promise.all([

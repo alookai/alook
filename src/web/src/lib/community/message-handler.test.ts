@@ -1,7 +1,8 @@
 import { channelResourceFixture } from "@/test/community-resource-fixtures"
 import { describe, it, expect, vi, beforeEach } from "vitest"
 
-vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: () => ({ env: {} }) }))
+const mockWaitUntil = vi.fn()
+vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: () => ({ env: {}, ctx: { waitUntil: mockWaitUntil } }) }))
 
 const mockCreateMessage = vi.fn()
 const mockGetMessage = vi.fn()
@@ -1254,5 +1255,59 @@ describe("createCommunityMessage — read deduplication and parallelization", ()
 
     const result = await pending
     expect(result.ok).toBe(true)
+  })
+
+  it("skips isChannelPrivate and private-audience reads for plain messages and self-replies without mentions", async () => {
+    const plain = await createCommunityMessage({
+      authorKind: "human",
+      db: {} as never,
+      authorId: "author_1",
+      target: { kind: "channel", channelId: "c1", serverId: "srv_1" },
+      body: { content: "plain status update" },
+    })
+    expect(plain.ok).toBe(true)
+    expect(mockIsChannelPrivate).not.toHaveBeenCalled()
+    expect(mockGetPrivateChannelAudienceUserIds).not.toHaveBeenCalled()
+
+    const selfReply = await createCommunityMessage({
+      authorKind: "human",
+      db: {} as never,
+      authorId: "author_1",
+      target: { kind: "channel", channelId: "c1", serverId: "srv_1" },
+      body: { content: "following up on myself", replyToId: "reply_self" },
+      resolvedReplyMessage: { id: "reply_self", authorId: "author_1", type: "default" },
+    })
+    expect(selfReply.ok).toBe(true)
+    expect(mockIsChannelPrivate).not.toHaveBeenCalled()
+    expect(mockGetPrivateChannelAudienceUserIds).not.toHaveBeenCalled()
+  })
+
+  it("registers forum opener doBroadcast with ctx.waitUntil before returning", async () => {
+    mockCreateMessage.mockResolvedValueOnce({ id: "msg_1", createdThread: { id: "child", name: "post", createdAt: "2026-01-01" } })
+    let releaseChild!: (value: unknown) => void
+    mockGetThreadChannelByParentMessage.mockImplementationOnce(() => new Promise((resolve) => { releaseChild = resolve }))
+
+    const result = await createCommunityMessage({
+      authorKind: "human",
+      db: {} as never,
+      authorId: "author_1",
+      target: { kind: "forum", channelId: "forum_1", serverId: "srv_1" },
+      body: { content: "Forum title" },
+    })
+
+    expect(result.ok).toBe(true)
+    expect(mockWaitUntil).toHaveBeenCalledTimes(1)
+    const registeredWork = mockWaitUntil.mock.calls[0]![0] as Promise<void>
+    expect(mockFanOutToChannel).not.toHaveBeenCalled()
+
+    const channel = channelResourceFixture({ id: "child", serverId: "srv_1", type: "thread", parentChannelId: "forum_1", parentMessageId: "msg_1", name: "post", createdAt: "2026-01-01" })
+    releaseChild(channel)
+    await registeredWork
+    expect(mockFanOutToChannel).toHaveBeenCalledExactlyOnceWith("forum_1", {
+      type: "community:channel.child_create",
+      parentChannelId: "forum_1",
+      parentMessageId: "msg_1",
+      channel,
+    })
   })
 })

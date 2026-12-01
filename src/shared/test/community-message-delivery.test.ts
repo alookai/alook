@@ -1,6 +1,9 @@
 import { BUSINESS_SCHEMA_VERSION } from "../src/business-schema-version";
 import { describe, expect, it } from "vitest";
-import { parseMessageDeliveryBatch } from "../src/community-message-delivery";
+import {
+  MESSAGE_DELIVERY_MAX_USERS,
+  parseMessageDeliveryBatch,
+} from "../src/community-message-delivery";
 
 const messageEvent = {
   type: "community:message.create" as const,
@@ -61,6 +64,31 @@ describe("message delivery batch", () => {
       mentionUserIds: ["parent-visible-nonparticipant"],
     };
     expect(parseMessageDeliveryBatch(batch).ok).toBe(true);
+  });
+
+  it("accepts up to 400 distinct targets and rejects 401 targets", () => {
+    expect(MESSAGE_DELIVERY_MAX_USERS).toBe(400);
+    const maxTargets = Array.from({ length: 400 }, (_, index) => `u${index}`);
+    expect(parseMessageDeliveryBatch({
+      ...valid,
+      contentUserIds: maxTargets,
+      unreadPlainUserIds: [],
+      unreadMentionUserIds: [],
+      mentionUserIds: [],
+      parentProjection: undefined,
+      parentProjectionUserIds: undefined,
+    }).ok).toBe(true);
+
+    const splitOverMax = parseMessageDeliveryBatch({
+      ...valid,
+      contentUserIds: maxTargets,
+      unreadPlainUserIds: [],
+      unreadMentionUserIds: [],
+      mentionUserIds: ["extra-401"],
+      parentProjection: undefined,
+      parentProjectionUserIds: undefined,
+    });
+    expect(splitOverMax).toEqual({ ok: false, reason: "too-many-targets" });
   });
 
   it.each([
