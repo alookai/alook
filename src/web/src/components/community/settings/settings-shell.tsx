@@ -113,7 +113,7 @@ export function SettingsShell<Value extends string>({
         ) : null}
       </nav>
 
-      <ScrollAreaRoot data-alook="settings-content" className="col-start-1 row-start-3 min-h-0 min-w-0 rounded-tl-xl bg-background sm:col-start-2 sm:row-start-2">
+      <ScrollAreaRoot data-alook="settings-content" className="col-start-1 row-start-3 min-h-0 min-w-0 rounded-none bg-background sm:col-start-2 sm:row-start-2 sm:rounded-tl-xl">
         <ScrollAreaViewport
           data-testid={tid.settingsContent}
           className="overflow-x-clip overflow-y-auto"

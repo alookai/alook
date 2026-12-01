@@ -325,13 +325,13 @@ export function FriendsPage({
       className="min-h-0 flex-1"
     >
       <div className="shrink-0 px-4">
-        <header data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex h-12 items-center gap-2 border-b border-border/40`}>
+        <header data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex min-h-12 items-center gap-2 border-b border-border/40 pt-4 pb-2.5`}>
           {onBack && (
             <Button variant="ghost" size="icon-sm" onClick={onBack} className="shrink-0 text-muted-foreground hover:text-foreground sm:hidden" aria-label="Back"><ChevronLeft className="size-5" /></Button>
           )}
-          <TabsList variant="line">
-            <TabsTrigger value="all">All</TabsTrigger>
-            <TabsTrigger value="new">
+          <TabsList variant="line" className="h-9 group-data-horizontal/tabs:h-9">
+            <TabsTrigger value="all" className="h-full px-3.5">All</TabsTrigger>
+            <TabsTrigger value="new" className="h-full px-3.5">
               <span className="inline-flex items-center gap-1.5">
                 New
                 {incomingCount && (

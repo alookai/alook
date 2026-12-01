@@ -3446,8 +3446,15 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
 
 :where([data-alook="settings-content"]) {
   background-color: var(--background);
-  border-top-left-radius: var(--shell-radius, 0.75rem);
-  box-shadow: 0 0 0 var(--shell-edge-width, 1px) var(--shell-edge-color, var(--border));
+  border-top-left-radius: 0;
+  box-shadow: 0 calc(var(--shell-edge-width, 1px) * -1) 0 var(--shell-edge-color, var(--border));
+}
+
+@media (min-width: 40rem) {
+  :where([data-alook="settings-content"]) {
+    border-top-left-radius: var(--shell-radius, 0.75rem);
+    box-shadow: 0 0 0 var(--shell-edge-width, 1px) var(--shell-edge-color, var(--border));
+  }
 }
 
 :where([data-alook="settings-shell"][data-orientation="vertical"]) :where([data-alook="settings-nav"]) :where([data-slot="tabs-list"]) {

@@ -3,6 +3,7 @@ import { AlertCircle, ArrowUpRight, Bookmark, Check, ChevronDown, CircleCheck, I
 import { EntityIcon } from "../entity-icon"
 import { ServerIcon } from "../server-icon"
 import { Tabs, TabsList, TabsTrigger, TabsCount, TabsContent } from "@/components/ui/tabs"
+import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
@@ -1250,7 +1251,7 @@ export const InboxPopover = memo(function InboxPopover({
           </Button>
         )}
       </div>
-      <TabsList data-testid={tid.inboxTabList} variant="line" className="mt-3 w-full border-b border-border px-3">
+      <TabsList data-testid={tid.inboxTabList} variant="line" className="mx-auto mt-3 w-fit max-w-[calc(100%-1.5rem)] shrink-0">
         <TabsTrigger value="unreads">
           <span className="inline-flex items-center gap-1">
             Unreads
@@ -1271,6 +1272,7 @@ export const InboxPopover = memo(function InboxPopover({
         </TabsTrigger>
         <TabsTrigger value="marked">Marked</TabsTrigger>
       </TabsList>
+      <Separator className="mt-3 shrink-0" />
       <InboxSwipeTabsHost tabs={INBOX_TABS} activeTab={currentTab} onSelectTab={selectTab}>
       <TabsContent value="unreads" className="min-h-0 flex-1 pt-3">
         <UnreadsTab
