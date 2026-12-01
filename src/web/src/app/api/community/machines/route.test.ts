@@ -97,23 +97,32 @@ describe("GET /api/community/machines — provider quota", () => {
     expect(JSON.stringify(body)).not.toContain("retryable")
   })
 
-  it("reports agy and legacy antigravity quota as unsupported and ignores legacy stored rows", async () => {
+  it("reports agy quota as supported while keeping legacy antigravity unsupported and ignoring legacy stored rows", async () => {
     mockListMachinesForUser.mockResolvedValue([{ id: "machine", status: "online", availableRuntimes: [{ id: "agy", status: "healthy" }, { id: "antigravity", status: "healthy" }] }])
     mockListMachineBackendQuotasForUser.mockResolvedValue(new Map([[
-      "machine", [{
-        observedAt: new Date().toISOString(),
-        quota: {
-          agentBackendId: "agy",
-          observation: { status: "error", sourceEpoch: "A".repeat(22), code: "unauthorized", retryable: false },
+      "machine", [
+        {
+          observedAt: new Date().toISOString(),
+          quota: {
+            agentBackendId: "agy",
+            observation: { status: "error", sourceEpoch: "A".repeat(22), code: "unauthorized", retryable: false },
+          },
         },
-      }],
+        {
+          observedAt: new Date().toISOString(),
+          quota: {
+            agentBackendId: "antigravity",
+            observation: { status: "error", sourceEpoch: "B".repeat(22), code: "unauthorized", retryable: false },
+          },
+        },
+      ],
     ]]))
     const response = await GET(new NextRequest("http://localhost/api/community/machines"))
     const body = await response.json()
     expect(body.machines[0].quota).toEqual([
       {
         scope: { kind: "machine_backend", machineId: "machine", agentBackendId: "agy" },
-        capability: "unsupported", runtimeState: "healthy", snapshot: { status: "pending" },
+        capability: "supported", runtimeState: "healthy", snapshot: { status: "error", code: "unauthorized" },
       },
       {
         scope: { kind: "machine_backend", machineId: "machine", agentBackendId: "antigravity" },

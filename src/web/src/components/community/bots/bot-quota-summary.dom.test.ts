@@ -265,17 +265,17 @@ describe("MachineQuotaSummary", () => {
   })
 
   it("never renders stored limits when a backend capability is unsupported", () => {
-    const unsupportedAgy: MachineBackendQuota = {
-      ...quotaEntry([limit({ usedPercent: 40 })], "available", "agy"),
+    const unsupportedLegacy: MachineBackendQuota = {
+      ...quotaEntry([limit({ usedPercent: 40 })], "available", "antigravity"),
       capability: "unsupported",
     }
-    const renderer = render([unsupportedAgy])
+    const renderer = render([unsupportedLegacy])
     const trigger = renderer.getByTestId("community-machine-quota-m1")
     expect(text(trigger)).toBe("")
-    expect(trigger).toHaveAttribute("aria-label", "Quota details: Agy. Quota not supported")
+    expect(trigger).toHaveAttribute("aria-label", "Quota details: Antigravity. Quota not supported")
     fireEvent.click(trigger)
     const detail = renderer.getByTestId("community-machine-quota-detail-m1")
-    expect(text(detail.querySelector('[data-quota-backend="agy"]')!)).toBe("AgyNot supported")
+    expect(text(detail.querySelector('[data-quota-backend="antigravity"]')!)).toBe("AntigravityNot supported")
     expect(text(detail)).not.toContain("%")
   })
 
@@ -368,4 +368,48 @@ it("does not use legacy quota for pending or unavailable explicit Codex sources"
   expect(text(detail.querySelector('[data-quota-backend="codex"]')!)).toContain("80% left")
   expect(text(detail.querySelector('[data-quota-backend="codex-app"]')!)).toContain("Pending")
   expect(text(detail.querySelector('[data-quota-backend="codex-cli"]')!)).toContain("Unavailable")
+})
+
+it("renders multi-group agy quota with model group labels and omitted reset fallback", () => {
+  const geminiFiveHour = limit({
+    limitId: "gemini-5h",
+    productId: "antigravity",
+    productName: "Antigravity",
+    modelId: "Gemini Models",
+    window: { kind: "provider_defined", id: "5h", displayName: "Five Hour Limit Remaining" },
+    usedPercent: 4.3748,
+    resetsAt: "2026-12-01T07:30:14.000Z",
+  })
+  const geminiWeekly = limit({
+    limitId: "gemini-weekly",
+    productId: "antigravity",
+    productName: "Antigravity",
+    modelId: "Gemini Models",
+    window: { kind: "provider_defined", id: "weekly", displayName: "Weekly Limit Remaining" },
+    usedPercent: 35.1147,
+    resetsAt: "2026-12-06T04:14:05.000Z",
+  })
+  const thirdPartyWeekly = limit({
+    limitId: "3p-weekly",
+    productId: "antigravity",
+    productName: "Antigravity",
+    modelId: "Claude and GPT models",
+    window: { kind: "provider_defined", id: "weekly", displayName: "Weekly Limit Remaining" },
+    usedPercent: 0,
+    resetsAt: undefined,
+  })
+  const renderer = render([quotaEntry([geminiFiveHour, geminiWeekly, thirdPartyWeekly], "available", "agy")])
+  const trigger = renderer.getByTestId("community-machine-quota-m1")
+  expect(text(trigger)).toBe("64.9%")
+  expect(trigger).toHaveAttribute("aria-label", "Quota details: Agy 64.9% left. 3 limits")
+  fireEvent.click(trigger)
+  const detail = renderer.getByTestId("community-machine-quota-detail-m1")
+  const agySection = detail.querySelector('[data-quota-backend="agy"]')!
+  expect(text(agySection)).toContain("Gemini Models")
+  expect(text(agySection)).toContain("Claude and GPT models")
+  expect(text(agySection)).toContain("95.6% left")
+  expect(text(agySection)).toContain("64.9% left")
+  expect(text(agySection)).toContain("100% left")
+  expect(text(agySection)).toContain("Reset unavailable")
+  expect(text(agySection)).not.toContain("Model unavailable")
 })

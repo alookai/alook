@@ -1,0 +1,307 @@
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import type { ProviderQuotaObservation, QuotaLimit } from "../../contract.js";
+import {
+  DiscoveryProcessError,
+  runBoundedDiscoveryProcess,
+  type DiscoveryProcessDependencies,
+} from "../../internal/discovery-process.js";
+import { spawnAgentProcess } from "../../internal/killTree.js";
+import {
+  quotaDate,
+  quotaLabel,
+  quotaObservation,
+  quotaSource,
+  type QuotaReadOptions,
+} from "../../internal/quota-reader.js";
+import { asRecord } from "../../internal/utils.js";
+import { agySpawnSpec } from "./probe.js";
+
+const API_KEY_ENV_PATTERN = /^(?:GEMINI_API_KEY|GOOGLE_GEMINI_BASE_URL)$/i;
+const MAX_QUOTA_LIMITS = 8;
+
+type KnownAgyBucketMeta = {
+  readonly order: number;
+  readonly defaultGroup: string;
+  readonly defaultWindowId: string;
+  readonly defaultDisplayName: string;
+};
+
+const KNOWN_AGY_BUCKETS: Readonly<Record<string, KnownAgyBucketMeta>> = {
+  "gemini-5h": {
+    order: 0,
+    defaultGroup: "Gemini Models",
+    defaultWindowId: "5h",
+    defaultDisplayName: "Five Hour Limit Remaining",
+  },
+  "gemini-weekly": {
+    order: 1,
+    defaultGroup: "Gemini Models",
+    defaultWindowId: "weekly",
+    defaultDisplayName: "Weekly Limit Remaining",
+  },
+  "gemini-argon-wtu-weekly": {
+    order: 2,
+    defaultGroup: "Gemini Models",
+    defaultWindowId: "weekly",
+    defaultDisplayName: "Argon Weekly Limit Remaining",
+  },
+  "3p-5h": {
+    order: 3,
+    defaultGroup: "Claude and GPT models",
+    defaultWindowId: "5h",
+    defaultDisplayName: "Five Hour Limit Remaining",
+  },
+  "3p-weekly": {
+    order: 4,
+    defaultGroup: "Claude and GPT models",
+    defaultWindowId: "weekly",
+    defaultDisplayName: "Weekly Limit Remaining",
+  },
+};
+
+function classifyAgyQuotaError(
+  message: string,
+  sourceEpoch: string,
+  structured: boolean,
+): ProviderQuotaObservation | null {
+  const text = message.trim();
+  if (!text) return null;
+  if (/(?:not authenticated|authentication (?:required|failed)|sign[ -]?in required|unauthenticated|unauthorized|invalid credentials|token expired|permission denied|\b401\b|\b403\b)/i.test(text)) {
+    return { status: "error", sourceEpoch, code: "unauthorized", retryable: false };
+  }
+  if (/(?:eligibility check failed|not eligible|not (?:currently )?available in your (?:location|region|country)|unsupported (?:location|region|country))/i.test(text)) {
+    return { status: "error", sourceEpoch, code: "provider_error", retryable: false };
+  }
+  if (/(?:econnrefused|econnreset|etimedout|enotfound|ehostunreach|network error|fetch failed|dial tcp|socket hang up|connection refused|connection reset|proxyconnect|timed out|\bdns\b|\btls\b|\bssl\b)/i.test(text)) {
+    return { status: "error", sourceEpoch, code: "network", retryable: true };
+  }
+  if (/(?:rate[ -]?limit|too many requests|quota exceeded|\b429\b|\b50[0234]\b|internal server error|service unavailable|bad gateway|temporarily unavailable|resource exhausted|upstream)/i.test(text)) {
+    return { status: "error", sourceEpoch, code: "provider_error", retryable: true };
+  }
+  return structured
+    ? { status: "error", sourceEpoch, code: "provider_error", retryable: true }
+    : null;
+}
+
+function tryParseJson(text: string): { ok: true; value: unknown } | { ok: false } {
+  try {
+    return { ok: true, value: JSON.parse(text) as unknown };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function agyResetDate(value: unknown): { ok: true; value?: string } | { ok: false } {
+  if (value === undefined || value === null || value === "") return { ok: true };
+  const iso = quotaDate(value);
+  if (!iso) return { ok: false };
+  if (Date.parse(iso) <= 0) return { ok: true };
+  return { ok: true, value: iso };
+}
+
+function agyBucketIdentity(limit: QuotaLimit): string {
+  const modelKey = limit.bucket.model.kind === "reported"
+    ? `reported:${limit.bucket.model.id}`
+    : limit.bucket.model.kind;
+  const windowId = limit.bucket.window.kind === "provider_defined" ? limit.bucket.window.id : "";
+  return `${modelKey}\u0000${windowId}\u0000${limit.bucket.limitId}`;
+}
+
+export function parseAgyQuota(value: unknown, sourceEpoch: string): ProviderQuotaObservation {
+  const result = asRecord(value);
+  if (result?.status === "ERROR" && typeof result.error === "string" && result.error.trim()) {
+    return classifyAgyQuotaError(result.error, sourceEpoch, true)
+      ?? { status: "error", sourceEpoch, code: "provider_error", retryable: true };
+  }
+  const invalid = (): ProviderQuotaObservation => ({
+    status: "error",
+    sourceEpoch,
+    code: "invalid_response",
+    retryable: true,
+  });
+  const command = asRecord(result?.command);
+  const data = asRecord(command?.data);
+  const groups = data?.groups;
+  const usage = asRecord(result?.usage);
+  if (
+    result?.status !== "SUCCESS"
+    || (command?.name !== undefined && command.name !== "usage")
+    || (result.num_turns !== undefined && result.num_turns !== 0)
+    || (typeof result.conversation_id === "string" && result.conversation_id.length > 0)
+    || (result.conversation_id !== undefined && typeof result.conversation_id !== "string")
+    || (result.usage !== undefined && (!usage || Object.values(usage).some((metric) => metric !== 0)))
+    || !Array.isArray(groups)
+  ) {
+    return invalid();
+  }
+
+  const collected: Array<{ order: number; index: number; limit: QuotaLimit }> = [];
+  const seen = new Set<string>();
+  let index = 0;
+
+  for (const groupEntry of groups) {
+    const group = asRecord(groupEntry);
+    const buckets = group?.buckets;
+    if (buckets === undefined) continue;
+    if (!Array.isArray(buckets)) return invalid();
+    const reportedGroup = quotaLabel(group?.name);
+
+    for (const item of buckets) {
+      const row = asRecord(item);
+      const id = quotaLabel(row?.id);
+      if (!id || !Object.hasOwn(KNOWN_AGY_BUCKETS, id)) continue;
+      const known = KNOWN_AGY_BUCKETS[id]!;
+      const fraction = row?.remaining_fraction;
+      if (typeof fraction !== "number" || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) {
+        continue;
+      }
+      const windowId = quotaLabel(row?.window) ?? known.defaultWindowId;
+      const displayName = quotaLabel(row?.name) ?? known.defaultDisplayName;
+      const reset = agyResetDate(row?.reset_time);
+      if (!reset.ok) continue;
+
+      const modelLabel = reportedGroup ?? known.defaultGroup;
+      const limit: QuotaLimit = {
+        bucket: {
+          limitId: id,
+          product: { kind: "reported", id: "antigravity", displayName: "Antigravity" },
+          model: { kind: "reported", id: modelLabel },
+          window: { kind: "provider_defined", id: windowId, displayName },
+        },
+        usedPercent: Math.min(100, Math.max(0, (1 - fraction) * 100)),
+        ...(reset.value ? { resetsAt: reset.value } : {}),
+      };
+
+      const identity = agyBucketIdentity(limit);
+      if (seen.has(identity)) return invalid();
+      seen.add(identity);
+      collected.push({ order: known.order, index: index++, limit });
+    }
+  }
+
+  if (collected.length === 0 || collected.length > MAX_QUOTA_LIMITS) return invalid();
+  collected.sort((a, b) => (a.order !== b.order ? a.order - b.order : a.index - b.index));
+  return quotaObservation(sourceEpoch, undefined, collected.map((entry) => entry.limit));
+}
+
+function agyGeminiRoot(env: NodeJS.ProcessEnv, home: string, cwd: string): string {
+  const rawGeminiHome = env.GEMINI_HOME?.trim();
+  return rawGeminiHome
+    ? resolve(cwd, rawGeminiHome.replace(/^~(?=[/\\]|$)/, home))
+    : join(home, ".gemini");
+}
+
+async function isAgyGatewayEnabled(
+  geminiRoot: string,
+  options: QuotaReadOptions & DiscoveryProcessDependencies,
+): Promise<boolean> {
+  const configPath = join(geminiRoot, "config", "config.json");
+  const read = options.readCredentialsFile ?? ((path: string) => readFile(path, "utf8"));
+  try {
+    const raw = await read(configPath);
+    const parsed = tryParseJson(raw);
+    if (!parsed.ok) return false;
+    return asRecord(asRecord(parsed.value)?.gateway)?.enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+function buildAgyQuotaEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const next: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined || API_KEY_ENV_PATTERN.test(key)) continue;
+    next[key] = value;
+  }
+  next.CI = "1";
+  next.AGY_CLI_DISABLE_AUTO_UPDATE = "true";
+  return next;
+}
+
+function finishAgyObservation(
+  geminiRoot: string,
+  officialSource: ReturnType<typeof quotaSource>,
+  observation: ProviderQuotaObservation,
+): ProviderQuotaObservation | null {
+  if (observation.status === "error" && observation.code === "unauthorized") {
+    const unauthorizedSource = quotaSource("agy", `${geminiRoot}\0unauthorized`);
+    return unauthorizedSource.finish({ ...observation, sourceEpoch: unauthorizedSource.epoch });
+  }
+  return officialSource.finish(observation);
+}
+
+export async function readAgyQuota(
+  options: QuotaReadOptions & DiscoveryProcessDependencies = {},
+): Promise<ProviderQuotaObservation | null> {
+  const env = options.env ?? process.env;
+  const home = options.home ?? homedir();
+  const cwd = options.cwd ?? process.cwd();
+  const geminiRoot = agyGeminiRoot(env, home, cwd);
+
+  if (await isAgyGatewayEnabled(geminiRoot, options)) {
+    const gatewaySource = quotaSource("agy", `${geminiRoot}\0gateway`);
+    return gatewaySource.finish(gatewaySource.error("unavailable", false));
+  }
+
+  const spec = agySpawnSpec(options.command, { homeDir: home }, options.platform);
+  const officialSource = quotaSource("agy", `${geminiRoot}\0official`);
+
+  try {
+    const child = (options.spawn ?? spawnAgentProcess)(
+      spec.command,
+      ["--print", "/usage", "--output-format", "json"],
+      {
+        cwd,
+        env: buildAgyQuotaEnv(env),
+        shell: spec.shell,
+        stdin: "ignore",
+      },
+    );
+    let stdout = "";
+    let stderr = "";
+    const result = await runBoundedDiscoveryProcess<{ exitCode: number | null; stdout: string; stderr: string }>({
+      process: child,
+      label: "AGY quota",
+      timeoutMs: options.timeoutMs ?? 30_000,
+      outputMaxBytes: options.outputMaxBytes ?? 1024 * 1024,
+      stderr: "count",
+      cleanupGraceMs: 100,
+      cleanup: options.cleanup,
+      exitEvent: "close",
+      onStdout: (text) => { stdout += text; },
+      onStderr: (text) => { stderr += text; },
+      onExit: (code, _signal, control) => {
+        control.flushStdout();
+        control.flushStderr();
+        control.finish({ exitCode: code, stdout, stderr });
+      },
+    });
+
+    const parsed = tryParseJson(result.stdout);
+    if (parsed.ok) {
+      const record = asRecord(parsed.value);
+      if (result.exitCode === 0) {
+        return finishAgyObservation(geminiRoot, officialSource, parseAgyQuota(parsed.value, officialSource.epoch));
+      }
+      if (record?.status === "ERROR" && typeof record.error === "string" && record.error.trim()) {
+        return finishAgyObservation(geminiRoot, officialSource, parseAgyQuota(parsed.value, officialSource.epoch));
+      }
+    }
+    if (result.exitCode === 0) {
+      return officialSource.finish(officialSource.error("invalid_response", true));
+    }
+    const classified = classifyAgyQuotaError(result.stderr || result.stdout, officialSource.epoch, false);
+    return finishAgyObservation(
+      geminiRoot,
+      officialSource,
+      classified ?? officialSource.error("unavailable", true),
+    );
+  } catch (error) {
+    if (error instanceof DiscoveryProcessError && error.code === "output_limit") {
+      return officialSource.finish(officialSource.error("invalid_response", true));
+    }
+    return officialSource.finish(officialSource.error("unavailable", true));
+  }
+}

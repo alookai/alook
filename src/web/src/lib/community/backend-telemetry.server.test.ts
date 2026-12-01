@@ -15,12 +15,12 @@ const backends = ["qoder", "copilot", "cursor-sdk", "pi-durable"]
 it("reports supported quota readers without inventing observations and keeps unsupported and unknown distinct", async () => {
   const capabilities = [
     ["cursor", "supported"], ["cursor-sdk", "supported"], ["copilot", "supported"],
-    ["qoder", "supported"], ["agy", "unsupported"], ["antigravity", "unsupported"], ["pi-durable", "unsupported"], ["unknown", "unknown"],
+    ["qoder", "supported"], ["agy", "supported"], ["antigravity", "unsupported"], ["pi-durable", "unsupported"], ["unknown", "unknown"],
   ]
   mocks.quotas.mockResolvedValueOnce(new Map([
     ["machine", [{
       quota: {
-        agentBackendId: "agy" as never,
+        agentBackendId: "antigravity" as never,
         observation: { status: "available", sourceEpoch: "A".repeat(22), freshForSeconds: 300, planName: "Ultra", limits: [] },
       },
       observedAt: new Date().toISOString(),

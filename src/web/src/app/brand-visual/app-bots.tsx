@@ -74,6 +74,30 @@ const quotaLimit = (id: string, window: string, seconds: number, used: number, r
 })
 const QUOTA: MachineBackendQuota[] = [
   {
+    scope: { kind: "machine_backend", machineId: "m-mac", agentBackendId: "agy" },
+    capability: "supported", runtimeState: "healthy",
+    snapshot: {
+      status: "available",
+      observedAt: iso(0),
+      limits: [
+        {
+          bucket: { limitId: "gemini-5h", product: { kind: "reported", id: "antigravity", displayName: "Antigravity" }, model: { kind: "reported", id: "Gemini Models" }, window: { kind: "provider_defined", id: "5h", displayName: "Five Hour Limit Remaining" } },
+          usedPercent: 4.4,
+          resetsAt: new Date(Date.now() + 3 * 36e5).toISOString(),
+        },
+        {
+          bucket: { limitId: "gemini-weekly", product: { kind: "reported", id: "antigravity", displayName: "Antigravity" }, model: { kind: "reported", id: "Gemini Models" }, window: { kind: "provider_defined", id: "weekly", displayName: "Weekly Limit Remaining" } },
+          usedPercent: 35.1,
+          resetsAt: new Date(Date.now() + 120 * 36e5).toISOString(),
+        },
+        {
+          bucket: { limitId: "3p-weekly", product: { kind: "reported", id: "antigravity", displayName: "Antigravity" }, model: { kind: "reported", id: "Claude and GPT models" }, window: { kind: "provider_defined", id: "weekly", displayName: "Weekly Limit Remaining" } },
+          usedPercent: 0,
+        },
+      ],
+    },
+  },
+  {
     scope: { kind: "machine_backend", machineId: "m-mac", agentBackendId: "claude" },
     capability: "supported", runtimeState: "healthy",
     snapshot: { status: "available", observedAt: iso(3), planName: "Max", limits: [quotaLimit("five-hour", "5-hour", 18000, 42, 2), quotaLimit("weekly", "Weekly", 604800, 71, 70)] },
