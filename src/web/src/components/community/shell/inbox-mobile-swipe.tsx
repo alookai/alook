@@ -4,7 +4,6 @@ import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
   useRef,
   useState,
@@ -13,6 +12,7 @@ import {
   type ReactNode,
 } from "react"
 import { isSystemSwipeStart } from "@/components/ui/swipe-gesture-policy"
+import { useTransientState } from "@/hooks/use-transient-state"
 import { cn } from "@/lib/utils"
 import styles from "./community-inbox-popover.module.css"
 
@@ -101,7 +101,7 @@ export function InboxSwipeTabsHost<T extends string>({
     setOpenCard(id === null ? null : { tab: activeTab, id })
   }, [activeTab])
   const [dragOffset, setDragOffset] = useState(0)
-  const [transitionDir, setTransitionDir] = useState<"left" | "right" | null>(null)
+  const [transitionDir, setTransitionDir] = useTransientState<"left" | "right">(220, activeTab)
   const activeIndex = Math.max(0, tabs.indexOf(activeTab))
   const hasPrevTab = activeIndex > 0
   const hasNextTab = activeIndex < tabs.length - 1
@@ -113,12 +113,6 @@ export function InboxSwipeTabsHost<T extends string>({
     startTime: number
     axis: "pending" | "horizontal" | "vertical"
   } | null>(null)
-
-  useEffect(() => {
-    if (!transitionDir) return
-    const timer = window.setTimeout(() => setTransitionDir(null), 220)
-    return () => window.clearTimeout(timer)
-  }, [transitionDir, activeTab])
 
   const claimCardGesture = useCallback(() => {
     cardClaimedRef.current = true
@@ -209,7 +203,7 @@ export function InboxSwipeTabsHost<T extends string>({
         onSelectTab(prev)
       }
     }
-  }, [activeIndex, hasNextTab, hasPrevTab, onSelectTab, tabs])
+  }, [activeIndex, hasNextTab, hasPrevTab, onSelectTab, setTransitionDir, tabs])
 
   const onClickCapture = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     if (!suppressClickRef.current) return
