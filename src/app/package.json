@@ -41,7 +41,7 @@
   "dependencies": {
     "commander": "^15.1.0",
     "sharp": "^0.35.5",
-    "ws": "^8.23.0",
+    "ws": "^8.23.1",
     "wrangler": "4.169.0"
   },
   "devDependencies": {
