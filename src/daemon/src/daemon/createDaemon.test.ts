@@ -1,6 +1,7 @@
 import * as builtinDriverHost from "@alook/agent-driver/host";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { EventEmitter } from "events";
+import * as http from "node:http";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -4249,6 +4250,252 @@ describe("WeChat IM cold-start registration parity with Alook agent:wake", () =>
         expect(ack).toBeDefined();
         expect(ack.status).toBe("ok");
       }, { timeout: 3000 });
+    } finally {
+      await daemon.stop();
+    }
+  });
+});
+
+describe("Track 2B JIT pre-delivery inbox pull & background ack", () => {
+  it("inlines unread messages on cold wake, acks with channelId in background after acceptance, and holds proxy send until ack finishes", async () => {
+    const sockets: FakeSocket[] = [];
+    const sessions: DaemonFakeSession[] = [];
+    const receivedInputs: string[] = [];
+    const ackPayloads: Array<{ cursors: Array<{ channel: string; channelId?: string; seq: number }> }> = [];
+    const order: string[] = [];
+    let releaseAck!: () => void;
+    const ackGate = new Promise<void>((resolve) => { releaseAck = resolve; });
+
+    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-jit-pull-"));
+    startupSweepDirs.push(workingDirectoryBase);
+    mkdirSync(join(workingDirectoryBase, "bot_jit"), { recursive: true });
+
+    const upstream = http.createServer((req, res) => {
+      if (req.url === "/api/community/channels/resolve/messages" && req.method === "POST") {
+        order.push("upstream_send");
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ seq: "#11", channel: "/demo#1234/general" }));
+        return;
+      }
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "not found" }));
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
+    const upstreamPort = (upstream.address() as { port: number }).port;
+    const serverUrl = `http://127.0.0.1:${upstreamPort}`;
+    const realFetch = globalThis.fetch;
+
+    let capturedVoucher = "";
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("http://127.0.0.1:") && !url.startsWith(serverUrl)) {
+        return realFetch(input, init);
+      }
+      if (url.includes("/daemon/bots")) {
+        return Response.json({
+          bots: [{ id: "bot_jit", name: "JitBot", discriminator: "1234", runtime: "codex" }],
+        });
+      }
+      if (url.includes("/enroll-agent")) {
+        return Response.json({ runnerKey: "runner_jit" });
+      }
+      if (url.includes("/api/community/users/me/inbox/pull")) {
+        order.push("jit_pull");
+        return Response.json({
+          messages: [
+            {
+              seq: "#10",
+              channel: "/demo#1234/general",
+              sender: "@gus#1813",
+              content: { text: "ping jit" },
+              time: "2026-12-01T10:00:00Z",
+            },
+          ],
+          hasMore: false,
+          markedCount: 0,
+          ackCursors: [{ channel: "/demo#1234/general", channelId: "ch_gen_1", seq: 10 }],
+        });
+      }
+      if (url.includes("/api/community/users/me/inbox/ack")) {
+        order.push("bg_ack_start");
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as {
+          cursors: Array<{ channel: string; channelId?: string; seq: number }>;
+        };
+        ackPayloads.push(parsed);
+        await ackGate;
+        order.push("bg_ack_done");
+        return Response.json({
+          ok: true,
+          applied: parsed.cursors.map((c) => ({ channel: c.channel, seq: c.seq })),
+          failed: [],
+        });
+      }
+      if (url.includes("/daemon/im-triggers")) {
+        return Response.json({ triggers: [] });
+      }
+      return Response.json({ attempted: 0 });
+    }));
+
+    const daemon = await createDaemon({
+      machineKey: "cmk_jit",
+      serverUrl,
+      serverWsUrl: "ws://x",
+      webSocketFactory: factory(sockets) as never,
+      runtimeReport: [{ id: "codex" }],
+      driverFor: () => fullFakeDriver("codex"),
+      sessionFactory: ({ ctx }) => {
+        if (ctx.credentialProxy) {
+          capturedVoucher = ctx.credentialProxy.broker.mint(
+            ctx.agentId,
+            "launch_jit_1",
+            ctx.credentialProxy.capabilities,
+            ctx.credentialProxy.runnerKey,
+          ).voucher;
+        }
+        const session = daemonFakeSession({
+          onStart: (input) => { receivedInputs.push(input.text); },
+          onSend: (input) => { receivedInputs.push(input.text); },
+        });
+        sessions.push(session);
+        return session;
+      },
+      providerQuotaReader: async () => null,
+      capabilities: ["send", "read"],
+      workingDirectoryBase,
+    });
+
+    try {
+      sockets[0]!.emit("open");
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_jit",
+        config: {
+          version: 1,
+          runtime: "codex",
+          model: { kind: "default" },
+          mode: { kind: "default" },
+        },
+        launchId: "launch_jit_1",
+        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 10 },
+      }));
+
+      await vi.waitFor(() => {
+        expect(receivedInputs).toHaveLength(1);
+        expect(order).toContain("bg_ack_start");
+      }, { timeout: 3000 });
+
+      expect(receivedInputs[0]).toContain("ping jit");
+      expect(receivedInputs[0]).not.toContain("Use `alook inbox pull`");
+      expect(ackPayloads).toEqual([
+        { cursors: [{ channel: "/demo#1234/general", channelId: "ch_gen_1", seq: 10 }] },
+      ]);
+
+      // Fire a CLI message send through credentialProxy while background ack is still in flight.
+      const sendPromise = realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ channel: "/demo#1234/general", content: { text: "pong jit" } }),
+      });
+
+      await new Promise((r) => setTimeout(r, 40));
+      expect(order).not.toContain("upstream_send");
+
+      releaseAck();
+      const sendRes = await sendPromise;
+      expect(sendRes.status).toBe(200);
+      expect(order).toEqual(["jit_pull", "bg_ack_start", "bg_ack_done", "upstream_send"]);
+    } finally {
+      await daemon.stop();
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    }
+  });
+
+  it("skips empty JIT pull without forging modelSeenSeq and falls back cleanly on pull error", async () => {
+    const sockets: FakeSocket[] = [];
+    const receivedInputs: string[] = [];
+    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-jit-edge-"));
+    startupSweepDirs.push(workingDirectoryBase);
+    mkdirSync(join(workingDirectoryBase, "bot_edge"), { recursive: true });
+
+    let pullCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("/daemon/bots")) {
+        return Response.json({
+          bots: [{ id: "bot_edge", name: "EdgeBot", discriminator: "1234", runtime: "codex" }],
+        });
+      }
+      if (url.includes("/enroll-agent")) {
+        return Response.json({ runnerKey: "runner_edge" });
+      }
+      if (url.includes("/api/community/users/me/inbox/pull")) {
+        pullCalls += 1;
+        if (pullCalls === 1) {
+          return Response.json({ messages: [], hasMore: false, markedCount: 2 });
+        }
+        return new Response("upstream error", { status: 503 });
+      }
+      if (url.includes("/daemon/im-triggers")) {
+        return Response.json({ triggers: [] });
+      }
+      return Response.json({ attempted: 0 });
+    }));
+
+    const daemon = await createDaemon({
+      machineKey: "cmk_edge",
+      serverUrl: "http://server.invalid",
+      serverWsUrl: "ws://x",
+      webSocketFactory: factory(sockets) as never,
+      runtimeReport: [{ id: "codex" }],
+      driverFor: () => fullFakeDriver("codex"),
+      sessionFactory: () => daemonFakeSession({
+        onStart: (input) => { receivedInputs.push(input.text); },
+        onSend: (input) => { receivedInputs.push(input.text); },
+      }),
+      providerQuotaReader: async () => null,
+      capabilities: ["send", "read"],
+      workingDirectoryBase,
+    });
+
+    try {
+      sockets[0]!.emit("open");
+      // Wake 1: pull returns empty (even with markedCount=2) -> must skip without delivering or forging modelSeenSeq.
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_edge",
+        config: {
+          version: 1,
+          runtime: "codex",
+          model: { kind: "default" },
+          mode: { kind: "default" },
+        },
+        launchId: "launch_empty_1",
+        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 20 },
+      }));
+
+      await vi.waitFor(() => expect(pullCalls).toBe(1), { timeout: 3000 });
+      await new Promise((r) => setTimeout(r, 80));
+      expect(receivedInputs).toHaveLength(0);
+
+      // Wake 2 for SAME seq #20: must be admitted (because seq #20 was NOT forged as modelSeen),
+      // and 503 pull error must fall back cleanly to classic wake notice with `alook inbox pull`.
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_edge",
+        config: {
+          version: 1,
+          runtime: "codex",
+          model: { kind: "default" },
+          mode: { kind: "default" },
+        },
+        launchId: "launch_fallback_2",
+        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 20 },
+      }));
+
+      await vi.waitFor(() => expect(receivedInputs).toHaveLength(1), { timeout: 3000 });
+      expect(pullCalls).toBe(2);
+      expect(receivedInputs[0]).toContain("You have unread messages.");
+      expect(receivedInputs[0]).toContain("Use `alook inbox pull` to read your messages.");
     } finally {
       await daemon.stop();
     }

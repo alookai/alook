@@ -5,7 +5,13 @@ import { NextRequest } from "next/server"
 vi.mock("@opennextjs/cloudflare", () => ({
   getCloudflareContext: vi.fn(async () => ({ env: { DB: {} } })),
 }))
-vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
+const primaryDb = { primary: true }
+const mockGetDb = vi.fn(() => ({ primary: false }))
+const mockGetPrimaryDb = vi.fn(() => primaryDb)
+vi.mock("@/lib/db", () => ({
+  getDb: (...args: unknown[]) => mockGetDb(...args),
+  getPrimaryDb: (...args: unknown[]) => mockGetPrimaryDb(...args),
+}))
 vi.mock("@/lib/auth", () => ({
   createAuth: vi.fn(() => ({
     api: { getSession: vi.fn(async () => ({ headers: new Headers(), response: null })) },
@@ -204,7 +210,18 @@ describe("POST /api/community/users/me/inbox/pull — bot arm (folds inboxPull)"
 
     const res = await POST(req(JSON.stringify({ max: 3 }), { Authorization: "Bearer crk_abc" }))
     expect(res.status).toBe(200)
-    await expect(res.json()).resolves.toEqual({ messages, hasMore: false, markedCount: 0 })
+    await expect(res.json()).resolves.toEqual({
+      messages,
+      hasMore: false,
+      markedCount: 0,
+      ackCursors: [
+        { channel: "/.dm/Alice#0042", channelId: "dm_1", seq: 152 },
+        { channel: "/Demo#1234/support/#29", channelId: "thread_1", seq: 3 },
+        { channel: "/Demo#1234/support", channelId: "forum_1", seq: 29 },
+      ],
+    })
+    expect(mockGetPrimaryDb).toHaveBeenCalledOnce()
+    expect(mockListUnreadMessagesForAgent).toHaveBeenCalledWith(primaryDb, "bot_1", expect.any(Object))
     expect(mockListByMessageIds).toHaveBeenCalledWith(expect.anything(), ["m_dm", "m_thread", "m_forum"])
     const attachments = mockToAgentMessages.mock.calls[0]![3] as Map<string, unknown>
     expect([...attachments.entries()]).toEqual([["m_dm", [{

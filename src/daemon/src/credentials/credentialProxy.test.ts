@@ -1817,4 +1817,98 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("awaits beforeForwardRequest before dispatching upstream and fails open on hook error", async () => {
+    const order: string[] = [];
+    const server = http.createServer((_req, res) => {
+      order.push("upstream");
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    upstreamClose = () => new Promise<void>((resolve) => server.close(() => resolve()));
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
+    let releaseHook!: () => void;
+    let callCount = 0;
+    const beforeForwardRequest = vi.fn(async (agentId: string, method: string, pathname: string) => {
+      callCount += 1;
+      order.push(`before:${agentId}:${method}:${pathname}`);
+      if (callCount === 1) {
+        await new Promise<void>((resolve) => { releaseHook = resolve; });
+        order.push("before_done");
+        return;
+      }
+      throw new Error("simulated barrier failure");
+    });
+    proxy = await startCredentialProxy(broker, { beforeForwardRequest });
+    const reg = broker.mint("agent-barrier", "l1", ["send", "read"], REAL_KEY);
+
+    const pending = fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ channel: "/s#1/c", text: "hi" }),
+    });
+    await vi.waitFor(() => expect(order).toEqual(["before:agent-barrier:POST:/api/community/channels/resolve/messages"]));
+    releaseHook();
+    const res1 = await pending;
+    expect(res1.status).toBe(200);
+    expect(order).toEqual([
+      "before:agent-barrier:POST:/api/community/channels/resolve/messages",
+      "before_done",
+      "upstream",
+    ]);
+
+    const res2 = await fetch(`${proxy.url}/api/community/users/me/inbox/pull`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(res2.status).toBe(200);
+    expect(beforeForwardRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("shares the pooled keep-alive socket between proxy.fetchUpstream and proxied CLI requests", async () => {
+    let connections = 0;
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json", connection: "keep-alive" });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    server.keepAliveTimeout = 60_000;
+    server.on("connection", () => { connections += 1; });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    upstreamClose = () => new Promise<void>((resolve) => server.close(() => resolve()));
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
+    proxy = await startCredentialProxy(broker, { upstreamKeepAliveTimeoutMs: 60_000 });
+    const reg = broker.mint("agent-shared-pool", "l1", ["send", "read"], REAL_KEY);
+
+    // 1) Daemon JIT pull via fetchUpstream warms the pool
+    const pullRes = await proxy.fetchUpstream("/api/community/users/me/inbox/pull", {
+      method: "POST",
+      headers: { authorization: `Bearer ${REAL_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({ max: 21 }),
+    });
+    expect(pullRes.ok).toBe(true);
+    expect(await pullRes.json()).toEqual({ ok: true });
+
+    // 2) Daemon background ack via fetchUpstream reuses the same socket
+    const ackRes = await proxy.fetchUpstream("/api/community/users/me/inbox/ack", {
+      method: "POST",
+      headers: { authorization: `Bearer ${REAL_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({ cursors: [] }),
+    });
+    expect(ackRes.ok).toBe(true);
+
+    // 3) Agent CLI send through the local proxy reuses that exact same warm socket
+    const sendRes = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({ channel: "/s#1/c", text: "hi" }),
+    });
+    expect(sendRes.status).toBe(200);
+    expect(connections).toBe(1);
+  });
 });

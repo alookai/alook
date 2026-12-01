@@ -40,10 +40,20 @@ import type { ResumeSessionResolution } from "../timeline/timeline.js";
 import type { SystemEntryType } from "../timeline/types.js";
 import { randomUUID } from "node:crypto";
 import type { TimelineTurnOwner } from "../timeline/recorder.js";
+import type { Message } from "../server/contract.js";
 const SESSION_STOP_GRACE_MS = 2_000;
 export type AgentActivityState = "idle" | "starting" | "running" | "stopping";
 export type DaemonAgentSession = AgentSession<BuiltinBackendSpecs, BuiltinBackendId>;
 export type RuntimeConfigUpdateResult = "applied" | "acknowledged" | "deferred" | "saved_for_start" | "stale" | "idempotent";
+export type PreparedUnreadDelivery =
+  | { kind: "skip"; onSkipped?: () => void }
+  | {
+      kind: "deliver";
+      text: string;
+      includeWakeFooter: boolean;
+      inlinedMessages?: Message[];
+      onAccepted?: () => void;
+    };
 type ManagedEvent = AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>;
 type TraceTerminationCause = "runtime_error" | "killed_stalled" | "other";
 type TraceSpawnFailureReason = "ENOENT" | "handshake_timeout" | "pre_handshake_exit" | "spawn_threw" | "other";
@@ -98,6 +108,8 @@ interface ActiveSpawnState {
   timelineTurnOwner: TimelineTurnOwner | null;
   pendingDeliverySpans: Map<string, PendingDeliveryTrace>;
   inputDeliveries: Map<string, AgentMsg>;
+  acceptedCallbacks: Map<string, { onAccepted?: () => void; inlinedMessages?: Message[] }>;
+  pendingTimelineInboxPulls: Map<string, Message[]>;
 }
 interface ManagedSessionLifecycle {
   session: DaemonAgentSession;
@@ -283,6 +295,12 @@ export interface ManagerRuntimeOpts {
   timeline?: TimelineRecorder;
   wakePromptFooter?: string;
   stampWakePromptTime?: boolean;
+  /**
+   * Optional just-in-time hook invoked right before an unread-wake prompt
+   * (`includeWakeFooter === true`) enters `session.send` / `session.start`.
+   * Runs AFTER in-queue coalescing/dedup, NEVER while waiting in queue.
+   */
+  prepareUnreadDelivery?: (agentId: string, message: AgentMsg) => Promise<PreparedUnreadDelivery>;
   onRuntimeSpawnFailed?: (runtimeId: string, reason: string) => void;
   onRuntimeSessionEstablished?: (runtimeId: string) => void;
   logger?: Logger;
@@ -290,6 +308,7 @@ export interface ManagerRuntimeOpts {
 export interface TimelineRecorder {
   barrierGeneration(agentId: string): number;
   beginTurn(agentId: string, owner: TimelineTurnOwner): void;
+  recordInboxPull?(agentId: string, owner: TimelineTurnOwner | null, messages: ReadonlyArray<Message>): void;
   recordAssistantMessage(agentId: string, owner: TimelineTurnOwner, text: string, truncated?: boolean): void;
   finalizeTurn(agentId: string, owner: TimelineTurnOwner): void;
   fenceSession(agentId: string): void;
@@ -479,6 +498,7 @@ export class AgentProcessManager {
   private readonly activeSpawnState = new Map<string, ActiveSpawnState>();
   private readonly sessionLifecycles = new Map<DaemonAgentSession, ManagedSessionLifecycle>();
   private readonly sessionFactories = new Set<Promise<void>>();
+  private readonly deliveryPreparationTails = new Map<string, Promise<void>>();
   private shuttingDown = false;
   private shutdownPromise?: Promise<void>;
   private readonly publishedAgentActivity = new Map<string, AgentActivityState>();
@@ -507,6 +527,7 @@ export class AgentProcessManager {
       | "onFsmTransition"
       | "timeline"
       | "wakePromptFooter"
+      | "prepareUnreadDelivery"
       | "onRuntimeSpawnFailed"
       | "onRuntimeSessionEstablished"
       | "logger"
@@ -528,6 +549,7 @@ export class AgentProcessManager {
       | "onFsmTransition"
       | "timeline"
       | "wakePromptFooter"
+      | "prepareUnreadDelivery"
       | "onRuntimeSpawnFailed"
       | "onRuntimeSessionEstablished"
       | "logger"
@@ -1417,6 +1439,33 @@ export class AgentProcessManager {
     }, owner);
     return pending;
   }
+  private enqueueDeliveryStep(agentId: string, step: () => Promise<void>): void {
+    const previous = this.deliveryPreparationTails.get(agentId) ?? Promise.resolve();
+    const next = previous.then(step, step);
+    this.deliveryPreparationTails.set(agentId, next);
+    void next.finally(() => {
+      if (this.deliveryPreparationTails.get(agentId) === next) {
+        this.deliveryPreparationTails.delete(agentId);
+      }
+    });
+  }
+  private notifyCommandAccepted(agentId: string, owner: ActiveSpawnState, commandId: string): void {
+    const accepted = owner.acceptedCallbacks.get(commandId);
+    if (!accepted) return;
+    owner.acceptedCallbacks.delete(commandId);
+    try {
+      accepted.onAccepted?.();
+    } catch {
+      // Post-acceptance hook must never disrupt runtime event processing.
+    }
+    if (accepted.inlinedMessages && accepted.inlinedMessages.length > 0) {
+      if (owner.timelineTurnOwner) {
+        this.opts.timeline?.recordInboxPull?.(agentId, owner.timelineTurnOwner, accepted.inlinedMessages);
+      } else {
+        owner.pendingTimelineInboxPulls.set(commandId, accepted.inlinedMessages);
+      }
+    }
+  }
   private applyEffect(effect: ManagerEffect): void {
     if (this.shuttingDown && (effect.type === "spawn" || effect.type === "send")) return;
     switch (effect.type) {
@@ -1426,11 +1475,128 @@ export class AgentProcessManager {
       case "send": {
         const session = this.sessions.get(effect.agentId);
         if (session && this.canSend(effect.agentId)) {
+          const owner = this.activeSpawnState.get(effect.agentId);
+          const exactOwner = owner?.session === session ? owner : undefined;
+          const needsAsyncPrep = Boolean(
+            exactOwner
+            && (
+              (this.opts.prepareUnreadDelivery && effect.message.includeWakeFooter)
+              || this.deliveryPreparationTails.has(effect.agentId)
+            ),
+          );
+          if (needsAsyncPrep && exactOwner) {
+            const baseId = effect.message.preparedInput?.id ?? effect.message.id!;
+            const initialHasRoot = exactOwner.activeSpan != null;
+            const initialDeliveryMode = initialHasRoot ? "busy" : "idle";
+            this.beginPendingDelivery(exactOwner, baseId, effect.message, initialDeliveryMode, null);
+            this.enqueueDeliveryStep(effect.agentId, async () => {
+              let prepared: PreparedUnreadDelivery | null = null;
+              if (effect.message.includeWakeFooter && this.opts.prepareUnreadDelivery) {
+                try {
+                  prepared = await this.opts.prepareUnreadDelivery(effect.agentId, effect.message);
+                } catch {
+                  prepared = { kind: "deliver", text: effect.message.text, includeWakeFooter: true };
+                }
+              }
+              if (
+                this.shuttingDown
+                || exactOwner.torndown
+                || exactOwner.superseded
+                || this.sessions.get(effect.agentId) !== session
+                || this.activeSpawnState.get(effect.agentId) !== exactOwner
+                || !this.canSend(effect.agentId)
+              ) {
+                if (exactOwner.pendingDeliverySpans.has(baseId)) {
+                  this.settlePendingDelivery(exactOwner, baseId, "rejected");
+                  exactOwner.inputDeliveries.delete(baseId);
+                }
+                return;
+              }
+              if (prepared?.kind === "skip") {
+                if (exactOwner.pendingDeliverySpans.has(baseId)) {
+                  this.settlePendingDelivery(exactOwner, baseId, "accepted");
+                  exactOwner.inputDeliveries.delete(baseId);
+                }
+                try {
+                  prepared.onSkipped?.();
+                } catch {
+                  // Release callback must not disrupt manager state.
+                }
+                return;
+              }
+              const finalMsg = prepared
+                ? this.prepareDelivery({
+                    ...effect.message,
+                    id: baseId,
+                    text: prepared.text,
+                    includeWakeFooter: prepared.includeWakeFooter,
+                    preparedInput: undefined,
+                  })
+                : this.prepareDelivery({ ...effect.message, id: baseId });
+              effect.message = finalMsg;
+              const input = finalMsg.preparedInput;
+              const hasExistingRoot = exactOwner.activeSpan != null;
+              const associatedSpan = !hasExistingRoot && effect.mode === "idle"
+                ? this.openTurn(exactOwner)
+                : exactOwner.activeSpan;
+              const pendingTrace = exactOwner.pendingDeliverySpans.get(input.id);
+              if (pendingTrace) pendingTrace.span = associatedSpan;
+              exactOwner.inputDeliveries.set(input.id, finalMsg);
+              if (prepared && (prepared.onAccepted || prepared.inlinedMessages?.length)) {
+                exactOwner.acceptedCallbacks.set(input.id, {
+                  onAccepted: prepared.onAccepted,
+                  inlinedMessages: prepared.inlinedMessages,
+                });
+              }
+              const rejectDelivery = (code: string, detail: string) => {
+                exactOwner.acceptedCallbacks.delete(input.id);
+                exactOwner.pendingTimelineInboxPulls.delete(input.id);
+                if (!exactOwner.pendingDeliverySpans.has(input.id)) return;
+                this.settlePendingDelivery(exactOwner, input.id, hasExistingRoot ? "rejected" : "failed");
+                exactOwner.inputDeliveries.delete(input.id);
+                this.emitErrorAudit(effect.agentId, "runtime", code, detail);
+                if (!hasExistingRoot) {
+                  this.closeTurn(exactOwner, associatedSpan, { event: "turn_abort", abortCause: "send_threw" });
+                  void session.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS });
+                }
+              };
+              let sent: ReturnType<DaemonAgentSession["send"]>;
+              try {
+                sent = session.send(input);
+                this.markPendingDeliveryObserved(exactOwner, input.id);
+                this.log.info("steering message submitted to logical session", {
+                  agentId: effect.agentId,
+                  mode: effect.mode,
+                });
+              } catch (error) {
+                rejectDelivery("send_failed", String(error));
+                return;
+              }
+              void Promise.resolve(sent).then((receipt) => {
+                if (
+                  exactOwner.torndown
+                  || this.sessions.get(effect.agentId) !== session
+                  || this.activeSpawnState.get(effect.agentId) !== exactOwner
+                ) return;
+                if (receipt.status === "rejected") {
+                  if (!exactOwner.pendingDeliverySpans.has(input.id)) return;
+                  rejectDelivery(receipt.error?.code ?? receipt.reason, receipt.error?.message ?? `Delivery rejected (${receipt.reason})`);
+                }
+              }).catch((error) => {
+                if (
+                  exactOwner.torndown
+                  || this.sessions.get(effect.agentId) !== session
+                  || this.activeSpawnState.get(effect.agentId) !== exactOwner
+                ) return;
+                if (!exactOwner.pendingDeliverySpans.has(input.id)) return;
+                rejectDelivery("send_failed", String(error));
+              });
+            });
+            break;
+          }
           const message = this.prepareDelivery(effect.message);
           effect.message = message;
           const input = message.preparedInput;
-          const owner = this.activeSpawnState.get(effect.agentId);
-          const exactOwner = owner?.session === session ? owner : undefined;
           const hasExistingRoot = exactOwner?.activeSpan != null;
           const deliveryMode = hasExistingRoot ? "busy" : "idle";
           const associatedSpan = exactOwner
@@ -1756,6 +1922,8 @@ export class AgentProcessManager {
       timelineTurnOwner: null,
       pendingDeliverySpans: new Map(),
       inputDeliveries: new Map(),
+      acceptedCallbacks: new Map(),
+      pendingTimelineInboxPulls: new Map(),
     };
     const previousOwner = this.activeSpawnState.get(agentId);
     if (previousOwner && previousOwner !== state) {
@@ -1821,6 +1989,8 @@ export class AgentProcessManager {
         this.dispatch({ type: "session_closed", agentId, sessionInstanceId: state.sessionInstanceId }, state);
       }
       state.pendingDeliverySpans.clear();
+      state.acceptedCallbacks.clear();
+      state.pendingTimelineInboxPulls.clear();
       if (state.session && this.sessions.get(agentId) === state.session) this.sessions.delete(agentId);
       this.liveSessions.delete(agentId);
       if (this.activeSpawnState.get(agentId) === state) this.liveBackendIds.delete(agentId);
@@ -1934,55 +2104,118 @@ export class AgentProcessManager {
         turnSilence: session.snapshot().diagnostics?.turnSilence,
       }, state);
       previousOwner?.pendingDeliverySpans.clear();
-      const startedSpan = this.openTurn(state);
-      const commandId = first.id!;
-      this.beginPendingDelivery(state, commandId, first, "idle", startedSpan, false);
-      let startResult: Promise<DeliveryReceipt>;
-      try {
-        startResult = session.start(first.preparedInput);
-        this.markPendingDeliveryObserved(state, commandId);
-      } catch (error) {
-        this.settlePendingDelivery(state, commandId);
-        this.closeTurn(state, startedSpan, { event: "turn_abort", abortCause: "start_threw" });
-        throw error;
-      }
-      void startResult.then((receipt) => {
-        if (this.sessions.get(agentId) !== session || state.torndown || state.superseded
-          || this.activeSpawnState.get(agentId) !== state) return;
-        if (receipt?.status === "rejected") {
-          this.settlePendingDelivery(state, commandId);
-          const reason = receipt.error?.code ?? receipt.reason;
-          reportSpawnFailure(reason, { message: receipt.error?.message });
-          void session.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS });
-          return;
+      const startAttachedSession = (
+        launchMsg: AgentMsg & { preparedInput: NonNullable<AgentMsg["preparedInput"]> },
+        acceptedHook?: { onAccepted?: () => void; inlinedMessages?: Message[] },
+      ) => {
+        const startedSpan = this.openTurn(state);
+        const commandId = launchMsg.id!;
+        this.beginPendingDelivery(state, commandId, launchMsg, "idle", startedSpan, false);
+        if (acceptedHook && (acceptedHook.onAccepted || acceptedHook.inlinedMessages?.length)) {
+          state.acceptedCallbacks.set(commandId, acceptedHook);
         }
-        if (this.shuttingDown) return;
-        const driverState = session.snapshot().state;
-        if (this.state.agents[agentId]?.status !== "starting" || driverState === "stopping" || driverState === "closed") return;
+        let startResult: Promise<DeliveryReceipt>;
         try {
-          this.dispatch({ type: "spawned", agentId, nowMs: this.now() }, state);
+          startResult = session.start(launchMsg.preparedInput);
+          this.markPendingDeliveryObserved(state, commandId);
         } catch (error) {
-          this.emitErrorAudit(agentId, "runtime", "send_failed", String(error));
-          void session.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS });
-          return;
+          state.acceptedCallbacks.delete(commandId);
+          state.pendingTimelineInboxPulls.delete(commandId);
+          this.settlePendingDelivery(state, commandId);
+          this.closeTurn(state, startedSpan, { event: "turn_abort", abortCause: "start_threw" });
+          throw error;
         }
-        if (state.hasEstablished || state.hasReportedSpawnFailure) return;
-        state.handshakeTimer = setTimeout(() => {
-          state.handshakeTimer = null;
-          if (state.hasEstablished || state.hasReportedSpawnFailure || state.torndown) return;
-          if (this.sessions.get(agentId) !== session) return;
-          reportSpawnFailure("handshake_timeout", {
-            scope: "handshake_timeout",
-            message: `No response ${Math.round(this.opts.handshakeTimeoutMs / 1000)}s after launch — the runtime may be misconfigured (e.g. an invalid model).`,
+        void startResult.then((receipt) => {
+          if (this.sessions.get(agentId) !== session || state.torndown || state.superseded
+            || this.activeSpawnState.get(agentId) !== state) return;
+          if (receipt?.status === "rejected") {
+            state.acceptedCallbacks.delete(commandId);
+            state.pendingTimelineInboxPulls.delete(commandId);
+            this.settlePendingDelivery(state, commandId);
+            const reason = receipt.error?.code ?? receipt.reason;
+            reportSpawnFailure(reason, { message: receipt.error?.message });
+            void session.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS });
+            return;
+          }
+          if (this.shuttingDown) return;
+          const driverState = session.snapshot().state;
+          if (this.state.agents[agentId]?.status !== "starting" || driverState === "stopping" || driverState === "closed") return;
+          try {
+            this.dispatch({ type: "spawned", agentId, nowMs: this.now() }, state);
+          } catch (error) {
+            this.emitErrorAudit(agentId, "runtime", "send_failed", String(error));
+            void session.stop({ reason: "shutdown", forceAfterMs: SESSION_STOP_GRACE_MS });
+            return;
+          }
+          if (state.hasEstablished || state.hasReportedSpawnFailure) return;
+          state.handshakeTimer = setTimeout(() => {
+            state.handshakeTimer = null;
+            if (state.hasEstablished || state.hasReportedSpawnFailure || state.torndown) return;
+            if (this.sessions.get(agentId) !== session) return;
+            reportSpawnFailure("handshake_timeout", {
+              scope: "handshake_timeout",
+              message: `No response ${Math.round(this.opts.handshakeTimeoutMs / 1000)}s after launch — the runtime may be misconfigured (e.g. an invalid model).`,
+            });
+            state.suppressExitLog = true;
+            void session.stop({ reason: "stalled", forceAfterMs: SESSION_STOP_GRACE_MS });
+          }, this.opts.handshakeTimeoutMs);
+        }).catch((error: unknown) => {
+          state.acceptedCallbacks.delete(commandId);
+          state.pendingTimelineInboxPulls.delete(commandId);
+          this.closeTurn(state, startedSpan, { event: "turn_abort", abortCause: "start_rejected" });
+          const code = (error as { code?: string } | undefined)?.code ?? "spawn_threw";
+          reportSpawnFailure(String(code), { message: String(error) });
+        });
+      };
+      if (this.opts.prepareUnreadDelivery && first.includeWakeFooter) {
+        this.enqueueDeliveryStep(agentId, async () => {
+          let prepared: PreparedUnreadDelivery;
+          try {
+            prepared = await this.opts.prepareUnreadDelivery!(agentId, first);
+          } catch {
+            prepared = { kind: "deliver", text: first.text, includeWakeFooter: true };
+          }
+          if (
+            state.torndown
+            || state.superseded
+            || this.activeSpawnState.get(agentId) !== state
+            || this.sessions.get(agentId) !== session
+            || this.shuttingDown
+          ) {
+            void this.stopManagedSession(lifecycle);
+            return;
+          }
+          if (prepared.kind === "skip") {
+            state.suppressExitLog = true;
+            state.hasReportedSpawnFailure = true;
+            void this.stopManagedSession(lifecycle);
+            try {
+              prepared.onSkipped?.();
+            } catch {
+              // Release callback must not disrupt manager state.
+            }
+            return;
+          }
+          const finalFirst = this.prepareDelivery({
+            ...first,
+            id: first.id!,
+            text: prepared.text,
+            includeWakeFooter: prepared.includeWakeFooter,
+            preparedInput: undefined,
           });
-          state.suppressExitLog = true;
-          void session.stop({ reason: "stalled", forceAfterMs: SESSION_STOP_GRACE_MS });
-        }, this.opts.handshakeTimeoutMs);
-      }).catch((error: unknown) => {
-        this.closeTurn(state, startedSpan, { event: "turn_abort", abortCause: "start_rejected" });
-        const code = (error as { code?: string } | undefined)?.code ?? "spawn_threw";
-        reportSpawnFailure(String(code), { message: String(error) });
-      });
+          try {
+            startAttachedSession(finalFirst, {
+              onAccepted: prepared.onAccepted,
+              inlinedMessages: prepared.inlinedMessages,
+            });
+          } catch (error) {
+            const code = (error as { code?: string } | undefined)?.code ?? "spawn_threw";
+            reportSpawnFailure(String(code), { message: String(error) });
+          }
+        });
+        return;
+      }
+      startAttachedSession(first);
     };
     const failedOpen = (error: unknown) => {
       reportSpawnFailure(
@@ -2166,6 +2399,14 @@ export class AgentProcessManager {
       };
       owner.timelineTurnOwner = timelineTurnOwner;
       this.opts.timeline?.beginTurn(agentId, timelineTurnOwner);
+      for (const commandId of event.commandIds) {
+        this.notifyCommandAccepted(agentId, owner, commandId);
+        const pendingMsgs = owner.pendingTimelineInboxPulls.get(commandId);
+        if (pendingMsgs) {
+          owner.pendingTimelineInboxPulls.delete(commandId);
+          this.opts.timeline?.recordInboxPull?.(agentId, timelineTurnOwner, pendingMsgs);
+        }
+      }
     }
     if (event.type === "assistant_message_completed" && event.text.length > 0) {
       const timelineTurnOwner = owner.timelineTurnOwner;
@@ -2196,8 +2437,13 @@ export class AgentProcessManager {
       return;
     }
     if (event.type === "command_queued") this.acknowledgePendingDelivery(owner, event.commandId);
-    if (event.type === "command_accepted") this.settlePendingDelivery(owner, event.commandId, "accepted");
+    if (event.type === "command_accepted") {
+      this.settlePendingDelivery(owner, event.commandId, "accepted");
+      this.notifyCommandAccepted(agentId, owner, event.commandId);
+    }
     if (event.type === "command_failed") {
+      owner.acceptedCallbacks.delete(event.commandId);
+      owner.pendingTimelineInboxPulls.delete(event.commandId);
       const inputFailure = event.scope === "input" || (event.scope !== "turn" && owner.pendingDeliverySpans.get(event.commandId)?.mode === "busy");
       const pending = this.settlePendingDelivery(owner, event.commandId, inputFailure ? "rejected" : "failed");
       owner.inputDeliveries.delete(event.commandId);
@@ -2298,7 +2544,11 @@ export class AgentProcessManager {
       }, owner);
     }
     if (event.type === "turn_completed") {
-      for (const commandId of event.commandIds) owner.inputDeliveries.delete(commandId);
+      for (const commandId of event.commandIds) {
+        owner.inputDeliveries.delete(commandId);
+        owner.acceptedCallbacks.delete(commandId);
+        owner.pendingTimelineInboxPulls.delete(commandId);
+      }
       this.logSessionEnded(agentId, "turn_end");
       const marker = this.nonCleanEndMarker.get(agentId);
       this.nonCleanEndMarker.delete(agentId);

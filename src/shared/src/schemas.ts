@@ -498,6 +498,7 @@ const CommunityAgentPositiveSeqSchema = z.number().int().min(1);
 
 export const CommunityAgentCursorSchema = z.object({
   channel: z.string().min(1),
+  channelId: z.string().min(1).optional(),
   seq: CommunityAgentPositiveSeqSchema,
 });
 export type CommunityAgentCursor = z.infer<typeof CommunityAgentCursorSchema>;

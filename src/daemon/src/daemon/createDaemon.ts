@@ -31,7 +31,14 @@ import { createLogger, type Logger } from "../logger.js";
 import type { AgentBackend } from "../drivers/index.js";
 import type { HostLaunchContext } from "../manager/hostContext.js";
 import type { RuntimeConfig } from "../runtimeConfig.js";
-import type { HostCommand } from "../server/contract.js";
+import type { Cursor, HostCommand, InboxPullResponse } from "../server/contract.js";
+import {
+  BACKGROUND_ACK_RETRY_DELAYS_MS,
+  formatInlinedUnreadWakePrompt,
+  IN_FLIGHT_ACK_WAIT_CAP_MS,
+  JIT_INBOX_PULL_TIMEOUT_MS,
+  MAX_INLINE_UNREAD_MESSAGES,
+} from "../manager/unreadDelivery.js";
 import { formatHandle } from "@alook/shared/lib/discriminator";
 import { isProviderQuotaBackend, makeRuntimeConfig, resolveModelConfig, tokenUsageCapability, type DaemonImTriggerConfig, type DiagnosticCollectCommand } from "@alook/shared";
 import { createBuiltinAgentDriverSdk, readBuiltinProviderQuota, supportsBuiltinQuotaPolling } from "@alook/agent-driver/host";
@@ -256,6 +263,13 @@ export interface CreateDaemonOptions {
   onSelfSleep?: () => void;
   /** Injectable self-sleep clock; tests only, defaults to Node timers. */
   selfSleepClock?: DaemonSelfSleepClock;
+  /**
+   * Share the credential proxy's 180s keep-alive HTTP/HTTPS agent for daemon
+   * JIT inbox pull and background ack calls so they reuse the same warm TLS
+   * sockets as CLI calls. Enabled in production (`daemonRunner.ts`); defaults
+   * to false so `vi.stubGlobal("fetch")` tests stay isolated.
+   */
+  useProxyUpstreamPool?: boolean;
   /** Supplies only the bounded default FSM snapshot source and status snapshot path. */
   onDiagnosticSources?: (sources: {
     fsmTraceSource: Pick<RotatingFileSink, "openSnapshot"> | null;
@@ -575,8 +589,50 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
 
   const typingTracker: TypingScopeTracker = createTypingScopeTracker();
 
+  const inFlightBackgroundAcks = new Map<string, Set<Promise<void>>>();
+  const trackBackgroundAck = (agentId: string, task: Promise<void>): void => {
+    let set = inFlightBackgroundAcks.get(agentId);
+    if (!set) {
+      set = new Set();
+      inFlightBackgroundAcks.set(agentId, set);
+    }
+    set.add(task);
+    void task.finally(() => {
+      const current = inFlightBackgroundAcks.get(agentId);
+      current?.delete(task);
+      if (current && current.size === 0) inFlightBackgroundAcks.delete(agentId);
+    });
+  };
+  const waitForInFlightBackgroundAcks = async (agentId: string): Promise<void> => {
+    const pending = inFlightBackgroundAcks.get(agentId);
+    if (!pending || pending.size === 0) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        Promise.allSettled([...pending]),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, IN_FLIGHT_ACK_WAIT_CAP_MS);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+
   const broker = new CredentialBroker({ upstreamBaseUrl: opts.serverUrl });
   const proxy = await startCredentialProxy(broker, {
+    beforeForwardRequest: async (agentId, method, pathname) => {
+      if (
+        method === "POST"
+        && (
+          pathname === "/api/community/channels/resolve/messages"
+          || pathname === "/api/community/users/me/inbox/pull"
+        )
+      ) {
+        await waitForInFlightBackgroundAcks(agentId);
+      }
+    },
     onMemoryCommit: ({ agentId, launchId }, input) => {
       if (!botsById.has(agentId) || !managerRef) throw new Error("commit: unknown or unavailable bot");
       const resetSession = managerRef.prepareLocalReset(agentId, launchId, () => channelRef?.invalidateAgentWakeCoverage(agentId));
@@ -649,6 +705,136 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   });
 
   const enrolledKeys = new Map<string, string>();
+
+  const pullAgentInboxForDelivery = async (agentId: string): Promise<InboxPullResponse | null> => {
+    const runnerKey = enrolledKeys.get(agentId);
+    if (!runnerKey || stopping) return null;
+    try {
+      const headers = {
+        authorization: `Bearer ${runnerKey}`,
+        "content-type": "application/json",
+        "x-agent-id": agentId,
+        "x-client": "daemon",
+      };
+      const body = JSON.stringify({ max: MAX_INLINE_UNREAD_MESSAGES + 1 });
+      const signal = AbortSignal.any([stopAbort.signal, AbortSignal.timeout(JIT_INBOX_PULL_TIMEOUT_MS)]);
+      const res = opts.useProxyUpstreamPool
+        ? await proxy.fetchUpstream("/api/community/users/me/inbox/pull", {
+          method: "POST",
+          headers,
+          body,
+          signal,
+        })
+        : await fetch(`${opts.serverUrl.replace(/\/+$/, "")}/api/community/users/me/inbox/pull`, {
+          method: "POST",
+          headers,
+          body,
+          signal,
+        });
+      if (!res.ok) return null;
+      const parsed = (await res.json()) as unknown;
+      if (
+        !parsed
+        || typeof parsed !== "object"
+        || Array.isArray(parsed)
+        || !Array.isArray((parsed as { messages?: unknown }).messages)
+      ) {
+        return null;
+      }
+      const data = parsed as Partial<InboxPullResponse>;
+      return {
+        messages: data.messages!,
+        hasMore: data.hasMore === true,
+        markedCount: typeof data.markedCount === "number" ? data.markedCount : 0,
+        ...(Array.isArray(data.ackCursors) ? { ackCursors: data.ackCursors } : {}),
+      };
+    } catch (err) {
+      log.warn("jit inbox pull failed; falling back to wake notice", {
+        agentId,
+        err: err instanceof Error ? err.message : String(err),
+      });
+      return null;
+    }
+  };
+
+  const ackAgentInboxInBackground = (
+    agentId: string,
+    cursors: Cursor[],
+    generation: number,
+  ): void => {
+    if (cursors.length === 0 || stopping) return;
+    const runnerKey = enrolledKeys.get(agentId);
+    if (!runnerKey) return;
+    const task = (async () => {
+      const maxAttempts = BACKGROUND_ACK_RETRY_DELAYS_MS.length + 1;
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        if (stopping) return;
+        try {
+          const headers = {
+            authorization: `Bearer ${runnerKey}`,
+            "content-type": "application/json",
+            "x-agent-id": agentId,
+            "x-client": "daemon",
+          };
+          const body = JSON.stringify({ cursors });
+          const signal = AbortSignal.any([stopAbort.signal, AbortSignal.timeout(10_000)]);
+          const res = opts.useProxyUpstreamPool
+            ? await proxy.fetchUpstream("/api/community/users/me/inbox/ack", {
+              method: "POST",
+              headers,
+              body,
+              signal,
+            })
+            : await fetch(`${opts.serverUrl.replace(/\/+$/, "")}/api/community/users/me/inbox/ack`, {
+              method: "POST",
+              headers,
+              body,
+              signal,
+            });
+          if (res.ok) {
+            const parsed = (await res.json().catch(() => null)) as { applied?: unknown } | null;
+            const applied = Array.isArray(parsed?.applied)
+              ? parsed.applied.filter((cursor): cursor is { channel: string; seq: number } => (
+                  Boolean(cursor)
+                  && typeof cursor === "object"
+                  && typeof (cursor as { channel?: unknown }).channel === "string"
+                  && typeof (cursor as { seq?: unknown }).seq === "number"
+                  && Number.isSafeInteger((cursor as { seq: number }).seq)
+                  && (cursor as { seq: number }).seq > 0
+                ))
+              : [];
+            if (applied.length > 0) {
+              channelRef?.recordModelSeen(
+                agentId,
+                applied.map((cursor) => ({ channel: cursor.channel, seq: `#${cursor.seq}` })),
+                generation,
+              );
+            }
+            return;
+          }
+          if (res.status >= 400 && res.status < 500) {
+            log.warn("background inbox ack rejected", { agentId, status: res.status });
+            return;
+          }
+        } catch (err) {
+          if (attempt === maxAttempts - 1) {
+            log.warn("background inbox ack failed", {
+              agentId,
+              err: err instanceof Error ? err.message : String(err),
+            });
+            return;
+          }
+        }
+        const delayMs = BACKGROUND_ACK_RETRY_DELAYS_MS[attempt];
+        if (delayMs === undefined || stopping) return;
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, delayMs);
+          timer.unref?.();
+        });
+      }
+    })();
+    trackBackgroundAck(agentId, task);
+  };
 
   const typingHeartbeats = new Map<string, ReturnType<typeof setInterval>>();
   const TYPING_HEARTBEAT_MS = 5_000;
@@ -1194,6 +1380,39 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     timeline,
     wakePromptFooter: "Use `alook inbox pull` to read your messages.",
     stampWakePromptTime: true,
+    prepareUnreadDelivery: async (agentId, message) => {
+      const generation = channelRef?.modelSeenGeneration(agentId);
+      await waitForInFlightBackgroundAcks(agentId);
+      const pull = await pullAgentInboxForDelivery(agentId);
+      if (!pull) {
+        return { kind: "deliver", text: message.text, includeWakeFooter: true };
+      }
+      const formatted = formatInlinedUnreadWakePrompt(pull, { fallbackText: message.text });
+      if (formatted.kind === "empty") {
+        return {
+          kind: "skip",
+          onSkipped: () => {
+            if (typeof generation === "number") {
+              channelRef?.releaseEmptyPullAdmission(agentId, generation);
+            }
+          },
+        };
+      }
+      if (formatted.kind === "fallback") {
+        return { kind: "deliver", text: formatted.text, includeWakeFooter: true };
+      }
+      return {
+        kind: "deliver",
+        text: formatted.text,
+        includeWakeFooter: false,
+        inlinedMessages: formatted.inlinedMessages,
+        onAccepted: () => {
+          if (typeof generation === "number") {
+            ackAgentInboxInBackground(agentId, formatted.ackCursors, generation);
+          }
+        },
+      };
+    },
     logger: log.child("manager"),
   });
   managerRef = manager;

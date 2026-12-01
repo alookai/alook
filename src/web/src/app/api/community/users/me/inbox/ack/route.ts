@@ -2,11 +2,11 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { flattenError } from "zod"
 import { NextResponse, type NextRequest } from "next/server"
 import { queries, withD1Retry, CommunityAgentAckRequestSchema, type CommunityCliAckResponse } from "@alook/shared"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
 import { resolveTargetForMember } from "@/lib/community/resolve-ref"
 import { isDmTarget } from "@/lib/community/message-handler"
-import { requireChannelMember, requireDMAccess } from "@/lib/community/permissions"
+import { requireChannelMember, requireDMAccess, requireMessageSurfaceAccess } from "@/lib/community/permissions"
 
 const ACK_CONCURRENCY = 8
 
@@ -54,7 +54,7 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
   if (!gate.ok) return gate.response
   const { userId: botUserId } = gate.bot
 
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
 
   let raw: unknown
   try {
@@ -68,17 +68,37 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
   }
 
   const cursors = parsed.data.cursors
-  const uniqueChannelRefs = [...new Set(cursors.map((cursor) => cursor.channel))]
-  const channelResolutionByRef = new Map<string, ChannelAuthResolution>()
+  const resolutionKeyFor = (cursor: { channel: string; channelId?: string }) =>
+    cursor.channelId ? `id:${cursor.channelId}` : `ref:${cursor.channel}`
+  const uniqueTargets = new Map<string, { channel: string; channelId?: string }>()
+  for (const cursor of cursors) {
+    const key = resolutionKeyFor(cursor)
+    if (!uniqueTargets.has(key)) uniqueTargets.set(key, { channel: cursor.channel, channelId: cursor.channelId })
+  }
+  const channelResolutionByKey = new Map<string, ChannelAuthResolution>()
 
-  await runWithConcurrency(uniqueChannelRefs, ACK_CONCURRENCY, async (channelRef) => {
-    const resolved = await resolveTargetForMember(db, botUserId, channelRef, {
+  await runWithConcurrency([...uniqueTargets.entries()], ACK_CONCURRENCY, async ([key, target]) => {
+    if (target.channelId) {
+      const access = await requireMessageSurfaceAccess(db, target.channelId, botUserId)
+      if (!access.ok) {
+        channelResolutionByKey.set(key, {
+          ok: false,
+          code: access.status === 404 ? "unresolvable" : "forbidden",
+          error: access.error,
+        })
+        return
+      }
+      channelResolutionByKey.set(key, { ok: true, channelId: target.channelId })
+      return
+    }
+
+    const resolved = await resolveTargetForMember(db, botUserId, target.channel, {
       createDmIfMissing: false,
       createThreadIfMissing: false,
       callerKind: "bot",
     })
     if ("error" in resolved) {
-      channelResolutionByRef.set(channelRef, {
+      channelResolutionByKey.set(key, {
         ok: false,
         code: "unresolvable",
         error: resolved.message,
@@ -90,7 +110,7 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
       ? await requireDMAccess(db, resolved.channelId, botUserId)
       : await requireChannelMember(db, resolved.channelId, botUserId)
     if (!accessGate.ok) {
-      channelResolutionByRef.set(channelRef, {
+      channelResolutionByKey.set(key, {
         ok: false,
         code: "forbidden",
         error: accessGate.error,
@@ -98,7 +118,7 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
       return
     }
 
-    channelResolutionByRef.set(channelRef, { ok: true, channelId: resolved.channelId })
+    channelResolutionByKey.set(key, { ok: true, channelId: resolved.channelId })
   })
 
   const outcomes: Array<AckCursorOutcome | undefined> = new Array(cursors.length)
@@ -106,7 +126,7 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
 
   for (let index = 0; index < cursors.length; index += 1) {
     const cursor = cursors[index]!
-    const resolution = channelResolutionByRef.get(cursor.channel)!
+    const resolution = channelResolutionByKey.get(resolutionKeyFor(cursor))!
     if (!resolution.ok) {
       outcomes[index] = {
         ok: false,

@@ -242,6 +242,10 @@ export class WsControlChannel implements HostControlChannel {
     return this.wakeCoordinator.recordModelSeen(agentId, messages, generation);
   }
 
+  releaseEmptyPullAdmission(agentId: string, generation: number): void {
+    this.wakeCoordinator.releaseEmptyPullAdmission(agentId, generation);
+  }
+
   /**
    * The resync provider builds the current-state snapshot the server needs on
    * every (re)connect. Only one provider makes sense; the last registration

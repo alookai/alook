@@ -2,7 +2,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { flattenError } from "zod"
 import { NextResponse, type NextRequest } from "next/server"
 import { queries, withD1Retry, CommunityAgentInboxPullRequestSchema } from "@alook/shared"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import { log } from "@/lib/logger"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
 
@@ -25,7 +25,7 @@ export const POST = withAuth(communityActorPolicy({ allowInactiveBot: true }), a
     return NextResponse.json({ messages: [], hasMore: false, markedCount: 0 })
   }
 
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
 
   // Body is optional (`InboxPullRequest = { max? }`) — an empty/missing body is
   // equivalent to `{}`, not a 400. Only a body that parses to JSON but fails
@@ -102,5 +102,25 @@ export const POST = withAuth(communityActorPolicy({ allowInactiveBot: true }), a
     ),
     { route: "community/users/me/inbox/pull:hydrate" },
   )
-  return NextResponse.json({ messages, hasMore, markedCount })
+  const ackCursorByChannelId = new Map<string, { channel: string; channelId: string; seq: number }>()
+  for (let i = 0; i < page.length && i < messages.length; i += 1) {
+    const row = page[i]
+    const msg = messages[i]
+    if (!row?.channelId || !msg?.channel || typeof row.seq !== "number" || row.seq < 1) continue
+    const existing = ackCursorByChannelId.get(row.channelId)
+    if (!existing || row.seq > existing.seq) {
+      ackCursorByChannelId.set(row.channelId, {
+        channel: msg.channel,
+        channelId: row.channelId,
+        seq: row.seq,
+      })
+    }
+  }
+  const ackCursors = [...ackCursorByChannelId.values()]
+  return NextResponse.json({
+    messages,
+    hasMore,
+    markedCount,
+    ...(ackCursors.length > 0 ? { ackCursors } : {}),
+  })
 })

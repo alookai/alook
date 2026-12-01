@@ -342,6 +342,12 @@ export interface CredentialProxyOptions {
    * TCP+TLS handshake on almost every bot turn. Default 180s (3m).
    */
   upstreamKeepAliveTimeoutMs?: number;
+  /**
+   * Optional pre-forward hook executed after voucher authorization and before
+   * dispatching upstream. Used by the daemon to wait briefly for any in-flight
+   * background inbox ack before forwarding `message send` / `inbox pull`.
+   */
+  beforeForwardRequest?: (agentId: string, method: string, pathname: string) => Promise<void> | void;
 }
 
 export type InboxPullObservationFailureReason =
@@ -370,9 +376,28 @@ export interface InboxAckObservationFailure {
   contentEncoding: InboxPullContentEncoding;
 }
 
+export interface UpstreamFetchInit {
+  method: string;
+  headers?: Record<string, string>;
+  body?: string;
+  signal?: AbortSignal;
+}
+
+export interface UpstreamFetchResponse {
+  ok: boolean;
+  status: number;
+  json(): Promise<unknown>;
+}
+
 export interface RunningProxy {
   url: string;
   port: number;
+  /**
+   * Perform an HTTP request directly against the broker's upstream using the
+   * proxy's dedicated keep-alive socket pool so daemon-originated JIT inbox
+   * pulls and background acks share the same warm TLS connections as CLI calls.
+   */
+  fetchUpstream(pathname: string, init: UpstreamFetchInit): Promise<UpstreamFetchResponse>;
   close(): Promise<void>;
 }
 
@@ -813,6 +838,15 @@ export async function startCredentialProxy(
       }
     }
 
+    if (options.beforeForwardRequest) {
+      try {
+        await options.beforeForwardRequest(reg.agentId, req.method ?? "GET", pathname);
+      } catch {
+        // Pre-forward synchronization is best-effort; never fail-closed a proxy request.
+      }
+      if (res.destroyed) return;
+    }
+
     // Build the upstream request: same method/path, this voucher's per-agent
     // runner key swapped in, identity + capability headers stamped, hop-specific
     // headers stripped.
@@ -1153,9 +1187,79 @@ export async function startCredentialProxy(
   const port = typeof addr === "object" && addr ? addr.port : (options.port ?? 0);
   const url = `http://${host}:${port}`;
 
+  const fetchUpstream = (pathname: string, init: UpstreamFetchInit): Promise<UpstreamFetchResponse> => {
+    const bodyBuf = init.body === undefined ? undefined : Buffer.from(init.body, "utf8");
+    return new Promise<UpstreamFetchResponse>((resolve, reject) => {
+      if (init.signal?.aborted) {
+        reject(init.signal.reason ?? new Error("upstream request aborted"));
+        return;
+      }
+      const headers: http.OutgoingHttpHeaders = {
+        ...(init.headers ?? {}),
+        connection: "keep-alive",
+      };
+      if (bodyBuf !== undefined) {
+        headers["content-length"] = String(bodyBuf.byteLength);
+      }
+      let settled = false;
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        upstreamReq.destroy();
+        reject(init.signal?.reason ?? new Error("upstream request aborted"));
+      };
+      const cleanupAbort = () => {
+        init.signal?.removeEventListener("abort", onAbort);
+      };
+      const upstreamReq = upstreamClient.request(
+        {
+          protocol: upstream.protocol,
+          hostname: upstream.hostname,
+          port: upstream.port || undefined,
+          method: init.method,
+          path: joinPath(upstream.pathname, pathname),
+          headers,
+          agent: upstreamAgent,
+        },
+        (upstreamRes) => {
+          const chunks: Buffer[] = [];
+          upstreamRes.on("data", (chunk: Buffer) => chunks.push(chunk));
+          upstreamRes.on("error", (err) => {
+            if (settled) return;
+            settled = true;
+            cleanupAbort();
+            reject(err);
+          });
+          upstreamRes.on("end", () => {
+            if (settled) return;
+            settled = true;
+            cleanupAbort();
+            const status = upstreamRes.statusCode ?? 0;
+            const raw = Buffer.concat(chunks).toString("utf8");
+            resolve({
+              ok: status >= 200 && status < 300,
+              status,
+              json: async () => JSON.parse(raw),
+            });
+          });
+        },
+      );
+      upstreamReq.on("error", (err) => {
+        if (settled) return;
+        settled = true;
+        cleanupAbort();
+        reject(err);
+      });
+      init.signal?.addEventListener("abort", onAbort, { once: true });
+      if (bodyBuf !== undefined) upstreamReq.end(bodyBuf);
+      else upstreamReq.end();
+    });
+  };
+
   return {
     url,
     port,
+    fetchUpstream,
     close: () =>
       new Promise<void>((resolve) => {
         for (const [handle, runObservation] of [...pendingPullObservations]) {

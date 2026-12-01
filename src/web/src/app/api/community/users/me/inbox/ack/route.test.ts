@@ -5,7 +5,13 @@ import { NextRequest } from "next/server"
 vi.mock("@opennextjs/cloudflare", () => ({
   getCloudflareContext: vi.fn(async () => ({ env: { DB: {} } })),
 }))
-vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
+const primaryDb = { primary: true }
+const mockGetDb = vi.fn(() => ({ primary: false }))
+const mockGetPrimaryDb = vi.fn(() => primaryDb)
+vi.mock("@/lib/db", () => ({
+  getDb: (...args: unknown[]) => mockGetDb(...args),
+  getPrimaryDb: (...args: unknown[]) => mockGetPrimaryDb(...args),
+}))
 // Unified actor: a request with no `crk_` bearer falls through to the human
 // withAuth path. Mock Better-Auth to resolve "no session" so a no-auth request
 // yields the human-path 401 ("unauthorized") — the real unified-actor contract —
@@ -25,6 +31,7 @@ const mockGetUserByNameAndDiscriminator = vi.fn()
 const mockGetBotBinding = vi.fn()
 const mockResolveServerByNameForMember = vi.fn()
 const mockResolveChannelByNameForMember = vi.fn()
+const mockGetChannel = vi.fn()
 const mockGetChannelForMember = vi.fn()
 const mockGetDM = vi.fn()
 const mockGetDMBetween = vi.fn()
@@ -48,6 +55,7 @@ vi.mock("@alook/shared", async () => {
       communityServer: { resolveServerByNameForMember: (...a: unknown[]) => mockResolveServerByNameForMember(...a) },
       communityChannel: {
         resolveChannelByNameForMember: (...a: unknown[]) => mockResolveChannelByNameForMember(...a),
+        getChannel: (...a: unknown[]) => mockGetChannel(...a),
         getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a),
       },
       communityDm: {
@@ -366,5 +374,59 @@ describe("POST /api/community/users/me/inbox/ack", () => {
     expect(mockResolveServerByNameForMember).toHaveBeenCalledTimes(1)
     expect(mockResolveChannelByNameForMember).toHaveBeenCalledTimes(1)
     expect(mockGetChannelForMember).toHaveBeenCalledTimes(1)
+  })
+
+  it("fast-paths cursors carrying channelId via single-mask surface access without ref resolution", async () => {
+    mockGetChannel.mockImplementation(async (_db: unknown, channelId: string) => {
+      if (channelId === "ch_fast") return { id: "ch_fast", serverId: "srv_1", type: "text", parentChannelId: null }
+      if (channelId === "dm_fast") return { id: "dm_fast", serverId: null, type: "dm", parentChannelId: null }
+      if (channelId === "ch_denied") return { id: "ch_denied", serverId: "srv_1", type: "text", parentChannelId: null }
+      return null
+    })
+    mockGetChannelForMember.mockImplementation(async (_db: unknown, channelId: string) => (
+      channelId === "ch_fast" ? { id: "ch_fast", serverId: "srv_1", parentChannelId: null } : null
+    ))
+    mockGetDM.mockResolvedValue({ id: "dm_fast", lastMessageAt: null, createdAt: "t" })
+    mockGetDMPeer.mockResolvedValue({ otherUserId: "peer_1" })
+    mockGetUserInternal.mockImplementation((_db: unknown, id: string) =>
+      Promise.resolve(id === "peer_1" ? { id: "peer_1", isBot: false, deletedAt: null } : { isBot: true, deletedAt: null }),
+    )
+    mockIsBlocked.mockResolvedValue(false)
+    mockBumpReadCursor.mockResolvedValue({ id: "m_1", createdAt: "t", seq: 4 })
+
+    const res = await POST(
+      req(
+        {
+          cursors: [
+            { channel: "/studio#0042/general", channelId: "ch_fast", seq: 4 },
+            { channel: "/.dm/peer#0001", channelId: "dm_fast", seq: 2 },
+            { channel: "/studio#0042/secret", channelId: "ch_denied", seq: 9 },
+            { channel: "/studio#0042/missing", channelId: "ch_missing", seq: 1 },
+          ],
+        },
+        { Authorization: "Bearer crk_abc" },
+      ),
+    )
+
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body).toEqual({
+      ok: false,
+      applied: [
+        { channel: "/studio#0042/general", seq: 4 },
+        { channel: "/.dm/peer#0001", seq: 2 },
+      ],
+      failed: [
+        { channel: "/studio#0042/secret", seq: 9, code: "forbidden", error: expect.any(String) },
+        { channel: "/studio#0042/missing", seq: 1, code: "unresolvable", error: expect.any(String) },
+      ],
+    })
+    expect(mockGetPrimaryDb).toHaveBeenCalledOnce()
+    expect(mockBumpReadCursor).toHaveBeenCalledWith(primaryDb, "bot_1", { channelId: "ch_fast" }, 4)
+    expect(mockBumpReadCursor).toHaveBeenCalledWith(primaryDb, "bot_1", { channelId: "dm_fast" }, 2)
+    expect(mockResolveServerByNameForMember).not.toHaveBeenCalled()
+    expect(mockResolveChannelByNameForMember).not.toHaveBeenCalled()
+    expect(mockGetUserByNameAndDiscriminator).not.toHaveBeenCalled()
+    expect(mockBumpReadCursor).toHaveBeenCalledTimes(2)
   })
 })

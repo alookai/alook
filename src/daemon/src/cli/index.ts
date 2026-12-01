@@ -688,7 +688,7 @@ async function cmdInboxPull(opts: Record<string, unknown>): Promise<unknown> {
   const agent = agentId(opts);
   const max = opts.max ? Number(opts.max) : undefined;
   const pullStartedAt = performance.now();
-  const { messages, hasMore, markedCount } = await api.inboxPull({ agentId: agent, max });
+  const { messages, hasMore, markedCount, ackCursors } = await api.inboxPull({ agentId: agent, max });
   const pullElapsedMs = performance.now() - pullStartedAt;
   const pulledAt = nowLocalISO();
 
@@ -697,11 +697,18 @@ async function cmdInboxPull(opts: Record<string, unknown>): Promise<unknown> {
   let failed: AckFailure[] | undefined;
   let ackDeferred: { reason: "slow_pull"; thresholdMs: number; elapsedMs: number } | undefined;
   if (messages.length > 0) {
+    const channelIdByRef = new Map<string, string>();
+    for (const cursor of ackCursors ?? []) {
+      if (cursor.channel && cursor.channelId) channelIdByRef.set(cursor.channel, cursor.channelId);
+    }
     const latest = new Map<string, Cursor>();
     for (const m of messages) {
       const seqN = Number(m.seq.replace("#", ""));
       const cur = latest.get(m.channel);
-      if (!cur || seqN > cur.seq) latest.set(m.channel, { channel: m.channel, seq: seqN });
+      if (!cur || seqN > cur.seq) {
+        const channelId = channelIdByRef.get(m.channel);
+        latest.set(m.channel, { channel: m.channel, ...(channelId ? { channelId } : {}), seq: seqN });
+      }
     }
     if (pullElapsedMs >= INBOX_PULL_OUTPUT_DEADLINE_MS) {
       ackDeferred = {
