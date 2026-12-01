@@ -278,7 +278,31 @@ export function AppComponents() {
     if (el instanceof HTMLElement && el.id === "bot-name") { el.blur(); window.scrollTo(0, 0) }
   }, [])
   const react = (emoji: string) => setReactions((r) => applyMessageReaction(r, emoji, "demo-gus", !(r ?? []).some((x) => x.emoji === emoji && x.me), "demo-gus"))
-  const messages = MESSAGES.map((m, i) => (i === 1 ? { ...m, reactions } : m))
+  const messages = MESSAGES.map((m, i) => {
+    if (i === 0) {
+      return {
+        ...m,
+        thread: {
+          id: "brand-thread-1",
+          name: "Thread",
+          messageCount: 5,
+          lastReplyAt: MESSAGES[1]?.createdAt ?? m.createdAt,
+        },
+      }
+    }
+    if (i === 1) return { ...m, reactions }
+    return m
+  })
+  const threadFollowup: RenderMsg | null = MESSAGES[0]
+    ? {
+        ...MESSAGES[0],
+        id: "brand-msg-thread-followup",
+        content: "Follow up inside the thread so the channel stays readable.",
+        grouped: true,
+        thread: undefined,
+        reactions: undefined,
+      }
+    : null
   const categories = DEMO_CHANNELS[server] ?? DEMO_CHANNELS["demo-studio"] ?? []
   return (
     <Fixtures>
@@ -298,7 +322,21 @@ export function AppComponents() {
             <ChannelHeader channel="general" kind="text" rightPanel={null} onToggle={() => {}} />
             <div className={s.convoList}>
               <DateDivider label="Oct 21, 2026" />
-              {messages.slice(0, 2).map((m) => <Message key={m.id} m={m} onOpenThread={() => {}} onToggleReaction={react} onReact={react} onReply={() => {}} onCopy={() => {}} />)}
+              {messages[0] && (
+                <div className="min-w-0 py-1">
+                  <Message m={messages[0]} onOpenThread={() => {}} onToggleReaction={react} onReact={react} onReply={() => {}} onCopy={() => {}} />
+                </div>
+              )}
+              {threadFollowup && (
+                <div className="min-w-0 py-1">
+                  <Message m={threadFollowup} onOpenThread={() => {}} onToggleReaction={react} onReact={react} onReply={() => {}} onCopy={() => {}} />
+                </div>
+              )}
+              {messages[1] && (
+                <div className="min-w-0 py-2">
+                  <Message m={messages[1]} onOpenThread={() => {}} onToggleReaction={react} onReact={react} onReply={() => {}} onCopy={() => {}} />
+                </div>
+              )}
               <NewDivider />
               {messages.slice(2).map((m) => <Message key={m.id} m={m} onOpenThread={() => {}} onToggleReaction={react} onReact={react} onReply={() => {}} onCopy={() => {}} />)}
               {sent.map((m) => <Message key={m.id} m={{ ...m, grouped: false }} onOpenThread={() => {}} />)}

@@ -1,7 +1,7 @@
 "use client"
 
 import { memo, useRef } from "react"
-import { SmilePlus, MessagesSquare, UserPlus, Reply, MoreHorizontal, X, Share, Check } from "@/components/icons/lucide"
+import { SmilePlus, MessagesSquare, UserPlus, Reply, MoreHorizontal, X, Share, Check, ChevronRight } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -419,22 +419,35 @@ function useMessageRowView({
             )}
 
             {m.thread && !compact && onOpenThread && (
-              <button
-                data-testid={tid.threadIndicator(m.id)}
-                onClick={() => onOpenThread(m.thread!.id)}
-                className="group/thread flex min-h-11 items-center gap-2 self-start rounded-md p-2 text-sm hover:bg-accent/60 sm:min-h-0"
-              >
-                <MessagesSquare className="size-4 text-primary" />
-                <span className="font-medium text-primary">
-                  {m.thread.messageCount} {m.thread.messageCount === 1 ? "reply" : "replies"}
-                </span>
-                {m.thread.lastReplyAt && (
-                  <span className="text-xs text-muted-foreground group-hover/thread:hidden" suppressHydrationWarning>
-                    Last reply {formatMessageTime(m.thread.lastReplyAt)}
+              <div className="-mt-1.5 mb-1.5 flex w-full min-w-0 items-start gap-1">
+                <span
+                  aria-hidden="true"
+                  className="ml-1 h-3.5 w-3 shrink-0 rounded-bl-md border-b-2 border-l-2 border-border/80"
+                />
+                <button
+                  type="button"
+                  data-testid={tid.threadIndicator(m.id)}
+                  onClick={() => onOpenThread(m.thread!.id)}
+                  className="group/thread relative flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-border/60 bg-muted/45 px-2.5 py-1 text-left text-xs transition-colors hover:border-border hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none before:absolute before:-inset-y-2 before:inset-x-0 before:content-[''] sm:before:hidden"
+                >
+                  <MessagesSquare className="size-3.5 shrink-0 text-primary" />
+                  <span className="shrink-0 whitespace-nowrap font-medium text-primary">
+                    {m.thread.messageCount} {m.thread.messageCount === 1 ? "reply" : "replies"}
                   </span>
-                )}
-                <span className="hidden text-xs text-muted-foreground group-hover/thread:inline">View thread</span>
-              </button>
+                  {m.thread.lastReplyAt && (
+                    <span className="min-w-0 truncate text-muted-foreground group-hover/thread:hidden" suppressHydrationWarning>
+                      · Last reply {formatMessageTime(m.thread.lastReplyAt)}
+                    </span>
+                  )}
+                  <span className="hidden shrink-0 whitespace-nowrap text-muted-foreground group-hover/thread:inline">
+                    · View thread
+                  </span>
+                  <ChevronRight
+                    aria-hidden="true"
+                    className="size-3.5 shrink-0 text-muted-foreground/70 transition-transform duration-150 motion-reduce:transition-none group-hover/thread:translate-x-0.5 group-hover/thread:text-foreground"
+                  />
+                </button>
+              </div>
             )}
 
             {m.failed && (
