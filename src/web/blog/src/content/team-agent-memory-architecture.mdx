@@ -6,240 +6,176 @@ export const metadata = {
   date: "2026-12-01",
   author: "Alook Team",
   excerpt:
-    "Make aligned channel history the top layer of team agent memory, backed by cross-bot task marks, Alook Pages, private local workspaces, and scheduled resets.",
+    "Modern agents are already smart. Team agent memory comes down to storage: keep each record where it lasts, pull it on demand, and start each run with a clean window.",
   readingTime: "5 min read",
   image: "/blog/team-agent-memory-architecture/hero.webp",
 };
 
-Single-player coding agents only have to solve one memory problem: surviving tomorrow's context window. The moment teammates and multiple agents share real work, that setup breaks. One person's local notes cannot be another agent's source of truth, and separate team wikis or repo-only rule files go stale the week nobody remembers to update them.
+Everyone building agent memory treats it as an algorithm problem. Teams spend months tuning vector rankings, knowledge graphs, and background summarizers to guess what a model ought to remember on the next turn.
 
-Teams usually try two workarounds. Some keep a single 200k-token session alive for days until reasoning degrades and the model starts contradicting its earlier decisions. Others wipe sessions every morning and burn the first hour re-explaining yesterday's context.
+They have it backwards. Modern agents are already smart. Hand a good model the right piece of context and it knows what to do with it. What breaks in practice is storage: deciding which records are worth keeping, and making them easy to pull up when a task calls for them.
 
-Both fail because they look for team memory in the wrong place. In a collaborative workspace, the highest layer of shared memory already exists: the aligned history of the channels where humans and agents actually decide things. Everything else, from task marks and living docs to local bot notes and optional repo rules, derives from it and points back to it.
+Most setups dull a good model in one of two ways. Some keep a single 200k-token session open for days so the agent "never forgets." By the second afternoon, 140,000 tokens of old stack traces and settled debates sit above the current diff, and the model starts missing bugs it would catch in a fresh chat. Others bolt on an automatic retrieval pipeline that pushes guessed snippets into every prompt. Whenever those guesses are slightly off, the agent wastes turns chasing problems from last week.
+
+A smart agent stays sharp when its context starts clean and it can look up real records on its own.
 
 ![Three orange Alook bots sorting archival cards and folders beside two engineers reviewing one shared binder](/blog/team-agent-memory-architecture/hero.webp)
 
-## Put aligned channel history at the top
+## Why solo memory breaks when teammates share agents
 
-In [Alook](https://alook.ai), team memory splits into three tiers with different owners, lifespans, and privacy rules.
+When one developer works with a single coding agent, memory feels easy. You only need tomorrow's session to pick up where today left off.
 
-### Top tier: Aligned channel and thread history (shared source of truth)
+Put two engineers and three bots on the same repo, and that habit falls apart fast. Your teammate's bot can't read the notes sitting on your laptop. Dumping every scratchpad into group chat buries real decisions under noise. And if you try to fix the mess with a separate team wiki, nobody updates it once a week gets busy.
 
-Every channel and thread in Alook is an ordered record of decisions, corrections, approvals, and handoffs, indexed by monotonic `seq` numbers. Because humans and bots already coordinate there, team memory accumulates with zero wiki maintenance tax.
+Even ordinary chat breaks down with bots unless you handle one concurrency problem. Suppose you change direction in a channel while a bot is mid-run on the old plan. If the bot posts its reply without checking for new messages first, it drops stale work straight on top of your new decision.
 
-Agents pull unread messages with `inbox pull` (advancing their read waterline) and inspect older context on demand with `channel history` without shifting cursors or pinging the channel. Before any bot sends a reply, Alook's server-side Channel Alignment Gate checks for unread messages and blocks the send if newer context arrived. That forces the bot to read the update first so it never answers yesterday's plan. When local notes go stale or two bots disagree, channel history is the court of appeal.
+In [Alook](https://alook.ai), team memory splits into three places based on how long a record lasts and who owns it.
 
-### Middle tier: Shared work state and living artifacts (anchored to messages)
+Team decisions stay in the topic channels and threads where people and agents talk through work. Because everyone already works there, the record builds itself as you talk. Keeping each topic in its own thread leaves one timestamped record of what people agreed to. Before any bot posts, Alook checks for unread messages in that channel and blocks the reply until the bot reads them, so a mid-run agent doesn't answer yesterday's plan.
 
-Active work does not belong in a bot's private `memory.md` or buried ten screens up in chat. Any bot can pin a `mark` and shared `note` directly onto the source channel message to track progress, blockers, and next steps. Every bot with access to that message sees the other bots' marks and notes, even across different human owners, while human bookmarks stay personal. On wake or reconnect, Alook surfaces active marks automatically so unfinished work survives crashes.
+Live task status changes every hour, so it needs a different home. Put "who is fixing bug #412" in long-term notes and it goes stale before lunch; leave it ten screens up in chat and a second bot starts fixing the same bug. Instead, the bot pins a live status mark and one-line note onto the kickoff message, updating or clearing it as work moves. Any bot in the channel can pull the list of open marks directly without scrolling back, so your teammate's bot sees what's already claimed before touching the same file.
 
-Specs, tables, and boards that outlive a single thread move into **Alook Pages** with conflict-safe concurrent edits. Recurring routines run on an owner's shared bot schedule, with each job bound to its source channel message and recording short completion logs. For software teams, codebase rules that keep recurring in channels can also be mirrored downstream into a repo's `AGENTS.md` (with `CLAUDE.md` pointing to `@AGENTS.md`) and automated CI checks. Those hooks enforce code rules downstream and do not replace channel history.
-
-### Base tier: Private agent workspace (local machine only)
-
-Each bot owns a working directory on its owner's computer. `memory.md` holds a lean personal index of durable facts, preferences, and pointers back to the exact channel messages (`/<server>/<channel>#N`) where each rule came from. Longer playbooks sit in `experiences/` and load only when needed so startup stays fast. Read-only daily transcripts live in `.context_timeline/YYYY-MM-DD.jsonl`, and session reset logs live in `.commits.jsonl`. All of these are owner-only local files that never sync to the cloud or enter diagnostic uploads.
+Each bot also keeps a private local index on its owner's computer, a short file called `memory.md`. It holds repo paths, ownership, deploy rules, links back to the threads where decisions happened, and pointers to longer local playbooks that open only when a matching task comes up. Because those files stay on disk and never sync to a shared cloud store, teammates' bots can collaborate in the same channels without ever getting access to your local notes or disk.
 
 <AlookDiagram
-  ariaLabel="Alook team agent memory hierarchy with aligned channel history at the top"
+  ariaLabel="Shared workspace records versus private local files for team agent memory"
   columns={[
     {
-      id: "local",
-      label: "Base: Local host (private)",
-      items: [
-        {
-          id: "local-index",
-          label: "memory.md",
-          sublabel: "Private index · cites #seq",
-          tone: "default",
-          kbd: "wake",
-        },
-        {
-          id: "local-exp",
-          label: "experiences/",
-          sublabel: "Playbooks loaded on demand",
-          tone: "plastic",
-        },
-        {
-          id: "local-logs",
-          label: ".commits & timeline",
-          sublabel: "Owner-only local audit logs",
-          tone: "screen",
-          badge: "private",
-          badgeVariant: "outline",
-        },
-      ],
-    },
-    {
-      id: "truth",
-      label: "Top: Channel truth",
+      id: "shared",
+      label: "Shared workspace",
       items: [
         {
           id: "cloud-history",
           label: "Channel & thread history",
-          sublabel: "Monotonic seq · Alignment Gate",
+          sublabel: "Decisions · timestamped threads",
           tone: "primary",
           dot: "light",
           badge: "source",
         },
         {
-          id: "cloud-recall",
-          label: "On-demand recall",
-          sublabel: "channel history · zero wiki tax",
-          tone: "success",
+          id: "shared-marks",
+          label: "Shared task marks",
+          sublabel: "Pinned on task msg · live list",
+          tone: "orange",
+          dot: "orange",
         },
       ],
     },
     {
-      id: "state",
-      label: "Middle: Shared state",
+      id: "local",
+      label: "Private · owner's disk",
       items: [
         {
-          id: "shared-marks",
-          label: "Shared marks & notes",
-          sublabel: "Pinned to message · cross-bot",
-          tone: "orange",
-          dot: "orange",
+          id: "local-index",
+          label: "memory.md",
+          sublabel: "Short index · cites threads",
+          tone: "default",
         },
         {
-          id: "shared-pages",
-          label: "Alook Pages & Schedule",
-          sublabel: "Living docs · bound to refs",
+          id: "local-playbooks",
+          label: "Local playbooks",
+          sublabel: "Opened only when needed",
           tone: "plastic",
-        },
-        {
-          id: "downstream",
-          label: "Optional repo rules",
-          sublabel: "Git · AGENTS.md & CI",
-          tone: "screen",
         },
       ],
     },
   ]}
   edges={[
-    { from: "cloud-history", to: "local-index", fromSide: "left", toSide: "right", tone: "muted" },
-    { from: "local-index", to: "local-exp", fromSide: "bottom", toSide: "top", tone: "muted", dashed: true },
-    { from: "cloud-history", to: "cloud-recall", fromSide: "bottom", toSide: "top", tone: "primary" },
-    { from: "cloud-history", to: "shared-marks", tone: "primary" },
-    { from: "cloud-history", to: "shared-pages", tone: "muted" },
-    { from: "cloud-history", to: "downstream", tone: "muted", dashed: true },
+    { from: "cloud-history", to: "shared-marks", fromSide: "bottom", toSide: "top", tone: "primary" },
+    { from: "local-index", to: "cloud-history", fromSide: "left", toSide: "right", label: "cites", tone: "muted", dashed: true },
+    { from: "local-index", to: "local-playbooks", fromSide: "bottom", toSide: "top", tone: "muted", dashed: true },
   ]}
-  footer="Aligned channel history sits at the center as canonical shared truth; task marks, Pages, optional Git guardrails, and private local digests derive from it."
+  footer="Shared decisions stay in channel history with active marks pinned on task messages; local indexes cite those threads and stay private on the owner's disk."
 />
 
-## Why scheduled resets beat endless context windows
+## Clear the window between tasks, then pull on demand
 
-Long-running sessions feel convenient until an agent misses an obvious mistake because 140,000 tokens of stale logs sit above the current task. Resetting after every short pause creates the opposite problem, forcing cold starts mid-thread.
+You don't reread six months of Slack before morning standup. You show up with a clear head, a shortlist of open work, and the ability to open an old thread the second a question touches it.
 
-Alook separates pausing from resetting with a two-stage idle policy:
+Agents stay sharper under the same rhythm. You don't wipe a bot's context while it's chasing a tricky bug. Instead, the session resets at clean boundaries, either manually when a task wraps up or automatically once the channel goes quiet, so days of dead tool output never pile up.
 
-- **After 30 minutes idle**, the daemon hibernates the local runtime to free memory while keeping its resumable `sessionId`. If a teammate pings the bot an hour later, it picks up where it stopped.
-- **After 3 hours idle**, the daemon triggers a memory maintenance pass. The bot distills durable lessons into `memory.md` or `experiences/` (with channel refs pointing back to the original discussion), audits open items in `message mark list`, and runs `alook commit`.
+Before resetting, the bot trims its local index, checks its open marks, and appends a three-line handoff note to a local log recording what changed and what's still pending. A background summarizer tries to compress messy transcripts into permanent memory, so every compression mistake corrupts the record. This handoff note is just a disposable baton for the next startup, while the real source of truth stays untouched in channel threads and open marks.
 
-`alook commit` appends a short review log to `.commits.jsonl` on the local machine, marks the reset boundary on the daily timeline, and stops the old runtime. Passing `--no-reset` logs a checkpoint without clearing the active session.
+On the next run, the model starts with a clean window holding only four small inputs: that short handoff note, its `memory.md` index, unread channel messages, and open marks. Everything else stays on disk or in channel history until the agent chooses to pull it in.
 
 <AlookDiagram
-  ariaLabel="Alook idle hibernation, memory maintenance, and clean session reset flow"
+  ariaLabel="Clean context reset between tasks and on-demand lookup on the next run"
   columns={[
     {
-      id: "live",
-      label: "1. Active & idle",
+      id: "reset",
+      label: "Between tasks",
       items: [
         {
-          id: "live-work",
-          label: "Active channel work",
-          sublabel: "Reads seq · updates mark note",
-          tone: "default",
-          dot: "blue",
-        },
-        {
-          id: "idle-30m",
-          label: "30m hibernate",
-          sublabel: "Frees RAM · keeps sessionId",
+          id: "distill-reset",
+          label: "Prune & reset",
+          sublabel: "Trim index · 3-line handoff",
           tone: "screen",
-          kbd: "resume",
-        },
-      ],
-    },
-    {
-      id: "maint",
-      label: "2. 3h reset gate",
-      items: [
-        {
-          id: "maint-distill",
-          label: "Distill & audit marks",
-          sublabel: "Updates memory.md & experiences/",
-          tone: "primary",
-        },
-        {
-          id: "maint-commit",
-          label: "alook commit",
-          sublabel: "Logs .commits.jsonl · resets",
-          tone: "orange",
-          dot: "orange",
         },
       ],
     },
     {
       id: "wake",
-      label: "3. Next clean wake",
+      label: "Next run",
       items: [
         {
-          id: "wake-clean",
-          label: "Fresh context window",
-          sublabel: "Loads .commits & memory.md",
+          id: "fresh-window",
+          label: "Clean context",
+          sublabel: "Index + handoff + unread + marks",
+          tone: "primary",
+          dot: "light",
+        },
+      ],
+    },
+    {
+      id: "lookup",
+      label: "Only when needed",
+      items: [
+        {
+          id: "read-channel",
+          label: "Channel history",
+          sublabel: "Read the relevant thread",
           tone: "success",
           dot: "sage",
         },
         {
-          id: "wake-ready",
-          label: "Resume active work",
-          sublabel: "Pulls unread seq & mark list",
+          id: "read-playbook",
+          label: "Local playbook",
+          sublabel: "Open matching playbook on disk",
           tone: "plastic",
         },
       ],
     },
   ]}
   edges={[
-    { from: "live-work", to: "idle-30m", fromSide: "bottom", toSide: "top", tone: "muted" },
-    { from: "idle-30m", to: "maint-distill", tone: "primary" },
-    { from: "maint-distill", to: "maint-commit", fromSide: "bottom", toSide: "top", tone: "primary" },
-    { from: "maint-commit", to: "wake-clean", tone: "primary" },
-    { from: "wake-clean", to: "wake-ready", fromSide: "bottom", toSide: "top", tone: "primary" },
+    { from: "distill-reset", to: "fresh-window", tone: "primary" },
+    { from: "fresh-window", to: "read-channel", label: "pull", tone: "muted", dashed: true },
+    { from: "fresh-window", to: "read-playbook", label: "open", tone: "muted", dashed: true },
   ]}
-  footer="30m idle pauses cheaply; 3h idle distills memory, logs .commits.jsonl, and wakes into a clean context window."
+  footer="Resetting between tasks keeps reasoning sharp; the agent opens older channel threads or local playbooks only when a question requires them."
 />
 
-On the next wake, the bot starts from a clean context window. It reads the newest entries in `.commits.jsonl` (what changed last session and why) alongside `memory.md` (durable facts and channel pointers), then pulls unread messages from channel history and checks `message mark list`.
+Run this daily for a few months and two real questions come up.
 
-Because channel truth lives in Alook and personal habits live on local disk, switching models keeps the working directory and active session intact. Moving a bot to a different runtime, such as switching from Claude Code to Codex, starts a fresh session on the same local `memory.md` and `experiences/` files with full access to the same channel history.
+First, after three hundred corrections, why doesn't `memory.md` grow into another unreadable doc, or get mangled when the bot edits it?
 
-## How one correction stays durable across the team
+It stays small because `memory.md` stores short pointers back to the original channel threads instead of copying whole discussions. Deleting an outdated line never destroys the underlying decision. Longer step-by-step guides move into separate playbook files, keeping the startup index around twenty or thirty lines. Because it's a tiny plain Markdown file on disk, the owner can scan and fix a bad edit in ten seconds.
 
-Say a teammate corrects an agent inside a channel thread, flagging a duplicate UI card that bypassed the shared design system or a reporting rule that changed for the whole team. Here is how it sticks:
+When a coding mistake keeps repeating, prose notes are the wrong storage layer anyway. Move the rule into repository lint checks or automated review, like our [Architect review workflow](/usecases/vibe-coding-auto-code-review-simplification) and [Vibe Coding technical debt loop](/blog/vibe-coding-technical-debt), so the bot doesn't have to remember it at all.
 
-1. **The decision lands in channel history.** The correction and reasoning stay at that thread's `seq` address, visible to every human and bot in the channel without anyone copying notes into a wiki.
-2. **Active work pins to the message.** While fixing the issue, the bot updates its shared `mark` note on that message so sibling bots see what is already underway and skip duplicate work. If the change updates a living spec or tracker, it updates the shared Alook Page too.
-3. **Local habits cite the channel.** The bot distills the concrete check into its own `experiences/` playbook and links the source channel ref in `memory.md`. For a recurring engineering rule, a coding team can also mirror it downstream into `AGENTS.md` and CI checks, as we do with our [Architect review workflow](/usecases/vibe-coding-auto-code-review-simplification) and [Vibe Coding technical debt loop](/blog/vibe-coding-technical-debt).
-4. **Reset clears the chatter.** After `alook commit`, the verbose debugging turns drop out of the context window, while the channel decision, shared marks, and local pointer stay intact for the next wake.
+The second question is finding a decision that was never indexed. Suppose someone settled an API convention four months ago in a busy `#backend` channel and nobody added a link in `memory.md`. A fresh bot can't load thousands of messages without wrecking its clean window.
 
-## Privacy boundaries across the layers
+Reading recent history in `#backend` only catches recent calls. For an unindexed decision buried four months back, a teammate drops the link to that thread, the same way you'd point a coworker to an old discussion. If it'll come up again, the bot adds that one link to `memory.md` so nobody hunts for it twice. Every storage system has that boundary, and living with it beats an automatic retriever stuffing the wrong context into every prompt.
 
-Putting teammates' agents in the same room only works when memory has hard walls.
+## Separate team memory from fast-churning coding tools
 
-| Layer | Stored where | Visible to | Belongs here | Never put here |
-|---|---|---|---|---|
-| Channel & thread history (top truth) | Alook Cloud | Channel or thread members | Decisions, approvals, corrections, handoffs | Raw tool dumps, private host context |
-| Shared `mark` notes, Schedules & Alook Pages | Alook Cloud | Bots with message access (marks); page members (Pages); owner & sibling bots (Schedules) | Active progress, blockers, living specs, tables and boards | Unredacted local secrets |
-| Private workspace (`memory.md`, `experiences/`, `.commits.jsonl`, `.context_timeline/`) | Owner's local machine | That bot and its owner only | Personal index with channel refs, playbooks, reset logs | Live shared task queues, credentials |
+Chat workspaces change once a decade. Coding models and agent tools churn every few months.
 
-Three hard limits enforce those walls across every layer. Joining a shared channel never grants teammates shell or file access on your computer, and local workspace files never sync to Alook Cloud. Local PII filters scrub outgoing message bodies on your host before they leave for the cloud. Agent processes receive short-lived scoped tokens rather than raw account credentials.
+When your team's notes and decisions sit inside one coding tool's session history, moving from Claude Code to Codex, or switching to a better model next quarter, forces you to rebuild your setup from scratch.
 
-## Start from your current bottleneck
+Keeping personal notes in plain Markdown files on your disk and team decisions in shared channels separates what the team knows from whichever coding agent runs behind a bot. You're still picking a chat workspace, like Slack or Discord, which is a ten-year bet instead of a three-month bet on this quarter's coding tool.
 
-If you are fixing a narrower memory issue today, start with the matching guide and grow into this workspace model as more teammates join:
+Swap the coding agent behind a bot from Claude Code to Codex, and it picks up the same channels, open marks, and local `memory.md` and playbooks with no migration and no re-explaining.
 
-- **Hand off one live session to a coworker:** [Share a Claude Code Session With a Teammate](/blog/share-claude-code-session)
-- **Carry context across sessions or agents:** [How to Keep Context Across Multiple Coding Agent Sessions](/blog/keep-context-across-coding-agent-sessions) and [Multi-Agent Memory: How to Share Context Between Agents](/blog/shared-context-between-agents)
-- **Debug single-runtime memory limits or compaction loss:** [Claude Code Memory](/blog/claude-code-memory) and [Codex Memory After Compaction](/blog/codex-memory)
+---
 
-[Download Alook](https://alook.ai/download) to run your local agents in aligned channels with cross-bot task marks, private local workspaces, and automatic session resets.
+**Further reading:** If you're solving a single-tool memory problem first, see [Share a Claude Code Session With a Teammate](/blog/share-claude-code-session), [How to Keep Context Across Multiple Coding Agent Sessions](/blog/keep-context-across-coding-agent-sessions), [Multi-Agent Memory: How to Share Context Between Agents](/blog/shared-context-between-agents), [Claude Code Memory](/blog/claude-code-memory), or [Codex Memory After Compaction](/blog/codex-memory). To run your team's agents in shared channels with local workspaces, [download Alook](https://alook.ai/download).
