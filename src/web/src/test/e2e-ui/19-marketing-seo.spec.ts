@@ -756,3 +756,65 @@ test("landing gallery slides between features and settles the latest selection",
     finally { await observation.dispose() }
   }
 })
+
+test("homepage initial scrollY=0 load stays within deterministic network and transfer budgets", async ({ page }) => {
+  // Deterministic first-screen payload guard (no wall-clock ms assertions so CI never flakes):
+  // blocks eager /demo iframe, offscreen Twitter avatars, below-fold posters/values, and bundle bloat.
+  const MAX_SAME_ORIGIN_REQUESTS = 55
+  const MAX_SAME_ORIGIN_TRANSFER_BYTES = 1100 * 1024 // PR #1631 baseline: ~713 KiB (pre-fix: >2,500 KiB)
+
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send("Network.enable")
+
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport)
+    await cdp.send("Network.clearBrowserCache")
+
+    const requests = new Map<string, { url: string; bytes: number }>()
+    const onRequest = (event: { requestId: string; request: { url: string } }) => {
+      requests.set(event.requestId, { url: event.request.url, bytes: 0 })
+    }
+    const onFinished = (event: { requestId: string; encodedDataLength: number }) => {
+      const entry = requests.get(event.requestId)
+      if (entry) entry.bytes = event.encodedDataLength
+    }
+    cdp.on("Network.requestWillBeSent", onRequest)
+    cdp.on("Network.loadingFinished", onFinished)
+
+    try {
+      await page.goto("/", { waitUntil: "load" })
+      await page.waitForTimeout(800)
+
+      const origin = new URL(page.url()).origin
+      const all = [...requests.values()].filter((entry) => !entry.url.startsWith("data:"))
+      const sameOrigin = all.filter((entry) => entry.url.startsWith(origin))
+      const totalTransferBytes = sameOrigin.reduce((sum, entry) => sum + entry.bytes, 0)
+
+      const demoRequests = all.filter((entry) => /\/demo(?:[/?#]|$)/.test(entry.url))
+      const twitterAvatarRequests = all.filter((entry) => entry.url.includes("pbs.twimg.com"))
+      const belowFoldAssetRequests = all.filter((entry) =>
+        entry.url.includes("/landing/values/") || entry.url.includes("/landing/posters/"),
+      )
+      const useCaseImageRequests = all.filter((entry) => entry.url.includes("/usecases/"))
+
+      expect(demoRequests, `Unexpected eager /demo request at scrollY=0 (${viewport.width}px)`).toEqual([])
+      expect(twitterAvatarRequests, `Unexpected eager Twitter avatar fetch at scrollY=0 (${viewport.width}px)`).toEqual([])
+      expect(belowFoldAssetRequests, `Unexpected below-fold poster/value fetch at scrollY=0 (${viewport.width}px)`).toEqual([])
+      expect(
+        useCaseImageRequests.length,
+        `Too many /usecases/ images fetched at scrollY=0 (${viewport.width}px): ${useCaseImageRequests.map((r) => r.url).join(", ")}`,
+      ).toBeLessThanOrEqual(1)
+      expect(sameOrigin.length, `Same-origin request count at scrollY=0 (${viewport.width}px)`).toBeLessThanOrEqual(MAX_SAME_ORIGIN_REQUESTS)
+      expect(
+        totalTransferBytes,
+        `Same-origin transfer ${(totalTransferBytes / 1024).toFixed(1)} KiB exceeded budget at scrollY=0 (${viewport.width}px)`,
+      ).toBeLessThanOrEqual(MAX_SAME_ORIGIN_TRANSFER_BYTES)
+    } finally {
+      cdp.off("Network.requestWillBeSent", onRequest)
+      cdp.off("Network.loadingFinished", onFinished)
+    }
+  }
+})
