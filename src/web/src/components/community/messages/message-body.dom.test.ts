@@ -427,6 +427,91 @@ describe("MessageBody — long Markdown and table fullscreen", () => {
     expect(document.querySelector('[data-streamdown="table-fullscreen"]')).toBeNull()
     expect(renderer!.container.querySelector('[data-streamdown="table"]')).not.toBeNull()
   })
+
+  it("tracks vertical and horizontal scroll-fade state on Streamdown tables, fenced code blocks, and redacted code without altering height limits or actions", () => {
+    const tableAndCode = [
+      "| Col A | Col B | Col C |",
+      "| --- | --- | --- |",
+      "| r1a | r1b | r1c |",
+      "| r2a | r2b | r2c |",
+      "",
+      "```ts",
+      "const longLine = '0123456789'.repeat(20)",
+      "```",
+      "",
+      "```js",
+      "const token = '[REDACTED_ENV_KEY]'",
+      "```",
+    ].join("\n")
+
+    let renderer: ReturnType<typeof render>
+    act(() => {
+      renderer = render(React.createElement(MessageBody, { text: tableAndCode }))
+    })
+
+    const tableWrapper = renderer!.container.querySelector<HTMLElement>('[data-streamdown="table-wrapper"]')!
+    const tableScroll = Array.from(tableWrapper.children).find(
+      (child): child is HTMLElement => child instanceof HTMLElement && Boolean(child.querySelector('[data-streamdown="table"]')),
+    )!
+    const tableActions = Array.from(tableWrapper.children).find(
+      (child): child is HTMLElement => child instanceof HTMLElement && !child.querySelector('[data-streamdown="table"]'),
+    )!
+    const codeBodies = Array.from(
+      renderer!.container.querySelectorAll<HTMLElement>('[data-streamdown="code-block-body"]'),
+    )
+    const codeActions = Array.from(
+      renderer!.container.querySelectorAll<HTMLElement>('[data-streamdown="code-block-actions"]'),
+    )
+
+    expect(tableScroll.style.maxHeight).toBe("300px")
+    expect(codeBodies).toHaveLength(2)
+    expect(tableWrapper).not.toHaveAttribute("data-scroll-fade-y")
+    expect(tableActions).not.toHaveAttribute("data-scroll-fade-y")
+    for (const actions of codeActions) {
+      expect(actions).not.toHaveAttribute("data-scroll-fade-y")
+      expect(actions).not.toHaveAttribute("data-scroll-fade-x")
+    }
+
+    Object.defineProperties(tableScroll, {
+      clientHeight: { configurable: true, writable: true, value: 300 },
+      scrollHeight: { configurable: true, writable: true, value: 520 },
+      scrollTop: { configurable: true, writable: true, value: 0 },
+      clientWidth: { configurable: true, writable: true, value: 320 },
+      scrollWidth: { configurable: true, writable: true, value: 640 },
+      scrollLeft: { configurable: true, writable: true, value: 0 },
+    })
+    act(() => { fireEvent.scroll(tableScroll) })
+    expect(tableScroll).toHaveAttribute("data-scroll-fade-y", "bottom")
+    expect(tableScroll).toHaveAttribute("data-scroll-fade-x", "right")
+
+    Object.defineProperties(tableScroll, {
+      scrollTop: { configurable: true, writable: true, value: 110 },
+      scrollLeft: { configurable: true, writable: true, value: 160 },
+    })
+    act(() => { fireEvent.scroll(tableScroll) })
+    expect(tableScroll).toHaveAttribute("data-scroll-fade-y", "both")
+    expect(tableScroll).toHaveAttribute("data-scroll-fade-x", "both")
+
+    for (const codeBody of codeBodies) {
+      Object.defineProperties(codeBody, {
+        clientHeight: { configurable: true, writable: true, value: 448 },
+        scrollHeight: { configurable: true, writable: true, value: 900 },
+        scrollTop: { configurable: true, writable: true, value: 452 },
+        clientWidth: { configurable: true, writable: true, value: 320 },
+        scrollWidth: { configurable: true, writable: true, value: 700 },
+        scrollLeft: { configurable: true, writable: true, value: 380 },
+      })
+      act(() => { fireEvent.scroll(codeBody) })
+      expect(codeBody).toHaveAttribute("data-scroll-fade-y", "top")
+      expect(codeBody).toHaveAttribute("data-scroll-fade-x", "left")
+    }
+
+    const css = staticContractInput0
+    expect(css).toMatch(/\[data-streamdown="code-block-body"\][^{]*\{[^}]*max-height: 28rem !important;/s)
+    expect(css).toContain('[data-community-message-body] [data-scroll-fade-y]:not([data-scroll-fade-y="none"])[data-scroll-fade-x]:not([data-scroll-fade-x="none"])')
+    expect(css).toContain("-webkit-mask-composite: source-in;")
+    expect(css).toContain("mask-composite: intersect;")
+  })
 })
 
 describe("MessageBody — plain-text fast path", () => {

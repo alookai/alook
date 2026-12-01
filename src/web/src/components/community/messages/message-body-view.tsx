@@ -1,6 +1,7 @@
 import "katex/dist/katex.min.css"
-import { createContext, useContext, useMemo, type ComponentProps } from "react"
+import { createContext, useContext, useMemo, useRef, type ComponentProps } from "react"
 import { HtmlAttachmentPreview } from "./html-attachment-preview"
+import { useMessageBlockScrollFade } from "@/hooks/community/use-message-block-scroll-fade"
 import type { Attachment, FileAttachment } from "@/lib/community/models/message"
 import { htmlPreviewPlugin, selectHtmlPreviews } from "@/lib/community/html-preview-markdown"
 import { Streamdown } from "streamdown"
@@ -118,6 +119,7 @@ export function MessageBodyView({
   onOpenProfile?: OpenProfile
   perspective?: MessagePerspective
 }) {
+  const bodyRef = useRef<HTMLDivElement>(null)
   const inviteTokens = useMemo(() => extractInviteTokens(text), [text])
   const selected = useMemo(() => selectHtmlPreviews(text, attachments), [text, attachments])
   const remarkPlugins = useMemo<PluggableList>(() => selected.size
@@ -127,8 +129,11 @@ export function MessageBodyView({
     ...buildMdComponents(onOpenProfile),
     htmlpreview: HtmlPreviewMarkdown,
   }), [onOpenProfile])
+  const pluginKeys = plugins ? Object.keys(plugins).sort().join(",") : ""
+  useMessageBlockScrollFade(bodyRef, `${pluginKeys}\0${text}`)
   return (
     <div
+      ref={bodyRef}
       data-community-message-body
       className="markdown markdown-chat flex flex-col gap-2 wrap-anywhere select-text text-[15px] leading-snug text-foreground"
     >

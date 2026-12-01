@@ -2640,6 +2640,91 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
 
 /* Table copy/download dropdown — covered by unified dropdown rule above */
 
+/* Message scrollable table and code-block edge fade (vertical, horizontal, and intersected 2-axis masks) */
+[data-community-message-body] [data-streamdown="table-wrapper"]>div:has([data-streamdown="table"]),
+[data-community-message-body] [data-streamdown="code-block-body"] {
+  --message-scroll-fade-size: min(12%, 1.5rem);
+}
+
+[data-community-message-body] [data-scroll-fade-y="top"] {
+  --message-scroll-fade-y-mask: linear-gradient(
+    to bottom,
+    transparent 0px,
+    #000 var(--message-scroll-fade-size),
+    #000 100%
+  );
+}
+
+[data-community-message-body] [data-scroll-fade-y="bottom"] {
+  --message-scroll-fade-y-mask: linear-gradient(
+    to bottom,
+    #000 0px,
+    #000 calc(100% - var(--message-scroll-fade-size)),
+    transparent 100%
+  );
+}
+
+[data-community-message-body] [data-scroll-fade-y="both"] {
+  --message-scroll-fade-y-mask: linear-gradient(
+    to bottom,
+    transparent 0px,
+    #000 var(--message-scroll-fade-size),
+    #000 calc(100% - var(--message-scroll-fade-size)),
+    transparent 100%
+  );
+}
+
+[data-community-message-body] [data-scroll-fade-x="left"] {
+  --message-scroll-fade-x-mask: linear-gradient(
+    to right,
+    transparent 0px,
+    #000 var(--message-scroll-fade-size),
+    #000 100%
+  );
+}
+
+[data-community-message-body] [data-scroll-fade-x="right"] {
+  --message-scroll-fade-x-mask: linear-gradient(
+    to right,
+    #000 0px,
+    #000 calc(100% - var(--message-scroll-fade-size)),
+    transparent 100%
+  );
+}
+
+[data-community-message-body] [data-scroll-fade-x="both"] {
+  --message-scroll-fade-x-mask: linear-gradient(
+    to right,
+    transparent 0px,
+    #000 var(--message-scroll-fade-size),
+    #000 calc(100% - var(--message-scroll-fade-size)),
+    transparent 100%
+  );
+}
+
+[data-community-message-body] [data-scroll-fade-y]:not([data-scroll-fade-y="none"]) {
+  -webkit-mask-image: var(--message-scroll-fade-y-mask);
+  mask-image: var(--message-scroll-fade-y-mask);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+[data-community-message-body] [data-scroll-fade-x]:not([data-scroll-fade-x="none"]) {
+  -webkit-mask-image: var(--message-scroll-fade-x-mask);
+  mask-image: var(--message-scroll-fade-x-mask);
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+[data-community-message-body] [data-scroll-fade-y]:not([data-scroll-fade-y="none"])[data-scroll-fade-x]:not([data-scroll-fade-x="none"]) {
+  -webkit-mask-image: var(--message-scroll-fade-y-mask), var(--message-scroll-fade-x-mask);
+  mask-image: var(--message-scroll-fade-y-mask), var(--message-scroll-fade-x-mask);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
 /* ── Streamdown fullscreen views: unified styling ── */
 /* Mermaid fullscreen (portaled to body): unified background */
 .fixed.inset-0.z-50.bg-background\/95.backdrop-blur-sm {
