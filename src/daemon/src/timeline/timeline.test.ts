@@ -737,3 +737,86 @@ describe("durable pending idle reset validation", () => {
     expect(readResumeControlState(dir)).toMatchObject({ kind: "state", state: { pendingIdleResetEvents: [] } });
   });
 });
+
+describe("timeline O(1) append fast path", () => {
+  it("appends clean rows in place without fsyncSync or full-file re-reads while preserving handles and 0o600 mode", () => {
+    const dir = mkDir();
+    const file = path.join(dir, filenameForDate(NOW));
+    const originalFsync = nodeFs.fsyncSync;
+    const originalReadFile = nodeFs.readFileSync;
+    let fsyncCount = 0;
+    let readFileCount = 0;
+    nodeFs.fsyncSync = ((fd: number) => {
+      fsyncCount += 1;
+      return originalFsync(fd);
+    }) as typeof nodeFs.fsyncSync;
+    nodeFs.readFileSync = ((...args: Parameters<typeof nodeFs.readFileSync>) => {
+      if (String(args[0]) === file) readFileCount += 1;
+      return originalReadFile(...args);
+    }) as typeof nodeFs.readFileSync;
+    syncBuiltinESMExports();
+    try {
+      const first = appendTrackedEntry(dir, createTimelineEntry({ messages: [msg("one")], sessionId: "s1", provider: "claude" }), NOW);
+      expect(first.status).toBe("written");
+      if (first.status !== "written") return;
+      const initialInode = fs.statSync(file).ino;
+      if (process.platform !== "win32") {
+        expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+      }
+
+      const readsAfterFirst = readFileCount;
+      const second = appendTrackedEntry(dir, createTimelineEntry({ messages: [msg("two")], sessionId: "s1", provider: "claude" }), NOW);
+      const third = appendTrackedEntry(dir, createTimelineEntry({ messages: [msg("three")], sessionId: "s1", provider: "claude" }), NOW);
+      expect(second.status).toBe("written");
+      expect(third.status).toBe("written");
+      expect(fs.statSync(file).ino).toBe(initialInode);
+      expect(readFileCount).toBe(readsAfterFirst);
+      expect(fsyncCount).toBe(0);
+
+      if (first.handle && second.status === "written" && third.status === "written") {
+        const afterSecond = refreshTimelineEntryHandle(first.handle, second.rewrite);
+        const afterThird = afterSecond ? refreshTimelineEntryHandle(afterSecond, third.rewrite) : null;
+        expect(afterThird?.rowOrdinal).toBe(0);
+        const updated = updateTrackedEntry(dir, afterThird!, (current) => ({
+          ...current,
+          agent_responses: ["done"],
+        }));
+        expect(updated.status).toBe("written");
+      }
+
+      const rows = readRecentEntries(dir, { now: NOW });
+      expect(rows.map((row) => row.messages[0]?.content.text)).toEqual(["one", "two", "three"]);
+      expect(rows[0]?.agent_responses).toEqual(["done"]);
+
+      expect(updateResumeControlState(dir, (state) => ({ ...state, attemptedSessionId: "s1" }))).toBe(true);
+      expect(fsyncCount).toBeGreaterThanOrEqual(1);
+    } finally {
+      nodeFs.fsyncSync = originalFsync;
+      nodeFs.readFileSync = originalReadFile;
+      syncBuiltinESMExports();
+    }
+  });
+
+  it("detects external modification and falls back cleanly for healing and 1 MiB compaction with barrier retention", () => {
+    const dir = mkDir();
+    const file = path.join(dir, filenameForDate(NOW));
+    expect(appendFixture(dir, createTimelineEntry({ messages: [msg("seed")], sessionId: "s0", provider: "claude" }), NOW)).toBe(true);
+
+    fs.appendFileSync(file, "{corrupt-external-line\n", "utf8");
+    const healed = appendTrackedEntry(dir, createTimelineEntry({ messages: [msg("after-corrupt")], sessionId: "s1", provider: "claude" }), NOW);
+    expect(healed.status).toBe("written");
+    expect(readRecentEntries(dir, { now: NOW }).map((row) => row.messages[0]?.content.text)).toEqual(["seed", "after-corrupt"]);
+
+    const barrier = createSystemEntry("reset_session", "2026-06-25T12:01:00Z");
+    expect(appendFixture(dir, barrier, NOW)).toBe(true);
+    const large = entryAtExactBytes(Math.floor(TIMELINE_MAX_BYTES * 0.6));
+    expect(appendFixture(dir, large, NOW)).toBe(true);
+    const beforeCompactInode = fs.statSync(file).ino;
+    expect(appendFixture(dir, large, NOW)).toBe(true);
+
+    expect(fs.statSync(file).size).toBeLessThanOrEqual(TIMELINE_MAX_BYTES);
+    expect(fs.statSync(file).ino).not.toBe(beforeCompactInode);
+    const compactedRows = readRecentEntries(dir, { now: NOW });
+    expect(compactedRows.some((row) => row.system?.type === "reset_session")).toBe(true);
+  });
+});

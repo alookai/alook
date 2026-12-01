@@ -1,14 +1,8 @@
 import type { Command } from "commander";
-import {
-  isValidIanaTimeZone,
-  SCHEDULE_ACK_RESULT_MAX_BYTES,
-  ScheduleCreateRequestSchema,
-  ScheduleRecurrenceFreqSchema,
-  ScheduleUpdateRequestSchema,
-  utf8ByteLength,
-  type ScheduleEvent,
-  type ScheduleOccurrence,
-  type ScheduleRecurrence,
+import type {
+  ScheduleEvent,
+  ScheduleOccurrence,
+  ScheduleRecurrence,
 } from "@alook/shared";
 import type { ServerApi } from "../server/contract.js";
 import { toLocalISO } from "../util/localTime.js";
@@ -50,13 +44,13 @@ function parseWeekdaysOption(raw: string): number[] {
   return [...new Set(days)].sort((a, b) => a - b);
 }
 
-function parseRecurrenceOptions(opts: {
+async function parseRecurrenceOptions(opts: {
   repeat?: string;
   interval?: string;
   weekdays?: string;
   until?: string;
   count?: string;
-}): ScheduleRecurrence | null | undefined {
+}): Promise<ScheduleRecurrence | null | undefined> {
   const hasRecurrenceFlags =
     opts.repeat !== undefined
     || opts.interval !== undefined
@@ -70,6 +64,7 @@ function parseRecurrenceOptions(opts: {
     throw new Error("--repeat <hourly|daily|weekly|monthly> is required when using --interval, --weekdays, --until, or --count");
   }
 
+  const { ScheduleRecurrenceFreqSchema } = await import("@alook/shared");
   const freq = ScheduleRecurrenceFreqSchema.safeParse(opts.repeat.trim().toLowerCase());
   if (!freq.success) {
     throw new Error("--repeat must be one of hourly, daily, weekly, monthly, or none");
@@ -92,7 +87,7 @@ function parseRecurrenceOptions(opts: {
   };
 }
 
-function defaultLocalTimeZone(): string {
+function defaultLocalTimeZone(isValidIanaTimeZone: (tz: string) => boolean): string {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return tz && isValidIanaTimeZone(tz) ? tz : "UTC";
 }
@@ -223,9 +218,10 @@ export function registerScheduleCommands(
       };
       const api = getApi();
       if (!api.scheduleCreate) throw new Error("Schedule commands are unavailable");
-      const timeZone = opts.tz?.trim() || defaultLocalTimeZone();
+      const { isValidIanaTimeZone, ScheduleCreateRequestSchema } = await import("@alook/shared");
+      const timeZone = opts.tz?.trim() || defaultLocalTimeZone(isValidIanaTimeZone);
       if (!isValidIanaTimeZone(timeZone)) throw new Error(`invalid IANA timezone: ${timeZone}`);
-      const recurrence = parseRecurrenceOptions(opts);
+      const recurrence = await parseRecurrenceOptions(opts);
       const payload = ScheduleCreateRequestSchema.parse({
         title: opts.title,
         ...(opts.description !== undefined ? { description: opts.description } : {}),
@@ -271,6 +267,7 @@ export function registerScheduleCommands(
       };
       const api = getApi();
       if (!api.scheduleUpdate) throw new Error("Schedule commands are unavailable");
+      const { isValidIanaTimeZone, SCHEDULE_ACK_RESULT_MAX_BYTES, ScheduleUpdateRequestSchema, utf8ByteLength } = await import("@alook/shared");
       if (opts.tz !== undefined && !isValidIanaTimeZone(opts.tz.trim())) {
         throw new Error(`invalid IANA timezone: ${opts.tz}`);
       }
@@ -284,7 +281,7 @@ export function registerScheduleCommands(
           throw new Error(`--ack result summary must be at most ${SCHEDULE_ACK_RESULT_MAX_BYTES} UTF-8 bytes`);
         }
       }
-      const recurrence = parseRecurrenceOptions(opts);
+      const recurrence = await parseRecurrenceOptions(opts);
       const patch = ScheduleUpdateRequestSchema.parse({
         ...(opts.title !== undefined ? { title: opts.title } : {}),
         ...(opts.description !== undefined ? { description: opts.description } : {}),

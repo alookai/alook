@@ -153,9 +153,18 @@ export class MessageReminderScheduler {
     if (changed) this.persist();
   }
 
+  hasAgentReminder(agentId: string): boolean {
+    const prefix = `${agentId}\0`;
+    for (const key of this.reminders.keys()) {
+      if (key.startsWith(prefix)) return true;
+    }
+    return false;
+  }
+
   clearAll(): void {
+    const hadReminders = this.reminders.size > 0;
     this.stop();
-    this.persist();
+    if (hadReminders) this.persist();
   }
 
   stop(): void {

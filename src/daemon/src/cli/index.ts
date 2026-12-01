@@ -1,23 +1,10 @@
 #!/usr/bin/env node
 import { MEMORY_COMMIT_MAX_BYTES, validateMemoryCommit } from "../memory/commit.js";
-import {
-  AlookPageOperationSchema,
-  BOT_FEEDBACK_MAX_BYTES,
-  DECISION_CARD_MAX_BYTES,
-  parseDecisionCardCliInput,
-} from "@alook/shared";
-import { preparePageDirectory } from "./pageDirectory.js";
-import { preparePageCover } from "./pageCover.js";
-import {
-  captureLocalPagePreview,
-  writeLocalPagePreviewFile,
-  type LocalPagePreviewOptions,
-  type LocalPagePreviewResult,
+import type {
+  LocalPagePreviewOptions,
+  LocalPagePreviewResult,
 } from "./pageLocalPreview.js";
-import { ensurePageRuntime, readPageGuide, runPageLocalCli } from "./pageRuntime.js";
-import { savedDaemonMachineIds } from "./daemonState.js";
 import { withTransientMutationRetry } from "./transientMutationRetry.js";
-import { daemonRefreshFromIpc } from "./daemonRefresh.js";
 import { registerPlatformCommands } from "./platform.js";
 import { registerScheduleCommands } from "./schedule.js";
 import { registerUseCommands } from "./use.js";
@@ -43,17 +30,17 @@ import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import type { ServerApi, Cursor, Message, AckFailure } from "../server/contract.js";
 import { DM_SERVER, parseRef } from "../server/contract.js";
-import { proxyServerApiFromEnv } from "./proxyServerApi.js";
-import { daemonReconnect, daemonResume, daemonRunFromIpc, daemonStart, daemonStartById, daemonStop, daemonList, daemonStatus, type DaemonInfo } from "./daemonStart.js";
-import { daemonProbe, UnknownBackendError } from "./daemonProbe.js";
-import { daemonReplace } from "./daemonUpdate.js";
+import {
+  markSendClearReminder,
+  proxyServerApiFromEnv,
+  wasReminderClearedByProxy,
+} from "./proxyServerApi.js";
+import type { DaemonInfo } from "./daemonStart.js";
 import { armMessageReminderFromEnv, parseRemindAfter } from "./messageReminderClient.js";
 import { parseInviteToken } from "@alook/shared/lib/invite-link";
 import { MAX_PROFILE_ABOUT_LENGTH } from "@alook/shared/constants/community";
 import { nowLocalISO, toLocalISO } from "../util/localTime.js";
 import { MESSAGE_SEND_STDIN_POLICY } from "../drivers/systemPrompt.js";
-import { prepareCommunityImageUpload } from "./imageThumbnail.js";
-import { prepareCliAvatarUpload } from "./avatarImage.js";
 
 /**
  * Rewrite every message's UTC `.time` (server-stamped) into local-tz ISO with
@@ -297,6 +284,7 @@ async function dispatchSendAndArmReminder(
   remindAfterMs: number,
   req: Parameters<ServerApi["send"]>[0],
 ): Promise<unknown> {
+  if (remindAfterMs === 0) markSendClearReminder(req);
   let res: Awaited<ReturnType<ServerApi["send"]>>;
   try {
     res = await sendWithRetry(api, req);
@@ -320,6 +308,9 @@ async function dispatchSendAndArmReminder(
   if (!/^\d+$/.test(seqText) || !Number.isSafeInteger(sentSeq) || sentSeq < 1) {
     return { sent, ...pii, reminder: { armed: false, reason: "server returned an invalid canonical message seq" } };
   }
+  if (remindAfterMs === 0 && wasReminderClearedByProxy(res)) {
+    return { sent, ...pii, reminder: { armed: false, reason: "disabled" } };
+  }
   try {
     const reminder = await armMessageReminderFromEnv({
       channel: res.message.channel,
@@ -341,10 +332,11 @@ export function setLocalPageCoverCapturerForTesting(fn: LocalPageCoverCapturer |
 }
 
 async function uploadPageDirectory(api: ServerApi, agent: string, directory: string, coverFile?: string) {
+  const { preparePageDirectory } = await import("./pageDirectory.js");
   const prepared = await preparePageDirectory(directory);
   const cover = coverFile !== undefined
-    ? await preparePageCover(coverFile)
-    : await (localPageCoverCapturerOverride ?? captureLocalPagePreview)(directory);
+    ? await (await import("./pageCover.js")).preparePageCover(coverFile)
+    : await (localPageCoverCapturerOverride ?? (await import("./pageLocalPreview.js")).captureLocalPagePreview)(directory);
   const uploaded = await api.attachmentUpload({ agentId: agent, file: { data: prepared.bytes, filename: "page.zip", contentType: "application/zip" } });
   const page = await withTransientMutationRetry(() => api.pageCreate({ archiveAttachmentId: uploaded.id }));
   try {
@@ -419,6 +411,7 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
     if (attachmentIds.length > 0) {
       throw new CliError("message send --ask: cannot combine --ask with --attachment");
     }
+    const { DECISION_CARD_MAX_BYTES, parseDecisionCardCliInput } = await import("@alook/shared");
     const rawBody = await readLiteralInput({
       command: "message send --ask",
       stdinSelected: opts.stdin === true,
@@ -589,6 +582,7 @@ async function cmdAttachmentUpload(opts: Record<string, unknown>): Promise<unkno
   let height: number | undefined;
   if (["image/png", "image/jpeg", "image/webp", "image/gif"].includes(contentType)) {
     try {
+      const { prepareCommunityImageUpload } = await import("./imageThumbnail.js");
       const prepared = await prepareCommunityImageUpload(bytes, contentType);
       width = prepared.width;
       height = prepared.height;
@@ -673,6 +667,7 @@ async function cmdSettingProfile(opts: Record<string, unknown>): Promise<unknown
     const filename = pathMod.basename(avatarPath);
     const contentType = contentTypeFromFilename(filename);
     try {
+      const { prepareCliAvatarUpload } = await import("./avatarImage.js");
       avatar = await prepareCliAvatarUpload(filename, bytes, contentType);
     } catch (err) {
       throw new CliError((err as Error).message);
@@ -887,7 +882,10 @@ function buildProgram(stdin: CliInputStream): Command {
     })
     .option("--agent <id>", "agent identity (or ALOOK_AGENT_ID env)");
 
-  registerPlatformCommands(program, getApi, printEnvelope, () => readLiteralInput({ command: "platform feedback", stdinSelected: true, stdin, maxBytes: BOT_FEEDBACK_MAX_BYTES }));
+  registerPlatformCommands(program, getApi, printEnvelope, async () => {
+    const { BOT_FEEDBACK_MAX_BYTES } = await import("@alook/shared");
+    return readLiteralInput({ command: "platform feedback", stdinSelected: true, stdin, maxBytes: BOT_FEEDBACK_MAX_BYTES });
+  });
   registerScheduleCommands(program, getApi, printEnvelope);
   registerUseCommands(program, printEnvelope);
 
@@ -945,6 +943,7 @@ function buildProgram(stdin: CliInputStream): Command {
       const opts = this.opts();
       if (!opts.id || !opts.stdin) throw new CliError("page: --id and --stdin are required for operations");
       const text = await readLiteralInput({ command: "page", stdinSelected: opts.stdin === true, stdin, maxBytes: 2 * 1024 * 1024, strictUtf8: true });
+      const { AlookPageOperationSchema } = await import("@alook/shared");
       const operation = AlookPageOperationSchema.parse(JSON.parse(text ?? ""));
       const result = await getApi().page({ id: String(opts.id), operation });
       if (opts.out) {
@@ -962,6 +961,7 @@ function buildProgram(stdin: CliInputStream): Command {
     .action(async function (this: Command) {
       const opts = this.opts();
       if (opts.ref && !opts.type) throw new CliError("page guide: --ref requires --type <type>");
+      const { ensurePageRuntime, readPageGuide } = await import("./pageRuntime.js");
       const runtime = await ensurePageRuntime();
       printEnvelope({ success: await readPageGuide(runtime, opts.type as string | undefined, opts.ref as string | undefined) });
     });
@@ -973,6 +973,7 @@ function buildProgram(stdin: CliInputStream): Command {
     .action(async function (this: Command, rawArgs: string[]) {
       const forwarded = Array.isArray(rawArgs) ? rawArgs : [];
       if (forwarded.length === 0) throw new CliError("page local: pass a local Open Artifact subcommand and arguments (e.g. check <dir>)");
+      const { ensurePageRuntime, runPageLocalCli } = await import("./pageRuntime.js");
       const runtime = await ensurePageRuntime();
       const result = await runPageLocalCli(runtime, forwarded, {
         ...(stdin.isTTY ? {} : { stdinStream: stdin }),
@@ -994,6 +995,7 @@ function buildProgram(stdin: CliInputStream): Command {
     .action(async function (this: Command) {
       const outPath = this.opts().out ?? pageCommand.opts().out;
       if (!outPath) throw new CliError("page preview: --out <path> is required");
+      const { writeLocalPagePreviewFile } = await import("./pageLocalPreview.js");
       printEnvelope({ success: await writeLocalPagePreviewFile(String(this.opts().dir), String(outPath)) });
     });
 
@@ -1319,6 +1321,7 @@ function buildProgram(stdin: CliInputStream): Command {
       if ((!machineKey && !id) || (machineKey && id)) {
         throw new CliError("daemon start requires exactly one of --machine-key <key> or --id <machineId>");
       }
+      const { daemonStart, daemonStartById } = await import("./daemonStart.js");
       if (id) {
         await daemonStartById({
           id,
@@ -1341,6 +1344,7 @@ function buildProgram(stdin: CliInputStream): Command {
     .exitOverride()
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async () => {
+      const { daemonRunFromIpc } = await import("./daemonStart.js");
       await daemonRunFromIpc();
     });
 
@@ -1356,6 +1360,7 @@ function buildProgram(stdin: CliInputStream): Command {
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
       const localOpts = this.opts();
+      const { daemonReconnect } = await import("./daemonStart.js");
       await daemonReconnect({
         id: localOpts.id as string,
         machineKey: localOpts.machineKey as string,
@@ -1374,6 +1379,7 @@ function buildProgram(stdin: CliInputStream): Command {
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
       const localOpts = this.opts();
+      const { daemonResume } = await import("./daemonStart.js");
       await daemonResume({
         id: localOpts.id as string,
         baseDir: localOpts.baseDir as string,
@@ -1385,7 +1391,10 @@ function buildProgram(stdin: CliInputStream): Command {
     .command("refresh-run", { hidden: true })
     .exitOverride()
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async () => { await daemonRefreshFromIpc(); });
+    .action(async () => {
+      const { daemonRefreshFromIpc } = await import("./daemonRefresh.js");
+      await daemonRefreshFromIpc();
+    });
 
   daemon
     .command("replace", { hidden: true })
@@ -1396,6 +1405,7 @@ function buildProgram(stdin: CliInputStream): Command {
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
       const localOpts = this.opts();
+      const { daemonReplace } = await import("./daemonUpdate.js");
       await daemonReplace({
         id: localOpts.id as string,
         baseDir: localOpts.baseDir as string,
@@ -1412,6 +1422,7 @@ function buildProgram(stdin: CliInputStream): Command {
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command, id: string) {
       const localOpts = this.opts();
+      const { daemonStop } = await import("./daemonStart.js");
       await daemonStop({
         id,
         baseDir: localOpts.baseDir as string | undefined,
@@ -1423,7 +1434,8 @@ function buildProgram(stdin: CliInputStream): Command {
     .option("--base-dir <path>", "data directory (or ALOOK_DATA_DIR env)")
     .exitOverride()
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(function (this: Command) {
+    .action(async function (this: Command) {
+      const { savedDaemonMachineIds } = await import("./daemonState.js");
       const machineIds = savedDaemonMachineIds({ baseDir: this.opts().baseDir as string | undefined });
       printEnvelope({ success: { machineIds } });
     });
@@ -1435,8 +1447,9 @@ function buildProgram(stdin: CliInputStream): Command {
     .option("--json", "print a machine-readable JSON envelope")
     .exitOverride()
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(function (this: Command) {
+    .action(async function (this: Command) {
       const localOpts = this.opts();
+      const { daemonList } = await import("./daemonStart.js");
       const daemons = daemonList({ baseDir: localOpts.baseDir as string | undefined });
       if (localOpts.json === true) {
         printEnvelope({ success: { daemons } });
@@ -1455,8 +1468,9 @@ function buildProgram(stdin: CliInputStream): Command {
     .option("--base-dir <path>", "data directory (or ALOOK_DATA_DIR env)")
     .exitOverride()
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(function (this: Command, id: string | undefined) {
+    .action(async function (this: Command, id: string | undefined) {
       const localOpts = this.opts();
+      const { daemonStatus } = await import("./daemonStart.js");
       const status = daemonStatus({ id, baseDir: localOpts.baseDir as string | undefined });
 
       if (status.ambiguous) {
@@ -1481,6 +1495,7 @@ function buildProgram(stdin: CliInputStream): Command {
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
       const localOpts = this.opts();
+      const { daemonProbe, UnknownBackendError } = await import("./daemonProbe.js");
       try {
         const report = await daemonProbe({
           backend: localOpts.backend as string | undefined,
@@ -1518,6 +1533,7 @@ export async function main(argv = process.argv.slice(2), io: CliIo = {}): Promis
       if (forwarded.length === 0) {
         throw new CliError("page local: pass a local Open Artifact subcommand and arguments (e.g. check <dir>)");
       }
+      const { ensurePageRuntime, runPageLocalCli } = await import("./pageRuntime.js");
       const runtime = await ensurePageRuntime();
       const result = await runPageLocalCli(runtime, forwarded, {
         ...(stdin.isTTY ? {} : { stdinStream: stdin }),

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MessageReminderScheduler } from "./messageReminderScheduler";
 import { localISOString } from "../util/localTime";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -212,5 +212,38 @@ describe("MessageReminderScheduler", () => {
     new MessageReminderScheduler({ deliver, filePath }).restore();
     vi.advanceTimersByTime(120_000);
     expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it("tracks hasAgentReminder and skips persistence when disabling or clearing with no active reminder", () => {
+    const filePath = reminderFile();
+    const deliver = vi.fn();
+    const scheduler = new MessageReminderScheduler({ deliver, filePath });
+
+    expect(scheduler.hasAgentReminder("a")).toBe(false);
+    expect(scheduler.arm({ agentId: "a", channel: "/s/c", sentSeq: 1, remindAfterMs: 0 })).toEqual({
+      armed: false,
+      reason: "disabled",
+    });
+    scheduler.clearAll();
+    expect(existsSync(filePath)).toBe(false);
+
+    scheduler.arm({ agentId: "a", channel: "/s/c1", sentSeq: 2, remindAfterMs: 60_000 });
+    scheduler.arm({ agentId: "a", channel: "/s/c2", sentSeq: 3, remindAfterMs: 60_000 });
+    expect(scheduler.hasAgentReminder("a")).toBe(true);
+    expect(scheduler.hasAgentReminder("b")).toBe(false);
+
+    expect(scheduler.arm({ agentId: "a", channel: "/s/c1", sentSeq: 4, remindAfterMs: 0 })).toEqual({
+      armed: false,
+      reason: "disabled",
+    });
+    expect(scheduler.hasAgentReminder("a")).toBe(true);
+    expect(JSON.parse(readFileSync(filePath, "utf8"))).toHaveLength(1);
+
+    expect(scheduler.arm({ agentId: "a", channel: "/s/c2", sentSeq: 5, remindAfterMs: 0 })).toEqual({
+      armed: false,
+      reason: "disabled",
+    });
+    expect(scheduler.hasAgentReminder("a")).toBe(false);
+    expect(JSON.parse(readFileSync(filePath, "utf8"))).toEqual([]);
   });
 });

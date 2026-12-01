@@ -1,8 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { basename, extname } from "node:path";
 import type { Command } from "commander";
-import { PII_SOURCE_MAX_BYTES, PiiSnapshotSchema } from "@alook/shared";
-import { LOCAL_PII_PATH } from "../pii/proxy.js";
+import { LOCAL_PII_PATH } from "../pii/constants.js";
 
 export function registerPiiCommands(program: Command, output: (value: { success: unknown }) => void) {
   const pii = program.command("pii").description("local outgoing message text filters (attachments and AI model calls are outside this pipeline; owner manages enable/delete in Privacy; filter errors block sending)").exitOverride();
@@ -21,6 +20,7 @@ export function registerPiiCommands(program: Command, output: (value: { success:
       const code = body && typeof body === "object" && typeof (body as { code?: unknown }).code === "string" ? (body as { code: string }).code : "PII_UNAVAILABLE";
       throw Object.assign(new Error(code), { code });
     }
+    const { PiiSnapshotSchema } = await import("@alook/shared");
     output({ success: PiiSnapshotSchema.parse(body) });
   };
   pii.command("list").description("show this bot's filters in execution order").exitOverride().action(() => request());
@@ -29,6 +29,7 @@ export function registerPiiCommands(program: Command, output: (value: { success:
     .requiredOption("--description <text>", "one sentence describing this filter");
   add.action(async () => {
     const options = add.opts<{ file: string; description: string }>();
+    const { PII_SOURCE_MAX_BYTES } = await import("@alook/shared");
     if (statSync(options.file).size > PII_SOURCE_MAX_BYTES) throw new Error("PII_SOURCE_TOO_LARGE");
     await request({ action: "add", name: basename(options.file, extname(options.file)), description: options.description, source: readFileSync(options.file, "utf8") });
   });

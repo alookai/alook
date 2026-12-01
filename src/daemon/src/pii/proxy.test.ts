@@ -270,3 +270,41 @@ it("filters PII across all visible decision card fields and deduplicates trigger
   expect(missingSummary.status).toBe(422);
   expect(seen).toHaveLength(1);
 });
+
+it("batches all decision card text fields into a single filterBatchWithResult evaluation", async () => {
+  const { proxy, a, store, seen } = await fixture();
+  const batchSpy = vi.spyOn(store, "filterBatchWithResult");
+  const singleSpy = vi.spyOn(store, "filterWithResult");
+  const api = createProxyServerApi({ proxyUrl: proxy.url, voucher: a.voucher });
+
+  const receipt = await api.send({
+    agentId: "a",
+    channel: "/test#1234/general",
+    content: { text: "" },
+    nonce: "ask-pii-batch",
+    question: {
+      summary: "Summary for bob@company.cn",
+      questions: [
+        {
+          header: "Header",
+          question: "Question with alice@company.cn?",
+          options: [
+            { label: "Option A", description: "Desc A" },
+            { label: "Option B", description: "Desc B" },
+          ],
+        },
+      ],
+    },
+  });
+
+  expect(receipt).toMatchObject({
+    state: "sent",
+    pii: { triggeredFilters: [{ id: "builtin.emails", name: "Email addresses" }] },
+  });
+  expect(batchSpy).toHaveBeenCalledTimes(1);
+  expect(batchSpy.mock.calls[0]?.[1]).toHaveLength(7);
+  expect(singleSpy).not.toHaveBeenCalled();
+  expect(seen[0]?.body.question).toMatchObject({
+    summary: "Summary for [REDACTED_EMAIL]",
+  });
+});

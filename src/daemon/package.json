@@ -37,7 +37,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "bun build src/index.ts --outdir dist --target node --format esm --external better-sqlite3 --external commander --external ws --external sharp --external quickjs-emscripten && bun build src/cli/index.ts --outdir dist/cli --target node --format esm --external better-sqlite3 --external commander --external ws --external sharp --external quickjs-emscripten && node scripts/prepare-dist.mjs",
+    "build": "node -e \"import('node:fs').then((fs)=>fs.rmSync('dist/cli',{recursive:true,force:true}))\" && bun build src/index.ts --outdir dist --target node --format esm --external better-sqlite3 --external commander --external ws --external sharp --external quickjs-emscripten && bun build src/cli/index.ts --outdir dist/cli --target node --format esm --splitting --external better-sqlite3 --external commander --external ws --external sharp --external quickjs-emscripten && node scripts/prepare-dist.mjs",
     "prepack": "node ../../scripts/ci/run-turbo.mjs run @alook/daemon#build",
     "typecheck": "tsc --noEmit",
     "test": "pnpm test:unit && pnpm test:packed",

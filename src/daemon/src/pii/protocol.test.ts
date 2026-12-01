@@ -77,3 +77,48 @@ it("retains recognized provider families alongside the expanded publishable/secr
   const plugin = PII_DEFAULTS[0];
   for (const key of keys) expect(await runner.evaluateWithResult([node(plugin.id, plugin.source)], key)).toEqual({ text: "[REDACTED_API_KEY]", triggers: [{ pluginId: plugin.id, triggered: true }] });
 });
+
+it("isolates plugins across reused sandboxes, blocks prototype pollution, and evaluates multi-field batches", async () => {
+  const writer = node("writer", 'export default (text: string) => { globalThis.leaked = "secret"; return { text: text + ":w", triggered: true }; };');
+  const reader = node("reader", 'export default (text: string) => ({ text: text + ":" + String(globalThis.leaked ?? "clean"), triggered: false });');
+  const polluter = node("polluter", 'export default (text: string) => { (Object.prototype as Record<string, unknown>).polluted = "yes"; return text; };');
+
+  expect(await runner.evaluateWithResult([writer, reader], "one")).toEqual({
+    text: "one:w:clean",
+    triggers: [
+      { pluginId: "writer", triggered: true },
+      { pluginId: "reader", triggered: false },
+    ],
+  });
+  expect(await runner.evaluateWithResult([writer, reader], "two")).toEqual({
+    text: "two:w:clean",
+    triggers: [
+      { pluginId: "writer", triggered: true },
+      { pluginId: "reader", triggered: false },
+    ],
+  });
+
+  await expect(runner.evaluateWithResult([polluter], "check")).rejects.toMatchObject({
+    code: "PII_PLUGIN_FAILED",
+    pluginId: "polluter",
+  });
+  expect(await runner.evaluateWithResult([reader], "after-pollute")).toEqual({
+    text: "after-pollute:clean",
+    triggers: [{ pluginId: "reader", triggered: false }],
+  });
+
+  const builtins = PII_DEFAULTS.map((plugin) => node(plugin.id, plugin.source));
+  const batch = await runner.evaluateBatchWithResult(builtins, [
+    "Contact owner@company.cn",
+    "Ordinary option label",
+    `Rotate sk_test_${"a".repeat(32)}`,
+  ]);
+  expect(batch.map((item) => item.text)).toEqual([
+    "Contact [REDACTED_EMAIL]",
+    "Ordinary option label",
+    "Rotate [REDACTED_API_KEY]",
+  ]);
+  expect(batch[0]!.triggers.filter((t) => t.triggered).map((t) => t.pluginId)).toEqual(["builtin.emails"]);
+  expect(batch[1]!.triggers.filter((t) => t.triggered)).toEqual([]);
+  expect(batch[2]!.triggers.filter((t) => t.triggered).map((t) => t.pluginId)).toEqual(["builtin.secrets"]);
+});

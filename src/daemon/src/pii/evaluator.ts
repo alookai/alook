@@ -21,54 +21,157 @@ export function compilePiiSource(source: string): string {
 const workerSource = String.raw`
 const { parentPort, workerData } = require("node:worker_threads");
 const { getQuickJS } = require(workerData.enginePath);
+const MAX_CACHED_SANDBOXES = 32;
+const MAX_CALLS_PER_SANDBOX = 500;
 getQuickJS().then(engine => {
-  parentPort.on("message", ({ taskId, plugins, text: input }) => {
-  const send = message => parentPort.postMessage({ ...message, taskId });
-  let text = input;
-  const triggers = [];
-  for (const plugin of plugins) {
+  const sandboxes = new Map();
+  const disposeSandbox = (code) => {
+    const entry = sandboxes.get(code);
+    if (!entry) return;
+    sandboxes.delete(code);
+    try { entry.fn.dispose(); } catch {}
+    try { entry.context.dispose(); } catch {}
+    try { entry.runtime.dispose(); } catch {}
+  };
+  const getOrCreateSandbox = (plugin) => {
+    const existing = sandboxes.get(plugin.code);
+    if (existing) {
+      if (existing.calls >= MAX_CALLS_PER_SANDBOX) {
+        disposeSandbox(plugin.code);
+      } else {
+        sandboxes.delete(plugin.code);
+        sandboxes.set(plugin.code, existing);
+        return existing;
+      }
+    }
+    while (sandboxes.size >= MAX_CACHED_SANDBOXES) {
+      const oldest = sandboxes.keys().next().value;
+      if (oldest === undefined) break;
+      disposeSandbox(oldest);
+    }
     const runtime = engine.newRuntime();
     runtime.setMemoryLimit(8 * 1024 * 1024);
     runtime.setMaxStackSize(256 * 1024);
-    const deadline = Date.now() + 100;
-    runtime.setInterruptHandler(() => Date.now() > deadline);
+    const entry = { runtime, context: null, fn: null, deadline: Date.now() + 100, calls: 0 };
+    runtime.setInterruptHandler(() => Date.now() > entry.deadline);
     const context = runtime.newContext();
-    let result;
+    entry.context = context;
+    let compiled;
     try {
-      send({ active: plugin.id });
-      const program = '(function(){"use strict";const exports={};\n' + plugin.code +
-        '\nif(typeof exports.default!=="function")throw 0;const input=' + JSON.stringify(text) + ';const value=exports.default(input);' +
-        'if(typeof value==="string")return JSON.stringify({text:value,triggered:value!==input,legacy:true});' +
-        'if(!value||typeof value!=="object"||Array.isArray(value)||typeof value.then==="function")return "null";' +
+      const program = '(function(){"use strict";' +
+        'const _gn=Object.getOwnPropertyNames,_gs=Object.getOwnPropertySymbols,_gd=Object.getOwnPropertyDescriptor,_is=Object.is,_str=JSON.stringify,_isA=Array.isArray,_freeze=Object.freeze;' +
+        'const _intrinsics=[Object,Object.prototype,Array,Array.prototype,String,String.prototype,RegExp,RegExp.prototype,Number,Number.prototype,Boolean,Boolean.prototype,Function,Function.prototype,Date,Date.prototype,Error,Error.prototype,Map,Map.prototype,Set,Set.prototype,JSON,Math];' +
+        'for(let i=0;i<_intrinsics.length;i++)_freeze(_intrinsics[i]);' +
+        'const _gNames=_gn(globalThis),_gSyms=_gs(globalThis),_gVals=[],_gSymVals=[];' +
+        'for(let i=0;i<_gNames.length;i++){const d=_gd(globalThis,_gNames[i]);_gVals.push(d?d.value:void 0);}' +
+        'for(let i=0;i<_gSyms.length;i++){const d=_gd(globalThis,_gSyms[i]);_gSymVals.push(d?d.value:void 0);}' +
+        'const _dirty=function(){const names=_gn(globalThis),syms=_gs(globalThis);' +
+        'if(names.length!==_gNames.length||syms.length!==_gSyms.length)return true;' +
+        'for(let i=0;i<names.length;i++){const k=names[i];if(k!==_gNames[i])return true;const d=_gd(globalThis,k);if(!d||d.get||d.set||!_is(d.value,_gVals[i]))return true;}' +
+        'for(let i=0;i<syms.length;i++){const k=syms[i];if(k!==_gSyms[i])return true;const d=_gd(globalThis,k);if(!d||d.get||d.set||!_is(d.value,_gSymVals[i]))return true;}' +
+        'return false;};' +
+        'const exports={};\n' + plugin.code +
+        '\nif(typeof exports.default!=="function")throw 0;const fn=exports.default;const _initDirty=_dirty();' +
+        'return function(input){const value=fn(input);const dirty=_initDirty||_dirty();' +
+        'if(typeof value==="string")return _str({text:value,triggered:value!==input,legacy:true,dirty});' +
+        'if(!value||typeof value!=="object"||_isA(value)||typeof value.then==="function")return "null";' +
         'const output=value.text,triggered=value.triggered;if(typeof output!=="string"||typeof triggered!=="boolean")return "null";' +
-        'return JSON.stringify({text:output,triggered});})()';
-      result = context.evalCode(program);
-      if (result.error) throw 0;
-      if (context.typeof(result.value) !== "string") {
-        send({ error: "PII_INVALID_RESULT", pluginId: plugin.id });
-        return;
+        'return _str({text:output,triggered,dirty});};})()';
+      compiled = context.evalCode(program);
+      if (compiled.error) {
+        compiled.error.dispose();
+        throw 0;
       }
-      const output = JSON.parse(context.getString(result.value));
-      if (!output || typeof output.text !== "string" || typeof output.triggered !== "boolean") {
-        send({ error: "PII_INVALID_RESULT", pluginId: plugin.id });
-        return;
+      if (context.typeof(compiled.value) !== "function") {
+        compiled.value.dispose();
+        throw 0;
       }
-      text = output.text;
-      triggers.push({ pluginId: plugin.id, triggered: output.triggered, ...(output.legacy ? { legacy: true } : {}) });
-      if (Buffer.byteLength(text, "utf8") > 64 * 1024) {
-        send({ error: "PII_OUTPUT_TOO_LARGE", pluginId: plugin.id });
-        return;
-      }
+      entry.fn = compiled.value;
+      sandboxes.set(plugin.code, entry);
+      return entry;
     } catch {
-      send({ error: "PII_PLUGIN_FAILED", pluginId: plugin.id });
-      return;
-    } finally {
-      if (result) (result.error || result.value).dispose();
-      context.dispose();
-      runtime.dispose();
+      try { context.dispose(); } catch {}
+      try { runtime.dispose(); } catch {}
+      throw 0;
     }
-  }
-  send({ text, triggers });
+  };
+  const runOne = (plugins, input, send) => {
+    let text = input;
+    const triggers = [];
+    for (const plugin of plugins) {
+      send({ active: plugin.id });
+      let entry;
+      let arg;
+      let result;
+      try {
+        entry = getOrCreateSandbox(plugin);
+        entry.deadline = Date.now() + 100;
+        entry.calls++;
+        arg = entry.context.newString(text);
+        result = entry.context.callFunction(entry.fn, entry.context.undefined, arg);
+        if (result.error) {
+          result.error.dispose();
+          result = null;
+          disposeSandbox(plugin.code);
+          send({ error: "PII_PLUGIN_FAILED", pluginId: plugin.id });
+          return null;
+        }
+        if (entry.context.typeof(result.value) !== "string") {
+          result.value.dispose();
+          result = null;
+          disposeSandbox(plugin.code);
+          send({ error: "PII_INVALID_RESULT", pluginId: plugin.id });
+          return null;
+        }
+        const raw = entry.context.getString(result.value);
+        result.value.dispose();
+        result = null;
+        const output = JSON.parse(raw);
+        if (!output || typeof output.text !== "string" || typeof output.triggered !== "boolean") {
+          disposeSandbox(plugin.code);
+          send({ error: "PII_INVALID_RESULT", pluginId: plugin.id });
+          return null;
+        }
+        if (output.dirty) {
+          disposeSandbox(plugin.code);
+        }
+        text = output.text;
+        triggers.push({ pluginId: plugin.id, triggered: output.triggered, ...(output.legacy ? { legacy: true } : {}) });
+        if (Buffer.byteLength(text, "utf8") > 64 * 1024) {
+          disposeSandbox(plugin.code);
+          send({ error: "PII_OUTPUT_TOO_LARGE", pluginId: plugin.id });
+          return null;
+        }
+      } catch {
+        if (result) {
+          try { (result.error || result.value).dispose(); } catch {}
+        }
+        disposeSandbox(plugin.code);
+        send({ error: "PII_PLUGIN_FAILED", pluginId: plugin.id });
+        return null;
+      } finally {
+        if (arg) {
+          try { arg.dispose(); } catch {}
+        }
+      }
+    }
+    return { text, triggers };
+  };
+  parentPort.on("message", ({ taskId, plugins, text: input, texts }) => {
+    const send = message => parentPort.postMessage({ ...message, taskId });
+    if (Array.isArray(texts)) {
+      const results = [];
+      for (const item of texts) {
+        const res = runOne(plugins, item, send);
+        if (!res) return;
+        results.push(res);
+      }
+      send({ results });
+      return;
+    }
+    const res = runOne(plugins, input, send);
+    if (!res) return;
+    send(res);
   });
   parentPort.postMessage({ ready: true });
 }).catch(() => parentPort.postMessage({ error: "PII_UNAVAILABLE" }));
@@ -90,6 +193,20 @@ export class PiiRunner {
   }
 
   evaluateWithResult(plugins: readonly CompiledPlugin[], text: string): Promise<PiiEvaluation> {
+    return this.enqueue(() =>
+      plugins.length === 0 ? Promise.resolve({ text, triggers: [] }) : this.execute(plugins, text),
+    );
+  }
+
+  evaluateBatchWithResult(plugins: readonly CompiledPlugin[], texts: readonly string[]): Promise<PiiEvaluation[]> {
+    return this.enqueue(() =>
+      plugins.length === 0 || texts.length === 0
+        ? Promise.resolve(texts.map(text => ({ text, triggers: [] })))
+        : this.executeBatch(plugins, texts),
+    );
+  }
+
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
     if (this.closed || this.pending >= 32) return Promise.reject(new PiiError("PII_UNAVAILABLE"));
     this.pending++;
     return new Promise((resolve, reject) => {
@@ -106,7 +223,7 @@ export class PiiRunner {
         this.pending--;
         clearTimeout(timeout);
         if (this.closed) { reject(new PiiError("PII_UNAVAILABLE")); return; }
-        try { resolve(plugins.length === 0 ? { text, triggers: [] } : await this.execute(plugins, text)); }
+        try { resolve(await task()); }
         catch (error) { reject(error); }
       });
     });
@@ -119,6 +236,40 @@ export class PiiRunner {
   }
 
   private execute(plugins: readonly CompiledPlugin[], text: string): Promise<PiiEvaluation> {
+    return this.runWorkerTask(
+      (taskId) => ({ taskId, plugins, text }),
+      (message) => (typeof message.text === "string" && Array.isArray(message.triggers)
+        ? { text: message.text, triggers: message.triggers }
+        : undefined),
+    );
+  }
+
+  private executeBatch(plugins: readonly CompiledPlugin[], texts: readonly string[]): Promise<PiiEvaluation[]> {
+    return this.runWorkerTask(
+      (taskId) => ({ taskId, plugins, texts }),
+      (message) => (
+        Array.isArray(message.results)
+        && message.results.length === texts.length
+        && message.results.every((item) => Boolean(item) && typeof item.text === "string" && Array.isArray(item.triggers))
+          ? message.results
+          : undefined
+      ),
+    );
+  }
+
+  private runWorkerTask<T>(
+    buildRequest: (taskId: number) => Record<string, unknown>,
+    extractResult: (message: {
+      taskId?: number;
+      ready?: boolean;
+      active?: string;
+      error?: string;
+      pluginId?: string;
+      text?: string;
+      triggers?: PiiEvaluation["triggers"];
+      results?: PiiEvaluation[];
+    }) => T | undefined,
+  ): Promise<T> {
     return new Promise((resolve, reject) => {
       let worker = this.worker;
       if (!worker) {
@@ -142,7 +293,7 @@ export class PiiRunner {
       let finished = false;
       let active: string | undefined;
       let deadline: ReturnType<typeof setTimeout>;
-      const finish = (error?: PiiError, output?: PiiEvaluation) => {
+      const finish = (error?: PiiError, output?: T) => {
         if (finished) return;
         finished = true;
         clearTimeout(deadline);
@@ -161,16 +312,28 @@ export class PiiRunner {
         clearTimeout(deadline);
         deadline = setTimeout(() => finish(new PiiError("PII_PLUGIN_TIMEOUT", active)), milliseconds);
       };
-      const start = () => { arm(250); current.postMessage({ taskId, plugins, text }); };
+      const start = () => { arm(250); current.postMessage(buildRequest(taskId)); };
       const onError = () => finish(new PiiError("PII_PLUGIN_FAILED", active));
-      const onMessage = (message: { taskId?: number; ready?: boolean; active?: string; error?: string; pluginId?: string; text?: string; triggers?: PiiEvaluation["triggers"] }) => {
+      const onMessage = (message: {
+        taskId?: number;
+        ready?: boolean;
+        active?: string;
+        error?: string;
+        pluginId?: string;
+        text?: string;
+        triggers?: PiiEvaluation["triggers"];
+        results?: PiiEvaluation[];
+      }) => {
         if (message.ready) { this.ready = true; start(); }
         else if (!this.ready && message.error === "PII_UNAVAILABLE") finish(new PiiError("PII_UNAVAILABLE"));
         else if (message.taskId !== taskId) return;
         else if (message.active !== undefined) { active = message.active; arm(250); }
         else if (message.error !== undefined) finish(new PiiError(message.error, message.pluginId));
-        else if (typeof message.text === "string" && Array.isArray(message.triggers)) finish(undefined, { text: message.text, triggers: message.triggers });
-        else onError();
+        else {
+          const output = extractResult(message);
+          if (output !== undefined) finish(undefined, output);
+          else onError();
+        }
       };
       current.on("message", onMessage);
       current.on("error", onError);

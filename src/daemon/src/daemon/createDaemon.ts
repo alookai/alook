@@ -449,24 +449,32 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     }).catch(() => { log.warn("machine quota read failed", { backend }); });
   };
   const tokenUsageAvailability = new Map<string, { backendId: BuiltinBackendId; status: "available" | "unavailable" }>();
+  const syncActivityPayload = (
+    info: { agentId: string; state: HostAgentActivity["state"] },
+  ): HostAgentActivity => {
+    const modelObservation = managerRef?.modelReportFor(info.agentId);
+    return {
+      ...info,
+      ...(modelObservation ? { modelObservation } : {}),
+    };
+  };
   const activityPayload = async (
     info: { agentId: string; state: HostAgentActivity["state"] },
   ): Promise<HostAgentActivity> => {
+    if (info.state !== "idle") return syncActivityPayload(info);
     const backendId = managerRef?.agentBackendId(info.agentId) ?? undefined;
-    const quota = info.state === "idle" && isProviderQuotaBackend(backendId)
+    const quota = isProviderQuotaBackend(backendId)
       ? providerQuotaSnapshot(backendId)
       : undefined;
-    const usageWindow = info.state === "idle" && backendId && tokenUsageCapability(backendId) === "supported"
+    const usageWindow = backendId && tokenUsageCapability(backendId) === "supported"
       ? await dailyTokenUsage.usageWindow(info.agentId)
       : null;
     if (usageWindow && tokenUsageAvailability.get(info.agentId)?.backendId === backendId && tokenUsageAvailability.get(info.agentId)?.status === "unavailable") {
       usageWindow.snapshots = usageWindow.snapshots.filter((snapshot) => snapshot.day !== usageWindow.usageDay);
       usageWindow.snapshots.push({ botId: info.agentId, day: usageWindow.usageDay, metrics: { input: null, output: null, cache: null } });
     }
-    const modelObservation = managerRef?.modelReportFor(info.agentId);
     return {
-      ...info,
-      ...(modelObservation ? { modelObservation } : {}),
+      ...syncActivityPayload(info),
       ...(usageWindow ? {
         usageTimeZone: usageWindow.usageTimeZone,
         usageDay: usageWindow.usageDay,
@@ -586,6 +594,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     },
     pii: {
       filterWithResult: (botId, text) => localPiiStore.filterWithResult(botId, text),
+      filterBatchWithResult: (botId, texts) => localPiiStore.filterBatchWithResult(botId, texts),
       local: (botId, input) => localPiiStore.local(botId, input),
     },
     onInboxPullStart: (agentId) => ({
@@ -616,6 +625,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     },
     onMessageReminderArm: (input) =>
       reminderSchedulerRef?.arm(input) ?? { armed: false, reason: "reminder_scheduler_unavailable" },
+    hasActiveMessageReminder: (agentId) => reminderSchedulerRef?.hasAgentReminder(agentId) ?? false,
     onLocalExternalSend: ({ agentId, externalRef, text, attachments }) =>
       imConnectorManager.sendExternalReply(agentId, externalRef, text, attachments),
     // Bot audit log — Producer B (authoritative for `alook <sub>`). Fires
@@ -949,14 +959,22 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   });
   channelRef = channel;
   const activityReportTails = new Map<string, Promise<void>>();
+  const activityReportGenerations = new Map<string, number>();
   reportAgentActivity = (info): void => {
     if (stopping) return;
+    const gen = (activityReportGenerations.get(info.agentId) ?? 0) + 1;
+    activityReportGenerations.set(info.agentId, gen);
+    if (info.state !== "idle") {
+      void channel.reportAgentActivity(syncActivityPayload(info), { syncWakeCoordinator: false });
+      return;
+    }
     const prior = activityReportTails.get(info.agentId) ?? Promise.resolve();
     const next = prior
       .then(async () => {
-        if (stopping) return;
+        if (stopping || activityReportGenerations.get(info.agentId) !== gen) return;
         const payload = await activityPayload(info);
-        if (!stopping) await channel.reportAgentActivity(payload);
+        if (stopping || activityReportGenerations.get(info.agentId) !== gen) return;
+        await channel.reportAgentActivity(payload, { syncWakeCoordinator: false });
       })
       .catch(() => {
         log.warn("agent activity telemetry report failed", { agentId: info.agentId, state: info.state });
@@ -1114,6 +1132,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       if (stopping) return;
       selfSleepScheduler?.observeAgentActivity(info.agentId, info.state === "running");
       reportAgentActivity(info);
+      channel.recordAgentActivity(info.agentId, info.state);
       if (info.state === "idle") refreshMachineQuota(managerRef?.agentBackendId(info.agentId) ?? undefined);
       // Bot typing indicator (DM-only) — install / tear down the daemon-metered
       // heartbeat off the derived FSM activity, so the pill lifecycle exactly

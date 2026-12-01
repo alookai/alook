@@ -12,9 +12,10 @@ import {
 } from "@alook/shared";
 import type { PiiStore } from "./store.js";
 import { PiiError } from "./evaluator.js";
+import { LOCAL_PII_PATH } from "./constants.js";
 
-export const LOCAL_PII_PATH = "/__alook/local/pii";
-export type PiiProxy = Pick<PiiStore, "filterWithResult" | "local">;
+export { LOCAL_PII_PATH };
+export type PiiProxy = Pick<PiiStore, "filterWithResult" | "local"> & Partial<Pick<PiiStore, "filterBatchWithResult">>;
 
 async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
   if (!request.headers["content-type"]?.toLowerCase().startsWith("application/json")
@@ -80,41 +81,61 @@ async function filterQuestionPii(
   const parsed = DecisionCardInputSchema.safeParse(rawQuestion);
   if (!parsed.success) throw new PiiError("PII_INVALID_REQUEST");
 
-  const triggeredById = new Map<string, { id: string; name: string }>();
-  const runField = async (value: string): Promise<string> => {
-    const result = await pii.filterWithResult(botId, value);
-    for (const filter of result.triggeredFilters) {
-      if (!triggeredById.has(filter.id)) triggeredById.set(filter.id, filter);
-    }
-    return result.text;
-  };
-
   const source = parsed.data;
-  const summary = await runField(source.summary);
-  const questions = [];
+  const fields: string[] = [source.summary];
   for (const question of source.questions) {
-    const header = question.header !== undefined ? await runField(question.header) : undefined;
-    const prompt = await runField(question.question);
-    const options = [];
+    if (question.header !== undefined) fields.push(question.header);
+    fields.push(question.question);
     for (const option of question.options) {
-      const label = await runField(option.label);
-      const description = option.description !== undefined ? await runField(option.description) : undefined;
-      options.push({
+      fields.push(option.label);
+      if (option.description !== undefined) fields.push(option.description);
+    }
+  }
+
+  let filteredFields: string[];
+  let triggeredFilters: { id: string; name: string }[];
+  if (pii.filterBatchWithResult) {
+    const batch = await pii.filterBatchWithResult(botId, fields);
+    filteredFields = batch.texts;
+    triggeredFilters = batch.triggeredFilters;
+  } else {
+    const triggeredById = new Map<string, { id: string; name: string }>();
+    filteredFields = [];
+    for (const value of fields) {
+      const result = await pii.filterWithResult(botId, value);
+      for (const filter of result.triggeredFilters) {
+        if (!triggeredById.has(filter.id)) triggeredById.set(filter.id, filter);
+      }
+      filteredFields.push(result.text);
+    }
+    triggeredFilters = [...triggeredById.values()];
+  }
+
+  let cursor = 0;
+  const take = (): string => filteredFields[cursor++]!;
+  const summary = take();
+  const questions = source.questions.map((question) => {
+    const header = question.header !== undefined ? take() : undefined;
+    const prompt = take();
+    const options = question.options.map((option) => {
+      const label = take();
+      const description = option.description !== undefined ? take() : undefined;
+      return {
         ...(option.id !== undefined ? { id: option.id } : {}),
         label,
         ...(description !== undefined ? { description } : {}),
         ...(option.recommended !== undefined ? { recommended: option.recommended } : {}),
-      });
-    }
-    questions.push({
+      };
+    });
+    return {
       ...(question.id !== undefined ? { id: question.id } : {}),
       ...(header !== undefined ? { header } : {}),
       question: prompt,
       ...(question.multiSelect !== undefined ? { multiSelect: question.multiSelect } : {}),
       ...(question.allowOther !== undefined ? { allowOther: question.allowOther } : {}),
       options,
-    });
-  }
+    };
+  });
 
   const filtered = {
     ...(source.mentions !== undefined ? { mentions: source.mentions } : {}),
@@ -126,7 +147,7 @@ async function filterQuestionPii(
   }
   const validated = DecisionCardInputSchema.safeParse(filtered);
   if (!validated.success) throw new PiiError("PII_INVALID_RESULT");
-  return { question: validated.data, triggeredFilters: [...triggeredById.values()] };
+  return { question: validated.data, triggeredFilters };
 }
 
 export async function filterPiiRequest(request: IncomingMessage, botId: string, pii: PiiProxy): Promise<{ body: Buffer; triggeredFilters: { id: string; name: string }[] }> {
