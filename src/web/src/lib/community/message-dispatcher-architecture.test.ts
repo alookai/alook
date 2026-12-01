@@ -2,6 +2,7 @@ import contractText0 from "./fanout.ts?raw"
 import contractText1 from "./message-dispatcher.ts?raw"
 import contractText2 from "./message-handler.ts?raw"
 import contractText3 from "./queue-producer.ts?raw"
+import contractText4 from "./message-send.server.ts?raw"
 import { existsSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 
@@ -10,6 +11,7 @@ const contractSources: Record<string, string> = {
   "./message-dispatcher.ts": contractText1,
   "./message-handler.ts": contractText2,
   "./queue-producer.ts": contractText3,
+  "./message-send.server.ts": contractText4,
 }
 const source = (path: string) => {
   if (!(path in contractSources)) throw new Error("unregistered contract source: " + path)
@@ -44,8 +46,11 @@ describe("committed-message delivery architecture", () => {
     )
   })
 
-  it("deletes the old per-recipient notify implementation", () => {
+  it("deletes the old per-recipient notify and JEV implementations", () => {
     expect(existsSync(new URL("./notify.ts", import.meta.url))).toBe(false)
     expect(existsSync(new URL("./notify.test.ts", import.meta.url))).toBe(false)
+    expect(existsSync(new URL("./jev-send-dedup.ts", import.meta.url))).toBe(false)
+    expect(existsSync(new URL("./jev-decision-provider.ts", import.meta.url))).toBe(false)
+    expect(source("./message-send.server.ts")).not.toMatch(/jev-send-dedup|isDuplicateBotMessage|DUPLICATE_MESSAGE_ERROR/)
   })
 })

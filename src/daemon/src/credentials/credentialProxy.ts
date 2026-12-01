@@ -55,6 +55,10 @@ export const LOCAL_MESSAGE_REMINDER_PATH = "/__alook/local/message-reminder";
 const LOCAL_MESSAGE_REMINDER_BODY_MAX_BYTES = 4 * 1024;
 const LOCAL_MESSAGE_REMINDER_MIN_MS = 60_000;
 const LOCAL_MESSAGE_REMINDER_MAX_MS = 24 * 60 * 60_000;
+const DEFAULT_UPSTREAM_KEEP_ALIVE_TIMEOUT_MS = 180_000;
+const DEFAULT_UPSTREAM_KEEP_ALIVE_MSECS = 15_000;
+const DEFAULT_UPSTREAM_MAX_SOCKETS = 32;
+const DEFAULT_UPSTREAM_MAX_FREE_SOCKETS = 8;
 
 export interface LocalExternalSendAttachment {
   bytes: Uint8Array;
@@ -329,6 +333,12 @@ export interface CredentialProxyOptions {
    * connections eventually get reclaimed. Default 20s.
    */
   upstreamTimeoutMs?: number;
+  /**
+   * Idle timeout (ms) for pooled keep-alive sockets to upstream. Node 22's
+   * default global agent tears down idle sockets after 5s, forcing a fresh
+   * TCP+TLS handshake on almost every bot turn. Default 180s (3m).
+   */
+  upstreamKeepAliveTimeoutMs?: number;
 }
 
 export type InboxPullObservationFailureReason =
@@ -583,6 +593,13 @@ export async function startCredentialProxy(
   const resolveCap = options.capabilityResolver;
   const upstream = new URL(broker.upstreamBaseUrl);
   const upstreamClient = upstream.protocol === "https:" ? https : http;
+  const upstreamAgent = new upstreamClient.Agent({
+    keepAlive: true,
+    keepAliveMsecs: DEFAULT_UPSTREAM_KEEP_ALIVE_MSECS,
+    timeout: options.upstreamKeepAliveTimeoutMs ?? DEFAULT_UPSTREAM_KEEP_ALIVE_TIMEOUT_MS,
+    maxSockets: DEFAULT_UPSTREAM_MAX_SOCKETS,
+    maxFreeSockets: DEFAULT_UPSTREAM_MAX_FREE_SOCKETS,
+  });
 
   const onPull = options.onInboxPullResponse;
   const onAck = options.onInboxAckResponse;
@@ -798,6 +815,8 @@ export async function startCredentialProxy(
     const outHeaders: http.OutgoingHttpHeaders = { ...req.headers };
     delete outHeaders["authorization"];
     delete outHeaders["host"];
+    delete outHeaders["connection"];
+    delete outHeaders["keep-alive"];
     outHeaders["authorization"] = `Bearer ${reg.runnerKey}`;
     outHeaders[broker.headerNames.agentId.toLowerCase()] = reg.agentId;
     outHeaders[broker.headerNames.client.toLowerCase()] = broker.clientLabel;
@@ -828,6 +847,7 @@ export async function startCredentialProxy(
         method: req.method,
         path: joinPath(upstream.pathname, req.url ?? "/"),
         headers: outHeaders,
+        agent: upstreamAgent,
       },
       (res_) => {
         responded = true;
@@ -997,8 +1017,10 @@ export async function startCredentialProxy(
     // already-finished request/response is a safe no-op, so this can fire
     // unconditionally on every close, including the normal success path.
     res.on("close", () => {
-      upstreamReq.destroy();
-      upstreamRes?.destroy();
+      if (!res.writableEnded) {
+        upstreamReq.destroy();
+        upstreamRes?.destroy();
+      }
     });
     if (filteredBody) upstreamReq.end(filteredBody);
     else req.pipe(upstreamReq);
@@ -1022,6 +1044,7 @@ export async function startCredentialProxy(
     port,
     close: () =>
       new Promise<void>((resolve) => {
+        upstreamAgent.destroy();
         server.close(() => resolve());
       }),
   };

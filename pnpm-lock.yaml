@@ -446,9 +446,6 @@ importers:
       '@opennextjs/cloudflare':
         specifier: ^1.20.19
         version: 1.20.19(next@16.4.6(@babel/core@7.29.13)(@opentelemetry/api@1.9.1)(@playwright/test@1.65.1)(@types/node@25.9.4)(babel-plugin-macros@3.1.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(wrangler@4.169.0(@cloudflare/workers-types@5.20261128.1)(@types/node@25.9.4)(vitest@5.1.2))
-      '@openrouter/sdk':
-        specifier: 1.5.144
-        version: 1.5.144
       '@shikijs/core':
         specifier: 4.6.0
         version: 4.6.0
@@ -515,9 +512,6 @@ importers:
       '@types/mdx':
         specifier: ^2.0.14
         version: 2.0.14
-      '@typesafe-ai/sdk':
-        specifier: 0.7.0
-        version: 0.7.0
       '@videojs/react':
         specifier: 10.7.0
         version: 10.7.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -2400,9 +2394,6 @@ packages:
     peerDependenciesMeta:
       rclone.js:
         optional: true
-
-  '@openrouter/sdk@1.5.144':
-    resolution: {integrity: sha512-QbCNxprggqs/CWKS8xX9OAYAJEtsrybPjdzUYkzROfs0deYqCq894P82SoGpTarXgYScpDn8jtNK0TvvsRhElQ==}
 
   '@opentelemetry/api-logs@0.220.0':
     resolution: {integrity: sha512-CmVa4ImJ+ynfrPMNaAXHET6Bhb44SwzmfyVJFq9ni2jgXJR/l7C6gfVFddNmHP+ZOkP9cf4f9DBe68qVLTHc9w==}
@@ -4858,10 +4849,6 @@ packages:
 
   '@types/yargs@17.0.24':
     resolution: {integrity: sha512-6i0aC7jV6QzQB8ne1joVZ0eSFIstHsCrobmOtghM11yGlH0j43FKL2UhWdELkyps0zuf7qVTUVCCR+tgSlyLLw==}
-
-  '@typesafe-ai/sdk@0.7.0':
-    resolution: {integrity: sha512-Yg3OZArCQMJx98ut8QVkhx3rFo9ON7pz8Hjzv8c3FGz69Sk8jYftLOlz+Wf6kq6jol/1m08aBnjRAzJr2x3GoQ==}
-    engines: {node: '>=22'}
 
   '@typescript-eslint/eslint-plugin@8.74.0':
     resolution: {integrity: sha512-z3KXk1+Vm+d82ZRplOoC89ho4Rf1da5ju6sx8//92GnN532U62DGPjECXkkVqtYzIv0zoJlpO39SX2Z9tk6LVw==}
@@ -11852,10 +11839,6 @@ snapshots:
       - encoding
       - supports-color
 
-  '@openrouter/sdk@1.5.144':
-    dependencies:
-      zod: 4.6.7
-
   '@opentelemetry/api-logs@0.220.0':
     dependencies:
       '@opentelemetry/api': 1.10.0
@@ -13925,8 +13908,6 @@ snapshots:
   '@types/yargs@17.0.24':
     dependencies:
       '@types/yargs-parser': 21.0.3
-
-  '@typesafe-ai/sdk@0.7.0': {}
 
   '@typescript-eslint/eslint-plugin@8.74.0(@typescript-eslint/parser@8.74.0(eslint@9.39.5(jiti@2.7.0))(typescript@6.0.3))(eslint@9.39.5(jiti@2.7.0))(typescript@6.0.3)':
     dependencies:

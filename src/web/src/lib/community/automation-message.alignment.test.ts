@@ -3,7 +3,7 @@ import { NextRequest } from "next/server"
 
 const m = vi.hoisted(() => ({
   latest: vi.fn(), read: vi.fn(), unread: vi.fn(), resolve: vi.fn(), replay: vi.fn(),
-  create: vi.fn(), forum: vi.fn(), duplicate: vi.fn(), admit: vi.fn(),
+  create: vi.fn(), forum: vi.fn(), admit: vi.fn(),
 }))
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({}) }))
 vi.mock("@/lib/middleware/community-agent-runner-auth", () => ({
@@ -23,7 +23,6 @@ vi.mock("@alook/shared", async (original) => {
 vi.mock("./message-door", () => ({ resolveMessageTarget: m.resolve }))
 vi.mock("./message-handler", () => ({ createCommunityMessage: m.create, getCommunityMessageReplay: m.replay }))
 vi.mock("./create-channels", () => ({ createMessageWithThread: m.forum }))
-vi.mock("./jev-send-dedup", () => ({ isDuplicateBotMessage: m.duplicate, DUPLICATE_MESSAGE_ERROR: "duplicate" }))
 vi.mock("./fanout", () => ({ broadcastToUserSafe: vi.fn() }))
 
 import { sendAutomationMessage } from "./automation-message.server"
@@ -43,7 +42,6 @@ beforeEach(() => {
   m.replay.mockResolvedValue(null)
   m.create.mockResolvedValue({ ok: true, row: { id: "message", seq: 9 }, deduped: false })
   m.forum.mockResolvedValue({ ok: true, message: { id: "opener", seq: 9 }, thread: { id: "thread" }, deduped: false })
-  m.duplicate.mockResolvedValue(false)
   m.admit.mockResolvedValue(null)
 })
 
@@ -56,7 +54,6 @@ it.each(["channel", "forum"])("Automation sends to unread %s without a waterline
   const writer = kind === "forum" ? m.forum : m.create
   expect(writer).toHaveBeenCalledOnce()
   expect(writer.mock.calls[0][0]).not.toHaveProperty("expectedSeq")
-  expect(m.duplicate).toHaveBeenCalledOnce()
 })
 
 it("ordinary bot sends still block unread even if the body tries to disable alignment", async () => {
@@ -74,11 +71,9 @@ it.each(["channel", "forum"])("ordinary bot %s sends retain the post-check seque
   expect(writer.mock.calls[0][0]).toHaveProperty("expectedSeq", 8)
 })
 
-it("Automation still rejects inaccessible targets and duplicate content", async () => {
+it("Automation still rejects inaccessible targets", async () => {
   m.resolve.mockResolvedValueOnce({ ok: false, status: 403, error: "forbidden" })
   expect((await automation()).status).toBe(403)
-  m.duplicate.mockResolvedValue(true)
-  expect((await automation()).status).toBe(422)
   expect(m.create).not.toHaveBeenCalled()
 })
 
