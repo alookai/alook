@@ -3047,39 +3047,95 @@
 
 /* The composer send sits flush inside a 48px pill (with 2px mobile inset), so
  * it keeps the primary keycap face & inner bevel without an outward bottom lip
- * (--tn-key-depth) that would overhang the capsule edge. */
-.theme button[class~="community-composer-send"][data-variant="default"][data-slot="button"]:not(:disabled, [data-disabled]) {
+ * (--tn-key-depth) that would overhang the capsule edge. The outer button stays
+ * a transparent shell while [data-slot="composer-send-fill"] carries the
+ * gradient face, bevel, and top gloss so ghost <-> active transitions smoothly
+ * via opacity + scale instead of snapping on background-image / display: none. */
+.theme button[class~="community-composer-send"][data-variant][data-slot="button"],
+.theme[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant][data-variant="default"][data-slot="button"]:is(:disabled, [aria-disabled="true"], [data-disabled]),
+[data-tn-mode="dark"] .theme button[class~="community-composer-send"][data-variant][data-variant="default"][data-slot="button"]:is(:disabled, [aria-disabled="true"], [data-disabled]),
+.theme button[class~="community-composer-send"][data-variant][data-variant="default"][data-slot="button"]:is(:disabled, [aria-disabled="true"], [data-disabled]) {
   border-width: 0 !important;
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  transform: none !important;
+  filter: none !important;
+  opacity: 1 !important;
+  transition:
+    color 200ms cubic-bezier(0.4, 0, 0.2, 1),
+    width 240ms cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+.theme button[class~="community-composer-send"][data-variant][data-slot="button"]::before {
+  display: none !important;
+}
+.theme button[class~="community-composer-send"][data-variant="default"][data-slot="button"]:not(:disabled, [data-disabled]) {
+  color: #fff !important;
+  transition:
+    color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 260ms cubic-bezier(0.22, 1.12, 0.36, 1) !important;
+}
+.theme button[class~="community-composer-send"][data-variant][data-slot="button"]:is(:disabled, [data-disabled]) {
+  color: var(--muted-foreground) !important;
+}
+.theme button[class~="community-composer-send"][data-variant="default"][data-slot="button"] > [data-slot="composer-send-fill"] {
+  background:
+    linear-gradient(rgb(255 255 255 / 16%), transparent 45%),
+    linear-gradient(#5f88cc, #4a76bd 55%, #3d65a8);
   box-shadow:
     inset 0 2px 0 rgb(255 255 255 / 42%),
-    inset 0 -2px 0 rgb(20 40 80 / 24%) !important;
+    inset 0 -2px 0 rgb(20 40 80 / 24%);
 }
-.theme button[class~="community-composer-send"][data-variant="default"][data-slot="button"]:not(:disabled, [data-disabled]):active {
-  transform: scale(0.96);
+.theme button[class~="community-composer-send"][data-variant="default"][data-slot="button"] > [data-slot="composer-send-fill"]::before {
+  position: absolute;
+  top: 2px;
+  right: 5px;
+  left: 5px;
+  height: 48%;
+  border-radius: 999px;
+  background: linear-gradient(rgb(255 255 255 / 68%), rgb(255 255 255 / 6%));
+  content: "";
+  pointer-events: none;
+  transition: opacity 90ms ease-out;
+}
+.theme button[class~="community-composer-send"][data-variant="default"][data-slot="button"]:not(:disabled, [data-disabled]):hover > [data-slot="composer-send-fill"] {
+  filter: brightness(1.05);
+}
+.theme button[class~="community-composer-send"][data-variant="default"][data-slot="button"]:not(:disabled, [data-disabled]):active > [data-slot="composer-send-fill"] {
   box-shadow:
     inset 0 2px 0 rgb(255 255 255 / 28%),
-    inset 0 -1px 0 rgb(20 40 80 / 20%) !important;
+    inset 0 -1px 0 rgb(20 40 80 / 20%);
+}
+.theme button[class~="community-composer-send"][data-variant="default"][data-slot="button"]:not(:disabled, [data-disabled]):active > [data-slot="composer-send-fill"]::before {
+  opacity: 0.55;
 }
 .theme[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant="default"][data-slot="button"]:not(:disabled, [data-disabled]),
 [data-tn-mode="dark"] .theme button[class~="community-composer-send"][data-variant="default"][data-slot="button"]:not(:disabled, [data-disabled]) {
-  border-width: 0 !important;
+  color: #f2f5ff !important;
+}
+.theme[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant="default"][data-slot="button"] > [data-slot="composer-send-fill"],
+[data-tn-mode="dark"] .theme button[class~="community-composer-send"][data-variant="default"][data-slot="button"] > [data-slot="composer-send-fill"] {
+  --neon: 91 124 255;
+  --tn-neon-inner: 35%;
+  --tn-key-reflection: rgb(131 160 255 / 14%);
+  background:
+    radial-gradient(ellipse at 50% 50%, rgb(129 159 255 / 28%), transparent 80%),
+    linear-gradient(#2b43b4, #3b55d2 50%, #2b40ac);
   box-shadow:
     inset 0 0 10px rgb(var(--neon) / var(--tn-neon-inner, 35%)),
-    inset 0 1px 0 rgb(180 200 255 / 22%) !important;
+    inset 0 1px 0 rgb(180 200 255 / 22%);
 }
-
-/* The composer send keeps its own disabled look: a quiet icon with no key
- * face (the disabled-key tray fill above would paint its whole 44px touch
- * target). Placed last so it also wins over the dark disabled-key rule. */
-.theme button[class~="community-composer-send"][data-variant][data-slot="button"]:is(:disabled, [data-disabled]) {
-  border-color: transparent !important;
-  background: transparent !important;
-  color: var(--muted-foreground) !important;
-  box-shadow: none !important;
-  text-shadow: none !important;
+.theme[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant="default"][data-slot="button"] > [data-slot="composer-send-fill"]::before,
+[data-tn-mode="dark"] .theme button[class~="community-composer-send"][data-variant="default"][data-slot="button"] > [data-slot="composer-send-fill"]::before {
+  background: linear-gradient(var(--tn-key-reflection, rgb(255 255 255 / 16%)), transparent);
 }
-.theme button[class~="community-composer-send"][data-variant][data-slot="button"]:is(:disabled, [data-disabled])::before {
-  display: none;
+@media (prefers-reduced-motion: reduce) {
+  .theme button[class~="community-composer-send"][data-variant][data-slot="button"],
+  .theme button[class~="community-composer-send"][data-variant][data-slot="button"] > [data-slot="composer-send-fill"],
+  .theme button[class~="community-composer-send"][data-variant][data-slot="button"] > [data-slot="composer-send-fill"]::before {
+    transition: none !important;
+  }
 }
 
 /* Brand Visual's paper stock also surrounds onboarding; the form itself stays a flat reading surface. */
@@ -3169,6 +3225,29 @@
   background:
     radial-gradient(ellipse at 50% 50%, rgb(129 159 255 / 8%), transparent 80%),
     linear-gradient(#263ba2, #324ac0 50%, #263994);
+}
+
+/* Match community-shell primary contrast on the layered send-button fill too,
+ * while keeping the outer button shell transparent in both light & dark modes. */
+:global(html:not(.dark)) :global(body).theme:not([data-tn-mode="dark"]):has([data-community-shell]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"] {
+  background:
+    linear-gradient(rgb(255 255 255 / 8%), transparent 45%),
+    linear-gradient(#284d80, #254776 55%, #203f6b);
+}
+:global(html:not(.dark)) :global(body).theme:not([data-tn-mode="dark"]):has([data-community-shell]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"]::before {
+  background: linear-gradient(rgb(255 255 255 / 12%), rgb(255 255 255 / 2%));
+}
+:global(.dark) :global(body).theme:has([data-community-shell]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"],
+:global(body).theme[data-tn-mode="dark"]:has([data-community-shell]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"] {
+  --tn-neon-inner: 18%;
+  --tn-key-reflection: rgb(131 160 255 / 6%);
+  background:
+    radial-gradient(ellipse at 50% 50%, rgb(129 159 255 / 8%), transparent 80%),
+    linear-gradient(#263ba2, #324ac0 50%, #263994);
+}
+:global(.dark) :global(body).theme:has([data-community-shell]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"]::before,
+:global(body).theme[data-tn-mode="dark"]:has([data-community-shell]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"]::before {
+  background: linear-gradient(var(--tn-key-reflection, rgb(255 255 255 / 16%)), transparent);
 }
 
 :global(body).theme:has([data-community-shell]) :is([data-testid^="community-forum-tag-chip-"], [data-testid^="community-forum-tag-dialog-chip-"]):not(:disabled):not([aria-disabled="true"]) {

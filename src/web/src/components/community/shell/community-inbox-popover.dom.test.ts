@@ -1202,6 +1202,8 @@ describe("InboxPopover inline reply in Unreads", () => {
       const sendButton = renderer.getByTestId(tid.inboxReplySend("ch_text")) as HTMLButtonElement
       expect(sendButton).toHaveClass("community-composer-send")
       expect(sendButton.getAttribute("data-variant")).toBe("default")
+      expect(sendButton.querySelector('[data-slot="composer-send-fill"]')).toHaveClass("community-composer-send-fill")
+      expect(sendButton.querySelector(".community-composer-send-glyph")).not.toBeNull()
       expect(sendButton).toBeDisabled()
       fireEvent.click(input)
       expect(onOpenChannel).not.toHaveBeenCalled()

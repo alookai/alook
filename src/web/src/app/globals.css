@@ -2121,40 +2121,149 @@
    px-13 py-3 wrapper own padding. Higher specificity (two classes) beats the
    single-class base rules. Do NOT touch the shared .tiptap rules — the
    comment/email editors depend on them. */
+/* Shared ComposerSendButton motion (Chat Composer + Inbox Inline Reply).
+   Keep the outer button transparent and animate the colored keycap face on
+   .community-composer-send-fill via GPU opacity + scale so gradients, bevels,
+   and gloss transition smoothly in both directions (ghost <-> active). */
+.community-composer-send {
+  border-width: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted-foreground);
+  opacity: 1;
+  transition:
+    color 200ms cubic-bezier(0.4, 0, 0.2, 1),
+    width 240ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.community-composer-send:enabled {
+  color: var(--composer-send-active-foreground);
+  transition:
+    color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 260ms cubic-bezier(0.22, 1.12, 0.36, 1);
+}
+
+.community-composer-send-fill {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  overflow: hidden;
+  background-color: var(--composer-send-active);
+  opacity: 0;
+  transform: scale(0.68);
+  transform-origin: center;
+  will-change: transform, opacity;
+  transition:
+    transform 240ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 190ms cubic-bezier(0.4, 0, 0.2, 1),
+    background-color 180ms cubic-bezier(0.4, 0, 0.2, 1),
+    box-shadow 200ms cubic-bezier(0.4, 0, 0.2, 1),
+    filter 140ms ease-out;
+}
+
+.community-composer-send:enabled .community-composer-send-fill {
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    transform 280ms cubic-bezier(0.22, 1.18, 0.36, 1),
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 140ms ease-out;
+}
+
+.community-composer-send:enabled:hover .community-composer-send-fill {
+  background-color: color-mix(in srgb, var(--composer-send-active) 92%, black);
+}
+
+.community-composer-send:enabled:active .community-composer-send-fill {
+  background-color: color-mix(in srgb, var(--composer-send-active) 84%, black);
+  transform: scale(0.95);
+  transition-duration: 90ms;
+}
+
+.community-composer-send-icon {
+  position: relative;
+  z-index: 1;
+  transition: transform 240ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.community-composer-send-glyph {
+  translate: -1px 1px;
+}
+
+.community-composer-send:enabled .community-composer-send-icon {
+  transition: transform 280ms cubic-bezier(0.22, 1.18, 0.36, 1);
+}
+
+.community-composer-send:enabled:active .community-composer-send-icon {
+  transform: scale(0.94);
+  transition-duration: 90ms;
+}
+
 @media (width < 640px) {
   .community-composer-send {
     right: 2px;
     bottom: 2px;
     width: 44px;
     height: 44px;
-    border: 6px solid transparent;
-    background-clip: padding-box;
-    transition: width 150ms var(--ease-out), border-width 150ms var(--ease-out), background-color 150ms var(--ease-out);
   }
 
   .community-composer-send:enabled {
     width: 56px;
-    border-width: 2px;
-    background-color: var(--composer-send-active);
-    color: var(--composer-send-active-foreground);
   }
 
-  .community-composer-send:enabled:hover {
-    background-color: color-mix(in srgb, var(--composer-send-active) 92%, black);
-  }
-
-  .community-composer-send:enabled:active {
-    background-color: color-mix(in srgb, var(--composer-send-active) 84%, black);
-  }
-
-  .community-composer-send:enabled > svg {
+  .community-composer-send-glyph {
     width: 24px;
     height: 24px;
+    transform: scale(0.8333);
+  }
+
+  .community-composer-send:enabled .community-composer-send-glyph {
+    transform: scale(1);
+  }
+
+  .community-composer-send:enabled:active .community-composer-send-glyph {
+    transform: scale(0.94);
   }
 }
 
+/* Preview hook for /brand-visual so the exact mobile 44px <-> 56px transition
+   can be inspected at any viewport width. */
+[data-composer-send-mobile] .community-composer-send {
+  right: 2px;
+  bottom: 2px;
+  width: 44px;
+  height: 44px;
+}
+
+[data-composer-send-mobile] .community-composer-send:enabled {
+  width: 56px;
+}
+
+[data-composer-send-mobile] .community-composer-send-glyph {
+  width: 24px;
+  height: 24px;
+  transform: scale(0.8333);
+}
+
+[data-composer-send-mobile] .community-composer-send:enabled .community-composer-send-glyph {
+  transform: scale(1);
+}
+
+[data-composer-send-mobile] .community-composer-send:enabled:active .community-composer-send-glyph {
+  transform: scale(0.94);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .community-composer-send {
+  .community-composer-send,
+  .community-composer-send:enabled,
+  .community-composer-send-fill,
+  .community-composer-send:enabled .community-composer-send-fill,
+  .community-composer-send-icon,
+  .community-composer-send:enabled .community-composer-send-icon {
     transition: none;
   }
 }

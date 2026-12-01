@@ -34,9 +34,14 @@ export function ComposerSendButton({
       disabled={disabled}
       onClick={onClick}
     >
+      <span
+        aria-hidden="true"
+        data-slot="composer-send-fill"
+        className="community-composer-send-fill"
+      />
       {sending
-        ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
-        : <SendStrokeRoundedIcon className="size-5 -translate-x-px translate-y-px" />}
+        ? <LoaderCircle className="community-composer-send-icon size-4 animate-spin motion-reduce:animate-none" />
+        : <SendStrokeRoundedIcon className="community-composer-send-icon community-composer-send-glyph size-5" />}
     </Button>
   )
 }
