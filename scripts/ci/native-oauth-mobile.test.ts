@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
@@ -50,6 +52,7 @@ const iosEntitlements = readTauri(
 )
 const iosProject = readTauri("gen/apple/project.yml")
 const cargo = readTauri("Cargo.toml")
+const cargoLock = readTauri("Cargo.lock")
 const rustEntry = readTauri("src/lib.rs")
 const oauthRuntime = readTauri("src/native_oauth_runtime.rs")
 const nativeCommandGuard = readTauri("src/native_command_guard.rs")
@@ -62,6 +65,79 @@ const intentFilters = Array.from(
   androidManifest.matchAll(/<intent-filter([^>]*)>([\s\S]*?)<\/intent-filter>/g),
   match => ({ attributes: match[1], body: match[2] }),
 )
+
+function parseSemver(version: string): [number, number, number] {
+  const match = version.match(/^(\d+)\.(\d+)\.(\d+)$/)
+  if (!match) throw new Error(`Expected x.y.z semver, got: ${version}`)
+  return [Number(match[1]), Number(match[2]), Number(match[3])]
+}
+
+function isVersionAtLeast(actual: string, minimum: string): boolean {
+  const a = parseSemver(actual)
+  const b = parseSemver(minimum)
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i] !== b[i]) return a[i] > b[i]
+  }
+  return true
+}
+
+function extractIosReleaseVerifierPython(): string {
+  const step = mobileRelease
+    .split("      - name: Locate and verify IPA\n")[1]
+    ?.split("\n      - name:")[0]
+  if (!step) throw new Error("Locate and verify IPA step not found")
+  const match = step.match(
+    /python3 - "\$app_path\/Info\.plist" "\$entitlements_path" <<'PY'\n([\s\S]*?)\n          PY/,
+  )
+  if (!match) throw new Error("iOS release IPA python verifier block not found")
+  return match[1]
+    .split("\n")
+    .map(line => (line.startsWith("          ") ? line.slice(10) : line))
+    .join("\n")
+}
+
+function runIosReleaseVerifier(
+  info: Record<string, unknown>,
+  entitlements: Record<string, unknown>,
+) {
+  const verifier = extractIosReleaseVerifierPython()
+  const root = mkdtempSync(resolve(tmpdir(), "alook-ios-ipa-verify-"))
+  const infoPath = resolve(root, "Info.plist")
+  const entitlementsPath = resolve(root, "signed-entitlements.plist")
+  try {
+    const writer = spawnSync(
+      "python3",
+      [
+        "-c",
+        `
+import json, plistlib, sys
+with open(sys.argv[1], "wb") as f:
+    plistlib.dump(json.loads(sys.argv[3]), f)
+with open(sys.argv[2], "wb") as f:
+    plistlib.dump(json.loads(sys.argv[4]), f)
+`,
+        infoPath,
+        entitlementsPath,
+        JSON.stringify(info),
+        JSON.stringify(entitlements),
+      ],
+      { encoding: "utf8", timeout: 10_000 },
+    )
+    if (writer.error) throw writer.error
+    if (writer.status !== 0) {
+      throw new Error(`Failed to write plist fixtures: ${writer.stderr}`)
+    }
+    const result = spawnSync("python3", ["-", infoPath, entitlementsPath], {
+      input: verifier,
+      encoding: "utf8",
+      timeout: 10_000,
+    })
+    if (result.error) throw result.error
+    return result
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+}
 
 describe("native OAuth mobile activation", () => {
   it("declares one exact verified HTTPS link and one exact non-verified fallback", () => {
@@ -170,6 +246,7 @@ describe("native OAuth mobile activation", () => {
     expect(iosProject).toContain("PRODUCT_BUNDLE_IDENTIFIER: ai.alook.ios")
     expect(iosProject).toContain("DEVELOPMENT_TEAM: 5RF24VHDQB")
     expect(iosProject).toContain("CFBundleURLTypes:")
+    expect(iosProject).toContain("CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER).ai.alook")
     expect(iosProject).toContain("CFBundleURLSchemes: [ai.alook]")
     expect(iosProject).toContain("com.apple.developer.associated-domains:")
     expect(iosProject).toContain("applinks:auth.alook.ai")
@@ -178,8 +255,19 @@ describe("native OAuth mobile activation", () => {
     expect(iosEntitlements).toContain("<string>applinks:auth.alook.ai</string>")
     expect(iosEntitlements).toContain("<string>webcredentials:auth.alook.ai</string>")
     expect(mobileRelease).toContain('info["CFBundleURLTypes"] ==')
+    expect(mobileRelease).toContain('"CFBundleURLName": "ai.alook.ios.ai.alook"')
     expect(mobileRelease).toContain("ai.alook")
     expect(mobileRelease).toContain('"webcredentials:auth.alook.ai"')
+    const deepLinkManifestVersion = cargo.match(
+      /^tauri-plugin-deep-link\s*=\s*"([^"]+)"$/m,
+    )?.[1]
+    expect(deepLinkManifestVersion).toBeDefined()
+    expect(isVersionAtLeast(deepLinkManifestVersion!, "2.6.3")).toBe(true)
+    const deepLinkLockVersion = cargoLock.match(
+      /\[\[package\]\]\nname = "tauri-plugin-deep-link"\nversion = "([^"]+)"/,
+    )?.[1]
+    expect(deepLinkLockVersion).toBeDefined()
+    expect(isVersionAtLeast(deepLinkLockVersion!, "2.6.3")).toBe(true)
     const iosOauthSource = readTauri(
       "gen/apple/Sources/alook-desktop/AlookNativeOauth.mm",
     )
@@ -239,5 +327,53 @@ describe("native OAuth mobile activation", () => {
     ]) {
       expect(value).not.toContain("link.alook.ai")
     }
+  })
+
+  it("verifies iOS release IPA plists and prints actual entitlements on failure", () => {
+    const validInfo = {
+      CFBundleIdentifier: "ai.alook.ios",
+      WKAppBoundDomains: ["localhost", "alook.ai", "alook.page"],
+      UISupportedInterfaceOrientations: ["UIInterfaceOrientationPortrait"],
+      "UISupportedInterfaceOrientations~ipad": [
+        "UIInterfaceOrientationPortrait",
+        "UIInterfaceOrientationPortraitUpsideDown",
+        "UIInterfaceOrientationLandscapeLeft",
+        "UIInterfaceOrientationLandscapeRight",
+      ],
+      UIRequiresFullScreen: true,
+      "UIRequiresFullScreen~iphone": false,
+      CFBundleURLTypes: [
+        { CFBundleURLName: "ai.alook.ios.ai.alook", CFBundleURLSchemes: ["ai.alook"] },
+      ],
+    }
+    const validEntitlements = {
+      "application-identifier": "5RF24VHDQB.ai.alook.ios",
+      "com.apple.developer.team-identifier": "5RF24VHDQB",
+      "com.apple.developer.associated-domains": [
+        "applinks:auth.alook.ai",
+        "webcredentials:auth.alook.ai",
+      ],
+      "aps-environment": "production",
+    }
+
+    const ok = runIosReleaseVerifier(validInfo, validEntitlements)
+    expect(ok.status).toBe(0)
+    expect(ok.stderr).toBe("")
+
+    const missingWebCredentials = runIosReleaseVerifier(validInfo, {
+      ...validEntitlements,
+      "com.apple.developer.associated-domains": ["applinks:auth.alook.ai"],
+    })
+    expect(missingWebCredentials.status).not.toBe(0)
+    expect(missingWebCredentials.stderr).toContain("Actual signed entitlements:")
+    expect(missingWebCredentials.stderr).toContain('"com.apple.developer.associated-domains": ["applinks:auth.alook.ai"]')
+    expect(missingWebCredentials.stderr).toContain("Actual Info.plist CFBundleURLTypes:")
+
+    const { "com.apple.developer.associated-domains": _omitted, ...withoutDomains } =
+      validEntitlements
+    const missingKey = runIosReleaseVerifier(validInfo, withoutDomains)
+    expect(missingKey.status).not.toBe(0)
+    expect(missingKey.stderr).toContain("Actual signed entitlements:")
+    expect(missingKey.stderr).toContain("KeyError")
   })
 })

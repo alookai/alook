@@ -58,7 +58,7 @@ targets:
         CFBundleVersion: "1"
         NSPhotoLibraryAddUsageDescription: Allow Alook to save shared message images to Photos.
         CFBundleURLTypes:
-          - CFBundleURLName: ai.alook
+          - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER).ai.alook
             CFBundleURLSchemes: [ai.alook]
     entitlements:
       path: alook-desktop_iOS/alook-desktop_iOS.entitlements
