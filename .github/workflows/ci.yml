@@ -751,6 +751,156 @@ jobs:
       - if: runner.os == 'Windows'
         run: cargo check --locked --target x86_64-pc-windows-msvc --all-targets
 
+  desktop-apple:
+    name: Desktop Rust & iOS (macos-latest)
+    needs: scope
+    if: needs.scope.outputs.run_rust == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Download execution plan
+        if: needs.scope.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.scope.outputs.plan_artifact_name }}
+          path: .ci
+      - name: Validate execution plan
+        env:
+          CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
+          CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+          CI_PROJECTION_NAME: run_rust
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).run_rust }}
+        run: node scripts/ci/validate-execution-plan.mjs
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          targets: aarch64-apple-ios
+          components: llvm-tools
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src/desktop/src-tauri
+          key: macos-ios-pr
+      - name: Install desktop dependencies
+        working-directory: src/desktop
+        run: pnpm install --frozen-lockfile
+      - name: Run macOS Rust tests
+        working-directory: src/desktop/src-tauri
+        run: cargo test --locked
+      - name: Ensure XcodeGen is installed
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+      - name: Generate iOS Xcode project
+        working-directory: src/desktop
+        run: pnpm tauri ios init --ci --skip-targets-install
+      - name: Build unsigned iOS app (aarch64-apple-ios)
+        working-directory: src/desktop
+        run: |
+          set -euo pipefail
+          pnpm tauri ios build \
+            --ci \
+            --debug \
+            --target aarch64 \
+            --no-sign \
+            --config src-tauri/tauri.ios.release.conf.json
+          git diff --exit-code -- src-tauri/Cargo.lock
+      - name: Verify iOS entitlements and Info.plist
+        shell: bash
+        run: |
+          set -euo pipefail
+          ipa_path=$(find src/desktop/src-tauri/gen/apple/build/arm64 -type f -name '*.ipa' -print -quit)
+          test -n "$ipa_path"
+          python3 scripts/ci/verify-ios-unsigned-build.py \
+            --entitlements src/desktop/src-tauri/gen/apple/alook-desktop_iOS/alook-desktop_iOS.entitlements \
+            --info-plist src/desktop/src-tauri/gen/apple/alook-desktop_iOS/Info.plist \
+            --ipa "$ipa_path"
+
+  desktop-android:
+    name: Desktop Android (ubuntu-latest)
+    needs: scope
+    if: needs.scope.outputs.run_rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Download execution plan
+        if: needs.scope.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.scope.outputs.plan_artifact_name }}
+          path: .ci
+      - name: Validate execution plan
+        env:
+          CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
+          CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+          CI_PROJECTION_NAME: run_rust
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).run_rust }}
+        run: node scripts/ci/validate-execution-plan.mjs
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - name: Install Android SDK components
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          yes | "$sdkmanager" --licenses >/dev/null || [[ ${PIPESTATUS[1]} -eq 0 ]]
+          sdk_selection="$(node scripts/ci/android-toolchain.mjs)"
+          sdk_components=()
+          while IFS= read -r component; do sdk_components+=("$component"); done <<< "$sdk_selection"
+          test "${#sdk_components[@]}" -eq 3
+          "$sdkmanager" "${sdk_components[@]}"
+          ndk_home="$ANDROID_HOME/ndk/${sdk_components[2]#ndk;}"
+          test -x "$ndk_home/ndk-build"
+          echo "NDK_HOME=$ndk_home" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src/desktop/src-tauri
+          key: android-pr-aarch64
+      - name: Install desktop dependencies
+        working-directory: src/desktop
+        run: pnpm install --frozen-lockfile
+      - name: Generate Android project support files
+        working-directory: src/desktop
+        run: pnpm tauri android init --ci --skip-targets-install
+      - name: Verify Android initialization and toolchain
+        run: |
+          git diff --exit-code -- src/desktop/src-tauri/gen/android
+          node scripts/ci/verify-android-project.mjs --project src/desktop/src-tauri/gen/android
+      - name: Build unsigned Android debug APK (aarch64-linux-android)
+        working-directory: src/desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fetch --locked --manifest-path src-tauri/Cargo.toml
+          pnpm tauri android build --apk --debug --ci --target aarch64
+          git diff --exit-code -- src-tauri/Cargo.lock
+          apk_path=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print -quit)
+          test -n "$apk_path"
+
   ui-e2e-build:
     name: Web and Blog OpenNext artifacts
     needs: scope
@@ -1078,6 +1228,8 @@ jobs:
       - app-packed-artifact
       - e2e
       - desktop-rust
+      - desktop-apple
+      - desktop-android
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -1094,7 +1246,9 @@ jobs:
           {"name":"test-windows","expected":${{ needs.scope.outputs.run_windows_workspace == 'true' }},"result":"${{ needs.test-windows.result }}"},
           {"name":"app-packed-artifact","expected":${{ needs.scope.outputs.run_app_packed_artifact == 'true' }},"result":"${{ needs.app-packed-artifact.result }}"},
           {"name":"e2e","expected":${{ needs.scope.outputs.run_e2e == 'true' }},"result":"${{ needs.e2e.result }}"},
-          {"name":"desktop-rust","expected":${{ needs.scope.outputs.run_rust == 'true' }},"result":"${{ needs.desktop-rust.result }}"}
+          {"name":"desktop-rust","expected":${{ needs.scope.outputs.run_rust == 'true' }},"result":"${{ needs.desktop-rust.result }}"},
+          {"name":"desktop-apple","expected":${{ needs.scope.outputs.run_rust == 'true' }},"result":"${{ needs.desktop-apple.result }}"},
+          {"name":"desktop-android","expected":${{ needs.scope.outputs.run_rust == 'true' }},"result":"${{ needs.desktop-android.result }}"}
         ]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

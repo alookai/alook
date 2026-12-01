@@ -53,3 +53,26 @@ updates:
       dependencies:
         patterns:
           - "*"
+
+  - package-ecosystem: "cargo"
+    directory: "/src/desktop/src-tauri"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    target-branch: "main"
+    commit-message:
+      prefix: "chore(deps):"
+    groups:
+      tauri:
+        patterns:
+          - "tauri"
+          - "tauri-*"
+      dependencies:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "tauri"
+          - "tauri-*"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
