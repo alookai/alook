@@ -21,6 +21,11 @@ android {
     }
 }
 
+repositories {
+    google()
+    mavenCentral()
+}
+
 dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
     implementation(platform("com.google.firebase:firebase-bom:34.19.0"))
