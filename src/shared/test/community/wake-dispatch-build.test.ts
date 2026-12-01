@@ -41,7 +41,7 @@ vi.mock("../../src/db/queries/community/notification-eligibility", () => ({
     mockResolveNotificationEligibilityForUsers(...a),
 }));
 
-import { buildUnreadWakeCommand } from "../../src/community/wake-dispatch";
+import { buildUnreadWakeCommand, runWakeTriggerAuditSafe } from "../../src/community/wake-dispatch";
 import type { Database } from "../../src/db/index";
 
 const fakeDb = {} as Database;
@@ -474,5 +474,39 @@ describe("buildUnreadWakeCommand", () => {
 
     const result = await buildUnreadWakeCommand(fakeDb, { messageId: "msg_1", botUserId: "bot_1" }, env);
     expect(result.state).toBe("ready");
+  });
+
+  it("reuses one shared sender lookup across concurrent multi-bot wake audits for the same message", async () => {
+    seedHappyPath();
+    let releaseSender!: (rows: Array<{ id: string; name: string; discriminator: string }>) => void;
+    mockGetUsersByIds.mockImplementationOnce(
+      () => new Promise((resolve) => { releaseSender = resolve; }),
+    );
+    const sharedCache = new Map<string, Promise<string | null>>();
+
+    const audits = ["bot_1", "bot_2", "bot_3"].map((botUserId) =>
+      runWakeTriggerAuditSafe(fakeDb, undefined, {
+        botUserId,
+        ownerUserId: "owner_1",
+        launchId: `wake_${botUserId}`,
+        messageId: "msg_1",
+        channel: "/srv_1/general",
+        seq: 7,
+        authorId: "author_1",
+        isMention: true,
+      }, { senderHandleByAuthorId: sharedCache }),
+    );
+
+    expect(mockGetUsersByIds).toHaveBeenCalledTimes(1);
+    releaseSender([{ id: "author_1", name: "Alice", discriminator: "0042" }]);
+    await Promise.all(audits);
+
+    expect(mockGetUsersByIds).toHaveBeenCalledTimes(1);
+    expect(mockInsertBotAuditWakeTrigger).toHaveBeenCalledTimes(3);
+    for (const call of mockInsertBotAuditWakeTrigger.mock.calls) {
+      expect(call[1]).toMatchObject({
+        payload: expect.objectContaining({ senderHandle: "@Alice#0042", reason: "mention" }),
+      });
+    }
   });
 });

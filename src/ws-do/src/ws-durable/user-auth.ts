@@ -172,7 +172,7 @@ export async function handleUserFetch(
       return jsonResponse({ error: "session_check_failed" }, 503)
     }
     if (!hasAuthenticatedTargetSocket(context, targetUserId)) {
-      return jsonResponse({ sent: broadcastCommunity(context, event.event, targetUserId, event.contract) })
+      return jsonResponse({ sent: broadcastCommunity(context, event.event, targetUserId, event.contract, event.body) })
     }
     try {
       if (!await withD1Retry(
@@ -195,7 +195,7 @@ export async function handleUserFetch(
       })
       return jsonResponse({ error: "access_check_failed" }, 503)
     }
-    const sent = broadcastCommunity(context, event.event, targetUserId, event.contract)
+    const sent = broadcastCommunity(context, event.event, targetUserId, event.contract, event.body)
     return new Response(JSON.stringify({ sent }), {
       headers: { "Content-Type": "application/json" },
     })
@@ -452,15 +452,32 @@ function broadcast(
   return sent
 }
 
-function broadcastCommunity(context: WsDurableContext, event: import("@alook/shared").CommunityWsEvent, targetUserId: string, sourceContract: CommunityContract = BUSINESS_SCHEMA_VERSION) {
-  const encoded = encodeCommunityBrowserEvent(event, sourceContract)
-  if (!encoded.ok) return 0
-  let sent = 0
+function broadcastCommunity(
+  context: WsDurableContext,
+  event: import("@alook/shared").CommunityWsEvent,
+  targetUserId: string,
+  sourceContract: CommunityContract = BUSINESS_SCHEMA_VERSION,
+  preEncodedBody?: string,
+) {
+  const targetSockets: WebSocket[] = []
   for (const ws of context.ctx.getWebSockets()) {
     const state = ws.deserializeAttachment() as ConnectionState
     if (state?.type !== "user" || !state.authenticated || state.userId !== targetUserId) continue
     if (!isCurrentBusinessSocket(ws, state)) continue
-    try { ws.send(encoded.body); sent++ } catch { }
+    targetSockets.push(ws)
+  }
+  if (targetSockets.length === 0) return 0
+  let body: string
+  if (preEncodedBody !== undefined && sourceContract === BUSINESS_SCHEMA_VERSION) {
+    body = preEncodedBody
+  } else {
+    const encoded = encodeCommunityBrowserEvent(event, sourceContract)
+    if (!encoded.ok) return 0
+    body = encoded.body
+  }
+  let sent = 0
+  for (const ws of targetSockets) {
+    try { ws.send(body); sent++ } catch { }
   }
   return sent
 }
@@ -533,9 +550,6 @@ async function deliverCommunityBundle(
   bundle: ValidCommunityBundle,
   targetUserId: string,
 ): Promise<Response> {
-  const encodedBatch = await encodeCommunityBrowserEventBatchForContract({
-    operationId: bundle.operationId, prepared: bundle.prepared, contract: BUSINESS_SCHEMA_VERSION,
-  })
   const targetSockets: Array<{
     ws: WebSocket
     state: Extract<ConnectionState, { type: "user" }>
@@ -551,6 +565,20 @@ async function deliverCommunityBundle(
     }
     if (isCurrentBusinessSocket(ws, state)) targetSockets.push({ ws, state })
   }
+
+  if (targetSockets.length === 0) {
+    return jsonResponse(createCommunityDeliveryReceipt({
+      status: "complete",
+      operationId: bundle.operationId,
+      operationDigest: bundle.operationDigest,
+      eventCount: bundle.eventCount,
+      results: [],
+    }), 200)
+  }
+
+  const encodedBatch = await encodeCommunityBrowserEventBatchForContract({
+    operationId: bundle.operationId, prepared: bundle.prepared, contract: BUSINESS_SCHEMA_VERSION,
+  })
 
   const plans: DeliveryPlan[] = targetSockets.map(({ ws, state }, socketIndex) => ({
     socketIndex, ws, state, frames: encodedBatch.ok ? [encodedBatch.body] : [], progress: null,

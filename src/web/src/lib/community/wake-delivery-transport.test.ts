@@ -58,8 +58,9 @@ describe("wake-delivery-transport", () => {
     })
   })
 
-  it("runs direct wake audits with wsDoFetch-backed env", async () => {
+  it("runs direct wake audits with wsDoFetch-backed env and shares one sender lookup cache across bots", async () => {
     mockRunWakeTriggerAuditSafe.mockResolvedValue(undefined)
+    const sharedCache = new Map<string, Promise<string | null>>()
     await recordDirectWakeAudits({} as never, [
       {
         botUserId: "bot_1",
@@ -71,7 +72,19 @@ describe("wake-delivery-transport", () => {
         authorId: "author_1",
         isMention: true,
       },
-    ])
-    expect(mockRunWakeTriggerAuditSafe).toHaveBeenCalledTimes(1)
+      {
+        botUserId: "bot_2",
+        ownerUserId: "owner_2",
+        launchId: "wake_2",
+        messageId: "msg_1",
+        channel: "/Alook#5620/general",
+        seq: 7,
+        authorId: "author_1",
+        isMention: false,
+      },
+    ], sharedCache)
+    expect(mockRunWakeTriggerAuditSafe).toHaveBeenCalledTimes(2)
+    expect(mockRunWakeTriggerAuditSafe.mock.calls[0]![3]).toEqual({ senderHandleByAuthorId: sharedCache })
+    expect(mockRunWakeTriggerAuditSafe.mock.calls[1]![3]).toEqual({ senderHandleByAuthorId: sharedCache })
   })
 })

@@ -40,4 +40,15 @@ describe("resolveNotificationEligibilityForUsers", () => {
     // 1 outer select + 1 jsonTextSet subquery builder = 2 select invocations, 1 outer join.
     expect(db.__chain.leftJoin).toHaveBeenCalledTimes(1);
   });
+
+  it("propagates user.isBot from the same user query when present", async () => {
+    const db = createSelectMock([[
+      { userId: "human_1", isBot: 0, currentLevel: "all", hasAttention: 0, isUnread: 1, isReadable: 1 },
+      { userId: "bot_1", isBot: 1, currentLevel: "all", hasAttention: 1, isUnread: 1, isReadable: 1 },
+    ]]);
+
+    const result = await resolveNotificationEligibilityForUsers(db, ["human_1", "bot_1"], "m1");
+    expect(result.get("human_1")).toEqual({ currentLevel: "all", hasAttention: false, isUnread: true, isReadable: true, isBot: false });
+    expect(result.get("bot_1")).toEqual({ currentLevel: "all", hasAttention: true, isUnread: true, isReadable: true, isBot: true });
+  });
 });

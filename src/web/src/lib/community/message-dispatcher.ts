@@ -48,11 +48,15 @@ const recipientRetryRoute = {
   "readable-members": "message-dispatcher:readable-members",
 } as const
 
-async function resolveRecipients(db: Database, channelId: string): Promise<string[]> {
+async function resolveRecipients(
+  db: Database,
+  channel: CommittedMessageCore["channel"],
+): Promise<string[]> {
   return queries.communityMembersResolver.resolveChannelContentRecipientUserIds(
     db,
-    channelId,
+    channel.id,
     (phase, query) => withD1Retry(query, { route: recipientRetryRoute[phase] }),
+    channel,
   )
 }
 
@@ -82,6 +86,7 @@ type AudienceAndWakePlan = {
   wakeBotUserIds: string[]
   eligibleWakeCandidates: WakeCandidateRow[]
   candidatePushUserIds: string[]
+  browserExcludedBotUserIds: ReadonlySet<string>
 }
 
 async function loadCommittedMessageCore(
@@ -118,17 +123,26 @@ async function loadCommittedMessageCore(
       )
     : Promise.resolve(null)
 
-  const [channel, contentCandidates] = await Promise.all([
-    withD1Retry(
-      () => queries.communityChannel.getChannel(db, message.channelId),
-      { route: "message-dispatcher:channel" },
-    ),
-    resolveRecipients(db, message.channelId),
-  ])
+  const channel = await withD1Retry(
+    () => queries.communityChannel.getChannel(db, message.channelId),
+    { route: "message-dispatcher:channel" },
+  )
   if (!channel || channel.id !== message.channelId) {
     void replyTargetPromise.catch(() => {})
     throw new Error("committed message scope not found")
   }
+
+  const [contentCandidates, participantCandidates] = await Promise.all([
+    resolveRecipients(db, channel),
+    reachIsParticipantSet(channel.type)
+      ? queries.communityMembersResolver.resolveChannelNotificationRecipientUserIds(
+          db,
+          channel.id,
+          (phase, query) => withD1Retry(query, { route: recipientRetryRoute[phase] }),
+          channel,
+        )
+      : Promise.resolve(null),
+  ])
 
   const contentUserIds = unique(contentCandidates)
   const contentSet = new Set(contentUserIds)
@@ -137,14 +151,6 @@ async function loadCommittedMessageCore(
     void replyTargetPromise.catch(() => {})
     throw new Error("committed participant outcome is outside message scope")
   }
-
-  const participantCandidates = reachIsParticipantSet(channel.type)
-    ? await queries.communityMembersResolver.resolveChannelNotificationRecipientUserIds(
-        db,
-        channel.id,
-        (phase, query) => withD1Retry(query, { route: recipientRetryRoute[phase] }),
-      )
-    : null
 
   const notificationCandidates = participantCandidates ?? contentCandidates
   const candidateNotificationUserIds = unique(notificationCandidates).filter((id) => id !== message.authorId)
@@ -213,10 +219,15 @@ async function resolveAudienceAndWake(
     const state = eligibility.get(id)
     return allowed(id) && Boolean(state?.hasAttention)
   })
+  const browserExcludedBotUserIds = new Set<string>()
+  for (const [userId, state] of eligibility) {
+    if (state.isBot) browserExcludedBotUserIds.add(userId)
+  }
   const notificationSet = new Set(core.notificationUserIds)
   const seenWakeBotIds = new Set<string>()
   const eligibleWakeCandidates: WakeCandidateRow[] = []
   for (const candidate of wakeCandidates) {
+    browserExcludedBotUserIds.add(candidate.botUserId)
     if (seenWakeBotIds.has(candidate.botUserId)) continue
     if (!notificationSet.has(candidate.botUserId) || !allowed(candidate.botUserId)) continue
     seenWakeBotIds.add(candidate.botUserId)
@@ -227,7 +238,7 @@ async function resolveAudienceAndWake(
     ...unreadPlainUserIds,
     ...unreadMentionUserIds,
     ...mentionUserIds,
-  ])
+  ]).filter((id) => !browserExcludedBotUserIds.has(id))
 
   return {
     unreadPlainUserIds,
@@ -236,6 +247,7 @@ async function resolveAudienceAndWake(
     wakeBotUserIds,
     eligibleWakeCandidates,
     candidatePushUserIds,
+    browserExcludedBotUserIds,
   }
 }
 
@@ -304,8 +316,14 @@ function buildBrowserBatch(
   contract: CommunityContract,
 ): MessageDeliveryBatch {
   const { message, channel, contentUserIds, joinedParticipantUserIds } = core
+  const excludeBots = (ids: readonly string[]) =>
+    audience.browserExcludedBotUserIds.size === 0
+      ? [...ids]
+      : ids.filter((id) => !audience.browserExcludedBotUserIds.has(id))
+  const browserContentUserIds = excludeBots(contentUserIds)
+  const browserJoinedParticipantUserIds = excludeBots(joinedParticipantUserIds)
   const includeParent = Boolean(channel.parentChannelId)
-  const parentProjectionUserIds = includeParent ? contentUserIds : []
+  const parentProjectionUserIds = includeParent ? browserContentUserIds : []
   const parentProjection = includeParent
     ? {
         type: WS_EVENTS.CHILD_CHANNEL_UPDATE,
@@ -322,11 +340,11 @@ function buildBrowserBatch(
     communityContract: contract,
     messageId: message.id,
     messageEvent,
-    contentUserIds,
-    unreadPlainUserIds: audience.unreadPlainUserIds,
-    unreadMentionUserIds: audience.unreadMentionUserIds,
-    mentionUserIds: audience.mentionUserIds,
-    ...(joinedParticipantUserIds.length ? { joinedParticipantUserIds, rosterRefreshUserId: joinedParticipantUserIds[0]! } : {}),
+    contentUserIds: browserContentUserIds,
+    unreadPlainUserIds: excludeBots(audience.unreadPlainUserIds),
+    unreadMentionUserIds: excludeBots(audience.unreadMentionUserIds),
+    mentionUserIds: excludeBots(audience.mentionUserIds),
+    ...(joinedParticipantUserIds.length ? { joinedParticipantUserIds: browserJoinedParticipantUserIds, rosterRefreshUserId: joinedParticipantUserIds[0]! } : {}),
     ...(parentProjection
       ? { parentProjection, parentProjectionUserIds }
       : {}),
@@ -382,11 +400,16 @@ async function runWithConcurrency<T>(
   await Promise.all(workers)
 }
 
+type SharedChannelRefOutcome =
+  | { ok: true; ref: Awaited<ReturnType<typeof queries.communityAgentInbox.resolveUnreadNoticeChannel>> }
+  | { ok: false; err: unknown }
+
 async function dispatchDirectBotWakes(
   db: Database,
   core: CommittedMessageCore,
   candidates: readonly WakeCandidateRow[],
   executionContext?: ExecutionContext,
+  prefetchedChannelRefPromise?: Promise<SharedChannelRefOutcome> | null,
 ): Promise<number> {
   if (candidates.length === 0) return 0
 
@@ -407,25 +430,30 @@ async function dispatchDirectBotWakes(
 
   let sharedChannelRef: Awaited<ReturnType<typeof queries.communityAgentInbox.resolveUnreadNoticeChannel>> = null
   if (core.channel.type !== "dm") {
-    try {
-      sharedChannelRef = await withD1Retry(
-        () => queries.communityAgentInbox.resolveUnreadNoticeChannel(
-          db,
-          { channelId: core.channel.id },
-          candidates[0]!.botUserId,
-        ),
-        { route: "message-dispatcher:wake-channel-ref" },
-      )
-    } catch (err) {
+    const outcome: SharedChannelRefOutcome = prefetchedChannelRefPromise
+      ? await prefetchedChannelRefPromise
+      : await withD1Retry(
+          () => queries.communityAgentInbox.resolveUnreadNoticeChannel(
+            db,
+            { channelId: core.channel.id, channel: core.channel },
+            candidates[0]!.botUserId,
+          ),
+          { route: "message-dispatcher:wake-channel-ref" },
+        ).then(
+          (ref): SharedChannelRefOutcome => ({ ok: true, ref }),
+          (err): SharedChannelRefOutcome => ({ ok: false, err }),
+        )
+    if (!outcome.ok) {
       log.warn("committed_message_direct_wake_fallback", {
         messageId: core.message.id,
         reason: "channel_ref_lookup_failed",
         botCount: candidates.length,
-        err: String(err),
+        err: String(outcome.err),
       })
       await enqueueFallback(candidates.map((candidate) => candidate.botUserId))
       return candidates.length
     }
+    sharedChannelRef = outcome.ref
     if (!sharedChannelRef) return 0
   }
 
@@ -436,7 +464,7 @@ async function dispatchDirectBotWakes(
         channelRef = await withD1Retry(
           () => queries.communityAgentInbox.resolveUnreadNoticeChannel(
             db,
-            { channelId: core.channel.id },
+            { channelId: core.channel.id, channel: core.channel },
             candidate.botUserId,
           ),
           { route: "message-dispatcher:wake-channel-ref" },
@@ -482,6 +510,7 @@ async function dispatchDirectBotWakes(
     byMachine.set(built.machineId, group)
   }
 
+  const sharedAuditSenderHandles = new Map<string, Promise<string | null>>()
   const machineEntries = [...byMachine.entries()]
   await runWithConcurrency(
     machineEntries,
@@ -489,7 +518,11 @@ async function dispatchDirectBotWakes(
     async ([machineId, group]) => {
       try {
         await sendDirectMachineWakes(machineId, group.map((entry) => entry.command))
-        const auditWork = recordDirectWakeAudits(db, group.map((entry) => entry.audit))
+        const auditWork = recordDirectWakeAudits(
+          db,
+          group.map((entry) => entry.audit),
+          sharedAuditSenderHandles,
+        )
           .catch((err) => {
             log.warn("committed_message_direct_wake_audit_failed", {
               messageId: core.message.id,
@@ -530,9 +563,28 @@ async function runCommittedMessageDispatch(
   const core = await loadCommittedMessageCore(db, messageId, structural)
   const audiencePromise = resolveAudienceAndWake(db, core)
   const browserHydrationPromise = hydrateBrowserMessage(db, core, contract)
+  const sharedChannelRefPromise: Promise<SharedChannelRefOutcome> | null =
+    core.channel.type !== "dm" && core.notificationUserIds.length > 0
+      ? withD1Retry(
+          () => queries.communityAgentInbox.resolveUnreadNoticeChannel(
+            db,
+            { channelId: core.channel.id, channel: core.channel },
+          ),
+          { route: "message-dispatcher:wake-channel-ref" },
+        ).then(
+          (ref): SharedChannelRefOutcome => ({ ok: true, ref }),
+          (err): SharedChannelRefOutcome => ({ ok: false, err }),
+        )
+      : null
 
   const botWake = audiencePromise.then((audience) =>
-    dispatchDirectBotWakes(db, core, audience.eligibleWakeCandidates, executionContext),
+    dispatchDirectBotWakes(
+      db,
+      core,
+      audience.eligibleWakeCandidates,
+      executionContext,
+      sharedChannelRefPromise,
+    ),
   )
 
   const pushDelivery = audiencePromise.then(async (audience) => {

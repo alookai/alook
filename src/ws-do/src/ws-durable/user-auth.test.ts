@@ -758,6 +758,7 @@ describe("WebSocketDurableObject", () => {
       })
       expect(mockCreateDb).not.toHaveBeenCalled()
       expect(mockListReadableChannelsForUser).not.toHaveBeenCalled()
+      expect(mockEncodeCommunityBrowserEventBatchForContract).not.toHaveBeenCalled()
       expect(ws.send).not.toHaveBeenCalled()
     })
 
@@ -792,6 +793,7 @@ describe("WebSocketDurableObject", () => {
       sockets.mockReturnValue([])
       release([{ id: "ch-1" }])
       await expect((await pending).json()).resolves.toMatchObject({ matched: 0, enqueued: 0 })
+      expect(mockEncodeCommunityBrowserEventBatchForContract).not.toHaveBeenCalled()
       expect(ws.send).not.toHaveBeenCalled()
       expect(ws.deserializeAttachment()).toMatchObject({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: expect.any(Number) })
     })

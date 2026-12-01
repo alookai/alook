@@ -12,11 +12,15 @@ import {
   isStoredChannelType,
 } from "../../../utils/community-roles";
 import {
+  getChannelAnchorScope,
+  getChannelScopeDescriptor,
   getChannelType,
   filterChannelReadableUserIds,
   getPrivateChannelAudienceUserIds,
+  isCategoryPrivate,
   isChannelPrivate,
   listChannelMemberUserIds,
+  listPrivateAnchorAudienceUserIds,
 } from "./channel";
 import { listMemberUserIds } from "./member";
 import { listThreadParticipantUserIds } from "./thread";
@@ -46,12 +50,24 @@ export type ChannelRecipientQueryRunner = <T>(
 
 const runChannelRecipientQuery: ChannelRecipientQueryRunner = (_phase, query) => query();
 
+export type PreloadedChannelScope = {
+  id: string;
+  type: string;
+  serverId: string | null;
+  categoryId: string | null;
+  parentChannelId: string | null;
+  creatorId: string | null;
+};
+
 export async function resolveChannelNotificationRecipientUserIds(
   db: Database,
   channelId: string,
   runQuery: ChannelRecipientQueryRunner = runChannelRecipientQuery,
+  preloadedChannel?: PreloadedChannelScope,
 ): Promise<string[]> {
-  const type = await runQuery("channel-type", () => getChannelType(db, channelId));
+  const type = preloadedChannel && preloadedChannel.id === channelId
+    ? preloadedChannel.type
+    : await runQuery("channel-type", () => getChannelType(db, channelId));
   const reach = isStoredChannelType(type) ? channelReach(type) : "server-or-roster";
   switch (reach) {
     case "participant-set":
@@ -74,26 +90,57 @@ export async function resolveChannelContentRecipientUserIds(
   db: Database,
   channelId: string,
   runQuery: ChannelRecipientQueryRunner = runChannelRecipientQuery,
+  preloadedChannel?: PreloadedChannelScope,
 ): Promise<string[]> {
-  const type = await runQuery("channel-type", () => getChannelType(db, channelId));
-  if (!isStoredChannelType(type)) return [];
-  if (type === "dm") {
+  if (preloadedChannel && preloadedChannel.id === channelId) {
+    if (!isStoredChannelType(preloadedChannel.type)) return [];
+    if (preloadedChannel.type === "dm") {
+      return runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
+    }
+    if (!preloadedChannel.serverId) return [];
+
+    let isPrivate = false;
+    let anchorId = preloadedChannel.id;
+    let anchorCreatorId: string | null = preloadedChannel.creatorId;
+    if (preloadedChannel.parentChannelId) {
+      anchorId = preloadedChannel.parentChannelId;
+      const anchor = await runQuery(
+        "scope-members",
+        () => getChannelAnchorScope(db, preloadedChannel.parentChannelId!),
+      );
+      isPrivate = anchor?.isPrivate ?? false;
+      anchorCreatorId = anchor?.creatorId ?? null;
+    } else if (preloadedChannel.categoryId) {
+      isPrivate = await runQuery(
+        "scope-members",
+        () => isCategoryPrivate(db, preloadedChannel.categoryId!),
+      );
+    }
+
+    if (!isPrivate) {
+      return runQuery("scope-members", () => listMemberUserIds(db, preloadedChannel.serverId!));
+    }
+    const candidates = await runQuery(
+      "scope-members",
+      () => listPrivateAnchorAudienceUserIds(db, anchorId, anchorCreatorId),
+    );
+    if (candidates.length === 0) return [];
+    return runQuery("readable-members", () => filterChannelReadableUserIds(db, channelId, candidates));
+  }
+
+  const scope = await runQuery("channel-type", () => getChannelScopeDescriptor(db, channelId));
+  if (!scope || !isStoredChannelType(scope.type)) return [];
+  if (scope.type === "dm") {
     return runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
   }
-  const channel = await runQuery("scope-members", async () => {
-    const rows = await db
-      .select({ serverId: communityChannel.serverId })
-      .from(communityChannel)
-      .where(eq(communityChannel.id, channelId))
-      .limit(1);
-    return rows[0] ?? null;
-  });
-  if (!channel) return [];
-  const isPrivate = await runQuery("scope-members", () => isChannelPrivate(db, channelId));
-  if (!isPrivate) {
-    return runQuery("scope-members", () => listMemberUserIds(db, channel.serverId));
+  if (!scope.serverId) return [];
+  if (!scope.isPrivate) {
+    return runQuery("scope-members", () => listMemberUserIds(db, scope.serverId!));
   }
-  const candidates = await runQuery("scope-members", () => getPrivateChannelAudienceUserIds(db, channelId));
+  const candidates = await runQuery(
+    "scope-members",
+    () => listPrivateAnchorAudienceUserIds(db, scope.anchorId, scope.anchorCreatorId),
+  );
   if (candidates.length === 0) return [];
   return runQuery("readable-members", () => filterChannelReadableUserIds(db, channelId, candidates));
 }

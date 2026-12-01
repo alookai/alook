@@ -227,16 +227,16 @@ describe("planCommittedMessage", () => {
     mockRecordDirectWakeAudits.mockResolvedValue(undefined)
   })
 
-  it("derives content, notification, mention, and bot targets from one D1 plan", async () => {
+  it("derives content, notification, mention, and bot targets from one D1 plan while excluding known bots from browser WS fanout", async () => {
     mockGetMessage.mockResolvedValue({ ...message, content: "@Bot#0001 hello" })
     const plan = await planCommittedMessage({} as never, "msg_1")
-    expect(plan.contentUserIds).toEqual(["author_1", "u_all", "u_mentions", "bot_1"])
+    expect(plan.contentUserIds).toEqual(["author_1", "u_all", "u_mentions"])
     expect(plan.unreadPlainUserIds).toEqual(["u_all"])
-    expect(plan.unreadMentionUserIds).toEqual(["u_mentions", "bot_1"])
-    expect(plan.mentionUserIds).toEqual(["u_mentions", "u_mention_only", "bot_1"])
+    expect(plan.unreadMentionUserIds).toEqual(["u_mentions"])
+    expect(plan.mentionUserIds).toEqual(["u_mentions", "u_mention_only"])
     expect(plan.wakeBotUserIds).toEqual(["bot_1"])
     expect(plan).not.toHaveProperty("wakeGateInput")
-    expect(plan.pushUserIds).toEqual(["u_all", "u_mentions", "bot_1", "u_mention_only"])
+    expect(plan.pushUserIds).toEqual(["u_all", "u_mentions", "u_mention_only"])
     expect(plan.messageEvent).toMatchObject({
       type: "community:message.create",
       channelId: "c1",
@@ -293,7 +293,7 @@ describe("planCommittedMessage", () => {
     }])
     const plan = await planCommittedMessage({} as never, "msg_1")
     expect(plan.contentUserIds).toContain("reader")
-    expect(plan.contentUserIds).toContain("passive_bot")
+    expect(plan.contentUserIds).not.toContain("passive_bot")
     expect(plan.unreadPlainUserIds).toEqual(["u_all"])
     expect(plan.unreadMentionUserIds).toEqual([])
     expect(plan.mentionUserIds).toEqual([])
@@ -471,10 +471,25 @@ describe("planCommittedMessage", () => {
     expect(mockHydrateCreation).not.toHaveBeenCalled()
   })
 
-  it("keeps the author in content while excluding them from every side effect", async () => {
+  it("keeps a human author in content while excluding them from every side effect, and excludes bot authors from browser WS fanout", async () => {
     mockListAttention.mockResolvedValue([{ userId: "author_1", kind: "mention" }])
     mockResolveRecipients.mockResolvedValue(["author_1"])
     mockResolveEligibility.mockResolvedValue(new Map([["author_1", state({ hasAttention: true })]]))
+    mockFindWakeCandidates.mockResolvedValue([])
+
+    const humanPlan = await planCommittedMessage({} as never, "msg_1")
+    expect(humanPlan.contentUserIds).toEqual(["author_1"])
+    expect(humanPlan.unreadPlainUserIds).toEqual([])
+    expect(humanPlan.unreadMentionUserIds).toEqual([])
+    expect(humanPlan.mentionUserIds).toEqual([])
+    expect(humanPlan.wakeBotUserIds).toEqual([])
+    expect(humanPlan.pushUserIds).toEqual([])
+    expect(mockFindWakeCandidates).toHaveBeenCalledWith({}, {
+      recipients: [],
+      channelId: "c1",
+      newSeq: 7,
+    })
+
     mockFindWakeCandidates.mockResolvedValue([
       {
         botUserId: "author_1",
@@ -485,19 +500,10 @@ describe("planCommittedMessage", () => {
         runtime: "codex",
       },
     ])
-
-    const plan = await planCommittedMessage({} as never, "msg_1")
-    expect(plan.contentUserIds).toEqual(["author_1"])
-    expect(plan.unreadPlainUserIds).toEqual([])
-    expect(plan.unreadMentionUserIds).toEqual([])
-    expect(plan.mentionUserIds).toEqual([])
-    expect(plan.wakeBotUserIds).toEqual([])
-    expect(plan.pushUserIds).toEqual([])
-    expect(mockFindWakeCandidates).toHaveBeenCalledWith({}, {
-      recipients: [],
-      channelId: "c1",
-      newSeq: 7,
-    })
+    const botPlan = await planCommittedMessage({} as never, "msg_1")
+    expect(botPlan.contentUserIds).toEqual([])
+    expect(botPlan.wakeBotUserIds).toEqual([])
+    expect(botPlan.pushUserIds).toEqual([])
   })
 
   it("produces an empty plan when the committed scope currently has no readable audience", async () => {
@@ -928,7 +934,7 @@ describe("dispatchCommittedMessage", () => {
     expect(mockRecordDirectWakeAudits).toHaveBeenCalledTimes(1)
     expect(mockRecordDirectWakeAudits).toHaveBeenCalledWith(expect.anything(), [
       expect.objectContaining({ botUserId: "bot_ok" }),
-    ])
+    ], expect.any(Map))
   })
 
   it("schedules wake trigger audit in waitUntil without blocking direct wake completion", async () => {
@@ -1111,6 +1117,95 @@ describe("dispatchCommittedMessage", () => {
 
     await expect(work).resolves.toBeUndefined()
     expect(mockSendMessageDeliveryBatch).toHaveBeenCalledOnce()
+  })
+
+  it("starts non-DM wake ChannelRef lookup in parallel with audience resolution using preloaded core.channel", async () => {
+    mockResolveRecipients.mockResolvedValue(["author_1", "u_all", "bot_1"])
+    mockListActivePushTargetsForUsers.mockResolvedValue([])
+    let releaseEligibility!: (map: Map<string, ReturnType<typeof state>>) => void
+    mockResolveEligibility.mockImplementationOnce(
+      () => new Promise((resolve) => { releaseEligibility = resolve }),
+    )
+    mockFindWakeCandidates.mockResolvedValue([{
+      botUserId: "bot_1",
+      name: "Bot",
+      discriminator: "0001",
+      ownerUserId: "owner_1",
+      instruction: "",
+      machineId: "m1",
+      runtime: "codex",
+      modelName: null,
+      reasoningEffort: null,
+      runtimeConfigRevision: 0,
+    }])
+
+    const work = dispatchCommittedMessage({} as never, "msg_1")
+
+    await vi.waitFor(() => {
+      expect(mockResolveUnreadNoticeChannel).toHaveBeenCalledTimes(1)
+    })
+    expect(mockResolveUnreadNoticeChannel).toHaveBeenCalledWith(
+      expect.anything(),
+      { channelId: channel.id, channel },
+    )
+    expect(mockSendDirectMachineWakes).not.toHaveBeenCalled()
+
+    releaseEligibility(new Map([
+      ["u_all", state()],
+      ["bot_1", { ...state(), isBot: true }],
+    ]))
+    await work
+    expect(mockSendDirectMachineWakes).toHaveBeenCalledTimes(1)
+    expect(mockSendMessageDeliveryBatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        contentUserIds: ["author_1", "u_all"],
+        unreadPlainUserIds: ["u_all"],
+      }),
+      expect.any(String),
+    )
+  })
+
+  it("excludes unbound isBot recipients from browser WS fanout while preserving rosterRefreshUserId for bot-joined threads", async () => {
+    const threadChannel = { ...channel, id: "t1", type: "thread", parentChannelId: "forum_1" }
+    mockGetMessage.mockResolvedValue({ ...message, channelId: "t1" })
+    mockGetChannel.mockResolvedValue(threadChannel)
+    let releaseContent!: (ids: string[]) => void
+    let releaseNotify!: (ids: string[]) => void
+    mockResolveRecipients.mockImplementationOnce(
+      () => new Promise<string[]>((resolve) => { releaseContent = resolve }),
+    )
+    mockResolveNotificationRecipients.mockImplementationOnce(
+      () => new Promise<string[]>((resolve) => { releaseNotify = resolve }),
+    )
+    mockResolveEligibility.mockResolvedValue(new Map([
+      ["human_reader", state()],
+      ["unbound_bot", { ...state(), isBot: true }],
+    ]))
+    mockFindWakeCandidates.mockResolvedValue([])
+    mockListActivePushTargetsForUsers.mockResolvedValue([])
+
+    const work = dispatchCommittedMessage({} as never, "msg_1", {
+      joinedParticipantUserIds: ["unbound_bot"],
+    })
+
+    await vi.waitFor(() => {
+      expect(mockResolveRecipients).toHaveBeenCalledWith(expect.anything(), "t1", expect.any(Function), threadChannel)
+      expect(mockResolveNotificationRecipients).toHaveBeenCalledWith(expect.anything(), "t1", expect.any(Function), threadChannel)
+    })
+    releaseContent(["author_1", "human_reader", "unbound_bot"])
+    releaseNotify(["author_1", "human_reader", "unbound_bot"])
+    await work
+
+    expect(mockSendMessageDeliveryBatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        contentUserIds: ["author_1", "human_reader"],
+        unreadPlainUserIds: ["human_reader"],
+        joinedParticipantUserIds: [],
+        rosterRefreshUserId: "unbound_bot",
+        parentProjectionUserIds: ["author_1", "human_reader"],
+      }),
+      expect.any(String),
+    )
   })
 
 })

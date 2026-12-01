@@ -866,6 +866,54 @@ describe("resolveUnreadNoticeChannel", () => {
     const result = await agentInbox.resolveUnreadNoticeChannel(db, { channelId: "dm_ch_1" }, "bot_1");
     expect(result).toBeNull();
   });
+
+  it("reuses preloaded channel metadata without re-reading community_channel across text, thread, and DM scopes", async () => {
+    // Text channel with preloaded hint: only 1 query (community_server)
+    const textDb = createSequentialDb([[{ name: "Studio", discriminator: "0042" }]]);
+    await expect(agentInbox.resolveUnreadNoticeChannel(textDb, {
+      channelId: "ch_1",
+      channel: {
+        id: "ch_1",
+        name: "general",
+        type: "text",
+        serverId: "srv_1",
+        parentChannelId: null,
+        parentMessageId: null,
+      },
+    })).resolves.toBe("/Studio#0042/general");
+
+    // Thread with preloaded hint: parent channel, parent message, and server handle resolved in parallel
+    const threadDb = createSequentialDb([
+      [{ name: "general", serverId: "srv_1" }],
+      [{ seq: 7 }],
+      [{ name: "Studio", discriminator: "0042" }],
+    ]);
+    await expect(agentInbox.resolveUnreadNoticeChannel(threadDb, {
+      channelId: "th_1",
+      channel: {
+        id: "th_1",
+        name: "post",
+        type: "thread",
+        serverId: "srv_1",
+        parentChannelId: "ch_1",
+        parentMessageId: "msg_root",
+      },
+    })).resolves.toBe("/Studio#0042/general/#7");
+
+    // DM with preloaded hint: only 1 query (peer access member join user)
+    const dmDb = createSequentialDb([[{ name: "Bob", discriminator: "9999" }]]);
+    await expect(agentInbox.resolveUnreadNoticeChannel(dmDb, {
+      channelId: "dm_ch_1",
+      channel: {
+        id: "dm_ch_1",
+        name: null,
+        type: "dm",
+        serverId: null,
+        parentChannelId: null,
+        parentMessageId: null,
+      },
+    }, "bot_1")).resolves.toBe(formatRef({ server: DM_SERVER, channel: "Bob#9999" }));
+  });
 });
 
 describe("getInboxSnapshotForAgent", () => {

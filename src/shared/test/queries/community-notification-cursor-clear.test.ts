@@ -45,6 +45,7 @@ describe("notification setting read-state isolation contract", () => {
         name TEXT NOT NULL DEFAULT '',
         discriminator TEXT NOT NULL DEFAULT '0000',
         image TEXT,
+        isBot INTEGER NOT NULL DEFAULT 0,
         deleted_at TEXT
       );
       INSERT INTO user (id, name, discriminator) VALUES
@@ -440,6 +441,7 @@ describe("notification setting read-state isolation contract", () => {
       .resolves.toEqual(new Map([["u", {
         currentLevel: "all",
         hasAttention: false,
+        isBot: false,
         isUnread: true,
         isReadable: true,
       }]]));
@@ -452,6 +454,7 @@ describe("notification setting read-state isolation contract", () => {
       .resolves.toEqual(new Map([["u", {
         currentLevel: "all",
         hasAttention: false,
+        isBot: false,
         isUnread: true,
         isReadable: false,
       }]]));

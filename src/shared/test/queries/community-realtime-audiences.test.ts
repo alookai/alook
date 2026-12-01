@@ -87,4 +87,59 @@ describe("realtime channel audiences with canonical SQLite permissions", () => {
     }
     expect(await filterChannelReadableUserIds(db, "thread", [...ids, ...ids])).toEqual(ids);
   });
+
+  it("cuts redundant community_channel reads with preloaded and single-query scope resolution while preserving parity", async () => {
+    sqlite.prepare("INSERT INTO community_channel VALUES ('uncat-text','server',NULL,'text',NULL,'author')").run();
+    const executedSql: string[] = [];
+    const origPrepare = sqlite.prepare.bind(sqlite);
+    sqlite.prepare = ((sqlText: string) => {
+      executedSql.push(sqlText);
+      return origPrepare(sqlText);
+    }) as typeof sqlite.prepare;
+
+    const scopes = [
+      { id: "dm", type: "dm", serverId: null, categoryId: null, parentChannelId: null, creatorId: "author", maxPreloadedChannelReads: 0, maxUnpreloadedChannelReads: 1 },
+      { id: "uncat-text", type: "text", serverId: "server", categoryId: null, parentChannelId: null, creatorId: "author", maxPreloadedChannelReads: 0, maxUnpreloadedChannelReads: 1 },
+      { id: "text", type: "text", serverId: "server", categoryId: "public", parentChannelId: null, creatorId: "author", maxPreloadedChannelReads: 0, maxUnpreloadedChannelReads: 1 },
+      { id: "private-text", type: "text", serverId: "server", categoryId: "private", parentChannelId: null, creatorId: "author", maxPreloadedChannelReads: 1, maxUnpreloadedChannelReads: 2 },
+      { id: "thread", type: "thread", serverId: "server", categoryId: null, parentChannelId: "text", creatorId: "author", maxPreloadedChannelReads: 1, maxUnpreloadedChannelReads: 1 },
+      { id: "private-thread", type: "thread", serverId: "server", categoryId: null, parentChannelId: "private-text", creatorId: "author", maxPreloadedChannelReads: 2, maxUnpreloadedChannelReads: 2 },
+      { id: "private-post", type: "thread", serverId: "server", categoryId: null, parentChannelId: "private-forum", creatorId: "author", maxPreloadedChannelReads: 2, maxUnpreloadedChannelReads: 2 },
+    ] as const;
+
+    const countChannelReads = () =>
+      executedSql.filter((statement) => statement.includes("community_channel") && !statement.includes("community_channel_member")).length;
+
+    for (const scope of scopes) {
+      executedSql.length = 0;
+      const unpreloaded = await resolveChannelContentRecipientUserIds(db, scope.id);
+      const unpreloadedReads = countChannelReads();
+      expect(unpreloadedReads, `${scope.id} unpreloaded`).toBeLessThanOrEqual(scope.maxUnpreloadedChannelReads);
+
+      executedSql.length = 0;
+      const preloaded = await resolveChannelContentRecipientUserIds(db, scope.id, undefined, {
+        id: scope.id,
+        type: scope.type,
+        serverId: scope.serverId,
+        categoryId: scope.categoryId,
+        parentChannelId: scope.parentChannelId,
+        creatorId: scope.creatorId,
+      });
+      const preloadedReads = countChannelReads();
+      expect(preloadedReads, `${scope.id} preloaded`).toBeLessThanOrEqual(scope.maxPreloadedChannelReads);
+      expect(preloaded, `${scope.id} parity`).toEqual(unpreloaded);
+    }
+
+    executedSql.length = 0;
+    const threadNotify = await resolveChannelNotificationRecipientUserIds(db, "private-thread", undefined, {
+      id: "private-thread",
+      type: "thread",
+      serverId: "server",
+      categoryId: null,
+      parentChannelId: "private-text",
+      creatorId: "author",
+    });
+    expect(threadNotify).toEqual(["participant", "outsider"]);
+    expect(countChannelReads()).toBe(0);
+  });
 });

@@ -360,7 +360,7 @@ export type {
   MessageDeliveryPartial,
 } from "./community-message-delivery";
 export type { DispatchOneWakeResult } from "./community/wake-dispatch";
-export type { WakePayload, BuildUnreadWakeResult, WakeAuditInput } from "./community/wake-dispatch";
+export type { WakePayload, BuildUnreadWakeResult, WakeAuditInput, WakeAuditOptions } from "./community/wake-dispatch";
 export { parseQueueTask, parseQueueTaskBatch, queueTaskIdentity } from "./community/queue-task";
 export type {
   AlookQueueTask,

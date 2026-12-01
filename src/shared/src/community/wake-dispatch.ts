@@ -193,7 +193,13 @@ export type WakeAuditInput = {
   channel: string;
   seq: number;
   authorId: string;
+  senderHandle?: string;
   isMention?: boolean;
+};
+
+export type WakeAuditOptions = {
+  /** Shared in-flight lookup map so multi-bot audits for the same message query the sender user once. */
+  senderHandleByAuthorId?: Map<string, Promise<string | null>>;
 };
 
 type PreparedUnreadWake =
@@ -341,9 +347,10 @@ export async function runWakeTriggerAuditSafe(
   db: Database,
   env: WakeDispatchEnv | undefined,
   audit: WakeAuditInput,
+  options?: WakeAuditOptions,
 ): Promise<void> {
   try {
-    await writeWakeTriggerAudit(db, env, audit);
+    await writeWakeTriggerAudit(db, env, audit, options);
   } catch (err) {
     console.warn("wake_trigger_audit_failed", {
       botUserId: audit.botUserId,
@@ -364,10 +371,27 @@ export async function buildUnreadWakeCommand(
   return { state: "ready", machineId: prepared.machineId, command: prepared.command };
 }
 
+function resolveWakeAuditSenderHandle(
+  db: Database,
+  authorId: string,
+  options?: WakeAuditOptions,
+): Promise<string | null> {
+  const cache = options?.senderHandleByAuthorId;
+  const cached = cache?.get(authorId);
+  if (cached) return cached;
+  const lookup = getUsersByIds(db, [authorId]).then((rows) => {
+    const sender = rows[0];
+    return sender ? `@${formatHandle(sender.name, sender.discriminator)}` : null;
+  });
+  cache?.set(authorId, lookup);
+  return lookup;
+}
+
 async function writeWakeTriggerAudit(
   db: Database,
   env: WakeDispatchEnv | undefined,
   input: WakeAuditInput,
+  options?: WakeAuditOptions,
 ): Promise<void> {
   // Owner is already known from `getBotWakeContext` — no second D1 hit.
   // Resolve sender handle in parallel with the mention check. Every lookup is
@@ -376,23 +400,24 @@ async function writeWakeTriggerAudit(
   // one rejected leg can't unhandled-reject the parallel legs before the
   // outer catch reaches them.
   if (!input.ownerUserId) return;
-  const [senderRes, mentionRes] = await Promise.allSettled([
-    getUsersByIds(db, [input.authorId]),
+  const [senderHandleRes, mentionRes] = await Promise.allSettled([
+    input.senderHandle !== undefined
+      ? Promise.resolve(input.senderHandle)
+      : resolveWakeAuditSenderHandle(db, input.authorId, options),
     input.isMention !== undefined
       ? Promise.resolve(input.isMention)
       : mention.hasMentionForMessage(db, input.messageId, input.botUserId),
   ]);
-  if (senderRes.status !== "fulfilled") return;
-  const sender = senderRes.value[0];
+  if (senderHandleRes.status !== "fulfilled" || !senderHandleRes.value) return;
+  const senderHandle = senderHandleRes.value;
   const isMention = mentionRes.status === "fulfilled" ? mentionRes.value : false;
-  if (!sender) return;
 
   const payload = {
     messageId: input.messageId,
     channel: input.channel,
     seq: input.seq,
     senderId: input.authorId,
-    senderHandle: `@${formatHandle(sender.name, sender.discriminator)}`,
+    senderHandle,
     reason: (isMention ? "mention" : "unread") as "unread" | "mention",
   };
   const inserted = await botAuditLog.insertBotAuditWakeTrigger(
