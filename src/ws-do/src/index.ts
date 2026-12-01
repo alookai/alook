@@ -9,7 +9,7 @@ import {
   handleUserBroadcast,
   handleUsersBroadcast,
 } from "./routes/broadcast"
-import { handleMachinePush, handleMachineWake } from "./routes/community-machine-delivery"
+import { handleMachinePush, handleMachineWake, handleMachineWakeBatch } from "./routes/community-machine-delivery"
 import { handleMachineDiagnostics } from "./routes/community-machine-diagnostics"
 import { handleMessageDelivery } from "./routes/message-delivery"
 import {
@@ -80,6 +80,8 @@ export default {
     response = await handleMachinePush(context)
     if (response) return response
     response = await handleMachineWake(context)
+    if (response) return response
+    response = await handleMachineWakeBatch(context)
     if (response) return response
     response = await handleMachineDiagnostics(context)
     if (response) return response

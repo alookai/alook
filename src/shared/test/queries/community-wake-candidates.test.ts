@@ -29,9 +29,13 @@ describe("findWakeCandidates", () => {
     botUserId: "bot1",
     name: "zoe",
     discriminator: "0001",
+    ownerUserId: "owner1",
     instruction: "Own triage",
     machineId: "m1",
     runtime: "claude",
+    modelName: null,
+    reasoningEffort: null,
+    runtimeConfigRevision: 0,
     isBot: true,
     deletedAt: null,
     lastReadSeq: 0,
@@ -41,9 +45,13 @@ describe("findWakeCandidates", () => {
     botUserId: "bot1",
     name: "zoe",
     discriminator: "0001",
+    ownerUserId: "owner1",
     instruction: "Own triage",
     machineId: "m1",
     runtime: "claude",
+    modelName: null,
+    reasoningEffort: null,
+    runtimeConfigRevision: 0,
   };
 
   it("returns [] and never queries when recipients is empty", async () => {
@@ -89,11 +97,12 @@ describe("findWakeCandidates", () => {
       sqlite.exec(`
         CREATE TABLE user (
           id TEXT PRIMARY KEY, name TEXT, discriminator TEXT NOT NULL,
-          isBot INTEGER NOT NULL, deletedAt TEXT
+          ownerUserId TEXT, isBot INTEGER NOT NULL, deletedAt TEXT
         );
         CREATE TABLE community_bot_binding (
           user_id TEXT PRIMARY KEY, machine_id TEXT NOT NULL, runtime TEXT NOT NULL,
-          instruction TEXT NOT NULL, is_active INTEGER NOT NULL
+          instruction TEXT NOT NULL, model_name TEXT, reasoning_effort TEXT,
+          runtime_config_revision INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL
         );
         CREATE TABLE community_channel (id TEXT PRIMARY KEY, type TEXT NOT NULL);
         CREATE TABLE community_message (
@@ -104,10 +113,10 @@ describe("findWakeCandidates", () => {
           last_read_seq INTEGER NOT NULL, last_read_message_id TEXT NOT NULL,
           last_read_at TEXT NOT NULL, UNIQUE(user_id, channel_id)
         );
-        INSERT INTO user VALUES ('bot1', 'zoe', '0001', 1, NULL), ('bot_neighbor', 'other', '0002', 1, NULL);
+        INSERT INTO user VALUES ('bot1', 'zoe', '0001', 'owner1', 1, NULL), ('bot_neighbor', 'other', '0002', 'owner2', 1, NULL);
         INSERT INTO community_bot_binding VALUES
-          ('bot1', 'm1', 'claude', 'Own triage', 1),
-          ('bot_neighbor', 'm2', 'codex', 'Other triage', 1);
+          ('bot1', 'm1', 'claude', 'Own triage', NULL, NULL, 0, 1),
+          ('bot_neighbor', 'm2', 'codex', 'Other triage', NULL, NULL, 0, 1);
         INSERT INTO community_channel VALUES ('dm1', 'dm'), ('c1', 'text');
         INSERT INTO community_message VALUES
           ('dm-7', 'dm1', 7, '2026-01-01T00:00:07.000Z'),

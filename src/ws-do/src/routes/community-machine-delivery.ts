@@ -1,8 +1,34 @@
-import { parseAttemptedCountReceipt, queries, withD1Retry } from "@alook/shared"
+import {
+  AGENT_WAKE_BATCH_BODY_MAX_BYTES,
+  AGENT_WAKE_BATCH_MAX_COMMANDS,
+  parseAttemptedCountReceipt,
+  queries,
+  withD1Retry,
+} from "@alook/shared"
+import { readBoundedJsonRequest } from "../community-browser-event-ingress"
 import { decodePathSegment, type RouterContext } from "../router-context"
 import { settleInBatches } from "../settle-in-batches"
 
 const MACHINE_DO_FANOUT_CONCURRENCY = 6
+
+function parseAgentWakeBatchBody(value: unknown): unknown[] | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  if (Object.keys(record).some((key) => key !== "commands")) return null
+  if (!Array.isArray(record.commands)) return null
+  if (record.commands.length === 0 || record.commands.length > AGENT_WAKE_BATCH_MAX_COMMANDS) return null
+  for (const command of record.commands) {
+    if (
+      typeof command !== "object"
+      || command === null
+      || Array.isArray(command)
+      || (command as { type?: unknown }).type !== "agent:wake"
+    ) {
+      return null
+    }
+  }
+  return record.commands
+}
 
 export async function handleMachinePush({ request, env, url, traceId, log }: RouterContext): Promise<Response | null> {
   // POST /community-machine/by-id/<machineId>/push — push a HostCommand to
@@ -120,6 +146,73 @@ export async function handleMachineWake({ request, env, url, traceId, log }: Rou
   }
   if (transientFailure) {
     return Response.json({ error: "failed to forward agent wake" }, { status: 503 })
+  }
+  return Response.json({ attempted, sent: attempted })
+}
+
+export async function handleMachineWakeBatch({ request, env, url, traceId, log }: RouterContext): Promise<Response | null> {
+  const match = url.pathname.match(/^\/community-machine\/by-id\/([^/]+)\/forward-agent-wake-batch$/)
+  if (!match || request.method !== "POST") return null
+
+  const machineId = decodePathSegment(match[1])
+  if (!machineId) return Response.json({ error: "invalid machineId" }, { status: 400 })
+  const parsedBody = await readBoundedJsonRequest(request, AGENT_WAKE_BATCH_BODY_MAX_BYTES)
+  if (!parsedBody.ok) {
+    return Response.json({ error: "invalid agent wake batch" }, { status: 400 })
+  }
+  const commands = parseAgentWakeBatchBody(parsedBody.value)
+  if (!commands) {
+    return Response.json({ error: "invalid agent wake batch" }, { status: 400 })
+  }
+
+  const reqLog = log.child({ traceId, machineId, commandCount: commands.length })
+  reqLog.debug("forwarding batched agent:wake to machine")
+
+  let doNames: string[] = []
+  try {
+    const shared = await import("@alook/shared")
+    const db = shared.createDb((env as unknown as { DB: D1Database }).DB)
+    doNames = await withD1Retry(
+      () => queries.communityMachine.getActiveDoNamesForMachine(db, machineId),
+      { route: "ws-do:agent-wake-batch-machine-resolution" },
+    )
+  } catch (err) {
+    reqLog.error("failed to resolve machine doNames for batched agent wake", { err })
+    return Response.json({ error: "failed to resolve machine" }, { status: 503 })
+  }
+  if (doNames.length === 0) {
+    return Response.json({ attempted: 0, sent: 0 })
+  }
+
+  const bodyText = JSON.stringify({ commands })
+  const results = await settleInBatches(
+    doNames,
+    async (dn) => {
+      const doId = env.WS_DO.idFromName("community-machine:" + dn)
+      const stub = env.WS_DO.get(doId)
+      const res = await stub.fetch(
+        new Request("http://internal/forward-agent-wake-batch", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: bodyText,
+        }),
+      )
+      if (!res.ok) return { ok: false as const }
+      return { ok: true as const, attempted: parseAttemptedCountReceipt(await res.json()) }
+    },
+    MACHINE_DO_FANOUT_CONCURRENCY,
+  )
+  let attempted = 0
+  let transientFailure = false
+  for (const result of results) {
+    if (result.status === "rejected" || !result.value.ok) {
+      transientFailure = true
+      continue
+    }
+    attempted += result.value.attempted
+  }
+  if (transientFailure) {
+    return Response.json({ error: "failed to forward batched agent wake" }, { status: 503 })
   }
   return Response.json({ attempted, sent: attempted })
 }

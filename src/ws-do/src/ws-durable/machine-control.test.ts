@@ -450,6 +450,85 @@ describe("WebSocketDurableObject", () => {
         expect(ws.send).toHaveBeenCalledWith(body)
       })
 
+      it("forwards each agent:wake command in /forward-agent-wake-batch on live daemon sockets and clears error overlay once", async () => {
+        const { durable, getWebSockets, storage } = createDO()
+        const daemonWs = createMockWebSocket()
+        daemonWs.serializeAttachment({
+          type: "community-machine",
+          machineId: "cm_1",
+          userId: "u_1",
+          authenticated: true,
+        })
+        const unauthWs = createMockWebSocket()
+        unauthWs.serializeAttachment({
+          type: "community-machine",
+          machineId: "cm_1",
+          userId: "u_1",
+          authenticated: false,
+        })
+        const userWs = createMockWebSocket()
+        userWs.serializeAttachment({
+          type: "user",
+          userId: "u_1",
+          authenticated: true,
+        })
+        getWebSockets.mockReturnValue([daemonWs, unauthWs, userWs])
+        const commands = [
+          { type: "agent:wake", agentId: "bot_1", launchId: "wake_1" },
+          { type: "agent:wake", agentId: "bot_2", launchId: "wake_2" },
+        ]
+
+        const response = await durable.fetch(new Request("http://internal/forward-agent-wake-batch", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ commands }),
+        }))
+
+        expect(response.status).toBe(200)
+        await expect(response.json()).resolves.toEqual({ attempted: 1, sent: 1 })
+        expect(daemonWs.send).toHaveBeenCalledTimes(2)
+        expect(JSON.parse(daemonWs.send.mock.calls[0]![0] as string)).toEqual(commands[0])
+        expect(JSON.parse(daemonWs.send.mock.calls[1]![0] as string)).toEqual(commands[1])
+        expect(unauthWs.send).not.toHaveBeenCalled()
+        expect(userWs.send).not.toHaveBeenCalled()
+        expect(storage.get).toHaveBeenCalledTimes(1)
+      })
+
+      it("rejects malformed /forward-agent-wake-batch payloads with 400 and does not count mid-batch socket failures", async () => {
+        const { durable, getWebSockets } = createDO()
+        const badRes = await durable.fetch(new Request("http://internal/forward-agent-wake-batch", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ commands: [{ type: "agent:reset" }] }),
+        }))
+        expect(badRes.status).toBe(400)
+
+        const brokenWs = createMockWebSocket()
+        brokenWs.serializeAttachment({
+          type: "community-machine",
+          machineId: "cm_1",
+          userId: "u_1",
+          authenticated: true,
+        })
+        brokenWs.send.mockImplementationOnce(() => undefined).mockImplementationOnce(() => {
+          throw new Error("socket closed")
+        })
+        getWebSockets.mockReturnValue([brokenWs])
+
+        const res = await durable.fetch(new Request("http://internal/forward-agent-wake-batch", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            commands: [
+              { type: "agent:wake", agentId: "bot_1" },
+              { type: "agent:wake", agentId: "bot_2" },
+            ],
+          }),
+        }))
+        expect(res.status).toBe(200)
+        await expect(res.json()).resolves.toEqual({ attempted: 0, sent: 0 })
+      })
+
       it("strictly parses and forwards only the exact diagnostics HostCommand", async () => {
         const { durable, getWebSockets } = createDO()
         const ws = createMockWebSocket()

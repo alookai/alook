@@ -1,5 +1,5 @@
-import type { HostCommand, UnreadNotice } from "../community-cli-contract";
-import { makeRuntimeConfig } from "../runtime-config";
+import type { ChannelRef, HostCommand, UnreadNotice } from "../community-cli-contract";
+import { makeRuntimeConfig, type ReasoningEffort } from "../runtime-config";
 import { resolveModelConfig } from "./bot-model";
 import { formatHandle } from "../lib/discriminator";
 import * as message from "../db/queries/community/message";
@@ -99,6 +99,9 @@ export interface WakePayload {
  *   `{ attempted: false }`, or a real outage would look identical to "daemon is
  *   just offline" and stop retrying.
  */
+export const AGENT_WAKE_BATCH_MAX_COMMANDS = 200;
+export const AGENT_WAKE_BATCH_BODY_MAX_BYTES = 256 * 1024;
+
 export async function sendWakeToMachine(
   env: { WS_DO_WORKER: FetcherLike },
   machineId: string,
@@ -113,6 +116,29 @@ export async function sendWakeToMachine(
 
   if (!res.ok) {
     throw new Error(`sendWakeToMachine: ws-do route returned ${res.status} for machine ${machineId}`);
+  }
+
+  return { attempted: parseAttemptedCountReceipt(await res.json()) > 0 };
+}
+
+export async function sendWakeBatchToMachine(
+  env: { WS_DO_WORKER: FetcherLike },
+  machineId: string,
+  commands: readonly HostCommand[],
+): Promise<{ attempted: boolean }> {
+  if (commands.length === 0) return { attempted: false };
+  if (commands.length === 1) {
+    return sendWakeToMachine(env, machineId, commands[0]!);
+  }
+  const path = `/community-machine/by-id/${encodeURIComponent(machineId)}/forward-agent-wake-batch`;
+  const res = await env.WS_DO_WORKER.fetch(`http://internal${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ commands }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`sendWakeBatchToMachine: ws-do route returned ${res.status} for machine ${machineId}`);
   }
 
   return { attempted: parseAttemptedCountReceipt(await res.json()) > 0 };
@@ -159,7 +185,7 @@ export type BuildUnreadWakeResult =
  * fail the wake). Callers that don't run in a Workers env (unit tests
  * exercising just the command-building) may omit `env`.
  */
-type WakeAuditInput = {
+export type WakeAuditInput = {
   botUserId: string;
   ownerUserId: string | null;
   launchId: string;
@@ -167,6 +193,7 @@ type WakeAuditInput = {
   channel: string;
   seq: number;
   authorId: string;
+  isMention?: boolean;
 };
 
 type PreparedUnreadWake =
@@ -177,6 +204,66 @@ type PreparedUnreadWake =
       audit: WakeAuditInput;
     }
   | { state: "skip"; reason: SkipReason };
+
+export async function buildUnreadWakeCommandFromResolved(input: {
+  botUserId: string;
+  name: string | null;
+  discriminator: string;
+  ownerUserId: string | null;
+  machineId: string;
+  runtime: string;
+  modelName?: string | null;
+  reasoningEffort?: ReasoningEffort | null;
+  runtimeConfigRevision?: number;
+  messageId: string;
+  channelId: string;
+  channel: ChannelRef;
+  seq: number;
+  authorId: string;
+  isMention?: boolean;
+  launchId?: string;
+}): Promise<{ machineId: string; command: HostCommand; audit: WakeAuditInput }> {
+  const launchId = input.launchId ?? await unreadWakeLaunchId({
+    botUserId: input.botUserId,
+    messageId: input.messageId,
+  });
+  const unreadNotice: UnreadNotice = {
+    kind: "unread_notice",
+    channel: input.channel,
+    latestSeq: input.seq,
+    channelId: input.channelId,
+  };
+  const agentName = input.name ?? "";
+  const config = makeRuntimeConfig({
+    runtime: input.runtime,
+    model: resolveModelConfig(input.modelName ?? null),
+    reasoningEffort: input.reasoningEffort ?? undefined,
+    runtimeConfigRevision: input.runtimeConfigRevision ?? 0,
+    agentName,
+    agentHandle: `@${formatHandle(agentName, input.discriminator)}`,
+  });
+  const command: HostCommand = {
+    type: "agent:wake",
+    agentId: input.botUserId,
+    config,
+    launchId,
+    unreadNotice,
+  };
+  return {
+    machineId: input.machineId,
+    command,
+    audit: {
+      botUserId: input.botUserId,
+      ownerUserId: input.ownerUserId,
+      launchId,
+      messageId: input.messageId,
+      channel: input.channel,
+      seq: input.seq,
+      authorId: input.authorId,
+      ...(input.isMention !== undefined ? { isMention: input.isMention } : {}),
+    },
+  };
+}
 
 async function prepareUnreadWakeCommand(
   db: Database,
@@ -226,46 +313,31 @@ async function prepareUnreadWakeCommand(
   }
   if (!channel) return { state: "skip", reason: "notice_channel_unresolvable" };
 
-  const unreadNotice: UnreadNotice = {
-    kind: "unread_notice",
-    channel,
-    latestSeq: msg.seq,
-    channelId: scope.channelId,
-  };
-  const config = makeRuntimeConfig({
+  const built = await buildUnreadWakeCommandFromResolved({
+    botUserId: botCtx.botUserId,
+    name: botCtx.name,
+    discriminator: botCtx.discriminator,
+    ownerUserId: botCtx.ownerUserId,
+    machineId: botCtx.machineId,
     runtime: botCtx.runtime,
-    model: resolveModelConfig(botCtx.modelName),
-    reasoningEffort: botCtx.reasoningEffort ?? undefined,
+    modelName: botCtx.modelName,
+    reasoningEffort: botCtx.reasoningEffort,
     runtimeConfigRevision: botCtx.runtimeConfigRevision,
-    agentName: botCtx.name,
-    agentHandle: `@${formatHandle(botCtx.name, botCtx.discriminator)}`,
-  });
-
-  const command: HostCommand = {
-    type: "agent:wake",
-    agentId: botCtx.botUserId,
-    config,
+    messageId: msg.id,
+    channelId: scope.channelId,
+    channel,
+    seq: msg.seq,
+    authorId: msg.authorId,
     launchId,
-    unreadNotice,
-  };
+  });
 
   return {
     state: "ready",
-    machineId: botCtx.machineId,
-    command,
-    audit: {
-      botUserId: input.botUserId,
-      ownerUserId: botCtx.ownerUserId,
-      launchId: command.launchId,
-      messageId: msg.id,
-      channel,
-      seq: msg.seq,
-      authorId: msg.authorId,
-    },
+    ...built,
   };
 }
 
-async function runWakeTriggerAuditSafe(
+export async function runWakeTriggerAuditSafe(
   db: Database,
   env: WakeDispatchEnv | undefined,
   audit: WakeAuditInput,
@@ -295,15 +367,7 @@ export async function buildUnreadWakeCommand(
 async function writeWakeTriggerAudit(
   db: Database,
   env: WakeDispatchEnv | undefined,
-  input: {
-    botUserId: string;
-    ownerUserId: string | null;
-    launchId: string;
-    messageId: string;
-    channel: string;
-    seq: number;
-    authorId: string;
-  }
+  input: WakeAuditInput,
 ): Promise<void> {
   // Owner is already known from `getBotWakeContext` — no second D1 hit.
   // Resolve sender handle in parallel with the mention check. Every lookup is
@@ -314,7 +378,9 @@ async function writeWakeTriggerAudit(
   if (!input.ownerUserId) return;
   const [senderRes, mentionRes] = await Promise.allSettled([
     getUsersByIds(db, [input.authorId]),
-    mention.hasMentionForMessage(db, input.messageId, input.botUserId),
+    input.isMention !== undefined
+      ? Promise.resolve(input.isMention)
+      : mention.hasMentionForMessage(db, input.messageId, input.botUserId),
   ]);
   if (senderRes.status !== "fulfilled") return;
   const sender = senderRes.value[0];
