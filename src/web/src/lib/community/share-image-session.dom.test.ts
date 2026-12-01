@@ -460,6 +460,32 @@ describe("prepareShareImageSession", () => {
     expect(smallFirst.exportBytes).toEqual(largeFirst.exportBytes)
   })
 
+  it("derives deferred content image target from CSS max-height and card width instead of broken alt-text rect", async () => {
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function () {
+      if (this instanceof HTMLImageElement) return new DOMRect(0, 0, 68, 18)
+      return new DOMRect(0, 0, 358, 520)
+    })
+    const source = sourceCard(
+      `<img data-share-image-src="/portrait.png" alt="IMG_4832.png" style="max-height: 300px; max-width: 100%;">`,
+    )
+    const targets: Array<{ width: number; height: number }> = []
+    const staticizeAsset = vi.fn(async (_blob: Blob, target: { width: number; height: number }) => {
+      targets.push(target)
+      return new Blob(["ok"], { type: "image/png" })
+    })
+    const fetchAsset = vi.fn(() => Promise.resolve(imageResponse()))
+
+    await prepareShareImageSession(source, {
+      fetchAsset,
+      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
+      staticizeAsset,
+      waitForPaint: vi.fn().mockResolvedValue(undefined),
+    })
+
+    expect(targets).toEqual([{ width: 716, height: 600 }])
+    source.remove()
+  })
+
   it("keeps unsupported decode semantics split between content and identity", async () => {
     vi.stubGlobal("createImageBitmap", vi.fn().mockRejectedValue(new Error("codec unavailable")))
     const fetchAsset = vi.fn(() => Promise.resolve(imageResponse()))

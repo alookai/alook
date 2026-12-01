@@ -1,10 +1,7 @@
 "use client"
 
 import {
-  createContext,
   useCallback,
-  useContext,
-  useMemo,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
@@ -23,22 +20,6 @@ const TAB_SWIPE_DISTANCE_PX = 52
 const TAB_SWIPE_FLICK_DISTANCE_PX = 28
 const TAB_SWIPE_FLICK_VELOCITY = 0.35
 const TAB_DRAG_MAX_PX = 48
-const CARD_REVEAL_WIDTH_PX = 84
-const CARD_REVEAL_THRESHOLD_PX = 44
-const CARD_COMMIT_DISTANCE_PX = 118
-const CARD_COMMIT_FLICK_DISTANCE_PX = 76
-const CARD_COMMIT_FLICK_VELOCITY = 0.55
-const CARD_DRAG_MAX_PX = 140
-const RIGHT_EDGE_TAB_ZONE_PX = 28
-
-interface InboxSwipeCoordContextValue {
-  openCardId: string | null
-  setOpenCardId: (id: string | null) => void
-  hasNextTab: boolean
-  claimCardGesture: () => void
-}
-
-const InboxSwipeCoordContext = createContext<InboxSwipeCoordContextValue | null>(null)
 
 function isTouchLikePointer(event: ReactPointerEvent<HTMLElement>): boolean {
   return event.isPrimary && (event.pointerType === "touch" || event.pointerType === "pen")
@@ -71,14 +52,6 @@ function hasHorizontalScrollableAncestor(target: EventTarget | null, boundary: H
   return false
 }
 
-function rubberBand(delta: number, max: number): number {
-  const sign = delta < 0 ? -1 : 1
-  const abs = Math.abs(delta)
-  if (abs <= max) return delta
-  const extra = abs - max
-  return sign * (max + extra * 0.25)
-}
-
 export function InboxSwipeTabsHost<T extends string>({
   tabs,
   activeTab,
@@ -93,13 +66,7 @@ export function InboxSwipeTabsHost<T extends string>({
   className?: string
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
-  const cardClaimedRef = useRef(false)
   const suppressClickRef = useRef(false)
-  const [openCard, setOpenCard] = useState<{ tab: T; id: string } | null>(null)
-  const openCardId = openCard?.tab === activeTab ? openCard.id : null
-  const setOpenCardId = useCallback((id: string | null) => {
-    setOpenCard(id === null ? null : { tab: activeTab, id })
-  }, [activeTab])
   const [dragOffset, setDragOffset] = useState(0)
   const [transitionDir, setTransitionDir] = useTransientState<"left" | "right">(220, activeTab)
   const activeIndex = Math.max(0, tabs.indexOf(activeTab))
@@ -114,12 +81,6 @@ export function InboxSwipeTabsHost<T extends string>({
     axis: "pending" | "horizontal" | "vertical"
   } | null>(null)
 
-  const claimCardGesture = useCallback(() => {
-    cardClaimedRef.current = true
-    gestureRef.current = null
-    setDragOffset(0)
-  }, [])
-
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     suppressClickRef.current = false
     if (!isTouchLikePointer(event)) return
@@ -131,7 +92,6 @@ export function InboxSwipeTabsHost<T extends string>({
     const viewportWidth = root.ownerDocument.defaultView?.innerWidth ?? root.clientWidth
     if (viewportWidth > 0 && event.clientX < EDGE_GUARD_PX) return
 
-    cardClaimedRef.current = false
     gestureRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -143,7 +103,7 @@ export function InboxSwipeTabsHost<T extends string>({
 
   const onPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const gesture = gestureRef.current
-    if (!gesture || gesture.pointerId !== event.pointerId || cardClaimedRef.current) return
+    if (!gesture || gesture.pointerId !== event.pointerId) return
     if (hasActiveSelection(event.target)) {
       gestureRef.current = null
       setDragOffset(0)
@@ -157,7 +117,6 @@ export function InboxSwipeTabsHost<T extends string>({
         gesture.axis = "horizontal"
         suppressClickRef.current = true
         event.currentTarget.setPointerCapture?.(event.pointerId)
-        if (openCardId) setOpenCardId(null)
       } else {
         gesture.axis = "vertical"
         gestureRef.current = null
@@ -170,7 +129,7 @@ export function InboxSwipeTabsHost<T extends string>({
       ? Math.max(-TAB_DRAG_MAX_PX, Math.min(TAB_DRAG_MAX_PX, dx * 0.35))
       : Math.max(-16, Math.min(16, dx * 0.12))
     setDragOffset(damped)
-  }, [hasNextTab, hasPrevTab, openCardId, setOpenCardId])
+  }, [hasNextTab, hasPrevTab])
 
   const finishTabSwipe = useCallback((event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) => {
     const gesture = gestureRef.current
@@ -180,10 +139,7 @@ export function InboxSwipeTabsHost<T extends string>({
       event.currentTarget.releasePointerCapture?.(event.pointerId)
     }
     setDragOffset(0)
-    if (cancelled || gesture.axis !== "horizontal" || cardClaimedRef.current) {
-      cardClaimedRef.current = false
-      return
-    }
+    if (cancelled || gesture.axis !== "horizontal") return
     const dx = event.clientX - gesture.startX
     const elapsed = Math.max(1, (event.timeStamp || Date.now()) - gesture.startTime)
     const velocity = Math.abs(dx) / elapsed
@@ -212,245 +168,27 @@ export function InboxSwipeTabsHost<T extends string>({
     event.stopPropagation()
   }, [])
 
-    const coordValue = useMemo<InboxSwipeCoordContextValue>(() => ({
-    openCardId,
-    setOpenCardId,
-    hasNextTab,
-    claimCardGesture,
-  }), [claimCardGesture, hasNextTab, openCardId, setOpenCardId])
-
-  return (
-    <InboxSwipeCoordContext value={coordValue}>
-      <div
-        ref={containerRef}
-        data-slot="inbox-swipe-tabs-host"
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={(event) => finishTabSwipe(event, false)}
-        onPointerCancel={(event) => finishTabSwipe(event, true)}
-        onClickCapture={onClickCapture}
-        className={cn(
-          "flex min-h-0 flex-1 flex-col touch-pan-y",
-          transitionDir === "left" && styles.tabSwipeFromRight,
-          transitionDir === "right" && styles.tabSwipeFromLeft,
-          className,
-        )}
-        style={dragOffset !== 0 ? {
-          transform: `translate3d(${dragOffset}px, 0, 0)`,
-          transition: "none",
-        } : undefined}
-      >
-        {children}
-      </div>
-    </InboxSwipeCoordContext>
-  )
-}
-
-export function InboxSwipeCard({
-  cardId,
-  actionLabel,
-  actionAriaLabel,
-  actionIcon,
-  actionTone = "primary",
-  disabled = false,
-  onAction,
-  testId,
-  className,
-  children,
-}: {
-  cardId: string
-  actionLabel: string
-  actionAriaLabel: string
-  actionIcon: ReactNode
-  actionTone?: "primary" | "muted"
-  disabled?: boolean
-  onAction?: () => void
-  testId?: string
-  className?: string
-  children: ReactNode
-}) {
-  const coord = useContext(InboxSwipeCoordContext)
-  const wrapperRef = useRef<HTMLDivElement>(null)
-  const suppressClickRef = useRef(false)
-  const [dragOffset, setDragOffset] = useState<number | null>(null)
-  const isOpen = coord?.openCardId === cardId
-  const canSwipe = Boolean(onAction) && !disabled
-  const gestureRef = useRef<{
-    pointerId: number
-    startX: number
-    startY: number
-    startTime: number
-    startOffset: number
-    edgeZone: boolean
-    axis: "pending" | "horizontal" | "vertical"
-  } | null>(null)
-
-  const effectiveOffset = dragOffset ?? (isOpen ? -CARD_REVEAL_WIDTH_PX : 0)
-  const isDragging = dragOffset !== null
-  const revealProgress = Math.min(1, Math.abs(effectiveOffset) / CARD_REVEAL_WIDTH_PX)
-  const commitReady = Math.abs(effectiveOffset) >= CARD_COMMIT_DISTANCE_PX
-
-  const onPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    suppressClickRef.current = false
-    if (!canSwipe || !isTouchLikePointer(event)) return
-    if (hasActiveSelection(event.target) || isInteractiveSwipeExclusion(event.target)) return
-    const rect = wrapperRef.current?.getBoundingClientRect()
-    const edgeZone = Boolean(
-      rect
-      && !isOpen
-      && coord?.hasNextTab
-      && event.clientX >= rect.right - RIGHT_EDGE_TAB_ZONE_PX,
-    )
-    gestureRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      startTime: event.timeStamp || Date.now(),
-      startOffset: isOpen ? -CARD_REVEAL_WIDTH_PX : 0,
-      edgeZone,
-      axis: "pending",
-    }
-  }, [canSwipe, coord?.hasNextTab, isOpen])
-
-  const onPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    const gesture = gestureRef.current
-    if (!gesture || gesture.pointerId !== event.pointerId) return
-    const dx = event.clientX - gesture.startX
-    const dy = event.clientY - gesture.startY
-    if (gesture.axis === "pending") {
-      if (Math.hypot(dx, dy) < AXIS_LOCK_PX) return
-      if (Math.abs(dx) <= Math.abs(dy) * AXIS_RATIO) {
-        gesture.axis = "vertical"
-        gestureRef.current = null
-        return
-      }
-      if (!isOpen && dx > 0) {
-        gestureRef.current = null
-        return
-      }
-      if (gesture.edgeZone && dx < 0) {
-        gestureRef.current = null
-        return
-      }
-      gesture.axis = "horizontal"
-      suppressClickRef.current = true
-      event.currentTarget.setPointerCapture?.(event.pointerId)
-      coord?.claimCardGesture()
-      if (coord?.openCardId && coord.openCardId !== cardId) {
-        coord.setOpenCardId(null)
-      }
-    }
-    if (gesture.axis !== "horizontal") return
-    const raw = Math.min(0, gesture.startOffset + dx)
-    const clamped = Math.max(-CARD_DRAG_MAX_PX, rubberBand(raw, CARD_REVEAL_WIDTH_PX))
-    setDragOffset(clamped)
-  }, [cardId, coord, isOpen])
-
-  const finishCardSwipe = useCallback((event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) => {
-    const gesture = gestureRef.current
-    if (!gesture || gesture.pointerId !== event.pointerId) return
-    gestureRef.current = null
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-      event.currentTarget.releasePointerCapture?.(event.pointerId)
-    }
-    if (cancelled || gesture.axis !== "horizontal") {
-      setDragOffset(null)
-      return
-    }
-    const dx = event.clientX - gesture.startX
-    const finalOffset = Math.min(0, gesture.startOffset + dx)
-    const elapsed = Math.max(1, (event.timeStamp || Date.now()) - gesture.startTime)
-    const velocity = Math.abs(dx) / elapsed
-    setDragOffset(null)
-
-    if (
-      dx < 0
-      && (Math.abs(finalOffset) >= CARD_COMMIT_DISTANCE_PX
-        || (Math.abs(finalOffset) >= CARD_COMMIT_FLICK_DISTANCE_PX && velocity >= CARD_COMMIT_FLICK_VELOCITY))
-    ) {
-      coord?.setOpenCardId(null)
-      onAction?.()
-      return
-    }
-    if (Math.abs(finalOffset) >= CARD_REVEAL_THRESHOLD_PX) {
-      coord?.setOpenCardId(cardId)
-      return
-    }
-    if (isOpen) coord?.setOpenCardId(null)
-  }, [cardId, coord, isOpen, onAction])
-
-  const triggerAction = useCallback(() => {
-    coord?.setOpenCardId(null)
-    onAction?.()
-  }, [coord, onAction])
-
   return (
     <div
-      ref={wrapperRef}
-      data-slot="inbox-swipe-card"
-      data-swipe-open={isOpen ? "true" : undefined}
-      data-testid={testId}
+      ref={containerRef}
+      data-slot="inbox-swipe-tabs-host"
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
-      onPointerUp={(event) => finishCardSwipe(event, false)}
-      onPointerCancel={(event) => finishCardSwipe(event, true)}
-      className={cn("relative overflow-x-clip rounded-xl", className)}
-    >
-      {canSwipe && (isDragging || isOpen) && (
-        <div
-          aria-hidden={!isOpen}
-          className={cn(
-            "absolute inset-y-0 right-0 flex items-center justify-end rounded-xl pl-4 pr-2 transition-colors duration-150 motion-reduce:transition-none",
-            actionTone === "primary"
-              ? commitReady
-                ? "bg-primary text-primary-foreground"
-                : "bg-primary/90 text-primary-foreground"
-              : commitReady
-                ? "bg-destructive text-primary-foreground"
-                : "bg-secondary text-foreground",
-          )}
-          style={{
-            width: `${Math.max(CARD_REVEAL_WIDTH_PX, Math.abs(effectiveOffset) + 12)}px`,
-            opacity: revealProgress,
-          }}
-        >
-          <button
-            type="button"
-            tabIndex={isOpen ? 0 : -1}
-            aria-label={actionAriaLabel}
-            onClick={triggerAction}
-            className="flex min-h-11 min-w-16 flex-col items-center justify-center gap-0.5 rounded-lg px-2 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            style={{
-              transform: `scale(${0.9 + revealProgress * 0.1})`,
-            }}
-          >
-            {actionIcon}
-            <span>{actionLabel}</span>
-          </button>
-        </div>
+      onPointerUp={(event) => finishTabSwipe(event, false)}
+      onPointerCancel={(event) => finishTabSwipe(event, true)}
+      onClickCapture={onClickCapture}
+      className={cn(
+        "flex min-h-0 flex-1 flex-col touch-pan-y",
+        transitionDir === "left" && styles.tabSwipeFromRight,
+        transitionDir === "right" && styles.tabSwipeFromLeft,
+        className,
       )}
-
-      <div
-        onClickCapture={(event) => {
-          if (suppressClickRef.current) {
-            suppressClickRef.current = false
-            event.preventDefault()
-            event.stopPropagation()
-            return
-          }
-          if (!isOpen) return
-          event.preventDefault()
-          event.stopPropagation()
-          coord?.setOpenCardId(null)
-        }}
-        className={cn(
-          "relative min-w-0",
-          !isDragging && "transition-transform duration-200 ease-out motion-reduce:transition-none",
-        )}
-        style={effectiveOffset !== 0 ? { transform: `translate3d(${effectiveOffset}px, 0, 0)` } : undefined}
-      >
-        {children}
-      </div>
+      style={dragOffset !== 0 ? {
+        transform: `translate3d(${dragOffset}px, 0, 0)`,
+        transition: "none",
+      } : undefined}
+    >
+      {children}
     </div>
   )
 }

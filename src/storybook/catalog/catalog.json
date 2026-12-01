@@ -858,6 +858,7 @@
         "FixtureOwner",
         "Fixtures",
         "ReactionDetailsLauncher",
+        "ShareImageLauncher",
         "Specimen"
       ],
       "kind": "composition",
@@ -5345,18 +5346,16 @@
       "source": "src/web/src/components/community/shell/inbox-mobile-swipe.tsx",
       "application": "Web",
       "candidates": [
-        "InboxSwipeCard",
-        "InboxSwipeCoordContext",
         "InboxSwipeTabsHost"
       ],
       "kind": "composition",
       "examples": [
         {
           "story": "web-pages-public-pages--community-demo",
-          "region": "InboxPopover tab host and swipeable cards in the responsive shell"
+          "region": "InboxPopover tab host in the responsive shell"
         }
       ],
-      "reason": "Touch swipe tab switching and card left-swipe action wrappers composed directly inside InboxPopover."
+      "reason": "Touch swipe tab switching host composed directly inside InboxPopover."
     },
     {
       "source": "src/web/src/components/community/shell/inbox-unread-indicator.tsx",

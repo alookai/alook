@@ -305,8 +305,32 @@ function dataUrlByteLength(dataUrl: string): number {
   return byteLength
 }
 
+function parseCssPx(value: string): number {
+  const parsed = Number.parseFloat(value)
+  return value.endsWith("px") && Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+}
+
 function assetTarget(image: HTMLImageElement): ShareImageAssetTarget {
   const rect = image.getBoundingClientRect()
+  const deferredSource = image.hasAttribute("data-share-image-src") && !image.getAttribute("src")
+  if (imageKind(image) === "content" && deferredSource) {
+    // A deferred prepare-mode `<img>` (no `src` yet, using `data-share-image-src`)
+    // lays out as its broken-image/alt-text box when width/height metadata are omitted,
+    // which would shrink the staticized PNG to a tiny thumbnail. Derive the target from
+    // CSS max-height and the containing card width instead.
+    const style = getComputedStyle(image)
+    const maxHeight = parseCssPx(style.maxHeight)
+    const containerWidth = Math.max(
+      parseCssPx(style.maxWidth),
+      image.closest<HTMLElement>("[data-share-card-source], [data-share-card]")?.getBoundingClientRect().width ?? 0,
+    )
+    const widthCss = Math.max(rect.width, containerWidth)
+    const heightCss = Math.max(rect.height, maxHeight)
+    return {
+      width: widthCss > 0 ? Math.ceil(widthCss * SHARE_IMAGE_PIXEL_RATIO) : 0,
+      height: heightCss > 0 ? Math.ceil(heightCss * SHARE_IMAGE_PIXEL_RATIO) : 0,
+    }
+  }
   return {
     width: Math.max(0, Math.ceil(rect.width * SHARE_IMAGE_PIXEL_RATIO)),
     height: Math.max(0, Math.ceil(rect.height * SHARE_IMAGE_PIXEL_RATIO)),
