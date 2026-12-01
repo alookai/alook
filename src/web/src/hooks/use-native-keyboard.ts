@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useSyncExternalStore } from "react"
-import { isTauri } from "@alook/shared"
+import { isTauri } from "@alook/shared/mode"
 import {
   KEYBOARD_GPU_LAYER_ATTR,
   KEYBOARD_GPU_LAYER_SELECTOR,

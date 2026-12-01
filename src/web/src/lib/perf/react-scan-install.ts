@@ -1,4 +1,3 @@
-import { log } from "@/lib/logger"
 import { perfTraceEnabled } from "./perf-gate"
 import { pushPerfEvent, type PerfEventRecord, type PerfFiberRecord } from "./perf-globals"
 import type { LiteEvent, LiteFiberSummary, LiteHandle } from "react-scan/lite"
@@ -66,7 +65,10 @@ export async function installReactScan(): Promise<LiteHandle | null> {
   if (window.__ALOOK_PERF_INSTALLED__) return null
   window.__ALOOK_PERF_INSTALLED__ = true
 
-  const { instrument } = await import("react-scan/lite")
+  const [{ instrument }, { log }] = await Promise.all([
+    import("react-scan/lite"),
+    import("@/lib/logger"),
+  ])
 
   const handle = instrument({
     recordChangeDescriptions: true,

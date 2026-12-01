@@ -296,4 +296,16 @@ describe("UserBar", () => {
     expect(closed).not.toContain("fill-current")
     expect(open).not.toContain("fill-current")
   })
+
+  it("clips only horizontal overflow on the UserBar wrapper so upward GPU keyboard translation on mobile drawers is never clipped", () => {
+    const html = renderToStaticMarkup(createElement(UserBar, {
+      breakpoint: "mobile",
+      user: { id: "u1", name: "User", avatar: "U" },
+      hasUnread: false,
+    }))
+    const wrapperMatch = html.match(/<div[^>]*data-alook="user-bar"[^>]*>/)
+    expect(wrapperMatch).not.toBeNull()
+    expect(wrapperMatch![0]).toContain("overflow-x-clip")
+    expect(wrapperMatch![0]).not.toContain("overflow-hidden")
+  })
 })

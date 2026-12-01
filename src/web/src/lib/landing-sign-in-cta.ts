@@ -1,5 +1,5 @@
 import type { MouseEvent } from "react"
-import { isTauri } from "@alook/shared"
+import { isTauri } from "@alook/shared/mode"
 import { isPublicAnalyticsPath, readAnalyticsConsent } from "./analytics-consent"
 import { ANALYTICS_ORIGIN, LANDING_CTA_NAMES } from "./product-analytics-contract"
 

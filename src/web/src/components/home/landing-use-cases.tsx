@@ -1,7 +1,7 @@
 "use client"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
-import { ArrowRight } from "@/components/icons/lucide";
+import { ArrowRight } from "lucide-react";
 import { HandAccent } from "@/components/brand/hand-accent"
 import { buttonVariants } from "@/components/ui/button"
 import { StepSlide } from "@/components/ui/step-slide"
@@ -65,9 +65,16 @@ const STORIES = [
 
 export function LandingUseCases({ isLoggedIn }: { isLoggedIn: boolean }) {
   const [active, setActive] = useAtom(useCreateAtom<string>(STORIES[0].slug))
+  const [visited, setVisited] = useAtom(useCreateAtom<readonly string[]>([STORIES[0].slug]))
   const story = STORIES.find(({ slug }) => slug === active) ?? STORIES[0]
   const index = STORIES.indexOf(story)
   const { setList, overflow, handlers } = useTabTrayScroll(index)
+  const selectStory = (slug: string) => {
+    setActive(slug)
+    if (!visited.includes(slug)) {
+      setVisited((prev) => (prev.includes(slug) ? prev : [...prev, slug]))
+    }
+  }
   return (
     <section id="use-cases" tabIndex={-1} aria-labelledby="use-cases-heading" className={styles.section}>
       <div className={styles.container} data-landing-scroll-anchor>
@@ -80,19 +87,25 @@ export function LandingUseCases({ isLoggedIn }: { isLoggedIn: boolean }) {
             All use cases <ArrowRight size={16} aria-hidden="true" />
           </DocumentNavigationLink>
         </div>
-        <Tabs value={story.slug} onValueChange={(value) => setActive(String(value))}>
+        <Tabs value={story.slug} onValueChange={(value) => selectStory(String(value))}>
           <TabsList ref={setList} className={`${styles.tabs} scrollbar-none`} aria-label="Use cases" data-overflow={overflow} {...handlers}>
             {STORIES.map(({ slug, tab }) => <TabsTrigger key={slug} value={slug} id={`use-case-tab-${slug}`} aria-controls="use-case-panel">{tab}</TabsTrigger>)}
           </TabsList>
           <div id="use-case-panel" role="tabpanel" aria-labelledby={`use-case-tab-${story.slug}`} className={styles.panel}>
             <div className={styles.art} aria-hidden="true">
-              {STORIES.map(({ slug, image }) => (
-                <div key={slug} hidden={slug !== story.slug} className={styles.artScene}>
-                  <CollagePiece className={styles.sticker}>
-                    <img src={image} alt="" width={1200} height={675} decoding="async" draggable={false} className={cn(landing.collageItem, styles.image)} />
-                  </CollagePiece>
-                </div>
-              ))}
+              {STORIES.map(({ slug, image }) => {
+                const isSelected = slug === story.slug
+                const shouldRenderImage = isSelected || visited.includes(slug)
+                return (
+                  <div key={slug} hidden={!isSelected} className={styles.artScene}>
+                    {shouldRenderImage && (
+                      <CollagePiece className={styles.sticker}>
+                        <img src={image} alt="" width={1200} height={675} loading="lazy" decoding="async" draggable={false} className={cn(landing.collageItem, styles.image)} />
+                      </CollagePiece>
+                    )}
+                  </div>
+                )
+              })}
             </div>
             <StepSlide step={story.slug} order={index} className={styles.slide}>
               <div className={styles.copy}>

@@ -1,11 +1,11 @@
 "use client"
 
-import type { CSSProperties } from "react"
-import { ArrowUpRight } from "@/components/icons/lucide";
+import { useState, type CSSProperties } from "react"
+import { ArrowUpRight } from "lucide-react";
 import { HandAccent } from "@/components/brand/hand-accent"
 import { PaperSticker } from "@/components/brand/paper-sticker"
 import { MessageAuthorLine } from "@/components/community/messages/message-author-line"
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
+import { cn } from "@/lib/utils"
 import { LANDING_TESTIMONIALS, rankTestimonials, type LandingTestimonial } from "./landing-testimonials-data"
 import styles from "./landing-testimonials.module.css"
 
@@ -35,13 +35,43 @@ function stickerPlacement(name: string) {
 
 export function TestimonialSticker({ post }: { post: LandingTestimonial }) {
   const sticker = stickerPlacement(post.name)
+  const [imageFailed, setImageFailed] = useState(false)
+  const showImage = Boolean(post.avatar) && !imageFailed
   return (
     <a href={post.url} target="_blank" rel="noopener noreferrer" className={styles.message}>
       <PaperSticker tilt={sticker.tilt} tint={sticker.tint} className={styles.sticker}>
-        <Avatar size="lg" className={styles.avatar}>
-          {post.avatar && <AvatarImage src={post.avatar} alt="" loading="lazy" />}
-          <AvatarFallback className={styles.avatarFallback}>{post.name.slice(0, 2)}</AvatarFallback>
-        </Avatar>
+        <span
+          data-slot="avatar"
+          data-size="lg"
+          className={cn(
+            "group/avatar relative flex size-10 shrink-0 rounded-full select-none after:absolute after:inset-0 after:rounded-full after:border after:border-border after:mix-blend-darken dark:after:mix-blend-lighten",
+            styles.avatar,
+          )}
+        >
+          {showImage ? (
+            <img
+              data-slot="avatar-image"
+              src={post.avatar}
+              alt=""
+              width={40}
+              height={40}
+              loading="lazy"
+              decoding="async"
+              onError={() => setImageFailed(true)}
+              className="aspect-square size-full rounded-full object-cover"
+            />
+          ) : (
+            <span
+              data-slot="avatar-fallback"
+              className={cn(
+                "flex size-full items-center justify-center rounded-full bg-muted text-sm text-muted-foreground",
+                styles.avatarFallback,
+              )}
+            >
+              {post.name.slice(0, 2)}
+            </span>
+          )}
+        </span>
         <div className={styles.body}>
           <div className={styles.author}>
             <MessageAuthorLine authorName={post.name} color="currentColor" />

@@ -1,6 +1,6 @@
 import type React from "react"
 import { AvatarBadge } from "@/components/ui/avatar"
-import { ProfileAvatar } from "@/components/avatar"
+import { ProfileAvatar } from "@/components/avatar/profile-avatar"
 import type { Presence } from "@/lib/community/models/people"
 
 const STATUS_COLOR: Record<Presence, string> = {

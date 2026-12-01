@@ -12,8 +12,8 @@ const navigation = vi.hoisted(() => ({ reload: vi.fn() }))
 const route = vi.hoisted(() => ({ pathname: "/" }))
 vi.mock("next/navigation", () => ({ usePathname: () => route.pathname }))
 
-vi.mock("@alook/shared", async importOriginal => ({
-  ...await importOriginal<typeof import("@alook/shared")>(),
+vi.mock("@alook/shared/mode", async importOriginal => ({
+  ...await importOriginal<typeof import("@alook/shared/mode")>(),
   isTauri: platform.isTauri,
   isMobile: platform.isMobile,
 }))

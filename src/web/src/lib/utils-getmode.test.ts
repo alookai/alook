@@ -4,12 +4,15 @@ const mockIsTauri = vi.fn(() => false);
 const mockIsMobile = vi.fn(() => false);
 const mockResolveMode = vi.fn(() => "production" as const);
 
-vi.mock("@alook/shared", () => ({
+vi.mock("@alook/shared/mode", () => ({
   resolveMode: (...args: any[]) => mockResolveMode(...args),
   cliCommand: vi.fn(() => "npx @alook/cli"),
   daemonCommand: vi.fn(() => "npx @alook/cli daemon start"),
   isTauri: (...args: any[]) => mockIsTauri(...args),
   isMobile: (...args: any[]) => mockIsMobile(...args),
+}));
+
+vi.mock("@alook/shared/constants", () => ({
   DEV_PORTS: { web: 3000, emailWorker: 8787, wsDo: 8789, queueWorker: 8790 },
   devWsDoPort: () => 8789,
 }));

@@ -1,6 +1,6 @@
 "use client"
 
-import { isTauri } from "@alook/shared"
+import { isTauri } from "@alook/shared/mode"
 import { GOOGLE_ADS_SIGNUP_FRAME_ID, googleCommand, isPublicAnalyticsPath, readAnalyticsConsent } from "@/lib/analytics-consent"
 import { LANDING_CTA_NAMES, BLOG_NEWSLETTER_PLACEMENTS, ONBOARDING_ANALYTICS_STAGES, PRODUCT_ANALYTICS_EVENTS, ANALYTICS_ORIGIN, GOOGLE_ADS_SIGNUP_DESTINATION, pricingCtaParams, checkoutParams, type BlogNewsletterPlacement, type PricingCtaFields, type CheckoutFields } from "@/lib/product-analytics-contract"
 import { authFailureParams } from "@/lib/auth-failure"

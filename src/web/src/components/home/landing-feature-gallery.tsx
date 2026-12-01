@@ -7,13 +7,18 @@ import { StepSlide } from "@/components/ui/step-slide"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { DocumentNavigationLink } from "./document-navigation-link"
 
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react"
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react"
 import { trackLandingCtaClicked } from "@/lib/analytics"
 import { tid } from "@/lib/community/testids"
-import { MediaFallback } from "./deferred-landing-media"
 import { sceneDurationMs, type LandingScene } from "./landing-shell-motion-timeline"
 import styles from "./landing-feature-gallery.module.css"
 import mediaStyles from "./deferred-landing-media.module.css"
+
+class FeatureSceneFallback extends Component<{ children: ReactNode; fallback: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  render() { return this.state.failed ? this.props.fallback : this.props.children }
+}
 
 const FeatureScene = lazy(() => import("./landing-feature-scene"))
 const features: { id: string; tab: string; title: string; accent: string; description: string; cta: string; secondaryLink?: { href: string; label: string }; scene: LandingScene }[] = [
@@ -173,9 +178,11 @@ export function LandingFeatureGallery({ isLoggedIn }: { isLoggedIn: boolean }) {
           </div>
         </div>
         <div ref={section} className={styles.stage}>
-          {loadedFeature === current.id ? <MediaFallback key={current.id} fallback={<FeaturePoster scene={current.scene} />}><Suspense fallback={<FeaturePoster scene={current.scene} />}>
-            <SceneReady key={current.id} onReady={setMediaReady}><FeatureScene feature={current.id} /></SceneReady>
-          </Suspense></MediaFallback> : <FeaturePoster scene={current.scene} />}
+          {loadedFeature === current.id ? <FeatureSceneFallback key={current.id} fallback={<FeaturePoster scene={current.scene} />}>
+            <Suspense fallback={<FeaturePoster scene={current.scene} />}>
+              <SceneReady key={current.id} onReady={setMediaReady}><FeatureScene feature={current.id} /></SceneReady>
+            </Suspense>
+          </FeatureSceneFallback> : <FeaturePoster scene={current.scene} />}
         </div>
       </div>
       </StepSlide>

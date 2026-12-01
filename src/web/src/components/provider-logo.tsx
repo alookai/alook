@@ -1,5 +1,5 @@
 import type { ComponentPropsWithoutRef } from "react";
-import { Monitor } from "@/components/icons/lucide";
+import { Monitor } from "lucide-react";
 
 type LogoProps = { className: string; monochrome: boolean };
 

@@ -2,26 +2,17 @@
 import { beginSessionSignOut } from "./session-transport"
 import { authClient, currentSessionViewer } from "./auth-session"
 export { authClient, signIn, signUp, useSession, currentSessionViewer } from "./auth-session"
-import { PUSH_INSTALLATION_ID_HEADER } from "@/lib/community/notification-device-schema"
-import { clearDesktopSystemNotificationsForViewer } from "@/lib/community/desktop-system-notification"
-import {
-  clearMobileSystemNotificationsForViewer,
-  readPendingMobileSystemNotificationUnregistration,
-  resumeMobileSystemNotificationRegistration,
-  suspendMobileSystemNotificationRegistration,
-  unregisterCurrentMobileSystemNotification,
-} from "@/lib/community/mobile-system-notification"
 
 type SignOutHeaders = NonNullable<Parameters<typeof authClient.signOut>[1]>["headers"]
 
-function mergeSignOutHeaders(existing: SignOutHeaders, installationId: string): SignOutHeaders {
-  if (!existing) return { [PUSH_INSTALLATION_ID_HEADER]: installationId }
+function mergeSignOutHeaders(existing: SignOutHeaders, headerName: string, installationId: string): SignOutHeaders {
+  if (!existing) return { [headerName]: installationId }
   if (existing instanceof Headers) {
     const headers = new Headers(existing)
-    headers.set(PUSH_INSTALLATION_ID_HEADER, installationId)
+    headers.set(headerName, installationId)
     return headers
   }
-  return { ...existing, [PUSH_INSTALLATION_ID_HEADER]: installationId }
+  return { ...existing, [headerName]: installationId }
 }
 
 async function signOutOriginal(assertOriginal: () => void, args: Parameters<typeof authClient.signOut>) {
@@ -31,20 +22,25 @@ async function signOutOriginal(assertOriginal: () => void, args: Parameters<type
   let accountId: string | undefined
   try { accountId = currentSessionViewer() ?? undefined } catch { accountId = undefined }
   const lease = beginSessionSignOut(assertActive)
-  suspendMobileSystemNotificationRegistration()
+  const [desktopNotifications, mobileNotifications, deviceSchema] = await Promise.all([
+    import("@/lib/community/desktop-system-notification"),
+    import("@/lib/community/mobile-system-notification"),
+    import("@/lib/community/notification-device-schema"),
+  ])
+  mobileNotifications.suspendMobileSystemNotificationRegistration()
   try {
     await lease.drain(options?.signal ?? undefined)
-    const installationId = await unregisterCurrentMobileSystemNotification(lease.fetch, {
+    const installationId = await mobileNotifications.unregisterCurrentMobileSystemNotification(lease.fetch, {
       signal: options?.signal ?? undefined,
       assertActive,
       accountId,
     }).catch(() => {
       assertActive()
-      return readPendingMobileSystemNotificationUnregistration()?.installationId
+      return mobileNotifications.readPendingMobileSystemNotificationUnregistration()?.installationId
     })
     assertActive()
     const headers = installationId
-      ? mergeSignOutHeaders(options?.headers, installationId)
+      ? mergeSignOutHeaders(options?.headers, deviceSchema.PUSH_INSTALLATION_ID_HEADER, installationId)
       : options?.headers
     const result = await authClient.signOut({
       ...args[0],
@@ -54,17 +50,17 @@ async function signOutOriginal(assertOriginal: () => void, args: Parameters<type
         customFetchImpl: lease.fetch,
       },
     })
-    if ("error" in result && result.error) { assertActive(); resumeMobileSystemNotificationRegistration() }
+    if ("error" in result && result.error) { assertActive(); mobileNotifications.resumeMobileSystemNotificationRegistration() }
     else {
       assertActive()
       if (accountId) {
-        void clearDesktopSystemNotificationsForViewer(accountId).catch(() => undefined)
-        void clearMobileSystemNotificationsForViewer(accountId).catch(() => undefined)
+        void desktopNotifications.clearDesktopSystemNotificationsForViewer(accountId).catch(() => undefined)
+        void mobileNotifications.clearMobileSystemNotificationsForViewer(accountId).catch(() => undefined)
       }
     }
     return result
   } catch (error) {
-    try { assertActive(); resumeMobileSystemNotificationRegistration() } catch {}
+    try { assertActive(); mobileNotifications.resumeMobileSystemNotificationRegistration() } catch {}
     throw error
   } finally { lease.release() }
 }

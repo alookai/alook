@@ -5275,16 +5275,6 @@
     ],
     "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
   },
-  "src/web/src/components/icons/animateicons/octagon-x.tsx": {
-    "kind": "direct",
-    "examples": [
-      {
-        "story": "web-foundations-icons--all-identities",
-        "region": "octagon-x row; current 16px and 24px icons"
-      }
-    ],
-    "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
-  },
   "src/web/src/components/icons/animateicons/palette.tsx": {
     "kind": "direct",
     "examples": [

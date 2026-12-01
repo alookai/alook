@@ -2,7 +2,7 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { GoogleTagManager } from "@next/third-parties/google"
-import { isMobile, isTauri } from "@alook/shared"
+import { isMobile, isTauri } from "@alook/shared/mode"
 import { usePathname } from "next/navigation"
 import { useCallback, useEffect, useRef } from "react"
 import {
@@ -21,7 +21,7 @@ import {
 } from "@/lib/analytics-consent"
 import { Button } from "@/components/ui/button"
 import technostalgia from "@/components/brand/technostalgia.module.css"
-import { GeneratedAvatar } from "@/components/avatar"
+import { GeneratedAvatar } from "@/components/avatar/generated-avatar"
 import styles from "./analytics-consent.module.css"
 import { tid } from "@/lib/community/testids"
 

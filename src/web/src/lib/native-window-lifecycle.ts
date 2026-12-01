@@ -1,4 +1,4 @@
-import { isMobile, tauriInvoke } from "@alook/shared"
+import { isMobile, tauriInvoke } from "@alook/shared/mode"
 
 type LifecycleEvent = "resumed" | "suspended"
 type LifecycleHandlers = { resumed: () => void; suspended: () => void }

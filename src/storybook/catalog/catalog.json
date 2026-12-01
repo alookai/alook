@@ -10,7 +10,7 @@
     "server-output": 11,
     "composition": 383,
     "environment": 14,
-    "direct": 173,
+    "direct": 172,
     "nonvisual": 33
   },
   "entries": [
@@ -6427,6 +6427,7 @@
       "candidates": [
         "FeaturePoster",
         "FeatureScene",
+        "FeatureSceneFallback",
         "LandingFeatureGallery",
         "SceneReady"
       ],
@@ -8030,21 +8031,6 @@
         {
           "story": "web-foundations-icons--all-identities",
           "region": "network row; current 16px and 24px icons"
-        }
-      ],
-      "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/icons/animateicons/octagon-x.tsx",
-      "application": "Web",
-      "candidates": [
-        "OctagonXIcon"
-      ],
-      "kind": "direct",
-      "examples": [
-        {
-          "story": "web-foundations-icons--all-identities",
-          "region": "octagon-x row; current 16px and 24px icons"
         }
       ],
       "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."

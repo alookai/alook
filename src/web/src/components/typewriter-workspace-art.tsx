@@ -1,4 +1,5 @@
 import { useEffect, useId } from "react";
+import { preload } from "react-dom";
 
 const workspaceImages = {
   light: "/landing/typewriter-workspace.webp",
@@ -8,6 +9,7 @@ const frame = { x: 10, y: 12, width: 380, height: 201 };
 
 export function TypewriterWorkspaceArt({ onSettled }: { onSettled?: () => void }) {
   const clipId = useId();
+  preload(workspaceImages.light, { as: "image", fetchPriority: "high" });
 
   useEffect(() => {
     if (!onSettled) return;
