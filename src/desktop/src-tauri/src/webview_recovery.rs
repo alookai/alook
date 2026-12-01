@@ -1,7 +1,10 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use sha2::{Digest, Sha256};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+#[cfg(any(not(target_os = "android"), test))]
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
+#[cfg(any(not(target_os = "android"), test))]
 use std::time::{Duration, Instant};
 use tauri::http::{Request, Response, StatusCode};
 use tauri::Manager;
@@ -32,10 +35,13 @@ const FRAME_READY_PATH: &str = "/frame-ready";
 const FRAME_READY_SCRIPT: &str = r#"(()=>{let sent=false;const ready=()=>{if(sent)return;sent=true;requestAnimationFrame(()=>requestAnimationFrame(()=>{const image=new Image();image.onerror=()=>{if(location.pathname==='/bootstrap')location.replace(new URL('/network-error#reason=initialization',location.href))};image.src=new URL('/frame-ready',location.href).href}))};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ready,{once:true});else ready()})()"#;
 const RECOVERY_PATH: &str = "/network-error";
 const PRODUCTION_TARGET: &str = "https://alook.ai/c";
+#[cfg(any(not(target_os = "android"), test))]
 const DEVELOPMENT_TARGET: &str = "http://localhost:3000/c";
 const SPLASH_BACKGROUND_LIGHT: &str = "#faf6ee";
 const SPLASH_BACKGROUND_DARK: &str = "#000";
+#[cfg(any(not(target_os = "android"), test))]
 const CRASH_LOOP_WINDOW: Duration = Duration::from_secs(30);
+#[cfg(any(not(target_os = "android"), test))]
 static RECOVERY_ATTEMPT: AtomicU64 = AtomicU64::new(0);
 static STARTUP: StartupRendezvous =
     StartupRendezvous::new(!cfg!(any(windows, target_os = "ios")));
@@ -51,7 +57,9 @@ enum CrashRecoveryAction {
 #[derive(Default)]
 struct CrashRecoveryState {
     last_allowed_url: Option<Url>,
+    #[cfg(any(not(target_os = "android"), test))]
     consecutive_crashes: u32,
+    #[cfg(any(not(target_os = "android"), test))]
     last_crash_at: Option<Instant>,
 }
 
