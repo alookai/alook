@@ -4465,6 +4465,16 @@
     ],
     "reason": "The authored story mounts the original visual component inside TriggerFlowDemo."
   },
+  "src/web/blog/src/components/blog/blog-code-block.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "blog-components--code-block",
+        "region": "Flat MDX code block container with pinned copy button inside blog prose"
+      }
+    ],
+    "reason": "The authored story mounts the original BlogCodeBlock component directly."
+  },
   "src/web/blog/src/components/guides/alook-diagram.tsx": {
     "kind": "direct",
     "examples": [

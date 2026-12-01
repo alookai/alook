@@ -10,7 +10,7 @@
     "server-output": 11,
     "composition": 384,
     "environment": 14,
-    "direct": 172,
+    "direct": 173,
     "nonvisual": 33
   },
   "entries": [
@@ -280,6 +280,21 @@
         }
       ],
       "reason": "The story mounts the zoom component with an image; runtime interaction and focus still require browser checks."
+    },
+    {
+      "source": "src/web/blog/src/components/blog/blog-code-block.tsx",
+      "application": "Blog",
+      "candidates": [
+        "BlogCodeBlock"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "blog-components--code-block",
+          "region": "Flat MDX code block container with pinned copy button inside blog prose"
+        }
+      ],
+      "reason": "The authored story mounts the original BlogCodeBlock component directly."
     },
     {
       "source": "src/web/blog/src/components/blog/blog-cta-link.tsx",
@@ -9750,6 +9765,12 @@
       "id": "blog-components--diagram",
       "title": "Blog/Components",
       "name": "Diagram",
+      "source": "src/storybook/stories/blog/components.stories.tsx"
+    },
+    {
+      "id": "blog-components--code-block",
+      "title": "Blog/Components",
+      "name": "Code Block",
       "source": "src/storybook/stories/blog/components.stories.tsx"
     },
     {

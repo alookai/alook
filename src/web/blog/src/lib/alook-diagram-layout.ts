@@ -21,9 +21,12 @@ type ComputedDiagramEdge = {
   label?: { text: string; x: number; y: number; width: number };
 };
 
+export const ALOOK_DIAGRAM_DESIGN_WIDTH = 670;
+
 type ComputedDiagramLayout = {
   width: number;
   height: number;
+  scale: number;
   edges: ComputedDiagramEdge[];
 };
 
@@ -31,18 +34,22 @@ function anchorOf(
   rect: DOMRect,
   origin: DOMRect,
   side: "left" | "right" | "top" | "bottom",
+  scaleX: number,
+  scaleY: number,
 ) {
-  const left = rect.left - origin.left;
-  const top = rect.top - origin.top;
+  const left = (rect.left - origin.left) / scaleX;
+  const top = (rect.top - origin.top) / scaleY;
+  const width = rect.width / scaleX;
+  const height = rect.height / scaleY;
   switch (side) {
     case "left":
-      return { x: left, y: top + rect.height / 2 };
+      return { x: left, y: top + height / 2 };
     case "right":
-      return { x: left + rect.width, y: top + rect.height / 2 };
+      return { x: left + width, y: top + height / 2 };
     case "top":
-      return { x: left + rect.width / 2, y: top };
+      return { x: left + width / 2, y: top };
     case "bottom":
-      return { x: left + rect.width / 2, y: top + rect.height };
+      return { x: left + width / 2, y: top + height };
   }
 }
 
@@ -73,15 +80,36 @@ function roundedOrthogonalPath(points: readonly { x: number; y: number }[], radi
 }
 
 export function useAlookDiagramLayout(
+  viewportRef: RefObject<HTMLDivElement | null>,
   stageRef: RefObject<HTMLDivElement | null>,
   columns: readonly unknown[],
   edges: readonly AlookDiagramEdgeSpec[],
 ): ComputedDiagramLayout {
-  const [computed, setComputed] = useState<ComputedDiagramLayout>({
+  const [viewportWidth, setViewportWidth] = useState(0);
+  const [computed, setComputed] = useState<Omit<ComputedDiagramLayout, "scale">>({
     width: 0,
     height: 0,
     edges: [],
   });
+
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const update = () => {
+      const next = viewport.clientWidth;
+      if (next > 0) setViewportWidth(next);
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(update);
+    ro.observe(viewport);
+    return () => ro.disconnect();
+  }, [viewportRef]);
+
+  const scale =
+    viewportWidth > 0 && viewportWidth < ALOOK_DIAGRAM_DESIGN_WIDTH
+      ? viewportWidth / ALOOK_DIAGRAM_DESIGN_WIDTH
+      : 1;
 
   useLayoutEffect(() => {
     const stage = stageRef.current;
@@ -90,6 +118,11 @@ export function useAlookDiagramLayout(
     const measure = () => {
       const origin = stage.getBoundingClientRect();
       if (origin.width <= 0 || origin.height <= 0) return;
+
+      const width = stage.offsetWidth > 0 ? stage.offsetWidth : origin.width;
+      const height = stage.offsetHeight > 0 ? stage.offsetHeight : origin.height;
+      const scaleX = width > 0 ? origin.width / width : 1;
+      const scaleY = height > 0 ? origin.height / height : 1;
 
       const rects = new Map<string, DOMRect>();
       stage.querySelectorAll<HTMLElement>("[data-diagram-node]").forEach((el) => {
@@ -108,8 +141,8 @@ export function useAlookDiagramLayout(
 
         const fromSide = edge.fromSide ?? "right";
         const toSide = edge.toSide ?? "left";
-        const a = anchorOf(fromRect, origin, fromSide);
-        const b = anchorOf(toRect, origin, toSide);
+        const a = anchorOf(fromRect, origin, fromSide, scaleX, scaleY);
+        const b = anchorOf(toRect, origin, toSide, scaleX, scaleY);
         const isShortVertical =
           fromSide === "bottom" && toSide === "top" && b.y - a.y < 32;
         const edgePad = isShortVertical ? 3 : pad;
@@ -199,8 +232,8 @@ export function useAlookDiagramLayout(
       }
 
       setComputed({
-        width: origin.width,
-        height: origin.height,
+        width,
+        height,
         edges: nextEdges,
       });
     };
@@ -210,7 +243,7 @@ export function useAlookDiagramLayout(
     const ro = new ResizeObserver(measure);
     ro.observe(stage);
     return () => ro.disconnect();
-  }, [stageRef, columns, edges]);
+  }, [stageRef, columns, edges, scale]);
 
-  return computed;
+  return { ...computed, scale };
 }

@@ -44,4 +44,38 @@ describe("AlookDiagram", () => {
     expect(screen.getByText("Plan & Delete First")).toBeTruthy();
     expect(screen.getByText("Every PR clears five checks.")).toBeTruthy();
   });
+
+  it("scales proportionally on narrow mobile viewports instead of hiding SVG arrows", () => {
+    const originalClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get: () => 335,
+    });
+    try {
+      render(
+        <AlookDiagram
+          ariaLabel="Mobile scaling test"
+          columns={[
+            { id: "a", items: [{ id: "n1", label: "Left" }] },
+            { id: "b", items: [{ id: "n2", label: "Right" }] },
+          ]}
+          edges={[{ from: "n1", to: "n2", tone: "primary" }]}
+        />,
+      );
+
+      const figure = screen.getByTestId("alook-diagram");
+      const viewport = figure.querySelector<HTMLElement>("[data-diagram-scale]");
+      expect(viewport?.dataset.diagramScale).toBe("0.500");
+      const stage = viewport?.firstElementChild as HTMLElement | null;
+      expect(stage?.style.width).toBe("670px");
+      expect(stage?.style.transform).toBe("scale(0.5)");
+      expect(figure.querySelector("svg")).not.toBeNull();
+    } finally {
+      if (originalClientWidth) {
+        Object.defineProperty(HTMLElement.prototype, "clientWidth", originalClientWidth);
+      } else {
+        delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+      }
+    }
+  });
 });

@@ -7,6 +7,7 @@ import { Card } from "@/components/ui/card";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
 import {
+  ALOOK_DIAGRAM_DESIGN_WIDTH,
   useAlookDiagramLayout,
   type AlookDiagramEdgeSpec,
 } from "../../lib/alook-diagram-layout";
@@ -82,8 +83,10 @@ export function AlookDiagram({
   className,
 }: AlookDiagramProps) {
   const uid = useId().replace(/:/g, "");
+  const viewportRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  const computed = useAlookDiagramLayout(stageRef, columns, edges);
+  const computed = useAlookDiagramLayout(viewportRef, stageRef, columns, edges);
+  const { scale } = computed;
 
   const templateColumns = columns
     .map((col) => col.width ?? "minmax(0, 1fr)")
@@ -101,10 +104,29 @@ export function AlookDiagram({
         className={cn(tn.theme, s.frame)}
       >
         <div
-          ref={stageRef}
-          className={s.stage}
-          style={bottomClearance > 0 ? { paddingBottom: bottomClearance } : undefined}
+          ref={viewportRef}
+          className={s.viewport}
+          data-diagram-scale={scale < 1 ? scale.toFixed(3) : "1"}
+          style={
+            scale < 1 && computed.height > 0
+              ? { height: Math.ceil(computed.height * scale) }
+              : undefined
+          }
         >
+          <div
+            ref={stageRef}
+            className={s.stage}
+            style={{
+              ...(bottomClearance > 0 ? { paddingBottom: bottomClearance } : undefined),
+              ...(scale < 1
+                ? {
+                    width: ALOOK_DIAGRAM_DESIGN_WIDTH,
+                    transform: `scale(${scale})`,
+                    transformOrigin: "top left",
+                  }
+                : undefined),
+            }}
+          >
           <svg
             aria-hidden="true"
             className={s.svgLayer}
@@ -236,6 +258,7 @@ export function AlookDiagram({
               );
             })}
           </div>
+        </div>
         </div>
       </div>
       {footer ? <figcaption className={s.footer}>{footer}</figcaption> : null}
