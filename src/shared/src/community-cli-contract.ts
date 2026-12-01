@@ -329,6 +329,7 @@ export interface Message {
  */
 export interface Cursor {
   channel: ChannelRef;
+  channelId?: string;
   seq: Seq;
 }
 
@@ -379,6 +380,8 @@ export interface InboxPullResponse {
   hasMore: boolean;
   /** Number of the caller's currently visible marked messages. */
   markedCount: number;
+  /** Optional per-channel high-water cursors with opaque channelId for fast ack. */
+  ackCursors?: Array<{ channel: ChannelRef; channelId: string; seq: Seq }>;
 }
 
 export interface AckRequest {

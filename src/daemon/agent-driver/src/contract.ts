@@ -286,6 +286,10 @@ export type DeliveryReceipt =
       readonly commandId: string;
     }
   | {
+      readonly status: "skipped";
+      readonly commandId: string;
+    }
+  | {
       readonly status: "rejected";
       readonly reason:
         | "closed"
@@ -758,6 +762,13 @@ export interface PreparedExecutionResource {
 
 export interface AgentDriverHost {
   prepareExecution(input: PrepareExecutionInput): Promise<PrepareExecutionResult>;
+  /**
+   * Optional just-in-time hook invoked right before a dequeued batch of
+   * messages is joined and written to the runtime lane (prompt start,
+   * safe-boundary flush, or steer flush). May transform, coalesce, or drop
+   * stale placeholder messages while preserving other items in the batch.
+   */
+  prepareDeliveryBatch?(messages: readonly AgentMessage[]): Promise<readonly AgentMessage[]>;
   onRawOutput(event: RawOutputEvent): void;
   now(): number;
   createId(): string;

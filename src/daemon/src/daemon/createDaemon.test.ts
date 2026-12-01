@@ -1,6 +1,7 @@
 import * as builtinDriverHost from "@alook/agent-driver/host";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { EventEmitter } from "events";
+import * as http from "node:http";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -4253,6 +4254,629 @@ describe("WeChat IM cold-start registration parity with Alook agent:wake", () =>
         expect(ack).toBeDefined();
         expect(ack.status).toBe("ok");
       }, { timeout: 3000 });
+    } finally {
+      await daemon.stop();
+    }
+  });
+});
+
+describe("Track 2B JIT pre-delivery inbox pull & background ack", () => {
+  it("inlines unread messages on cold wake, acks with channelId in background after acceptance, and holds proxy send until ack finishes", async () => {
+    const sockets: FakeSocket[] = [];
+    const sessions: DaemonFakeSession[] = [];
+    const receivedInputs: string[] = [];
+    const ackPayloads: Array<{ cursors: Array<{ channel: string; channelId?: string; seq: number }> }> = [];
+    const order: string[] = [];
+    let releaseAck!: () => void;
+    const ackGate = new Promise<void>((resolve) => { releaseAck = resolve; });
+
+    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-jit-pull-"));
+    startupSweepDirs.push(workingDirectoryBase);
+    mkdirSync(join(workingDirectoryBase, "bot_jit"), { recursive: true });
+
+    const upstream = http.createServer((req, res) => {
+      if (req.url === "/api/community/channels/resolve/messages" && req.method === "POST") {
+        order.push("upstream_send");
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ seq: "#11", channel: "/demo#1234/general" }));
+        return;
+      }
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "not found" }));
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
+    const upstreamPort = (upstream.address() as { port: number }).port;
+    const serverUrl = `http://127.0.0.1:${upstreamPort}`;
+    const realFetch = globalThis.fetch;
+
+    let capturedVoucher = "";
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("http://127.0.0.1:") && !url.startsWith(serverUrl)) {
+        return realFetch(input, init);
+      }
+      if (url.includes("/daemon/bots")) {
+        return Response.json({
+          bots: [{ id: "bot_jit", name: "JitBot", discriminator: "1234", runtime: "codex" }],
+        });
+      }
+      if (url.includes("/enroll-agent")) {
+        return Response.json({ runnerKey: "runner_jit" });
+      }
+      if (url.includes("/api/community/users/me/inbox/pull")) {
+        order.push("jit_pull");
+        return Response.json({
+          messages: [
+            {
+              seq: "#10",
+              channel: "/demo#1234/general",
+              sender: "@gus#1813",
+              content: { text: "ping jit" },
+              time: "2026-12-01T10:00:00Z",
+            },
+          ],
+          hasMore: false,
+          markedCount: 0,
+          ackCursors: [{ channel: "/demo#1234/general", channelId: "ch_gen_1", seq: 10 }],
+        });
+      }
+      if (url.includes("/api/community/users/me/inbox/ack")) {
+        order.push("bg_ack_start");
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as {
+          cursors: Array<{ channel: string; channelId?: string; seq: number }>;
+        };
+        ackPayloads.push(parsed);
+        await ackGate;
+        order.push("bg_ack_done");
+        return Response.json({
+          ok: true,
+          applied: parsed.cursors.map((c) => ({ channel: c.channel, seq: c.seq })),
+          failed: [],
+        });
+      }
+      if (url.includes("/daemon/im-triggers")) {
+        return Response.json({ triggers: [] });
+      }
+      return Response.json({ attempted: 0 });
+    }));
+
+    const daemon = await createDaemon({
+      machineKey: "cmk_jit",
+      serverUrl,
+      serverWsUrl: "ws://x",
+      webSocketFactory: factory(sockets) as never,
+      runtimeReport: [{ id: "codex" }],
+      driverFor: () => fullFakeDriver("codex"),
+      sessionFactory: ({ ctx }) => {
+        if (ctx.credentialProxy) {
+          capturedVoucher = ctx.credentialProxy.broker.mint(
+            ctx.agentId,
+            "launch_jit_1",
+            ctx.credentialProxy.capabilities,
+            ctx.credentialProxy.runnerKey,
+          ).voucher;
+        }
+        const session = daemonFakeSession({
+          onStart: (input) => { receivedInputs.push(input.text); },
+          onSend: (input) => { receivedInputs.push(input.text); },
+        });
+        sessions.push(session);
+        return session;
+      },
+      providerQuotaReader: async () => null,
+      capabilities: ["send", "read"],
+      workingDirectoryBase,
+    });
+
+    try {
+      sockets[0]!.emit("open");
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_jit",
+        config: {
+          version: 1,
+          runtime: "codex",
+          model: { kind: "default" },
+          mode: { kind: "default" },
+        },
+        launchId: "launch_jit_1",
+        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 10 },
+      }));
+
+      await vi.waitFor(() => {
+        expect(receivedInputs).toHaveLength(1);
+        expect(order).toContain("bg_ack_start");
+      }, { timeout: 3000 });
+
+      expect(receivedInputs[0]).toContain("ping jit");
+      expect(receivedInputs[0]).not.toContain("Use `alook inbox pull`");
+      expect(ackPayloads).toEqual([
+        { cursors: [{ channel: "/demo#1234/general", channelId: "ch_gen_1", seq: 10 }] },
+      ]);
+
+      // Fire a CLI message send through credentialProxy while background ack is still in flight.
+      const sendPromise = realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ channel: "/demo#1234/general", content: { text: "pong jit" } }),
+      });
+
+      await new Promise((r) => setTimeout(r, 40));
+      expect(order).not.toContain("upstream_send");
+
+      releaseAck();
+      const sendRes = await sendPromise;
+      expect(sendRes.status).toBe(200);
+      expect(order).toEqual(["jit_pull", "bg_ack_start", "bg_ack_done", "upstream_send"]);
+    } finally {
+      await daemon.stop();
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    }
+  });
+
+  it("skips empty JIT pull without forging modelSeenSeq and falls back cleanly on pull error", async () => {
+    const sockets: FakeSocket[] = [];
+    const receivedInputs: string[] = [];
+    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-jit-edge-"));
+    startupSweepDirs.push(workingDirectoryBase);
+    mkdirSync(join(workingDirectoryBase, "bot_edge"), { recursive: true });
+
+    let pullCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("/daemon/bots")) {
+        return Response.json({
+          bots: [{ id: "bot_edge", name: "EdgeBot", discriminator: "1234", runtime: "codex" }],
+        });
+      }
+      if (url.includes("/enroll-agent")) {
+        return Response.json({ runnerKey: "runner_edge" });
+      }
+      if (url.includes("/api/community/users/me/inbox/pull")) {
+        pullCalls += 1;
+        if (pullCalls === 1) {
+          return Response.json({ messages: [], hasMore: false, markedCount: 2 });
+        }
+        return new Response("upstream error", { status: 503 });
+      }
+      if (url.includes("/daemon/im-triggers")) {
+        return Response.json({ triggers: [] });
+      }
+      return Response.json({ attempted: 0 });
+    }));
+
+    const daemon = await createDaemon({
+      machineKey: "cmk_edge",
+      serverUrl: "http://server.invalid",
+      serverWsUrl: "ws://x",
+      webSocketFactory: factory(sockets) as never,
+      runtimeReport: [{ id: "codex" }],
+      driverFor: () => fullFakeDriver("codex"),
+      sessionFactory: () => daemonFakeSession({
+        onStart: (input) => { receivedInputs.push(input.text); },
+        onSend: (input) => { receivedInputs.push(input.text); },
+      }),
+      providerQuotaReader: async () => null,
+      capabilities: ["send", "read"],
+      workingDirectoryBase,
+    });
+
+    try {
+      sockets[0]!.emit("open");
+      // Wake 1: pull returns empty (even with markedCount=2) -> must skip without delivering or forging modelSeenSeq.
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_edge",
+        config: {
+          version: 1,
+          runtime: "codex",
+          model: { kind: "default" },
+          mode: { kind: "default" },
+        },
+        launchId: "launch_empty_1",
+        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 20 },
+      }));
+
+      await vi.waitFor(() => expect(pullCalls).toBe(1), { timeout: 3000 });
+      await new Promise((r) => setTimeout(r, 80));
+      expect(receivedInputs).toHaveLength(0);
+
+      // Wake 2 for SAME seq #20: must be admitted (because seq #20 was NOT forged as modelSeen),
+      // and 503 pull error must fall back cleanly to classic wake notice with `alook inbox pull`.
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_edge",
+        config: {
+          version: 1,
+          runtime: "codex",
+          model: { kind: "default" },
+          mode: { kind: "default" },
+        },
+        launchId: "launch_fallback_2",
+        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 20 },
+      }));
+
+      await vi.waitFor(() => expect(receivedInputs).toHaveLength(1), { timeout: 3000 });
+      expect(pullCalls).toBe(2);
+      expect(receivedInputs[0]).toContain("You have unread messages.");
+      expect(receivedInputs[0]).toContain("Use `alook inbox pull` to read your messages.");
+    } finally {
+      await daemon.stop();
+    }
+  });
+
+  it("defers JIT pull to dequeue for multi-batch queued wakes + private inbox (external IM & webhook), cancels covered wakes on ack, and keeps mid-pull arrivals", async () => {
+    const sockets: FakeSocket[] = [];
+    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-jit-queue-merge-"));
+    startupSweepDirs.push(workingDirectoryBase);
+    mkdirSync(join(workingDirectoryBase, "bot_q"), { recursive: true });
+
+    const serverMessages: Array<{
+      seq: string;
+      seqNum: number;
+      channel: string;
+      sender: string;
+      content: { text: string };
+      time: string;
+    }> = [];
+    let readCursor = 0;
+    let pullCalls = 0;
+    let midPullInjected = false;
+    const deliveredPrompts: string[] = [];
+
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/daemon/bots")) {
+        return Response.json({
+          bots: [{ id: "bot_q", name: "QueueBot", discriminator: "1234", runtime: "codex" }],
+        });
+      }
+      if (url.includes("/enroll-agent")) {
+        return Response.json({ runnerKey: "runner_q" });
+      }
+      if (url.includes("/api/community/users/me/inbox/pull")) {
+        pullCalls += 1;
+        const unread = serverMessages.filter((m) => m.seqNum > readCursor);
+        const maxSeq = unread.reduce((acc, m) => Math.max(acc, m.seqNum), 0);
+        // On pull #1 (which reads #10 and #11), simulate #12 arriving WHILE pull #1 is in flight!
+        if (pullCalls === 1 && !midPullInjected) {
+          midPullInjected = true;
+          serverMessages.push({
+            seq: "#12",
+            seqNum: 12,
+            channel: "/demo#1234/general",
+            sender: "@gus#1813",
+            content: { text: "arrived during pull 1" },
+            time: "2026-12-01T11:30:05.000Z",
+          });
+          sockets[0]!.emit("message", JSON.stringify({
+            type: "agent:wake",
+            agentId: "bot_q",
+            config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+            launchId: "launch_q_12",
+            unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 12 },
+          }));
+        }
+        return Response.json({
+          messages: unread.map(({ seq, channel, sender, content, time }) => ({ seq, channel, sender, content, time })),
+          hasMore: false,
+          markedCount: 1,
+          ...(maxSeq > 0 ? { ackCursors: [{ channel: "/demo#1234/general", channelId: "ch_q_1", seq: maxSeq }] } : {}),
+        });
+      }
+      if (url.includes("/api/community/users/me/inbox/ack")) {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { cursors: Array<{ channel: string; seq: number }> };
+        for (const c of parsed.cursors) {
+          if (c.seq > readCursor) readCursor = c.seq;
+        }
+        return Response.json({
+          ok: true,
+          applied: parsed.cursors.map((c) => ({ channel: c.channel, seq: c.seq })),
+          failed: [],
+        });
+      }
+      if (url.includes("/daemon/im-triggers")) {
+        return Response.json({ triggers: [] });
+      }
+      return Response.json({ attempted: 0 });
+    }));
+
+    // Build a controllable queued session that exercises `prepareDeliveryBatch` at dequeue time
+    // (mirroring LogicalSession's `next_turn_queue` / `safe_boundary_queue` contract).
+    let activeTurn = false;
+    let queuedMessages: Array<{ id: string; kind: "user"; text: string }> = [];
+    let batchPreparer: ((msgs: readonly { id: string; kind: "user"; text: string }[]) => Promise<readonly { id: string; kind: "user"; text: string }[]>) | undefined;
+    let emitEvent!: (evt: Record<string, unknown>) => void;
+    let flushQueued!: () => Promise<void>;
+
+    const daemon = await createDaemon({
+      machineKey: "cmk_q",
+      serverUrl: "http://server.invalid",
+      serverWsUrl: "ws://x",
+      webSocketFactory: factory(sockets) as never,
+      runtimeReport: [{ id: "codex" }],
+      driverFor: () => fullFakeDriver("codex"),
+      sessionSupportsBatchPreparation: true,
+      sessionFactory: ({ prepareDeliveryBatch }) => {
+        batchPreparer = prepareDeliveryBatch as typeof batchPreparer;
+        const base = daemonFakeSession();
+        let turnSeq = 0;
+        let established = false;
+        emitEvent = (evt) => { void base.fire("agent_event", evt); };
+        const deliverBatch = async (raw: Array<{ id: string; kind: "user"; text: string }>) => {
+          const resolved = batchPreparer ? [...await batchPreparer(raw)] : raw;
+          if (resolved.length === 0) return { status: "skipped" as const, commandId: raw.at(-1)!.id };
+          activeTurn = true;
+          const turnId = `turn_${++turnSeq}`;
+          deliveredPrompts.push(resolved.map((m) => m.text).join("\n\n"));
+          if (!established) {
+            established = true;
+            await base.fire("runtime_event", { kind: "session_init", sessionId: "test-session" });
+          }
+          for (const m of resolved) {
+            await base.fire("agent_event", { type: "command_accepted", commandId: m.id, turnId, delivery: "prompt" });
+          }
+          await base.fire("agent_event", { type: "turn_started", turnId, commandIds: resolved.map((m) => m.id) });
+          return { status: "accepted" as const, delivery: "prompt" as const, commandId: resolved.at(-1)!.id, turnId };
+        };
+        flushQueued = async () => {
+          activeTurn = false;
+          if (queuedMessages.length === 0) return;
+          const batch = queuedMessages;
+          queuedMessages = [];
+          await deliverBatch(batch);
+        };
+        base.start = (msg) => deliverBatch([msg as { id: string; kind: "user"; text: string }]);
+        base.send = async (msg) => {
+          if (activeTurn) {
+            queuedMessages.push(msg as { id: string; kind: "user"; text: string });
+            await base.fire("agent_event", { type: "command_queued", commandId: msg.id, reason: "runtime_busy" });
+            return { status: "queued" as const, reason: "runtime_busy" as const, commandId: msg.id };
+          }
+          return deliverBatch([msg as { id: string; kind: "user"; text: string }]);
+        };
+        return base;
+      },
+      providerQuotaReader: async () => null,
+      capabilities: ["send", "read"],
+      workingDirectoryBase,
+    });
+
+    try {
+      sockets[0]!.emit("open");
+      // Turn 1: start bot with an event so it is actively working.
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:event",
+        agentId: "bot_q",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_q_init",
+        prompt: "Initial Turn 1 work",
+      }));
+      await vi.waitFor(() => expect(deliveredPrompts).toHaveLength(1), { timeout: 3000 });
+
+      // While Turn 1 is active:
+      // 1) Alook #10 arrives -> queued in session (ZERO JIT pull while queued!)
+      serverMessages.push({
+        seq: "#10",
+        seqNum: 10,
+        channel: "/demo#1234/general",
+        sender: "@gus#1813",
+        content: { text: "batch 1 alook msg" },
+        time: "2026-12-01T11:30:01.000Z",
+      });
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_q",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_q_10",
+        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 10 },
+      }));
+      await vi.waitFor(() => expect(queuedMessages).toHaveLength(1), { timeout: 3000 });
+      expect(pullCalls).toBe(0);
+
+      // 2) External IM (private inbox agent:event) arrives -> queued behind Alook #10
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:event",
+        agentId: "bot_q",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_q_im",
+        prompt: '{"kind":"im","platform":"telegram","externalRef":"ext_tg_99","sender":"@alice","text":"ping from telegram"}',
+      }));
+      await vi.waitFor(() => expect(queuedMessages).toHaveLength(2), { timeout: 3000 });
+
+      // 3) Alook #11 arrives -> coalesced by WakeCoordinator (still ZERO JIT pull!)
+      serverMessages.push({
+        seq: "#11",
+        seqNum: 11,
+        channel: "/demo#1234/general",
+        sender: "@gus#1813",
+        content: { text: "batch 2 alook msg" },
+        time: "2026-12-01T11:30:03.000Z",
+      });
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_q",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_q_11",
+        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 11 },
+      }));
+
+      // 4) Webhook (private inbox agent:event) arrives -> queued behind External IM
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:event",
+        agentId: "bot_q",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_q_wh",
+        prompt: "[Webhook: GitHub] PR #1620 opened by Elwira",
+      }));
+      await vi.waitFor(() => expect(queuedMessages).toHaveLength(3), { timeout: 3000 });
+      expect(pullCalls).toBe(0);
+
+      // End Turn 1 -> dequeue runs ONE JIT pull fetching BOTH #10 and #11,
+      // merges them with External IM and Webhook into ONE single Turn 2 prompt!
+      emitEvent({ type: "turn_completed", turnId: "turn_1", commandIds: [], result: { outcome: "completed" } });
+      await flushQueued();
+      await vi.waitFor(() => expect(deliveredPrompts).toHaveLength(2), { timeout: 3000 });
+
+      const turn2Prompt = deliveredPrompts[1]!;
+      expect(pullCalls).toBe(1);
+      expect(turn2Prompt).toContain("You have 2 new unread messages:");
+      expect(turn2Prompt).toContain("batch 1 alook msg");
+      expect(turn2Prompt).toContain("batch 2 alook msg");
+      expect(turn2Prompt).toContain("You have 1 marked message. Resolve it before going dark unless blocked.");
+      expect(turn2Prompt).not.toContain("message mark list");
+      expect(turn2Prompt).toContain('"platform":"telegram"');
+      expect(turn2Prompt).toContain("[Webhook: GitHub] PR #1620 opened by Elwira");
+
+      // Because #12 arrived DURING pull #1 (while pull #1 only returned #10 and #11),
+      // background ack advances readCursor to #11 (cancelling #11), while #12 (12 > 11)
+      // MUST NOT be cancelled and must be re-dispatched into Turn 3!
+      await vi.waitFor(() => expect(readCursor).toBe(11), { timeout: 3000 });
+      await vi.waitFor(() => expect(queuedMessages).toHaveLength(1), { timeout: 3000 });
+      expect(pullCalls).toBe(1); // still deferred until Turn 2 ends!
+
+      emitEvent({ type: "turn_completed", turnId: "turn_2", commandIds: [], result: { outcome: "completed" } });
+      await flushQueued();
+      await vi.waitFor(() => expect(deliveredPrompts).toHaveLength(3), { timeout: 3000 });
+      expect(pullCalls).toBe(2);
+      expect(deliveredPrompts[2]).toContain("arrived during pull 1");
+      await vi.waitFor(() => expect(readCursor).toBe(12), { timeout: 3000 });
+
+      // Wait briefly to confirm zero spurious extra wakes/pulls once readCursor === 12.
+      await new Promise((r) => setTimeout(r, 80));
+      expect(pullCalls).toBe(2);
+      expect(queuedMessages).toHaveLength(0);
+    } finally {
+      await daemon.stop();
+    }
+  });
+
+  it("preserves external IM and webhook in a mixed queued batch when Alook JIT pull returns empty", async () => {
+    const sockets: FakeSocket[] = [];
+    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-jit-mixed-empty-"));
+    startupSweepDirs.push(workingDirectoryBase);
+    mkdirSync(join(workingDirectoryBase, "bot_mix"), { recursive: true });
+
+    let pullCalls = 0;
+    const deliveredPrompts: string[] = [];
+
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("/daemon/bots")) {
+        return Response.json({
+          bots: [{ id: "bot_mix", name: "MixBot", discriminator: "1234", runtime: "codex" }],
+        });
+      }
+      if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "runner_mix" });
+      if (url.includes("/api/community/users/me/inbox/pull")) {
+        pullCalls += 1;
+        return Response.json({ messages: [], hasMore: false, markedCount: 2 });
+      }
+      if (url.includes("/daemon/im-triggers")) return Response.json({ triggers: [] });
+      return Response.json({ attempted: 0 });
+    }));
+
+    let activeTurn = false;
+    let queuedMessages: Array<{ id: string; kind: "user"; text: string }> = [];
+    let emitEvent!: (evt: Record<string, unknown>) => void;
+    let flushQueued!: () => Promise<void>;
+
+    const daemon = await createDaemon({
+      machineKey: "cmk_mix",
+      serverUrl: "http://server.invalid",
+      serverWsUrl: "ws://x",
+      webSocketFactory: factory(sockets) as never,
+      runtimeReport: [{ id: "codex" }],
+      driverFor: () => fullFakeDriver("codex"),
+      sessionSupportsBatchPreparation: true,
+      sessionFactory: ({ prepareDeliveryBatch }) => {
+        const base = daemonFakeSession();
+        let turnSeq = 0;
+        let established = false;
+        emitEvent = (evt) => { void base.fire("agent_event", evt); };
+        const deliverBatch = async (raw: Array<{ id: string; kind: "user"; text: string }>) => {
+          const resolved = prepareDeliveryBatch ? [...await prepareDeliveryBatch(raw as never)] : raw;
+          if (resolved.length === 0) return { status: "skipped" as const, commandId: raw.at(-1)!.id };
+          activeTurn = true;
+          const turnId = `turn_${++turnSeq}`;
+          deliveredPrompts.push(resolved.map((m) => m.text).join("\n\n"));
+          if (!established) {
+            established = true;
+            await base.fire("runtime_event", { kind: "session_init", sessionId: "test-session" });
+          }
+          for (const m of resolved) {
+            await base.fire("agent_event", { type: "command_accepted", commandId: m.id, turnId, delivery: "prompt" });
+          }
+          await base.fire("agent_event", { type: "turn_started", turnId, commandIds: resolved.map((m) => m.id) });
+          return { status: "accepted" as const, delivery: "prompt" as const, commandId: resolved.at(-1)!.id, turnId };
+        };
+        flushQueued = async () => {
+          activeTurn = false;
+          if (queuedMessages.length === 0) return;
+          const batch = queuedMessages;
+          queuedMessages = [];
+          await deliverBatch(batch);
+        };
+        base.start = (msg) => deliverBatch([msg as { id: string; kind: "user"; text: string }]);
+        base.send = async (msg) => {
+          if (activeTurn) {
+            queuedMessages.push(msg as { id: string; kind: "user"; text: string });
+            await base.fire("agent_event", { type: "command_queued", commandId: msg.id, reason: "runtime_busy" });
+            return { status: "queued" as const, reason: "runtime_busy" as const, commandId: msg.id };
+          }
+          return deliverBatch([msg as { id: string; kind: "user"; text: string }]);
+        };
+        return base;
+      },
+      providerQuotaReader: async () => null,
+      capabilities: ["send", "read"],
+      workingDirectoryBase,
+    });
+
+    try {
+      sockets[0]!.emit("open");
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:event",
+        agentId: "bot_mix",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_mix_init",
+        prompt: "Turn 1",
+      }));
+      await vi.waitFor(() => expect(deliveredPrompts).toHaveLength(1), { timeout: 3000 });
+
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_mix",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_mix_empty",
+        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 5 },
+      }));
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:event",
+        agentId: "bot_mix",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_mix_im",
+        prompt: '{"kind":"im","platform":"feishu","externalRef":"ext_fs_1","text":"keep me"}',
+      }));
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:event",
+        agentId: "bot_mix",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_mix_wh",
+        prompt: "[Webhook: Linear] Issue updated",
+      }));
+      await vi.waitFor(() => expect(queuedMessages).toHaveLength(3), { timeout: 3000 });
+      expect(pullCalls).toBe(0);
+
+      emitEvent({ type: "turn_completed", turnId: "turn_1", commandIds: [], result: { outcome: "completed" } });
+      await flushQueued();
+      await vi.waitFor(() => expect(deliveredPrompts).toHaveLength(2), { timeout: 3000 });
+
+      expect(pullCalls).toBe(1);
+      expect(deliveredPrompts[1]).not.toContain("You have unread messages");
+      expect(deliveredPrompts[1]).not.toContain("You have 2 marked messages");
+      expect(deliveredPrompts[1]).toContain('"platform":"feishu"');
+      expect(deliveredPrompts[1]).toContain("[Webhook: Linear] Issue updated");
     } finally {
       await daemon.stop();
     }

@@ -559,4 +559,55 @@ describe("WakeCoordinator", () => {
 
     expect(dispatch).toHaveBeenCalledTimes(100);
   });
+
+  it("releaseEmptyPullAdmission clears active admission and rolls back admittedSeq without forging modelSeenSeq", async () => {
+    const coordinator = new WakeCoordinator();
+    const dispatch = vi.fn(async (_command: Wake) => {});
+    const generation = coordinator.modelSeenGeneration("a1");
+
+    await coordinator.run(wake("a1", "/s/c", 5, "launch_empty"), dispatch);
+    expect(dispatch).toHaveBeenCalledTimes(1);
+
+    coordinator.releaseEmptyPullAdmission("a1", generation);
+
+    // Same seq (5) can be admitted again because modelSeenSeq was NOT forged.
+    await coordinator.run(wake("a1", "/s/c", 5, "launch_real"), dispatch);
+    expect(dispatch.mock.calls.map(([command]) => command.launchId)).toEqual([
+      "launch_empty",
+      "launch_real",
+    ]);
+  });
+
+  it("releaseEmptyPullAdmission immediately retries a coalesced newer wake that arrived during the empty pull", async () => {
+    const coordinator = new WakeCoordinator();
+    const dispatch = vi.fn(async (_command: Wake) => {});
+    const generation = coordinator.modelSeenGeneration("a1");
+
+    await coordinator.run(wake("a1", "/s/c", 5, "launch_empty"), dispatch);
+    // While launch_empty is active, a newer wake arrives and coalesces.
+    await coordinator.run(wake("a1", "/s/c", 6, "launch_newer"), dispatch);
+    expect(dispatch.mock.calls.map(([command]) => command.launchId)).toEqual(["launch_empty"]);
+
+    coordinator.releaseEmptyPullAdmission("a1", generation);
+    await tick();
+
+    expect(dispatch.mock.calls.map(([command]) => command.launchId)).toEqual([
+      "launch_empty",
+      "launch_newer",
+    ]);
+  });
+
+  it("releaseEmptyPullAdmission ignores stale generations after invalidation", async () => {
+    const coordinator = new WakeCoordinator();
+    const dispatch = vi.fn(async (_command: Wake) => {});
+    const staleGen = coordinator.modelSeenGeneration("a1");
+    coordinator.invalidate("a1", false);
+
+    await coordinator.run(wake("a1", "/s/c", 5, "launch_current"), dispatch);
+    coordinator.releaseEmptyPullAdmission("a1", staleGen);
+
+    // Active admission for launch_current must still cover seq 5.
+    await coordinator.run(wake("a1", "/s/c", 5, "launch_dup"), dispatch);
+    expect(dispatch.mock.calls.map(([command]) => command.launchId)).toEqual(["launch_current"]);
+  });
 });

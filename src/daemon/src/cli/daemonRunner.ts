@@ -364,6 +364,7 @@ export async function runPreparedDaemon(
       arch: prepared.arch,
       osRelease: prepared.osRelease,
       daemonVersion: prepared.daemonVersion,
+      useProxyUpstreamPool: true,
       logger: log,
       handleSelfUpdate,
 

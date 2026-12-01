@@ -746,6 +746,32 @@ describe("inbox pull", () => {
     expect(env.success.pulledAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{2}:\d{2}$/);
   });
 
+  it("forwards channelId from server ackCursors into ack fast path", async () => {
+    const ackSpy = vi.fn(async (req: { cursors: Array<{ channel: string; channelId?: string; seq: number }> }) => ({
+      ok: true, applied: req.cursors, failed: [],
+    }));
+    setApiForTesting(
+      stubApi({
+        inboxPull: async () => ({
+          messages: [
+            { seq: "#2", channel: "/s#0042/general", sender: "@x", content: { text: "one" }, time: "" },
+            { seq: "#4", channel: "/s#0042/general", sender: "@x", content: { text: "two" }, time: "" },
+          ],
+          hasMore: false,
+          markedCount: 0,
+          ackCursors: [{ channel: "/s#0042/general", channelId: "ch_fast_1", seq: 4 }],
+        }),
+        ack: ackSpy,
+      }),
+    );
+    await main(["inbox", "pull"]);
+    expect(ackSpy).toHaveBeenCalledOnce();
+    expect(ackSpy).toHaveBeenCalledWith({
+      agentId: expect.any(String),
+      cursors: [{ channel: "/s#0042/general", channelId: "ch_fast_1", seq: 4 }],
+    });
+  });
+
   it("leaves a pull near the outer 10s wait unread so a fast retry can replay and acknowledge it", async () => {
     const message = {
       seq: "#7",

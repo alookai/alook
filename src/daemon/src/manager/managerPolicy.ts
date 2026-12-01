@@ -975,9 +975,14 @@ function enterStable(agent: AgentState, status: "running" | "idle"): void {
 function drainInbox(agent: AgentState): AgentMsg[] {
   const seenIds = new Set<string>();
   const unique: AgentMsg[] = [];
+  let sawUnreadWake = false;
   for (const m of agent.inbox) {
     if (m.id && seenIds.has(m.id)) continue;
     if (m.id) seenIds.add(m.id);
+    if (m.includeWakeFooter) {
+      if (sawUnreadWake) continue;
+      sawUnreadWake = true;
+    }
     unique.push(m);
   }
   agent.inbox = [];

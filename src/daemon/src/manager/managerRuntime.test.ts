@@ -6860,3 +6860,220 @@ describe("native background session activity", () => {
     } finally { await mgr.stopAll(); }
   });
 });
+
+describe("JIT pre-delivery unread preparation", () => {
+  const runtimeConfig: RuntimeConfig = {
+    version: 1,
+    runtime: "codex",
+    model: { kind: "default" },
+    mode: { kind: "default" },
+  };
+
+  it("runs prepareUnreadDelivery once right before cold delivery and triggers onAccepted + timeline on acceptance", async () => {
+    const startInputs: Array<{ id: string; text: string }> = [];
+    const onAccepted = vi.fn();
+    const beginTurn = vi.fn();
+    const recordInboxPull = vi.fn();
+    const abortTurn = vi.fn();
+    const timeline = {
+      ...exactTimelineLifecycleStub(),
+      resumeSessionId: () => null,
+      setSession: () => true,
+      beginTurn,
+      recordInboxPull,
+      abortTurn,
+    };
+    const inlinedMessages = [
+      { seq: "#12", channel: "/demo#1234/general", sender: "@alice#0001", content: { text: "hello jit" }, time: "2026-12-01T10:00:00Z" },
+    ];
+    const prepareUnreadDelivery = vi.fn(async () => ({
+      kind: "deliver" as const,
+      text: "You have 1 new Alook message(s) below. They are already delivered; do not run `alook inbox pull`.\n\n" + JSON.stringify(inlinedMessages[0]),
+      includeWakeFooter: false,
+      inlinedMessages,
+      onAccepted,
+    }));
+    let capturedSession!: FakeSession;
+    const mgr = new AgentProcessManager({
+      driverFor: () => fakeDriver("codex"),
+      baseContextFor: (agentId) => ({ agentId, workingDirectory: "/tmp" }),
+      sessionFactory: () => {
+        const s = fakeSession();
+        const origStart = s.start.bind(s);
+        s.start = (msg) => {
+          startInputs.push({ id: msg.id, text: msg.text });
+          return origStart(msg);
+        };
+        capturedSession = s;
+        return s;
+      },
+      timeline: timeline as never,
+      wakePromptFooter: "Use `alook inbox pull` to read your messages.",
+      prepareUnreadDelivery,
+    });
+    mgr.start();
+    mgr.register("a1", { runtimeConfig, launchId: "launch-jit-1" });
+    try {
+      mgr.deliver("a1", { id: "wake-1", text: "You have unread messages.", includeWakeFooter: true });
+      await vi.waitFor(() => expect(startInputs).toHaveLength(1));
+      expect(prepareUnreadDelivery).toHaveBeenCalledTimes(1);
+      expect(startInputs[0]!.text).toContain("hello jit");
+      expect(startInputs[0]!.text).not.toContain("Use `alook inbox pull`");
+      expect(onAccepted).not.toHaveBeenCalled();
+
+      capturedSession.startResolver?.();
+      await vi.waitFor(() => expect(onAccepted).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(recordInboxPull).toHaveBeenCalledTimes(1));
+      expect(recordInboxPull).toHaveBeenCalledWith(
+        "a1",
+        { barrierGeneration: 0, rootTurnId: "test-turn", sessionInstanceId: "test-instance" },
+        inlinedMessages,
+      );
+      expect(beginTurn).toHaveBeenCalledTimes(1);
+      expect(abortTurn).not.toHaveBeenCalled();
+    } finally {
+      await mgr.stopAll();
+    }
+  });
+
+  it("skips warm delivery without calling session.send, opening a turn, or stopping the live session on empty pull", async () => {
+    const sendSpy = vi.fn();
+    const onSkipped = vi.fn();
+    const beginTurn = vi.fn();
+    const abortTurn = vi.fn();
+    let callCount = 0;
+    const prepareUnreadDelivery = vi.fn(async () => {
+      callCount += 1;
+      if (callCount === 1) {
+        return { kind: "deliver" as const, text: "first inline", includeWakeFooter: false };
+      }
+      return { kind: "skip" as const, onSkipped };
+    });
+    let capturedSession!: FakeSession;
+    const mgr = new AgentProcessManager({
+      driverFor: () => fakeDriver("codex"),
+      baseContextFor: (agentId) => ({ agentId, workingDirectory: "/tmp" }),
+      sessionFactory: () => {
+        const s = fakeSession();
+        const origSend = s.send.bind(s);
+        s.send = async (msg) => {
+          sendSpy(msg);
+          return origSend(msg);
+        };
+        capturedSession = s;
+        return s;
+      },
+      timeline: {
+        ...exactTimelineLifecycleStub(),
+        resumeSessionId: () => null,
+        setSession: () => true,
+        beginTurn,
+        abortTurn,
+      } as never,
+      prepareUnreadDelivery,
+    });
+    mgr.start();
+    mgr.register("a1", { runtimeConfig, launchId: "launch-jit-2" });
+    try {
+      mgr.deliver("a1", { id: "wake-1", text: "You have unread messages.", includeWakeFooter: true });
+      await vi.waitFor(() => expect(capturedSession?.startResolver).toBeDefined());
+      capturedSession.startResolver?.();
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a1.status).toBe("running"));
+      await capturedSession.fire("runtime_event", { kind: "turn_end" });
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a1.turnActive).toBe(false));
+      const stopSpy = vi.spyOn(capturedSession, "stop");
+
+      mgr.deliver("a1", { id: "wake-2", text: "You have unread messages.", includeWakeFooter: true });
+      await vi.waitFor(() => expect(onSkipped).toHaveBeenCalledTimes(1));
+
+      expect(sendSpy).not.toHaveBeenCalled();
+      expect(stopSpy).not.toHaveBeenCalled();
+      expect(beginTurn).toHaveBeenCalledTimes(1);
+      expect(abortTurn).not.toHaveBeenCalled();
+      expect(mgr.snapshot().agents.a1.status).toBe("running");
+    } finally {
+      await mgr.stopAll();
+    }
+  });
+
+  it("stops unused cold session cleanly and emits zero turn open/abort when cold pull returns empty", async () => {
+    const startSpy = vi.fn();
+    const onSkipped = vi.fn();
+    const beginTurn = vi.fn();
+    const abortTurn = vi.fn();
+    let stopSpy!: ReturnType<typeof vi.spyOn>;
+    const mgr = new AgentProcessManager({
+      driverFor: () => fakeDriver("codex"),
+      baseContextFor: (agentId) => ({ agentId, workingDirectory: "/tmp" }),
+      sessionFactory: () => {
+        const s = fakeSession();
+        const origStart = s.start.bind(s);
+        s.start = (msg) => {
+          startSpy(msg);
+          return origStart(msg);
+        };
+        stopSpy = vi.spyOn(s, "stop");
+        return s;
+      },
+      timeline: {
+        ...exactTimelineLifecycleStub(),
+        resumeSessionId: () => null,
+        setSession: () => true,
+        beginTurn,
+        abortTurn,
+      } as never,
+      prepareUnreadDelivery: vi.fn(async () => ({ kind: "skip" as const, onSkipped })),
+    });
+    mgr.start();
+    mgr.register("a1", { runtimeConfig, launchId: "launch-jit-3" });
+    try {
+      mgr.deliver("a1", { id: "wake-empty-cold", text: "You have unread messages.", includeWakeFooter: true });
+      await vi.waitFor(() => expect(onSkipped).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(stopSpy).toHaveBeenCalledTimes(1));
+
+      expect(startSpy).not.toHaveBeenCalled();
+      expect(beginTurn).not.toHaveBeenCalled();
+      expect(abortTurn).not.toHaveBeenCalled();
+    } finally {
+      await mgr.stopAll();
+    }
+  });
+
+  it("never calls onAccepted when command_failed occurs before command_accepted", async () => {
+    const onAccepted = vi.fn();
+    let capturedSession!: FakeSession;
+    const mgr = new AgentProcessManager({
+      driverFor: () => fakeDriver("codex"),
+      baseContextFor: (agentId) => ({ agentId, workingDirectory: "/tmp" }),
+      sessionFactory: () => {
+        const s = fakeSession();
+        capturedSession = s;
+        return s;
+      },
+      prepareUnreadDelivery: vi.fn(async () => ({
+        kind: "deliver" as const,
+        text: "inline payload",
+        includeWakeFooter: false,
+        onAccepted,
+      })),
+    });
+    mgr.start();
+    mgr.register("a1", { runtimeConfig, launchId: "launch-jit-4" });
+    try {
+      mgr.deliver("a1", { id: "wake-fail", text: "You have unread messages.", includeWakeFooter: true });
+      await vi.waitFor(() => expect(capturedSession?.startRejector).toBeDefined());
+      await capturedSession.pushAgentEvent({
+        type: "command_failed",
+        commandId: "wake-fail",
+        code: "aborted",
+        message: "driver rejected before acceptance",
+      } as never);
+      capturedSession.startRejector?.(new Error("driver rejected"));
+      await capturedSession.fire("exit", { reason: "crash", code: 1 });
+      await vi.waitFor(() => expect(mgr.snapshot().agents.a1.status).toBe("idle"));
+      expect(onAccepted).not.toHaveBeenCalled();
+    } finally {
+      await mgr.stopAll();
+    }
+  });
+});

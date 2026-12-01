@@ -181,6 +181,28 @@ export class WakeCoordinator {
     }
   }
 
+  /**
+   * Release an active admission when a just-in-time pre-delivery pull proved
+   * zero unread messages remain. Never advances `modelSeenSeq` (avoiding
+   * masking delayed/replayed messages), fences the empty launch so reconcile
+   * does not spin on the same watermark, and retries any newer coalesced wake.
+   */
+  releaseEmptyPullAdmission(agentId: string, generation: number): void {
+    const state = this.agents.get(agentId);
+    if (!state || generation !== state.observationGeneration) return;
+    const admission = state.activeAdmission;
+    if (!admission) return;
+    this.releaseUnobservedCoverage(state, admission);
+    state.failedAdmissionLaunchId = admission.launchId;
+    state.retryAfterFailure = state.coalescedReplacement;
+    state.coalescedReplacement = null;
+    state.activeAdmission = null;
+    state.active = admission.whileActive && state.active;
+    if (!state.admitting && state.retryAfterFailure) {
+      void this.retryFailedAdmission(agentId, state).catch(() => {});
+    }
+  }
+
   invalidate(agentId: string, clearModelSeen: boolean): void {
     const state = this.agent(agentId);
     state.observationGeneration += 1;

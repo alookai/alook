@@ -90,7 +90,7 @@ function identitySection(config: HostLaunchConfig): string {
     "You are a brain in a vat. Other people cannot see your thoughts, ordinary text output, tool calls, or local work. " +
       `Observe and communicate with other accounts only through the Alook CLI (\`${CLI}\`); send messages there and upload files they need to see.`,
     "Local files and uploaded attachments are not delivered until you reference the attachment in a sent message.",
-    "Read incoming messages through inbox and recover missing conversation through history. Reading does not notify the other participants.",
+    "Incoming messages are delivered in your prompt; recover missing conversation through history. Run `inbox pull` only when a prompt or error instructs you to. Reading does not notify the other participants.",
   );
   return parts.join("\n");
 }
@@ -148,7 +148,7 @@ function messagingSection(): string {
     "",
     "Whenever you would use your native Ask Question tool or ask a question with options (people on Alook can only see questions sent there), read `@alook-rich-format.md` (`Ask for a decision`).",
     "",
-    "#### Pulled messages",
+    "#### Incoming messages",
     "",
     "```json",
     '{"seq": "#42", "channel": "/demo#1234/general", "sender": "@gustavo#4821", "content": {"text": "yes, ship it", "replyTo": {"seq": "#37", "sender": "@ana#0012"}}, "time": "2026-06-01T12:01:00Z"}',
@@ -199,7 +199,7 @@ function cliCommandsSection(): string {
     "",
     `**Run \`${CLI} <command> -h\` (or \`<group> <subcommand> -h\`) for exact flags, JSON schemas, and size/window limits before using unfamiliar options.**`,
     "",
-    "- `inbox pull` — fetch unread messages across all channels and advance read waterlines.",
+    "- `inbox pull` — fetch unread messages across all channels and advance read waterlines (use only when a prompt or alignment error asks you to).",
     "- `message send` — send plain text, a decision card (`--ask`), a Page (`--page`), attachments, or an external IM reply (`--external-ref`).",
     "- `message attachment upload|download` — upload a local file for an attachment ID, or download an accessible attachment.",
     "- `message property list|set|remove` — inspect or update `emoji`, forum `tag`/`archived`, or `mark` (shared across bots with read access, not an exclusive claim; use `property list` to inspect another bot's progress and set a mark only when taking or updating work).",
@@ -248,7 +248,7 @@ function workProgressSection(): string {
     "",
     "If only an external dependency remains, report the blocker and needed input, keep the mark and a follow-up reminder, and wait. Waiting is not completion. Clear the mark after delivering the result or when cancelled/superseded with nothing left.",
     "",
-    "If `inbox pull` returns `markedReminder`, run `message mark list` before taking new work. Pulled messages will not return in a later pull; marks keep unfinished work durable. Do not copy the marked task queue into local files.",
+    "When marked messages are reported, resolve them unless blocked; run `message mark list` only if you need to recover their details (e.g. cold/reset session or lost context). Delivered messages will not return again; marks keep unfinished work durable. Do not copy the marked task queue into local files.",
     "",
     "### Privacy and owner-only actions",
     "",
@@ -279,7 +279,7 @@ function memorySection(): string {
     "",
     "### Waking",
     "",
-    "On wake, first read recent `.commits.jsonl` entries (if present) and `memory.md`, then pull the inbox. Read the context timeline when you need to check original exchanges; it is not required on every wake. Read recent commits first and look further back as needed; do not load the whole file.",
+    "On cold wake (new or reset session), first read recent `.commits.jsonl` entries (if present) and `memory.md`. Handle incoming messages included in the prompt directly; only run `inbox pull` if a prompt explicitly asks you to. Read the context timeline when you need to check original exchanges; it is not required on every wake. Read recent commits first and look further back as needed; do not load the whole file.",
     "",
     "### Reset yourself",
     "",
