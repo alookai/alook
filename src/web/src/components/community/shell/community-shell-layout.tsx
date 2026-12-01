@@ -482,6 +482,7 @@ export function CommunityShellLayout({
       data-community-route-kind={routeKind}
       data-testid={testId}
       data-slot="community-shell-root"
+      data-alook="app-shell"
     >
       {(!isMobileDetail || preserveHiddenMobileModules) && (
         <div data-community-rail inert={isMobileDetail || isInitialDetail} aria-hidden={isMobileDetail || isInitialDetail || undefined} className={cn(
@@ -498,6 +499,7 @@ export function CommunityShellLayout({
       >
         <AppSurface
           data-slot="community-app-surface"
+          data-alook="app-surface"
           className={cn(SHELL_SURFACE_CLASS, !preview && "community-app-surface-extended")}
         >
           <ResizablePanelGroup
@@ -536,6 +538,7 @@ export function CommunityShellLayout({
               groupResizeBehavior="preserve-pixel-size"
               onResize={syncDesktopUserBarWidth}
               disabled={!isDesktop}
+              data-alook="shell-sidebar"
               data-mobile-active={sidebarMobileActive || undefined}
               data-mobile-hidden={sidebarMobileHidden || undefined}
               style={!preview ? { overflow: "visible", isolation: "isolate" } : undefined}
@@ -572,6 +575,7 @@ export function CommunityShellLayout({
               id="main"
               groupResizeBehavior="preserve-relative-size"
               disabled={!isDesktop}
+              data-alook="shell-main"
               data-mobile-active={mainMobileActive || undefined}
               data-mobile-hidden={mainMobileHidden || undefined}
               data-mobile-layer={surface === "detail" || undefined}

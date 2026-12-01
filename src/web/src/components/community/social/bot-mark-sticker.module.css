@@ -16,15 +16,16 @@
   min-height: 0;
   color: var(--note-ink);
 }
-:global(.dark) .notebook {
-  --note-paper: #353229;
-  --note-ink: #eee6d5;
-  --note-muted: #beb29f;
-  --note-rule: #625b4d;
-  --note-edge: #777062;
-  --note-cover: #4a5048;
-  --note-wire: #5c6158;
-  --note-stop: #e6a696;
+:global(.dark) .notebook,
+:global([data-color-mode="dark"]) .notebook {
+  --note-paper: var(--surface-raised, #353229);
+  --note-ink: var(--foreground, #eee6d5);
+  --note-muted: var(--muted-foreground, #beb29f);
+  --note-rule: var(--border, #625b4d);
+  --note-edge: color-mix(in oklab, var(--border) 80%, var(--foreground) 20%);
+  --note-cover: color-mix(in oklab, var(--muted) 75%, var(--border) 25%);
+  --note-wire: var(--muted-foreground, #5c6158);
+  --note-stop: var(--destructive, #e6a696);
 }
 @media (min-width: 640px) {
   .notebook { height: 100%; }

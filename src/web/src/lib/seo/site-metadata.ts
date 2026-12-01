@@ -1,6 +1,9 @@
 import type { Metadata, Viewport } from "next";
 import { BRAND_DESCRIPTION, BRAND_SLOGAN, BRAND_TITLE } from "@/lib/brand-copy";
 import { ALOOK_ORGANIZATION } from "@/lib/seo/entities";
+import { DEFAULT_THEME_PACK_ID, getThemePack } from "@/lib/theme/registry";
+
+const DEFAULT_STARTUP_BG = getThemePack(DEFAULT_THEME_PACK_ID).startupBackground;
 
 export const SITE_URL = "https://alook.ai";
 export const SITE_OG_IMAGE_URL = "/social/readme-card-5bd18df22853.png";
@@ -19,8 +22,8 @@ export const siteViewport: Viewport = {
 	viewportFit: "cover",
 	interactiveWidget: "resizes-visual",
 	themeColor: [
-		{ media: "(prefers-color-scheme: light)", color: "#ffffff" },
-		{ media: "(prefers-color-scheme: dark)", color: "#100d0a" },
+		{ media: "(prefers-color-scheme: light)", color: DEFAULT_STARTUP_BG.light },
+		{ media: "(prefers-color-scheme: dark)", color: DEFAULT_STARTUP_BG.dark },
 	],
 };
 

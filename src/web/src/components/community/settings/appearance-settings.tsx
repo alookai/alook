@@ -1,11 +1,11 @@
 "use client"
 
-import { useEffect } from "react"
-import { useAtom, useCreateAtom } from "@tanstack/react-store"
-import { Sun, Moon, Monitor } from "@/components/icons/lucide";
+import { Sun, Moon, Monitor } from "@/components/icons/lucide"
 import { useTheme } from "next-themes"
 import { Button } from "@/components/ui/button"
-import { Field } from "./field"
+import { FieldDescription, FieldLegend, FieldSet } from "@/components/ui/field"
+import { useHydratedClient } from "@/hooks/use-hydrated-client"
+import { useThemePack } from "@/lib/theme/theme-context"
 import styles from "./appearance-settings.module.css"
 
 const THEME_OPTIONS = [
@@ -16,17 +16,59 @@ const THEME_OPTIONS = [
 
 export function AppearanceSettings() {
   const { theme, setTheme } = useTheme()
-  const [mounted, setMounted] = useAtom(useCreateAtom(false))
-  useEffect(() => setMounted(true), [setMounted])
-  const active = mounted ? theme ?? "system" : undefined
+  const { packId, pack, packs, setPackId } = useThemePack()
+  const mounted = useHydratedClient()
+  const singleMode = pack.supportedModes.length === 1 ? pack.supportedModes[0] : null
+  const active = mounted ? (singleMode ?? theme ?? "system") : undefined
 
-  return <Field label="Theme">
-    <div className={styles.switch}>
-      {THEME_OPTIONS.map(({ value, label, icon: Icon }) => <Button key={value}
-        variant={active === value ? "secondary" : "ghost"}
-        onClick={() => setTheme(value)} aria-pressed={active === value}>
-        <Icon aria-hidden="true" className="size-4" />{label}
-      </Button>)}
+  return (
+    <div className="flex flex-col gap-6">
+      {packs.length > 1 && (
+        <FieldSet className="min-w-0 gap-2">
+          <FieldLegend variant="label" className="mb-1.5 text-xs font-normal text-muted-foreground">
+            Style
+          </FieldLegend>
+          <div className={styles.switch}>
+            {packs.map((candidate) => (
+              <Button
+                key={candidate.id}
+                variant={mounted && packId === candidate.id ? "secondary" : "ghost"}
+                onClick={() => setPackId(candidate.id)}
+                aria-pressed={mounted ? packId === candidate.id : undefined}
+              >
+                {candidate.label}
+              </Button>
+            ))}
+          </div>
+          <FieldDescription className="text-center text-xs">{pack.description}</FieldDescription>
+        </FieldSet>
+      )}
+      <FieldSet className="min-w-0 gap-2">
+        <FieldLegend variant="label" className="mb-1.5 text-xs font-normal text-muted-foreground">
+          Theme
+        </FieldLegend>
+        <div className={styles.switch}>
+          {THEME_OPTIONS.map(({ value, label, icon: Icon }) => {
+            const disabled = singleMode !== null && value !== singleMode
+            return (
+              <Button
+                key={value}
+                variant={active === value ? "secondary" : "ghost"}
+                disabled={disabled}
+                onClick={() => setTheme(value)}
+                aria-pressed={active === value}
+              >
+                <Icon aria-hidden="true" className="size-4" />{label}
+              </Button>
+            )
+          })}
+        </div>
+        {singleMode && (
+          <FieldDescription className="text-center text-xs">
+            {pack.label} is a {singleMode}-only theme.
+          </FieldDescription>
+        )}
+      </FieldSet>
     </div>
-  </Field>
+  )
 }

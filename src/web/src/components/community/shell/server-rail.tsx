@@ -71,6 +71,7 @@ function ServerRailFrame({
 }) {
   return (
     <nav
+      data-alook="server-rail"
       aria-label={ariaLabel}
       aria-hidden={ariaHidden || undefined}
       className="flex min-h-0 w-14 shrink-0 flex-col items-center overflow-hidden pt-2"

@@ -366,7 +366,7 @@ describe("BotActivityModal CommunitySheet contract", () => {
   it("keeps loading, empty, chronological day groups, and rows in the shared body", () => {
     auditState.isLoading = true
     const loading = renderModal().renderer
-    expect(loading.container.querySelectorAll('[class="h-3 w-16 animate-pulse rounded bg-muted/40"]'))
+    expect(loading.container.querySelectorAll('[data-slot="skeleton"].w-16'))
       .toHaveLength(8)
     loading.unmount()
 

@@ -1,6 +1,7 @@
 "use client"
 
 import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
 import { EmptyState } from "../empty-state"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { Activity } from "@/components/icons/lucide";
@@ -224,9 +225,9 @@ function SkeletonRows() {
     <div className="flex flex-col gap-2 p-4">
       {Array.from({ length: 8 }).map((_, i) => (
         <div key={i} className="flex items-center gap-3">
-          <div className="h-3 w-16 animate-pulse rounded bg-muted/40" />
-          <div className="h-3 w-10 animate-pulse rounded bg-muted/30" />
-          <div className="h-3 flex-1 animate-pulse rounded bg-muted/40" />
+          <Skeleton className="h-3 w-16 rounded" />
+          <Skeleton className="h-3 w-10 rounded" />
+          <Skeleton className="h-3 flex-1 rounded" />
         </div>
       ))}
     </div>

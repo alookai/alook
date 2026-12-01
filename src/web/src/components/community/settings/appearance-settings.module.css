@@ -6,16 +6,16 @@
   gap: 4px;
   padding: 4px;
   border-radius: 999px;
-  background: var(--tn-recessed-background, var(--muted));
-  box-shadow: var(--tn-recessed-shadow, none);
+  background: var(--surface-recessed, var(--muted));
+  box-shadow: var(--surface-recessed-shadow, none);
 }
 
 .switch [data-slot="button"] {
   min-width: 0;
   min-height: 44px;
   height: auto;
-  flex: 1;
+  flex: 1 1 auto;
   gap: 8px;
-  padding-inline: 12px;
+  padding-inline: 16px;
   border-radius: 999px !important;
 }

@@ -1548,16 +1548,6 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/settings/field.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-product-compositions--user-and-server-settings",
-        "region": "UserSettings/ServerSettings tabs; launch category/new-category/create-server dialogs. Account and automation commands remain local fixture failures."
-      }
-    ],
-    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-  },
   "src/web/src/components/community/settings/server-settings-channels.tsx": {
     "kind": "composition",
     "examples": [

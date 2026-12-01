@@ -8,26 +8,45 @@ import { ArrowRight, Inbox, Mail, Settings, Users, X } from "@/components/icons/
 import { SiGithub, SiGoogle } from "@icons-pack/react-simple-icons"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Calendar } from "@/components/ui/calendar"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp"
 import { Kbd } from "@/components/ui/kbd"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Slider, SliderControl, SliderRange, SliderThumb, SliderTrack } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsCount, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { Avatar as AppAvatar } from "@/components/community/avatar"
+import { EmptyState } from "@/components/community/empty-state"
 import { ComposerSendButton } from "@/components/community/messages/composer-send-button"
+import { DecisionCard } from "@/components/community/messages/decision-card"
+import { OpenArtifactCard } from "@/components/community/messages/open-artifact-card"
+import { ScheduleBotDot, ScheduleRecurrenceBadge, ScheduleRunStatusBadge } from "@/components/community/schedule/schedule-status"
 import { InboxInlineReply } from "@/components/community/shell/inbox-inline-reply"
 import { ProfileCard } from "@/components/community/social/profile-card"
 import { profileBannerBackground, profileBannerPattern } from "@/lib/avatar/profile-banner"
 import { LANDING_HUMAN_AVATARS } from "@/components/home/landing-human-avatars"
 import type { CommunityProfile } from "@/lib/community/models/people"
+import {
+  DEFAULT_THEME_PACK_ID,
+  THEME_MODE_ATTR,
+  THEME_PACK_ATTR,
+  THEME_PACKS,
+  getThemePack,
+  type ThemePackId,
+} from "@/lib/theme/registry"
+import { ALL_THEME_PACK_BODY_CLASSES, THEME_PACK_BODY_CLASSES } from "@/lib/theme/theme-styles"
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
 import tn from "@/components/brand/technostalgia.module.css"
 import { useTheme } from "next-themes"
@@ -40,31 +59,33 @@ import { AppPeopleSpecimens } from "./app-people"
 import { AppOnboardingSpecimens } from "./app-onboarding"
 import s from "./brand-visual.module.css"
 
-const PALETTE = [
-  ["Grid paper", "#faf6ee"],
-  ["Grid line", "#bcd6e6"],
-  ["Plastic", "#d0c0a5"],
-  ["Plastic side", "#b9a67e"],
-  ["CD blue", "#5f8bcf"],
-  ["Blue side", "#34588f"],
-  ["Screen", "#d8e7ea"],
-  ["Ink", "#1f1a15"],
-  ["Walkman orange", "#e38b32"],
-  ["Sage", "#6f9a72"],
-] as const
+const SPECIMEN_CALENDAR_DATE = new Date(2026, 11, 1)
 
-const DARK_PALETTE = [
-  ["Night", "#0a0b10"],
-  ["Graphite", "#141822"],
-  ["Line", "#2c3242"],
-  ["Device plastic", "#aec4d2"],
-  ["Plastic side", "#7d93a3"],
-  ["Key blue", "#5171cd"],
-  ["Blue side", "#2f4aa0"],
-  ["Screen", "#6b92b6"],
-  ["Coral", "#e8806f"],
-  ["Text", "#e4eaf2"],
-] as const
+const SPECIMEN_DECISION_CARD = {
+  kind: "decision_card" as const,
+  version: 1 as const,
+  assignees: [],
+  questions: [
+    {
+      id: "q-theme",
+      header: "Theme",
+      question: "Which default density should new channels start with?",
+      multiSelect: false,
+      allowOther: true,
+      options: [
+        { id: "comfortable", label: "Comfortable", description: "Balanced spacing for reading and review" },
+        { id: "compact", label: "Compact", description: "Higher information density for active threads" },
+      ],
+    },
+  ],
+}
+
+const SPECIMEN_OPEN_ARTIFACT = {
+  kind: "alook_page" as const,
+  id: "bv-page-1",
+  type: "docs",
+  title: "Unified Theme Architecture Spec",
+}
 
 function Section({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
   return (
@@ -77,7 +98,7 @@ function Section({ title, note, children }: { title: string; note?: string; chil
 
 function Panel({ label, className, children }: { label: string; className?: string; children: ReactNode }) {
   return (
-    <Card className={`gap-0 p-6 ${className ?? ""}`}>
+    <Card className={`min-w-0 gap-0 overflow-hidden p-6 ${className ?? ""}`}>
       <p className={s.panelLabel}>{label}</p>
       {children}
     </Card>
@@ -211,66 +232,113 @@ export function BrandVisual() {
   const [agent, setAgent] = useState("claude")
   const [otp, setOtp] = useState("481")
   const [composerDraft, setComposerDraft] = useState("")
-  // Preview switch stays local to /brand-visual so toggling Light/Dark here
+  const [sliderValue, setSliderValue] = useState<number>(64)
+  const [selectedRuntime, setSelectedRuntime] = useState<string>("claude")
+  const [calendarDate, setCalendarDate] = useState<Date | undefined>(SPECIMEN_CALENDAR_DATE)
+  // Preview switches stay local to /brand-visual so toggling Theme Pack / Mode here
   // never overwrites the user's saved app theme preference.
   const { resolvedTheme } = useTheme()
+  const [previewPackId, setPreviewPackId] = useState<ThemePackId>(DEFAULT_THEME_PACK_ID)
   const [overrideMode, setOverrideMode] = useState<"light" | "dark" | null>(null)
   const mounted = useHydratedClient()
-  const mode: "light" | "dark" = overrideMode ?? (mounted && resolvedTheme === "dark" ? "dark" : "light")
+  const previewPack = getThemePack(previewPackId)
+  const singleMode = previewPack.supportedModes.length === 1 ? previewPack.supportedModes[0] : null
+  const mode: "light" | "dark" = singleMode ?? overrideMode ?? (mounted && resolvedTheme === "dark" ? "dark" : "light")
   const setMode = (next: "light" | "dark") => setOverrideMode(next)
+  const packBodyClass = THEME_PACK_BODY_CLASSES[previewPackId]
+  const usesTechnostalgiaGrid = previewPackId === DEFAULT_THEME_PACK_ID
 
-  // Apply local preview mode to documentElement so portaled dialogs match the
+  // Apply local preview pack + mode to documentElement/body so portaled dialogs match the
   // board toggle, while never mutating next-themes / localStorage.
   useEffect(() => {
-    if (!overrideMode) return
+    if (!overrideMode && previewPackId === DEFAULT_THEME_PACK_ID) return
     const root = document.documentElement
+    const body = document.body
+    const prevPack = root.getAttribute(THEME_PACK_ATTR)
+    const prevColorMode = root.getAttribute(THEME_MODE_ATTR)
     const prevMode = root.getAttribute("data-tn-mode")
     const prevColorScheme = root.style.colorScheme
     const hadDark = root.classList.contains("dark")
     const hadLight = root.classList.contains("light")
-    const apply = (nextMode: string | null, dark: boolean, light: boolean, scheme: string) => {
-      // Briefly force a style sheet flush so Chromium re-evaluates descendant
-      // `[data-tn-mode="dark"] .theme :is(...)` rules cleanly without stale frames.
+    const prevBodyClasses = ALL_THEME_PACK_BODY_CLASSES.filter((cls) => body.classList.contains(cls))
+    const apply = (
+      nextPack: string | null,
+      nextMode: string | null,
+      dark: boolean,
+      light: boolean,
+      scheme: string,
+      bodyClasses: readonly string[],
+    ) => {
       const style = document.createElement("style")
       style.appendChild(document.createTextNode("*,*::before,*::after{transition:none!important}"))
       document.head.appendChild(style)
+      if (nextPack === null) root.removeAttribute(THEME_PACK_ATTR)
+      else root.setAttribute(THEME_PACK_ATTR, nextPack)
       root.classList.toggle("dark", dark)
       root.classList.toggle("light", light)
-      if (nextMode === null) root.removeAttribute("data-tn-mode")
-      else root.setAttribute("data-tn-mode", nextMode)
+      if (nextMode === null) {
+        root.removeAttribute(THEME_MODE_ATTR)
+        root.removeAttribute("data-tn-mode")
+      } else {
+        root.setAttribute(THEME_MODE_ATTR, nextMode)
+        root.setAttribute("data-tn-mode", nextMode)
+      }
       root.style.colorScheme = scheme
+      for (const cls of ALL_THEME_PACK_BODY_CLASSES) {
+        body.classList.toggle(cls, bodyClasses.includes(cls))
+      }
       void window.getComputedStyle(document.body).opacity
       window.requestAnimationFrame(() => style.remove())
     }
-    apply(overrideMode, overrideMode === "dark", overrideMode === "light", overrideMode)
+    apply(previewPackId, mode, mode === "dark", mode === "light", mode, packBodyClass ? [packBodyClass] : [])
     return () => {
-      apply(prevMode, hadDark, hadLight, prevColorScheme)
+      apply(prevPack, prevColorMode ?? prevMode, hadDark, hadLight, prevColorScheme, prevBodyClasses)
     }
-  }, [overrideMode])
+  }, [mode, overrideMode, packBodyClass, previewPackId])
 
   return (
-    <main className={`${tn.theme} ${tn.grid} ${s.page}`} data-tn-mode={mode}>
+    <main
+      className={`${packBodyClass} ${usesTechnostalgiaGrid ? tn.grid : ""} ${s.page}`}
+      {...{
+        [THEME_PACK_ATTR]: previewPackId,
+        [THEME_MODE_ATTR]: mode,
+        "data-tn-mode": mode,
+      }}
+    >
       <div className={s.modeToggle}>
+        {THEME_PACKS.length > 1 && (
+          <Tabs value={previewPackId} onValueChange={(v) => setPreviewPackId(v as ThemePackId)}>
+            <TabsList>
+              {THEME_PACKS.map((pack) => (
+                <TabsTrigger key={pack.id} value={pack.id}>{pack.label}</TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+        )}
         <Tabs value={mode} onValueChange={(v) => setMode(v as "light" | "dark")}>
           <TabsList>
-            <TabsTrigger value="light">Light</TabsTrigger>
-            <TabsTrigger value="dark">Dark</TabsTrigger>
+            <TabsTrigger value="light" disabled={singleMode === "dark"}>Light</TabsTrigger>
+            <TabsTrigger value="dark" disabled={singleMode === "light"}>Dark</TabsTrigger>
           </TabsList>
         </Tabs>
       </div>
       <div className={s.wrap}>
         <header className={s.intro}>
-          <Sticker tone="secondary">brand visual · A1</Sticker>
-          <h1>Alook <span className={s.hand}>technostalgia</span></h1>
-          <p>Beige plastic and CD blue on grid paper, with quiet hairline edges. Built from our real shadcn components.</p>
+          <Sticker tone="secondary">design system · {previewPack.id}</Sticker>
+          <h1>Alook <span className={s.hand}>{previewPack.label.toLowerCase()}</span></h1>
+          <p>{previewPack.description}</p>
         </header>
 
         <PaperStickerSpecimen />
 
         <Section title="Foundations">
           <div className={s.swatches}>
-            {(mode === "dark" ? DARK_PALETTE : PALETTE).map(([name, hex]) => (
-              <div key={name} className={s.swatch}><span style={{ background: hex }} /><b>{name}</b><code>{hex}</code></div>
+            {previewPack.paletteTokens.map(({ label, variable }) => (
+              <div key={variable} className={s.swatch}>
+                <span style={{ background: `var(${variable})` }} />
+                <b>{label}</b>
+                <code>{variable}</code>
+              </div>
             ))}
           </div>
           <Panel label="Type">
@@ -365,10 +433,13 @@ export function BrandVisual() {
                 <Field data-invalid><FieldLabel>Bot name</FieldLabel><Input defaultValue="alli" aria-invalid /><FieldError>That name is taken.</FieldError></Field>
               </div>
             </Panel>
-            <Panel label="Switch · RadioGroup">
+            <Panel label="Switch · Checkbox · RadioGroup">
               <div className={s.checks}>
                 <label className={s.check}><Switch defaultChecked />Keep daemon running</label>
                 <label className={s.check}><Switch />Share typing status</label>
+                <Separator className="my-2" />
+                <label className={s.check}><Checkbox defaultChecked />Notify on direct mentions</label>
+                <label className={s.check}><Checkbox />Include weekend schedule digest</label>
                 <Separator className="my-2" />
                 <RadioGroup defaultValue="everyone">
                   <label className={s.check}><RadioGroupItem value="everyone" />Everyone can join</label>
@@ -376,12 +447,68 @@ export function BrandVisual() {
                 </RadioGroup>
               </div>
             </Panel>
-            <Panel label="InputOTP · Textarea">
+            <Panel label="Select · Slider · InputOTP · Textarea">
               <div className={s.fieldStack}>
+                <Select value={selectedRuntime} onValueChange={(v) => setSelectedRuntime(String(v))}>
+                  <SelectTrigger aria-label="Default runtime">
+                    <SelectValue placeholder="Choose runtime" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="claude">Claude Code</SelectItem>
+                    <SelectItem value="codex">Codex</SelectItem>
+                    <SelectItem value="agy">Antigravity</SelectItem>
+                  </SelectContent>
+                </Select>
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <span>Context budget</span>
+                    <span className="font-mono tabular-nums">{sliderValue}%</span>
+                  </div>
+                  <Slider
+                    value={sliderValue}
+                    min={10}
+                    max={100}
+                    step={2}
+                    onValueChange={(value) => setSliderValue(Array.isArray(value) ? (value[0] ?? 64) : value)}
+                  >
+                    <SliderControl>
+                      <SliderTrack>
+                        <SliderRange />
+                      </SliderTrack>
+                      <SliderThumb aria-label="Context budget" />
+                    </SliderControl>
+                  </Slider>
+                </div>
                 <InputOTP maxLength={6} value={otp} onChange={setOtp}>
                   <InputOTPGroup>{[0, 1, 2, 3, 4, 5].map((i) => <InputOTPSlot key={i} index={i} />)}</InputOTPGroup>
                 </InputOTP>
                 <Textarea placeholder="Describe what the bot should do" />
+              </div>
+            </Panel>
+          </div>
+          <div className={s.grid2}>
+            <Panel label="Calendar">
+              <div className="max-w-full overflow-x-auto">
+                <Calendar
+                  mode="single"
+                  defaultMonth={SPECIMEN_CALENDAR_DATE}
+                  selected={calendarDate}
+                  onSelect={setCalendarDate}
+                />
+              </div>
+            </Panel>
+            <Panel label="Schedule status · Decision card · Open Artifact">
+              <div className="flex min-w-0 flex-col gap-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <ScheduleBotDot actorId="alli-bot" />
+                  <ScheduleRunStatusBadge status="completed" />
+                  <ScheduleRunStatusBadge status="dispatched" />
+                  <ScheduleRunStatusBadge status="pending" />
+                  <ScheduleRunStatusBadge status="blocked_access" />
+                  <ScheduleRecurrenceBadge recurrence={{ recurring: true, label: "Every weekday" }} />
+                </div>
+                <DecisionCard card={SPECIMEN_DECISION_CARD} messageId="bv-decision-msg" />
+                <OpenArtifactCard page={SPECIMEN_OPEN_ARTIFACT} />
               </div>
             </Panel>
           </div>
@@ -409,21 +536,16 @@ export function BrandVisual() {
               </div>
             </Panel>
             <Panel label="Empty state">
-              <div className={s.empty}>
-                <Inbox size={28} strokeWidth={1.75} />
-                <h3>Nothing new</h3>
-                <p>Mentions and replies show up here.</p>
-                <Button variant="secondary" size="sm">Open a channel</Button>
-              </div>
+              <EmptyState icon={Inbox} label="Nothing new" description="Mentions and replies show up here." />
             </Panel>
           </div>
         </Section>
 
-        <Section title="Overlays" note="Dialog and DropdownMenu, opened for real">
+        <Section title="Overlays" note="Dialog, DropdownMenu, Popover, and Tooltip, opened for real">
           <div className={s.row}>
             <Dialog>
               <DialogTrigger render={<Button variant="secondary" size="lg">Open setup dialog</Button>} />
-              <DialogContent className={tn.theme} data-tn-mode={mode}>
+              <DialogContent className={packBodyClass} data-color-mode={mode} data-tn-mode={mode}>
                 <DialogHeader>
                   <div className={s.steps}><i data-on="true" /><i /><i /></div>
                   <DialogTitle>Which agent do you use?</DialogTitle>
@@ -439,7 +561,7 @@ export function BrandVisual() {
             </Dialog>
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="outline" size="lg">Server menu</Button>} />
-              <DropdownMenuContent className={tn.theme} data-tn-mode={mode}>
+              <DropdownMenuContent className={packBodyClass} data-color-mode={mode} data-tn-mode={mode}>
                 <DropdownMenuItem><Users />Invite people<DropdownMenuShortcut>⌘I</DropdownMenuShortcut></DropdownMenuItem>
                 <DropdownMenuItem><Settings />Server settings</DropdownMenuItem>
                 <DropdownMenuItem><Mail />Mark as read</DropdownMenuItem>
@@ -447,6 +569,17 @@ export function BrandVisual() {
                 <DropdownMenuItem variant="destructive"><X />Leave server</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+            <Popover>
+              <PopoverTrigger render={<Button variant="outline" size="lg">Inspect popover</Button>} />
+              <PopoverContent className={`${packBodyClass} w-64`} data-color-mode={mode} data-tn-mode={mode}>
+                <p className="text-sm font-medium text-foreground">Workspace sync</p>
+                <p className="mt-1 text-xs text-muted-foreground">Live quota and daemon state stay updated over the active connector.</p>
+              </PopoverContent>
+            </Popover>
+            <Tooltip>
+              <TooltipTrigger render={<Button variant="ghost" size="lg">Hover tooltip</Button>} />
+              <TooltipContent>Unified tooltip surface</TooltipContent>
+            </Tooltip>
           </div>
         </Section>
 
@@ -516,7 +649,7 @@ export function BrandVisual() {
 
         <Section title="App">
           <p className={s.hint}>The whole workspace first: the real /demo app in this style. Click channels, send a message, open a profile.</p>
-          <iframe key={mode} src={`/demo?tn=${mode}`} title="Alook workspace, themed" className={s.realShell} />
+          <iframe key={`${previewPackId}-${mode}`} src={`/demo?tn=${mode}&theme=${previewPackId}`} title="Alook workspace, themed" className={s.realShell} />
           <p className={s.hint}>Then each part on its own, with every state.</p>
           <AppComponents />
         </Section>

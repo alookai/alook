@@ -62,10 +62,14 @@ export function buildDieCutStickerPath(
 
 export function isDarkShareTheme(root: HTMLElement): boolean {
   const doc = root.ownerDocument.documentElement
-  if (doc.classList.contains("dark") || doc.getAttribute("data-tn-mode") === "dark") {
+  if (
+    doc.classList.contains("dark") ||
+    doc.getAttribute("data-color-mode") === "dark" ||
+    doc.getAttribute("data-tn-mode") === "dark"
+  ) {
     return true
   }
-  return root.closest('[data-tn-mode="dark"], .dark') !== null
+  return root.closest('[data-color-mode="dark"], [data-tn-mode="dark"], .dark') !== null
 }
 
 export function computeStickerFrameGeometry(

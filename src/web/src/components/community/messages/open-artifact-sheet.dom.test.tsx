@@ -79,7 +79,11 @@ describe("OpenArtifactSheet", () => {
         openArtifact: "host_hello",
         protocol: OPEN_ARTIFACT_HOST_PROTOCOL,
         caps: { toolbar: true, switcher: true },
-        theme: { scheme: "light" },
+        theme: expect.objectContaining({
+          scheme: "light",
+          packId: "technostalgia",
+          variables: expect.any(Object),
+        }),
       },
       "https://oa.alook.ai",
     )
@@ -95,7 +99,11 @@ describe("OpenArtifactSheet", () => {
           openArtifact: "host_hello",
           protocol: OPEN_ARTIFACT_HOST_PROTOCOL,
           caps: { toolbar: true, switcher: true },
-          theme: { scheme: "dark" },
+          theme: expect.objectContaining({
+            scheme: "dark",
+            packId: "technostalgia",
+            variables: expect.any(Object),
+          }),
         },
         "https://oa.alook.ai",
       )

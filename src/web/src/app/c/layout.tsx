@@ -6,7 +6,7 @@ import { CommunityAccountPendingFrame } from "@/components/community/shell/commu
 export const metadata: Metadata = { robots: { index: false, follow: false } }
 
 export default function CommunityLayout() {
-  return <div className="contents" data-community-shell="public">
+  return <div className="contents" data-community-shell="public" data-alook="community-shell">
     <Suspense fallback={<CommunityAccountPendingFrame pathname="/c" />}>
       <CommunityLayoutClient />
     </Suspense>

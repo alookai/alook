@@ -209,6 +209,7 @@ export function ComposerView({
           className="hidden"
         />
         <div
+          data-alook="composer"
           className={`chat-composer relative py-3 ${
             isForumThreadBody
               ? "px-2"

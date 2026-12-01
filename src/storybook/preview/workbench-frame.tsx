@@ -2,6 +2,7 @@ import { useEffect, type ReactNode } from "react"
 import { useTheme } from "next-themes"
 import { ThemeProvider } from "../../web/src/components/theme-provider"
 import { TooltipProvider } from "../../web/src/components/ui/tooltip"
+import { DEFAULT_THEME_PACK_ID, THEME_MODE_ATTR, THEME_PACK_ATTR } from "../../web/src/lib/theme/registry"
 import theme from "../../web/src/components/brand/technostalgia.module.css"
 import { caveat, dmMono, dmSans, instrumentSerif, literata, vt323 } from "../../web/src/app/fonts"
 
@@ -49,10 +50,10 @@ function ToolbarThemeSync({ mode }: { mode: string }) {
 
 export function WorkbenchFrame({ mode, blog = false, children }: { mode: string; blog?: boolean; children: ReactNode }) {
   return (
-    <ThemeProvider attribute={["class", "data-tn-mode"]} forcedTheme={mode} defaultTheme={mode} enableSystem={false} storageKey="storybook-theme">
+    <ThemeProvider attribute={["class", THEME_MODE_ATTR, "data-tn-mode"]} forcedTheme={mode} defaultTheme={mode} enableSystem={false} storageKey="storybook-theme">
       <ToolbarThemeSync mode={mode} />
       <div data-slot="app-safe-bounds" aria-hidden className="app-safe-viewport app-safe-overlay-viewport pointer-events-none invisible fixed" />
-      <TooltipProvider><div data-storybook-product-surface className={blog ? "blog-shell" : theme.theme}>{children}</div></TooltipProvider>
+      <TooltipProvider><div data-storybook-product-surface {...{ [THEME_PACK_ATTR]: DEFAULT_THEME_PACK_ID }} className={blog ? "blog-shell" : theme.theme}>{children}</div></TooltipProvider>
     </ThemeProvider>
   )
 }

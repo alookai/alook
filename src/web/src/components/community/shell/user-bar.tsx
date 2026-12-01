@@ -134,6 +134,7 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
   ) : null
   return (
     <div
+      data-alook="user-bar"
       data-testid={tid.userBar}
       style={nativeMobile ? { paddingBottom: "0.25rem" } : undefined}
       className="@container/user-bar w-full min-w-0 max-w-full shrink-0 overflow-hidden px-3 pb-3 pt-0 sm:px-2 sm:pb-3"

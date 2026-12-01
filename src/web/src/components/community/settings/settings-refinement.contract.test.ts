@@ -1,6 +1,6 @@
 import source0 from "../../ui/confirm-dialog.tsx?raw"
 import source1 from "../bots/bot-activity-modal.tsx?raw"
-import source2 from "./field.tsx?raw"
+import source2 from "./appearance-settings.tsx?raw"
 import source3 from "./server-settings.tsx?raw"
 import source4 from "./user-settings.tsx?raw"
 import { describe, expect, it } from "vitest"
@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest"
 const sources: Record<string, string> = {
   "../../ui/confirm-dialog.tsx": source0,
   "../bots/bot-activity-modal.tsx": source1,
-  "field.tsx": source2,
+  "appearance-settings.tsx": source2,
   "server-settings.tsx": source3,
   "user-settings.tsx": source4,
 }
@@ -69,11 +69,12 @@ describe("settings refinement", () => {
     expect(confirm.match(/className="h-11 sm:h-7"/g)).toHaveLength(2)
   })
 
-  it("labels the theme choices as a semantic group without merging button names", () => {
-    const field = readSettings("field.tsx")
+  it("labels the theme choices as a semantic group via shared ui/field without merging button names", () => {
+    const appearance = readSettings("appearance-settings.tsx")
 
-    expect(field).toContain('<fieldset className="min-w-0">')
-    expect(field).toContain('<legend className="mb-1.5 text-xs text-muted-foreground">')
-    expect(field).not.toContain('<label className="block">')
+    expect(appearance).toContain('from "@/components/ui/field"')
+    expect(appearance).toContain("<FieldSet")
+    expect(appearance).toContain("<FieldLegend")
+    expect(appearance).not.toContain('<label className="block">')
   })
 })

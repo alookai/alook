@@ -96,7 +96,7 @@ function SortableServerImpl({
       <div
         className={[
           "relative size-10 transition-[border-radius,background-color,border-color,opacity,transform] duration-150",
-          preview === "combine" && !combineWith ? "rounded-xl ring-2 ring-primary ring-offset-2 ring-offset-(--d-rail)" : "",
+          preview === "combine" && !combineWith ? "rounded-xl ring-2 ring-primary ring-offset-2 ring-offset-(--app-frame)" : "",
         ].join(" ")}
       >
         <CommunityNavigationLink
@@ -124,7 +124,7 @@ function SortableServerImpl({
         {server.mentions > 0 && !(preview === "combine" && combineWith) && (
           <span
             data-testid={tid.railUnreadBadge(server.id)}
-            className="pointer-events-none absolute -bottom-1 -right-1 z-2 grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 text-[11px] font-bold text-primary-foreground ring-2 ring-(--d-rail)"
+            className="pointer-events-none absolute -bottom-1 -right-1 z-2 grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 text-[11px] font-bold text-primary-foreground ring-2 ring-(--app-frame)"
           >
             <NumberTicker value={server.mentions} />
           </span>

@@ -36,6 +36,8 @@ export type OpenArtifactHostHello = {
   }
   theme: {
     scheme: OpenArtifactThemeScheme
+    packId?: string
+    variables?: Record<string, string>
   }
 }
 
@@ -125,6 +127,10 @@ export function isSafeExternalHttpUrl(candidateUrl: string): string | null {
 
 export function buildOpenArtifactHostHello(
   scheme: OpenArtifactThemeScheme,
+  options?: {
+    packId?: string
+    variables?: Record<string, string>
+  },
 ): OpenArtifactHostHello {
   return {
     openArtifact: "host_hello",
@@ -133,7 +139,11 @@ export function buildOpenArtifactHostHello(
       toolbar: true,
       switcher: true,
     },
-    theme: { scheme },
+    theme: {
+      scheme,
+      ...(options?.packId ? { packId: options.packId } : {}),
+      ...(options?.variables ? { variables: options.variables } : {}),
+    },
   }
 }
 

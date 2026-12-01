@@ -161,6 +161,7 @@ export function ScheduleWorkspace({
 
   return (
     <section
+      data-alook="schedule-workspace"
       aria-labelledby="schedule-heading"
       data-testid={tid.schedulePage}
       data-schedule-refreshing={refreshing ? "true" : "false"}

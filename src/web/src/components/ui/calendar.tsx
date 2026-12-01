@@ -29,6 +29,7 @@ function Calendar({
 
   return (
     <DayPicker
+      data-slot="calendar"
       showOutsideDays={showOutsideDays}
       className={cn(
         "group/calendar bg-transparent p-2 text-foreground [--cell-radius:var(--radius-md)] [--cell-size:2.5rem] sm:[--cell-size:2.25rem]",

@@ -446,7 +446,7 @@ function ChannelSidebarContent({
   )
 
   return (
-    <aside className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <aside data-alook="channel-sidebar" className="flex min-h-0 min-w-0 flex-1 flex-col">
       {!noHeader && (
         <header className="relative flex h-12 items-center gap-1 border-b border-border/40 px-2">
           <OfficialServerBadge official={official} className="absolute left-1 top-0.5 z-1" />
