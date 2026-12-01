@@ -1684,6 +1684,7 @@ test.describe("mobile composer send", () => {
     await expect(composer.getByRole("button", { name: "Emoji picker" })).toHaveCount(0)
     const singleLineHeight = await composer.evaluate((element) => element.getBoundingClientRect().height)
     await expect(send).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
+    await expect(send.locator('[data-slot="composer-send-fill"]')).toHaveCSS("opacity", "0")
     await expect(send.locator("svg")).toHaveAttribute("viewBox", "0 0 24 24")
 
     if (testInfo) {
@@ -1739,10 +1740,12 @@ test.describe("mobile composer send", () => {
     await expect(editable).toContainText(firstLine)
     await expect(editable).toContainText(secondLine)
     await expect(send).toBeEnabled()
-    // The enabled send is a filled keycap: its face is a gradient image, so the
-    // fill is checked on background-image rather than background-color.
-    await expect.poll(() => send.evaluate((button) => getComputedStyle(button).backgroundImage))
+    // The enabled send is a filled keycap: its gradient face lives on the
+    // inner fill layer so ghost <-> active fades smoothly without snapping.
+    const sendFill = send.locator('[data-slot="composer-send-fill"]')
+    await expect.poll(() => sendFill.evaluate((layer) => getComputedStyle(layer).backgroundImage))
       .toContain("gradient")
+    await expect(sendFill).toHaveCSS("opacity", "1")
     await expect(send).toHaveCSS("width", "56px")
     await expect(send).toHaveCSS("height", "44px")
     // Keycaps have no border ring: the key face fills the whole 56x44 target.
