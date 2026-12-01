@@ -50,38 +50,6 @@ export function ScheduleBotDot({
   )
 }
 
-export function ScheduleStatusDot({
-  status,
-  degraded,
-  size = "md",
-  className,
-}: {
-  status?: ScheduleOccurrenceRunStatus | null
-  degraded?: boolean
-  size?: "sm" | "md"
-  className?: string
-}) {
-  const toneClass = degraded || status === "blocked_access"
-    ? "bg-warning"
-    : status === "completed"
-      ? "bg-approval-pass"
-      : status === "pending"
-        ? "bg-warning"
-        : "bg-primary"
-
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        "shrink-0 rounded-full",
-        size === "sm" ? "size-1.5" : "size-2",
-        toneClass,
-        className,
-      )}
-    />
-  )
-}
-
 export function ScheduleRecurrenceBadge({
   recurrence,
   compact = false,

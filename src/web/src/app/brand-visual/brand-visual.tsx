@@ -22,6 +22,8 @@ import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsCount, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { Avatar as AppAvatar } from "@/components/community/avatar"
+import { ComposerSendButton } from "@/components/community/messages/composer-send-button"
+import { InboxInlineReply } from "@/components/community/shell/inbox-inline-reply"
 import { ProfileCard } from "@/components/community/social/profile-card"
 import { profileBannerBackground, profileBannerPattern } from "@/lib/avatar/profile-banner"
 import { LANDING_HUMAN_AVATARS } from "@/components/home/landing-human-avatars"
@@ -208,6 +210,7 @@ export function BrandVisual() {
   useBoardWriteGuard()
   const [agent, setAgent] = useState("claude")
   const [otp, setOtp] = useState("481")
+  const [composerDraft, setComposerDraft] = useState("")
   // Preview switch stays local to /brand-visual so toggling Light/Dark here
   // never overwrites the user's saved app theme preference.
   const { resolvedTheme } = useTheme()
@@ -298,6 +301,57 @@ export function BrandVisual() {
               <Button size="sm">Small</Button>
               <Button>Default</Button>
               <Button size="lg">Large</Button>
+            </div>
+          </Panel>
+          <Panel label="Mobile send button · Ghost ↔ Active">
+            <div className="flex flex-col gap-4" data-composer-send-mobile="">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-muted-foreground">
+                  Shared by Chat Composer and Inbox quick reply. Type or toggle to test the smooth 44px ghost ↔ 56px active keycap transition.
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setComposerDraft((prev) => (prev.trim() ? "" : "Ship it!"))}
+                >
+                  {composerDraft.trim() ? "Clear draft (→ Ghost)" : "Fill draft (→ Active)"}
+                </Button>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-xs font-medium text-muted-foreground">Chat composer</span>
+                  <div className="relative rounded-full bg-muted shadow-(--e1) ring-1 ring-border/40 transition-shadow focus-within:ring-2 focus-within:ring-ring/60">
+                    <div className="py-3 pl-4 pr-16">
+                      <input
+                        type="text"
+                        value={composerDraft}
+                        onChange={(event) => setComposerDraft(event.target.value)}
+                        placeholder="Message #general"
+                        aria-label="Mobile composer preview"
+                        className="block h-6 w-full bg-transparent text-base leading-6 text-foreground placeholder:text-muted-foreground outline-none"
+                      />
+                    </div>
+                    <ComposerSendButton
+                      disabled={!composerDraft.trim()}
+                      onClick={() => setComposerDraft("")}
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-xs font-medium text-muted-foreground">Inbox quick reply</span>
+                  <InboxInlineReply
+                    placeholder="Reply to @Alli..."
+                    inputLabel="Inbox quick reply preview"
+                    inputTestId="brand-visual-inbox-reply-input"
+                    sendTestId="brand-visual-inbox-reply-send"
+                    onSend={async () => {
+                      await new Promise((resolve) => setTimeout(resolve, 260))
+                      return { accepted: true }
+                    }}
+                  />
+                </div>
+              </div>
             </div>
           </Panel>
         </Section>

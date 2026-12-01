@@ -4749,8 +4749,7 @@
         "ScheduleRecurrenceBadge",
         "ScheduleRunStatusBadge",
         "ScheduleSourceRefPill",
-        "ScheduleSourceStatusBadge",
-        "ScheduleStatusDot"
+        "ScheduleSourceStatusBadge"
       ],
       "kind": "composition",
       "examples": [

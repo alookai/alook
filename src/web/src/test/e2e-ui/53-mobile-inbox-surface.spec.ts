@@ -414,9 +414,9 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     const readTriggerFocusRing = () => inboxTrigger.evaluate((element) => (
       getComputedStyle(element).boxShadow
     ))
+    await expect(inboxTrigger).toHaveAttribute("data-variant", "unread")
     const closedTriggerSurfaceStyle = await readTriggerSurfaceStyle()
     const closedTriggerFocusRing = await readTriggerFocusRing()
-    await expect(inboxTrigger).toHaveAttribute("data-variant", "unread")
     expect(closedTriggerSurfaceStyle.borderWidth).toBe("0px")
     expect(closedTriggerFocusRing).not.toBe("none")
     await inboxTrigger.click()

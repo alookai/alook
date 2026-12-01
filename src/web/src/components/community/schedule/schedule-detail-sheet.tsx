@@ -3,6 +3,7 @@
 import { Check, TriangleAlertIcon } from "@/components/icons/lucide"
 import { Avatar } from "@/components/community/avatar"
 import { AttachmentCard } from "@/components/community/messages/attachment-card"
+import { MentionPill } from "@/components/community/messages/inline-marks"
 import { MessageAuthorLine } from "@/components/community/messages/message-author-line"
 import { MessageBody } from "@/components/community/messages/message-body"
 import { MessageImageAttachment } from "@/components/community/messages/message-image-attachment"
@@ -13,15 +14,12 @@ import { formatMessageTime } from "@/lib/community/format-time"
 import { selectHtmlPreviews } from "@/lib/community/html-preview-markdown"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
-import { ScheduleActorAvatar } from "./schedule-actor"
 import { formatOccurrenceTime, resolveOccurrenceAck } from "./schedule-date"
 import {
-  ScheduleBotDot,
   ScheduleRecurrenceBadge,
   ScheduleRunStatusBadge,
   ScheduleSourceRefPill,
   ScheduleSourceStatusBadge,
-  ScheduleStatusDot,
 } from "./schedule-status"
 import type {
   ScheduleBoundMessage,
@@ -227,15 +225,16 @@ export function ScheduleDetailSheet({
   const event = occurrence?.event ?? null
   const runStatus = occurrence?.runStatus ?? event?.lastExecution?.status ?? null
   const occurrenceAck = occurrence ? resolveOccurrenceAck(occurrence) : null
-  const showLastRunAckInline = Boolean(
-    event?.lastExecution?.ackResult
-    && !(occurrenceAck?.isFromThisOccurrence && occurrenceAck.ackResult),
-  )
   const scheduleSummary = event && occurrence
     ? `${formatDateOnly(occurrence.startAt)} · ${formatOccurrenceTime(occurrence)}${event.timeZone ? ` · ${event.timeZone}` : ""}`
     : undefined
   const canAskBot = Boolean(event && event.creator.kind === "bot" && onAskBot)
   const sourceUnavailable = Boolean(event && !event.sourceMessage.accessible)
+  const creatorMentionLabel = event
+    ? event.creator.handle
+      ? (event.creator.handle.startsWith("@") ? event.creator.handle : `@${event.creator.handle}`)
+      : `@${event.creator.name}`
+    : ""
 
   return (
     <CommunitySheet
@@ -311,80 +310,34 @@ export function ScheduleDetailSheet({
               </div>
             ) : null}
 
-            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-[7.25rem_minmax(0,1fr)] sm:gap-x-4 sm:gap-y-3">
-              <dt className="text-xs font-medium text-muted-foreground sm:pt-0.5">
+            <dl className="grid grid-cols-[6.25rem_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2.5 text-sm">
+              <dt className="text-xs font-medium text-muted-foreground">
                 Scheduled by
               </dt>
-              <dd className="flex min-w-0 items-center gap-2">
-                <ScheduleActorAvatar actor={event.creator} size={20} />
-                <ScheduleBotDot actorId={event.creator.id} size="sm" />
-                <span className="truncate text-sm font-medium text-foreground">
-                  {event.creator.name}
-                </span>
-                {event.creator.handle ? (
-                  <span className="truncate font-mono text-xs text-muted-foreground">
-                    {event.creator.handle}
-                  </span>
-                ) : null}
+              <dd className="min-w-0">
+                <MentionPill label={creatorMentionLabel}>
+                  @{event.creator.name}
+                </MentionPill>
               </dd>
 
               {event.recurrence.recurring ? (
                 <>
-                  <dt className="text-xs font-medium text-muted-foreground sm:pt-0.5">
+                  <dt className="text-xs font-medium text-muted-foreground">
                     Repeats
                   </dt>
-                  <dd className="flex min-w-0 flex-col gap-0.5 text-sm">
-                    <span className="font-medium text-foreground">{event.recurrence.label}</span>
-                    {event.recurrence.ruleText ? (
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {event.recurrence.ruleText}
-                      </span>
-                    ) : null}
-                    {event.recurrence.nextRunAt ? (
-                      <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                        Next run: {formatFullDateTime(event.recurrence.nextRunAt)}
-                      </span>
-                    ) : null}
+                  <dd className="min-w-0 text-sm font-medium text-foreground">
+                    {event.recurrence.ruleText || event.recurrence.label}
                   </dd>
                 </>
               ) : null}
 
-              {event.lastExecution ? (
+              {event.recurrence.recurring && event.recurrence.nextRunAt ? (
                 <>
-                  <dt className="text-xs font-medium text-muted-foreground sm:pt-0.5">
-                    Last run
+                  <dt className="text-xs font-medium text-muted-foreground">
+                    Next run
                   </dt>
-                  <dd className="flex min-w-0 flex-col gap-1.5 text-xs">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {event.lastExecution.status !== runStatus ? (
-                        <ScheduleRunStatusBadge status={event.lastExecution.status} />
-                      ) : (
-                        <ScheduleStatusDot status={event.lastExecution.status} size="sm" />
-                      )}
-                      {event.lastExecution.ackedAt ?? event.lastExecution.updatedAt ?? event.lastExecution.scheduledAt ? (
-                        <span className="font-mono tabular-nums text-foreground/85">
-                          {formatFullDateTime(
-                            (event.lastExecution.ackedAt ?? event.lastExecution.updatedAt ?? event.lastExecution.scheduledAt)!,
-                          )}
-                        </span>
-                      ) : null}
-                    </div>
-                    {event.lastExecution.ackedAt ? (
-                      <p className="text-muted-foreground">
-                        Completed at {formatFullDateTime(event.lastExecution.ackedAt)}.
-                      </p>
-                    ) : null}
-                    {showLastRunAckInline && event.lastExecution.ackResult ? (
-                      <p
-                        data-schedule-ack-result="last-run"
-                        className="rounded-md border border-border/55 bg-muted/40 px-2.5 py-1.5 leading-relaxed whitespace-pre-wrap wrap-break-word text-foreground/85 dark:bg-white/5"
-                      >
-                        {event.lastExecution.ackResult}
-                      </p>
-                    ) : null}
-                    {event.lastExecution.lastError ? (
-                      <p className="text-warning">{event.lastExecution.lastError}</p>
-                    ) : null}
+                  <dd className="min-w-0 text-sm tabular-nums text-foreground">
+                    {formatFullDateTime(event.recurrence.nextRunAt)}
                   </dd>
                 </>
               ) : null}
