@@ -1580,7 +1580,7 @@ async fn display_notification(
     let watcher = tauri::async_runtime::spawn(async move {
         watcher_handle
             .wait_for_action_async(|action| {
-                if matches!(action, notify_rust::ActionResponse::Custom("default")) {
+                if matches!(action, notify_rust::NotificationResponse::Default) {
                     activate(&app, &id);
                 }
             })

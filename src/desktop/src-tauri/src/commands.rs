@@ -808,4 +808,29 @@ mod tests {
         assert!(!common_dependencies.contains("tauri-plugin-notification"));
         assert!(app_source.contains(".plugin(tauri_plugin_notification::init())"));
     }
+
+    #[test]
+    fn local_mobile_plugins_do_not_duplicate_exact_tauri_pins() {
+        for (name, manifest) in [
+            ("file-save", include_str!("../plugins/file-save/Cargo.toml")),
+            (
+                "mobile-push",
+                include_str!("../plugins/mobile-push/Cargo.toml"),
+            ),
+            (
+                "mobile-share-image",
+                include_str!("../plugins/mobile-share-image/Cargo.toml"),
+            ),
+        ] {
+            for line in manifest.lines() {
+                let trimmed = line.trim();
+                if trimmed.starts_with("tauri =") || trimmed.starts_with("tauri=") {
+                    assert!(
+                        !trimmed.contains("\"=") && !trimmed.contains("version = \"="),
+                        "plugin {name} must rely on root Cargo.toml for the exact tauri pin: {trimmed}"
+                    );
+                }
+            }
+        }
+    }
 }
