@@ -28,7 +28,7 @@ const MEMBERS: Member[] = [...DEMO_PROFILES.values()].map((p) => ({
 
 const SETTINGS_DIALOG_CLASS = "flex h-full max-h-full w-full max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 sm:h-[calc(100%-4rem)] sm:max-h-180 sm:w-[calc(100%-4rem)] sm:max-w-4xl sm:rounded-xl"
 
-const INLINE_FRAME: CSSProperties = { display: "flex", flexDirection: "column", height: 640, overflow: "hidden", borderRadius: "var(--radius)", border: "1px solid var(--border)", background: "var(--background)" }
+const INLINE_FRAME: CSSProperties = { display: "flex", flexDirection: "column", height: 640, overflow: "hidden", borderRadius: "var(--radius)", border: "1px solid var(--border)", background: "var(--settings-frame, var(--sidebar))" }
 
 function UserSettingsDemo({ onClose }: { onClose: () => void }) {
   return (

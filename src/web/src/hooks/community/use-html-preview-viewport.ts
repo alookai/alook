@@ -8,6 +8,8 @@ import {
   type RefObject,
 } from "react"
 import { HTML_PREVIEW_THEME_VARIABLES } from "@/lib/community/html-preview-policy"
+import { readComputedEmbedTheme } from "@/lib/theme/embed-theme"
+import { THEME_PACK_CHANGE_EVENT, type ThemePackId } from "@/lib/theme/registry"
 
 const MIN_HTML_PREVIEW_HEIGHT = 80
 const MAX_HTML_PREVIEW_HEIGHT = 2000
@@ -514,22 +516,23 @@ export function useHtmlPreviewBridge({
   const postTheme = useCallback(() => {
     const contentWindow = frameRef.current?.contentWindow
     if (!contentWindow) return
-    const style = getComputedStyle(frameRef.current ?? document.documentElement)
-    const variables = Object.fromEntries(
-      HTML_PREVIEW_THEME_VARIABLES.map((key) => [`--${key}`, style.getPropertyValue(`--${key}`).trim()]),
+    const embed = readComputedEmbedTheme(
+      frameRef.current ?? document.documentElement,
+      resolveDarkTheme(latestRef.current.resolvedTheme),
+      HTML_PREVIEW_THEME_VARIABLES,
     )
-    variables["--font-sans"] = style.getPropertyValue("--font-dm-sans").trim() || style.fontFamily
-    variables["--font-mono"] = style.getPropertyValue("--font-dm-mono").trim() || "ui-monospace, monospace"
     const currentFontSheet = latestRef.current.fontSheet
     const payload: {
       type: "alook-html-theme"
+      themeId: ThemePackId
       dark: boolean
       variables: Record<string, string>
       fontSheet?: string
     } = {
       type: "alook-html-theme",
-      dark: resolveDarkTheme(latestRef.current.resolvedTheme),
-      variables,
+      themeId: embed.themeId,
+      dark: embed.dark,
+      variables: embed.variables,
     }
     if (frameListeningRef.current && currentFontSheet && sentFontSheetRef.current !== currentFontSheet) {
       payload.fontSheet = currentFontSheet
@@ -648,7 +651,12 @@ export function useHtmlPreviewBridge({
     if (!mounted || !frameListeningRef.current) return
     postTheme()
     const themeFrame = requestAnimationFrame(postTheme)
-    return () => cancelAnimationFrame(themeFrame)
+    const onPackChange = () => postTheme()
+    window.addEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
+    return () => {
+      cancelAnimationFrame(themeFrame)
+      window.removeEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
+    }
   }, [mounted, resolvedTheme, fontSheet, postTheme])
 
   const handleFrameLoad = useCallback(() => {

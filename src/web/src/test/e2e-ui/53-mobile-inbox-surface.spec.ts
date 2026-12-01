@@ -415,6 +415,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       getComputedStyle(element).boxShadow
     ))
     await expect(inboxTrigger).toHaveAttribute("data-variant", "unread")
+    await waitForElementMotion(inboxTrigger)
     const closedTriggerSurfaceStyle = await readTriggerSurfaceStyle()
     const closedTriggerFocusRing = await readTriggerFocusRing()
     expect(closedTriggerSurfaceStyle.borderWidth).toBe("0px")
@@ -1091,11 +1092,16 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     })
     await expect.poll(async () => {
       return card.evaluate((el, userBarId) => {
+        const bounds = document.querySelector<HTMLElement>('[data-slot="app-safe-bounds"]')!.getBoundingClientRect()
         const userBar = document.querySelector<HTMLElement>(`[data-testid="${userBarId}"] [data-slot="community-user-bar-base"]`)!.getBoundingClientRect()
         const c = el.getBoundingClientRect()
-        return c.top >= 10 - 1 && c.bottom <= userBar.top + 1
+        return bounds.bottom === 649
+          && c.top >= 10 - 1
+          && c.bottom >= userBar.top - 24
+          && c.bottom <= userBar.top + 0.01
       }, tid.userBar)
     }).toBe(true)
+    await waitForElementMotion(card)
     const restored = await card.evaluate((el, userBarId) => {
       const userBar = document.querySelector<HTMLElement>(`[data-testid="${userBarId}"] [data-slot="community-user-bar-base"]`)!.getBoundingClientRect()
       const c = el.getBoundingClientRect()

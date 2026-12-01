@@ -71,6 +71,22 @@
   --sidebar-ring: var(--tn-blue);
   --app-bg: var(--background);
   --app-frame: var(--tn-body);
+  --shell-edge-width: 0.5px;
+  --shell-edge-color: rgb(60 45 20 / 14%);
+  --shell-radius: 0.75rem;
+  --settings-frame: var(--tn-paper);
+  --surface-base: var(--tn-paper);
+  --surface-raised: var(--tn-paper-raised);
+  --surface-recessed: var(--tn-recessed-background);
+  --surface-recessed-shadow: var(--tn-recessed-shadow);
+  --surface-hover: var(--accent);
+  --surface-selected: var(--tn-blue-tint);
+  --surface-border: var(--tn-line);
+  --diagram-bg: var(--tn-paper-raised);
+  --diagram-surface: var(--muted);
+  --diagram-border: var(--tn-line);
+  --diagram-text: var(--tn-ink);
+  --diagram-line: var(--tn-muted);
 
   color: var(--tn-text);
   color-scheme: light;
@@ -137,6 +153,22 @@
   --sidebar-border: var(--tn-line);
   --app-bg: var(--background);
   --app-frame: var(--tn-body);
+  --shell-edge-width: 0.5px;
+  --shell-edge-color: rgb(255 255 255 / 12%);
+  --shell-radius: 0.75rem;
+  --settings-frame: var(--tn-paper-raised);
+  --surface-base: var(--tn-paper);
+  --surface-raised: var(--tn-paper-raised);
+  --surface-recessed: var(--tn-recessed-background);
+  --surface-recessed-shadow: var(--tn-recessed-shadow);
+  --surface-hover: var(--tn-surface-2);
+  --surface-selected: var(--tn-blue-tint);
+  --surface-border: var(--tn-line);
+  --diagram-bg: var(--tn-paper-raised);
+  --diagram-surface: var(--tn-surface-2);
+  --diagram-border: var(--tn-line);
+  --diagram-text: var(--tn-text);
+  --diagram-line: var(--tn-muted);
 
   color: var(--tn-text);
   color-scheme: dark;
@@ -1451,24 +1483,25 @@
 /* Screen: one plain, faint hairline around the app surface — not recessed,
  * so the channel + message area doesn't look sunk in (Gus #2403). */
 .theme [data-slot="community-app-surface"] {
-  --tn-shell-edge-width: 0.5px;
-  --tn-shell-edge-color: rgb(60 45 20 / 14%);
+  --tn-shell-edge-width: var(--shell-edge-width);
+  --tn-shell-edge-color: var(--shell-edge-color);
   --tw-ring-color: transparent !important;
   border-color: transparent !important;
-  box-shadow: 0 0 0 var(--tn-shell-edge-width) var(--tn-shell-edge-color) !important;
+  box-shadow: 0 0 0 var(--shell-edge-width) var(--shell-edge-color) !important;
 }
 .theme[data-tn-mode="dark"] [data-slot="community-app-surface"],
 [data-tn-mode="dark"] .theme [data-slot="community-app-surface"] {
-  --tn-shell-edge-color: rgb(255 255 255 / 12%);
+  --shell-edge-color: rgb(255 255 255 / 12%);
+  --tn-shell-edge-color: var(--shell-edge-color);
 }
 .theme [data-slot="community-app-surface"] [data-slot="resizable-handle"][aria-orientation="vertical"]::before {
   content: "";
   position: absolute;
   inset-block: 0;
   left: 50%;
-  width: var(--tn-shell-edge-width);
+  width: var(--shell-edge-width);
   translate: -50% 0;
-  background: var(--tn-shell-edge-color);
+  background: var(--shell-edge-color);
   pointer-events: none;
 }
 
@@ -2195,9 +2228,6 @@
   border-top-color: transparent !important;
   background: transparent !important;
 }
-
-/* Unavailable options stay readable */
-.theme label:has(> input[type="radio"]:disabled)[class~="opacity-40"] { opacity: 0.6 !important; }
 
 /* The indicator only travels after the user changes tab. On first paint (or
  * while a dialog zooms in) it snaps into place instead of morphing from an
@@ -2997,26 +3027,26 @@
 }
 
 
-.theme :is(label:has(> input[type="radio"])[class~="rounded-lg"][class~="border"], [data-slot="field-label"]:has(:is([data-slot="radio-group-item"], [data-slot="checkbox"]))) {
+.theme [data-slot="field-label"]:has(:is([data-slot="radio-group-item"], [data-slot="checkbox"])) {
   border-color: transparent !important;
   border-radius: 12px !important;
   background: transparent !important;
   box-shadow: none !important;
   transition: transform 90ms ease-out, box-shadow 120ms ease-out, background-color 120ms ease-out !important;
 }
-.theme :is(label:has(> input[type="radio"])[class~="rounded-lg"][class~="border"], [data-slot="field-label"]:has(:is([data-slot="radio-group-item"], [data-slot="checkbox"]))):hover {
+.theme [data-slot="field-label"]:has(:is([data-slot="radio-group-item"], [data-slot="checkbox"])):hover {
   background: color-mix(in oklab, var(--tn-text) 4%, transparent) !important;
 }
-.theme :is(label:has(> input[type="radio"]:checked)[class~="rounded-lg"][class~="border"], [data-slot="field-label"][data-selected]),
-.theme :is(label:has(> input[type="radio"])[class~="rounded-lg"][class~="border"], [data-slot="field-label"]:has(:is([data-slot="radio-group-item"], [data-slot="checkbox"]))):active {
+.theme [data-slot="field-label"][data-selected],
+.theme [data-slot="field-label"]:has(:is([data-slot="radio-group-item"], [data-slot="checkbox"])):active {
   background: color-mix(in oklab, var(--tn-text) 5%, var(--tn-paper)) !important;
   box-shadow: inset 0 2px 4px -1px rgb(60 45 20 / 18%) !important;
 }
-.theme :is(label:has(> input[type="radio"])[class~="rounded-lg"][class~="border"], [data-slot="field-label"]:has(:is([data-slot="radio-group-item"], [data-slot="checkbox"]))):active {
+.theme [data-slot="field-label"]:has(:is([data-slot="radio-group-item"], [data-slot="checkbox"])):active {
   transform: translateY(1px);
 }
-:is(.theme[data-tn-mode="dark"], [data-tn-mode="dark"] .theme) :is(label:has(> input[type="radio"]:checked)[class~="rounded-lg"][class~="border"], [data-slot="field-label"][data-selected]),
-:is(.theme[data-tn-mode="dark"], [data-tn-mode="dark"] .theme) :is(label:has(> input[type="radio"])[class~="rounded-lg"][class~="border"], [data-slot="field-label"]:has(:is([data-slot="radio-group-item"], [data-slot="checkbox"]))):active {
+:is(.theme[data-tn-mode="dark"], [data-tn-mode="dark"] .theme) [data-slot="field-label"][data-selected],
+:is(.theme[data-tn-mode="dark"], [data-tn-mode="dark"] .theme) [data-slot="field-label"]:has(:is([data-slot="radio-group-item"], [data-slot="checkbox"])):active {
   background: var(--tn-recessed-background) !important;
   box-shadow: var(--tn-recessed-shadow) !important;
 }
@@ -3033,7 +3063,7 @@
   background: color-mix(in oklab, var(--tn-text) 7%, var(--card)) !important;
 }
 @media (prefers-reduced-motion: reduce) {
-  .theme :is(label:has(> input[type="radio"])[class~="rounded-lg"][class~="border"], [data-slot="field-label"]:has(:is([data-slot="radio-group-item"], [data-slot="checkbox"]))) { transition: none !important; }
+  .theme [data-slot="field-label"]:has(:is([data-slot="radio-group-item"], [data-slot="checkbox"])) { transition: none !important; }
 }
 
 .theme[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="unread"]:not(:disabled, [aria-disabled="true"], [data-disabled]):focus-visible,

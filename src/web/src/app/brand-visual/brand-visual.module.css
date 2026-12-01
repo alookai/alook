@@ -7,16 +7,19 @@
 
 :global(html):has(.page),
 :global(body):has(.page) {
-  background: #faf6ee;
+  background: var(--surface-base, var(--background));
 }
 
+:global(html):has(.page[data-color-mode="dark"]),
+:global(body):has(.page[data-color-mode="dark"]),
 :global(html):has(.page[data-tn-mode="dark"]),
 :global(body):has(.page[data-tn-mode="dark"]) {
-  background: #1d1b17;
+  background: var(--surface-base, var(--background));
 }
 
 .page {
   min-height: 100%;
+  overflow-x: clip;
   font-family: var(--font-dm-sans), system-ui, sans-serif;
   font-size: 15px;
   line-height: 1.55;
@@ -820,6 +823,10 @@
   top: 20px;
   right: 20px;
   z-index: 40;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .realShell {

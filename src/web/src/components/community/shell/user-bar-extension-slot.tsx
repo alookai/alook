@@ -105,6 +105,7 @@ export function UserBarExtensionSlot({
       aria-modal="false"
       aria-label={title}
       data-testid={tid.userBarExtension}
+      data-alook="user-bar-extension"
       data-extension={active}
       data-presentation={presentation}
       tabIndex={-1}

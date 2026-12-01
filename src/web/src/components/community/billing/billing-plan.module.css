@@ -27,8 +27,8 @@
 }
 
 .offer {
-  --paper: #f4d85b;
-  --ink: #24221e;
+  --paper: var(--billing-studio-bg, #f4d85b);
+  --ink: var(--billing-studio-fg, #24221e);
   position: relative;
   min-width: 0;
   display: flex;
@@ -55,8 +55,8 @@
   background: var(--background);
 }
 .house {
-  --paper: #292823;
-  --ink: #f4f0e8;
+  --paper: var(--billing-house-bg, #292823);
+  --ink: var(--billing-house-fg, #f4f0e8);
   border-radius: 12px;
   background: radial-gradient(circle at 0 calc(100% - 45px), transparent 7px, var(--paper) 7.5px) left / 51% 100% no-repeat,
     radial-gradient(circle at 100% calc(100% - 45px), transparent 7px, var(--paper) 7.5px) right / 51% 100% no-repeat;
@@ -103,5 +103,5 @@
   .offer:focus-within { transform: none; }
 }
 
-.studio .action { background: #fff8e8; color: var(--ink); }
-.studio .action:hover { background: color-mix(in oklab, #fff8e8 88%, var(--paper)); }
+.studio .action { background: var(--billing-studio-action-bg, #fff8e8); color: var(--ink); }
+.studio .action:hover { background: color-mix(in oklab, var(--billing-studio-action-bg, #fff8e8) 88%, var(--paper)); }

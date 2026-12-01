@@ -162,6 +162,7 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount }: {
       <div
         ref={frameRef}
         data-testid={tid.imageLightbox}
+        data-alook="image-lightbox"
         data-base-ui-swipe-ignore=""
         data-zoom-scale={view.scale}
         data-native-context-menu="true"

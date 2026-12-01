@@ -516,6 +516,25 @@
   --sidebar-accent-foreground: oklch(0.22 0.03 230);
   --sidebar-border: oklch(0.87 0.01 80);
   --sidebar-ring: oklch(0.55 0.03 230);
+  --surface-base: var(--background);
+  --surface-raised: var(--card);
+  --surface-recessed: var(--muted);
+  --surface-recessed-shadow: none;
+  --surface-hover: var(--accent);
+  --surface-selected: var(--secondary);
+  --surface-border: var(--border);
+  --shell-edge-width: 1px;
+  --shell-edge-color: var(--border);
+  --shell-radius: 0.75rem;
+  --settings-frame: var(--sidebar);
+  --code-block-bg: #24292e;
+  --code-block-fg: #e1e4e8;
+  --code-block-border: oklch(1 0 0 / 8%);
+  --diagram-bg: var(--background);
+  --diagram-surface: var(--muted);
+  --diagram-border: var(--border);
+  --diagram-text: var(--foreground);
+  --diagram-line: var(--muted-foreground);
 }
 
 .dark {
@@ -575,6 +594,25 @@
   --sidebar-accent-foreground: oklch(0.93 0.006 80);
   --sidebar-border: oklch(1 0.005 80 / 10%);
   --sidebar-ring: oklch(0.55 0.01 60);
+  --surface-base: var(--background);
+  --surface-raised: var(--card);
+  --surface-recessed: var(--muted);
+  --surface-recessed-shadow: none;
+  --surface-hover: var(--accent);
+  --surface-selected: var(--secondary);
+  --surface-border: var(--border);
+  --shell-edge-width: 1px;
+  --shell-edge-color: var(--border);
+  --shell-radius: 0.75rem;
+  --settings-frame: var(--sidebar);
+  --code-block-bg: #24292e;
+  --code-block-fg: #e1e4e8;
+  --code-block-border: oklch(1 0 0 / 10%);
+  --diagram-bg: var(--card);
+  --diagram-surface: var(--muted);
+  --diagram-border: var(--border);
+  --diagram-text: var(--foreground);
+  --diagram-line: var(--muted-foreground);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -2438,10 +2476,10 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
   margin-top: 0.5em !important;
   margin-bottom: 0.5em !important;
   gap: 0 !important;
-  border: 1px solid oklch(1 0 0 / 8%) !important;
+  border: 1px solid var(--code-block-border, oklch(1 0 0 / 8%)) !important;
   border-radius: var(--radius-md) !important;
   overflow: hidden !important;
-  background: #24292e !important;
+  background: var(--code-block-bg, #24292e) !important;
 }
 
 /* Header (language label): hidden, shows on hover inside the code body */
@@ -2472,19 +2510,19 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
   max-height: 28rem !important;
   overflow-x: auto !important;
   overflow-y: auto !important;
-  --sdm-bg: #24292e !important;
-  --sdm-fg: #e1e4e8 !important;
-  background-color: #24292e !important;
-  color: #e1e4e8 !important;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  --sdm-bg: var(--code-block-bg, #24292e) !important;
+  --sdm-fg: var(--code-block-fg, #e1e4e8) !important;
+  background-color: var(--code-block-bg, #24292e) !important;
+  color: var(--code-block-fg, #e1e4e8) !important;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace) !important;
 }
 
 [data-streamdown="code-block-body"] pre,
 [data-streamdown="code-block-body"] pre code,
 [data-streamdown="code-block-body"] pre code span:not([data-redacted]) {
-  background-color: #24292e !important;
-  color: #e1e4e8 !important;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  background-color: var(--code-block-bg, #24292e) !important;
+  color: var(--code-block-fg, #e1e4e8) !important;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace) !important;
 }
 
 /* Actions wrapper: anchor inside top-right of code body */
@@ -3368,4 +3406,66 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   min-height: 0;
   max-height: var(--app-auth-available-height);
   overflow-y: auto;
+}
+
+/* Unified /c shell & split-panel contract: outer chassis (--app-frame /
+ * --settings-frame) paired with a hairline-framed inset workspace panel.
+ * Zero-specificity :where() defaults let any theme pack refine cleanly. */
+:where([data-alook="app-shell"]) {
+  background-color: var(--app-frame);
+}
+
+:where([data-alook="app-surface"]) {
+  border-top-left-radius: var(--shell-radius, 0.75rem);
+  border-color: transparent;
+  box-shadow: 0 0 0 var(--shell-edge-width, 1px) var(--shell-edge-color, var(--border));
+}
+
+:where([data-alook="app-surface"]) :where([data-slot="resizable-handle"][aria-orientation="vertical"])::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  width: var(--shell-edge-width, 1px);
+  translate: -50% 0;
+  background: var(--shell-edge-color, var(--border));
+  pointer-events: none;
+}
+
+:where([data-slot="dialog-content"]:has([data-alook="settings-shell"])),
+:where([data-slot="dialog-content"][data-alook="stage-dialog"]) {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+:where([data-slot="dialog-content"]:has([data-alook="settings-shell"])),
+:where([data-alook="settings-shell"]) {
+  background-color: var(--settings-frame, var(--sidebar));
+}
+
+:where([data-alook="settings-content"]) {
+  background-color: var(--background);
+  border-top-left-radius: var(--shell-radius, 0.75rem);
+  box-shadow: 0 0 0 var(--shell-edge-width, 1px) var(--shell-edge-color, var(--border));
+}
+
+:where([data-alook="settings-shell"][data-orientation="vertical"]) :where([data-alook="settings-nav"]) :where([data-slot="tabs-list"]) {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+:where([data-alook="settings-shell"][data-orientation="horizontal"]) :where([data-alook="settings-nav"]) :where([data-slot="tabs-list"]) {
+  width: 100%;
+}
+
+:where([data-alook="settings-shell"][data-orientation="horizontal"]) :where([data-alook="settings-nav"]) :where([data-slot="tabs-trigger"]) {
+  flex: 1 1 0%;
+  width: auto;
+  min-width: 0;
 }

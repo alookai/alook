@@ -7,6 +7,8 @@ import {
   type OpenArtifactSavedState,
   type OpenArtifactThemeScheme,
 } from "@/lib/community/open-artifact-policy"
+import { readComputedEmbedTheme } from "@/lib/theme/embed-theme"
+import { THEME_PACK_CHANGE_EVENT } from "@/lib/theme/registry"
 
 export function useOpenArtifactShellBridge({
   frameRef,
@@ -28,8 +30,14 @@ export function useOpenArtifactShellBridge({
   const [savedState, setSavedState] = useState<OpenArtifactSavedState | null>(null)
 
   const postHostHello = useCallback((origin: string, scheme: OpenArtifactThemeScheme) => {
-    frameRef.current?.contentWindow?.postMessage(
-      buildOpenArtifactHostHello(scheme),
+    const frame = frameRef.current
+    if (!frame?.contentWindow) return
+    const embed = readComputedEmbedTheme(frame, scheme === "dark")
+    frame.contentWindow.postMessage(
+      buildOpenArtifactHostHello(scheme, {
+        packId: embed.themeId,
+        variables: embed.variables,
+      }),
       origin,
     )
   }, [frameRef])
@@ -70,6 +78,9 @@ export function useOpenArtifactShellBridge({
   useEffect(() => {
     if (!open || !verifiedOrigin || !shellHelloReceived) return
     postHostHello(verifiedOrigin, themeScheme)
+    const onPackChange = () => postHostHello(verifiedOrigin, themeScheme)
+    window.addEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
+    return () => window.removeEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
   }, [open, postHostHello, shellHelloReceived, themeScheme, verifiedOrigin])
 
   return {

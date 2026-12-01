@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useTheme } from "next-themes";
 import { isTauri, isDesktop, tauriInvoke } from "@alook/shared";
+import { THEME_PACK_CHANGE_EVENT } from "@/lib/theme/registry";
 
 export function readTauriWindowBackground(
   doc: Document = document,
@@ -50,11 +51,16 @@ export function TauriThemeSync() {
     if (!resolvedTheme) return;
 
     const sync = () => {
-      void syncTauriWindowTheme(resolvedTheme === "dark", readTauriWindowBackground()).catch(() => {});
+      const dark = document.documentElement.classList.contains("dark") || resolvedTheme === "dark";
+      void syncTauriWindowTheme(dark, readTauriWindowBackground()).catch(() => {});
     };
     window.addEventListener("alook:theme-color-change", sync);
+    window.addEventListener(THEME_PACK_CHANGE_EVENT, sync);
     sync();
-    return () => window.removeEventListener("alook:theme-color-change", sync);
+    return () => {
+      window.removeEventListener("alook:theme-color-change", sync);
+      window.removeEventListener(THEME_PACK_CHANGE_EVENT, sync);
+    };
   }, [resolvedTheme]);
 
   return null;

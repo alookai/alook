@@ -69,8 +69,9 @@ export function SettingsShell<Value extends string>({
       onValueChange={(nextValue) => onValueChange(nextValue as Value)}
       className={`grid min-h-0 w-full flex-1 gap-0 ${styles.shell}`}
       data-testid={tid.settingsShell}
+      data-alook="settings-shell"
     >
-      <header className="col-start-1 row-start-1 flex h-16 min-w-0 items-center px-4 sm:col-start-2 sm:px-8">
+      <header data-alook="settings-header" className="col-start-1 row-start-1 flex h-16 min-w-0 items-center px-4 sm:col-start-2 sm:px-8">
         {/* The title sits on the same column edge as the panel content (QA #20). */}
         <div className="min-w-0 flex-1"><h1 id={titleId} className="mx-auto w-full max-w-xl truncate text-lg font-medium tracking-tight">{title}</h1></div>
         <Button
@@ -88,8 +89,9 @@ export function SettingsShell<Value extends string>({
 
       <nav
         className={SETTINGS_NAV_CLASS}
-        style={{ background: "var(--d-rail)" }}
+        style={{ background: "var(--settings-frame, var(--sidebar))" }}
         data-testid={tid.settingsNav}
+        data-alook="settings-nav"
       >
         <div className={SETTINGS_NAV_LABEL_CLASS} data-testid={tid.settingsLabel}>{label}</div>
         <TabsList variant="line" className={SETTINGS_TABS_LIST_CLASS}>
@@ -111,7 +113,7 @@ export function SettingsShell<Value extends string>({
         ) : null}
       </nav>
 
-      <ScrollAreaRoot className="col-start-1 row-start-3 min-h-0 min-w-0 rounded-tl-xl bg-background sm:col-start-2 sm:row-start-2">
+      <ScrollAreaRoot data-alook="settings-content" className="col-start-1 row-start-3 min-h-0 min-w-0 rounded-tl-xl bg-background sm:col-start-2 sm:row-start-2">
         <ScrollAreaViewport
           data-testid={tid.settingsContent}
           className="overflow-x-clip overflow-y-auto"

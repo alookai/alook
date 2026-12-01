@@ -15,6 +15,8 @@ import { ServiceWorkerRegistration } from "@/components/service-worker-registrat
 import { siteMetadata, siteStructuredData, siteViewport } from "@/lib/seo/site-metadata";
 import { communityShellLayoutBootstrapScript } from "@/components/community/shell/shell-frame-geometry";
 import { businessDocumentVersionBootstrapScript } from "@/lib/service-worker/business-upgrade";
+import { DEFAULT_THEME_PACK_ID, THEME_MODE_ATTR, themePackBootstrapScript } from "@/lib/theme/registry";
+import { ThemePackProvider } from "@/lib/theme/theme-context";
 import { WEB_BUILD_ID } from "@/lib/web-build";
 import { caveat, dmMono, dmSans, instrumentSerif, literata, vt323 } from "./fonts";
 
@@ -29,6 +31,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
+      data-alook-theme={DEFAULT_THEME_PACK_ID}
       className={`${dmSans.variable} ${dmMono.variable} ${instrumentSerif.variable} ${caveat.variable} ${vt323.variable} ${literata.variable} h-full antialiased`}
       suppressHydrationWarning
     >
@@ -36,6 +39,7 @@ export default function RootLayout({
         <meta name="alook-web-build" content={WEB_BUILD_ID} />
         <script dangerouslySetInnerHTML={{ __html: businessDocumentVersionBootstrapScript }} />
         <script dangerouslySetInnerHTML={{ __html: communityShellLayoutBootstrapScript }} />
+        <script dangerouslySetInnerHTML={{ __html: themePackBootstrapScript }} />
         <link rel="manifest" href="/manifest.json" />
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -59,18 +63,20 @@ export default function RootLayout({
             }}
           />
         ))}
-        <ThemeProvider attribute={["class", "data-tn-mode"]} defaultTheme="system" enableSystem>
-          <CSPProvider disableStyleElements>
-            <ThemeColorSync />
-            <TauriThemeSync />
-            <NativeKeyboardSync />
-            <MessageNotificationToaster />
-            <TooltipProvider>
-              {children}
-            </TooltipProvider>
-            <ToasterProvider />
-            <AnalyticsConsent />
-          </CSPProvider>
+        <ThemeProvider attribute={["class", THEME_MODE_ATTR, "data-tn-mode"]} defaultTheme="system" enableSystem>
+          <ThemePackProvider>
+            <CSPProvider disableStyleElements>
+              <ThemeColorSync />
+              <TauriThemeSync />
+              <NativeKeyboardSync />
+              <MessageNotificationToaster />
+              <TooltipProvider>
+                {children}
+              </TooltipProvider>
+              <ToasterProvider />
+              <AnalyticsConsent />
+            </CSPProvider>
+          </ThemePackProvider>
         </ThemeProvider>
       </body>
     </html>

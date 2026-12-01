@@ -345,6 +345,7 @@ function OpenArtifactSheetSurface({
 
   return (
     <SheetContent
+      data-alook="artifact-sheet"
       data-testid={tid.openArtifactSheet}
       data-fullscreen={fullscreen ? "true" : "false"}
       side="right"

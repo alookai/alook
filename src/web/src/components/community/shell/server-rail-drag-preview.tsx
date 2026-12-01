@@ -33,7 +33,7 @@ export function ServerRailDragPreview({ dnd, servers, folderNames, state, active
               <RailFolderIcon open={false} folderServers={children} />
             </span>
           )}
-          {server && server.mentions > 0 && <span data-slot="community-server-rail-drag-mentions" className="absolute -bottom-0.5 -right-0.5 z-2 grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 text-[11px] font-bold text-primary-foreground ring-2 ring-(--d-rail)">{server.mentions}</span>}
+          {server && server.mentions > 0 && <span data-slot="community-server-rail-drag-mentions" className="absolute -bottom-0.5 -right-0.5 z-2 grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 text-[11px] font-bold text-primary-foreground ring-2 ring-(--app-frame)">{server.mentions}</span>}
         </span>
         <span data-slot="community-server-rail-drag-name" data-testid={tid.serverRailDragName} className="absolute left-[calc(100%+8px)] top-1/2 inline-flex w-max max-w-xs -translate-y-1/2 items-center rounded-md bg-foreground px-3 py-2 text-xs text-background">
           <span className="absolute -left-1 top-1/2 size-2 -translate-y-1/2 rotate-45 rounded-xs bg-foreground" />

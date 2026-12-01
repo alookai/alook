@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useTheme } from "next-themes";
 import { usePathname } from "next/navigation";
+import { THEME_PACK_CHANGE_EVENT } from "@/lib/theme/registry";
 
 const TRANSPARENT_COLORS = new Set(["transparent", "rgba(0, 0, 0, 0)"]);
 
@@ -68,6 +69,7 @@ export function ThemeColorSync() {
 
     syncThemeColorToVisibleBackground();
     scheduleSync();
+    window.addEventListener(THEME_PACK_CHANGE_EVENT, scheduleSync);
 
     const observer = new MutationObserver(() => {
       scheduleSync();
@@ -82,10 +84,11 @@ export function ThemeColorSync() {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["data-community-mobile-surface", "data-community-startup-frame"],
+      attributeFilter: ["class", "data-community-mobile-surface", "data-community-startup-frame"],
     });
 
     return () => {
+      window.removeEventListener(THEME_PACK_CHANGE_EVENT, scheduleSync);
       observer.disconnect();
       if (frame !== null) window.cancelAnimationFrame(frame);
     };

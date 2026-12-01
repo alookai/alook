@@ -12,8 +12,8 @@
     color-mix(in oklab, white 80%, transparent), transparent 54%);
 }
 
-:global(.dark) .profileAvatar:not(:global([data-tn-mode="light"]) *),
-:global([data-tn-mode="dark"]) .profileAvatar {
+:global(.dark) .profileAvatar:not(:global([data-color-mode="light"]) *),
+:global([data-color-mode="dark"]) .profileAvatar {
   --profile-online-face: radial-gradient(circle at 38% 32%,
     color-mix(in oklab, var(--status-online) 48%, white),
     color-mix(in oklab, var(--status-online) 85%, white) 48%,

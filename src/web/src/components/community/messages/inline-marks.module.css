@@ -4,7 +4,7 @@
 }
 
 :global(.dark) .reference,
-:global([data-tn-mode="dark"]) .reference {
+:global([data-color-mode="dark"]) .reference {
   background-color: color-mix(in srgb, var(--primary) 25%, var(--muted));
 }
 

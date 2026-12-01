@@ -1,27 +1,95 @@
 import type { DiagramPlugin, MermaidConfig, MermaidInstance, MermaidPluginOptions } from "@streamdown/mermaid";
 export { cjk, math } from "./streamdown-remark-plugins";
 
+const LIGHT_MERMAID_VARS = {
+  primaryColor: "#eceae6",
+  primaryTextColor: "#2d2a26",
+  primaryBorderColor: "#e0ddd9",
+  lineColor: "#7d7972",
+  secondaryColor: "#f5f4f2",
+  tertiaryColor: "#faf9f8",
+  noteBkgColor: "#f5f4f2",
+  noteTextColor: "#2d2a26",
+  noteBorderColor: "#e0ddd9",
+  textColor: "#2d2a26",
+  mainBkg: "#eceae6",
+  nodeBorder: "#e0ddd9",
+  clusterBkg: "#f5f4f2",
+  clusterBorder: "#e0ddd9",
+  edgeLabelBackground: "#fdfcfb",
+  fontSize: "14px",
+} as const
+
+const DARK_MERMAID_VARS = {
+  primaryColor: "#141414",
+  primaryTextColor: "#ededed",
+  primaryBorderColor: "#2a2a2a",
+  lineColor: "#8c8c8c",
+  secondaryColor: "#0d0d0d",
+  tertiaryColor: "#1a1a1a",
+  noteBkgColor: "#141414",
+  noteTextColor: "#ededed",
+  noteBorderColor: "#2a2a2a",
+  textColor: "#ededed",
+  mainBkg: "#141414",
+  nodeBorder: "#2a2a2a",
+  clusterBkg: "#0d0d0d",
+  clusterBorder: "#2a2a2a",
+  edgeLabelBackground: "#0d0d0d",
+  fontSize: "14px",
+} as const
+
+function readLiveMermaidConfig(override?: MermaidConfig): MermaidConfig {
+  const isBrowser = typeof document !== "undefined" && typeof getComputedStyle === "function"
+  const dark = isBrowser && (
+    document.documentElement.classList.contains("dark") ||
+    document.documentElement.getAttribute("data-color-mode") === "dark"
+  )
+  const fallback = dark ? DARK_MERMAID_VARS : LIGHT_MERMAID_VARS
+  if (!isBrowser) {
+    return {
+      theme: "base",
+      themeVariables: { ...fallback },
+      fontFamily: "ui-sans-serif, system-ui, sans-serif",
+      ...override,
+    }
+  }
+  const style = getComputedStyle(document.body ?? document.documentElement)
+  const pick = (name: string, fb: string) => style.getPropertyValue(name).trim() || fb
+  const surface = pick("--diagram-surface", fallback.mainBkg)
+  const bg = pick("--diagram-bg", fallback.secondaryColor)
+  const border = pick("--diagram-border", fallback.nodeBorder)
+  const text = pick("--diagram-text", fallback.textColor)
+  const line = pick("--diagram-line", fallback.lineColor)
+  return {
+    theme: "base",
+    themeVariables: {
+      primaryColor: surface,
+      primaryTextColor: text,
+      primaryBorderColor: border,
+      lineColor: line,
+      secondaryColor: bg,
+      tertiaryColor: surface,
+      noteBkgColor: bg,
+      noteTextColor: text,
+      noteBorderColor: border,
+      textColor: text,
+      mainBkg: surface,
+      nodeBorder: border,
+      clusterBkg: bg,
+      clusterBorder: border,
+      edgeLabelBackground: bg,
+      fontSize: "14px",
+    },
+    fontFamily: pick("--font-sans", "ui-sans-serif, system-ui, sans-serif"),
+    ...override,
+  }
+}
+
 const options: MermaidPluginOptions = {
   config: {
     theme: "base",
-    themeVariables: {
-      primaryColor: "#eceae6",
-      primaryTextColor: "#2d2a26",
-      primaryBorderColor: "#e0ddd9",
-      lineColor: "#7d7972",
-      secondaryColor: "#f5f4f2",
-      tertiaryColor: "#faf9f8",
-      noteBkgColor: "#f5f4f2",
-      noteTextColor: "#2d2a26",
-      noteBorderColor: "#e0ddd9",
-      textColor: "#2d2a26",
-      mainBkg: "#eceae6",
-      nodeBorder: "#e0ddd9",
-      clusterBkg: "#f5f4f2",
-      clusterBorder: "#e0ddd9",
-      edgeLabelBackground: "#fdfcfb",
-      fontSize: "14px",
-    },
+    themeVariables: { ...LIGHT_MERMAID_VARS },
     fontFamily: "ui-sans-serif, system-ui, sans-serif",
   },
 };
@@ -30,6 +98,7 @@ let engine: Promise<DiagramPlugin> | undefined;
 let configuration: MermaidConfig | undefined;
 let revision = 0;
 let appliedRevision = -1;
+let appliedLiveSignature = "";
 
 const instance: MermaidInstance = {
   initialize(next) {
@@ -47,9 +116,19 @@ const instance: MermaidInstance = {
       });
     const plugin = await engine;
     const renderer = plugin.getMermaid();
-    if (renderConfiguration && appliedRevision !== renderRevision) {
-      renderer.initialize(renderConfiguration);
-      appliedRevision = renderRevision;
+    if (renderConfiguration) {
+      if (appliedRevision !== renderRevision) {
+        renderer.initialize(renderConfiguration);
+        appliedRevision = renderRevision;
+        appliedLiveSignature = "";
+      }
+    } else if (typeof document !== "undefined") {
+      const liveConfig = readLiveMermaidConfig();
+      const signature = JSON.stringify(liveConfig);
+      if (appliedLiveSignature !== signature) {
+        renderer.initialize(liveConfig);
+        appliedLiveSignature = signature;
+      }
     }
     return renderer.render(id, source);
   },

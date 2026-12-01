@@ -74,7 +74,7 @@ export function renderMessageListView(
           onClose={controller.closeShare}
         />
       )}
-      <ScrollAreaRoot data-message-scroller-boundary className="relative isolate min-h-0 flex-1">
+      <ScrollAreaRoot data-alook="message-stream" data-message-scroller-boundary className="relative isolate min-h-0 flex-1">
         <ScrollAreaViewport
           ref={controller.scrollRef}
           data-testid={tid.messageScroller}
@@ -121,7 +121,7 @@ export function MessageListSkeleton({ variant = "channel", capsuleHeight = 0 }: 
       data-message-list-skeleton
       className="relative flex min-h-0 flex-1 flex-col"
     >
-      <ScrollAreaRoot data-message-scroller-boundary className="relative isolate min-h-0 flex-1">
+      <ScrollAreaRoot data-alook="message-stream" data-message-scroller-boundary className="relative isolate min-h-0 flex-1">
         <ScrollAreaViewport
           data-testid={tid.messageScroller}
           data-composer-occlusion={capsuleHeight}
