@@ -11,6 +11,12 @@ upload_source_maps = false
 # "__name is not defined" at runtime in the browser.
 keep_names = false
 
+# Run dynamic API/SSR requests near backend bindings (WNAM D1/R2/DO) instead of
+# paying multiple cross-region RTTs per request. Static `[assets]` without
+# `run_worker_first` continue to be served at the edge.
+[placement]
+mode = "smart"
+
 [observability]
 enabled = true
 head_sampling_rate = 1

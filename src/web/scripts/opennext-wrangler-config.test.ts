@@ -174,4 +174,14 @@ describe("OpenNext and Wrangler refresh", () => {
       expect(blogToml).not.toContain(forbidden)
     }
   })
+
+  it("enables Smart Placement only on the DB-backed Web Worker while keeping static assets at the edge", () => {
+    const webToml = readRepositoryFile("src/web/wrangler.toml")
+    expect(webToml.match(/^\[placement\]\s*$/gm)).toHaveLength(1)
+    expect(webToml).toMatch(/^\[placement\]\nmode\s*=\s*"smart"\s*$/m)
+    expect(webToml).not.toMatch(/^[ \t]*run_worker_first\s*=/m)
+
+    const blogToml = readRepositoryFile("src/web/blog/wrangler.toml")
+    expect(blogToml).not.toMatch(/^\[placement\]\s*$/m)
+  })
 })
