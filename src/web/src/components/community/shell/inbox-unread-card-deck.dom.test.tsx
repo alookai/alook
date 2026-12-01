@@ -140,4 +140,78 @@ describe("InboxUnreadCardDeck", () => {
     fireEvent.keyDown(view.getByTestId("input-c2"), { key: "ArrowRight" })
     expect(onActiveIndexChange).not.toHaveBeenCalled()
   })
+
+  it("caps bottom dot indicator at 7 sliding dots and supports pointer scrubbing across 15 cards", () => {
+    const many = Array.from({ length: 15 }, (_, i) => ({ id: `ch-${i}`, label: `channel-${i}` }))
+    const onActiveIndexChange = vi.fn()
+    const view = render(
+      <InboxUnreadCardDeck
+        items={many}
+        getKey={(item) => item.id}
+        activeIndex={7}
+        onActiveIndexChange={onActiveIndexChange}
+        renderCard={(item) => <div data-testid={`card-${item.id}`}>{item.label}</div>}
+      />,
+    )
+
+    const dotsHost = view.getByTestId("community-inbox-deck-dots")
+    const dots = dotsHost.querySelectorAll("button")
+    expect(dots).toHaveLength(7)
+    expect(dotsHost).toHaveAttribute("aria-label", "Unread card 8 of 15")
+
+    const pill = dots[0]!.parentElement!
+    pill.getBoundingClientRect = () => ({
+      left: 100,
+      right: 200,
+      width: 100,
+      top: 0,
+      bottom: 20,
+      height: 20,
+      x: 100,
+      y: 0,
+      toJSON: () => ({}),
+    })
+
+    dispatchPointer(pill, "pointerdown", { clientX: 150, clientY: 10, pointerId: 10 })
+    dispatchPointer(pill, "pointermove", { clientX: 195, clientY: 10, pointerId: 10 })
+    expect(onActiveIndexChange).toHaveBeenCalledWith(13)
+    dispatchPointer(pill, "pointermove", { clientX: 100, clientY: 10, pointerId: 10 })
+    expect(onActiveIndexChange).toHaveBeenCalledWith(0)
+    dispatchPointer(pill, "pointerup", { clientX: 100, clientY: 10, pointerId: 10 })
+  })
+
+  it("cancels native touchmove on horizontal swipe to prevent vertical scroll jitter while preserving vertical scroll", () => {
+    const onActiveIndexChange = vi.fn()
+    const view = render(
+      <InboxUnreadCardDeck
+        items={ITEMS}
+        getKey={(item) => item.id}
+        activeIndex={1}
+        onActiveIndexChange={onActiveIndexChange}
+        renderCard={(item) => <article data-testid={`card-${item.id}`}>{item.label}</article>}
+      />,
+    )
+    const viewport = view.getByTestId("community-inbox-unread-deck").querySelector('[data-deck-phase]')!
+
+    const fireTouch = (type: "touchstart" | "touchmove" | "touchend", clientX: number, clientY: number) => {
+      const event = new Event(type, { bubbles: true, cancelable: true })
+      Object.defineProperty(event, "touches", {
+        value: type === "touchend" ? [] : [{ clientX, clientY }],
+      })
+      viewport.dispatchEvent(event)
+      return event
+    }
+
+    // Horizontal swipe -> preventDefault called so Inbox doesn't bounce vertically
+    fireTouch("touchstart", 200, 200)
+    const horizMove = fireTouch("touchmove", 180, 204)
+    expect(horizMove.defaultPrevented).toBe(true)
+    fireTouch("touchend", 180, 204)
+
+    // Vertical scroll -> preventDefault NOT called so inner messages scroll natively
+    fireTouch("touchstart", 200, 200)
+    const vertMove = fireTouch("touchmove", 202, 240)
+    expect(vertMove.defaultPrevented).toBe(false)
+    fireTouch("touchend", 202, 240)
+  })
 })

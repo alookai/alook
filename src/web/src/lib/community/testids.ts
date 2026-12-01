@@ -399,7 +399,7 @@ export const tid = {
   inboxUnreadDeck: "community-inbox-unread-deck",
   inboxDeckPrev: "community-inbox-deck-prev",
   inboxDeckNext: "community-inbox-deck-next",
-  inboxDeckCounter: "community-inbox-deck-counter",
+  inboxDeckDots: "community-inbox-deck-dots",
   inboxReplyInput: (id: string) => `community-inbox-reply-input-${id}`,
   inboxReplySend: (id: string) => `community-inbox-reply-send-${id}`,
   inboxFriendRequest: (id: string) => `community-inbox-friend-request-${id}`,

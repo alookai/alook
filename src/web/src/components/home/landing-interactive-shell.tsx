@@ -11,6 +11,7 @@ import { CommunityShellLayout } from "@/components/community/shell/community-she
 import { ServerRail } from "@/components/community/shell/server-rail"
 import { UserBar } from "@/components/community/shell/user-bar"
 import { InboxPopover, type InboxTab } from "@/components/community/shell/community-inbox-popover"
+import { InboxMessagePreview } from "@/components/community/shell/inbox-message-preview"
 import { ChannelSidebarTreeOwner } from "@/components/community/channels/channel-sidebar-tree-owner"
 import { DmSidebar } from "@/components/community/channels/dm-sidebar"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
@@ -146,7 +147,7 @@ function InteractiveShell() {
   const inbox = <InboxPopover surface="extension" unreads={unreadServers} unreadDms={[]} mentions={mentions} marked={marked} hasProjectedUnreads={totalUnread > 0} hasProjectedMentions={mentions.length > 0}
     activeTab={inboxTab} onActiveTabChange={setInboxTab} onOpenChannel={(item, room) => openUnread(item.serverId, room.channelId)}
     onOpenMarked={(item) => openUnread(item.serverId ?? serverId, item.channelId)} onUnmark={(id) => setMarked((items) => items.filter((item) => item.m.id !== id))}
-    renderUnreadMessages={({ channelId }) => <div className="flex flex-col gap-2">{(messages[channelId] ?? []).slice(-(unread[channelId] ?? 0)).map((message) => <div key={message.id} className="p-2 text-sm"><span className="block text-xs font-medium">{message.authorName ?? DEMO_PROFILES.get(message.authorId ?? "")?.name}</span><span className="whitespace-pre-wrap wrap-break-word">{message.content}</span></div>)}</div>}
+    renderUnreadMessages={({ channelId }) => <div data-slot="inbox-card-messages" className="flex min-w-0 flex-col gap-1">{(messages[channelId] ?? []).slice(-(unread[channelId] ?? 0)).map((message, index) => <InboxMessagePreview key={message.id} message={{ ...message, grouped: false }} first={index === 0} viewerUserId="demo-gus" />)}</div>}
     onReplyChannel={async (id, content) => {
       const replyMsg: Msg = { id: crypto.randomUUID(), type: "chat", authorId: "demo-gus", authorName: "Gus", content: content.trim(), createdAt: new Date().toISOString(), seq: (messages[id]?.length ?? 0) + 1 }
       setMessages((current) => ({ ...current, [id]: [...(current[id] ?? []), replyMsg] }))

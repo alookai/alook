@@ -65,7 +65,7 @@ describe("Inbox channel cards", () => {
     }))
     expect(view.container.querySelectorAll('[data-testid^="community-inbox-unread-card-"]')).toHaveLength(2)
     expect(view.queryByTestId("community-inbox-unread-card-f1")).toBeNull()
-    expect(view.getByTestId(tid.inboxDeckCounter)).toHaveTextContent("1 / 2")
+    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 1 of 2")
     for (const id of ["p1", "t1"]) {
       const card = view.getByTestId(`community-inbox-unread-card-${id}`)
       expect(card.textContent).toContain("Server")
@@ -84,18 +84,18 @@ describe("Inbox channel cards", () => {
     const props = { unreads, unreadDms: [], mentions: [], marked: [], hasProjectedUnreads: true, hasProjectedMentions: false,
       renderUnreadMessages, onMarkChannelRead, onOpenThread }
     const view = render(React.createElement(InboxPopover, props))
-    expect(view.getByTestId(tid.inboxDeckCounter)).toHaveTextContent("1 / 3")
+    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 1 of 3")
     expect(view.getByText("unread f1")).toBeDefined()
     expect(view.getByText("unread p1")).toBeDefined()
     // Slot +2 (t1) is preview-only until navigated closer
     expect(view.queryByText("unread t1")).toBeNull()
 
     fireEvent.click(view.getByTestId(tid.inboxDeckNext))
-    expect(view.getByTestId(tid.inboxDeckCounter)).toHaveTextContent("2 / 3")
+    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 2 of 3")
     expect(view.getByText("unread t1")).toBeDefined()
 
     fireEvent.click(view.getByTestId(tid.inboxDeckNext))
-    expect(view.getByTestId(tid.inboxDeckCounter)).toHaveTextContent("3 / 3")
+    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 3 of 3")
     expect(view.getByLabelText("2 unread messages")).toHaveTextContent("2")
 
     const updated = structuredClone(unreads)
@@ -500,8 +500,8 @@ describe("InboxPopover friend requests", () => {
     expect(renderer.queryAllByTestId(tid.inboxFriendRequest(friendRequest.row.id))).toHaveLength(requests ? 1 : 0)
     // Deck renders up to 3 stacked cards ahead (slots 0, +1, +2) while reporting total count in the deck counter
     expect(renderer.getByTestId(tid.inboxTabScroll("unreads")).querySelectorAll('[data-testid^="community-inbox-unread-card-"]')).toHaveLength(Math.min(3, totalUnread))
-    if (totalUnread > 0) {
-      expect(renderer.getByTestId(tid.inboxDeckCounter)).toHaveTextContent(`1 / ${totalUnread}`)
+    if (totalUnread > 1) {
+      expect(renderer.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", `Unread card 1 of ${totalUnread}`)
     }
   })
 
@@ -1577,11 +1577,11 @@ describe("InboxPopover inline reply in Unreads", () => {
     const view = renderInboxMessages(React.createElement(InboxPopover, makeProps(allChannels)))
     const initialCards = view.container.querySelectorAll('[data-testid^="community-inbox-unread-card-"]')
     expect(initialCards.length).toBe(3)
-    expect(view.getByTestId(tid.inboxDeckCounter)).toHaveTextContent("1 / 30")
+    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 1 of 30")
 
     // Optimistically remove uch-0, letting uch-1 promote to slot 0.
     view.rerender(React.createElement(InboxPopover, makeProps(allChannels.slice(1))))
-    expect(view.getByTestId(tid.inboxDeckCounter)).toHaveTextContent("1 / 29")
+    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 1 of 29")
     expect(view.container.querySelector('[data-deck-slot="0"] [data-testid="community-inbox-unread-card-uch-1"]')).not.toBeNull()
 
     // Roll back uch-0 at index 0 with error feedback + Retry button.

@@ -5349,8 +5349,7 @@
       "source": "src/web/src/components/community/shell/inbox-unread-card-deck.tsx",
       "application": "Web",
       "candidates": [
-        "InboxUnreadCardDeck",
-        "InboxUnreadCardDeckInner"
+        "InboxUnreadCardDeck"
       ],
       "kind": "composition",
       "examples": [

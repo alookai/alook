@@ -1,5 +1,5 @@
 
-import { AlertCircle, ArrowUpRight, Bookmark, Check, ChevronLeft, ChevronRight, CircleCheck, Inbox, LoaderCircle, X } from "@/components/icons/lucide";
+import { AlertCircle, ArrowUpRight, Bookmark, Check, CircleCheck, Inbox, LoaderCircle, X } from "@/components/icons/lucide";
 import { EntityIcon } from "../entity-icon"
 import { ServerIcon } from "../server-icon"
 import { Tabs, TabsList, TabsTrigger, TabsCount, TabsContent } from "@/components/ui/tabs"
@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button"
 import { CommunityNavigationLink } from "./community-navigation-link"
 import { InboxInlineReply } from "./inbox-inline-reply"
 import { InboxMessagePreview } from "./inbox-message-preview"
-import { InboxUnreadCardDeck, type InboxUnreadCardDeckHandle } from "./inbox-unread-card-deck"
+import { InboxUnreadCardDeck } from "./inbox-unread-card-deck"
 import { InboxUnreadOverflowIcon, useRetainedInboxCount } from "./inbox-unread-indicator"
 import { DecisionCard } from "../messages/decision-card"
 import type { OpenProfile } from "../social/profile-types"
@@ -220,14 +220,14 @@ function InboxDeckCountPill({ count }: { count: number }) {
       role="img"
       aria-label={label}
       data-slot="inbox-card-unread-count"
-      className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-primary/14 px-1.5 text-xs font-semibold leading-none tabular-nums text-primary dark:bg-primary/20"
+      className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-foreground/7 px-2 text-xs font-medium leading-none tabular-nums text-muted-foreground dark:bg-white/8"
     >
       {displayCount > 99 ? <InboxUnreadOverflowIcon /> : displayCount}
     </span>
   )
 }
 
-const identityActionClassName = "group/inbox-identity flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-lg text-left text-sm transition-colors duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
+const identityActionClassName = "group/inbox-identity flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg text-left text-sm transition-colors duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
 const expandedIdentityActionClassName = "-mx-1.5 px-1.5 py-0.5 hover:bg-foreground/5"
 const cardActionClassName = "size-11 shrink-0 sm:size-8"
 
@@ -432,17 +432,14 @@ function UnreadDeckCard({
       data-testid={tid.inboxUnreadCard(channelId)}
       data-slot="inbox-deck-card"
       className={cn(
-        "flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-border/60 text-card-foreground dark:border-white/8",
+        "flex h-full min-h-0 flex-col overflow-hidden rounded-3xl text-card-foreground",
         styles.deckCard,
       )}
     >
       <header
         data-slot="inbox-card-header"
         data-expanded="true"
-        className={cn(
-          "flex min-w-0 shrink-0 items-center gap-2 border-b border-border/40 px-3 py-2 sm:px-3.5",
-          styles.cardSurface,
-        )}
+        className="flex min-w-0 shrink-0 items-center gap-2 px-3.5 pt-2.5 pb-1.5"
       >
         {identity}
         <div className="flex shrink-0 items-center gap-1.5">
@@ -465,7 +462,7 @@ function UnreadDeckCard({
       {read?.status === "error" && (
         <div
           role="alert"
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-destructive/20 bg-destructive/8 px-3 py-1.5 text-xs text-destructive sm:px-3.5"
+          className="mx-3.5 mb-1 flex shrink-0 items-center justify-between gap-2 rounded-xl bg-destructive/10 px-3 py-1.5 text-xs text-destructive"
         >
           <span>Couldn&apos;t update read status</span>
           <Button
@@ -483,7 +480,7 @@ function UnreadDeckCard({
       <div
         data-slot="inbox-card-preview"
         className={cn(
-          "min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 py-2 sm:px-3.5",
+          "min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3.5 py-1.5",
           styles.deckCardScroll,
         )}
       >
@@ -496,7 +493,7 @@ function UnreadDeckCard({
       {onReply && (
         <div
           data-slot="inbox-card-footer"
-          className="min-w-0 shrink-0 border-t border-border/35 bg-popover/55 px-3 py-2 sm:px-3.5"
+          className="min-w-0 shrink-0 px-3 pt-1 pb-3"
         >
           <InboxInlineReply
             placeholder={replyPlaceholder ?? `Reply in /${name}…`}
@@ -574,7 +571,6 @@ function UnreadsTab({
   profilesByUserId: ReadonlyMap<string, CommunityProfile>
   directory: InboxCardDirectory
 }) {
-  const deckRef = useRef<InboxUnreadCardDeckHandle>(null)
   const [selection, setSelection] = useState<{ key: string | null; fallbackIndex: number }>({
     key: null,
     fallbackIndex: 0,
@@ -758,75 +754,19 @@ function UnreadsTab({
     })()
   )
 
-  const showSubBar = Boolean(onMarkAllRead) || unreadEntries.length > 0
-
   return (
     <div data-testid={tid.inboxTabScroll("unreads")} className="flex h-full min-h-0 flex-col">
-      {showSubBar && (
-        <div className="flex shrink-0 items-center justify-between gap-2 px-3 pb-1.5">
-          {onMarkAllRead ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={onMarkAllRead}
-              disabled={!hasMessageUnread}
-              className="h-auto px-1 py-0.5 text-xs font-medium text-primary hover:bg-transparent hover:underline disabled:cursor-not-allowed disabled:text-muted-foreground disabled:no-underline"
-            >
-              Mark all read
-            </Button>
-          ) : <span />}
-          {unreadEntries.length > 0 && (
-            <div className="flex shrink-0 items-center gap-1.5">
-              {unreadEntries.length > 1 && unreadEntries.length <= 6 && (
-                <div aria-hidden="true" className="hidden items-center gap-1 min-[360px]:flex">
-                  {unreadEntries.map((entry, idx) => (
-                    <span
-                      key={entry.key}
-                      className={cn(
-                        "h-1.5 rounded-full",
-                        styles.deckDot,
-                        idx === activeIndex ? "w-3.5 bg-primary" : "w-1.5 bg-muted-foreground/30",
-                      )}
-                    />
-                  ))}
-                </div>
-              )}
-              {unreadEntries.length > 1 && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  data-testid={tid.inboxDeckPrev}
-                  aria-label="Previous unread channel"
-                  disabled={activeIndex <= 0}
-                  onClick={() => deckRef.current?.goPrev()}
-                  className="size-6 rounded-full text-muted-foreground hover:bg-foreground/8 hover:text-foreground disabled:opacity-30"
-                >
-                  <ChevronLeft isAnimated={false} className="size-3.5" />
-                </Button>
-              )}
-              <span
-                data-testid={tid.inboxDeckCounter}
-                className="min-w-8 text-center text-xs font-medium tabular-nums text-muted-foreground"
-              >
-                {activeIndex + 1} / {unreadEntries.length}
-              </span>
-              {unreadEntries.length > 1 && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  data-testid={tid.inboxDeckNext}
-                  aria-label="Next unread channel"
-                  disabled={activeIndex >= unreadEntries.length - 1}
-                  onClick={() => deckRef.current?.goNext()}
-                  className="size-6 rounded-full text-muted-foreground hover:bg-foreground/8 hover:text-foreground disabled:opacity-30"
-                >
-                  <ChevronRight isAnimated={false} className="size-3.5" />
-                </Button>
-              )}
-            </div>
-          )}
+      {onMarkAllRead && (
+        <div className="flex shrink-0 items-center justify-start px-3 pb-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onMarkAllRead}
+            disabled={!hasMessageUnread}
+            className="h-auto px-1 py-0.5 text-xs font-medium text-primary hover:bg-transparent hover:underline disabled:cursor-not-allowed disabled:text-muted-foreground disabled:no-underline"
+          >
+            Mark all read
+          </Button>
         </div>
       )}
       {friendRequests.length > 0 && (
@@ -862,7 +802,7 @@ function UnreadsTab({
                   <button
                     data-testid={tid.inboxFriendRequestOpen(request.id)}
                     onClick={onOpenFriendRequests}
-                    className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-lg text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
+                    className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
                   >
                     <Avatar label={profile.avatar} seed={request.userId} size={32} />
                     <span className="min-w-0 flex-1">
@@ -918,7 +858,6 @@ function UnreadsTab({
       )}
       {unreadEntries.length > 0 && (
         <InboxUnreadCardDeck
-          ref={deckRef}
           items={unreadEntries}
           getKey={(entry) => entry.key}
           activeIndex={activeIndex}
@@ -1528,66 +1467,76 @@ function InboxUnreadsSkeleton() {
     <div
       role="status"
       aria-label="Loading unread channels"
-      className="relative flex min-h-0 flex-1 flex-col px-3 pb-5"
+      className="relative flex min-h-0 flex-1 flex-col overflow-x-clip"
     >
-      <div className="relative min-h-0 flex-1">
-        <div
-          aria-hidden="true"
-          className={cn(
-            "pointer-events-none absolute inset-0 translate-y-2 scale-[0.964] rounded-2xl border border-border/40 opacity-55 dark:border-white/6",
-            styles.deckCard,
-          )}
-        />
-        <div
-          className={cn(
-            "relative flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-border/60 dark:border-white/8",
-            styles.deckCard,
-          )}
-        >
-          <div className={cn("flex shrink-0 items-center gap-2 border-b border-border/40 px-3 py-2.5 sm:px-3.5", styles.cardSurface)}>
-            <Skeleton className="size-8 shrink-0 rounded-lg" />
-            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-              <Skeleton className="h-3.5 w-2/5 rounded" />
-              <Skeleton className="h-2.5 w-1/4 rounded opacity-70" />
+      <div className={cn("relative flex min-h-0 flex-1 flex-col", styles.deckFanned)}>
+        <div className="relative min-h-0 flex-1">
+          <div
+            aria-hidden="true"
+            className={cn(
+              "pointer-events-none absolute inset-0 overflow-hidden rounded-3xl",
+              styles.deckCard,
+              styles.deckSkeletonBack,
+            )}
+          />
+          <div
+            className={cn(
+              "relative flex h-full min-h-0 flex-col overflow-hidden rounded-3xl",
+              styles.deckCard,
+            )}
+          >
+            <div className="flex shrink-0 items-center gap-2 px-3.5 pt-2.5 pb-1.5">
+              <Skeleton className="size-8 shrink-0 rounded-lg" />
+              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                <Skeleton className="h-3.5 w-2/5 rounded" />
+                <Skeleton className="h-2.5 w-1/4 rounded opacity-70" />
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Skeleton className="h-6 w-6 rounded-full" />
+                <Skeleton className="size-8 rounded-full" />
+              </div>
             </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <Skeleton className="h-6 w-6 rounded-full" />
-              <Skeleton className="size-8 rounded-full" />
-            </div>
-          </div>
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden px-3 py-3 sm:px-3.5">
-            <div className="flex items-start gap-2">
-              <Skeleton className="size-8 shrink-0 rounded-full" />
-              <div className="flex min-w-0 flex-1 flex-col gap-2">
-                <div className="flex items-center gap-2">
-                  <Skeleton className="h-3 w-24 rounded" />
-                  <Skeleton className="h-2.5 w-10 rounded opacity-65" />
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden px-3.5 py-2.5">
+              <div className="flex items-start gap-2">
+                <Skeleton className="size-8 shrink-0 rounded-full" />
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
+                  <div className="flex items-center gap-2">
+                    <Skeleton className="h-3 w-24 rounded" />
+                    <Skeleton className="h-2.5 w-10 rounded opacity-65" />
+                  </div>
+                  <Skeleton className="h-3.5 w-11/12 rounded" />
+                  <Skeleton className="h-3.5 w-4/5 rounded" />
                 </div>
-                <Skeleton className="h-3.5 w-11/12 rounded" />
-                <Skeleton className="h-3.5 w-4/5 rounded" />
               </div>
-            </div>
-            <div className="flex items-start gap-2 opacity-70">
-              <Skeleton className="size-8 shrink-0 rounded-full" />
-              <div className="flex min-w-0 flex-1 flex-col gap-2">
-                <div className="flex items-center gap-2">
-                  <Skeleton className="h-3 w-20 rounded" />
-                  <Skeleton className="h-2.5 w-9 rounded opacity-65" />
+              <div className="flex items-start gap-2 opacity-70">
+                <Skeleton className="size-8 shrink-0 rounded-full" />
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
+                  <div className="flex items-center gap-2">
+                    <Skeleton className="h-3 w-20 rounded" />
+                    <Skeleton className="h-2.5 w-9 rounded opacity-65" />
+                  </div>
+                  <Skeleton className="h-3.5 w-5/6 rounded" />
+                  <Skeleton className="h-3.5 w-3/5 rounded" />
                 </div>
-                <Skeleton className="h-3.5 w-5/6 rounded" />
-                <Skeleton className="h-3.5 w-3/5 rounded" />
+              </div>
+              <div className="flex items-start gap-2 opacity-40">
+                <div className="w-8 shrink-0" />
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
+                  <Skeleton className="h-3.5 w-1/2 rounded" />
+                </div>
               </div>
             </div>
-            <div className="flex items-start gap-2 opacity-40">
-              <div className="w-8 shrink-0" />
-              <div className="flex min-w-0 flex-1 flex-col gap-2">
-                <Skeleton className="h-3.5 w-1/2 rounded" />
-              </div>
+            <div className="shrink-0 px-3 pt-1 pb-3">
+              <Skeleton className="h-11 w-full rounded-full opacity-75" />
             </div>
           </div>
-          <div className="shrink-0 border-t border-border/35 bg-popover/55 px-3 py-2 sm:px-3.5">
-            <Skeleton className="h-11 w-full rounded-full opacity-75" />
-          </div>
+        </div>
+      </div>
+      <div aria-hidden="true" className="flex shrink-0 items-center justify-center pt-0.5 pb-2.5">
+        <div className="inline-flex items-center gap-1.5 rounded-full bg-foreground/6 px-2.5 py-1.5 dark:bg-white/8">
+          <Skeleton className="size-1.5 rounded-full" />
+          <Skeleton className="size-1.5 rounded-full opacity-50" />
+          <Skeleton className="size-1.5 rounded-full opacity-35" />
         </div>
       </div>
     </div>

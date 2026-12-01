@@ -1,5 +1,28 @@
-import { expect, type Locator } from "@playwright/test"
+import { expect, type Locator, type Page } from "@playwright/test"
 import sharp from "sharp"
+import { tid } from "./testids"
+
+export async function focusInboxDeckCard(page: Page, cardTestId: string) {
+  const activeSlot = page.locator('[data-deck-slot="0"]')
+  const dots = page.getByTestId(tid.inboxDeckDots)
+  for (let step = 0; step < 10; step += 1) {
+    if (await activeSlot.getByTestId(cardTestId).count() > 0) return
+    const next = page.getByTestId(tid.inboxDeckNext)
+    if (await next.count() === 0) break
+    const before = await dots.getAttribute("aria-label")
+    await next.click()
+    await expect(dots).not.toHaveAttribute("aria-label", before ?? "")
+  }
+  for (let step = 0; step < 10; step += 1) {
+    if (await activeSlot.getByTestId(cardTestId).count() > 0) return
+    const prev = page.getByTestId(tid.inboxDeckPrev)
+    if (await prev.count() === 0) break
+    const before = await dots.getAttribute("aria-label")
+    await prev.click()
+    await expect(dots).not.toHaveAttribute("aria-label", before ?? "")
+  }
+  await expect(activeSlot.getByTestId(cardTestId)).toHaveCount(1)
+}
 
 function colorDistance(pixel: Buffer, color: ArrayLike<number>) {
   return Math.abs(pixel[0]! - color[0]!) + Math.abs(pixel[1]! - color[1]!) + Math.abs(pixel[2]! - color[2]!)
@@ -56,17 +79,17 @@ export async function expectSeamlessInboxCard(card: Locator) {
 }
 
 export async function expectPaintedInboxCardSurface(card: Locator) {
-  const header = card.locator('[data-slot="inbox-card-header"]')
-  await expect(header).toHaveCSS("border-width", "0px")
-  await expect(header).toHaveCSS("border-bottom-left-radius", /^[1-9]\d*(?:\.\d+)?px$/)
-  await expect(header).toHaveCSS("border-bottom-right-radius", /^[1-9]\d*(?:\.\d+)?px$/)
+  await expect(card).toHaveCSS("border-top-left-radius", /^[1-9]\d*(?:\.\d+)?px$/)
+  await expect(card).toHaveCSS("border-top-right-radius", /^[1-9]\d*(?:\.\d+)?px$/)
+  await expect(card).toHaveCSS("border-bottom-left-radius", /^[1-9]\d*(?:\.\d+)?px$/)
+  await expect(card).toHaveCSS("border-bottom-right-radius", /^[1-9]\d*(?:\.\d+)?px$/)
   await expect.poll(async () => {
-    const clip = await header.evaluate(element => {
+    const clip = await card.evaluate(element => {
       const rect = element.getBoundingClientRect()
       const width = 24
       return {
         x: Math.floor(rect.left + rect.width / 2 - width / 2 + window.scrollX),
-        y: Math.floor(rect.bottom + window.scrollY) - 8,
+        y: Math.floor(rect.top + window.scrollY) - 4,
         width,
         height: 12,
       }
@@ -78,10 +101,9 @@ export async function expectPaintedInboxCardSurface(card: Locator) {
     for (let column = 0; column < info.width; column += 1) {
       const offset = column * info.channels
       const pixel = (row: number) => data.subarray(row * rowBytes + offset, row * rowBytes + offset + info.channels)
-      const interior = pixel(0)
-      const edge = pixel(4)
-      const outside = pixel(info.height - 1)
-      if (colorDistance(edge, interior) <= 4 && colorDistance(outside, interior) > 4) matched += 1
+      const outside = pixel(0)
+      const interior = pixel(info.height - 1)
+      if (colorDistance(outside, interior) > 4) matched += 1
     }
     return matched >= info.width * 0.9
   }).toBe(true)

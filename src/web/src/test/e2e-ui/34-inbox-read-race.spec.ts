@@ -1,6 +1,7 @@
 import { CURRENT_COMMUNITY_FIXTURE_HEADERS, confirmCommunityFixtureApiResponse, currentCommunityFixtureError } from "./_fixtures/business-contract"
 import { expect, test } from "./_fixtures/case-fixture"
 import { gotoAfterUserWsAuth } from "./_fixtures/actions"
+import { focusInboxDeckCard } from "./_fixtures/inbox-divider"
 import { tid } from "./_fixtures/testids"
 import {
   communityFrameEvents,
@@ -149,6 +150,7 @@ test.describe("Inbox/read refresh ownership", () => {
     await expect(sibling).toBeVisible()
     await expect(count).toHaveAttribute("data-count", "2")
     try {
+      await focusInboxDeckCard(page, tid.inboxUnreadCard(channelId))
       await card.getByTestId(tid.inboxMarkChannelRead(channelId)).click()
       await expect(card).toHaveCount(0)
       await expect(sibling).toBeVisible()
@@ -162,6 +164,7 @@ test.describe("Inbox/read refresh ownership", () => {
       const later = `Later ${stamp}`
       await seed.seedMessage("alice", channelId, later)
       await expect(card.getByLabel("2 unread messages")).toBeVisible()
+      await focusInboxDeckCard(page, tid.inboxUnreadCard(channelId))
       const receipt = page.waitForResponse(response => response.request().method() === "PUT" && response.url().endsWith(`/channels/${channelId}/read`))
       await retry.click()
       expect((await receipt).status()).toBe(200)
@@ -233,6 +236,7 @@ test.describe("Inbox/read refresh ownership", () => {
       await route.continue()
     })
 
+    await focusInboxDeckCard(page, tid.inboxUnreadCard(channelA))
     await page.getByTestId(tid.inboxUnreadChannel(channelA)).click()
     await expect(page).toHaveURL(`/c/channels/${serverId}/${channelA}`)
     await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toHaveCount(0)
@@ -602,6 +606,7 @@ test.describe("Inbox/read refresh ownership", () => {
       response.request().method() === "PUT"
       && new URL(response.url()).pathname === `/api/community/channels/${parentId}/read`
     ))
+    await focusInboxDeckCard(page, tid.inboxUnreadCard(parentId))
     await page.getByTestId(tid.inboxUnreadChannel(parentId)).click()
     expect((await parentPut).status()).toBe(200)
     await page.waitForTimeout(700)
