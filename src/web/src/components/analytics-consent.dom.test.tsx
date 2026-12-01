@@ -277,6 +277,30 @@ describe("AnalyticsConsent", () => {
     expect(screen.queryByTestId(tid.ahrefsAnalyticsFrame)).not.toBeInTheDocument()
     expect(fetch).not.toHaveBeenCalled()
   })
+
+  it("defers third-party analytics scripts and default consent persistence until after window load", async () => {
+    const readyStateSpy = vi.spyOn(document, "readyState", "get").mockReturnValue("interactive")
+    try {
+      vi.stubGlobal("fetch", successfulFetch("granted"))
+      render(<AnalyticsConsent />)
+      expect(screen.queryByTestId("google-tag-manager")).not.toBeInTheDocument()
+      expect(screen.queryByTestId(tid.ahrefsAnalyticsFrame)).not.toBeInTheDocument()
+      expect(document.getElementById("alook-google-ads")).toBeNull()
+      expect(fetch).not.toHaveBeenCalled()
+
+      readyStateSpy.mockReturnValue("complete")
+      await act(async () => {
+        window.dispatchEvent(new Event("load"))
+      })
+
+      await waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+      expect(await screen.findByTestId("google-tag-manager")).toBeInTheDocument()
+      expect(screen.getByTestId(tid.ahrefsAnalyticsFrame)).toBeInTheDocument()
+      expect(document.getElementById("alook-google-ads")).not.toBeNull()
+    } finally {
+      readyStateSpy.mockRestore()
+    }
+  })
 })
 
 it.each(["http://localhost:3000", "https://preview.alook.ai"])("does not load the production GTM container on %s", origin => {

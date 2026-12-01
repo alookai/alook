@@ -20,6 +20,7 @@ import {
   type AnalyticsConsentDecision,
 } from "@/lib/analytics-consent"
 import { Button } from "@/components/ui/button"
+import { useAfterWindowLoad } from "@/hooks/use-after-window-load"
 import technostalgia from "@/components/brand/technostalgia.module.css"
 import { GeneratedAvatar } from "@/components/avatar/generated-avatar"
 import styles from "./analytics-consent.module.css"
@@ -208,17 +209,18 @@ function ConsentButtons({
 export function AnalyticsConsent() {
   const pathname = usePathname()
   const { ready, decision, nativeMobile } = useStoredAnalyticsConsent(true, pathname)
+  const afterWindowLoad = useAfterWindowLoad()
   const defaultStarted = useRef(false)
   const [defaultSettled, setDefaultSettled] = useAtom(useCreateAtom(false))
 
   useEffect(() => {
-    if (!ready || nativeMobile || decision !== null || defaultStarted.current) return
+    if (!ready || !afterWindowLoad || nativeMobile || decision !== null || defaultStarted.current) return
     if (!pathname || !isPublicAnalyticsPath(pathname)) return
     defaultStarted.current = true
     void persistAnalyticsConsent("granted").then(() => announceAnalyticsConsent("granted")).catch(() => {}).finally(() => setDefaultSettled(true))
-  }, [ready, nativeMobile, decision, pathname, setDefaultSettled])
+  }, [afterWindowLoad, ready, nativeMobile, decision, pathname, setDefaultSettled])
 
-  const googleAllowed = ready && !!pathname && isPublicAnalyticsPath(pathname) && (!isTauri() || decision === "granted")
+  const googleAllowed = ready && afterWindowLoad && !!pathname && isPublicAnalyticsPath(pathname) && (!isTauri() || decision === "granted")
   const allowed = googleAllowed && (isTauri() ? decision === "granted" : decision !== "denied")
   useEffect(() => {
     if (!isTauri() && allowed) startGoogleAds()

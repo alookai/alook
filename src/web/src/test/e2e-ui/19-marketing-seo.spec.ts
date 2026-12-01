@@ -760,8 +760,8 @@ test("landing gallery slides between features and settles the latest selection",
 test("homepage initial scrollY=0 load stays within deterministic network and transfer budgets", async ({ page }) => {
   // Deterministic first-screen payload guard (no wall-clock ms assertions so CI never flakes):
   // blocks eager /demo iframe, offscreen Twitter avatars, below-fold posters/values, and bundle bloat.
-  const MAX_SAME_ORIGIN_REQUESTS = 55
-  const MAX_SAME_ORIGIN_TRANSFER_BYTES = 1100 * 1024 // PR #1631 baseline: ~713 KiB (pre-fix: >2,500 KiB)
+  const MAX_SAME_ORIGIN_REQUESTS = 50
+  const MAX_SAME_ORIGIN_TRANSFER_BYTES = 900 * 1024 // Round-2 baseline: ~545 KiB (pre-fix: >2,500 KiB)
 
   const cdp = await page.context().newCDPSession(page)
   await cdp.send("Network.enable")
@@ -799,14 +799,31 @@ test("homepage initial scrollY=0 load stays within deterministic network and tra
         entry.url.includes("/landing/values/") || entry.url.includes("/landing/posters/"),
       )
       const useCaseImageRequests = all.filter((entry) => entry.url.includes("/usecases/"))
+      const selfRscPrefetchRequests = sameOrigin.filter((entry) => {
+        const parsed = new URL(entry.url)
+        return parsed.pathname === "/" && parsed.searchParams.has("_rsc")
+      })
+      const forbiddenHeadPreloads = await page.evaluate(() =>
+        Array.from(document.head.querySelectorAll('link[rel="preload"]'))
+          .map((link) => link.getAttribute("href") ?? "")
+          .filter((href) => href.includes("/alook.svg") || href.includes("googletagmanager.com")),
+      )
 
       expect(demoRequests, `Unexpected eager /demo request at scrollY=0 (${viewport.width}px)`).toEqual([])
       expect(twitterAvatarRequests, `Unexpected eager Twitter avatar fetch at scrollY=0 (${viewport.width}px)`).toEqual([])
       expect(belowFoldAssetRequests, `Unexpected below-fold poster/value fetch at scrollY=0 (${viewport.width}px)`).toEqual([])
       expect(
-        useCaseImageRequests.length,
-        `Too many /usecases/ images fetched at scrollY=0 (${viewport.width}px): ${useCaseImageRequests.map((r) => r.url).join(", ")}`,
-      ).toBeLessThanOrEqual(1)
+        useCaseImageRequests,
+        `Unexpected eager /usecases/ image fetched at scrollY=0 (${viewport.width}px)`,
+      ).toEqual([])
+      expect(
+        selfRscPrefetchRequests,
+        `Unexpected /?_rsc self-prefetch at scrollY=0 (${viewport.width}px)`,
+      ).toEqual([])
+      expect(
+        forbiddenHeadPreloads,
+        `Unexpected footer/analytics <link rel="preload"> in <head> (${viewport.width}px)`,
+      ).toEqual([])
       expect(sameOrigin.length, `Same-origin request count at scrollY=0 (${viewport.width}px)`).toBeLessThanOrEqual(MAX_SAME_ORIGIN_REQUESTS)
       expect(
         totalTransferBytes,

@@ -26,17 +26,19 @@ export function isCrossZoneNavigation(href: string, zone: PublicZone): boolean {
 export function ZoneLink({
   href,
   zone,
+  prefetch,
   className,
   children,
   ...props
 }: React.ComponentPropsWithoutRef<"a"> & {
   href: string;
   zone: PublicZone;
+  prefetch?: boolean;
 }) {
   return isCrossZoneNavigation(href, zone) ? (
     <a {...props} href={href} className={className}>{children}</a>
   ) : (
-    <Link {...props} href={href} className={className}>{children}</Link>
+    <Link {...props} href={href} prefetch={prefetch} className={className}>{children}</Link>
   );
 }
 

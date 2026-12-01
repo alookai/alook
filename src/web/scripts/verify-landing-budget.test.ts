@@ -52,16 +52,20 @@ describe("verify-landing-budget", () => {
     expect(() => assertLandingBuildBudget(metrics)).not.toThrow()
   })
 
-  it("rejects below-fold usecase comic preloads hoisted into <head>", () => {
+  it("rejects below-fold usecase comic, footer /alook.svg, and third-party GTM preloads hoisted into <head>", () => {
     const nextDir = createMockNextDir({
       html: `<!doctype html><html><head>
         <link rel="preload" href="/landing/typewriter-workspace.webp" as="image" fetchPriority="high"/>
         <link rel="preload" as="image" href="/usecases/team-bots-daily-updates/hero-20261117-comic.webp"/>
+        <link rel="preload" as="image" href="/alook.svg"/>
+        <link rel="preload" as="script" href="https://www.googletagmanager.com/gtm.js?id=GTM-56VHCCQZ"/>
       </head><body></body></html>`,
     })
 
     const metrics = measureLandingBuildOutput(nextDir)
-    expect(() => assertLandingBuildBudget(metrics)).toThrow(/Forbidden below-fold <head> preload/)
+    expect(() => assertLandingBuildBudget(metrics)).toThrow(
+      /Forbidden below-fold <head> preload[\s\S]*\/alook\.svg[\s\S]*googletagmanager\.com/,
+    )
   })
 
   it("rejects missing Hero LCP preload and eager SSR /demo iframe", () => {
