@@ -146,6 +146,7 @@ interface CachedTimelineFile {
   lines: TimelineLine[];
   rowHashes: string[];
   contentHash: Hash;
+  contentDigestHex: string;
   fileGeneration: string;
 }
 
@@ -161,6 +162,52 @@ function setCachedTimeline(filePath: string, entry: CachedTimelineFile): void {
   }
 }
 
+function verifyTimelineContentDigest(
+  filePath: string,
+  expectedStat: fs.BigIntStats,
+  expectedDigestHex: string,
+): boolean {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    const fdStat = fs.fstatSync(fd, { bigint: true });
+    if (
+      !fdStat.isFile()
+      || fdStat.dev !== expectedStat.dev
+      || fdStat.ino !== expectedStat.ino
+      || fdStat.size !== expectedStat.size
+      || fdStat.mtimeNs !== expectedStat.mtimeNs
+      || fdStat.ctimeNs !== expectedStat.ctimeNs
+    ) {
+      return false;
+    }
+    const expectedBytes = Number(fdStat.size);
+    if (!Number.isSafeInteger(expectedBytes) || expectedBytes < 0 || expectedBytes > TIMELINE_MAX_BYTES) {
+      return false;
+    }
+    const digest = createHash("sha256");
+    if (expectedBytes > 0) {
+      const chunk = Buffer.allocUnsafe(Math.min(expectedBytes, 65_536));
+      let totalRead = 0;
+      while (true) {
+        const count = fs.readSync(fd, chunk, 0, chunk.length, totalRead);
+        if (count <= 0) break;
+        totalRead += count;
+        if (totalRead > expectedBytes) return false;
+        digest.update(chunk.subarray(0, count));
+      }
+      if (totalRead !== expectedBytes) return false;
+    }
+    return digest.digest("hex") === expectedDigestHex;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch {  }
+    }
+  }
+}
+
 function getCachedTimeline(filePath: string, stat: fs.BigIntStats): CachedTimelineFile | null {
   const cached = timelineCache.get(filePath);
   if (!cached) return null;
@@ -170,6 +217,7 @@ function getCachedTimeline(filePath: string, stat: fs.BigIntStats): CachedTimeli
     && cached.size === stat.size
     && cached.mtimeNs === stat.mtimeNs
     && cached.ctimeNs === stat.ctimeNs
+    && verifyTimelineContentDigest(filePath, stat, cached.contentDigestHex)
   ) {
     return cached;
   }
@@ -520,7 +568,8 @@ function writeTrackedTimeline(
     return { status: "rejected", reason: "write" };
   }
   const contentHash = createContentHash(compacted);
-  const fileGeneration = fileGenerationFromStat(stat, contentHash.copy().digest("hex"));
+  const contentDigestHex = contentHash.copy().digest("hex");
+  const fileGeneration = fileGenerationFromStat(stat, contentDigestHex);
   const rowHashes = compacted.map((line) => {
     if (previousCache) {
       const prevIdx = existing.indexOf(line);
@@ -539,6 +588,7 @@ function writeTrackedTimeline(
     lines: [...compacted],
     rowHashes,
     contentHash,
+    contentDigestHex,
     fileGeneration,
   });
   const rowOrdinals = existing.map((line, oldOrdinal) => {
@@ -757,7 +807,8 @@ function appendToCleanTimeline(
   }
   const newRowHash = timelineRowHash(required);
   const nextContentHash = previous.contentHash.copy().update(required.text, "utf8").update("\n");
-  const fileGeneration = fileGenerationFromStat(nextStat, nextContentHash.copy().digest("hex"));
+  const contentDigestHex = nextContentHash.copy().digest("hex");
+  const fileGeneration = fileGenerationFromStat(nextStat, contentDigestHex);
   const nextLines = [...previous.lines, required];
   const nextRowHashes = [...previous.rowHashes, newRowHash];
   const targetOrdinal = nextLines.length - 1;
@@ -771,6 +822,7 @@ function appendToCleanTimeline(
     lines: nextLines,
     rowHashes: nextRowHashes,
     contentHash: nextContentHash,
+    contentDigestHex,
     fileGeneration,
   });
   const rewrite: TimelineFileRewrite = {
