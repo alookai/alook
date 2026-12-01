@@ -1,8 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { JSDOM } from "jsdom"
 import { afterEach, expect, it, vi } from "vitest"
+import { BRAND_SLOGAN } from "@/lib/brand-copy"
 import { DOWNLOAD_TARGETS } from "@/lib/download-platforms"
-import DownloadPage from "./page"
+import DownloadPage, { metadata } from "./page"
 
 const state = vi.hoisted(() => ({ agent: "" }))
 vi.mock("next/headers", () => ({ headers: async () => new Headers({ "user-agent": state.agent }) }))
@@ -45,4 +46,11 @@ it("offers the same real TestFlight beta from the iPhone hero and above Android 
     window.close()
   }
   expect(html.match(/href="https:\/\/testflight.apple.com\/join\/4fHgVBVF"/g)).toHaveLength(2)
+})
+
+it("aligns /download SEO metadata with Alook's multi-agent collaboration positioning without browser-clash terms", () => {
+  expect(metadata.title).toEqual({ absolute: `Download Alook | ${BRAND_SLOGAN}` })
+  expect(metadata.description).toContain("team, friends, and AI agents")
+  expect(metadata.description).not.toMatch(/\bbrowser\b/i)
+  expect(metadata.description).not.toMatch(/\bapk\b/i)
 })

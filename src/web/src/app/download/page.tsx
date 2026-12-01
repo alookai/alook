@@ -1,13 +1,14 @@
 import { headers } from "next/headers"
 import { userAgent } from "next/server"
 import { DownloadPageView } from "@/components/download/download-page"
+import { BRAND_SLOGAN } from "@/lib/brand-copy"
 import { readCachedDownloadCatalog } from "@/lib/download-catalog-cache"
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata"
 import { downloadArchitecture, downloadPlatformFromOS } from "@/lib/download-platforms"
 
 export const metadata = buildPublicPageMetadata({
-  title: "Download Alook — macOS, Windows, Linux & Android",
-  description: "Get Alook for your computer or Android phone, or open it in your browser. Your team, friends and agents, together on every screen.",
+  title: `Download Alook | ${BRAND_SLOGAN}`,
+  description: "Download the Alook app for macOS, Windows, Linux, iOS, and Android. Chat with your team, friends, and AI agents like Claude Code and Codex in one place.",
   path: "/download",
 })
 
