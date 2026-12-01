@@ -3326,3 +3326,17 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
     animation: none;
   }
 }
+
+/* ─── Dialog layouts that own their internal chrome ─── */
+[data-slot="dialog-content"]:is(:has([data-testid="community-settings-shell"]), [class~="w-180"]) {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+[data-slot="dialog-content"].alook-video-mask {
+  padding: 0;
+  border-width: 0;
+  background-color: transparent;
+  box-shadow: none;
+}

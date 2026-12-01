@@ -1,5 +1,4 @@
 import "./globals.css";
-import technostalgia from "@/components/brand/technostalgia.module.css";
 import type { Metadata, Viewport } from "next";
 import { CSPProvider } from "@base-ui/react/csp-provider";
 import { AnalyticsConsent } from "@/components/analytics-consent";
@@ -44,7 +43,7 @@ export default function RootLayout({
         `}} />
       </head>
       <body
-        className={`${technostalgia.theme} min-h-full flex flex-col`}
+        className="min-h-full flex flex-col bg-background text-foreground"
       >
         <div data-slot="app-safe-bounds" aria-hidden className="app-safe-viewport app-safe-overlay-viewport pointer-events-none invisible fixed" />
         <div data-alook-native-caption="" data-tauri-drag-region="" aria-hidden className="app-native-caption" />
