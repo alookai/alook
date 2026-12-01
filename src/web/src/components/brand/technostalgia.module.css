@@ -74,7 +74,7 @@
   --shell-edge-width: 0.5px;
   --shell-edge-color: rgb(60 45 20 / 14%);
   --shell-radius: 0.75rem;
-  --settings-frame: var(--tn-paper);
+  --settings-frame: var(--tn-paper-raised);
   --surface-base: var(--tn-paper);
   --surface-raised: var(--tn-paper-raised);
   --surface-recessed: var(--tn-recessed-background);
@@ -1483,6 +1483,7 @@
   --tn-shell-edge-width: var(--shell-edge-width);
   --tn-shell-edge-color: var(--shell-edge-color);
   --tw-ring-color: transparent !important;
+  border-width: 0 !important;
   border-color: transparent !important;
   box-shadow: 0 0 0 var(--shell-edge-width) var(--shell-edge-color) !important;
 }

@@ -3417,6 +3417,7 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
 
 :where([data-alook="app-surface"]) {
   border-top-left-radius: var(--shell-radius, 0.75rem);
+  border-width: 0;
   border-color: transparent;
   box-shadow: 0 0 0 var(--shell-edge-width, 1px) var(--shell-edge-color, var(--border));
 }
@@ -3453,7 +3454,7 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
 @media (min-width: 40rem) {
   :where([data-alook="settings-content"]) {
     border-top-left-radius: var(--shell-radius, 0.75rem);
-    box-shadow: 0 0 0 var(--shell-edge-width, 1px) var(--shell-edge-color, var(--border));
+    box-shadow: none;
   }
 }
 
