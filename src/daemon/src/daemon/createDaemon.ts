@@ -54,7 +54,7 @@ import {
   DaemonSelfSleepScheduler,
   type DaemonSelfSleepClock,
 } from "./daemonSelfSleep.js";
-import { DailyTokenUsageStore } from "../telemetry/index.js";
+import { ActiveRuntimeTracker, DailyTokenUsageStore } from "../telemetry/index.js";
 import { createRecentContextPromptAppender } from "./recentContextPrompt.js";
 
 // Cold-start warmup backoff schedule (ms).
@@ -417,6 +417,19 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   });
 
   let managerRef: AgentProcessManager | null = null;
+  const activeRuntimeTracker = new ActiveRuntimeTracker({
+    recordSegment: (botId, startMs, endMs, attribution) => {
+      if (usageSealed) return;
+      return trackTelemetry(dailyTokenUsage.recordActiveDuration(botId, startMs, endMs, attribution));
+    },
+    resolveAttribution: (botId) => ({
+      backendId: managerRef?.agentBackendId(botId) ?? null,
+      model: managerRef?.agentCurrentModel(botId) ?? null,
+    }),
+    onError: (agentId) => {
+      log.warn("daily active runtime persistence failed", { agentId });
+    },
+  });
 
   const timeline = createTimelineRecorder({
     timelineDirFor: (agentId) => `${workdirFor(agentId)}/.context_timeline`,
@@ -466,12 +479,38 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     const quota = isProviderQuotaBackend(backendId)
       ? providerQuotaSnapshot(backendId)
       : undefined;
-    const usageWindow = backendId && tokenUsageCapability(backendId) === "supported"
-      ? await dailyTokenUsage.usageWindow(info.agentId)
+    const supportsTokenUsage = backendId !== undefined && tokenUsageCapability(backendId) === "supported";
+    const rawUsageWindow = await dailyTokenUsage.usageWindow(info.agentId);
+    const usageWindow = rawUsageWindow && (supportsTokenUsage || rawUsageWindow.snapshots.length > 0)
+      ? rawUsageWindow
       : null;
-    if (usageWindow && tokenUsageAvailability.get(info.agentId)?.backendId === backendId && tokenUsageAvailability.get(info.agentId)?.status === "unavailable") {
+    if (
+      usageWindow
+      && supportsTokenUsage
+      && tokenUsageAvailability.get(info.agentId)?.backendId === backendId
+      && tokenUsageAvailability.get(info.agentId)?.status === "unavailable"
+    ) {
+      const existingToday = usageWindow.snapshots.find((snapshot) => snapshot.day === usageWindow.usageDay);
+      const existingActiveMs = existingToday?.metrics.activeMs;
+      const existingBreakdowns = existingToday?.breakdowns
+        ?.filter((entry) => entry.metrics.activeMs !== undefined && entry.metrics.activeMs !== null)
+        .map((entry) => ({
+          backendId: entry.backendId,
+          model: entry.model,
+          metrics: { input: null, output: null, cache: null, activeMs: entry.metrics.activeMs },
+        }));
       usageWindow.snapshots = usageWindow.snapshots.filter((snapshot) => snapshot.day !== usageWindow.usageDay);
-      usageWindow.snapshots.push({ botId: info.agentId, day: usageWindow.usageDay, metrics: { input: null, output: null, cache: null } });
+      usageWindow.snapshots.push({
+        botId: info.agentId,
+        day: usageWindow.usageDay,
+        metrics: {
+          input: null,
+          output: null,
+          cache: null,
+          ...(existingActiveMs !== undefined ? { activeMs: existingActiveMs } : {}),
+        },
+        ...(existingBreakdowns && existingBreakdowns.length > 0 ? { breakdowns: existingBreakdowns } : {}),
+      });
     }
     return {
       ...syncActivityPayload(info),
@@ -1131,6 +1170,10 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onAgentActivity: (info) => {
       if (stopping) return;
       selfSleepScheduler?.observeAgentActivity(info.agentId, info.state === "running");
+      void activeRuntimeTracker.observeActivity(info.agentId, info.state, {
+        backendId: managerRef?.agentBackendId(info.agentId) ?? null,
+        model: managerRef?.agentCurrentModel(info.agentId) ?? null,
+      });
       reportAgentActivity(info);
       channel.recordAgentActivity(info.agentId, info.state);
       if (info.state === "idle") refreshMachineQuota(managerRef?.agentBackendId(info.agentId) ?? undefined);
@@ -1442,6 +1485,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       } catch (error) { failures.push(error); }
       stopPromise = Promise.resolve().then(async () => {
         try {
+          try { await activeRuntimeTracker.flushAll(); } catch (error) { failures.push(error); }
           try { imConnectorManager.stopAll(); } catch (error) { failures.push(error); }
           try { await localPiiStore.close(); } catch (error) { failures.push(error); }
           try { await proxy.close(); } catch (error) { failures.push(error); }

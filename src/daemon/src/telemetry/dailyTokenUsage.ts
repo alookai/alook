@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { TokenUsageDelta, TokenUsageIdentity, TokenUsageModelDelta } from "@alook/agent-driver";
 import {
   DAILY_TOKEN_USAGE_MAX_BREAKDOWNS,
+  MAX_DAILY_ACTIVE_MS,
   calendarDayKeyDaysAgo,
   dayKeyInTimeZone,
   type DailyUsageBreakdownEntry,
@@ -15,6 +16,7 @@ const TOKEN_USAGE_RETENTION_DAYS = TOKEN_USAGE_WINDOW_DAYS + TOKEN_USAGE_RECOVER
 const BACKEND_ID_MAX_LENGTH = 100;
 const MODEL_ID_MAX_LENGTH = 256;
 const MODEL_ID_RE = /^[^\s\u0000-\u001f\u007f]+$/;
+const MAX_LOCAL_DAY_SPAN_MS = 26 * 60 * 60 * 1000;
 
 export type DailyUsageMetric = number | null;
 
@@ -25,8 +27,14 @@ export interface DailyUsageSnapshot {
     input: DailyUsageMetric;
     output: DailyUsageMetric;
     cache: DailyUsageMetric;
+    activeMs?: DailyUsageMetric;
   };
   breakdowns?: DailyUsageBreakdownEntry[];
+}
+
+export interface ActiveRuntimeAttribution {
+  backendId?: string | null;
+  model?: string | null;
 }
 
 interface TokenUsageAttribution {
@@ -73,6 +81,73 @@ function isOptionalMetric(value: unknown): value is DailyUsageMetric | undefined
   return value === undefined || isMetric(value);
 }
 
+function isActiveMsMetric(value: unknown): value is DailyUsageMetric | undefined {
+  return value === undefined
+    || value === null
+    || (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_DAILY_ACTIVE_MS);
+}
+
+function hasTokenMetrics(metrics: {
+  input: DailyUsageMetric;
+  output: DailyUsageMetric;
+  cache: DailyUsageMetric;
+  activeMs?: DailyUsageMetric;
+}): boolean {
+  return metrics.input !== null
+    || metrics.output !== null
+    || metrics.cache !== null
+    || metrics.activeMs === undefined;
+}
+
+function addActiveMs(existing: DailyUsageMetric | undefined, deltaMs: number): number {
+  const base = typeof existing === "number" ? existing : 0;
+  return Math.min(MAX_DAILY_ACTIVE_MS, base + deltaMs);
+}
+
+export function splitIntervalByLocalDay(
+  startMs: number,
+  endMs: number,
+  timeZone: string,
+): Array<{ day: string; durationMs: number }> {
+  const start = Math.round(startMs);
+  const end = Math.round(endMs);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+    return [];
+  }
+  const endDay = dayKeyInTimeZone(end - 1, timeZone);
+  let cursor = start;
+  let cursorDay = dayKeyInTimeZone(cursor, timeZone);
+  if (cursorDay === endDay) {
+    return [{ day: cursorDay, durationMs: end - cursor }];
+  }
+
+  const segments: Array<{ day: string; durationMs: number }> = [];
+  while (cursor < end) {
+    if (cursorDay === endDay) {
+      segments.push({ day: cursorDay, durationMs: end - cursor });
+      break;
+    }
+    let lo = cursor;
+    let hi = Math.min(end, cursor + MAX_LOCAL_DAY_SPAN_MS);
+    while (lo + 1 < hi) {
+      const mid = lo + Math.floor((hi - lo) / 2);
+      if (dayKeyInTimeZone(mid, timeZone) === cursorDay) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    const boundary = hi;
+    if (boundary > cursor) {
+      segments.push({ day: cursorDay, durationMs: boundary - cursor });
+    }
+    if (boundary >= end) break;
+    cursor = boundary;
+    cursorDay = dayKeyInTimeZone(cursor, timeZone);
+  }
+  return segments;
+}
+
 function isBreakdownEntry(value: unknown): value is DailyUsageBreakdownEntry {
   if (!value || typeof value !== "object") return false;
   const entry = value as Record<string, unknown>;
@@ -91,7 +166,8 @@ function isBreakdownEntry(value: unknown): value is DailyUsageBreakdownEntry {
     && isMetric(metrics.output)
     && isMetric(metrics.cache)
     && isOptionalMetric(metrics.cacheRead)
-    && isOptionalMetric(metrics.cacheWrite);
+    && isOptionalMetric(metrics.cacheWrite)
+    && isActiveMsMetric(metrics.activeMs);
 }
 
 function isSnapshot(value: unknown): value is DailyUsageSnapshot {
@@ -120,7 +196,8 @@ function isSnapshot(value: unknown): value is DailyUsageSnapshot {
     && !!metrics
     && isMetric(metrics.input)
     && isMetric(metrics.output)
-    && isMetric(metrics.cache);
+    && isMetric(metrics.cache)
+    && isActiveMsMetric(metrics.activeMs);
 }
 
 function mergeBreakdownCacheSplit(
@@ -185,11 +262,13 @@ function mergeBreakdown(
   for (const item of entries) {
     const match = next.find((entry) => entry.backendId === backendId && entry.model === item.model);
     if (match) {
+      const hadTokens = hasTokenMetrics(match.metrics);
       match.metrics = {
-        input: mergeMetric(match.metrics.input, item.usage.input, true),
-        output: mergeMetric(match.metrics.output, item.usage.output, true),
-        cache: mergeMetric(match.metrics.cache, item.usage.cache, true),
-        ...mergeBreakdownCacheSplit(match.metrics, item.usage),
+        input: mergeMetric(match.metrics.input, item.usage.input, hadTokens),
+        output: mergeMetric(match.metrics.output, item.usage.output, hadTokens),
+        cache: mergeMetric(match.metrics.cache, item.usage.cache, hadTokens),
+        ...mergeBreakdownCacheSplit(hadTokens ? match.metrics : null, item.usage),
+        ...(match.metrics.activeMs !== undefined ? { activeMs: match.metrics.activeMs } : {}),
       };
       continue;
     }
@@ -208,11 +287,50 @@ function mergeBreakdown(
     }
     const fallback = next.find((entry) => entry.backendId === backendId && entry.model === null);
     if (fallback) {
+      const hadTokens = hasTokenMetrics(fallback.metrics);
       fallback.metrics = {
-        input: mergeMetric(fallback.metrics.input, item.usage.input, true),
-        output: mergeMetric(fallback.metrics.output, item.usage.output, true),
-        cache: mergeMetric(fallback.metrics.cache, item.usage.cache, true),
-        ...mergeBreakdownCacheSplit(fallback.metrics, item.usage),
+        input: mergeMetric(fallback.metrics.input, item.usage.input, hadTokens),
+        output: mergeMetric(fallback.metrics.output, item.usage.output, hadTokens),
+        cache: mergeMetric(fallback.metrics.cache, item.usage.cache, hadTokens),
+        ...mergeBreakdownCacheSplit(hadTokens ? fallback.metrics : null, item.usage),
+        ...(fallback.metrics.activeMs !== undefined ? { activeMs: fallback.metrics.activeMs } : {}),
+      };
+    }
+  }
+  next.sort((a, b) => a.backendId.localeCompare(b.backendId) || (a.model ?? "").localeCompare(b.model ?? ""));
+  return next;
+}
+
+function mergeActiveMsBreakdown(
+  existing: DailyUsageBreakdownEntry[] | undefined,
+  backendId: string,
+  model: string | null,
+  durationMs: number,
+): DailyUsageBreakdownEntry[] {
+  const next = existing ? [...existing] : [];
+  const match = next.find((entry) => entry.backendId === backendId && entry.model === model);
+  if (match) {
+    match.metrics = {
+      ...match.metrics,
+      activeMs: addActiveMs(match.metrics.activeMs, durationMs),
+    };
+  } else if (next.length < DAILY_TOKEN_USAGE_MAX_BREAKDOWNS) {
+    next.push({
+      backendId,
+      model,
+      metrics: {
+        input: null,
+        output: null,
+        cache: null,
+        activeMs: addActiveMs(undefined, durationMs),
+      },
+    });
+  } else {
+    const fallback = next.find((entry) => entry.backendId === backendId && entry.model === null);
+    if (fallback) {
+      fallback.metrics = {
+        ...fallback.metrics,
+        activeMs: addActiveMs(fallback.metrics.activeMs, durationMs),
       };
     }
   }
@@ -297,6 +415,33 @@ export class DailyTokenUsageStore {
     });
   }
 
+  recordActiveDuration(
+    botId: string,
+    startMs: number,
+    endMs: number,
+    attribution?: ActiveRuntimeAttribution,
+  ): Promise<void> {
+    const start = Math.round(startMs);
+    const end = Math.round(endMs);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+      return Promise.resolve();
+    }
+    return this.enqueue(async () => {
+      await this.load();
+      await this.flushPending();
+      const previous = this.data;
+      this.data = structuredClone(previous);
+      try {
+        if (this.applyActiveDuration(botId, start, end, attribution)) {
+          await this.persist();
+        }
+      } catch (error) {
+        this.data = previous;
+        throw error;
+      }
+    });
+  }
+
   private async flushPending(): Promise<void> {
     if (!this.pending.length) return;
     const previous = this.data;
@@ -306,6 +451,39 @@ export class DailyTokenUsageStore {
       await this.persist();
       this.pending = [];
     } catch (error) { this.data = previous; throw error; }
+  }
+
+  private applyActiveDuration(
+    botId: string,
+    startMs: number,
+    endMs: number,
+    attribution?: ActiveRuntimeAttribution,
+  ): boolean {
+    const at = this.now();
+    const timeZone = this.timeZone;
+    const oldestDay = oldestRetainedDay(at, timeZone);
+    const segments = splitIntervalByLocalDay(startMs, endMs, timeZone)
+      .filter((segment) => segment.day >= oldestDay && segment.durationMs > 0);
+    if (segments.length === 0) return false;
+    this.prune(at, timeZone);
+    const snapshots = this.data.bots[botId] ?? [];
+    const backendId = normalizeBackendId(attribution?.backendId);
+    const model = normalizeModel(attribution?.model);
+    for (const segment of segments) {
+      const existing = snapshots.find((snapshot) => snapshot.day === segment.day);
+      const next = existing ?? emptySnapshot(botId, segment.day);
+      next.metrics = {
+        ...next.metrics,
+        activeMs: addActiveMs(next.metrics.activeMs, segment.durationMs),
+      };
+      if (backendId) {
+        next.breakdowns = mergeActiveMsBreakdown(next.breakdowns, backendId, model, segment.durationMs);
+      }
+      if (!existing) snapshots.push(next);
+    }
+    snapshots.sort((a, b) => a.day.localeCompare(b.day));
+    this.data.bots[botId] = snapshots;
+    return true;
   }
 
   private apply(
@@ -323,10 +501,12 @@ export class DailyTokenUsageStore {
     const snapshots = this.data.bots[botId] ?? [];
     const existing = snapshots.find((snapshot) => snapshot.day === day);
     const next = existing ?? emptySnapshot(botId, day);
+    const hadTokens = existing !== undefined && hasTokenMetrics(existing.metrics);
     next.metrics = {
-      input: mergeMetric(next.metrics.input, delta.input, existing !== undefined),
-      output: mergeMetric(next.metrics.output, delta.output, existing !== undefined),
-      cache: mergeMetric(next.metrics.cache, delta.cache, existing !== undefined),
+      input: mergeMetric(next.metrics.input, delta.input, hadTokens),
+      output: mergeMetric(next.metrics.output, delta.output, hadTokens),
+      cache: mergeMetric(next.metrics.cache, delta.cache, hadTokens),
+      ...(next.metrics.activeMs !== undefined ? { activeMs: next.metrics.activeMs } : {}),
     };
     const backendId = normalizeBackendId(attribution?.backendId);
     if (backendId) {

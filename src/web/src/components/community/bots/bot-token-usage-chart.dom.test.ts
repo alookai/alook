@@ -289,4 +289,75 @@ describe("BotTokenUsagePanel", () => {
     expect(codexModelRow).toHaveTextContent("3M")
     expect(codexModelRow).toHaveTextContent("~$4.08")
   })
+
+  it("shows daily average active runtime in overview and switches Tokens/Active time inside detail dialogs", () => {
+    const claudeDays = thirtyDays({
+      29: { input: 200_000, output: 50_000, cache: 750_000, activeMs: 30 * 60_000 },
+      30: { input: 300_000, output: 100_000, cache: 600_000, activeMs: 45 * 60_000 },
+    })
+    claudeDays[29] = {
+      ...claudeDays[29]!,
+      breakdowns: [
+        { backendId: "claude", model: "claude-opus-4-6", metrics: { input: 300_000, output: 100_000, cache: 600_000, activeMs: 45 * 60_000 } },
+      ],
+    }
+    const cursorDays = thirtyDays({
+      29: { input: unavailable, output: unavailable, cache: unavailable, activeMs: 60 * 60_000 },
+      30: { input: unavailable, output: unavailable, cache: unavailable, activeMs: 90 * 60_000 },
+    })
+    cursorDays[29] = {
+      ...cursorDays[29]!,
+      breakdowns: [
+        { backendId: "cursor", model: null, metrics: { input: unavailable, output: unavailable, cache: unavailable, activeMs: 90 * 60_000 } },
+      ],
+    }
+
+    const claudeBot = {
+      id: "b_claude",
+      name: "ClaudeBot",
+      image: null,
+      usage: { capability: "supported" as const, days: claudeDays },
+    } as BotSummary
+    const cursorBot = {
+      id: "b_cursor",
+      name: "CursorBot",
+      image: null,
+      usage: { capability: "unsupported" as const, days: cursorDays },
+    } as BotSummary
+
+    const renderer = rtlRender(React.createElement(BotTokenUsagePanel, {
+      groups: [{ machineId: "m1", machine: { id: "m1", status: "online" } as never, bots: [claudeBot, cursorBot] }],
+      machineName: () => "MacBook",
+      windowDays: 30,
+      onWindowDaysChange: vi.fn(),
+    }))
+
+    // Overview stays token-first (no top-level Active time view switcher) with secondary daily average active runtime badge
+    const overview = renderer.getByTestId(tid.botUsageOverview)
+    expect(overview).toHaveTextContent("Total usage")
+    expect(overview).toHaveTextContent("2M")
+    expect(overview).toHaveTextContent("Avg active")
+    expect(overview).toHaveTextContent("8m/d")
+    const summaryBadges = Array.from(renderer.getByTestId(tid.botUsageOverviewSummary).querySelectorAll("[data-slot='badge']"))
+    expect(summaryBadges.some((el) => el.textContent?.includes("Avg active"))).toBe(true)
+    expect(renderer.queryByTestId(tid.botUsageDetailMetric("active_time"))).toBeNull()
+
+    // Leaderboard stays token-ordered and notes active runtime for token-unsupported bots
+    expect(renderer.getByTestId(tid.botUsageTrigger("b_claude"))).toHaveTextContent("1st")
+    expect(renderer.getByTestId(tid.botUsageTrigger("b_cursor"))).toHaveTextContent("2h 30m")
+
+    // Clicking ClaudeBot opens detail dialog with Tokens | Active time toggle inside
+    fireEvent.click(renderer.getByTestId(tid.botUsageTrigger("b_claude")))
+    const claudeDialog = renderer.getByTestId(tid.botUsageDialog("b_claude"))
+    expect(claudeDialog).toHaveTextContent("ClaudeBot · Token usage")
+    fireEvent.click(renderer.getByTestId(tid.botUsageDetailMetric("active_time")))
+    expect(claudeDialog).toHaveTextContent("ClaudeBot · Active time")
+    expect(claudeDialog).toHaveTextContent("1h 15m")
+    expect(claudeDialog).toHaveTextContent("Today")
+    expect(claudeDialog).toHaveTextContent("45m")
+
+    // Clicking a single day bar inside the detail dialog updates its summary to that day's active runtime
+    fireEvent.click(renderer.getByTestId(tid.botUsageDialogDay("b_claude", "2026-08-30")))
+    expect(renderer.getByTestId(tid.botUsageDialogSummary("b_claude"))).toHaveTextContent("45m")
+  })
 })

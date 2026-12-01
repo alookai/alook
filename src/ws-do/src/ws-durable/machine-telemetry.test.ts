@@ -357,8 +357,8 @@ describe("WebSocketDurableObject", () => {
         const usageTimeZone = "Asia/Shanghai"
         const usageDay = dayKeyInTimeZone(new Date(), usageTimeZone)
         const breakdowns = [
-          { backendId: "claude", model: "claude-opus-4-6", metrics: { input: 10, output: 5, cache: 2 } },
-          { backendId: "codex", model: null, metrics: { input: 2, output: 2, cache: null } },
+          { backendId: "claude", model: "claude-opus-4-6", metrics: { input: 10, output: 5, cache: 2, activeMs: 45_000 } },
+          { backendId: "codex", model: null, metrics: { input: 2, output: 2, cache: null, activeMs: 15_000 } },
         ]
 
         await durable.webSocketMessage(ws as any, JSON.stringify({
@@ -370,7 +370,7 @@ describe("WebSocketDurableObject", () => {
           dailyUsage: [{
             botId: "bot_1",
             day: usageDay,
-            metrics: { input: 12, output: 7, cache: null },
+            metrics: { input: 12, output: 7, cache: null, activeMs: 60_000 },
             breakdowns,
           }],
         }))
@@ -384,7 +384,8 @@ describe("WebSocketDurableObject", () => {
           2: 12,
           3: 7,
           4: null,
-          5: JSON.stringify(breakdowns),
+          5: 60_000,
+          6: JSON.stringify(breakdowns),
         })
       })
 

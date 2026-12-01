@@ -15,6 +15,7 @@ export type BotUsageDay = {
     input: DailyUsageMetric
     output: DailyUsageMetric
     cache: DailyUsageMetric
+    activeMs?: DailyUsageMetric
   }
   breakdowns?: DailyUsageBreakdownEntry[]
 }

@@ -3,6 +3,7 @@ import { z } from "zod";
 export const DAILY_TOKEN_USAGE_WINDOW_DAYS = 30;
 export const DAILY_QUOTA_HISTORY_WINDOW_DAYS = DAILY_TOKEN_USAGE_WINDOW_DAYS;
 export const DAILY_TOKEN_USAGE_MAX_BREAKDOWNS = 32;
+export const MAX_DAILY_ACTIVE_MS = 25 * 60 * 60 * 1000;
 export const PROVIDER_QUOTA_BACKENDS = ["claude", "codex", "codex-app", "codex-cli", "grok", "cursor", "cursor-sdk", "copilot", "qoder", "agy"] as const;
 export const ProviderQuotaBackendSchema = z.enum(PROVIDER_QUOTA_BACKENDS);
 export type ProviderQuotaBackend = z.infer<typeof ProviderQuotaBackendSchema>;
@@ -26,6 +27,7 @@ export function tokenUsageCapability(backendId: string): TelemetryCapability {
 }
 
 const safeToken = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const safeActiveMs = z.number().int().min(0).max(MAX_DAILY_ACTIVE_MS);
 const boundedText = z.string().min(1).refine(
   (value) => new TextEncoder().encode(value).length <= 64,
   { error: "must be at most 64 UTF-8 bytes" },
@@ -34,10 +36,14 @@ const boundedText = z.string().min(1).refine(
 export const DailyUsageMetricSchema = safeToken.nullable();
 export type DailyUsageMetric = z.infer<typeof DailyUsageMetricSchema>;
 
+export const DailyActiveMsSchema = safeActiveMs.nullable();
+export type DailyActiveMs = z.infer<typeof DailyActiveMsSchema>;
+
 const DailyUsageMetricsSchema = z.object({
   input: DailyUsageMetricSchema,
   output: DailyUsageMetricSchema,
   cache: DailyUsageMetricSchema,
+  activeMs: DailyActiveMsSchema.optional(),
 }).strict();
 
 const DailyUsageBreakdownMetricsSchema = z.object({
@@ -46,6 +52,7 @@ const DailyUsageBreakdownMetricsSchema = z.object({
   cache: DailyUsageMetricSchema,
   cacheRead: DailyUsageMetricSchema.optional(),
   cacheWrite: DailyUsageMetricSchema.optional(),
+  activeMs: DailyActiveMsSchema.optional(),
 }).strict();
 
 const usageModelIdentity = z.string().min(1).max(256).regex(/^[^\s\u0000-\u001f\u007f]+$/);

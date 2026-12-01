@@ -72,6 +72,7 @@ describe("provider telemetry persistence SQL", () => {
         input_tokens INTEGER,
         output_tokens INTEGER,
         cache_tokens INTEGER,
+        active_ms INTEGER,
         breakdowns TEXT CHECK (
           breakdowns IS NULL
           OR (json_valid(breakdowns) AND json_type(breakdowns) = 'array' AND json_array_length(breakdowns) BETWEEN 1 AND 32)
@@ -146,15 +147,33 @@ describe("provider telemetry persistence SQL", () => {
     run(prepareUsageUpsert(db, "machine_1", replacement, "2026-08-28T11:00:00.000Z"));
 
     expect(sqlite.prepare(`
-      SELECT input_tokens, output_tokens, cache_tokens, breakdowns
+      SELECT input_tokens, output_tokens, cache_tokens, active_ms, breakdowns
       FROM community_bot_daily_token_usage
       WHERE bot_id = 'bot_1' AND day = '2026-08-28'
     `).get()).toEqual({
       input_tokens: 7,
       output_tokens: 4,
       cache_tokens: null,
+      active_ms: null,
       breakdowns: JSON.stringify(replacement.breakdowns),
     });
+
+    // Persists active_ms and preserves existing active_ms when an older daemon omits it.
+    run(prepareUsageUpsert(db, "machine_1", {
+      botId: "bot_1",
+      day: "2026-08-28",
+      metrics: { input: 7, output: 4, cache: null, activeMs: 95_000 },
+    }, "2026-08-28T11:30:00.000Z"));
+    expect(sqlite.prepare(`
+      SELECT active_ms FROM community_bot_daily_token_usage
+      WHERE bot_id = 'bot_1' AND day = '2026-08-28'
+    `).get()).toEqual({ active_ms: 95_000 });
+
+    run(prepareUsageUpsert(db, "machine_1", usage("bot_1", 8, 5, null), "2026-08-28T11:45:00.000Z"));
+    expect(sqlite.prepare(`
+      SELECT input_tokens, active_ms FROM community_bot_daily_token_usage
+      WHERE bot_id = 'bot_1' AND day = '2026-08-28'
+    `).get()).toEqual({ input_tokens: 8, active_ms: 95_000 });
 
     run(prepareUsageUpsert(db, "machine_1", usage("bot_1", 7, 4, null), "2026-08-28T12:00:00.000Z"));
     expect(sqlite.prepare(`

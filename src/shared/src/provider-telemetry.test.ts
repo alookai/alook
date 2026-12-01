@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   DAILY_TOKEN_USAGE_MAX_BREAKDOWNS,
   DailyUsageSnapshotSchema,
+  MAX_DAILY_ACTIVE_MS,
   providerQuotaCapability,
   ProviderQuotaObservationSchema,
   ProviderQuotaSnapshotSchema,
@@ -131,6 +132,46 @@ describe("provider telemetry schemas", () => {
     expect(ProviderQuotaObservationSchema.safeParse({ ...value, planName: "Enterprise" }).success).toBe(true);
     expect(ProviderQuotaObservationSchema.safeParse(value).success).toBe(false);
     expect(ProviderQuotaSnapshotSchema.safeParse({ agentBackendId: "future-unknown", observation: { ...value, planName: "Unknown" } }).success).toBe(false);
+  })
+
+  it("validates bounded activeMs on daily snapshots and breakdowns", () => {
+    const parsed = DailyUsageSnapshotSchema.parse({
+      botId: "bot_1",
+      day: "2026-08-29",
+      metrics: { input: null, output: null, cache: null, activeMs: MAX_DAILY_ACTIVE_MS },
+      breakdowns: [
+        { backendId: "cursor", model: null, metrics: { input: null, output: null, cache: null, activeMs: 90_000 } },
+      ],
+    })
+    expect(parsed.metrics.activeMs).toBe(MAX_DAILY_ACTIVE_MS)
+    expect(parsed.breakdowns?.[0]?.metrics.activeMs).toBe(90_000)
+
+    expect(DailyUsageSnapshotSchema.safeParse({
+      botId: "bot_1",
+      day: "2026-08-29",
+      metrics: { input: null, output: null, cache: null, activeMs: 0 },
+    }).success).toBe(true)
+
+    expect(DailyUsageSnapshotSchema.safeParse({
+      botId: "bot_1",
+      day: "2026-08-29",
+      metrics: { input: null, output: null, cache: null, activeMs: -1 },
+    }).success).toBe(false)
+
+    expect(DailyUsageSnapshotSchema.safeParse({
+      botId: "bot_1",
+      day: "2026-08-29",
+      metrics: { input: null, output: null, cache: null, activeMs: MAX_DAILY_ACTIVE_MS + 1 },
+    }).success).toBe(false)
+
+    expect(DailyUsageSnapshotSchema.safeParse({
+      botId: "bot_1",
+      day: "2026-08-29",
+      metrics: { input: null, output: null, cache: null, activeMs: 120_000 },
+      breakdowns: [
+        { backendId: "cursor", model: null, metrics: { input: null, output: null, cache: null, activeMs: MAX_DAILY_ACTIVE_MS + 1 } },
+      ],
+    }).success).toBe(false)
   })
 
   it("rejects duplicate identities, out-of-range percentages, and labels over 64 UTF-8 bytes", () => {

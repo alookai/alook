@@ -9,10 +9,11 @@ const USAGE_UPSERT_SQL = `
   INSERT INTO community_bot_daily_token_usage (
     bot_id, day,
     input_tokens, output_tokens, cache_tokens,
+    active_ms,
     breakdowns,
     updated_at
   )
-  SELECT ?, ?, ?, ?, ?, ?, ?
+  SELECT ?, ?, ?, ?, ?, ?, ?, ?
   WHERE EXISTS (
     SELECT 1 FROM community_bot_binding
     WHERE user_id = ? AND machine_id = ?
@@ -21,6 +22,7 @@ const USAGE_UPSERT_SQL = `
     input_tokens = excluded.input_tokens,
     output_tokens = excluded.output_tokens,
     cache_tokens = excluded.cache_tokens,
+    active_ms = COALESCE(excluded.active_ms, community_bot_daily_token_usage.active_ms),
     breakdowns = excluded.breakdowns,
     updated_at = excluded.updated_at`;
 
@@ -81,6 +83,7 @@ export function prepareUsageUpsert(
     snapshot.metrics.input,
     snapshot.metrics.output,
     snapshot.metrics.cache,
+    snapshot.metrics.activeMs ?? null,
     breakdowns,
     nowIso,
     snapshot.botId,
