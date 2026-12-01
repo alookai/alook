@@ -1635,6 +1635,7 @@ describe("WebSocketDurableObject", () => {
           authorKind: "bot",
           channelId: "dm_alert_1",
           content: "[model_not_found] The model `claude-opus-99` does not exist.",
+          skipAuthorWatermark: true,
         }),
       )
       const insertedEmbeds = JSON.parse(mockCreateMessage.mock.calls[0]![1].embeds)
@@ -1779,6 +1780,57 @@ describe("WebSocketDurableObject", () => {
         type: "bot_audit_event_ack",
         eventId: "ev_err_fail",
       }))
+
+      // Cooldown reservation rolled back on persistence failure, so a retry succeeds immediately.
+      mockInsertBotActivityEventAndPrune.mockResolvedValue({
+        id: "audit_err_retry",
+        createdAt: "2026-09-09T06:00:01.000Z",
+      })
+      await durable.webSocketMessage(
+        ws as any,
+        JSON.stringify({
+          type: "bot_audit_event",
+          eventId: "ev_err_retry",
+          agentId: "bot_1",
+          event: {
+            kind: "error",
+            payload: { scope: "exit", code: "exit_1", message: "Process exited", model: null },
+          },
+        }),
+      )
+      expect(mockCreateMessage).toHaveBeenCalledTimes(2)
+    })
+
+    it("reserves cooldown synchronously before awaiting D1 so concurrent duplicate frames emit only one card", async () => {
+      const { durable, ws } = setup()
+      mockGetBotBindingWithOwner.mockResolvedValue(binding)
+      let auditSeq = 0
+      mockInsertBotActivityEventAndPrune.mockImplementation(async () => ({
+        id: `audit_race_${++auditSeq}`,
+        createdAt: "2026-09-09T06:00:00.000Z",
+      }))
+      let releaseDm!: (value: { id: string }) => void
+      mockCreateOrGetDM.mockImplementationOnce(() => new Promise((resolve) => {
+        releaseDm = resolve
+      }))
+
+      const frame = JSON.stringify({
+        type: "bot_audit_event",
+        agentId: "bot_1",
+        event: {
+          kind: "error",
+          payload: { scope: "runtime", code: "concurrent_code", message: "boom", model: null },
+        },
+      })
+
+      const first = durable.webSocketMessage(ws as any, frame)
+      const second = durable.webSocketMessage(ws as any, frame)
+      await flushAsyncWork()
+      releaseDm({ id: "dm_alert_1" })
+      await Promise.all([first, second])
+
+      expect(mockCreateOrGetDM).toHaveBeenCalledTimes(1)
+      expect(mockCreateMessage).toHaveBeenCalledTimes(1)
     })
 
     it("does not emit a DM card for non-error audit events", async () => {

@@ -470,6 +470,7 @@ describe("WebSocketDurableObject", () => {
             authorKind: "bot",
             channelId: "dm_alert_1",
             content: '[runtime_not_available] Runtime "codex" is not available on this machine (available: claude).',
+            skipAuthorWatermark: true,
           }),
         )
         const broadcasts = await Promise.all(
