@@ -1218,11 +1218,8 @@
   line-height: 20px;
 }
 
-/* Line tabs (inbox) span their container, inset from its edges */
+/* Line tabs: keep Technostalgia's pill tray radius and padding; components own horizontal alignment. */
 .theme [data-slot="tabs"]:not([data-orientation="vertical"]) [data-slot="tabs-list"][data-variant="line"] {
-  width: auto !important;
-  max-width: calc(100% - 24px);
-  margin-inline: 12px !important;
   padding-inline: 3px !important;
   border-radius: 999px;
 }
@@ -2762,9 +2759,8 @@
 }
 
 /* #2321: horizontal line tabs never get wider than the container gave them, and
- * stay scrollable (mobile settings). Only the inbox keeps its inset tray. */
+ * stay scrollable (mobile settings). Layout margins live on the components. */
 .theme [data-slot="tabs"]:not([data-orientation="vertical"]) [data-slot="tabs-list"][data-variant="line"] {
-  margin-inline: 0 !important;
   max-width: 100% !important;
   overflow-x: auto !important;
   scrollbar-width: none;
@@ -2772,13 +2768,6 @@
 .theme [data-slot="tabs"]:not([data-orientation="vertical"]) [data-slot="tabs-list"][data-variant="line"]::-webkit-scrollbar { display: none; }
 .theme [data-slot="tabs"]:not([data-orientation="vertical"]) [data-slot="tabs-list"][data-variant="line"] [data-slot="tabs-trigger"] {
   padding-inline: 8px !important;
-}
-/* The Inbox tray is centred in its card (Gus #2357, #2386). The list itself
- * carries the inbox test id, so match it directly. */
-.theme :is([data-testid^="community-inbox"], [data-slot="community-inbox"]) [data-slot="tabs-list"][data-variant="line"],
-.theme [data-slot="tabs"]:not([data-orientation="vertical"]) [data-slot="tabs-list"][data-variant="line"][data-testid="community-inbox-tab-list"] {
-  margin-inline: auto !important;
-  max-width: calc(100% - 24px) !important;
 }
 .theme [data-slot="tabs"]:not([data-orientation="vertical"]) [data-slot="tabs-list"][data-variant="line"] { padding: 2px !important; gap: 0 !important; }
 .theme [data-testid="community-settings-shell"][data-orientation="horizontal"] [data-slot="tabs-list"][data-variant="line"] {
@@ -2795,16 +2784,7 @@
   transition: none !important;
 }
 
-/* Page headers with a tab tray (Friends): the tray's top and height match the
- * sidebar's first row (top 16px into the frame, 36px tall), so both columns
- * start on one line (Gus #2362). */
-.theme header:has(> [data-slot="tabs-list"][data-variant="line"]) {
-  height: auto !important;
-  min-height: 3rem;
-  align-items: flex-start !important;
-  padding-top: 16px !important;
-  padding-bottom: 8px !important;
-}
+/* Friends header tab tray: keep Technostalgia's keycap padding and 36px height while FriendsPage owns header spacing. */
 .theme [data-slot="tabs"]:not([data-orientation="vertical"]) header > [data-slot="tabs-list"][data-variant="line"] {
   height: 36px !important;
   padding: 3px !important;

@@ -14,7 +14,9 @@ describe("responsive settings navigation", () => {
     expect(SETTINGS_NAV_CLASS).not.toContain("w-60")
     expect(SETTINGS_NAV_CLASS).not.toContain("border-b")
     expect(SETTINGS_NAV_CLASS).not.toContain("sm:border-r")
-    // Desktop rail: side padding, and its first tab starts level with the content panel (4rem header row).
+    // Mobile nav keeps clear breathing room above the content panel divider; desktop rail aligns with the 4rem header.
+    expect(SETTINGS_NAV_CLASS).toContain("px-3")
+    expect(SETTINGS_NAV_CLASS).toContain("pb-3")
     expect(SETTINGS_NAV_CLASS).toContain("sm:px-4")
     expect(SETTINGS_NAV_CLASS).toContain("sm:pt-15")
     expect(SETTINGS_TABS_LIST_CLASS).toContain("overflow-hidden")

@@ -14,13 +14,13 @@ export function FriendsPageSkeleton({
       className="flex min-h-0 min-w-0 flex-1 flex-col gap-2"
     >
       <div className="shrink-0 px-4">
-        <header data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex h-12 items-center gap-2 border-b border-border/40`}>
+        <header data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex min-h-12 items-center gap-2 border-b border-border/40 pt-4 pb-2.5`}>
           {reserveBackSlot && (
             <Skeleton data-slot="loading-back-placeholder" aria-hidden className="size-7 shrink-0 rounded-md sm:hidden" />
           )}
-          <div aria-hidden className="inline-flex h-8 items-center gap-1 p-0.75 text-muted-foreground">
-            <span className="inline-flex h-[calc(100%-1px)] items-center px-2 py-1 text-sm font-medium">All</span>
-            <span className="inline-flex h-[calc(100%-1px)] items-center px-2 py-1 text-sm font-medium">New</span>
+          <div aria-hidden className="inline-flex h-9 items-center gap-1 text-muted-foreground">
+            <span className="inline-flex h-full items-center px-3.5 text-sm font-medium">All</span>
+            <span className="inline-flex h-full items-center px-3.5 text-sm font-medium">New</span>
           </div>
         </header>
       </div>
