@@ -1,6 +1,6 @@
 import { readServerRailSnapshot } from "./server-rail";
 import { sortServerRailRows } from "../../../community-server-rail";
-import { eq, and, asc, desc, isNotNull, isNull, inArray, lt, ne, or, sql } from "drizzle-orm";
+import { eq, and, asc, desc, isNotNull, isNull, inArray, lt, lte, ne, or, sql } from "drizzle-orm";
 import type { SQLWrapper } from "drizzle-orm";
 import {
   communityChannel,
@@ -462,7 +462,12 @@ export async function listChildChannels(
   opts?: { archived?: boolean; type?: string; limit?: number; cursor?: ChildChannelCursor }
 ) {
   const activityAt = sql<string>`coalesce(${communityChannel.lastMessageAt}, ${communityChannel.createdAt})`;
-  const conditions = [eq(communityChannel.parentChannelId, parentChannelId)];
+  const conditions = [
+    eq(communityChannel.parentChannelId, parentChannelId),
+    // Explicit IS NOT NULL literal so Cloudflare D1 (no STAT4) matches partial
+    // expression index `idx_channel_parent_activity`.
+    isNotNull(communityChannel.parentChannelId),
+  ];
   if (opts?.archived !== undefined) {
     conditions.push(eq(communityChannel.archived, opts.archived ? 1 : 0));
   }
@@ -471,6 +476,7 @@ export async function listChildChannels(
   }
   if (opts?.cursor) {
     conditions.push(
+      lte(activityAt, opts.cursor.activityAt),
       or(
         lt(activityAt, opts.cursor.activityAt),
         and(
@@ -534,7 +540,8 @@ export async function reorderChannels(
 
 export async function getServerRootChannelsByIds(db: Database, serverId: string, channelIds: string[]) {
   return db.select(CHANNEL_COLUMNS).from(communityChannel).where(and(
-    eq(communityChannel.serverId, serverId), isNull(communityChannel.parentChannelId),
+    // Unary `+` keeps SQLite on PK `id IN (...)` instead of scanning `server_id` or `parent_channel_id IS NULL`.
+    sql`+${communityChannel.serverId} = ${serverId}`, sql`+${communityChannel.parentChannelId} IS NULL`,
     inArray(communityChannel.id, jsonTextSet(db, channelIds)),
   ));
 }
@@ -578,7 +585,8 @@ export async function getDirectChildThreadsByIds(
           .from(communityChannel)
           .where(and(
             inArray(communityChannel.id, ids),
-            eq(communityChannel.parentChannelId, parentChannelId),
+            // Unary `+` keeps SQLite on PK `id IN (...)` instead of scanning `idx_channel_parent`.
+            sql`+${communityChannel.parentChannelId} = ${parentChannelId}`,
             eq(communityChannel.type, "thread")
           ))
       )
@@ -1135,7 +1143,7 @@ export async function listServerChannelsForViewer(
       .from(communityChannel)
       .where(base)
       .orderBy(asc(communityChannel.position)),
-    resolveVisibleChannelIdSet(db, userId, { serverIds: [serverId] }),
+    resolveVisibleChannelIdSet(db, userId, { serverIds: [serverId], topLevelOnly: true }),
   ]);
   return rows.filter((r) => visibleSet.has(r.id));
 }
@@ -1256,10 +1264,10 @@ export async function listChannelRefDirectoryForUser(db: Database, userId: strin
 async function resolveVisibleChannelIdSet(
   db: Database,
   userId: string,
-  opts: { serverIds: string[] }
+  opts: { serverIds: string[]; topLevelOnly?: boolean }
 ): Promise<Set<string>> {
   const visible = new Set<string>();
-  const { serverIds } = opts;
+  const { serverIds, topLevelOnly = false } = opts;
   if (serverIds.length === 0) return visible;
 
   const uniqueServerIds = [...new Set(serverIds)];
@@ -1277,7 +1285,12 @@ async function resolveVisibleChannelIdSet(
           })
           .from(communityChannel)
           .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
-          .where(inArray(communityChannel.serverId, ids))
+          .where(
+            and(
+              inArray(communityChannel.serverId, ids),
+              ...(topLevelOnly ? [isNull(communityChannel.parentChannelId)] : [])
+            )
+          )
       )
     )
   ).flat();
@@ -1289,11 +1302,12 @@ async function resolveVisibleChannelIdSet(
         db
           .select({ channelId: communityChannelMember.channelId })
           .from(communityChannelMember)
-          .innerJoin(communityChannel, eq(communityChannel.id, communityChannelMember.channelId))
+          .crossJoin(communityChannel)
           .where(
             and(
               eq(communityChannelMember.userId, userId),
               eq(communityChannelMember.relation, "access"),
+              eq(communityChannel.id, communityChannelMember.channelId),
               inArray(communityChannel.serverId, ids)
             )
           )
@@ -1316,6 +1330,8 @@ async function resolveVisibleChannelIdSet(
       visible.add(r.id);
     }
   }
+
+  if (topLevelOnly) return visible;
 
   // Pass 2 — child threads INHERIT their parent's
   // visibility (a forum member sees every post; a channel member sees every

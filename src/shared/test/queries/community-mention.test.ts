@@ -16,11 +16,11 @@ it("uses the viewer and visible scopes for real unread mention queries", async (
       { id: "hidden", channelId: "hidden", seq: 9, authorId: "author", createdAt: "2026-09-07T06:09:00Z" },
     ]).run();
     await db.insert(communityMention).values([
-      { id: "direct-mention", messageId: "direct", userId: "reader" },
-      { id: "reply-mention", messageId: "reply", userId: "reader", kind: "reply" },
-      { id: "handled-mention", messageId: "handled", userId: "reader", read: 1 },
-      { id: "hidden-mention", messageId: "hidden", userId: "reader" },
-      { id: "neighbor-mention", messageId: "handled", userId: "neighbor" },
+      { id: "direct-mention", messageId: "direct", userId: "reader", createdAt: "2026-09-07T06:01:00Z" },
+      { id: "reply-mention", messageId: "reply", userId: "reader", kind: "reply", createdAt: "2026-09-07T06:04:00Z" },
+      { id: "handled-mention", messageId: "handled", userId: "reader", read: 1, createdAt: "2026-09-07T06:07:00Z" },
+      { id: "hidden-mention", messageId: "hidden", userId: "reader", createdAt: "2026-09-07T06:09:00Z" },
+      { id: "neighbor-mention", messageId: "handled", userId: "neighbor", createdAt: "2026-09-07T06:07:00Z" },
     ]).run();
 
     const inbox = await mentionQueries.listUnreadMentions(db, "reader", { visibleChannelIds: ["visible"] });
@@ -50,6 +50,7 @@ function createUpdateBuilderMock() {
   const selectChain: any = {};
   selectChain.from = vi.fn(() => selectChain);
   selectChain.innerJoin = vi.fn(() => selectChain);
+  selectChain.crossJoin = vi.fn(() => selectChain);
   selectChain.where = vi.fn(() => ({ __subquery: true }));
 
   const updateChain: any = {};

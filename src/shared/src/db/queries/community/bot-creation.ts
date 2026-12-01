@@ -1,4 +1,4 @@
-import { and, eq, exists, inArray, isNull, or } from "drizzle-orm"
+import { and, eq, exists, inArray, isNull, or, sql } from "drizzle-orm"
 import { nanoid } from "nanoid"
 import type { Database } from "../../index"
 import { communityBotCreationRequest as requests } from "../../bot-creation-schema"
@@ -123,6 +123,16 @@ export async function decideCreationRequest(db: Database, ownerId: string, reque
 
 export async function hydrateCreationRequestsForDmMessages(db: Database, messageIds: string[], viewerId: string) {
   if (!messageIds.length) return new Map<string, BotCreationPayload>()
-  const rows = await db.select().from(requests).where(and(inArray(requests.messageId, jsonTextSet(db, messageIds)), or(eq(requests.ownerId, viewerId), eq(requests.requesterId, viewerId))))
+  // Unary `+` keeps SQLite on the UNIQUE `message_id` index instead of running a
+  // MULTI-INDEX OR scan across the viewer's full owner/requester request history.
+  const rows = await db
+    .select()
+    .from(requests)
+    .where(
+      and(
+        inArray(requests.messageId, jsonTextSet(db, messageIds)),
+        or(sql`+${requests.ownerId} = ${viewerId}`, sql`+${requests.requesterId} = ${viewerId}`),
+      ),
+    )
   return new Map(rows.map((row) => [row.messageId, projectCreationRequest(row)]))
 }

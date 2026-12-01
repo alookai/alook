@@ -151,7 +151,8 @@ export async function listDaemonPollImTriggersForBots(
             eq(communityBotWebhook.transport, "daemon_poll"),
           ),
         )
-        .orderBy(desc(communityBotWebhook.createdAtMs))
+        // Each bot is capped at BOT_WEBHOOK_MAX_PER_BOT rows and we sort the merged
+        // chunk results in JS below, so avoid a SQLite TEMP B-TREE sort per chunk.
         .limit(BOT_WEBHOOK_MAX_PER_BOT * ids.length),
     ),
   )

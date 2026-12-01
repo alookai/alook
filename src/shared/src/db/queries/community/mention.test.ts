@@ -13,6 +13,7 @@ describe("listUnreadMentionScopes", () => {
     const chain: Record<string, ReturnType<typeof vi.fn>> = {}
     chain.from = vi.fn(() => chain)
     chain.innerJoin = vi.fn(() => chain)
+    chain.crossJoin = vi.fn(() => chain)
     chain.where = vi.fn(() => chain)
     chain.groupBy = vi.fn().mockResolvedValue(rows)
     const db = { select: vi.fn(() => chain) }

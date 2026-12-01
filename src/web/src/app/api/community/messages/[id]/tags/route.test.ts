@@ -72,7 +72,11 @@ describe("PUT /api/community/messages/[id]/tags", () => {
 
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ tags: ["keep", "new"] })
-    expect(mockReplaceTags).toHaveBeenCalledWith(expect.anything(), { messageId: "m1", tags: ["keep", "new"] })
+    expect(mockReplaceTags).toHaveBeenCalledWith(expect.anything(), {
+      messageId: "m1",
+      channelId: "forum1",
+      tags: ["keep", "new"],
+    })
   })
 
   it("lets a server admin edit another author's opener tags", async () => {
@@ -84,7 +88,11 @@ describe("PUT /api/community/messages/[id]/tags", () => {
 
     const res = await PUT(request(["triage"]), ctx)
     expect(res.status).toBe(200)
-    expect(mockReplaceTags).toHaveBeenCalledWith(expect.anything(), { messageId: "m1", tags: ["triage"] })
+    expect(mockReplaceTags).toHaveBeenCalledWith(expect.anything(), {
+      messageId: "m1",
+      channelId: "forum1",
+      tags: ["triage"],
+    })
   })
 
   it("rejects a non-author member", async () => {
@@ -114,7 +122,11 @@ describe("PUT /api/community/messages/[id]/tags", () => {
     const res = await PUT(request(tags), ctx)
 
     expect(res.status).toBe(200)
-    expect(mockReplaceTags).toHaveBeenCalledWith(expect.anything(), { messageId: "m1", tags })
+    expect(mockReplaceTags).toHaveBeenCalledWith(expect.anything(), {
+      messageId: "m1",
+      channelId: "forum1",
+      tags,
+    })
     expect(mockFanOutToChannel).toHaveBeenCalledWith("forum1", {
       type: "community:channel.child_update",
       parentChannelId: "forum1",

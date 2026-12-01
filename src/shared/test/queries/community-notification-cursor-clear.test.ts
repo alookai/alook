@@ -136,7 +136,8 @@ describe("notification setting read-state isolation contract", () => {
         message_id TEXT NOT NULL,
         user_id TEXT NOT NULL,
         kind TEXT NOT NULL,
-        read INTEGER NOT NULL DEFAULT 0
+        read INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT
       );
       INSERT INTO community_channel (id, server_id, parent_channel_id) VALUES
         ('parent', 'server', NULL),

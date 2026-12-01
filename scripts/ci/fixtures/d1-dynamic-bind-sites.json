@@ -177,9 +177,6 @@
     "key": "src/shared/src/db/queries/community/attachment.ts:messageAttachments:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/bot-audit-log.ts:pruneBotActivityEventsStatement:inArray:1"
-  },
-  {
     "key": "src/shared/src/db/queries/community/bot-creation.ts:hydrateCreationRequestsForDmMessages:inArray:1"
   },
   {
@@ -562,9 +559,6 @@
   },
   {
     "key": "src/shared/src/db/queries/native-oauth.ts:registerAttempt:inArray:2"
-  },
-  {
-    "key": "src/shared/src/db/queries/native-oauth.ts:registerAttempt:inArray:3"
   },
   {
     "key": "src/shared/src/db/queries/product-plan.ts:reconcileActiveBotsBuilder:inArray:1"

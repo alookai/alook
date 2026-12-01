@@ -358,11 +358,17 @@ export function dmPeerReadableSql(db: Database, userId: string, channelId: SQLWr
   const peer = alias(communityChannelMember, "message_dm_peer");
   const hasPeer = db.select({ id: peer.id }).from(peer)
     .where(and(eq(peer.channelId, channelId), eq(peer.relation, "access"), ne(peer.userId, userId)));
-  const blocked = db.select({ id: communityFriendship.id }).from(communityFriendship)
-    .innerJoin(peer, and(eq(peer.channelId, channelId), eq(peer.relation, "access"), ne(peer.userId, userId)))
-    .where(and(eq(communityFriendship.status, "blocked"), or(
-      and(eq(communityFriendship.requesterId, userId), eq(communityFriendship.addresseeId, peer.userId)),
-      and(eq(communityFriendship.addresseeId, userId), eq(communityFriendship.requesterId, peer.userId)),
-    )));
+  const blocked = db.select({ id: communityFriendship.id }).from(peer)
+    .crossJoin(communityFriendship)
+    .where(and(
+      eq(peer.channelId, channelId),
+      eq(peer.relation, "access"),
+      ne(peer.userId, userId),
+      eq(communityFriendship.status, "blocked"),
+      or(
+        and(sql`+${communityFriendship.requesterId} = ${userId}`, eq(communityFriendship.addresseeId, peer.userId)),
+        and(sql`+${communityFriendship.addresseeId} = ${userId}`, eq(communityFriendship.requesterId, peer.userId)),
+      ),
+    ));
   return and(exists(hasPeer), notExists(blocked))!;
 }

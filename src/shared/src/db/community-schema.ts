@@ -96,8 +96,14 @@ export const communityChannel: SQLiteTableWithColumns<any> = sqliteTable(
     index("idx_community_channel_creator_id_lookup").on(t.creatorId),
     index("idx_community_channel_category_id_lookup").on(t.categoryId),
     index("idx_channel_server_position").on(t.serverId, t.position),
+    index("idx_channel_server_top_position")
+      .on(t.serverId, t.position)
+      .where(sql`parent_channel_id IS NULL`),
     index("idx_channel_server_last_message").on(t.serverId, t.lastMessageAt),
     index("idx_channel_parent").on(t.parentChannelId),
+    // schema-drift: `idx_channel_parent_activity` is a partial expression index
+    // `(parent_channel_id, coalesce(last_message_at, created_at) DESC, id DESC) WHERE parent_channel_id IS NOT NULL`
+    // created in migration 0135_community_audit_batch2_indexes.sql.
     index("idx_channel_forum_created")
       .on(t.parentChannelId, desc(t.createdAt), desc(t.id))
       .where(and(eq(t.type, "thread"), eq(t.archived, 0), isNotNull(t.parentMessageId))!),
@@ -479,9 +485,13 @@ export const communityMention = sqliteTable(
       .references(() => user.id, { onDelete: "cascade" }),
     kind: text("kind").notNull().default("mention"),
     read: integer("read").default(0),
+    createdAt: text("created_at"),
   },
   (t) => [
     index("idx_mention_user_read").on(t.userId, t.read),
+    index("idx_mention_user_unread_created")
+      .on(t.userId, desc(t.createdAt))
+      .where(sql`${t.read} = 0`),
     index("idx_mention_message").on(t.messageId),
   ]
 );
@@ -587,6 +597,7 @@ export const communityBotActivityEvent = sqliteTable(
     // the index in either direction, and the migration is authoritative on
     // the direction the planner picks.
     index("idx_bot_activity_event_bot_created").on(t.botId, t.createdAt, t.id),
+    index("idx_bot_activity_event_bot_kind_created").on(t.botId, t.kind, t.createdAt, t.id),
   ]
 );
 
@@ -646,6 +657,9 @@ export const communityMessageTag = sqliteTable(
     messageId: text("message_id")
       .notNull()
       .references(() => communityMessage.id, { onDelete: "cascade" }),
+    channelId: text("channel_id").references(() => communityChannel.id, {
+      onDelete: "cascade",
+    }),
     tag: text("tag").notNull(),
   },
   (t) => [
@@ -658,5 +672,6 @@ export const communityMessageTag = sqliteTable(
     // tag search (Aigneis #646/#647 red-line: that would hand a bot an
     // existence-probe, "which channels have this tag").
     index("idx_message_tag_tag").on(t.tag, t.messageId),
+    index("idx_message_tag_channel_tag").on(t.channelId, t.tag),
   ]
 );

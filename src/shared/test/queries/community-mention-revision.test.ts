@@ -29,7 +29,8 @@ describe("community mention revision effects", () => {
         id TEXT PRIMARY KEY,
         message_id TEXT NOT NULL,
         user_id TEXT NOT NULL,
-        read INTEGER NOT NULL DEFAULT 0
+        read INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT
       );
       CREATE TABLE community_read_state_revision (
         user_id TEXT PRIMARY KEY,

@@ -317,7 +317,7 @@ test('historical regression: detects origin/main unread partition scans and corr
   const oldAttentionRes = analyzeQuery(db, oldAttention, ['u1', 'u1', 'u1', 'u1', '["c1"]', 'u1'])
   assert.equal(oldAttentionRes.error, undefined)
   assert.equal(oldAttentionRes.unscopedSearches.some(r => r.table === 'community_message' && r.unboundedColumn === 'seq'), true)
-  assert.equal(oldAttentionRes.unscopedSearches.filter(r => r.table === 'community_mention' && r.index === 'idx_mention_user_read').length, 2)
+  assert.equal(oldAttentionRes.unscopedSearches.filter(r => r.table === 'community_mention' && /^idx_mention_user_read/.test(r.index ?? '')).length, 2)
 
   const fixedAttention = `
     SELECT c.id,
@@ -421,4 +421,154 @@ test('dropped cursor range bounds and full-partition GROUP BY MAX/MIN are flagge
     )
   `
   assert.deepEqual(analyzeQuery(db, coalesceCorrelated, ['u1', 'c1', 'm1', 'c1']).unscopedSearches, [])
+})
+
+test('historical regression (Batch 2): detects OFFSET, post-seek PK, Cartesian join, open-ended upper bound, STAT4 partial-index bind-peek, DISTINCT/GROUP BY ordered-stream scans, and top-N TEMP B-TREE while passing fixed plans', t => {
+  const db = migratedDatabase(repoRoot)
+  t.after(() => db.close())
+
+  // 1. P0-1: OFFSET pruning vs bounded cutoff probe + keyset range delete
+  const badOffset = `
+    DELETE FROM community_bot_activity_event
+    WHERE bot_id = ? AND id IN (
+      SELECT id FROM community_bot_activity_event
+      WHERE bot_id = ? ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET 500
+    )
+  `
+  assert.equal(
+    analyzeQuery(db, badOffset, ['b1', 'b1']).unscopedSearches.some(r => r.opcode === 'OffsetLimit'),
+    true,
+  )
+  const goodCutoffProbe = `
+    SELECT created_at, id FROM community_bot_activity_event
+    WHERE bot_id = ? ORDER BY created_at DESC, id DESC LIMIT 501
+  `
+  assert.deepEqual(analyzeQuery(db, goodCutoffProbe, ['b1']).unscopedSearches, [])
+  const goodCutoffDelete = `
+    DELETE FROM community_bot_activity_event
+    WHERE bot_id = ? AND (created_at, id) <= (?, ?)
+  `
+  assert.deepEqual(analyzeQuery(db, goodCutoffDelete, ['b1', '2026-01-01', 'e1']).unscopedSearches, [])
+
+  // 2. P0-2: post-seek PK filter on secondary index vs unary `+` forcing PK lookup
+  const badPostSeekPk = `
+    SELECT id, channel_id, content FROM community_message
+    WHERE id IN (?, ?, ?) AND channel_id IN (?)
+  `
+  assert.equal(
+    analyzeQuery(db, badPostSeekPk, ['m1', 'm2', 'm3', 'c1']).unscopedSearches.some(r => /filters primary key id post-seek/.test(r.reason)),
+    true,
+  )
+  const goodPkLookup = `
+    SELECT id, channel_id, content FROM community_message
+    WHERE id IN (?, ?, ?) AND +channel_id IN (?)
+  `
+  assert.deepEqual(analyzeQuery(db, goodPkLookup, ['m1', 'm2', 'm3', 'c1']).unscopedSearches, [])
+
+  // 3. P0-3: Cartesian nested-loop join + open-ended upper-bound seq<=? vs CROSS JOIN mention->message
+  const badMentionMark = `
+    UPDATE community_mention SET read = 1 WHERE id IN (
+      SELECT cm.id FROM community_mention cm
+      INNER JOIN community_message m ON m.id = cm.message_id
+      WHERE cm.user_id = ? AND cm.read = 0 AND m.channel_id = ? AND m.seq <= ?
+    )
+  `
+  const badMentionRes = analyzeQuery(db, badMentionMark, ['u1', 'c1', 42])
+  assert.equal(badMentionRes.unscopedSearches.some(r => /open-ended upper-bound range on seq/.test(r.reason)), true)
+  assert.equal(badMentionRes.unscopedSearches.some(r => /Cartesian product/.test(r.reason)), true)
+
+  const goodMentionMark = `
+    UPDATE community_mention SET read = 1 WHERE id IN (
+      SELECT cm.id FROM community_mention cm
+      CROSS JOIN community_message m
+      WHERE cm.user_id = ? AND cm.read = 0 AND m.id = cm.message_id AND m.channel_id = ? AND m.seq <= ?
+    )
+  `
+  assert.deepEqual(analyzeQuery(db, goodMentionMark, ['u1', 'c1', 42]).unscopedSearches, [])
+
+  // 4. P1-5 + STAT4 parity: parameterized partial-index predicate vs SQL literal predicate
+  const badPartialParam = `
+    SELECT id FROM community_diagnostic_report
+    WHERE owner_user_id = ? AND agent_id = ? AND status = ? LIMIT ?
+  `
+  assert.equal(
+    analyzeQuery(db, badPartialParam, ['u1', 'a1', 'pending', 1]).unscopedSearches.some(r => /STAT4 bind-peeking/.test(r.reason)),
+    true,
+  )
+  const goodPartialLiteral = `
+    SELECT id FROM community_diagnostic_report
+    WHERE owner_user_id = ? AND agent_id = ? AND status = 'pending' LIMIT ?
+  `
+  assert.deepEqual(analyzeQuery(db, goodPartialLiteral, ['u1', 'a1', 1]).unscopedSearches, [])
+
+  // Equivalent non-partial fallback (uq_community_message_channel_seq -> idx_message_channel_seq) must NOT false-positive
+  const equivalentFallback = `SELECT id FROM community_message WHERE channel_id = ? AND seq = ? LIMIT 1`
+  assert.deepEqual(analyzeQuery(db, equivalentFallback, ['c1', 5]).unscopedSearches, [])
+
+  // 5. P1-6: unbounded prefix seek feeding top-N USE TEMP B-TREE FOR ORDER BY + LIMIT vs bounded MULTI-INDEX OR
+  const badForumInbox = `
+    WITH forum_ids(value) AS (SELECT CAST(value AS TEXT) FROM json_each(?))
+    SELECT m.id, m.created_at
+    FROM forum_ids
+    CROSS JOIN community_channel c
+    CROSS JOIN community_message m
+    INNER JOIN community_channel child ON child.parent_channel_id = c.id AND child.parent_message_id = m.id
+    INNER JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
+    LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+    WHERE c.id = forum_ids.value AND m.channel_id = c.id
+      AND c.parent_channel_id IS NULL AND c.type = 'forum' AND c.archived = 0 AND child.archived = 0
+      AND ((rs.id IS NOT NULL AND m.seq > COALESCE(rs.last_read_seq, 0))
+        OR (rs.id IS NULL AND m.created_at > sm.joined_at))
+    ORDER BY m.created_at DESC, m.seq DESC, m.id DESC
+    LIMIT ?
+  `
+  assert.equal(
+    analyzeQuery(db, badForumInbox, ['["f1"]', 'u1', 'u1', 20]).unscopedSearches.some(r => /USE TEMP B-TREE FOR ORDER BY with LIMIT/.test(r.reason)),
+    true,
+  )
+  const goodForumInbox = `
+    WITH forum_ids(value) AS (SELECT CAST(value AS TEXT) FROM json_each(?))
+    SELECT m.id, m.created_at
+    FROM forum_ids
+    CROSS JOIN community_channel c
+    INNER JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
+    LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+    CROSS JOIN community_message m
+    CROSS JOIN community_channel child
+    WHERE c.id = forum_ids.value
+      AND child.parent_channel_id = c.id AND child.parent_message_id = m.id
+      AND c.parent_channel_id IS NULL AND c.type = 'forum' AND c.archived = 0 AND child.archived = 0
+      AND ((rs.id IS NOT NULL AND m.channel_id = c.id AND m.seq > COALESCE(rs.last_read_seq, 0))
+        OR (rs.id IS NULL AND m.channel_id = c.id AND m.created_at > sm.joined_at))
+    ORDER BY m.created_at DESC, m.seq DESC, m.id DESC
+    LIMIT ?
+  `
+  assert.deepEqual(analyzeQuery(db, goodForumInbox, ['["f1"]', 'u1', 'u1', 20]).unscopedSearches, [])
+
+  // 6. P2-7a: ordered-stream prefix seek feeding USE TEMP B-TREE FOR DISTINCT vs covering index scan
+  const badDistinctTags = `
+    SELECT DISTINCT t.tag
+    FROM community_message_tag t
+    INNER JOIN community_message m ON m.id = t.message_id
+    WHERE m.channel_id = ?
+    ORDER BY t.tag ASC
+  `
+  assert.equal(
+    analyzeQuery(db, badDistinctTags, ['c1']).unscopedSearches.some(r => /USE TEMP B-TREE FOR DISTINCT\/GROUP BY/.test(r.reason)),
+    true,
+  )
+  const goodDistinctTags = `
+    SELECT DISTINCT tag FROM community_message_tag WHERE channel_id = ? ORDER BY tag ASC
+  `
+  assert.deepEqual(analyzeQuery(db, goodDistinctTags, ['c1']).unscopedSearches, [])
+
+  // 7. Negative controls: joined-table equality check is not post-seek PK; EXISTS semi-join is not Cartesian
+  const joinedPlanLookup = `
+    SELECT p.id, e.value_json
+    FROM product_plan p
+    INNER JOIN product_plan_entitlement e ON e.plan_id = p.id AND e.entitlement_key = ?
+    WHERE p.is_default = ? AND p.is_active = ?
+    LIMIT ?
+  `
+  assert.deepEqual(analyzeQuery(db, joinedPlanLookup, ['bots.max', 1, 1, 1]).unscopedSearches, [])
 })

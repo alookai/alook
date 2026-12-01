@@ -36,7 +36,9 @@ export async function listUnreadMentions(
 ) {
   const baseConditions = [
     eq(communityMention.userId, userId),
-    eq(communityMention.read, 0),
+    // SQL literal so Cloudflare D1 (no STAT4) matches partial index
+    // `idx_mention_user_unread_created (user_id, created_at DESC) WHERE read = 0`.
+    sql`${communityMention.read} = 0`,
   ];
 
   const runQuery = (extra: ReturnType<typeof inArray>[] = []) => {
@@ -53,9 +55,9 @@ export async function listUnreadMentions(
       )
       .innerJoin(user, eq(communityMessage.authorId, user.id))
       .where(and(...baseConditions, ...extra))
-      // Deterministic truncation: combining mention + reply kinds under a limit
-      // needs an explicit order so the newest mentions win the cap.
-      .orderBy(desc(communityMessage.createdAt));
+      // Deterministic truncation: stream in `idx_mention_user_read_created` order
+      // without materializing all unread mentions into a TEMP B-TREE.
+      .orderBy(desc(communityMention.createdAt));
     return opts.limit !== undefined ? q.limit(opts.limit) : q;
   };
 
@@ -95,17 +97,13 @@ export async function listUnreadMentionScopes(
             lastAttentionSeq: sql<number>`MAX(${communityMessage.seq})`.mapWith(Number),
           })
           .from(communityMention)
-          .innerJoin(
-            communityMessage,
-            eq(communityMention.messageId, communityMessage.id),
-          )
-          .innerJoin(
-            communityChannel,
-            eq(communityMessage.channelId, communityChannel.id),
-          )
+          .crossJoin(communityMessage)
+          .crossJoin(communityChannel)
           .where(and(
             eq(communityMention.userId, userId),
             eq(communityMention.read, 0),
+            eq(communityMessage.id, communityMention.messageId),
+            eq(communityChannel.id, communityMessage.channelId),
             inArray(communityChannel.id, ids),
           ))
           .groupBy(communityChannel.id)
@@ -168,11 +166,12 @@ export function markChannelMentionsReadBuilder(
   const matchingMentionIds = db
     .select({ id: communityMention.id })
     .from(communityMention)
-    .innerJoin(communityMessage, eq(communityMention.messageId, communityMessage.id))
+    .crossJoin(communityMessage)
     .where(
       and(
         eq(communityMention.userId, userId),
         eq(communityMention.read, 0),
+        eq(communityMessage.id, communityMention.messageId),
         eq(communityMessage.channelId, channelId),
         ...(targetSeq === undefined ? [] : [lte(communityMessage.seq, targetSeq)])
       )
@@ -198,14 +197,12 @@ export function unreadChannelMentionThroughSeqCondition(
     db
       .select({ one: sql<number>`1` })
       .from(communityMention)
-      .innerJoin(
-        communityMessage,
-        eq(communityMention.messageId, communityMessage.id)
-      )
+      .crossJoin(communityMessage)
       .where(
         and(
           eq(communityMention.userId, userId),
           eq(communityMention.read, 0),
+          eq(communityMessage.id, communityMention.messageId),
           eq(communityMessage.channelId, channelId),
           lte(communityMessage.seq, targetSeq)
         )

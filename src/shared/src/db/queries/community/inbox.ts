@@ -241,14 +241,6 @@ export async function listUnreadForumOpeners(
       })
       .from(forumIds)
       .crossJoin(communityChannel)
-      .crossJoin(communityMessage)
-      .innerJoin(
-        childChannel,
-        and(
-          eq(childChannel.parentChannelId, communityChannel.id),
-          eq(childChannel.parentMessageId, communityMessage.id)
-        )
-      )
       .innerJoin(
         communityServerMember,
         and(
@@ -263,17 +255,18 @@ export async function listUnreadForumOpeners(
           eq(communityReadState.userId, userId)
         )
       )
+      .crossJoin(communityMessage)
+      .crossJoin(childChannel)
       .where(
         and(
           eq(communityChannel.id, forumIds.value),
-          eq(communityMessage.channelId, communityChannel.id),
           isNull(communityChannel.parentChannelId),
           eq(communityChannel.type, "forum"),
           eq(communityChannel.archived, 0),
-          eq(childChannel.archived, 0),
           or(
             and(
               isNotNull(communityReadState.id),
+              eq(communityMessage.channelId, communityChannel.id),
               gt(
                 communityMessage.seq,
                 sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`
@@ -281,9 +274,13 @@ export async function listUnreadForumOpeners(
             ),
             and(
               isNull(communityReadState.id),
+              eq(communityMessage.channelId, communityChannel.id),
               gt(communityMessage.createdAt, communityServerMember.joinedAt)
             )
           ),
+          eq(childChannel.parentChannelId, communityChannel.id),
+          eq(childChannel.parentMessageId, communityMessage.id),
+          eq(childChannel.archived, 0),
           ...(mentionsOnly ? [hasAttentionSql(userId, communityMessage.id)] : []),
         )
       )
