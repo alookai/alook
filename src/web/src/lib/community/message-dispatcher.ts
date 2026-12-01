@@ -1,6 +1,7 @@
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { getCloudflareContext } from "@opennextjs/cloudflare"
 import {
+  buildUnreadWakeCommandFromResolved,
   deriveCommunityDeliveryOperationId,
   validateCommunityWsEvent,
   reachIsParticipantSet,
@@ -10,17 +11,21 @@ import {
   withD1Retry,
   type CommunityDeliveryOperationId,
   type Database,
+  type HostCommand,
   type MessageDeliveryBatch,
   type CommunityContract,
   type AlookQueueTask,
+  type WakeAuditInput,
 } from "@alook/shared"
 import { mapMessageForWs, loadApiMessageContext, readCommunityMessageProfiles } from "./message-payload"
 import { sendMessageDeliveryBatch } from "./message-delivery-transport"
 import { enqueueQueueTasks } from "./queue-producer"
+import { recordDirectWakeAudits, sendDirectMachineWakes } from "./wake-delivery-transport"
 
 import { groupAttachments } from "./messages"
 
 const log = createLogger({ service: "committed-message-dispatcher" })
+const DIRECT_WAKE_MACHINE_CONCURRENCY = 6
 
 export type CommittedMessageStructuralOutcome = {
   /** A participant row inserted by this exact message write. */
@@ -68,11 +73,14 @@ type CommittedMessageCore = {
   joinedParticipantUserIds: string[]
 }
 
+type WakeCandidateRow = Awaited<ReturnType<typeof queries.communityBot.findWakeCandidates>>[number]
+
 type AudienceAndWakePlan = {
   unreadPlainUserIds: string[]
   unreadMentionUserIds: string[]
   mentionUserIds: string[]
   wakeBotUserIds: string[]
+  eligibleWakeCandidates: WakeCandidateRow[]
   candidatePushUserIds: string[]
 }
 
@@ -206,10 +214,15 @@ async function resolveAudienceAndWake(
     return allowed(id) && Boolean(state?.hasAttention)
   })
   const notificationSet = new Set(core.notificationUserIds)
-  const eligibleWakeCandidates = wakeCandidates.filter(
-    (candidate) => notificationSet.has(candidate.botUserId) && allowed(candidate.botUserId),
-  )
-  const wakeBotUserIds = unique(eligibleWakeCandidates.map((candidate) => candidate.botUserId))
+  const seenWakeBotIds = new Set<string>()
+  const eligibleWakeCandidates: WakeCandidateRow[] = []
+  for (const candidate of wakeCandidates) {
+    if (seenWakeBotIds.has(candidate.botUserId)) continue
+    if (!notificationSet.has(candidate.botUserId) || !allowed(candidate.botUserId)) continue
+    seenWakeBotIds.add(candidate.botUserId)
+    eligibleWakeCandidates.push(candidate)
+  }
+  const wakeBotUserIds = eligibleWakeCandidates.map((candidate) => candidate.botUserId)
   const candidatePushUserIds = unique([
     ...unreadPlainUserIds,
     ...unreadMentionUserIds,
@@ -221,6 +234,7 @@ async function resolveAudienceAndWake(
     unreadMentionUserIds,
     mentionUserIds,
     wakeBotUserIds,
+    eligibleWakeCandidates,
     candidatePushUserIds,
   }
 }
@@ -346,10 +360,170 @@ export async function planCommittedMessage(
   }
 }
 
+type PreparedDirectWake = {
+  botUserId: string
+  command: HostCommand
+  audit: WakeAuditInput
+}
+
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) return
+  let next = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++
+      await worker(items[index]!)
+    }
+  })
+  await Promise.all(workers)
+}
+
+async function dispatchDirectBotWakes(
+  db: Database,
+  core: CommittedMessageCore,
+  candidates: readonly WakeCandidateRow[],
+  executionContext?: ExecutionContext,
+): Promise<number> {
+  if (candidates.length === 0) return 0
+
+  const fallbackBotIds: string[] = []
+  const byMachine = new Map<string, PreparedDirectWake[]>()
+  const attentionSet = new Set(core.attentionIds)
+
+  const enqueueFallback = async (botIds: readonly string[]) => {
+    const uniqueBotIds = unique(botIds)
+    if (uniqueBotIds.length === 0) return
+    await enqueueQueueTasks(uniqueBotIds.map((botUserId) => ({
+      version: 1 as const,
+      kind: "bot-wake" as const,
+      messageId: core.message.id,
+      botUserId,
+    })))
+  }
+
+  let sharedChannelRef: Awaited<ReturnType<typeof queries.communityAgentInbox.resolveUnreadNoticeChannel>> = null
+  if (core.channel.type !== "dm") {
+    try {
+      sharedChannelRef = await withD1Retry(
+        () => queries.communityAgentInbox.resolveUnreadNoticeChannel(
+          db,
+          { channelId: core.channel.id },
+          candidates[0]!.botUserId,
+        ),
+        { route: "message-dispatcher:wake-channel-ref" },
+      )
+    } catch (err) {
+      log.warn("committed_message_direct_wake_fallback", {
+        messageId: core.message.id,
+        reason: "channel_ref_lookup_failed",
+        botCount: candidates.length,
+        err: String(err),
+      })
+      await enqueueFallback(candidates.map((candidate) => candidate.botUserId))
+      return candidates.length
+    }
+    if (!sharedChannelRef) return 0
+  }
+
+  for (const candidate of candidates) {
+    let channelRef = sharedChannelRef
+    if (core.channel.type === "dm") {
+      try {
+        channelRef = await withD1Retry(
+          () => queries.communityAgentInbox.resolveUnreadNoticeChannel(
+            db,
+            { channelId: core.channel.id },
+            candidate.botUserId,
+          ),
+          { route: "message-dispatcher:wake-channel-ref" },
+        )
+      } catch (err) {
+        log.warn("committed_message_direct_wake_fallback", {
+          messageId: core.message.id,
+          machineId: candidate.machineId,
+          reason: "channel_ref_lookup_failed",
+          botCount: 1,
+          err: String(err),
+        })
+        fallbackBotIds.push(candidate.botUserId)
+        continue
+      }
+      if (!channelRef) continue
+    }
+
+    const built = await buildUnreadWakeCommandFromResolved({
+      botUserId: candidate.botUserId,
+      name: candidate.name,
+      discriminator: candidate.discriminator,
+      ownerUserId: candidate.ownerUserId ?? null,
+      machineId: candidate.machineId,
+      runtime: candidate.runtime,
+      modelName: candidate.modelName ?? null,
+      reasoningEffort: candidate.reasoningEffort ?? null,
+      runtimeConfigRevision: candidate.runtimeConfigRevision ?? 0,
+      messageId: core.message.id,
+      channelId: core.channel.id,
+      channel: channelRef!,
+      seq: core.message.seq,
+      authorId: core.message.authorId,
+      isMention: attentionSet.has(candidate.botUserId),
+    })
+
+    const group = byMachine.get(built.machineId) ?? []
+    group.push({
+      botUserId: candidate.botUserId,
+      command: built.command,
+      audit: built.audit,
+    })
+    byMachine.set(built.machineId, group)
+  }
+
+  const machineEntries = [...byMachine.entries()]
+  await runWithConcurrency(
+    machineEntries,
+    DIRECT_WAKE_MACHINE_CONCURRENCY,
+    async ([machineId, group]) => {
+      try {
+        await sendDirectMachineWakes(machineId, group.map((entry) => entry.command))
+        const auditWork = recordDirectWakeAudits(db, group.map((entry) => entry.audit))
+          .catch((err) => {
+            log.warn("committed_message_direct_wake_audit_failed", {
+              messageId: core.message.id,
+              machineId,
+              err: String(err),
+            })
+          })
+        executionContext?.waitUntil(auditWork)
+      } catch (err) {
+        log.warn("committed_message_direct_wake_fallback", {
+          messageId: core.message.id,
+          machineId,
+          botCount: group.length,
+          err: String(err),
+        })
+        for (const entry of group) {
+          fallbackBotIds.push(entry.botUserId)
+        }
+      }
+    },
+  )
+
+  if (fallbackBotIds.length > 0) {
+    await enqueueFallback(fallbackBotIds)
+  }
+
+  return candidates.length
+}
+
 async function runCommittedMessageDispatch(
   db: Database,
   messageId: string,
   structural: CommittedMessageStructuralOutcome,
+  executionContext?: ExecutionContext,
 ): Promise<void> {
   const startedAt = Date.now()
   const contract = BUSINESS_SCHEMA_VERSION
@@ -357,15 +531,9 @@ async function runCommittedMessageDispatch(
   const audiencePromise = resolveAudienceAndWake(db, core)
   const browserHydrationPromise = hydrateBrowserMessage(db, core, contract)
 
-  const botWake = audiencePromise.then(async (audience) => {
-    await enqueueQueueTasks(audience.wakeBotUserIds.map((botUserId) => ({
-      version: 1 as const,
-      kind: "bot-wake" as const,
-      messageId: core.message.id,
-      botUserId,
-    })))
-    return audience.wakeBotUserIds.length
-  })
+  const botWake = audiencePromise.then((audience) =>
+    dispatchDirectBotWakes(db, core, audience.eligibleWakeCandidates, executionContext),
+  )
 
   const pushDelivery = audiencePromise.then(async (audience) => {
     const pushTargets = await resolvePushTargets(db, audience.candidatePushUserIds)
@@ -442,7 +610,7 @@ export function dispatchCommittedMessage(
   } catch {
     // Unit tests and non-Cloudflare callers may not expose a request context.
   }
-  const work = runCommittedMessageDispatch(db, messageId, structural).catch((err) => {
+  const work = runCommittedMessageDispatch(db, messageId, structural, executionContext).catch((err) => {
     log.warn("committed_message_dispatch_failed", { messageId, err: String(err) })
   })
   executionContext?.waitUntil(work)

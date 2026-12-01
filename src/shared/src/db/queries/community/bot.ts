@@ -698,6 +698,19 @@ export async function getBotBindingWithOwner(
  * itself, or acked out-of-band) is filtered out here so the producer never
  * enqueues a wasted wake.
  */
+type WakeCandidate = {
+  botUserId: string;
+  name: string | null;
+  discriminator: string;
+  ownerUserId: string | null;
+  instruction: string;
+  machineId: string;
+  runtime: string;
+  modelName: string | null;
+  reasoningEffort: ReasoningEffort | null;
+  runtimeConfigRevision: number;
+};
+
 export async function findWakeCandidates(
   db: Database,
   opts: {
@@ -705,14 +718,7 @@ export async function findWakeCandidates(
     channelId: string;
     newSeq: number;
   }
-): Promise<Array<{
-  botUserId: string;
-  name: string | null;
-  discriminator: string;
-  instruction: string;
-  machineId: string;
-  runtime: string;
-}>> {
+): Promise<WakeCandidate[]> {
   const uniqueRecipients = [...new Set(opts.recipients.filter((id) => id.length > 0))];
   if (uniqueRecipients.length === 0) return [];
   const scopeCond = eq(communityReadState.channelId, opts.channelId);
@@ -722,11 +728,15 @@ export async function findWakeCandidates(
       botUserId: user.id,
       name: user.name,
       discriminator: user.discriminator,
+      ownerUserId: user.ownerUserId,
       isBot: user.isBot,
       deletedAt: user.deletedAt,
       instruction: communityBotBinding.instruction,
       machineId: communityBotBinding.machineId,
       runtime: communityBotBinding.runtime,
+      modelName: communityBotBinding.modelName,
+      reasoningEffort: communityBotBinding.reasoningEffort,
+      runtimeConfigRevision: communityBotBinding.runtimeConfigRevision,
       lastReadSeq: communityReadState.lastReadSeq,
     })
     .from(communityBotBinding)
@@ -745,9 +755,13 @@ export async function findWakeCandidates(
       botUserId: r.botUserId,
       name: r.name,
       discriminator: r.discriminator,
+      ownerUserId: r.ownerUserId ?? null,
       instruction: r.instruction,
       machineId: r.machineId,
       runtime: r.runtime,
+      modelName: r.modelName ?? null,
+      reasoningEffort: r.reasoningEffort ?? null,
+      runtimeConfigRevision: r.runtimeConfigRevision ?? 0,
     }));
 }
 

@@ -335,8 +335,13 @@ export {
 } from "./community/bot-model";
 
 export {
+  AGENT_WAKE_BATCH_MAX_COMMANDS,
+  AGENT_WAKE_BATCH_BODY_MAX_BYTES,
   sendWakeToMachine,
+  sendWakeBatchToMachine,
+  buildUnreadWakeCommandFromResolved,
   buildUnreadWakeCommand,
+  runWakeTriggerAuditSafe,
   dispatchOneUnreadWake,
 } from "./community/wake-dispatch";
 export { parseAttemptedCountReceipt } from "./transport-receipt";
@@ -355,7 +360,7 @@ export type {
   MessageDeliveryPartial,
 } from "./community-message-delivery";
 export type { DispatchOneWakeResult } from "./community/wake-dispatch";
-export type { WakePayload, BuildUnreadWakeResult } from "./community/wake-dispatch";
+export type { WakePayload, BuildUnreadWakeResult, WakeAuditInput } from "./community/wake-dispatch";
 export { parseQueueTask, parseQueueTaskBatch, queueTaskIdentity } from "./community/queue-task";
 export type {
   AlookQueueTask,

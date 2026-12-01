@@ -18,6 +18,7 @@ const mockResolveRecipients = vi.fn()
 const mockResolveNotificationRecipients = vi.fn()
 const mockResolveEligibility = vi.fn()
 const mockFindWakeCandidates = vi.fn()
+const mockResolveUnreadNoticeChannel = vi.fn()
 const mockListActivePushTargetsForUsers = vi.fn()
 const mockLogWarn = vi.fn()
 const mockHydrateCreation = vi.fn()
@@ -68,6 +69,9 @@ vi.mock("@alook/shared", async () => {
       communityBot: {
         findWakeCandidates: (...args: unknown[]) => mockFindWakeCandidates(...args),
       },
+      communityAgentInbox: {
+        resolveUnreadNoticeChannel: (...args: unknown[]) => mockResolveUnreadNoticeChannel(...args),
+      },
       communityPushDevice: {
         listActivePushTargetsForUsers: (...args: unknown[]) => mockListActivePushTargetsForUsers(...args),
       },
@@ -82,6 +86,12 @@ vi.mock("./message-delivery-transport", () => ({
 const mockEnqueueQueueTasks = vi.fn()
 vi.mock("./queue-producer", () => ({
   enqueueQueueTasks: (...args: unknown[]) => mockEnqueueQueueTasks(...args),
+}))
+const mockSendDirectMachineWakes = vi.fn()
+const mockRecordDirectWakeAudits = vi.fn()
+vi.mock("./wake-delivery-transport", () => ({
+  sendDirectMachineWakes: (...args: unknown[]) => mockSendDirectMachineWakes(...args),
+  recordDirectWakeAudits: (...args: unknown[]) => mockRecordDirectWakeAudits(...args),
 }))
 import { dispatchCommittedMessage, planCommittedMessage } from "./message-dispatcher"
 import { BUSINESS_SCHEMA_VERSION, deriveCommunityDeliveryOperationId } from "@alook/shared"
@@ -212,6 +222,9 @@ describe("planCommittedMessage", () => {
     )
     mockSendMessageDeliveryBatch.mockResolvedValue(undefined)
     mockEnqueueQueueTasks.mockResolvedValue(undefined)
+    mockResolveUnreadNoticeChannel.mockResolvedValue("/Alook#5620/general")
+    mockSendDirectMachineWakes.mockResolvedValue({ attempted: true })
+    mockRecordDirectWakeAudits.mockResolvedValue(undefined)
   })
 
   it("derives content, notification, mention, and bot targets from one D1 plan", async () => {
@@ -610,6 +623,9 @@ describe("dispatchCommittedMessage", () => {
     )
     mockSendMessageDeliveryBatch.mockResolvedValue(undefined)
     mockEnqueueQueueTasks.mockResolvedValue(undefined)
+    mockResolveUnreadNoticeChannel.mockResolvedValue("/Alook#5620/general")
+    mockSendDirectMachineWakes.mockResolvedValue({ attempted: true })
+    mockRecordDirectWakeAudits.mockResolvedValue(undefined)
   })
 
   it("registers one fail-open dispatch and sends browser plus queue plans", async () => {
@@ -668,7 +684,7 @@ describe("dispatchCommittedMessage", () => {
     ])
   })
 
-  it("enqueues the exact mobile-push union separately from gated bot wakes", async () => {
+  it("dispatches gated bot wakes directly to ws-do while keeping mobile-push on the queue", async () => {
     mockResolveRecipients.mockResolvedValue(["author_1", "u_all", "bot_1"])
     mockListAttention.mockResolvedValue([{ userId: "bot_1", kind: "mention" }])
     mockResolveEligibility.mockResolvedValue(new Map([
@@ -682,20 +698,35 @@ describe("dispatchCommittedMessage", () => {
       botUserId: "bot_1",
       name: "Bot",
       discriminator: "0001",
+      ownerUserId: "owner_1",
       instruction: "Own support triage",
       machineId: "m1",
       runtime: "codex",
+      modelName: null,
+      reasoningEffort: null,
+      runtimeConfigRevision: 0,
     }])
 
     await dispatchCommittedMessage({} as never, "msg_1")
 
-    expect(mockEnqueueQueueTasks).toHaveBeenCalledTimes(2)
-    expect(mockEnqueueQueueTasks).toHaveBeenCalledWith([
-      { version: 1, kind: "bot-wake", messageId: "msg_1", botUserId: "bot_1" },
+    expect(mockSendDirectMachineWakes).toHaveBeenCalledTimes(1)
+    expect(mockSendDirectMachineWakes).toHaveBeenCalledWith("m1", [
+      expect.objectContaining({
+        type: "agent:wake",
+        agentId: "bot_1",
+        unreadNotice: expect.objectContaining({
+          kind: "unread_notice",
+          channel: "/Alook#5620/general",
+          latestSeq: 7,
+          channelId: "c1",
+        }),
+      }),
     ])
+    expect(mockEnqueueQueueTasks).toHaveBeenCalledTimes(1)
     expect(mockEnqueueQueueTasks).toHaveBeenCalledWith([
       { version: 1, kind: "mobile-push", messageId: "msg_1", userId: "u_all", installationId: "inst_u_all" },
     ])
+    expect(mockRecordDirectWakeAudits).toHaveBeenCalledTimes(1)
   })
 
   it("does not reject the committed mutation when planning or transport fails", async () => {
@@ -727,17 +758,22 @@ describe("dispatchCommittedMessage", () => {
     })
   })
 
-  it("logs a bot-wake queue rejection while preserving fail-open dispatch", async () => {
+  it("logs a bot-wake fallback queue rejection while preserving fail-open dispatch", async () => {
     mockResolveRecipients.mockResolvedValue(["author_1", "bot_1"])
     mockResolveEligibility.mockResolvedValue(new Map([["bot_1", state()]]))
     mockFindWakeCandidates.mockResolvedValue([{
       botUserId: "bot_1",
       name: "Bot",
       discriminator: "0001",
+      ownerUserId: "owner_1",
       instruction: "",
       machineId: "m1",
       runtime: "codex",
+      modelName: null,
+      reasoningEffort: null,
+      runtimeConfigRevision: 0,
     }])
+    mockSendDirectMachineWakes.mockRejectedValueOnce(new Error("ws-do 503"))
     mockEnqueueQueueTasks.mockImplementation(async (tasks: Array<{ kind: string }>) => {
       if (tasks.some((task) => task.kind === "bot-wake")) {
         throw new Error("wake queue unavailable")
@@ -746,13 +782,66 @@ describe("dispatchCommittedMessage", () => {
 
     await expect(dispatchCommittedMessage({} as never, "msg_1")).resolves.toBeUndefined()
 
+    expect(mockLogWarn).toHaveBeenCalledWith("committed_message_direct_wake_fallback", expect.objectContaining({
+      messageId: "msg_1",
+      machineId: "m1",
+      botCount: 1,
+    }))
     expect(mockLogWarn).toHaveBeenCalledWith("committed_message_wake_queue_delivery_failed", {
       messageId: "msg_1",
       err: "Error: wake queue unavailable",
     })
+    expect(mockRecordDirectWakeAudits).not.toHaveBeenCalled()
   })
 
-  it("enqueues eligible candidates directly", async () => {
+  it("batches multiple bots on the same machine into one direct ws-do wake call and resolves channel ref once", async () => {
+    mockResolveRecipients.mockResolvedValue(["author_1", "bot_1", "bot_2"])
+    mockResolveEligibility.mockResolvedValue(new Map([
+      ["bot_1", state()],
+      ["bot_2", state()],
+    ]))
+    mockListActivePushTargetsForUsers.mockResolvedValue([])
+    mockFindWakeCandidates.mockResolvedValue([
+      {
+        botUserId: "bot_1",
+        name: "Bot1",
+        discriminator: "0001",
+        ownerUserId: "owner_1",
+        instruction: "",
+        machineId: "m1",
+        runtime: "claude",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 1,
+      },
+      {
+        botUserId: "bot_2",
+        name: "Bot2",
+        discriminator: "0002",
+        ownerUserId: "owner_1",
+        instruction: "",
+        machineId: "m1",
+        runtime: "codex",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 2,
+      },
+    ])
+
+    await dispatchCommittedMessage({} as never, "msg_1")
+
+    expect(mockResolveUnreadNoticeChannel).toHaveBeenCalledTimes(1)
+    expect(mockSendDirectMachineWakes).toHaveBeenCalledTimes(1)
+    expect(mockSendDirectMachineWakes).toHaveBeenCalledWith("m1", [
+      expect.objectContaining({ type: "agent:wake", agentId: "bot_1" }),
+      expect.objectContaining({ type: "agent:wake", agentId: "bot_2" }),
+    ])
+    expect(mockEnqueueQueueTasks).not.toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ kind: "bot-wake" })]),
+    )
+  })
+
+  it("does not fall back to alook-queue when a machine is offline (attempted: false)", async () => {
     mockResolveRecipients.mockResolvedValue(["author_1", "bot_1"])
     mockResolveEligibility.mockResolvedValue(new Map([["bot_1", state()]]))
     mockListActivePushTargetsForUsers.mockResolvedValue([])
@@ -760,18 +849,176 @@ describe("dispatchCommittedMessage", () => {
       botUserId: "bot_1",
       name: "Bot",
       discriminator: "0001",
+      ownerUserId: "owner_1",
       instruction: "",
       machineId: "m1",
       runtime: "codex",
+      modelName: null,
+      reasoningEffort: null,
+      runtimeConfigRevision: 0,
     }])
+    mockSendDirectMachineWakes.mockResolvedValueOnce({ attempted: false })
+
     await dispatchCommittedMessage({} as never, "msg_1")
 
+    expect(mockSendDirectMachineWakes).toHaveBeenCalledTimes(1)
+    expect(mockEnqueueQueueTasks).not.toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ kind: "bot-wake" })]),
+    )
+  })
+
+  it("isolates per-machine direct failure to fallback only that machine's bots without re-enqueuing succeeded machines", async () => {
+    mockResolveRecipients.mockResolvedValue(["author_1", "bot_ok", "bot_fail_1", "bot_fail_2"])
+    mockResolveEligibility.mockResolvedValue(new Map([
+      ["bot_ok", state()],
+      ["bot_fail_1", state()],
+      ["bot_fail_2", state()],
+    ]))
+    mockListActivePushTargetsForUsers.mockResolvedValue([])
+    mockFindWakeCandidates.mockResolvedValue([
+      {
+        botUserId: "bot_ok",
+        name: "OkBot",
+        discriminator: "0001",
+        ownerUserId: "owner_1",
+        instruction: "",
+        machineId: "m_ok",
+        runtime: "claude",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 0,
+      },
+      {
+        botUserId: "bot_fail_1",
+        name: "FailBot1",
+        discriminator: "0002",
+        ownerUserId: "owner_2",
+        instruction: "",
+        machineId: "m_fail",
+        runtime: "codex",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 0,
+      },
+      {
+        botUserId: "bot_fail_2",
+        name: "FailBot2",
+        discriminator: "0003",
+        ownerUserId: "owner_2",
+        instruction: "",
+        machineId: "m_fail",
+        runtime: "codex",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 0,
+      },
+    ])
+    mockSendDirectMachineWakes.mockImplementation(async (machineId: string) => {
+      if (machineId === "m_fail") throw new Error("sendWakeBatchToMachine: ws-do route returned 400")
+      return { attempted: true }
+    })
+
+    await dispatchCommittedMessage({} as never, "msg_1")
+
+    expect(mockSendDirectMachineWakes).toHaveBeenCalledTimes(2)
     expect(mockEnqueueQueueTasks).toHaveBeenCalledWith([
-      { version: 1, kind: "bot-wake", messageId: "msg_1", botUserId: "bot_1" },
+      { version: 1, kind: "bot-wake", messageId: "msg_1", botUserId: "bot_fail_1" },
+      { version: 1, kind: "bot-wake", messageId: "msg_1", botUserId: "bot_fail_2" },
+    ])
+    expect(mockRecordDirectWakeAudits).toHaveBeenCalledTimes(1)
+    expect(mockRecordDirectWakeAudits).toHaveBeenCalledWith(expect.anything(), [
+      expect.objectContaining({ botUserId: "bot_ok" }),
     ])
   })
 
-  it("dispatches browser, mobile push, and bot wakes concurrently", async () => {
+  it("schedules wake trigger audit in waitUntil without blocking direct wake completion", async () => {
+    mockResolveRecipients.mockResolvedValue(["author_1", "bot_1"])
+    mockResolveEligibility.mockResolvedValue(new Map([["bot_1", state()]]))
+    mockListActivePushTargetsForUsers.mockResolvedValue([])
+    mockFindWakeCandidates.mockResolvedValue([{
+      botUserId: "bot_1",
+      name: "Bot",
+      discriminator: "0001",
+      ownerUserId: "owner_1",
+      instruction: "",
+      machineId: "m1",
+      runtime: "codex",
+      modelName: null,
+      reasoningEffort: null,
+      runtimeConfigRevision: 0,
+    }])
+
+    let releaseAudit!: () => void
+    mockRecordDirectWakeAudits.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { releaseAudit = resolve }),
+    )
+
+    await dispatchCommittedMessage({} as never, "msg_1")
+
+    expect(mockSendDirectMachineWakes).toHaveBeenCalledTimes(1)
+    expect(mockRecordDirectWakeAudits).toHaveBeenCalledTimes(1)
+    expect(mockWaitUntil.mock.calls.length).toBeGreaterThanOrEqual(2)
+    releaseAudit()
+  })
+
+  it("falls back to alook-queue when channel ref lookup transiently fails and skips when permanently unresolvable", async () => {
+    mockResolveRecipients.mockResolvedValue(["author_1", "bot_1"])
+    mockResolveEligibility.mockResolvedValue(new Map([["bot_1", state()]]))
+    mockListActivePushTargetsForUsers.mockResolvedValue([])
+    mockFindWakeCandidates.mockResolvedValue([{
+      botUserId: "bot_1",
+      name: "Bot",
+      discriminator: "0001",
+      ownerUserId: "owner_1",
+      instruction: "",
+      machineId: "m1",
+      runtime: "codex",
+      modelName: null,
+      reasoningEffort: null,
+      runtimeConfigRevision: 0,
+    }])
+
+    mockResolveUnreadNoticeChannel.mockRejectedValueOnce(new Error("D1 transient"))
+    await dispatchCommittedMessage({} as never, "msg_1")
+    expect(mockSendDirectMachineWakes).not.toHaveBeenCalled()
+    expect(mockEnqueueQueueTasks).toHaveBeenCalledWith([
+      { version: 1, kind: "bot-wake", messageId: "msg_1", botUserId: "bot_1" },
+    ])
+
+    vi.clearAllMocks()
+    mockGetMessage.mockResolvedValue(message)
+    mockGetChannel.mockResolvedValue(channel)
+    mockGetMessagesByIdsInScope.mockResolvedValue([])
+    mockGetMessageClientNonceForDelivery.mockResolvedValue("nonce_1")
+    mockListAttachments.mockResolvedValue([])
+    mockListAttention.mockResolvedValue([])
+    mockResolveRecipients.mockResolvedValue(["author_1", "bot_1"])
+    mockResolveEligibility.mockResolvedValue(new Map([["bot_1", state()]]))
+    mockListActivePushTargetsForUsers.mockResolvedValue([])
+    mockFindWakeCandidates.mockResolvedValue([{
+      botUserId: "bot_1",
+      name: "Bot",
+      discriminator: "0001",
+      ownerUserId: "owner_1",
+      instruction: "",
+      machineId: "m1",
+      runtime: "codex",
+      modelName: null,
+      reasoningEffort: null,
+      runtimeConfigRevision: 0,
+    }])
+    mockGetResourceProfiles.mockResolvedValue([{ id: "author_1", name: "Author", discriminator: "0001", avatar: null, avatarVersion: 0 }])
+    mockSendMessageDeliveryBatch.mockResolvedValue(undefined)
+    mockResolveUnreadNoticeChannel.mockResolvedValueOnce(null)
+
+    await dispatchCommittedMessage({} as never, "msg_1")
+    expect(mockSendDirectMachineWakes).not.toHaveBeenCalled()
+    expect(mockEnqueueQueueTasks).not.toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ kind: "bot-wake" })]),
+    )
+  })
+
+  it("dispatches browser, mobile push, and direct bot wakes concurrently", async () => {
     mockResolveRecipients.mockResolvedValue(["author_1", "u_all", "bot_1"])
     mockResolveEligibility.mockResolvedValue(new Map([
       ["u_all", state()],
@@ -784,23 +1031,25 @@ describe("dispatchCommittedMessage", () => {
       botUserId: "bot_1",
       name: "Bot",
       discriminator: "0001",
+      ownerUserId: "owner_1",
       instruction: "",
       machineId: "m1",
       runtime: "codex",
+      modelName: null,
+      reasoningEffort: null,
+      runtimeConfigRevision: 0,
     }])
     await dispatchCommittedMessage({} as never, "msg_1")
 
     expect(mockSendMessageDeliveryBatch).toHaveBeenCalledOnce()
-    expect(mockEnqueueQueueTasks).toHaveBeenCalledTimes(2)
-    expect(mockEnqueueQueueTasks).toHaveBeenCalledWith([
-      { version: 1, kind: "bot-wake", messageId: "msg_1", botUserId: "bot_1" },
-    ])
+    expect(mockSendDirectMachineWakes).toHaveBeenCalledOnce()
+    expect(mockEnqueueQueueTasks).toHaveBeenCalledTimes(1)
     expect(mockEnqueueQueueTasks).toHaveBeenCalledWith([
       { version: 1, kind: "mobile-push", messageId: "msg_1", userId: "u_all", installationId: "inst_u_all" },
     ])
   })
 
-  it("enqueues bot-wake without waiting for reply hydration, profile hydration, or push device lookups", async () => {
+  it("dispatches direct bot-wake without waiting for reply hydration, profile hydration, or push device lookups", async () => {
     mockGetMessage.mockResolvedValue({ ...message, replyToId: "reply_1" })
     mockResolveRecipients.mockResolvedValue(["author_1", "u_all", "bot_1"])
     mockResolveEligibility.mockResolvedValue(new Map([
@@ -811,9 +1060,13 @@ describe("dispatchCommittedMessage", () => {
       botUserId: "bot_1",
       name: "Bot",
       discriminator: "0001",
+      ownerUserId: "owner_1",
       instruction: "",
       machineId: "m1",
       runtime: "codex",
+      modelName: null,
+      reasoningEffort: null,
+      runtimeConfigRevision: 0,
     }])
 
     let releaseReply!: (rows: unknown[]) => void
@@ -832,12 +1085,12 @@ describe("dispatchCommittedMessage", () => {
     const work = dispatchCommittedMessage({} as never, "msg_1")
 
     await vi.waitFor(() => {
-      expect(mockEnqueueQueueTasks).toHaveBeenCalledWith([
-        { version: 1, kind: "bot-wake", messageId: "msg_1", botUserId: "bot_1" },
+      expect(mockSendDirectMachineWakes).toHaveBeenCalledWith("m1", [
+        expect.objectContaining({ type: "agent:wake", agentId: "bot_1" }),
       ])
     })
     expect(mockSendMessageDeliveryBatch).not.toHaveBeenCalled()
-    expect(mockEnqueueQueueTasks).toHaveBeenCalledTimes(1)
+    expect(mockEnqueueQueueTasks).not.toHaveBeenCalled()
 
     releasePushTargets([{ userId: "u_all", installationId: "inst_u_all" }])
     await vi.waitFor(() => {

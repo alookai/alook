@@ -421,4 +421,90 @@ describe("ws-do router", () => {
     })
   })
 
+  describe("POST /community-machine/by-id/:machineId/forward-agent-wake-batch", () => {
+    beforeEach(() => {
+      mockGetActiveDoNamesForMachine.mockReset()
+      mockGetActiveDoNamesForMachine.mockResolvedValue([])
+      mockWithD1Retry.mockReset()
+      mockWithD1Retry.mockImplementation(async (fn) => fn())
+    })
+
+    const batchPayload = {
+      commands: [
+        { type: "agent:wake", agentId: "bot-1" },
+        { type: "agent:wake", agentId: "bot-2" },
+      ],
+    }
+
+    it("rejects empty, malformed, or non-agent:wake command batches with 400", async () => {
+      for (const body of [
+        "{not-json",
+        JSON.stringify({ commands: [] }),
+        JSON.stringify({ commands: [{ type: "agent:reset" }] }),
+        JSON.stringify({ commands: [{ type: "agent:wake" }], extra: true }),
+      ]) {
+        const req = new Request("http://localhost/community-machine/by-id/machine-1/forward-agent-wake-batch", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body,
+        })
+        const res = await handler.fetch(req, env as any)
+        expect(res.status).toBe(400)
+      }
+      expect(mockGetActiveDoNamesForMachine).not.toHaveBeenCalled()
+    })
+
+    it("zero active doNames → 200 { attempted: 0, sent: 0 } without touching any DO", async () => {
+      const req = new Request("http://localhost/community-machine/by-id/machine-1/forward-agent-wake-batch", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(batchPayload),
+      })
+      const res = await handler.fetch(req, env as any)
+
+      expect(mockGetActiveDoNamesForMachine).toHaveBeenCalledWith({}, "machine-1")
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ attempted: 0, sent: 0 })
+      expect(doMock.stubFetch).not.toHaveBeenCalled()
+    })
+
+    it("forwards one batched request per active doName and aggregates attempted count", async () => {
+      mockGetActiveDoNamesForMachine.mockResolvedValue(["do-a", "do-b"])
+      let call = 0
+      doMock.stubFetch.mockImplementation(() => {
+        call++
+        return Promise.resolve(new Response(JSON.stringify({ attempted: call === 1 ? 0 : 1, sent: call === 1 ? 0 : 1 }), { status: 200 }))
+      })
+
+      const req = new Request("http://localhost/community-machine/by-id/machine-1/forward-agent-wake-batch", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(batchPayload),
+      })
+      const res = await handler.fetch(req, env as any)
+
+      expect(mockGetActiveDoNamesForMachine).toHaveBeenCalledTimes(1)
+      expect(doMock.stubFetch).toHaveBeenCalledTimes(2)
+      const stubReq = doMock.stubFetch.mock.calls[0]![0] as Request
+      expect(stubReq.url).toBe("http://internal/forward-agent-wake-batch")
+      expect(await stubReq.json()).toEqual(batchPayload)
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ attempted: 1, sent: 1 })
+    })
+
+    it("returns retryable 503 when D1 resolution or any DO fetch fails", async () => {
+      mockGetActiveDoNamesForMachine.mockResolvedValue(["do-a"])
+      doMock.stubFetch.mockRejectedValueOnce(new Error("do unreachable"))
+
+      const req = new Request("http://localhost/community-machine/by-id/machine-1/forward-agent-wake-batch", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(batchPayload),
+      })
+      const res = await handler.fetch(req, env as any)
+
+      expect(res.status).toBe(503)
+    })
+  })
+
 })

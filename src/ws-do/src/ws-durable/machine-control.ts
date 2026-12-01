@@ -1,7 +1,19 @@
 import { waitForModelDiscovery } from "./model-discovery-wait"
 import { getCachedImQrStatus, waitForImQrStart } from "./machine-im"
 import { readBoundedJsonRequest } from "../community-browser-event-ingress"
-import { ImCommandSchema, MachineRefreshCommandSchema, createDb, PII_REQUEST_MAX_BYTES, PiiCommandSchema, DiagnosticCollectCommandSchema, RuntimeModelDiscoveryCommandSchema, RUNTIME_MODEL_CATALOG_FINGERPRINT_HEADER, queries } from "@alook/shared"
+import {
+  AGENT_WAKE_BATCH_BODY_MAX_BYTES,
+  AGENT_WAKE_BATCH_MAX_COMMANDS,
+  ImCommandSchema,
+  MachineRefreshCommandSchema,
+  createDb,
+  PII_REQUEST_MAX_BYTES,
+  PiiCommandSchema,
+  DiagnosticCollectCommandSchema,
+  RuntimeModelDiscoveryCommandSchema,
+  RUNTIME_MODEL_CATALOG_FINGERPRINT_HEADER,
+  queries,
+} from "@alook/shared"
 import {
   HANDLE_KEY,
   IDENTITY_KEY,
@@ -182,6 +194,38 @@ export async function handleMachineControlFetch(
     })
   }
 
+  if (url.pathname === "/forward-agent-wake-batch" && request.method === "POST") {
+    const parsed = await readBoundedJsonRequest(request, AGENT_WAKE_BATCH_BODY_MAX_BYTES)
+    const raw = parsed.ok && typeof parsed.value === "object" && parsed.value !== null && !Array.isArray(parsed.value)
+      ? parsed.value as Record<string, unknown>
+      : null
+    const commands = raw && Object.keys(raw).every((key) => key === "commands") && Array.isArray(raw.commands)
+      ? raw.commands
+      : null
+    if (
+      !commands
+      || commands.length === 0
+      || commands.length > AGENT_WAKE_BATCH_MAX_COMMANDS
+      || commands.some((command) => (
+        typeof command !== "object"
+        || command === null
+        || Array.isArray(command)
+        || (command as { type?: unknown }).type !== "agent:wake"
+      ))
+    ) {
+      return new Response(JSON.stringify({ error: "invalid agent wake batch" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      })
+    }
+    const frames = commands.map((command) => JSON.stringify(command))
+    const attempted = forwardBatchToCommunityMachine(context, frames).sent
+    await hooks.clearRuntimeErrorOverlay().catch(() => { })
+    return new Response(JSON.stringify({ attempted, sent: attempted }), {
+      headers: { "Content-Type": "application/json" },
+    })
+  }
+
   if (url.pathname === "/register-diagnostic-deadline" && request.method === "POST") {
     let raw: unknown
     try {
@@ -327,4 +371,23 @@ function forwardToCommunityMachine(context: WsDurableContext, message: string, c
     }
   }
   return { sent, unsupported }
+}
+
+function forwardBatchToCommunityMachine(context: WsDurableContext, frames: readonly string[]): { sent: number } {
+  let sent = 0
+  for (const ws of context.ctx.getWebSockets()) {
+    const state = ws.deserializeAttachment() as ConnectionState
+    if (state?.type !== "community-machine" || !state.authenticated) continue
+    let deliveredAll = true
+    for (const frame of frames) {
+      try {
+        ws.send(frame)
+      } catch {
+        deliveredAll = false
+        break
+      }
+    }
+    if (deliveredAll) sent++
+  }
+  return { sent }
 }
