@@ -83,6 +83,7 @@ async function replaceAuthorizedTags(
 
   await queries.communityMessageTag.replaceMessageTags(db, {
     messageId: target.message.id,
+    channelId: target.message.channelId,
     tags,
   })
   void fanOutToChannel(target.message.channelId, {
@@ -132,7 +133,11 @@ export async function mutateForumTagsForActor(
   if (input.action === "set") {
     const additions = requested.value.filter((tag) => !currentSet.has(tag))
     for (const tag of additions) {
-      await queries.communityMessageTag.addMessageTag(db, { messageId: input.messageId, tag })
+      await queries.communityMessageTag.addMessageTag(db, {
+        messageId: input.messageId,
+        channelId: target.value.message.channelId,
+        tag,
+      })
     }
     changed = additions.length > 0
   } else {

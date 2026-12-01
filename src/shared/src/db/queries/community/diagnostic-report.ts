@@ -88,7 +88,7 @@ async function tryInsertPendingDiagnosticReport(
     .where(
       and(
         eq(user.id, input.agentId),
-        eq(user.ownerUserId, input.ownerUserId),
+        sql`+${user.ownerUserId} = ${input.ownerUserId}`,
         eq(user.isBot, true),
         isNull(user.deletedAt),
         isNull(diagnosticOwner.deletedAt)
@@ -164,7 +164,9 @@ async function classifyCreateConflict(
         and(
           eq(communityDiagnosticReport.ownerUserId, input.ownerUserId),
           eq(communityDiagnosticReport.agentId, input.agentId),
-          eq(communityDiagnosticReport.status, "pending")
+          // SQL literal so Cloudflare D1 (no STAT4) matches partial unique index
+          // `uq_community_diagnostic_report_owner_agent_pending`.
+          sql`${communityDiagnosticReport.status} = 'pending'`
         )
       )
       .limit(1)

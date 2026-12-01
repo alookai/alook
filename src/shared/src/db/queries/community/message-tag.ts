@@ -1,18 +1,26 @@
-import { eq, and, inArray, asc } from "drizzle-orm";
+import { eq, and, inArray, asc, sql } from "drizzle-orm";
 import { communityMessage, communityMessageTag } from "../../community-schema";
 import type { Database } from "../../index";
 import { chunk, D1_MAX_IN_PARAMS } from "../_chunk";
+
+function resolvedTagChannelId(messageId: string, channelId?: string) {
+  return channelId ?? sql<string>`(SELECT ${communityMessage.channelId} FROM ${communityMessage} WHERE ${communityMessage.id} = ${messageId})`;
+}
 
 // Idempotent add. UNIQUE(messageId, tag) makes re-adding the same tag a
 // no-op, so `onConflictDoNothing` keeps this safe to call twice without a
 // 409 round-trip (mirrors mark.ts's markMessage).
 export async function addMessageTag(
   db: Database,
-  data: { messageId: string; tag: string }
+  data: { messageId: string; tag: string; channelId?: string }
 ) {
   await db
     .insert(communityMessageTag)
-    .values({ messageId: data.messageId, tag: data.tag })
+    .values({
+      messageId: data.messageId,
+      channelId: resolvedTagChannelId(data.messageId, data.channelId),
+      tag: data.tag,
+    })
     .onConflictDoNothing({
       target: [communityMessageTag.messageId, communityMessageTag.tag],
     });
@@ -39,12 +47,13 @@ export async function removeMessageTag(
  * last-writer-wins set semantics and preventing half-replaced rows. */
 export async function replaceMessageTags(
   db: Database,
-  data: { messageId: string; tags: string[] }
+  data: { messageId: string; tags: string[]; channelId?: string }
 ) {
+  const channelId = resolvedTagChannelId(data.messageId, data.channelId);
   const statements = [
     db.delete(communityMessageTag).where(eq(communityMessageTag.messageId, data.messageId)),
     ...data.tags.map((tag) =>
-      db.insert(communityMessageTag).values({ messageId: data.messageId, tag })
+      db.insert(communityMessageTag).values({ messageId: data.messageId, channelId, tag })
     ),
   ];
   await db.batch(statements as any);
@@ -111,8 +120,7 @@ export async function listDistinctTagsForChannel(
   const rows = await db
     .selectDistinct({ tag: communityMessageTag.tag })
     .from(communityMessageTag)
-    .innerJoin(communityMessage, eq(communityMessage.id, communityMessageTag.messageId))
-    .where(eq(communityMessage.channelId, channelId))
+    .where(eq(communityMessageTag.channelId, channelId))
     .orderBy(asc(communityMessageTag.tag));
   return rows.map((row) => row.tag);
 }

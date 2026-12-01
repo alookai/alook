@@ -283,7 +283,9 @@ export async function getBotOwnedBy(
       and(
         eq(user.id, botId),
         eq(user.isBot, true),
-        eq(user.ownerUserId, ownerId),
+        // Unary `+` keeps SQLite on PK `user(id=?)` instead of scanning
+        // `idx_user_ownerUserId_isBot(ownerUserId, isBot)` and filtering `id` post-seek.
+        sql`+${user.ownerUserId} = ${ownerId}`,
         isNull(user.deletedAt)
       )
     )
@@ -453,7 +455,7 @@ function ownerScopedBotIds(
     .where(
       and(
         eq(user.id, botId),
-        eq(user.ownerUserId, ownerId),
+        sql`+${user.ownerUserId} = ${ownerId}`,
         eq(user.isBot, true),
         isNull(user.deletedAt),
         eq(communityBotBinding.isActive, isActive),
@@ -541,7 +543,7 @@ function activationReadStateRevisionBuilder(
     .where(
       and(
         eq(user.id, botId),
-        eq(user.ownerUserId, ownerId),
+        sql`+${user.ownerUserId} = ${ownerId}`,
         eq(user.isBot, true),
         isNull(user.deletedAt),
         exists(ownerScopedBotIds(db, botId, ownerId, false)),
@@ -586,7 +588,7 @@ export async function setBotActive(
       .where(
         and(
           eq(user.id, botId),
-          eq(user.ownerUserId, ownerId),
+          sql`+${user.ownerUserId} = ${ownerId}`,
           eq(user.isBot, true),
           isNull(user.deletedAt),
           eq(communityBotBinding.isActive, true),
@@ -619,7 +621,7 @@ export async function setBotActive(
     .where(
       and(
         eq(user.id, botId),
-        eq(user.ownerUserId, ownerId),
+        sql`+${user.ownerUserId} = ${ownerId}`,
         eq(user.isBot, true),
         isNull(user.deletedAt),
         eq(communityBotBinding.isActive, false),

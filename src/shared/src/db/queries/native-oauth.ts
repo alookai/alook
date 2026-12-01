@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, lt, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, lt, sql } from "drizzle-orm";
 import {
   nativeOauthAttempt,
   type NativeOauthFailureCode,
@@ -29,24 +29,33 @@ export async function registerAttempt(
   now = Date.now(),
 ): Promise<NativeOauthAttempt> {
   const cleanupBefore = now - RETENTION_MS;
-  const cleanupIds = db
+  // Bound each cleanup arm with its own streaming LIMIT before UNION ALL so SQLite
+  // stops at 100 rows per index instead of materializing an unbounded MULTI-INDEX OR RowSet.
+  const terminalCleanup = db
     .select({ id: nativeOauthAttempt.id })
     .from(nativeOauthAttempt)
     .where(
-      or(
-        and(
-          inArray(nativeOauthAttempt.status, [
-            "consumed",
-            "failed",
-            "cancelled",
-            "replaced",
-          ]),
-          lt(nativeOauthAttempt.updatedAt, cleanupBefore),
-        ),
-        lt(nativeOauthAttempt.attemptExpiresAt, cleanupBefore),
+      and(
+        inArray(nativeOauthAttempt.status, [
+          "consumed",
+          "failed",
+          "cancelled",
+          "replaced",
+        ]),
+        lt(nativeOauthAttempt.updatedAt, cleanupBefore),
       ),
-    ).limit(100);
-  const cleanup = db.delete(nativeOauthAttempt).where(inArray(nativeOauthAttempt.id, cleanupIds));
+    )
+    .limit(100);
+  const expiredCleanup = db
+    .select({ id: nativeOauthAttempt.id })
+    .from(nativeOauthAttempt)
+    .where(lt(nativeOauthAttempt.attemptExpiresAt, cleanupBefore))
+    .limit(100);
+  const cleanup = db
+    .delete(nativeOauthAttempt)
+    .where(
+      sql`${nativeOauthAttempt.id} in (select "id" from (${terminalCleanup}) union all select "id" from (${expiredCleanup}) limit 100)`,
+    );
   const replace = db
     .update(nativeOauthAttempt)
     .set({ status: "replaced", replacedAt: now, updatedAt: now })

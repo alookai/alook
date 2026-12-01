@@ -38,6 +38,7 @@ describe("forum opener message pagination against real SQLite", () => {
       CREATE TABLE community_message_tag (
         id TEXT PRIMARY KEY,
         message_id TEXT NOT NULL,
+        channel_id TEXT,
         tag TEXT NOT NULL,
         UNIQUE(message_id, tag)
       );
@@ -53,10 +54,11 @@ describe("forum opener message pagination against real SQLite", () => {
       insertMessage.run(`m${n}`, `message ${n}`, `2026-01-01T00:00:0${n}.000Z`, "c1", n)
     }
     insertMessage.run("x1", "foreign", "2026-01-01T00:00:09.000Z", "c2", 1)
-    const insertTag = sqlite.prepare("INSERT INTO community_message_tag (id, message_id, tag) VALUES (?, ?, ?)")
-    for (const messageId of ["m2", "m4", "m6", "x1"]) insertTag.run(`tag-${messageId}-bug`, messageId, "bug")
-    insertTag.run("tag-m1-feature", "m1", "feature")
-    insertTag.run("tag-x1-secret", "x1", "secret")
+    const insertTag = sqlite.prepare("INSERT INTO community_message_tag (id, message_id, channel_id, tag) VALUES (?, ?, ?, ?)")
+    for (const messageId of ["m2", "m4", "m6"]) insertTag.run(`tag-${messageId}-bug`, messageId, "c1", "bug")
+    insertTag.run("tag-x1-bug", "x1", "c2", "bug")
+    insertTag.run("tag-m1-feature", "m1", "c1", "feature")
+    insertTag.run("tag-x1-secret", "x1", "c2", "secret")
     db = drizzle(sqlite)
   })
 

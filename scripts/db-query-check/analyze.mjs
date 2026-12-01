@@ -508,7 +508,654 @@ function uncorrelatedSubquerySeeks(db, bytecode, roots, plan, params, recordBoun
   return risks
 }
 
-function unscopedSearches(db, plan, schema, bytecode, params, roots) {
+const orderedStreamColumn = column => /^(?:seq|created_at|updated_at|occurred_at|sent_at|timestamp)$/i.test(column) || /_(?:seq|created_at|updated_at|occurred_at|sent_at|timestamp)$/i.test(column)
+
+function offsetClauseRisks(bytecode, alreadyFlagged) {
+  if (alreadyFlagged) return []
+  const risks = []
+  for (const row of bytecode) {
+    if (row.opcode !== 'OffsetLimit') continue
+    risks.push({
+      table: '*',
+      index: null,
+      opcode: row.opcode,
+      address: row.addr,
+      detail: `OffsetLimit at bytecode address ${row.addr}`,
+      reason: 'query uses SQL OFFSET which scans and discards skipped rows on every execution; use keyset cursor pagination or bounded cutoff pruning',
+    })
+  }
+  return risks
+}
+
+function opaqueParamValue(value) {
+  if (value === null || Buffer.isBuffer(value) || value instanceof Uint8Array) return value
+  if (typeof value === 'number') return -987654321
+  if (typeof value === 'bigint') return -987654321n
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if ((trimmed.startsWith('[') && trimmed.endsWith(']')) || (trimmed.startsWith('{') && trimmed.endsWith('}'))) {
+      try {
+        JSON.parse(trimmed)
+        return value
+      } catch {
+        // fall through to opaque sentinel string
+      }
+    }
+    return '__db_query_check_opaque__'
+  }
+  return value
+}
+
+function extractPlanIndexConstraints(plan, schema, tableName) {
+  const results = []
+  for (const row of plan) {
+    const match = /\bSEARCH\s+(\S+)\s+(?:AS\s+\S+\s+)?(?:EXISTS\s+)?USING\s+(?:COVERING\s+)?INDEX\s+(\S+)\s+\(([^()]*)\)/.exec(row.detail)
+    if (!match) continue
+    const source = schema.find(item => item.type === 'index' && item.name === match[2])
+    const resolvedTable = source?.tbl_name ?? match[1]
+    if (tableName && resolvedTable !== tableName) continue
+    const cols = new Set()
+    for (const term of match[3].split(' AND ')) {
+      const field = /^([a-zA-Z_][a-zA-Z_0-9]*)[=<>]/.exec(term.trim())
+      if (field) cols.add(field[1])
+    }
+    results.push({ table: resolvedTable, index: match[2], cols })
+  }
+  return results
+}
+
+function partialIndexBindPeekRisks(db, sql, params, plan, schema) {
+  if (!params.length) return []
+  const usedPartialIndexes = new Map()
+  for (const row of plan) {
+    const match = /\bSEARCH\s+(\S+)\s+(?:AS\s+\S+\s+)?(?:EXISTS\s+)?USING\s+(?:COVERING\s+)?INDEX\s+(\S+)\s+\(([^()]*)\)/.exec(row.detail)
+    if (!match) continue
+    const source = schema.find(item => item.type === 'index' && item.name === match[2])
+    if (!source?.sql || !/\bWHERE\b/i.test(source.sql)) continue
+    const cols = new Set()
+    for (const term of match[3].split(' AND ')) {
+      const field = /^([a-zA-Z_][a-zA-Z_0-9]*)[=<>]/.exec(term.trim())
+      if (field) cols.add(field[1])
+    }
+    usedPartialIndexes.set(source.name, { source, cols })
+  }
+  if (!usedPartialIndexes.size) return []
+  const opaqueParams = params.map(opaqueParamValue)
+  let opaquePlan
+  try {
+    opaquePlan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...opaqueParams)
+  } catch {
+    return []
+  }
+  const opaqueIndexes = new Set()
+  for (const row of opaquePlan) {
+    const match = /\b(?:SEARCH|SCAN) .*? USING (?:COVERING )?INDEX (\S+)\b/.exec(row.detail)
+    if (match) opaqueIndexes.add(match[1])
+  }
+  const origTempBtrees = plan.filter(row => /\bUSE TEMP B-TREE\b/.test(row.detail)).length
+  const opaqueTempBtrees = opaquePlan.filter(row => /\bUSE TEMP B-TREE\b/.test(row.detail)).length
+  const risks = []
+  for (const [name, { source, cols }] of usedPartialIndexes) {
+    if (opaqueIndexes.has(name)) continue
+    const opaqueScansTable = opaquePlan.some(row => new RegExp(`\\bSCAN\\s+${source.tbl_name}\\b`).test(row.detail))
+    const opaqueTableSearches = extractPlanIndexConstraints(opaquePlan, schema, source.tbl_name)
+    const hasEquivalentFallback = !opaqueScansTable &&
+      opaqueTempBtrees <= origTempBtrees &&
+      opaqueTableSearches.some(entry => [...cols].every(col => entry.cols.has(col)))
+    if (hasEquivalentFallback) continue
+    risks.push({
+      table: source.tbl_name,
+      index: source.name,
+      detail: `partial index ${source.name} on ${source.tbl_name}`,
+      reason: `partial index ${source.name} matched only via local STAT4 bind-peeking on bound parameters and degrades on Cloudflare D1; inline the partial-index predicate as SQL literals`,
+    })
+  }
+  return risks
+}
+
+function findIndexLoops(db, bytecode, roots, uniqueIndexCache) {
+  const indexCursors = new Map()
+  const tableCursors = new Map()
+  const ephemeralCursors = new Set()
+  const loops = []
+  for (const [offset, row] of bytecode.entries()) {
+    if (row.addr === 0) {
+      indexCursors.clear()
+      tableCursors.clear()
+      ephemeralCursors.clear()
+    }
+    if (indexCursorOpens.includes(row.opcode)) {
+      const source = row.p3 === 0 ? roots.get(row.p2) : undefined
+      if (source?.type === 'index') {
+        indexCursors.set(row.p1, { openOffset: offset, source })
+        tableCursors.delete(row.p1)
+        ephemeralCursors.delete(row.p1)
+      } else if (source?.type === 'table') {
+        tableCursors.set(row.p1, { openOffset: offset, source })
+        indexCursors.delete(row.p1)
+        ephemeralCursors.delete(row.p1)
+      } else {
+        indexCursors.delete(row.p1)
+        tableCursors.delete(row.p1)
+        ephemeralCursors.delete(row.p1)
+      }
+      continue
+    }
+    if (cursorReplacements.includes(row.opcode)) {
+      indexCursors.delete(row.p1)
+      tableCursors.delete(row.p1)
+      if (row.opcode === 'OpenEphemeral') ephemeralCursors.add(row.p1)
+      else ephemeralCursors.delete(row.p1)
+      continue
+    }
+    const active = indexCursors.get(row.p1)
+    if (!active || !['SeekGE', 'SeekGT', 'SeekLE', 'SeekLT'].includes(row.opcode)) continue
+    const stepOpcode = ['SeekGE', 'SeekGT'].includes(row.opcode) ? 'Next' : 'Prev'
+    const end = bytecode[offset + 1]
+    const exactEquality = ['SeekGE', 'SeekLE'].includes(row.opcode) &&
+      end?.addr === row.addr + 1 &&
+      end.opcode === (row.opcode === 'SeekGE' ? 'IdxGT' : 'IdxLT') &&
+      end.p1 === row.p1 && end.p2 === row.p2 && end.p3 === row.p3 && end.p4 === row.p4
+    let stepOffset = -1
+    let companionTableCursor
+    let stopOp
+    for (let i = offset + 1; i < bytecode.length; i++) {
+      const candidate = bytecode[i]
+      if (candidate.addr === 0) break
+      if (candidate.p1 === row.p1 && (indexCursorOpens.includes(candidate.opcode) || cursorReplacements.includes(candidate.opcode))) break
+      if (candidate.opcode === 'DeferredSeek' && candidate.p1 === row.p1 && tableCursors.get(candidate.p3)?.source.tbl_name === active.source.tbl_name) {
+        companionTableCursor = candidate.p3
+      }
+      if (!stopOp && candidate.p1 === row.p1 && candidate.p2 === row.p2 &&
+          ((stepOpcode === 'Next' && ['IdxGT', 'IdxGE'].includes(candidate.opcode)) ||
+           (stepOpcode === 'Prev' && ['IdxLT', 'IdxLE'].includes(candidate.opcode)))) {
+        stopOp = candidate
+      }
+      if (candidate.opcode === stepOpcode && candidate.p1 === row.p1 && candidate.p2 > row.addr && candidate.p2 <= (stopOp?.addr ?? row.addr + 1)) {
+        stepOffset = i
+        break
+      }
+    }
+    if (stepOffset < 0) continue
+    const uniqueExact = isUniqueExactSeek(db, bytecode, offset, active.source, uniqueIndexCache)
+    loops.push({
+      offset,
+      openOffset: active.openOffset,
+      stepOffset,
+      cursor: row.p1,
+      companionTableCursor,
+      source: active.source,
+      opcode: row.opcode,
+      addr: row.addr,
+      boundCols: Number(row.p4),
+      stopOp,
+      exactEquality,
+      uniqueExact,
+      ephemeralCursors: new Set(ephemeralCursors),
+    })
+  }
+  return loops
+}
+
+function findTopNSortCursors(plan, bytecode, mainEnd) {
+  const cursors = new Set()
+  const hasFullTempSort = plan.some(row => /\bUSE TEMP B-TREE FOR ORDER BY\b/.test(row.detail) && !/\bLAST TERM OF ORDER BY\b/.test(row.detail))
+  if (!hasFullTempSort) return cursors
+  const sorterCursors = new Set()
+  const keyedEphemeralCursors = new Set()
+  const insertedCursors = new Set()
+  const deletedCursors = new Set()
+  for (let i = 0; i < mainEnd; i++) {
+    const op = bytecode[i]
+    if (op.opcode === 'SorterOpen') sorterCursors.add(op.p1)
+    if (op.opcode === 'OpenEphemeral' && String(op.p4 ?? '').startsWith('k(')) keyedEphemeralCursors.add(op.p1)
+    if (op.opcode === 'IdxInsert') insertedCursors.add(op.p1)
+    if (op.opcode === 'Delete') deletedCursors.add(op.p1)
+  }
+  // Case A: SorterOpen + SorterSort .. SorterNext with DecrJumpZero exiting the sorter loop
+  for (let i = 0; i < mainEnd; i++) {
+    const op = bytecode[i]
+    if (op.opcode !== 'SorterSort' || !sorterCursors.has(op.p1)) continue
+    let nextIdx = -1
+    for (let j = i + 1; j < mainEnd; j++) {
+      if (bytecode[j].opcode === 'SorterNext' && bytecode[j].p1 === op.p1) {
+        nextIdx = j
+        break
+      }
+    }
+    if (nextIdx < 0) continue
+    const nextAddr = bytecode[nextIdx].addr
+    for (let j = i + 1; j < nextIdx; j++) {
+      if (bytecode[j].opcode === 'DecrJumpZero' && bytecode[j].p2 > nextAddr) {
+        cursors.add(op.p1)
+        break
+      }
+    }
+  }
+  // Case B: Top-N bounded B-tree sort uses OpenEphemeral(k(...)) with both IdxInsert and Delete on the same cursor
+  for (const cur of keyedEphemeralCursors) {
+    if (insertedCursors.has(cur) && deletedCursors.has(cur)) cursors.add(cur)
+  }
+  return cursors
+}
+
+function findDistinctGroupTempCursors(plan, bytecode, mainEnd) {
+  const cursors = new Set()
+  const hasTempDistinctOrGroup = plan.some(row => /\bUSE TEMP B-TREE FOR (?:DISTINCT|GROUP BY)\b/.test(row.detail))
+  if (!hasTempDistinctOrGroup) return cursors
+  for (let i = 0; i < mainEnd; i++) {
+    const op = bytecode[i]
+    if (op.opcode === 'SorterOpen') cursors.add(op.p1)
+    if (op.opcode === 'OpenEphemeral' && String(op.p4 ?? '').startsWith('k(')) cursors.add(op.p1)
+  }
+  return cursors
+}
+
+function leadingSortKeyMatchesLoopOrStream(bytecode, roots, loop, insertOffset, ranges, getIndexColumns, getTableColumns) {
+  const insertOp = bytecode[insertOffset]
+  let startReg
+  for (let i = insertOffset - 1; i > loop.offset; i--) {
+    if (insideNestedSubroutine(i, loop.offset, insertOffset, ranges)) continue
+    const op = bytecode[i]
+    if (op.opcode === 'MakeRecord' && op.p3 === insertOp.p2) {
+      startReg = op.p1
+      break
+    }
+  }
+  if (startReg === undefined) return false
+  const cursorSources = new Map()
+  const regOrigin = new Map()
+  for (let i = 0; i < insertOffset; i++) {
+    const op = bytecode[i]
+    if (op.addr === 0 && i > 0) break
+    if (['OpenRead', 'OpenWrite', 'ReopenIdx'].includes(op.opcode)) {
+      if (op.p3 === 0 && roots.has(op.p2)) cursorSources.set(op.p1, roots.get(op.p2))
+      else cursorSources.delete(op.p1)
+      continue
+    }
+    if (cursorReplacements.includes(op.opcode)) {
+      cursorSources.delete(op.p1)
+      continue
+    }
+    if (i < loop.offset) continue
+    if (insideNestedSubroutine(i, loop.offset, insertOffset, ranges)) continue
+    if (op.opcode === 'Column') {
+      const src = cursorSources.get(op.p1)
+      if (src) regOrigin.set(op.p3, { source: src, colIdx: op.p2 })
+      else regOrigin.delete(op.p3)
+      continue
+    }
+    if (['Copy', 'SCopy'].includes(op.opcode)) {
+      const count = op.opcode === 'Copy' ? (op.p3 ?? 0) + 1 : 1
+      for (let k = 0; k < count; k++) {
+        if (regOrigin.has(op.p1 + k)) regOrigin.set(op.p2 + k, regOrigin.get(op.p1 + k))
+        else regOrigin.delete(op.p2 + k)
+      }
+      continue
+    }
+    if (op.opcode === 'Move') {
+      for (let k = 0; k < op.p3; k++) {
+        if (regOrigin.has(op.p1 + k)) regOrigin.set(op.p2 + k, regOrigin.get(op.p1 + k))
+        else regOrigin.delete(op.p2 + k)
+      }
+      continue
+    }
+    if (['Integer', 'Int64', 'Real', 'String8', 'String', 'Blob', 'Null', 'Variable', 'Function', 'PureFunc'].includes(op.opcode)) {
+      const target = ['Function', 'PureFunc'].includes(op.opcode) ? op.p3 : op.p2
+      regOrigin.delete(target)
+    }
+  }
+  const origin = regOrigin.get(startReg)
+  if (!origin) return false
+  if (origin.source.tbl_name === loop.source.tbl_name) return true
+  const cols = origin.source.type === 'index'
+    ? getIndexColumns(origin.source.name)
+    : getTableColumns(origin.source.tbl_name)
+  const colName = cols[origin.colIdx]?.name
+  return Boolean(colName && orderedStreamColumn(colName))
+}
+
+function isEarlyExitSingleRowLoop(bytecode, loop) {
+  const stepAddr = bytecode[loop.stepOffset].addr
+  for (let i = loop.offset + 2; i < loop.stepOffset; i++) {
+    const op = bytecode[i]
+    if (op.opcode === 'Goto' && op.p2 > stepAddr) {
+      // If every path reaching stepOffset is dead (no branch targets stepOffset), or AggStep immediately exits
+      const prev = bytecode[i - 1]
+      if (['AggStep', 'AggStep1'].includes(prev?.opcode)) return true
+    }
+  }
+  return false
+}
+
+function isExistsSemiJoinOuter(bytecode, outer, inner) {
+  const stepAddr = bytecode[outer.stepOffset].addr
+  const beforeStep = bytecode[outer.stepOffset - 1]
+  if (beforeStep?.opcode !== 'Goto' || beforeStep.p2 <= stepAddr) return false
+  for (let i = inner.stepOffset + 1; i < outer.stepOffset - 1; i++) {
+    const op = bytecode[i]
+    if (op.p2 === stepAddr && ['Goto', 'If', 'IfNot', 'Eq', 'Ne', 'Lt', 'Le', 'Gt', 'Ge', 'IsNull', 'NotNull', 'IfPos', 'DecrJumpZero', 'Found', 'NotFound'].includes(op.opcode)) {
+      return false
+    }
+  }
+  return true
+}
+
+function hasStreamingLoopLimit(bytecode, loop, ranges) {
+  const stepAddr = bytecode[loop.stepOffset].addr
+  let hasResetSorter = false
+  let hasExitIfNot = false
+  for (let i = loop.offset + 2; i < loop.stepOffset; i++) {
+    if (insideNestedSubroutine(i, loop.offset, loop.stepOffset, ranges)) continue
+    const op = bytecode[i]
+    if (op.opcode === 'DecrJumpZero' && op.p2 > stepAddr) return true
+    if (op.opcode === 'ResetSorter') hasResetSorter = true
+    if (op.opcode === 'IfNot' && op.p2 > stepAddr) hasExitIfNot = true
+  }
+  return hasResetSorter && hasExitIfNot
+}
+
+function extendedSeekRisks(db, bytecode, roots, plan, params, recordBound, reportedSeekOffsets, reportedFlagsIndexes = new Set()) {
+  const ranges = findSubroutineRanges(bytecode)
+  const firstSubprogram = bytecode.findIndex((row, index) => index > 0 && row.addr === 0)
+  const mainEnd = firstSubprogram >= 0 ? firstSubprogram : bytecode.length
+  const containingSubroutine = offset => ranges.findLast(r => offset > r.start && offset < r.end) ?? null
+  const uniqueIndexCache = new Map()
+  const indexInfoCache = new Map()
+  const tableInfoCache = new Map()
+  const pkInfoCache = new Map()
+  const getIndexColumns = name => {
+    if (!indexInfoCache.has(name)) {
+      indexInfoCache.set(name, db.prepare('SELECT seqno, cid, name FROM pragma_index_info(?) ORDER BY seqno').all(name))
+    }
+    return indexInfoCache.get(name)
+  }
+  const getTableColumns = table => {
+    if (!tableInfoCache.has(table)) {
+      tableInfoCache.set(table, db.prepare(`PRAGMA table_info("${table.replaceAll('"', '""')}")`).all())
+    }
+    return tableInfoCache.get(table)
+  }
+  const getSinglePkColumn = table => {
+    if (!pkInfoCache.has(table)) {
+      const cols = getTableColumns(table).filter(c => c.pk > 0)
+      pkInfoCache.set(table, cols.length === 1 ? cols[0] : null)
+    }
+    return pkInfoCache.get(table)
+  }
+
+  const loops = findIndexLoops(db, bytecode, roots, uniqueIndexCache)
+  const topNSortCursors = findTopNSortCursors(plan, bytecode, mainEnd)
+  const distinctGroupCursors = findDistinctGroupTempCursors(plan, bytecode, mainEnd)
+  const hasOffset = bytecode.some(row => row.opcode === 'OffsetLimit')
+  const risks = []
+  const reported = new Set()
+  const pushRisk = (key, risk) => {
+    if (reported.has(key)) return
+    reported.add(key)
+    risks.push(risk)
+  }
+
+  // 1. Post-seek PK filter, open-ended upper-bound range, ordered-stream DISTINCT/GROUP BY temp B-tree, and top-N TEMP B-TREE
+  for (const loop of loops) {
+    if (loop.uniqueExact) continue
+    const indexColumns = getIndexColumns(loop.source.name)
+    const seek = { offset: loop.offset, openOffset: loop.openOffset }
+    const location = { cursor: loop.cursor, opcode: loop.opcode, address: loop.addr }
+    const prefixCols = indexColumns.slice(0, loop.boundCols).map(col => col.name)
+    const nextCol = indexColumns[loop.boundCols]
+    const earlyExit = isEarlyExitSingleRowLoop(bytecode, loop)
+    const streamLimited = !hasOffset && hasStreamingLoopLimit(bytecode, loop, ranges)
+    const inMainQuery = loop.offset < mainEnd && !containingSubroutine(loop.offset)
+
+    // 1a. Post-seek PRIMARY KEY equality / IN filter on a non-unique secondary index
+    if (loop.exactEquality && !reportedSeekOffsets.has(loop.offset) && !reportedFlagsIndexes.has(loop.source.name)) {
+      const pkCol = getSinglePkColumn(loop.source.tbl_name)
+      if (pkCol) {
+        const pkIndexPos = indexColumns.findIndex(col => col.cid === pkCol.cid)
+        const pkRegs = new Set()
+        const paramOrConstRegs = new Set()
+        const ephemeralCursors = new Set(loop.ephemeralCursors)
+        const stepAddr = bytecode[loop.stepOffset].addr
+        let programStart = 0
+        for (let k = loop.offset; k >= 0; k--) {
+          if (bytecode[k].addr === 0) { programStart = k; break }
+        }
+        let programEnd = bytecode.length
+        for (let k = programStart + 1; k < bytecode.length; k++) {
+          if (bytecode[k].addr === 0) { programEnd = k; break }
+        }
+        // SQLite hoists constant/parameter loads into the Init epilogue (after Halt).
+        const initTarget = bytecode[programStart]?.opcode === 'Init' ? bytecode[programStart].p2 : -1
+        const epilogueStart = initTarget > 0
+          ? bytecode.findIndex((row, idx) => idx > programStart && idx < programEnd && row.addr === initTarget)
+          : -1
+        const collectParamOrConst = (from, to) => {
+          for (let i = from; i < to; i++) {
+            const op = bytecode[i]
+            if (['Variable', 'Integer', 'Int64', 'Real', 'String8', 'String', 'Blob'].includes(op.opcode)) {
+              paramOrConstRegs.add(op.p2)
+            } else if (['Column', 'VColumn', 'Rowid', 'IdxRowid', 'Function', 'PureFunc'].includes(op.opcode)) {
+              paramOrConstRegs.delete(['Rowid', 'IdxRowid'].includes(op.opcode) ? op.p2 : op.p3)
+            } else if (['Copy', 'SCopy', 'Move', 'Affinity', 'RealAffinity', 'Cast', 'MustBeInt'].includes(op.opcode)) {
+              propagateRegisterTaint(op, paramOrConstRegs)
+            }
+          }
+        }
+        if (epilogueStart > 0) collectParamOrConst(epilogueStart, programEnd)
+        collectParamOrConst(programStart, loop.offset + 2)
+        let filtersPk = false
+        for (let i = loop.offset + 2; i < loop.stepOffset; i++) {
+          const op = bytecode[i]
+          if (op.opcode === 'OpenEphemeral') { ephemeralCursors.add(op.p1); continue }
+          if (op.opcode === 'Close') { ephemeralCursors.delete(op.p1); continue }
+          if (insideNestedSubroutine(i, loop.offset, loop.stepOffset, ranges)) continue
+          if (op.opcode === 'Column') {
+            const isIdxPk = pkIndexPos >= 0 && op.p1 === loop.cursor && op.p2 === pkIndexPos
+            const isTblPk = loop.companionTableCursor !== undefined && op.p1 === loop.companionTableCursor && op.p2 === pkCol.cid
+            if (isIdxPk || isTblPk) pkRegs.add(op.p3)
+            else pkRegs.delete(op.p3)
+            paramOrConstRegs.delete(op.p3)
+            continue
+          }
+          if (['Variable', 'Integer', 'Int64', 'Real', 'String8', 'String', 'Blob'].includes(op.opcode)) {
+            paramOrConstRegs.add(op.p2)
+            pkRegs.delete(op.p2)
+            continue
+          }
+          if (['Copy', 'SCopy', 'Move', 'Affinity', 'RealAffinity', 'Cast', 'MustBeInt', 'Null'].includes(op.opcode)) {
+            propagateRegisterTaint(op, pkRegs)
+            propagateRegisterTaint(op, paramOrConstRegs)
+            continue
+          }
+          if (['Function', 'PureFunc', 'VColumn', 'Rowid', 'IdxRowid'].includes(op.opcode)) {
+            const target = ['Rowid', 'IdxRowid'].includes(op.opcode) ? op.p2 : op.p3
+            pkRegs.delete(target)
+            paramOrConstRegs.delete(target)
+            continue
+          }
+          if (op.opcode === 'NotFound' && ephemeralCursors.has(op.p1) && pkRegs.has(op.p3) && op.p2 === stepAddr) {
+            filtersPk = true
+            break
+          }
+          if (op.opcode === 'Ne' && op.p2 === stepAddr &&
+              ((pkRegs.has(op.p1) && paramOrConstRegs.has(op.p3)) || (pkRegs.has(op.p3) && paramOrConstRegs.has(op.p1)))) {
+            filtersPk = true
+            break
+          }
+        }
+        if (filtersPk && !recordBound(loop.source, boundedIndexWork(bytecode, loop.source.rootpage, params, seek), location)) {
+          pushRisk(`pk:${loop.offset}`, {
+            table: loop.source.tbl_name,
+            index: loop.source.name,
+            columns: prefixCols,
+            ...location,
+            detail: `${loop.opcode} on index ${loop.source.name} at bytecode address ${loop.addr}, cursor ${loop.cursor}`,
+            reason: `non-unique index seek on (${prefixCols.join(', ')}) filters primary key ${pkCol.name} post-seek; drive the lookup from the primary key instead of scanning the secondary partition`,
+          })
+        }
+      }
+    }
+
+    // 1b. Open-ended upper-bound range (e.g. channel_id=? AND seq<=?) scanning from row 1 without streaming LIMIT
+    if (loop.opcode === 'SeekGE' && loop.stopOp && Number(loop.stopOp.p4) > loop.boundCols && nextCol?.name && orderedStreamColumn(nextCol.name)) {
+      if (!earlyExit && !streamLimited && !recordBound(loop.source, boundedIndexWork(bytecode, loop.source.rootpage, params, seek), location)) {
+        pushRisk(`upper:${loop.offset}`, {
+          table: loop.source.tbl_name,
+          index: loop.source.name,
+          columns: prefixCols,
+          unboundedColumn: nextCol.name,
+          ...location,
+          detail: `${loop.opcode} on index ${loop.source.name} at bytecode address ${loop.addr}, cursor ${loop.cursor}`,
+          reason: `open-ended upper-bound range on ${nextCol.name} starts from the beginning of partition (${prefixCols.join(', ')}) without a streaming LIMIT`,
+        })
+      }
+    }
+
+    // 1c. Prefix-only seek on an ordered stream index directly feeding USE TEMP B-TREE FOR DISTINCT / GROUP BY
+    if (inMainQuery && distinctGroupCursors.size > 0 && !reportedSeekOffsets.has(loop.offset) && loop.exactEquality && nextCol?.name && orderedStreamColumn(nextCol.name)) {
+      let feedsDistinctOrGroup = false
+      for (let i = loop.offset + 2; i < loop.stepOffset; i++) {
+        if (insideNestedSubroutine(i, loop.offset, loop.stepOffset, ranges)) continue
+        const op = bytecode[i]
+        if ((op.opcode === 'SorterInsert' || op.opcode === 'IdxInsert') && distinctGroupCursors.has(op.p1)) {
+          feedsDistinctOrGroup = true
+          break
+        }
+      }
+      if (feedsDistinctOrGroup && !earlyExit && !streamLimited && !recordBound(loop.source, boundedIndexWork(bytecode, loop.source.rootpage, params, seek), location)) {
+        pushRisk(`stream:${loop.offset}`, {
+          table: loop.source.tbl_name,
+          index: loop.source.name,
+          columns: prefixCols,
+          unboundedColumn: nextCol.name,
+          ...location,
+          detail: `${loop.opcode} on index ${loop.source.name} at bytecode address ${loop.addr}, cursor ${loop.cursor}`,
+          reason: `prefix-only index seek on (${prefixCols.join(', ')}) scans the entire ordered ${nextCol.name} history into USE TEMP B-TREE FOR DISTINCT/GROUP BY; maintain a dedicated covering index on the aggregated columns`,
+        })
+      }
+    }
+
+    // 1d. Non-unique index seek directly feeding top-N USE TEMP B-TREE FOR ORDER BY + LIMIT on an ordered-stream or same-table sort key
+    const isExistsLoop = bytecode[loop.stepOffset - 1]?.opcode === 'Goto' && bytecode[loop.stepOffset - 1].p2 > bytecode[loop.stepOffset].addr
+    if (inMainQuery && !isExistsLoop && topNSortCursors.size > 0 && !reportedSeekOffsets.has(loop.offset) && loop.exactEquality) {
+      let feedsTopN = false
+      for (let i = loop.offset + 2; i < loop.stepOffset; i++) {
+        if (insideNestedSubroutine(i, loop.offset, loop.stepOffset, ranges)) continue
+        const op = bytecode[i]
+        if ((op.opcode === 'SorterInsert' || op.opcode === 'IdxInsert') && topNSortCursors.has(op.p1)) {
+          if (leadingSortKeyMatchesLoopOrStream(bytecode, roots, loop, i, ranges, getIndexColumns, getTableColumns)) {
+            feedsTopN = true
+            break
+          }
+        }
+      }
+      if (feedsTopN && !earlyExit && !streamLimited && !recordBound(loop.source, boundedIndexWork(bytecode, loop.source.rootpage, params, seek), location)) {
+        pushRisk(`temp:${loop.offset}`, {
+          table: loop.source.tbl_name,
+          index: loop.source.name,
+          columns: prefixCols,
+          ...location,
+          detail: `${loop.opcode} on index ${loop.source.name} at bytecode address ${loop.addr}, cursor ${loop.cursor}`,
+          reason: `unbounded prefix-only seek on (${prefixCols.join(', ')}) feeds USE TEMP B-TREE FOR ORDER BY with LIMIT; materialize only a bounded range or align the index order`,
+        })
+      }
+    }
+  }
+
+  // 2. Uncorrelated inner loop inside regular JOIN (Cartesian nested loop)
+  for (const inner of loops) {
+    if (inner.uniqueExact) continue
+    const innerSub = containingSubroutine(inner.offset)
+    const enclosing = loops.filter(outer =>
+      outer !== inner &&
+      !outer.uniqueExact &&
+      outer.offset < inner.offset &&
+      outer.stepOffset > inner.stepOffset &&
+      containingSubroutine(outer.offset) === innerSub &&
+      !isExistsSemiJoinOuter(bytecode, outer, inner)
+    )
+    if (!enclosing.length) continue
+
+    const outerCursors = new Set()
+    const enclosingCursors = new Set()
+    for (const outer of enclosing) {
+      outerCursors.add(outer.cursor)
+      enclosingCursors.add(outer.cursor)
+      if (outer.companionTableCursor !== undefined) {
+        outerCursors.add(outer.companionTableCursor)
+        enclosingCursors.add(outer.companionTableCursor)
+      }
+    }
+    const outermostStart = Math.min(...enclosing.map(o => o.offset))
+    const outerTainted = new Set()
+    const coalesceGuardedUntil = new Map()
+    let skipOnceUntil = -1
+    for (let i = outermostStart + 1; i < inner.offset; i++) {
+      if (insideNestedSubroutine(i, outermostStart, inner.offset, ranges)) continue
+      const op = bytecode[i]
+      if (op.addr < skipOnceUntil) continue
+      if (op.opcode === 'Once' && op.p2 > op.addr && op.p2 <= bytecode[inner.offset].addr) {
+        skipOnceUntil = op.p2
+        continue
+      }
+      if (op.opcode === 'NotNull' && outerTainted.has(op.p1) && op.p2 > op.addr) {
+        coalesceGuardedUntil.set(op.p1, Math.max(coalesceGuardedUntil.get(op.p1) ?? -1, op.p2))
+        continue
+      }
+      if (op.opcode === 'DeferredSeek' && outerCursors.has(op.p1)) {
+        outerCursors.add(op.p3)
+        continue
+      }
+      if (['SeekGE', 'SeekGT', 'SeekLE', 'SeekLT', 'SeekRowid'].includes(op.opcode)) {
+        const keyCount = op.opcode === 'SeekRowid' ? 1 : Number(op.p4)
+        let seekTainted = false
+        for (let slot = 0; slot < keyCount; slot++) {
+          if (outerTainted.has(op.p3 + slot)) seekTainted = true
+        }
+        if (seekTainted) outerCursors.add(op.p1)
+        else if (!enclosingCursors.has(op.p1)) outerCursors.delete(op.p1)
+        continue
+      }
+      if (['Column', 'VColumn'].includes(op.opcode)) {
+        if (outerCursors.has(op.p1)) outerTainted.add(op.p3)
+        else if ((coalesceGuardedUntil.get(op.p3) ?? -1) <= op.addr) outerTainted.delete(op.p3)
+        continue
+      }
+      if (['Rowid', 'IdxRowid'].includes(op.opcode)) {
+        if (outerCursors.has(op.p1)) outerTainted.add(op.p2)
+        else if ((coalesceGuardedUntil.get(op.p2) ?? -1) <= op.addr) outerTainted.delete(op.p2)
+        continue
+      }
+      if (propagateRegisterTaint(op, outerTainted)) {
+        for (const [reg, until] of coalesceGuardedUntil) {
+          if (op.addr < until) outerTainted.add(reg)
+        }
+      }
+    }
+    const innerOp = bytecode[inner.offset]
+    const keyCount = Number(innerOp.p4)
+    let bindsOuter = false
+    for (let slot = 0; slot < keyCount; slot++) {
+      if (outerTainted.has(innerOp.p3 + slot)) bindsOuter = true
+    }
+    if (bindsOuter) continue
+    const seek = { offset: inner.offset, openOffset: inner.openOffset }
+    const location = { cursor: inner.cursor, opcode: inner.opcode, address: inner.addr }
+    if (recordBound(inner.source, boundedIndexWork(bytecode, inner.source.rootpage, params, seek), location)) continue
+    pushRisk(`cart:${inner.offset}`, {
+      table: inner.source.tbl_name,
+      index: inner.source.name,
+      ...location,
+      detail: `${inner.opcode} on index ${inner.source.name} nested inside outer loop at bytecode address ${inner.addr}, cursor ${inner.cursor}`,
+      reason: 'nested join index seek binds no column from enclosing outer loops; inner index is re-scanned as a Cartesian product',
+    })
+  }
+
+  return risks
+}
+
+function unscopedSearches(db, sql, plan, schema, bytecode, params, roots) {
   const quote = value => `"${value.replaceAll('"', '""')}"`
   function userOwned(table, seen = new Set()) {
     if (table === 'user') return true
@@ -518,13 +1165,19 @@ function unscopedSearches(db, plan, schema, bytecode, params, roots) {
   }
   const lowCardinality = column => /^(?:is|has)(?:_|[A-Z])/.test(column) || /^(?:status|type|relation|source|private|archived|role|kind|visibility)$/i.test(column)
   const bounded = []
+  const recordedBounds = new Set()
   const reportedNullSeeks = new Set()
+  const reportedFlagsIndexes = new Set()
   function recordBound(source, maxRows, seek = {}) {
     if (maxRows === undefined) return false
-    bounded.push({
-      table: source.tbl_name, index: source.name, ...seek, maxRows,
-      proof: 'each visit counts against a positive row limit before the index can advance',
-    })
+    const key = `${source.tbl_name}:${source.name}:${seek.address ?? ''}:${seek.cursor ?? ''}`
+    if (!recordedBounds.has(key)) {
+      recordedBounds.add(key)
+      bounded.push({
+        table: source.tbl_name, index: source.name, ...seek, maxRows,
+        proof: 'each visit counts against a positive row limit before the index can advance',
+      })
+    }
     return true
   }
   const risks = plan.flatMap(row => {
@@ -544,6 +1197,7 @@ function unscopedSearches(db, plan, schema, bytecode, params, roots) {
     }
     if (flagsOnly) {
       if (recordBound(source, boundedIndexWork(bytecode, source.rootpage, params))) return []
+      reportedFlagsIndexes.add(source.name)
       return [{
         ...prefix, detail: row.detail,
         reason: 'index bounds only low-cardinality fields on user-owned data; business scope is not an index bound',
@@ -566,13 +1220,16 @@ function unscopedSearches(db, plan, schema, bytecode, params, roots) {
   })
   const rangeRisks = droppedRangeBoundSeeks(db, bytecode, roots, params, recordBound)
   const correlatedRisks = uncorrelatedSubquerySeeks(db, bytecode, roots, plan, params, recordBound)
-  return { risks: [...risks, ...rangeRisks, ...correlatedRisks], bounded }
+  const offsetRisks = offsetClauseRisks(bytecode, risks.length > 0)
+  const partialRisks = partialIndexBindPeekRisks(db, sql, params, plan, schema)
+  const extendedRisks = extendedSeekRisks(db, bytecode, roots, plan, params, recordBound, reportedNullSeeks, reportedFlagsIndexes)
+  return { risks: [...risks, ...rangeRisks, ...correlatedRisks, ...offsetRisks, ...partialRisks, ...extendedRisks], bounded }
 }
 
 export function analyzeQuery(db, sql, params = [], context = { inTransaction: db.inTransaction, deferForeignKeys: db.pragma('defer_foreign_keys', { simple: true }) === 1 }) {
   const version = db.prepare('SELECT sqlite_version() AS version').get().version
   if (version !== '3.53.2') return { sql: normalizedSql(sql), bindShape: bindShape(params), plan: [], scans: [], unscopedSearches: [], error: `SQLite ${version} needs checker compatibility validation (validated: 3.53.2)` }
-  const schema = db.prepare("SELECT type, name, tbl_name, rootpage FROM sqlite_schema WHERE rootpage > 0 AND tbl_name NOT LIKE 'sqlite_%'").all()
+  const schema = db.prepare("SELECT type, name, tbl_name, rootpage, sql FROM sqlite_schema WHERE rootpage > 0 AND tbl_name NOT LIKE 'sqlite_%'").all()
   const roots = new Map(schema.map(row => [row.rootpage, row]))
   const result = { sql: normalizedSql(sql), bindShape: bindShape(params), plan: [], scans: [], unscopedSearches: [] }
   try {
@@ -585,7 +1242,7 @@ export function analyzeQuery(db, sql, params = [], context = { inTransaction: db
       if (bytecode.some(row => row.opcode === 'VOpen' && pointers.includes(row.p4))) throw new Error(`Persisted virtual table ${name} requires explicit index-bound analysis`)
     }
     if (haltsBeforeRowAccess(bytecode)) return { ...result, noAccessProof: 'constant guard halts before business row access' }
-    const prefixes = unscopedSearches(db, result.plan, schema, bytecode, params, roots)
+    const prefixes = unscopedSearches(db, sql, result.plan, schema, bytecode, params, roots)
     result.unscopedSearches = prefixes.risks
     if (prefixes.bounded.length) result.boundedSearches = prefixes.bounded
     const firstSubprogram = bytecode.findIndex((row, index) => index > 0 && row.addr === 0)
@@ -646,7 +1303,7 @@ export function foreignKeyQueries(db) {
     }
     for (const [id, group] of groups) {
       group.sort((a, b) => a.seq - b.seq)
-      queries.push({ source: `${name}:foreign-key:${id}`, parent: group[0].table, sql: `SELECT 1 FROM ${quote(name)} WHERE ${group.map(fk => `${quote(fk.from)} = ?`).join(' AND ')}`, params: group.map(() => '__query_check_parent__') })
+      queries.push({ source: `${name}:foreign-key:${id}`, parent: group[0].table, sql: `SELECT 1 FROM ${quote(name)} WHERE ${group.map(fk => `${quote(fk.from)} = ?`).join(' AND ')} LIMIT 1`, params: group.map(() => '__query_check_parent__') })
     }
   }
   return queries

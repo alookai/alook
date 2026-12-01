@@ -227,8 +227,8 @@ export async function listForumThreadsByCreatedAt(
   const activityAt = sql<string>`coalesce(${communityChannel.lastMessageAt}, ${communityChannel.createdAt})`;
   const conditions = [
     eq(communityChannel.parentChannelId, params.parentChannelId),
-    eq(communityChannel.type, "thread"),
-    eq(communityChannel.archived, 0),
+    sql`${communityChannel.type} = 'thread'`,
+    sql`${communityChannel.archived} = 0`,
     isNotNull(communityChannel.parentMessageId),
   ];
   const archiveTagQuery = db
@@ -366,8 +366,8 @@ export async function listParticipatingForumThreads(
         )
         .where(and(
           inArray(communityChannel.parentChannelId, parentIds),
-          eq(communityChannel.type, "thread"),
-          eq(communityChannel.archived, 0),
+          sql`${communityChannel.type} = 'thread'`,
+          sql`${communityChannel.archived} = 0`,
           isNotNull(communityChannel.parentMessageId),
           notExists(archiveTagQuery),
           gt(activityAt, params.activeAfter),
@@ -422,8 +422,8 @@ export async function listParticipatingForumThreads(
         .where(and(
           eq(communityChannel.id, params.retainId!),
           inArray(communityChannel.parentChannelId, parentIds),
-          eq(communityChannel.type, "thread"),
-          eq(communityChannel.archived, 0),
+          sql`${communityChannel.type} = 'thread'`,
+          sql`${communityChannel.archived} = 0`,
           isNotNull(communityChannel.parentMessageId),
         ))
         .limit(1)),
@@ -464,9 +464,14 @@ export async function countUnarchivedForumPosts(db: Database, serverId: string, 
       .where(and(eq(communityMessageTag.messageId, communityChannel.parentMessageId), eq(communityMessageTag.tag, FORUM_ARCHIVE_TAG)));
     const rows = await db.select({ parentId: communityChannel.parentChannelId, total: count() })
       .from(communityChannel)
-      .where(and(eq(communityChannel.serverId, serverId), inArray(communityChannel.parentChannelId, ids),
-        eq(communityChannel.type, "thread"), eq(communityChannel.archived, 0),
-        isNotNull(communityChannel.parentMessageId), notExists(archived)))
+      .where(and(
+        sql`+${communityChannel.serverId} = ${serverId}`,
+        inArray(communityChannel.parentChannelId, ids),
+        sql`${communityChannel.type} = 'thread'`,
+        sql`${communityChannel.archived} = 0`,
+        isNotNull(communityChannel.parentMessageId),
+        notExists(archived),
+      ))
       .groupBy(communityChannel.parentChannelId);
     for (const row of rows) if (row.parentId) counts[row.parentId] = row.total;
   }

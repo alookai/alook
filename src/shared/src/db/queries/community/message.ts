@@ -416,8 +416,8 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
       source: "spoke",
     }),
   ] : [];
-  const mentionStatements = chunk(data.mentions ?? [], maxRowsPerInsert(5)).map((mentions) =>
-    db.insert(communityMention).values(mentions.map((mention) => ({ messageId, ...mention })))
+  const mentionStatements = chunk(data.mentions ?? [], maxRowsPerInsert(6)).map((mentions) =>
+    db.insert(communityMention).values(mentions.map((mention) => ({ messageId, createdAt: now, ...mention })))
   );
   const questionAssigneeIds = data.type === DECISION_CARD_MESSAGE_TYPE
     ? [...new Set((data.questionAssigneeUserIds ?? []).filter((userId) => userId !== data.authorId))]
@@ -1294,7 +1294,7 @@ export async function getMessagesByIdsInChannels(db: Database, ids: string[], ch
           })
           .from(communityMessage)
           .innerJoin(user, eq(communityMessage.authorId, user.id))
-          .where(and(inArray(communityMessage.id, batch), inArray(communityMessage.channelId, channels)))
+          .where(and(inArray(communityMessage.id, batch), inArray(sql`+${communityMessage.channelId}`, channels)))
       ))
     )
   ).flat();

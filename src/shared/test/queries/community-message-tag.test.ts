@@ -72,10 +72,10 @@ describe("replaceMessageTags", () => {
 
   it("batches delete plus every wanted insert in one atomic call", async () => {
     const { db, deleteStatement, inserts } = batchMock();
-    await tagQueries.replaceMessageTags(db, { messageId: "m1", tags: ["bug", "p0"] });
+    await tagQueries.replaceMessageTags(db, { messageId: "m1", channelId: "c1", tags: ["bug", "p0"] });
     expect(inserts.map((statement) => statement.data)).toEqual([
-      { messageId: "m1", tag: "bug" },
-      { messageId: "m1", tag: "p0" },
+      { messageId: "m1", channelId: "c1", tag: "bug" },
+      { messageId: "m1", channelId: "c1", tag: "p0" },
     ]);
     expect(db.batch).toHaveBeenCalledWith([deleteStatement, ...inserts]);
   });
@@ -85,9 +85,9 @@ describe("addMessageTag", () => {
   it("inserts with onConflictDoNothing (idempotent re-add)", async () => {
     const values = vi.fn(() => ({ onConflictDoNothing: vi.fn(() => Promise.resolve()) }));
     const db: any = { insert: vi.fn(() => ({ values })) };
-    await tagQueries.addMessageTag(db, { messageId: "m1", tag: "bug" });
+    await tagQueries.addMessageTag(db, { messageId: "m1", channelId: "c1", tag: "bug" });
     expect(db.insert).toHaveBeenCalledTimes(1);
-    expect(values).toHaveBeenCalledWith({ messageId: "m1", tag: "bug" });
+    expect(values).toHaveBeenCalledWith({ messageId: "m1", channelId: "c1", tag: "bug" });
   });
 });
 

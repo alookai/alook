@@ -105,7 +105,7 @@ export async function reorderCategories(
   const scopedCountMatches = sql`(
     SELECT COUNT(*)
     FROM ${communityCategory}
-    WHERE ${communityCategory.serverId} = ${serverId}
+    WHERE +${communityCategory.serverId} = ${serverId}
       AND ${communityCategory.id} IN (${desiredIds})
   ) = ${submittedCount}`;
 
@@ -121,7 +121,8 @@ export async function reorderCategories(
     })
     .where(
       and(
-        eq(communityCategory.serverId, serverId),
+        // Unary `+` keeps SQLite on PK `id IN (...)` instead of scanning `server_id`.
+        sql`+${communityCategory.serverId} = ${serverId}`,
         inArray(communityCategory.id, desiredIds),
         uniqueCountMatches,
         scopedCountMatches

@@ -7,7 +7,7 @@
  * so a soft-deleted bot's activity is not surfaced (see plan §Data model).
  */
 
-import { and, desc, eq, inArray, isNull, lt, or } from "drizzle-orm";
+import { and, desc, eq, isNull, lt, sql } from "drizzle-orm";
 import { communityBotActivityEvent } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../../index";
@@ -15,6 +15,22 @@ import type { Database } from "../../index";
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 100;
 export const AUDIT_LOG_MAX_ROWS_PER_BOT = 500;
+export const AUDIT_LOG_PRUNE_INTERVAL = 50;
+
+const botAuditPruneCounters = new Map<string, number>();
+
+function shouldPruneBotActivityEvents(botId: string): boolean {
+  const count = botAuditPruneCounters.get(botId) ?? 0;
+  if (botAuditPruneCounters.size > 1000 && !botAuditPruneCounters.has(botId)) {
+    botAuditPruneCounters.clear();
+  }
+  botAuditPruneCounters.set(botId, (count + 1) % AUDIT_LOG_PRUNE_INTERVAL);
+  return count === 0;
+}
+
+export function resetBotAuditPruneCadenceForTests(): void {
+  botAuditPruneCounters.clear();
+}
 
 export type BotActivityEventRow = {
   id: string;
@@ -77,33 +93,37 @@ export type WakeTriggerPayload =
     };
 
 /**
- * Insert + retention prune in a single D1 batch. This is the writer ws-do
- * calls on every inbound `bot_audit_event` frame. Returns the inserted row
+ * Insert (plus any companion atomic statements) in one D1 batch, then run
+ * amortized retention pruning every `AUDIT_LOG_PRUNE_INTERVAL` inserts per bot
+ * (or whenever `options.prune` is explicitly set). Returns the inserted row
  * (or null if the INSERT didn't land — treat as "don't broadcast").
  */
 export async function insertBotActivityEventAndPrune(
   db: Database,
   data: BotActivityEventInput,
   /**
-   * Extra Drizzle statements to run in the SAME atomic batch as the insert +
-   * prune — lets a caller fold a companion write (e.g. the per-day
-   * `handled` activity-rollup bump on a wake_trigger) into this one round-trip
-   * instead of issuing a separate hot-path write. They share the batch's
-   * all-or-nothing fate. Appended AFTER insert+prune so `results[0]` is still
-   * the insert.
+   * Extra Drizzle statements to run in the SAME atomic batch as the insert —
+   * lets a caller fold a companion write (e.g. the per-day `handled`
+   * activity-rollup bump on a wake_trigger) into this one round-trip instead
+   * of issuing a separate hot-path write. They share the batch's all-or-nothing
+   * fate. Appended AFTER insert so `results[0]` is still the insert.
    */
-  extraStatements: unknown[] = []
+  extraStatements: unknown[] = [],
+  options?: { prune?: boolean }
 ): Promise<{ id: string; createdAt: string } | null> {
   const insert = insertBotActivityEventStatement(db, data);
-  const prune = pruneBotActivityEventsStatement(db, data.botId);
-  const results = (await db.batch([insert, prune, ...extraStatements] as any)) as any[];
+  const results = (await db.batch([insert, ...extraStatements] as any)) as any[];
   const insertResult = results?.[0];
   const rows: Array<{ id: string; createdAt: string }> = Array.isArray(insertResult)
     ? insertResult
     : Array.isArray(insertResult?.rows)
     ? insertResult.rows
     : [];
-  return rows[0] ?? null;
+  const inserted = rows[0] ?? null;
+  if (inserted && (options?.prune ?? shouldPruneBotActivityEvents(data.botId))) {
+    await pruneBotActivityEvents(db, data.botId);
+  }
+  return inserted;
 }
 
 export function insertBotActivityEventStatement(
@@ -129,35 +149,44 @@ export function insertBotActivityEventStatement(
 }
 
 /**
- * Delete rows older than the top-500 (by createdAt DESC, id DESC) for a bot.
- * Uses a `NOT IN (subquery)` shape built via Drizzle operators so the returned
- * value is a real Drizzle statement that composes into `db.batch([...])` —
- * `db.run(sql\`...\`)` returns a Promise, which is NOT batchable and would
- * throw `Cannot read properties of undefined (reading 'bind')` when D1's
- * batch adapter tries to call `.bind()` on it.
+ * Delete rows older than the newest `AUDIT_LOG_MAX_ROWS_PER_BOT` (by
+ * `createdAt DESC, id DESC`) for one bot without using `OFFSET`:
+ * 1. Read the newest `maxRows + 1` keys from covering index
+ *    `idx_bot_activity_event_bot_created`.
+ * 2. When overflow exists, delete the tail via a single DESC range seek
+ *    `(created_at, id) <= (cutoff.createdAt, cutoff.id)`.
  */
-export function pruneBotActivityEventsStatement(db: Database, botId: string) {
-  const overflowIds = db
-    .select({ id: communityBotActivityEvent.id })
+export async function pruneBotActivityEvents(db: Database, botId: string): Promise<void> {
+  const probe = await db
+    .select({
+      createdAt: communityBotActivityEvent.createdAt,
+      id: communityBotActivityEvent.id,
+    })
     .from(communityBotActivityEvent)
     .where(eq(communityBotActivityEvent.botId, botId))
     .orderBy(desc(communityBotActivityEvent.createdAt), desc(communityBotActivityEvent.id))
-    .limit(AUDIT_LOG_MAX_ROWS_PER_BOT)
-    .offset(AUDIT_LOG_MAX_ROWS_PER_BOT);
-  return db
+    .limit(AUDIT_LOG_MAX_ROWS_PER_BOT + 1);
+  const cutoff = probe[AUDIT_LOG_MAX_ROWS_PER_BOT];
+  if (!cutoff) return;
+  await db
     .delete(communityBotActivityEvent)
-    .where(inArray(communityBotActivityEvent.id, overflowIds));
+    .where(
+      and(
+        eq(communityBotActivityEvent.botId, botId),
+        sql`(${communityBotActivityEvent.createdAt}, ${communityBotActivityEvent.id}) <= (${cutoff.createdAt}, ${cutoff.id})`
+      )
+    );
 }
 
 /**
  * Owner-scoped event page for one live bot, newest first, with composite
  * cursor pagination on `(createdAt DESC, id DESC)`.
  *
- * Ownership and bot/live state are predicates on the query's starting user
- * row. Event cursor predicates stay inside the LEFT JOIN so an authorized bot
- * with no events (or no events before the cursor) still returns its sentinel
- * and maps to an empty page. No matching sentinel means missing, deleted,
- * human, or non-owned and maps to null.
+ * Uses a bounded subquery `LEFT JOIN` so SQLite streams at most `limit` rows
+ * directly from `idx_bot_activity_event_bot_created` /
+ * `idx_bot_activity_event_bot_kind_created` with zero `TEMP B-TREE`, while
+ * still returning one sentinel row for an authorized bot with no events and
+ * `null` for a missing, deleted, human, or non-owned bot.
  */
 export async function listOwnedBotActivityEvents(
   db: Database,
@@ -171,46 +200,54 @@ export async function listOwnedBotActivityEvents(
   }
 ): Promise<BotActivityEventRow[] | null> {
   const limit = Math.max(1, Math.min(opts.limit ?? DEFAULT_LIMIT, MAX_LIMIT));
-  const eventConds = [eq(communityBotActivityEvent.botId, user.id)];
+  const eventConds = [eq(communityBotActivityEvent.botId, opts.botId)];
   if (opts.kind !== undefined) {
     eventConds.push(eq(communityBotActivityEvent.kind, opts.kind));
   }
   if (opts.beforeCreatedAt !== undefined && opts.beforeId !== undefined) {
     eventConds.push(
-      or(
-        lt(communityBotActivityEvent.createdAt, opts.beforeCreatedAt),
-        and(
-          eq(communityBotActivityEvent.createdAt, opts.beforeCreatedAt),
-          lt(communityBotActivityEvent.id, opts.beforeId)
-        )
-      )!
+      sql`(${communityBotActivityEvent.createdAt}, ${communityBotActivityEvent.id}) < (${opts.beforeCreatedAt}, ${opts.beforeId})`
     );
   } else if (opts.beforeCreatedAt !== undefined) {
     eventConds.push(lt(communityBotActivityEvent.createdAt, opts.beforeCreatedAt));
   }
 
-  const rows = await db
+  const boundedEvents = db
     .select({
-      botId: user.id,
-      eventId: communityBotActivityEvent.id,
+      id: communityBotActivityEvent.id,
+      botId: communityBotActivityEvent.botId,
       sessionId: communityBotActivityEvent.sessionId,
       launchId: communityBotActivityEvent.launchId,
       kind: communityBotActivityEvent.kind,
       payload: communityBotActivityEvent.payload,
       createdAt: communityBotActivityEvent.createdAt,
     })
+    .from(communityBotActivityEvent)
+    .where(and(...eventConds))
+    .orderBy(desc(communityBotActivityEvent.createdAt), desc(communityBotActivityEvent.id))
+    .limit(limit)
+    .as("bounded_bot_events");
+
+  const rows = await db
+    .select({
+      botId: user.id,
+      eventId: boundedEvents.id,
+      sessionId: boundedEvents.sessionId,
+      launchId: boundedEvents.launchId,
+      kind: boundedEvents.kind,
+      payload: boundedEvents.payload,
+      createdAt: boundedEvents.createdAt,
+    })
     .from(user)
-    .leftJoin(communityBotActivityEvent, and(...eventConds))
+    .leftJoin(boundedEvents, eq(boundedEvents.botId, user.id))
     .where(
       and(
         eq(user.id, opts.botId),
-        eq(user.isBot, true),
-        eq(user.ownerUserId, opts.ownerUserId),
+        sql`+${user.isBot} = 1`,
+        sql`+${user.ownerUserId} = ${opts.ownerUserId}`,
         isNull(user.deletedAt)
       )
-    )
-    .orderBy(desc(communityBotActivityEvent.createdAt), desc(communityBotActivityEvent.id))
-    .limit(limit);
+    );
 
   if (rows.length === 0) return null;
 

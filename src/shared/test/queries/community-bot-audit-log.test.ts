@@ -18,6 +18,7 @@ describe("listOwnedBotActivityEvents", () => {
   let db: Database
 
   beforeEach(() => {
+    q.resetBotAuditPruneCadenceForTests()
     sqlite = new Sqlite(":memory:")
     sqlite.exec(`
       CREATE TABLE user (
@@ -120,15 +121,15 @@ describe("listOwnedBotActivityEvents", () => {
     ).all("empty_bot")).toEqual(unrelatedBefore)
   })
 
-  it("returns a newest-first bounded page in exactly one select", async () => {
-    const selectSpy = vi.spyOn(db, "select")
+  it("returns a newest-first bounded page in exactly one SQL statement", async () => {
+    const prepareSpy = vi.spyOn(sqlite, "prepare")
     const rows = await q.listOwnedBotActivityEvents(db, {
       botId: "bot_1",
       ownerUserId: "owner_1",
       limit: 3,
     })
 
-    expect(selectSpy).toHaveBeenCalledTimes(1)
+    expect(prepareSpy).toHaveBeenCalledTimes(1)
     expect(rows?.map((row) => row.id)).toEqual(["bae_d", "bae_c", "bae_b"])
   })
 
@@ -349,19 +350,40 @@ describe("listOwnedBotActivityEvents", () => {
     ).get()).toEqual({ lastRefreshContextAt: null })
   })
 
-  it("prunes overflow rows via an indexed IN subquery instead of a full-table NOT IN scan", () => {
-    const migrated = createMigratedDb()
+  it("prunes overflow rows via a covering-index cutoff probe without OFFSET and batches prune cadence", async () => {
+    const executed: Array<{ sql: string; params: unknown[] }> = []
+    const migrated = createMigratedDb({ logQuery(sql, params) { executed.push({ sql, params }) } })
     try {
-      const stmt = q.pruneBotActivityEventsStatement(migrated.db, "bot_1")
-      const { sql: querySql, params } = stmt.toSQL()
-      expect(querySql.toLowerCase()).not.toContain("not in")
-      expect(querySql.toLowerCase()).toContain("offset")
-      const plan = migrated.sqlite
-        .prepare(`EXPLAIN QUERY PLAN ${querySql}`)
-        .all(...params)
-        .map((row: any) => String(row.detail))
-        .join(" | ")
-      expect(plan).toContain("idx_bot_activity_event_bot_created")
+      migrated.sqlite.exec(`
+        INSERT INTO user (id, name, email, isBot, ownerUserId)
+        VALUES ('owner_1', 'Owner', 'owner@example.com', 0, NULL),
+               ('bot_1', 'Bot', 'bot@example.com', 1, 'owner_1');
+      `)
+      const insertStmt = migrated.sqlite.prepare(`
+        INSERT INTO community_bot_activity_event (id, bot_id, kind, payload, created_at)
+        VALUES (?, 'bot_1', 'tool_call', '{}', ?)
+      `)
+      for (let i = 0; i < 502; i++) {
+        insertStmt.run(`e_${String(i).padStart(4, "0")}`, `2026-09-01T00:00:${String(i % 60).padStart(2, "0")}.${String(i).padStart(3, "0")}Z`)
+      }
+      executed.length = 0
+      await q.pruneBotActivityEvents(migrated.db, "bot_1")
+      expect(executed.length).toBe(2)
+      for (const entry of executed) {
+        expect(entry.sql.toLowerCase()).not.toContain("offset")
+        expect(entry.sql.toLowerCase()).not.toContain("not in")
+        const plan = migrated.sqlite
+          .prepare(`EXPLAIN QUERY PLAN ${entry.sql}`)
+          .all(...entry.params)
+          .map((row: any) => String(row.detail))
+          .join(" | ")
+        expect(plan).toContain("idx_bot_activity_event_bot_created")
+        expect(plan).not.toContain("TEMP B-TREE")
+      }
+      const remaining = migrated.sqlite.prepare(
+        "SELECT count(*) AS count FROM community_bot_activity_event WHERE bot_id = 'bot_1'",
+      ).get() as { count: number }
+      expect(remaining.count).toBe(500)
     } finally {
       migrated.sqlite.close()
     }
