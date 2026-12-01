@@ -3314,9 +3314,36 @@ it.each([
   const other = profileResourceFixture({ id: "other", name: "Current Other", avatar: "/current.png", avatarVersion: currentVersion })
   await publishCommunityResourceBundle(db.queryClient, resourceBundleFixture({ profiles: [other] }), { token: captureCommunityLiveSnapshotToken(db.queryClient) })
   const author = profileResourceFixture({ id: "approval-bot", name: "Bot" })
-  projectCommunityWsEventToDb(db.queryClient, { type: "community:message.create", channelId: "c1", profiles: [author], message: messageResourceFixture({ id: "approval-image", authorId: author.id, authorName: author.name, authorAvatarVersion: 0,
+  projectCommunityWsEventToDb(db.queryClient, { type: "community:message.create", channelId: "c1", profiles: [author, other], message: messageResourceFixture({ id: "approval-image", authorId: author.id, authorName: author.name, authorAvatarVersion: 0,
     approval: { friendshipId: "friendship", status: "pending", waitingOn: "you", otherProfile: { id: other.id, name: "Card label", discriminator: "0042", image, avatarVersion: 2 }, botProfile: { id: author.id, name: author.name, discriminator: author.discriminator, image: null, avatarVersion: 0 } } }) })
   expect(db.collections.profiles.get(other.id)).toMatchObject({ name: "Current Other", avatar: expected, avatarVersion: expectedVersion })
+})
+
+it("seeds an unseen stranger's approval profile on live community:message.create so cards never show Deleted user", async () => {
+  const db = await registry()
+  const author = profileResourceFixture({ id: "approval-bot", name: "Cecilia", discriminator: "7971" })
+  const stranger = profileResourceFixture({ id: "u_bruce", name: "Bruce", discriminator: "3303" })
+  expect(db.collections.profiles.get(stranger.id)).toBeUndefined()
+  projectCommunityWsEventToDb(db.queryClient, {
+    type: "community:message.create",
+    channelId: "dm_1",
+    profiles: [author, stranger],
+    message: messageResourceFixture({
+      id: "approval-stranger",
+      channelId: "dm_1",
+      authorId: author.id,
+      authorName: author.name,
+      authorAvatarVersion: 0,
+      approval: {
+        friendshipId: "fr_stranger",
+        status: "pending",
+        waitingOn: "you",
+        otherProfile: { id: stranger.id, name: stranger.name, discriminator: stranger.discriminator, image: null, avatarVersion: 0 },
+        botProfile: { id: author.id, name: author.name, discriminator: author.discriminator, image: null, avatarVersion: 0 },
+      },
+    }),
+  })
+  expect(db.collections.profiles.get(stranger.id)).toMatchObject({ id: stranger.id, name: "Bruce", discriminator: "3303" })
 })
 
 describe("decision card responder preservation in community-db sync", () => {
