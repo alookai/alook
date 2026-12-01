@@ -9,7 +9,7 @@ buildscript {
     dependencies {
         classpath("com.android.tools.build:gradle:${alookToolchain.getProperty("alook.agp")}")
         classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:${alookToolchain.getProperty("alook.kotlin")}")
-        classpath("com.google.gms:google-services:4.5.0")
+        classpath("com.google.gms:google-services:4.6.0")
     }
 }
 
