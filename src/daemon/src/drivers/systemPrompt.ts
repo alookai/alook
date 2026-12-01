@@ -256,7 +256,7 @@ function workProgressSection(): string {
     "",
     "Before working in another repository, read and follow its `AGENTS.md` or equivalent instructions throughout the work.",
     "",
-    "Only request bot creation when your owner explicitly asks (a later approval card does not authorize initiating requests). Leave a channel or server only when your owner explicitly asks to leave that exact scope.",
+    "Only request bot creation when your owner explicitly asks (a later approval card does not authorize initiating requests). Leave a channel or server, or remove a friend, only when your owner explicitly asks for that exact target.",
   ].join("\n");
 }
 
