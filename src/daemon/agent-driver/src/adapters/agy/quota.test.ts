@@ -172,6 +172,32 @@ describe("AGY native /usage quota", () => {
     expect(spawn).not.toHaveBeenCalled();
   });
 
+  it("drops a stale concurrent read instead of overwriting a newer sourceEpoch", async () => {
+    const root = mkdtempSync(join(tmpdir(), "alook-agy-quota-race-"));
+    roots.push(root);
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const firstPromise = readAgyQuota({
+      home: root,
+      env: {},
+      readCredentialsFile: async () => {
+        await firstGate;
+        return JSON.stringify({ gateway: { enabled: true } });
+      },
+      spawn: vi.fn() as never,
+    });
+    const second = await readAgyQuota({
+      home: root,
+      env: {},
+      readCredentialsFile: async () => JSON.stringify({ gateway: { enabled: true } }),
+      spawn: vi.fn() as never,
+    });
+    releaseFirst();
+    const first = await firstPromise;
+    expect(second).toMatchObject({ status: "error", code: "unavailable", retryable: false });
+    expect(first).toBeNull();
+  });
+
   it.skipIf(process.platform === "win32")("invokes --print /usage --output-format json once, strips API-key env vars, preserves proxy, keeps stable epoch across steady/transient reads, and rotates epoch on unauthorized or gateway transitions", async () => {
     const root = mkdtempSync(join(tmpdir(), "alook-agy-quota-"));
     roots.push(root);
@@ -231,6 +257,9 @@ console.log(${JSON.stringify(JSON.stringify(liveShapeUsage))});
     expect(unauth).toMatchObject({ status: "error", code: "unauthorized", retryable: false });
     expect(unauth?.sourceEpoch).not.toBe(first?.sourceEpoch);
 
+    const unauthAgain = await readAgyQuota({ command, home: root, env });
+    expect(unauthAgain).toEqual(unauth);
+
     writeFileSync(modeFile, "ok");
     const relogged = await readAgyQuota({ command, home: root, env });
     expect(relogged).toMatchObject({ status: "available" });
@@ -246,8 +275,11 @@ console.log(${JSON.stringify(JSON.stringify(liveShapeUsage))});
     expect(gateway).toMatchObject({ status: "error", code: "unavailable", retryable: false });
     expect(gateway?.sourceEpoch).not.toBe(relogged?.sourceEpoch);
 
+    const gatewayAgain = await readAgyQuota({ command, home: root, env });
+    expect(gatewayAgain).toEqual(gateway);
+
     const recorded = readFileSync(calls, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    expect(recorded).toHaveLength(5);
+    expect(recorded).toHaveLength(6);
     for (const call of recorded) {
       expect(call).toEqual({
         argv: ["--print", "/usage", "--output-format", "json"],
@@ -315,6 +347,13 @@ console.log(${JSON.stringify(JSON.stringify(liveShapeUsage))});
       exitCode: 1,
       stdout: JSON.stringify({ status: "ERROR", error: "Not authenticated. Sign in required." }),
       stderr: "",
+      expected: { status: "error", code: "unauthorized", retryable: false },
+    },
+    {
+      name: "auth failure in stdout alongside harmless stderr warning on exit 1",
+      exitCode: 1,
+      stdout: "Sign in required before running /usage.",
+      stderr: "warning: deprecated config key ignored",
       expected: { status: "error", code: "unauthorized", retryable: false },
     },
     {

@@ -20,6 +20,9 @@ import { agySpawnSpec } from "./probe.js";
 
 const API_KEY_ENV_PATTERN = /^(?:GEMINI_API_KEY|GOOGLE_GEMINI_BASE_URL)$/i;
 const MAX_QUOTA_LIMITS = 8;
+const PLACEHOLDER_EPOCH = "A".repeat(22);
+
+let agyReadSeq = 0;
 
 type KnownAgyBucketMeta = {
   readonly order: number;
@@ -220,33 +223,50 @@ function buildAgyQuotaEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return next;
 }
 
-function finishAgyObservation(
+function finalizeAgyObservation(
+  seq: number,
   geminiRoot: string,
-  officialSource: ReturnType<typeof quotaSource>,
+  state: "official" | "unauthorized" | "gateway",
+  build: (epoch: string) => ProviderQuotaObservation,
+): ProviderQuotaObservation | null {
+  if (seq !== agyReadSeq) return null;
+  const source = quotaSource("agy", `${geminiRoot}\0${state}`);
+  return source.finish(build(source.epoch));
+}
+
+function finalizeClassifiedObservation(
+  seq: number,
+  geminiRoot: string,
   observation: ProviderQuotaObservation,
 ): ProviderQuotaObservation | null {
-  if (observation.status === "error" && observation.code === "unauthorized") {
-    const unauthorizedSource = quotaSource("agy", `${geminiRoot}\0unauthorized`);
-    return unauthorizedSource.finish({ ...observation, sourceEpoch: unauthorizedSource.epoch });
-  }
-  return officialSource.finish(observation);
+  const state = observation.status === "error" && observation.code === "unauthorized"
+    ? "unauthorized"
+    : "official";
+  return finalizeAgyObservation(seq, geminiRoot, state, (epoch) => ({
+    ...observation,
+    sourceEpoch: epoch,
+  }));
 }
 
 export async function readAgyQuota(
   options: QuotaReadOptions & DiscoveryProcessDependencies = {},
 ): Promise<ProviderQuotaObservation | null> {
+  const seq = ++agyReadSeq;
   const env = options.env ?? process.env;
   const home = options.home ?? homedir();
   const cwd = options.cwd ?? process.cwd();
   const geminiRoot = agyGeminiRoot(env, home, cwd);
 
   if (await isAgyGatewayEnabled(geminiRoot, options)) {
-    const gatewaySource = quotaSource("agy", `${geminiRoot}\0gateway`);
-    return gatewaySource.finish(gatewaySource.error("unavailable", false));
+    return finalizeAgyObservation(seq, geminiRoot, "gateway", (epoch) => ({
+      status: "error",
+      sourceEpoch: epoch,
+      code: "unavailable",
+      retryable: false,
+    }));
   }
 
   const spec = agySpawnSpec(options.command, { homeDir: home }, options.platform);
-  const officialSource = quotaSource("agy", `${geminiRoot}\0official`);
 
   try {
     const child = (options.spawn ?? spawnAgentProcess)(
@@ -283,25 +303,36 @@ export async function readAgyQuota(
     if (parsed.ok) {
       const record = asRecord(parsed.value);
       if (result.exitCode === 0) {
-        return finishAgyObservation(geminiRoot, officialSource, parseAgyQuota(parsed.value, officialSource.epoch));
+        return finalizeClassifiedObservation(seq, geminiRoot, parseAgyQuota(parsed.value, PLACEHOLDER_EPOCH));
       }
       if (record?.status === "ERROR" && typeof record.error === "string" && record.error.trim()) {
-        return finishAgyObservation(geminiRoot, officialSource, parseAgyQuota(parsed.value, officialSource.epoch));
+        return finalizeClassifiedObservation(seq, geminiRoot, parseAgyQuota(parsed.value, PLACEHOLDER_EPOCH));
       }
     }
     if (result.exitCode === 0) {
-      return officialSource.finish(officialSource.error("invalid_response", true));
+      return finalizeAgyObservation(seq, geminiRoot, "official", (epoch) => ({
+        status: "error",
+        sourceEpoch: epoch,
+        code: "invalid_response",
+        retryable: true,
+      }));
     }
-    const classified = classifyAgyQuotaError(result.stderr || result.stdout, officialSource.epoch, false);
-    return finishAgyObservation(
+    const classified = classifyAgyQuotaError(result.stderr, PLACEHOLDER_EPOCH, false)
+      ?? classifyAgyQuotaError(result.stdout, PLACEHOLDER_EPOCH, false);
+    return finalizeClassifiedObservation(
+      seq,
       geminiRoot,
-      officialSource,
-      classified ?? officialSource.error("unavailable", true),
+      classified ?? { status: "error", sourceEpoch: PLACEHOLDER_EPOCH, code: "unavailable", retryable: true },
     );
   } catch (error) {
-    if (error instanceof DiscoveryProcessError && error.code === "output_limit") {
-      return officialSource.finish(officialSource.error("invalid_response", true));
-    }
-    return officialSource.finish(officialSource.error("unavailable", true));
+    const code = error instanceof DiscoveryProcessError && error.code === "output_limit"
+      ? "invalid_response"
+      : "unavailable";
+    return finalizeAgyObservation(seq, geminiRoot, "official", (epoch) => ({
+      status: "error",
+      sourceEpoch: epoch,
+      code,
+      retryable: true,
+    }));
   }
 }
