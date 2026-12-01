@@ -17,10 +17,10 @@ it("reveals the home-logo faces over the combined hero brand and restores them o
     removeEventListener: vi.fn(),
   }));
   render(<HeroSection isLoggedIn={false} showCommunityLinks={false} />);
-  const brand = screen.getByRole("link", { name: "Alook home" });
-  const logo = screen.getByRole("img", { name: "Alook" });
+  const brand = screen.getByRole("link", { name: "AmeyaTeams home" });
+  const logo = screen.getByRole("img", { name: "AmeyaTeams" });
   expect(logo.parentElement).toBe(brand);
-  expect(brand.textContent).toBe("Alook");
+  expect(brand.textContent).toBe("AmeyaTeams");
   fireEvent.pointerEnter(brand);
   expect(logo.getAttribute("data-state")).toBe("reveal");
   fireEvent.pointerLeave(brand);

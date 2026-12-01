@@ -139,7 +139,7 @@ export function classifyPageViewerError(error: unknown): {
     return {
       kind: "unauthenticated",
       title: "Sign in required",
-      description: "Sign in to your Alook account to open this page.",
+      description: "Sign in to your AmeyaTeams account to open this page.",
       retryable: false,
     }
   }

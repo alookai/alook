@@ -32,7 +32,7 @@ describe("ToasterProvider", () => {
     mocks.isMobile = false
   })
 
-  it("configures Sonner without stock richColors and supplies Alook status icons", () => {
+  it("configures Sonner without stock richColors and supplies AmeyaTeams status icons", () => {
     render(React.createElement(ToasterProvider))
 
     expect(mocks.toasterProps).toHaveBeenCalledTimes(1)

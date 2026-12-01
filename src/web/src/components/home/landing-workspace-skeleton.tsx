@@ -2,7 +2,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import styles from "./landing-interactive-shell.module.css"
 
 export function LandingWorkspaceSkeleton() {
-  return <div className={styles.workspaceSkeleton} role="status" aria-label="Loading Alook workspace">
+  return <div className={styles.workspaceSkeleton} role="status" aria-label="Loading AmeyaTeams workspace">
     <div className={styles.skeletonLayout} aria-hidden="true">
       <div className={styles.skeletonRail}>
         {[0, 1, 2].map((i) => <Skeleton key={i} className="size-9 rounded-xl" />)}

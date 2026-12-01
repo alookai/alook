@@ -26,7 +26,7 @@ export function TypewriterWorkspaceArt({ onSettled }: { onSettled?: () => void }
       className="block h-auto w-full select-none"
       viewBox="7 9.2 386 213"
       role="img"
-      aria-label="Alook workspace with two people and two bots chatting in the same channel"
+      aria-label="AmeyaTeams workspace with two people and two bots chatting in the same channel"
       focusable="false"
     >
       <defs>

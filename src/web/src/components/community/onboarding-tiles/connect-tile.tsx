@@ -41,10 +41,10 @@ export function ConnectTile({ idPrefix = "ot-connect" }: { idPrefix?: string }) 
         tl.to({}, { duration: 0.25 })
       }
       const tl = gsap.timeline({ repeat: -1, defaults: { ease: OT_EASE } })
-      leg(tl, PC, AL, ".ot-alook") // computer → Alook
-      leg(tl, AL, PH, ".ot-phone") // Alook → phone
-      leg(tl, PH, AL, ".ot-alook") // phone → Alook (back through hub)
-      leg(tl, AL, PC, ".ot-machine") // Alook → computer
+      leg(tl, PC, AL, ".ot-alook") // computer → AmeyaTeams
+      leg(tl, AL, PH, ".ot-phone") // AmeyaTeams → phone
+      leg(tl, PH, AL, ".ot-alook") // phone → AmeyaTeams (back through hub)
+      leg(tl, AL, PC, ".ot-machine") // AmeyaTeams → computer
       tl.to({}, { duration: 0.3 })
     },
     { scope: ref }
@@ -57,7 +57,7 @@ export function ConnectTile({ idPrefix = "ot-connect" }: { idPrefix?: string }) 
           so the dot rides right on the line; equal length, gap at both ends. */}
       <line className="ot-art" x1="83.7" y1="56.3" x2="70.1" y2="76.8" opacity="0.28" />
       <line className="ot-art" x1="116.3" y1="56.3" x2="129.9" y2="76.8" opacity="0.28" />
-      <image className="ot-alook ot-center" href="/alook.svg" x="83" y="15" width="34" height="34" />
+      <image className="ot-alook ot-center" href="/logo-icon.svg" x="83" y="15" width="34" height="34" />
       {/* your computer (bottom-left) */}
       <g className="ot-machine ot-center">
         <svg x="40" y="79" width="34" height="34" viewBox="0 0 24 24">

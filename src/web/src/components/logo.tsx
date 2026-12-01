@@ -36,8 +36,8 @@ export function Logo({
       )}
     >
       <Image
-        src="/alook.svg"
-        alt="Alook"
+        src="/logo-icon.svg"
+        alt="AmeyaTeams"
         width={icon}
         height={icon}
       />
@@ -46,7 +46,7 @@ export function Logo({
           className={cn(text, "font-black tracking-tight")}
           style={{ fontFamily: "var(--font-brand)" }}
         >
-          Alook
+          AmeyaTeams
         </span>
       )}
     </button>

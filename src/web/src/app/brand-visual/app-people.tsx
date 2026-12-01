@@ -109,10 +109,10 @@ const markMsg = (id: string, author: string, content: string, minutesAgo: number
   id, type: "chat", authorId: author, authorName: profile(author).name, authorAvatar: profile(author).avatar ?? "", content, createdAt: iso(minutesAgo),
 }) as Marked["m"]
 const MARKS: Marked[] = [
-  { id: "mk-1", server: "Alook", serverId: "demo-studio", channel: "design-review", channelId: "demo-design-review", m: markMsg("mm-1", "demo-gus", "Can you put the real people UI on the board?", 60) },
+  { id: "mk-1", server: "AmeyaTeams", serverId: "demo-studio", channel: "design-review", channelId: "demo-design-review", m: markMsg("mm-1", "demo-gus", "Can you put the real people UI on the board?", 60) },
   { id: "mk-2", server: "", serverId: null, channel: "Gus", channelId: "demo-dm-gus", m: markMsg("mm-2", "demo-gus", "Also check the invite card in dark mode.", 30) },
-  { id: "mk-3", server: "Alook", serverId: "demo-studio", channel: "web-bugs", channelId: "demo-web-bugs", m: markMsg("mm-3", "demo-shelly", "Profile sheet covers the composer on small phones.", 12) },
-  { id: "mk-4", server: "Alook", serverId: "demo-studio", channel: "release-room", channelId: "demo-release-room", m: markMsg("mm-4", "demo-cecilia", "Release notes draft is ready.", 5) },
+  { id: "mk-3", server: "AmeyaTeams", serverId: "demo-studio", channel: "web-bugs", channelId: "demo-web-bugs", m: markMsg("mm-3", "demo-shelly", "Profile sheet covers the composer on small phones.", 12) },
+  { id: "mk-4", server: "AmeyaTeams", serverId: "demo-studio", channel: "release-room", channelId: "demo-release-room", m: markMsg("mm-4", "demo-cecilia", "Release notes draft is ready.", 5) },
 ]
 const DMS = DEMO_DMS.map((d, i) => ({ ...d, preview: ["On it", "Pushed the fix", "Two edge cases left", "", "", "See you Sunday", "Lunch?", ""][i] ?? "", unread: i === 1 || i === 5 }))
 
@@ -278,7 +278,7 @@ function PickerSpecimens() {
         </div>
       </Pad></Specimen>
       {open === "server" ? (
-        <AddMembersDialog scopeId="brand-server" title="Add members to Alook" subtitle="Pick friends to add to this server." candidates={candidates} queryState={ready} onAdd={onAdd} onClose={() => setOpen(null)} />
+        <AddMembersDialog scopeId="brand-server" title="Add members to AmeyaTeams" subtitle="Pick friends to add to this server." candidates={candidates} queryState={ready} onAdd={onAdd} onClose={() => setOpen(null)} />
       ) : open === "channel" ? (
         <AddMembersDialog scopeId="brand-channel" title="Add members to /design-review" subtitle="Added members can see and post in this channel." candidates={candidates} queryState={ready} onAdd={onAdd} onClose={() => setOpen(null)} />
       ) : open === "empty" ? (

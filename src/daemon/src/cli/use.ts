@@ -71,7 +71,7 @@ export function registerUseCommands(program: Command, output: (value: { success:
     .exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
   const request = async (path: string, body?: unknown, timeoutMs = 30_000) => {
     const options = use.opts<{ accessCodeFile?: string; serverUrl?: string }>()
-    const origin = serverOrigin(options.serverUrl || process.env.ALOOK_SERVER_URL || "https://alook.ai")
+    const origin = serverOrigin(options.serverUrl || process.env.ALOOK_SERVER_URL || "https://teams.ameyacloud.workers.dev")
     const secret = await readAccessCode(options.accessCodeFile)
     let response: Response
     try {

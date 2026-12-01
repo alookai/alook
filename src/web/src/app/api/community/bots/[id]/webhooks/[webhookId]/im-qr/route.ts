@@ -45,7 +45,7 @@ export const POST = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => 
     }
     if (started.code === "unsupported") {
       return writeJSON(
-        { error: "Update your Alook daemon to link WeChat", code: "daemon_upgrade_required" },
+        { error: "Update your AmeyaTeams daemon to link WeChat", code: "daemon_upgrade_required" },
         409,
       )
     }

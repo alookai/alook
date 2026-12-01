@@ -3,8 +3,8 @@ import { TERMS_OF_SERVICE } from "@/lib/terms"
 import { TermsContent } from "@/components/terms/terms-content"
 
 export const metadata = buildPublicPageMetadata({
-  title: `${TERMS_OF_SERVICE.title} — Alook`,
-  description: "Read Alook’s Terms of Service, including your account responsibilities, content rights and acceptable use.",
+  title: `${TERMS_OF_SERVICE.title} — AmeyaTeams`,
+  description: "Read AmeyaTeams’s Terms of Service, including your account responsibilities, content rights and acceptable use.",
   path: "/terms",
 })
 

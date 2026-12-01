@@ -163,7 +163,7 @@ describe("InviteDialog presence", () => {
       open: true,
       onOpenChange: () => {},
       serverId: "server_1",
-      serverName: "Alook",
+      serverName: "AmeyaTeams",
     })))
     client.clear()
     return html

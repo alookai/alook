@@ -129,7 +129,7 @@ export function DaemonUpdateNotice({
           data: {
             closeLabel: "Hide until the next Web update",
             bareIcon: true,
-            icon: <Image src="/alook.svg" alt="" width={32} height={32} className="size-8" />,
+            icon: <Image src="/logo-icon.svg" alt="" width={32} height={32} className="size-8" />,
             testId: tid.daemonUpdateNotice,
           },
           actionProps: {

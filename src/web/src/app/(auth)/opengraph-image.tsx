@@ -4,7 +4,7 @@ import {
   renderOgImage,
 } from "@/app/_og/render-og-image";
 
-export const alt = "Sign In — Alook";
+export const alt = "Sign In — AmeyaTeams";
 export const size = OG_IMAGE_SIZE;
 export const contentType = OG_IMAGE_CONTENT_TYPE;
 

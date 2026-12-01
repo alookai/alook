@@ -182,13 +182,13 @@ function build(
 describe("toChannelRefCommandProps", () => {
   it("builds the same complete candidate for server-scoped and directory call sites", () => {
     expect(toChannelRefCandidate(
-      { id: "srv_1", name: "Alook", discriminator: "5620" },
+      { id: "srv_1", name: "AmeyaTeams", discriminator: "5620" },
       { id: "chn_1", name: "general" },
     )).toEqual({
       id: "chn_1",
       name: "general",
       serverId: "srv_1",
-      serverName: "Alook",
+      serverName: "AmeyaTeams",
       serverDiscriminator: "5620",
     })
   })

@@ -16,7 +16,7 @@ it("scopes the bot selector and its change action to the PII Filters tab", async
   const onSelect = vi.fn()
   const view = render(<BotPiiPanel bots={[{ id: "a", name: "First" }, { id: "b", name: "Second" }]} selectedId="a" onSelect={onSelect}><p>Pipeline content</p></BotPiiPanel>)
   const panel = screen.getByRole("tabpanel", { name: "PII Filters" })
-  expect(within(panel).getByText("Filter sensitive information from messages your bot sends to Alook. Messages people send to your bot are not filtered. All filtering runs on your computer.")).toBeVisible()
+  expect(within(panel).getByText("Filter sensitive information from messages your bot sends to AmeyaTeams. Messages people send to your bot are not filtered. All filtering runs on your computer.")).toBeVisible()
   const selector = within(panel).getByTestId("pii-bot-select")
   expect(view.container.querySelector("header")).not.toContainElement(selector)
   expect(within(panel).getByText("Pipeline content")).toBeVisible()

@@ -21,7 +21,7 @@ function Title({ value }: { value: LandingValue }) {
 
 export function LandingValueSections({ isLoggedIn }: { isLoggedIn: boolean }) {
   return (
-    <section id="value" className={styles.section} aria-label="Why Alook" data-testid="landing-value">
+    <section id="value" className={styles.section} aria-label="Why AmeyaTeams" data-testid="landing-value">
       {LANDING_VALUES.map((value, index) => (
         <article key={value.id} className={styles.row} data-testid={`landing-value-${value.id}`} data-landing-scroll-anchor data-landing-scroll-unit>
           <div className={styles.copy}>

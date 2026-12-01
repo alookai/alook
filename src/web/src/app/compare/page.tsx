@@ -1,12 +1,7 @@
-import { CompareHubView } from "@/components/compare/compare-hub-view"
-import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata"
+import { redirect } from "next/navigation"
 
-export const metadata = buildPublicPageMetadata({
-  title: "Alook vs. Other AI Agents — Honest Comparisons",
-  description: "Compare Alook with MyClaw, OpenClaw, Grok Bot, Slack AI Agents, Buzz, and Paperclip across local execution, billing, privacy, and team rooms.",
-  path: "/compare",
-})
+export const dynamic = "force-dynamic"
 
-export default function ComparePage() {
-  return <CompareHubView />
+export default function Page(): never {
+  redirect("/sign-in")
 }

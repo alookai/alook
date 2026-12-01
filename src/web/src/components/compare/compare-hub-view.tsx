@@ -19,24 +19,24 @@ const HUB_SCHEMA = {
   "@graph": [
     {
       "@type": "CollectionPage",
-      name: "Alook vs. Other AI Agent Platforms",
-      url: "https://alook.ai/compare",
-      description: "Compare Alook with MyClaw, OpenClaw, Grok Bot, Slack AI Agents, Buzz, and Paperclip across runtime location, billing, privacy, and team collaboration.",
+      name: "AmeyaTeams vs. Other AI Agent Platforms",
+      url: "https://teams.ameyacloud.workers.dev/compare",
+      description: "Compare AmeyaTeams with MyClaw, OpenClaw, Grok Bot, Slack AI Agents, Buzz, and Paperclip across runtime location, billing, privacy, and team collaboration.",
     },
     {
       "@type": "ItemList",
       itemListElement: COMPARE_PAGES.map((item, index) => ({
         "@type": "ListItem",
         position: index + 1,
-        name: `Alook vs ${item.competitorName}`,
-        url: `https://alook.ai/compare/${item.slug}`,
+        name: `AmeyaTeams vs ${item.competitorName}`,
+        url: `https://teams.ameyacloud.workers.dev/compare/${item.slug}`,
       })),
     },
     {
       "@type": "BreadcrumbList",
       itemListElement: [
-        { "@type": "ListItem", position: 1, name: "Home", item: "https://alook.ai/" },
-        { "@type": "ListItem", position: 2, name: "Compare", item: "https://alook.ai/compare" },
+        { "@type": "ListItem", position: 1, name: "Home", item: "https://teams.ameyacloud.workers.dev/" },
+        { "@type": "ListItem", position: 2, name: "Compare", item: "https://teams.ameyacloud.workers.dev/compare" },
       ],
     },
   ],
@@ -57,7 +57,7 @@ export function CompareHubView() {
         <section className={`${styles.container} ${styles.hubHero}`} aria-labelledby="compare-hub-heading">
           <p className={styles.eyebrow}>Compare · Honest fit guide</p>
           <h1 id="compare-hub-heading">
-            Alook vs. other <HandAccent>AI agents</HandAccent>
+            AmeyaTeams vs. other <HandAccent>AI agents</HandAccent>
           </h1>
           <p>
             See how local agents in shared rooms compare with cloud-hosted VMs, single-owner assistants, and chat-app plugins — including when the other tool fits you better.
@@ -89,7 +89,7 @@ export function CompareHubView() {
           </div>
         </section>
 
-        <section className={`${styles.container} ${styles.closingWrap}`} aria-label="Get started with Alook">
+        <section className={`${styles.container} ${styles.closingWrap}`} aria-label="Get started with AmeyaTeams">
           <Card surface="sticker" className={styles.closingCard}>
             <div className={styles.closingInner}>
               <div className={styles.closingCopy}>
@@ -120,7 +120,7 @@ export function CompareHubView() {
                 </div>
               </div>
               <div className={styles.closingArt} aria-hidden="true">
-                <Mac label="Alook" labelFont="var(--font-brand)" className="w-28 -rotate-3" />
+                <Mac label="AmeyaTeams" labelFont="var(--font-brand)" className="w-28 -rotate-3" />
                 <CdPlayer className="-ml-8 mb-1 w-16 rotate-8" />
               </div>
             </div>

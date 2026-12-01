@@ -8,7 +8,7 @@ it("copies the visible setup prompt for any agent without requiring a bot", asyn
   render(<AutomationSetupPrompt />)
   const prompt = screen.getByRole("textbox", { name: "Automation setup prompt" })
   expect(prompt).toHaveAttribute("aria-readonly", "true")
-  expect(prompt.textContent).toContain("https://alook.ai/agent.md")
+  expect(prompt.textContent).toContain("https://teams.ameyacloud.workers.dev/agent.md")
   expect(prompt.textContent).toContain("permissions and limits")
   expect(screen.getByText(/paste it into any agent/)).toBeInTheDocument()
   await user.click(screen.getByRole("button", { name: "Copy prompt" }))

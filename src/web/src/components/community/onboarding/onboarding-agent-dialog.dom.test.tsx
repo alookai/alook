@@ -52,7 +52,7 @@ describe("Agent Setup", () => {
     fireEvent.click(screen.getByRole("button", { name: "Copy prompt" }))
     await waitFor(() => expect(mocks.copy).toHaveBeenCalledOnce())
     expect(mocks.copy.mock.calls[0][0]).toBe([
-      `Follow ${location.origin}/onboard.md to set up my Alook team.`,
+      `Follow ${location.origin}/onboard.md to set up my AmeyaTeams team.`,
       "Daemon: pair fixture-pair",
       "Access code (1h): fixture-code",
     ].join("\n"))
@@ -72,7 +72,7 @@ describe("Agent Setup", () => {
     fireEvent.click(screen.getByRole("button", { name: "Copy prompt" }))
     await waitFor(() => expect(input.onConnected).toHaveBeenCalledOnce())
     expect(mocks.copy).toHaveBeenCalledWith([
-      `Follow ${location.origin}/onboard.md to set up my Alook team.`,
+      `Follow ${location.origin}/onboard.md to set up my AmeyaTeams team.`,
       "Machine: machine-1",
       "Access code (1h): fixture-code",
     ].join("\n"))
@@ -173,7 +173,7 @@ describe("Agent Setup", () => {
 
     const promptEl = screen.getByTestId("onboarding-agent-prompt")
     const expectedPrompt = [
-      `Follow ${location.origin}/onboard.md to set up my Alook team.`,
+      `Follow ${location.origin}/onboard.md to set up my AmeyaTeams team.`,
       "Daemon: pair fixture-pair",
       "Access code (1h): fixture-code",
     ].join("\n")

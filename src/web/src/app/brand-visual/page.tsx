@@ -1,11 +1,7 @@
-import type { Metadata } from "next"
-import { BrandVisual } from "./brand-visual"
+import { redirect } from "next/navigation"
 
-export const metadata: Metadata = {
-  title: "Brand visual — Alook",
-  robots: { index: false, follow: false },
-}
+export const dynamic = "force-dynamic"
 
-export default function BrandVisualPage() {
-  return <BrandVisual />
+export default function Page(): never {
+  redirect("/sign-in")
 }

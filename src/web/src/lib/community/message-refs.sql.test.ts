@@ -27,7 +27,7 @@ function setupRefFixture() {
 
   store.sqlite.prepare(
     "INSERT INTO community_server (id,name,discriminator,description,owner_id,created_at) VALUES (?,?,?,?,?,?)",
-  ).run("srv_alook", "Alook", "5620", "Main server", "owner", stamp)
+  ).run("srv_alook", "AmeyaTeams", "5620", "Main server", "owner", stamp)
   store.sqlite.prepare(
     "INSERT INTO community_server (id,name,discriminator,description,owner_id,created_at) VALUES (?,?,?,?,?,?)",
   ).run("srv_secret", "Secret", "9999", "Unjoined server", "owner", stamp)
@@ -187,7 +187,7 @@ describe("message read opt-in includeRefs=1 batch resolution", () => {
     const store = setupRefFixture()
     const archived = await resolveChannelRefTarget(store.db, "viewer", "/Alook#5620/fix/#259#18")
     expect(archived).toMatchObject({
-      target: { server: { id: "srv_alook", name: "Alook" }, channel: { id: "post_259", name: "Archived fix", parentChannelId: "ch_fix" } },
+      target: { server: { id: "srv_alook", name: "AmeyaTeams" }, channel: { id: "post_259", name: "Archived fix", parentChannelId: "ch_fix" } },
     })
     expect("resources" in archived && archived.resources?.servers.map((s) => s.id)).toEqual(["srv_alook"])
     expect("resources" in archived && archived.resources?.channels.map((c) => c.id)).toEqual(["ch_fix", "post_259"])

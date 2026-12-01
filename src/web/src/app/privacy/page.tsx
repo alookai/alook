@@ -5,8 +5,8 @@ import {
 } from "@/components/privacy/privacy-policy-content"
 
 export const metadata = buildPublicPageMetadata({
-  title: `${PRIVACY_POLICY.title} — Alook`,
-  description: "Read how Alook collects, uses, stores, and protects personal information, including account data, cookies, analytics choices, and your privacy rights.",
+  title: `${PRIVACY_POLICY.title} — AmeyaTeams`,
+  description: "Read how AmeyaTeams collects, uses, stores, and protects personal information, including account data, cookies, analytics choices, and your privacy rights.",
   path: "/privacy",
 })
 

@@ -12,7 +12,7 @@ const manifest = {
 	version: 1 as const,
 	posts: [{
 		slug: "why-we-built-alook",
-		title: "Why We Built Alook",
+		title: "Why We Built AmeyaTeams",
 		date: "2026-05-15",
 		author: "Gus",
 		excerpt: "The origin story.",

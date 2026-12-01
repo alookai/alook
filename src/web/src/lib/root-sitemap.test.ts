@@ -12,7 +12,7 @@ const manifest: BlogDiscoveryManifestV1 = { version: 1, posts: [
     title: "Revised",
     date: "2026-06-08",
     dateModified: "2026-07-23",
-    author: "Alook Team",
+    author: "AmeyaTeams Team",
     excerpt: "Revised excerpt.",
   },
   {
@@ -37,26 +37,26 @@ describe("sitemap", () => {
     const entries = buildRootSitemap(manifest);
     const urls = entries.map((entry) => entry.url);
 
-    expect(urls).toContain("https://alook.ai");
-    expect(urls).toContain("https://alook.ai/templates");
-    expect(urls).toContain("https://alook.ai/pricing");
-    expect(urls).toContain("https://alook.ai/download");
-    expect(urls).toContain("https://alook.ai/compare");
-    expect(urls.filter(url => url.startsWith("https://alook.ai/compare/"))).toEqual(COMPARE_PAGES.map(page => `https://alook.ai/compare/${page.slug}`));
-    expect(urls).toContain("https://alook.ai/agents");
-    expect(urls.filter(url => url.startsWith("https://alook.ai/agents/"))).toEqual(AGENT_RUNTIME_PAGES.map(agent => `https://alook.ai/agents/${agent.slug}`));
-    expect(urls).not.toContain("https://alook.ai/pricing-concept");
-    expect(urls).toContain("https://alook.ai/blog");
-    expect(urls).not.toContain("https://alook.ai/guides");
-    expect(urls).toContain("https://alook.ai/tutorials");
-    expect(urls.filter(url => url.startsWith("https://alook.ai/tutorials/"))).toEqual(stepGuides.map(guide => `https://alook.ai/tutorials/${guide.slug}`));
-    expect(urls).toContain("https://alook.ai/usecases");
-    expect(urls.filter(url => url.startsWith("https://alook.ai/usecases/"))).toEqual(useCases.map(useCase => `https://alook.ai/usecases/${useCase.slug}`));
-    expect(urls).toContain("https://alook.ai/privacy");
-    expect(urls).toContain("https://alook.ai/terms");
-    expect(urls).toContain("https://alook.ai/blog/revised");
-    expect(urls).not.toContain("https://alook.ai/sign-in");
-    expect(urls).not.toContain("https://alook.ai/llms.txt");
+    expect(urls).toContain("https://teams.ameyacloud.workers.dev");
+    expect(urls).toContain("https://teams.ameyacloud.workers.dev/templates");
+    expect(urls).toContain("https://teams.ameyacloud.workers.dev/pricing");
+    expect(urls).toContain("https://teams.ameyacloud.workers.dev/download");
+    expect(urls).toContain("https://teams.ameyacloud.workers.dev/compare");
+    expect(urls.filter(url => url.startsWith("https://teams.ameyacloud.workers.dev/compare/"))).toEqual(COMPARE_PAGES.map(page => `https://teams.ameyacloud.workers.dev/compare/${page.slug}`));
+    expect(urls).toContain("https://teams.ameyacloud.workers.dev/agents");
+    expect(urls.filter(url => url.startsWith("https://teams.ameyacloud.workers.dev/agents/"))).toEqual(AGENT_RUNTIME_PAGES.map(agent => `https://teams.ameyacloud.workers.dev/agents/${agent.slug}`));
+    expect(urls).not.toContain("https://teams.ameyacloud.workers.dev/pricing-concept");
+    expect(urls).toContain("https://teams.ameyacloud.workers.dev/blog");
+    expect(urls).not.toContain("https://teams.ameyacloud.workers.dev/guides");
+    expect(urls).toContain("https://teams.ameyacloud.workers.dev/tutorials");
+    expect(urls.filter(url => url.startsWith("https://teams.ameyacloud.workers.dev/tutorials/"))).toEqual(stepGuides.map(guide => `https://teams.ameyacloud.workers.dev/tutorials/${guide.slug}`));
+    expect(urls).toContain("https://teams.ameyacloud.workers.dev/usecases");
+    expect(urls.filter(url => url.startsWith("https://teams.ameyacloud.workers.dev/usecases/"))).toEqual(useCases.map(useCase => `https://teams.ameyacloud.workers.dev/usecases/${useCase.slug}`));
+    expect(urls).toContain("https://teams.ameyacloud.workers.dev/privacy");
+    expect(urls).toContain("https://teams.ameyacloud.workers.dev/terms");
+    expect(urls).toContain("https://teams.ameyacloud.workers.dev/blog/revised");
+    expect(urls).not.toContain("https://teams.ameyacloud.workers.dev/sign-in");
+    expect(urls).not.toContain("https://teams.ameyacloud.workers.dev/llms.txt");
   });
 
   it("uses content metadata for stable blog modification dates", async () => {
@@ -70,17 +70,17 @@ describe("sitemap", () => {
       .toHaveProperty("lastModified", "2026-07-23");
     expect(first.find((entry) => entry.url.endsWith("/blog/published")))
       .toHaveProperty("lastModified", "2026-07-01");
-    expect(first.find((entry) => entry.url === "https://alook.ai/blog"))
+    expect(first.find((entry) => entry.url === "https://teams.ameyacloud.workers.dev/blog"))
       .toHaveProperty("lastModified", "2026-07-23");
   });
 
   it("omits unverifiable modification dates from static and template routes", async () => {
     const entries = buildRootSitemap(manifest);
     const datedUrls = new Set([
-      "https://alook.ai/blog",
-      "https://alook.ai/blog/revised",
-      "https://alook.ai/blog/published",
-      ...COMPARE_PAGES.map((page) => `https://alook.ai/compare/${page.slug}`),
+      "https://teams.ameyacloud.workers.dev/blog",
+      "https://teams.ameyacloud.workers.dev/blog/revised",
+      "https://teams.ameyacloud.workers.dev/blog/published",
+      ...COMPARE_PAGES.map((page) => `https://teams.ameyacloud.workers.dev/compare/${page.slug}`),
     ]);
 
     for (const entry of entries) {
@@ -94,24 +94,24 @@ describe("sitemap", () => {
     const xml = serializeRootSitemap(buildRootSitemap(manifest));
 
     expect(xml).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
-    expect(xml.indexOf("https://alook.ai/templates")).toBeLessThan(xml.indexOf("https://alook.ai/blog"));
+    expect(xml.indexOf("https://teams.ameyacloud.workers.dev/templates")).toBeLessThan(xml.indexOf("https://teams.ameyacloud.workers.dev/blog"));
     expect(xml).toContain("<lastmod>2026-07-23</lastmod>");
   });
 
   it("omits Blog URLs for the explicit self-host mode", () => {
     const urls = buildRootSitemap(null).map((entry) => entry.url);
 
-    expect(urls).not.toContain("https://alook.ai/blog");
-    expect(urls).toContain("https://alook.ai/privacy");
-    expect(urls).toContain("https://alook.ai/terms");
+    expect(urls).not.toContain("https://teams.ameyacloud.workers.dev/blog");
+    expect(urls).toContain("https://teams.ameyacloud.workers.dev/privacy");
+    expect(urls).toContain("https://teams.ameyacloud.workers.dev/terms");
   });
 
 	it("includes an undated Blog index for an empty discovery manifest", () => {
 		const blog = buildRootSitemap({ version: 1, posts: [] })
-			.find((entry) => entry.url === "https://alook.ai/blog");
+			.find((entry) => entry.url === "https://teams.ameyacloud.workers.dev/blog");
 
 		expect(blog).toEqual({
-			url: "https://alook.ai/blog",
+			url: "https://teams.ameyacloud.workers.dev/blog",
 			changeFrequency: "weekly",
 			priority: 0.8,
 		});
@@ -119,11 +119,11 @@ describe("sitemap", () => {
 
 	it("serializes Date values and omits absent optional tags", () => {
 		const xml = serializeRootSitemap([{
-			url: "https://alook.ai/a&b",
+			url: "https://teams.ameyacloud.workers.dev/a&b",
 			lastModified: new Date("2026-08-31T00:00:00.000Z"),
 		}]);
 
-		expect(xml).toContain("<loc>https://alook.ai/a&amp;b</loc>");
+		expect(xml).toContain("<loc>https://teams.ameyacloud.workers.dev/a&amp;b</loc>");
 		expect(xml).toContain("<lastmod>2026-08-31T00:00:00.000Z</lastmod>");
 		expect(xml).not.toContain("<changefreq>");
 		expect(xml).not.toContain("<priority>");

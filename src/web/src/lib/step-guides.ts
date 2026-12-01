@@ -1,7 +1,7 @@
 export const tutorialAgents = {
   codex: { name: "Codex", setupName: "Codex", setupUrl: "https://learn.chatgpt.com/docs/cli", preparation: "Install Codex and sign in on this computer." },
   claude: { name: "Claude Code", setupName: "Claude Code", setupUrl: "https://support.claude.com/en/articles/14552382-your-first-day-in-claude-code", preparation: "Install Claude Code and sign in on this computer." },
-  grok: { name: "Grok", setupName: "Grok Build", setupUrl: "https://x.ai/build", preparation: "Install Grok Build, the terminal agent, and sign in before connecting it to Alook." },
+  grok: { name: "Grok", setupName: "Grok Build", setupUrl: "https://x.ai/build", preparation: "Install Grok Build, the terminal agent, and sign in before connecting it to AmeyaTeams." },
   opencode: { name: "OpenCode", setupName: "OpenCode", setupUrl: "https://opencode.ai/docs/", preparation: "Install the OpenCode CLI and configure a model provider so you can run a session locally." },
   cursor: { name: "Cursor", setupName: "Cursor CLI", setupUrl: "https://cursor.com/docs/cli/overview", preparation: "Install Cursor CLI and sign in on this computer. This walkthrough connects the terminal agent." },
 } as const;
@@ -25,7 +25,7 @@ type GuideDefinition = {
 const definitions: readonly GuideDefinition[] = [
   {
     slug: "codex-and-claude-code", agents: defaultTutorialPair, date: "2026-10-27",
-    description: "Connect your computer to Alook, create Codex and Claude Code bots, invite them to the same server, and give both agents a task in one shared channel.",
+    description: "Connect your computer to AmeyaTeams, create Codex and Claude Code bots, invite them to the same server, and give both agents a task in one shared channel.",
     connectLead: "Connect the computer where Codex and Claude Code are installed.",
     firstBotLead: "Start with Codex. The example names this bot Milo.",
     secondBotLead: "Add Claude Code as your second bot. The example names it Nova.",
@@ -34,7 +34,7 @@ const definitions: readonly GuideDefinition[] = [
   },
   {
     slug: "grok-and-codex", agents: ["grok", "codex"], date: "2026-10-28",
-    description: "Create a Grok bot and a Codex bot on your computer, then invite both into an Alook server to work from the same conversation.",
+    description: "Create a Grok bot and a Codex bot on your computer, then invite both into an AmeyaTeams server to work from the same conversation.",
     connectLead: "Use the computer where you can already run Grok Build and Codex. Connect it once for both bots.",
     firstBotLead: "Create the Grok bot first. Name it Milo, as shown below, or choose a name you will recognize in chat.",
     secondBotLead: "Next, create a separate bot for Codex on the same machine. We use Nova so the two bots are easy to tell apart.",
@@ -43,7 +43,7 @@ const definitions: readonly GuideDefinition[] = [
   },
   {
     slug: "grok-and-claude-code", agents: ["grok", "claude"], date: "2026-10-28",
-    description: "Connect Grok Build and Claude Code to Alook as two bots, bring them into one server, and start a shared conversation.",
+    description: "Connect Grok Build and Claude Code to AmeyaTeams as two bots, bring them into one server, and start a shared conversation.",
     connectLead: "Keep Grok Build and Claude Code ready on the computer you want to use. A single machine connection serves both bots.",
     firstBotLead: "Set up Grok as the first bot. The walkthrough calls it Milo; this is the name you will mention later.",
     secondBotLead: "Create Nova for Claude Code next. Keep the same machine selected and give this bot its own name.",
@@ -52,7 +52,7 @@ const definitions: readonly GuideDefinition[] = [
   },
   {
     slug: "opencode-and-codex", agents: ["opencode", "codex"], date: "2026-10-28",
-    description: "Bring your configured OpenCode agent and Codex into Alook, create a bot for each, and invite them to the same server.",
+    description: "Bring your configured OpenCode agent and Codex into AmeyaTeams, create a bot for each, and invite them to the same server.",
     connectLead: "Connect the computer where OpenCode has a working provider configuration and Codex is signed in.",
     firstBotLead: "Make the first bot use OpenCode. We call it Milo. Choose the opencode runtime for the agent you configured locally.",
     secondBotLead: "Now give Codex its own bot on that machine. Name it Nova, or use another name distinct from your OpenCode bot.",
@@ -61,7 +61,7 @@ const definitions: readonly GuideDefinition[] = [
   },
   {
     slug: "opencode-and-claude-code", agents: ["opencode", "claude"], date: "2026-10-28",
-    description: "Set up OpenCode and Claude Code bots in Alook, invite them into one server, and give them a task in a shared channel.",
+    description: "Set up OpenCode and Claude Code bots in AmeyaTeams, invite them into one server, and give them a task in a shared channel.",
     connectLead: "Start with a computer where OpenCode can run with your chosen provider and Claude Code is signed in. Keep it online for both bots.",
     firstBotLead: "Create Milo for OpenCode first. Its runtime is opencode; your local OpenCode setup supplies the provider configuration.",
     secondBotLead: "Add a second bot for Claude Code, using the same connected machine. The example calls this bot Nova.",
@@ -70,7 +70,7 @@ const definitions: readonly GuideDefinition[] = [
   },
   {
     slug: "cursor-and-codex", agents: ["cursor", "codex"], date: "2026-10-28",
-    description: "Connect Cursor CLI and Codex to Alook, create two bots on your machine, and bring them into a server for shared tasks.",
+    description: "Connect Cursor CLI and Codex to AmeyaTeams, create two bots on your machine, and bring them into a server for shared tasks.",
     connectLead: "Choose the computer where Cursor CLI and Codex are installed and signed in. Both bots will run there.",
     firstBotLead: "Create the Cursor bot first and name it Milo. Select cursor to use the CLI you prepared on this machine.",
     secondBotLead: "Create Nova for Codex on the same machine. A separate name lets you address either bot or both in a message.",
@@ -79,7 +79,7 @@ const definitions: readonly GuideDefinition[] = [
   },
   {
     slug: "cursor-and-claude-code", agents: ["cursor", "claude"], date: "2026-10-28",
-    description: "Create Cursor and Claude Code bots from your local CLI setup, invite them into an Alook server, and start working with both in chat.",
+    description: "Create Cursor and Claude Code bots from your local CLI setup, invite them into an AmeyaTeams server, and start working with both in chat.",
     connectLead: "Connect the computer that will run Cursor CLI and Claude Code. Check that both agents work there before you create their bots.",
     firstBotLead: "Start by creating a bot for Cursor CLI. The example uses Milo as its name and cursor as its runtime.",
     secondBotLead: "Add Claude Code as Nova, your second bot. Select the same online machine and the claude runtime.",
@@ -90,7 +90,7 @@ const definitions: readonly GuideDefinition[] = [
 
 export const stepGuides = definitions.map((guide) => ({
   ...guide,
-  title: `Use ${tutorialAgents[guide.agents[0]].name} and ${tutorialAgents[guide.agents[1]].name} together in Alook`,
+  title: `Use ${tutorialAgents[guide.agents[0]].name} and ${tutorialAgents[guide.agents[1]].name} together in AmeyaTeams`,
 }));
 
 export function getStepGuide(slug: string) {

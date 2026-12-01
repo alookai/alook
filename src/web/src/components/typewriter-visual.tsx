@@ -198,7 +198,7 @@ export function TypewriterVisual({
           <Link
             href={paperHref}
             prefetch={false}
-            aria-label="Explore the Alook workspace"
+            aria-label="Explore the AmeyaTeams workspace"
             className="block rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             draggable={false}
           >

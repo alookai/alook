@@ -17,7 +17,7 @@ describe("GET /sitemap.xml", () => {
 			version: 1,
 			posts: [{
 				slug: "why-we-built-alook",
-				title: "Why We Built Alook",
+				title: "Why We Built AmeyaTeams",
 				date: "2026-05-15",
 				author: "Gus",
 				excerpt: "The origin story.",
@@ -27,15 +27,15 @@ describe("GET /sitemap.xml", () => {
 		const response = await GET();
 		const body = await response.text();
 		expect(response.headers.get("Content-Type")).toBe("application/xml; charset=utf-8");
-		expect(body).toContain("https://alook.ai/blog/why-we-built-alook");
+		expect(body).toContain("https://teams.ameyacloud.workers.dev/blog/why-we-built-alook");
 		expect(getBlogDiscoveryManifest).toHaveBeenCalledOnce();
 	});
 
 	it("returns main-only XML when discovery is explicitly optional", async () => {
 		vi.mocked(getBlogDiscoveryManifest).mockResolvedValue(null);
 		const body = await (await GET()).text();
-		expect(body).not.toContain("https://alook.ai/blog");
-		expect(body).toContain("https://alook.ai/privacy");
+		expect(body).not.toContain("https://teams.ameyacloud.workers.dev/blog");
+		expect(body).toContain("https://teams.ameyacloud.workers.dev/privacy");
 	});
 
 	it("fails closed without caching partial XML", async () => {

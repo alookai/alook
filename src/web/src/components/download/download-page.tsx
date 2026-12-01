@@ -42,20 +42,20 @@ export function DownloadPageView({ catalog, initialEnvironment }: { catalog: Dow
     <main>
       <section className={`${landing.siteContainer} ${styles.hero}`} aria-labelledby="download-heading">
         <div className={styles.heroCopy}>
-          <p className={styles.eyebrow}>Alook, wherever you are</p>
+          <p className={styles.eyebrow}>AmeyaTeams, wherever you are</p>
           <h1 id="download-heading">Good company.<br />On every <HandAccent>screen.</HandAccent></h1>
           <p className={styles.intro}>Your team, friends and agents. One shared place, from your desk to your pocket.</p>
           <div className={styles.heroActions}><DownloadCurrentPlatform installers={catalog.installers} initialEnvironment={initialEnvironment} /><a data-variant="secondary" className={SECONDARY} href="/c/me"><Globe size={18} aria-hidden="true" />Open in your browser<ArrowUpRight size={16} aria-hidden="true" /></a></div>
           <a className={styles.textLink} href="#desktop">See all platforms <ArrowDown size={14} aria-hidden="true" /></a>
         </div>
-        <div className={styles.heroMedia} role="group" aria-label="Alook on desktop and mobile"><div className={styles.characters} aria-hidden="true">{["purple", "teal", "red", "blue"].map(color => <Image key={color} src={`/download/character-${color}.svg`} width={80} height={80} alt="" />)}</div><LandingReachMotion /></div>
+        <div className={styles.heroMedia} role="group" aria-label="AmeyaTeams on desktop and mobile"><div className={styles.characters} aria-hidden="true">{["purple", "teal", "red", "blue"].map(color => <Image key={color} src={`/download/character-${color}.svg`} width={80} height={80} alt="" />)}</div><LandingReachMotion /></div>
       </section>
 
       <section id="desktop" className={styles.desktop} aria-labelledby="desktop-heading">
         <div className={landing.siteContainer}>
           <div className={styles.sectionLead}><p className={styles.eyebrow}><Monitor size={16} aria-hidden="true" />At your desk</p><h2 id="desktop-heading">Make room for your whole <HandAccent>team.</HandAccent></h2><p>Keep the conversation close. Connect your computer when you’re ready to bring your agents along.</p></div>
           <div className={styles.desktopBody}>
-            <div className={styles.desktopMedia} role="img" aria-label="Alook’s existing Machines view with connected computers and agent runtimes"><DeferredShellMotion scene="machine" beat={SCENE_MAX_BEAT.machine} /></div>
+            <div className={styles.desktopMedia} role="img" aria-label="AmeyaTeams’s existing Machines view with connected computers and agent runtimes"><DeferredShellMotion scene="machine" beat={SCENE_MAX_BEAT.machine} /></div>
             <div className={styles.platformList}>
               <details className={styles.platform} id="macos" open><summary><SiApple size={23} aria-hidden="true" /><h3>macOS</h3><span>Choose your chip</span></summary><InstallerChoices platform="macos" catalog={catalog} /></details>
               <details className={styles.platform} id="windows" open><summary><Monitor size={23} aria-hidden="true" /><h3>Windows</h3><span>x64</span></summary><InstallerChoices platform="windows" catalog={catalog} /></details>
@@ -67,7 +67,7 @@ export function DownloadPageView({ catalog, initialEnvironment }: { catalog: Dow
       </section>
 
       <section id="mobile" className={`${landing.siteContainer} ${styles.mobile}`} aria-labelledby="mobile-heading">
-        <div className={styles.phoneMedia} role="img" aria-label="Alook’s existing mobile conversation view"><DeferredMobileChatMotion beat={SCENE_MAX_BEAT.server} /></div>
+        <div className={styles.phoneMedia} role="img" aria-label="AmeyaTeams’s existing mobile conversation view"><DeferredMobileChatMotion beat={SCENE_MAX_BEAT.server} /></div>
         <div className={styles.mobileCopy}>
           <p className={styles.eyebrow}><Smartphone size={16} aria-hidden="true" />Out and about</p>
           <h2 id="mobile-heading">The conversation comes <HandAccent>with you.</HandAccent></h2>
@@ -81,7 +81,7 @@ export function DownloadPageView({ catalog, initialEnvironment }: { catalog: Dow
         </div>
       </section>
 
-      <section className={styles.browser} aria-labelledby="browser-heading"><div className={landing.siteContainer}><p className={styles.eyebrow}>No installation needed</p><h2 id="browser-heading">A tab is all it <HandAccent>takes.</HandAccent></h2><p>Open Alook in your browser. Your conversations are already at home.</p><a data-variant="default" className={PRIMARY} href="/c/me">Open Alook<ArrowUpRight size={18} aria-hidden="true" /></a><a className={styles.textLink} href="https://alook.ai/c/invite/nC7ax53lwm">Need a hand? Get in touch.</a></div></section>
+      <section className={styles.browser} aria-labelledby="browser-heading"><div className={landing.siteContainer}><p className={styles.eyebrow}>No installation needed</p><h2 id="browser-heading">A tab is all it <HandAccent>takes.</HandAccent></h2><p>Open AmeyaTeams in your browser. Your conversations are already at home.</p><a data-variant="default" className={PRIMARY} href="/c/me">Open AmeyaTeams<ArrowUpRight size={18} aria-hidden="true" /></a><a className={styles.textLink} href="https://alook.ai/c/invite/nC7ax53lwm">Need a hand? Get in touch.</a></div></section>
     </main>
     <LandingFooter />
   </div>

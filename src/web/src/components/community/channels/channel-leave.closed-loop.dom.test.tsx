@@ -115,7 +115,7 @@ describe("Channel & Thread Leave — real SQLite + Next DELETE route + UI closed
     const now = "2026-11-16T00:00:00.000Z"
     sqlite.prepare(`INSERT INTO user (id, name, email, emailVerified, discriminator, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?, ?)`).run("alice", "Alice", "alice@test.local", "0001", now, now)
     sqlite.prepare(`INSERT INTO user (id, name, email, emailVerified, discriminator, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, ?, ?)`).run("viewer", "Viewer", "viewer@test.local", "0002", now, now)
-    sqlite.prepare(`INSERT INTO community_server (id, name, discriminator, owner_id, created_at) VALUES (?, ?, ?, ?, ?)`).run("s1", "Alook", "5620", "alice", now)
+    sqlite.prepare(`INSERT INTO community_server (id, name, discriminator, owner_id, created_at) VALUES (?, ?, ?, ?, ?)`).run("s1", "AmeyaTeams", "5620", "alice", now)
     sqlite.prepare(`INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES (?, ?, ?, ?, ?)`).run("sm_alice", "s1", "alice", "owner", now)
     sqlite.prepare(`INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES (?, ?, ?, ?, ?)`).run("sm_viewer", "s1", "viewer", "member", now)
     sqlite.prepare(`INSERT INTO community_category (id, server_id, name, position, private) VALUES (?, ?, ?, 0, 0)`).run("cat_pub", "s1", "Public")

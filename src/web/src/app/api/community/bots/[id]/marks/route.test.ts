@@ -108,7 +108,7 @@ describe("GET /api/community/bots/[id]/marks", () => {
     getChannelsByIds.mockResolvedValue([
       { id: "channel_1", name: "ship-room", serverId: "server_1", parentChannelId: null },
     ])
-    getServersByIds.mockResolvedValue([{ id: "server_1", name: "Alook" }])
+    getServersByIds.mockResolvedValue([{ id: "server_1", name: "AmeyaTeams" }])
     const response = await GET(request(), context())
 
     expect(response.status).toBe(200)
@@ -118,7 +118,7 @@ describe("GET /api/community/bots/[id]/marks", () => {
     await expect(response.json()).resolves.toEqual({
       marked: [{
         id: "mark_1",
-        server: "Alook",
+        server: "AmeyaTeams",
         serverId: "server_1",
         channel: "ship-room",
         channelId: "channel_1",

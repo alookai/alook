@@ -42,7 +42,7 @@ export function MachinePairMessageDiagram() {
         ref={scope}
         viewBox="0 0 360 184"
         role="img"
-        aria-label="Your CLI agent and local files stay on your computer. Messages and replies travel between the agent and Alook. Alook does not automatically upload local file contents."
+        aria-label="Your CLI agent and local files stay on your computer. Messages and replies travel between the agent and AmeyaTeams. AmeyaTeams does not automatically upload local file contents."
         className="ot-svg w-full font-sans"
       >
         <TileDefs idPrefix={idPrefix} />
@@ -65,7 +65,7 @@ export function MachinePairMessageDiagram() {
         </g>
         <FolderLock className="pair-files" x="88" y="86" width="32" height="26" strokeWidth="1.5" />
         <text x="104" y="126" textAnchor="middle" fontSize="11" fill="var(--muted-foreground)">Local files · no auto-upload</text>
-        <image href="/alook.svg" x="296" y="44" width="32" height="32" />
+        <image href="/logo-icon.svg" x="296" y="44" width="32" height="32" />
         <circle cx="312" cy="60" className="pair-arrival" r="18" fill="none" stroke="var(--status-online)" strokeWidth="1.5" opacity="0" />
         <g className="pair-packet" opacity="0">
           <MessageSquare x="-9" y="-7" width="18" height="14" stroke="var(--status-online)" strokeWidth="1.5" fill="var(--muted)" />

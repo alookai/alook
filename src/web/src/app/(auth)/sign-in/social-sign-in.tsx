@@ -24,7 +24,7 @@ const messages = {
   invalid_callback: "That sign-in link wasn't valid. Waiting for your browser to finish.",
   retry_required: "Couldn't confirm sign-in. Try again to start a new attempt.",
   unavailable: "Sign-in is unavailable. Try again or use email.",
-  apple_update_required: "Update Alook to continue with Apple. GitHub, Google, and email still work.",
+  apple_update_required: "Update AmeyaTeams to continue with Apple. GitHub, Google, and email still work.",
 } as const
 
 export type SocialSignInNativeHandle = {
@@ -125,7 +125,7 @@ export function SocialSignIn({
   const text = browser.failed
     ? messages.start_failed
     : unsupported
-    ? "Update Alook to use social sign-in. You can still use email."
+    ? "Update AmeyaTeams to use social sign-in. You can still use email."
     : native?.message
     ? messages[native.message]
     : native?.phase === "preparing"

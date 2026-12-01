@@ -20,7 +20,7 @@ export async function sendPageComment(
   if (page.channelType === "forum" && !thread) return NextResponse.json({ error: "Page conversation not found" }, { status: 404 })
   const channelId = thread?.id ?? page.channelId
   const content = [
-    bot ? `@${bot.name}#${bot.discriminator} · Alook Page ${page.id}` : `Alook Page ${page.id}`,
+    bot ? `@${bot.name}#${bot.discriminator} · AmeyaTeams Page ${page.id}` : `AmeyaTeams Page ${page.id}`,
     ...(input.location ? [`Location: ${input.location}`] : []), input.text,
   ].join("\n\n")
   const long = content.length > MAX_MESSAGE_CONTENT_LENGTH

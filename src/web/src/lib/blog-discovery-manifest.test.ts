@@ -7,7 +7,7 @@ import {
 
 const post = {
 	slug: "why-we-built-alook",
-	title: "Why We Built Alook",
+	title: "Why We Built AmeyaTeams",
 	date: "2026-05-15",
 	dateModified: "2026-06-01",
 	author: "Gus",

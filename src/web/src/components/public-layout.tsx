@@ -76,12 +76,12 @@ export function PublicLayout({
           ) : (
             <div className="flex items-center gap-2">
               <ZoneLink href="/" zone={zone} className="flex items-center gap-1">
-                <Image src="/alook.svg" alt="Alook" width={22} height={22} />
+                <Image src="/logo-icon.svg" alt="AmeyaTeams" width={22} height={22} />
                 <span
                   className="text-lg tracking-tight font-bold"
                   style={{ fontFamily: "var(--font-brand)" }}
                 >
-                  Alook
+                  AmeyaTeams
                 </span>
               </ZoneLink>
               {breadcrumb && (
@@ -111,7 +111,7 @@ export function PublicLayout({
         <footer className="border-t border-border px-6 py-12">
           <div className={`mx-auto flex ${maxWClass} items-center justify-center`}>
             <span className="text-[10px] uppercase tracking-[0.2em] font-mono text-muted-foreground/50">
-              &copy; {new Date().getFullYear()} Alook AI
+              &copy; {new Date().getFullYear()} AmeyaTeams
             </span>
           </div>
         </footer>
@@ -122,12 +122,12 @@ export function PublicLayout({
           <div className={`mx-auto flex ${maxWClass} flex-col items-center justify-between gap-6 sm:flex-row`}>
             <div className="flex items-center gap-4">
               <ZoneLink href="/" zone={zone} className="flex items-center gap-1">
-                <Image src="/alook.svg" alt="Alook" width={20} height={20} />
+                <Image src="/logo-icon.svg" alt="AmeyaTeams" width={20} height={20} />
                 <span
                   className="text-lg tracking-tight font-bold"
                   style={{ fontFamily: "var(--font-brand)" }}
                 >
-                  Alook
+                  AmeyaTeams
                 </span>
               </ZoneLink>
               <span className="text-[10px] uppercase tracking-[0.2em] font-mono text-muted-foreground">
@@ -171,7 +171,7 @@ export function PublicLayout({
             </nav>
 
             <span className="text-[10px] uppercase tracking-[0.2em] font-mono text-muted-foreground/50">
-              &copy; {new Date().getFullYear()} Alook AI
+              &copy; {new Date().getFullYear()} AmeyaTeams
             </span>
           </div>
         </footer>

@@ -9,9 +9,9 @@ export function TermsContent({ className }: { className?: string }) {
       <p className="mb-12 text-sm text-muted-foreground">Last updated: {TERMS_OF_SERVICE.lastUpdated}</p>
       <div className="prose prose-neutral max-w-none space-y-8 text-[1.0625rem] leading-relaxed dark:prose-invert">
         <section>
-          <h2 className="mt-10 mb-4 text-xl font-semibold">Using Alook</h2>
+          <h2 className="mt-10 mb-4 text-xl font-semibold">Using AmeyaTeams</h2>
           <p className="text-foreground/80">
-            These Terms govern your use of Alook, a service for communication and collaboration
+            These Terms govern your use of AmeyaTeams, a service for communication and collaboration
             with people and agents provided by MEMODB PTE. LTD. (&quot;we&quot;, &quot;us&quot;).
             By accepting these Terms, you agree to follow them when you use the service.
           </p>
@@ -43,7 +43,7 @@ export function TermsContent({ className }: { className?: string }) {
         </section>
         <section>
           <h2 className="mt-10 mb-4 text-xl font-semibold">Acceptable use</h2>
-          <p className="text-foreground/80">Do not use Alook to submit or distribute:</p>
+          <p className="text-foreground/80">Do not use AmeyaTeams to submit or distribute:</p>
           <ul className="mt-3 list-disc space-y-2 pl-6 text-foreground/80">
             <li>Unlawful content or content that infringes another person&apos;s rights.</li>
             <li>Threats, harassment, hateful abuse, or content that promotes violence.</li>
@@ -63,9 +63,9 @@ export function TermsContent({ className }: { className?: string }) {
         <section>
           <h2 className="mt-10 mb-4 text-xl font-semibold">App stores and other services</h2>
           <p className="text-foreground/80">
-            If you download Alook from an app store, its applicable license terms also apply to
+            If you download AmeyaTeams from an app store, its applicable license terms also apply to
             your use of the app. These service Terms do not replace Apple&apos;s standard app license
-            agreement or applicable Google Play terms. Apple and Google do not provide the Alook
+            agreement or applicable Google Play terms. Apple and Google do not provide the AmeyaTeams
             service under these Terms. Other services you connect may have their own terms.
           </p>
         </section>
@@ -74,7 +74,7 @@ export function TermsContent({ className }: { className?: string }) {
           <p className="text-foreground/80">
             We may update these Terms. The version shown on this page identifies the terms
             presented for acceptance. If you have questions about these Terms or content on
-            Alook, contact <a href="mailto:support@alook.ai" className={linkClass}>support@alook.ai</a>.
+            AmeyaTeams, contact <a href="mailto:support@alook.ai" className={linkClass}>support@alook.ai</a>.
           </p>
         </section>
       </div>

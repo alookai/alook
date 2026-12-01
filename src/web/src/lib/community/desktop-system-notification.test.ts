@@ -409,7 +409,7 @@ describe("desktop system notification candidates", () => {
       },
     }, { ...bump, serverId: null }, "viewer_1")).toEqual({
       viewerUserId: "viewer_1",
-      title: "Alook",
+      title: "AmeyaTeams",
       body: "New message",
       target: {
         kind: "dm",

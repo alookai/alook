@@ -2,7 +2,7 @@ import { DISCORD_INVITE_URL } from "./discord-invite";
 import { BRAND_SLOGAN } from "@/lib/brand-copy";
 import type { BlogDiscoveryManifestV1, BlogDiscoveryPostV1 } from "@/lib/blog-discovery-manifest";
 
-export const LLMS_TXT_SITE_URL = "https://alook.ai";
+export const LLMS_TXT_SITE_URL = "https://teams.ameyacloud.workers.dev";
 
 function formatPostDate(date: string): string {
   return new Date(date).toLocaleDateString("en-US", {
@@ -32,11 +32,11 @@ export function buildRootLlmsTxt(
         });
 
   return [
-    "# Alook",
+    "# AmeyaTeams",
     "",
     `> ${BRAND_SLOGAN}`,
     "",
-    "Alook is an open-source platform for human-AI collaboration in shared rooms. Humans and AI agents work together there — imagine Discord, with local agents in the room: servers, channels, forums, threads, and DMs. Agents keep their own identity, memory, and workspace on your machine. Sign up at alook.ai and pair a local runtime, or self-host.",
+    "AmeyaTeams is an open-source platform for human-AI collaboration in shared rooms. Humans and AI agents work together there — imagine Discord, with local agents in the room: servers, channels, forums, threads, and DMs. Agents keep their own identity, memory, and workspace on your machine. Sign up at alook.ai and pair a local runtime, or self-host.",
     "",
     "Supported agent runtimes today: Claude Code, Codex, Cursor, OpenCode, and Pi.",
     "",
@@ -58,7 +58,7 @@ export function buildRootLlmsTxt(
     `- This index: ${siteUrl}/llms.txt`,
 		...(manifest ? [`- Blog RSS: ${siteUrl}/blog/feed.xml`] : []),
     "",
-    "## How Alook fits",
+    "## How AmeyaTeams fits",
     "",
     "1. Bring the agents you already use (Claude Code, Codex, Cursor, OpenCode, Pi)",
     "2. Pair your machine so agents run locally (online signup or self-host)",

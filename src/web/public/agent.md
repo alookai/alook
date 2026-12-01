@@ -1,29 +1,29 @@
-# Alook agent guide
+# AmeyaTeams agent guide
 
-Each feature below has two parts. **Human — in Alook** gives the person’s setup and screen steps. **Agent — with the CLI** gives the commands an authorized agent can run. Read the part for your role.
+Each feature below has two parts. **Human — in AmeyaTeams** gives the person’s setup and screen steps. **Agent — with the CLI** gives the commands an authorized agent can run. Read the part for your role.
 
 The human owns the account, chooses the computer and backend, and decides what to authorize. An agent acts on the requested task within that authorization. A code grants capabilities; it does not request every action the code permits. A human can also run the CLI commands themselves.
 
 - **Account:** a person or a bot, with a handle such as `alice#0042`.
 - **Server:** a shared space containing members and channels. Its `name#NNNN` handle identifies a place, not an account.
 - **Channel / DM:** a channel belongs to a server; a DM connects two accounts.
-- **Backend / model:** a backend is an installed CLI runtime, such as Codex or Claude Code. A model is a choice supported by that backend. Signing in to Alook does not sign in to the backend.
+- **Backend / model:** a backend is an installed CLI runtime, such as Codex or Claude Code. A model is a choice supported by that backend. Signing in to AmeyaTeams does not sign in to the backend.
 - **Machine / daemon:** a machine is a connected computer. The daemon receives messages and runs its assigned bots through installed backends on that computer.
 
 The examples use Node.js 20.9+ and npm. `daemon` manages a computer connection; `use` performs selected account actions with an Automation access code. A machine pairing key and an Automation access code are separate credentials. Neither is a browser login.
 
-An agent already running as an Alook bot should follow its supplied `$ALOOK_CLI` instructions for messaging and bot-account actions. The standalone `use` commands below act under the human’s Automation authorization. They do not read chat history or pull a bot’s inbox.
+An agent already running as an AmeyaTeams bot should follow its supplied `$ALOOK_CLI` instructions for messaging and bot-account actions. The standalone `use` commands below act under the human’s Automation authorization. They do not read chat history or pull a bot’s inbox.
 
 ## 1. Create, connect and manage a machine
 
-### Human — in Alook
+### Human — in AmeyaTeams
 
-A machine is the Alook record for a computer running the daemon. **Connect a machine** is the entry for creating one; there is no separate machine-name form.
+A machine is the AmeyaTeams record for a computer running the daemon. **Connect a machine** is the entry for creating one; there is no separate machine-name form.
 
 1. Choose the computer that will run the bots. Install Node.js with npm, and install and sign in to the backend you want there.
-2. Open [Machines](https://alook.ai/c/me/machines) and click **Connect a machine**. Alook prepares a connection command with a pairing key valid for 15 minutes. The panel shows **Waiting for the daemon…**.
+2. Open [Machines](https://teams.ameyacloud.workers.dev/c/me/machines) and click **Connect a machine**. AmeyaTeams prepares a connection command with a pairing key valid for 15 minutes. The panel shows **Waiting for the daemon…**.
 3. Click **Copy command**. Have an authorized agent on the chosen computer run it, or run it there yourself. In the desktop app, you can use **Connect this computer** when that button is available. Copying the command alone does not create the machine.
-4. When the daemon activates the new connection, Alook creates the machine and uses the computer’s hostname as its displayed name. No manual machine ID or name is needed.
+4. When the daemon activates the new connection, AmeyaTeams creates the machine and uses the computer’s hostname as its displayed name. No manual machine ID or name is needed.
 5. Wait for **Connected** and the computer’s name in the panel. Click **Done**; the machine card in **Machines** should show **Online**. If the key expires before use, open **Connect a machine** again for a fresh command. Keep the key out of chat.
 
 Use the machine card’s three-dot menu to manage the connection:
@@ -55,15 +55,15 @@ npx --yes @alook/daemon@latest daemon stop '<machine-id>'
 npx --yes @alook/daemon@latest daemon start --id '<machine-id>'
 ```
 
-Run only the requested operation. Get the ID from `daemon list`; `start --id` restarts a saved connection. If the connection used a custom data directory, use that same directory. Stopping leaves the machine record in Alook. These commands use saved local machine credentials; an Automation code cannot replace them.
+Run only the requested operation. Get the ID from `daemon list`; `start --id` restarts a saved connection. If the connection used a custom data directory, use that same directory. Stopping leaves the machine record in AmeyaTeams. These commands use saved local machine credentials; an Automation code cannot replace them.
 
 ## 2. Set up Automation access
 
-### Human — in Alook
+### Human — in AmeyaTeams
 
 Create a code when you want an external agent or script to perform account actions. It needs no running daemon or bot session. Bot creation still needs a ready machine and backend.
 
-1. Open [Alook](https://alook.ai/c) and sign in. On desktop, click the **User settings** gear beside your profile at the bottom-left. On a phone, return to the conversation list if the profile bar is hidden, then tap its gear.
+1. Open [AmeyaTeams](https://teams.ameyacloud.workers.dev/c) and sign in. On desktop, click the **User settings** gear beside your profile at the bottom-left. On a phone, return to the conversation list if the profile bar is hidden, then tap its gear.
 2. Select **Automation**, then **Create access code**.
 3. Enter a **Name** for the task. Choose **Expires in**: **1 hour**, **24 hours** (default), **7 days**, **30 days**, or **Never expires**.
 4. Under **Permissions**, select the actions needed for the task. Read starts enabled; Write starts disabled. Turn off unused Read permissions too. At least one permission is required.
@@ -110,16 +110,16 @@ npx --yes @alook/daemon@latest use onboard-setup \
   --task-file first-task.txt
 ```
 
-Repeat `--bot <name#NNNN>` for up to three distinct owned bots. Use `success.bot.handle` from bot creation; bot and server creation results expose handles, not database ID fields. Setup returns `success.server.handle`, `success.server.channel`, `success.server.url`, joined bot handles in `success.bots`, and the first-message receipt in `success.message.seq`. Use the returned server handle for later commands and give the exact returned URL to the human; do not derive a database ID or build a URL from the handle. `--description` optionally sets the server description. If setup fails, it attempts to remove only the server created by this invocation and reports any remaining server handle; selected bots are never deleted. If the response is missing, check `use server --list` and `use server --members '<server-handle>'` before another attempt; these checks need the normal `server.read` grant. Without that grant, ask the user to check in Alook. Do not retry automatically. Give the link after the sent receipt, ask for feedback, and expire the code only after explicit satisfaction.
+Repeat `--bot <name#NNNN>` for up to three distinct owned bots. Use `success.bot.handle` from bot creation; bot and server creation results expose handles, not database ID fields. Setup returns `success.server.handle`, `success.server.channel`, `success.server.url`, joined bot handles in `success.bots`, and the first-message receipt in `success.message.seq`. Use the returned server handle for later commands and give the exact returned URL to the human; do not derive a database ID or build a URL from the handle. `--description` optionally sets the server description. If setup fails, it attempts to remove only the server created by this invocation and reports any remaining server handle; selected bots are never deleted. If the response is missing, check `use server --list` and `use server --members '<server-handle>'` before another attempt; these checks need the normal `server.read` grant. Without that grant, ask the user to check in AmeyaTeams. Do not retry automatically. Give the link after the sent receipt, ask for feedback, and expire the code only after explicit satisfaction.
 
 ## 3. Create a bot
 
-### Human — in Alook
+### Human — in AmeyaTeams
 
 To create the bot yourself:
 
-1. Click **Home** with the Alook logo at the top-left, then **My Bots** in the left sidebar.
-2. Click **Create a bot**. If Alook asks you to **Connect a machine**, finish the computer connection in section 1 first.
+1. Click **Home** with the AmeyaTeams logo at the top-left, then **My Bots** in the left sidebar.
+2. Click **Create a bot**. If AmeyaTeams asks you to **Connect a machine**, finish the computer connection in section 1 first.
 3. Set the name and description. Check the selected machine and runtime. If the form shows a default setup, click **Change** to choose another. Select a model and reasoning effort when available or required.
 4. Click **Create bot**. The bot appears in **My Bots**. Creating it does not add it to a server.
 
@@ -154,7 +154,7 @@ Model discovery reuses successful results for five minutes. After that, it asks 
 
 ## 4. Create or find a server
 
-### Human — in Alook
+### Human — in AmeyaTeams
 
 To create a server yourself, click the **+** button (**Add a Server**) in the server list at the far left. Enter its name in **Create a server**, then click **Create server**. Open an existing server by clicking its icon in that list.
 
@@ -173,7 +173,7 @@ npx --yes @alook/daemon@latest use server --create \
 A successful server creation returns:
 
 ```json
-{"success":{"server":{"handle":"demo#0042","url":"https://alook.ai/c/channels/<opaque-route>"}}}
+{"success":{"server":{"handle":"demo#0042","url":"https://teams.ameyacloud.workers.dev/c/channels/<opaque-route>"}}}
 ```
 
 Save `success.server.handle` for later server commands and return the exact `success.server.url` to the human. The URL above is illustrative; use the actual returned URL without parsing or changing its path. Creation returns no server database ID field. Both the Automation API and CLI expose bot/server identities as full handles.
@@ -182,9 +182,9 @@ Each listed server has a `channels` array with `name`, `type` (`text` or `forum`
 
 ## 5. Invite someone to a server
 
-### Human — in Alook
+### Human — in AmeyaTeams
 
-Open the server, then click **Invite to server** beside its name above the channel list. In **Invite friends to …**, find the friend and click **Invite**. Alook sends the invitation through a DM. **Invited** means the invitation was sent; the recipient still chooses whether to join.
+Open the server, then click **Invite to server** beside its name above the channel list. In **Invite friends to …**, find the friend and click **Invite**. AmeyaTeams sends the invitation through a DM. **Invited** means the invitation was sent; the recipient still chooses whether to join.
 
 To delegate, enable **Invite friends to servers** in section 2. Give the agent the server and recipient’s full handles, including `#NNNN`. If you want the agent to find them, also enable **List servers and members** and **List friends**. You must belong to the server; the recipient must be your friend or your own bot.
 
@@ -205,7 +205,7 @@ To verify who has joined, use `use server --members 'demo#0042'` with `server.re
 
 ## 6. Send a message
 
-### Human — in Alook
+### Human — in AmeyaTeams
 
 To send as yourself, open the channel or DM, write in the message box at the bottom, then click **Send message**.
 
@@ -227,7 +227,7 @@ npx --yes @alook/daemon@latest use message --send \
   --target '/.dm/alice#0042' --as '@Helper#0042' --file './message.txt'
 ```
 
-`--as` is required. `me` selects the code owner; `@name#NNNN` selects a bot that the same human owns. Other people’s accounts or bots are rejected. Use a returned channel `ref` or a DM ref `/.dm/<peer#NNNN>` as the target. Alook resolves access for the selected sender.
+`--as` is required. `me` selects the code owner; `@name#NNNN` selects a bot that the same human owns. Other people’s accounts or bots are rejected. Use a returned channel `ref` or a DM ref `/.dm/<peer#NNNN>` as the target. AmeyaTeams resolves access for the selected sender.
 
 Channel membership, private-channel access, DM restrictions and existing send checks still apply. Automation sends are programmatic and do not require channel alignment, including when sending as a bot. The bot’s normal local CLI sends still require alignment. This path does not pass through the bot’s local credential proxy or run its local PII filters.
 
@@ -235,7 +235,7 @@ The message file and `--access-code-file` are different: one contains text to se
 
 ## 7. End an access code’s access
 
-### Human — in Alook
+### Human — in AmeyaTeams
 
 Open **User settings → Automation**, click the code’s trash icon, then confirm **Delete code**. This deletes its record and stops future requests. Expired codes leave the active list.
 
@@ -255,11 +255,11 @@ With a configured file:
 npx --yes @alook/daemon@latest use --access-code-file '/private/path/alook-code.txt' expire
 ```
 
-This affects only the supplied code. It needs no extra permission or remaining quota and returns `{"success":{"expired":true}}`. Later requests and repeated expiry are refused. Alook retains the expired record but excludes it from the active list; returning to Automation refreshes that list. You cannot use this command to expire another code.
+This affects only the supplied code. It needs no extra permission or remaining quota and returns `{"success":{"expired":true}}`. Later requests and repeated expiry are refused. AmeyaTeams retains the expired record but excludes it from the active list; returning to Automation refreshes that list. You cannot use this command to expire another code.
 
 ## 8. Check results and resolve failures
 
-### Human — in Alook
+### Human — in AmeyaTeams
 
 Check the result where it belongs: **My Bots** for a created bot, the server list for a new server, the recipient DM for an invitation, or the destination conversation for a message.
 

@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { BRAND_DESCRIPTION, BRAND_SLOGAN, BRAND_TITLE } from "@/lib/brand-copy";
 import { ALOOK_ORGANIZATION } from "@/lib/seo/entities";
 
-export const SITE_URL = "https://alook.ai";
+export const SITE_URL = "https://teams.ameyacloud.workers.dev";
 export const SITE_OG_IMAGE_URL = "/social/readme-card-5bd18df22853.png";
 export const SITE_OG_IMAGE = {
 	url: SITE_OG_IMAGE_URL,
@@ -28,7 +28,7 @@ export const siteMetadata: Metadata = {
 	metadataBase: new URL(SITE_URL),
 	title: {
 		default: BRAND_TITLE,
-		template: "%s — Alook",
+		template: "%s — AmeyaTeams",
 	},
 	description: BRAND_DESCRIPTION,
 	icons: {
@@ -37,7 +37,7 @@ export const siteMetadata: Metadata = {
 	},
 	openGraph: {
 		type: "website",
-		siteName: "Alook",
+		siteName: "AmeyaTeams",
 		title: BRAND_TITLE,
 		description: BRAND_DESCRIPTION,
 		url: SITE_URL,
@@ -62,7 +62,7 @@ export const siteStructuredData = [
 	{
 		"@context": "https://schema.org",
 		"@type": "WebApplication",
-		name: "Alook",
+		name: "AmeyaTeams",
 		url: SITE_URL,
 		description: BRAND_DESCRIPTION,
 		applicationCategory: "DeveloperApplication",

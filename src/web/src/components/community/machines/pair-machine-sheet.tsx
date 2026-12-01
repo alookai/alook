@@ -138,7 +138,7 @@ export function PairMachineSheet({
     },
   })
   const runtimeCapability = capability.data ?? (capability.error ? {
-    available: false, reason: nativeErrorMessage(capability.error, "Alook couldn't check Node.js and npm on this computer."), nodeVersion: null,
+    available: false, reason: nativeErrorMessage(capability.error, "AmeyaTeams couldn't check Node.js and npm on this computer."), nodeVersion: null,
   } : null)
   const checkingRuntime = open && desktopNative && capability.isPending
   const launch = useMutation({
@@ -374,12 +374,12 @@ function Step1({
             >
               <div className="flex flex-col gap-2">
                 <PopoverTitle className="text-lg leading-tight tracking-[-0.015em]">Why do I need to run this command?</PopoverTitle>
-                <p className="text-sm leading-relaxed text-muted-foreground">Your AI tool runs on your computer. This command only lets your local agent send and receive Alook messages using your existing setup.</p>
+                <p className="text-sm leading-relaxed text-muted-foreground">Your AI tool runs on your computer. This command only lets your local agent send and receive AmeyaTeams messages using your existing setup.</p>
               </div>
               <MachinePairMessageDiagram />
               <div className="flex flex-col gap-2">
                 <h4 className="text-base font-semibold leading-tight">Your files stay on your computer</h4>
-                <p className="text-sm leading-relaxed text-muted-foreground">Alook does not automatically upload any of your local file contents.</p>
+                <p className="text-sm leading-relaxed text-muted-foreground">AmeyaTeams does not automatically upload any of your local file contents.</p>
               </div>
             </ScrollArea>
           </PopoverContent>

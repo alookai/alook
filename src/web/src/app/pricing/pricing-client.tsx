@@ -57,7 +57,7 @@ function PricingContent({ signedIn, sessionPending, sessionError, viewTrackedRef
   }, [catalog.data, currentPlan, sessionError, sessionPending, signedIn, summary, viewTrackedRef])
   const label = (plan: string) => {
     if (busy) return "Loading…"
-    if (plan === "free") return summary?.subscription && !summary.isFounder ? "Manage cancellation" : signedIn ? "Open Alook" : "Start free"
+    if (plan === "free") return summary?.subscription && !summary.isFounder ? "Manage cancellation" : signedIn ? "Open AmeyaTeams" : "Start free"
     if (summary?.subscription?.scheduledChange?.plan.id === plan) return "Scheduled"
     if (!summary?.isFounder && summary?.plan.id === plan) return "Current plan"
     const item = offer(plan)

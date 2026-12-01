@@ -91,8 +91,8 @@ describe("StandaloneMessageMenuShell isolation and embed rendering", () => {
             embeds: [
               {
                 color: "#3b82f6",
-                author: { name: "Alook Bot", url: "https://example.com/bot" },
-                provider: "Alook",
+                author: { name: "AmeyaTeams Bot", url: "https://example.com/bot" },
+                provider: "AmeyaTeams",
                 title: "Build Report",
                 url: "https://example.com/report",
                 desc: "All checks passed",
@@ -105,7 +105,7 @@ describe("StandaloneMessageMenuShell isolation and embed rendering", () => {
       </MessageOverlayHostProvider>,
     )
 
-    expect(view.getByText("Alook Bot")).toBeVisible()
+    expect(view.getByText("AmeyaTeams Bot")).toBeVisible()
     expect(view.getByText("Build Report")).toBeVisible()
     expect(view.getByText("All checks passed")).toBeVisible()
     expect(view.getByText("Status")).toBeVisible()

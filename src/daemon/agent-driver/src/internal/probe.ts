@@ -29,12 +29,12 @@ export function resolveCommandOnPath(command: string, deps: ProbeDeps = {}): str
       // `powershell -Command` here instead cost 1-3s of interpreter cold-start
       // PER call — with ~9 runtimes probed sequentially at daemon startup /
       // in `detectRuntimes()` tests, that added up to 30s+ wall time.
-      const out = execFileSync("where", [command], { encoding: "utf8", timeout: PROBE_TIMEOUT_MS });
+      const out = execFileSync("where", [command], { encoding: "utf8", timeout: PROBE_TIMEOUT_MS, stdio: ["pipe", "pipe", "ignore"] });
       const first = out.split(/\r?\n/).map((line) => line.trim())
         .find((line) => /\.(exe|com|cmd|bat)$/i.test(line));
       return first || null;
     }
-    const out = execFileSync("which", [command], { encoding: "utf8", timeout: PROBE_TIMEOUT_MS });
+    const out = execFileSync("which", [command], { encoding: "utf8", timeout: PROBE_TIMEOUT_MS, stdio: ["pipe", "pipe", "ignore"] });
     return out.trim() || null;
   } catch {
     return null;

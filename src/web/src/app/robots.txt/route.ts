@@ -8,10 +8,10 @@ export function GET() {
     "Disallow: /workspaces",
     "Disallow: /api/",
     "",
-    "Sitemap: https://alook.ai/sitemap.xml",
+    "Sitemap: https://teams.ameyacloud.workers.dev/sitemap.xml",
     "",
     "# Agent discovery map (https://llmstxt.org/)",
-    "# https://alook.ai/llms.txt",
+    "# https://teams.ameyacloud.workers.dev/llms.txt",
     "",
   ].join("\n");
 

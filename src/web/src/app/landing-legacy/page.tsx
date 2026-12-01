@@ -1,22 +1,7 @@
-import type { Metadata } from "next";
-import dynamic from "next/dynamic";
-import { getSession } from "@/lib/session";
+import { redirect } from "next/navigation"
 
-const HomePage = dynamic(
-  () => import("@/components/home/home-page").then((module) => ({ default: module.HomePage })),
-  { ssr: true },
-);
+export const dynamic = "force-dynamic"
 
-export const metadata: Metadata = {
-  title: { absolute: "Alook — Legacy landing" },
-  description: "The previous Alook landing page, preserved for reference.",
-  robots: {
-    index: false,
-    follow: false,
-  },
-};
-
-export default async function Page() {
-  const session = await getSession();
-  return <HomePage isLoggedIn={!!session} />;
+export default function Page(): never {
+  redirect("/sign-in")
 }

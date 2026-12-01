@@ -87,7 +87,7 @@ describe("HTML attachment frame", () => {
     expect(view.owner.queryClient.getQueryCache().find({ queryKey: fileDownloadKey(view.owner, file), exact: true })).toBeUndefined()
     expect(file.url).toBe("/api/community/channels/c1/attachments/a1")
   })
-  it("posts updated Alook theme without replacing the document", () => {
+  it("posts updated AmeyaTeams theme without replacing the document", () => {
     const view = setup(), frame = view.getByTestId(tid.htmlPreviewFrame("a1")) as HTMLIFrameElement
     const post = vi.spyOn(frame.contentWindow!, "postMessage")
     document.documentElement.style.setProperty("--background", "#fefdfb")

@@ -53,8 +53,8 @@ describe("shared Privacy policy", () => {
     expect(publicPage).toContain("PRIVACY_POLICY.title")
     expect(metadata.openGraph).toMatchObject({
       type: "website",
-      url: "https://alook.ai/privacy",
-      title: `${PRIVACY_POLICY.title} — Alook`,
+      url: "https://teams.ameyacloud.workers.dev/privacy",
+      title: `${PRIVACY_POLICY.title} — AmeyaTeams`,
       images: expect.any(Array),
     })
   })

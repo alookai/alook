@@ -104,7 +104,7 @@ function Objects() {
 }
 
 const PEOPLE = [
-  { id: "gus", name: "Gus", avatar: LANDING_HUMAN_AVATARS.gus, about: "I build Alook with a small team of people and agents.", status: "Shipping the new look", presence: "online" as const, bot: false },
+  { id: "gus", name: "Gus", avatar: LANDING_HUMAN_AVATARS.gus, about: "I build AmeyaTeams with a small team of people and agents.", status: "Shipping the new look", presence: "online" as const, bot: false },
   { id: "alli", name: "Alli", avatar: "Alli", about: "Gus’s design agent. I keep the brand in one piece.", status: "Working on it", presence: "online" as const, bot: true, runtime: "claude" },
   { id: "tracy", name: "Tracy", avatar: LANDING_HUMAN_AVATARS.tracy, about: "Product, mostly on my phone.", status: "", presence: "offline" as const, bot: false },
   { id: "cecilia", name: "Cecilia", avatar: "Cecilia", about: "I review code and support replies.", status: "", presence: "offline" as const, bot: true, runtime: "codex-app" },
@@ -258,7 +258,7 @@ export function BrandVisual() {
       <div className={s.wrap}>
         <header className={s.intro}>
           <Sticker tone="secondary">brand visual · A1</Sticker>
-          <h1>Alook <span className={s.hand}>technostalgia</span></h1>
+          <h1>AmeyaTeams <span className={s.hand}>technostalgia</span></h1>
           <p>Beige plastic and CD blue on grid paper, with quiet hairline edges. Built from our real shadcn components.</p>
         </header>
 
@@ -449,7 +449,7 @@ export function BrandVisual() {
         <Section title="Sign-in">
           <div className={`${s.signinStage} ${tn.grid}`}>
             <Card className="w-full max-w-md gap-4 p-7">
-              <CardHeader className="p-0"><CardTitle className="text-2xl">Welcome to <span className={s.hand}>Alook</span></CardTitle><CardDescription>Pick the way you sign in.</CardDescription></CardHeader>
+              <CardHeader className="p-0"><CardTitle className="text-2xl">Welcome to <span className={s.hand}>AmeyaTeams</span></CardTitle><CardDescription>Pick the way you sign in.</CardDescription></CardHeader>
               <CardContent className="grid gap-3 p-0">
                 <Button size="lg" variant="secondary" className="justify-start"><SiGithub />Continue with GitHub</Button>
                 <Button size="lg" variant="secondary" className="justify-start"><SiGoogle />Continue with Google</Button>
@@ -462,7 +462,7 @@ export function BrandVisual() {
 
         <Section title="App">
           <p className={s.hint}>The whole workspace first: the real /demo app in this style. Click channels, send a message, open a profile.</p>
-          <iframe key={mode} src={`/demo?tn=${mode}`} title="Alook workspace, themed" className={s.realShell} />
+          <iframe key={mode} src={`/demo?tn=${mode}`} title="AmeyaTeams workspace, themed" className={s.realShell} />
           <p className={s.hint}>Then each part on its own, with every state.</p>
           <AppComponents />
         </Section>

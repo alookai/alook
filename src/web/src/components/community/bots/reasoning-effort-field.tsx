@@ -76,7 +76,7 @@ export function ReasoningEffortField({
       ? "This runtime/model does not report reasoning effort options."
       : value === null
         ? "Default sends no override. Your runtime or user configuration stays in control."
-        : selectedDescription ?? "Alook sends this reasoning effort as an explicit override."
+        : selectedDescription ?? "AmeyaTeams sends this reasoning effort as an explicit override."
 
   return (
     <div className="flex flex-col gap-2">

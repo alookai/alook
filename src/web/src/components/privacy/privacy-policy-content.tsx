@@ -3,7 +3,7 @@ import { AnalyticsPreferenceControl } from "@/components/analytics-consent"
 
 export const PRIVACY_POLICY = {
   title: "Privacy Policy",
-  description: "How Alook collects, uses, and protects your personal information.",
+  description: "How AmeyaTeams collects, uses, and protects your personal information.",
   lastUpdated: "November 24, 2026",
 } as const
 
@@ -16,7 +16,7 @@ export function PrivacyPolicyContent({ className, showAnalyticsChoices = false }
       <p className="mb-12 text-sm text-muted-foreground">
         Last updated: {PRIVACY_POLICY.lastUpdated}
         <a href="/privacy#account-deletion" className={cn(linkClass, "mt-2 block w-fit")}>
-          Delete your Alook AI account
+          Delete your AmeyaTeams account
         </a>
       </p>
 
@@ -25,9 +25,9 @@ export function PrivacyPolicyContent({ className, showAnalyticsChoices = false }
           <h2 className="mt-10 mb-4 text-xl font-semibold">Interpretation and Definitions</h2>
           <p className="text-foreground/80">
             In this Privacy Policy, &quot;Company&quot; (referred to as &quot;We&quot;,
-            &quot;Us&quot;, or &quot;Our&quot;) refers to Alook AI. &quot;Service&quot; refers to
-            the Alook platform accessible at{" "}
-            <a href="https://alook.ai" className={linkClass}>alook.ai</a>.
+            &quot;Us&quot;, or &quot;Our&quot;) refers to AmeyaTeams. &quot;Service&quot; refers to
+            the AmeyaTeams platform accessible at{" "}
+            <a href="https://teams.ameyacloud.workers.dev" className={linkClass}>teams.ameyacloud.workers.dev</a>.
             &quot;You&quot; means the individual accessing or using our Service.
             &quot;Personal Data&quot; is any information that relates to an identified or
             identifiable individual.
@@ -58,7 +58,7 @@ export function PrivacyPolicyContent({ className, showAnalyticsChoices = false }
             Necessary diagnostic data may be processed to keep the Service secure and reliable.
             Google receives page and feature signals when You use our public website and Blog,
             even without analytics cookies. We use Google Ads on our public pages to measure
-            whether an ad click led to a new Alook account. Google may receive ad click identifiers
+            whether an ad click led to a new AmeyaTeams account. Google may receive ad click identifiers
             and a registration conversion signal. We keep ad personalization and remarketing disabled
             and exclude chat content and account details from the registration signal.
           </p>
@@ -67,7 +67,7 @@ export function PrivacyPolicyContent({ className, showAnalyticsChoices = false }
             Information from Third-Party Social Login
           </h4>
           <p className="text-foreground/80">
-            Alook allows You to create an account and log in through third-party services
+            AmeyaTeams allows You to create an account and log in through third-party services
             including Google and GitHub. If You decide to register through or grant us access
             to a third-party service, We may collect Personal Data already associated with
             Your account, such as Your name and email address.
@@ -191,10 +191,10 @@ export function PrivacyPolicyContent({ className, showAnalyticsChoices = false }
         </section>
 
         <section id="account-deletion" className="scroll-mt-24">
-          <h2 className="mt-10 mb-4 text-xl font-semibold">Delete your Alook AI account</h2>
+          <h2 className="mt-10 mb-4 text-xl font-semibold">Delete your AmeyaTeams account</h2>
           <p className="text-foreground/80">
-            You can delete your account in Alook or sign in at{" "}
-            <a href="https://alook.ai/c" className={linkClass}>alook.ai</a>{" "}
+            You can delete your account in AmeyaTeams or sign in at{" "}
+            <a href="https://teams.ameyacloud.workers.dev/c" className={linkClass}>teams.ameyacloud.workers.dev</a>{" "}
             in your browser. You do not need to reinstall the app to use the website.
           </p>
           <ol className="mt-3 list-decimal space-y-2 pl-6 text-foreground/80">
@@ -234,7 +234,7 @@ export function PrivacyPolicyContent({ className, showAnalyticsChoices = false }
           <p className="text-foreground/80">
             If you cannot sign in or access your account email, you can request help with
             account deletion at{" "}
-            <a href="mailto:support@alook.ai?subject=Alook%20AI%20account%20deletion" className={linkClass}>
+            <a href="mailto:support@alook.ai?subject=AmeyaTeams%20AI%20account%20deletion" className={linkClass}>
               support@alook.ai
             </a>.
           </p>

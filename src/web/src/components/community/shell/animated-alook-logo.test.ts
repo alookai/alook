@@ -18,7 +18,7 @@ describe("AnimatedAlookLogo", () => {
     const html = renderToStaticMarkup(createElement(AnimatedAlookLogo, { className: "size-10" }))
 
     expect(html).toContain('role="img"')
-    expect(html).toContain('aria-label="Alook"')
+    expect(html).toContain('aria-label="AmeyaTeams"')
     expect(html).toContain('data-testid="community-alook-logo"')
     expect(html).toContain('data-state="default"')
     expect(html).toContain('rx="236"')

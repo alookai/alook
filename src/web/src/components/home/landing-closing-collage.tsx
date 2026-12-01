@@ -46,7 +46,7 @@ export function CollagePiece({ className, children }: { className: string; child
 export function LandingClosingCollage() {
   return (
     <div className={styles.closingCollage} aria-hidden="true">
-      <CollagePiece className={styles.collageMac}><Mac className={styles.collageItem} label="Alook" labelFont="var(--font-brand)" /></CollagePiece>
+      <CollagePiece className={styles.collageMac}><Mac className={styles.collageItem} label="AmeyaTeams" labelFont="var(--font-brand)" /></CollagePiece>
       <CollagePiece className={styles.collageCd}><CdPlayer className={styles.collageItem} /></CollagePiece>
       <CollagePiece className={styles.collageCassette}><Cassette className={styles.collageItem} /></CollagePiece>
       <CollagePiece className={styles.collagePhone}><FlipPhone className={styles.collageItem} /></CollagePiece>

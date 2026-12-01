@@ -28,7 +28,7 @@ beforeEach(async () => {
   }
 })
 function Owner({ children }: PropsWithChildren) { return createElement(QueryClientProvider, { client }, createElement(CommunityDbProvider, { registry }, children)) }
-const identity = { id: "srv_1", name: "Alook", discriminator: "0001", description: "Build together", icon: null, ownerId: "viewer" }
+const identity = { id: "srv_1", name: "AmeyaTeams", discriminator: "0001", description: "Build together", icon: null, ownerId: "viewer" }
 const canonical = (id = "srv_1") => serverRailResponseFixture({ servers: [{ ...identity, id, role: "member", isOwner: false }] }, "viewer").servers[0]!
 function publish(snapshot: Parameters<typeof publishCommunityLiveSnapshot>[1]["snapshot"]) {
   return publishCommunityLiveSnapshot(client, { snapshot, proof: { kind: "structural", token: captureCommunityLiveSnapshotToken(client), signal: undefined } })

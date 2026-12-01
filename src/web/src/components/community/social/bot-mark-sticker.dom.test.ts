@@ -47,7 +47,7 @@ import { BotMarkSticker } from "./bot-mark-sticker"
 
 const mark = (id: string, content = `Task ${id}`) => ({
   id,
-  server: "Alook",
+  server: "AmeyaTeams",
   serverId: "server_1",
   channel: "planning",
   channelId: "channel_1",
@@ -377,9 +377,9 @@ describe("BotMarkSticker", () => {
     expect(overflow.getAttribute("role")).toBe("status")
     expect(overflow.querySelector(".sr-only")?.textContent).toBe("More marked work")
     expect(renderer.container.querySelectorAll("square-icon")).toHaveLength(3)
-    const location = renderer.container.querySelector('[title="Alook · #planning"]')!
+    const location = renderer.container.querySelector('[title="AmeyaTeams · #planning"]')!
     const locationParts = location.querySelectorAll("span")
-    expect([...locationParts].map((part) => part.textContent)).toEqual(["Alook", "·", "#planning"])
+    expect([...locationParts].map((part) => part.textContent)).toEqual(["AmeyaTeams", "·", "#planning"])
   })
 
   it("keeps the DM label and channel name in separate location spans", () => {

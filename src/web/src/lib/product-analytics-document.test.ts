@@ -33,7 +33,7 @@ describe("actual isolated product-event document", () => {
     expect(commands[0]).toEqual(["consent", "default", { analytics_storage: "denied", ad_storage: "granted", ad_user_data: "granted", ad_personalization: "denied" }])
     expect(commands.filter(([name]) => name === "event")).toEqual([
       ["event", "conversion", {
-        page_location: "https://alook.ai/analytics/signup", page_referrer: "", page_title: "Alook", send_to: GOOGLE_ADS_SIGNUP_DESTINATION,
+        page_location: "https://alook.ai/analytics/signup", page_referrer: "", page_title: "AmeyaTeams", send_to: GOOGLE_ADS_SIGNUP_DESTINATION,
       }],
     ])
     expect(receiver.scripts).toEqual([{ async: true, src: `https://www.googletagmanager.com/gtag/js?id=${GOOGLE_ADS_TAG_ID}` }])
@@ -71,7 +71,7 @@ describe("actual isolated product-event document", () => {
     const commands = document.dataLayer.map(command => Array.from(command))
     expect(commands).toHaveLength(PRODUCT_ANALYTICS_EVENTS.length)
     expect(commands.map(command => command[1])).toEqual([...PRODUCT_ANALYTICS_EVENTS])
-    for (const command of commands) expect(command[2]).toEqual({ page_location: "https://alook.ai/analytics/product", page_referrer: "", page_title: "Alook", send_to: "G-STBCL8F4ZY", ...(["community_onboarding_stage_completed", "community_onboarding_skipped"].includes(String(command[1])) ? { stage: "harness" } : {}), ...(command[1] === "runtime_connected" ? { surface: "community", connection_type: "local_daemon" } : {}), ...(command[1] === "first_agent_reply_persisted" ? { surface: "community", conversation_type: "thread" } : {}), ...(command[1] === "landing_cta_clicked" ? { cta_name: "get_started" } : {}), ...(command[1] === "blog_newsletter_subscribed" ? { placement: "end" } : {}), ...(command[1] === "pricing_cta_click" ? pricing : {}), ...(command[1] === "begin_checkout" ? checkout : {}) })
+    for (const command of commands) expect(command[2]).toEqual({ page_location: "https://alook.ai/analytics/product", page_referrer: "", page_title: "AmeyaTeams", send_to: "G-STBCL8F4ZY", ...(["community_onboarding_stage_completed", "community_onboarding_skipped"].includes(String(command[1])) ? { stage: "harness" } : {}), ...(command[1] === "runtime_connected" ? { surface: "community", connection_type: "local_daemon" } : {}), ...(command[1] === "first_agent_reply_persisted" ? { surface: "community", conversation_type: "thread" } : {}), ...(command[1] === "landing_cta_clicked" ? { cta_name: "get_started" } : {}), ...(command[1] === "blog_newsletter_subscribed" ? { placement: "end" } : {}), ...(command[1] === "pricing_cta_click" ? pricing : {}), ...(command[1] === "begin_checkout" ? checkout : {}) })
     expect(JSON.stringify(commands)).not.toContain("secret")
   })
 })
@@ -134,7 +134,7 @@ it.each(ONBOARDING_ANALYTICS_STAGES)("preserves only the approved %s stage in th
   for (const event of ["community_onboarding_stage_completed", "community_onboarding_skipped"]) {
     document.sendProductEvent({ event, params: { stage, private_id: "secret" } })
   }
-  expect(document.dataLayer.map(command => Array.from(command)[2])).toEqual(Array(2).fill({ stage, page_location: "https://alook.ai/analytics/product", page_referrer: "", page_title: "Alook", send_to: "G-STBCL8F4ZY" }))
+  expect(document.dataLayer.map(command => Array.from(command)[2])).toEqual(Array(2).fill({ stage, page_location: "https://alook.ai/analytics/product", page_referrer: "", page_title: "AmeyaTeams", send_to: "G-STBCL8F4ZY" }))
 })
 
 it.each([undefined, "complete", "bot", "dm", "server", "private@example.test"])("drops missing or unsupported stage %s before the actual GA command", stage => {
@@ -157,7 +157,7 @@ it.each([
 ])("uses only a public source path for a handed-off landing CTA %s", (source_path, page_location) => {
   const document = documentSender()
   document.sendProductEvent({ event: "landing_cta_clicked", params: { cta_name: "get_started", source_path } })
-  expect(Array.from(document.dataLayer[0])[2]).toEqual({ cta_name: "get_started", page_location, page_referrer: "", page_title: "Alook", send_to: "G-STBCL8F4ZY" })
+  expect(Array.from(document.dataLayer[0])[2]).toEqual({ cta_name: "get_started", page_location, page_referrer: "", page_title: "AmeyaTeams", send_to: "G-STBCL8F4ZY" })
 })
 
 it.each(LANDING_CTA_NAMES)("accepts the existing finite CTA %s", cta_name => {
@@ -173,7 +173,7 @@ it.each(["end"] as const)("accepts finite newsletter placement %s and public sou
     placement,
     page_location: "https://alook.ai/blog/introducing-alook",
     page_referrer: "",
-    page_title: "Alook",
+    page_title: "AmeyaTeams",
     send_to: "G-STBCL8F4ZY",
   })
   expect(JSON.stringify(document.dataLayer)).not.toContain("private@example.test")
@@ -189,7 +189,7 @@ it("canonicalizes billing fields in the real receiver without identifiers or mut
   const document = documentSender()
   document.sendProductEvent({ event: "begin_checkout", params: { currency: "usd", value: 20, items: [{ item_id: "studio", item_name: "private@example.test", price: 20, quantity: 1, token: "private-token" }], entry_point: "billing_sheet", user_id: "private-owner", page_location: "https://alook.ai/c/private" } })
   const command = Array.from(document.dataLayer[0])
-  expect(command).toEqual(["event", "begin_checkout", { currency: "USD", value: 20, items: [{ item_id: "studio", item_name: "Studio", price: 20, quantity: 1 }], entry_point: "billing_sheet", page_location: "https://alook.ai/analytics/product", page_referrer: "", page_title: "Alook", send_to: "G-STBCL8F4ZY" }])
+  expect(command).toEqual(["event", "begin_checkout", { currency: "USD", value: 20, items: [{ item_id: "studio", item_name: "Studio", price: 20, quantity: 1 }], entry_point: "billing_sheet", page_location: "https://alook.ai/analytics/product", page_referrer: "", page_title: "AmeyaTeams", send_to: "G-STBCL8F4ZY" }])
 })
 
 it.each([

@@ -73,7 +73,7 @@ export function LandingUseCases({ isLoggedIn }: { isLoggedIn: boolean }) {
       <div className={styles.container} data-landing-scroll-anchor>
         <div className={styles.intro}>
           <div className={styles.introText}>
-            <h2 id="use-cases-heading">Ways people use <HandAccent>Alook</HandAccent></h2>
+            <h2 id="use-cases-heading">Ways people use <HandAccent>AmeyaTeams</HandAccent></h2>
             <p>A few setups people run with their own agents, teammates, and computers.</p>
           </div>
           <DocumentNavigationLink href="/usecases" className={styles.allLink}>
@@ -102,7 +102,7 @@ export function LandingUseCases({ isLoggedIn }: { isLoggedIn: boolean }) {
                   <DocumentNavigationLink href={isLoggedIn ? "/c/me" : "/sign-in"} data-variant="default"
                     className={cn(buttonVariants({ size: "lg" }), styles.action)}
                     onClick={event => trackLandingCtaClicked({ cta_name: isLoggedIn ? "use_cases_open_app" : "use_cases_get_started" }, event)}>
-                    {isLoggedIn ? "Open Alook" : story.cta}
+                    {isLoggedIn ? "Open AmeyaTeams" : story.cta}
                   </DocumentNavigationLink>
                   <DocumentNavigationLink href={`/usecases/${story.slug}`} data-variant="secondary"
                     className={cn(buttonVariants({ variant: "secondary", size: "lg" }), styles.action)}>

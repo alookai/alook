@@ -32,7 +32,7 @@ describe("typewriter paper", () => {
     });
     const settled = vi.fn();
     render(<TypewriterVisual animateEntrance={false} onPaperSettled={settled} />);
-    expect(screen.getByRole("img", { name: /Alook workspace/ })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /AmeyaTeams workspace/ })).toBeInTheDocument();
     expect(setSource).toHaveBeenCalledExactlyOnceWith(expectedImage);
     expect(settled).not.toHaveBeenCalled();
     await act(async () => { finishDecode(); await decoded; });
@@ -51,7 +51,7 @@ describe("typewriter paper", () => {
     const settled = vi.fn();
     const html = renderToString(<TypewriterVisual animateEntrance={false} onPaperSettled={settled} />);
     expect(html).toContain("<svg");
-    expect(html).toContain("Alook workspace with two people and two bots");
+    expect(html).toContain("AmeyaTeams workspace with two people and two bots");
     expect(html).toContain('href="/landing/typewriter-workspace.webp"');
     expect(html).toContain('href="/landing/typewriter-workspace-dark.webp"');
     expect(html).not.toContain("<canvas");
@@ -61,7 +61,7 @@ describe("typewriter paper", () => {
   it("renders static hero paper visible before effects", () => {
     const { container } = render(<TypewriterVisual animateEntrance={false} />);
     expect((container.querySelector(".tw-paper") as HTMLElement).style.opacity).toBe("1");
-    expect(screen.getByRole("img", { name: /Alook workspace/ })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /AmeyaTeams workspace/ })).toBeInTheDocument();
   });
 
   it.each([false, true])("keeps keyboard on the front and seats the paper in the top deck with animated paper=%s", (animateEntrance) => {
@@ -74,7 +74,7 @@ describe("typewriter paper", () => {
 
   it("shows the illustration without capturing keyboard input", () => {
     render(<TypewriterVisual />);
-    const illustration = screen.getByRole("img", { name: /Alook workspace/ });
+    const illustration = screen.getByRole("img", { name: /AmeyaTeams workspace/ });
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.queryByRole("link")).toBeNull();
     const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
@@ -85,7 +85,7 @@ describe("typewriter paper", () => {
 
   it("links the illustration when its caller supplies a workspace destination", () => {
     render(<TypewriterVisual paperHref="#workspace" />);
-    const link = screen.getByRole("link", { name: "Explore the Alook workspace" });
+    const link = screen.getByRole("link", { name: "Explore the AmeyaTeams workspace" });
     expect(link).toHaveAttribute("href", "#workspace");
     expect(link.querySelector("svg")).toBeInTheDocument();
   });
@@ -93,7 +93,7 @@ describe("typewriter paper", () => {
   it("keeps custom error-page paper", () => {
     render(<TypewriterVisual paper={<p>Undeliverable — page not found</p>} />);
     expect(screen.getByText("Undeliverable — page not found")).toBeTruthy();
-    expect(screen.queryByRole("img", { name: /Alook workspace/ })).toBeNull();
+    expect(screen.queryByRole("img", { name: /AmeyaTeams workspace/ })).toBeNull();
   });
 });
 

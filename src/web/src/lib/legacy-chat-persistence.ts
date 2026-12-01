@@ -77,6 +77,6 @@ export async function clearLegacyChatCaches(): Promise<void> {
     const timeout = setTimeout(() => reject(new Error("Local cache deletion timed out. Close other tabs and try again; device cache has not been fully cleared.")), 5000)
     request.onsuccess = () => { clearTimeout(timeout); resolve() }
     request.onerror = () => { clearTimeout(timeout); reject(request.error) }
-    request.onblocked = () => { clearTimeout(timeout); reject(new Error("Close other tabs using Alook and try again. Device cache has not been fully cleared.")) }
+    request.onblocked = () => { clearTimeout(timeout); reject(new Error("Close other tabs using AmeyaTeams and try again. Device cache has not been fully cleared.")) }
   })
 }

@@ -137,7 +137,7 @@ describe("public service worker cache boundary", () => {
     expect(isPublicAssetResponse(request(path), response())).toBe(false)
   })
 
-  it.each([script, "/_next/static/chunks/styles123.css", "/_next/static/media/font123.woff2", "/alook.svg", "/official-server-badge-flat.svg", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png"])("allows a public asset: %s", path => {
+  it.each([script, "/_next/static/chunks/styles123.css", "/_next/static/media/font123.woff2", "/logo-icon.svg", "/official-server-badge-flat.svg", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png"])("allows a public asset: %s", path => {
     expect(isPublicAssetPath(path)).toBe(true)
     expect(isPublicAssetRequest(request(path), origin)).toBe(true)
   })
@@ -198,7 +198,7 @@ describe("public service worker cache boundary", () => {
     const redirected = response()
     Object.defineProperty(redirected, "redirected", { value: true })
     expect(isPublicAssetResponse(request(), redirected)).toBe(false)
-    for (const [path, type] of [["/_next/static/chunks/abc.css", "text/css"], ["/_next/static/media/font.woff2", "font/woff2"], ["/alook.svg", "image/svg+xml"], ["/icon-192.png", "image/png"]]) {
+    for (const [path, type] of [["/_next/static/chunks/abc.css", "text/css"], ["/_next/static/media/font.woff2", "font/woff2"], ["/logo-icon.svg", "image/svg+xml"], ["/icon-192.png", "image/png"]]) {
       expect(isPublicAssetResponse(request(path), response({ "Content-Type": `${type}; charset=utf-8`, Vary: "Accept-Encoding" }))).toBe(true)
       expect(isPublicAssetResponse(request(path), response({ "Content-Type": "text/html" }))).toBe(false)
     }

@@ -145,7 +145,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
   it("shows only method buttons before opening a separate email screen", async () => {
     render(createElement(SignInPageClient, { isProd: true, appleEnabled: true }))
     expect(screen.queryByRole("textbox")).toBeNull()
-    expect(screen.getByRole("heading", { name: /Welcome to\s+Alook/i })).toBeVisible()
+    expect(screen.getByRole("heading", { name: /Welcome to\s+AmeyaTeams/i })).toBeVisible()
     expect(screen.getByTestId("social-sign-in-props")).toBeVisible()
     await setupUser().click(screen.getByRole("button", { name: "Continue with email", exact: true }))
     expect(screen.getByRole("textbox", { name: "Email" })).toBeVisible()

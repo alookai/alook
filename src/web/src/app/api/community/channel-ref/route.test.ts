@@ -8,7 +8,7 @@ import { GET } from "./route"
 beforeEach(() => { m.resolve.mockReset() })
 describe("human readonly channel ref route", () => {
   it("passes the authenticated viewer and original ref to the primary-db resolver", async () => {
-    const target = { server: { id: "s", name: "Alook" }, channel: { id: "post", name: "Archived post", parentChannelId: "forum" } }
+    const target = { server: { id: "s", name: "AmeyaTeams" }, channel: { id: "post", name: "Archived post", parentChannelId: "forum" } }
     m.resolve.mockResolvedValue({ target })
     const ref = "/Alook#5620/fix/#259#18"
     const response = await GET(new NextRequest(`https://test.local/api/community/channel-ref?${new URLSearchParams({ ref })}`))

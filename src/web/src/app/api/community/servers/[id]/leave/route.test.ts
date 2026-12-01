@@ -76,7 +76,7 @@ describe("POST /api/community/servers/[id]/leave", () => {
     mockGetMember.mockResolvedValue({ id: "mem_1", userId: "u1", role: "member" })
     mockResolveServerByNameForMember.mockResolvedValue([{
       id: "s1",
-      name: "Alook",
+      name: "AmeyaTeams",
       discriminator: "5620",
     }])
     mockRemoveMemberAndOwnerBots.mockResolvedValue({ id: "mem_1" })
@@ -126,7 +126,7 @@ describe("POST /api/community/servers/[id]/leave", () => {
   it("bot resolves an exact member-scoped handle and converges on the existing leave path", async () => {
     mockGetMember.mockResolvedValue({ id: "bot-mem", userId: "bot1", role: "member" })
     const res = await POST(
-      new NextRequest("http://localhost/api/community/servers/resolve/leave?server=Alook%235620", {
+      new NextRequest("http://localhost/api/community/servers/resolve/leave?server=AmeyaTeams%235620", {
         method: "POST",
         headers: { authorization: "Bearer crk_test" },
       }),
@@ -136,7 +136,7 @@ describe("POST /api/community/servers/[id]/leave", () => {
     expect(mockResolveServerByNameForMember).toHaveBeenCalledWith(
       expect.anything(),
       "bot1",
-      "Alook#5620",
+      "AmeyaTeams#5620",
     )
     expect(mockRemoveMemberAndOwnerBots).toHaveBeenCalledWith(
       expect.anything(),
@@ -194,7 +194,7 @@ describe("POST /api/community/servers/[id]/leave", () => {
   it("rejects a bot server owner without mutation", async () => {
     mockGetMember.mockResolvedValue({ id: "bot-mem", userId: "bot1", role: "owner" })
     const res = await POST(
-      new NextRequest("http://localhost/api/community/servers/resolve/leave?server=Alook%235620", {
+      new NextRequest("http://localhost/api/community/servers/resolve/leave?server=AmeyaTeams%235620", {
         method: "POST",
         headers: { authorization: "Bearer crk_test" },
       }),

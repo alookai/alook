@@ -23,17 +23,17 @@ function buildDetailSchema(page: ComparisonPage) {
     "@graph": [
       {
         "@type": "WebPage",
-        name: `Alook vs ${page.competitorName}`,
-        url: `https://alook.ai/compare/${page.slug}`,
+        name: `AmeyaTeams vs ${page.competitorName}`,
+        url: `https://teams.ameyacloud.workers.dev/compare/${page.slug}`,
         description: page.heroDescription,
         dateModified: page.reviewedDate,
       },
       {
         "@type": "BreadcrumbList",
         itemListElement: [
-          { "@type": "ListItem", position: 1, name: "Home", item: "https://alook.ai/" },
-          { "@type": "ListItem", position: 2, name: "Compare", item: "https://alook.ai/compare" },
-          { "@type": "ListItem", position: 3, name: `Alook vs ${page.competitorName}`, item: `https://alook.ai/compare/${page.slug}` },
+          { "@type": "ListItem", position: 1, name: "Home", item: "https://teams.ameyacloud.workers.dev/" },
+          { "@type": "ListItem", position: 2, name: "Compare", item: "https://teams.ameyacloud.workers.dev/compare" },
+          { "@type": "ListItem", position: 3, name: `AmeyaTeams vs ${page.competitorName}`, item: `https://teams.ameyacloud.workers.dev/compare/${page.slug}` },
         ],
       },
       {
@@ -71,7 +71,7 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
           <ChevronRight size={14} aria-hidden="true" />
           <Link href="/compare">Compare</Link>
           <ChevronRight size={14} aria-hidden="true" />
-          <span aria-current="page">Alook vs {page.competitorName}</span>
+          <span aria-current="page">AmeyaTeams vs {page.competitorName}</span>
         </nav>
 
         <section className={`${styles.container} ${styles.detailHero}`} aria-labelledby="compare-hero-heading">
@@ -106,11 +106,11 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
             </div>
           </div>
 
-          <Card className={styles.vsStage} aria-label={`Architecture snapshot comparing Alook and ${page.competitorName}`}>
+          <Card className={styles.vsStage} aria-label={`Architecture snapshot comparing AmeyaTeams and ${page.competitorName}`}>
             <div className={styles.vsHeader}>
               <span className={styles.vsBrandPair}>
-                <Image src="/alook.svg" alt="" width={24} height={24} />
-                <span>Alook</span>
+                <Image src="/logo-icon.svg" alt="" width={24} height={24} />
+                <span>AmeyaTeams</span>
               </span>
               <span className={styles.vsBadge}>VS</span>
               <span className={styles.vsBrandPair}>
@@ -173,7 +173,7 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
             <div className={styles.verdictGrid}>
               <Card surface="sticker" className={styles.verdictCard}>
                 <Badge variant="secondary" className="w-fit h-auto px-2.5 py-0.5 text-xs">
-                  Choose Alook when
+                  Choose AmeyaTeams when
                 </Badge>
                 <h3>{page.chooseAlook.title}</h3>
                 <p className={styles.verdictSummary}>{page.chooseAlook.summary}</p>
@@ -222,8 +222,8 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
                       <th scope="col">Decision factor</th>
                       <th scope="col" className={styles.alookCol}>
                         <span className={styles.alookColHeader}>
-                          <Image src="/alook.svg" alt="" width={16} height={16} />
-                          <span>Alook</span>
+                          <Image src="/logo-icon.svg" alt="" width={16} height={16} />
+                          <span>AmeyaTeams</span>
                         </span>
                       </th>
                       <th scope="col">{page.competitorName}</th>
@@ -286,7 +286,7 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
               <h2 id="compare-agents-heading">
                 Bring the agents you already <HandAccent>run</HandAccent>
               </h2>
-              <p>Alook connects local CLI agents directly on your machine — mix and swap runtimes without rebuilding your rooms.</p>
+              <p>AmeyaTeams connects local CLI agents directly on your machine — mix and swap runtimes without rebuilding your rooms.</p>
             </div>
 
             <div className={styles.runtimeGrid}>
@@ -315,7 +315,7 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
             <div className={styles.sectionIntro}>
               <p className={styles.eyebrow}>FAQ</p>
               <h2 id="compare-faq-heading">
-                Alook vs {page.competitorName}, <HandAccent>answered</HandAccent>
+                AmeyaTeams vs {page.competitorName}, <HandAccent>answered</HandAccent>
               </h2>
             </div>
 
@@ -347,7 +347,7 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
           </div>
         </section>
 
-        <section className={`${styles.container} ${styles.closingWrap}`} aria-label="Start with Alook">
+        <section className={`${styles.container} ${styles.closingWrap}`} aria-label="Start with AmeyaTeams">
           <Card surface="sticker" className={styles.closingCard}>
             <div className={styles.closingInner}>
               <div className={styles.closingCopy}>
@@ -378,7 +378,7 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
                 </div>
               </div>
               <div className={styles.closingArt} aria-hidden="true">
-                <Mac label="Alook" labelFont="var(--font-brand)" className="w-28 -rotate-3" />
+                <Mac label="AmeyaTeams" labelFont="var(--font-brand)" className="w-28 -rotate-3" />
                 <CdPlayer className="-ml-8 mb-1 w-16 rotate-8" />
               </div>
             </div>

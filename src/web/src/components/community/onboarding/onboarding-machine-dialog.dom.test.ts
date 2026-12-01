@@ -179,7 +179,7 @@ describe("OnboardingMachineDialog", () => {
     expect(input.onManageMachines).not.toHaveBeenCalled()
   })
 
-  it("routes Alook Support in-app via community navigation when running in Tauri", async () => {
+  it("routes AmeyaTeams Support in-app via community navigation when running in Tauri", async () => {
     Object.defineProperty(window, "__TAURI__", { configurable: true, value: {} })
     try {
       mocks.machines = [{ id: "machine-1", hostname: "host", status: "online", availableRuntimes: [] }]
@@ -216,7 +216,7 @@ describe("OnboardingMachineDialog", () => {
     const view = render(React.createElement(OnboardingMachineDialog, props()))
     fireEvent.click(view.getByTestId(tid.onboardingJoinSupport))
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-    expect(view.getByRole("alert", { hidden: true })).toHaveTextContent("Couldn’t join Alook Support")
+    expect(view.getByRole("alert", { hidden: true })).toHaveTextContent("Couldn’t join AmeyaTeams Support")
     expect(view.getByTestId(tid.onboardingJoinSupport)).toBeEnabled()
     fireEvent.click(view.getByTestId(tid.onboardingJoinSupport))
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })

@@ -5,7 +5,7 @@ import {
 } from "@/app/_og/render-og-image";
 import { getTemplateById } from "@/lib/templates";
 
-export const alt = "Alook AI company template";
+export const alt = "AmeyaTeams company template";
 export const size = OG_IMAGE_SIZE;
 export const contentType = OG_IMAGE_CONTENT_TYPE;
 

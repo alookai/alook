@@ -17,7 +17,7 @@ describe("Logo", () => {
   it("uses the same multicolor brand mark in every theme", () => {
     const html = renderToStaticMarkup(createElement(Logo, { size: "lg" }))
 
-    expect(html).toContain('src="/alook.svg"')
+    expect(html).toContain('src="/logo-icon.svg"')
     expect(html).not.toContain("alook-dark.svg")
     expect(html.match(/<img/g)).toHaveLength(1)
     expect(html).toContain('width="36"')

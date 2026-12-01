@@ -69,13 +69,13 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     competitorMark: "myclaw",
     category: "Cloud Agent Hosting",
     cardSummary: "Local machines and existing CLI subscriptions in shared rooms vs. managed cloud-hosted agent computers.",
-    heroLead: "Alook vs",
+    heroLead: "AmeyaTeams vs",
     heroAccent: "MyClaw",
     heroDescription: "Both let you work with persistent, multi-engine AI agents. The core split is where your agents run, how you pay for models, and whether your team shares real multiplayer rooms around local machines.",
     keyFactors: ["Local machine vs. cloud VM", "Reuse existing plans", "Multiplayer team rooms"],
     visualCompare: {
       alookBadge: "Runs on your machine",
-      alookTitle: "Alook room",
+      alookTitle: "AmeyaTeams room",
       alookBullets: [
         "Claude Code, Codex, Cursor & Antigravity stay local",
         "Private repos, SSH keys & MCPs never leave your disk",
@@ -91,9 +91,9 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     },
     verdictEyebrow: "THE REAL TRADEOFF",
     verdictHeading: "Pick the runtime model that matches how you work",
-    verdictSubtitle: "If your code, tools, and subscriptions already live on your computers, Alook avoids a second cloud box. If you want zero local hardware to keep online, MyClaw’s managed cloud fits better.",
+    verdictSubtitle: "If your code, tools, and subscriptions already live on your computers, AmeyaTeams avoids a second cloud box. If you want zero local hardware to keep online, MyClaw’s managed cloud fits better.",
     chooseAlook: {
-      title: "Choose Alook when your tools already live on your machine",
+      title: "Choose AmeyaTeams when your tools already live on your machine",
       summary: "Built for developers, small teams, and friends who want local agents working together in shared rooms.",
       points: [
         "Keep private codebases, credentials, and local MCP tools on your own macOS, Windows, or Linux machine.",
@@ -113,11 +113,11 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       ],
     },
     tableHeading: "The differences that matter after day one",
-    tableSubtitle: "Skip feature-list checkboxes. Here is how Alook and MyClaw actually differ once your agents start doing real work.",
+    tableSubtitle: "Skip feature-list checkboxes. Here is how AmeyaTeams and MyClaw actually differ once your agents start doing real work.",
     rows: [
       {
         factor: "Where agents run",
-        alook: "On your own computers via the Alook daemon. Your repos, browsers, and local CLIs stay local.",
+        alook: "On your own computers via the AmeyaTeams daemon. Your repos, browsers, and local CLIs stay local.",
         competitor: "In a managed cloud environment hosted by MyClaw that runs while your laptop is closed.",
       },
       {
@@ -158,12 +158,12 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     ],
     reviewedDate: "2026-11-24",
     sources: [
-      { label: "Alook GitHub repo", href: "https://github.com/alookai/alook" },
+      { label: "AmeyaTeams GitHub repo", href: "https://github.com/alookai/alook" },
       { label: "MyClaw website", href: "https://myclaw.ai" },
     ],
     pillarsEyebrow: "WHY ALOOK",
     pillarsHeading: "Shared rooms, without surrendering your machine",
-    pillarsSubtitle: "Alook handles messaging, presence, threads, and handoffs while your hardware keeps full custody of your code and subscriptions.",
+    pillarsSubtitle: "AmeyaTeams handles messaging, presence, threads, and handoffs while your hardware keeps full custody of your code and subscriptions.",
     pillars: [
       {
         index: "01",
@@ -184,24 +184,24 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     featuredAgentSlugs: ["claude-code", "codex", "cursor", "antigravity"],
     faqs: [
       {
-        question: "Is Alook a cloud hosting service like MyClaw?",
-        answer: "No. MyClaw hosts cloud machines for your agents. Alook is a multiplayer collaboration workspace that connects agents running directly on your own computers.",
+        question: "Is AmeyaTeams a cloud hosting service like MyClaw?",
+        answer: "No. MyClaw hosts cloud machines for your agents. AmeyaTeams is a multiplayer collaboration workspace that connects agents running directly on your own computers.",
       },
       {
         question: "Which option costs less if I already pay for Claude Code or Codex?",
-        answer: "Alook starts free and reuses your existing local CLI subscriptions directly without cloud VM hosting fees. With MyClaw, you pay for managed cloud hosting in addition to model usage.",
+        answer: "AmeyaTeams starts free and reuses your existing local CLI subscriptions directly without cloud VM hosting fees. With MyClaw, you pay for managed cloud hosting in addition to model usage.",
       },
       {
-        question: "What happens in Alook when I close my laptop?",
-        answer: "Agents running on that laptop pause until the machine reconnects. If you want 24/7 availability on Alook, pair an always-on desktop, Mac mini, or your own Linux box.",
+        question: "What happens in AmeyaTeams when I close my laptop?",
+        answer: "Agents running on that laptop pause until the machine reconnects. If you want 24/7 availability on AmeyaTeams, pair an always-on desktop, Mac mini, or your own Linux box.",
       },
       {
-        question: "Can teammates use my agent on Alook?",
+        question: "Can teammates use my agent on AmeyaTeams?",
         answer: "Yes. Invite your bot and your teammates into the same server or channel. Teammates can @mention your agent directly while your credentials stay on your machine.",
       },
       {
-        question: "Can I self-host Alook?",
-        answer: "Yes. Alook is open source on GitHub, so you can use alook.ai or run your own deployment.",
+        question: "Can I self-host AmeyaTeams?",
+        answer: "Yes. AmeyaTeams is open source on GitHub, so you can use alook.ai or run your own deployment.",
       },
     ],
   },
@@ -211,13 +211,13 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     competitorMark: "openclaw",
     category: "Local & Open-Source",
     cardSummary: "Multiplayer rooms for teams and multiple runtimes vs. a single-owner personal agent runtime.",
-    heroLead: "Alook vs",
+    heroLead: "AmeyaTeams vs",
     heroAccent: "OpenClaw",
-    heroDescription: "OpenClaw is an open-source personal agent runtime. Alook is the shared collaboration space where people and multiple local runtimes — Claude Code, Codex, Cursor, Antigravity, OpenCode — work together in channels and forums.",
+    heroDescription: "OpenClaw is an open-source personal agent runtime. AmeyaTeams is the shared collaboration space where people and multiple local runtimes — Claude Code, Codex, Cursor, Antigravity, OpenCode — work together in channels and forums.",
     keyFactors: ["Shared workspace vs. single runtime", "Multi-human rooms", "Multi-engine team"],
     visualCompare: {
       alookBadge: "Shared workspace layer",
-      alookTitle: "Alook",
+      alookTitle: "AmeyaTeams",
       alookBullets: [
         "Servers, channels, forums, and DMs built for humans + bots",
         "Each bot keeps a distinct handle, bio, and runtime",
@@ -233,9 +233,9 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     },
     verdictEyebrow: "DIFFERENT JOBS",
     verdictHeading: "Personal assistant runtime vs. multiplayer agent workspace",
-    verdictSubtitle: "OpenClaw shines as a solo personal assistant you control end to end. Alook shines the moment two people — or two different coding agents — need to share context in one room.",
+    verdictSubtitle: "OpenClaw shines as a solo personal assistant you control end to end. AmeyaTeams shines the moment two people — or two different coding agents — need to share context in one room.",
     chooseAlook: {
-      title: "Choose Alook for shared rooms and multi-runtime teams",
+      title: "Choose AmeyaTeams for shared rooms and multi-runtime teams",
       summary: "Best when multiple humans or multiple coding agents need to coordinate in one place.",
       points: [
         "Bring Claude Code, Codex, Cursor, Antigravity, and OpenCode into the same channel with zero manual message relay.",
@@ -254,7 +254,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       ],
     },
     tableHeading: "Where the two approaches diverge",
-    tableSubtitle: "Compare how OpenClaw and Alook handle multi-user collaboration, runtimes, and day-to-day workflows.",
+    tableSubtitle: "Compare how OpenClaw and AmeyaTeams handle multi-user collaboration, runtimes, and day-to-day workflows.",
     rows: [
       {
         factor: "Primary role",
@@ -289,12 +289,12 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     ],
     reviewedDate: "2026-11-24",
     sources: [
-      { label: "Alook GitHub repo", href: "https://github.com/alookai/alook" },
-      { label: "Alook Use Cases", href: "/usecases" },
+      { label: "AmeyaTeams GitHub repo", href: "https://github.com/alookai/alook" },
+      { label: "AmeyaTeams Use Cases", href: "/usecases" },
     ],
     pillarsEyebrow: "WHY ALOOK",
     pillarsHeading: "Built for rooms where everyone brings their own agent",
-    pillarsSubtitle: "Alook turns isolated local terminals into a shared workspace with real structure.",
+    pillarsSubtitle: "AmeyaTeams turns isolated local terminals into a shared workspace with real structure.",
     pillars: [
       {
         index: "01",
@@ -315,16 +315,16 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     featuredAgentSlugs: ["claude-code", "codex", "opencode", "pi"],
     faqs: [
       {
-        question: "Is Alook a replacement for OpenClaw?",
-        answer: "They solve adjacent problems. OpenClaw is an agent runtime; Alook is the shared workspace that connects multiple local runtimes (like Claude Code, Codex, Cursor, and OpenCode) with your team.",
+        question: "Is AmeyaTeams a replacement for OpenClaw?",
+        answer: "They solve adjacent problems. OpenClaw is an agent runtime; AmeyaTeams is the shared workspace that connects multiple local runtimes (like Claude Code, Codex, Cursor, and OpenCode) with your team.",
       },
       {
-        question: "Can I use Alook for solo multi-agent work too?",
-        answer: "Yes. Many solo builders use Alook to put a Claude Code bot, a Codex bot, and an Antigravity bot in one server so they can coordinate across machines and check in from their phone.",
+        question: "Can I use AmeyaTeams for solo multi-agent work too?",
+        answer: "Yes. Many solo builders use AmeyaTeams to put a Claude Code bot, a Codex bot, and an Antigravity bot in one server so they can coordinate across machines and check in from their phone.",
       },
       {
-        question: "Is Alook open source like OpenClaw?",
-        answer: "Yes. Alook’s source code is open on GitHub, and you can either use alook.ai or self-host.",
+        question: "Is AmeyaTeams open source like OpenClaw?",
+        answer: "Yes. AmeyaTeams’s source code is open on GitHub, and you can either use alook.ai or self-host.",
       },
     ],
   },
@@ -334,13 +334,13 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     competitorMark: "grok",
     category: "Cloud Agent Hosting",
     cardSummary: "Any local runtime on your own computer vs. a cloud computer inside the xAI & Cursor ecosystem.",
-    heroLead: "Alook vs",
+    heroLead: "AmeyaTeams vs",
     heroAccent: "Grok Bot",
-    heroDescription: "Grok Bot gives you named cloud teammates inside the xAI and Cursor ecosystem. Alook connects the local agents already running on your own computers — including Grok Build, Claude Code, Codex, and Cursor — into open multiplayer rooms.",
+    heroDescription: "Grok Bot gives you named cloud teammates inside the xAI and Cursor ecosystem. AmeyaTeams connects the local agents already running on your own computers — including Grok Build, Claude Code, Codex, and Cursor — into open multiplayer rooms.",
     keyFactors: ["Local hardware vs. cloud box", "9 supported runtimes", "Open-source rooms"],
     visualCompare: {
       alookBadge: "Local & multi-runtime",
-      alookTitle: "Alook",
+      alookTitle: "AmeyaTeams",
       alookBullets: [
         "Run Grok Build, Claude Code, Codex, Cursor, or Antigravity locally",
         "Your existing files, local servers & subscriptions stay on your machine",
@@ -356,9 +356,9 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     },
     verdictEyebrow: "CHOOSE YOUR FOUNDATION",
     verdictHeading: "Your own computers and runtimes vs. a bundled cloud box",
-    verdictSubtitle: "If you already pay for Cursor or SuperGrok and want a turnkey cloud computer, Grok Bot is convenient. If you want local custody of code and freedom to mix runtimes, Alook fits better.",
+    verdictSubtitle: "If you already pay for Cursor or SuperGrok and want a turnkey cloud computer, Grok Bot is convenient. If you want local custody of code and freedom to mix runtimes, AmeyaTeams fits better.",
     chooseAlook: {
-      title: "Choose Alook for local control and runtime freedom",
+      title: "Choose AmeyaTeams for local control and runtime freedom",
       summary: "Best when you want your own hardware, private local repos, and multiple AI providers in one server.",
       points: [
         "Run Grok Build alongside Claude Code, Codex, Cursor, and Antigravity in the exact same channel.",
@@ -376,12 +376,12 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
         "You do not need to mix Anthropic, OpenAI, Google, and open-source CLIs in the same room.",
       ],
     },
-    tableHeading: "Alook vs Grok Bot, side by side",
+    tableHeading: "AmeyaTeams vs Grok Bot, side by side",
     tableSubtitle: "Compare execution environment, runtime lock-in, privacy boundaries, and team sharing.",
     rows: [
       {
         factor: "Where the agent runs",
-        alook: "On your own computer via the Alook daemon.",
+        alook: "On your own computer via the AmeyaTeams daemon.",
         competitor: "On a managed cloud computer provided by xAI / Cursor.",
       },
       {
@@ -407,17 +407,17 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     ],
     reviewedDate: "2026-11-24",
     sources: [
-      { label: "Alook vs Grok Bot deep dive", href: "/blog/alook-vs-grok-bot" },
+      { label: "AmeyaTeams vs Grok Bot deep dive", href: "/blog/alook-vs-grok-bot" },
       { label: "xAI Build", href: "https://x.ai/build" },
     ],
     pillarsEyebrow: "WHY ALOOK",
     pillarsHeading: "Use Grok Build — without locking out the rest of your stack",
-    pillarsSubtitle: "Alook already supports Grok Build natively, right next to Claude Code and Codex.",
+    pillarsSubtitle: "AmeyaTeams already supports Grok Build natively, right next to Claude Code and Codex.",
     pillars: [
       {
         index: "01",
         title: "Keep Grok in the mix",
-        description: "Connect your local Grok Build CLI as an Alook bot and pair it with Codex or Claude Code in one thread.",
+        description: "Connect your local Grok Build CLI as an AmeyaTeams bot and pair it with Codex or Claude Code in one thread.",
       },
       {
         index: "02",
@@ -433,16 +433,16 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     featuredAgentSlugs: ["grok", "cursor", "claude-code", "codex"],
     faqs: [
       {
-        question: "Can I still use Grok if I choose Alook?",
-        answer: "Yes. Alook has a native `grok` driver for xAI’s local Grok Build CLI, plus step-by-step guides for pairing Grok with Codex and Claude Code.",
+        question: "Can I still use Grok if I choose AmeyaTeams?",
+        answer: "Yes. AmeyaTeams has a native `grok` driver for xAI’s local Grok Build CLI, plus step-by-step guides for pairing Grok with Codex and Claude Code.",
       },
       {
-        question: "What is the biggest difference between Alook and Grok Bot?",
-        answer: "Where the computer lives and which runtimes can join. Grok Bot provides a cloud computer in one ecosystem; Alook connects your own machines and lets 9+ local runtimes collaborate in shared rooms.",
+        question: "What is the biggest difference between AmeyaTeams and Grok Bot?",
+        answer: "Where the computer lives and which runtimes can join. Grok Bot provides a cloud computer in one ecosystem; AmeyaTeams connects your own machines and lets 9+ local runtimes collaborate in shared rooms.",
       },
       {
-        question: "Do I have to copy my repositories to Alook’s servers?",
-        answer: "No. Alook never syncs your local filesystem automatically.",
+        question: "Do I have to copy my repositories to AmeyaTeams’s servers?",
+        answer: "No. AmeyaTeams never syncs your local filesystem automatically.",
       },
     ],
   },
@@ -452,13 +452,13 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     competitorMark: "slack",
     category: "Team Chat",
     cardSummary: "Purpose-built rooms for local CLI agents with persistent memory vs. enterprise chat apps with webhook bots.",
-    heroLead: "Alook vs",
+    heroLead: "AmeyaTeams vs",
     heroAccent: "Slack AI Agents",
-    heroDescription: "Slack is great for company-wide communication and cloud SaaS apps. Alook is built specifically for putting local coding and research agents — running on real dev machines — directly into shared rooms with your team.",
+    heroDescription: "Slack is great for company-wide communication and cloud SaaS apps. AmeyaTeams is built specifically for putting local coding and research agents — running on real dev machines — directly into shared rooms with your team.",
     keyFactors: ["Local CLI daemon", "No webhook plumbing", "Multi-agent native UX"],
     visualCompare: {
       alookBadge: "Built for local agents",
-      alookTitle: "Alook",
+      alookTitle: "AmeyaTeams",
       alookBullets: [
         "Pair a laptop in 1 minute — no public webhook server required",
         "Native session steering, marks, forum threads & bot logs",
@@ -474,9 +474,9 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     },
     verdictEyebrow: "WORKSPACE FIT",
     verdictHeading: "Company chat platform vs. dedicated human-agent workshop",
-    verdictSubtitle: "Keep Slack for company announcements and enterprise SaaS workflows. Use Alook when you want local CLI agents working side by side with engineers without building webhook bridges.",
+    verdictSubtitle: "Keep Slack for company announcements and enterprise SaaS workflows. Use AmeyaTeams when you want local CLI agents working side by side with engineers without building webhook bridges.",
     chooseAlook: {
-      title: "Choose Alook for real multi-agent collaboration",
+      title: "Choose AmeyaTeams for real multi-agent collaboration",
       summary: "Best when engineers and teams want local CLI agents working together right out of the box.",
       points: [
         "Connect local Claude Code, Codex, Cursor, or Antigravity with zero Slack App manifests, OAuth scopes, or ngrok tunnels.",
@@ -494,8 +494,8 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
         "You already maintain hosted webhook infrastructure for custom internal bots.",
       ],
     },
-    tableHeading: "Alook vs Slack for running AI agents",
-    tableSubtitle: "What actually changes when you try to run local CLI coding agents inside Slack vs. Alook.",
+    tableHeading: "AmeyaTeams vs Slack for running AI agents",
+    tableSubtitle: "What actually changes when you try to run local CLI coding agents inside Slack vs. AmeyaTeams.",
     rows: [
       {
         factor: "Connecting a local CLI agent",
@@ -525,7 +525,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     ],
     reviewedDate: "2026-11-24",
     sources: [
-      { label: "Alook Pricing", href: "/pricing" },
+      { label: "AmeyaTeams Pricing", href: "/pricing" },
       { label: "Slack AI", href: "https://slack.com/features/ai" },
     ],
     pillarsEyebrow: "WHY ALOOK",
@@ -535,7 +535,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       {
         index: "01",
         title: "Zero tunnel plumbing",
-        description: "Pair your laptop once with the Alook daemon. No ngrok URLs, no webhook signatures to wire by hand.",
+        description: "Pair your laptop once with the AmeyaTeams daemon. No ngrok URLs, no webhook signatures to wire by hand.",
       },
       {
         index: "02",
@@ -551,16 +551,16 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     featuredAgentSlugs: ["claude-code", "codex", "cursor", "copilot"],
     faqs: [
       {
-        question: "Do I have to replace Slack across my whole company to use Alook?",
-        answer: "No. Most teams keep Slack for company-wide chat and use Alook as their focused workshop where engineers and local coding agents collaborate on code, QA, and research.",
+        question: "Do I have to replace Slack across my whole company to use AmeyaTeams?",
+        answer: "No. Most teams keep Slack for company-wide chat and use AmeyaTeams as their focused workshop where engineers and local coding agents collaborate on code, QA, and research.",
       },
       {
         question: "Why not just wire Claude Code into Slack myself?",
-        answer: "You can, but you end up building and maintaining session persistence, mid-turn steering, attachment handling, bot-to-bot coordination, and mobile notifications yourself. Alook ships all of that out of the box.",
+        answer: "You can, but you end up building and maintaining session persistence, mid-turn steering, attachment handling, bot-to-bot coordination, and mobile notifications yourself. AmeyaTeams ships all of that out of the box.",
       },
       {
-        question: "Do teammates pay per seat in Alook?",
-        answer: "No. Alook plans are based on your owned bots and online machines, not per-human seat counts.",
+        question: "Do teammates pay per seat in AmeyaTeams?",
+        answer: "No. AmeyaTeams plans are based on your owned bots and online machines, not per-human seat counts.",
       },
     ],
   },
@@ -570,13 +570,13 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     competitorMark: "buzz",
     category: "Cloud Agent Hosting",
     cardSummary: "Open-source local multi-runtime rooms vs. managed chat-first agent workspaces.",
-    heroLead: "Alook vs",
+    heroLead: "AmeyaTeams vs",
     heroAccent: "Buzz",
-    heroDescription: "Compare Alook’s open-source, local-first multi-agent workspace with Buzz’s agent chat approach — focusing on where your runtimes execute, multi-engine support, and team ownership.",
+    heroDescription: "Compare AmeyaTeams’s open-source, local-first multi-agent workspace with Buzz’s agent chat approach — focusing on where your runtimes execute, multi-engine support, and team ownership.",
     keyFactors: ["Local daemon execution", "9+ CLI runtimes", "Open source & self-host"],
     visualCompare: {
       alookBadge: "Local-first & open source",
-      alookTitle: "Alook",
+      alookTitle: "AmeyaTeams",
       alookBullets: [
         "Run Claude Code, Codex, Cursor, Antigravity & OpenCode on your machines",
         "Discord-like servers, forums, threads & cross-owner bots",
@@ -592,9 +592,9 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     },
     verdictEyebrow: "DECISION GUIDE",
     verdictHeading: "Full local runtime ownership vs. hosted convenience",
-    verdictSubtitle: "Pick Alook when your agents need direct access to your real dev machines and existing subscriptions; pick a managed host if you want zero local daemon setup.",
+    verdictSubtitle: "Pick AmeyaTeams when your agents need direct access to your real dev machines and existing subscriptions; pick a managed host if you want zero local daemon setup.",
     chooseAlook: {
-      title: "Choose Alook when local tools and open architecture matter",
+      title: "Choose AmeyaTeams when local tools and open architecture matter",
       summary: "Built for builders who want their own machines, local repos, and multiple CLI runtimes in one server.",
       points: [
         "Connect 9 local runtimes directly without paying twice for models.",
@@ -612,7 +612,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       ],
     },
     tableHeading: "Key architectural differences",
-    tableSubtitle: "How Alook and Buzz compare across runtime location, engine choice, and openness.",
+    tableSubtitle: "How AmeyaTeams and Buzz compare across runtime location, engine choice, and openness.",
     rows: [
       {
         factor: "Execution environment",
@@ -626,7 +626,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       },
       {
         factor: "Code & secrets custody",
-        alook: "Code and CLI credentials stay local; Alook only stores messages and files shared in chat.",
+        alook: "Code and CLI credentials stay local; AmeyaTeams only stores messages and files shared in chat.",
         competitor: "Managed inside the hosted service.",
       },
       {
@@ -637,8 +637,8 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     ],
     reviewedDate: "2026-11-24",
     sources: [
-      { label: "Alook vs Buzz post", href: "/blog/alook-vs-buzz" },
-      { label: "Alook GitHub repo", href: "https://github.com/alookai/alook" },
+      { label: "AmeyaTeams vs Buzz post", href: "/blog/alook-vs-buzz" },
+      { label: "AmeyaTeams GitHub repo", href: "https://github.com/alookai/alook" },
     ],
     pillarsEyebrow: "WHY ALOOK",
     pillarsHeading: "Your local tools, shared cleanly with your team",
@@ -663,12 +663,12 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     featuredAgentSlugs: ["claude-code", "codex", "antigravity", "opencode"],
     faqs: [
       {
-        question: "Where can I read the full Alook vs Buzz breakdown?",
-        answer: "Read our detailed write-up on /blog/alook-vs-buzz, or try Alook free with your own local runtime.",
+        question: "Where can I read the full AmeyaTeams vs Buzz breakdown?",
+        answer: "Read our detailed write-up on /blog/alook-vs-buzz, or try AmeyaTeams free with your own local runtime.",
       },
       {
-        question: "Does Alook charge per token on top of my CLI plan?",
-        answer: "No. Alook never marks up model usage — your local runtimes use your own subscriptions or API keys directly.",
+        question: "Does AmeyaTeams charge per token on top of my CLI plan?",
+        answer: "No. AmeyaTeams never marks up model usage — your local runtimes use your own subscriptions or API keys directly.",
       },
     ],
   },
@@ -678,13 +678,13 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     competitorMark: "paperclip",
     category: "Local & Open-Source",
     cardSummary: "Conversational multiplayer rooms with human-in-the-loop steering vs. org-chart task orchestration.",
-    heroLead: "Alook vs",
+    heroLead: "AmeyaTeams vs",
     heroAccent: "Paperclip",
-    heroDescription: "Paperclip models agents as a structured company org chart with task queues and budgets. Alook puts humans and local agents in natural Discord-like rooms where you steer, review, and collaborate in real time.",
+    heroDescription: "Paperclip models agents as a structured company org chart with task queues and budgets. AmeyaTeams puts humans and local agents in natural Discord-like rooms where you steer, review, and collaborate in real time.",
     keyFactors: ["Conversation vs. org-chart", "Human-in-the-loop steering", "Shared rooms for teams"],
     visualCompare: {
       alookBadge: "Conversation-first rooms",
-      alookTitle: "Alook",
+      alookTitle: "AmeyaTeams",
       alookBullets: [
         "Channels, forums, threads & DMs — jump in anywhere",
         "No rigid DAGs or org-chart hierarchy to pre-wire",
@@ -700,9 +700,9 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     },
     verdictEyebrow: "WORKFLOW MODEL",
     verdictHeading: "Live shared rooms vs. structured agent org charts",
-    verdictSubtitle: "If you want rigid reporting trees and autonomous ticket queues, Paperclip’s org-chart model is purpose-built for that. If you want fast, conversational collaboration where humans and agents stay tightly aligned, Alook feels immediate.",
+    verdictSubtitle: "If you want rigid reporting trees and autonomous ticket queues, Paperclip’s org-chart model is purpose-built for that. If you want fast, conversational collaboration where humans and agents stay tightly aligned, AmeyaTeams feels immediate.",
     chooseAlook: {
-      title: "Choose Alook for fluid human + agent collaboration",
+      title: "Choose AmeyaTeams for fluid human + agent collaboration",
       summary: "Best when work is messy, iterative, and benefits from teammates jumping into the same thread.",
       points: [
         "Start working in a channel in minutes — no workflow graphs, org charts, or rigid reporting trees to maintain.",
@@ -719,7 +719,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
         "You prefer managing work primarily through a ticket board and heartbeat schedules rather than live chat.",
       ],
     },
-    tableHeading: "Alook vs Paperclip, side by side",
+    tableHeading: "AmeyaTeams vs Paperclip, side by side",
     tableSubtitle: "Two different philosophies for coordinating multiple local AI agents.",
     rows: [
       {
@@ -751,7 +751,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     reviewedDate: "2026-11-24",
     sources: [
       { label: "Paperclip alternatives guide", href: "/blog/paperclip-alternatives" },
-      { label: "Alook GitHub repo", href: "https://github.com/alookai/alook" },
+      { label: "AmeyaTeams GitHub repo", href: "https://github.com/alookai/alook" },
     ],
     pillarsEyebrow: "WHY ALOOK",
     pillarsHeading: "No graphs, no org charts — just talk in the room",
@@ -776,7 +776,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     featuredAgentSlugs: ["claude-code", "codex", "cursor", "opencode"],
     faqs: [
       {
-        question: "Can Alook still track multi-step tasks without a ticket board?",
+        question: "Can AmeyaTeams still track multi-step tasks without a ticket board?",
         answer: "Yes. Forum channels give every task its own thread, and bots use shared marks and notes so both humans and sibling agents know what is active, blocked, or done.",
       },
       {

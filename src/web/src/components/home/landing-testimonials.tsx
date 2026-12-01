@@ -66,7 +66,7 @@ export function LandingTestimonials() {
     <section id="testimonials" tabIndex={-1} aria-labelledby="testimonials-heading" className={styles.section}>
       <div className={styles.container} data-landing-scroll-anchor>
         <div className={styles.intro}>
-          <h2 id="testimonials-heading">What people say about <HandAccent>Alook</HandAccent></h2>
+          <h2 id="testimonials-heading">What people say about <HandAccent>AmeyaTeams</HandAccent></h2>
           <p>From the community, in their own words.</p>
         </div>
       </div>

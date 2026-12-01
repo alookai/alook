@@ -1,7 +1,7 @@
 import type { Serwist } from "serwist"
 
 const publicAssets = new Set([
-  "/alook.svg",
+  "/logo-icon.svg",
   "/official-server-badge-flat.svg",
   "/apple-touch-icon.png",
   "/icon-192.png",

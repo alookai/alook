@@ -27,7 +27,7 @@ describe("summarizeAuditEvent", () => {
     }
   })
 
-  it("shows the real short Alook command and tool name without arguments", () => {
+  it("shows the real short AmeyaTeams command and tool name without arguments", () => {
     expect(summarizeAuditEvent({
       kind: "cli_invocation",
       payload: { subcommand: "inboxPull" },

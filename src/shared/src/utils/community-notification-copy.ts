@@ -24,7 +24,7 @@ function displayName(value: string | null | undefined, fallback: string): string
 export function buildCommunityNotificationCopy(
   input: CommunityNotificationCopyInput,
 ): CommunityNotificationCopy {
-  const authorName = displayName(input.authorName, "Alook");
+  const authorName = displayName(input.authorName, "AmeyaTeams");
   const preview = messagePreviewText(input) || "New message";
 
   if (input.conversationKind === "dm") {

@@ -253,7 +253,7 @@ export function ArchitectureOverview() {
           style={{ fontFamily: "var(--font-mono)", color: "var(--landing-text-muted)", fontSize: "0.85rem" }}
         >
           Your agent runs on your machine with full access to your tools.
-          Alook connects it to email, dashboards, and the outside world.
+          AmeyaTeams connects it to email, dashboards, and the outside world.
         </p>
       </div>
 
@@ -266,7 +266,7 @@ export function ArchitectureOverview() {
       >
         {/* Desktop — top-left, behind */}
         <div className="absolute top-0 left-0 w-[60%] h-[88%] z-10 hidden md:block">
-          <DemoWindow title="Alook Desktop" className="h-full shadow-[0_28px_70px_rgba(0,0,0,0.14),0_14px_32px_rgba(0,0,0,0.1)]">
+          <DemoWindow title="AmeyaTeams Desktop" className="h-full shadow-[0_28px_70px_rgba(0,0,0,0.14),0_14px_32px_rgba(0,0,0,0.1)]">
             <DemoDashboard state={dashboardState} config={ARCH_CONFIG} />
           </DemoWindow>
         </div>
@@ -279,7 +279,7 @@ export function ArchitectureOverview() {
               {/* Dynamic Island */}
               <div className="flex justify-center pt-1 shrink-0">
                 <div className="px-2 py-px bg-neutral-800 rounded-full flex items-center justify-center">
-                  <span className="text-[8px] text-neutral-400">Alook Mobile</span>
+                  <span className="text-[8px] text-neutral-400">AmeyaTeams Mobile</span>
                 </div>
               </div>
               <div className="flex-1 min-h-0">
@@ -304,7 +304,7 @@ export function ArchitectureOverview() {
           <div className="w-65 h-full rounded-[2rem] border-[3px] border-neutral-700 bg-background shadow-lg overflow-hidden flex flex-col dark">
             <div className="flex justify-center pt-2 shrink-0">
               <div className="px-4 py-1 bg-neutral-800 rounded-full flex items-center justify-center">
-                <span className="text-[11px] text-neutral-400 leading-none">Alook Mobile</span>
+                <span className="text-[11px] text-neutral-400 leading-none">AmeyaTeams Mobile</span>
               </div>
             </div>
             <div className="flex-1 min-h-0">

@@ -239,7 +239,7 @@ export function AnalyticsConsent() {
           hidden aria-hidden="true"
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
-          srcDoc={`<title>Alook</title><script async src="https://analytics.ahrefs.com/analytics.js" data-key="Td2Wr/poHD0pDEV30W9xMw" data-page-location="${new URL(pathname!, window.location.origin).href.replace(/"/g, "%22")}"></script>`}
+          srcDoc={`<title>AmeyaTeams</title><script async src="https://analytics.ahrefs.com/analytics.js" data-key="Td2Wr/poHD0pDEV30W9xMw" data-page-location="${new URL(pathname!, window.location.origin).href.replace(/"/g, "%22")}"></script>`}
         />
       ) : null}
     </>
@@ -265,7 +265,7 @@ export function AnalyticsPreferenceControl() {
         <h2 className={styles.preferenceHeading}>Measurement choices</h2>
         <p className={styles.description}>
           {ready ? status : "Reading this browser’s choice…"}. Google Ads measures whether an ad
-          led to a new Alook account. Choose Only necessary to turn off optional measurement.
+          led to a new AmeyaTeams account. Choose Only necessary to turn off optional measurement.
         </p>
         {error ? (
           <p className={styles.error} role="alert">

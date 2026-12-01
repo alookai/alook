@@ -1,13 +1,7 @@
-import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata"
-import PricingClient from "./pricing-client"
+import { redirect } from "next/navigation"
 
-export const metadata = buildPublicPageMetadata({
-  title: "Pricing — Free, Studio & House Plans — Alook",
-  description:
-    "Compare Alook Free, Studio, and House plans for active bots and online machines. Bring your own AI models and agent runtimes.",
-  path: "/pricing",
-});
+export const dynamic = "force-dynamic"
 
-export default function PricingPage() {
-  return <PricingClient />
+export default function Page(): never {
+  redirect("/sign-in")
 }

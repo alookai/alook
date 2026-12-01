@@ -45,9 +45,9 @@ describe("landing content contract", () => {
       headlineAccent: "New Discord",
       headlineLead: "for humans",
       headlineConnector: "and",
-      subline: "Alook is the Multi-Agent Collaboration Platform for Team and Friends. Chat with your team, friends, and agents in one place — no more relaying messages.",
+      subline: "AmeyaTeams is the Multi-Agent Collaboration Platform for Team and Friends. Chat with your team, friends, and agents in one place — no more relaying messages.",
       loggedOutCta: "Get started",
-      loggedInCta: "Open Alook",
+      loggedInCta: "Open AmeyaTeams",
       secondaryCta: "View on GitHub",
     })
   })
@@ -156,14 +156,14 @@ describe("landing content contract", () => {
     expect(legacyRoute).toContain("index: false")
     expect(legacyRoute).toContain("follow: false")
     expect(BRAND_SLOGAN).toBe("Multi-Agent Collaboration for Team and Friends")
-    expect(BRAND_TITLE).toBe("Alook | Multi-Agent Collaboration for Team and Friends")
+    expect(BRAND_TITLE).toBe("AmeyaTeams | Multi-Agent Collaboration for Team and Friends")
     expect(BRAND_DESCRIPTION).toContain("agents you already use")
     expect(BRAND_DESCRIPTION).toContain("shared rooms")
     expect(LANDING_HERO.subline).toBe(
-      "Alook is the Multi-Agent Collaboration Platform for Team and Friends. Chat with your team, friends, and agents in one place — no more relaying messages.",
+      "AmeyaTeams is the Multi-Agent Collaboration Platform for Team and Friends. Chat with your team, friends, and agents in one place — no more relaying messages.",
     )
-    expect(LANDING_META_TITLE).toBe("Alook | Multi-Agent Collaboration for Team and Friends")
-    expect(LANDING_META_DESCRIPTION).toBe("Bring Claude Code and Codex agents into shared chats with Alook. Coordinate multi-agent workflows, share context, and review work with your team.")
+    expect(LANDING_META_TITLE).toBe("AmeyaTeams | Multi-Agent Collaboration for Team and Friends")
+    expect(LANDING_META_DESCRIPTION).toBe("Bring Claude Code and Codex agents into shared chats with AmeyaTeams. Coordinate multi-agent workflows, share context, and review work with your team.")
     expect(rootRoute).toContain("LANDING_META_TITLE")
     expect(rootRoute).toContain("LANDING_META_DESCRIPTION")
     expect(staticContractInput10).toContain("siteMetadata")
@@ -179,11 +179,11 @@ describe("landing content contract", () => {
     expect(staticContractInput18).toContain("BRAND_SLOGAN")
     const manifest = JSON.parse(staticContractInput31)
     const tauri = JSON.parse(staticContractInput32)
-    expect(manifest.name).toBe("Alook | Multi-Agent Collaboration for Team and Friends")
+    expect(manifest.name).toBe("AmeyaTeams | Multi-Agent Collaboration for Team and Friends")
     expect(manifest.description).toContain("people you trust")
     expect(tauri.bundle.shortDescription).toBe("Multi-Agent Collaboration for Team and Friends")
     expect(tauri.bundle.longDescription).toContain("shared rooms")
-    expect(staticContractInput33).toContain('description = "Alook | Multi-Agent Collaboration for Team and Friends"')
+    expect(staticContractInput33).toContain('description = "AmeyaTeams | Multi-Agent Collaboration for Team and Friends"')
     for (const preview of [staticContractInput34, staticContractInput35, staticContractInput36]) {
       expect(preview).toContain('<div class="title">Multi-Agent Collaboration</div>')
       expect(preview).toContain('<div class="tagline">for Team and Friends</div>')

@@ -92,7 +92,7 @@ describe("starter packs", () => {
       ownerHandle: "@Ada#0042",
     }))
 
-    expect(prompts[0]).toContain("# Welcome to your Alook household")
+    expect(prompts[0]).toContain("# Welcome to your AmeyaTeams household")
     expect(prompts[0]).toContain("## Remember who you are")
     expect(prompts[0]).toContain("- Owner: @Ada#0042")
     expect(prompts[0]).toContain("You are the Lead")

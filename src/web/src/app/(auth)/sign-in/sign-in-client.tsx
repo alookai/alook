@@ -397,12 +397,12 @@ function SignInForm({
                   ) : null}
 
                   <h1
-                    aria-label="Welcome to Alook"
+                    aria-label="Welcome to AmeyaTeams"
                     className="mb-0 flex w-full items-center justify-start gap-2 text-left text-[1.375rem] leading-7 font-semibold tracking-tight whitespace-nowrap sm:mb-4 sm:text-2xl sm:leading-8 [@media(min-height:740px)]:mb-4"
                   >
                     <span>Welcome to</span>
                     <Image
-                      src="/alook.svg"
+                      src="/logo-icon.svg"
                       alt=""
                       width={24}
                       height={24}
@@ -410,7 +410,7 @@ function SignInForm({
                       className="size-5.5 shrink-0 sm:size-6"
                     />
                     <span className="font-brand text-[1.5625rem] leading-none font-bold tracking-tight sm:text-[1.6875rem]">
-                      Alook
+                      AmeyaTeams
                     </span>
                   </h1>
 

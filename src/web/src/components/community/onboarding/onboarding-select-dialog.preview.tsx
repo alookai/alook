@@ -137,7 +137,7 @@ export function OnboardingSelectDialogPreview({
       description={
         isIdentity
           ? "We’ll shape the room around your work."
-          : "Connect a tool on your computer so it can chat and work with you in Alook."
+          : "Connect a tool on your computer so it can chat and work with you in AmeyaTeams."
       }
       options={isIdentity ? [...ONBOARDING_IDENTITIES] : [...ONBOARDING_HARNESSES]}
       value={value}

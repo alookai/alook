@@ -65,7 +65,7 @@ it("opens the free product with document navigation rather than leaving public t
   state.session.data = { user: { id: "buyer" } }
   state.billing.data = free
   const view = render(<PricingClient />)
-  await setupUser().click(await view.findByRole("button", { name: "Open Alook" }))
+  await setupUser().click(await view.findByRole("button", { name: "Open AmeyaTeams" }))
   expect(state.assign).toHaveBeenCalledWith("/c/me/bots")
 })
 
@@ -168,7 +168,7 @@ it.each([false, true])("keeps free document navigation with a validated empty pa
     state.billing.data = { ...free, offers: [] }
   }
   const view = render(<PricingClient />)
-  const action = await view.findByRole("button", { name: signedIn ? "Open Alook" : "Start free" })
+  const action = await view.findByRole("button", { name: signedIn ? "Open AmeyaTeams" : "Start free" })
   await waitFor(() => expect(action).toBeEnabled())
   expect(view.getAllByRole("button", { name: "Unavailable" })).toHaveLength(2)
   await setupUser().click(action)
@@ -207,7 +207,7 @@ it("uses fixed CTA actions instead of deriving analytics from button labels", as
   state.session.data = { user: { id: "buyer" } }
   state.billing.data = free
   const signed = render(<PricingClient />)
-  await setupUser().click(await signed.findByRole("button", { name: "Open Alook" }))
+  await setupUser().click(await signed.findByRole("button", { name: "Open AmeyaTeams" }))
   expect(state.pricingCta).toHaveBeenLastCalledWith({ plan_id: "free", cta_action: "open_app", auth_state: "signed_in", current_plan: "free", entry_point: "pricing_page" })
 })
 
@@ -226,7 +226,7 @@ it("renders the pricing document even while search parameters suspend", () => {
   const document = new DOMParser().parseFromString(html, "text/html")
   expect(document.querySelectorAll("h1")).toHaveLength(1)
   expect(document.querySelector("h1")?.textContent).toBe("Choose the right space for your bots.")
-  expect(document.body.textContent).toContain("Does Alook include AI model or runtime costs?")
+  expect(document.body.textContent).toContain("Does AmeyaTeams include AI model or runtime costs?")
   expect(document.querySelectorAll("article")).toHaveLength(3)
   expect(document.querySelectorAll("button[data-testid^=\"pricing-choose-\"]:disabled")).toHaveLength(3)
   expect(state.checkout).not.toHaveBeenCalled()

@@ -92,7 +92,7 @@ function createOpenRouterProvider(config: ProviderConfig): JevDecisionProvider {
   const client = new OpenRouter({
     apiKey: config.apiKey,
     httpReferer: "https://alook.ai",
-    appTitle: "Alook",
+    appTitle: "AmeyaTeams",
     retryConfig: { strategy: "none" },
     timeoutMs: REQUEST_TIMEOUT_MS,
   })

@@ -24,7 +24,7 @@ function expectStoreDestinations(document: Document) {
 }
 
 describe("complete server-rendered download page", () => {
-  it("provides every actual installer before JavaScript and uses real Alook preview modules", () => {
+  it("provides every actual installer before JavaScript and uses real AmeyaTeams preview modules", () => {
     const installers = DOWNLOAD_TARGETS.map(target => ({ id: target.id, version: "1.0.0", bytes: 1000, url: `https://github.com/alookai/alook/releases/download/v1.0.0/${target.id}` }))
     const html = renderToStaticMarkup(createElement(DownloadPageView, { catalog: { installers, unavailable: false } }))
     for (const item of installers) expect(html).toContain(`href="${item.url}"`)
@@ -32,10 +32,10 @@ describe("complete server-rendered download page", () => {
     const { window } = new JSDOM(html)
     try {
       const document = window.document
-      const devices = document.querySelector('[role="group"][aria-label="Alook on desktop and mobile"]')!
+      const devices = document.querySelector('[role="group"][aria-label="AmeyaTeams on desktop and mobile"]')!
       expect(devices.querySelectorAll('img[src^="/download/character-"]')).toHaveLength(4)
       expect(document.querySelectorAll('img[src^="/download/character-"]')).toHaveLength(4)
-      expect(devices.querySelector('[aria-label="The same Alook room updating on desktop and mobile"]')).not.toBeNull()
+      expect(devices.querySelector('[aria-label="The same AmeyaTeams room updating on desktop and mobile"]')).not.toBeNull()
       expectStoreDestinations(document)
     } finally {
       window.close()
@@ -83,7 +83,7 @@ describe("complete server-rendered download page", () => {
   // link; the logo goes home and Get started leads to sign-in.
   it.each(["/contact", "/download"])("shares the home page's marketing bar and real navigation: %s", currentPath => {
     const html = renderToStaticMarkup(createElement(PublicSiteHeader, { currentPath }))
-    expect(html).toContain('aria-label="Alook home"')
+    expect(html).toContain('aria-label="AmeyaTeams home"')
     expect(html).toContain('aria-label="Site navigation"')
     expect(html).toContain('href="/download"')
     expect(html).toContain('href="/contact"')

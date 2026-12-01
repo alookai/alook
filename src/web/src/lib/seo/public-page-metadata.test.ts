@@ -10,8 +10,8 @@ import { metadata as pricing } from "@/app/pricing/page";
 
 
 const pages = [
-  ["home", home, "https://alook.ai", "Alook | Multi-Agent Collaboration for Team and Friends"],
-  ["pricing", pricing, "https://alook.ai/pricing", "Pricing — Free, Studio & House Plans — Alook"],
+  ["home", home, "https://teams.ameyacloud.workers.dev", "AmeyaTeams | Multi-Agent Collaboration for Team and Friends"],
+  ["pricing", pricing, "https://teams.ameyacloud.workers.dev/pricing", "Pricing — Free, Studio & House Plans — AmeyaTeams"],
 ] as const;
 
 describe("public page metadata", () => {
@@ -22,7 +22,7 @@ describe("public page metadata", () => {
     expect(metadata.alternates?.canonical).toBe(url);
     expect(metadata.openGraph).toEqual({
       type: "website",
-      siteName: "Alook",
+      siteName: "AmeyaTeams",
       title,
       description: metadata.description,
       url,
@@ -39,17 +39,17 @@ describe("public page metadata", () => {
 
   it("preserves the approved homepage description", () => {
     expect(home.description).toBe(
-      "Bring Claude Code and Codex agents into shared chats with Alook. Coordinate multi-agent workflows, share context, and review work with your team.",
+      "Bring Claude Code and Codex agents into shared chats with AmeyaTeams. Coordinate multi-agent workflows, share context, and review work with your team.",
     );
 
   });
 
   it("keeps nested public page canonical URLs under the site origin", () => {
     const metadata = buildPublicPageMetadata({
-      title: "Example — Alook",
+      title: "Example — AmeyaTeams",
       description: "Example description",
       path: "/example/nested",
     });
-    expect(metadata.alternates?.canonical).toBe("https://alook.ai/example/nested");
+    expect(metadata.alternates?.canonical).toBe("https://teams.ameyacloud.workers.dev/example/nested");
   });
 });

@@ -121,7 +121,7 @@ describe("PairMachineSheet desktop daemon integration", () => {
     await user.tab()
     expect(help).toHaveFocus()
     await user.keyboard("{Enter}")
-    expect(await view.findByTestId(tid.machinePairHelpContent)).toHaveTextContent("send and receive Alook messages")
+    expect(await view.findByTestId(tid.machinePairHelpContent)).toHaveTextContent("send and receive AmeyaTeams messages")
     await user.keyboard("{Escape}")
     await waitFor(() => expect(view.queryByTestId(tid.machinePairHelpContent)).not.toBeInTheDocument())
     await user.click(help)

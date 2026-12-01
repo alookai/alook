@@ -12,7 +12,7 @@ export const DEMO_PROFILES = new Map<string, CommunityProfile>(
       "name": "Gus",
       "avatar": "avatar:beam:Gus",
       "presence": "online",
-      "aboutMe": "I build Alook with a small team of people and agents."
+      "aboutMe": "I build AmeyaTeams with a small team of people and agents."
     }
   ],
   [
@@ -71,7 +71,7 @@ DEMO_PROFILES.get("demo-gus")!.avatar = LANDING_HUMAN_AVATARS.gus
 export const DEMO_SERVERS: Server[] = [
   {
     "id": "demo-studio",
-    "name": "Alook",
+    "name": "AmeyaTeams",
     "initial": "A",
     "active": true,
     "unread": false,
@@ -414,7 +414,7 @@ function messages(start: string, rows: [string, string, string][]): RenderMsg[] 
 export const DEMO_MESSAGES: Record<string, RenderMsg[]> = {
   "demo-general": messages("2026-10-21T01:00:00Z", [
     ["general-0", "gus", "Shelly, Tracy — I’ve added you to the homepage review. Alli is my design agent; you can work with her here."],
-    ["general-1", "shelly", "Alli, the page explains what Alook does, but I still want to see how a shared room works."],
+    ["general-1", "shelly", "Alli, the page explains what AmeyaTeams does, but I still want to see how a shared room works."],
     ["general-2", "alli", "Let visitors open a room, read what the team is doing, and ask a question in the composer. Keep the existing product story below it."],
     ["general-3", "tracy", "Can I open a profile and switch to a direct message too? That is how I would follow up."],
     ["general-4", "alli", "Yes. A profile should open beside the person you clicked. On a phone, it should slide up from the bottom."],
@@ -580,22 +580,22 @@ export const DEMO_MESSAGES: Record<string, RenderMsg[]> = {
     ["research-notes-4", "tracy", "I’ll carry that decision into #coffee-map. Trial question: “What did you expect to happen after Save?”"],
   ]),
   "demo-dm-alli": messages("2026-10-21T02:25:00Z", [
-    ["dm-alli-0", "alli", "H2’s layout decision is in Alook / design-review: compact frame and clear readable type, with the original product section below."],
+    ["dm-alli-0", "alli", "H2’s layout decision is in AmeyaTeams / design-review: compact frame and clear readable type, with the original product section below."],
     ["dm-alli-1", "gus", "Does it still work when I open a profile on my phone?"],
     ["dm-alli-2", "alli", "Yes, the profile uses the bottom sheet. Please try the complete phone flow before we publish; Cecilia is tracking the final check in release-room."],
   ]),
   "demo-dm-cecilia": messages("2026-10-21T02:35:00Z", [
-    ["dm-cecilia-0", "cecilia", "H2 is waiting in Alook / release-room. Shelly retested the composer fix, and Claudette completed the desktop review."],
+    ["dm-cecilia-0", "cecilia", "H2 is waiting in AmeyaTeams / release-room. Shelly retested the composer fix, and Claudette completed the desktop review."],
     ["dm-cecilia-1", "gus", "What should I check on my phone?"],
     ["dm-cecilia-2", "cecilia", "Open a room, open a profile, return, then send a reply. Confirm that the composer remains visible. I have not published H2."],
   ]),
   "demo-dm-claudette": messages("2026-10-21T02:36:00Z", [
-    ["dm-claudette-0", "claudette", "My H2 desktop review passed room switching, profile placement, Inbox catch-up, and reply persistence. The result is in Alook / release-room."],
+    ["dm-claudette-0", "claudette", "My H2 desktop review passed room switching, profile placement, Inbox catch-up, and reply persistence. The result is in AmeyaTeams / release-room."],
     ["dm-claudette-1", "gus", "Did you also check it on a real phone?"],
     ["dm-claudette-2", "claudette", "No. Shelly checked the reported phone issue. Your final phone flow is still pending; I kept that separate from my desktop result."],
   ]),
   "demo-dm-evan": messages("2026-10-21T02:05:00Z", [
-    ["dm-evan-0", "evan", "The H2 quote wall now has the source arrow beside each author. The change and source examples are in Alook / content."],
+    ["dm-evan-0", "evan", "The H2 quote wall now has the source arrow beside each author. The change and source examples are in AmeyaTeams / content."],
     ["dm-evan-1", "gus", "Keep the longer quotes from taking over the page."],
     ["dm-evan-2", "evan", "They show up to three lines. The whole row opens the original post, where the rest can be read."],
   ]),

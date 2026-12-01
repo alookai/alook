@@ -36,7 +36,7 @@ export function BotPiiPanel({ bots, selectedId, onSelect, emptyAction, children 
           <TabsContent value="filters" className="flex w-full flex-1 flex-col gap-8">
             <div className="flex max-w-2xl flex-col gap-2">
               <h2 className="text-lg font-medium">Filter outgoing messages</h2>
-              <p className="text-sm leading-relaxed text-muted-foreground">Filter sensitive information from messages your bot sends to Alook. Messages people send to your bot are not filtered. All filtering runs on your computer.</p>
+              <p className="text-sm leading-relaxed text-muted-foreground">Filter sensitive information from messages your bot sends to AmeyaTeams. Messages people send to your bot are not filtered. All filtering runs on your computer.</p>
             </div>
             {bots.length ? <div className="flex flex-col items-start gap-2 border-b border-border pb-8">
               <label id="pii-bot-label" className="text-sm font-medium">Bot</label>

@@ -29,7 +29,7 @@ describe("useFolders / foldersQueryFn", () => {
         {
           id: "fld_1",
           name: "Group",
-          servers: [{ id: "srv_1", name: "Alook", icon: null }],
+          servers: [{ id: "srv_1", name: "AmeyaTeams", icon: null }],
         },
       ],
     })

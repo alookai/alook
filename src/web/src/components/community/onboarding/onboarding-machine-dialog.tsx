@@ -156,7 +156,7 @@ export function OnboardingMachineDialog({
     try {
       await joinSupport.mutateAsync({ inviteCode: "nC7ax53lwm" })
       assert()
-      toast.success("Joined Alook Support")
+      toast.success("Joined AmeyaTeams Support")
     } catch {
       try { assert() } catch { return }
     }
@@ -215,7 +215,7 @@ export function OnboardingMachineDialog({
         <div className="flex min-w-0 flex-col gap-4 px-4 pb-4 sm:px-6 sm:pb-6">
           {!unavailableMachine && !machineLimitReached ? (
             <p className="rounded-lg bg-muted/40 px-3.5 py-2.5 text-sm leading-relaxed text-muted-foreground sm:hidden">
-              On your phone? Open <span className="font-medium text-foreground">alook.ai</span> on your computer to run this command in Terminal.
+              On your phone? Open <span className="font-medium text-foreground">teams.ameyacloud.workers.dev</span> on your computer to run this command in Terminal.
             </p>
           ) : null}
           {unavailableMachine ? (
@@ -235,9 +235,9 @@ export function OnboardingMachineDialog({
                 <p className="text-sm leading-relaxed text-muted-foreground">Setup continues automatically when it’s ready.</p>
               </div>
               {joinSupport.isError ? (
-                <p role="alert" className="text-sm leading-relaxed text-destructive">Couldn’t join Alook Support. Try again.</p>
+                <p role="alert" className="text-sm leading-relaxed text-destructive">Couldn’t join AmeyaTeams Support. Try again.</p>
               ) : joinSupport.data ? (
-                <p className="text-sm leading-relaxed text-muted-foreground">You’ve joined Alook Support. Open it in a new tab to report the detection error.</p>
+                <p className="text-sm leading-relaxed text-muted-foreground">You’ve joined AmeyaTeams Support. Open it in a new tab to report the detection error.</p>
               ) : null}
             </section>
           ) : machineLimitReached && !onlineMachine ? (
@@ -321,7 +321,7 @@ export function OnboardingMachineDialog({
                         }
                       }}
                     >
-                      Open Alook Support
+                      Open AmeyaTeams Support
                     </a>
                   )
                 })()

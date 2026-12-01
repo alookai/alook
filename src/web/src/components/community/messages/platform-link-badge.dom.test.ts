@@ -4,14 +4,14 @@ import { render, screen } from "@/test/react-dom-harness"
 import { PlatformLinkBadge } from "./platform-link-badge"
 
 describe("PlatformLinkBadge", () => {
-  it("uses the existing Alook favicon for first-party links", () => {
+  it("uses the existing AmeyaTeams favicon for first-party links", () => {
     render(React.createElement(
       PlatformLinkBadge,
       { href: "https://alook.ai/c/invite/abcdef" },
       "https://alook.ai/c/invite/abcdef",
     ))
 
-    const link = screen.getByRole("link", { name: "Alook: https://alook.ai/c/invite/abcdef" })
+    const link = screen.getByRole("link", { name: "AmeyaTeams: https://alook.ai/c/invite/abcdef" })
     expect(link).toHaveAttribute("data-platform-link", "alook")
     expect(link).toHaveAttribute("data-message-external-link", "true")
     const icon = link.querySelector("img")!

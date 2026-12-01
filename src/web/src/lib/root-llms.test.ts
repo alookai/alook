@@ -6,17 +6,17 @@ const sampleManifest: BlogDiscoveryManifestV1 = {
   version: 1,
   posts: [{
     slug: "why-we-built-alook",
-    title: "Why We Built Alook",
+    title: "Why We Built AmeyaTeams",
     date: "2026-05-15",
     author: "Gus",
     excerpt: "Human excerpt for the post.",
-    agentSummary: "Read when you want the origin story of Alook coordination.",
+    agentSummary: "Read when you want the origin story of AmeyaTeams coordination.",
   },
   {
     slug: "ai-agent-team",
     title: "How to Build an AI Agent Team",
     date: "2026-06-08",
-    author: "Alook Team",
+    author: "AmeyaTeams Team",
     excerpt: "Fallback excerpt when agentSummary is missing.",
   }],
 };
@@ -25,7 +25,7 @@ describe("buildRootLlmsTxt", () => {
   it("includes required sections and product facts", () => {
     const text = buildRootLlmsTxt(sampleManifest);
 
-    expect(text.startsWith("# Alook\n")).toBe(true);
+    expect(text.startsWith("# AmeyaTeams\n")).toBe(true);
     expect(text).toContain("> Multi-Agent Collaboration for Team and Friends");
     expect(text).toContain("human-AI collaboration in shared rooms");
     expect(text).toContain("Humans and AI agents work together");
@@ -37,33 +37,33 @@ describe("buildRootLlmsTxt", () => {
     expect(text).toContain("## Key pages");
     expect(text).toContain("## Blog posts");
     expect(text).toContain("## Machine-readable surfaces");
-    expect(text).toContain("## How Alook fits");
+    expect(text).toContain("## How AmeyaTeams fits");
     expect(text).toContain("## Contact");
     expect(text).toContain(
       "Claude Code, Codex, Cursor, OpenCode, and Pi"
     );
     expect(text).toContain("https://github.com/alookai/alook");
-    expect(text).toContain("https://alook.ai/llms.txt");
+    expect(text).toContain("https://teams.ameyacloud.workers.dev/llms.txt");
   });
 
   it("lists posts with absolute blog URLs, author, and date", () => {
     const text = buildRootLlmsTxt(sampleManifest);
 
     expect(text).toContain(
-      "[Why We Built Alook](https://alook.ai/blog/why-we-built-alook)"
+      "[Why We Built AmeyaTeams](https://teams.ameyacloud.workers.dev/blog/why-we-built-alook)"
     );
     expect(text).toContain("Gus, published May 15, 2026");
     expect(text).toContain(
-      "[How to Build an AI Agent Team](https://alook.ai/blog/ai-agent-team)"
+      "[How to Build an AI Agent Team](https://teams.ameyacloud.workers.dev/blog/ai-agent-team)"
     );
-    expect(text).toContain("Alook Team, published June 8, 2026");
+    expect(text).toContain("AmeyaTeams Team, published June 8, 2026");
   });
 
   it("prefers agentSummary over excerpt", () => {
     const text = buildRootLlmsTxt(sampleManifest);
 
     expect(text).toContain(
-      "Read when you want the origin story of Alook coordination."
+      "Read when you want the origin story of AmeyaTeams coordination."
     );
     expect(text).not.toContain("Human excerpt for the post.");
     expect(text).toContain("Fallback excerpt when agentSummary is missing.");
@@ -73,7 +73,7 @@ describe("buildRootLlmsTxt", () => {
     const text = buildRootLlmsTxt(sampleManifest, "http://localhost:3000");
 
     expect(text).toContain(
-      "[Why We Built Alook](http://localhost:3000/blog/why-we-built-alook)"
+      "[Why We Built AmeyaTeams](http://localhost:3000/blog/why-we-built-alook)"
     );
     expect(text).toContain("http://localhost:3000/llms.txt");
   });
@@ -89,7 +89,7 @@ describe("buildRootLlmsTxt", () => {
     const text = buildRootLlmsTxt(null);
 
     expect(text).not.toContain("## Blog posts");
-    expect(text).not.toContain("https://alook.ai/blog");
-    expect(text).toContain("https://alook.ai/llms.txt");
+    expect(text).not.toContain("https://teams.ameyacloud.workers.dev/blog");
+    expect(text).toContain("https://teams.ameyacloud.workers.dev/llms.txt");
   });
 });

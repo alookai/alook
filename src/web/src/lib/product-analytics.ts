@@ -41,7 +41,7 @@ function prepareProductAnalytics(signupConversion: boolean): HTMLIFrameElement |
       frame = document.createElement("iframe")
       frame.id = id
       frame.hidden = true
-      frame.title = "Alook event analytics"
+      frame.title = "AmeyaTeams event analytics"
       frame.setAttribute("sandbox", "allow-scripts allow-same-origin")
       frame.referrerPolicy = "no-referrer"
       frame.src = signupConversion ? "/analytics-events.html#signup" : "/analytics-events.html"

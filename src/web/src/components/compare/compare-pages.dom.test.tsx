@@ -36,8 +36,8 @@ describe("Compare marketing pages", () => {
     const page = getComparisonPage("alook-vs-myclaw")!
     const { container } = render(<CompareDetailView page={page} />)
 
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Alook vs MyClaw")
-    expect(screen.getByText("Choose Alook when")).toBeVisible()
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("AmeyaTeams vs MyClaw")
+    expect(screen.getByText("Choose AmeyaTeams when")).toBeVisible()
     expect(screen.getByText("Choose MyClaw when")).toBeVisible()
 
     const table = screen.getByRole("table")

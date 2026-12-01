@@ -1396,7 +1396,7 @@ function TriggerForm({
           </details>
           {!webhook ? (
             <p className="text-xs leading-5 text-muted-foreground">
-              Next: Alook creates an Event Callback URL for you to paste into Feishu Open Platform.
+              Next: AmeyaTeams creates an Event Callback URL for you to paste into Feishu Open Platform.
             </p>
           ) : (
             <SetupStepsList label={meta.label} steps={meta.setupSteps} />
@@ -1451,7 +1451,7 @@ function TriggerForm({
           </div>
           {!webhook ? (
             <p className="text-xs leading-5 text-muted-foreground">
-              Next: Alook creates an Event Request URL to paste into Slack Event Subscriptions.
+              Next: AmeyaTeams creates an Event Request URL to paste into Slack Event Subscriptions.
             </p>
           ) : (
             <SetupStepsList label="Slack" steps={meta.setupSteps} />
@@ -1473,7 +1473,7 @@ function TriggerForm({
               ? "Callers must include the verification key shown once after saving."
               : webhook
                 ? "Anyone with the private trigger link can wake this bot."
-                : "Next: Alook creates a private link. Anyone with this link can wake this bot."}
+                : "Next: AmeyaTeams creates a private link. Anyone with this link can wake this bot."}
           </p>
         </div>
       ) : meta.secretMode === "external" && webhook ? (
@@ -1502,8 +1502,8 @@ function TriggerForm({
       ) : !webhook ? (
         <p className="text-xs leading-5 text-muted-foreground">
           {meta.secretMode === "generated"
-            ? `Next: Alook creates a private link and key for you to paste into ${meta.label}.`
-            : `Next: Alook creates a private link to paste into ${meta.label}, then you paste back the key ${meta.label} gives you.`}
+            ? `Next: AmeyaTeams creates a private link and key for you to paste into ${meta.label}.`
+            : `Next: AmeyaTeams creates a private link to paste into ${meta.label}, then you paste back the key ${meta.label} gives you.`}
         </p>
       ) : null}
 
@@ -1855,7 +1855,7 @@ function BotWebhooksSheetContent({
     const target = confirmRotate.webhook
     if (!target) return ""
     if (target.provider === "telegram") {
-      return "Alook will rotate the webhook link and secret token and re-register them with Telegram automatically."
+      return "AmeyaTeams will rotate the webhook link and secret token and re-register them with Telegram automatically."
     }
     const meta = BOT_WEBHOOK_PROVIDER_META[target.provider]
     if (meta.secretMode === "generated" || (meta.secretMode === "optional" && target.hasSigningSecret)) {

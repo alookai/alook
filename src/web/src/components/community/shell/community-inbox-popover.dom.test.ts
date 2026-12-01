@@ -869,7 +869,7 @@ describe("InboxPopover Todo tab", () => {
       messageId: "m_q1",
       channelId: "thread_1",
       serverId: "srv_1",
-      server: "Alook",
+      server: "AmeyaTeams",
       channel: "gus-issues",
       parentChannelId: null,
       createdAt: "2026-11-21T07:00:00.000Z",
@@ -949,7 +949,7 @@ describe("InboxPopover Todo tab", () => {
       messageId: "m_q2",
       channelId: "c1",
       serverId: "s1",
-      server: "Alook",
+      server: "AmeyaTeams",
       channel: "general",
       parentChannelId: null,
       createdAt: "2026-09-27T00:00:00.000Z",
@@ -1016,7 +1016,7 @@ describe("InboxPopover Todo tab", () => {
       messageId: "m_q3",
       channelId: "ch_uiux",
       serverId: "srv_1",
-      server: "Alook",
+      server: "AmeyaTeams",
       channel: "gus-uiux",
       parentChannelId: null,
       createdAt: "2026-11-23T03:50:00.000Z",
@@ -1131,7 +1131,7 @@ describe("InboxPopover inline reply in Unreads", () => {
       const renderer = render(React.createElement(InboxPopover, {
         unreads: [{
           serverId: "s1",
-          serverName: "Alook",
+          serverName: "AmeyaTeams",
           channels: [
             {
               channelId: "ch_text",
@@ -1252,7 +1252,7 @@ describe("InboxPopover inline reply in Unreads", () => {
     const renderer = renderInboxMessages(React.createElement(InboxPopover, {
       unreads: [{
         serverId: "s1",
-        serverName: "Alook",
+        serverName: "AmeyaTeams",
         channels: [{
           channelId: "ch_1",
           channelName: "gus-uiux",
@@ -1268,7 +1268,7 @@ describe("InboxPopover inline reply in Unreads", () => {
       unreadDms: [],
       mentions: [{
         id: "mention_dc",
-        server: "Alook",
+        server: "AmeyaTeams",
         serverId: "s1",
         channel: "gus-uiux",
         channelId: "ch_1",

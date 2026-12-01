@@ -11,7 +11,7 @@ import { metadata as privacy } from "@/app/privacy/page"
 import TemplatesPage, { metadata as templates } from "@/app/templates/page"
 import TemplatePage, { generateMetadata, generateStaticParams } from "@/app/templates/[id]/page"
 
-const SITE = "https://alook.ai"
+const SITE = "https://teams.ameyacloud.workers.dev"
 
 describe("audit warning repairs", () => {
   it.each([[contact, "/contact"], [privacy, "/privacy"]] as const)("aligns a public page's complete sharing data with its canonical", (metadata, path) => {

@@ -7,7 +7,7 @@ function renderFace(face: FaceKind) {
   return renderToStaticMarkup(createElement(Fragment, null, artworkByFace[face](1, 16)))
 }
 
-describe("Alook loading artwork", () => {
+describe("AmeyaTeams loading artwork", () => {
   it.each(["red", "purple"] as const)("keeps the %s face expression white-only", (face) => {
     const html = renderFace(face)
 

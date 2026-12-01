@@ -318,7 +318,7 @@ describe("IM Triggers end-to-end backend routes", () => {
     expect(mocks.pushBotEventToMachine).not.toHaveBeenCalled()
     expect(sentTelegramBody).toEqual({
       chat_id: "9001",
-      text: "Connected to Alook! You're verified and can chat with this bot now.",
+      text: "Connected to AmeyaTeams! You're verified and can chat with this bot now.",
       reply_to_message_id: 42,
     })
 

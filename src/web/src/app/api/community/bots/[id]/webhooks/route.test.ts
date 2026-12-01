@@ -128,7 +128,7 @@ describe("bot webhooks management API", () => {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          name: "Alook GitHub CI",
+          name: "AmeyaTeams GitHub CI",
           provider: "github",
           instruction: "Check failed workflows",
         }),

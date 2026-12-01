@@ -146,7 +146,7 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
     setupSteps: [
       "Open @BotFather in Telegram and run /newbot to create a bot.",
       "Copy the HTTP API Bot Token and paste it here.",
-      "Alook registers the webhook automatically — message your bot right away.",
+      "AmeyaTeams registers the webhook automatically — message your bot right away.",
     ],
   },
   feishu: {
@@ -163,7 +163,7 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
     secretPlaceholder: "Paste Feishu App Secret",
     setupSteps: [
       "In Feishu / Lark Open Platform, create a Custom App and copy its App ID and App Secret.",
-      "Under Events & Callbacks, choose HTTP Callback and paste the Event Callback URL from Alook.",
+      "Under Events & Callbacks, choose HTTP Callback and paste the Event Callback URL from AmeyaTeams.",
       "Subscribe to im.message.receive_v1, enable Bot capability, and publish the app version.",
     ],
   },

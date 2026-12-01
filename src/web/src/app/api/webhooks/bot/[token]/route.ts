@@ -170,7 +170,7 @@ async function sendImPairingConfirmation(
 ): Promise<void> {
   const creds = await decryptOutboundImCreds(env, webhook.outboundCredsEnc)
   if (!creds || creds.platform !== msg.platform) return
-  const replyText = "Connected to Alook! You're verified and can chat with this bot now."
+  const replyText = "Connected to AmeyaTeams! You're verified and can chat with this bot now."
   if (creds.platform === "telegram" && msg.replyTarget.platform === "telegram") {
     await sendTelegramMessage(creds.botToken, msg.replyTarget, replyText)
   } else if (creds.platform === "feishu" && msg.replyTarget.platform === "feishu") {

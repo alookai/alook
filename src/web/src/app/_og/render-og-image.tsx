@@ -153,7 +153,7 @@ export async function renderOgImage(rawTitle: string): Promise<ImageResponse> {
             alt=""
             style={{ borderRadius: 28, marginRight: 24 }}
           />
-          <span style={{ fontSize: 32, fontWeight: 600, color: "#3d3428" }}>alook.ai</span>
+          <span style={{ fontSize: 32, fontWeight: 600, color: "#3d3428" }}>teams.ameyacloud.workers.dev</span>
         </div>
 
         <div

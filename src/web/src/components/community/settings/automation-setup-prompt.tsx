@@ -3,7 +3,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { PromptCopyPreview } from "@/components/ui/prompt-copy-preview"
 
-const setupPrompt = "Read https://alook.ai/agent.md and help me configure Alook Automation. Ask what I want to automate, guide me through choosing access-code permissions and limits, then help me configure the code locally and run the right CLI commands."
+const setupPrompt = "Read https://teams.ameyacloud.workers.dev/agent.md and help me configure AmeyaTeams Automation. Ask what I want to automate, guide me through choosing access-code permissions and limits, then help me configure the code locally and run the right CLI commands."
 
 export function AutomationSetupPrompt() {
   const [copyState, setCopyState] = useAtom(useCreateAtom<"idle" | "copied" | "error">("idle"))

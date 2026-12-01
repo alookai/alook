@@ -64,7 +64,7 @@ export function MarketingFooter() {
       <div className="mx-auto flex max-w-5xl flex-col items-center justify-between gap-6 md:flex-row">
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-1">
-            <Image src="/alook.svg" alt="Alook" width={20} height={20} />
+            <Image src="/logo-icon.svg" alt="AmeyaTeams" width={20} height={20} />
             <span
               className="text-lg tracking-tight"
               style={{
@@ -73,7 +73,7 @@ export function MarketingFooter() {
                 fontWeight: 700,
               }}
             >
-              Alook
+              AmeyaTeams
             </span>
           </div>
           <span
@@ -132,7 +132,7 @@ export function MarketingFooter() {
               opacity: 0.5,
             }}
           >
-            &copy; {new Date().getFullYear()} Alook AI
+            &copy; {new Date().getFullYear()} AmeyaTeams
           </span>
         </div>
       </div>

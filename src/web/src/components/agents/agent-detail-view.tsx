@@ -26,21 +26,21 @@ function buildAgentSchema(agent: AgentRuntimePage) {
     "@graph": [
       {
         "@type": "WebPage",
-        name: `${agent.name} in Alook — Local Multi-Agent Collaboration`,
-        url: `https://alook.ai/agents/${agent.slug}`,
+        name: `${agent.name} in AmeyaTeams — Local Multi-Agent Collaboration`,
+        url: `https://teams.ameyacloud.workers.dev/agents/${agent.slug}`,
         description: agent.heroDescription,
       },
       {
         "@type": "BreadcrumbList",
         itemListElement: [
-          { "@type": "ListItem", position: 1, name: "Home", item: "https://alook.ai/" },
-          { "@type": "ListItem", position: 2, name: "Agents", item: "https://alook.ai/agents" },
-          { "@type": "ListItem", position: 3, name: agent.name, item: `https://alook.ai/agents/${agent.slug}` },
+          { "@type": "ListItem", position: 1, name: "Home", item: "https://teams.ameyacloud.workers.dev/" },
+          { "@type": "ListItem", position: 2, name: "Agents", item: "https://teams.ameyacloud.workers.dev/agents" },
+          { "@type": "ListItem", position: 3, name: agent.name, item: `https://teams.ameyacloud.workers.dev/agents/${agent.slug}` },
         ],
       },
       {
         "@type": "HowTo",
-        name: `How to connect ${agent.name} to Alook`,
+        name: `How to connect ${agent.name} to AmeyaTeams`,
         step: agent.setupSteps.map((step, index) => ({
           "@type": "HowToStep",
           position: index + 1,
@@ -122,7 +122,7 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
             </div>
           </div>
 
-          <div className={styles.appPreviewFrame} role="img" aria-label={`Alook channel conversation with ${agent.name}`}>
+          <div className={styles.appPreviewFrame} role="img" aria-label={`AmeyaTeams channel conversation with ${agent.name}`}>
             <AgentChannelPreview agent={agent} />
           </div>
         </section>
@@ -130,7 +130,7 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
         <section className={`${styles.band} ${styles.bandMuted}`} aria-labelledby="agent-values-heading">
           <div className={styles.container}>
             <div className={styles.sectionIntro}>
-              <p className={styles.eyebrow}>Why run {agent.name} in Alook</p>
+              <p className={styles.eyebrow}>Why run {agent.name} in AmeyaTeams</p>
               <h2 id="agent-values-heading">
                 Give {agent.name} a room. Get real work <HandAccent>done</HandAccent>.
               </h2>
@@ -207,7 +207,7 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
                 <h2 id="agent-related-heading">
                   Go further with <HandAccent>{agent.name}</HandAccent>
                 </h2>
-                <p>Pair {agent.name} with sibling runtimes in step-by-step tutorials, or compare Alook against cloud-hosted alternatives.</p>
+                <p>Pair {agent.name} with sibling runtimes in step-by-step tutorials, or compare AmeyaTeams against cloud-hosted alternatives.</p>
               </div>
 
               <div className={styles.crossGrid}>
@@ -228,7 +228,7 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
                     <Card className={styles.crossCard}>
                       <div>
                         <Badge variant="outline" className="mb-2 h-auto px-2 py-0.5 text-[11px]">Compare</Badge>
-                        <h3>Alook vs {comparison.competitorName}</h3>
+                        <h3>AmeyaTeams vs {comparison.competitorName}</h3>
                         <p>{comparison.cardSummary}</p>
                       </div>
                       <ArrowRight size={18} className="shrink-0" aria-hidden="true" />
@@ -245,7 +245,7 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
             <div className={styles.sectionIntro}>
               <p className={styles.eyebrow}>FAQ</p>
               <h2 id="agent-faq-heading">
-                {agent.name} on Alook, <HandAccent>answered</HandAccent>
+                {agent.name} on AmeyaTeams, <HandAccent>answered</HandAccent>
               </h2>
             </div>
 
@@ -308,7 +308,7 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
                 </div>
               </div>
               <div className={styles.closingArt} aria-hidden="true">
-                <Mac label="Alook" labelFont="var(--font-brand)" className="w-28 -rotate-3" />
+                <Mac label="AmeyaTeams" labelFont="var(--font-brand)" className="w-28 -rotate-3" />
                 <Cassette className="-ml-6 mb-1 w-20 rotate-6" />
               </div>
             </div>

@@ -19,9 +19,9 @@ export function HomepageFaq() {
       />
       <div className={styles.faqLayout} data-landing-scroll-anchor>
         <div className={styles.faqIntro}>
-          <p className={`${styles.sectionMuted} ${styles.faqKicker}`}>Alook, in plain terms</p>
+          <p className={`${styles.sectionMuted} ${styles.faqKicker}`}>AmeyaTeams, in plain terms</p>
           <h2 id="homepage-faq-heading">Questions, <HandAccent>answered</HandAccent></h2>
-          <p>What runs where, who stays in control, and how Alook fits beside the tools you already use.</p>
+          <p>What runs where, who stays in control, and how AmeyaTeams fits beside the tools you already use.</p>
         </div>
         <HomepageFaqList />
       </div>

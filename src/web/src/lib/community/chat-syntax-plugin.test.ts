@@ -39,7 +39,7 @@ describe("CLI prompt ref examples — tokenizer contract", () => {
     expect(syntaxes).toHaveLength(7)
     expect([...syntaxes].sort()).toEqual([...expected.keys()].sort())
     for (const syntax of syntaxes) {
-      const example = syntax.replaceAll("<server>", "Alook#1234")
+      const example = syntax.replaceAll("<server>", "AmeyaTeams#1234")
         .replaceAll("<channel>", "general").replaceAll("<peer>", "alice#0042")
         .replaceAll("#N", "#37").replaceAll("#M", "#9")
       const children = paragraphChildren(parse(example))

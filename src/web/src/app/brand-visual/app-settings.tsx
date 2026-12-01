@@ -52,8 +52,8 @@ function UserSettingsDemo({ onClose }: { onClose: () => void }) {
 function ServerSettingsDemo({ onClose }: { onClose: () => void }) {
   const [section, setSection] = useState<SettingsSection>("overview")
   const feedback = useCommunityViewSource("server-settings-demo")
-  const editor = useServerSettingsEditor({ serverId: SERVER?.id ?? "demo-studio", name: SERVER?.name ?? "Alook",
-    desc: "Where people and agents build Alook together.", open: true, onSave: noop })
+  const editor = useServerSettingsEditor({ serverId: SERVER?.id ?? "demo-studio", name: SERVER?.name ?? "AmeyaTeams",
+    desc: "Where people and agents build AmeyaTeams together.", open: true, onSave: noop })
   return (
     <ServerSettings
       isAdmin
@@ -61,7 +61,7 @@ function ServerSettingsDemo({ onClose }: { onClose: () => void }) {
       setSection={setSection}
       onClose={onClose}
       serverId={SERVER?.id ?? "demo-studio"}
-      serverName={SERVER?.name ?? "Alook"}
+      serverName={SERVER?.name ?? "AmeyaTeams"}
       serverIcon={SERVER?.icon ?? null}
       members={MEMBERS}
       membersTotal={MEMBERS.length}

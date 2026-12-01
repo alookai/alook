@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 60" width="220" height="60">
+  <circle cx="26" cy="20" r="11" fill="#0F172A"/>
+  <circle cx="17" cy="38" r="11" fill="#3B82F6" opacity="0.92"/>
+  <circle cx="35" cy="38" r="11" fill="#60A5FA" opacity="0.92"/>
+  <text x="60" y="38" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="22" font-weight="500">
+    <tspan fill="#0F172A">Ameya</tspan><tspan fill="#3B82F6">Teams</tspan>
+  </text>
+</svg>

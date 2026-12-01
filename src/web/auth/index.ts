@@ -297,19 +297,19 @@ export type AuthStatusPageVariant = "return" | "invalid" | "unavailable";
 
 const AUTH_STATUS_PAGE_COPY = {
   return: {
-    documentTitle: "Return to Alook",
-    heading: "Return to Alook",
-    detail: "Continue in the Alook app to finish this sign-in.",
+    documentTitle: "Return to AmeyaTeams",
+    heading: "Return to AmeyaTeams",
+    detail: "Continue in the AmeyaTeams app to finish this sign-in.",
   },
   invalid: {
-    documentTitle: "Return to Alook",
-    heading: "Return to Alook",
+    documentTitle: "Return to AmeyaTeams",
+    heading: "Return to AmeyaTeams",
     detail: "This sign-in link is invalid.",
   },
   unavailable: {
-    documentTitle: "Sign-in unavailable · Alook",
+    documentTitle: "Sign-in unavailable · AmeyaTeams",
     heading: "Sign-in unavailable",
-    detail: "Close this page and return to Alook to try again.",
+    detail: "Close this page and return to AmeyaTeams to try again.",
   },
 } as const satisfies Record<AuthStatusPageVariant, {
   documentTitle: string;
@@ -320,9 +320,9 @@ const AUTH_STATUS_PAGE_COPY = {
 export function renderAuthStatusPage(variant: AuthStatusPageVariant): string {
   const copy = AUTH_STATUS_PAGE_COPY[variant];
   const control = variant === "return"
-    ? `<button type="button" data-open-alook>Open Alook</button><script>${RETURN_SCRIPT}</script>`
+    ? `<button type="button" data-open-alook>Open AmeyaTeams</button><script>${RETURN_SCRIPT}</script>`
     : "";
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${copy.documentTitle}</title><style>${PAGE_STYLE}</style></head><body>${AVATAR_FIELD}<main><div class="brand"><span class="brand-mark" aria-hidden="true">${ALOOK_LOGO}</span><span class="brand-name">Alook</span></div><section aria-labelledby="return-title"><h1 id="return-title">${copy.heading}</h1><p>${copy.detail}</p>${control}</section></main></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${copy.documentTitle}</title><style>${PAGE_STYLE}</style></head><body>${AVATAR_FIELD}<main><div class="brand"><span class="brand-mark" aria-hidden="true">${ALOOK_LOGO}</span><span class="brand-name">AmeyaTeams</span></div><section aria-labelledby="return-title"><h1 id="return-title">${copy.heading}</h1><p>${copy.detail}</p>${control}</section></main></body></html>`;
 }
 
 function returnPage(valid: boolean): string {

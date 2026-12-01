@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { DURATION, motionAt } from "./motion"
 
-describe("Alook loading loop", () => {
+describe("AmeyaTeams loading loop", () => {
   it("starts and ends on the same completed logo", () => {
     const completed = { joined: 1, orbit: 0, look: 0 }
     expect(motionAt(0)).toEqual(completed)

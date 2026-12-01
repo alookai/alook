@@ -94,7 +94,7 @@ export function QuickstartSection() {
             opacity: 0.65,
           }}
         >
-          Alook is fully open source. Self-host the entire platform, keep
+          AmeyaTeams is fully open source. Self-host the entire platform, keep
           your data private, and run your AI company on hardware you control.
         </p>
       </div>

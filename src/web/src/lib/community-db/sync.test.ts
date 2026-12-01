@@ -1403,7 +1403,7 @@ describe("community DB sync", () => {
     ingestServers(db, serverRailResponseFixture({
       servers: [{
         id: "s1",
-        name: "Alook",
+        name: "AmeyaTeams",
         discriminator: "0001",
         description: "",
         ownerId: "viewer",
@@ -1416,7 +1416,7 @@ describe("community DB sync", () => {
     }, db.accountId))
     ingestServerDetail(db, serverDirectoryFixture({
       id: "s1",
-      name: "Alook",
+      name: "AmeyaTeams",
       discriminator: "0001",
       description: "",
       icon: null,
@@ -2521,7 +2521,7 @@ describe("community DB sync", () => {
     ingestServers(db, serverRailResponseFixture({
       servers: [{
         id: "s1",
-        name: "Alook",
+        name: "AmeyaTeams",
         initial: "A",
         active: false,
         unread: false,
@@ -2531,7 +2531,7 @@ describe("community DB sync", () => {
     }, db.accountId))
     ingestServerDetail(db, serverDirectoryFixture({
       id: "s1",
-      name: "Alook",
+      name: "AmeyaTeams",
       discriminator: "0001",
       description: "",
       icon: null,
@@ -2609,7 +2609,7 @@ describe("community DB sync", () => {
     const db = await registry()
     ingestServerDetail(db, serverDirectoryFixture({
       id: "s1",
-      name: "Alook",
+      name: "AmeyaTeams",
       discriminator: "0001",
       description: "",
       icon: null,
@@ -2784,7 +2784,7 @@ describe("community DB sync", () => {
     const db = await registry()
     ingestServerDetail(db, serverDirectoryFixture({
       id: "s1",
-      name: "Alook",
+      name: "AmeyaTeams",
       discriminator: "0001",
       description: "",
       icon: null,
@@ -2840,7 +2840,7 @@ describe("community DB sync", () => {
     ingestServers(db, serverRailResponseFixture({
       servers: [{
         id: "s1",
-        name: "Alook",
+        name: "AmeyaTeams",
         initial: "A",
         active: false,
         unread: false,

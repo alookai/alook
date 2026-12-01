@@ -1,5 +1,7 @@
-import { permanentRedirect } from "next/navigation"
+import { redirect } from "next/navigation"
 
-export default function PricingConceptPage() {
-  permanentRedirect("/pricing")
+export const dynamic = "force-dynamic"
+
+export default function Page(): never {
+  redirect("/sign-in")
 }

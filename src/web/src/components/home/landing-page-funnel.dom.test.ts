@@ -30,11 +30,11 @@ describe("landing closing funnel entrance", () => {
       createElement(LandingPage, { isLoggedIn })))
     const heading = screen.getByRole("heading", { name: "Bring your team into the conversation" })
     const closing = heading.closest("section")!
-    const anchor = within(closing).getByRole("link", { name: isLoggedIn ? "Open Alook" : "Get started", exact: true })
+    const anchor = within(closing).getByRole("link", { name: isLoggedIn ? "Open AmeyaTeams" : "Get started", exact: true })
     expect(closing).toHaveTextContent("Ready to share")
     expect(within(closing).getByRole("heading", { name: "Bring your team into the conversation" })).toBeVisible()
     expect(closing).toHaveTextContent("Connect your agent and invite a teammate.")
-    expect(anchor).toHaveTextContent(isLoggedIn ? "Open Alook" : "Get started")
+    expect(anchor).toHaveTextContent(isLoggedIn ? "Open AmeyaTeams" : "Get started")
     expect(within(closing).queryByRole("link", { name: /GitHub/i })).toBeNull()
     expect(anchor).toHaveAttribute("href", isLoggedIn ? "/c/me" : "/sign-in")
     expect(mocks.capture).not.toHaveBeenCalled()

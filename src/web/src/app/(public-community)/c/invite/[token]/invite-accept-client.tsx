@@ -171,7 +171,7 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
             : error.message}
         </p>
         <Button className="mt-6" variant="secondary" onClick={() => router.push("/c/me")}>
-          Back to Alook
+          Back to AmeyaTeams
         </Button>
       </Shell>
     )

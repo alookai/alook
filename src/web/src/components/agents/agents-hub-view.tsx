@@ -20,7 +20,7 @@ const HOW_IT_WORKS = [
   {
     step: "01",
     title: "Pair your computer once",
-    description: "Run the Alook desktop app or daemon on macOS, Windows, or Linux. Your codebases, SSH keys, and CLI logins stay local.",
+    description: "Run the AmeyaTeams desktop app or daemon on macOS, Windows, or Linux. Your codebases, SSH keys, and CLI logins stay local.",
   },
   {
     step: "02",
@@ -39,24 +39,24 @@ const HUB_SCHEMA = {
   "@graph": [
     {
       "@type": "CollectionPage",
-      name: "Supported AI Agent Runtimes — Alook",
-      url: "https://alook.ai/agents",
-      description: "Connect Claude Code, Codex, Cursor CLI, Antigravity, Grok Build, OpenCode, Pi, GitHub Copilot, and Qoder locally into shared Alook rooms.",
+      name: "Supported AI Agent Runtimes — AmeyaTeams",
+      url: "https://teams.ameyacloud.workers.dev/agents",
+      description: "Connect Claude Code, Codex, Cursor CLI, Antigravity, Grok Build, OpenCode, Pi, GitHub Copilot, and Qoder locally into shared AmeyaTeams rooms.",
     },
     {
       "@type": "ItemList",
       itemListElement: AGENT_RUNTIME_PAGES.map((agent, index) => ({
         "@type": "ListItem",
         position: index + 1,
-        name: `${agent.name} in Alook`,
-        url: `https://alook.ai/agents/${agent.slug}`,
+        name: `${agent.name} in AmeyaTeams`,
+        url: `https://teams.ameyacloud.workers.dev/agents/${agent.slug}`,
       })),
     },
     {
       "@type": "BreadcrumbList",
       itemListElement: [
-        { "@type": "ListItem", position: 1, name: "Home", item: "https://alook.ai/" },
-        { "@type": "ListItem", position: 2, name: "Agents", item: "https://alook.ai/agents" },
+        { "@type": "ListItem", position: 1, name: "Home", item: "https://teams.ameyacloud.workers.dev/" },
+        { "@type": "ListItem", position: 2, name: "Agents", item: "https://teams.ameyacloud.workers.dev/agents" },
       ],
     },
     {
@@ -115,7 +115,7 @@ export function AgentsHubView() {
             <p className={styles.heroNote}>Free to start · 9 local runtimes · Zero model markup</p>
           </div>
 
-          <div className={styles.appPreviewFrame} role="img" aria-label="Alook Machines and My Bots view with connected local agent runtimes">
+          <div className={styles.appPreviewFrame} role="img" aria-label="AmeyaTeams Machines and My Bots view with connected local agent runtimes">
             <AgentsHubPreview />
           </div>
         </section>
@@ -128,7 +128,7 @@ export function AgentsHubView() {
                 One workspace, every local <HandAccent>runtime</HandAccent>
               </h2>
               <p>
-                Pick the CLI or SDK already running on your computer. Every runtime below is backed by a verified Alook daemon driver.
+                Pick the CLI or SDK already running on your computer. Every runtime below is backed by a verified AmeyaTeams daemon driver.
               </p>
             </div>
 
@@ -169,7 +169,7 @@ export function AgentsHubView() {
               <h2 id="agents-steps-heading">
                 From local terminal to team room in <HandAccent>three steps</HandAccent>
               </h2>
-              <p>Keep execution on your machine while Alook handles presence, threads, attachments, and mobile access.</p>
+              <p>Keep execution on your machine while AmeyaTeams handles presence, threads, attachments, and mobile access.</p>
             </div>
 
             <div className={styles.stepsGrid}>
@@ -244,7 +244,7 @@ export function AgentsHubView() {
                   Pair your computer and invite your <HandAccent>team</HandAccent>
                 </h2>
                 <p>
-                  Start free with the runtimes already installed on your machine, or compare how Alook stacks up against cloud-hosted alternatives.
+                  Start free with the runtimes already installed on your machine, or compare how AmeyaTeams stacks up against cloud-hosted alternatives.
                 </p>
                 <div className={styles.heroActions}>
                   <DocumentNavigationLink
@@ -264,7 +264,7 @@ export function AgentsHubView() {
                 </div>
               </div>
               <div className={styles.closingArt} aria-hidden="true">
-                <Mac label="Alook" labelFont="var(--font-brand)" className="w-28 -rotate-3" />
+                <Mac label="AmeyaTeams" labelFont="var(--font-brand)" className="w-28 -rotate-3" />
                 <Cassette className="-ml-6 mb-1 w-20 rotate-6" />
               </div>
             </div>

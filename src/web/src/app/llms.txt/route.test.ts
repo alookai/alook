@@ -17,7 +17,7 @@ describe("GET /llms.txt", () => {
 			version: 1,
 			posts: [{
 				slug: "why-we-built-alook",
-        title: "Why We Built Alook",
+        title: "Why We Built AmeyaTeams",
         date: "2026-05-15",
         author: "Gus",
         excerpt: "Origin story excerpt.",
@@ -30,9 +30,9 @@ describe("GET /llms.txt", () => {
     expect(res.headers.get("Content-Type")).toBe(
       "text/markdown; charset=utf-8"
     );
-    expect(body).toContain("# Alook");
+    expect(body).toContain("# AmeyaTeams");
 		expect(body).toContain(
-			"[Why We Built Alook](https://alook.ai/blog/why-we-built-alook)"
+			"[Why We Built AmeyaTeams](https://teams.ameyacloud.workers.dev/blog/why-we-built-alook)"
 		);
 		expect(getBlogDiscoveryManifest).toHaveBeenCalledOnce();
 	});
@@ -44,7 +44,7 @@ describe("GET /llms.txt", () => {
 
 		expect(response.status).toBe(200);
 		expect(body).not.toContain("## Blog posts");
-		expect(body).toContain("# Alook");
+		expect(body).toContain("# AmeyaTeams");
 	});
 
 	it("fails closed without caching partial output", async () => {

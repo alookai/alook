@@ -107,8 +107,8 @@ export function MarketingNav({
         className={`${containerClassName ?? "mx-auto w-full max-w-5xl px-6"} flex items-center justify-between py-2${sticky ? " max-sm:flex-wrap max-sm:gap-y-0" : ""}`}
         data-testid={containerTestId}
       >
-        <Link prefetch={prefetch} href={homeHref} aria-label="Alook home" className="flex min-h-11 items-center gap-1">
-          <Image src="/alook.svg" alt="Alook" width={22} height={22} />
+        <Link prefetch={prefetch} href={homeHref} aria-label="AmeyaTeams home" className="flex min-h-11 items-center gap-1">
+          <Image src="/logo-icon.svg" alt="AmeyaTeams" width={22} height={22} />
           <span
             className="text-lg tracking-tight"
             style={{
@@ -117,7 +117,7 @@ export function MarketingNav({
               fontWeight: 700,
             }}
           >
-            Alook
+            AmeyaTeams
           </span>
         </Link>
 

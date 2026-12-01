@@ -27,7 +27,7 @@ function sourceCard(markup: string): HTMLElement {
   wrapper.innerHTML = `
     <div data-share-card-source style="width:320px;background-color:rgb(255,255,255);--card:rgb(255,255,255)">
       ${markup}
-      <span data-share-brand data-share-brand-font="Brand" style="font-family:Brand;font-weight:700">Alook</span>
+      <span data-share-brand data-share-brand-font="Brand" style="font-family:Brand;font-weight:700">AmeyaTeams</span>
     </div>
   `
   const source = wrapper.firstElementChild as HTMLElement
@@ -1157,7 +1157,7 @@ describe("prepareShareImageSession", () => {
     await expect(prepare(source)).resolves.toMatchObject({ fontEmbedCSS: FONT_CSS })
     expect(getComputedStyle(brand).fontFamily).toBe('caveat, "caveat Fallback"')
     expect(document.fonts.load).toHaveBeenCalledTimes(1)
-    expect(document.fonts.load).toHaveBeenCalledWith('700 14px "caveat"', "Alook")
+    expect(document.fonts.load).toHaveBeenCalledWith('700 14px "caveat"', "AmeyaTeams")
   })
 
   it.each([

@@ -33,7 +33,7 @@ function joinHandles(handles: string[]) {
 
 export function onboardingGettingReadyMessage(teammateHandles: string[]) {
   const teammates = joinHandles(teammateHandles)
-  return `We’re getting settled in Alook${teammates ? ` with ${teammates}` : ""}. Give us a few seconds, then come back—we’ll be ready to start.`
+  return `We’re getting settled in AmeyaTeams${teammates ? ` with ${teammates}` : ""}. Give us a few seconds, then come back—we’ll be ready to start.`
 }
 
 export function onboardingPromptWithSpace(
@@ -46,7 +46,7 @@ export function onboardingPromptWithSpace(
   return [
     prompt,
     "",
-    "## Your Alook space",
+    "## Your AmeyaTeams space",
     "",
     `- Server: ${serverRef}`,
     `- Public channel: ${serverRef}/${channelName}`,
@@ -96,7 +96,7 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
     eventPrompt: onboardingPromptWithSpace(entry.wakePrompt, serverHandle, publicChannel.name, tasksChannel.name),
   }))
   if (eventBots.some(({ eventPrompt }) => eventPrompt.length > AGENT_EVENT_PROMPT_MAX_LENGTH)) {
-    return writeError("wakePrompt is too long after adding the Alook space refs", 400)
+    return writeError("wakePrompt is too long after adding the AmeyaTeams space refs", 400)
   }
   const lead = eventBots.find(({ bot }) => bot.id === body.leadBotId)!
 

@@ -1,5 +1,7 @@
 import { redirect } from "next/navigation"
 
-export default function OnboardingPreviewPage() {
-  redirect("/c/me/machines?onboarding-preview=1")
+export const dynamic = "force-dynamic"
+
+export default function Page(): never {
+  redirect("/sign-in")
 }

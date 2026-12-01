@@ -137,7 +137,7 @@ describe("POST /api/webhooks/bot/[token]", () => {
     const created = await queries.communityBotWebhook.createBotWebhook(mocks.db, {
       ownerUserId: "owner_1",
       botUserId: "bot_1",
-      name: "Alook CI",
+      name: "AmeyaTeams CI",
       provider: "github",
       tokenHash: await hashBotWebhookToken(token),
       signingSecretEnc: await encryptBotWebhookSecret(mocks.env, secret),

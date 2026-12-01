@@ -413,7 +413,7 @@ export function MessageShareDialog({ m, open, onClose }: {
                 className="text-sm font-bold tracking-tight text-muted-foreground"
                 style={{ fontFamily: "var(--font-brand)" }}
               >
-                Alook
+                AmeyaTeams
               </span>
             </div>
               </div>

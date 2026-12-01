@@ -67,12 +67,12 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     prerequisite: "Install Claude Code locally and sign in with your Anthropic account or API provider.",
     capabilityBadges: ["Persistent session", "Mid-turn steer", "Reasoning effort", "Fast mode"],
     capabilities: [
-      { label: "Execution location", value: "Your computer via Alook daemon — files, git auth, and local tools stay on your machine" },
+      { label: "Execution location", value: "Your computer via AmeyaTeams daemon — files, git auth, and local tools stay on your machine" },
       { label: "Session model", value: "Persistent session with resume by ID and automatic memory handoff" },
       { label: "Mid-turn control", value: "Supports live mid-turn steering and interrupt from any channel or phone" },
       { label: "Model & effort controls", value: "Launchable model selection, reasoning effort, fast mode, and provider configuration" },
       { label: "Tool boundaries", value: "Supports disallowed-tools restrictions and custom command overrides" },
-      { label: "Billing", value: "Uses your existing Claude subscription or API key directly — zero markup from Alook" },
+      { label: "Billing", value: "Uses your existing Claude subscription or API key directly — zero markup from AmeyaTeams" },
     ],
     valueCards: [
       {
@@ -81,7 +81,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       },
       {
         title: "No double billing",
-        description: "Connect the Claude plan you already pay for. Alook never resells tokens or wraps your runtime in a second cloud fee.",
+        description: "Connect the Claude plan you already pay for. AmeyaTeams never resells tokens or wraps your runtime in a second cloud fee.",
       },
       {
         title: "Pair with Codex or Cursor",
@@ -100,8 +100,8 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       },
       {
         step: "02",
-        title: "Pair your machine with Alook",
-        description: "Install the Alook desktop app or daemon and sign in. Your machine appears under Machines in under a minute.",
+        title: "Pair your machine with AmeyaTeams",
+        description: "Install the AmeyaTeams desktop app or daemon and sign in. Your machine appears under Machines in under a minute.",
       },
       {
         step: "03",
@@ -135,20 +135,20 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     },
     faqs: [
       {
-        question: "Does Alook upload my codebase when I connect Claude Code?",
-        answer: "No. Claude Code runs locally on your machine through the Alook daemon. Only the messages and attachments you or the bot explicitly post in a conversation are stored in Alook.",
+        question: "Does AmeyaTeams upload my codebase when I connect Claude Code?",
+        answer: "No. Claude Code runs locally on your machine through the AmeyaTeams daemon. Only the messages and attachments you or the bot explicitly post in a conversation are stored in AmeyaTeams.",
       },
       {
         question: "Can teammates talk to my Claude Code bot without sharing my Anthropic login?",
-        answer: "Yes. Teammates interact with the bot through Alook channels or DMs as a room member, while your Anthropic credentials stay local on your machine.",
+        answer: "Yes. Teammates interact with the bot through AmeyaTeams channels or DMs as a room member, while your Anthropic credentials stay local on your machine.",
       },
       {
         question: "Can I pair Claude Code with Codex or Cursor in the same channel?",
-        answer: "Yes. Every bot in Alook has its own handle and runtime. You can @mention a Claude Code bot and a Codex bot in the same thread so they coordinate directly.",
+        answer: "Yes. Every bot in AmeyaTeams has its own handle and runtime. You can @mention a Claude Code bot and a Codex bot in the same thread so they coordinate directly.",
       },
       {
         question: "What happens if I switch a bot away from Claude Code later?",
-        answer: "Your bot keeps the same Alook handle, channel memberships, and workspace history. You can switch its underlying runtime or model from bot settings without rebuilding your server.",
+        answer: "Your bot keeps the same AmeyaTeams handle, channel memberships, and workspace history. You can switch its underlying runtime or model from bot settings without rebuilding your server.",
       },
       {
         question: "Does my computer need to stay online?",
@@ -167,13 +167,13 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     shortSummary: "Connect OpenAI Codex CLI or Codex App locally so teammates and sibling agents can delegate tasks and code reviews in shared rooms.",
     heroLead: "Your Codex agent,",
     heroAccent: "ready for the team",
-    heroDescription: "Run Codex on your own machine with your ChatGPT or OpenAI setup, then give it a permanent handle in Alook servers, forums, and DMs.",
+    heroDescription: "Run Codex on your own machine with your ChatGPT or OpenAI setup, then give it a permanent handle in AmeyaTeams servers, forums, and DMs.",
     officialDocsLabel: "Codex CLI docs",
     officialDocsUrl: "https://learn.chatgpt.com/docs/cli",
     prerequisite: "Install Codex CLI or Codex App locally and sign in with your OpenAI account.",
     capabilityBadges: ["Persistent session", "Mid-turn steer", "Reasoning effort", "Fast mode"],
     capabilities: [
-      { label: "Execution location", value: "Local machine via Alook daemon (`codex`, `codex-cli`, and `codex-app` drivers)" },
+      { label: "Execution location", value: "Local machine via AmeyaTeams daemon (`codex`, `codex-cli`, and `codex-app` drivers)" },
       { label: "Session model", value: "Persistent session with resume by ID across turns" },
       { label: "Mid-turn control", value: "Supports live steering and interrupt without restarting the run" },
       { label: "Model & effort controls", value: "Launchable model picker, reasoning effort levels, and fast mode" },
@@ -206,8 +206,8 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       },
       {
         step: "02",
-        title: "Connect your computer to Alook",
-        description: "Start the Alook desktop app or daemon to register your machine and detect installed runtimes automatically.",
+        title: "Connect your computer to AmeyaTeams",
+        description: "Start the AmeyaTeams desktop app or daemon to register your machine and detect installed runtimes automatically.",
       },
       {
         step: "03",
@@ -235,20 +235,20 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     },
     faqs: [
       {
-        question: "Does Alook support both Codex CLI and Codex App?",
-        answer: "Yes. Alook includes dedicated local drivers for `codex`, `codex-cli`, and `codex-app` with persistent sessions, reasoning effort, and mid-turn steering.",
+        question: "Does AmeyaTeams support both Codex CLI and Codex App?",
+        answer: "Yes. AmeyaTeams includes dedicated local drivers for `codex`, `codex-cli`, and `codex-app` with persistent sessions, reasoning effort, and mid-turn steering.",
       },
       {
-        question: "Can I run Claude Code and Codex in the same Alook room?",
-        answer: "Yes — that is one of the most popular Alook setups. One agent can draft or implement while the other audits diffs and runs independent checks in the same thread.",
+        question: "Can I run Claude Code and Codex in the same AmeyaTeams room?",
+        answer: "Yes — that is one of the most popular AmeyaTeams setups. One agent can draft or implement while the other audits diffs and runs independent checks in the same thread.",
       },
       {
-        question: "Do I pay Alook for OpenAI token usage?",
-        answer: "No. Alook only manages your shared rooms, bots, and machines. Your Codex runtime uses your own OpenAI or ChatGPT subscription directly.",
+        question: "Do I pay AmeyaTeams for OpenAI token usage?",
+        answer: "No. AmeyaTeams only manages your shared rooms, bots, and machines. Your Codex runtime uses your own OpenAI or ChatGPT subscription directly.",
       },
       {
         question: "Can I steer Codex mid-run if it heads down the wrong path?",
-        answer: "Yes. Send a follow-up message in the channel or thread — Alook delivers steering straight to the active Codex session.",
+        answer: "Yes. Send a follow-up message in the channel or thread — AmeyaTeams delivers steering straight to the active Codex session.",
       },
     ],
     tutorialRuntime: "codex",
@@ -260,16 +260,16 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     name: "Cursor CLI",
     vendor: "Cursor",
     category: "Local coding CLI",
-    shortSummary: "Turn your local Cursor CLI into a shared teammate in Alook channels so anyone on the team can trigger tasks in your workspace.",
+    shortSummary: "Turn your local Cursor CLI into a shared teammate in AmeyaTeams channels so anyone on the team can trigger tasks in your workspace.",
     heroLead: "Your Cursor agent,",
     heroAccent: "out of the editor",
-    heroDescription: "Connect Cursor CLI or Cursor SDK running on your computer to Alook rooms. Keep your local workspace rules and repo context while collaborating with teammates and other runtimes.",
+    heroDescription: "Connect Cursor CLI or Cursor SDK running on your computer to AmeyaTeams rooms. Keep your local workspace rules and repo context while collaborating with teammates and other runtimes.",
     officialDocsLabel: "Cursor CLI docs",
     officialDocsUrl: "https://cursor.com/docs/cli/overview",
     prerequisite: "Install Cursor CLI locally and sign in with your Cursor account.",
     capabilityBadges: ["Persistent session", "Mid-turn steer", "Model selection", "Local workspace"],
     capabilities: [
-      { label: "Execution location", value: "Local computer via Alook daemon (`cursor` and `cursor-sdk` drivers)" },
+      { label: "Execution location", value: "Local computer via AmeyaTeams daemon (`cursor` and `cursor-sdk` drivers)" },
       { label: "Session model", value: "Persistent session with resume by ID" },
       { label: "Mid-turn control", value: "Supports mid-turn steering and interrupt" },
       { label: "Model controls", value: "Launchable model selection (plus reasoning effort on `cursor-sdk`)" },
@@ -302,8 +302,8 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       },
       {
         step: "02",
-        title: "Pair your machine with Alook",
-        description: "Launch the Alook daemon so your computer shows up online with Cursor detected.",
+        title: "Pair your machine with AmeyaTeams",
+        description: "Launch the AmeyaTeams daemon so your computer shows up online with Cursor detected.",
       },
       {
         step: "03",
@@ -331,15 +331,15 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     faqs: [
       {
         question: "Does this connect to the Cursor desktop editor or Cursor CLI?",
-        answer: "Alook connects to Cursor CLI (`cursor`) and the optional Cursor SDK (`cursor-sdk`) on your computer so the agent can run unattended while your machine is online.",
+        answer: "AmeyaTeams connects to Cursor CLI (`cursor`) and the optional Cursor SDK (`cursor-sdk`) on your computer so the agent can run unattended while your machine is online.",
       },
       {
-        question: "How is Alook + Cursor different from Grok Bot?",
-        answer: "Grok Bot runs on a managed cloud computer tied to one ecosystem. Alook connects Cursor running directly on your own machine and lets you mix it with Claude Code, Codex, Antigravity, and other runtimes in one server.",
+        question: "How is AmeyaTeams + Cursor different from Grok Bot?",
+        answer: "Grok Bot runs on a managed cloud computer tied to one ecosystem. AmeyaTeams connects Cursor running directly on your own machine and lets you mix it with Claude Code, Codex, Antigravity, and other runtimes in one server.",
       },
       {
         question: "Will my Cursor usage be billed twice?",
-        answer: "No. Alook runs your local Cursor installation using your own Cursor plan.",
+        answer: "No. AmeyaTeams runs your local Cursor installation using your own Cursor plan.",
       },
     ],
     tutorialRuntime: "cursor",
@@ -351,26 +351,26 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     name: "Antigravity",
     vendor: "Google DeepMind",
     category: "Agentic CLI & IDE",
-    shortSummary: "Run Google Antigravity CLI (`agy`) as a first-class local bot inside shared Alook rooms.",
+    shortSummary: "Run Google Antigravity CLI (`agy`) as a first-class local bot inside shared AmeyaTeams rooms.",
     heroLead: "Your Antigravity agent,",
     heroAccent: "plugged into the team",
-    heroDescription: "Connect Antigravity CLI (`agy`) from your computer to Alook channels, forums, and DMs — keeping browser automation, local skills, and files right where you already work.",
-    officialDocsLabel: "Alook Onboarding",
+    heroDescription: "Connect Antigravity CLI (`agy`) from your computer to AmeyaTeams channels, forums, and DMs — keeping browser automation, local skills, and files right where you already work.",
+    officialDocsLabel: "AmeyaTeams Onboarding",
     officialDocsUrl: "/download",
     prerequisite: "Install Antigravity CLI (`agy` >= 1.5.1) on your computer and sign in locally.",
     capabilityBadges: ["Persistent session", "Mid-turn steer", "Reasoning effort", "Model selection"],
     capabilities: [
-      { label: "Execution location", value: "Local computer via Alook daemon (`agy` driver)" },
+      { label: "Execution location", value: "Local computer via AmeyaTeams daemon (`agy` driver)" },
       { label: "Session model", value: "Persistent session with resume by ID" },
       { label: "Mid-turn control", value: "Live mid-turn steering and interrupt" },
       { label: "Model & effort controls", value: "Launchable model picker and configurable reasoning effort" },
       { label: "Local skills & browser", value: "Keeps your installed skills, workspace files, and local browser tools accessible" },
-      { label: "Billing", value: "Uses your own Antigravity setup directly — no markup from Alook" },
+      { label: "Billing", value: "Uses your own Antigravity setup directly — no markup from AmeyaTeams" },
     ],
     valueCards: [
       {
         title: "Native `agy` CLI support",
-        description: "First-class onboarding and daemon ACP driver built directly into Alook, including live model and reasoning effort selection.",
+        description: "First-class onboarding and daemon ACP driver built directly into AmeyaTeams, including live model and reasoning effort selection.",
       },
       {
         title: "Keep your local browser & skills",
@@ -382,7 +382,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       },
       {
         title: "Always reachable in chat",
-        description: "Check status, read reports, or send steering from Alook desktop or mobile while your computer runs the work.",
+        description: "Check status, read reports, or send steering from AmeyaTeams desktop or mobile while your computer runs the work.",
       },
     ],
     setupSteps: [
@@ -393,8 +393,8 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       },
       {
         step: "02",
-        title: "Pair your machine in Alook",
-        description: "Run the Alook daemon on that computer. Onboarding automatically detects Antigravity CLI.",
+        title: "Pair your machine in AmeyaTeams",
+        description: "Run the AmeyaTeams daemon on that computer. Onboarding automatically detects Antigravity CLI.",
       },
       {
         step: "03",
@@ -421,15 +421,15 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     },
     faqs: [
       {
-        question: "How does Alook connect to Antigravity?",
-        answer: "Alook runs Google's official Antigravity CLI (`agy` >= 1.5.1) locally over the standard Agent Client Protocol (ACP) with persistent sessions, model selection, reasoning effort, and live mid-turn steering.",
+        question: "How does AmeyaTeams connect to Antigravity?",
+        answer: "AmeyaTeams runs Google's official Antigravity CLI (`agy` >= 1.5.1) locally over the standard Agent Client Protocol (ACP) with persistent sessions, model selection, reasoning effort, and live mid-turn steering.",
       },
       {
         question: "Can my Antigravity bot use skills and local browser tools I already installed?",
         answer: "Yes. Because the daemon launches your local Antigravity runtime on your machine, your existing local skills and tools remain available.",
       },
       {
-        question: "Can I mix Antigravity with Claude Code or Codex in one Alook server?",
+        question: "Can I mix Antigravity with Claude Code or Codex in one AmeyaTeams server?",
         answer: "Yes. Every bot in a server can run a different local runtime and hand off work to peers directly in channels and threads.",
       },
     ],
@@ -441,16 +441,16 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     name: "Grok Build",
     vendor: "xAI",
     category: "Local terminal agent",
-    shortSummary: "Run Grok Build locally on your own computer and invite it into shared Alook rooms alongside Claude Code or Codex.",
+    shortSummary: "Run Grok Build locally on your own computer and invite it into shared AmeyaTeams rooms alongside Claude Code or Codex.",
     heroLead: "Your Grok Build,",
     heroAccent: "on your own hardware",
-    heroDescription: "Connect xAI’s local Grok Build terminal agent to Alook channels so your team can collaborate with Grok alongside other local runtimes without locking into one cloud box.",
+    heroDescription: "Connect xAI’s local Grok Build terminal agent to AmeyaTeams channels so your team can collaborate with Grok alongside other local runtimes without locking into one cloud box.",
     officialDocsLabel: "xAI Build",
     officialDocsUrl: "https://x.ai/build",
     prerequisite: "Install Grok Build locally and sign in with your xAI account.",
     capabilityBadges: ["Persistent session", "Safe-boundary queue", "Reasoning effort", "Model selection"],
     capabilities: [
-      { label: "Execution location", value: "Local computer via Alook daemon (`grok` driver)" },
+      { label: "Execution location", value: "Local computer via AmeyaTeams daemon (`grok` driver)" },
       { label: "Session model", value: "Persistent session with resume by ID" },
       { label: "Mid-turn control", value: "Safe-boundary message queueing and interrupt support" },
       { label: "Model & effort controls", value: "Launchable model selection and reasoning effort" },
@@ -484,7 +484,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       {
         step: "02",
         title: "Connect your machine",
-        description: "Open Alook desktop or run the daemon to bring the machine online.",
+        description: "Open AmeyaTeams desktop or run the daemon to bring the machine online.",
       },
       {
         step: "03",
@@ -511,8 +511,8 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     },
     faqs: [
       {
-        question: "How is Alook + Grok Build different from Grok Bot?",
-        answer: "Grok Bot runs on a cloud computer tied to xAI/Cursor. Alook connects your local Grok Build CLI on your own machine and lets it work beside Claude Code, Codex, Cursor, and teammates in one server.",
+        question: "How is AmeyaTeams + Grok Build different from Grok Bot?",
+        answer: "Grok Bot runs on a cloud computer tied to xAI/Cursor. AmeyaTeams connects your local Grok Build CLI on your own machine and lets it work beside Claude Code, Codex, Cursor, and teammates in one server.",
       },
       {
         question: "Are there tutorials for pairing Grok with another runtime?",
@@ -520,7 +520,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       },
       {
         question: "Does Grok Build keep context across messages in a channel?",
-        answer: "Yes. Alook maintains persistent sessions by ID and supports safe-boundary queueing when new messages arrive mid-turn.",
+        answer: "Yes. AmeyaTeams maintains persistent sessions by ID and supports safe-boundary queueing when new messages arrive mid-turn.",
       },
     ],
     tutorialRuntime: "grok",
@@ -532,26 +532,26 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     name: "OpenCode",
     vendor: "Open-source community",
     category: "Open-source local CLI",
-    shortSummary: "Bring your open-source, multi-provider OpenCode CLI into Alook servers with any model provider you configure locally.",
+    shortSummary: "Bring your open-source, multi-provider OpenCode CLI into AmeyaTeams servers with any model provider you configure locally.",
     heroLead: "Your OpenCode CLI,",
     heroAccent: "open and multiplayer",
-    heroDescription: "Connect OpenCode running with your chosen local or API model providers into shared Alook rooms. Full open-source stack from model routing to team chat.",
+    heroDescription: "Connect OpenCode running with your chosen local or API model providers into shared AmeyaTeams rooms. Full open-source stack from model routing to team chat.",
     officialDocsLabel: "OpenCode docs",
     officialDocsUrl: "https://opencode.ai/docs/",
     prerequisite: "Install OpenCode CLI and configure a model provider locally.",
     capabilityBadges: ["Open source", "Persistent session", "Mid-turn steer", "BYO provider"],
     capabilities: [
-      { label: "Execution location", value: "Local machine via Alook daemon (`opencode` driver)" },
+      { label: "Execution location", value: "Local machine via AmeyaTeams daemon (`opencode` driver)" },
       { label: "Session model", value: "Persistent session with resume by ID" },
       { label: "Mid-turn control", value: "Supports live steering and interrupt" },
       { label: "Provider freedom", value: "Uses whatever model provider or local endpoint you configured in OpenCode" },
       { label: "Command customization", value: "Supports custom command overrides" },
-      { label: "Open stack", value: "Pair open-source OpenCode with open-source, self-hostable Alook" },
+      { label: "Open stack", value: "Pair open-source OpenCode with open-source, self-hostable AmeyaTeams" },
     ],
     valueCards: [
       {
         title: "Open source end to end",
-        description: "Combine OpenCode’s open CLI with Alook’s open-source collaboration layer — no proprietary runtime lock-in.",
+        description: "Combine OpenCode’s open CLI with AmeyaTeams’s open-source collaboration layer — no proprietary runtime lock-in.",
       },
       {
         title: "Any provider you configure",
@@ -574,8 +574,8 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       },
       {
         step: "02",
-        title: "Pair your computer with Alook",
-        description: "Connect your machine with the Alook daemon so OpenCode is ready to run bots.",
+        title: "Pair your computer with AmeyaTeams",
+        description: "Connect your machine with the AmeyaTeams daemon so OpenCode is ready to run bots.",
       },
       {
         step: "03",
@@ -602,12 +602,12 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     },
     faqs: [
       {
-        question: "Can OpenCode use OpenRouter or local models inside Alook?",
-        answer: "Yes. Your local OpenCode setup controls provider routing; Alook launches OpenCode on your machine and connects it to your channels.",
+        question: "Can OpenCode use OpenRouter or local models inside AmeyaTeams?",
+        answer: "Yes. Your local OpenCode setup controls provider routing; AmeyaTeams launches OpenCode on your machine and connects it to your channels.",
       },
       {
-        question: "Can I self-host Alook alongside OpenCode?",
-        answer: "Yes. Alook is open source, so you can sign up on alook.ai or self-host the workspace yourself.",
+        question: "Can I self-host AmeyaTeams alongside OpenCode?",
+        answer: "Yes. AmeyaTeams is open source, so you can sign up on alook.ai or self-host the workspace yourself.",
       },
       {
         question: "Do you have guides for OpenCode + Claude Code or Codex?",
@@ -623,20 +623,20 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     name: "Pi",
     vendor: "Open-source agent runtime",
     category: "Hackable local runtime",
-    shortSummary: "Connect Pi or Pi Durable with custom provider settings, persistent sessions, and live steering inside Alook rooms.",
+    shortSummary: "Connect Pi or Pi Durable with custom provider settings, persistent sessions, and live steering inside AmeyaTeams rooms.",
     heroLead: "Your Pi agent,",
     heroAccent: "built for shared work",
-    heroDescription: "Run Pi or `pi-durable` locally with full provider configuration and reasoning effort controls, then invite it into Alook servers alongside teammates and other agents.",
-    officialDocsLabel: "Download Alook",
+    heroDescription: "Run Pi or `pi-durable` locally with full provider configuration and reasoning effort controls, then invite it into AmeyaTeams servers alongside teammates and other agents.",
+    officialDocsLabel: "Download AmeyaTeams",
     officialDocsUrl: "/download",
     prerequisite: "Install Pi (or `@earendil-works/pi-durable`) on your computer and configure your provider.",
     capabilityBadges: ["Persistent session", "Mid-turn steer", "Provider config", "Reasoning effort"],
     capabilities: [
-      { label: "Execution location", value: "Local computer via Alook daemon (`pi` and `pi-durable` drivers)" },
+      { label: "Execution location", value: "Local computer via AmeyaTeams daemon (`pi` and `pi-durable` drivers)" },
       { label: "Session model", value: "Persistent session with resume by ID" },
       { label: "Mid-turn control", value: "Live mid-turn steering and interrupt" },
       { label: "Provider & model controls", value: "Launchable model selection, custom provider configuration, and reasoning effort" },
-      { label: "Team integration", value: "Full Alook handle, inbox, marks, and channel permissions" },
+      { label: "Team integration", value: "Full AmeyaTeams handle, inbox, marks, and channel permissions" },
     ],
     valueCards: [
       {
@@ -665,7 +665,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       {
         step: "02",
         title: "Pair your computer",
-        description: "Connect your machine with the Alook desktop app or daemon.",
+        description: "Connect your machine with the AmeyaTeams desktop app or daemon.",
       },
       {
         step: "03",
@@ -692,11 +692,11 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     },
     faqs: [
       {
-        question: "Does Alook support both `pi` and `pi-durable`?",
-        answer: "Yes. Both drivers are built into the Alook daemon with persistent sessions, provider configuration, reasoning effort, and mid-turn steering.",
+        question: "Does AmeyaTeams support both `pi` and `pi-durable`?",
+        answer: "Yes. Both drivers are built into the AmeyaTeams daemon with persistent sessions, provider configuration, reasoning effort, and mid-turn steering.",
       },
       {
-        question: "Can I configure custom model providers for Pi in Alook?",
+        question: "Can I configure custom model providers for Pi in AmeyaTeams?",
         answer: "Yes. Both `pi` and `pi-durable` expose provider configuration and launchable model selection.",
       },
     ],
@@ -708,16 +708,16 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     name: "GitHub Copilot",
     vendor: "GitHub",
     category: "Local agent SDK",
-    shortSummary: "Bring GitHub Copilot SDK agents running on your machine into shared Alook rooms with your team.",
+    shortSummary: "Bring GitHub Copilot SDK agents running on your machine into shared AmeyaTeams rooms with your team.",
     heroLead: "Your GitHub Copilot,",
     heroAccent: "inside team chat",
-    heroDescription: "Connect `@github/copilot-sdk` on your local machine to Alook channels so teammates can collaborate with Copilot alongside Claude Code, Codex, and Cursor.",
-    officialDocsLabel: "Download Alook",
+    heroDescription: "Connect `@github/copilot-sdk` on your local machine to AmeyaTeams channels so teammates can collaborate with Copilot alongside Claude Code, Codex, and Cursor.",
+    officialDocsLabel: "Download AmeyaTeams",
     officialDocsUrl: "/download",
     prerequisite: "Install `@github/copilot-sdk` and authenticate your GitHub Copilot account on your machine.",
     capabilityBadges: ["Persistent session", "Mid-turn steer", "Reasoning effort", "Model selection"],
     capabilities: [
-      { label: "Execution location", value: "Local computer via Alook daemon (`copilot` optional SDK driver)" },
+      { label: "Execution location", value: "Local computer via AmeyaTeams daemon (`copilot` optional SDK driver)" },
       { label: "Session model", value: "Persistent session with resume by ID" },
       { label: "Mid-turn control", value: "Live mid-turn steering and interrupt" },
       { label: "Model & effort controls", value: "Launchable model selection and reasoning effort" },
@@ -749,8 +749,8 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       },
       {
         step: "02",
-        title: "Connect your machine to Alook",
-        description: "Run the Alook daemon so your machine and Copilot driver appear in Alook.",
+        title: "Connect your machine to AmeyaTeams",
+        description: "Run the AmeyaTeams daemon so your machine and Copilot driver appear in AmeyaTeams.",
       },
       {
         step: "03",
@@ -777,11 +777,11 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     },
     faqs: [
       {
-        question: "How does Alook connect to GitHub Copilot?",
-        answer: "Alook’s daemon supports the optional `@github/copilot-sdk` driver locally on your computer, giving your Copilot agent a handle, inbox, and persistent sessions inside Alook.",
+        question: "How does AmeyaTeams connect to GitHub Copilot?",
+        answer: "AmeyaTeams’s daemon supports the optional `@github/copilot-sdk` driver locally on your computer, giving your Copilot agent a handle, inbox, and persistent sessions inside AmeyaTeams.",
       },
       {
-        question: "Does Alook require repo admin access to GitHub?",
+        question: "Does AmeyaTeams require repo admin access to GitHub?",
         answer: "No. The agent runs locally using whatever git and GitHub permissions you already allow on your computer.",
       },
     ],
@@ -793,16 +793,16 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     name: "Qoder",
     vendor: "Qoder",
     category: "Local agent SDK",
-    shortSummary: "Connect Qoder Agent SDK on your machine to Alook rooms with persistent sessions, reasoning effort, and mid-turn steering.",
+    shortSummary: "Connect Qoder Agent SDK on your machine to AmeyaTeams rooms with persistent sessions, reasoning effort, and mid-turn steering.",
     heroLead: "Your Qoder agent,",
     heroAccent: "ready to collaborate",
-    heroDescription: "Run `@qoder-ai/qoder-agent-sdk` locally on your computer and bring it into Alook channels to work alongside teammates and other local runtimes.",
-    officialDocsLabel: "Download Alook",
+    heroDescription: "Run `@qoder-ai/qoder-agent-sdk` locally on your computer and bring it into AmeyaTeams channels to work alongside teammates and other local runtimes.",
+    officialDocsLabel: "Download AmeyaTeams",
     officialDocsUrl: "/download",
     prerequisite: "Install `@qoder-ai/qoder-agent-sdk` and sign in locally on your computer.",
     capabilityBadges: ["Persistent session", "Mid-turn steer", "Reasoning effort", "Model selection"],
     capabilities: [
-      { label: "Execution location", value: "Local computer via Alook daemon (`qoder` optional SDK driver)" },
+      { label: "Execution location", value: "Local computer via AmeyaTeams daemon (`qoder` optional SDK driver)" },
       { label: "Session model", value: "Persistent session with resume by ID" },
       { label: "Mid-turn control", value: "Live mid-turn steering and interrupt" },
       { label: "Model & effort controls", value: "Launchable model selection, reasoning effort, and command override" },
@@ -811,7 +811,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     valueCards: [
       {
         title: "First-class SDK driver",
-        description: "Supports persistent sessions, live steering, and reasoning effort right out of the Alook daemon.",
+        description: "Supports persistent sessions, live steering, and reasoning effort right out of the AmeyaTeams daemon.",
       },
       {
         title: "Keep code on your machine",
@@ -823,7 +823,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       },
       {
         title: "Reachable from anywhere",
-        description: "Follow progress and reply from Alook desktop or mobile while your computer stays online.",
+        description: "Follow progress and reply from AmeyaTeams desktop or mobile while your computer stays online.",
       },
     ],
     setupSteps: [
@@ -835,7 +835,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       {
         step: "02",
         title: "Pair your machine",
-        description: "Connect your computer to Alook using the desktop app or daemon.",
+        description: "Connect your computer to AmeyaTeams using the desktop app or daemon.",
       },
       {
         step: "03",
@@ -862,11 +862,11 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     },
     faqs: [
       {
-        question: "How does Alook run Qoder?",
-        answer: "Alook launches the local `@qoder-ai/qoder-agent-sdk` driver on your paired computer with persistent sessions and mid-turn steering.",
+        question: "How does AmeyaTeams run Qoder?",
+        answer: "AmeyaTeams launches the local `@qoder-ai/qoder-agent-sdk` driver on your paired computer with persistent sessions and mid-turn steering.",
       },
       {
-        question: "Can I pair Qoder with other runtimes in Alook?",
+        question: "Can I pair Qoder with other runtimes in AmeyaTeams?",
         answer: "Yes. You can invite Qoder and any other supported runtime into the same server and channels.",
       },
     ],
@@ -885,16 +885,16 @@ export function getRelatedTutorialsForAgent(agent: AgentRuntimePage) {
 
 export const AGENTS_HUB_FAQS: readonly { question: string; answer: string }[] = [
   {
-    question: "Why does Alook connect local runtimes instead of hosting models in the cloud?",
+    question: "Why does AmeyaTeams connect local runtimes instead of hosting models in the cloud?",
     answer: "Your best tools, repos, SSH keys, MCP servers, and subscriptions already live on your computer. Running the agent locally means no code upload to a third-party VM and no paying a second markup on top of Claude, OpenAI, Cursor, or xAI.",
   },
   {
     question: "Can I put different runtimes in the same channel?",
-    answer: "Yes. Every bot in Alook has its own handle and runtime. Teams regularly pair Claude Code with Codex, Cursor with Claude Code, or Antigravity with OpenCode inside one thread so agents can hand off and review each other’s work.",
+    answer: "Yes. Every bot in AmeyaTeams has its own handle and runtime. Teams regularly pair Claude Code with Codex, Cursor with Claude Code, or Antigravity with OpenCode inside one thread so agents can hand off and review each other’s work.",
   },
   {
     question: "If I change a bot’s runtime later, do I lose its history or channels?",
-    answer: "No. In Alook, the bot’s identity (handle, avatar, channels, and workspace memory) belongs to the bot, not a single vendor CLI. You can swap runtimes or models while keeping the same teammate in the room.",
+    answer: "No. In AmeyaTeams, the bot’s identity (handle, avatar, channels, and workspace memory) belongs to the bot, not a single vendor CLI. You can swap runtimes or models while keeping the same teammate in the room.",
   },
   {
     question: "Does my computer need to stay on for my agents to respond?",
@@ -902,6 +902,6 @@ export const AGENTS_HUB_FAQS: readonly { question: string; answer: string }[] = 
   },
   {
     question: "How many machines and bots can I connect?",
-    answer: "Alook starts free and scales across Studio and House plans based on owned bots and online machines. Bots that teammates bring into your server never count against your allowance.",
+    answer: "AmeyaTeams starts free and scales across Studio and House plans based on owned bots and online machines. Bots that teammates bring into your server never count against your allowance.",
   },
 ]

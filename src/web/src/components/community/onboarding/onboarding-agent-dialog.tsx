@@ -22,7 +22,7 @@ type Pair = { tokenId: string; expiresAt: string; machineId?: string }
 type Setup = { signal?: AbortSignal; pair?: Pair; code?: AutomationAccessCodeCreateResponse }
 function buildOnboardingAgentPrompt(input: { baseUrl: string; command?: string; machineId?: string; secret: string }) {
   return [
-    `Follow ${input.baseUrl}/onboard.md to set up my Alook team.`,
+    `Follow ${input.baseUrl}/onboard.md to set up my AmeyaTeams team.`,
     input.command ? `Daemon: ${input.command}` : `Machine: ${input.machineId}`,
     `Access code (1h): ${input.secret}`,
   ].join("\n")
@@ -140,10 +140,10 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
         <DialogHeader className="gap-3 text-left">
           <ProviderLogo provider={harness} className="size-8" />
           <DialogTitle className="text-2xl font-semibold tracking-tight">{waiting ? "Waiting for your computer to connect" : `Set up with ${harnessLabel}`}</DialogTitle>
-          <DialogDescription>{waiting ? `Paste the copied prompt into ${harnessLabel}. We’ll take you right in once your computer connects.` : `Copy and paste this into ${harnessLabel}. It only lets your local agent send and receive Alook messages, and asks before creating your first room.`}</DialogDescription>
+          <DialogDescription>{waiting ? `Paste the copied prompt into ${harnessLabel}. We’ll take you right in once your computer connects.` : `Copy and paste this into ${harnessLabel}. It only lets your local agent send and receive AmeyaTeams messages, and asks before creating your first room.`}</DialogDescription>
         </DialogHeader>
         <p className="rounded-lg bg-muted/40 px-3.5 py-2.5 text-sm leading-relaxed text-muted-foreground sm:hidden">
-          On your phone? Open <span className="font-medium text-foreground">alook.ai</span> on the computer where {harnessLabel} is installed to connect it — you can still explore Alook here.
+          On your phone? Open <span className="font-medium text-foreground">teams.ameyacloud.workers.dev</span> on the computer where {harnessLabel} is installed to connect it — you can still explore AmeyaTeams here.
         </p>
         {waiting && !codeExpired && !pairExpired ? <div ref={waitingStatus} tabIndex={-1} data-testid="onboarding-agent-waiting" role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/40 px-3.5 py-3 text-sm text-muted-foreground outline-none">
           <span className="flex items-center gap-2.5"><Loader2 aria-hidden className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />Waiting for your computer to connect…</span>
@@ -174,12 +174,12 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
                   >
                     <div className="flex flex-col gap-2">
                       <PopoverTitle className="text-lg leading-tight tracking-[-0.015em]">Why do I need to run this command?</PopoverTitle>
-                      <p className="text-sm leading-relaxed text-muted-foreground">Your AI tool runs on your computer. This only lets your local agent send and receive Alook messages using your existing setup.</p>
+                      <p className="text-sm leading-relaxed text-muted-foreground">Your AI tool runs on your computer. This only lets your local agent send and receive AmeyaTeams messages using your existing setup.</p>
                     </div>
                     <MachinePairMessageDiagram />
                     <div className="flex flex-col gap-2">
                       <h4 className="text-base font-semibold leading-tight">Your files stay on your computer</h4>
-                      <p className="text-sm leading-relaxed text-muted-foreground">Alook never automatically uploads your local files.</p>
+                      <p className="text-sm leading-relaxed text-muted-foreground">AmeyaTeams never automatically uploads your local files.</p>
                     </div>
                   </ScrollArea>
                 </PopoverContent>
