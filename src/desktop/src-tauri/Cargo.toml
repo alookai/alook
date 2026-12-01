@@ -70,3 +70,11 @@ custom-protocol = ["tauri/custom-protocol"]
 codegen-units = 1
 lto = "thin"
 opt-level = 3
+
+[workspace]
+members = [
+  "plugins/file-save",
+  "plugins/mobile-push",
+  "plugins/mobile-share-image",
+]
+default-members = ["."]

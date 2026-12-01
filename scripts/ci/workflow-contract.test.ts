@@ -299,6 +299,32 @@ describe("E2E UI workflow", () => {
     expect(cargoBlock).toContain('update-types: ["version-update:semver-major"]')
   })
 
+  it("keeps local Tauri plugins with links as Cargo workspace members with explicit build scripts", () => {
+    const pluginsDir = resolve(repositoryRoot, "src/desktop/src-tauri/plugins")
+    const pluginDirs = readdirSync(pluginsDir, { withFileTypes: true })
+      .filter(entry => entry.isDirectory())
+      .map(entry => entry.name)
+      .sort()
+    expect(pluginDirs.length).toBeGreaterThan(0)
+
+    const workspaceStart = desktopCargoManifest.search(/^\[workspace\]\r?$/m)
+    expect(workspaceStart).toBeGreaterThan(-1)
+    const afterWorkspaceHeader = desktopCargoManifest.slice(workspaceStart).replace(/^\[workspace\]\r?\n/, "")
+    const nextSectionOffset = afterWorkspaceHeader.search(/^\[/m)
+    const workspaceSection = nextSectionOffset === -1 ? afterWorkspaceHeader : afterWorkspaceHeader.slice(0, nextSectionOffset)
+    expect(workspaceSection).toMatch(/^default-members = \["\."\]$/m)
+
+    for (const dirName of pluginDirs) {
+      const manifestPath = resolve(pluginsDir, dirName, "Cargo.toml")
+      if (!existsSync(manifestPath)) continue
+      const manifest = normalizeWorkflow(readFileSync(manifestPath, "utf8"))
+      if (!/^links\s*=/m.test(manifest)) continue
+      expect(existsSync(resolve(pluginsDir, dirName, "build.rs")), dirName).toBe(true)
+      expect(manifest, dirName).toMatch(/^build = "build\.rs"$/m)
+      expect(workspaceSection, dirName).toContain(`"plugins/${dirName}"`)
+    }
+  })
+
 
   it("keeps selected browser runs read-only without a separate main history", () => {
     expect(workflow).toContain("actions: read")
