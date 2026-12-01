@@ -95,24 +95,60 @@ describe("ThemePackProvider", () => {
     expect(document.body.classList.contains(THEME_PACK_BODY_CLASSES.technostalgia)).toBe(true)
   })
 
-  it("updates startup background when resolved mode switches to dark", () => {
-    const view = render(
-      <ThemePackProvider>
-        <Probe />
-      </ThemePackProvider>,
-    )
-    expect(document.documentElement.style.getPropertyValue("--app-startup-background")).toBe("#faf6ee")
-
-    mocks.theme = "dark"
-    mocks.resolvedTheme = "dark"
-    act(() => {
-      view.rerender(
+  it("updates startup background and notifies listeners when resolved mode switches to dark", () => {
+    const events: Event[] = []
+    const onPackChange = (event: Event) => events.push(event)
+    window.addEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
+    try {
+      const view = render(
         <ThemePackProvider>
           <Probe />
         </ThemePackProvider>,
       )
-    })
-    expect(screen.getByTestId("effective-mode")).toHaveTextContent("dark")
-    expect(document.documentElement.style.getPropertyValue("--app-startup-background")).toBe("#000000")
+      expect(document.documentElement.style.getPropertyValue("--app-startup-background")).toBe("#faf6ee")
+      const countBeforeSwitch = events.length
+
+      mocks.theme = "dark"
+      mocks.resolvedTheme = "dark"
+      act(() => {
+        view.rerender(
+          <ThemePackProvider>
+            <Probe />
+          </ThemePackProvider>,
+        )
+      })
+      expect(screen.getByTestId("effective-mode")).toHaveTextContent("dark")
+      expect(document.documentElement.style.getPropertyValue("--app-startup-background")).toBe("#000000")
+      expect(events.length).toBeGreaterThan(countBeforeSwitch)
+    } finally {
+      window.removeEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
+    }
+  })
+
+  it("bootstrap script resolves stored dark theme and syncs theme-color metas before next-themes runs", async () => {
+    const { themePackBootstrapScript } = await import("./registry")
+    const lightMeta = document.createElement("meta")
+    lightMeta.name = "theme-color"
+    lightMeta.media = "(prefers-color-scheme: light)"
+    lightMeta.content = "#faf6ee"
+    const darkMeta = document.createElement("meta")
+    darkMeta.name = "theme-color"
+    darkMeta.media = "(prefers-color-scheme: dark)"
+    darkMeta.content = "#000000"
+    document.head.appendChild(lightMeta)
+    document.head.appendChild(darkMeta)
+    document.documentElement.classList.remove("dark", "light")
+    document.documentElement.style.removeProperty("--app-startup-background")
+    localStorage.setItem("theme", "dark")
+    try {
+      new Function(themePackBootstrapScript)()
+      expect(document.documentElement.style.getPropertyValue("--app-startup-background")).toBe("#000000")
+      expect(lightMeta.content).toBe("#000000")
+      expect(darkMeta.content).toBe("#000000")
+    } finally {
+      localStorage.removeItem("theme")
+      lightMeta.remove()
+      darkMeta.remove()
+    }
   })
 })

@@ -3,6 +3,17 @@ import { ShareImageSessionError } from "@/lib/community/share-image-session"
 
 export const DESKTOP_CLIPBOARD_MAX_BYTES = 10 * 1024 * 1024
 
+const BASE64_CHUNK_BYTES = 0x8000
+
+export function encodePngBase64(bytes: Uint8Array): string {
+  const chunks: string[] = []
+  for (let offset = 0; offset < bytes.length; offset += BASE64_CHUNK_BYTES) {
+    const slice = bytes.subarray(offset, offset + BASE64_CHUNK_BYTES)
+    chunks.push(String.fromCharCode(...slice))
+  }
+  return btoa(chunks.join(""))
+}
+
 export type ShareImageExportErrorCode =
   | "image_too_large"
   | "outdated_client"
@@ -86,8 +97,9 @@ export async function writeShareCardToClipboard(
     }
     const bytes = new Uint8Array(await blob.arrayBuffer())
     assertActive?.()
+    const pngBase64 = encodePngBase64(bytes)
     try {
-      await tauriInvoke("desktop_clipboard_write_image", bytes)
+      await tauriInvoke("desktop_clipboard_write_image", { pngBase64 })
       return
     } catch (error) {
       assertActive?.()

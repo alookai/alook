@@ -660,7 +660,7 @@ describe("MessageShareDialog exports", () => {
     await act(async () => copy.click())
     await waitFor(() => expect(invoke).toHaveBeenCalledTimes(1))
     expect(invoke.mock.calls[0]![0]).toBe("mobile_share_image_copy")
-    expect(invoke.mock.calls[0]![1]).toBeInstanceOf(Uint8Array)
+    expect(invoke.mock.calls[0]![1]).toEqual({ pngBase64: Buffer.from("png").toString("base64") })
     expect(copy.disabled).toBe(true)
     expect(save.disabled).toBe(true)
     expect(toast.success).not.toHaveBeenCalled()
@@ -680,7 +680,7 @@ describe("MessageShareDialog exports", () => {
     ["pictures", "Saved to Pictures/Alook"],
     ["document", "Image saved"],
   ] as const)("maps the mobile %s receipt to exact save feedback", async (destination, feedback) => {
-    const invoke = vi.fn(async (_command: string, _args: Uint8Array, options: {
+    const invoke = vi.fn(async (_command: string, _args: { pngBase64: string }, options: {
       headers: Record<string, string>
     }) => ({
       attemptId: options.headers["x-attempt-id"],
@@ -694,7 +694,7 @@ describe("MessageShareDialog exports", () => {
 
     expect(invoke).toHaveBeenCalledTimes(1)
     expect(invoke.mock.calls[0]![0]).toBe("mobile_share_image_save")
-    expect(invoke.mock.calls[0]![1]).toBeInstanceOf(Uint8Array)
+    expect(invoke.mock.calls[0]![1]).toEqual({ pngBase64: Buffer.from("png").toString("base64") })
     expect(decodeURIComponent(invoke.mock.calls[0]![2].headers["x-filename"])).toBe("alook-message-Alice.png")
     expect(toast.success).toHaveBeenCalledWith(feedback)
     expect(toast.error).not.toHaveBeenCalled()
@@ -934,7 +934,7 @@ describe("share image action helpers", () => {
     expect(write.mock.calls[0]![0]![0].items).toEqual({ "image/png": blob })
   })
 
-  it("forwards PNG bytes once through the guarded binary desktop clipboard command", async () => {
+  it("forwards PNG bytes once through the guarded desktop clipboard command", async () => {
     const invoke = vi.fn().mockResolvedValue(undefined)
     const webWrite = vi.fn()
     vi.stubGlobal("window", {
@@ -947,8 +947,7 @@ describe("share image action helpers", () => {
 
     expect(invoke).toHaveBeenCalledTimes(1)
     expect(invoke.mock.calls[0]![0]).toBe("desktop_clipboard_write_image")
-    expect(invoke.mock.calls[0]![1]).toBeInstanceOf(Uint8Array)
-    expect([...(invoke.mock.calls[0]![1] as Uint8Array)]).toEqual([...bytes])
+    expect(invoke.mock.calls[0]![1]).toEqual({ pngBase64: Buffer.from(bytes).toString("base64") })
     expect(webWrite).not.toHaveBeenCalled()
   })
 

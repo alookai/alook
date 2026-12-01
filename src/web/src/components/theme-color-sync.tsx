@@ -80,6 +80,10 @@ export function ThemeColorSync() {
       childList: true,
       subtree: true,
     });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "style", "data-alook-theme", "data-color-mode", "data-tn-mode"],
+    });
     observer.observe(document.body, {
       childList: true,
       subtree: true,

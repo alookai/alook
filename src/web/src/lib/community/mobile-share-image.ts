@@ -1,4 +1,5 @@
 import { tauriInvoke } from "@alook/shared"
+import { encodePngBase64, isOutdatedNativeError } from "./share-image-export"
 
 export const MOBILE_SHARE_IMAGE_MAX_BYTES = 10 * 1024 * 1024
 
@@ -11,6 +12,7 @@ export type MobileShareImageErrorCode =
   | "cancelled"
   | "write_failed"
   | "unavailable"
+  | "outdated_client"
 
 export class MobileShareImageError extends Error {
   constructor(readonly code: MobileShareImageErrorCode, message: string) {
@@ -42,6 +44,12 @@ function attemptId(): string {
 
 function normalizeError(error: unknown): MobileShareImageError {
   if (error instanceof MobileShareImageError) return error
+  if (isOutdatedNativeError(error)) {
+    return new MobileShareImageError(
+      "outdated_client",
+      "Mobile app update required for image export",
+    )
+  }
   if (typeof error === "object" && error !== null) {
     const value = error as { code?: unknown; message?: unknown }
     const allowed = new Set<MobileShareImageErrorCode>([
@@ -53,6 +61,7 @@ function normalizeError(error: unknown): MobileShareImageError {
       "cancelled",
       "write_failed",
       "unavailable",
+      "outdated_client",
     ])
     if (typeof value.code === "string" && allowed.has(value.code as MobileShareImageErrorCode)) {
       return new MobileShareImageError(
@@ -109,11 +118,15 @@ async function invokeMobileShareImage<T extends MobileShareImageCopyResult | Mob
     assertActive?.()
     const bytes = new Uint8Array(await blob.arrayBuffer())
     assertActive?.()
+    const pngBase64 = encodePngBase64(bytes)
     const headers: Record<string, string> = { "x-attempt-id": id }
     if (extra.filename !== undefined) {
       headers["x-filename"] = encodeURIComponent(extra.filename)
     }
-    const result = await tauriInvoke<T>(command, bytes, { headers })
+    // Send a JSON string payload ({ pngBase64 }) instead of raw Uint8Array so
+    // iOS WKWebView's WKURLSchemeHandler never strips the POST httpBody and
+    // postMessage fallback avoids 4x JSON number-array bloat.
+    const result = await tauriInvoke<T>(command, { pngBase64 }, { headers })
     assertActive?.()
     if (!accepts(result, id)) {
       throw new MobileShareImageError("write_failed", "Native image result did not match the request")
