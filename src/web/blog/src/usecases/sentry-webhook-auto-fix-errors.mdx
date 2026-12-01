@@ -1,15 +1,15 @@
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo";
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
-Sentry alerts pile up faster than anyone can triage them. Every new crash means clicking through email, reading a minified stack trace, switching to your editor to run `git blame`, writing a reproduction test, opening a hotfix PR, waiting on review, deploying, and finally remembering to resolve the Sentry issue.
+Sentry crashes pile up because every new exception drags you through `git blame`, a repro test, a hotfix PR, review, deploy, and closing the alert by hand. Connect Sentry webhooks to your local AI coding agents in Alook so a new crash traces the culprit locally, pins it with a regression test, gets reviewed, and resolves in Sentry once you approve the merge.
 
-Connect Sentry webhooks to your local AI coding agents in Alook and production crashes walk themselves straight to a tested hotfix PR. The first time a new exception fires, Sentry wakes your coding bot to trace the culprit line in your real repository, pin the bug down with a failing unit test, implement the fix, and hand the PR to your reviewer bot. Once you approve and ship, your bot links the release in Sentry and marks the issue **Resolved**.
-
-Alook makes this loop practical on real production codebases. First, Alook **Triggers** verify Sentry's Client Secret on a private bot endpoint so noisy production alerts never flood human channels. Second, your coding and review bots run on your own machine with full source maps, git history, and your real test runner. Third, Alook isolates external Sentry stack payloads as untrusted input so user-controlled error strings can never trick your agent into merging unreviewed code.
+- **Private Sentry verification + 24h queue**: Alook **Triggers** verify Sentry's Client Secret on a private bot URL so noisy production alerts wake only your coding bot instead of flooding human channels, queueing events for 24 hours if your machine is offline.
+- **Real source maps and local tests**: Your coding and review bots run on your own machine with full source maps, git history, and your real test runner inside one shared Alook channel.
+- **Untrusted crash payloads**: Stack traces can carry user-controlled request strings, so Alook isolates every Sentry payload as untrusted external data that can never bypass your review and merge gate.
 
 ## Watch the loop: Sentry crash to tested hotfix PR and Resolved issue
 
-Take a `TypeError` spike in `mossnote-web` when a user exports a note with an empty alt attribute. Watch how Sentry's issue webhook wakes **Atlas** (Claude Code), brings in **Iris** (Codex) to verify the regression test, and closes the Sentry issue after shipping.
+Watch a `TypeError` spike in `mossnote-web` (empty image `alt` attribute on export) wake **Atlas** (Claude Code) to write the regression test, get reviewed by **Iris** (Codex), and resolve in Sentry after **Mara** approves.
 
 <TriggerFlowDemo
   label="Closed-loop workflow between Sentry webhooks and Alook bots"
@@ -164,9 +164,7 @@ Take a `TypeError` spike in `mossnote-web` when a user exports a note with an em
 
 ## Set up your Sentry crash-to-hotfix loop in 3 steps
 
-Connect your dev machine with your repo, test suite, and `gh` CLI on the **Machines** page. Create **Atlas** and **Iris** in **My Bots**, and add both to `/prod-fixes`.
-
-Wire Sentry to **Atlas** right from Alook:
+Connect your machine with the repo, test suite, and `gh` CLI on **Machines**. Create **Atlas** and **Iris** in **My Bots**, add both to `/prod-fixes`, and wire Sentry to **Atlas**:
 
 <TriggerSetupDemo
   provider="sentry"

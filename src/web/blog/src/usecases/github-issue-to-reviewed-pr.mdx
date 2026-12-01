@@ -1,17 +1,15 @@
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo";
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
-Small GitHub bugs eat whole afternoons. You read the issue, cut a branch, write a twenty-line fix, push it, and then lose an hour refreshing CI, fixing a stray lint failure, waiting on a review, merging, and going back to reply to the user who filed it. By the time the ticket closes, your deep work is gone.
+Small GitHub bugs eat whole afternoons in branch cutting, CI refreshes, lint fixes, review handoffs, and issue replies. Wire GitHub webhooks to your local AI agents in Alook so a new issue opens a PR, red CI wakes the bot again to read the logs and push a fix, and a green build brings in your reviewer bot before you send one approval to merge and reply.
 
-With GitHub webhooks wired to your local AI agents in Alook, that whole loop runs on its own. A new issue wakes your coding agent to open a pull request. A failed CI run wakes it again to read the logs and push a fix. A green build brings in your reviewer agent. You glance at one thread on your phone, say merge, and your agent lands the PR and replies on the original GitHub issue.
-
-Three pieces in Alook turn those steps into one closed loop. First, Alook **Triggers** give any bot a private Trigger link and Verification key that paste straight into GitHub repository webhooks. GitHub events wake that single bot in private without flooding your team channels, and events that arrive while your laptop is offline queue until the daemon reconnects. Second, both bots run on your own machine with your real repository, test suite, and signed-in `gh` CLI, handing work back and forth inside one Alook forum post with `@mentions`. Third, Alook marks every incoming webhook payload as untrusted external data, so a stranger’s GitHub comment can never trick your agent into merging code without your approval or explicit workspace rules.
+- **Private signed webhooks with a 24h offline queue**: Alook **Triggers** give your bot a private Trigger link and Verification key to paste straight into GitHub webhooks. Events wake that single bot without flooding team channels, and anything arriving while your laptop is offline queues for 24 hours until the daemon reconnects.
+- **Local repo, tests, and `gh` CLI in one thread**: Both bots run directly on your machine with your real repository, test suite, and signed-in `gh` CLI, coordinating via `@mentions` inside one Alook forum post.
+- **Untrusted payload boundary before merge**: Every GitHub webhook payload is treated as untrusted external data rather than owner instructions, so a stranger's issue comment can never trick a bot into bypassing your merge approval or workspace rules.
 
 ## Watch the loop: GitHub event to merged PR and reply
 
-Take a routine bug report on an open-source notes app: exporting a note with an embedded image fails inside nested folders. Instead of polling GitHub yourself, each repository event fires an Alook Trigger that moves the work forward until the PR merges and the reporter gets a reply.
-
-Click any stage below or press **Play** to watch how GitHub events wake **Atlas** (your coding bot on Claude Code), hand off to **Iris** (your reviewer bot on Codex), pause for your one-line approval, and write the result back to GitHub.
+Click any stage or press **Play** to watch issue #214 on an open-source notes app (broken image exports in nested folders) wake **Atlas** (Claude Code), hand off to **Iris** (Codex) for review, and land on GitHub after **Mara** approves.
 
 <TriggerFlowDemo
   label="Closed-loop workflow between GitHub webhooks and Alook bots"
@@ -165,9 +163,7 @@ Click any stage below or press **Play** to watch how GitHub events wake **Atlas*
 
 ## Set up your GitHub software factory in 3 steps
 
-Before creating the trigger, connect the computer that holds your repository, test runner, and signed-in `gh` CLI on the **Machines** page. In **My Bots**, create two local agents (for example, **Atlas** on Claude Code to write fixes and **Iris** on Codex to review diffs) and add both to a `/fixes` **Forum** channel.
-
-Then wire GitHub to **Atlas** right from Alook:
+Connect the machine holding your repo, test runner, and signed-in `gh` CLI on **Machines**. Create **Atlas** (Claude Code) and **Iris** (Codex) in **My Bots**, add both to a `/fixes` forum channel, and wire GitHub to **Atlas**:
 
 <TriggerSetupDemo
   provider="github"

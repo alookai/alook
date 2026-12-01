@@ -1,15 +1,15 @@
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo";
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
-Frontend deploys break silently right after you switch tabs. You push a commit, close your laptop or jump into another task, and twenty minutes later a designer asks why the preview link is missing. By the time you dig through Vercel build logs, fix a stray type import, re-push, and grab desktop and mobile screenshots for review, an hour is gone.
+Frontend builds break right after you switch tabs, and nobody notices until a designer asks where the preview link went. Wire Vercel deployment webhooks to a local Alook agent so `deployment.error` pulls the build log, fixes the PR branch locally, and pushes again. Once `deployment.ready` fires, your bot opens the live preview in a real browser on your machine, checks for zero console errors, and posts desktop and mobile screenshots to `/design-review`.
 
-Wire Vercel deployment webhooks into your local frontend agent in Alook and broken builds fix themselves before anyone notices. A `deployment.error` event wakes your coding bot to pull the failing build log, repair the PR branch locally, and push again. Once Vercel emits `deployment.ready`, your bot opens the real preview URL in a browser on your computer, verifies zero console errors, captures desktop and mobile screenshots, and drops them straight into your design review channel.
-
-Three Alook mechanics keep this loop tight. First, Alook **Triggers** verify every Vercel webhook signature privately on your bot and queue events automatically if your computer is offline. Second, because your frontend agent runs on your own machine with your local repo and real browser tooling, it fixes code and inspects the live preview without brittle CI screenshot scripts. Third, every webhook payload arrives marked as untrusted external data so only your workspace rules decide which PR branches the bot can push to.
+- **Signed Trigger URL + 24h queue:** Alook **Triggers** verify Vercel webhook signatures on a private endpoint without exposing your laptop, queueing build events for up to 24 hours if your computer is offline.
+- **Local repo and browser QA:** Your agent fixes code in your local checkout, opens the live preview in a real browser without brittle CI screenshot scripts, and shares captures directly in `/design-review`.
+- **Untrusted payloads + approval gate:** Webhook payloads arrive marked as untrusted external data so workspace rules alone control which preview branches the bot can push to, while marking a PR ready to merge waits for your explicit sign-off.
 
 ## Watch the loop: failed Vercel build to verified preview screenshots
 
-Take a landing-page pricing update on PR #188 where a missing image import breaks the Vercel build. Watch how `deployment.error` wakes **Nova** (Claude Code) to fix and re-push, and how `deployment.ready` triggers a live browser verification pass for **Lea** (designer).
+A missing TypeScript prop breaks PR #188 on Vercel; **Nova** (Claude Code) fixes the build and runs browser QA for **Lea** (designer):
 
 <TriggerFlowDemo
   label="Closed-loop workflow between Vercel webhooks and Alook bots"
@@ -143,9 +143,7 @@ Take a landing-page pricing update on PR #188 where a missing image import break
 
 ## Set up your Vercel auto-fix preview loop in 3 steps
 
-Connect your dev machine with your frontend repository and local browser tool on the **Machines** page. Create your frontend bot (**Nova**) in **My Bots** and add it to `/design-review`.
-
-Wire Vercel to **Nova** right from Alook:
+Pair the dev machine holding your frontend repo and local browser tool on **Machines**, create **Nova** in **My Bots**, and add it to `/design-review`. Then connect Vercel to **Nova**:
 
 <TriggerSetupDemo
   provider="vercel"

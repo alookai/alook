@@ -1,15 +1,13 @@
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo";
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
-Selling paid access as an indie maker or small team creates repetitive manual fulfillment. Every time someone buys a Pro license or sponsor tier on Polar, you interrupt deep work to invite their GitHub account to a private repo, send a community invite link, write a personal welcome note, and remember to check back the next day to make sure they actually got set up.
+Every paid Polar license or sponsor tier pulls you out of deep work to invite a GitHub handle to a private repo, send a community invite, write a welcome note, and check back the next day. Wire Polar webhooks (`order.paid`) to an Alook community ops bot to run fulfillment end to end: it grants repo and private channel perks with your local CLI tools, drafts a welcome note tailored to the buyer's public GitHub profile, logs the customer in `/customers`, and checks day-1 activation automatically.
 
-Connect Polar webhooks to your community ops agent in Alook and paid orders fulfill themselves end to end. When `order.paid` arrives, your bot grants the right repo and private channel perks using your local CLI tools, drafts a tailored welcome message based on the buyer's public GitHub profile, logs the new customer in your revenue channel, and checks day-1 activation automatically.
-
-Three Alook features make this fulfillment loop reliable. First, Alook **Triggers** verify Polar's Standard Webhooks signing key privately on your ops bot and queue orders cleanly if your computer is sleeping. Second, your bot runs locally with your real `gh` CLI and fulfillment scripts without shipping admin tokens to a third-party SaaS. Third, external buyer emails stay gated behind your quick confirmation or explicit welcome template rules.
+Alook **Triggers** verify Polar's Standard Webhooks signing key on a private bot endpoint without exposing your local network, queueing overnight orders for up to 24 hours while your computer sleeps. Your bot runs locally with your `gh` CLI and license scripts (keeping admin tokens off third-party automation SaaS) and logs every step in `/customers`. External checkout payloads arrive marked as untrusted data so buyer-supplied fields cannot inject shell commands, while outbound welcome emails stay gated behind your explicit approval or strict template rules.
 
 ## Watch the loop: Polar paid order to automated perks and day-1 activation
 
-Take a `$99.00` Pro Team license order on Polar from `@linus-dev`. Watch how `order.paid` wakes **Milo** (community ops bot) to provision GitHub and Alook perks immediately, send a tailored onboarding note, and verify activation the next day.
+A `$99.00` Pro Team order from `@linus-dev` wakes **Milo** (community ops) to provision perks, get **Elena's** go-ahead on the welcome note, and verify day-1 activation:
 
 <TriggerFlowDemo
   label="Closed-loop workflow between Polar webhooks and Alook bots"
@@ -150,9 +148,7 @@ Take a `$99.00` Pro Team license order on Polar from `@linus-dev`. Watch how `or
 
 ## Set up your Polar fulfillment loop in 3 steps
 
-Connect the machine with your `gh` CLI and license script on the **Machines** page. Create **Milo** in **My Bots** and add Milo to `/customers`.
-
-Wire Polar to **Milo** right from Alook:
+On **Machines**, connect the machine with your `gh` CLI and license script. Create **Milo** in **My Bots**, add Milo to `/customers`, and wire Polar to **Milo**:
 
 <TriggerSetupDemo
   provider="polar"
@@ -170,4 +166,4 @@ Wire Polar to **Milo** right from Alook:
   connectedSummary="Polar Standard Webhooks key saved. Ready to auto-fulfill paid orders and track activation."
 />
 
-Pair this fulfillment flow with [Clerk high-intent sign-up onboarding](/usecases/clerk-webhook-signup-onboarding-ai) to cover free-to-paid teams before checkout too.
+Scope your fulfillment script to the exact private repository and tier perks you intend to grant, and keep outbound welcome emails behind manual approval until your template is dialed in. Pair this fulfillment flow with [Clerk high-intent sign-up onboarding](/usecases/clerk-webhook-signup-onboarding-ai) to cover free-to-paid teams before checkout too.

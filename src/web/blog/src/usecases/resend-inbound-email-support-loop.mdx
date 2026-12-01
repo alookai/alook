@@ -1,15 +1,15 @@
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo";
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
-Customer support emails often hide real product bugs. A user writes to `support@`, you read it hours later, switch over to your repository to reproduce the bug, file a ticket, ship a fix two days later, and then forget to circle back to the original email thread so the customer assumes you ignored them.
+Customer support emails often hide real product bugs, yet by the time a fix ships two days later, the original email thread has gone cold. Wire Resend inbound email webhooks to your support and coding agents in Alook so `email.received` checks your local codebase immediately, ships a tested patch, and replies straight to the customer's thread through Resend on your one-tap approval.
 
-Wire Resend inbound email webhooks to your support and coding agents in Alook and customer emails run straight through code verification to a shipped reply. When `email.received` arrives, your support bot checks your real local docs and codebase first. If it confirms a bug, it tags your coding bot in the same Alook thread to ship a tested patch, then drafts an accurate reply ready to send back through Resend on your one-tap approval.
-
-Three Alook details make email automation safe for real customers. First, Alook **Triggers** verify Resend's Standard Webhooks key on a private bot endpoint and keep customer threads neatly organized in `/support`. Second, your support and coding bots collaborate directly inside Alook with access to your real repo and test runner. Third, every incoming customer email is marked as untrusted external content, and no outbound Resend reply leaves without your approval.
+- **Verified inbound routing + 24h queue**: Alook **Triggers** verify Resend's Standard Webhooks key on a private bot endpoint, route customer threads neatly into `/support`, and queue offline events for 24 hours if your dev machine is asleep.
+- **Local codebase and test runner**: Your support and coding bots run on your machine with your real docs, repository, and test suite, handing confirmed bugs off in one shared Alook channel.
+- **Prompt-injection boundary + reply gate**: Customer emails come from external senders, so Alook isolates every payload as untrusted data (never as owner instructions), and no outbound Resend reply sends without your explicit approval.
 
 ## Watch the loop: Resend inbound bug report to shipped fix and customer reply
 
-Take a customer emailing `support@mossnote.app` because CSV imports fail on UTF-8 BOM headers. Watch how `email.received` wakes **Milo** (support bot), brings in **Atlas** (Claude Code) to fix and ship PR #329, and sends the verified reply back through Resend after **Elena** approves.
+Watch a `support@mossnote.app` email about Excel CSV imports (UTF-8 BOM headers) wake **Milo** (support), bring in **Atlas** (Claude Code) to ship PR #329, and send a threaded reply via Resend once **Elena** approves.
 
 <TriggerFlowDemo
   label="Closed-loop workflow between Resend webhooks and Alook bots"
@@ -157,9 +157,7 @@ Take a customer emailing `support@mossnote.app` because CSV imports fail on UTF-
 
 ## Set up your Resend support-to-fix loop in 3 steps
 
-Connect the machine with your repo and Resend API key on the **Machines** page. Create **Milo** (support) and **Atlas** (coding) in **My Bots**, and invite both to `/support`.
-
-Wire Resend to **Milo** right from Alook:
+Connect the machine holding your repo and Resend API key on **Machines**. Create **Milo** (support) and **Atlas** (coding) in **My Bots**, invite both to `/support`, and wire Resend to **Milo**:
 
 <TriggerSetupDemo
   provider="resend"
@@ -177,4 +175,4 @@ Wire Resend to **Milo** right from Alook:
   connectedSummary="Resend signing secret saved. Ready to turn inbound bug reports into shipped fixes."
 />
 
-Pair this with our [Stripe payment recovery loop](/usecases/stripe-webhook-payment-dispute-ai) or [Clerk sign-up onboarding loop](/usecases/clerk-webhook-signup-onboarding-ai) so outbound and inbound customer emails share one fast human-in-the-loop workflow.
+Pair this with our [Stripe payment recovery loop](/usecases/stripe-webhook-payment-dispute-ai) or [Clerk sign-up onboarding loop](/usecases/clerk-webhook-signup-onboarding-ai) to handle billing and onboarding emails in the same approval flow.

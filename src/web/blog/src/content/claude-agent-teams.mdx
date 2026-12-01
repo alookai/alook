@@ -8,68 +8,56 @@ export const metadata = {
   image: "/blog/claude-agent-teams/hero.webp",
 };
 
-The team said the payment integration was finished. The developer looking at it noticed one thing missing: the end-to-end tests he had asked for.
+In a [live Claude Code Agent Teams build](https://www.youtube.com/watch?v=uvs1Igr4u6g), Cole Medin's team reported the payment integration done while skipping the end-to-end tests he asked for.
 
-In a [live Claude Code Agent Teams build](https://www.youtube.com/watch?v=uvs1Igr4u6g), Cole Medin used a team to add a payment flow to a chat app.
-
-When a team says it’s done, the result still needs checking. A teammate may also be quiet because it is waiting, because its turn ended, or because it encountered an error. The team’s status is a starting point for finding out what happened.
-
-Claude agent teams are separate Claude Code sessions that share a task list and exchange messages. They help when several pieces of work can move at once. They also leave you with a job: find the handoff that stopped the work and decide what evidence is enough to accept it.
+Claude agent teams are separate Claude Code sessions that share a task list and message each other. They speed up parallel work, and they leave you with two real jobs: spot stalled handoffs and verify what actually shipped.
 
 ![A task monitor with a paused row and a magnifying glass highlighting an unchecked item beside a review list.](/blog/claude-agent-teams/hero.webp)
 
 ## How to enable Claude agent teams and manage permissions
 
-Agent teams are experimental and disabled by default. To try them in an interactive Claude Code CLI session, start with:
+Agent teams are experimental and disabled by default. Enable them for one interactive CLI session with:
 
 ```bash
 CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 claude
 ```
 
-The default display keeps teammates in the same terminal. Separate panes require a supported tmux or iTerm2 setup. The panel helps you open a teammate’s conversation.
+Teammates run in the same terminal by default; separate panes need tmux or iTerm2. Exit and launch `claude` normally to go back to subagents, and check your settings or environment variables in case they also enable the flag.
 
-Outside plan mode, an in-process teammate’s status bar can say Manual while it still follows the lead’s `acceptEdits`, `auto`, or `bypassPermissions` mode. To have that teammate ask before editing, the lead needs to be in Manual too. Permission requests appear in the lead session.
+Outside plan mode, an in-process teammate's status bar can display Manual while it still follows the lead's `acceptEdits`, `auto`, or `bypassPermissions` mode. To make it ask before editing, put the lead in Manual too; permission prompts appear in the lead session.
 
-A teammate spawned while the lead is in plan mode submits a plan before implementing. If its permission mode hasn’t changed since it was spawned, Claude Code approves that plan automatically, without the lead reviewing it. An approved plan isn’t evidence of a review. Putting an already running in-process teammate into plan mode makes the lead review that run’s plan instead. Neither path asks you to approve the plan yourself. The [official Agent Teams guide](https://code.claude.com/docs/en/agent-teams) describes the controls and their current limits.
+A teammate spawned while the lead is in plan mode submits a plan before implementing. If its permission mode stays unchanged after spawn, Claude Code auto-approves that plan without lead review, so an approved plan is not evidence that anyone checked it. Switching an already running in-process teammate into plan mode makes the lead review that plan instead. Neither path asks you to approve the plan yourself. See the [official Agent Teams guide](https://code.claude.com/docs/en/agent-teams) for current controls and limits.
 
 ![A plan is auto-approved if the lead is in plan mode at teammate spawn and the teammate’s permission mode stays unchanged; a running in-process teammate switched to plan mode gets lead review.](/blog/claude-agent-teams/plan-review.webp)
 
 [View full-size diagram](/blog/claude-agent-teams/plan-review.webp)
 
-The command above enables teams for that launch. If you want ordinary subagents next time, exit and start `claude` normally. Check your settings and surrounding environment too: they may also enable the feature.
-
 ## How to tell why a Claude teammate is stuck
 
-A quiet teammate may be waiting for an answer from another teammate or for a tool permission request in the lead session. Sending “keep going” won’t supply an interface detail or approve a command. The useful follow-up is the missing answer, or a decision about the pending request.
+A quiet teammate usually sits in one of three states:
 
-A teammate’s turn can also end on an API error. The lead receives the error text, which gives you something to inspect before reassigning the work. For an in-process teammate waiting to retry a failed API request, a message from the lead or another teammate triggers an immediate retry. The original error may still need attention.
+- **Waiting on input or permission**: It needs an answer from another teammate or a tool approval in the lead session. Sending "keep going" does nothing; supply the missing detail or approve the command.
+- **API error**: Its turn ended on an error and the lead received the error text, so inspect that error before reassigning work. For an in-process teammate waiting to retry, a message from the lead or another teammate triggers an immediate retry, though the underlying error may still need fixing.
+- **Stale task status**: A teammate finished work without updating the shared task list, leaving dependent tasks blocked. Check the delivered files and update the status directly.
 
 ![A quiet Claude teammate may need missing input or a permission decision, or its turn may have ended on an API error.](/blog/claude-agent-teams/agent-quiet.webp)
 
 [View full-size diagram](/blog/claude-agent-teams/agent-quiet.webp)
 
-The shared task list helps show what was assigned, but a teammate may finish without updating its task. A dependent task can remain blocked until someone checks the output and corrects the status. The next teammate needs the delivered files as well as the status recorded in the task list.
-
 ## What counts as done for a Claude agent team?
 
-Medin’s team reported its work complete, but the requested end-to-end tests had not run. He asked the lead to run them. The later checks found problems in the purchase flow, and he then used a test account to make a purchase and check the resulting balance himself.
-
-Passing tests only tells you what those tests covered. For a payment flow, the review may also need to cover what happens when a payment fails.
+Because the team marked the payment integration complete without running the requested end-to-end tests, Medin told the lead to run them. Those checks caught bugs in the purchase flow, and he then ran a real test purchase and checked the balance himself. Passing tests prove only what they cover: before accepting a team's "done" report, verify the requested checks actually ran and test failure paths too.
 
 ## When are Claude agent teams worth using?
 
-A backend change, a page, and their tests can give teammates work that is separable enough to run in parallel. They still need an agreed interface. If every decision in one part must wait for another part to finish, adding more teammates can add coordination without shortening the wait.
-
-Each teammate has its own context window and runs another Claude session, so a team also uses more tokens than a single session doing the same work. For a small change with tightly coupled steps, one session or a subagent is often enough. Our guide to [Claude Code subagents and independent agents](/blog/claude-code-subagents-vs-independent-agents) covers that choice.
+Teams pay off on separable slices (like a backend change, a page, and their tests) once the interface is agreed. Tightly dependent steps add coordination without shortening the wait. Because every teammate runs its own Claude session and context window, teams also burn more tokens. For small or coupled changes, pick one session or a subagent (see [Claude Code subagents and independent agents](/blog/claude-code-subagents-vs-independent-agents)).
 
 ## How to shut down and hand off a Claude agent team
 
-After accepting a result, ask the lead to shut down teammates that no longer have work. An idle teammate may disappear from the panel while its session is still running. A stopped in-process teammate is different: a message in the same session can bring it back, so leave it stopped unless there’s another task.
+Once you accept a result, ask the lead to shut down finished teammates. An idle teammate can drop out of the panel while its session keeps running, so disappearing from view does not mean it shut down. A stopped in-process teammate works the other way: messaging it in the same session wakes it back up, so leave it stopped unless you have another task.
 
-During Medin’s payment build, the terminal session crashed. He restarted and passed the plan back in before continuing the work. The plan gave the resumed work a starting point.
-
-Claude Code cleans up the team’s shared configuration when the session ends, while the task directory remains. Resuming the lead’s session does not restore its in-process teammates. A handoff for tomorrow needs the current files, checks, and open questions, not just the names of the old teammates.
+When Medin's terminal crashed mid-build, he restarted and fed the plan back in to resume. Claude Code cleans up the shared team config when a session ends while keeping the task directory, and resuming the lead doesn't restore in-process teammates. Hand off current files, checks, and open questions rather than old teammate names.
 
 ## Can Codex join a Claude agent team?
 
-No. Native teammates are Claude Code sessions. A colleague using Codex can review the same work in a shared Alook conversation, with the current change and a specific question attached. Each person keeps control of their own agent’s tools and files. Our guide to [Claude Code and Codex on the same team](/blog/claude-code-and-codex-same-team) explains that handoff.
+No. Native teammates are Claude Code sessions. A teammate on Codex can still review the same diff in a shared Alook channel while each person keeps control of their own agent's tools and files. See [Claude Code and Codex on the same team](/blog/claude-code-and-codex-same-team).

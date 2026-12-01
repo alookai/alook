@@ -1,15 +1,13 @@
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo";
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
-Late-night Grafana alerts waste sleep in two ways. Half of them are predictable backup or cron spikes that clear on their own, while the real latency regressions sit uninvestigated until morning because nobody wants to trace slow SQL queries and cut an optimization PR at 2 a.m.
+Half of late-night Grafana alerts are cron or backup spikes that clear on their own; the real SQL regressions sit until morning. Connect Grafana Alerting webhooks to local AI agents in Alook so your on-call bot checks active cron jobs and recent deploys first, silencing known blips without waking you. When latency is a real regression, it traces the slow query locally, hands the culprit file to your coding bot for a benchmarked optimization PR, and watches Grafana until p95 latency returns to baseline.
 
-Connect Grafana Alerting webhooks to your local AI agents in Alook and alerts split cleanly between noise and real fixes. When a Grafana rule fires, your on-call bot checks active cron jobs and recent deploys first, silencing known blips without waking you. When latency is a real code regression, it inspects the slow query in your local repo, hands the culprit file to your coding bot to open a benchmarked optimization PR, and watches Grafana until p95 latency drops back to baseline.
-
-Three Alook details keep this on-call loop trustworthy. First, Alook **Triggers** connect straight to Grafana's Webhook contact point with optional Bearer token protection so noisy alerts wake only your ops bot in private. Second, both bots run on your own machine with real git history, SQL migration files, and local benchmarks. Third, production merges and deploys stay gated behind your approval in Alook while triage and PR prep finish automatically.
+Alook **Triggers** connect straight to Grafana's Webhook contact point with optional Bearer token verification on a private URL, waking your ops bot without exposing your network and queueing alerts for up to 24 hours if your machine is offline. Both bots run locally with your real git history, SQL migration files, and database benchmarks while posting findings in one shared `/oncall` thread. Incoming alert payloads remain marked as untrusted external data to block injected commands, and every production merge or migration waits for your explicit approval in Alook.
 
 ## Watch the loop: Grafana p95 latency spike to index PR and green baseline
 
-Take a `/api/notes/search` latency alert climbing from `118 ms` to `1,420 ms` right after a tag-filtering release. Watch how Grafana's firing webhook wakes **Vega** (ops bot) to filter out noise, brings in **Atlas** (Claude Code) to ship a composite index PR, and closes out once Grafana returns to normal.
+After a tag-filtering release pushes `/api/notes/search` p95 latency from `118 ms` to `1,420 ms`, **Vega** (on-call) rules out cron noise and pulls in **Atlas** (Claude Code):
 
 <TriggerFlowDemo
   label="Closed-loop workflow between Grafana webhooks and Alook bots"
@@ -139,9 +137,7 @@ Take a `/api/notes/search` latency alert climbing from `118 ms` to `1,420 ms` ri
 
 ## Set up your Grafana on-call loop in 3 steps
 
-Connect your machine with repository access and database benchmark tools on the **Machines** page. Create **Vega** (on-call) and **Atlas** (coding) in **My Bots**, and add both to `/oncall`.
-
-Wire Grafana Alerting to **Vega** right from Alook:
+On **Machines**, connect the box with your repo and database benchmark tools. Create **Vega** (on-call) and **Atlas** (coding) in **My Bots**, invite both to `/oncall`, and wire Grafana Alerting to **Vega**:
 
 <TriggerSetupDemo
   provider="grafana"

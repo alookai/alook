@@ -1,15 +1,15 @@
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo";
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
-Your best B2B sign-ups quietly churn in their first ten minutes. An engineering manager creates a new Clerk Organization with a real company domain, hits one setup question, closes the tab, and never comes back. By the time you inspect your user table a week later, the window for a helpful personal note is long gone.
+Your best B2B sign-ups churn in their first ten minutes. An engineering manager creates a Clerk Organization, hits one setup snag, and closes the tab long before you check your user table. Wire Clerk webhooks (`organization.created` and work-email `user.created`) to an Alook growth bot to catch that window: it filters disposable sign-ups, checks the company's public stack, drops a tailored welcome draft into `/growth`, and follows up if activation stalls.
 
-Connect Clerk webhooks to your growth agent in Alook and high-intent sign-ups turn into activated teams inside ten minutes. When `organization.created` or a work-email `user.created` fires, your bot filters out disposable sign-ups, checks the company's public stack, and drops a concise, stack-specific welcome draft into `/growth`. One tap sends the personal note, and your bot follows up if the team stalls before their first key milestone.
-
-Three Alook mechanics keep outreach human instead of spammy. First, Alook **Triggers** verify Clerk's Standard Webhooks key privately on your growth bot so every free sign-up doesn't clutter Slack or email. Second, your bot surfaces only the two or three high-intent teams each day right inside your Alook `/growth` room. Third, every outbound note waits for your ten-second review before sending.
+- **Signed Trigger URL + 24h queue:** Alook **Triggers** verify Clerk's Standard Webhooks signing key on a private bot endpoint with zero Slack or email noise, and queue overnight sign-ups for up to 24 hours while your machine sleeps.
+- **Local triage in `/growth`:** Your bot runs on your own machine with your email CLI and analytics scripts, keeping credentials local while surfacing only the two or three high-intent teams each day in one shared channel.
+- **Untrusted payloads + approval gate:** Public sign-up fields arrive marked as untrusted external data so crafted org names or bios cannot hijack actions, and every outbound welcome note waits for your explicit review.
 
 ## Watch the loop: Clerk organization sign-up to tailored welcome and team activation
 
-Take a new Clerk Organization created by `dev@acme.io` (`Acme Engineering`). Watch how `organization.created` wakes **Sora** (growth bot) to research their public stack in thirty seconds, get **Elena's** approval in Alook, and track first-day setup to activation.
+`Acme Engineering` (`acme.io`) creates a Clerk Organization; **Sora** (growth bot) qualifies them and waits for **Elena** before sending:
 
 <TriggerFlowDemo
   label="Closed-loop workflow between Clerk webhooks and Alook bots"
@@ -157,9 +157,7 @@ Take a new Clerk Organization created by `dev@acme.io` (`Acme Engineering`). Wat
 
 ## Set up your Clerk sign-up activation loop in 3 steps
 
-Connect your machine with your email CLI and product analytics script on the **Machines** page. Create **Sora** in **My Bots** and invite Sora to `/growth`.
-
-Wire Clerk to **Sora** right from Alook:
+Pair the machine holding your email CLI and product analytics script on **Machines**, create **Sora** in **My Bots**, and invite Sora to `/growth`. Then connect Clerk to **Sora**:
 
 <TriggerSetupDemo
   provider="clerk"
