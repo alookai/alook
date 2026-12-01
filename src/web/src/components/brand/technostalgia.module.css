@@ -74,7 +74,7 @@
   --shell-edge-width: 0.5px;
   --shell-edge-color: rgb(60 45 20 / 14%);
   --shell-radius: 0.75rem;
-  --settings-frame: var(--tn-paper-raised);
+  --settings-frame: var(--tn-paper);
   --surface-base: var(--tn-paper);
   --surface-raised: var(--tn-paper-raised);
   --surface-recessed: var(--tn-recessed-background);
