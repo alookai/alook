@@ -19,7 +19,7 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("next/link", () => ({
   default: ({ children, href }: { children?: ReactNode; href: string }) =>
-    createElement("a", { href }, children),
+    createElement("a", { href, "data-next-link": "true" }, children),
 }))
 
 describe("TemplatesClient heading outline", () => {
@@ -32,6 +32,7 @@ describe("TemplatesClient heading outline", () => {
       (link) => link.textContent?.includes("run a one-person company with an AI agent team"),
     )
     expect(guide?.getAttribute("href")).toBe("/blog/personal-ai-company")
+    expect(guide?.getAttribute("data-next-link")).toBeNull()
   })
 
   it("steps H1 → H2 → H3 without skipping a level", () => {
