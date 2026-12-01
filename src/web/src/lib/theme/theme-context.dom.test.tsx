@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
 import {
-  DEFAULT_THEME_PACK_ID,
+  THEME_MODE_ATTR,
   THEME_PACK_ATTR,
   THEME_PACK_CHANGE_EVENT,
   THEME_PACK_STORAGE_KEY,
@@ -37,7 +37,8 @@ function Probe() {
       <span data-testid="active-pack-id">{activePackId}</span>
       <span data-testid="is-app-route">{String(isAppRoute)}</span>
       <span data-testid="effective-mode">{effectiveMode}</span>
-      <button type="button" onClick={() => setPackId(DEFAULT_THEME_PACK_ID)}>Reset</button>
+      <button type="button" onClick={() => setPackId("vercel")}>Use Vercel</button>
+      <button type="button" onClick={() => setPackId("technostalgia")}>Use Technostalgia</button>
     </div>
   )
 }
@@ -49,17 +50,23 @@ beforeEach(() => {
   mocks.systemTheme = "light"
   localStorage.removeItem(THEME_PACK_STORAGE_KEY)
   document.documentElement.removeAttribute(THEME_PACK_ATTR)
+  document.documentElement.removeAttribute(THEME_MODE_ATTR)
+  document.documentElement.removeAttribute("data-tn-mode")
+  document.documentElement.classList.remove("dark", "light")
   document.body.className = ""
 })
 
 afterEach(() => {
   localStorage.removeItem(THEME_PACK_STORAGE_KEY)
   document.documentElement.removeAttribute(THEME_PACK_ATTR)
+  document.documentElement.removeAttribute(THEME_MODE_ATTR)
+  document.documentElement.removeAttribute("data-tn-mode")
+  document.documentElement.classList.remove("dark", "light")
   document.body.className = ""
 })
 
 describe("ThemePackProvider", () => {
-  it("applies active theme pack metadata and body class on /c routes", () => {
+  it("switches cleanly between technostalgia (light) and dark-only vercel on /c routes", () => {
     const events: Event[] = []
     const onPackChange = (event: Event) => events.push(event)
     window.addEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
@@ -69,21 +76,38 @@ describe("ThemePackProvider", () => {
           <Probe />
         </ThemePackProvider>,
       )
-      expect(screen.getByTestId("pack-id")).toHaveTextContent("technostalgia")
       expect(screen.getByTestId("active-pack-id")).toHaveTextContent("technostalgia")
-      expect(screen.getByTestId("is-app-route")).toHaveTextContent("true")
-      expect(document.documentElement.getAttribute(THEME_PACK_ATTR)).toBe("technostalgia")
       expect(document.body.classList.contains(THEME_PACK_BODY_CLASSES.technostalgia)).toBe(true)
-      expect(events.length).toBeGreaterThanOrEqual(1)
+      expect(document.body.classList.contains(THEME_PACK_BODY_CLASSES.vercel)).toBe(false)
 
-      fireEvent.click(screen.getByRole("button", { name: "Reset" }))
-      expect(localStorage.getItem(THEME_PACK_STORAGE_KEY)).toBe("technostalgia")
+      fireEvent.click(screen.getByRole("button", { name: "Use Vercel" }))
+      expect(localStorage.getItem(THEME_PACK_STORAGE_KEY)).toBe("vercel")
+      expect(screen.getByTestId("active-pack-id")).toHaveTextContent("vercel")
+      expect(screen.getByTestId("effective-mode")).toHaveTextContent("dark")
+      expect(document.documentElement.getAttribute(THEME_PACK_ATTR)).toBe("vercel")
+      expect(document.documentElement.getAttribute(THEME_MODE_ATTR)).toBe("dark")
+      expect(document.documentElement.classList.contains("dark")).toBe(true)
+      expect(document.body.classList.contains(THEME_PACK_BODY_CLASSES.vercel)).toBe(true)
+      expect(document.body.classList.contains(THEME_PACK_BODY_CLASSES.technostalgia)).toBe(false)
+      expect(document.documentElement.style.getPropertyValue("--app-startup-background")).toBe("#000000")
+
+      fireEvent.click(screen.getByRole("button", { name: "Use Technostalgia" }))
+      expect(screen.getByTestId("active-pack-id")).toHaveTextContent("technostalgia")
+      expect(screen.getByTestId("effective-mode")).toHaveTextContent("light")
+      expect(document.documentElement.classList.contains("dark")).toBe(false)
+      expect(document.documentElement.classList.contains("light")).toBe(true)
+      expect(document.documentElement.getAttribute(THEME_MODE_ATTR)).toBe("light")
+      expect(document.body.classList.contains(THEME_PACK_BODY_CLASSES.technostalgia)).toBe(true)
+      expect(document.body.classList.contains(THEME_PACK_BODY_CLASSES.vercel)).toBe(false)
+      expect(document.documentElement.style.getPropertyValue("--app-startup-background")).toBe("#faf6ee")
+      expect(events.length).toBeGreaterThanOrEqual(2)
     } finally {
       window.removeEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
     }
   })
 
-  it("keeps external marketing routes scoped to technostalgia", () => {
+  it("keeps external marketing routes scoped to technostalgia even when vercel is saved", () => {
+    localStorage.setItem(THEME_PACK_STORAGE_KEY, "vercel")
     mocks.pathname = "/pricing"
     render(
       <ThemePackProvider>
@@ -91,11 +115,13 @@ describe("ThemePackProvider", () => {
       </ThemePackProvider>,
     )
     expect(screen.getByTestId("is-app-route")).toHaveTextContent("false")
+    expect(screen.getByTestId("pack-id")).toHaveTextContent("vercel")
     expect(screen.getByTestId("active-pack-id")).toHaveTextContent("technostalgia")
     expect(document.body.classList.contains(THEME_PACK_BODY_CLASSES.technostalgia)).toBe(true)
+    expect(document.body.classList.contains(THEME_PACK_BODY_CLASSES.vercel)).toBe(false)
   })
 
-  it("updates startup background when resolved mode switches to dark", () => {
+  it("updates startup background when resolved mode switches to dark on technostalgia", () => {
     const view = render(
       <ThemePackProvider>
         <Probe />

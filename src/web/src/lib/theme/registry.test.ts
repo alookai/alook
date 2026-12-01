@@ -8,19 +8,22 @@ import {
   packSupportsMode,
   resolveEffectiveMode,
   resolveThemePackId,
-  type ThemePackDefinition,
 } from "./registry"
 
 describe("theme registry", () => {
-  it("resolves default and unknown pack ids safely to technostalgia", () => {
+  it("resolves technostalgia, vercel, default, and unknown pack ids safely", () => {
     expect(DEFAULT_THEME_PACK_ID).toBe("technostalgia")
     expect(isThemePackId("technostalgia")).toBe(true)
+    expect(isThemePackId("vercel")).toBe(true)
     expect(isThemePackId("nonexistent")).toBe(false)
     expect(resolveThemePackId(null)).toBe("technostalgia")
     expect(resolveThemePackId(undefined)).toBe("technostalgia")
     expect(resolveThemePackId("default")).toBe("technostalgia")
+    expect(resolveThemePackId("vercel")).toBe("vercel")
     expect(resolveThemePackId("unknown-pack")).toBe("technostalgia")
     expect(getThemePack("technostalgia").id).toBe("technostalgia")
+    expect(getThemePack("vercel").id).toBe("vercel")
+    expect(THEME_PACKS.map((pack) => pack.id)).toEqual(["technostalgia", "vercel"])
   })
 
   it("scopes app theme packs strictly to /c, /demo, and /brand-visual", () => {
@@ -36,23 +39,21 @@ describe("theme registry", () => {
     expect(isAppThemeRoute(null)).toBe(false)
   })
 
-  it("resolves effective color mode for multi-mode and single-mode packs", () => {
-    const multi = THEME_PACKS[0]!
-    expect(packSupportsMode(multi, "light")).toBe(true)
-    expect(packSupportsMode(multi, "dark")).toBe(true)
-    expect(resolveEffectiveMode(multi, "light", "dark")).toBe("light")
-    expect(resolveEffectiveMode(multi, "dark", "light")).toBe("dark")
-    expect(resolveEffectiveMode(multi, "system", "dark")).toBe("dark")
-    expect(resolveEffectiveMode(multi, undefined, "light")).toBe("light")
+  it("resolves effective color mode for multi-mode technostalgia and dark-only vercel", () => {
+    const technostalgia = getThemePack("technostalgia")
+    expect(packSupportsMode(technostalgia, "light")).toBe(true)
+    expect(packSupportsMode(technostalgia, "dark")).toBe(true)
+    expect(resolveEffectiveMode(technostalgia, "light", "dark")).toBe("light")
+    expect(resolveEffectiveMode(technostalgia, "dark", "light")).toBe("dark")
+    expect(resolveEffectiveMode(technostalgia, "system", "dark")).toBe("dark")
+    expect(resolveEffectiveMode(technostalgia, undefined, "light")).toBe("light")
 
-    const darkOnly: ThemePackDefinition = {
-      ...multi,
-      supportedModes: ["dark"],
-      defaultMode: "dark",
-    }
-    expect(packSupportsMode(darkOnly, "light")).toBe(false)
-    expect(packSupportsMode(darkOnly, "dark")).toBe(true)
-    expect(resolveEffectiveMode(darkOnly, "light", "light")).toBe("dark")
-    expect(resolveEffectiveMode(darkOnly, "system", "light")).toBe("dark")
+    const vercel = getThemePack("vercel")
+    expect(vercel.supportedModes).toEqual(["dark"])
+    expect(packSupportsMode(vercel, "light")).toBe(false)
+    expect(packSupportsMode(vercel, "dark")).toBe(true)
+    expect(resolveEffectiveMode(vercel, "light", "light")).toBe("dark")
+    expect(resolveEffectiveMode(vercel, "system", "light")).toBe("dark")
+    expect(vercel.startupBackground.dark).toBe("#000000")
   })
 })
