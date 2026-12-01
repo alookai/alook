@@ -5105,7 +5105,7 @@
       "candidates": [
         "AttentionLoadError",
         "InboxCard",
-        "InboxCountBadge",
+        "InboxDeckCountPill",
         "InboxDmCardIdentity",
         "InboxIconAction",
         "InboxPopover",
@@ -5116,7 +5116,7 @@
         "MarkedTab",
         "ResizeObserverConstructor",
         "TodoTab",
-        "UnreadChannelCard",
+        "UnreadDeckCard",
         "UnreadsTab"
       ],
       "kind": "composition",
@@ -5346,19 +5346,20 @@
       "reason": "Expanded Inbox cards use the canonical conversation message renderer with stored message and profile data. The current Inbox story mounts an empty shell. Actual unread and saved rows require account-backed Web QA."
     },
     {
-      "source": "src/web/src/components/community/shell/inbox-mobile-swipe.tsx",
+      "source": "src/web/src/components/community/shell/inbox-unread-card-deck.tsx",
       "application": "Web",
       "candidates": [
-        "InboxSwipeTabsHost"
+        "InboxUnreadCardDeck",
+        "InboxUnreadCardDeckInner"
       ],
       "kind": "composition",
       "examples": [
         {
           "story": "web-pages-public-pages--community-demo",
-          "region": "InboxPopover tab host in the responsive shell"
+          "region": "InboxPopover unread card stack deck in the responsive shell"
         }
       ],
-      "reason": "Touch swipe tab switching host composed directly inside InboxPopover."
+      "reason": "Horizontal swipeable card stack deck composed directly inside InboxPopover Unreads tab."
     },
     {
       "source": "src/web/src/components/community/shell/inbox-unread-indicator.tsx",

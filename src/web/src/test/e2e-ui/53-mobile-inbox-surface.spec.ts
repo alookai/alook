@@ -879,7 +879,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
         cardInset: Math.round(header.getBoundingClientRect().top - listTop),
         listInset: Math.round(listTop - list.closest('[role="tabpanel"]')!.getBoundingClientRect().top),
       }
-    }, tid.inboxTabScroll("marked"))).toEqual({ cardInset: 0, listInset: 12 })
+    }, tid.inboxTabScroll("marked"))).toEqual({ cardInset: 0, listInset: 4 })
     await bob.page.setViewportSize({ width: 639, height: 844 })
     await waitForElementMotion(markedScroll)
     const tailCardId = await markedCards.last().getAttribute("data-testid")
@@ -995,7 +995,6 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     expect(before.card.top).toBeGreaterThanOrEqual(10 - GEOMETRY_EPSILON)
     expect(before.card.bottom).toBeLessThanOrEqual(before.userBar.top + GEOMETRY_EPSILON)
 
-    await bob.page.getByTestId(tid.inboxToggleChannel(unreadId)).click()
     const replyInput = bob.page.getByTestId(tid.inboxReplyInput(unreadId))
     await expect(replyInput).toBeVisible()
     await replyInput.click()
@@ -1200,7 +1199,6 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       const card = bob.page.getByTestId(tid.userBarExtension)
       await expect(card).toBeVisible()
       await waitForElementMotion(card)
-      await bob.page.getByTestId(tid.inboxToggleChannel(unreadId)).click()
 
       const replyInput = bob.page.getByTestId(tid.inboxReplyInput(unreadId))
       await expect(replyInput).toBeVisible()
@@ -1322,7 +1320,6 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       const card = bob.page.getByTestId(tid.userBarExtension)
       await expect(card).toBeVisible()
       await waitForElementMotion(card)
-      await bob.page.getByTestId(tid.inboxToggleChannel(unreadId)).click()
 
       const replyInput = bob.page.getByTestId(tid.inboxReplyInput(unreadId))
       await expect(replyInput).toBeVisible()

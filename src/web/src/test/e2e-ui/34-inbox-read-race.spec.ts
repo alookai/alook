@@ -119,15 +119,6 @@ test.describe("Inbox/read refresh ownership", () => {
 
     const { page } = await asUser("bob")
     await gotoAfterUserWsAuth(page, "/c/me/friends")
-    const trigger = page.getByTestId(tid.inboxTrigger)
-    const count = trigger.locator('[data-slot="inbox-unread-indicator"]')
-    await trigger.click()
-    const card = page.getByTestId(tid.inboxUnreadCard(channelId))
-    const sibling = page.getByTestId(tid.inboxUnreadCard(siblingId))
-    await expect(card.getByLabel("1 unread message")).toBeVisible()
-    await expect(sibling).toBeVisible()
-    await expect(count).toHaveAttribute("data-count", "2")
-
     const fail = deferred()
     const previewGate = deferred()
     onCleanup(async () => {
@@ -149,6 +140,14 @@ test.describe("Inbox/read refresh ownership", () => {
       await fail.promise
       await route.fulfill(currentCommunityFixtureError("retry", 503))
     })
+    const trigger = page.getByTestId(tid.inboxTrigger)
+    const count = trigger.locator('[data-slot="inbox-unread-indicator"]')
+    await trigger.click()
+    const card = page.getByTestId(tid.inboxUnreadCard(channelId))
+    const sibling = page.getByTestId(tid.inboxUnreadCard(siblingId))
+    await expect(card.getByLabel("1 unread message")).toBeVisible()
+    await expect(sibling).toBeVisible()
+    await expect(count).toHaveAttribute("data-count", "2")
     try {
       await card.getByTestId(tid.inboxMarkChannelRead(channelId)).click()
       await expect(card).toHaveCount(0)
@@ -171,29 +170,19 @@ test.describe("Inbox/read refresh ownership", () => {
       await expect(retry).toHaveCount(0)
       await expect(count).toHaveAttribute("data-count", "2")
       await expect(sibling).toBeVisible()
-      const disclosure = card.getByTestId(tid.inboxToggleChannel(channelId))
-      await expect(disclosure.getByLabel("1 unread message")).toBeVisible()
-      await disclosure.click()
-      await expect(disclosure).toHaveAttribute("aria-expanded", "true")
       const preview = card.getByTestId(tid.inboxUnreadMessages(channelId))
       const loading = preview.getByRole("status", { name: "Loading unread messages" })
       await expect(loading).toBeVisible()
       await expect.poll(() => loading.evaluate(element => {
-        const bounds = element.getBoundingClientRect()
         const skeletons = [...element.querySelectorAll('[data-slot="skeleton"]')]
         const avatar = skeletons[0]!.getBoundingClientRect()
-        const lines = skeletons.slice(1).map(node => node.getBoundingClientRect())
+        const firstLine = skeletons[1]!.getBoundingClientRect()
         return {
           avatarSize: [Math.round(avatar.width), Math.round(avatar.height)],
-          avatarGap: Math.round(lines[0]!.left - avatar.right),
-          vertical: [
-            Math.round(lines[0]!.top - bounds.top),
-            Math.round(lines[1]!.top - lines[0]!.bottom),
-            Math.round(lines[2]!.top - lines[1]!.bottom),
-            Math.round(bounds.bottom - lines[2]!.bottom),
-          ],
+          avatarGap: Math.round(firstLine.left - avatar.right),
+          skeletonCount: skeletons.length,
         }
-      })).toEqual({ avatarSize: [32, 32], avatarGap: 8, vertical: [8, 8, 8, 8] })
+      })).toEqual({ avatarSize: [32, 32], avatarGap: 8, skeletonCount: 11 })
       previewGate.resolve()
       await expect(preview.getByText(later, { exact: true })).toBeVisible()
       await expect(preview.getByText(`Original ${stamp}`, { exact: true })).toHaveCount(0)
@@ -482,7 +471,6 @@ test.describe("Inbox/read refresh ownership", () => {
     await page.getByRole("button", { name: "Inbox", exact: true }).click()
     await expect(page.getByTestId(tid.inboxUnreadChannel(forumId))).toBeVisible()
     for (const childId of childIds) await expect(page.getByTestId(tid.inboxUnreadChild(childId))).toHaveCount(0)
-    await page.getByTestId(tid.inboxToggleChannel(forumId)).click()
     const preview = page.getByTestId(tid.inboxUnreadMessages(forumId))
     const firstOpener = preview.getByText(`First opener ${stamp}`, { exact: true })
     await expect(firstOpener).toBeVisible()
@@ -507,7 +495,6 @@ test.describe("Inbox/read refresh ownership", () => {
 
     await page.getByRole("button", { name: "Inbox", exact: true }).click()
     await expect(page.getByTestId(tid.inboxUnreadChannel(forumId))).toBeVisible()
-    await page.getByTestId(tid.inboxToggleChannel(forumId)).click()
     await expect(preview.getByText(`Middle opener ${stamp}`, { exact: true })).toBeVisible()
     await expect(preview.getByText(`Later opener ${stamp}`, { exact: true })).toBeVisible()
     await expect(preview.getByText(`First opener ${stamp}`, { exact: true })).toHaveCount(0)

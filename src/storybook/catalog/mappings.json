@@ -3284,15 +3284,15 @@
     "examples": [],
     "reason": "Expanded Inbox cards use the canonical conversation message renderer with stored message and profile data. The current Inbox story mounts an empty shell. Actual unread and saved rows require account-backed Web QA."
   },
-  "src/web/src/components/community/shell/inbox-mobile-swipe.tsx": {
+  "src/web/src/components/community/shell/inbox-unread-card-deck.tsx": {
     "kind": "composition",
     "examples": [
       {
         "story": "web-pages-public-pages--community-demo",
-        "region": "InboxPopover tab host in the responsive shell"
+        "region": "InboxPopover unread card stack deck in the responsive shell"
       }
     ],
-    "reason": "Touch swipe tab switching host composed directly inside InboxPopover."
+    "reason": "Horizontal swipeable card stack deck composed directly inside InboxPopover Unreads tab."
   },
   "src/web/src/components/community/shell/inbox-unread-messages.tsx": {
     "kind": "environment",

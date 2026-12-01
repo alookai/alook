@@ -244,11 +244,6 @@
       "count": 1
     }
   },
-  "src/components/community/shell/community-inbox-popover.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
-    }
-  },
   "src/components/community/shell/inbox-inline-reply.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 1

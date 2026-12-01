@@ -141,12 +141,17 @@ function InteractiveShell() {
   const openUnread = (targetServer: string, id: string) => { setServerId(targetServer); setHomePage(null); pickConversation(id); setUnread((items) => ({ ...items, [id]: 0 })); setPresentVersion((value) => value + 1); setExtension("none") }
   const unreadMentions = (id: string) => unread[id] > 0 ? messages[id].slice(-unread[id]).filter((message) => DEMO_MENTIONS[id]?.includes(message.id)) : []
   const unreadServers: UnreadServer[] = DEMO_SERVERS.map((item) => ({ serverId: item.id, serverName: item.name,
-    channels: DEMO_CHANNELS[item.id].flatMap((group) => group.channels).filter((item) => unread[item.id] > 0).map((item) => ({ channelId: item.id, channelName: item.name, type: "text" as const, lastMessageAt: messages[item.id].at(-1)!.createdAt!, lastUnreadSeq: messages[item.id].length, mentionCount: unreadMentions(item.id).length, hasDirectUnread: true, children: [] })) })).filter((item) => item.channels.length)
+    channels: DEMO_CHANNELS[item.id].flatMap((group) => group.channels).filter((item) => unread[item.id] > 0).map((item) => ({ channelId: item.id, channelName: item.name, type: "text" as const, lastMessageAt: messages[item.id].at(-1)!.createdAt!, lastUnreadSeq: messages[item.id].length, unreadCount: unread[item.id], mentionCount: unreadMentions(item.id).length, hasDirectUnread: true, children: [] })) })).filter((item) => item.channels.length)
   const mentions: Mention[] = unreadServers.flatMap((item) => item.channels.flatMap((room) => unreadMentions(room.channelId).map((m) => ({ id: room.channelId, server: item.serverName, serverId: item.serverId, channel: room.channelName, channelId: room.channelId, m }))))
   const inbox = <InboxPopover surface="extension" unreads={unreadServers} unreadDms={[]} mentions={mentions} marked={marked} hasProjectedUnreads={totalUnread > 0} hasProjectedMentions={mentions.length > 0}
     activeTab={inboxTab} onActiveTabChange={setInboxTab} onOpenChannel={(item, room) => openUnread(item.serverId, room.channelId)}
     onOpenMarked={(item) => openUnread(item.serverId ?? serverId, item.channelId)} onUnmark={(id) => setMarked((items) => items.filter((item) => item.m.id !== id))}
-    renderUnreadMessages={({ channelId }) => <div className="flex flex-col gap-2">{(messages[channelId] ?? []).slice(-(unread[channelId] ?? 0)).map((message) => <div key={message.id} className="p-2 text-sm"><span className="block text-xs font-medium">{message.authorName}</span><span className="whitespace-pre-wrap wrap-break-word">{message.content}</span></div>)}</div>}
+    renderUnreadMessages={({ channelId }) => <div className="flex flex-col gap-2">{(messages[channelId] ?? []).slice(-(unread[channelId] ?? 0)).map((message) => <div key={message.id} className="p-2 text-sm"><span className="block text-xs font-medium">{message.authorName ?? DEMO_PROFILES.get(message.authorId ?? "")?.name}</span><span className="whitespace-pre-wrap wrap-break-word">{message.content}</span></div>)}</div>}
+    onReplyChannel={async (id, content) => {
+      const replyMsg: Msg = { id: crypto.randomUUID(), type: "chat", authorId: "demo-gus", authorName: "Gus", content: content.trim(), createdAt: new Date().toISOString(), seq: (messages[id]?.length ?? 0) + 1 }
+      setMessages((current) => ({ ...current, [id]: [...(current[id] ?? []), replyMsg] }))
+      setUnread((items) => ({ ...items, [id]: 0 }))
+    }}
     onMarkChannelRead={async (id) => { setUnread((items) => ({ ...items, [id]: 0 })) }} onMarkAllRead={() => { setUnread({}); setPresentVersion((value) => value + 1) }} />
   const runningBots = [...DEMO_PROFILES.values()].filter((person) => person.kind === "bot" && person.ownerUserId === "demo-gus").map((person) => ({ id: person.id, name: person.name!, image: person.avatar ?? null, activityEmoji: person.statusEmoji!, activityText: person.statusText! }))
   const profileCompanion = <ProfileRunningBotsCardView runningBots={runningBots} onOpenBotAudit={(id) => {

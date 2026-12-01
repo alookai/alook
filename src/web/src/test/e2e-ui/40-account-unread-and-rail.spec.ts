@@ -676,9 +676,7 @@ test.describe("account unread projection", () => {
       await inboxTrigger.click()
       await expect(bob.page.getByTestId(tid.inboxUnreadChannel(channelId))).toBeVisible()
       await expect(bob.page.getByRole("tab", { name: "Mentions", exact: true })).toHaveCount(0)
-      await bob.page.getByTestId(tid.inboxToggleChannel(channelId)).click()
       await expect(bob.page.getByTestId(tid.inboxUnreadCard(channelId)).getByText(mentionText, { exact: false })).toBeVisible()
-      await bob.page.getByTestId(tid.inboxToggleChannel(channelId)).click()
 
       await observerGate.block()
       await bob.page.getByTestId(tid.inboxUnreadChannel(channelId)).click()

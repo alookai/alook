@@ -65,17 +65,17 @@ describe("Inbox channel cards", () => {
     }))
     expect(view.container.querySelectorAll('[data-testid^="community-inbox-unread-card-"]')).toHaveLength(2)
     expect(view.queryByTestId("community-inbox-unread-card-f1")).toBeNull()
+    expect(view.getByTestId(tid.inboxDeckCounter)).toHaveTextContent("1 / 2")
     for (const id of ["p1", "t1"]) {
       const card = view.getByTestId(`community-inbox-unread-card-${id}`)
       expect(card.textContent).toContain("Server")
       expect(card.textContent).toContain("Forum")
-      expect(card.querySelector('[aria-expanded="false"]')).not.toBeNull()
     }
     expect(view.container.querySelector('tabs-trigger[value="mentions"]')).toBeNull()
     expect(view.container.querySelector('tabs-trigger[value="marked"]')).not.toBeNull()
   })
 
-  it("expands and collapses only the selected channel without reading or navigating", () => {
+  it("renders unread cards expanded in a swipeable deck and navigates cleanly without reading or navigating away", () => {
     const renderUnreadMessages = vi.fn(({ channelId }: { channelId: string }) => React.createElement("div", null, `unread ${channelId}`))
     const onMarkChannelRead = vi.fn()
     const onOpenThread = vi.fn()
@@ -84,33 +84,24 @@ describe("Inbox channel cards", () => {
     const props = { unreads, unreadDms: [], mentions: [], marked: [], hasProjectedUnreads: true, hasProjectedMentions: false,
       renderUnreadMessages, onMarkChannelRead, onOpenThread }
     const view = render(React.createElement(InboxPopover, props))
-    const disclosure = view.getByRole("button", { name: "Show unread messages in Reply-only thread" })
-    const artwork = disclosure.querySelector('[data-slot="inbox-action-visual"]')!
-    const chevron = disclosure.querySelector("svg")
-    expect(disclosure).toHaveAccessibleDescription("2 unread messages")
-    expect(disclosure).toHaveAttribute("data-variant", "unread")
-    expect(view.getByLabelText("2 unread messages")).toHaveTextContent("2")
-    expect(artwork).toHaveAttribute("data-unread", "true")
-    expect(renderUnreadMessages).not.toHaveBeenCalled()
-    fireEvent.click(disclosure)
-    expect(view.getByRole("button", { name: "Hide unread messages in Reply-only thread" })).toBe(disclosure)
-    expect(disclosure).toHaveAttribute("aria-expanded", "true")
-    expect(disclosure).toHaveAttribute("data-variant", "ghost")
-    expect(disclosure).toHaveAccessibleDescription("")
-    expect(artwork).toHaveAttribute("data-unread", "false")
-    expect(disclosure.querySelector("svg")).toBe(chevron)
-    expect(view.queryByLabelText("2 unread messages")).toBeNull()
+    expect(view.getByTestId(tid.inboxDeckCounter)).toHaveTextContent("1 / 3")
+    expect(view.getByText("unread f1")).toBeDefined()
+    expect(view.getByText("unread p1")).toBeDefined()
+    // Slot +2 (t1) is preview-only until navigated closer
+    expect(view.queryByText("unread t1")).toBeNull()
+
+    fireEvent.click(view.getByTestId(tid.inboxDeckNext))
+    expect(view.getByTestId(tid.inboxDeckCounter)).toHaveTextContent("2 / 3")
     expect(view.getByText("unread t1")).toBeDefined()
-    expect(view.queryByText("unread p1")).toBeNull()
+
+    fireEvent.click(view.getByTestId(tid.inboxDeckNext))
+    expect(view.getByTestId(tid.inboxDeckCounter)).toHaveTextContent("3 / 3")
+    expect(view.getByLabelText("2 unread messages")).toHaveTextContent("2")
+
     const updated = structuredClone(unreads)
     updated[0]!.channels[0]!.children[1]!.unreadCount = 4
     view.rerender(React.createElement(InboxPopover, { ...props, unreads: updated }))
-    expect(view.queryByLabelText("4 unread messages")).toBeNull()
-    fireEvent.click(disclosure)
-    expect(disclosure).toHaveAccessibleDescription("4 unread messages")
-    expect(disclosure).toHaveAttribute("data-variant", "unread")
     expect(view.getByLabelText("4 unread messages")).toHaveTextContent("4")
-    expect(view.queryByText("unread t1")).toBeNull()
     expect(onMarkChannelRead).not.toHaveBeenCalled()
     expect(onOpenThread).not.toHaveBeenCalled()
   })
@@ -122,6 +113,7 @@ describe("Inbox channel cards", () => {
     const onOpenThread = vi.fn()
     const props = { unreads, unreadDms: [], mentions: [], marked: [], hasProjectedUnreads: true, hasProjectedMentions: false, onMarkChannelRead, onOpenThread }
     const view = render(React.createElement(InboxPopover, props))
+    fireEvent.click(view.getByTestId(tid.inboxDeckNext))
     fireEvent.click(view.getByRole("button", { name: "Mark Full authoritative opener content read" }))
     expect(onMarkChannelRead).toHaveBeenCalledExactlyOnceWith("p1", 23)
     const pending = structuredClone(unreads)
@@ -189,7 +181,7 @@ function popover(onOpenChannel: ReturnType<typeof vi.fn>, onOpenThread: ReturnTy
 }
 
 describe("InboxPopover thread opener rows", () => {
-  it.each([undefined, 0, 3, 123456])("shows a positive DM count on its disclosure: %s", (unreadCount) => {
+  it.each([undefined, 0, 3, 123456])("shows a positive DM count pill on the deck card header: %s", (unreadCount) => {
     mocks.profiles.set("peer", { id: "peer", name: "Mika", discriminator: "0042" })
     const dm: UnreadDm = { channelId: "dm1", otherUserId: "peer", otherUserName: "Mika", otherUserDiscriminator: "0042", otherUserAvatar: "M", otherUserAvatarVersion: 0, lastMessageAt: "2026-10-24T00:00:00Z", unreadCount }
     const onOpenDm = vi.fn()
@@ -198,20 +190,20 @@ describe("InboxPopover thread opener rows", () => {
     }))
     const row = renderer.getByTestId(tid.inboxUnreadDm("dm1"))
     expect(row.querySelector('[title="Mika"]')?.textContent).toBe("Mika#0042")
-    const disclosure = renderer.getByTestId(tid.inboxToggleChannel("dm1"))
+    const card = renderer.getByTestId(tid.inboxUnreadCard("dm1"))
+    const pill = card.querySelector('[data-slot="inbox-card-unread-count"]')
     if (unreadCount) {
-      expect(disclosure).toHaveAccessibleDescription(`${unreadCount} unread messages`)
-      expect(disclosure).toHaveAttribute("data-variant", "unread")
-      expect(disclosure).toHaveTextContent(String(unreadCount))
+      expect(pill).not.toBeNull()
+      expect(pill).toHaveAttribute("aria-label", `${unreadCount} unread messages`)
       if (unreadCount > 99) {
-        expect(disclosure.querySelector('[data-slot="inbox-unread-ellipsis"]')).not.toBeNull()
+        expect(pill!.querySelector('[data-slot="inbox-unread-ellipsis"]')).not.toBeNull()
       } else {
-        expect(disclosure.querySelector('[data-slot="inbox-unread-ellipsis"]')).toBeNull()
+        expect(pill).toHaveTextContent(String(unreadCount))
+        expect(pill!.querySelector('[data-slot="inbox-unread-ellipsis"]')).toBeNull()
       }
       expect(row).not.toHaveTextContent(String(unreadCount))
     } else {
-      expect(disclosure).toHaveAccessibleDescription("")
-      expect(disclosure.querySelector("svg")).not.toBeNull()
+      expect(pill).toBeNull()
     }
     expect(row).not.toHaveTextContent("Direct Messages")
     expect(row.querySelector(".text-xs")?.textContent).toBe("#0042")
@@ -219,24 +211,16 @@ describe("InboxPopover thread opener rows", () => {
     expect(onOpenDm).toHaveBeenCalledExactlyOnceWith(dm)
   })
 
-  it("shows server identity and an independent disclosure on every channel card", () => {
+  it("shows server identity and mark-read action on every deck card header", () => {
     const renderer = render(popover(vi.fn(), vi.fn()))
     const icon = renderer.getAllByRole("img", { name: "Server" })[0]!
     expect(icon.style.width).toBe("32px")
     expect(icon.style.height).toBe("32px")
-    const unreads = renderer.getByTestId(tid.inboxTabScroll("unreads"))
-    expect(unreads.querySelectorAll("button[aria-expanded=\"false\"]")).toHaveLength(3)
     const check = renderer.getByTestId(tid.inboxMarkChannelRead("f1"))
-    const arrow = renderer.getByTestId(tid.inboxToggleChannel("f1"))
     expect(check).toHaveAttribute("data-variant", "secondary")
-    expect(arrow).toHaveAttribute("data-variant", "ghost")
     expect(check).toHaveAttribute("data-size", "icon")
-    expect(arrow).toHaveAttribute("data-size", "icon")
     expect(check.querySelector("svg")).not.toBeNull()
-    expect(arrow.querySelector("svg")).not.toBeNull()
-    expect(arrow.querySelector('[data-slot="inbox-action-visual"]')).toHaveAttribute("aria-hidden", "true")
-    expect(check.nextElementSibling).toBe(arrow)
-    expect(icon.closest("header")).toBe(arrow.closest("header"))
+    expect(icon.closest("header")).toBe(check.closest("header"))
     expect(icon.nextElementSibling?.matches("svg")).toBe(false)
     const identity = renderer.getByTestId(tid.inboxUnreadChannel("f1"))
     expect(identity.querySelector("span.size-4 > svg.size-3\\.5")).not.toBeNull()
@@ -260,7 +244,7 @@ describe("InboxPopover thread opener rows", () => {
     expect(onOpenChannel).not.toHaveBeenCalled()
   })
 
-  it("opens the parent from forum title text and keeps independent preview controls", () => {
+  it("keeps forum preview controls interactive without hijacking message body clicks", () => {
     const unreads = unreadFixture()
     const server = unreads[0]!
     const parent = server.channels[0]!
@@ -290,26 +274,17 @@ describe("InboxPopover thread opener rows", () => {
         }, "Reference"),
       ),
     })))
-    fireEvent.click(view.getByTestId(tid.inboxToggleChannel(parent.channelId)))
     expect(openThread).not.toHaveBeenCalled()
     expect(markChannelRead).not.toHaveBeenCalled()
     expect(view.queryByTestId(tid.inboxUnreadChild(firstOpener.channelId))).toBeNull()
-    const title = view.getByText("First post", { exact: true })
-    fireEvent.click(title)
+    fireEvent.click(view.getByText("First post", { exact: true }))
+    expect(openChannel).not.toHaveBeenCalled()
+    fireEvent.click(view.getByTestId(tid.inboxUnreadChannel(parent.channelId)))
     expect(openChannel).toHaveBeenCalledExactlyOnceWith(server, parent, true)
-    expect(openThread).not.toHaveBeenCalled()
     fireEvent.click(view.getByRole("button", { name: "Open first thread" }))
     expect(openThread).toHaveBeenCalledExactlyOnceWith(server, parent, firstOpener)
     fireEvent.click(view.getByRole("link", { name: "Reference" }))
     expect(openLink).toHaveBeenCalledOnce()
-    fireEvent.click(title, { ctrlKey: true })
-    const selection = title.ownerDocument.getSelection()!
-    const range = title.ownerDocument.createRange()
-    range.selectNodeContents(title)
-    selection.addRange(range)
-    fireEvent.click(title)
-    selection.removeAllRanges()
-    expect(openChannel).toHaveBeenCalledTimes(1)
     expect(markChannelRead).not.toHaveBeenCalled()
   })
 
@@ -370,7 +345,7 @@ describe("InboxPopover thread opener rows", () => {
     const parentRows = renderer.queryAllByTestId(tid.inboxUnreadChannel("f1"))
     expect(parentRows).toHaveLength(1)
     expect(renderer.queryAllByTestId(tid.inboxUnreadChild("p1"))).toHaveLength(1)
-    expect(renderer.getByTestId(tid.inboxToggleChannel("f1"))).toHaveAccessibleDescription("3 unread messages")
+    expect(renderer.getByTestId(tid.inboxUnreadCard("f1")).querySelector('[aria-label="3 unread messages"]')).not.toBeNull()
     fireEvent.click(parentRows[0]!)
     expect(onOpenChannel).toHaveBeenCalledWith(
       unreads[0],
@@ -422,9 +397,9 @@ describe("InboxPopover thread opener rows", () => {
     expect(renderer.queryAllByTestId(tid.inboxUnreadChild("t1"))).toHaveLength(1)
     expect(textOf(parentRows[0]!)).toContain("Forum")
     expect(textOf(openerRows[0]!)).toContain("Full authoritative opener content")
-    expect(renderer.getByTestId(tid.inboxToggleChannel("f1"))).toHaveAccessibleDescription("3 unread messages")
-    expect(renderer.getByTestId(tid.inboxToggleChannel("p1"))).toHaveAccessibleDescription("5 unread messages")
-    expect(renderer.getByTestId(tid.inboxToggleChannel("t1"))).toHaveAccessibleDescription("1 unread message")
+    expect(renderer.getByTestId(tid.inboxUnreadCard("f1")).querySelector('[aria-label="3 unread messages"]')).not.toBeNull()
+    expect(renderer.getByTestId(tid.inboxUnreadCard("p1")).querySelector('[aria-label="5 unread messages"]')).not.toBeNull()
+    expect(renderer.getByTestId(tid.inboxUnreadCard("t1")).querySelector('[aria-label="1 unread message"]')).not.toBeNull()
     fireEvent.click(parentRows[0]!)
     expect(onOpenChannel).toHaveBeenCalledWith(
       unreads[0],
@@ -435,7 +410,7 @@ describe("InboxPopover thread opener rows", () => {
 })
 
 describe("InboxPopover channel mentions", () => {
-  it("opens the channel header's destination from a mention preview", () => {
+  it("renders mention previews immediately inside the deck card and navigates from the header", () => {
     mocks.profiles.set("author", { id: "author", name: "Alice", discriminator: "0042", avatar: "A" })
     const onOpenChannel = vi.fn()
     const onMarkChannelRead = vi.fn()
@@ -446,15 +421,14 @@ describe("InboxPopover channel mentions", () => {
       unreads, unreadDms: [], mentions: [mention], marked: [],
       hasProjectedUnreads: true, hasProjectedMentions: true, onOpenChannel, onMarkChannelRead,
     }))
-    expect(renderer.queryByText("Hello there")).toBeNull()
-    fireEvent.click(renderer.getByRole("button", { name: "Show unread messages in Forum" }))
+    expect(renderer.getByText("Hello there")).toBeDefined()
     expect(renderer.getByText("Alice")).toBeDefined()
     expect(renderer.getByTestId(tid.inboxUnreadMessages("f1"))).toBeDefined()
     const preview = renderer.getByTestId(tid.inboxMention(mention.id))
     const avatar = preview.querySelector<HTMLElement>('[data-slot="avatar"]')
     expect(avatar).toHaveStyle({ width: "32px", height: "32px" })
     expect(preview.querySelector("[data-message-renderer]")).not.toBeNull()
-    fireEvent.click(renderer.getByText("Hello there"))
+    fireEvent.click(renderer.getByTestId(tid.inboxUnreadChannel("f1")))
     expect(onOpenChannel).toHaveBeenCalledExactlyOnceWith(unreads[0], unreads[0]!.channels[0], true)
     expect(onMarkChannelRead).not.toHaveBeenCalled()
   })
@@ -522,8 +496,13 @@ describe("InboxPopover friend requests", () => {
       unreadDms: dms ? [{ channelId: "dm1", otherUserId: "peer", otherUserName: "Peer", otherUserDiscriminator: "0042", otherUserAvatar: "P", otherUserAvatarVersion: 0, lastMessageAt: "2026-10-24T00:00:00Z" }] : [],
       mentions: [], marked: [], hasProjectedUnreads: dms || servers, hasProjectedMentions: false,
     }))
+    const totalUnread = (dms ? 1 : 0) + (servers ? 3 : 0)
     expect(renderer.queryAllByTestId(tid.inboxFriendRequest(friendRequest.row.id))).toHaveLength(requests ? 1 : 0)
-    expect(renderer.getByTestId(tid.inboxTabScroll("unreads")).querySelectorAll('[data-testid^="community-inbox-unread-card-"]')).toHaveLength((dms ? 1 : 0) + (servers ? 3 : 0))
+    // Deck renders up to 3 stacked cards ahead (slots 0, +1, +2) while reporting total count in the deck counter
+    expect(renderer.getByTestId(tid.inboxTabScroll("unreads")).querySelectorAll('[data-testid^="community-inbox-unread-card-"]')).toHaveLength(Math.min(3, totalUnread))
+    if (totalUnread > 0) {
+      expect(renderer.getByTestId(tid.inboxDeckCounter)).toHaveTextContent(`1 / ${totalUnread}`)
+    }
   })
 
   it("renders requests before DMs and servers with sibling navigation/actions", () => {
@@ -704,7 +683,6 @@ describe("InboxPopover DM rows", () => {
       unreads: [], unreadDms: [dm], mentions: [mention, next], marked: [saved],
       hasProjectedUnreads: true, hasProjectedMentions: true,
     }))
-    fireEvent.click(view.getByTestId(tid.inboxToggleChannel(dm.channelId)))
     const unread = view.getByTestId(tid.inboxUnreadCard(dm.channelId))
     const marked = view.getByTestId(tid.inboxMarkedCard(saved.id))
     for (const card of [unread, marked]) {
@@ -778,9 +756,8 @@ describe("InboxPopover DM rows", () => {
     expect(row).not.toHaveAttribute("data-prefetch")
     expect(onOpenDm).not.toHaveBeenCalled()
     fireEvent.click(row)
-    fireEvent.click(renderer.getByTestId(tid.inboxToggleChannel(dm.channelId)))
     fireEvent.click(renderer.getByText("Current DM preview"))
-    expect(onOpenDm.mock.calls).toEqual([[dm], [dm]])
+    expect(onOpenDm.mock.calls).toEqual([[dm]])
   })
 })
 
@@ -788,9 +765,9 @@ describe("InboxPopover responsive continuity", () => {
   it("keeps active tab controlled and reports independent scroll offsets", () => {
     const onActiveTabChange = vi.fn()
     const onMarkedTabSelected = vi.fn()
-    let unreadsOffset = 73
+    let markedOffset = 73
     const onScrollOffsetChange = vi.fn((tab: string, scrollTop: number) => {
-      if (tab === "unreads") unreadsOffset = scrollTop
+      if (tab === "marked") markedOffset = scrollTop
     })
     const renderer = render(React.createElement(InboxPopover, {
       unreads: [],
@@ -799,10 +776,10 @@ describe("InboxPopover responsive continuity", () => {
       marked: [],
       hasProjectedUnreads: false,
       hasProjectedMentions: false,
-      activeTab: "unreads",
+      activeTab: "marked",
       onActiveTabChange,
       onMarkedTabSelected,
-      getScrollOffset: (tab) => tab === "unreads" ? unreadsOffset : 0,
+      getScrollOffset: (tab) => tab === "marked" ? markedOffset : 0,
       onScrollOffsetChange,
       surface: "mobile",
     }))
@@ -811,22 +788,22 @@ describe("InboxPopover responsive continuity", () => {
       onValueChange: (value: string) => void
       value: string
     }
-    expect(tabs.value).toBe("unreads")
+    expect(tabs.value).toBe("marked")
     tabs.onValueChange("marked")
     expect(onActiveTabChange).toHaveBeenCalledWith("marked")
     expect(onMarkedTabSelected).toHaveBeenCalledOnce()
 
-    const unreadsScroll = renderer.getByTestId(tid.inboxTabScroll("unreads"))
-    unreadsScroll.scrollTop = 91
-    fireEvent.scroll(unreadsScroll)
-    expect(onScrollOffsetChange).toHaveBeenCalledWith("unreads", 91)
+    const markedScroll = renderer.getByTestId(tid.inboxTabScroll("marked"))
+    markedScroll.scrollTop = 91
+    fireEvent.scroll(markedScroll)
+    expect(onScrollOffsetChange).toHaveBeenCalledWith("marked", 91)
     onScrollOffsetChange.mockClear()
-    unreadsScroll.scrollTop = 42
-    fireEvent.scroll(unreadsScroll)
+    markedScroll.scrollTop = 42
+    fireEvent.scroll(markedScroll)
     expect(onScrollOffsetChange).not.toHaveBeenCalled()
-    fireEvent.wheel(unreadsScroll)
-    fireEvent.scroll(unreadsScroll)
-    expect(onScrollOffsetChange).toHaveBeenCalledWith("unreads", 42)
+    fireEvent.wheel(markedScroll)
+    fireEvent.scroll(markedScroll)
+    expect(onScrollOffsetChange).toHaveBeenCalledWith("marked", 42)
     expect(renderer.getByTestId(tid.inboxTabList)).toBeInTheDocument()
     expect(renderer.container.querySelector("h2")).toBeInTheDocument()
   })
@@ -1211,16 +1188,10 @@ describe("InboxPopover inline reply in Unreads", () => {
         onReplyChannel,
       }))
 
-      fireEvent.click(renderer.getByTestId(tid.inboxToggleChannel("ch_forum")))
-      expect(renderer.queryByTestId(tid.inboxReplyInput("ch_forum"))).toBeNull()
-
-      fireEvent.click(renderer.getByTestId(tid.inboxToggleChannel("ch_thread")))
-      expect(renderer.getByTestId(tid.inboxReplyInput("ch_thread"))).toBeInTheDocument()
-
-      fireEvent.click(renderer.getByTestId(tid.inboxToggleChannel("dm_1")))
+      // Deck order: dm_1 (0) -> ch_text (1) -> ch_thread (2) -> ch_forum (3)
       expect(renderer.getByTestId(tid.inboxReplyInput("dm_1"))).toBeInTheDocument()
 
-      fireEvent.click(renderer.getByTestId(tid.inboxToggleChannel("ch_text")))
+      fireEvent.click(renderer.getByTestId(tid.inboxDeckNext))
       const input = renderer.getByTestId(tid.inboxReplyInput("ch_text")) as HTMLInputElement
       expect(input.tagName).toBe("INPUT")
       expect(input.type).toBe("text")
@@ -1254,6 +1225,12 @@ describe("InboxPopover inline reply in Unreads", () => {
         expect(input.value).toBe("")
       })
       expect(onReplyChannel.mock.calls[1]).toEqual(["ch_text", "Looks good", firstNonce])
+
+      fireEvent.click(renderer.getByTestId(tid.inboxDeckNext))
+      expect(renderer.getByTestId(tid.inboxReplyInput("ch_thread"))).toBeInTheDocument()
+
+      fireEvent.click(renderer.getByTestId(tid.inboxDeckNext))
+      expect(renderer.queryByTestId(tid.inboxReplyInput("ch_forum"))).toBeNull()
     } finally {
       window.matchMedia = originalMatchMedia
     }
@@ -1319,7 +1296,6 @@ describe("InboxPopover inline reply in Unreads", () => {
       onSubmitDecisionCard,
     }))
 
-    fireEvent.click(renderer.getByTestId(tid.inboxToggleChannel("ch_1")))
     fireEvent.click(renderer.getByText("Merge"))
     fireEvent.click(renderer.getByRole("button", { name: "Send answer" }))
 
@@ -1358,7 +1334,6 @@ describe("InboxPopover inline reply in Unreads", () => {
       onReplyChannel,
     }))
 
-    fireEvent.click(renderer.getByTestId(tid.inboxToggleChannel("dm_err")))
     const input = renderer.getByTestId(tid.inboxReplyInput("dm_err")) as HTMLInputElement
     const send = renderer.getByTestId(tid.inboxReplySend("dm_err")) as HTMLButtonElement
 
@@ -1395,95 +1370,38 @@ describe("InboxPopover inline reply in Unreads", () => {
     })
   })
 
-  it("keeps the full focused inline reply composer visible inside the scroll container without resetting scrollTop or leaking document scroll on resize", async () => {
-    const callbacks: ResizeObserverCallback[] = []
-    const originalResizeObserver = window.ResizeObserver
-    class MockResizeObserver {
-      callback: ResizeObserverCallback
-      constructor(callback: ResizeObserverCallback) {
-        this.callback = callback
-        callbacks.push(callback)
-      }
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-    window.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver
-    try {
-      let savedOffset = 0
-      const getScrollOffset = vi.fn(() => savedOffset)
-      const onScrollOffsetChange = vi.fn((_tab: string, next: number) => {
-        savedOffset = next
-      })
-      const renderer = render(React.createElement(InboxPopover, {
-        unreads: [],
-        unreadDms: [{
-          channelId: "dm_kb",
-          otherUserId: "u_peer",
-          otherUserName: "Peer",
-          otherUserDiscriminator: "0001",
-          otherUserAvatar: "P",
-          otherUserAvatarVersion: 0,
-          lastMessageAt: "2026-11-23T03:00:00.000Z",
-          lastUnreadSeq: 2,
-          unreadCount: 1,
-        }],
-        mentions: [],
-        marked: [],
-        hasProjectedUnreads: true,
-        hasProjectedMentions: false,
-        getScrollOffset,
-        onScrollOffsetChange,
-        onReplyChannel: vi.fn().mockResolvedValue({ id: "m_ok", seq: 3 }),
-      }))
+  it("pins the inline reply composer in a sticky footer inside the active unread deck card without leaking scroll", () => {
+    const renderer = render(React.createElement(InboxPopover, {
+      unreads: [],
+      unreadDms: [{
+        channelId: "dm_kb",
+        otherUserId: "u_peer",
+        otherUserName: "Peer",
+        otherUserDiscriminator: "0001",
+        otherUserAvatar: "P",
+        otherUserAvatarVersion: 0,
+        lastMessageAt: "2026-11-23T03:00:00.000Z",
+        lastUnreadSeq: 2,
+        unreadCount: 1,
+      }],
+      mentions: [],
+      marked: [],
+      hasProjectedUnreads: true,
+      hasProjectedMentions: false,
+      onReplyChannel: vi.fn().mockResolvedValue({ id: "m_ok", seq: 3 }),
+    }))
 
-      fireEvent.click(renderer.getByTestId(tid.inboxToggleChannel("dm_kb")))
-      const scrollViewport = renderer.getByTestId(tid.inboxTabScroll("unreads"))
-      const input = renderer.getByTestId(tid.inboxReplyInput("dm_kb")) as HTMLInputElement
-      const footer = input.closest<HTMLElement>('[data-slot="inbox-card-footer"]')!
-      expect(footer).not.toBeNull()
-      expect(footer.querySelector('[data-slot="inbox-reply-composer"]')).not.toBeNull()
-      expect(footer.querySelector(`[data-testid="${tid.inboxReplySend("dm_kb")}"]`)).not.toBeNull()
-      const footerScrollIntoView = vi.fn()
-      const inputScrollIntoView = vi.fn()
-      footer.scrollIntoView = footerScrollIntoView
-      input.scrollIntoView = inputScrollIntoView
-      const footerContentTop = 290 + 140
-      scrollViewport.getBoundingClientRect = () => ({ top: 100, bottom: 300, height: 200, left: 0, right: 400, width: 400, x: 0, y: 100, toJSON: () => ({}) })
-      footer.getBoundingClientRect = () => {
-        const top = footerContentTop - scrollViewport.scrollTop
-        return { top, bottom: top + 60, height: 60, left: 0, right: 400, width: 400, x: 0, y: top, toJSON: () => ({}) }
-      }
-
-      scrollViewport.scrollTop = 140
-      input.focus()
-      expect(document.activeElement).toBe(input)
-
-      await act(async () => {
-        for (const cb of callbacks) cb([], {} as ResizeObserver)
-      })
-
-      expect(scrollViewport.scrollTop).toBe(202)
-      expect(onScrollOffsetChange).toHaveBeenCalledWith("unreads", 202)
-      expect(footerScrollIntoView).not.toHaveBeenCalled()
-      expect(inputScrollIntoView).not.toHaveBeenCalled()
-
-      // Repeated resizes/frames while already revealed must remain idempotent.
-      await act(async () => {
-        for (const cb of callbacks) cb([], {} as ResizeObserver)
-      })
-      expect(scrollViewport.scrollTop).toBe(202)
-
-      // After blurring (e.g. keyboard dismissed), resize restores the saved scroll offset.
-      input.blur()
-      scrollViewport.scrollTop = 0
-      await act(async () => {
-        for (const cb of callbacks) cb([], {} as ResizeObserver)
-      })
-      expect(scrollViewport.scrollTop).toBe(202)
-    } finally {
-      window.ResizeObserver = originalResizeObserver
-    }
+    const input = renderer.getByTestId(tid.inboxReplyInput("dm_kb")) as HTMLInputElement
+    const footer = input.closest<HTMLElement>('[data-slot="inbox-card-footer"]')!
+    const card = input.closest<HTMLElement>('[data-slot="inbox-deck-card"]')!
+    const preview = card.querySelector<HTMLElement>('[data-slot="inbox-card-preview"]')!
+    expect(footer).not.toBeNull()
+    expect(footer.className).toContain("shrink-0")
+    expect(preview.className).toContain("overflow-y-auto")
+    expect(footer.querySelector('[data-slot="inbox-reply-composer"]')).not.toBeNull()
+    expect(footer.querySelector(`[data-testid="${tid.inboxReplySend("dm_kb")}"]`)).not.toBeNull()
+    input.focus()
+    expect(document.activeElement).toBe(input)
   })
 
   it("disconnects InboxScrollBody ResizeObserver after initial two-frame settle when unfocused", async () => {
@@ -1629,42 +1547,6 @@ describe("InboxPopover inline reply in Unreads", () => {
   })
 
   it("re-measures a virtualized unread card on rollback Retry growth and repositions sibling cards without overlap or transform", async () => {
-    const originalResizeObserver = window.ResizeObserver
-    const observed = new Map<Element, Set<ResizeObserverCallback>>()
-    window.ResizeObserver = class {
-      private readonly cb: ResizeObserverCallback
-      private readonly targets = new Set<Element>()
-      constructor(cb: ResizeObserverCallback) { this.cb = cb }
-      observe(target: Element) {
-        this.targets.add(target)
-        let set = observed.get(target)
-        if (!set) {
-          set = new Set()
-          observed.set(target, set)
-        }
-        set.add(this.cb)
-      }
-      unobserve(target: Element) {
-        this.targets.delete(target)
-        observed.get(target)?.delete(this.cb)
-      }
-      disconnect() {
-        for (const target of this.targets) observed.get(target)?.delete(this.cb)
-        this.targets.clear()
-      }
-    } as unknown as typeof ResizeObserver
-
-    const notifyResize = (target: Element, blockSize: number) => {
-      const callbacks = observed.get(target)
-      if (!callbacks) return
-      const entry = {
-        target,
-        borderBoxSize: [{ blockSize, inlineSize: 360 }],
-        contentRect: { width: 360, height: blockSize },
-      } as unknown as ResizeObserverEntry
-      for (const cb of [...callbacks]) cb([entry], {} as ResizeObserver)
-    }
-
     const allChannels = Array.from({ length: 30 }, (_, index) => ({
       channelId: `uch-${index}`,
       channelName: `channel-${index}`,
@@ -1692,45 +1574,32 @@ describe("InboxPopover inline reply in Unreads", () => {
       channelReadActions,
     })
 
-    let view: ReturnType<typeof renderInboxMessages> | undefined
-    try {
-      view = renderInboxMessages(React.createElement(InboxPopover, makeProps(allChannels)))
-      const initialCards = view.container.querySelectorAll('[data-testid^="community-inbox-unread-card-"]')
-      expect(initialCards.length).toBeGreaterThan(0)
-      expect(initialCards.length).toBeLessThan(30)
+    const view = renderInboxMessages(React.createElement(InboxPopover, makeProps(allChannels)))
+    const initialCards = view.container.querySelectorAll('[data-testid^="community-inbox-unread-card-"]')
+    expect(initialCards.length).toBe(3)
+    expect(view.getByTestId(tid.inboxDeckCounter)).toHaveTextContent("1 / 30")
 
-      // Optimistically remove uch-0, letting uch-1 occupy index 0 at compact height.
-      view.rerender(React.createElement(InboxPopover, makeProps(allChannels.slice(1))))
-      const compactWrapper0 = view.container.querySelector<HTMLElement>('[data-index="0"]')!
-      await act(async () => { notifyResize(compactWrapper0, 64) })
+    // Optimistically remove uch-0, letting uch-1 promote to slot 0.
+    view.rerender(React.createElement(InboxPopover, makeProps(allChannels.slice(1))))
+    expect(view.getByTestId(tid.inboxDeckCounter)).toHaveTextContent("1 / 29")
+    expect(view.container.querySelector('[data-deck-slot="0"] [data-testid="community-inbox-unread-card-uch-1"]')).not.toBeNull()
 
-      // Roll back uch-0 at index 0 with error feedback + Retry button.
-      view.rerender(React.createElement(
-        InboxPopover,
-        makeProps(allChannels, new Map([["uch-0", { status: "error", throughSeq: 5 }]])),
-      ))
+    // Roll back uch-0 at index 0 with error feedback + Retry button.
+    view.rerender(React.createElement(
+      InboxPopover,
+      makeProps(allChannels, new Map([["uch-0", { status: "error", throughSeq: 5 }]])),
+    ))
 
-      const card0 = view.container.querySelector<HTMLElement>('[data-testid="community-inbox-unread-card-uch-0"]')!
-      const card1 = view.container.querySelector<HTMLElement>('[data-testid="community-inbox-unread-card-uch-1"]')!
-      const wrapper0 = card0.closest<HTMLElement>("[data-index]")!
-      const wrapper1 = card1.closest<HTMLElement>("[data-index]")!
-      expect(wrapper0.className).toContain("flow-root")
-      expect(wrapper1.className).toContain("flow-root")
+    const card0 = view.container.querySelector<HTMLElement>('[data-testid="community-inbox-unread-card-uch-0"]')!
+    const card1 = view.container.querySelector<HTMLElement>('[data-testid="community-inbox-unread-card-uch-1"]')!
+    expect(card0.closest("[data-deck-slot]")?.getAttribute("data-deck-slot")).toBe("0")
+    expect(card1.closest("[data-deck-slot]")?.getAttribute("data-deck-slot")).toBe("1")
 
-      // Report card0's expanded height (including bottom margin inside flow-root).
-      await act(async () => { notifyResize(wrapper0, 124) })
-
-      expect(wrapper1.style.transform).toBe("")
-      expect(Number.parseFloat(wrapper1.style.top)).toBeGreaterThanOrEqual(124)
-
-      const retryButton = card0.querySelector<HTMLButtonElement>('button[aria-label="Retry marking channel-0 read"]')!
-      expect(retryButton).not.toBeNull()
-      fireEvent.click(retryButton)
-      expect(onMarkChannelRead).toHaveBeenCalledTimes(1)
-      expect(onMarkChannelRead).toHaveBeenCalledWith("uch-0", 5)
-    } finally {
-      view?.unmount()
-      window.ResizeObserver = originalResizeObserver
-    }
+    const retryButton = card0.querySelector<HTMLButtonElement>('button[aria-label="Retry marking channel-0 read"]')!
+    expect(retryButton).not.toBeNull()
+    fireEvent.click(retryButton)
+    expect(onMarkChannelRead).toHaveBeenCalledTimes(1)
+    expect(onMarkChannelRead).toHaveBeenCalledWith("uch-0", 5)
+    view.unmount()
   })
 })

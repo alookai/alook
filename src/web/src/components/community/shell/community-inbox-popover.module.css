@@ -37,6 +37,116 @@
   background-color: color-mix(in oklab, var(--popover), var(--popover-foreground) 7%);
 }
 
+.deckViewport {
+  --deck-front-x: 0px;
+  --deck-prev-x: 0px;
+  --deck-next-p: 0;
+  --deck-prev-p: 0;
+  position: relative;
+  touch-action: pan-y;
+}
+
+.deckSlot {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 100%;
+  will-change: transform, opacity;
+}
+
+.deckViewport[data-deck-phase="settling"] .deckSlot {
+  transition:
+    transform 270ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.deckSlot[data-deck-slot="-1"] {
+  z-index: 40;
+  transform: translate3d(calc(-100% - 20px + var(--deck-prev-x)), 0, 0)
+    scale(calc(0.985 + var(--deck-prev-p) * 0.015));
+  opacity: calc(0.25 + var(--deck-prev-p) * 0.75);
+}
+
+.deckSlot[data-deck-slot="0"] {
+  z-index: 30;
+  transform: translate3d(var(--deck-front-x), calc(var(--deck-prev-p) * 9px), 0)
+    scale(calc(1 - var(--deck-prev-p) * 0.036))
+    rotate(calc(var(--deck-next-p) * -1.6deg));
+  opacity: calc(1 - var(--deck-next-p) * 0.14 - var(--deck-prev-p) * 0.24);
+}
+
+.deckSlot[data-deck-slot="1"] {
+  z-index: 20;
+  transform: translate3d(
+      0,
+      calc(9px - var(--deck-next-p) * 9px + var(--deck-prev-p) * 8px),
+      0
+    )
+    scale(calc(0.964 + var(--deck-next-p) * 0.036 - var(--deck-prev-p) * 0.036));
+  opacity: calc(0.76 + var(--deck-next-p) * 0.24 - var(--deck-prev-p) * 0.34);
+}
+
+.deckSlot[data-deck-slot="2"] {
+  z-index: 10;
+  transform: translate3d(0, calc(17px - var(--deck-next-p) * 8px), 0)
+    scale(calc(0.928 + var(--deck-next-p) * 0.036));
+  opacity: calc(0.42 + var(--deck-next-p) * 0.34);
+}
+
+.deckCard {
+  background-color: var(--popover);
+  background-color: color-mix(in oklab, var(--popover), var(--popover-foreground) 4.4%);
+  box-shadow:
+    0 10px 26px -12px rgb(0 0 0 / 0.26),
+    0 2px 6px -2px rgb(0 0 0 / 0.12);
+}
+
+:global(.dark) .deckCard {
+  box-shadow:
+    0 12px 30px -10px rgb(0 0 0 / 0.72),
+    0 1px 0 0 rgb(255 255 255 / 0.06) inset;
+}
+
+.deckCardScroll {
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+}
+
+.deckDot {
+  transition:
+    width 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 200ms ease;
+}
+
+@keyframes deckCardPromote {
+  from {
+    opacity: 0.78;
+    transform: translate3d(0, 9px, 0) scale(0.964);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.deckCardPromote {
+  animation: deckCardPromote 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes messagesReveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.messagesReveal {
+  animation: messagesReveal 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @keyframes revealInboxPreview {
   from {
     opacity: 0;
@@ -52,40 +162,14 @@
   animation: revealInboxPreview 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-@keyframes tabSwipeFromRight {
-  from {
-    opacity: 0.72;
-    transform: translate3d(18px, 0, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes tabSwipeFromLeft {
-  from {
-    opacity: 0.72;
-    transform: translate3d(-18px, 0, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-.tabSwipeFromRight {
-  animation: tabSwipeFromRight 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.tabSwipeFromLeft {
-  animation: tabSwipeFromLeft 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .previewEnter,
-  .tabSwipeFromRight,
-  .tabSwipeFromLeft {
+  .deckViewport[data-deck-phase="settling"] .deckSlot,
+  .deckDot {
+    transition: none;
+  }
+  .deckCardPromote,
+  .messagesReveal,
+  .previewEnter {
     animation: none;
   }
 }
