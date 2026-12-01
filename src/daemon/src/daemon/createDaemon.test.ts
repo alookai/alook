@@ -999,7 +999,7 @@ describe("createDaemon", () => {
         && typeof frame.usageTimeZone === "string"
         && /^\d{4}-\d{2}-\d{2}$/.test(frame.usageDay ?? "")
         && frame.dailyUsage?.[0]?.metrics.input === 20
-        && (backendId === "agy" ? frame.quota === undefined : frame.quota?.observation?.limits?.[0]?.usedPercent === 30)
+        && frame.quota?.observation?.limits?.[0]?.usedPercent === 30
       )).toBe(true));
       expect(existsSync(join(workingDirectoryBase, ".telemetry", "daily-token-usage.json"))).toBe(true);
 
@@ -1027,21 +1027,16 @@ describe("createDaemon", () => {
           retryable: false,
         },
       });
-      if (backendId === "agy") {
-        await new Promise((resolve) => setTimeout(resolve, 25));
-        expect(frames().filter((frame) => frame.type === "ready")).toHaveLength(readyBefore);
-      } else {
-        await vi.waitFor(() => expect(frames().filter((frame) => frame.type === "ready")).toHaveLength(readyBefore + 1));
-        expect(frames().filter((frame) => frame.type === "ready").at(-1)?.providerQuotas).toEqual([{
-          agentBackendId: backendId,
-          observation: {
-            status: "error",
-            sourceEpoch: "B".repeat(22),
-            code: "unauthorized",
-            retryable: false,
-          },
-        }]);
-      }
+      await vi.waitFor(() => expect(frames().filter((frame) => frame.type === "ready")).toHaveLength(readyBefore + 1));
+      expect(frames().filter((frame) => frame.type === "ready").at(-1)?.providerQuotas).toEqual([{
+        agentBackendId: backendId,
+        observation: {
+          status: "error",
+          sourceEpoch: "B".repeat(22),
+          code: "unauthorized",
+          retryable: false,
+        },
+      }]);
     } finally {
       await daemon.stop();
     }
@@ -2023,10 +2018,10 @@ for await (const line of createInterface({ input: process.stdin })) {
   it("reports machine default plans for new backends on connect without launching bots", async () => {
     const sockets: FakeSocket[] = [];
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ bots: [], attempted: 0 })));
-    const backends = ["cursor", "cursor-sdk", "copilot", "qoder"] as const;
+    const backends = ["cursor", "cursor-sdk", "copilot", "qoder", "agy"] as const;
     const reader = vi.fn(async (_backend: string) => ({ status: "available" as const, sourceEpoch: "A".repeat(22), planName: "Pro", freshForSeconds: 300, limits: [] }));
     const daemon = await createDaemon({ machineKey: "cmk_machine_plans", serverUrl: "http://localhost:9999", serverWsUrl: "ws://x", webSocketFactory: factory(sockets) as any,
-      runtimeReport: [...backends.map((id) => ({ id, status: "healthy" as const })), { id: "pi", status: "healthy" as const }, { id: "agy", status: "healthy" as const }],
+      runtimeReport: [...backends.map((id) => ({ id, status: "healthy" as const })), { id: "pi", status: "healthy" as const }],
       driverFor: () => fakeDriver, capabilities: [], providerQuotaReader: reader });
     try {
       reader.mockClear();
@@ -2397,7 +2392,7 @@ describe("createDaemon — terminal usage shutdown contract", () => {
     } finally { await ctx.daemon.stop(); }
   });
 
-  it.each(["claude", "cursor", "cursor-sdk", "copilot", "qoder"] as const)("keeps %s turns and activity live while background quota is pending", async (backend) => {
+  it.each(["claude", "cursor", "cursor-sdk", "copilot", "qoder", "agy"] as const)("keeps %s turns and activity live while background quota is pending", async (backend) => {
     const resync = vi.spyOn(WsControlChannel.prototype, "onResync");
     const quota = gate<null>();
     const reader = vi.fn(() => quota.promise);

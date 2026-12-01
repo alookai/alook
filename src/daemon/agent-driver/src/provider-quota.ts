@@ -1,3 +1,4 @@
+import { readAgyQuota } from "./adapters/agy/quota.js";
 import { readCursorQuota } from "./adapters/cursor/quota.js";
 import { readSdkQuota } from "./internal/sdk-quota-reader.js";
 import type { QuotaReadOptions } from "./internal/quota-reader.js";
@@ -153,31 +154,64 @@ async function readClaudeQuota(options: QuotaReaderOptions): Promise<ProviderQuo
   };
 }
 
+type QuotaReaderMap = Partial<Record<BuiltinBackendId, (options: QuotaReadOptions) => Promise<ProviderQuotaObservation | null>>>;
+
 const quotaReaders = {
   claude: readClaudeQuota,
   cursor: (options) => readCursorQuota(options),
   "cursor-sdk": (options) => readCursorQuota(options, "cursor-sdk"),
   copilot: (options) => readSdkQuota("copilot", options),
   qoder: (options) => readSdkQuota("qoder", options),
-} satisfies Partial<Record<BuiltinBackendId, (options: QuotaReadOptions) => Promise<ProviderQuotaObservation | null>>>;
+  agy: readAgyQuota,
+} satisfies QuotaReaderMap;
+
+const DEFAULT_QUOTA_CACHE_TTL_MS = 30_000;
+const AGY_QUOTA_SUCCESS_CACHE_TTL_MS = 240_000;
+const AGY_QUOTA_FAILURE_CACHE_TTL_MS = 20_000;
 
 export function supportsBuiltinQuotaPolling(backend: string | undefined): backend is keyof typeof quotaReaders {
   return backend !== undefined && Object.hasOwn(quotaReaders, backend);
 }
 
-const quotaReads = new Map<BuiltinBackendId, { read: Promise<ProviderQuotaObservation | null>; expiresAt: number; readAt: number }>();
-
-export async function readBuiltinProviderQuota(backend: BuiltinBackendId, options?: QuotaReaderOptions): Promise<ProviderQuotaObservation | null> {
-  if (!supportsBuiltinQuotaPolling(backend)) return null;
-  const reader = quotaReaders[backend];
-  if (options) return reader(options);
-  const previous = quotaReads.get(backend);
-  if (previous && previous.expiresAt > Date.now()) {
-    const observation = await previous.read;
-    return observation?.status === "available" ? { ...observation, freshForSeconds: Math.max(1, observation.freshForSeconds - Math.floor((Date.now() - previous.readAt) / 1_000)) } : observation;
-  }
-  const current = { read: Promise.resolve(null) as Promise<ProviderQuotaObservation | null>, expiresAt: Number.POSITIVE_INFINITY, readAt: 0 };
-  current.read = reader({}).finally(() => { current.readAt = Date.now(); current.expiresAt = current.readAt + 30_000; });
-  quotaReads.set(backend, current);
-  return current.read;
+function quotaCacheTtlMs(backend: BuiltinBackendId, observation: ProviderQuotaObservation | null): number {
+  if (backend !== "agy") return DEFAULT_QUOTA_CACHE_TTL_MS;
+  return observation?.status === "available" ? AGY_QUOTA_SUCCESS_CACHE_TTL_MS : AGY_QUOTA_FAILURE_CACHE_TTL_MS;
 }
+
+export function createBuiltinProviderQuotaReader(readers: QuotaReaderMap = quotaReaders) {
+  const quotaReads = new Map<BuiltinBackendId, { read: Promise<ProviderQuotaObservation | null>; expiresAt: number; readAt: number }>();
+
+  return async function readProviderQuota(
+    backend: BuiltinBackendId,
+    options?: QuotaReaderOptions,
+  ): Promise<ProviderQuotaObservation | null> {
+    if (!Object.hasOwn(readers, backend)) return null;
+    const reader = readers[backend];
+    if (!reader) return null;
+    if (options) return reader(options);
+    const previous = quotaReads.get(backend);
+    if (previous && previous.expiresAt > Date.now()) {
+      const observation = await previous.read;
+      return observation?.status === "available"
+        ? { ...observation, freshForSeconds: Math.max(1, observation.freshForSeconds - Math.floor((Date.now() - previous.readAt) / 1_000)) }
+        : observation;
+    }
+    const current = { read: Promise.resolve(null) as Promise<ProviderQuotaObservation | null>, expiresAt: Number.POSITIVE_INFINITY, readAt: 0 };
+    current.read = reader({}).then(
+      (observation) => {
+        current.readAt = Date.now();
+        current.expiresAt = current.readAt + quotaCacheTtlMs(backend, observation);
+        return observation;
+      },
+      (error) => {
+        current.readAt = Date.now();
+        current.expiresAt = current.readAt + quotaCacheTtlMs(backend, null);
+        throw error;
+      },
+    );
+    quotaReads.set(backend, current);
+    return current.read;
+  };
+}
+
+export const readBuiltinProviderQuota = createBuiltinProviderQuotaReader(quotaReaders);

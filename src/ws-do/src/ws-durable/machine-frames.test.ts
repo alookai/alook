@@ -484,7 +484,7 @@ describe("WebSocketDurableObject", () => {
         }
       })
 
-      it("ignores unsupported legacy agy/antigravity quotas from older daemons without dropping valid peer quotas", async () => {
+      it("persists agy quota while ignoring unsupported legacy antigravity quotas without dropping valid peer quotas", async () => {
         const { durable, store, env } = createDO()
         const sqlite = quotaSqlite(env.DB)
         try {
@@ -498,6 +498,7 @@ describe("WebSocketDurableObject", () => {
           const ws = createMockWebSocket()
           ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
           const claudeQuota = availableQuota("claude", "C".repeat(22), 25)
+          const agyQuota = availableQuota("agy", "D".repeat(22), 35)
           await durable.webSocketMessage(ws as WebSocket, JSON.stringify({
             type: "ready",
             runtimeReport: [{ id: "claude" }, { id: "agy" }, { id: "antigravity" }],
@@ -505,23 +506,38 @@ describe("WebSocketDurableObject", () => {
             runningAgents: [],
             providerQuotas: [
               claudeQuota,
-              { agentBackendId: "agy", observation: claudeQuota.observation },
+              agyQuota,
               { agentBackendId: "antigravity", observation: { status: "error", sourceEpoch: "A".repeat(22), code: "unavailable", retryable: false } },
             ],
           }))
-          expect(quotaRows(sqlite)).toEqual([{
-            machine_id: "cm_1",
-            agent_backend_id: "claude",
-            source_epoch: claudeQuota.observation.sourceEpoch,
-            status: "available",
-            plan_name: claudeQuota.observation.planName,
-            fresh_for_seconds: claudeQuota.observation.freshForSeconds,
-            limits: claudeQuota.observation.limits,
-            error_code: null,
-            retryable: null,
-            observed_at: expect.any(String),
-            updated_at: expect.any(String),
-          }])
+          expect(quotaRows(sqlite)).toEqual([
+            {
+              machine_id: "cm_1",
+              agent_backend_id: "agy",
+              source_epoch: agyQuota.observation.sourceEpoch,
+              status: "available",
+              plan_name: agyQuota.observation.planName,
+              fresh_for_seconds: agyQuota.observation.freshForSeconds,
+              limits: agyQuota.observation.limits,
+              error_code: null,
+              retryable: null,
+              observed_at: expect.any(String),
+              updated_at: expect.any(String),
+            },
+            {
+              machine_id: "cm_1",
+              agent_backend_id: "claude",
+              source_epoch: claudeQuota.observation.sourceEpoch,
+              status: "available",
+              plan_name: claudeQuota.observation.planName,
+              fresh_for_seconds: claudeQuota.observation.freshForSeconds,
+              limits: claudeQuota.observation.limits,
+              error_code: null,
+              retryable: null,
+              observed_at: expect.any(String),
+              updated_at: expect.any(String),
+            },
+          ])
         } finally {
           sqlite.close()
         }

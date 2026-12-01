@@ -427,8 +427,14 @@ loop, including when only an earlier prompt reports it. CLI 1.5.1 through
 `< 1.5.9` includes cache in input and excludes thought from output; CLI 1.5.9
 through `< 2.0.0` (verified on 1.5.9 and 1.5.18) already reports normalized
 counts. Unsupported or unparseable versions report usage unavailable until
-verified. Unknown counts remain unknown. Alook does not poll Antigravity account
-allowances or quotas.
+verified. Unknown counts remain unknown. Machine quota reads delegate solely to
+the installed CLI's built-in `agy --print /usage --output-format json` command
+(zero model turns, returns non-retryable `unavailable` with a separate source
+epoch when Enterprise Gateway is enabled in `~/.gemini/config/config.json`,
+strips `GEMINI_API_KEY` / `GOOGLE_GEMINI_BASE_URL`, keeps a stable source epoch
+across healthy and transient-error reads while rotating on `unauthorized` or
+gateway mode, and single-flight caches for 240s on success and 20s on failure);
+Alook never reads `agy` OAuth tokens or calls Google quota endpoints directly.
 
 ### Model discovery
 
@@ -452,8 +458,8 @@ Cursor CLI uses its selected native credential store: `AGENT_CLI_CREDENTIAL_STOR
 
 Copilot uses `account.getCurrentAuth()` and `account.getQuota()` through an owned SDK stdio connection. Qoder starts an independent SDK daemon and calls `getUsageInfo()`. Neither creates a model session. Qoder account totals include additive credit pools; session credits are never account quota. A plan with no usable limit, including unlimited entitlements, is reported without a percentage. An absent Qoder account ID gives each read a new source epoch.
 
-The daemon queries healthy installed backends on connection and every five minutes. In-flight and recent reads share a 30-second cache. Reconnects retain remaining freshness; each polling update carries only its own backend. Errors preserve the database's same-account observation age, while a changed source epoch replaces the old account data. Every short SDK query has a deadline and the existing process-tree cleanup boundary.
+The daemon queries healthy installed backends on connection and every five minutes. In-flight and recent reads share a 30-second cache (`agy` reuses successful `/usage` reads for 240 seconds and failures for 20 seconds to avoid repeated CLI cold starts). Reconnects retain remaining freshness; each polling update carries only its own backend. Errors preserve the database's same-account observation age, while a changed source epoch replaces the old account data. Every short SDK or CLI query has a deadline and the existing process-tree cleanup boundary.
 
-Apply `0117_community_machine_backend_quota_plans.sql` before deploying the updated server and daemon. It preserves old observations, admits Cursor, Cursor SDK, Copilot and Qoder, and permits plan-only observations. OpenCode, Pi, Pi Durable and `agy` do not poll vendor account quotas; upstream accounts are not inferred from model names.
+Apply `0117_community_machine_backend_quota_plans.sql` before deploying the updated server and daemon. It preserves old observations, admits Cursor, Cursor SDK, Copilot, Qoder and `agy`, and permits plan-only observations. OpenCode, Pi and Pi Durable do not poll vendor account quotas; upstream accounts are not inferred from model names.
 
 Official Copilot SDK 1.0.34 and Qoder SDK 1.0.59 were tested against local protocol runtimes, including timeout isolation from a running Qoder bot. These contracts do not establish real supplier-account acceptance. Cursor authentication-store behavior is covered with controlled credentials.
