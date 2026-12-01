@@ -254,13 +254,16 @@ export async function listForumThreadsByCreatedAt(
     conditions.push(exists(selectedTagQuery));
   }
   if (params.cursor) {
-    conditions.push(or(
-      lt(communityChannel.createdAt, params.cursor.createdAt),
-      and(
-        eq(communityChannel.createdAt, params.cursor.createdAt),
-        lt(communityChannel.id, params.cursor.id)
-      )
-    )!);
+    conditions.push(
+      lte(communityChannel.createdAt, params.cursor.createdAt),
+      or(
+        lt(communityChannel.createdAt, params.cursor.createdAt),
+        and(
+          eq(communityChannel.createdAt, params.cursor.createdAt),
+          lt(communityChannel.id, params.cursor.id)
+        )
+      )!,
+    );
   }
 
   const select = {

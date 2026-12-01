@@ -1,5 +1,5 @@
 import { advanceReadStateRevisionsForUsersBuilder, humanUserExistsCondition } from "./read-state-revision";
-import { aliasedTable, eq, ne, and, asc, desc, exists, gt, isNotNull, isNull, lt, lte, or, notExists, notInArray, sql, inArray, count, min, type GetColumnData } from "drizzle-orm";
+import { aliasedTable, eq, ne, and, asc, desc, exists, gt, gte, isNotNull, isNull, lt, lte, or, notExists, notInArray, sql, inArray, count, type GetColumnData } from "drizzle-orm";
 import {
   communityMessage,
   communityChannel,
@@ -725,6 +725,7 @@ export async function listMessages(
 
   if (opts.cursor) {
     conditions.push(
+      lte(communityMessage.createdAt, opts.cursor.createdAt) as ReturnType<typeof eq>,
       or(
         lt(communityMessage.createdAt, opts.cursor.createdAt),
         and(
@@ -790,24 +791,30 @@ export async function listMessagesAround(
     eq(communityMessage.channelId, opts.channelId),
   ];
 
-  const olderCond = or(
-    lt(communityMessage.createdAt, opts.anchor.createdAt),
-    and(
-      eq(communityMessage.createdAt, opts.anchor.createdAt),
-      lt(communityMessage.id, opts.anchor.id)
+  const olderCond = and(
+    lte(communityMessage.createdAt, opts.anchor.createdAt),
+    or(
+      lt(communityMessage.createdAt, opts.anchor.createdAt),
+      and(
+        eq(communityMessage.createdAt, opts.anchor.createdAt),
+        lt(communityMessage.id, opts.anchor.id)
+      )
     )
   )! as ReturnType<typeof eq>;
 
-  const newerCond = or(
-    gt(communityMessage.createdAt, opts.anchor.createdAt),
-    and(
-      eq(communityMessage.createdAt, opts.anchor.createdAt),
-      // gte via (id > anchor.id OR id = anchor.id) — no ORM `gte` combinator on
-      // text; expressing it as two comparisons is the shortest Drizzle-only path.
-      or(
-        gt(communityMessage.id, opts.anchor.id),
-        eq(communityMessage.id, opts.anchor.id)
-      )!
+  const newerCond = and(
+    gte(communityMessage.createdAt, opts.anchor.createdAt),
+    or(
+      gt(communityMessage.createdAt, opts.anchor.createdAt),
+      and(
+        eq(communityMessage.createdAt, opts.anchor.createdAt),
+        // gte via (id > anchor.id OR id = anchor.id) — no ORM `gte` combinator on
+        // text; expressing it as two comparisons is the shortest Drizzle-only path.
+        or(
+          gt(communityMessage.id, opts.anchor.id),
+          eq(communityMessage.id, opts.anchor.id)
+        )!
+      )
     )
   )! as ReturnType<typeof eq>;
 
@@ -875,6 +882,7 @@ export async function listMessagesSince(
   ];
 
   conditions.push(
+    gte(communityMessage.createdAt, opts.since.createdAt) as ReturnType<typeof eq>,
     or(
       gt(communityMessage.createdAt, opts.since.createdAt),
       and(
@@ -953,44 +961,35 @@ export async function getLatestMessagesByChannelIds(
   db: Database,
   channelIds: string[]
 ): Promise<Array<{ channelId: string; id: string; createdAt: string; seq: number }>> {
-  if (channelIds.length === 0) return [];
+  const uniqueIds = [...new Set(channelIds)];
+  if (uniqueIds.length === 0) return [];
 
-  // D1 caps a statement at 100 bound params. Chunk the `inArray` subquery — each
-  // channel id lands in exactly one chunk (chunks partition), so the per-channel
-  // GROUP BY MAX is complete within its chunk; concat + the existing per-channel
-  // dedup below merges losslessly.
-  const runChunk = (ids: string[]) => {
-    const latestDates = db
-      .select({
-        channelId: communityMessage.channelId,
-        maxCreatedAt: sql<string>`MAX(${communityMessage.createdAt})`.as("max_created_at"),
-      })
-      .from(communityMessage)
-      .where(inArray(communityMessage.channelId, ids))
-      .groupBy(communityMessage.channelId)
-      .as("latest_dates");
+  const encodedChannelIds = JSON.stringify(uniqueIds);
+  const targetChannelId = sql<string>`CAST(latest_target.value AS TEXT)`;
+  const latestDates = db
+    .select({
+      channelId: targetChannelId.as("latest_channel_id"),
+      maxCreatedAt: sql<string | null>`(SELECT MAX(latest_m.created_at) FROM ${communityMessage} AS latest_m WHERE latest_m.channel_id = ${targetChannelId})`.as("max_created_at"),
+    })
+    .from(sql`json_each(${encodedChannelIds}) AS latest_target`)
+    .as("latest_dates");
 
-    return db
-      .select({
-        channelId: communityMessage.channelId,
-        id: communityMessage.id,
-        createdAt: communityMessage.createdAt,
+  const rows = await db
+    .select({
+      channelId: communityMessage.channelId,
+      id: communityMessage.id,
+      createdAt: communityMessage.createdAt,
 
-        seq: communityMessage.seq,
-      })
-      .from(communityMessage)
-      .innerJoin(
-        latestDates,
-        and(
-          eq(communityMessage.channelId, latestDates.channelId),
-          eq(communityMessage.createdAt, latestDates.maxCreatedAt)
-        )
-      );
-  };
-
-  const rows = (
-    await Promise.all(chunk(channelIds, D1_MAX_IN_PARAMS).map(runChunk))
-  ).flat();
+      seq: communityMessage.seq,
+    })
+    .from(latestDates)
+    .innerJoin(
+      communityMessage,
+      and(
+        eq(communityMessage.channelId, latestDates.channelId),
+        eq(communityMessage.createdAt, latestDates.maxCreatedAt)
+      )
+    );
 
   // Deduplicate on channelId: two messages in the same channel could share an
   // exact `createdAt` (millisecond collisions on batched inserts). Pick the
@@ -1303,18 +1302,22 @@ export async function getMessagesByIdsInChannels(db: Database, ids: string[], ch
 }
 
 export async function getFirstMessageResourcesByChannelIds(db: Database, channelIds: string[]) {
-  if (channelIds.length === 0) return [];
-  const rows = (await Promise.all(chunk([...new Set(channelIds)], D1_MAX_IN_PARAMS).map((ids) => {
-    const first = db.select({ channelId: communityMessage.channelId, seq: min(communityMessage.seq).as("first_seq") })
-      .from(communityMessage).where(inArray(communityMessage.channelId, ids)).groupBy(communityMessage.channelId).as("first_messages");
-    return db.select({
-      ...messageProjection,
-      seq: communityMessage.seq,
-      clientNonce: communityMessage.clientNonce,
-    })
-      .from(communityMessage).innerJoin(first, and(eq(communityMessage.channelId, first.channelId), eq(communityMessage.seq, first.seq)))
-      .innerJoin(user, eq(user.id, communityMessage.authorId));
-  }))).flat();
+  const uniqueIds = [...new Set(channelIds)];
+  if (uniqueIds.length === 0) return [];
+  const encodedChannelIds = JSON.stringify(uniqueIds);
+  const targetChannelId = sql<string>`CAST(first_target.value AS TEXT)`;
+  const first = db.select({
+    channelId: targetChannelId.as("first_channel_id"),
+    seq: sql<number | null>`(SELECT MIN(first_m.seq) FROM ${communityMessage} AS first_m WHERE first_m.channel_id = ${targetChannelId})`.as("first_seq"),
+  })
+    .from(sql`json_each(${encodedChannelIds}) AS first_target`).as("first_messages");
+  const rows = await db.select({
+    ...messageProjection,
+    seq: communityMessage.seq,
+    clientNonce: communityMessage.clientNonce,
+  })
+    .from(first).innerJoin(communityMessage, and(eq(communityMessage.channelId, first.channelId), eq(communityMessage.seq, first.seq)))
+    .innerJoin(user, eq(user.id, communityMessage.authorId));
   return rows.map(parseEmbeds);
 }
 

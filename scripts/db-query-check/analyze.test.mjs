@@ -1,6 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Sqlite, analyzeQuery, foreignKeyQueries, normalizedSql } from './analyze.mjs'
+import { fileURLToPath } from 'node:url'
+import { Sqlite, analyzeQuery, foreignKeyQueries, migratedDatabase, normalizedSql } from './analyze.mjs'
+
+const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
 
 function fixture(t) {
   const db = new Sqlite(':memory:')
@@ -250,4 +253,172 @@ test('persisted virtual-table access is explicitly unverified while JSON input r
   db.exec('CREATE VIRTUAL TABLE documents USING fts5(title)')
   assert.match(analyzeQuery(db, 'SELECT * FROM documents WHERE documents MATCH ?', ['query']).error, /Persisted virtual table documents/)
   assert.equal(analyzeQuery(db, 'SELECT value FROM json_each(?)', ['["input"]']).error, undefined)
+})
+
+test('historical regression: detects origin/main unread partition scans and correlated mention scans, passes fixed plans', t => {
+  const db = migratedDatabase(repoRoot)
+  t.after(() => db.close())
+
+  // 1. origin/main listUnreadMessagesForAgent (INNER JOIN community_message before LEFT JOIN community_read_state)
+  const oldAgentUnread = `
+    SELECT m.id, m.author_id, m.content, m.created_at, m.channel_id, m.seq, COALESCE(rs.last_read_seq, 0)
+    FROM community_channel c
+    INNER JOIN community_message m ON m.channel_id = c.id
+    LEFT JOIN community_read_state rs ON rs.user_id = ? AND rs.channel_id = c.id
+    LEFT JOIN community_channel_member cm ON cm.channel_id = c.id AND cm.user_id = ? AND cm.relation = 'access'
+    LEFT JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
+    WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+      AND m.author_id <> ?
+      AND m.seq > COALESCE(rs.last_read_seq, 0)
+      AND m.created_at > COALESCE(cm.added_at, sm.joined_at, '')
+    ORDER BY m.channel_id ASC, m.seq ASC LIMIT ?
+  `
+  const oldAgentRes = analyzeQuery(db, oldAgentUnread, ['b1', 'b1', 'b1', '["c1"]', 'b1', 50])
+  assert.equal(oldAgentRes.error, undefined)
+  assert.equal(oldAgentRes.unscopedSearches.some(r => r.table === 'community_message' && r.index === 'idx_message_channel_seq' && r.unboundedColumn === 'seq'), true)
+
+  const fixedAgentUnread = `
+    SELECT m.id, m.author_id, m.content, m.created_at, m.channel_id, m.seq, COALESCE(rs.last_read_seq, 0)
+    FROM community_channel c
+    LEFT JOIN community_read_state rs ON rs.user_id = ? AND rs.channel_id = c.id
+    LEFT JOIN community_channel_member cm ON cm.channel_id = c.id AND cm.user_id = ? AND cm.relation = 'access'
+    LEFT JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
+    CROSS JOIN community_message m
+    WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+      AND m.author_id <> ?
+      AND (
+        (rs.id IS NOT NULL AND m.channel_id = c.id AND m.seq > COALESCE(rs.last_read_seq, 0) AND m.created_at > COALESCE(cm.added_at, sm.joined_at, ''))
+        OR
+        (rs.id IS NULL AND m.channel_id = c.id AND +m.seq > 0 AND m.created_at > COALESCE(cm.added_at, sm.joined_at, ''))
+      )
+    ORDER BY m.channel_id ASC, m.seq ASC LIMIT ?
+  `
+  const fixedAgentRes = analyzeQuery(db, fixedAgentUnread, ['b1', 'b1', 'b1', '["c1"]', 'b1', 50])
+  assert.equal(fixedAgentRes.error, undefined)
+  assert.deepEqual(fixedAgentRes.scans, [])
+  assert.deepEqual(fixedAgentRes.unscopedSearches, [])
+
+  // 2. origin/main listEligibleUnreadChannels (partition scan + 2 correlated idx_mention_user_read scans)
+  const oldAttention = `
+    SELECT c.id,
+      SUM(CASE WHEN EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id AND cm.read = 0) THEN 1 ELSE 0 END),
+      MAX(CASE WHEN EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id AND cm.read = 0) THEN m.seq ELSE NULL END)
+    FROM community_channel c
+    INNER JOIN community_message m ON m.channel_id = c.id
+    INNER JOIN community_server s ON s.id = c.server_id
+    INNER JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
+    LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+    WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+      AND c.archived = 0
+      AND m.author_id <> ?
+      AND ((rs.id IS NOT NULL AND m.seq > COALESCE(rs.last_read_seq, 0)) OR (rs.id IS NULL AND m.created_at > sm.joined_at))
+    GROUP BY c.id
+  `
+  const oldAttentionRes = analyzeQuery(db, oldAttention, ['u1', 'u1', 'u1', 'u1', '["c1"]', 'u1'])
+  assert.equal(oldAttentionRes.error, undefined)
+  assert.equal(oldAttentionRes.unscopedSearches.some(r => r.table === 'community_message' && r.unboundedColumn === 'seq'), true)
+  assert.equal(oldAttentionRes.unscopedSearches.filter(r => r.table === 'community_mention' && r.index === 'idx_mention_user_read').length, 2)
+
+  const fixedAttention = `
+    SELECT c.id,
+      SUM(CASE WHEN EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id AND +cm.read = 0) THEN 1 ELSE 0 END),
+      MAX(CASE WHEN EXISTS(SELECT 1 FROM community_mention cm WHERE cm.user_id = ? AND cm.message_id = m.id AND +cm.read = 0) THEN m.seq ELSE NULL END)
+    FROM community_channel c
+    INNER JOIN community_server s ON s.id = c.server_id
+    INNER JOIN community_server_member sm ON sm.server_id = c.server_id AND sm.user_id = ?
+    LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+    CROSS JOIN community_message m
+    WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+      AND c.archived = 0
+      AND m.author_id <> ?
+      AND (
+        (rs.id IS NOT NULL AND m.channel_id = c.id AND m.seq > COALESCE(rs.last_read_seq, 0))
+        OR
+        (rs.id IS NULL AND m.channel_id = c.id AND m.created_at > sm.joined_at)
+      )
+    GROUP BY c.id
+  `
+  const fixedAttentionRes = analyzeQuery(db, fixedAttention, ['u1', 'u1', 'u1', 'u1', '["c1"]', 'u1'])
+  assert.equal(fixedAttentionRes.error, undefined)
+  assert.deepEqual(fixedAttentionRes.scans, [])
+  assert.deepEqual(fixedAttentionRes.unscopedSearches, [])
+
+  // 3. origin/main listEligibleUnreadDms
+  const oldDmUnread = `
+    SELECT c.id, COUNT(*)
+    FROM community_channel c
+    INNER JOIN community_message m ON m.channel_id = c.id
+    INNER JOIN community_channel_member cm ON cm.channel_id = c.id AND cm.relation = 'access' AND cm.user_id <> ?
+    INNER JOIN user u ON u.id = cm.user_id
+    LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+    WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+      AND u.deletedAt IS NULL AND m.author_id <> ? AND m.seq > COALESCE(rs.last_read_seq, 0)
+    GROUP BY c.id, u.id
+  `
+  const oldDmRes = analyzeQuery(db, oldDmUnread, ['u1', 'u1', '["dm1"]', 'u1'])
+  assert.equal(oldDmRes.unscopedSearches.some(r => r.table === 'community_message' && r.unboundedColumn === 'seq'), true)
+
+  const fixedDmUnread = `
+    SELECT c.id, COUNT(*)
+    FROM community_channel c
+    INNER JOIN community_channel_member cm ON cm.channel_id = c.id AND cm.relation = 'access' AND cm.user_id <> ?
+    INNER JOIN user u ON u.id = cm.user_id
+    LEFT JOIN community_read_state rs ON rs.channel_id = c.id AND rs.user_id = ?
+    CROSS JOIN community_message m
+    WHERE c.id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
+      AND u.deletedAt IS NULL AND m.channel_id = c.id AND m.author_id <> ? AND m.seq > COALESCE(rs.last_read_seq, 0)
+    GROUP BY c.id, u.id
+  `
+  const fixedDmRes = analyzeQuery(db, fixedDmUnread, ['u1', 'u1', '["dm1"]', 'u1'])
+  assert.deepEqual(fixedDmRes.scans, [])
+  assert.deepEqual(fixedDmRes.unscopedSearches, [])
+})
+
+test('dropped cursor range bounds and full-partition GROUP BY MAX/MIN are flagged while bounded forms pass', t => {
+  const db = migratedDatabase(repoRoot)
+  t.after(() => db.close())
+
+  // Dropped cursor range bound on (channel_id, created_at)
+  const badCursor = `
+    SELECT id FROM community_message
+    WHERE channel_id = ? AND (created_at > ? OR (created_at = ? AND id > ?))
+    ORDER BY created_at ASC, id ASC LIMIT ?
+  `
+  const badCursorRes = analyzeQuery(db, badCursor, ['c1', '2026-12-01', '2026-12-01', 'm1', 51])
+  assert.equal(badCursorRes.unscopedSearches.some(r => r.index === 'idx_message_channel_created' && r.unboundedColumn === 'created_at'), true)
+
+  const goodCursor = `
+    SELECT id FROM community_message
+    WHERE channel_id = ? AND created_at >= ? AND (created_at > ? OR (created_at = ? AND id > ?))
+    ORDER BY created_at ASC, id ASC LIMIT ?
+  `
+  const goodCursorRes = analyzeQuery(db, goodCursor, ['c1', '2026-12-01', '2026-12-01', '2026-12-01', 'm1', 51])
+  assert.deepEqual(goodCursorRes.unscopedSearches, [])
+
+  // Full-partition GROUP BY MAX vs O(1) correlated scalar MAX & early-exit scalar MAX
+  const badGroupMax = `
+    SELECT channel_id, MAX(created_at) FROM community_message WHERE channel_id IN (?, ?) GROUP BY channel_id
+  `
+  assert.equal(analyzeQuery(db, badGroupMax, ['c1', 'c2']).unscopedSearches.some(r => r.unboundedColumn === 'created_at'), true)
+
+  const goodScalarMax = `
+    SELECT CAST(t.value AS TEXT) AS cid,
+      (SELECT MAX(m.created_at) FROM community_message m WHERE m.channel_id = CAST(t.value AS TEXT))
+    FROM json_each(?) AS t
+  `
+  assert.deepEqual(analyzeQuery(db, goodScalarMax, ['["c1","c2"]']).unscopedSearches, [])
+
+  const goodEarlyExitMax = `SELECT MAX(created_at) FROM community_message WHERE channel_id = ? AND id != ?`
+  assert.deepEqual(analyzeQuery(db, goodEarlyExitMax, ['c1', 'm1']).unscopedSearches, [])
+
+  // Correlated subquery using COALESCE(outer.col, 0) preserves outer seek correlation
+  const coalesceCorrelated = `
+    SELECT m.id FROM community_message m
+    LEFT JOIN community_read_state rs ON rs.user_id = ? AND rs.channel_id = ?
+    WHERE m.id = ? AND NOT EXISTS (
+      SELECT 1 FROM community_message om
+      WHERE om.channel_id = ? AND om.seq > COALESCE(rs.last_read_seq, 0)
+    )
+  `
+  assert.deepEqual(analyzeQuery(db, coalesceCorrelated, ['u1', 'c1', 'm1', 'c1']).unscopedSearches, [])
 })

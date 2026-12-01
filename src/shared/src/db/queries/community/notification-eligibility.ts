@@ -113,7 +113,7 @@ export function hasUnreadAttentionSql(userId: SqlValue, messageId: SqlValue) {
     select 1 from ${communityMention}
     where ${communityMention.userId} = ${userId}
       and ${communityMention.messageId} = ${messageId}
-      and ${communityMention.read} = 0
+      and +${communityMention.read} = 0
   )`;
 }
 

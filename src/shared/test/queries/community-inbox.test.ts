@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { createDb } from "../../src/db";
 import * as inboxQueries from "../../src/db/queries/community/inbox";
+import * as agentInbox from "../../src/db/queries/community/agent-inbox";
 import { getAccountAttentionProjection } from "../../src/db/queries/community/attention";
 import { loadUserNotificationSettingLookup } from "../../src/db/queries/community/notification-eligibility";
 import { createMigratedDb } from "../helpers/migrated-db";
@@ -280,6 +281,102 @@ describe("migrated SQLite hot indexes and preloaded notification settings", () =
       const attention = await getAccountAttentionProjection(db, "viewer", 2);
       expect(attention.truncated).toBe(true);
       expect(attention.items.filter((item) => item.kind === "forum_post")).toHaveLength(2);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("preserves read-cursor and null-read-state joined_at baselines with bounded plans across historical messages", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      sqlite.exec(`
+        INSERT INTO user (id, name, email, discriminator) VALUES
+          ('viewer', 'Viewer', 'viewer@history.test', '0001'),
+          ('alice', 'Alice', 'alice@history.test', '0002');
+        INSERT INTO community_server (id, name, discriminator, owner_id, created_at) VALUES
+          ('srv_h', 'History', '0001', 'alice', '2026-09-01T00:00:00Z');
+        INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES
+          ('sm_v', 'srv_h', 'viewer', 'member', '2026-09-10T00:00:00Z'),
+          ('sm_a', 'srv_h', 'alice', 'owner', '2026-09-01T00:00:00Z');
+        INSERT INTO community_channel (id, server_id, name, type, archived, created_at) VALUES
+          ('ch_with_rs', 'srv_h', 'active', 'text', 0, '2026-09-01T00:00:00Z'),
+          ('ch_no_rs', 'srv_h', 'fresh', 'text', 0, '2026-09-01T00:00:00Z'),
+          ('dm_with_rs', NULL, NULL, 'dm', 0, '2026-09-01T00:00:00Z');
+        INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES
+          ('cm_dm_v', 'dm_with_rs', 'viewer', 'access', 'added', '2026-09-01T00:00:00Z'),
+          ('cm_dm_a', 'dm_with_rs', 'alice', 'access', 'added', '2026-09-01T00:00:00Z');
+      `);
+      const insMsg = sqlite.prepare(
+        "INSERT INTO community_message (id, author_id, channel_id, seq, content, created_at) VALUES (?, 'alice', ?, ?, ?, ?)"
+      );
+      sqlite.transaction(() => {
+        for (let i = 1; i <= 50; i++) {
+          const ts = `2026-09-11T00:${String(i).padStart(2, "0")}:00Z`;
+          insMsg.run(`rs_m_${i}`, "ch_with_rs", i, `msg ${i}`, ts);
+          insMsg.run(`dm_m_${i}`, "dm_with_rs", i, `dm ${i}`, ts);
+        }
+        for (let i = 1; i <= 49; i++) {
+          const preJoinTs = `2026-09-05T00:${String(i).padStart(2, "0")}:00Z`;
+          insMsg.run(`nors_pre_${i}`, "ch_no_rs", i, `pre ${i}`, preJoinTs);
+        }
+        insMsg.run("nors_post_50", "ch_no_rs", 50, "post join", "2026-09-12T00:00:00Z");
+        // Legacy seq=0 post-join row must stay excluded from agent unread queries.
+        insMsg.run("nors_seq0", "ch_no_rs", 0, "legacy zero", "2026-09-12T01:00:00Z");
+      })();
+      sqlite.exec(`
+        INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq) VALUES
+          ('rs_1', 'viewer', 'ch_with_rs', '2026-09-11T00:49:00Z', 'rs_m_49', 49),
+          ('rs_2', 'viewer', 'dm_with_rs', '2026-09-11T00:49:00Z', 'dm_m_49', 49);
+        INSERT INTO community_mention (id, message_id, user_id, kind, read) VALUES
+          ('men_old', 'rs_m_10', 'viewer', 'mention', 0),
+          ('men_new', 'rs_m_50', 'viewer', 'mention', 0),
+          ('men_post', 'nors_post_50', 'viewer', 'reply', 0);
+      `);
+
+      const settings = await loadUserNotificationSettingLookup(db, "viewer");
+      const unreadChannels = await inboxQueries.listEligibleUnreadChannels(
+        db,
+        "viewer",
+        ["ch_with_rs", "ch_no_rs"],
+        { settings },
+      );
+      const byId = new Map(unreadChannels.map((row) => [row.channelId, row]));
+      expect(byId.get("ch_with_rs")).toMatchObject({
+        unreadCount: 1,
+        lastUnreadSeq: 50,
+        mentionCount: 1,
+        lastAttentionSeq: 50,
+      });
+      expect(byId.get("ch_no_rs")).toMatchObject({
+        unreadCount: 2, // nors_post_50 + nors_seq0 (human web channel baseline uses created_at > joined_at)
+        lastUnreadSeq: 50,
+        mentionCount: 1,
+        lastAttentionSeq: 50,
+      });
+
+      const unreadDms = await inboxQueries.listEligibleUnreadDms(db, "viewer", { settings });
+      expect(unreadDms).toHaveLength(1);
+      expect(unreadDms[0]).toMatchObject({ channelId: "dm_with_rs", unreadCount: 1, lastUnreadSeq: 50 });
+
+      const agentUnread = await agentInbox.listUnreadMessagesForAgent(db, "viewer", {
+        max: 50,
+        visibleChannelIds: ["ch_with_rs", "ch_no_rs", "dm_with_rs"],
+      });
+      expect(agentUnread.map((m) => m.id).sort()).toEqual(["dm_m_50", "nors_post_50", "rs_m_50"]);
+
+      const snapshot = await agentInbox.getInboxSnapshotForAgent(db, "viewer", {
+        accessVisibleChannelIds: ["ch_with_rs", "ch_no_rs", "dm_with_rs"],
+      });
+      expect(new Map(snapshot.map((s) => [s.channelId, s.pendingCount]))).toEqual(new Map([
+        ["ch_with_rs", 1],
+        ["ch_no_rs", 1],
+        ["dm_with_rs", 1],
+      ]));
+
+      const latest = await agentInbox.getLatestUnreadMessageForAgent(db, "viewer", {
+        accessVisibleChannelIds: ["ch_with_rs", "ch_no_rs", "dm_with_rs"],
+      });
+      expect(latest).toEqual({ messageId: "nors_post_50" });
     } finally {
       sqlite.close();
     }

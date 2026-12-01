@@ -1,4 +1,4 @@
-import { asc, eq, and, gt, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { asc, eq, and, gt, gte, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
   communityChannelMember,
@@ -139,6 +139,7 @@ export async function getReactionDetailsActorsPage(
     ];
     if (emojiCursor) {
       conditions.push(
+        gte(communityReaction.createdAt, emojiCursor.createdAt),
         or(
           gt(communityReaction.createdAt, emojiCursor.createdAt),
           and(

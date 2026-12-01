@@ -142,7 +142,6 @@ export async function listEligibleUnreadChannels(
         lastAttentionSeq: sql<number | null>`MAX(CASE WHEN ${hasUnreadAttentionSql(userId, communityMessage.id)} THEN ${communityMessage.seq} ELSE NULL END)`,
       })
       .from(communityChannel)
-      .innerJoin(communityMessage, eq(communityMessage.channelId, communityChannel.id))
       .innerJoin(communityServer, eq(communityServer.id, communityChannel.serverId))
       .innerJoin(
         communityServerMember,
@@ -158,6 +157,7 @@ export async function listEligibleUnreadChannels(
           eq(communityReadState.userId, userId)
         )
       )
+      .crossJoin(communityMessage)
       .where(
         and(
           inArray(communityChannel.id, jsonTextSet(db, ids)),
@@ -166,6 +166,7 @@ export async function listEligibleUnreadChannels(
           or(
             and(
               isNotNull(communityReadState.id),
+              eq(communityMessage.channelId, communityChannel.id),
               gt(
                 communityMessage.seq,
                 sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`
@@ -173,6 +174,7 @@ export async function listEligibleUnreadChannels(
             ),
             and(
               isNull(communityReadState.id),
+              eq(communityMessage.channelId, communityChannel.id),
               gt(communityMessage.createdAt, communityServerMember.joinedAt)
             )
           ),
@@ -530,7 +532,6 @@ export async function listEligibleUnreadDms(
         unreadCount: count(),
       })
       .from(communityChannel)
-      .innerJoin(communityMessage, eq(communityMessage.channelId, communityChannel.id))
       .innerJoin(
         communityChannelMember,
         and(
@@ -547,10 +548,12 @@ export async function listEligibleUnreadDms(
           eq(communityReadState.userId, userId)
         )
       )
+      .crossJoin(communityMessage)
       .where(
         and(
           inArray(communityChannel.id, jsonTextSet(db, ids)),
           isNull(user.deletedAt),
+          eq(communityMessage.channelId, communityChannel.id),
           ne(communityMessage.authorId, userId),
           gt(
             communityMessage.seq,

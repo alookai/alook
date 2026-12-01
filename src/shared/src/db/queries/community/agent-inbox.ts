@@ -1,6 +1,6 @@
 import { getAlookPageEmbeds } from "../../../community-page";
 
-import { eq, and, inArray, gt, lt, ne, asc, desc, sql } from "drizzle-orm";
+import { eq, and, or, inArray, isNotNull, isNull, gt, lt, ne, asc, desc, sql } from "drizzle-orm";
 import {
   communityMessage,
   communityChannel,
@@ -556,6 +556,29 @@ async function resolveAgentDeliverableChannelsByPolicy(
 
 const channelJoinBaselineGuard = sql`${communityMessage.createdAt} > COALESCE(${communityChannelMember.addedAt}, ${communityServerMember.joinedAt}, '')`;
 
+/**
+ * Bounded unread message predicate paired with `CROSS JOIN community_message`
+ * after `community_read_state`, `community_channel_member`, and
+ * `community_server_member`:
+ * - With a read cursor (`rs.id IS NOT NULL`), seeks `idx_message_channel_seq(channel_id=? AND seq>?)`.
+ * - Without a read cursor (`rs.id IS NULL`), seeks `idx_message_channel_created(channel_id=? AND created_at>?)`
+ *   using the join baseline (with `+seq > 0` keeping the created_at index choice while filtering seq=0).
+ */
+const agentUnreadMessageWindow = or(
+  and(
+    isNotNull(communityReadState.id),
+    eq(communityMessage.channelId, communityChannel.id),
+    sql`${communityMessage.seq} > COALESCE(${communityReadState.lastReadSeq}, 0)`,
+    channelJoinBaselineGuard,
+  ),
+  and(
+    isNull(communityReadState.id),
+    eq(communityMessage.channelId, communityChannel.id),
+    sql`+${communityMessage.seq} > 0`,
+    channelJoinBaselineGuard,
+  ),
+);
+
 export async function listUnreadMessagesForAgent(
   db: Database,
   botUserId: string,
@@ -575,7 +598,6 @@ export async function listUnreadMessagesForAgent(
         lastReadSeq: sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`,
       })
       .from(communityChannel)
-      .innerJoin(communityMessage, eq(communityMessage.channelId, communityChannel.id))
       .leftJoin(
         communityReadState,
         and(
@@ -598,12 +620,12 @@ export async function listUnreadMessagesForAgent(
           eq(communityServerMember.userId, botUserId)
         )
       )
+      .crossJoin(communityMessage)
       .where(
         and(
           inArray(communityChannel.id, jsonTextSet(db, ids)),
           ne(communityMessage.authorId, botUserId),
-          sql`${communityMessage.seq} > COALESCE(${communityReadState.lastReadSeq}, 0)`,
-          channelJoinBaselineGuard,
+          agentUnreadMessageWindow,
           ...(mentionsOnly ? [hasAttentionSql(botUserId, communityMessage.id)] : []),
         )
       )
@@ -721,7 +743,6 @@ export async function getInboxSnapshotForAgent(
         mentionCount: sql<number>`SUM(CASE WHEN ${hasDirectMentionSql(botUserId, communityMessage.id)} THEN 1 ELSE 0 END)`.as("mention_count"),
       })
       .from(communityChannel)
-      .innerJoin(communityMessage, eq(communityMessage.channelId, communityChannel.id))
       .leftJoin(
         communityReadState,
         and(
@@ -744,12 +765,12 @@ export async function getInboxSnapshotForAgent(
           eq(communityServerMember.userId, botUserId)
         )
       )
+      .crossJoin(communityMessage)
       .where(
         and(
           inArray(communityChannel.id, jsonTextSet(db, ids)),
           ne(communityMessage.authorId, botUserId),
-          sql`${communityMessage.seq} > COALESCE(${communityReadState.lastReadSeq}, 0)`,
-          channelJoinBaselineGuard,
+          agentUnreadMessageWindow,
           ...(mentionsOnly ? [hasAttentionSql(botUserId, communityMessage.id)] : []),
         )
       )
@@ -862,7 +883,6 @@ export async function getLatestUnreadMessageForAgent(
         createdAt: communityMessage.createdAt,
       })
       .from(communityChannel)
-      .innerJoin(communityMessage, eq(communityMessage.channelId, communityChannel.id))
       .leftJoin(
         communityReadState,
         and(
@@ -885,12 +905,12 @@ export async function getLatestUnreadMessageForAgent(
           eq(communityServerMember.userId, botUserId)
         )
       )
+      .crossJoin(communityMessage)
       .where(
         and(
           inArray(communityChannel.id, jsonTextSet(db, ids)),
           ne(communityMessage.authorId, botUserId),
-          sql`${communityMessage.seq} > COALESCE(${communityReadState.lastReadSeq}, 0)`,
-          channelJoinBaselineGuard,
+          agentUnreadMessageWindow,
           ...(mentionsOnly ? [hasAttentionSql(botUserId, communityMessage.id)] : []),
         )
       )
