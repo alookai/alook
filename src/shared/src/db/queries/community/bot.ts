@@ -404,6 +404,7 @@ export async function getBotBinding(
   botId: string
 ): Promise<{
   machineId: string;
+  machineTimeZone: string | null;
   runtime: string;
   modelName: string | null;
   reasoningEffort: ReasoningEffort | null;
@@ -413,6 +414,7 @@ export async function getBotBinding(
   const rows = await db
     .select({
       machineId: communityBotBinding.machineId,
+      machineTimeZone: communityMachine.timeZone,
       runtime: communityBotBinding.runtime,
       modelName: communityBotBinding.modelName,
       reasoningEffort: communityBotBinding.reasoningEffort,
@@ -420,12 +422,14 @@ export async function getBotBinding(
       isActive: communityBotBinding.isActive,
     })
     .from(communityBotBinding)
+    .leftJoin(communityMachine, eq(communityMachine.id, communityBotBinding.machineId))
     .where(eq(communityBotBinding.userId, botId))
     .limit(1);
   const r = rows[0];
   if (!r) return null;
   return {
     machineId: r.machineId,
+    machineTimeZone: r.machineTimeZone ?? null,
     runtime: r.runtime,
     modelName: r.modelName ?? null,
     reasoningEffort: r.reasoningEffort ?? null,

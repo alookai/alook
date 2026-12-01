@@ -81,13 +81,55 @@ describe("machine queries on migrated SQLite", () => {
     expect(revoked).toMatchObject({ status: "revoked" });
 
     const observedAt = "2026-09-07T06:00:00Z";
+    const dailyHistory = [{
+      day: "2026-09-07",
+      planName: "Max",
+      limits: [{
+        bucket: {
+          limitId: "weekly",
+          product: { kind: "reported" as const, id: "claude", displayName: "Claude" },
+          model: { kind: "not_applicable" as const },
+          window: { kind: "rolling" as const, durationSeconds: 604_800, displayName: "Weekly" },
+        },
+        usedPercent: 36,
+      }],
+      observedAt,
+    }];
     const quota = { agentBackendId: "codex-cli" as const, status: "error" as const, sourceEpoch: "e".repeat(22), errorCode: "unavailable", retryable: true, observedAt, updatedAt: observedAt };
     await db.insert(communityMachineBackendQuota).values([
-      { ...quota, machineId: "target" }, { ...quota, machineId: "foreign" },
+      { ...quota, machineId: "target" },
+      { ...quota, machineId: "foreign" },
+      {
+        machineId: "target",
+        agentBackendId: "claude" as const,
+        status: "available" as const,
+        sourceEpoch: "c".repeat(22),
+        planName: "Max",
+        freshForSeconds: 300,
+        limits: dailyHistory[0]!.limits,
+        dailyHistory,
+        observedAt,
+        updatedAt: observedAt,
+      },
+      {
+        machineId: "target",
+        agentBackendId: "antigravity" as unknown as "claude",
+        status: "available" as const,
+        sourceEpoch: "d".repeat(22),
+        planName: "Legacy",
+        freshForSeconds: 300,
+        limits: dailyHistory[0]!.limits,
+        dailyHistory,
+        observedAt,
+        updatedAt: observedAt,
+      },
     ]).run();
     const quotas = await q.listMachineBackendQuotasForUser(db, "owner");
     expect([...quotas.keys()]).toEqual(["target"]);
-    expect(quotas.get("target")).toMatchObject([{ observedAt, quota: { observation: { status: "error", code: "unavailable" } } }]);
+    expect(quotas.get("target")).toEqual(expect.arrayContaining([
+      expect.objectContaining({ observedAt, quota: expect.objectContaining({ agentBackendId: "codex-cli", observation: expect.objectContaining({ status: "error", code: "unavailable" }) }) }),
+      expect.objectContaining({ observedAt, dailyHistory, quota: expect.objectContaining({ agentBackendId: "claude", observation: expect.objectContaining({ status: "available", planName: "Max" }) }) }),
+    ]));
 
     await db.insert(communityBotBinding).values({ userId: "bot", machineId: "target", runtime: "codex-cli" }).run();
     await expect(q.isBotOnline(db, "bot")).resolves.toBe(true);

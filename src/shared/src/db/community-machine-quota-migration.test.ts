@@ -54,3 +54,54 @@ describe("machine backend plan migration", () => {
     }
   });
 });
+
+describe("machine backend daily_history migration (0133)", () => {
+  const allBefore0133 = readdirSync(migrationDirectory)
+    .filter((file) => file.endsWith(".sql") && file < "0133_")
+    .sort()
+    .map((file) => readFileSync(resolve(migrationDirectory, file), "utf8"));
+  const migration0133 = readFileSync(
+    resolve(migrationDirectory, "0133_community_machine_backend_quota_daily_history.sql"),
+    "utf8",
+  );
+  let db: Sqlite.Database;
+
+  beforeEach(() => {
+    db = new Sqlite(":memory:");
+    db.pragma("foreign_keys = ON");
+    for (const sqlText of allBefore0133) db.transaction(() => db.exec(sqlText))();
+    db.exec("INSERT INTO user (id, email, name) VALUES ('owner', 'owner@example.com', 'Owner'); INSERT INTO community_machine (id, user_id, created_at, updated_at) VALUES ('machine', 'owner', '2026-11-16', '2026-11-16');");
+    db.prepare(
+      "INSERT INTO community_machine_backend_quota (machine_id, agent_backend_id, source_epoch, status, plan_name, fresh_for_seconds, limits, observed_at, updated_at) VALUES ('machine', 'claude', ?, 'available', 'Max', 300, '[]', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+    ).run("A".repeat(22));
+    db.transaction(() => db.exec(migration0133))();
+  });
+  afterEach(() => db.close());
+
+  it("preserves existing rows with NULL daily_history and enforces 1..30 JSON array bounds", () => {
+    expect(db.prepare("SELECT daily_history FROM community_machine_backend_quota WHERE machine_id = 'machine'").get())
+      .toEqual({ daily_history: null });
+
+    const update = db.prepare("UPDATE community_machine_backend_quota SET daily_history = ? WHERE machine_id = 'machine'");
+    const thirtyDays = JSON.stringify(
+      Array.from({ length: 30 }, (_, idx) => ({
+        day: `2026-11-${String(idx + 1).padStart(2, "0")}`,
+        limits: [],
+        observedAt: "2026-11-30T12:00:00.000Z",
+      })),
+    );
+    expect(() => update.run(thirtyDays)).not.toThrow();
+    expect(() => update.run(null)).not.toThrow();
+
+    const thirtyOneDays = JSON.stringify(
+      Array.from({ length: 31 }, (_, idx) => ({
+        day: `2026-11-${String((idx % 30) + 1).padStart(2, "0")}`,
+        limits: [],
+        observedAt: "2026-11-30T12:00:00.000Z",
+      })),
+    );
+    for (const invalid of ["[]", "{}", "not-json", thirtyOneDays]) {
+      expect(() => update.run(invalid)).toThrow();
+    }
+  });
+});

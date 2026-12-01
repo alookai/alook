@@ -150,10 +150,18 @@ export async function handleReadyFrame(
       ready.runtimeReport.some((runtime) => runtime.id === snapshot.agentBackendId)
     )
     if (acceptedQuotas.length > 0) {
-      const nowIso = new Date().toISOString()
+      const now = new Date()
+      const nowIso = now.toISOString()
+      const quotaTimeZone = timeZone ?? machine.timeZone
+      let quotaDay = nowIso.slice(0, 10)
+      if (quotaTimeZone) {
+        try {
+          quotaDay = dayKeyInTimeZone(now, quotaTimeZone)
+        } catch { }
+      }
       try {
         await context.env.DB.batch(
-          acceptedQuotas.map((snapshot) => prepareQuotaReplace(context.env.DB, identity, snapshot, nowIso))
+          acceptedQuotas.map((snapshot) => prepareQuotaReplace(context.env.DB, identity, snapshot, nowIso, quotaDay))
         )
       } catch (err) {
         // Quota is an optional sibling of the existing ready lifecycle. A

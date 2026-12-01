@@ -74,11 +74,6 @@
       "count": 1
     }
   },
-  "src/components/community/bots/bot-quota-summary.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 4
-    }
-  },
   "src/components/community/channels/channel-header.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 2

@@ -221,13 +221,14 @@ describe("getBotBinding", () => {
     const chain: any = {}
     chain.select = vi.fn(() => chain)
     chain.from = vi.fn(() => chain)
+    chain.leftJoin = vi.fn(() => chain)
     chain.where = vi.fn(() => chain)
     chain.limit = vi.fn(() => Promise.resolve(rows))
     return chain
   }
 
   it("returns the full runtime binding when it exists", async () => {
-    const chain = makeSelectChain([{ machineId: "machine_1", runtime: "codex", modelName: null, isActive: true }])
+    const chain = makeSelectChain([{ machineId: "machine_1", runtime: "codex", modelName: null, isActive: true, machineTimeZone: "Asia/Shanghai" }])
     const result = await q.getBotBinding(chain, "bot_1")
     expect(result).toEqual({
       machineId: "machine_1",
@@ -236,6 +237,7 @@ describe("getBotBinding", () => {
       reasoningEffort: null,
       runtimeConfigRevision: 0,
       isActive: true,
+      machineTimeZone: "Asia/Shanghai",
     })
   })
 
@@ -249,6 +251,7 @@ describe("getBotBinding", () => {
       reasoningEffort: null,
       runtimeConfigRevision: 0,
       isActive: false,
+      machineTimeZone: null,
     })
   })
 

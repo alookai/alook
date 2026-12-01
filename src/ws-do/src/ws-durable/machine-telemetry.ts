@@ -226,7 +226,15 @@ export async function handleActivityFrame(
           utcDayKeyDaysAgo(now, TOKEN_USAGE_RETENTION_DAYS - 1),
         ))
       }
-      if (quota) statements.push(prepareQuotaReplace(context.env.DB, identity, quota, nowIso))
+      if (quota) {
+        let quotaDay = validUsageCalendar?.day ?? nowIso.slice(0, 10)
+        if (!validUsageCalendar && binding.machineTimeZone) {
+          try {
+            quotaDay = dayKeyInTimeZone(now, binding.machineTimeZone)
+          } catch { }
+        }
+        statements.push(prepareQuotaReplace(context.env.DB, identity, quota, nowIso, quotaDay))
+      }
       const results = await context.env.DB.batch(statements)
       if (
         profileStatementIndex >= 0

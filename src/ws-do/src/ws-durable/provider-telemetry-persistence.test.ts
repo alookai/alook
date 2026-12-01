@@ -92,6 +92,10 @@ describe("provider telemetry persistence SQL", () => {
         plan_name TEXT,
         fresh_for_seconds INTEGER,
         limits TEXT,
+        daily_history TEXT CHECK (
+          daily_history IS NULL
+          OR (json_valid(daily_history) AND json_type(daily_history) = 'array' AND json_array_length(daily_history) BETWEEN 1 AND 30)
+        ),
         error_code TEXT,
         retryable INTEGER,
         observed_at TEXT NOT NULL,
@@ -247,8 +251,58 @@ describe("provider telemetry persistence SQL", () => {
 
     run(prepareQuotaReplace(db, { machineId: "machine_1", userId: "owner_1" }, newSourceError, "2026-08-28T10:02:00.000Z"));
     expect(sqlite.prepare(`
-      SELECT source_epoch, status, plan_name, error_code
+      SELECT source_epoch, status, plan_name, error_code, daily_history
       FROM community_machine_backend_quota
-    `).get()).toEqual({ source_epoch: "B".repeat(22), status: "error", plan_name: null, error_code: "unauthorized" });
+    `).get()).toEqual({
+      source_epoch: "B".repeat(22),
+      status: "error",
+      plan_name: null,
+      error_code: "unauthorized",
+      daily_history: JSON.stringify([{
+        day: "2026-08-28",
+        planName: "Plus",
+        limits: available.observation.status === "available" ? available.observation.limits : [],
+        observedAt: "2026-08-28T10:00:00.000Z",
+      }]),
+    });
+  });
+
+  it("maintains a bounded 30-day ascending daily_history with latest-per-day overwrite and null on initial error", () => {
+    const makeAvailable = (usedPercent: number) => quota("A".repeat(22), {
+      status: "available",
+      planName: "Max",
+      freshForSeconds: 300,
+      limits: [{
+        bucket: {
+          limitId: "weekly",
+          product: { kind: "reported", id: "claude", displayName: "Claude" },
+          model: { kind: "not_applicable" },
+          window: { kind: "rolling", durationSeconds: 604_800, displayName: "Weekly" },
+        },
+        usedPercent,
+      }],
+    });
+    const firstError = quota("A".repeat(22), { status: "error", code: "unavailable", retryable: false });
+
+    run(prepareQuotaReplace(db, { machineId: "machine_1", userId: "owner_1" }, firstError, "2026-10-31T08:00:00.000Z", "2026-10-31"));
+    expect(sqlite.prepare("SELECT daily_history FROM community_machine_backend_quota").get()).toEqual({ daily_history: null });
+
+    run(prepareQuotaReplace(db, { machineId: "machine_1", userId: "owner_1" }, makeAvailable(10), "2026-11-01T09:00:00.000Z", "2026-11-01"));
+    run(prepareQuotaReplace(db, { machineId: "machine_1", userId: "owner_1" }, makeAvailable(22), "2026-11-01T18:00:00.000Z", "2026-11-01"));
+    for (let dayNum = 2; dayNum <= 30; dayNum++) {
+      const day = `2026-11-${String(dayNum).padStart(2, "0")}`;
+      run(prepareQuotaReplace(db, { machineId: "machine_1", userId: "owner_1" }, makeAvailable(dayNum), `${day}T12:00:00.000Z`, day));
+    }
+    run(prepareQuotaReplace(db, { machineId: "machine_1", userId: "owner_1" }, makeAvailable(45), "2026-12-01T15:00:00.000Z", "2026-12-01"));
+
+    const row = sqlite.prepare("SELECT daily_history FROM community_machine_backend_quota").get() as { daily_history: string };
+    const history = JSON.parse(row.daily_history) as Array<{ day: string; observedAt: string; limits: Array<{ usedPercent: number }> }>;
+    expect(history).toHaveLength(30);
+    expect(history[0]?.day).toBe("2026-11-02");
+    expect(history[history.length - 1]).toMatchObject({
+      day: "2026-12-01",
+      observedAt: "2026-12-01T15:00:00.000Z",
+    });
+    expect(history[history.length - 1]?.limits[0]?.usedPercent).toBe(45);
   });
 });

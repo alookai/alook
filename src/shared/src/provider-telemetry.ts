@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export const DAILY_TOKEN_USAGE_WINDOW_DAYS = 30;
+export const DAILY_QUOTA_HISTORY_WINDOW_DAYS = DAILY_TOKEN_USAGE_WINDOW_DAYS;
 export const DAILY_TOKEN_USAGE_MAX_BREAKDOWNS = 32;
 export const PROVIDER_QUOTA_BACKENDS = ["claude", "codex", "codex-app", "codex-cli", "grok", "cursor", "cursor-sdk", "copilot", "qoder", "agy"] as const;
 export const ProviderQuotaBackendSchema = z.enum(PROVIDER_QUOTA_BACKENDS);
@@ -176,4 +177,17 @@ export type ProviderQuotaSnapshot = z.infer<typeof ProviderQuotaSnapshotSchema>;
 export const ProviderQuotaSnapshotListSchema = z.array(ProviderQuotaSnapshotSchema).refine(
   (snapshots) => new Set(snapshots.map((snapshot) => snapshot.agentBackendId)).size === snapshots.length,
   { error: "duplicate provider quota backend" },
+);
+
+const DailyQuotaHistoryEntrySchema = z.object({
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  planName: boundedText.optional(),
+  limits: z.array(QuotaLimitSchema).max(8),
+  observedAt: z.iso.datetime(),
+}).strict();
+export type DailyQuotaHistoryEntry = z.infer<typeof DailyQuotaHistoryEntrySchema>;
+
+export const DailyQuotaHistorySchema = z.array(DailyQuotaHistoryEntrySchema).max(DAILY_QUOTA_HISTORY_WINDOW_DAYS).refine(
+  (entries) => new Set(entries.map((entry) => entry.day)).size === entries.length,
+  { error: "duplicate daily quota history day" },
 );
