@@ -10,7 +10,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DailyTokenUsageStore } from "./dailyTokenUsage.js";
+import { MAX_DAILY_ACTIVE_MS } from "@alook/shared";
+import { DailyTokenUsageStore, splitIntervalByLocalDay } from "./dailyTokenUsage.js";
 
 const roots: string[] = [];
 const delta = (input: number, output: number, cache: number) => ({
@@ -474,5 +475,97 @@ describe("DailyTokenUsageStore backend and model breakdowns", () => {
         metrics: { input: 160, output: 65, cache: 780 },
       }],
     }]);
+  });
+});
+
+describe("DailyTokenUsageStore active runtime tracking", () => {
+  it("records activeMs before tokens without null-poisoning later token samples", async () => {
+    const root = mkdtempSync(join(tmpdir(), "alook-usage-active-first-"));
+    roots.push(root);
+    const now = new Date("2026-11-30T12:00:00Z");
+    const store = new DailyTokenUsageStore(root, () => now, "UTC");
+
+    await store.recordActiveDuration(
+      "bot-1",
+      Date.parse("2026-11-30T11:58:00Z"),
+      Date.parse("2026-11-30T12:00:00Z"),
+      { backendId: "codex-cli", model: "gpt-5.4" },
+    );
+    expect(await store.snapshots("bot-1")).toEqual([{
+      botId: "bot-1",
+      day: "2026-11-30",
+      metrics: { input: null, output: null, cache: null, activeMs: 120_000 },
+      breakdowns: [{
+        backendId: "codex-cli",
+        model: "gpt-5.4",
+        metrics: { input: null, output: null, cache: null, activeMs: 120_000 },
+      }],
+    }]);
+
+    await store.record(
+      "bot-1",
+      { input: 500, output: 120, cache: 300, cacheRead: 250, cacheWrite: 50 },
+      undefined,
+      { backendId: "codex-cli", model: "gpt-5.4" },
+    );
+    await store.recordActiveDuration(
+      "bot-1",
+      Date.parse("2026-11-30T12:05:00Z"),
+      Date.parse("2026-11-30T12:06:00Z"),
+      { backendId: "codex-cli", model: "gpt-5.4" },
+    );
+
+    const restarted = new DailyTokenUsageStore(root, () => now, "UTC");
+    expect(await restarted.snapshots("bot-1")).toEqual([{
+      botId: "bot-1",
+      day: "2026-11-30",
+      metrics: { input: 500, output: 120, cache: 300, activeMs: 180_000 },
+      breakdowns: [{
+        backendId: "codex-cli",
+        model: "gpt-5.4",
+        metrics: { input: 500, output: 120, cache: 300, cacheRead: 250, cacheWrite: 50, activeMs: 180_000 },
+      }],
+    }]);
+  });
+
+  it("splits active intervals across local midnight in non-UTC timezones and clamps daily max", async () => {
+    const root = mkdtempSync(join(tmpdir(), "alook-usage-active-midnight-"));
+    roots.push(root);
+    const now = new Date("2026-08-30T01:00:00Z");
+    const store = new DailyTokenUsageStore(root, () => now, "Asia/Shanghai");
+
+    // 2026-08-29 23:55:00 -> 2026-08-30 00:10:00 in Asia/Shanghai (UTC+8)
+    const startMs = Date.parse("2026-08-29T15:55:00.000Z");
+    const endMs = Date.parse("2026-08-29T16:10:00.000Z");
+    expect(splitIntervalByLocalDay(startMs, endMs, "Asia/Shanghai")).toEqual([
+      { day: "2026-08-29", durationMs: 5 * 60_000 },
+      { day: "2026-08-30", durationMs: 10 * 60_000 },
+    ]);
+
+    await store.recordActiveDuration("bot-1", startMs, endMs, { backendId: "cursor", model: null });
+    expect(await store.snapshots("bot-1")).toEqual([
+      {
+        botId: "bot-1",
+        day: "2026-08-29",
+        metrics: { input: null, output: null, cache: null, activeMs: 300_000 },
+        breakdowns: [{ backendId: "cursor", model: null, metrics: { input: null, output: null, cache: null, activeMs: 300_000 } }],
+      },
+      {
+        botId: "bot-1",
+        day: "2026-08-30",
+        metrics: { input: null, output: null, cache: null, activeMs: 600_000 },
+        breakdowns: [{ backendId: "cursor", model: null, metrics: { input: null, output: null, cache: null, activeMs: 600_000 } }],
+      },
+    ]);
+
+    // Clamps cumulative activeMs to MAX_DAILY_ACTIVE_MS
+    await store.recordActiveDuration(
+      "bot-1",
+      Date.parse("2026-08-30T00:00:00.000Z"),
+      Date.parse("2026-08-30T00:00:00.000Z") + MAX_DAILY_ACTIVE_MS,
+      { backendId: "cursor", model: null },
+    );
+    const todaySnap = (await store.snapshots("bot-1")).find((s) => s.day === "2026-08-30");
+    expect(todaySnap?.metrics.activeMs).toBeLessThanOrEqual(MAX_DAILY_ACTIVE_MS);
   });
 });

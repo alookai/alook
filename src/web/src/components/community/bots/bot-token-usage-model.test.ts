@@ -3,6 +3,7 @@ import type { BotTokenUsage, BotUsageDay } from "@/hooks/community/use-bots"
 import {
   breakdownModelKey,
   computeCacheSharePct,
+  formatActiveDuration,
   formatCompactTokens,
   formatEstimatedCostSummary,
   formatMetricValue,
@@ -51,6 +52,8 @@ describe("bot-token-usage-model", () => {
       input: 0,
       output: 0,
       cache: 0,
+      activeMs: 0,
+      activeMsKnown: false,
     })
 
     expect(usageDayPresentation(day("2026-08-30", { input: 12, output: 3, cache: null }))).toEqual({
@@ -59,14 +62,18 @@ describe("bot-token-usage-model", () => {
       input: 12,
       output: 3,
       cache: 0,
+      activeMs: 0,
+      activeMsKnown: false,
     })
 
-    expect(usageDayPresentation(day("2026-08-30", { input: null, output: null, cache: null }))).toEqual({
+    expect(usageDayPresentation(day("2026-08-30", { input: null, output: null, cache: null, activeMs: 90_000 }))).toEqual({
       knownTotal: 0,
       unavailable: true,
       input: 0,
       output: 0,
       cache: 0,
+      activeMs: 90_000,
+      activeMsKnown: true,
     })
   })
 
@@ -230,5 +237,62 @@ describe("bot-token-usage-model", () => {
     expect(formatEstimatedCostSummary(sonnet.estimatedCost)).toBe("~$11.55")
     expect(sonnet.pricing).not.toBeNull()
     expect(formatModelRateLine(sonnet.pricing!)).toBe("$3 in · $15 out · $0.3 read · $3.75 write / 1M")
+  })
+
+  it("formats active durations cleanly across scales and includes token-unsupported bots with activeMs", () => {
+    expect(formatActiveDuration(0)).toBe("0m")
+    expect(formatActiveDuration(400)).toBe("1s")
+    expect(formatActiveDuration(42_000)).toBe("42s")
+    expect(formatActiveDuration(18 * 60_000)).toBe("18m")
+    expect(formatActiveDuration(2 * 3_600_000 + 15 * 60_000)).toBe("2h 15m")
+    expect(formatActiveDuration(3 * 3_600_000)).toBe("3h")
+    expect(formatActiveDuration(142 * 3_600_000)).toBe("142h")
+
+    const cursorDays = makeThirtyDays({
+      29: { input: null, output: null, cache: null, activeMs: 30 * 60_000 },
+      30: { input: null, output: null, cache: null, activeMs: 45 * 60_000 },
+    })
+    cursorDays[29] = {
+      ...cursorDays[29]!,
+      breakdowns: [
+        { backendId: "cursor", model: null, metrics: { input: null, output: null, cache: null, activeMs: 45 * 60_000 } },
+      ],
+    }
+    const cursorBot = {
+      id: "b_cursor",
+      name: "CursorBot",
+      image: null,
+      usage: { capability: "unsupported" as const, days: cursorDays },
+    }
+    const claudeDays = makeThirtyDays({
+      30: { input: 100_000, output: 20_000, cache: 80_000, activeMs: 15 * 60_000 },
+    })
+    claudeDays[29] = {
+      ...claudeDays[29]!,
+      breakdowns: [
+        { backendId: "claude", model: "claude-opus-4-6", metrics: { input: 100_000, output: 20_000, cache: 80_000, activeMs: 15 * 60_000 } },
+      ],
+    }
+    const claudeBot = {
+      id: "b_claude",
+      name: "ClaudeBot",
+      image: null,
+      usage: { capability: "supported" as const, days: claudeDays },
+    }
+
+    const collection = rollupCollectionUsage([claudeBot, cursorBot], 7)
+    expect(collection.supportedBotCount).toBe(2)
+    expect(collection.hasActiveTimeData).toBe(true)
+    expect(collection.totalActiveMs).toBe(90 * 60_000)
+    expect(collection.todayActiveMs).toBe(60 * 60_000)
+    expect(collection.busiestActiveDay?.day).toBe("2026-08-30")
+
+    const breakdown = rollupBreakdownsUsage([claudeBot, cursorBot], 7)
+    expect(breakdown.attributedActiveMs).toBe(60 * 60_000)
+    expect(breakdown.unattributedActiveMs).toBe(30 * 60_000)
+    expect(breakdown.byAgent.map((a) => [a.backendId, a.activeMs, a.hasActiveTimeData])).toEqual([
+      ["claude", 15 * 60_000, true],
+      ["cursor", 45 * 60_000, true],
+    ])
   })
 })

@@ -955,7 +955,11 @@ describe("createDaemon", () => {
         frame.type === "agent_activity"
         && frame.agentId === "bot_1"
         && frame.state === "idle"
-        && frame.dailyUsage === undefined
+        && (frame.dailyUsage === undefined || (
+          frame.dailyUsage[0]?.metrics.input === null
+          && frame.dailyUsage[0]?.metrics.output === null
+          && frame.dailyUsage[0]?.metrics.cache === null
+        ))
         && frame.quota === undefined
       )).toBe(true));
 
@@ -1005,7 +1009,7 @@ describe("createDaemon", () => {
 
       if (backendId === "agy") {
         await sessions[0]!.fire("agent_event", { type: "token_usage_status", source: "native", status: "unavailable" });
-        await vi.waitFor(() => expect(frames().filter((frame) => frame.type === "agent_activity" && frame.state === "idle").at(-1)?.dailyUsage?.at(-1)?.metrics).toEqual({ input: null, output: null, cache: null }));
+        await vi.waitFor(() => expect(frames().filter((frame) => frame.type === "agent_activity" && frame.state === "idle").at(-1)?.dailyUsage?.at(-1)?.metrics).toMatchObject({ input: null, output: null, cache: null }));
         const stored = () => JSON.parse(readFileSync(join(workingDirectoryBase, ".telemetry", "daily-token-usage.json"), "utf8"));
         expect(stored().bots.bot_1[0].metrics.input).toBe(20);
         const switched = vi.spyOn(AgentProcessManager.prototype, "agentBackendId").mockReturnValue("codex");

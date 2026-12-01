@@ -2291,11 +2291,13 @@
       "source": "src/web/src/components/community/bots/bot-token-usage-chart.tsx",
       "application": "Web",
       "candidates": [
+        "ActiveTimeFooterBar",
         "AgentUsageDetailDialog",
         "BotTokenUsagePanel",
         "BotTokenUsageSkeleton",
         "BotUsageDetailDialog",
         "DayTooltipBody",
+        "DetailMetricTabs",
         "DialogRowMetric",
         "EstimatedCostPill",
         "InteractiveUsageChart",

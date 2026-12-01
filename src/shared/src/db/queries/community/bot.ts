@@ -212,6 +212,7 @@ export async function getBotDailyTokenUsageForOwner(
       inputTokens: communityBotDailyTokenUsage.inputTokens,
       outputTokens: communityBotDailyTokenUsage.outputTokens,
       cacheTokens: communityBotDailyTokenUsage.cacheTokens,
+      activeMs: communityBotDailyTokenUsage.activeMs,
       breakdowns: communityBotDailyTokenUsage.breakdowns,
     })
     .from(communityBotDailyTokenUsage)
@@ -233,6 +234,7 @@ export async function getBotDailyTokenUsageForOwner(
         input: row.inputTokens,
         output: row.outputTokens,
         cache: row.cacheTokens,
+        ...(row.activeMs !== null ? { activeMs: row.activeMs } : {}),
       },
       ...(breakdowns ? { breakdowns } : {}),
     });
