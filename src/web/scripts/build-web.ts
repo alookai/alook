@@ -13,6 +13,11 @@ if (result.error) throw result.error
 if (result.status !== 0) process.exitCode = result.status ?? 1
 else {
   Object.assign(process.env, { NODE_ENV: "production" })
-  void import("./stage-service-worker").then(({ stageServiceWorker }) => stageServiceWorker(webRoot))
+  void import("./stage-service-worker")
+    .then(async ({ stageServiceWorker }) => {
+      await stageServiceWorker(webRoot)
+      const { verifyLandingBudget } = await import("./verify-landing-budget")
+      verifyLandingBudget(webRoot)
+    })
     .catch(error => { console.error(error); process.exitCode = 1 })
 }

@@ -5,6 +5,7 @@ import { ArrowUpRight } from "lucide-react";
 import { HandAccent } from "@/components/brand/hand-accent"
 import { PaperSticker } from "@/components/brand/paper-sticker"
 import { MessageAuthorLine } from "@/components/community/messages/message-author-line"
+import { useNearViewport } from "@/hooks/use-near-viewport"
 import { cn } from "@/lib/utils"
 import { LANDING_TESTIMONIALS, rankTestimonials, type LandingTestimonial } from "./landing-testimonials-data"
 import styles from "./landing-testimonials.module.css"
@@ -33,10 +34,10 @@ function stickerPlacement(name: string) {
   }
 }
 
-export function TestimonialSticker({ post }: { post: LandingTestimonial }) {
+export function TestimonialSticker({ post, loadAvatar = true }: { post: LandingTestimonial; loadAvatar?: boolean }) {
   const sticker = stickerPlacement(post.name)
   const [imageFailed, setImageFailed] = useState(false)
-  const showImage = Boolean(post.avatar) && !imageFailed
+  const showImage = loadAvatar && Boolean(post.avatar) && !imageFailed
   return (
     <a href={post.url} target="_blank" rel="noopener noreferrer" className={styles.message}>
       <PaperSticker tilt={sticker.tilt} tint={sticker.tint} className={styles.sticker}>
@@ -87,13 +88,14 @@ export function TestimonialSticker({ post }: { post: LandingTestimonial }) {
 }
 
 export function LandingTestimonials() {
+  const [sectionRef, avatarsReady] = useNearViewport<HTMLElement>("300px 0px")
   const posts = rankTestimonials(LANDING_TESTIMONIALS)
   if (posts.length === 0) return null
   const midpoint = Math.ceil(posts.length / 2)
   const lanes = [posts.slice(0, midpoint), posts.slice(midpoint)].filter((lane) => lane.length > 0)
 
   return (
-    <section id="testimonials" tabIndex={-1} aria-labelledby="testimonials-heading" className={styles.section}>
+    <section ref={sectionRef} id="testimonials" tabIndex={-1} aria-labelledby="testimonials-heading" className={styles.section}>
       <div className={styles.container} data-landing-scroll-anchor>
         <div className={styles.intro}>
           <h2 id="testimonials-heading">What people say about <HandAccent>Alook</HandAccent></h2>
@@ -115,7 +117,7 @@ export function LandingTestimonials() {
                     inert={copy ? true : undefined}
                     style={{ "--sticker-jitter": `${sticker.jitter}px` } as CSSProperties}
                   >
-                    <TestimonialSticker post={post} />
+                    <TestimonialSticker post={post} loadAvatar={avatarsReady} />
                   </li>
                 )
               }))}
