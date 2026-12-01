@@ -21,11 +21,11 @@ export interface ThemePackDefinition {
   readonly paletteTokens: readonly ThemePaletteToken[]
 }
 
-export type ThemePackId = "technostalgia"
+export type ThemePackId = "technostalgia" | "vercel"
 
 export const DEFAULT_THEME_PACK_ID: ThemePackId = "technostalgia"
 
-const TECHNOSTALGIA_PALETTE_TOKENS: readonly ThemePaletteToken[] = [
+const SEMANTIC_PALETTE_TOKENS: readonly ThemePaletteToken[] = [
   { label: "Canvas", variable: "--background" },
   { label: "Surface", variable: "--card" },
   { label: "Recessed", variable: "--muted" },
@@ -49,7 +49,19 @@ export const THEME_PACKS: readonly ThemePackDefinition[] = [
       light: "#faf6ee",
       dark: "#000000",
     },
-    paletteTokens: TECHNOSTALGIA_PALETTE_TOKENS,
+    paletteTokens: SEMANTIC_PALETTE_TOKENS,
+  },
+  {
+    id: "vercel",
+    label: "Vercel",
+    description: "Stark monochrome Geist dark surfaces, crisp 1px hairlines, and high-contrast ink.",
+    supportedModes: ["dark"],
+    defaultMode: "dark",
+    startupBackground: {
+      light: "#000000",
+      dark: "#000000",
+    },
+    paletteTokens: SEMANTIC_PALETTE_TOKENS,
   },
 ] as const
 

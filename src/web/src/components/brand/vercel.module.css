@@ -1,0 +1,419 @@
+/*
+ * Vercel dark theme pack (Geist-inspired architectural monochrome).
+ * Consumes Alook's unified semantic tokens and public data-slot / data-alook contracts
+ * with zero [data-testid], zero [class~=], and zero !important overrides.
+ */
+
+.theme {
+  --vc-canvas: #000000;
+  --vc-surface-1: #0a0a0a;
+  --vc-surface-2: #111111;
+  --vc-surface-3: #171717;
+  --vc-surface-hover: #1a1a1a;
+  --vc-surface-selected: #1f1f1f;
+  --vc-ink: #ededed;
+  --vc-ink-muted: #a1a1a1;
+  --vc-ink-faint: #666666;
+  --vc-border: rgb(255 255 255 / 12%);
+  --vc-border-strong: rgb(255 255 255 / 22%);
+  --vc-blue: #3291ff;
+  --vc-blue-tint: rgb(50 145 255 / 14%);
+  --vc-red: #ff4d4f;
+  --vc-amber: #f5a623;
+  --vc-green: #00c781;
+
+  --background: var(--vc-canvas);
+  --foreground: var(--vc-ink);
+  --card: var(--vc-surface-1);
+  --card-foreground: var(--vc-ink);
+  --popover: var(--vc-surface-1);
+  --popover-foreground: var(--vc-ink);
+  --primary: var(--vc-ink);
+  --primary-foreground: var(--vc-surface-1);
+  --secondary: var(--vc-surface-3);
+  --secondary-foreground: var(--vc-ink);
+  --muted: var(--vc-surface-2);
+  --muted-foreground: var(--vc-ink-muted);
+  --accent: var(--vc-surface-hover);
+  --accent-foreground: var(--vc-ink);
+  --destructive: var(--vc-red);
+  --warning: var(--vc-amber);
+  --approval-pass: var(--vc-green);
+  --border: var(--vc-border);
+  --input: var(--vc-border);
+  --ring: var(--vc-blue);
+  --link: var(--vc-blue);
+  --status-online: var(--vc-green);
+  --status-offline: var(--vc-ink-faint);
+  --inbox-unread: var(--vc-ink);
+  --inbox-unread-foreground: var(--vc-surface-1);
+  --composer-send-active: var(--vc-ink);
+  --composer-send-active-foreground: var(--vc-surface-1);
+  --running-bots-primary: var(--vc-ink);
+  --running-bots-accent: var(--vc-blue);
+
+  --sidebar: var(--vc-surface-1);
+  --sidebar-foreground: var(--vc-ink);
+  --sidebar-primary: var(--vc-ink);
+  --sidebar-primary-foreground: var(--vc-surface-1);
+  --sidebar-accent: var(--vc-surface-selected);
+  --sidebar-accent-foreground: var(--vc-ink);
+  --sidebar-border: var(--vc-border);
+  --sidebar-ring: var(--vc-blue);
+
+  /* Unified chassis + inset workspace panel tokens */
+  --app-bg: var(--vc-canvas);
+  --app-frame: var(--vc-canvas);
+  --app-startup-background: var(--vc-canvas);
+  --shell-edge-width: 1px;
+  --shell-edge-color: var(--vc-border);
+  --shell-radius: 0.75rem;
+  --settings-frame: var(--vc-surface-1);
+
+  --surface-base: var(--vc-canvas);
+  --surface-raised: var(--vc-surface-1);
+  --surface-recessed: var(--vc-surface-2);
+  --surface-recessed-shadow: inset 0 0 0 1px var(--vc-border);
+  --surface-hover: var(--vc-surface-hover);
+  --surface-selected: var(--vc-surface-selected);
+  --surface-border: var(--vc-border);
+
+  --code-block-bg: var(--vc-surface-1);
+  --code-block-fg: var(--vc-ink);
+  --code-block-border: var(--vc-border);
+
+  --diagram-bg: var(--vc-surface-1);
+  --diagram-surface: var(--vc-surface-2);
+  --diagram-border: var(--vc-border-strong);
+  --diagram-text: var(--vc-ink);
+  --diagram-line: var(--vc-ink-muted);
+
+  --billing-studio-bg: var(--vc-ink);
+  --billing-studio-fg: var(--vc-surface-1);
+  --billing-studio-action-bg: var(--vc-canvas);
+  --billing-house-bg: var(--vc-surface-2);
+  --billing-house-fg: var(--vc-ink);
+
+  --font-brand: var(--font-sans);
+  --font-display: var(--font-sans);
+  --radius: 0.5rem;
+  --e1: 0 0 0 1px var(--vc-border);
+  --e2: 0 0 0 1px var(--vc-border-strong), 0 16px 40px -12px rgb(0 0 0 / 85%);
+  --message-date-divider: rgb(255 255 255 / 16%);
+  --shimmer: rgb(255 255 255 / 5%);
+  --shimmer-peak: rgb(255 255 255 / 11%);
+
+  background-color: var(--vc-canvas);
+  color: var(--vc-ink);
+  color-scheme: dark;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+.theme ::selection {
+  background: var(--vc-blue-tint);
+  color: var(--vc-ink);
+}
+
+/* ── Controls & buttons: crisp flat Geist surfaces, 1px hairline borders ── */
+.theme [data-slot="button"]:not(:has([data-slot="composer-send-fill"])) {
+  border-radius: 6px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.theme [data-slot="button"][data-variant="default"]:not(:has([data-slot="composer-send-fill"])) {
+  background-color: var(--vc-ink);
+  color: var(--vc-surface-1);
+  border: 1px solid var(--vc-ink);
+}
+
+.theme [data-slot="button"][data-variant="default"]:not(:has([data-slot="composer-send-fill"])):disabled {
+  background-color: var(--vc-surface-3);
+  color: var(--vc-ink-faint);
+  border-color: var(--vc-border);
+}
+
+.theme [data-slot="button"][data-variant="default"]:not(:has([data-slot="composer-send-fill"])):not(:disabled):hover {
+  background-color: #ffffff;
+  border-color: #ffffff;
+}
+
+.theme [data-slot="button"]:has([data-slot="composer-send-fill"]) {
+  border-radius: 9999px;
+}
+
+.theme [data-slot="button"]:has([data-slot="composer-send-fill"]):disabled {
+  background-color: transparent;
+  color: var(--vc-ink-muted);
+  border-color: transparent;
+}
+
+.theme [data-slot="button"]:has([data-slot="composer-send-fill"]):not(:disabled) [data-slot="composer-send-fill"] {
+  background-color: var(--vc-ink);
+}
+
+.theme [data-slot="button"]:has([data-slot="composer-send-fill"]):not(:disabled) {
+  color: var(--vc-surface-1);
+}
+
+.theme [data-slot="button"][data-variant="secondary"] {
+  background-color: var(--vc-surface-3);
+  color: var(--vc-ink);
+  border: 1px solid var(--vc-border);
+}
+
+.theme [data-slot="button"][data-variant="secondary"]:not(:disabled):hover {
+  background-color: var(--vc-surface-selected);
+  border-color: var(--vc-border-strong);
+}
+
+.theme [data-slot="button"][data-variant="outline"] {
+  background-color: var(--vc-surface-1);
+  color: var(--vc-ink);
+  border: 1px solid var(--vc-border);
+}
+
+.theme [data-slot="button"][data-variant="outline"]:not(:disabled):hover {
+  background-color: var(--vc-surface-hover);
+  border-color: var(--vc-border-strong);
+}
+
+.theme [data-slot="button"][data-variant="destructive"] {
+  background-color: rgb(255 77 79 / 14%);
+  color: #ff8082;
+  border: 1px solid rgb(255 77 79 / 34%);
+}
+
+.theme [data-slot="button"][data-variant="destructive"]:not(:disabled):hover {
+  background-color: rgb(255 77 79 / 22%);
+  border-color: rgb(255 77 79 / 52%);
+}
+
+/* ── Inputs, selects, textareas ── */
+@layer components {
+  .theme :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]) {
+    border-radius: 6px;
+    background-color: var(--vc-surface-1);
+    border-color: var(--vc-border);
+    color: var(--vc-ink);
+  }
+}
+
+.theme :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]):hover:not(:disabled) {
+  border-color: var(--vc-border-strong);
+}
+
+.theme :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]):focus-visible {
+  border-color: var(--vc-ink);
+  box-shadow: 0 0 0 3px rgb(255 255 255 / 12%);
+}
+
+/* ── Cards, dialogs, sheets, menus, popovers ── */
+.theme [data-slot="card"] {
+  border-radius: 8px;
+  background-color: var(--vc-surface-1);
+  border: 1px solid var(--vc-border);
+  box-shadow: none;
+}
+
+.theme :is([data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="select-content"]) {
+  background-color: var(--vc-surface-1);
+  border: 1px solid var(--vc-border-strong);
+  box-shadow: var(--e2);
+}
+
+.theme [data-slot="dialog-content"] {
+  border-radius: 12px;
+}
+
+.theme [data-slot="dialog-content"]:has([data-alook="settings-shell"]),
+.theme [data-slot="dialog-content"][data-alook="stage-dialog"] {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  background-color: var(--settings-frame);
+}
+
+@media (max-width: 39.99rem) {
+  .theme [data-slot="dialog-content"]:has([data-alook="settings-shell"]) {
+    border-radius: 0;
+    border-width: 0;
+  }
+}
+
+/* ── Horizontal segmented tabs ── */
+.theme [data-slot="tabs"]:not([data-orientation="vertical"]) [data-slot="tabs-list"] {
+  background-color: var(--vc-surface-2);
+  border: 1px solid var(--vc-border);
+  border-radius: 8px;
+  padding: 2px;
+}
+
+.theme [data-slot="tabs-trigger"] {
+  border-radius: 6px;
+  color: var(--vc-ink-muted);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.theme [data-slot="tabs-trigger"]::after {
+  opacity: 0;
+}
+
+.theme [data-slot="tabs-trigger"]:hover:not(:disabled) {
+  color: var(--vc-ink);
+}
+
+.theme [data-slot="tabs-trigger"][data-active],
+.theme [data-slot="tabs-trigger"][aria-selected="true"] {
+  background-color: var(--vc-surface-selected);
+  color: var(--vc-ink);
+}
+
+/* ── Badges & Kbd ── */
+.theme [data-slot="badge"] {
+  border-radius: 9999px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.theme [data-slot="kbd"] {
+  border-radius: 4px;
+  background-color: var(--vc-surface-2);
+  border: 1px solid var(--vc-border-strong);
+  color: var(--vc-ink-muted);
+  font-family: var(--font-mono);
+}
+
+/* ── Switch, Checkbox, Radio ── */
+.theme [data-slot="switch"] {
+  border: 1px solid var(--vc-border-strong);
+}
+
+.theme [data-slot="switch"][data-checked] {
+  background-color: var(--vc-ink);
+  border-color: var(--vc-ink);
+}
+
+/* ── Unified App Shell (Server Rail + Inset Workspace Frame) ── */
+.theme [data-alook="app-shell"] {
+  background-color: var(--app-frame);
+}
+
+.theme [data-alook="server-rail"] {
+  background-color: var(--app-frame);
+}
+
+.theme [data-alook="app-surface"] {
+  border-top-left-radius: var(--shell-radius);
+  box-shadow: 0 0 0 var(--shell-edge-width) var(--shell-edge-color);
+}
+
+.theme [data-alook="shell-sidebar"] {
+  background-color: var(--sidebar);
+}
+
+.theme [data-alook="shell-main"] {
+  background-color: var(--background);
+}
+
+.theme [data-alook="channel-sidebar"] [data-slot="community-sidebar-server-name"] {
+  font-family: var(--font-sans);
+  font-size: 1.0625rem;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
+.theme [data-alook="message-stream"] {
+  background-color: var(--vc-canvas);
+}
+
+.theme [data-alook="composer"] [data-slot="community-composer-base"] {
+  background-color: var(--vc-surface-1);
+  border: 1px solid var(--vc-border);
+  border-radius: 10px;
+}
+
+.theme [data-alook="composer"] [data-slot="community-composer-base"]:focus-within {
+  border-color: var(--vc-border-strong);
+}
+
+.theme [data-alook="user-bar"] [data-slot="community-user-bar-base"] {
+  background-color: var(--vc-surface-2);
+  border-color: var(--vc-border);
+}
+
+/* ── Split-Panel Settings Shell (UserSettings / ServerSettings) ── */
+.theme [data-alook="settings-shell"] {
+  background-color: var(--settings-frame);
+}
+
+.theme [data-alook="settings-header"] {
+  background-color: var(--settings-frame);
+}
+
+.theme [data-alook="settings-nav"] {
+  background-color: var(--settings-frame);
+}
+
+.theme [data-alook="settings-content"] {
+  background-color: var(--vc-canvas);
+  border-top-left-radius: var(--shell-radius);
+  box-shadow: 0 0 0 var(--shell-edge-width) var(--shell-edge-color);
+}
+
+.theme [data-alook="settings-shell"][data-orientation="vertical"] [data-alook="settings-nav"] [data-slot="tabs-list"] {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  gap: 2px;
+}
+
+.theme [data-alook="settings-shell"][data-orientation="vertical"] [data-alook="settings-nav"] [data-slot="tabs-trigger"] {
+  border-radius: 6px;
+  border: 1px solid transparent;
+  color: var(--vc-ink-muted);
+}
+
+.theme [data-alook="settings-shell"][data-orientation="vertical"] [data-alook="settings-nav"] [data-slot="tabs-trigger"]:hover:not(:disabled) {
+  background-color: var(--vc-surface-hover);
+  color: var(--vc-ink);
+}
+
+.theme [data-alook="settings-shell"][data-orientation="vertical"] [data-alook="settings-nav"] [data-slot="tabs-trigger"][data-active],
+.theme [data-alook="settings-shell"][data-orientation="vertical"] [data-alook="settings-nav"] [data-slot="tabs-trigger"][aria-selected="true"] {
+  background-color: var(--vc-surface-3);
+  border-color: var(--vc-border);
+  color: var(--vc-ink);
+}
+
+/* ── Secondary app surfaces ── */
+.theme :is([data-alook="user-bar-extension"], [data-alook="profile-card"], [data-alook="onboarding-surface"]) {
+  background-color: var(--vc-surface-1);
+  border-color: var(--vc-border-strong);
+}
+
+.theme [data-alook="thread-panel"] {
+  background-color: var(--vc-canvas);
+  border-left: 1px solid var(--vc-border);
+}
+
+/* ── Sonner toasts ── */
+.theme :global([data-sonner-toast]) {
+  background: var(--vc-surface-1);
+  color: var(--vc-ink);
+  border: 1px solid var(--vc-border-strong);
+  border-radius: 8px;
+  box-shadow: var(--e2);
+}
+
+.theme :global([data-sonner-toast]) :global([data-description]) {
+  color: var(--vc-ink-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme :is([data-slot="button"], [data-slot="tabs-trigger"]) {
+    transition: none;
+  }
+}
