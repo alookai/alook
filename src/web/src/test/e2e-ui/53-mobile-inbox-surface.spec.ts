@@ -466,7 +466,8 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     expect(geometry.userBar.bottom).toBe(844 - 34)
     expect(geometry.userBar.surfaceBottom).toBe(844 - 34 - 12)
     expect(geometry.userBarOwnsCenter).toBe(true)
-    expect(geometry.card.height).toBeLessThanOrEqual(448 + GEOMETRY_EPSILON)
+    expect(geometry.card.height).toBeLessThanOrEqual(560 + GEOMETRY_EPSILON)
+    expect(geometry.card.height).toBeLessThanOrEqual(geometry.viewport.height * 0.75 + GEOMETRY_EPSILON)
     expect(geometry.card.top).toBeGreaterThanOrEqual(20)
     expect(geometry.seam.cardTopLeft).not.toBe("0px")
     expect(geometry.seam.cardTopRight).not.toBe("0px")
@@ -1394,7 +1395,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
         contentType: "image/png",
       })
 
-      // 4) Restore full height 390x844 -> exact restore on 52px UserBar (772px, card height 448px)
+      // 4) Restore full height 390x844 -> exact restore on 52px UserBar (772px, card height 560px = 35rem, <= 75% of 844px)
       await bob.page.setViewportSize({ width: 390, height: 844 })
       await bob.page.evaluate(() => {
         document.documentElement.style.setProperty("--app-safe-area-bottom", "20px")
@@ -1402,7 +1403,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       })
       await expect.poll(async () => {
         const g = await readGeometry()
-        return Math.abs(g.card!.height - 448) <= GEOMETRY_EPSILON
+        return Math.abs(g.card!.height - 560) <= GEOMETRY_EPSILON
           && Math.abs(g.card!.bottom - 772) <= GEOMETRY_EPSILON
           && Math.abs(g.userBar!.bottom - 824) <= GEOMETRY_EPSILON
       }).toBe(true)

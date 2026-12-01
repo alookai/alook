@@ -3,7 +3,6 @@ import { AlertCircle, ArrowUpRight, Bookmark, Check, ChevronDown, CircleCheck, I
 import { EntityIcon } from "../entity-icon"
 import { ServerIcon } from "../server-icon"
 import { Tabs, TabsList, TabsTrigger, TabsCount, TabsContent } from "@/components/ui/tabs"
-import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
@@ -356,7 +355,7 @@ function InboxCard({ testId, identity, actions, feedback, footer, animatePreview
   useInboxStickyHeader(stickyRef, previewRef, hasPreview)
 
   return (
-    <article data-testid={testId} className="mb-2.5 isolate min-w-0 rounded-xl text-card-foreground">
+    <article data-testid={testId} className="mb-2 isolate min-w-0 rounded-xl text-card-foreground">
       <div ref={stickyRef} className={hasBody ? "sticky top-0 z-10 bg-popover" : undefined}>
         <header data-slot="inbox-card-header" data-expanded={hasBody ? "true" : "false"} className={cn(
           "relative isolate flex min-w-0 items-center gap-2 overflow-clip px-3 transition-colors duration-150 motion-reduce:transition-none sm:px-3.5",
@@ -479,7 +478,7 @@ function AttentionLoadError({ onRetry, retrying = false }: { onRetry?: () => voi
   return <div role="alert" className="flex flex-1 flex-col"><EmptyState icon={AlertCircle} label="Couldn't load Inbox" /></div>
 }
 
-function UnreadsTab({ friendRequests, servers, dms, loading, error, retrying, onRetry, onOpenFriendRequests, onAcceptFriendRequest, onRejectFriendRequest, onRetryFriendRequest, onOpenChannel, onOpenThread, onOpenDm, renderUnreadMessages, onMarkChannelRead, onReplyChannel, onSubmitDecisionCard, viewerUserId, channelReadActions, mentions, profilesByUserId, directory, getScrollOffset, onScrollOffsetChange }: {
+function UnreadsTab({ friendRequests, servers, dms, loading, error, retrying, onRetry, onOpenFriendRequests, onAcceptFriendRequest, onRejectFriendRequest, onRetryFriendRequest, onOpenChannel, onOpenThread, onOpenDm, renderUnreadMessages, onMarkChannelRead, onMarkAllRead, hasMessageUnread, onReplyChannel, onSubmitDecisionCard, viewerUserId, channelReadActions, mentions, profilesByUserId, directory, getScrollOffset, onScrollOffsetChange }: {
   friendRequests: Array<ActionableFriendRequest<InboxFriendRequest>>
   servers: UnreadServer[]
   dms: UnreadDm[]
@@ -500,6 +499,8 @@ function UnreadsTab({ friendRequests, servers, dms, loading, error, retrying, on
   onOpenDm?: (dm: UnreadDm) => void
   renderUnreadMessages?: (input: InboxUnreadMessagesInput) => ReactNode
   onMarkChannelRead?: (channelId: string, throughSeq: number) => Promise<unknown>
+  onMarkAllRead?: () => void
+  hasMessageUnread?: boolean
   onReplyChannel?: (channelId: string, content: string, nonce: string) => Promise<unknown>
   onSubmitDecisionCard?: (channelId: string, messageId: string, content: string, nonce: string) => Promise<{ replyToId: string | null }>
   viewerUserId?: string | null
@@ -655,6 +656,19 @@ function UnreadsTab({ friendRequests, servers, dms, loading, error, retrying, on
   )
   return (
     <InboxScrollBody tab="unreads" viewportRef={viewportRef} getScrollOffset={getScrollOffset} onScrollOffsetChange={onScrollOffsetChange}>
+      {onMarkAllRead && (
+        <div className="mb-1.5 flex shrink-0 items-center justify-start px-0.5">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onMarkAllRead}
+            disabled={!hasMessageUnread}
+            className="h-auto px-1 py-0.5 text-xs font-medium text-primary hover:bg-transparent hover:underline disabled:cursor-not-allowed disabled:text-muted-foreground disabled:no-underline"
+          >
+            Mark all read
+          </Button>
+        </div>
+      )}
       {loading && nothingUnread && <InboxUnreadsSkeleton />}
       {error && nothingUnread && <AttentionLoadError onRetry={onRetry} retrying={retrying} />}
       {!loading && !error && nothingUnread && <EmptyState icon={Inbox} label="Caught up" />}
@@ -1236,45 +1250,44 @@ export const InboxPopover = memo(function InboxPopover({
       onValueChange={(value) => {
         selectTab(value as InboxTab)
       }}
-      className={surface === "desktop" ? "flex h-160 flex-col" : "flex h-full min-h-0 flex-col"}
+      className={surface === "desktop" ? "flex h-160 flex-col gap-0" : "flex h-full min-h-0 flex-col gap-0"}
     >
-      <div className="flex items-center gap-2 px-3 pt-4">
-        <Inbox className="size-5" />
-        <h2 className="flex-1 text-lg font-semibold">Inbox</h2>
-        {onMarkAllRead && (
-          <Button variant="ghost" size="sm"
-            onClick={onMarkAllRead}
-            disabled={!hasMessageUnread}
-            className="h-auto p-0 text-xs text-primary hover:underline disabled:cursor-not-allowed disabled:text-muted-foreground disabled:no-underline"
-          >
-            Mark all read
-          </Button>
-        )}
+      <div
+        data-slot="inbox-header"
+        className="flex shrink-0 items-center justify-between gap-2 px-3 pt-2.5 pb-1.5"
+      >
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Inbox className="size-4.5 shrink-0 sm:size-5" />
+          <h2 className="text-base font-semibold leading-none sm:text-lg">Inbox</h2>
+        </div>
+        <TabsList
+          data-testid={tid.inboxTabList}
+          variant="line"
+          className={cn(styles.headerTabs, "min-w-0 shrink")}
+        >
+          <TabsTrigger value="unreads">
+            <span className="inline-flex items-center gap-1">
+              Unreads
+              {showUnreadDot && <span className="size-1.5 rounded-full bg-primary" />}
+            </span>
+          </TabsTrigger>
+          <TabsTrigger value="todo">
+            <span className="inline-flex items-center gap-1.5">
+              Questions
+              {todos.length > 0 && (
+                <TabsCount
+                  aria-label={`${todos.length}${todosTruncated ? "+" : ""} pending ${todos.length === 1 && !todosTruncated ? "question" : "questions"}`}
+                >
+                  {todosTruncated ? `${todos.length}+` : todos.length}
+                </TabsCount>
+              )}
+            </span>
+          </TabsTrigger>
+          <TabsTrigger value="marked">Marked</TabsTrigger>
+        </TabsList>
       </div>
-      <TabsList data-testid={tid.inboxTabList} variant="line" className="mx-auto mt-3 w-fit max-w-[calc(100%-1.5rem)] shrink-0">
-        <TabsTrigger value="unreads">
-          <span className="inline-flex items-center gap-1">
-            Unreads
-            {showUnreadDot && <span className="size-1.5 rounded-full bg-primary" />}
-          </span>
-        </TabsTrigger>
-        <TabsTrigger value="todo">
-          <span className="inline-flex items-center gap-1.5">
-            Questions
-            {todos.length > 0 && (
-              <TabsCount
-                aria-label={`${todos.length}${todosTruncated ? "+" : ""} pending ${todos.length === 1 && !todosTruncated ? "question" : "questions"}`}
-              >
-                {todosTruncated ? `${todos.length}+` : todos.length}
-              </TabsCount>
-            )}
-          </span>
-        </TabsTrigger>
-        <TabsTrigger value="marked">Marked</TabsTrigger>
-      </TabsList>
-      <Separator className="mt-3 shrink-0" />
       <InboxSwipeTabsHost tabs={INBOX_TABS} activeTab={currentTab} onSelectTab={selectTab}>
-      <TabsContent value="unreads" className="min-h-0 flex-1 pt-3">
+      <TabsContent value="unreads" className="min-h-0 flex-1 pt-1">
         <UnreadsTab
           friendRequests={friendRequests}
           servers={unreads}
@@ -1282,6 +1295,8 @@ export const InboxPopover = memo(function InboxPopover({
           mentions={mentions}
           renderUnreadMessages={renderUnreadMessages}
           onMarkChannelRead={onMarkChannelRead}
+          onMarkAllRead={onMarkAllRead}
+          hasMessageUnread={hasMessageUnread}
           onReplyChannel={onReplyChannel}
           onSubmitDecisionCard={onSubmitDecisionCard}
           viewerUserId={viewerUserId}
@@ -1303,7 +1318,7 @@ export const InboxPopover = memo(function InboxPopover({
           onScrollOffsetChange={onScrollOffsetChange}
         />
       </TabsContent>
-      <TabsContent value="todo" className="min-h-0 flex-1 pt-3">
+      <TabsContent value="todo" className="min-h-0 flex-1 pt-1">
         <TodoTab
           todos={todos}
           viewerUserId={viewerUserId}
@@ -1322,7 +1337,7 @@ export const InboxPopover = memo(function InboxPopover({
           onScrollOffsetChange={onScrollOffsetChange}
         />
       </TabsContent>
-      <TabsContent value="marked" className="min-h-0 flex-1 pt-3">
+      <TabsContent value="marked" className="min-h-0 flex-1 pt-1">
         <MarkedTab marked={marked} loading={markedLoading} error={markedError} retrying={markedRetrying} onRetry={onRetryMarked} onOpenMarked={onOpenMarked} onUnmark={onUnmark} directory={directory} getScrollOffset={getScrollOffset} onScrollOffsetChange={onScrollOffsetChange} />
       </TabsContent>
       </InboxSwipeTabsHost>

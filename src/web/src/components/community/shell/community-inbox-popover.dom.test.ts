@@ -843,8 +843,34 @@ describe("InboxPopover responsive continuity", () => {
       surface: "extension",
     }))
 
-    expect(renderer.container.querySelector("h2")).toBeInTheDocument()
-    expect(renderer.getByRole("button", { name: "Mark all read" })).toBeInTheDocument()
+    const header = renderer.container.querySelector('[data-slot="inbox-header"]')
+    expect(header).toBeInTheDocument()
+    expect(header?.querySelector("h2")).toBeInTheDocument()
+    expect(header?.contains(renderer.getByTestId(tid.inboxTabList))).toBe(true)
+    expect(renderer.container.querySelector('[data-slot="separator"]')).toBeNull()
+    const markAll = renderer.getByRole("button", { name: "Mark all read" })
+    expect(renderer.getByTestId(tid.inboxTabScroll("unreads")).contains(markAll)).toBe(true)
+    expect(header?.contains(markAll)).toBe(false)
+  })
+
+  it("renders Mark all read only inside the Unreads tab content and not in header, Questions, or Marked tabs", () => {
+    const renderer = render(React.createElement(InboxPopover, {
+      unreads: unreadFixture(),
+      unreadDms: [],
+      mentions: [],
+      marked: [],
+      hasProjectedUnreads: true,
+      hasProjectedMentions: false,
+      onMarkAllRead: vi.fn(),
+    }))
+
+    const markAllButtons = renderer.getAllByRole("button", { name: "Mark all read" })
+    expect(markAllButtons).toHaveLength(1)
+    const markAll = markAllButtons[0]!
+    expect(renderer.container.querySelector('tabs-content[value="unreads"]')?.contains(markAll)).toBe(true)
+    expect(renderer.container.querySelector('tabs-content[value="todo"]')?.contains(markAll)).toBe(false)
+    expect(renderer.container.querySelector('tabs-content[value="marked"]')?.contains(markAll)).toBe(false)
+    expect(renderer.container.querySelector('[data-slot="inbox-header"]')?.contains(markAll)).toBe(false)
   })
 })
 

@@ -9,6 +9,24 @@
   grid-area: 1 / 1;
 }
 
+.headerTabs {
+  max-width: 100% !important;
+}
+
+@media (max-width: 420px) {
+  .headerTabs :global([data-slot="tabs-trigger"]) {
+    padding-inline: 8px !important;
+    font-size: 0.8125rem;
+  }
+}
+
+@media (max-width: 360px) {
+  .headerTabs :global([data-slot="tabs-trigger"]) {
+    padding-inline: 6px !important;
+    font-size: 0.75rem;
+  }
+}
+
 .cardSurface {
   background-color: var(--popover);
   background-color: color-mix(in oklab, var(--popover), var(--popover-foreground) 3.8%);
