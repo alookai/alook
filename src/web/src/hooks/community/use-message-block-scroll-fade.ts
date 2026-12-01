@@ -1,0 +1,185 @@
+import { useEffect, type RefObject } from "react"
+
+const MESSAGE_BLOCK_SCROLL_FADE_EPSILON_PX = 1
+
+export type VerticalScrollFade = "none" | "top" | "bottom" | "both"
+export type HorizontalScrollFade = "none" | "left" | "right" | "both"
+
+type ScrollFadeAxes = {
+  y: VerticalScrollFade
+  x: HorizontalScrollFade
+}
+
+export function computeVerticalScrollFade({
+  scrollTop,
+  scrollHeight,
+  clientHeight,
+}: {
+  scrollTop: number
+  scrollHeight: number
+  clientHeight: number
+}): VerticalScrollFade {
+  const maxScrollTop = Math.max(0, scrollHeight - clientHeight)
+  if (maxScrollTop <= MESSAGE_BLOCK_SCROLL_FADE_EPSILON_PX) return "none"
+  const clampedTop = Math.max(0, Math.min(maxScrollTop, scrollTop))
+  const canScrollUp = clampedTop > MESSAGE_BLOCK_SCROLL_FADE_EPSILON_PX
+  const canScrollDown = clampedTop < maxScrollTop - MESSAGE_BLOCK_SCROLL_FADE_EPSILON_PX
+  if (canScrollUp && canScrollDown) return "both"
+  if (canScrollUp) return "top"
+  if (canScrollDown) return "bottom"
+  return "none"
+}
+
+export function computeHorizontalScrollFade({
+  scrollLeft,
+  scrollWidth,
+  clientWidth,
+  rtl = false,
+}: {
+  scrollLeft: number
+  scrollWidth: number
+  clientWidth: number
+  rtl?: boolean
+}): HorizontalScrollFade {
+  const maxScrollLeft = Math.max(0, scrollWidth - clientWidth)
+  if (maxScrollLeft <= MESSAGE_BLOCK_SCROLL_FADE_EPSILON_PX) return "none"
+  if (rtl) {
+    const distanceFromRight = Math.max(0, Math.min(maxScrollLeft, Math.abs(scrollLeft)))
+    const canScrollRight = distanceFromRight > MESSAGE_BLOCK_SCROLL_FADE_EPSILON_PX
+    const canScrollLeft = distanceFromRight < maxScrollLeft - MESSAGE_BLOCK_SCROLL_FADE_EPSILON_PX
+    if (canScrollLeft && canScrollRight) return "both"
+    if (canScrollLeft) return "left"
+    if (canScrollRight) return "right"
+    return "none"
+  }
+  const clampedLeft = Math.max(0, Math.min(maxScrollLeft, scrollLeft))
+  const canScrollLeft = clampedLeft > MESSAGE_BLOCK_SCROLL_FADE_EPSILON_PX
+  const canScrollRight = clampedLeft < maxScrollLeft - MESSAGE_BLOCK_SCROLL_FADE_EPSILON_PX
+  if (canScrollLeft && canScrollRight) return "both"
+  if (canScrollLeft) return "left"
+  if (canScrollRight) return "right"
+  return "none"
+}
+
+export function collectMessageScrollableBlocks(root: HTMLElement): HTMLElement[] {
+  const targets = new Set<HTMLElement>()
+  for (const codeBody of root.querySelectorAll<HTMLElement>('[data-streamdown="code-block-body"]')) {
+    targets.add(codeBody)
+  }
+  for (const wrapper of root.querySelectorAll<HTMLElement>('[data-streamdown="table-wrapper"]')) {
+    for (const child of Array.from(wrapper.children)) {
+      if (child instanceof HTMLElement && child.querySelector('[data-streamdown="table"]')) {
+        targets.add(child)
+        break
+      }
+    }
+  }
+  return [...targets]
+}
+
+function syncElementScrollFade(element: HTMLElement): ScrollFadeAxes {
+  const rtl = typeof getComputedStyle === "function" && getComputedStyle(element).direction === "rtl"
+  const y = computeVerticalScrollFade({
+    scrollTop: element.scrollTop,
+    scrollHeight: element.scrollHeight,
+    clientHeight: element.clientHeight,
+  })
+  const x = computeHorizontalScrollFade({
+    scrollLeft: element.scrollLeft,
+    scrollWidth: element.scrollWidth,
+    clientWidth: element.clientWidth,
+    rtl,
+  })
+  if (element.getAttribute("data-scroll-fade-y") !== y) {
+    element.setAttribute("data-scroll-fade-y", y)
+  }
+  if (element.getAttribute("data-scroll-fade-x") !== x) {
+    element.setAttribute("data-scroll-fade-x", x)
+  }
+  return { y, x }
+}
+
+export function useMessageBlockScrollFade(
+  rootRef: RefObject<HTMLElement | null>,
+  contentKey: string,
+): void {
+  useEffect(() => {
+    const root = rootRef.current
+    if (!root) return
+    const targets = collectMessageScrollableBlocks(root)
+    if (targets.length === 0) return
+
+    const observedChildren = new Map<HTMLElement, Element | null>()
+    const ownerByObserved = new Map<Element, HTMLElement>()
+    const scrollListeners = new Map<HTMLElement, () => void>()
+
+    const resizeObserver = typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver((entries) => {
+          const toSync = new Set<HTMLElement>()
+          for (const entry of entries) {
+            const owner = ownerByObserved.get(entry.target)
+            if (owner) toSync.add(owner)
+          }
+          if (toSync.size === 0) {
+            for (const target of targets) syncElementScrollFade(target)
+          } else {
+            for (const target of toSync) syncElementScrollFade(target)
+          }
+        })
+      : null
+
+    const bindChild = (target: HTMLElement) => {
+      if (!resizeObserver) return
+      const previous = observedChildren.get(target) ?? null
+      const next = target.firstElementChild
+      if (previous === next) return
+      if (previous) {
+        resizeObserver.unobserve(previous)
+        ownerByObserved.delete(previous)
+      }
+      observedChildren.set(target, next)
+      if (next) {
+        ownerByObserved.set(next, target)
+        resizeObserver.observe(next)
+      }
+    }
+
+    const mutationObserver = typeof MutationObserver !== "undefined"
+      ? new MutationObserver((records) => {
+          const toSync = new Set<HTMLElement>()
+          for (const record of records) {
+            if (record.target instanceof HTMLElement && scrollListeners.has(record.target)) {
+              toSync.add(record.target)
+            }
+          }
+          for (const target of toSync) {
+            bindChild(target)
+            syncElementScrollFade(target)
+          }
+        })
+      : null
+
+    for (const target of targets) {
+      const handleScroll = () => {
+        syncElementScrollFade(target)
+      }
+      scrollListeners.set(target, handleScroll)
+      target.addEventListener("scroll", handleScroll, { passive: true })
+      if (resizeObserver) {
+        ownerByObserved.set(target, target)
+        resizeObserver.observe(target)
+        bindChild(target)
+      }
+      mutationObserver?.observe(target, { childList: true })
+      syncElementScrollFade(target)
+    }
+
+    return () => {
+      for (const [target, handleScroll] of scrollListeners) {
+        target.removeEventListener("scroll", handleScroll)
+      }
+      resizeObserver?.disconnect()
+      mutationObserver?.disconnect()
+    }
+  }, [rootRef, contentKey])
+}
