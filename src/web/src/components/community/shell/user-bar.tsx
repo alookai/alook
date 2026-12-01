@@ -137,7 +137,7 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
       data-alook="user-bar"
       data-testid={tid.userBar}
       style={nativeMobile ? { paddingBottom: "0.25rem" } : undefined}
-      className="@container/user-bar w-full min-w-0 max-w-full shrink-0 overflow-hidden px-3 pb-3 pt-0 sm:px-2 sm:pb-3"
+      className="@container/user-bar w-full min-w-0 max-w-full shrink-0 overflow-x-clip px-3 pb-3 pt-0 sm:px-2 sm:pb-3"
       onClick={(e) => {
         if (extension && extension.active !== "none") return
         if (!(inboxOpen || inboxOpening)) return
@@ -206,7 +206,7 @@ export function UserBarSkeleton() {
       data-testid={tid.initialUserBarPending}
       style={nativeMobile ? { paddingBottom: "0.25rem" } : undefined}
       aria-hidden
-      className="@container/user-bar w-full min-w-0 max-w-full shrink-0 overflow-hidden px-3 pb-3 pt-0 sm:px-2 sm:pb-3"
+      className="@container/user-bar w-full min-w-0 max-w-full shrink-0 overflow-x-clip px-3 pb-3 pt-0 sm:px-2 sm:pb-3"
     >
       <div className={cn(styles.base, "flex items-center gap-3 rounded-xl border border-border/40 bg-muted px-2")}>
         <div className="flex min-w-0 flex-1 items-center justify-between gap-2">

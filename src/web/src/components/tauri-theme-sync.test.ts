@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
 }));
 
-vi.mock("@alook/shared", () => ({
+vi.mock("@alook/shared/mode", () => ({
   isDesktop: () => true,
   isTauri: () => true,
   tauriInvoke: mocks.invoke,

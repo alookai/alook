@@ -2,7 +2,7 @@
 
 import type { MouseEvent } from "react"
 import { sendGTMEvent } from "@next/third-parties/google";
-import { isTauri } from "@alook/shared"
+import { isTauri } from "@alook/shared/mode"
 import { hasAnalyticsConsent, isPublicAnalyticsPath, readAnalyticsConsent } from "@/lib/analytics-consent"
 
 import { captureProductAnalytics } from "@/lib/product-analytics"

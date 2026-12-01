@@ -8,6 +8,7 @@ import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/co
 import { advanceCommunityOnboarding, finishCommunityOnboardingAgentSetup, completeCommunityOnboarding, readCommunityOnboardingState, startCommunityOnboarding, updateCommunityOnboardingInitialization, skipCommunityOnboarding } from "./community-onboarding"
 const mocks = vi.hoisted(() => ({ native: false, consent: null as string | null }))
 vi.mock("@alook/shared", async original => ({ ...await original<typeof import("@alook/shared")>(), isTauri: () => mocks.native }))
+vi.mock("@alook/shared/mode", async original => ({ ...await original<typeof import("@alook/shared/mode")>(), isTauri: () => mocks.native }))
 vi.mock("@/lib/analytics-consent", async original => ({ ...await original<typeof import("@/lib/analytics-consent")>(), readAnalyticsConsent: () => mocks.consent }))
 import { GOOGLE_ADS_SIGNUP_DESTINATION, ONBOARDING_ANALYTICS_STAGES } from "./product-analytics-contract"
 import { beginOnboardingAnalytics, captureOnboardingFirstMessage, captureProductAnalytics, type ProductAnalyticsInput } from "./product-analytics"

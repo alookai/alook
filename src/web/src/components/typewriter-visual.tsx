@@ -2,8 +2,7 @@
 
 import { useCallback, useEffect, useRef } from "react";
 import Link from "next/link";
-import gsap from "gsap";
-import { useGSAP } from "@gsap/react";
+import { useTypewriterPaperEntrance } from "@/hooks/use-typewriter-paper-entrance";
 import { TypewriterWorkspaceArt } from "./typewriter-workspace-art";
 
 const KEY_ROWS = [9, 7, 9];
@@ -176,19 +175,7 @@ export function TypewriterVisual({
     }
   }, [interaction, updateHoverPose, schedule]);
 
-  useGSAP(() => {
-    if (!animateEntrance) return;
-    const paperEl = containerRef.current?.querySelector<HTMLElement>(".tw-paper");
-    if (!paperEl) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      gsap.set(paperEl, { y: 0, opacity: 1 });
-      return;
-    }
-    gsap.fromTo(paperEl,
-      { y: paperEl.offsetHeight, opacity: 1 },
-      { y: 0, duration: 3, delay: entranceDelay, ease: "power1.out" },
-    );
-  }, { scope: containerRef });
+  useTypewriterPaperEntrance(containerRef, animateEntrance, entranceDelay);
 
   const workspaceArt = <TypewriterWorkspaceArt onSettled={onPaperSettled} />;
   const paperTrack = (
@@ -218,7 +205,19 @@ export function TypewriterVisual({
       onMouseMove={interaction === "pointer" ? handleMouseMove : undefined}
       onMouseLeave={handleMouseLeave}
     >
-      <div className="typewriter-blob" style={(blobScale !== 1 || blobBottom) ? { "--blob-scale": blobScale, ...(blobBottom ? { "--blob-bottom": blobBottom } : {}) } as React.CSSProperties : undefined} />
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 200 200"
+        preserveAspectRatio="xMidYMid meet"
+        className="typewriter-blob"
+        style={(blobScale !== 1 || blobBottom) ? { "--blob-scale": blobScale, ...(blobBottom ? { "--blob-bottom": blobBottom } : {}) } as React.CSSProperties : undefined}
+      >
+        <path
+          fill="currentColor"
+          d="M44.7,-76.4C58.9,-69.2,71.8,-59.1,81.1,-46.1C90.4,-33.1,96.1,-16.6,96.6,-0.1C97.1,16.4,92.5,32.8,82.8,45.8C73.1,58.8,58.4,68.4,42.7,75.4C27,82.4,10.3,86.8,-5.5,88.4C-21.3,90,-36.2,88.8,-49.6,81.8C-63,74.8,-74.9,62.1,-82.1,47.4C-89.3,32.7,-91.8,16.3,-90.1,0.9C-88.4,-14.4,-82.5,-28.9,-73.6,-40.8C-64.7,-52.7,-52.9,-62,-40.1,-69.4C-27.3,-76.8,-13.6,-82.3,1.3,-84.6C16.2,-86.9,30.5,-83.6,44.7,-76.4Z"
+          transform="translate(100 100)"
+        />
+      </svg>
 
       <div className="typewriter-scene">
         <div className="tw-machine">

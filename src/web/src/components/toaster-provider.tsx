@@ -9,7 +9,7 @@ import {
   OctagonXIcon,
   TriangleAlertIcon,
   XIcon,
-} from "@/components/icons/lucide";
+} from "lucide-react";
 import { useIsMobile } from "@/hooks/use-mobile";
 
 export function ToasterProvider() {
@@ -22,12 +22,12 @@ export function ToasterProvider() {
       closeButton
       position={isMobile ? "top-center" : "bottom-right"}
       icons={{
-        success: <CircleCheckIcon isAnimated={false} className="size-4" />,
-        info: <InfoIcon isAnimated={false} className="size-4" />,
-        warning: <TriangleAlertIcon isAnimated={false} className="size-4" />,
-        error: <OctagonXIcon isAnimated={false} className="size-4" />,
-        loading: <Loader2Icon isAnimated={false} className="size-4 animate-spin motion-reduce:animate-none" />,
-        close: <XIcon isAnimated={false} className="size-3.5" />,
+        success: <CircleCheckIcon className="size-4" />,
+        info: <InfoIcon className="size-4" />,
+        warning: <TriangleAlertIcon className="size-4" />,
+        error: <OctagonXIcon className="size-4" />,
+        loading: <Loader2Icon className="size-4 animate-spin motion-reduce:animate-none" />,
+        close: <XIcon className="size-3.5" />,
       }}
       offset={{ top: "calc(var(--app-safe-area-top) + 32px)", right: "calc(var(--app-safe-area-right) + 32px)", bottom: "calc(var(--app-safe-area-bottom) + 32px)", left: "calc(var(--app-safe-area-left) + 32px)" }}
       mobileOffset={{ top: "calc(var(--app-safe-area-top) + 16px)", right: "calc(var(--app-safe-area-right) + 16px)", bottom: "calc(var(--app-safe-area-bottom) + 16px)", left: "calc(var(--app-safe-area-left) + 16px)" }}

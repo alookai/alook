@@ -9,7 +9,7 @@ import styles from "./deferred-landing-media.module.css"
 const Shell = lazy(() => import("./landing-shell-motion").then((module) => ({ default: module.LandingShellMotion })))
 const Mobile = lazy(() => import("./landing-shell-motion").then((module) => ({ default: module.LandingMobileChatMotion })))
 
-export class MediaFallback extends Component<{ children: ReactNode; fallback: ReactNode }, { failed: boolean }> {
+class MediaFallback extends Component<{ children: ReactNode; fallback: ReactNode }, { failed: boolean }> {
   state = { failed: false }
   static getDerivedStateFromError() { return { failed: true } }
   render() { return this.state.failed ? this.props.fallback : this.props.children }

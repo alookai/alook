@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { useTheme } from "next-themes";
-import { isTauri, isDesktop, tauriInvoke } from "@alook/shared";
+import { isTauri, isDesktop, tauriInvoke } from "@alook/shared/mode";
 import { THEME_PACK_CHANGE_EVENT } from "@/lib/theme/registry";
 
 export function readTauriWindowBackground(

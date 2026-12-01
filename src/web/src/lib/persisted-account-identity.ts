@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { promisifyRequest } from "idb-keyval"
 import { cacheTransaction } from "./query-cache-store"
 
