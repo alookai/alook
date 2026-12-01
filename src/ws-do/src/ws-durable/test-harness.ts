@@ -49,6 +49,8 @@ export class CFResponse {
     return JSON.parse(await this.text())
   }
 
+  get ok() { return this.status >= 200 && this.status < 300 }
+
   get headers() { return this._headers }
 }
 
@@ -123,6 +125,17 @@ async function resolveChannelContentRecipientUserIdsMock(db: unknown, channelId:
 export const mockResolveChannelRecipientUserIds = vi.fn(resolveChannelContentRecipientUserIdsMock)
 export const mockWithD1Retry = vi.fn(async <T>(fn: () => Promise<T>, _opts?: unknown): Promise<T> => fn())
 export const mockGetDM = vi.fn()
+export const mockCreateOrGetDM = vi.fn<(db: unknown, data: { userId1: string; userId2: string }) => Promise<{ id: string }>>()
+  .mockResolvedValue({ id: "dm_alert_1" })
+export const mockCreateMessage = vi.fn<(db: unknown, data: any) => Promise<{ id: string; seq: number; content: string; createdAt: string } | null>>()
+  .mockImplementation(async (_db, data: any) => ({
+    id: "msg_alert_1",
+    seq: 1,
+    content: data.content ?? "",
+    createdAt: "2026-09-09T06:00:00.000Z",
+  }))
+export const mockGetResourceProfiles = vi.fn<(db: unknown, userIds: readonly string[]) => Promise<Array<{ id: string; name: string; discriminator: string; avatar: string | null; avatarVersion: number }>>>()
+  .mockResolvedValue([])
 export const mockGetDMPeer = vi.fn()
 const mockListDmPeerUserIds = vi.fn<(db: unknown, userId: string) => Promise<string[]>>().mockResolvedValue([])
 export const mockIsBlocked = vi.fn()
@@ -289,6 +302,14 @@ vi.mock("@alook/shared", async () => {
       else if (kind === "turn_interrupt") ok = payload.status === "accepted"
       else if (kind === "session_reset")
         ok = payload.trigger === "single" || payload.trigger === "reset_all" || payload.trigger === "idle_timeout"
+      else if (kind === "error")
+        ok = ["spawn", "runtime", "exit", "handshake_timeout", "model_switch", "reset"].includes(String(payload.scope))
+          && typeof payload.code === "string"
+          && payload.code.length > 0
+          && payload.code.length <= 120
+          && typeof payload.message === "string"
+          && payload.message.length <= 2048
+          && (payload.model === null || typeof payload.model === "string")
       if (kind === "session_reset" && payload.trigger === "idle_timeout") {
         ok = ok
           && typeof m.eventId === "string"
@@ -320,6 +341,8 @@ vi.mock("@alook/shared", async () => {
     // broadcasts now use WS_EVENTS.* instead of raw literals). Values match
     // @alook/shared so the event assertions still hold.
     WS_EVENTS: {
+      MESSAGE_CREATE: "community:message.create",
+      UNREAD_BUMP: "community:unread.bump",
       TYPING_START: "community:typing.start",
       TYPING_STOP: "community:typing.stop",
       MACHINE_STATUS: "community:machine.status",
@@ -453,6 +476,7 @@ vi.mock("@alook/shared", async () => {
         updateProfile: (...a: any[]) =>
           mockUpdateProfile(...(a as [unknown, string, { statusEmoji?: string | null; statusText?: string | null }])),
         getProfile: (...a: any[]) => mockGetProfile(...(a as [unknown, string])),
+        getResourceProfiles: (...a: [unknown, readonly string[]]) => mockGetResourceProfiles(...a),
       },
       communityMember: {
         getCoMemberUserIds: (...a: [unknown, string]) => mockGetCoMemberUserIds(...a),
@@ -485,8 +509,12 @@ vi.mock("@alook/shared", async () => {
       },
       communityDm: {
         getDM: (...a: any[]) => mockGetDM(...a),
+        createOrGetDM: (...a: [unknown, { userId1: string; userId2: string }]) => mockCreateOrGetDM(...a),
         getDMPeer: (...a: any[]) => mockGetDMPeer(...a),
         listDmPeerUserIds: (...a: [unknown, string]) => mockListDmPeerUserIds(...a),
+      },
+      communityMessage: {
+        createMessage: (...a: [unknown, any]) => mockCreateMessage(...a),
       },
       communityBot: {
         listBotsForMachine: (...a: [unknown, string]) => mockListBotsForMachine(...a),
@@ -525,6 +553,24 @@ const { WebSocketDurableObject } = await import("../ws-durable")
 export const mockStubFetch = vi.fn().mockResolvedValue(new (globalThis.Response as any)(JSON.stringify({ sent: 1 })))
 export const mockCheckAliveFetch = vi.fn().mockResolvedValue(new (globalThis.Response as any)(JSON.stringify({ alive: true })))
 
+const rateLimitWindows = new Map<string, { count: number; windowStart: number }>()
+async function defaultRateLimitCheck(doName: string, req: Request): Promise<Response> {
+  const { windowMs, max } = (await req.clone().json()) as { windowMs: number; max: number }
+  const now = Date.now()
+  const existing = rateLimitWindows.get(doName)
+  if (!existing || now - existing.windowStart >= windowMs) {
+    rateLimitWindows.set(doName, { count: 1, windowStart: now })
+    return new (globalThis.Response as any)(JSON.stringify({ allowed: true }))
+  }
+  if (existing.count >= max) {
+    const retryAfterSec = Math.max(1, Math.ceil((existing.windowStart + windowMs - now) / 1000))
+    return new (globalThis.Response as any)(JSON.stringify({ allowed: false, retryAfterSec }))
+  }
+  existing.count += 1
+  return new (globalThis.Response as any)(JSON.stringify({ allowed: true }))
+}
+export const mockRateLimitFetch = vi.fn(defaultRateLimitCheck)
+
 export function createDO() {
   const { ctx, getWebSockets, storage, store } = createMockCtx()
   const stubGet = vi.fn().mockReturnValue({ fetch: mockStubFetch })
@@ -538,7 +584,12 @@ export function createDO() {
       idFromName: vi.fn().mockReturnValue("mock-do-id"),
       get: stubGet,
     } as unknown as DurableObjectNamespace,
-    RATE_LIMIT_DO: {} as DurableObjectNamespace,
+    RATE_LIMIT_DO: {
+      idFromName: vi.fn((name: string) => name as unknown as DurableObjectId),
+      get: vi.fn((id: DurableObjectId) => ({
+        fetch: (req: Request) => mockRateLimitFetch(String(id), req),
+      })),
+    } as unknown as DurableObjectNamespace,
   }
   const durable = new WebSocketDurableObject(ctx, env)
   return { durable, ctx, getWebSockets, env, stubGet, storage, store }
@@ -550,6 +601,8 @@ export const flushAsyncWork = async () => {
 }
 export function resetHarness() {
     vi.clearAllMocks()
+    rateLimitWindows.clear()
+    mockRateLimitFetch.mockReset().mockImplementation(defaultRateLimitCheck)
     mockGetValidSessionByIdForUser.mockReset().mockResolvedValue({ expiresAt: "2099-01-01T00:00:00.000Z" })
     mockD1WithSession.mockReturnValue({})
     mockAssertMachineCapacity.mockReset().mockResolvedValue(undefined)
@@ -576,6 +629,14 @@ export function resetHarness() {
     mockIsThreadParticipant.mockReset().mockResolvedValue(false)
     mockListChannelMemberUserIds.mockResolvedValue([])
     mockGetDMPeer.mockResolvedValue(null)
+    mockCreateOrGetDM.mockReset().mockResolvedValue({ id: "dm_alert_1" })
+    mockCreateMessage.mockReset().mockImplementation(async (_db, data: any) => ({
+      id: "msg_alert_1",
+      seq: 1,
+      content: data.content ?? "",
+      createdAt: "2026-09-09T06:00:00.000Z",
+    }))
+    mockGetResourceProfiles.mockReset().mockResolvedValue([])
     mockListDmPeerUserIds.mockResolvedValue([])
     mockIsBlocked.mockResolvedValue(false)
     mockAreFriends.mockResolvedValue(true)

@@ -1,5 +1,5 @@
 import { z } from "zod"
-import type { CommunityChannelResource, CommunityMessageResource, CommunityMessageAttachment, CommunityMessagesRead, DecisionCardEmbed } from "@alook/shared"
+import type { BotErrorEmbed, CommunityChannelResource, CommunityMessageResource, CommunityMessageAttachment, CommunityMessagesRead, DecisionCardEmbed } from "@alook/shared"
 import type { InfiniteData } from "@tanstack/react-query"
 import type { AlookPageEmbed } from "@/lib/community/open-artifact"
 
@@ -60,6 +60,7 @@ export type Msg = Pick<CommunityMessageResource, "id" | "type"> & Partial<Omit<C
   embeds?: Embed[]
   pages?: AlookPageEmbed[]
   decisionCard?: DecisionCardEmbed
+  botError?: BotErrorEmbed
   authorAvatar?: string
   thread?: CommunityMessageResource["thread"]
 }

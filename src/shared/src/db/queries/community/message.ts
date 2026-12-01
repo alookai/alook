@@ -147,6 +147,12 @@ export type CreateMessageData = {
    * row on `replyToId` as read in the same atomic batch.
    */
   markReplyMentionRead?: boolean;
+  /**
+   * When true, omit the author's `community_read_state` watermark upsert so
+   * system-authored bot cards (e.g. `bot_error` DM alerts) do not advance the
+   * bot's cursor past unread peer messages sent before the bot failed.
+   */
+  skipAuthorWatermark?: boolean;
 };
 
 export async function createMessage(
@@ -381,7 +387,7 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
         setWhere: sql`${communityReadState.lastReadSeq} < excluded.last_read_seq`,
       });
   };
-  const authorWatermarkStatements = [buildAuthorWatermark()];
+  const authorWatermarkStatements = data.skipAuthorWatermark ? [] : [buildAuthorWatermark()];
   const markReplyMentionStatements = data.markReplyMentionRead && data.replyToId ? [
     db
       .update(communityMention)

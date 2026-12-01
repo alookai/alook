@@ -7,6 +7,7 @@ import {
   WS_EVENTS,
 } from "@alook/shared"
 import { handleFrameForBoundBot } from "./bound-bot-frame"
+import { deliverBotErrorDmAlert } from "./bot-error-alert"
 import {
   normalizeRestartAttribution,
   RESTART_PENDING_PREFIX,
@@ -75,6 +76,18 @@ export async function handleAgentCommandAck(
   return true
 }
 
+function formatRuntimeUnavailableMessage(requested: string, available: readonly string[]): string {
+  const cleanRequested = requested.trim()
+  const cleanAvailable = available.map((v) => v.trim()).filter((v) => v.length > 0)
+  if (cleanRequested && cleanAvailable.length > 0) {
+    return `Runtime "${cleanRequested}" is not available on this machine (available: ${cleanAvailable.join(", ")}).`
+  }
+  if (cleanRequested) {
+    return `Runtime "${cleanRequested}" is not available on this machine.`
+  }
+  return "Selected runtime is not available on this machine."
+}
+
 export async function handleSessionErrorFrame(
   context: WsDurableContext,
   parsed: unknown,
@@ -95,6 +108,64 @@ export async function handleSessionErrorFrame(
     await evictPendingReset(context, launchId)
   }
   await hooks.fanOutMachineUpdated(identity.userId, identity.machineId).catch(() => { })
+
+  const agentId = sessionErrorParse.data.agentId
+  if (typeof agentId === "string" && agentId.length > 0) {
+    try {
+      const db = createDb(context.env.DB)
+      const binding = await withD1Retry(
+        () => queries.communityBot.getBotBindingWithOwner(db, agentId),
+        { route: "ws-do:session-error-binding" },
+      )
+      if (binding && binding.machineId === identity.machineId) {
+        const errorPayload = {
+          scope: "spawn" as const,
+          code: "runtime_not_available",
+          message: formatRuntimeUnavailableMessage(requested, available),
+          model: null,
+        }
+        const normalizedLaunchId = typeof launchId === "string" && launchId.length > 0 ? launchId : null
+        const inserted = await queries.communityBotAuditLog.insertBotActivityEventAndPrune(db, {
+          botId: agentId,
+          sessionId: null,
+          launchId: normalizedLaunchId,
+          kind: "error",
+          payload: JSON.stringify(errorPayload),
+        })
+        if (inserted) {
+          await hooks.notifyUser(binding.ownerUserId, {
+            type: WS_EVENTS.BOT_AUDIT_EVENT,
+            botId: agentId,
+            id: inserted.id,
+            kind: "error",
+            payload: errorPayload,
+            sessionId: null,
+            launchId: normalizedLaunchId,
+            createdAt: inserted.createdAt,
+          }).catch(() => { })
+          await deliverBotErrorDmAlert(context, db, {
+            ownerUserId: binding.ownerUserId,
+            botId: agentId,
+            botName: binding.name,
+            botDiscriminator: binding.discriminator,
+            eventId: inserted.id,
+            scope: errorPayload.scope,
+            code: errorPayload.code,
+            message: errorPayload.message,
+            model: errorPayload.model,
+            occurredAt: inserted.createdAt,
+            notifyUser: hooks.notifyUser,
+          })
+        }
+      }
+    } catch (err) {
+      context.log.warn("bot_error_runtime_unavailable_alert_failed", {
+        machineId: identity.machineId,
+        agentId,
+        err: err instanceof Error ? err : new Error(String(err)),
+      })
+    }
+  }
   return true
 }
 

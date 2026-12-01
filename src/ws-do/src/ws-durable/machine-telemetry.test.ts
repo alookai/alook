@@ -9,6 +9,8 @@ import {
   flushAsyncWork,
   mockCheckAliveFetch,
   mockCreateDb,
+  mockCreateMessage,
+  mockCreateOrGetDM,
   mockD1Batch,
   mockFindCredentialByHash,
   mockGetBotBinding,
@@ -18,6 +20,7 @@ import {
   mockGetCoMemberUserIds,
   mockGetDM,
   mockGetDMPeer,
+  mockGetResourceProfiles,
   mockIsBlocked,
   mockAreFriends,
   mockGetFriendUserIds,
@@ -44,6 +47,7 @@ import {
   mockLogWarn,
   mockMarkMachineOffline,
   mockMarkMachineOnlineIfOffline,
+  mockRateLimitFetch,
   mockReconcileBotActivityFromRunningAgents,
   mockResolveScopeMemberUserIds,
   mockStubFetch,
@@ -1559,4 +1563,308 @@ describe("WebSocketDurableObject", () => {
         expect(mockStubFetch).not.toHaveBeenCalled()
       })
     })
+
+  describe("bot_error DM alert cards", () => {
+    const binding = {
+      machineId: "cm_1",
+      runtime: "codex",
+      ownerUserId: "owner_1",
+      name: "HelperBot",
+      discriminator: "0042",
+    }
+
+    function setup() {
+      const result = createDO()
+      result.store.set("community-machine-identity", {
+        userId: "owner_1",
+        machineId: "cm_1",
+        credentialHash: "0".repeat(64),
+      })
+      const ws = createMockWebSocket()
+      ws.serializeAttachment({
+        type: "community-machine",
+        machineId: "cm_1",
+        userId: "owner_1",
+        authenticated: true,
+      })
+      return { ...result, ws }
+    }
+
+    it("emits a bot_error DM card to owner only (never wakes bot) and sends ack on kind: error audit events", async () => {
+      const { durable, env, ws } = setup()
+      mockGetBotBindingWithOwner.mockResolvedValue(binding)
+      mockInsertBotActivityEventAndPrune.mockResolvedValue({
+        id: "audit_err_1",
+        createdAt: "2026-09-09T06:00:00.000Z",
+      })
+      mockGetResourceProfiles.mockResolvedValue([{
+        id: "bot_1",
+        name: "HelperBot",
+        discriminator: "0042",
+        avatar: "https://cdn.example/bot.png",
+        avatarVersion: 2,
+      }])
+
+      await durable.webSocketMessage(
+        ws as any,
+        JSON.stringify({
+          type: "bot_audit_event",
+          eventId: "ev_err_1",
+          agentId: "bot_1",
+          sessionId: "sess_1",
+          launchId: "launch_1",
+          event: {
+            kind: "error",
+            payload: {
+              scope: "runtime",
+              code: "model_not_found",
+              message: "The model `claude-opus-99` does not exist.",
+              model: "claude-opus-99",
+            },
+          },
+        }),
+      )
+
+      expect(mockCreateOrGetDM).toHaveBeenCalledWith(expect.anything(), {
+        userId1: "owner_1",
+        userId2: "bot_1",
+      })
+      expect(mockCreateMessage).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          authorId: "bot_1",
+          authorKind: "bot",
+          channelId: "dm_alert_1",
+          content: "[model_not_found] The model `claude-opus-99` does not exist.",
+          skipAuthorWatermark: true,
+        }),
+      )
+      const insertedEmbeds = JSON.parse(mockCreateMessage.mock.calls[0]![1].embeds)
+      expect(insertedEmbeds).toEqual([
+        {
+          kind: "bot_error",
+          version: 1,
+          botId: "bot_1",
+          eventId: "audit_err_1",
+          scope: "runtime",
+          code: "model_not_found",
+          message: "The model `claude-opus-99` does not exist.",
+          model: "claude-opus-99",
+          occurredAt: "2026-09-09T06:00:00.000Z",
+        },
+      ])
+
+      const idFromNameMock = env.WS_DO.idFromName as ReturnType<typeof vi.fn>
+      const targetedDoNames = idFromNameMock.mock.calls.map((c) => c[0])
+      expect(targetedDoNames).toEqual(["user:owner_1", "user:owner_1", "user:owner_1"])
+      expect(targetedDoNames).not.toContain("user:bot_1")
+
+      const payloads = await Promise.all(
+        mockStubFetch.mock.calls.map(async (c: any[]) => JSON.parse(await (c[0] as Request).clone().text())),
+      )
+      expect(payloads.map((p) => p.type)).toEqual([
+        "community:bot.audit_event",
+        "community:message.create",
+        "community:unread.bump",
+      ])
+      expect(payloads[1]).toMatchObject({
+        type: "community:message.create",
+        channelId: "dm_alert_1",
+        message: {
+          id: "msg_alert_1",
+          channelId: "dm_alert_1",
+          seq: 1,
+          authorId: "bot_1",
+          authorName: "HelperBot",
+          authorAvatar: "https://cdn.example/bot.png",
+          authorAvatarVersion: 2,
+          type: "chat",
+          embeds: insertedEmbeds,
+        },
+      })
+      expect(payloads[2]).toMatchObject({
+        type: "community:unread.bump",
+        userId: "owner_1",
+        channelId: "dm_alert_1",
+        isMention: false,
+      })
+
+      expect(ws.send).toHaveBeenCalledWith(JSON.stringify({
+        type: "bot_audit_event_ack",
+        eventId: "ev_err_1",
+      }))
+    })
+
+    it("enforces per-(botId, code) 60s and per-botId 5m caps via RATE_LIMIT_DO", async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date("2026-09-09T06:00:00.000Z"))
+      const { durable, ws } = setup()
+      mockGetBotBindingWithOwner.mockResolvedValue(binding)
+      let seq = 0
+      mockInsertBotActivityEventAndPrune.mockImplementation(async () => ({
+        id: `audit_${++seq}`,
+        createdAt: new Date().toISOString(),
+      }))
+
+      const sendError = (code: string) =>
+        durable.webSocketMessage(
+          ws as any,
+          JSON.stringify({
+            type: "bot_audit_event",
+            agentId: "bot_1",
+            event: {
+              kind: "error",
+              payload: { scope: "runtime", code, message: `failed ${code}`, model: null },
+            },
+          }),
+        )
+
+      // 1st code_a checks per-(botId, code) then per-botId storm bucket and emits.
+      await sendError("code_a")
+      expect(mockRateLimitFetch).toHaveBeenCalledTimes(2)
+      expect(mockRateLimitFetch.mock.calls[0]![0]).toBe("bot-error-alert-code:bot_1:code_a")
+      expect(await mockRateLimitFetch.mock.calls[0]![1].clone().json()).toEqual({ windowMs: 60_000, max: 1 })
+      expect(mockRateLimitFetch.mock.calls[1]![0]).toBe("bot-error-alert-storm:bot_1")
+      expect(await mockRateLimitFetch.mock.calls[1]![1].clone().json()).toEqual({ windowMs: 300_000, max: 5 })
+
+      // Duplicate code_a within 60s is denied at the code bucket without burning a storm slot.
+      await sendError("code_a")
+      expect(mockRateLimitFetch).toHaveBeenCalledTimes(3)
+      expect(mockCreateMessage).toHaveBeenCalledTimes(1)
+
+      // Distinct codes emit up to the 5-per-5m storm cap.
+      await sendError("code_b")
+      await sendError("code_c")
+      await sendError("code_d")
+      await sendError("code_e")
+      expect(mockCreateMessage).toHaveBeenCalledTimes(5)
+
+      // 6th distinct code within 5m is suppressed by the per-bot storm cap.
+      await sendError("code_f")
+      expect(mockCreateMessage).toHaveBeenCalledTimes(5)
+
+      // Advancing 61s clears the per-code cooldown, but the 5m storm window is still full.
+      vi.advanceTimersByTime(61_000)
+      await sendError("code_a")
+      expect(mockCreateMessage).toHaveBeenCalledTimes(5)
+
+      // Advancing past the 5m storm window allows emitting again.
+      vi.advanceTimersByTime(5 * 60_000)
+      await sendError("code_a")
+      expect(mockCreateMessage).toHaveBeenCalledTimes(6)
+    })
+
+    it("isolates DM and RATE_LIMIT_DO failures so audit persistence and bot_audit_event_ack still succeed", async () => {
+      const { durable, ws } = setup()
+      mockGetBotBindingWithOwner.mockResolvedValue(binding)
+      mockInsertBotActivityEventAndPrune.mockResolvedValue({
+        id: "audit_err_fail",
+        createdAt: "2026-09-09T06:00:00.000Z",
+      })
+      mockCreateMessage.mockRejectedValueOnce(new Error("D1 DM write failed"))
+
+      await durable.webSocketMessage(
+        ws as any,
+        JSON.stringify({
+          type: "bot_audit_event",
+          eventId: "ev_err_fail",
+          agentId: "bot_1",
+          event: {
+            kind: "error",
+            payload: { scope: "exit", code: "exit_1", message: "Process exited", model: null },
+          },
+        }),
+      )
+
+      expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledOnce()
+      expect(mockLogWarn).toHaveBeenCalledWith(
+        "bot_error_dm_alert_failed",
+        expect.objectContaining({
+          botId: "bot_1",
+          ownerUserId: "owner_1",
+          code: "exit_1",
+        }),
+      )
+      expect(ws.send).toHaveBeenCalledWith(JSON.stringify({
+        type: "bot_audit_event_ack",
+        eventId: "ev_err_fail",
+      }))
+
+      // RATE_LIMIT_DO failure is also isolated from audit write and ack.
+      mockRateLimitFetch.mockRejectedValueOnce(new Error("RATE_LIMIT_DO unavailable"))
+      mockInsertBotActivityEventAndPrune.mockResolvedValue({
+        id: "audit_err_rl_fail",
+        createdAt: "2026-09-09T06:00:01.000Z",
+      })
+      await durable.webSocketMessage(
+        ws as any,
+        JSON.stringify({
+          type: "bot_audit_event",
+          eventId: "ev_err_rl_fail",
+          agentId: "bot_1",
+          event: {
+            kind: "error",
+            payload: { scope: "exit", code: "exit_2", message: "Process exited", model: null },
+          },
+        }),
+      )
+      expect(ws.send).toHaveBeenCalledWith(JSON.stringify({
+        type: "bot_audit_event_ack",
+        eventId: "ev_err_rl_fail",
+      }))
+    })
+
+    it("deduplicates concurrent identical-code frames via RATE_LIMIT_DO before awaiting D1", async () => {
+      const { durable, ws } = setup()
+      mockGetBotBindingWithOwner.mockResolvedValue(binding)
+      let auditSeq = 0
+      mockInsertBotActivityEventAndPrune.mockImplementation(async () => ({
+        id: `audit_race_${++auditSeq}`,
+        createdAt: "2026-09-09T06:00:00.000Z",
+      }))
+      let releaseDm!: (value: { id: string }) => void
+      mockCreateOrGetDM.mockImplementationOnce(() => new Promise((resolve) => {
+        releaseDm = resolve
+      }))
+
+      const frame = JSON.stringify({
+        type: "bot_audit_event",
+        agentId: "bot_1",
+        event: {
+          kind: "error",
+          payload: { scope: "runtime", code: "concurrent_code", message: "boom", model: null },
+        },
+      })
+
+      const first = durable.webSocketMessage(ws as any, frame)
+      const second = durable.webSocketMessage(ws as any, frame)
+      await flushAsyncWork()
+      releaseDm({ id: "dm_alert_1" })
+      await Promise.all([first, second])
+
+      expect(mockCreateOrGetDM).toHaveBeenCalledTimes(1)
+      expect(mockCreateMessage).toHaveBeenCalledTimes(1)
+    })
+
+    it("does not emit a DM card for non-error audit events", async () => {
+      const { durable, ws } = setup()
+      mockGetBotBindingWithOwner.mockResolvedValue(binding)
+      mockInsertBotActivityEventAndPrune.mockResolvedValue({
+        id: "audit_tool_1",
+        createdAt: "2026-09-09T06:00:00.000Z",
+      })
+
+      await durable.webSocketMessage(
+        ws as any,
+        JSON.stringify({
+          type: "bot_audit_event",
+          agentId: "bot_1",
+          event: { kind: "tool_call", payload: { name: "Read" } },
+        }),
+      )
+
+      expect(mockCreateOrGetDM).not.toHaveBeenCalled()
+      expect(mockCreateMessage).not.toHaveBeenCalled()
+    })
+  })
 })

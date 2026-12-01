@@ -4,6 +4,8 @@ import { communityChannel, communityChannelMember, communityMessage, communitySe
 import { user } from "../../src/db/schema";
 import * as agentInbox from "../../src/db/queries/community/agent-inbox";
 import * as marks from "../../src/db/queries/community/mark";
+import { createMessage } from "../../src/db/queries/community/message";
+import { buildBotErrorEmbed, formatBotErrorFallbackContent } from "../../src/community-bot-error-card";
 import { formatRef, formatSeq, DM_SERVER } from "../../src/community-cli-contract";
 import { buildDecisionCardEmbed, DecisionCardInputSchema } from "../../src/community-decision-card";
 import { createMigratedDb } from "../helpers/migrated-db";
@@ -1298,6 +1300,80 @@ describe("hasDeliverableUnreadForAgentScope", () => {
       await expect(agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_1", "ch_mentions", 0)).resolves.toBe(true);
       await expect(agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_1", "ch_muted", 0)).resolves.toBe(false);
       await expect(agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_1", "ch_legacy_none", 0)).resolves.toBe(false);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("preserves unread owner DM messages while excluding self-authored bot_error cards written with skipAuthorWatermark", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      sqlite.exec(`
+        INSERT INTO user (id, name, email, discriminator, isBot, ownerUserId) VALUES
+          ('human_1', 'Owner', 'owner@user.test', '0001', 0, NULL),
+          ('bot_1', 'HelperBot', 'bot1@bot.test', '0002', 1, 'human_1');
+        INSERT INTO community_channel (id, type, created_at) VALUES
+          ('dm_1', 'dm', '2026-09-01T00:00:00Z');
+        INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+          ('cm_h', 'dm_1', 'human_1', 'access', '2026-09-01T00:00:00Z'),
+          ('cm_b', 'dm_1', 'bot_1', 'access', '2026-09-01T00:00:00Z');
+        INSERT INTO community_message_seq (channel_id, next_seq) VALUES
+          ('dm_1', 4);
+        INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_seq) VALUES
+          ('rs_b', 'bot_1', 'dm_1', '2026-09-01T00:00:00Z', 4);
+      `);
+
+      // Owner sends DM #5 while the bot is failing to start.
+      const ownerMsg = await createMessage(db, {
+        authorId: "human_1",
+        authorKind: "human",
+        channelId: "dm_1",
+        content: "please inspect prod",
+      });
+      expect(ownerMsg.seq).toBe(5);
+
+      // System emits bot_error card #6 authored as bot_1 without advancing bot_1's watermark.
+      const embed = buildBotErrorEmbed({
+        botId: "bot_1",
+        eventId: "ev_err_1",
+        scope: "spawn",
+        code: "runtime_not_available",
+        message: 'Runtime "codex" is not available on this machine.',
+        model: null,
+        occurredAt: "2026-09-02T00:01:00Z",
+      });
+      const errorCardMsg = await createMessage(db, {
+        authorId: "bot_1",
+        authorKind: "bot",
+        channelId: "dm_1",
+        content: formatBotErrorFallbackContent(embed),
+        embeds: JSON.stringify([embed]),
+        skipAuthorWatermark: true,
+      });
+      expect(errorCardMsg.seq).toBe(6);
+
+      // Bot watermark remains at seq 4 so owner message #5 is NOT swallowed.
+      const readState = sqlite
+        .prepare("SELECT last_read_seq FROM community_read_state WHERE user_id = ? AND channel_id = ?")
+        .get("bot_1", "dm_1") as { last_read_seq: number } | undefined;
+      expect(readState?.last_read_seq).toBe(4);
+
+      // #5 stays unread and #6 is excluded across all bot unread/alignment queries.
+      const unread = await agentInbox.listUnreadMessagesForAgent(db, "bot_1", { max: 20 });
+      expect(unread.map((m) => ({ id: m.id, seq: m.seq }))).toEqual([{ id: ownerMsg.id, seq: 5 }]);
+      await expect(agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_1", "dm_1", 4)).resolves.toBe(true);
+      await expect(agentInbox.getInboxSnapshotForAgent(db, "bot_1")).resolves.toEqual([
+        expect.objectContaining({ channelId: "dm_1", pendingCount: 1 }),
+      ]);
+
+      // Once bot reads #5, self-authored #6 still produces zero unread/alignment drift.
+      sqlite
+        .prepare("UPDATE community_read_state SET last_read_seq = 5 WHERE user_id = ? AND channel_id = ?")
+        .run("bot_1", "dm_1");
+      await expect(agentInbox.listUnreadMessagesForAgent(db, "bot_1", { max: 20 })).resolves.toEqual([]);
+      await expect(agentInbox.hasDeliverableUnreadForAgentScope(db, "bot_1", "dm_1", 5)).resolves.toBe(false);
+      await expect(agentInbox.getInboxSnapshotForAgent(db, "bot_1")).resolves.toEqual([]);
+      await expect(agentInbox.getLatestUnreadMessageForAgent(db, "bot_1")).resolves.toBeNull();
     } finally {
       sqlite.close();
     }

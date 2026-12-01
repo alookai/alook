@@ -255,6 +255,30 @@ describe("projectPostedMessage", () => {
     expect(pageOnly.embeds).toEqual([])
   })
 
+  it("extracts bot_error embeds onto botError and keeps old MessageEmbedSchema ignoring them", async () => {
+    const { buildBotErrorEmbed } = await import("@alook/shared")
+    const { MessageEmbedSchema } = await import("@/lib/community/models/message")
+    const card = buildBotErrorEmbed({
+      botId: "bot_1",
+      eventId: "ev_1",
+      scope: "runtime",
+      code: "provider_overloaded",
+      message: "Upstream provider returned 529.",
+      model: "claude-sonnet-4-6",
+      occurredAt: "2026-09-09T06:24:12.000Z",
+    })
+    expect(MessageEmbedSchema.safeParse(card).success).toBe(false)
+
+    const linkEmbed = { title: "Status", url: "https://example.com" }
+    const presented = presentCanonicalMessage(wire({ embeds: [card, linkEmbed] }))
+    expect(presented.botError).toEqual(card)
+    expect(presented.embeds).toEqual([linkEmbed])
+
+    const cardOnly = presentCanonicalMessage(wire({ embeds: [card] }))
+    expect(cardOnly.botError).toEqual(card)
+    expect(cardOnly.embeds).toEqual([])
+  })
+
   it("reuses memoized presented messages for unchanged canonical rows", () => {
     const row = wire({
       id: "m-memo",
