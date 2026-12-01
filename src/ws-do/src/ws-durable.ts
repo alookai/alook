@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers"
 import { createLogger, TYPING_INDICATOR_THROTTLE_MS } from "@alook/shared"
 import type { WsDurableContext } from "./ws-durable/internal"
+import { createBotErrorAlertState } from "./ws-durable/bot-error-alert"
 import { ChannelAccessCache } from "./ws-durable/channel-access-cache"
 import { createScopeRoomState, handleScopeRoomFetch } from "./ws-durable/scope-room"
 import {
@@ -42,6 +43,8 @@ export class WebSocketDurableObject extends DurableObject<Env> {
 
   private scopeRoom = createScopeRoomState()
 
+  private botErrorAlertState = createBotErrorAlertState()
+
   private static readonly SUBREQUEST_BATCH_SIZE = 40
 
   private domainContext(): WsDurableContext {
@@ -55,6 +58,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
       subrequestBatchSize: WebSocketDurableObject.SUBREQUEST_BATCH_SIZE,
       channelAccessCache: this.channelAccessCache,
       scopeRoom: this.scopeRoom,
+      botErrorAlertState: this.botErrorAlertState,
     }
   }
 

@@ -1,4 +1,5 @@
 import type { CommunityContract, Logger } from "@alook/shared"
+import type { BotErrorAlertState } from "./bot-error-alert"
 import type { ChannelAccessCache } from "./channel-access-cache"
 import type { ScopeRoomState } from "./scope-room"
 
@@ -85,4 +86,5 @@ export interface WsDurableContext {
   readonly subrequestBatchSize: number
   readonly channelAccessCache: ChannelAccessCache
   readonly scopeRoom: ScopeRoomState
+  readonly botErrorAlertState: BotErrorAlertState
 }

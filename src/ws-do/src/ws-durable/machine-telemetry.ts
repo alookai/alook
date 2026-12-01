@@ -19,6 +19,7 @@ import {
   utcDayKeyDaysAgo,
 } from "@alook/shared"
 import { handleFrameForBoundBot } from "./bound-bot-frame"
+import { deliverBotErrorDmAlert } from "./bot-error-alert"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import {
   broadcastToAudience,
@@ -432,6 +433,20 @@ export async function handleAuditFrame(
           launchId: frame.launchId ?? null,
           createdAt: inserted.createdAt,
         }).catch(() => { })
+        if (frame.event.kind === "error") {
+          await deliverBotErrorDmAlert(context, db, {
+            ownerUserId: binding.ownerUserId,
+            botId: frame.agentId,
+            botName: binding.name,
+            botDiscriminator: binding.discriminator,
+            eventId: inserted.id,
+            scope: frame.event.payload.scope,
+            code: frame.event.payload.code,
+            message: frame.event.payload.message,
+            model: frame.event.payload.model,
+            occurredAt: inserted.createdAt,
+          })
+        }
       }
       if (frame.eventId) {
         ws.send(JSON.stringify({ type: "bot_audit_event_ack", eventId: frame.eventId }))

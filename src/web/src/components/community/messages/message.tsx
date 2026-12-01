@@ -13,6 +13,7 @@ import { MessageAuthorLine } from "./message-author-line"
 import { messageExternalLinkTargetFromEventTarget } from "./message-external-link"
 import { BotApprovalCard } from "../social/bot-approval-card"
 import { BotCreationRequestCard } from "../social/bot-creation-request-card"
+import { BotErrorCard } from "./bot-error-card"
 import { DecisionCard } from "./decision-card"
 import { EmojiPickerPopover } from "./emoji-picker"
 import { hasMessageMenu } from "./message-menu"
@@ -131,7 +132,7 @@ function useMessageRowView({
     ? (replyAuthorProfile?.name ?? "Deleted user")
     : (m.replyTo?.authorName ?? "Deleted user")
   const visibleContent = m.content ?? ""
-  const htmlPreviews = selectHtmlPreviews(m.approval || m.botCreation || m.decisionCard ? "" : visibleContent, m.attachments)
+  const htmlPreviews = selectHtmlPreviews(m.approval || m.botCreation || m.decisionCard || m.botError ? "" : visibleContent, m.attachments)
   const reactionGroup = useMessageReactionMotion(m.reactions)
 
   const visibleAttachments = m.attachments?.map((attachment, index) => ({ attachment, index }))
@@ -365,6 +366,8 @@ function useMessageRowView({
                 onOpenProfile={readOnly ? undefined : onOpenProfile}
                 compact={compact}
               />
+            ) : m.botError ? (
+              <BotErrorCard key={m.id} card={m.botError} readOnly={readOnly} />
             ) : (
               visibleContent && (
                 <MessageBody
@@ -400,7 +403,7 @@ function useMessageRowView({
                   authorName={authorName}
                   authorAvatar={authorAvatar}
                   createdAt={m.createdAt}
-                  messagePreview={m.decisionCard ? messagePreviewText(m) : visibleContent}
+                  messagePreview={m.decisionCard || m.botError ? messagePreviewText(m) : visibleContent}
                   attachments={m.attachments}
                   onOpenProfile={readOnly ? undefined : onOpenProfile}
                   perspective={

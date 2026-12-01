@@ -10,7 +10,7 @@
     "server-output": 11,
     "composition": 383,
     "environment": 14,
-    "direct": 172,
+    "direct": 173,
     "nonvisual": 33
   },
   "entries": [
@@ -3444,6 +3444,29 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/bot-error-card.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotErrorCard"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-boterrorcard--with-model-and-scope",
+          "region": "BotErrorCard interactive specimen with error code, timestamp, message, scope, and model chips"
+        },
+        {
+          "story": "web-business-boterrorcard--short-without-model",
+          "region": "BotErrorCard compact specimen without a model chip"
+        },
+        {
+          "story": "web-business-boterrorcard--read-only",
+          "region": "BotErrorCard read-only non-interactive specimen"
+        }
+      ],
+      "reason": "Direct authored story mounting BotErrorCard in interactive, compact, read-only, and DM message states inside the shared Fixtures wrapper."
     },
     {
       "source": "src/web/src/components/community/messages/channel-ref-pill.tsx",
@@ -9903,6 +9926,30 @@
       "title": "Web/Business/Attachments and rich content",
       "name": "Inline Content",
       "source": "src/storybook/stories/business/attachments.stories.tsx"
+    },
+    {
+      "id": "web-business-boterrorcard--with-model-and-scope",
+      "title": "Web/Business/BotErrorCard",
+      "name": "With Model And Scope",
+      "source": "src/storybook/stories/business/bot-error-card.stories.tsx"
+    },
+    {
+      "id": "web-business-boterrorcard--short-without-model",
+      "title": "Web/Business/BotErrorCard",
+      "name": "Short Without Model",
+      "source": "src/storybook/stories/business/bot-error-card.stories.tsx"
+    },
+    {
+      "id": "web-business-boterrorcard--read-only",
+      "title": "Web/Business/BotErrorCard",
+      "name": "Read Only",
+      "source": "src/storybook/stories/business/bot-error-card.stories.tsx"
+    },
+    {
+      "id": "web-business-boterrorcard--in-dm-message",
+      "title": "Web/Business/BotErrorCard",
+      "name": "In Dm Message",
+      "source": "src/storybook/stories/business/bot-error-card.stories.tsx"
     },
     {
       "id": "web-business-message-bubbles--agent",

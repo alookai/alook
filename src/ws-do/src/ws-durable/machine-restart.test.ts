@@ -8,6 +8,8 @@ import {
   flushAsyncWork,
   mockCheckAliveFetch,
   mockCreateDb,
+  mockCreateMessage,
+  mockCreateOrGetDM,
   mockFindCredentialByHash,
   mockGetBotBinding,
   mockGetBotBindingWithOwner,
@@ -419,6 +421,70 @@ describe("WebSocketDurableObject", () => {
         )
         expect(mockInsertBotAuditSessionReset).not.toHaveBeenCalled()
         expect(mockTouchBotRefreshContext).not.toHaveBeenCalled()
+      })
+
+      it("session.error runtime_not_available inserts a kind:error audit row and delivers a bot_error DM card to the owner", async () => {
+        const { durable, store } = onlineDaemon()
+        mockInsertBotActivityEventAndPrune.mockResolvedValue({
+          id: "audit_rt_1",
+          createdAt: "2026-09-09T07:00:00.000Z",
+        })
+
+        await durable.webSocketMessage(
+          machineWs() as any,
+          JSON.stringify({
+            type: "session.error",
+            code: "runtime_not_available",
+            agentId: "bot_1",
+            launchId: "l_rt",
+            payload: { requested: "codex", available: ["claude"] },
+          }),
+        )
+
+        expect(store.get("community-machine-runtime-error")).toMatchObject({
+          requested: "codex",
+          available: ["claude"],
+        })
+        expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            botId: "bot_1",
+            launchId: "l_rt",
+            kind: "error",
+            payload: JSON.stringify({
+              scope: "spawn",
+              code: "runtime_not_available",
+              message: 'Runtime "codex" is not available on this machine (available: claude).',
+              model: null,
+            }),
+          }),
+        )
+        expect(mockCreateOrGetDM).toHaveBeenCalledWith(expect.anything(), {
+          userId1: "owner_1",
+          userId2: "bot_1",
+        })
+        expect(mockCreateMessage).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            authorId: "bot_1",
+            authorKind: "bot",
+            channelId: "dm_alert_1",
+            content: '[runtime_not_available] Runtime "codex" is not available on this machine (available: claude).',
+          }),
+        )
+        const broadcasts = await Promise.all(
+          mockStubFetch.mock.calls
+            .map((c: any[]) => c[0] as Request)
+            .filter((r: Request) => r.url.endsWith("/community-broadcast"))
+            .map(async (r: Request) => JSON.parse(await r.clone().text())),
+        )
+        expect(broadcasts.map((b) => b.type)).toEqual(
+          expect.arrayContaining([
+            "community:bot.audit_event",
+            "community:message.create",
+            "community:unread.bump",
+          ]),
+        )
       })
     })
 
