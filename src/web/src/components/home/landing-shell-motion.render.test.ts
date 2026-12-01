@@ -173,4 +173,18 @@ describe("composer-to-message continuity", () => {
     expect(renderToStaticMarkup(createElement(LandingMobileChatMotion, { beat: 1 }))).toContain(draft)
     expect(renderToStaticMarkup(createElement(LandingMobileChatMotion, { beat: 2 }))).toContain(draft)
   })
+
+  it("renders unread message previews and inline reply in the continuity mock inbox", () => {
+    const workInbox = renderToStaticMarkup(createElement(LandingShellMotion, { scene: "continuity", beat: 6 }))
+    expect(workInbox).toContain('data-slot="inbox-deck-card"')
+    expect(workInbox).toContain('data-slot="inbox-card-messages"')
+    expect(workInbox).toContain("Yes. The headline is clearer.")
+    expect(workInbox).toContain('aria-label="Reply in /frontend-design"')
+    expect(workInbox).not.toContain("No unread messages")
+
+    const lifeInbox = renderToStaticMarkup(createElement(LandingShellMotion, { scene: "continuity", beat: 11 }))
+    expect(lifeInbox).toContain("Saturday at six works.")
+    expect(lifeInbox).toContain('aria-label="Reply in /family"')
+    expect(lifeInbox).not.toContain("No unread messages")
+  })
 })

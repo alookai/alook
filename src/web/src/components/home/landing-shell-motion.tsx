@@ -37,6 +37,7 @@ import { Message } from "@/components/community/messages/message"
 import { ComposerAccessoryRail } from "@/components/community/messages/composer-accessory-rail"
 import { ConversationFooterShell, ConversationFooterSlotProvider, useConversationFooterSlot } from "@/components/community/messages/conversation-footer-shell"
 import { InboxPopover } from "@/components/community/shell/community-inbox-popover"
+import { InboxMessagePreview } from "@/components/community/shell/inbox-message-preview"
 import { MachineCard } from "@/components/community/machines/machine-card"
 import { PairMachineSteps } from "@/components/community/machines/pair-machine-sheet"
 import { ConnectTile } from "@/components/community/onboarding-tiles/connect-tile"
@@ -476,7 +477,10 @@ const CONTINUITY_WORK_UNREAD: UnreadServer[] = [
         channelName: "frontend-design",
         type: "text",
         lastMessageAt: "2026-08-07T08:31:05.000Z",
+        lastUnreadSeq: 613,
+        unreadCount: CONTINUITY_WORK_MESSAGES.length,
         mentionCount: 0,
+        hasDirectUnread: true,
         children: [],
       },
     ],
@@ -493,12 +497,20 @@ const CONTINUITY_LIFE_UNREAD: UnreadServer[] = [
         channelName: "family",
         type: "text",
         lastMessageAt: "2026-08-07T08:32:05.000Z",
+        lastUnreadSeq: 615,
+        unreadCount: CONTINUITY_LIFE_MESSAGES.length,
         mentionCount: 0,
+        hasDirectUnread: true,
         children: [],
       },
     ],
   },
 ]
+
+const CONTINUITY_UNREAD_MESSAGES: Record<string, RenderMsg[]> = {
+  "continuity-frontend-design": CONTINUITY_WORK_MESSAGES,
+  "continuity-family": CONTINUITY_LIFE_MESSAGES,
+}
 
 const ONLINE_MACHINE: CommunityMachineSummary = {
   id: "machine-studio",
@@ -1019,12 +1031,29 @@ function PrototypeUserBar({
       {inboxOpen && (
         <div className={styles.inboxSurface}>
           <InboxPopover
+            surface="extension"
             unreads={unreads}
             unreadDms={[]}
             mentions={[]}
             marked={[]}
+            viewerUserId="gus"
             hasProjectedUnreads={unreads.length > 0}
             hasProjectedMentions={false}
+            renderUnreadMessages={({ channelId }) => (
+              <div data-slot="inbox-card-messages" className="flex min-w-0 flex-col gap-1">
+                {(CONTINUITY_UNREAD_MESSAGES[channelId] ?? []).map((message, index) => (
+                  <InboxMessagePreview
+                    key={message.id}
+                    message={message}
+                    first={index === 0}
+                    viewerUserId="gus"
+                  />
+                ))}
+              </div>
+            )}
+            onMarkChannelRead={async () => {}}
+            onMarkAllRead={() => {}}
+            onReplyChannel={async () => {}}
           />
         </div>
       )}
