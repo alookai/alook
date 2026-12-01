@@ -150,8 +150,13 @@ async function filterQuestionPii(
   return { question: validated.data, triggeredFilters };
 }
 
-export async function filterPiiRequest(request: IncomingMessage, botId: string, pii: PiiProxy): Promise<{ body: Buffer; triggeredFilters: { id: string; name: string }[] }> {
+export async function filterPiiRequest(
+  request: IncomingMessage,
+  botId: string,
+  pii: PiiProxy,
+): Promise<{ body: Buffer; triggeredFilters: { id: string; name: string }[]; channel?: string }> {
   const body = await readJson(request);
+  const channel = typeof body.channel === "string" && body.channel.trim().length > 0 ? body.channel : undefined;
   const content = body.content;
   if (!content || typeof content !== "object" || Array.isArray(content)
     || ((content as { text?: unknown }).text !== undefined && typeof (content as { text?: unknown }).text !== "string")) {
@@ -165,13 +170,21 @@ export async function filterPiiRequest(request: IncomingMessage, botId: string, 
     body.content = { ...content, text: "" };
     body.question = filteredQuestion.question;
     if (!CommunityAgentSendRequestSchema.safeParse(body).success) throw new PiiError("PII_INVALID_RESULT");
-    return { body: Buffer.from(JSON.stringify(body)), triggeredFilters: filteredQuestion.triggeredFilters };
+    return {
+      body: Buffer.from(JSON.stringify(body)),
+      triggeredFilters: filteredQuestion.triggeredFilters,
+      ...(channel ? { channel } : {}),
+    };
   }
   const { text, triggeredFilters } = await pii.filterWithResult(botId, (content as { text?: string }).text ?? "");
   if (Buffer.byteLength(text, "utf8") > PII_TEXT_MAX_BYTES) throw new PiiError("PII_OUTPUT_TOO_LARGE");
   body.content = { ...content, text };
   if (!CommunityAgentSendRequestSchema.safeParse(body).success) throw new PiiError("PII_INVALID_RESULT");
-  return { body: Buffer.from(JSON.stringify(body)), triggeredFilters };
+  return {
+    body: Buffer.from(JSON.stringify(body)),
+    triggeredFilters,
+    ...(channel ? { channel } : {}),
+  };
 }
 
 export async function filterPiiExternalSendRequest(

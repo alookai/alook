@@ -47,7 +47,7 @@ import * as https from "https";
 import * as os from "os";
 import * as path from "path";
 import { URL } from "url";
-import { formatRef, parseRef, type Cursor, type ExternalSendResponse, type Message } from "../server/contract.js";
+import { formatRef, parseRef, type Cursor, type ExternalSendResponse, type InboxPullResponse, type Message } from "../server/contract.js";
 import { parseNameAndTag } from "@alook/shared/lib/discriminator";
 import { LOCAL_PII_PATH, handleLocalPii, filterPiiRequest, filterPiiExternalSendRequest, forwardPiiSendResponse, writePiiError, type PiiProxy } from "../pii/proxy.js";
 import { LOCAL_REMIND_AFTER_HEADER, LOCAL_REMINDER_CLEARED_HEADER } from "../cli/proxyServerApi.js";
@@ -270,6 +270,11 @@ export const DEFAULT_CAPABILITY_RESOLVER: CapabilityResolver = resolveProxyCapab
 /** Default cap on how long a forwarded upstream request may stay open. */
 const DEFAULT_UPSTREAM_TIMEOUT_MS = 20_000;
 
+export interface ProxySendTarget {
+  channel?: string;
+  channelId?: string;
+}
+
 export interface CredentialProxyOptions {
   onMemoryCommit?: (identity: { agentId: string; launchId: string }, input: { log: string; reset: boolean }) => LocalCommitResult;
   onMemoryCommitResetError?: (agentId: string, error: unknown) => void;
@@ -288,7 +293,12 @@ export interface CredentialProxyOptions {
    * regardless of whether the agent is an in-process stub or a real subprocess.
    */
   onInboxPullStart?: (agentId: string) => unknown;
-  onInboxPullResponse?: (agentId: string, messages: Message[], observationToken?: unknown) => void;
+  onInboxPullResponse?: (
+    agentId: string,
+    messages: Message[],
+    observationToken?: unknown,
+    ackCursors?: InboxPullResponse["ackCursors"],
+  ) => void;
   onInboxPullObservationError?: (failure: InboxPullObservationFailure) => void;
   onInboxAckStart?: (agentId: string) => unknown;
   onInboxAckResponse?: (agentId: string, applied: Cursor[], observationToken?: unknown) => void;
@@ -300,7 +310,8 @@ export interface CredentialProxyOptions {
    * MUST NOT be surfaced as bot activity). Purely observational: the daemon
    * uses this to emit a `cli_invocation` bot audit event derived from the
    * pathname. Property mutations may carry a validated type from the request
-   * query; bodies and upstream response details are never observed.
+   * query; community message sends may carry their target channel ref/id for
+   * scoped typing-stop bookkeeping.
    */
   onProxyRequest?: (
     agentId: string,
@@ -308,6 +319,7 @@ export interface CredentialProxyOptions {
     pathname: string,
     metadata?: { propertyType: "emoji" | "tag" | "mark" },
     operation?: string | null,
+    sendTarget?: ProxySendTarget,
   ) => void;
   /** Consume an authenticated reminder arm request locally; never forwarded. */
   onMessageReminderArm?: (
@@ -736,6 +748,7 @@ export async function startCredentialProxy(
       return;
     }
     let filteredBody: Buffer | undefined;
+    let filteredSendChannel: string | undefined;
     let piiTriggeredFilters: { id: string; name: string }[] = [];
     if (route.externalSend) {
       let extFiltered: Awaited<ReturnType<typeof filterPiiExternalSendRequest>>;
@@ -795,10 +808,29 @@ export async function startCredentialProxy(
       try {
         const filtered = await filterPiiRequest(req, reg.agentId, options.pii);
         filteredBody = filtered.body;
+        filteredSendChannel = filtered.channel;
         piiTriggeredFilters = filtered.triggeredFilters;
       }
       catch (error) { writePiiError(res, error); return; }
       if (res.destroyed) return;
+    }
+    let sendTarget: ProxySendTarget | undefined;
+    if (route.filterPiiSend) {
+      const pathMatch = /^\/api\/community\/channels\/([^/]+)\/messages\/?$/.exec(pathname);
+      let pathChannelId: string | undefined;
+      if (pathMatch?.[1] && pathMatch[1] !== "resolve") {
+        try {
+          pathChannelId = decodeURIComponent(pathMatch[1]);
+        } catch {
+          pathChannelId = pathMatch[1];
+        }
+      }
+      if (filteredSendChannel || pathChannelId) {
+        sendTarget = {
+          ...(filteredSendChannel ? { channel: filteredSendChannel } : {}),
+          ...(pathChannelId ? { channelId: pathChannelId } : {}),
+        };
+      }
     }
     const isInboxPull = route.inboxObservation === "pull";
     const isInboxAck = route.inboxObservation === "ack";
@@ -832,7 +864,11 @@ export async function startCredentialProxy(
     if (onProxyRequest) {
       try {
         const method = req.method ?? "GET";
-        onProxyRequest(reg.agentId, method, pathname, route.propertyMetadata, route.auditOperation);
+        if (sendTarget) {
+          onProxyRequest(reg.agentId, method, pathname, route.propertyMetadata, route.auditOperation, sendTarget);
+        } else {
+          onProxyRequest(reg.agentId, method, pathname, route.propertyMetadata, route.auditOperation);
+        }
       } catch {
         // observational callback — never disrupt the proxy.
       }
@@ -969,9 +1005,28 @@ export async function startCredentialProxy(
                   });
                 } else {
                   const messages = (parsed as { messages: Message[] }).messages;
+                  const rawAckCursors = (parsed as { ackCursors?: unknown }).ackCursors;
+                  const ackCursors = Array.isArray(rawAckCursors)
+                    ? rawAckCursors.filter((cursor): cursor is NonNullable<InboxPullResponse["ackCursors"]>[number] => (
+                        Boolean(cursor)
+                        && typeof cursor === "object"
+                        && !Array.isArray(cursor)
+                        && typeof (cursor as { channel?: unknown }).channel === "string"
+                        && (cursor as { channel: string }).channel.length > 0
+                        && typeof (cursor as { channelId?: unknown }).channelId === "string"
+                        && (cursor as { channelId: string }).channelId.length > 0
+                        && typeof (cursor as { seq?: unknown }).seq === "number"
+                        && Number.isSafeInteger((cursor as { seq: number }).seq)
+                        && (cursor as { seq: number }).seq > 0
+                      ))
+                    : undefined;
                   if (messages.length > 0) {
                     try {
-                      onPull!(reg.agentId, messages, inboxPullObservationToken);
+                      if (ackCursors && ackCursors.length > 0) {
+                        onPull!(reg.agentId, messages, inboxPullObservationToken, ackCursors);
+                      } else {
+                        onPull!(reg.agentId, messages, inboxPullObservationToken);
+                      }
                     } catch {
                       reportInboxPullObservationError({
                         agentId: reg.agentId,

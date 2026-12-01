@@ -1,4 +1,5 @@
 import type { AgentMessage, SessionActivityObservation } from "@alook/agent-driver";
+import { mergeTypingChannelScopes, type TypingChannelScope } from "./typingScopeTracker.js";
 
 export type AgentStatus = "idle" | "starting" | "running" | "stopping";
 
@@ -8,6 +9,7 @@ export interface AgentMsg {
   seq?: number;
   text: string;
   includeWakeFooter?: boolean;
+  typingChannels?: readonly TypingChannelScope[];
   readonly preparedInput?: AgentMessage;
 }
 
@@ -975,13 +977,22 @@ function enterStable(agent: AgentState, status: "running" | "idle"): void {
 function drainInbox(agent: AgentState): AgentMsg[] {
   const seenIds = new Set<string>();
   const unique: AgentMsg[] = [];
-  let sawUnreadWake = false;
+  let keptUnreadWakeIndex = -1;
   for (const m of agent.inbox) {
     if (m.id && seenIds.has(m.id)) continue;
     if (m.id) seenIds.add(m.id);
     if (m.includeWakeFooter) {
-      if (sawUnreadWake) continue;
-      sawUnreadWake = true;
+      if (keptUnreadWakeIndex !== -1) {
+        if (m.typingChannels?.length) {
+          const kept = unique[keptUnreadWakeIndex]!;
+          unique[keptUnreadWakeIndex] = {
+            ...kept,
+            typingChannels: mergeTypingChannelScopes(kept.typingChannels, m.typingChannels),
+          };
+        }
+        continue;
+      }
+      keptUnreadWakeIndex = unique.length;
     }
     unique.push(m);
   }

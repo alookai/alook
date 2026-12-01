@@ -33,6 +33,7 @@ import type {
   BuiltinBackendSpecs,
 } from "@alook/agent-driver";
 import { AgentRouter } from "../manager/agentRouter";
+import { createTypingScopeTracker } from "../manager/typingScopeTracker";
 import { WsControlChannel } from "../server/wsControlChannel";
 import { CredentialBroker } from "../credentials/credentialProxy";
 import type { AgentBackend as Driver } from "../drivers/index.js";
@@ -69,7 +70,12 @@ const credentialProxyHarness = vi.hoisted(() => ({
   pii: undefined as import("../pii/proxy.js").PiiProxy | undefined,
   onInboxPullStart: undefined as ((agentId: string) => unknown) | undefined,
   onInboxPullResponse: undefined as (
-    ((agentId: string, messages: unknown[], observationToken?: unknown) => void) | undefined
+    ((
+      agentId: string,
+      messages: unknown[],
+      observationToken?: unknown,
+      ackCursors?: Array<{ channel: string; channelId: string; seq: number }>,
+    ) => void) | undefined
   ),
   onInboxPullObservationError: undefined as ((failure: Record<string, unknown>) => void) | undefined,
   onInboxAckStart: undefined as ((agentId: string) => unknown) | undefined,
@@ -83,6 +89,7 @@ const credentialProxyHarness = vi.hoisted(() => ({
     pathname: string,
     metadata?: { propertyType: "emoji" | "tag" | "mark" },
     operation?: string | null,
+    sendTarget?: { channel?: string; channelId?: string },
   ) => void) | undefined,
 }));
 
@@ -121,7 +128,12 @@ vi.mock("../credentials/index.js", async (importOriginal) => {
       credentialProxyHarness.pii = args[1]?.pii;
       credentialProxyHarness.onInboxPullStart = args[1]?.onInboxPullStart;
       credentialProxyHarness.onInboxPullResponse = args[1]?.onInboxPullResponse as
-        | ((agentId: string, messages: unknown[], observationToken?: unknown) => void)
+        | ((
+            agentId: string,
+            messages: unknown[],
+            observationToken?: unknown,
+            ackCursors?: Array<{ channel: string; channelId: string; seq: number }>,
+          ) => void)
         | undefined;
       credentialProxyHarness.onInboxPullObservationError = args[1]?.onInboxPullObservationError as
         | ((failure: Record<string, unknown>) => void)
@@ -3917,57 +3929,107 @@ describe("deriveAuditLogSubcommand", () => {
 });
 
 describe("emitImplicitTypingStopOnSend", () => {
-  const tracker = (scopes: Record<string, string[]>) => ({
-    snapshot: (agentId: string) => scopes[agentId] ?? [],
-  });
+  it("removes and stops ONLY the targeted channel resolved by ref, preserving sibling active scopes", () => {
+    const tracker = createTypingScopeTracker();
+    tracker.add("bot_1", "dm-a", "/.dm/alice#0001");
+    tracker.add("bot_1", "dm-b", "/.dm/bob#0002");
 
-  it("emits an agent_typing_stop for every active DM scope when the sub is `send`", () => {
     const emitted: Array<{ agentId: string; channelId: string }> = [];
     emitImplicitTypingStopOnSend({
       subcommand: "send",
       agentId: "bot_1",
-      typingTracker: tracker({ bot_1: ["dm-a", "dm-b"] }),
+      targetChannel: "/.dm/Alice#0001",
+      typingTracker: tracker,
       reportAgentTypingStop: (info) => emitted.push(info),
     });
-    expect(emitted).toEqual([
-      { agentId: "bot_1", channelId: "dm-a" },
-      { agentId: "bot_1", channelId: "dm-b" },
-    ]);
+
+    expect(emitted).toEqual([{ agentId: "bot_1", channelId: "dm-a" }]);
+    expect(tracker.snapshot("bot_1")).toEqual(["dm-b"]);
+    expect(tracker.resolveChannelId("bot_1", "/.dm/alice#0001")).toBeUndefined();
+
+    // A second send to the already-cleared channel is a no-op and never touches dm-b.
+    emitImplicitTypingStopOnSend({
+      subcommand: "send",
+      agentId: "bot_1",
+      targetChannel: "/.dm/alice#0001",
+      typingTracker: tracker,
+      reportAgentTypingStop: (info) => emitted.push(info),
+    });
+    expect(emitted).toEqual([{ agentId: "bot_1", channelId: "dm-a" }]);
+    expect(tracker.snapshot("bot_1")).toEqual(["dm-b"]);
+  });
+
+  it("supports direct targetChannelId without touching sibling scopes", () => {
+    const tracker = createTypingScopeTracker();
+    tracker.add("bot_1", "dm-a", "/.dm/alice#0001");
+    tracker.add("bot_1", "dm-b", "/.dm/bob#0002");
+
+    const emitted: Array<{ agentId: string; channelId: string }> = [];
+    emitImplicitTypingStopOnSend({
+      subcommand: "send",
+      agentId: "bot_1",
+      targetChannelId: "dm-b",
+      typingTracker: tracker,
+      reportAgentTypingStop: (info) => emitted.push(info),
+    });
+
+    expect(emitted).toEqual([{ agentId: "bot_1", channelId: "dm-b" }]);
+    expect(tracker.snapshot("bot_1")).toEqual(["dm-a"]);
+  });
+
+  it("no-ops when targetChannel is untracked or omitted (proactive / external sends)", () => {
+    const tracker = createTypingScopeTracker();
+    tracker.add("bot_1", "dm-a", "/.dm/alice#0001");
+    const emitted: unknown[] = [];
+
+    emitImplicitTypingStopOnSend({
+      subcommand: "send",
+      agentId: "bot_1",
+      targetChannel: "/demo#1234/ops",
+      typingTracker: tracker,
+      reportAgentTypingStop: (info) => emitted.push(info),
+    });
+    emitImplicitTypingStopOnSend({
+      subcommand: "send",
+      agentId: "bot_1",
+      typingTracker: tracker,
+      reportAgentTypingStop: (info) => emitted.push(info),
+    });
+
+    expect(emitted).toEqual([]);
+    expect(tracker.snapshot("bot_1")).toEqual(["dm-a"]);
   });
 
   it("no-ops when the sub is not `send`", () => {
+    const tracker = createTypingScopeTracker();
+    tracker.add("bot_1", "dm-a", "/.dm/alice#0001");
     const emitted: unknown[] = [];
     for (const sub of ["inboxPull", "read", "listServers", "attachmentUpload"]) {
       emitImplicitTypingStopOnSend({
         subcommand: sub,
         agentId: "bot_1",
-        typingTracker: tracker({ bot_1: ["dm-a"] }),
+        targetChannel: "/.dm/alice#0001",
+        typingTracker: tracker,
         reportAgentTypingStop: (info) => emitted.push(info),
       });
     }
     expect(emitted).toEqual([]);
+    expect(tracker.snapshot("bot_1")).toEqual(["dm-a"]);
   });
 
-  it("no-ops when the tracker has no scope for this agent (never woken via DM)", () => {
-    const emitted: unknown[] = [];
-    emitImplicitTypingStopOnSend({
-      subcommand: "send",
-      agentId: "bot_1",
-      typingTracker: tracker({}),
-      reportAgentTypingStop: (info) => emitted.push(info),
-    });
-    expect(emitted).toEqual([]);
-  });
-
-  it("no-ops when the channel isn't wired for typing (defensive)", () => {
+  it("removes the replied scope without throwing when the channel isn't wired for typing", () => {
+    const tracker = createTypingScopeTracker();
+    tracker.add("bot_1", "dm-a", "/.dm/alice#0001");
     expect(() =>
       emitImplicitTypingStopOnSend({
         subcommand: "send",
         agentId: "bot_1",
-        typingTracker: tracker({ bot_1: ["dm-a"] }),
+        targetChannel: "/.dm/alice#0001",
+        typingTracker: tracker,
         reportAgentTypingStop: undefined,
       }),
     ).not.toThrow();
+    expect(tracker.snapshot("bot_1")).toEqual([]);
   });
 });
 
@@ -4877,6 +4939,476 @@ describe("Track 2B JIT pre-delivery inbox pull & background ack", () => {
       expect(deliveredPrompts[1]).not.toContain("You have 2 marked messages");
       expect(deliveredPrompts[1]).toContain('"platform":"feishu"');
       expect(deliveredPrompts[1]).toContain("[Webhook: Linear] Issue updated");
+    } finally {
+      await daemon.stop();
+    }
+  });
+});
+
+describe("createDaemon — scoped bot typing lifecycle", () => {
+  function typingFramesOf(socket: FakeSocket): Array<{ type: "agent_typing" | "agent_typing_stop"; agentId: string; channelId: string }> {
+    return socket.sent
+      .map((raw) => JSON.parse(raw) as { type?: string; agentId?: string; channelId?: string })
+      .filter((frame): frame is { type: "agent_typing" | "agent_typing_stop"; agentId: string; channelId: string } =>
+        frame.type === "agent_typing" || frame.type === "agent_typing_stop",
+      );
+  }
+
+  it("defers typing for queued/coalesced wakes until JIT admission and clears un-replied prior turn scopes on turn_completed", async () => {
+    const sockets: FakeSocket[] = [];
+    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-typing-queued-"));
+    startupSweepDirs.push(workingDirectoryBase);
+    mkdirSync(join(workingDirectoryBase, "bot_t"), { recursive: true });
+
+    type QueuedMsg = {
+      seq: string;
+      seqNum: number;
+      channel: string;
+      channelId: string;
+      sender: string;
+      content: { text: string };
+      time: string;
+    };
+    const serverMessages: QueuedMsg[] = [
+      {
+        seq: "#1",
+        seqNum: 1,
+        channel: "/.dm/alice#0001",
+        channelId: "dm_a",
+        sender: "@alice#0001",
+        content: { text: "turn 1 message" },
+        time: "2026-12-02T00:00:01.000Z",
+      },
+    ];
+    const ackedByChannel = new Map<string, number>();
+
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/daemon/bots")) {
+        return Response.json({ bots: [{ id: "bot_t", name: "tbot", discriminator: "0001", runtime: "codex" }] });
+      }
+      if (url.includes("/daemon/enroll-agent")) {
+        return Response.json({ runnerKey: "rk_t" });
+      }
+      if (url.includes("/api/community/users/me/inbox/pull")) {
+        const unread = serverMessages.filter((m) => m.seqNum > (ackedByChannel.get(m.channel) ?? 0));
+        const byChannel = new Map<string, { channel: string; channelId: string; seq: number }>();
+        for (const m of unread) {
+          const prev = byChannel.get(m.channelId);
+          if (!prev || m.seqNum > prev.seq) {
+            byChannel.set(m.channelId, { channel: m.channel, channelId: m.channelId, seq: m.seqNum });
+          }
+        }
+        return Response.json({
+          messages: unread.map(({ seqNum: _n, channelId: _id, ...msg }) => msg),
+          hasMore: false,
+          markedCount: 0,
+          ...(byChannel.size > 0 ? { ackCursors: [...byChannel.values()] } : {}),
+        });
+      }
+      if (url.includes("/api/community/users/me/inbox/ack")) {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as {
+          cursors: Array<{ channel: string; seq: number }>;
+        };
+        for (const c of parsed.cursors) {
+          ackedByChannel.set(c.channel, Math.max(ackedByChannel.get(c.channel) ?? 0, c.seq));
+        }
+        return Response.json({
+          ok: true,
+          applied: parsed.cursors.map((c) => ({ channel: c.channel, seq: c.seq })),
+          failed: [],
+        });
+      }
+      if (url.includes("/daemon/im-triggers")) {
+        return Response.json({ triggers: [] });
+      }
+      return Response.json({ attempted: 0 });
+    }));
+
+    let activeTurn = false;
+    let queuedMessages: Array<{ id: string; kind: "user"; text: string }> = [];
+    let emitEvent!: (evt: Record<string, unknown>) => void;
+    let flushQueued!: () => Promise<void>;
+    const deliveredBatches: Array<{ turnId: string; commandIds: string[] }> = [];
+
+    const daemon = await createDaemon({
+      machineKey: "cmk_t",
+      serverUrl: "http://server.invalid",
+      serverWsUrl: "ws://x",
+      webSocketFactory: factory(sockets) as never,
+      runtimeReport: [{ id: "codex" }],
+      driverFor: () => fullFakeDriver("codex"),
+      sessionSupportsBatchPreparation: true,
+      sessionFactory: ({ prepareDeliveryBatch }) => {
+        const base = daemonFakeSession();
+        let turnSeq = 0;
+        let established = false;
+        emitEvent = (evt) => { void base.fire("agent_event", evt); };
+        const deliverBatch = async (raw: Array<{ id: string; kind: "user"; text: string }>) => {
+          const resolved = prepareDeliveryBatch ? [...await prepareDeliveryBatch(raw as never)] : raw;
+          if (resolved.length === 0) return { status: "skipped" as const, commandId: raw.at(-1)!.id };
+          activeTurn = true;
+          const turnId = `turn_${++turnSeq}`;
+          deliveredBatches.push({ turnId, commandIds: resolved.map((m) => m.id) });
+          if (!established) {
+            established = true;
+            await base.fire("runtime_event", { kind: "session_init", sessionId: "session_t" });
+          }
+          for (const m of resolved) {
+            await base.fire("agent_event", { type: "command_accepted", commandId: m.id, turnId, delivery: "prompt" });
+          }
+          await base.fire("agent_event", { type: "turn_started", turnId, commandIds: resolved.map((m) => m.id) });
+          return { status: "accepted" as const, delivery: "prompt" as const, commandId: resolved.at(-1)!.id, turnId };
+        };
+        flushQueued = async () => {
+          activeTurn = false;
+          if (queuedMessages.length === 0) return;
+          const batch = queuedMessages;
+          queuedMessages = [];
+          await deliverBatch(batch);
+        };
+        base.start = (msg) => deliverBatch([msg as { id: string; kind: "user"; text: string }]);
+        base.send = async (msg) => {
+          if (activeTurn) {
+            queuedMessages.push(msg as { id: string; kind: "user"; text: string });
+            await base.fire("agent_event", { type: "command_queued", commandId: msg.id, reason: "runtime_busy" });
+            return { status: "queued" as const, reason: "runtime_busy" as const, commandId: msg.id };
+          }
+          return deliverBatch([msg as { id: string; kind: "user"; text: string }]);
+        };
+        return base;
+      },
+      providerQuotaReader: async () => null,
+      capabilities: ["send", "read"],
+      workingDirectoryBase,
+    });
+
+    try {
+      const ws = sockets[0]!;
+      ws.emit("open");
+
+      // Turn 1: DM A wakes bot and is admitted via JIT inbox delivery.
+      ws.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_t",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_a",
+        unreadNotice: { kind: "unread_notice", channel: "/.dm/alice#0001", latestSeq: 1, channelId: "dm_a" },
+      }));
+
+      await vi.waitFor(() => expect(deliveredBatches).toHaveLength(1), { timeout: 3000 });
+      await vi.waitFor(() => expect(ackedByChannel.get("/.dm/alice#0001")).toBe(1), { timeout: 3000 });
+      expect(typingFramesOf(ws)).toEqual([{ type: "agent_typing", agentId: "bot_t", channelId: "dm_a" }]);
+
+      // While Turn 1 is still active, DM B wakes bot (queued behind Turn 1) and DM C coalesces.
+      serverMessages.push(
+        {
+          seq: "#2",
+          seqNum: 2,
+          channel: "/.dm/bob#0002",
+          channelId: "dm_b",
+          sender: "@bob#0002",
+          content: { text: "queued dm b" },
+          time: "2026-12-02T00:00:02.000Z",
+        },
+        {
+          seq: "#1",
+          seqNum: 1,
+          channel: "/.dm/carol#0003",
+          channelId: "dm_c",
+          sender: "@carol#0003",
+          content: { text: "coalesced dm c" },
+          time: "2026-12-02T00:00:03.000Z",
+        },
+      );
+      ws.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_t",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_b",
+        unreadNotice: { kind: "unread_notice", channel: "/.dm/bob#0002", latestSeq: 2, channelId: "dm_b" },
+      }));
+      await vi.waitFor(() => expect(queuedMessages).toHaveLength(1), { timeout: 3000 });
+      ws.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_t",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_c",
+        unreadNotice: { kind: "unread_notice", channel: "/.dm/carol#0003", latestSeq: 1, channelId: "dm_c" },
+      }));
+      await drainEventTasks();
+
+      // Neither dm_b nor dm_c may emit typing while queued/coalesced behind Turn 1.
+      expect(typingFramesOf(ws).filter((f) => f.channelId !== "dm_a")).toEqual([]);
+
+      // Turn 1 ends without replying to DM A -> dm_a stops before Turn 2 runs.
+      emitEvent({
+        type: "turn_completed",
+        turnId: "turn_1",
+        commandIds: deliveredBatches[0]!.commandIds,
+        result: { outcome: "completed" },
+      });
+      await vi.waitFor(() =>
+        expect(typingFramesOf(ws)).toContainEqual({ type: "agent_typing_stop", agentId: "bot_t", channelId: "dm_a" }),
+      { timeout: 3000 });
+
+      // Turn 2 dequeues and JIT pulls DM B + DM C -> both activate on admission, dm_a does not re-activate.
+      const beforeTurn2Count = typingFramesOf(ws).length;
+      await flushQueued();
+      await vi.waitFor(() => expect(deliveredBatches).toHaveLength(2), { timeout: 3000 });
+
+      expect(typingFramesOf(ws).slice(beforeTurn2Count)).toEqual([
+        { type: "agent_typing", agentId: "bot_t", channelId: "dm_b" },
+        { type: "agent_typing", agentId: "bot_t", channelId: "dm_c" },
+      ]);
+    } finally {
+      await daemon.stop();
+    }
+  });
+
+  it("clears only the replied channel on message send so 5s heartbeat never re-lights it while sibling stays active until idle", async () => {
+    const sockets: FakeSocket[] = [];
+    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-typing-send-"));
+    startupSweepDirs.push(workingDirectoryBase);
+    mkdirSync(join(workingDirectoryBase, "bot_s"), { recursive: true });
+
+    // Real upstream HTTP server so `POST ${daemon.proxyUrl}/api/community/channels/resolve/messages`
+    // exercises the full proxy + PII parser + onProxyRequest -> emitImplicitTypingStopOnSend path.
+    const realFetch = globalThis.fetch;
+    const upstream = http.createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ state: "sent", message: { channel: "/.dm/alice#0001", seq: "#2" } }));
+      });
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
+    const upstreamPort = (upstream.address() as { port: number }).port;
+    const serverUrl = `http://127.0.0.1:${upstreamPort}`;
+
+    const heartbeatCallbacks: Array<() => void> = [];
+    const realSetInterval = globalThis.setInterval;
+    vi.spyOn(globalThis, "setInterval").mockImplementation(((fn: (...args: unknown[]) => void, ms?: number, ...rest: unknown[]) => {
+      if (ms === 5_000) {
+        heartbeatCallbacks.push(() => fn(...rest));
+      }
+      return realSetInterval(fn, ms, ...rest);
+    }) as typeof setInterval);
+
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/daemon/bots")) {
+        return Response.json({ bots: [{ id: "bot_s", name: "sbot", discriminator: "0001", runtime: "codex" }] });
+      }
+      if (url.includes("/daemon/enroll-agent")) {
+        return Response.json({ runnerKey: "rk_s" });
+      }
+      if (url.includes("/api/community/users/me/inbox/pull")) {
+        return Response.json({
+          messages: [
+            {
+              seq: "#1",
+              channel: "/.dm/alice#0001",
+              sender: "@alice#0001",
+              content: { text: "msg a" },
+              time: "2026-12-02T00:00:01.000Z",
+            },
+            {
+              seq: "#1",
+              channel: "/.dm/bob#0002",
+              sender: "@bob#0002",
+              content: { text: "msg b" },
+              time: "2026-12-02T00:00:02.000Z",
+            },
+          ],
+          hasMore: false,
+          markedCount: 0,
+          ackCursors: [
+            { channel: "/.dm/alice#0001", channelId: "dm_a", seq: 1 },
+            { channel: "/.dm/bob#0002", channelId: "dm_b", seq: 1 },
+          ],
+        });
+      }
+      if (url.includes("/api/community/users/me/inbox/ack")) {
+        return Response.json({
+          ok: true,
+          applied: [
+            { channel: "/.dm/alice#0001", seq: 1 },
+            { channel: "/.dm/bob#0002", seq: 1 },
+          ],
+          failed: [],
+        });
+      }
+      if (url.includes("/daemon/im-triggers")) {
+        return Response.json({ triggers: [] });
+      }
+      return Response.json({ attempted: 0 });
+    }));
+
+    let capturedVoucher = "";
+    let emitEvent!: (evt: Record<string, unknown>) => void;
+    let turnCommandIds: string[] = [];
+
+    const daemon = await createDaemon({
+      machineKey: "cmk_s",
+      serverUrl,
+      serverWsUrl: "ws://x",
+      webSocketFactory: factory(sockets) as never,
+      runtimeReport: [{ id: "codex" }],
+      driverFor: () => fullFakeDriver("codex"),
+      sessionSupportsBatchPreparation: true,
+      sessionFactory: ({ ctx, prepareDeliveryBatch }) => {
+        if (ctx.credentialProxy) {
+          capturedVoucher = ctx.credentialProxy.broker.mint(
+            ctx.agentId,
+            "launch_s_1",
+            ctx.credentialProxy.capabilities,
+            ctx.credentialProxy.runnerKey,
+          ).voucher;
+        }
+        const base = daemonFakeSession();
+        emitEvent = (evt) => { void base.fire("agent_event", evt); };
+        base.start = async (msg) => {
+          const resolved = prepareDeliveryBatch ? [...await prepareDeliveryBatch([msg] as never)] : [msg];
+          turnCommandIds = resolved.map((m) => m.id);
+          await base.fire("runtime_event", { kind: "session_init", sessionId: "session_s" });
+          for (const m of resolved) {
+            await base.fire("agent_event", { type: "command_accepted", commandId: m.id, turnId: "turn_1", delivery: "prompt" });
+          }
+          await base.fire("agent_event", { type: "turn_started", turnId: "turn_1", commandIds: turnCommandIds });
+          return { status: "accepted", delivery: "prompt", commandId: resolved.at(-1)!.id, turnId: "turn_1" };
+        };
+        return base;
+      },
+      providerQuotaReader: async () => null,
+      capabilities: ["send", "read"],
+      workingDirectoryBase,
+    });
+
+    try {
+      const ws = sockets[0]!;
+      ws.emit("open");
+      ws.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_s",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_s",
+        unreadNotice: { kind: "unread_notice", channel: "/.dm/alice#0001", latestSeq: 1, channelId: "dm_a" },
+      }));
+
+      await vi.waitFor(() =>
+        expect(typingFramesOf(ws)).toEqual([
+          { type: "agent_typing", agentId: "bot_s", channelId: "dm_a" },
+          { type: "agent_typing", agentId: "bot_s", channelId: "dm_b" },
+        ]),
+      { timeout: 3000 });
+      expect(capturedVoucher).toBeTruthy();
+      expect(heartbeatCallbacks.length).toBeGreaterThanOrEqual(1);
+
+      // Reply to DM A through the real local credential proxy.
+      const beforeSend = typingFramesOf(ws).length;
+      const sendRes = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${capturedVoucher}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ channel: "/.dm/alice#0001", content: { text: "reply to alice" } }),
+      });
+      expect(sendRes.status).toBe(200);
+
+      // Only dm_a receives agent_typing_stop; dm_b remains active.
+      expect(typingFramesOf(ws).slice(beforeSend)).toEqual([
+        { type: "agent_typing_stop", agentId: "bot_s", channelId: "dm_a" },
+      ]);
+
+      // Trigger the 5s typing heartbeat: dm_b re-emits, dm_a MUST NOT re-light.
+      const beforeHeartbeat = typingFramesOf(ws).length;
+      heartbeatCallbacks.at(-1)!();
+      expect(typingFramesOf(ws).slice(beforeHeartbeat)).toEqual([
+        { type: "agent_typing", agentId: "bot_s", channelId: "dm_b" },
+      ]);
+
+      // Turn finishes -> idle clears remaining dm_b.
+      const beforeIdle = typingFramesOf(ws).length;
+      emitEvent({
+        type: "turn_completed",
+        turnId: "turn_1",
+        commandIds: turnCommandIds,
+        result: { outcome: "completed" },
+      });
+      await vi.waitFor(() =>
+        expect(typingFramesOf(ws).slice(beforeIdle)).toEqual([
+          { type: "agent_typing_stop", agentId: "bot_s", channelId: "dm_b" },
+        ]),
+      { timeout: 3000 });
+    } finally {
+      await daemon.stop();
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    }
+  });
+
+  it("emits zero agent_typing frames when JIT inbox pull returns empty (skip)", async () => {
+    const sockets: FakeSocket[] = [];
+    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-typing-skip-"));
+    startupSweepDirs.push(workingDirectoryBase);
+
+    let skippedCount = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/daemon/bots")) {
+        return Response.json({ bots: [{ id: "bot_empty", name: "ebot", discriminator: "0001", runtime: "codex" }] });
+      }
+      if (url.includes("/daemon/enroll-agent")) {
+        return Response.json({ runnerKey: "rk_empty" });
+      }
+      if (url.includes("/api/community/users/me/inbox/pull")) {
+        return Response.json({ messages: [], hasMore: false, markedCount: 0 });
+      }
+      if (url.includes("/daemon/im-triggers")) {
+        return Response.json({ triggers: [] });
+      }
+      return Response.json({ attempted: 0 });
+    }));
+
+    const daemon = await createDaemon({
+      machineKey: "cmk_empty",
+      serverUrl: "http://server.invalid",
+      serverWsUrl: "ws://x",
+      webSocketFactory: factory(sockets) as never,
+      runtimeReport: [{ id: "codex" }],
+      driverFor: () => fullFakeDriver("codex"),
+      sessionSupportsBatchPreparation: true,
+      sessionFactory: ({ prepareDeliveryBatch }) => {
+        const base = daemonFakeSession();
+        base.start = async (msg) => {
+          const resolved = prepareDeliveryBatch ? [...await prepareDeliveryBatch([msg] as never)] : [msg];
+          if (resolved.length === 0) {
+            skippedCount += 1;
+            return { status: "skipped", commandId: msg.id };
+          }
+          return { status: "accepted", delivery: "prompt", commandId: msg.id, turnId: "turn_1" };
+        };
+        return base;
+      },
+      providerQuotaReader: async () => null,
+      capabilities: ["send", "read"],
+      workingDirectoryBase,
+    });
+
+    try {
+      const ws = sockets[0]!;
+      ws.emit("open");
+      ws.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_empty",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_empty",
+        unreadNotice: { kind: "unread_notice", channel: "/.dm/alice#0001", latestSeq: 1, channelId: "dm_empty" },
+      }));
+
+      await vi.waitFor(() => expect(skippedCount).toBe(1), { timeout: 3000 });
+      expect(typingFramesOf(ws)).toEqual([]);
     } finally {
       await daemon.stop();
     }

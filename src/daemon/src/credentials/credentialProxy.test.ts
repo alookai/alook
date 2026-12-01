@@ -1911,4 +1911,92 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     expect(sendRes.status).toBe(200);
     expect(connections).toBe(1);
   });
+
+  it("reports sendTarget channel/channelId on community sends (omitting external-send) and forwards inbox pull ackCursors", async () => {
+    const server = http.createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(200, { "content-type": "application/json" });
+        if (req.url === "/api/community/users/me/inbox/pull") {
+          res.end(JSON.stringify({
+            messages: [
+              {
+                seq: "#3",
+                channel: "/.dm/alice#0001",
+                sender: "@alice#0001",
+                content: { text: "ping" },
+                time: "2026-12-02T00:00:00.000Z",
+              },
+            ],
+            hasMore: false,
+            markedCount: 0,
+            ackCursors: [{ channel: "/.dm/alice#0001", channelId: "dm_alice", seq: 3 }],
+          }));
+          return;
+        }
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    upstreamClose = () => new Promise<void>((resolve) => server.close(() => resolve()));
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
+    const sightings: Array<{
+      operation?: string | null;
+      sendTarget?: { channel?: string; channelId?: string };
+    }> = [];
+    const pulledCursors: Array<Array<{ channel: string; channelId: string; seq: number }> | undefined> = [];
+    proxy = await startCredentialProxy(broker, {
+      pii: {
+        filterWithResult: async (_botId, text) => ({ text, triggeredFilters: [] }),
+        local: async () => ({ filters: [], plugins: [] }) as never,
+      },
+      onProxyRequest: (_agentId, _method, _pathname, _metadata, operation, sendTarget) => {
+        sightings.push({ operation, ...(sendTarget ? { sendTarget } : {}) });
+      },
+      onInboxPullResponse: (_agentId, _messages, _token, ackCursors) => {
+        pulledCursors.push(ackCursors);
+      },
+    });
+    const reg = broker.mint("agent-typing-proxy", "l1", ["send", "read"], REAL_KEY);
+    const headers = { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" };
+
+    const resolveSend = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ channel: "/.dm/alice#0001", content: { text: "hello" } }),
+    });
+    expect(resolveSend.status).toBe(200);
+
+    const directSend = await fetch(`${proxy.url}/api/community/channels/ch_direct_1/messages`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ channel: "/demo#1234/general", content: { text: "hi" } }),
+    });
+    expect(directSend.status).toBe(200);
+
+    const externalSend = await fetch(`${proxy.url}/api/community/messages/external-send`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ externalRef: "ext_tg_1", text: "external reply" }),
+    });
+    expect(externalSend.status).toBe(200);
+
+    const pullRes = await fetch(`${proxy.url}/api/community/users/me/inbox/pull`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ max: 10 }),
+    });
+    expect(pullRes.status).toBe(200);
+    await vi.waitFor(() => expect(pulledCursors).toHaveLength(1));
+
+    expect(sightings).toEqual([
+      { operation: "send", sendTarget: { channel: "/.dm/alice#0001" } },
+      { operation: "send", sendTarget: { channel: "/demo#1234/general", channelId: "ch_direct_1" } },
+      { operation: "send" },
+      { operation: "inboxPull" },
+    ]);
+    expect(pulledCursors).toEqual([[{ channel: "/.dm/alice#0001", channelId: "dm_alice", seq: 3 }]]);
+  });
 });
