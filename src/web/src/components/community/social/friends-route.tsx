@@ -96,15 +96,15 @@ export default function MeFriendsPage() {
           return false
         }
       }}
-      onRemoveFriend={(id) =>
-        removeFriend.mutate(
-          { friendshipId: id },
-          {
-            onSuccess: () => toast("Friend removed"),
-            onError: (e) => toastApiError(e, "Failed to remove friend"),
-          },
-        )
-      }
+      onRemoveFriend={async (id) => {
+        try {
+          await removeFriend.mutateAsync({ friendshipId: id })
+          toast("Friend removed")
+        } catch (e) {
+          toastApiError(e, "Failed to remove friend")
+          throw e
+        }
+      }}
       onBlock={(id) =>
         blockUser.mutate(
           { userId: id },

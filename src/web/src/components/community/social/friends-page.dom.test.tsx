@@ -226,9 +226,9 @@ describe("FriendsPage large list virtualization and hoisted menu", () => {
       }))
       const view = renderPage(<FriendsPage friends={manyFriends} pending={[]} blocked={[]} activeTab="all" />)
       expect(view.container.querySelectorAll('[data-slot="context-menu-trigger"]')).toHaveLength(1)
-      const initialButtons = view.container.querySelectorAll('[data-slot="context-menu-trigger"] button')
-      expect(initialButtons.length).toBeGreaterThan(0)
-      expect(initialButtons.length).toBeLessThan(40)
+      const initialRows = view.container.querySelectorAll('[data-slot="context-menu-trigger"] [data-index]')
+      expect(initialRows.length).toBeGreaterThan(0)
+      expect(initialRows.length).toBeLessThan(40)
 
       const input = view.getByPlaceholderText("Search friends")
       fireEvent.change(input, { target: { value: "ZeldaTarget" } })
@@ -243,5 +243,75 @@ describe("FriendsPage large list virtualization and hoisted menu", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe("FriendsPage explicit friend removal with confirmation", () => {
+  it("renders an explicit actions menu for external friends (not self-bots), isolates it from DM navigation, and requires AlertDialog confirmation with double-click protection", async () => {
+    let finishRemove!: () => void
+    const onDm = vi.fn()
+    const onRemoveFriend = vi.fn(() => new Promise<void>((resolve) => { finishRemove = resolve }))
+    const friendsList = [
+      {
+        id: "fr_ext_1",
+        userId: "u_alice",
+        name: "Alice",
+        discriminator: "0042",
+        avatar: "A",
+        avatarVersion: 0,
+        status: "online" as const,
+        sub: "",
+      },
+      {
+        id: "self-bot:bot_own",
+        userId: "bot_own",
+        name: "MyBot",
+        discriminator: "1001",
+        avatar: "M",
+        avatarVersion: 0,
+        status: "online" as const,
+        sub: "",
+      },
+    ]
+
+    const view = renderPage(
+      <FriendsPage
+        friends={friendsList}
+        pending={[]}
+        blocked={[]}
+        activeTab="all"
+        onDm={onDm}
+        onRemoveFriend={onRemoveFriend}
+      />,
+    )
+
+    // External friend has explicit menu button; self-bot does not
+    const menuTrigger = view.getByTestId(tid.friendActionsMenu("fr_ext_1"))
+    expect(menuTrigger).toBeInTheDocument()
+    expect(view.queryByTestId(tid.friendActionsMenu("self-bot:bot_own"))).toBeNull()
+
+    // Sibling separation: menu trigger is NOT inside the DM button, and clicking it never calls onDm
+    const dmButton = view.getByText("Alice").closest("button")!
+    expect(dmButton.contains(menuTrigger)).toBe(false)
+    fireEvent.click(menuTrigger)
+    expect(onDm).not.toHaveBeenCalled()
+
+    // Clicking Remove friend opens confirmation dialog without firing onRemoveFriend yet
+    const removeItem = await waitFor(() => view.getByTestId(tid.friendRemoveMenuItem("fr_ext_1")))
+    fireEvent.click(removeItem)
+    expect(onRemoveFriend).not.toHaveBeenCalled()
+    expect(onDm).not.toHaveBeenCalled()
+
+    const confirmBtn = await waitFor(() => view.getByTestId(tid.friendRemoveConfirm))
+    expect(view.getByText("Remove Alice from friends?")).toBeInTheDocument()
+
+    // Rapid double-click on confirm triggers onRemoveFriend only once
+    fireEvent.click(confirmBtn)
+    fireEvent.click(confirmBtn)
+    expect(onRemoveFriend).toHaveBeenCalledTimes(1)
+    expect(onRemoveFriend).toHaveBeenCalledWith("fr_ext_1")
+
+    await act(async () => { finishRemove() })
+    await waitFor(() => expect(view.queryByTestId(tid.friendRemoveConfirm)).toBeNull())
   })
 })

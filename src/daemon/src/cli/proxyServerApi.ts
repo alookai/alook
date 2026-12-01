@@ -57,6 +57,7 @@ import type {
   Server,
   AgentId,
   FriendRequestResult,
+  FriendRemoveResult,
   FriendCard,
   UpdateProfileRequest,
   UpdateProfileResult,
@@ -454,6 +455,19 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     return parseJsonResponse<FriendRequestResult>(res, "friendRequest");
   }
 
+  async function callFriendRemove(req: { agentId: AgentId; username: string }): Promise<FriendRemoveResult> {
+    const res = await fetchImpl(
+      `${base}/api/community/friends/resolve?username=${encodeURIComponent(req.username)}`,
+      {
+        method: "DELETE",
+        headers: {
+          authorization: `Bearer ${config.voucher}`,
+        },
+      },
+    );
+    return parseJsonResponse<FriendRemoveResult>(res, "friendRemove");
+  }
+
   async function callCommit(req: Parameters<ServerApi["commit"]>[0]): ReturnType<ServerApi["commit"]> {
     const res = await fetchImpl(`${base}${LOCAL_MEMORY_COMMIT_PATH}`, {
       method: "POST",
@@ -765,6 +779,7 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     messagePropertyRemove: callMessagePropertyRemove,
     listMarks: (_r: { agentId: AgentId }) => callListMarks(),
     friendRequest: callFriendRequest,
+    friendRemove: callFriendRemove,
     listFriends: (_r: { agentId: AgentId }) => callListFriends(),
     commit: callCommit,
   };

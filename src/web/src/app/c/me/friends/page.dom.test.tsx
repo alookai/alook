@@ -11,7 +11,10 @@ import { normalizeCommunityHref, resolveCommunityCheckpointPlan, type CommunityC
 import { CommunityModuleRouteContext } from "@/contexts/community/module-route"
 
 const mocks = vi.hoisted(() => ({ breakpoint: "unknown", props: vi.fn(), back: vi.fn(), realPage: false, pathname: "/c/channels/source/channel", search: "", push: vi.fn(), replace: vi.fn() }))
-vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => mocks.breakpoint }))
+vi.mock("@/hooks/use-mobile", () => ({
+  useBreakpoint: () => mocks.breakpoint,
+  useIsMobile: () => mocks.breakpoint === "mobile",
+}))
 vi.mock("next/navigation", () => ({ useRouter: () => ({push: mocks.push, replace: mocks.replace}), usePathname: () => mocks.pathname, useSearchParams: () => new URLSearchParams(mocks.search) }))
 vi.mock("@/hooks/community/use-friends", () => ({ useFriends: () => ({ friends: [], pending: [], blocked: [], isPending: !mocks.realPage,
   isDisplayReady: mocks.realPage, isInitialError: false }) }))

@@ -239,7 +239,7 @@ type FriendshipRow = typeof communityFriendship.$inferSelect;
  * three are the ones a fresh request must reckon with. A denied/superseded row
  * from a past attempt must NOT block a new request.
  */
-async function findActive(
+export async function findActive(
   db: Database,
   userA: string,
   userB: string,

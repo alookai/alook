@@ -58,6 +58,7 @@ const ALOOK_COMMAND_BY_SUBCOMMAND: Record<string, string> = {
   listChannels: "channel list",
   listFriends: "friend list",
   friendRequest: "friend request",
+  friendRemove: "friend remove",
   inboxPull: "inbox pull",
   inboxSnapshot: "inbox pull",
   profileBioUpdate: "setting profile",

@@ -121,6 +121,7 @@ describe("DEFAULT_CAPABILITY_RESOLVER", () => {
     expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/friends/pending")).toBe("friend");
     expect(DEFAULT_CAPABILITY_RESOLVER("GET", "/api/community/friends/blocked")).toBe("friend");
     expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/community/friends/request")).toBe("friend");
+    expect(DEFAULT_CAPABILITY_RESOLVER("DELETE", "/api/community/friends/resolve")).toBe("friend");
   });
 
   // ── Canonical id-in-path message door (route/disc retarget). The SHAPE is

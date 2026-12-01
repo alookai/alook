@@ -83,6 +83,7 @@ function stubApi(over: Partial<ServerApi> = {}): ServerApi {
     messagePropertyRemove: async () => ({ type: "emoji", value: "👍", changed: true }),
     listMarks: async () => ({ marked: [] }),
     friendRequest: async () => ({ friendshipId: "fr_1", status: "pending", hint: "Your owner needs to approve this request in DM." }),
+    friendRemove: async () => ({ removed: true, friendshipId: "fr_1", username: "Alice#0042", previousStatus: "accepted" }),
     listFriends: async () => ({ accepted: [], pendingOutgoing: [], pendingIncoming: [] }),
     updateProfile: async (req) => ({
       updated: [req.avatar ? "avatar" as const : undefined, req.bio !== undefined ? "bio" as const : undefined]
@@ -2044,6 +2045,41 @@ describe("friend request", () => {
     const env = parseEnvelope(cap.lines());
     expect(env.error).toBeDefined();
     expect(env.code).toBe("blocked");
+  });
+});
+
+describe("friend remove", () => {
+  it("delegates --username to api.friendRemove and prints the result envelope", async () => {
+    const friendRemoveSpy = vi.fn(async () => ({
+      removed: true as const,
+      friendshipId: "fr_ext_1",
+      username: "Alice#0042",
+      previousStatus: "accepted" as const,
+    }));
+    setApiForTesting(stubApi({ friendRemove: friendRemoveSpy }));
+    await main(["friend", "remove", "--username", "Alice#0042"]);
+    expect(friendRemoveSpy).toHaveBeenCalledWith({ agentId: "agent_test", username: "Alice#0042" });
+    expect(parseEnvelope(cap.lines())).toEqual({
+      success: {
+        removed: true,
+        friendshipId: "fr_ext_1",
+        username: "Alice#0042",
+        previousStatus: "accepted",
+      },
+    });
+  });
+
+  it("missing --username → error envelope, friendRemove never called", async () => {
+    const friendRemoveSpy = vi.fn(async () => ({
+      removed: true as const,
+      friendshipId: "fr_1",
+      username: "Alice#0042",
+      previousStatus: "accepted" as const,
+    }));
+    setApiForTesting(stubApi({ friendRemove: friendRemoveSpy }));
+    await main(["friend", "remove"]);
+    expect(friendRemoveSpy).not.toHaveBeenCalled();
+    expect(parseEnvelope(cap.lines()).error).toMatch(/--username/);
   });
 });
 
