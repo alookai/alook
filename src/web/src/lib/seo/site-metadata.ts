@@ -45,7 +45,6 @@ export const siteMetadata: Metadata = {
 	},
 	twitter: {
 		card: "summary_large_image",
-		site: "@alook_ai",
 		title: BRAND_TITLE,
 		description: BRAND_DESCRIPTION,
 		images: [SITE_OG_IMAGE_URL],

@@ -30,7 +30,6 @@ export function buildPublicPageMetadata({
     },
     twitter: {
       card: "summary_large_image",
-      site: "@alook_ai",
       title,
       description,
       images: [SITE_OG_IMAGE_URL],

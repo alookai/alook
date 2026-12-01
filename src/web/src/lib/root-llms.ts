@@ -1,4 +1,3 @@
-import { DISCORD_INVITE_URL } from "./discord-invite";
 import { BRAND_SLOGAN } from "@/lib/brand-copy";
 import type { BlogDiscoveryManifestV1, BlogDiscoveryPostV1 } from "@/lib/blog-discovery-manifest";
 
@@ -49,8 +48,6 @@ export function buildRootLlmsTxt(
 				`- [Blog RSS](${siteUrl}/blog/feed.xml): Machine-readable post feed`,
 			]
 			: []),
-    `- [GitHub](https://github.com/alookai/alook): Source code and self-host path`,
-    `- [Discord](${DISCORD_INVITE_URL}): Community`,
     "",
 		...(manifest ? ["## Blog posts", "", ...blogLines, ""] : []),
     "## Machine-readable surfaces",
@@ -67,10 +64,6 @@ export function buildRootLlmsTxt(
     "## Contact",
     "",
     `- Website: ${siteUrl}`,
-    "- GitHub: https://github.com/alookai/alook",
-    `- Discord: ${DISCORD_INVITE_URL}`,
-    "- X: https://x.com/alook_ai",
-    "- Support: support@alook.ai",
     "",
   ].join("\n");
 }

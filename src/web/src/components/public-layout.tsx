@@ -1,16 +1,10 @@
-import { DISCORD_INVITE_URL } from "@/lib/discord-invite"
 import Link from "next/link";
 import Image from "next/image";
 import { BRAND_SLOGAN } from "@/lib/brand-copy";
 import { GithubOutboundLink } from "@/components/github-outbound-link";
 
-const footerLinks = [
-  { href: "/templates", label: "Templates" },
-  { href: "/blog", label: "Blog" },
+const footerLinks: { href: string; label: string; external?: boolean }[] = [
   { href: "/llms.txt", label: "llms.txt" },
-  { href: "https://github.com/alookai/alook", label: "GitHub", external: true },
-  { href: DISCORD_INVITE_URL, label: "Discord", external: true },
-  { href: "https://x.com/alook_ai", label: "X", external: true },
   { href: "/privacy", label: "Privacy" },
   { href: "/terms", label: "Terms" },
 ];

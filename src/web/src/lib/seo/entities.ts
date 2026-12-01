@@ -6,9 +6,4 @@ export const ALOOK_ORGANIZATION = {
   name: "AmeyaTeams",
   url: "https://teams.ameyacloud.workers.dev",
   logo: "https://teams.ameyacloud.workers.dev/logo-icon.svg",
-  contactPoint: {
-    "@type": "ContactPoint",
-    email: "support@alook.ai",
-    contactType: "customer support",
-  },
 } as const;

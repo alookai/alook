@@ -33,7 +33,7 @@ export function NotFoundContent({ hardHomeNavigation = false }: { hardHomeNaviga
 									marginBottom: "12px",
 								}}
 							>
-								<div className="tw-email-line"><span style={{ color: "var(--tn-ink, #1f1a15)" }}>From:</span>{" "}postmaster@alook.ai</div>
+								<div className="tw-email-line"><span style={{ color: "var(--tn-ink, #1f1a15)" }}>From:</span>{" "}postmaster@teams.ameyacloud.workers.dev</div>
 								<div className="tw-email-line"><span style={{ color: "var(--tn-ink, #1f1a15)" }}>To:</span>{" "}you</div>
 								<div className="tw-email-line"><span style={{ color: "var(--tn-ink, #1f1a15)" }}>Subject:</span>{" "}Undeliverable — page not found</div>
 							</div>
