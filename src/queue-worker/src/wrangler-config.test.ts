@@ -25,8 +25,11 @@ function readQueueConsumers(toml: string): Array<Record<string, string>> {
 }
 
 describe("queue-worker wrangler.toml", () => {
-  it("dispatches alook-queue batches immediately with max_batch_timeout = 0", () => {
+  it("dispatches alook-queue batches immediately with bounded concurrency and minification", () => {
     const toml = readFileSync(resolve(import.meta.dirname, "../wrangler.toml"), "utf8")
+    const topLevel = toml.split(/^[ \t]*\[/m)[0]
+    expect(topLevel.match(/^[ \t]*minify[ \t]*=.*$/gm)).toEqual(["minify = true"])
+
     const consumers = readQueueConsumers(toml).filter((entry) => entry.queue === '"alook-queue"')
 
     expect(consumers).toHaveLength(1)
@@ -34,6 +37,7 @@ describe("queue-worker wrangler.toml", () => {
       queue: '"alook-queue"',
       max_batch_size: "25",
       max_batch_timeout: "0",
+      max_concurrency: "10",
       max_retries: "3",
       dead_letter_queue: '"alook-queue-dlq"',
     })

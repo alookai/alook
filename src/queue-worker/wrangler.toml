@@ -2,6 +2,7 @@ name = "alook-queue-worker"
 main = "src/index.ts"
 compatibility_date = "2026-09-07"
 compatibility_flags = ["nodejs_compat"]
+minify = true
 workers_dev = false
 preview_urls = false
 
@@ -45,6 +46,7 @@ database_name = "alook-app"
 queue = "alook-queue"
 max_batch_size = 25
 max_batch_timeout = 0
+max_concurrency = 10
 max_retries = 3
 dead_letter_queue = "alook-queue-dlq"
 

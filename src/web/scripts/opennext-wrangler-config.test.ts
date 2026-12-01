@@ -95,6 +95,19 @@ describe("OpenNext and Wrangler refresh", () => {
     expect(webTopLevel).not.toMatch(/^[ \t]*no_bundle[ \t]*=[ \t]*true\b/m)
   })
 
+  it("minifies Blog, WS-DO, and Queue Workers while preserving Blog keep_names = false", () => {
+    const blogTopLevel = readRepositoryFile("src/web/blog/wrangler.toml").split(/^[ \t]*\[/m)[0]
+    expect(blogTopLevel.match(/^[ \t]*minify[ \t]*=.*$/gm)).toEqual(["minify = true"])
+    expect(blogTopLevel.match(/^[ \t]*keep_names[ \t]*=.*$/gm)).toEqual(["keep_names = false"])
+    expect(blogTopLevel).not.toMatch(/^[ \t]*no_bundle[ \t]*=[ \t]*true\b/m)
+
+    for (const path of ["src/ws-do/wrangler.toml", "src/queue-worker/wrangler.toml"]) {
+      const topLevel = readRepositoryFile(path).split(/^[ \t]*\[/m)[0]
+      expect(topLevel.match(/^[ \t]*minify[ \t]*=.*$/gm), path).toEqual(["minify = true"])
+      expect(topLevel, path).not.toMatch(/^[ \t]*no_bundle[ \t]*=[ \t]*true\b/m)
+    }
+  })
+
   it("enables strict public global fetch without forbidden module registry flags", () => {
     for (const path of ["src/web/wrangler.toml", "src/web/blog/wrangler.toml"]) {
       const toml = readRepositoryFile(path)
