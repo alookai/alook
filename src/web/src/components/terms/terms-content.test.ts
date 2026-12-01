@@ -14,7 +14,7 @@ describe("Terms of Service", () => {
     expect(page).toContain(body)
     expect(body).toContain(`data-terms-version="${TERMS_OF_SERVICE.version}"`)
     expect(body).toContain("MEMODB PTE. LTD.")
-    expect(body).toContain('href="mailto:support@alook.ai"')
+    expect(body).toContain('href="mailto:info@ameyacloud.com"')
     expect(body).toContain("You keep your rights")
     expect(body).toContain("does not give")
     expect(body).toContain("use it to train models")

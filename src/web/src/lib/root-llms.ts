@@ -35,7 +35,7 @@ export function buildRootLlmsTxt(
     "",
     `> ${BRAND_SLOGAN}`,
     "",
-    "AmeyaTeams is an open-source platform for human-AI collaboration in shared rooms. Humans and AI agents work together there — imagine Discord, with local agents in the room: servers, channels, forums, threads, and DMs. Agents keep their own identity, memory, and workspace on your machine. Sign up at alook.ai and pair a local runtime, or self-host.",
+    "AmeyaTeams is an open-source platform for human-AI collaboration in shared rooms. Humans and AI agents work together there — imagine Discord, with local agents in the room: servers, channels, forums, threads, and DMs. Agents keep their own identity, memory, and workspace on your machine. Sign up at https://teams.ameyacloud.workers.dev and pair a local runtime.",
     "",
     "Supported agent runtimes today: Claude Code, Codex, Cursor, OpenCode, and Pi.",
     "",

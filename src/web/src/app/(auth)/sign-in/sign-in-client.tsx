@@ -75,6 +75,7 @@ function SignInForm({
   accountDeleted,
   accountDeletionPending,
   appleEnabled,
+  githubEnabled = false,
   initialLastUsedMethod = null,
 }: {
   postLoginUrl: string
@@ -82,6 +83,7 @@ function SignInForm({
   accountDeleted: boolean
   accountDeletionPending: boolean
   appleEnabled: boolean
+  githubEnabled?: boolean
   initialLastUsedMethod?: LoginMethod | null
 }) {
   const hydrated = useHydratedClient()
@@ -417,6 +419,7 @@ function SignInForm({
                   <SocialSignIn
                     postLoginUrl={postLoginUrl}
                     appleEnabled={appleEnabled}
+                    githubEnabled={githubEnabled}
                     lastUsedMethod={lastUsedMethod}
                     nativeOauth={nativeOauth}
                   />
@@ -636,10 +639,12 @@ function ProductGallery() {
 export default function SignInPageClient({
   isProd,
   appleEnabled,
+  githubEnabled = false,
   initialLastUsedMethod = null,
 }: {
   isProd: boolean
   appleEnabled: boolean
+  githubEnabled?: boolean
   initialLastUsedMethod?: LoginMethod | null
 }) {
   const searchParams = useSearchParams()
@@ -662,6 +667,7 @@ export default function SignInPageClient({
               accountDeleted={accountDeleted}
               accountDeletionPending={accountDeletionPending}
               appleEnabled={appleEnabled}
+              githubEnabled={githubEnabled}
               initialLastUsedMethod={initialLastUsedMethod}
             />
             <div className="relative hidden min-h-124 overflow-hidden bg-muted sm:block">

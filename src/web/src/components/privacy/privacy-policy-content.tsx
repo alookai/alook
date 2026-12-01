@@ -234,8 +234,8 @@ export function PrivacyPolicyContent({ className, showAnalyticsChoices = false }
           <p className="text-foreground/80">
             If you cannot sign in or access your account email, you can request help with
             account deletion at{" "}
-            <a href="mailto:support@alook.ai?subject=AmeyaTeams%20AI%20account%20deletion" className={linkClass}>
-              support@alook.ai
+            <a href="mailto:info@ameyacloud.com?subject=AmeyaTeams%20AI%20account%20deletion" className={linkClass}>
+              info@ameyacloud.com
             </a>.
           </p>
         </section>
@@ -254,8 +254,8 @@ export function PrivacyPolicyContent({ className, showAnalyticsChoices = false }
           <h2 className="mt-10 mb-4 text-xl font-semibold">Contact Us</h2>
           <p className="text-foreground/80">
             If you have any questions about this Privacy Policy, You can contact us at{" "}
-            <a href="mailto:support@alook.ai" className={linkClass}>
-              support@alook.ai
+            <a href="mailto:info@ameyacloud.com" className={linkClass}>
+              info@ameyacloud.com
             </a>
             {"."}
           </p>

@@ -74,7 +74,7 @@ export function TermsContent({ className }: { className?: string }) {
           <p className="text-foreground/80">
             We may update these Terms. The version shown on this page identifies the terms
             presented for acceptance. If you have questions about these Terms or content on
-            AmeyaTeams, contact <a href="mailto:support@alook.ai" className={linkClass}>support@alook.ai</a>.
+            AmeyaTeams, contact <a href="mailto:info@ameyacloud.com" className={linkClass}>info@ameyacloud.com</a>.
           </p>
         </section>
       </div>

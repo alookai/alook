@@ -13,6 +13,7 @@ export default async function SignInPage() {
   const mode = resolveMode({ nodeEnv: env.NODE_ENV ?? process.env.NODE_ENV })
   const isProd = mode === "production" || (mode === "dev" && env.DEV_AUTH_OTP === "1")
   const appleEnabled = resolveAppleAuthConfig(env).enabled
+  const githubEnabled = Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET)
   const initialLastUsedMethod = normalizeLoginMethod(
     cookieStore.get(LAST_LOGIN_METHOD_COOKIE)?.value,
   )
@@ -21,6 +22,7 @@ export default async function SignInPage() {
     <SignInPageClient
       isProd={isProd}
       appleEnabled={appleEnabled}
+      githubEnabled={githubEnabled}
       initialLastUsedMethod={initialLastUsedMethod}
     />
   )

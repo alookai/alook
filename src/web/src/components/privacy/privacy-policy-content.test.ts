@@ -20,7 +20,7 @@ describe("shared Privacy policy", () => {
     expect(html).toContain("Interpretation and Definitions")
     expect(html).toContain("Collecting and Using Your Personal Data")
     expect(html).toContain("Your Data Rights")
-    expect(html).toContain("support@alook.ai")
+    expect(html).toContain("info@ameyacloud.com")
     expect(html).not.toContain("durable background job")
     expect(html).toContain("even without analytics cookies")
     expect(html).toContain("ad click identifiers and a registration conversion signal")

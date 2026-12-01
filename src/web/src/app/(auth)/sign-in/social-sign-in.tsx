@@ -37,11 +37,13 @@ export type SocialSignInNativeHandle = {
 export function SocialSignIn({
   postLoginUrl,
   appleEnabled = false,
+  githubEnabled = false,
   lastUsedMethod = null,
   nativeOauth,
 }: {
   postLoginUrl: string
   appleEnabled?: boolean
+  githubEnabled?: boolean
   lastUsedMethod?: LoginMethod | null
   nativeOauth?: SocialSignInNativeHandle
 }) {
@@ -142,12 +144,16 @@ export function SocialSignIn({
     disabled: boolean
     icon: React.ReactNode
   }[] = [
-    {
-      id: "github",
-      label: "Continue with GitHub",
-      disabled: busy || unsupported,
-      icon: <SiGithub className="size-4" aria-hidden />,
-    },
+    ...(githubEnabled
+      ? [
+          {
+            id: "github" as const,
+            label: "Continue with GitHub",
+            disabled: busy || unsupported,
+            icon: <SiGithub className="size-4" aria-hidden />,
+          },
+        ]
+      : []),
     {
       id: "google",
       label: "Continue with Google",
