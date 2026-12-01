@@ -136,7 +136,7 @@
   },
   "devDependencies": {
     "@alook/test-utils": "workspace:*",
-    "@cloudflare/vitest-plugin": "1.9.2",
+    "@cloudflare/vitest-plugin": "1.10.0",
     "@mdx-js/rollup": "3.1.1",
     "@playwright/test": "^1.65.1",
     "@serwist/turbopack": "9.6.0",
@@ -169,7 +169,7 @@
     "typescript": "^6.0.3",
     "typescript-eslint": "8.74.0",
     "vitest": "5.1.2",
-    "wrangler": "4.168.0"
+    "wrangler": "4.169.0"
   },
   "imports": {
     "#open-next-worker": {

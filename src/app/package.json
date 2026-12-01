@@ -42,7 +42,7 @@
     "commander": "^15.1.0",
     "sharp": "^0.35.5",
     "ws": "^8.23.0",
-    "wrangler": "4.168.0"
+    "wrangler": "4.169.0"
   },
   "devDependencies": {
     "@alook/shared": "workspace:*",

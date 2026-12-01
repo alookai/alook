@@ -61,7 +61,7 @@
     "turbo": "^2.11.13",
     "typescript": "^6.0.3",
     "vitest": "5.1.2",
-    "wrangler": "4.168.0"
+    "wrangler": "4.169.0"
   },
   "pnpm": {
     "patchedDependencies": {
