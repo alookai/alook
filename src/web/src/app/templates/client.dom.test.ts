@@ -19,10 +19,22 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("next/link", () => ({
   default: ({ children, href }: { children?: ReactNode; href: string }) =>
-    createElement("a", { href }, children),
+    createElement("a", { href, "data-next-link": "true" }, children),
 }))
 
 describe("TemplatesClient heading outline", () => {
+  it("links to the one-person company guide", () => {
+    const rendered = render(createElement(TemplatesClient, {
+      templates: [devopsMonitor],
+      categories: ["Developer"],
+    }))
+    const guide = Array.from(rendered.container.querySelectorAll("a")).find(
+      (link) => link.textContent?.includes("run a one-person company with an AI agent team"),
+    )
+    expect(guide?.getAttribute("href")).toBe("/blog/personal-ai-company")
+    expect(guide?.getAttribute("data-next-link")).toBeNull()
+  })
+
   it("steps H1 → H2 → H3 without skipping a level", () => {
     const rendered = render(createElement(TemplatesClient, {
       templates: [devopsMonitor],
