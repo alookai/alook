@@ -22,7 +22,7 @@ export type LandingBuildBudget = {
 //   HTML: 223.5 KiB raw / 34.3 KiB gz
 //   JS  : 25 chunks, 1,172.1 KiB raw / 380.6 KiB gz (pre-fix: 2,693 KiB raw / 817 KiB gz)
 //   CSS : 4 files, 584.1 KiB raw / 96.7 KiB gz
-//   Image preloads: 5 (Hero typewriter-workspace.webp + 3 tiny hero avatars + alook.svg; pre-fix: 10)
+//   Image preloads: 4 (Hero typewriter-workspace.webp + 3 tiny hero avatars; pre-fix: 10)
 export const LANDING_BUILD_BUDGET: LandingBuildBudget = {
   maxHtmlRawBytes: 270 * 1024,
   maxHtmlGzipBytes: 45 * 1024,
@@ -32,12 +32,14 @@ export const LANDING_BUILD_BUDGET: LandingBuildBudget = {
   maxCssFileCount: 6,
   maxCssRawBytes: 660 * 1024,
   maxCssGzipBytes: 115 * 1024,
-  maxImagePreloadCount: 6,
+  maxImagePreloadCount: 5,
   requiredPreloadHrefs: ["/landing/typewriter-workspace.webp"],
   forbiddenPreloadSubstrings: [
     "/usecases/",
     "/landing/values/",
     "/landing/posters/",
+    "/alook.svg",
+    "googletagmanager.com",
     "pbs.twimg.com",
   ],
 }

@@ -6,6 +6,7 @@ import { HandAccent } from "@/components/brand/hand-accent"
 import { buttonVariants } from "@/components/ui/button"
 import { StepSlide } from "@/components/ui/step-slide"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { useNearViewport } from "@/hooks/use-near-viewport"
 import { trackLandingCtaClicked } from "@/lib/analytics"
 import { getUseCase } from "@/lib/usecases"
 import { cn } from "@/lib/utils"
@@ -64,6 +65,7 @@ const STORIES = [
 ].map((story) => ({ ...story, image: getUseCase(story.slug)!.image }))
 
 export function LandingUseCases({ isLoggedIn }: { isLoggedIn: boolean }) {
+  const [sectionRef, isNearViewport] = useNearViewport<HTMLElement>("300px 0px")
   const [active, setActive] = useAtom(useCreateAtom<string>(STORIES[0].slug))
   const [visited, setVisited] = useAtom(useCreateAtom<readonly string[]>([STORIES[0].slug]))
   const story = STORIES.find(({ slug }) => slug === active) ?? STORIES[0]
@@ -76,7 +78,7 @@ export function LandingUseCases({ isLoggedIn }: { isLoggedIn: boolean }) {
     }
   }
   return (
-    <section id="use-cases" tabIndex={-1} aria-labelledby="use-cases-heading" className={styles.section}>
+    <section ref={sectionRef} id="use-cases" tabIndex={-1} aria-labelledby="use-cases-heading" className={styles.section}>
       <div className={styles.container} data-landing-scroll-anchor>
         <div className={styles.intro}>
           <div className={styles.introText}>
@@ -95,7 +97,7 @@ export function LandingUseCases({ isLoggedIn }: { isLoggedIn: boolean }) {
             <div className={styles.art} aria-hidden="true">
               {STORIES.map(({ slug, image }) => {
                 const isSelected = slug === story.slug
-                const shouldRenderImage = isSelected || visited.includes(slug)
+                const shouldRenderImage = isNearViewport && (isSelected || visited.includes(slug))
                 return (
                   <div key={slug} hidden={!isSelected} className={styles.artScene}>
                     {shouldRenderImage && (
