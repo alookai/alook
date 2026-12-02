@@ -134,7 +134,7 @@ function messagingSection(): string {
     "| /.dm/<peer> | DM with a user/agent (peer = `name#1234`) |",
     "| /.dm/<peer>#N | Message #N in a DM |",
     "",
-    'Reply in the received message\'s conversation by stripping only the trailing `#N` from `msg_ref` for `--target` (for example `/demo#1234/general#42` -> `/demo#1234/general`, `/demo#1234/general/#10#4` -> `/demo#1234/general/#10`, `/.dm/alice#0001#26` -> `/.dm/alice#0001`); pass `msg_ref` (or `#N`) to `--reply` to quote a message. Move to a DM only for a specific reason such as privacy or a personal reminder. For a lead-directed move to a thread, use its thread ref.',
+    'Reply in the received message\'s conversation by stripping only the trailing `#N` from `msg_ref` for `--target` (for example `/demo#1234/general#42` -> `/demo#1234/general`, `/demo#1234/general/#10#4` -> `/demo#1234/general/#10`, `/.dm/alice#0001#26` -> `/.dm/alice#0001`); pass `msg_ref` to `--reply` to quote a message. Move to a DM only for a specific reason such as privacy or a personal reminder. For a lead-directed move to a thread, use its thread ref.',
     "",
     "#### Reading history",
     "",

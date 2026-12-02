@@ -593,7 +593,7 @@ describe("message send --reply", () => {
     const env = parseEnvelope(cap.lines());
     expect(env.error).toContain(`without trailing ${seqToken}`);
     expect(env.hint).toContain(`--target "${strippedTarget}"`);
-    expect(env.hint).toContain(`--reply "${seqToken}"`);
+    expect(env.hint).toContain(`--reply "${badTarget}"`);
     expect(sendSpy).not.toHaveBeenCalled();
   });
 });

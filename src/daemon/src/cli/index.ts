@@ -310,7 +310,7 @@ async function dispatchSendAndArmReminder(
   }
   if (res.state === "blocked") {
     throw new CliError(
-      `channel not aligned: ${res.unreadCount} unread message(s) in ${channel} (latest #${res.latestSeq}). ` +
+      `channel not aligned: ${res.unreadCount} unread message(s) in ${channel} (latest ${channel}#${res.latestSeq}). ` +
         `Run \`alook inbox pull\` and READ the new messages before deciding whether to resend, ` +
         `adjust, or skip your message.`,
     );
@@ -421,7 +421,7 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
     const targetChannel = channelRefFromParsed(parsedTarget);
     throw new CliError(
       `message send: --target must be a channel, thread, or DM ref without trailing #${parsedTarget.seq}`,
-      `strip the trailing #${parsedTarget.seq} from msg_ref: use --target "${targetChannel}" (and --reply "#${parsedTarget.seq}" to quote it)`,
+      `strip the trailing #${parsedTarget.seq} from msg_ref: use --target "${targetChannel}" (and --reply "${channel}" to quote it)`,
     );
   }
 
@@ -956,7 +956,7 @@ function buildProgram(stdin: CliInputStream): Command {
       [] as string[],
     )
     .option("--force", "bypass duplicate detection only; channel alignment and other send checks still apply")
-    .option("--reply <seq|msg_ref>", 'reply to a message in --target by msg_ref or seq (e.g. "/demo#1234/general#37" or "#37")')
+    .option("--reply <msg_ref|seq>", 'reply to a message in --target by msg_ref (e.g. "/demo#1234/general#37")')
     .option(
       "--remind-after <0|Nm|Nh>",
       "required idle follow-up: 0 disables; 1m..24h arms/resets one same-scope timer; a newer message cancels it and daemon restarts preserve it",

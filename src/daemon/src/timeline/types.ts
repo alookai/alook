@@ -14,6 +14,10 @@
  * saw (its inbox-pull payload), so it reuses that contract type verbatim.
  */
 import type { Message } from "../server/contract.js";
+import type { AgentMessage } from "../util/agentMessage.js";
+
+/** Messages persisted on timeline turns (current `AgentMessage` plus legacy `Message` rows). */
+export type TimelineMessage = AgentMessage | Message;
 
 /**
  * A timeline row. Two shapes share the file, discriminated by `system`:
@@ -65,7 +69,7 @@ export interface ContextTimelineEntry {
    * `agent_responses` ("what I said"). Carries each message's own `time`.
    * Empty on system rows.
    */
-  messages: Message[];
+  messages: TimelineMessage[];
   /** The agent's text outputs this turn ("what I said"). Empty on system rows. */
   agent_responses: string[];
   /** Runtime id this turn ran under (resume can be constrained to a provider). Null on system rows. */
