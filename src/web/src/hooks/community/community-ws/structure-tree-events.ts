@@ -1,4 +1,5 @@
 import { refreshForumPostCounts } from "../use-forum-post-counts"
+import { scheduleWarmForumFeedRefresh } from "../use-forum-feed"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 import type {
   CommunityCategoryCreate,
@@ -49,7 +50,10 @@ export function handleChildChannelCreate(event: CommunityChildChannelCreate, { q
   const parent = getCanonicalCommunityChannels(queryClient).find(row => row.id === event.parentChannelId && supportsSidebarThreads(row.type))
   if (parent?.serverId) {
     invalidateForumSidebar(projection, parent.serverId)
-    if (parent.type === "forum") refreshForumPostCounts(queryClient, parent.serverId)
+    if (parent.type === "forum") {
+      refreshForumPostCounts(queryClient, parent.serverId)
+      scheduleWarmForumFeedRefresh(queryClient, parent.serverId, event.parentChannelId)
+    }
   }
   projection.fence("threads", { queryKey: communityKeys.threads(event.parentChannelId) })
   if (event.parentMessageId) invalidateChannelMessages(projection, event.parentChannelId)
@@ -61,9 +65,12 @@ export function handleChildChannelUpdate(
 ) {
   invalidateThreads(projection, event.parentChannelId)
   const changes = event.changes
-  if (changes.archived !== undefined || changes.tags !== undefined) {
-    const parent = getCanonicalCommunityChannels(queryClient).find(row => row.id === event.parentChannelId && row.type === "forum")
-    if (parent?.serverId) refreshForumPostCounts(queryClient, parent.serverId)
+  const forumParent = getCanonicalCommunityChannels(queryClient).find(row => row.id === event.parentChannelId && row.type === "forum")
+  if (forumParent?.serverId) {
+    if (changes.archived !== undefined || changes.tags !== undefined) {
+      refreshForumPostCounts(queryClient, forumParent.serverId)
+    }
+    scheduleWarmForumFeedRefresh(queryClient, forumParent.serverId, event.parentChannelId)
   }
   if (changes.name !== undefined || changes.archived !== undefined || changes.tags !== undefined) invalidateChannelRefTargets(projection, { channelId: event.channelId })
   if (changes.tags !== undefined) {

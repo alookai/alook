@@ -3,27 +3,154 @@
 import { useConversationPresentation } from "@/contexts/view-activity"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { createStore, useAtom, useCreateAtom } from "@tanstack/react-store"
-import { useInfiniteQuery, useIsMutating, useQueryClient, type Query } from "@tanstack/react-query"
+import { useInfiniteQuery, useIsMutating, useQueryClient, type InfiniteData, type Query, type QueryClient } from "@tanstack/react-query"
 import { compareAsciiSqliteBinary, DEFAULT_MESSAGE_PAGE_SIZE, type CommunityThreadsRead } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { ConversationReadTimeoutError, conversationReadRetryPolicy, withConversationReadDeadline } from "@/lib/community/conversation-read"
 import { conversationListScopeKey } from "@/lib/community/conversation-qualification"
+import { assessConversationScope } from "@/lib/community/conversation-entry"
 import { communityKeys } from "@/lib/query-keys"
 import { isAbortError } from "@/lib/errors"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useCanonicalIdentitiesByUserId, useCanonicalMessagesById, useChildChannelsByParentId } from "@/lib/community-db/projections"
 import { assertCommunityLiveSnapshotTokenCurrent, captureCommunityLiveSnapshotToken, publishCommunityForumFeed } from "@/lib/community-db/sync"
-import { forumTagFromUrl, validateForumTagSelection, writeForumTagSelection } from "@/lib/community/forum-tag-selection"
+import { forumTagFromUrl, readForumTagSelection, validateForumTagSelection, writeForumTagSelection } from "@/lib/community/forum-tag-selection"
 import { messageProfileIds, type ForumThread, type Msg } from "@/lib/community/models/message"
 import type { ChannelRow } from "@/lib/community-db/schema"
 import { readCommunityProfile } from "@/lib/community/profile-read"
 import { useForumTags } from "./use-channel-panels"
 import { useStoredForumTag } from "./use-stored-forum-tag"
 import { createSharedConversationResource, useConversationResource } from "./use-conversation-entry"
-import { forumFeedMatchesTags, forumFeedWindow, normalizeThreadResources, projectForumThread, type ForumFeedPage } from "@/lib/community/forum-feed-window"
+import { forumFeedMatchesTags, forumFeedWindow, normalizeThreadResources, projectForumThread, reconcileForumFeedFirstPage, type ForumFeedPage } from "@/lib/community/forum-feed-window"
+import { mergeOptimisticForumTags, useOptimisticForumAddedTags } from "./forum-optimistic-state"
+import type { CommunityRuntime } from "@/stores/community/runtime-owner"
 
 const MAX_FORUM_FEED_PAGES = 6
+const FORUM_FEED_STALE_TIME_MS = 5_000
+export const WARM_FORUM_FEED_REFRESH_DEBOUNCE_MS = 250
+
+type WarmForumRefreshState = {
+  timers: Map<string, ReturnType<typeof setTimeout>>
+  inflight: Map<string, AbortController>
+}
+
+const warmForumRefreshStates = new WeakMap<CommunityRuntime, WarmForumRefreshState>()
+
+function getWarmForumRefreshState(runtime: CommunityRuntime): WarmForumRefreshState {
+  let state = warmForumRefreshStates.get(runtime)
+  if (!state) {
+    state = { timers: new Map(), inflight: new Map() }
+    warmForumRefreshStates.set(runtime, state)
+    runtime.lifecycle.subscribe((lifecycle) => {
+      if (lifecycle.active) return
+      for (const timer of state!.timers.values()) clearTimeout(timer)
+      state!.timers.clear()
+      for (const controller of state!.inflight.values()) controller.abort()
+      state!.inflight.clear()
+    })
+  }
+  return state
+}
+
+function warmFeedInflightKey(channelId: string, tag: string | null): string {
+  return `${channelId}\0${tag ?? ""}`
+}
+
+function refreshWarmForumFeedTag(
+  queryClient: QueryClient,
+  serverId: string,
+  channelId: string,
+  tag: string | null,
+): void {
+  const registry = getCommunityDbRegistry(queryClient)
+  if (!registry || !registry.runtime.lifecycle.get().active) return
+  const assessed = assessConversationScope(queryClient, { channelId, serverId })
+  if (assessed.reason !== "qualified") return
+  const queryKey = communityKeys.forumFeed(channelId, tag)
+  const existing = queryClient.getQueryCache().find({ queryKey, exact: true })
+  if (!existing || existing.state.data === undefined || existing.state.fetchStatus === "fetching") return
+
+  const state = getWarmForumRefreshState(registry.runtime)
+  const key = warmFeedInflightKey(channelId, tag)
+  if (state.inflight.has(key)) return
+
+  const controller = new AbortController()
+  state.inflight.set(key, controller)
+  const { token } = { token: assessed.scope.proof }
+  void forumFeedPageQueryFn(channelId, tag, queryClient)({ pageParam: null, signal: controller.signal })
+    .then((freshPage) => {
+      if (controller.signal.aborted) return
+      assertCommunityLiveSnapshotTokenCurrent(queryClient, token, controller.signal)
+      const current = queryClient.getQueryCache().find({ queryKey, exact: true })
+      if (!current || current.state.data === undefined) return
+      queryClient.setQueryData<InfiniteData<ForumFeedPage, string | null>>(
+        queryKey,
+        (previous) => (previous ? reconcileForumFeedFirstPage(previous, freshPage) : previous),
+      )
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      if (state.inflight.get(key) === controller) state.inflight.delete(key)
+    })
+}
+
+export function scheduleWarmForumFeedRefresh(
+  queryClient: QueryClient,
+  serverId: string,
+  channelId: string,
+): void {
+  const registry = getCommunityDbRegistry(queryClient)
+  if (!registry || !registry.runtime.lifecycle.get().active) return
+  if (registry.runtime.ui.get().currentServerId !== serverId) return
+
+  const inactiveWarm = () => queryClient
+    .getQueryCache()
+    .findAll({ queryKey: communityKeys.forumFeeds(channelId) })
+    .filter((query) => query.state.data !== undefined && query.getObserversCount() === 0)
+
+  if (inactiveWarm().length === 0) return
+  if (assessConversationScope(queryClient, { channelId, serverId }).reason !== "qualified") return
+
+  const state = getWarmForumRefreshState(registry.runtime)
+  const existingTimer = state.timers.get(channelId)
+  if (existingTimer) clearTimeout(existingTimer)
+  const timer = setTimeout(() => {
+    if (state.timers.get(channelId) === timer) state.timers.delete(channelId)
+    if (!registry.runtime.lifecycle.get().active) return
+    if (registry.runtime.ui.get().currentServerId !== serverId) return
+    if (assessConversationScope(queryClient, { channelId, serverId }).reason !== "qualified") return
+    for (const query of inactiveWarm()) {
+      const tag = (query.queryKey[5] as string | null | undefined) ?? null
+      refreshWarmForumFeedTag(queryClient, serverId, channelId, tag)
+    }
+  }, WARM_FORUM_FEED_REFRESH_DEBOUNCE_MS)
+  state.timers.set(channelId, timer)
+}
+
+export function prefetchStaleForumFeed(
+  queryClient: QueryClient,
+  channelId: string,
+): void {
+  const registry = getCommunityDbRegistry(queryClient)
+  if (!registry || !registry.runtime.lifecycle.get().active) return
+  const channel = registry.collections.channels.get(channelId)
+  if (!channel || channel.type !== "forum" || !channel.serverId || channel.pending || channel.archived) return
+
+  let stored = "All"
+  try {
+    if (typeof window !== "undefined") stored = readForumTagSelection(window.localStorage, channelId)
+  } catch {}
+  const tag = stored === "All" ? null : stored
+  const queryKey = communityKeys.forumFeed(channelId, tag)
+  const cached = queryClient.getQueryCache().find({ queryKey, exact: true })
+  if (!cached || cached.state.data === undefined || cached.state.fetchStatus === "fetching") return
+
+  const stale = cached.state.isInvalidated || Date.now() - cached.state.dataUpdatedAt >= FORUM_FEED_STALE_TIME_MS
+  if (!stale) return
+
+  refreshWarmForumFeedTag(queryClient, channel.serverId, channelId, tag)
+}
 
 export { removeForumPostFromFeed } from "@/lib/community/forum-feed-window"
 export type { ForumFeedPage } from "@/lib/community/forum-feed-window"
@@ -38,7 +165,7 @@ const forumReads = new WeakMap<Query, ReturnType<typeof createStore<ForumReadPro
 function beginForumRead(queryClient: ReturnType<typeof useQueryClient>, channelId: string, tag: string | null) {
   const resource = queryClient.getQueryCache().find({ queryKey: communityKeys.forumFeed(channelId, tag), exact: true })
   const existing = resource ? forumReads.get(resource) : undefined
-  if (existing && existing.get().operation === resource!.promise) return existing
+  if (existing && resource?.promise !== undefined && existing.get().operation === resource.promise) return existing
   const cached = resource?.state.data as { pages: ForumFeedPage[] } | undefined
   const protocol = createStore<ForumReadProtocol>({ operation: resource?.promise, token: captureCommunityLiveSnapshotToken(queryClient, channelId), publishedIds: new Set(resource?.state.fetchMeta?.fetchMore ? cached?.pages.flatMap((page) => page.threads.map((thread) => thread.id)) : []) })
   if (resource) forumReads.set(resource, protocol)
@@ -125,6 +252,11 @@ export function useForumFeed(serverId: string, channelId: string, options?: { ro
     onSelectTag?.(next)
   }, [channelId, onSelectTag, setFallbackSelection])
   const tagsQuery = useForumTags(channelId, presented)
+  const optimisticAddedTags = useOptimisticForumAddedTags(serverId, channelId)
+  const availableTags = useMemo(
+    () => mergeOptimisticForumTags(tagsQuery.data?.tags ?? [], optimisticAddedTags),
+    [tagsQuery.data?.tags, optimisticAddedTags],
+  )
   const tagsError = tagsQuery.isEnabled && tagsQuery.isLoadingError && tagsQuery.fetchStatus === "idle" && !isAbortError(tagsQuery.error)
   const pendingTagCommands = useIsMutating({ mutationKey: ["community", "forum-tag-command"], exact: true, predicate: (mutation) => {
     const args = mutation.state.variables as { serverId?: string; forumChannelId?: string } | undefined
@@ -144,7 +276,7 @@ export function useForumFeed(serverId: string, channelId: string, options?: { ro
   const canRead = entry.canRead
   const queryKey = communityKeys.forumFeed(canRead ? channelId : "__none__", selectedTag)
   const query = useInfiniteQuery({ queryKey, queryFn: forumFeedPageQueryFn(channelId, selectedTag, queryClient), initialPageParam: null as string | null, maxPages: MAX_FORUM_FEED_PAGES, getNextPageParam: (lastPage) => lastPage.hasMore ? lastPage.nextCursor : undefined,
-    enabled: presented && selectionReady && canRead && !entry?.verificationFetching && (!entry?.verificationFailed || entry?.displayWindow !== undefined), subscribed: selectionReady && canRead, staleTime: 5_000,
+    enabled: presented && selectionReady && canRead && !entry?.verificationFetching && (!entry?.verificationFailed || entry?.displayWindow !== undefined), subscribed: selectionReady && canRead, staleTime: FORUM_FEED_STALE_TIME_MS,
     retry: conversationReadRetryPolicy(queryClient.defaultQueryOptions({ queryKey }).retry), networkMode: "always" })
   const displayCandidate = selectionReady && canRead && entry?.displayWindow !== undefined
   const channels = useChildChannelsByParentId(channelId, displayCandidate)
@@ -179,5 +311,5 @@ export function useForumFeed(serverId: string, channelId: string, options?: { ro
   const entryWindowReady = entry?.windowReady ?? false
   const fetchOlder = useCallback(() => { if (presented && displayReady && entryWindowReady) void fetchNextPage({ cancelRefetch: false }) }, [fetchNextPage, presented, displayReady, entryWindowReady])
   return { ...query, refetch, isPending: pending, isLoading: pending, displayReady, initialLoadError,
-    posts, tag, selectionReady, selectTag, tagsKnown: tagsQuery.data !== undefined, tagsError, retryTags: tagsQuery.refetch, availableTags: tagsQuery.data?.tags ?? [], hasMoreOlder: displayReady && entryWindowReady && query.hasNextPage, isFetchingOlder: query.isFetchingNextPage, fetchOlder, sharedResource }
+    posts, tag, selectionReady, selectTag, tagsKnown: tagsQuery.data !== undefined, tagsError, retryTags: tagsQuery.refetch, availableTags, hasMoreOlder: displayReady && entryWindowReady && query.hasNextPage, isFetchingOlder: query.isFetchingNextPage, fetchOlder, sharedResource }
 }
