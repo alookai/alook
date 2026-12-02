@@ -19,6 +19,4 @@ export function runtimeLabel(runtime: string): string {
   return backendLabels.get(runtime) ?? runtime
 }
 
-export function visibleRuntimes<T extends { id: string }>(runtimes: readonly T[], selectedRuntime?: string): T[] {
-  return runtimes.filter(({ id }) => (id !== "codex" && id !== "antigravity") || selectedRuntime === id)
-}
+export { visibleRuntimes } from "@alook/shared"

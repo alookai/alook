@@ -1,5 +1,10 @@
-import { LOCAL_MEMORY_COMMIT_PATH } from "../memory/commit.js";
+import {
+  LOCAL_MEMORY_COMMIT_PATH,
+  LOCAL_REMIND_AFTER_HEADER,
+  LOCAL_REMINDER_CLEARED_HEADER,
+} from "../credentials/localPaths.js";
 import { communityProxyRoutes } from "../credentials/route-policy.js";
+import { normalizeProxyBaseUrl, resolveProxyEnv } from "./proxyEnv.js";
 import { withTransientMutationRetry } from "./transientMutationRetry.js";
 import type {
   BotFeedbackInput,
@@ -67,8 +72,7 @@ import type {
 import { parseRef } from "../server/contract.js";
 import { formatHandle } from "@alook/shared/lib/discriminator";
 
-export const LOCAL_REMIND_AFTER_HEADER = "x-alook-remind-after-ms";
-export const LOCAL_REMINDER_CLEARED_HEADER = "x-alook-reminder-cleared";
+export { LOCAL_REMIND_AFTER_HEADER, LOCAL_REMINDER_CLEARED_HEADER };
 
 const zeroReminderRequests = new WeakSet<object>();
 const proxyClearedReminderResponses = new WeakSet<object>();
@@ -95,16 +99,14 @@ export interface ProxyServerApiConfig {
  * the proxy env isn't present (so a caller can decide what to do — the CLI errors).
  */
 export function proxyServerApiFromEnv(prefix = "ALOOK", env: NodeJS.ProcessEnv = process.env): ServerApi | null {
-  const proxyUrl = env[`${prefix}_PROXY_URL`];
-  const tokenFile = env[`${prefix}_PROXY_TOKEN_FILE`];
-  if (!proxyUrl || !tokenFile) return null;
-  const voucher = fs.readFileSync(tokenFile, "utf8").trim();
-  return createProxyServerApi({ proxyUrl, voucher });
+  const credentials = resolveProxyEnv(prefix, env);
+  if (!credentials) return null;
+  return createProxyServerApi({ proxyUrl: credentials.proxyUrl, voucher: credentials.voucher });
 }
 
 export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
   const fetchImpl = config.fetchImpl ?? fetch;
-  const base = config.proxyUrl.replace(/\/+$/, "");
+  const base = normalizeProxyBaseUrl(config.proxyUrl);
   const propertyAuditQuery = (property: unknown): string => {
     if (!property || typeof property !== "object" || Array.isArray(property)) return "";
     const type = (property as { type?: unknown }).type;

@@ -640,6 +640,11 @@ export * from "./community-presence";
 export * from "./community-forum-sidebar";
 
 export * from "./community-machine-resources"
+export {
+  visibleRuntimes,
+  projectMachineBackends,
+  projectModelOptions,
+} from "./community-machine-options";
 
 export * from "./community-friends";
 

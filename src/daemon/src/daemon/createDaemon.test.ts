@@ -124,8 +124,8 @@ vi.mock("../credentials/index.js", async (importOriginal) => {
     startCredentialProxy: (
       ...args: Parameters<typeof actual.startCredentialProxy>
     ): ReturnType<typeof actual.startCredentialProxy> => {
-      credentialProxyHarness.onMemoryCommit = args[1]?.onMemoryCommit;
-      credentialProxyHarness.pii = args[1]?.pii;
+      credentialProxyHarness.onMemoryCommit = args[1]?.localServices?.memory?.commit ?? args[1]?.onMemoryCommit;
+      credentialProxyHarness.pii = args[1]?.localServices?.pii ?? args[1]?.pii;
       credentialProxyHarness.onInboxPullStart = args[1]?.onInboxPullStart;
       credentialProxyHarness.onInboxPullResponse = args[1]?.onInboxPullResponse as
         | ((
@@ -3915,8 +3915,8 @@ describe("deriveAuditLogSubcommand", () => {
     expect(deriveAuditLogSubcommand("/api/community/users/me/profile", "PATCH")).toBe("profileBioUpdate");
     expect(deriveAuditLogSubcommand("/api/community/users/me/profile", "GET")).toBe(null);
     expect(deriveAuditLogSubcommand("/api/community/users/me/avatar", "PATCH")).toBe(null);
-    // bot-self lifecycle door (bots/me/*): nap maps back to `nap`, not `bots`.
-    expect(deriveAuditLogSubcommand("/api/community/bots/me/nap", "POST")).toBe("nap");
+    // Removed nap endpoint is a declarative 410 denied route and writes no audit subcommand.
+    expect(deriveAuditLogSubcommand("/api/community/bots/me/nap", "POST")).toBe(null);
     // attachments door (attachments fold): channels/{id}/attachments = upload,
     // channels/{id}/attachments/{attachmentId} = download. Map back to the
     // logical verb, not the `channels` door segment. Download shape (has the

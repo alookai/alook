@@ -1,6 +1,7 @@
-import { readFileSync } from "node:fs";
+import { LOCAL_MESSAGE_REMINDER_PATH } from "../credentials/localPaths.js";
+import { proxyAuthHeaders, tryResolveProxyEnv } from "./proxyEnv.js";
 
-export const LOCAL_MESSAGE_REMINDER_PATH = "/__alook/local/message-reminder";
+export { LOCAL_MESSAGE_REMINDER_PATH };
 const MIN_REMINDER_MS = 60_000;
 const MAX_REMINDER_MS = 24 * 60 * 60_000;
 
@@ -33,28 +34,22 @@ export async function armMessageReminderFromEnv(
   env: NodeJS.ProcessEnv = process.env,
   fetchImpl: typeof fetch = fetch,
 ): Promise<LocalMessageReminderResult> {
-  const proxyUrl = env.ALOOK_PROXY_URL;
-  const tokenFile = env.ALOOK_PROXY_TOKEN_FILE;
-  if (!proxyUrl || !tokenFile) {
-    return { armed: false, reason: "local reminder proxy unavailable" };
+  const resolved = tryResolveProxyEnv("ALOOK", env);
+  if (!resolved.ok) {
+    return {
+      armed: false,
+      reason: resolved.reason === "missing_env"
+        ? "local reminder proxy unavailable"
+        : "local reminder voucher unavailable",
+    };
   }
-
-  let voucher: string;
-  try {
-    voucher = readFileSync(tokenFile, "utf8").trim();
-  } catch {
-    return { armed: false, reason: "local reminder voucher unavailable" };
-  }
-  if (!voucher) return { armed: false, reason: "local reminder voucher unavailable" };
+  const { baseUrl, voucher } = resolved.credentials;
 
   let response: Response;
   try {
-    response = await fetchImpl(`${proxyUrl.replace(/\/+$/, "")}${LOCAL_MESSAGE_REMINDER_PATH}`, {
+    response = await fetchImpl(`${baseUrl}${LOCAL_MESSAGE_REMINDER_PATH}`, {
       method: "PUT",
-      headers: {
-        authorization: `Bearer ${voucher}`,
-        "content-type": "application/json",
-      },
+      headers: proxyAuthHeaders(voucher, { "content-type": "application/json" }),
       body: JSON.stringify(input),
       signal: AbortSignal.timeout(2_000),
     });
