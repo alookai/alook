@@ -31,7 +31,6 @@ import {
 import { formatHandle } from "../../../lib/discriminator";
 import { listVisibleChannelIdsForUser } from "./channel";
 import { listDmChannelIdsForUser } from "./dm";
-import { listGroupDmChannelIdsForUser } from "./group-dm";
 import { listParticipatingThreadIds } from "./thread";
 import { getMessagesByIdsInScope, type MessageScope } from "./message";
 import { reachIsParticipantSet, type StoredChannelType } from "../../../utils/community-roles";
@@ -523,12 +522,11 @@ export async function listAccessVisibleChannelIdsForUser(
   db: Database,
   userId: string
 ): Promise<string[]> {
-  const [serverChannelIds, dmChannelIds, groupDmChannelIds] = await Promise.all([
+  const [serverChannelIds, dmAndGroupChannelIds] = await Promise.all([
     listVisibleChannelIdsForUser(db, userId),
-    listDmChannelIdsForUser(db, userId),
-    listGroupDmChannelIdsForUser(db, userId, { includeThreads: true }),
+    listDmChannelIdsForUser(db, userId, { includeGroupDms: true }),
   ]);
-  return [...new Set([...serverChannelIds, ...dmChannelIds, ...groupDmChannelIds])];
+  return [...new Set([...serverChannelIds, ...dmAndGroupChannelIds])];
 }
 
 type AgentChannelsByPolicy = {

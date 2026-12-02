@@ -496,6 +496,52 @@ export async function listReadableDmSummariesByChannelIds(
   });
 }
 
+function partitionHomeChannelsByLevel(
+  channelIds: readonly string[],
+  settings: NotificationSettingLookup,
+) {
+  const allIds: string[] = [];
+  const mentionsIds: string[] = [];
+  for (const channelId of new Set(channelIds)) {
+    const level = settings.byChannelId.get(channelId) ?? "all";
+    if (level === "all") allIds.push(channelId);
+    else if (level === "mentions") mentionsIds.push(channelId);
+  }
+  return { allIds, mentionsIds };
+}
+
+function homeUnreadMessageConditions(
+  db: Database,
+  userId: string,
+  ids: string[],
+  mentionsOnly: boolean,
+) {
+  return [
+    inArray(communityChannel.id, jsonTextSet(db, ids)),
+    eq(communityMessage.channelId, communityChannel.id),
+    ne(communityMessage.authorId, userId),
+    gt(
+      communityMessage.seq,
+      sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`,
+    ),
+    ...(mentionsOnly ? [hasAttentionSql(userId, communityMessage.id)] : []),
+  ];
+}
+
+async function runPartitionedUnreadQuery<T>(
+  channelIds: readonly string[],
+  settings: NotificationSettingLookup,
+  run: (ids: string[], mentionsOnly: boolean) => Promise<T[]>,
+): Promise<T[]> {
+  const { allIds, mentionsIds } = partitionHomeChannelsByLevel(channelIds, settings);
+  if (allIds.length === 0 && mentionsIds.length === 0) return [];
+  const [allRows, mentionRows] = await Promise.all([
+    allIds.length > 0 ? run(allIds, false) : Promise.resolve([]),
+    mentionsIds.length > 0 ? run(mentionsIds, true) : Promise.resolve([]),
+  ]);
+  return [...allRows, ...mentionRows];
+}
+
 export async function listEligibleUnreadDms(
   db: Database,
   userId: string,
@@ -507,16 +553,7 @@ export async function listEligibleUnreadDms(
   ]);
   if (dmChannelIds.length === 0) return [];
 
-  const allDmIds: string[] = [];
-  const mentionsDmIds: string[] = [];
-  for (const dmId of new Set(dmChannelIds)) {
-    const level = settings.byChannelId.get(dmId) ?? "all";
-    if (level === "all") allDmIds.push(dmId);
-    else if (level === "mentions") mentionsDmIds.push(dmId);
-  }
-  if (allDmIds.length === 0 && mentionsDmIds.length === 0) return [];
-
-  const runDmQuery = (ids: string[], mentionsOnly: boolean) =>
+  const rows = await runPartitionedUnreadQuery(dmChannelIds, settings, (ids, mentionsOnly) =>
     db
       .select({
         channelId: communityChannel.id,
@@ -547,26 +584,9 @@ export async function listEligibleUnreadDms(
         )
       )
       .crossJoin(communityMessage)
-      .where(
-        and(
-          inArray(communityChannel.id, jsonTextSet(db, ids)),
-          isNull(user.deletedAt),
-          eq(communityMessage.channelId, communityChannel.id),
-          ne(communityMessage.authorId, userId),
-          gt(
-            communityMessage.seq,
-            sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`
-          ),
-          ...(mentionsOnly ? [hasAttentionSql(userId, communityMessage.id)] : []),
-        )
-      )
-      .groupBy(communityChannel.id, user.id);
-
-  const [allRows, mentionRows] = await Promise.all([
-    allDmIds.length > 0 ? runDmQuery(allDmIds, false) : Promise.resolve([]),
-    mentionsDmIds.length > 0 ? runDmQuery(mentionsDmIds, true) : Promise.resolve([]),
-  ]);
-  const rows = [...allRows, ...mentionRows];
+      .where(and(isNull(user.deletedAt), ...homeUnreadMessageConditions(db, userId, ids, mentionsOnly)))
+      .groupBy(communityChannel.id, user.id)
+  );
 
   const seen = new Set<string>();
   return rows.filter((row) => {
@@ -596,16 +616,7 @@ export async function listEligibleUnreadGroupDms(
   ]);
   if (groupIds.length === 0) return [];
 
-  const allGroupIds: string[] = [];
-  const mentionsGroupIds: string[] = [];
-  for (const groupId of new Set(groupIds)) {
-    const level = settings.byChannelId.get(groupId) ?? "all";
-    if (level === "all") allGroupIds.push(groupId);
-    else if (level === "mentions") mentionsGroupIds.push(groupId);
-  }
-  if (allGroupIds.length === 0 && mentionsGroupIds.length === 0) return [];
-
-  const runGroupQuery = (ids: string[], mentionsOnly: boolean) =>
+  return runPartitionedUnreadQuery(groupIds, settings, (ids, mentionsOnly) =>
     db
       .select({
         channelId: communityChannel.id,
@@ -622,25 +633,9 @@ export async function listEligibleUnreadGroupDms(
         ),
       )
       .crossJoin(communityMessage)
-      .where(
-        and(
-          inArray(communityChannel.id, jsonTextSet(db, ids)),
-          eq(communityMessage.channelId, communityChannel.id),
-          ne(communityMessage.authorId, userId),
-          gt(
-            communityMessage.seq,
-            sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`,
-          ),
-          ...(mentionsOnly ? [hasAttentionSql(userId, communityMessage.id)] : []),
-        ),
-      )
-      .groupBy(communityChannel.id);
-
-  const [allRows, mentionRows] = await Promise.all([
-    allGroupIds.length > 0 ? runGroupQuery(allGroupIds, false) : Promise.resolve([]),
-    mentionsGroupIds.length > 0 ? runGroupQuery(mentionsGroupIds, true) : Promise.resolve([]),
-  ]);
-  return [...allRows, ...mentionRows];
+      .where(and(...homeUnreadMessageConditions(db, userId, ids, mentionsOnly)))
+      .groupBy(communityChannel.id)
+  );
 }
 
 export interface PendingQuestionRow {

@@ -133,12 +133,47 @@ export async function createOrGetDM(
 // in this one batched query rather than running isBlocked once per DM.
 export async function listDmChannelIdsForUser(
   db: Database,
-  userId: string
+  userId: string,
+  opts?: { includeGroupDms?: boolean },
 ): Promise<string[]> {
   const peer = alias(communityChannelMember, "readable_dm_peer");
   const friendship = alias(communityFriendship, "readable_dm_block");
+  const buildDmPredicate = () => and(
+    eq(communityChannel.type, "dm"),
+    notExists(
+      db
+        .select({ requesterId: friendship.requesterId })
+        .from(peer)
+        .innerJoin(
+          friendship,
+          and(
+            eq(friendship.status, "blocked"),
+            or(
+              and(
+                eq(friendship.requesterId, userId),
+                eq(friendship.addresseeId, peer.userId)
+              ),
+              and(
+                eq(friendship.requesterId, peer.userId),
+                eq(friendship.addresseeId, userId)
+              )
+            )
+          )
+        )
+        .where(
+          and(
+            eq(peer.channelId, communityChannelMember.channelId),
+            eq(peer.relation, "access"),
+            ne(peer.userId, userId)
+          )
+        )
+    )
+  );
   const rows = await db
-    .select({ channelId: communityChannelMember.channelId })
+    .select({
+      channelId: communityChannelMember.channelId,
+      type: communityChannel.type,
+    })
     .from(communityChannelMember)
     .innerJoin(
       communityChannel,
@@ -148,38 +183,27 @@ export async function listDmChannelIdsForUser(
       and(
         eq(communityChannelMember.userId, userId),
         eq(communityChannelMember.relation, "access"),
-        eq(communityChannel.type, "dm"),
-        notExists(
-          db
-            .select({ requesterId: friendship.requesterId })
-            .from(peer)
-            .innerJoin(
-              friendship,
-              and(
-                eq(friendship.status, "blocked"),
-                or(
-                  and(
-                    eq(friendship.requesterId, userId),
-                    eq(friendship.addresseeId, peer.userId)
-                  ),
-                  and(
-                    eq(friendship.requesterId, peer.userId),
-                    eq(friendship.addresseeId, userId)
-                  )
-                )
-              )
-            )
-            .where(
-              and(
-                eq(peer.channelId, communityChannelMember.channelId),
-                eq(peer.relation, "access"),
-                ne(peer.userId, userId)
-              )
-            )
-        )
+        opts?.includeGroupDms
+          ? or(eq(communityChannel.type, "group_dm"), buildDmPredicate())
+          : buildDmPredicate(),
       )
     );
-  return rows.map((r) => r.channelId);
+  const ids = rows.map((r) => r.channelId);
+  if (!opts?.includeGroupDms) return ids;
+
+  const groupIds = rows.filter((r) => r.type === "group_dm").map((r) => r.channelId);
+  if (groupIds.length === 0) return ids;
+
+  const threadRows = await db
+    .select({ id: communityChannel.id })
+    .from(communityChannel)
+    .where(
+      and(
+        inArray(communityChannel.parentChannelId, jsonTextSet(db, groupIds)),
+        eq(communityChannel.type, "thread"),
+      ),
+    );
+  return [...new Set([...ids, ...threadRows.map((r) => r.id)])];
 }
 
 export async function listDmPeerUserIds(

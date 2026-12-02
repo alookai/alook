@@ -355,7 +355,7 @@ export async function createCommunityMessage(params: {
         needsPrivacyScope
           ? isGroupScoped
             ? withD1Retry(
-                () => queries.communityGroupDm.listGroupDmAccessMemberIds(db, groupAnchorId),
+                () => queries.communityChannel.getPrivateChannelAudienceUserIds(db, groupAnchorId),
                 { route: "message-handler:group-dm-audience" },
               ).then((ids) => new Set(ids))
             : withD1Retry(

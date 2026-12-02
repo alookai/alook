@@ -118,7 +118,7 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
         authorId: userId,
         content: addedNames ? `Added ${addedNames} to the group` : "Added members to the group",
       })
-      const recipients = await queries.communityGroupDm.listGroupDmAccessMemberIds(db, channelId)
+      const recipients = await queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
       const allRecipients = [...new Set([...recipients, ...addRes.addedUserIds])]
       await Promise.all(
         addRes.addedUserIds.map((addedId) =>

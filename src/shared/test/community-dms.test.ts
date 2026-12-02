@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { CommunityDmsReadSchema, parseCommunityDmsRead } from "../src/community-dms"
+import { CommunityDmReadItemSchema, CommunityGroupDmReadItemSchema, parseCommunityDmsRead } from "../src/community-dms"
 import { CommunityChannelResourceSchema, CommunityResourceProfileSchema } from "../src/community-resources"
 import { communityResourceChannelFixture } from "./community-ws-events.fixtures"
 
@@ -12,9 +12,11 @@ const item = (id = "dm", peerId = "peer") => ({
 
 describe("named complete current DM read", () => {
   it("uses the unique complete resource schemas and keeps the DTO independent from UI identity", () => {
-    const shape = CommunityDmsReadSchema.shape.conversations.element.shape
+    const shape = CommunityDmReadItemSchema.shape
     expect(shape.channel).toBe(CommunityChannelResourceSchema)
     expect(shape.profile).toBe(CommunityResourceProfileSchema)
+    expect(CommunityGroupDmReadItemSchema.shape.channel).toBe(CommunityChannelResourceSchema)
+    expect(CommunityGroupDmReadItemSchema.shape.memberPreviews.element).toBe(CommunityResourceProfileSchema)
     const value = { conversations: [item()] }
     expect(parseCommunityDmsRead(value, "viewer")).toEqual(value)
     expect(Object.keys(value.conversations[0]!)).not.toContain("name")

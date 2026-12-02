@@ -64,21 +64,12 @@ export function channelReadableSql(
           and ${communityChannelMember.userId} = ${userId}
           and ${communityChannelMember.relation} = 'access'
       )
-      when ${channel.serverId} is null and ${channel.parentChannelId} is not null then exists(
-        select 1 from community_channel as readable_anchor
-        where readable_anchor.id = ${channel.parentChannelId}
-          and readable_anchor.type = 'group_dm'
-          and exists(
-            select 1 from ${communityChannelMember}
-            where ${communityChannelMember.channelId} = readable_anchor.id
-              and ${communityChannelMember.userId} = ${userId}
-              and ${communityChannelMember.relation} = 'access'
-          )
-      )
-      else exists(
-        select 1 from ${communityServerMember}
-        where ${communityServerMember.serverId} = ${channel.serverId}
-          and ${communityServerMember.userId} = ${userId}
+      else (
+        ${channel.serverId} is null or exists(
+          select 1 from ${communityServerMember}
+          where ${communityServerMember.serverId} = ${channel.serverId}
+            and ${communityServerMember.userId} = ${userId}
+        )
       ) and exists(
         select 1
         from community_channel as readable_anchor
@@ -86,7 +77,7 @@ export function channelReadableSql(
           on readable_category.id = readable_anchor.category_id
         where readable_anchor.id = coalesce(${channel.parentChannelId}, ${channel.id})
           and (
-            coalesce(readable_category.private, 0) = 0
+            (readable_anchor.server_id is not null and coalesce(readable_category.private, 0) = 0)
             or readable_anchor.creator_id = ${userId}
             or exists(
               select 1 from ${communityChannelMember}
@@ -813,12 +804,14 @@ export function buildCreatorHandoffStatement(
     WHERE CAST(removed_user.value AS TEXT) = ${userIdSql}
   )`;
 
-  const scopeMemberSuccessor = (relation: "access" | "notify") => sql<string>`(
+  const scopeMemberSuccessor = (relation: "access" | "notify", requireServerMember = true) => sql<string>`(
     SELECT handoff_member.user_id
     FROM ${communityChannelMember} AS handoff_member
-    INNER JOIN ${communityServerMember} AS handoff_server_member
+    ${requireServerMember
+      ? sql`INNER JOIN ${communityServerMember} AS handoff_server_member
       ON handoff_server_member.server_id = ${communityChannel.serverId}
-      AND handoff_server_member.user_id = handoff_member.user_id
+      AND handoff_server_member.user_id = handoff_member.user_id`
+      : sql``}
     CROSS JOIN ${user} AS handoff_user
     WHERE handoff_member.channel_id = ${communityChannel.id}
       AND handoff_member.relation = ${relation}
@@ -861,14 +854,19 @@ export function buildCreatorHandoffStatement(
       creatorId: sql`COALESCE(
         CASE
           WHEN ${communityChannel.parentChannelId} IS NOT NULL
-            THEN ${scopeMemberSuccessor("notify")}
+            THEN CASE
+              WHEN ${communityChannel.serverId} IS NULL THEN ${scopeMemberSuccessor("notify", false)}
+              ELSE ${scopeMemberSuccessor("notify", true)}
+            END
+          WHEN ${communityChannel.type} = 'group_dm'
+            THEN ${scopeMemberSuccessor("access", false)}
           WHEN EXISTS (
             SELECT 1
             FROM ${communityCategory} AS handoff_category
             WHERE handoff_category.id = ${communityChannel.categoryId}
               AND handoff_category.private = 1
           )
-            THEN ${scopeMemberSuccessor("access")}
+            THEN ${scopeMemberSuccessor("access", true)}
           ELSE ${serverMemberSuccessor}
         END,
         ${managerFallback}
@@ -914,30 +912,32 @@ export async function deleteChannelMemberAndChildParticipants(
           FROM ${communityChannelMember} AS surviving_member
           INNER JOIN ${communityChannel} AS target_channel
             ON target_channel.id = surviving_member.channel_id
-          INNER JOIN ${communityServerMember} AS surviving_server_member
+          CROSS JOIN ${user} AS surviving_user
+          LEFT JOIN ${communityServerMember} AS surviving_server_member
             ON surviving_server_member.server_id = target_channel.server_id
             AND surviving_server_member.user_id = surviving_member.user_id
-          INNER JOIN ${user} AS surviving_user
-            ON surviving_user.id = surviving_member.user_id
-            AND surviving_user.isBot = 0
-            AND surviving_user.deletedAt IS NULL
           WHERE surviving_member.channel_id = ${channelId}
             AND surviving_member.relation = 'access'
             AND surviving_member.user_id != ${userId}
+            AND surviving_user.id = surviving_member.user_id
+            AND surviving_user.isBot = 0
+            AND surviving_user.deletedAt IS NULL
+            AND (target_channel.server_id IS NULL OR surviving_server_member.user_id IS NOT NULL)
         )
         OR EXISTS (
           SELECT 1
           FROM ${communityChannel} AS target_channel
-          INNER JOIN ${communityServerMember} AS surviving_server_member
+          CROSS JOIN ${user} AS surviving_user
+          LEFT JOIN ${communityServerMember} AS surviving_server_member
             ON surviving_server_member.server_id = target_channel.server_id
             AND surviving_server_member.user_id = target_channel.creator_id
-          INNER JOIN ${user} AS surviving_user
-            ON surviving_user.id = target_channel.creator_id
-            AND surviving_user.isBot = 0
-            AND surviving_user.deletedAt IS NULL
           WHERE target_channel.id = ${channelId}
             AND target_channel.creator_id IS NOT NULL
             AND target_channel.creator_id != ${userId}
+            AND surviving_user.id = target_channel.creator_id
+            AND surviving_user.isBot = 0
+            AND surviving_user.deletedAt IS NULL
+            AND (target_channel.server_id IS NULL OR surviving_server_member.user_id IS NOT NULL)
         )
       )`
     : undefined;

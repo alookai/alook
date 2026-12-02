@@ -15,6 +15,7 @@ import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
 import { isUniqueConstraintError } from "../../../utils/db-errors";
 import type { Database } from "../../index";
 import { jsonTextSet } from "../_json-set";
+import { listChannelMemberUserIds } from "./channel";
 
 export function generateGroupDmId(): string {
   const bytes = new Uint8Array(GROUP_DM_ID_LENGTH);
@@ -94,15 +95,6 @@ export async function createGroupDM(
   throw new Error("failed to allocate unique group_dm id after retries");
 }
 
-export async function getGroupDM(db: Database, channelId: string) {
-  const rows = await db
-    .select()
-    .from(communityChannel)
-    .where(and(eq(communityChannel.id, channelId), eq(communityChannel.type, "group_dm")))
-    .limit(1);
-  return rows[0] ?? null;
-}
-
 export async function addGroupDmMembers(
   db: Database,
   data: {
@@ -118,7 +110,7 @@ export async function addGroupDmMembers(
 }> {
   const uniqueIds = [...new Set(data.userIds.filter(Boolean))];
   if (uniqueIds.length === 0) {
-    const current = await listGroupDmAccessMemberIds(db, data.channelId);
+    const current = await listChannelMemberUserIds(db, data.channelId);
     return { addedUserIds: [], alreadyMemberIds: [], fullUserIds: [], memberCount: current.length };
   }
 
@@ -168,7 +160,7 @@ export async function addGroupDmMembers(
     }
   }
 
-  const currentMembers = await listGroupDmAccessMemberIds(db, data.channelId);
+  const currentMembers = await listChannelMemberUserIds(db, data.channelId);
   const currentSet = new Set(currentMembers);
   const addedUserIds: string[] = [];
   const alreadyMemberIds: string[] = [];
@@ -186,22 +178,6 @@ export async function addGroupDmMembers(
     fullUserIds,
     memberCount: currentMembers.length,
   };
-}
-
-export async function listGroupDmAccessMemberIds(
-  db: Database,
-  channelId: string,
-): Promise<string[]> {
-  const rows = await db
-    .select({ userId: communityChannelMember.userId })
-    .from(communityChannelMember)
-    .where(
-      and(
-        eq(communityChannelMember.channelId, channelId),
-        eq(communityChannelMember.relation, "access"),
-      ),
-    );
-  return rows.map((r) => r.userId);
 }
 
 export async function listGroupDmMembersWithMeta(
@@ -261,9 +237,8 @@ export async function findGroupDmMembersByHandles(
 export async function listGroupDmChannelIdsForUser(
   db: Database,
   userId: string,
-  opts?: { includeThreads?: boolean },
 ): Promise<string[]> {
-  const topRows = await db
+  const rows = await db
     .select({ channelId: communityChannelMember.channelId })
     .from(communityChannelMember)
     .crossJoin(communityChannel)
@@ -275,19 +250,7 @@ export async function listGroupDmChannelIdsForUser(
         eq(communityChannel.type, "group_dm"),
       ),
     );
-  const topIds = topRows.map((r) => r.channelId);
-  if (!opts?.includeThreads || topIds.length === 0) return topIds;
-
-  const threadRows = await db
-    .select({ id: communityChannel.id })
-    .from(communityChannel)
-    .where(
-      and(
-        inArray(communityChannel.parentChannelId, jsonTextSet(db, topIds)),
-        eq(communityChannel.type, "thread"),
-      ),
-    );
-  return [...topIds, ...threadRows.map((r) => r.id)];
+  return rows.map((r) => r.channelId);
 }
 
 export async function listGroupDMs(db: Database, userId: string) {
@@ -369,117 +332,4 @@ export async function listGroupDMs(db: Database, userId: string) {
       const bTime = b.lastMessageAt ?? b.createdAt;
       return bTime.localeCompare(aTime) || compareAsciiSqliteBinary(a.id, b.id);
     });
-}
-
-export async function leaveOrRemoveGroupDmMember(
-  db: Database,
-  data: {
-    channelId: string;
-    targetUserId: string;
-    requireSurvivingHuman: boolean;
-  },
-): Promise<
-  | { status: "removed"; newCreatorId: string | null }
-  | { status: "last-human" }
-  | { status: "not-found" }
-> {
-  const { channelId, targetUserId, requireSurvivingHuman } = data;
-  const survivingHumanGuard = requireSurvivingHuman
-    ? sql<boolean>`EXISTS (
-        SELECT 1
-        FROM ${communityChannelMember} AS surviving_member
-        CROSS JOIN ${user} AS surviving_user
-        WHERE surviving_member.channel_id = ${channelId}
-          AND surviving_member.relation = 'access'
-          AND surviving_member.user_id != ${targetUserId}
-          AND surviving_user.id = surviving_member.user_id
-          AND surviving_user.isBot = 0
-          AND surviving_user.deletedAt IS NULL
-      )`
-    : undefined;
-
-  const successorSql = sql<string>`(
-    SELECT handoff_member.user_id
-    FROM ${communityChannelMember} AS handoff_member
-    CROSS JOIN ${user} AS handoff_user
-    WHERE handoff_member.channel_id = ${communityChannel.id}
-      AND handoff_member.relation = 'access'
-      AND handoff_member.user_id != ${targetUserId}
-      AND handoff_user.id = handoff_member.user_id
-      AND handoff_user.isBot = 0
-      AND handoff_user.deletedAt IS NULL
-    ORDER BY handoff_member.added_at ASC, handoff_member.id ASC
-    LIMIT 1
-  )`;
-
-  const handoffCreator = db
-    .update(communityChannel)
-    .set({ creatorId: successorSql })
-    .where(
-      and(
-        eq(communityChannel.id, channelId),
-        eq(communityChannel.type, "group_dm"),
-        eq(communityChannel.creatorId, targetUserId),
-        ...(survivingHumanGuard ? [survivingHumanGuard] : []),
-      ),
-    )
-    .returning({ creatorId: communityChannel.creatorId });
-
-  const removeAccess = db
-    .delete(communityChannelMember)
-    .where(
-      and(
-        eq(communityChannelMember.channelId, channelId),
-        eq(communityChannelMember.userId, targetUserId),
-        eq(communityChannelMember.relation, "access"),
-        ...(survivingHumanGuard ? [survivingHumanGuard] : []),
-      ),
-    )
-    .returning({ id: communityChannelMember.id });
-
-  const childIds = db
-    .select({ id: communityChannel.id })
-    .from(communityChannel)
-    .where(eq(communityChannel.parentChannelId, channelId));
-
-  const removeChildParticipants = db
-    .delete(communityChannelMember)
-    .where(
-      and(
-        inArray(communityChannelMember.channelId, childIds),
-        eq(communityChannelMember.userId, targetUserId),
-        eq(communityChannelMember.relation, "notify"),
-        ...(survivingHumanGuard ? [survivingHumanGuard] : []),
-      ),
-    );
-
-  const [handoffRows, removedRows] = (await db.batch([
-    handoffCreator,
-    removeAccess,
-    removeChildParticipants,
-  ] as any)) as [Array<{ creatorId: string | null }>, Array<{ id: string }>, unknown];
-
-  if (removedRows.length > 0) {
-    return {
-      status: "removed",
-      newCreatorId: handoffRows[0]?.creatorId ?? null,
-    };
-  }
-
-  if (requireSurvivingHuman) {
-    const stillMember = await db
-      .select({ id: communityChannelMember.id })
-      .from(communityChannelMember)
-      .where(
-        and(
-          eq(communityChannelMember.channelId, channelId),
-          eq(communityChannelMember.userId, targetUserId),
-          eq(communityChannelMember.relation, "access"),
-        ),
-      )
-      .limit(1);
-    if (stillMember.length > 0) return { status: "last-human" };
-  }
-
-  return { status: "not-found" };
 }

@@ -11,18 +11,18 @@ import {
   createGroupDM,
   findGroupDmMembersByHandles,
   generateGroupDmId,
-  getGroupDM,
-  leaveOrRemoveGroupDmMember,
-  listGroupDmAccessMemberIds,
   listGroupDmChannelIdsForUser,
   listGroupDmMembersWithMeta,
   listGroupDMs,
 } from "../../src/db/queries/community/group-dm";
 import {
   createChannel,
+  deleteChannelMemberAndChildParticipants,
   filterChannelVisibleUserIds,
+  getChannel,
   getChannelForMember,
   isChannelPrivate,
+  listChannelMemberUserIds,
   resolveChannelAccessContext,
 } from "../../src/db/queries/community/channel";
 import { createMessage } from "../../src/db/queries/community/message";
@@ -127,7 +127,7 @@ describe("group_dm D1 queries & ref syntax", () => {
       idGenerator: () => (attempt++ === 0 ? "grp00001" : "grp00002"),
     });
     expect(second.id).toBe("grp00002");
-    expect(await getGroupDM(db, "grp00002")).not.toBeNull();
+    expect(await getChannel(db, "grp00002")).not.toBeNull();
 
     const internalUsers = await getUsersByIdsInternal(db, ["u_owner", "u_bot"]);
     expect(internalUsers.find((u) => u.id === "u_bot")?.isBot).toBe(true);
@@ -167,7 +167,7 @@ describe("group_dm D1 queries & ref syntax", () => {
     expect(batch2.addedUserIds).toEqual(extraIds.slice(28, 30));
     expect(batch2.fullUserIds).toEqual(extraIds.slice(30, 32));
     expect(batch2.memberCount).toBe(MAX_GROUP_DM_MEMBERS);
-    expect(await listGroupDmAccessMemberIds(db, "grp00001")).toHaveLength(MAX_GROUP_DM_MEMBERS);
+    expect(await listChannelMemberUserIds(db, "grp00001")).toHaveLength(MAX_GROUP_DM_MEMBERS);
   });
 
   it("handles creator handoff to earliest active human (skipping bots/deleted), blocks last human leave, and supports hard delete", async () => {
@@ -189,38 +189,30 @@ describe("group_dm D1 queries & ref syntax", () => {
     expect(membersMeta.map((m) => m.userId)).not.toContain("u_deleted");
 
     // Creator leaves -> hands off to u_bob (earliest active human, skipping u_bot & u_deleted)
-    const ownerLeave = await leaveOrRemoveGroupDmMember(db, {
-      channelId: group.id,
-      targetUserId: "u_owner",
+    const ownerLeave = await deleteChannelMemberAndChildParticipants(db, group.id, "u_owner", {
       requireSurvivingHuman: true,
     });
-    expect(ownerLeave).toEqual({ status: "removed", newCreatorId: "u_bob" });
-    expect((await getGroupDM(db, group.id))?.creatorId).toBe("u_bob");
+    expect(ownerLeave.status).toBe("removed");
+    expect((await getChannel(db, group.id))?.creatorId).toBe("u_bob");
 
     // Carol leaves cleanly
-    const carolLeave = await leaveOrRemoveGroupDmMember(db, {
-      channelId: group.id,
-      targetUserId: "u_carol",
+    const carolLeave = await deleteChannelMemberAndChildParticipants(db, group.id, "u_carol", {
       requireSurvivingHuman: true,
     });
-    expect(carolLeave).toEqual({ status: "removed", newCreatorId: null });
+    expect(carolLeave.status).toBe("removed");
 
     // Bob is now the last active human (even though u_bot + u_deleted remain) -> blocked
-    const bobBlocked = await leaveOrRemoveGroupDmMember(db, {
-      channelId: group.id,
-      targetUserId: "u_bob",
+    const bobBlocked = await deleteChannelMemberAndChildParticipants(db, group.id, "u_bob", {
       requireSurvivingHuman: true,
     });
     expect(bobBlocked).toEqual({ status: "last-human" });
-    expect((await getGroupDM(db, group.id))?.creatorId).toBe("u_bob");
+    expect((await getChannel(db, group.id))?.creatorId).toBe("u_bob");
 
     // Bot can leave itself without requiring surviving human
-    const botLeave = await leaveOrRemoveGroupDmMember(db, {
-      channelId: group.id,
-      targetUserId: "u_bot",
+    const botLeave = await deleteChannelMemberAndChildParticipants(db, group.id, "u_bot", {
       requireSurvivingHuman: false,
     });
-    expect(botLeave).toEqual({ status: "removed", newCreatorId: null });
+    expect(botLeave.status).toBe("removed");
 
     // Hard delete dissolves group + child thread + bumps read state revision
     const msg = await createMessage(db, {
@@ -241,7 +233,7 @@ describe("group_dm D1 queries & ref syntax", () => {
 
     const deleted = await deleteChannelWithMedia(db, { channelId: group.id, serverId: null });
     expect(deleted.deleted).toBe(true);
-    expect(await getGroupDM(db, group.id)).toBeNull();
+    expect(await getChannel(db, group.id)).toBeNull();
   });
 
   it("integrates group_dm and group_dm threads with channel readability, recipients, unread counts, and agent-inbox refs", async () => {
@@ -310,8 +302,8 @@ describe("group_dm D1 queries & ref syntax", () => {
     expect(unreadMentions).toHaveLength(0);
 
     // Agent inbox sees group + child thread and emits /.group/<id> & /.group/<id>/#<seq>
-    const botChannels = await listGroupDmChannelIdsForUser(db, "u_bot", { includeThreads: true });
-    expect(botChannels.sort()).toEqual([group.id, thread.id].sort());
+    const botGroupIds = await listGroupDmChannelIdsForUser(db, "u_bot");
+    expect(botGroupIds).toEqual([group.id]);
     const allVisible = await listAccessVisibleChannelIdsForUser(db, "u_bot");
     expect(allVisible).toContain(group.id);
     expect(allVisible).toContain(thread.id);

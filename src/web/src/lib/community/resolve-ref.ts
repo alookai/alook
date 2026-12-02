@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { queries, parseRef, DM_SERVER, GROUP_SERVER, GROUP_DM_ID_RE, parseNameAndTag, withD1Retry } from "@alook/shared"
+import { queries, parseRef, DM_SERVER, GROUP_SERVER, GROUP_DM_ID_RE, isGroupDm, parseNameAndTag, withD1Retry } from "@alook/shared"
 import type { Database } from "@alook/shared"
 import { guardDmOpen } from "./dm-guard"
 import { createThreadForUser } from "./create-channels"
@@ -91,10 +91,10 @@ export async function resolveTargetForMember(
       return { error: 400, message: "invalid group ref, expected /.group/<8-char-id>" }
     }
     const group = await withD1Retry(
-      () => queries.communityGroupDm.getGroupDM(db, parsed.channel),
+      () => queries.communityChannel.getChannel(db, parsed.channel),
       { route: "community/resolve-ref:group-dm" },
     )
-    if (!group) return { error: 404, message: "group not found" }
+    if (!group || !isGroupDm(group.type)) return { error: 404, message: "group not found" }
     const isMember = await withD1Retry(
       () => queries.communityChannel.isChannelMember(db, group.id, userId, "access"),
       { route: "community/resolve-ref:group-member" },
