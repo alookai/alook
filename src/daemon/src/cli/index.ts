@@ -28,7 +28,7 @@ import { registerPiiCommands } from "./pii.js";
 import { realpathSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import type { ServerApi, Cursor, Message, AckFailure } from "../server/contract.js";
+import type { ServerApi, Cursor, AckFailure } from "../server/contract.js";
 import { DM_SERVER, parseRef } from "../server/contract.js";
 import {
   markSendClearReminder,
@@ -39,16 +39,14 @@ import type { DaemonInfo } from "./daemonStart.js";
 import { armMessageReminderFromEnv, parseRemindAfter } from "./messageReminderClient.js";
 import { parseInviteToken } from "@alook/shared/lib/invite-link";
 import { MAX_PROFILE_ABOUT_LENGTH } from "@alook/shared/constants/community";
-import { nowLocalISO, toLocalISO } from "../util/localTime.js";
+import { nowLocalISO } from "../util/localTime.js";
+import { formatAgentMessages } from "../util/agentMessage.js";
 import { MESSAGE_SEND_STDIN_POLICY } from "../drivers/systemPrompt.js";
 
-/**
- * Rewrite every message's UTC `.time` (server-stamped) into local-tz ISO with
- * offset, so the agent sees timestamps in its own timezone throughout the CLI
- * envelope. Server truth stays untouched — we only reformat at the boundary.
- */
-function messagesInLocalTime<T extends Message>(messages: T[]): T[] {
-  return messages.map((m) => ({ ...m, time: toLocalISO(m.time) }));
+function channelRefFromParsed(parsed: ReturnType<typeof parseRef>): string {
+  return parsed.threadRootSeq !== undefined
+    ? `/${parsed.server}/${parsed.channel}/#${parsed.threadRootSeq}`
+    : `/${parsed.server}/${parsed.channel}`;
 }
 
 /** The mandatory output envelope. Null/undefined fields are stripped on print. */
@@ -267,13 +265,29 @@ async function sendWithRetry(
   return withTransientMutationRetry(() => api.send(req));
 }
 
-function parseReplySeqOption(command: string, replyFlag: unknown): number | undefined {
+function parseReplySeqOption(command: string, replyFlag: unknown, targetChannel?: string): number | undefined {
   if (replyFlag === undefined || replyFlag === "") return undefined;
   const raw = String(replyFlag).trim();
+  if (raw.startsWith("/")) {
+    let parsed: ReturnType<typeof parseRef>;
+    try {
+      parsed = parseRef(raw);
+    } catch {
+      throw new CliError(`${command}: --reply must be a message seq like "#37" or a msg_ref in --target`);
+    }
+    if (parsed.seq === undefined || !Number.isInteger(parsed.seq) || parsed.seq < 1) {
+      throw new CliError(`${command}: --reply must be a message seq like "#37" or a msg_ref in --target`);
+    }
+    const replyChannel = channelRefFromParsed(parsed);
+    if (targetChannel !== undefined && replyChannel !== targetChannel) {
+      throw new CliError(`${command}: --reply ref "${raw}" belongs to ${replyChannel}, not --target ${targetChannel}`);
+    }
+    return parsed.seq;
+  }
   const stripped = raw.startsWith("#") ? raw.slice(1) : raw;
   const n = Number(stripped);
   if (!/^\d+$/.test(stripped) || !Number.isInteger(n) || n < 1) {
-    throw new CliError(`${command}: --reply must be a message seq like "#37"`);
+    throw new CliError(`${command}: --reply must be a message seq like "#37" or a msg_ref in --target`);
   }
   return n;
 }
@@ -402,9 +416,16 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
     throw new CliError("message send: --remind-after <0|Nm|Nh> is required");
   }
   const remindAfterMs = parseRemindAfter(remindAfterFlag);
-  parseRef(channel);
+  const parsedTarget = parseRef(channel);
+  if (parsedTarget.seq !== undefined) {
+    const targetChannel = channelRefFromParsed(parsedTarget);
+    throw new CliError(
+      `message send: --target must be a channel, thread, or DM ref without trailing #${parsedTarget.seq}`,
+      `strip the trailing #${parsedTarget.seq} from msg_ref: use --target "${targetChannel}" (and --reply "#${parsedTarget.seq}" to quote it)`,
+    );
+  }
 
-  const replyToSeq = parseReplySeqOption("message send", opts.reply);
+  const replyToSeq = parseReplySeqOption("message send", opts.reply, channel);
 
   if (opts.ask === true) {
     if (opts.page) throw new CliError("message send: cannot combine --ask with --page");
@@ -541,17 +562,13 @@ function parseMessageTarget(command: string, target: string): { channel: string;
     throw err;
   }
 
-  const channel =
-    parsed.threadRootSeq !== undefined
-      ? `/${parsed.server}/${parsed.channel}/#${parsed.threadRootSeq}`
-      : `/${parsed.server}/${parsed.channel}`;
-  return { channel, seq: parsed.seq };
+  return { channel: channelRefFromParsed(parsed), seq: parsed.seq };
 }
 
 async function cmdMessageMarkList(opts: Record<string, unknown>): Promise<unknown> {
   const api = getApi();
   const { marked } = await api.listMarks({ agentId: agentId(opts) });
-  return { marked: messagesInLocalTime(marked) };
+  return { marked: formatAgentMessages(marked) };
 }
 
 async function cmdAttachmentUpload(opts: Record<string, unknown>): Promise<unknown> {
@@ -730,7 +747,7 @@ async function cmdInboxPull(opts: Record<string, unknown>): Promise<unknown> {
   }
 
   return {
-    messages: messagesInLocalTime(messages),
+    messages: formatAgentMessages(messages),
     hasMore,
     acked,
     pulledAt,
@@ -836,7 +853,14 @@ async function cmdChannelHistory(opts: Record<string, unknown>): Promise<unknown
   const agent = agentId(opts);
   const channel = opts.channel as string;
   if (!channel) throw new CliError("channel history: --channel <ref> is required");
-  parseRef(channel);
+  const parsedChannel = parseRef(channel);
+  if (parsedChannel.seq !== undefined) {
+    const targetChannel = channelRefFromParsed(parsedChannel);
+    throw new CliError(
+      `channel history: --channel must be a channel, thread, or DM ref without trailing #${parsedChannel.seq}`,
+      `strip the trailing #${parsedChannel.seq} from msg_ref: use --channel "${targetChannel}" (with --around ${parsedChannel.seq} to inspect around that message)`,
+    );
+  }
   const toSeq = (v: unknown): number | undefined => (v === undefined ? undefined : Number(v));
   const { items, hasMore, latestSeq } = await api.read({
     agentId: agent,
@@ -846,7 +870,7 @@ async function cmdChannelHistory(opts: Record<string, unknown>): Promise<unknown
     around: toSeq(opts.around),
     limit: toSeq(opts.limit),
   });
-  return { items: messagesInLocalTime(items), hasMore, ...(latestSeq !== undefined ? { latestSeq } : {}) };
+  return { items: formatAgentMessages(items), hasMore, ...(latestSeq !== undefined ? { latestSeq } : {}) };
 }
 
 async function cmdFriendRequest(opts: Record<string, unknown>): Promise<unknown> {
@@ -932,7 +956,7 @@ function buildProgram(stdin: CliInputStream): Command {
       [] as string[],
     )
     .option("--force", "bypass duplicate detection only; channel alignment and other send checks still apply")
-    .option("--reply <seq>", 'reply to a message by its seq in --target (e.g. "#37" or 37)')
+    .option("--reply <seq|msg_ref>", 'reply to a message in --target by msg_ref or seq (e.g. "/demo#1234/general#37" or "#37")')
     .option(
       "--remind-after <0|Nm|Nh>",
       "required idle follow-up: 0 disables; 1m..24h arms/resets one same-scope timer; a newer message cancels it and daemon restarts preserve it",

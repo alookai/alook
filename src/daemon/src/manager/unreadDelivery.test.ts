@@ -24,16 +24,20 @@ describe("unreadDelivery", () => {
     })).toEqual({ kind: "empty" });
   });
 
-  it("formats a normal unread batch inline without instructing proactive inbox pull and carries channelId cursors", () => {
-    const m1 = msg(10, "first");
-    const m2 = msg(11, "second");
+  it("formats a normal unread batch inline with msg_ref and carries channelId cursors", () => {
+    const m1: Message = {
+      ...msg(10, "first"),
+      content: { text: "first", replyTo: { seq: "#9", sender: "@Maia#6751" } },
+    };
+    const m2 = msg(11, "second", "/Alook#5620/gus-issues/#332");
     const m3 = msg(2, "dm hi", "/.dm/gus#1813");
     const result = formatInlinedUnreadWakePrompt({
       messages: [m1, m2, m3],
       hasMore: false,
       markedCount: 0,
       ackCursors: [
-        { channel: "/Alook#5620/gus-infra", channelId: "ch_infra", seq: 11 },
+        { channel: "/Alook#5620/gus-infra", channelId: "ch_infra", seq: 10 },
+        { channel: "/Alook#5620/gus-issues/#332", channelId: "ch_thread", seq: 11 },
         { channel: "/.dm/gus#1813", channelId: "ch_dm", seq: 2 },
       ],
     });
@@ -44,9 +48,24 @@ describe("unreadDelivery", () => {
     expect(result.truncated).toBe(false);
     expect(result.text).toContain("You have 3 new unread messages:");
     expect(result.text).not.toContain("inbox pull");
+    const jsonLines = result.text.split("\n\n")[1]!.split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(jsonLines).toHaveLength(3);
+    expect(jsonLines[0]).toMatchObject({
+      msg_ref: "/Alook#5620/gus-infra#10",
+      sender: "@gus#1813",
+      content: {
+        text: "first",
+        replyTo: { msg_ref: "/Alook#5620/gus-infra#9", sender: "@Maia#6751" },
+      },
+    });
+    expect("seq" in jsonLines[0]!).toBe(false);
+    expect("channel" in jsonLines[0]!).toBe(false);
+    expect(jsonLines[1]).toMatchObject({ msg_ref: "/Alook#5620/gus-issues/#332#11" });
+    expect(jsonLines[2]).toMatchObject({ msg_ref: "/.dm/gus#1813#2" });
     expect(result.inlinedMessages).toEqual([m1, m2, m3]);
     expect(result.ackCursors).toEqual([
-      { channel: "/Alook#5620/gus-infra", channelId: "ch_infra", seq: 11 },
+      { channel: "/Alook#5620/gus-infra", channelId: "ch_infra", seq: 10 },
+      { channel: "/Alook#5620/gus-issues/#332", channelId: "ch_thread", seq: 11 },
       { channel: "/.dm/gus#1813", channelId: "ch_dm", seq: 2 },
     ]);
   });

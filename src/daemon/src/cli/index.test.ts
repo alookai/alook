@@ -544,6 +544,58 @@ describe("message send --reply", () => {
     expect(env.error).toContain("--reply must be a message seq");
     expect(sendSpy).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["/s#0042/general", "/s#0042/general#37", 37],
+    ["/s#0042/general/#10", "/s#0042/general/#10#4", 4],
+    ["/.dm/gus#1813", "/.dm/gus#1813#26", 26],
+  ])("accepts a same-conversation msg_ref in --reply (%s -> %s)", async (target, replyRef, expectedSeq) => {
+    const sendSpy = vi.fn(async () => ({
+      state: "sent" as const,
+      message: { seq: "#8", channel: target, sender: "@a", content: { text: "on it" }, time: "" },
+    }));
+    setApiForTesting(stubApi({ send: sendSpy }));
+    await mainWithStdin(["message", "send", "--target", target, "--stdin", "--remind-after", "0", "--reply", replyRef], "on it");
+    expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({ channel: target, replyToSeq: expectedSeq }));
+  });
+
+  it("rejects a cross-channel msg_ref in --reply without calling send", async () => {
+    const sendSpy = vi.fn();
+    setApiForTesting(stubApi({ send: sendSpy }));
+    await mainWithStdin(
+      ["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0", "--reply", "/s#0042/other#37"],
+      "on it",
+    );
+    const env = parseEnvelope(cap.lines());
+    expect(env.error).toContain("belongs to /s#0042/other, not --target /s#0042/general");
+    expect(sendSpy).not.toHaveBeenCalled();
+  });
+
+  it("rejects a channel ref without trailing seq in --reply", async () => {
+    const sendSpy = vi.fn();
+    setApiForTesting(stubApi({ send: sendSpy }));
+    await mainWithStdin(
+      ["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0", "--reply", "/s#0042/general"],
+      "on it",
+    );
+    expect(parseEnvelope(cap.lines()).error).toContain("--reply must be a message seq");
+    expect(sendSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["/s#0042/general#42", "/s#0042/general", "#42"],
+    ["/s#0042/general/#10#4", "/s#0042/general/#10", "#4"],
+    ["/.dm/gus#1813#26", "/.dm/gus#1813", "#26"],
+  ])("rejects a msg_ref passed as --target (%s) with an actionable hint", async (badTarget, strippedTarget, seqToken) => {
+    const sendSpy = vi.fn();
+    setApiForTesting(stubApi({ send: sendSpy }));
+    await mainWithStdin(["message", "send", "--target", badTarget, "--stdin", "--remind-after", "0"], "hi");
+    const env = parseEnvelope(cap.lines());
+    expect(env.error).toContain(`without trailing ${seqToken}`);
+    expect(env.hint).toContain(`--target "${strippedTarget}"`);
+    expect(env.hint).toContain(`--reply "${seqToken}"`);
+    expect(sendSpy).not.toHaveBeenCalled();
+  });
 });
 
 describe("message send --ask", () => {
@@ -707,11 +759,20 @@ describe("inbox pull", () => {
 
     cap.lines().length = 0;
     await main(["inbox", "pull"]);
-    const repaired = parseEnvelope(cap.lines()) as { success: { messages: Array<{ content: Record<string, unknown> }> } };
-    expect(repaired.success.messages[0]!.content).toMatchObject({
-      replyTo: { seq: "#147", sender: "@Alice#0042" },
-      attachments: [{ id: "att_1", filename: "proof.png" }],
+    const repaired = parseEnvelope(cap.lines()) as {
+      success: { messages: Array<{ msg_ref: string; content: Record<string, unknown> } & Record<string, unknown>> };
+    };
+    expect(repaired.success.messages[0]).toMatchObject({
+      msg_ref: "/.dm/Alice#0042#152",
+      content: {
+        replyTo: { msg_ref: "/.dm/Alice#0042#147", sender: "@Alice#0042" },
+        attachments: [{ id: "att_1", filename: "proof.png" }],
+      },
     });
+    expect("seq" in repaired.success.messages[0]!).toBe(false);
+    expect("channel" in repaired.success.messages[0]!).toBe(false);
+    expect(repaired.success.messages[1]?.msg_ref).toBe("/Demo#1234/support/#29#3");
+    expect(repaired.success.messages[2]?.msg_ref).toBe("/Demo#1234/support#29");
     expect(ackSpy).toHaveBeenCalledOnce();
     expect(ackSpy).toHaveBeenCalledWith({
       agentId: expect.any(String),
@@ -802,6 +863,12 @@ describe("inbox pull", () => {
       }),
     );
 
+    const expectedMessage = {
+      msg_ref: "/s#0042/general#7",
+      sender: "@x",
+      content: { text: "replay me" },
+      time: "",
+    };
     try {
       await main(["inbox", "pull"]);
       expect(ackSpy).not.toHaveBeenCalled();
@@ -812,7 +879,7 @@ describe("inbox pull", () => {
           ackDeferred?: { reason: string; thresholdMs: number; elapsedMs: number };
         };
       };
-      expect(slow.success.messages).toEqual([message]);
+      expect(slow.success.messages).toEqual([expectedMessage]);
       expect(slow.success.acked).toBe(0);
       expect(slow.success.ackDeferred).toEqual({
         reason: "slow_pull",
@@ -830,7 +897,7 @@ describe("inbox pull", () => {
       success: { acked: number; messages: unknown[]; ackDeferred?: unknown };
     };
     expect(ackSpy).toHaveBeenCalledOnce();
-    expect(retry.success.messages).toEqual([message]);
+    expect(retry.success.messages).toEqual([expectedMessage]);
     expect(retry.success.acked).toBe(1);
     expect(retry.success.ackDeferred).toBeUndefined();
   });
@@ -1561,10 +1628,24 @@ describe("channel history", () => {
       }),
     );
     await main(["channel", "history", "--channel", "/s#0042/general"]);
-    const env = parseEnvelope(cap.lines()) as { success: { items: unknown[]; hasMore: boolean } };
+    const env = parseEnvelope(cap.lines()) as { success: { items: Array<Record<string, unknown>>; hasMore: boolean } };
     expect(env.success.hasMore).toBe(true);
     expect(env.success.items).toHaveLength(1);
+    expect(env.success.items[0]).toMatchObject({ msg_ref: "/s#0042/general#37", sender: "@a", content: { text: "hi" } });
+    expect("seq" in env.success.items[0]!).toBe(false);
+    expect("channel" in env.success.items[0]!).toBe(false);
     expect("latestSeq" in env.success).toBe(false);
+  });
+
+  it("rejects a msg_ref passed as --channel with a hint pointing to the channel ref", async () => {
+    const readSpy = vi.fn();
+    setApiForTesting(stubApi({ read: readSpy }));
+    await main(["channel", "history", "--channel", "/s#0042/general#37"]);
+    const env = parseEnvelope(cap.lines());
+    expect(env.error).toContain("without trailing #37");
+    expect(env.hint).toContain('--channel "/s#0042/general"');
+    expect(env.hint).toContain("--around 37");
+    expect(readSpy).not.toHaveBeenCalled();
   });
 
   it("includes latestSeq when the API returns one", async () => {
@@ -1769,8 +1850,13 @@ describe("message mark", () => {
       }),
     }));
     await main(["message", "mark", "list"]);
-    const env = parseEnvelope(cap.lines()) as { success: { marked: Array<{ time: string; note: string | null }> } };
+    const env = parseEnvelope(cap.lines()) as {
+      success: { marked: Array<{ msg_ref: string; time: string; note: string | null } & Record<string, unknown>> };
+    };
     expect(env.success.marked).toHaveLength(1);
+    expect(env.success.marked[0].msg_ref).toBe("/demo#0042/general#42");
+    expect("seq" in env.success.marked[0]!).toBe(false);
+    expect("channel" in env.success.marked[0]!).toBe(false);
     expect(env.success.marked[0].time).toMatch(/[+-]\d{2}:\d{2}$/);
     expect(env.success.marked[0].note).toBe(note);
     expect(env.success.marked[0]).toHaveProperty("updatedAt", "2026-11-11T13:00:00.000Z");
