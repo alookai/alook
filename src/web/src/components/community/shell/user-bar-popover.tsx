@@ -1,43 +1,80 @@
 "use client"
 
-import type { ReactNode, RefObject } from "react"
+import { useState, type ReactNode, type RefObject } from "react"
 import { Popover, PopoverPortal, PopoverPositioner, PopoverPopup } from "@/components/ui/popover"
 import { tid } from "@/lib/community/testids"
 import { useProfileSecondaryPosition } from "@/components/community/social/profile-secondary-position"
+import { useUserBarMorph } from "@/hooks/use-user-bar-morph"
 import { USER_BAR_INTERACTIVE_SELECTOR } from "./user-bar-extension-state"
 
-export function UserBarPopover({ anchor, children, companion, inbox, onDismiss, onEscape }: {
+export function UserBarPopover({ open = true, anchor, children, companion, inbox, modeKey, onDismiss, onEscape }: {
+  open?: boolean
   anchor: RefObject<HTMLElement | null>
   children: ReactNode
   companion?: ReactNode
   inbox?: boolean
+  modeKey?: string
   onDismiss: () => void
   onEscape: () => void
 }) {
+  const [retained, setRetained] = useState<{
+    children: ReactNode
+    companion?: ReactNode
+    inbox?: boolean
+    modeKey?: string
+  } | null>(null)
+  const snapshot = open && children
+    ? { children, companion, inbox, modeKey }
+    : null
+  if (snapshot && (
+    retained?.children !== snapshot.children
+    || retained?.companion !== snapshot.companion
+    || retained?.inbox !== snapshot.inbox
+    || retained?.modeKey !== snapshot.modeKey
+  )) {
+    setRetained(snapshot)
+  }
+  const displayed = snapshot ?? retained
+
   const {
     popoverRef,
     cardRef,
     previewRef,
     position,
     ready,
-  } = useProfileSecondaryPosition(Boolean(companion), "user-bar-profile", 0, 0)
+  } = useProfileSecondaryPosition(Boolean(displayed?.companion), "user-bar-profile", 0, 0)
+
+  const bindCardRef = useUserBarMorph({
+    cardRef,
+    anchorRef: anchor,
+    open: Boolean(open && children),
+    modeKey: displayed?.modeKey ?? (displayed?.inbox ? "inbox" : "other"),
+  })
+
+  if (!displayed) return null
 
   return (
-    <Popover open onOpenChange={(open, details) => {
-      if (open) return
-      const target = details.event instanceof FocusEvent
-        ? details.event.relatedTarget
-        : details.event.target
-      if (
-        target instanceof Element
-        && target.closest(USER_BAR_INTERACTIVE_SELECTOR)?.closest(`[data-testid="${tid.userBar}"]`)
-      ) {
-        details.cancel()
-        return
-      }
-      if (details.reason === "escape-key") onEscape()
-      else onDismiss()
-    }}>
+    <Popover
+      open={Boolean(open && children)}
+      onOpenChange={(nextOpen, details) => {
+        if (nextOpen) return
+        const target = details.event instanceof FocusEvent
+          ? details.event.relatedTarget
+          : details.event.target
+        if (
+          target instanceof Element
+          && target.closest(USER_BAR_INTERACTIVE_SELECTOR)?.closest(`[data-testid="${tid.userBar}"]`)
+        ) {
+          details.cancel()
+          return
+        }
+        if (details.reason === "escape-key") onEscape()
+        else onDismiss()
+      }}
+      onOpenChangeComplete={(nextOpen) => {
+        if (!nextOpen) setRetained(null)
+      }}
+    >
       <PopoverPortal>
         <PopoverPositioner
           anchor={anchor}
@@ -51,12 +88,13 @@ export function UserBarPopover({ anchor, children, companion, inbox, onDismiss, 
           <PopoverPopup
             ref={popoverRef}
             role="presentation"
-            className={`relative max-w-[calc(var(--app-safe-width)-1rem)] border-0 bg-transparent p-0 shadow-none ${inbox ? "w-[30rem]" : "w-80"} ${companion && !ready ? "overflow-hidden" : "overflow-visible"}`}
+            data-alook-userbar-popover=""
+            className={`relative max-w-[calc(var(--app-safe-width)-1rem)] origin-bottom-left border-0 bg-transparent p-0 shadow-none ${displayed.inbox ? "w-[30rem]" : "w-80"} ${displayed.companion && !ready ? "overflow-hidden" : "overflow-visible"}`}
             initialFocus={() => cardRef.current?.querySelector<HTMLElement>(`[data-testid="${tid.userBarExtension}"]`) ?? false}
             finalFocus={false}
           >
-            <div ref={cardRef}>{children}</div>
-            {companion && (
+            <div ref={bindCardRef} className="origin-bottom-left">{displayed.children}</div>
+            {displayed.companion && (
               <div
                 ref={previewRef}
                 data-testid={tid.userBarProfileSecondaryDock}
@@ -72,7 +110,7 @@ export function UserBarPopover({ anchor, children, companion, inbox, onDismiss, 
                   pointerEvents: ready ? undefined : "none",
                 }}
               >
-                {companion}
+                {displayed.companion}
               </div>
             )}
           </PopoverPopup>

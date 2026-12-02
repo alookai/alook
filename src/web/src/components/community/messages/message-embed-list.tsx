@@ -38,17 +38,21 @@ export function MessageEmbedList({
               return (
                 <MessageImageAttachment
                   key={`${message.id}:${i}`}
+                  sourceKey={`${message.id}:${i}`}
                   testId={tid.messageImage(message.id, i)}
                   attachment={a}
                   contextMenuDisabled={selectMode}
-                  onOpen={onPreviewImage && (() => onPreviewImage(withImageGallery({
-                    key: `${message.id}:${i}`,
-                    originalUrl: a.url,
-                    thumbnailUrl: a.thumbnailUrl,
-                    name: a.name,
-                    width: a.width,
-                    height: a.height,
-                  }, [message])))}
+                  onOpen={onPreviewImage && ((originRect) => onPreviewImage({
+                    ...withImageGallery({
+                      key: `${message.id}:${i}`,
+                      originalUrl: a.url,
+                      thumbnailUrl: a.thumbnailUrl,
+                      name: a.name,
+                      width: a.width,
+                      height: a.height,
+                    }, [message]),
+                    ...(originRect ? { originRect } : {}),
+                  }))}
                   onReady={onImageLoad}
                 />
               )

@@ -2,7 +2,7 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
-import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react"
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { ChevronLeftIcon, ChevronRightIcon, MinusIcon, PlusIcon, RotateCcwIcon, XIcon } from "@/components/icons/lucide";
@@ -15,9 +15,15 @@ import {
 } from "./image-lightbox-layout"
 import { useRemoteImageAttempt } from "@/components/remote-image/remote-image-attempt"
 import { useImageLightboxZoom } from "./image-lightbox-zoom"
+import { useLightboxFlight, type LightboxCloseRunner } from "@/hooks/use-lightbox-flight"
 
-function PreviewFrame({ image, onClose, onNavigate, focusOnMount }: {
-  image: ImagePreview; onClose: () => void; onNavigate?: (step: number, keyboard?: boolean) => void; focusOnMount?: boolean
+function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseRunner, closing }: {
+  image: ImagePreview
+  onClose: () => void
+  onNavigate?: (step: number, keyboard?: boolean) => void
+  focusOnMount?: boolean
+  registerCloseRunner?: (runner: LightboxCloseRunner | null) => void
+  closing?: boolean
 }) {
   const knownDimensions = useMemo(
     () => validImageDimensions(image.width, image.height),
@@ -45,13 +51,29 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount }: {
   const thumbnailReady = !!image.thumbnailUrl && thumbnailStatus === "ready"
   const originalReady = originalStatus === "ready"
   const { frameRef, view, reset, zoomIn, zoomOut, handlers } = useImageLightboxZoom(originalReady)
+  const stageRef = useRef<HTMLDivElement>(null)
   const gestureRef = useRef<{ pointerId: number; x: number; y: number; suppressClose: boolean; swipe: boolean } | null>(null)
   const activePointersRef = useRef(new Set<number>())
+  const naturalDimensions = dimensions
+    ?? validImageDimensions(originalImage?.naturalWidth, originalImage?.naturalHeight)
+    ?? validImageDimensions(thumbnailImage?.naturalWidth, thumbnailImage?.naturalHeight)
   const imageStyle = {
     maxWidth: dimensions?.width,
     maxHeight: dimensions?.height,
     transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
   }
+
+  useLightboxFlight({
+    stageRef,
+    frameRef,
+    sourceKey: image.key,
+    originRect: image.originRect,
+    naturalDimensions,
+    maxDimensions: dimensions,
+    hasVisual: thumbnailReady || originalReady,
+    view,
+    registerCloseRunner,
+  })
 
   useLayoutEffect(() => {
     if (focusOnMount) frameRef.current?.focus({ preventScroll: true })
@@ -152,7 +174,8 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount }: {
       <div
         role="toolbar"
         aria-label="Image controls"
-        className="relative z-20 flex shrink-0 items-center gap-1 self-center rounded-lg border border-border bg-background p-1"
+        data-closing={closing ? "true" : undefined}
+        className="alook-lightbox-chrome relative z-20 flex shrink-0 items-center gap-1 self-center rounded-lg border border-border bg-background p-1"
       >
         <Button variant="ghost" size="icon" className="size-11 sm:size-9" aria-label="Zoom out" title="Zoom out" disabled={!originalReady} onClick={zoomOut}><MinusIcon /></Button>
         <Button variant="ghost" size="icon" className="size-11 sm:size-9" aria-label="Fit image" title="Fit image" disabled={!originalReady || (view.scale === 1 && view.x === 0 && view.y === 0)} onClick={reset}><RotateCcwIcon /></Button>
@@ -179,22 +202,45 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount }: {
           } else handlers.onKeyDown(event)
         }}
       >
-        {image.thumbnailUrl && (
-          <img
-            key={`thumbnail-${thumbnailAttempt}`}
-            ref={thumbnailRef}
-            data-testid={tid.imageLightboxThumbnail}
-            data-remote-image-kind="content"
-            data-remote-image-state={thumbnailStatus}
-            src={image.thumbnailUrl}
-            alt={image.name}
-            draggable={false}
-            style={imageStyle}
-            onLoad={onThumbnailLoad}
-            onError={onThumbnailError}
-            className={`absolute inset-0 m-auto size-full rounded-lg object-contain ${thumbnailReady && !originalReady ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"}`}
-          />
-        )}
+        <div
+          ref={stageRef}
+          data-alook="image-lightbox-stage"
+          className="absolute inset-0"
+          style={{ transformOrigin: "50% 50%", transform: "translateZ(0)" }}
+        >
+          {image.thumbnailUrl && (
+            <img
+              key={`thumbnail-${thumbnailAttempt}`}
+              ref={thumbnailRef}
+              data-testid={tid.imageLightboxThumbnail}
+              data-remote-image-kind="content"
+              data-remote-image-state={thumbnailStatus}
+              src={image.thumbnailUrl}
+              alt={image.name}
+              draggable={false}
+              style={imageStyle}
+              onLoad={onThumbnailLoad}
+              onError={onThumbnailError}
+              className={`absolute inset-0 m-auto size-full rounded-lg object-contain ${thumbnailReady && !originalReady ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"}`}
+            />
+          )}
+          {originalStatus !== "error" && (
+            <img
+              key={`original-${originalAttempt}`}
+              ref={originalRef}
+              data-testid={tid.imageLightboxOriginal}
+              data-remote-image-kind="content"
+              data-remote-image-state={originalStatus}
+              src={image.originalUrl}
+              alt={image.name}
+              draggable={false}
+              style={imageStyle}
+              onLoad={onOriginalLoad}
+              onError={onOriginalError}
+              className={`absolute inset-0 m-auto size-full rounded-lg object-contain ${originalReady ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"}`}
+            />
+          )}
+        </div>
         {!thumbnailReady && !originalReady && originalStatus === "pending" && (
           <div
             data-testid={tid.imageLightboxLoading}
@@ -203,22 +249,6 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount }: {
           >
             Loading original image
           </div>
-        )}
-        {originalStatus !== "error" && (
-          <img
-            key={`original-${originalAttempt}`}
-            ref={originalRef}
-            data-testid={tid.imageLightboxOriginal}
-            data-remote-image-kind="content"
-            data-remote-image-state={originalStatus}
-            src={image.originalUrl}
-            alt={image.name}
-            draggable={false}
-            style={imageStyle}
-            onLoad={onOriginalLoad}
-            onError={onOriginalError}
-            className={`absolute inset-0 m-auto size-full rounded-lg object-contain ${originalReady ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"}`}
-          />
         )}
       </div>
       {originalStatus === "error" && (
@@ -242,22 +272,37 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount }: {
   )
 }
 
-function PreviewGallery({ image, onClose }: { image: ImagePreview; onClose: () => void }) {
+function PreviewGallery({ image, onClose, registerCloseRunner, closing }: {
+  image: ImagePreview
+  onClose: () => void
+  registerCloseRunner?: (runner: LightboxCloseRunner | null) => void
+  closing?: boolean
+}) {
   const images = image.images?.length ? image.images : [image]
   const initial = Math.max(0, images.findIndex(item => image.key ? item.key === image.key : item.originalUrl === image.originalUrl))
   const [index, setIndex] = useState(initial)
   const [focusOnMount, setFocusOnMount] = useState(false)
   const selected = images[index] ?? image
+  const selectedImage: ImagePreview = index === initial && image.originRect
+    ? { ...selected, originRect: image.originRect }
+    : selected
   const navigate = (step: number, keyboard = false) => {
     setFocusOnMount(keyboard)
     setIndex(current => Math.max(0, Math.min(images.length - 1, current + step)))
   }
   return <>
     <div className="min-h-0 flex-1">
-      <PreviewFrame key={`${index}\u0000${selected.originalUrl}`} image={selected} onClose={onClose}
-        onNavigate={images.length > 1 ? navigate : undefined} focusOnMount={focusOnMount} />
+      <PreviewFrame
+        key={`${index}\u0000${selected.originalUrl}`}
+        image={selectedImage}
+        onClose={onClose}
+        onNavigate={images.length > 1 ? navigate : undefined}
+        focusOnMount={focusOnMount}
+        registerCloseRunner={registerCloseRunner}
+        closing={closing}
+      />
     </div>
-    {images.length > 1 && <div role="toolbar" aria-label="Image navigation" className="relative z-20 flex shrink-0 items-center gap-2 self-center rounded-lg border border-border bg-background p-1">
+    {images.length > 1 && <div role="toolbar" aria-label="Image navigation" data-closing={closing ? "true" : undefined} className="alook-lightbox-chrome relative z-20 flex shrink-0 items-center gap-2 self-center rounded-lg border border-border bg-background p-1">
       <Button variant="ghost" size="icon" className="size-11 sm:size-9" aria-label="Previous image" title="Previous image" disabled={index === 0} onClick={() => navigate(-1)}><ChevronLeftIcon /></Button>
       <span role="status" aria-live="polite" aria-atomic="true" className="min-w-12 text-center text-sm tabular-nums" aria-label={`Image ${index + 1} of ${images.length}`}>{index + 1} / {images.length}</span>
       <Button variant="ghost" size="icon" className="size-11 sm:size-9" aria-label="Next image" title="Next image" disabled={index === images.length - 1} onClick={() => navigate(1)}><ChevronRightIcon /></Button>
@@ -267,15 +312,41 @@ function PreviewGallery({ image, onClose }: { image: ImagePreview; onClose: () =
 
 export function ImageLightbox({ image, onClose }: { image: ImagePreview | null; onClose: () => void }) {
   const popupRef = useRef<HTMLDivElement>(null)
+  const closeRunnerRef = useRef<LightboxCloseRunner | null>(null)
+  const closingInFlightRef = useRef(false)
   const [retained, setRetained] = useState(image)
+  const [closingFor, setClosingFor] = useState<ImagePreview | null>(null)
   if (image && retained !== image) setRetained(image)
   const displayed = image ?? retained
+  const closing = image === null || (closingFor !== null && closingFor === displayed)
+
+  const registerCloseRunner = useCallback((runner: LightboxCloseRunner | null) => {
+    closeRunnerRef.current = runner
+  }, [])
+
+  const requestClose = useCallback(() => {
+    if (closingInFlightRef.current) return
+    const result = closeRunnerRef.current?.()
+    if (!result) {
+      onClose()
+      return
+    }
+    closingInFlightRef.current = true
+    setClosingFor(displayed)
+    void result.finally(() => {
+      closingInFlightRef.current = false
+      onClose()
+    })
+  }, [displayed, onClose])
+
   if (!displayed) return null
   return (
-    <Dialog open={image !== null} onOpenChange={(open) => { if (!open) onClose() }}
-      onOpenChangeComplete={(open) => { if (!open) setRetained(null) }}>
+    <Dialog open={image !== null} onOpenChange={(open) => { if (!open) requestClose() }}
+      onOpenChangeComplete={(open) => { if (!open) { setRetained(null); setClosingFor(null) } }}>
       <DialogContent
         ref={popupRef}
+        disableContentAnimation
+        overlayClassName={closing ? "alook-lightbox-overlay-closing" : "alook-lightbox-overlay"}
         initialFocus={displayed.images && displayed.images.length > 1 ? () => popupRef.current?.querySelector<HTMLElement>(`[data-testid="${tid.imageLightbox}"]`) ?? false : undefined}
         aria-label={displayed.images && displayed.images.length > 1 ? "Image preview" : displayed.name}
         className="top-4 right-4 left-4 flex flex-col gap-2 h-[calc(100%-2rem)] w-auto max-w-none translate-x-0 translate-y-0 overflow-visible border-none bg-transparent p-0 shadow-none ring-0 sm:max-w-none"
@@ -284,7 +355,9 @@ export function ImageLightbox({ image, onClose }: { image: ImagePreview | null; 
         <PreviewGallery
           key={`${displayed.key ?? ""}\u0000${displayed.originalUrl}\u0000${displayed.thumbnailUrl ?? ""}\u0000${displayed.width ?? ""}\u0000${displayed.height ?? ""}`}
           image={displayed}
-          onClose={onClose}
+          onClose={requestClose}
+          registerCloseRunner={registerCloseRunner}
+          closing={closing}
         />
       </DialogContent>
     </Dialog>

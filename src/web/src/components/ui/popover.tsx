@@ -68,10 +68,9 @@ function PopoverPopup({
   return (
     <PopoverPrimitive.Popup
       data-slot="popover-content"
+      data-alook-popup-motion=""
       className={cn(
-        "rounded-lg border bg-popover text-popover-foreground shadow-md duration-150 outline-none",
-        "data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95",
-        "data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+        "origin-(--transform-origin) rounded-lg border bg-popover text-popover-foreground shadow-md outline-none",
         className,
       )}
       {...props}
@@ -128,10 +127,9 @@ function PopoverContent({
       >
         <PopoverPrimitive.Popup
           data-slot="popover-content"
+          data-alook-popup-motion=""
           className={cn(
             "w-72 origin-(--transform-origin) rounded-lg border bg-popover p-2 text-popover-foreground shadow-md outline-none",
-            "data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95",
-            "data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
             className
           )}
           {...props}

@@ -78,6 +78,7 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
+  --ease-continuity: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .community-ws-connecting-loader {
@@ -455,6 +456,8 @@
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-in: cubic-bezier(0.8, 0, 0.8, 0.2);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --motion-sheet-enter: 380ms;
+  --motion-sheet-exit: 260ms;
   --background: oklch(1 0 0);
   --app-bg: var(--background);
   --app-frame: var(--sidebar);
@@ -3234,7 +3237,7 @@ body {
 .community-user-bar-drawer {
   animation: none;
   transform: translateY(0);
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 320ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .community-user-bar-drawer[data-starting-style],
@@ -3243,7 +3246,7 @@ body {
 }
 
 .community-user-bar-drawer[data-ending-style] {
-  transition-duration: 180ms;
+  transition-duration: 240ms;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3518,5 +3521,169 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   ) :where(input, textarea, [contenteditable]:not([contenteditable="false"])) {
     user-select: text;
     -webkit-touch-callout: default;
+  }
+}
+
+/* ── Focused continuity motion: Image Lightbox, Popup Menus, UserBar Morph ── */
+@keyframes alook-lightbox-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes alook-lightbox-chrome-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes alook-popup-in {
+  from {
+    opacity: 0;
+    transform: scale(0.88);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes alook-popup-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+
+@keyframes alook-menu-item-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes alook-userbar-morph-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.84, 0.74);
+  }
+}
+
+@keyframes alook-reduced-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes alook-reduced-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.alook-lightbox-overlay {
+  animation: alook-lightbox-backdrop-in 220ms ease-out both;
+  transition: opacity 220ms ease-out, backdrop-filter 220ms ease-out;
+}
+
+.alook-lightbox-overlay-closing {
+  opacity: 0 !important;
+  backdrop-filter: none !important;
+  transition: opacity 220ms ease-out, backdrop-filter 220ms ease-out;
+}
+
+.alook-lightbox-chrome {
+  animation: alook-lightbox-chrome-in 180ms cubic-bezier(0.22, 1, 0.36, 1) 40ms both;
+  transition: opacity 140ms ease-out, transform 140ms ease-out;
+}
+
+.alook-lightbox-chrome[data-closing="true"] {
+  opacity: 0;
+  transform: translate3d(0, -6px, 0);
+  pointer-events: none;
+}
+
+[data-alook-popup-motion]:not([data-alook-userbar-popover])[data-open] {
+  animation: alook-popup-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+[data-alook-popup-motion]:not([data-alook-userbar-popover])[data-closed] {
+  animation: alook-popup-out 130ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+/* Opacity-only menu item stagger: zero vertical displacement guarantees
+ * ScrollAreaViewport never measures spurious overflow or shows a phantom scrollbar. */
+[data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"] {
+  animation: alook-menu-item-fade 140ms ease-out both;
+}
+[data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"]:nth-child(1) { animation-delay: 0ms; }
+[data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"]:nth-child(2) { animation-delay: 18ms; }
+[data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"]:nth-child(3) { animation-delay: 36ms; }
+[data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"]:nth-child(4) { animation-delay: 54ms; }
+[data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"]:nth-child(5) { animation-delay: 72ms; }
+[data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"]:nth-child(n + 6) { animation-delay: 90ms; }
+
+[data-alook-userbar-popover][data-open] {
+  animation: none;
+}
+
+[data-alook-userbar-popover][data-closed] {
+  animation: alook-userbar-morph-out 190ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .alook-lightbox-overlay {
+    animation: alook-reduced-fade-in 150ms ease-out both;
+    transition: opacity 150ms ease-out;
+  }
+
+  .alook-lightbox-overlay-closing {
+    transition: opacity 150ms ease-out;
+  }
+
+  .alook-lightbox-chrome {
+    animation: alook-reduced-fade-in 150ms ease-out both;
+    transition: opacity 150ms ease-out;
+  }
+
+  .alook-lightbox-chrome[data-closing="true"] {
+    transform: none;
+  }
+
+  [data-alook-popup-motion]:not([data-alook-userbar-popover])[data-open] {
+    animation: alook-reduced-fade-in 150ms ease-out both;
+  }
+
+  [data-alook-popup-motion]:not([data-alook-userbar-popover])[data-closed],
+  [data-alook-userbar-popover][data-closed] {
+    animation: alook-reduced-fade-out 150ms ease-out both;
+  }
+
+  [data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"] {
+    animation: none;
   }
 }
