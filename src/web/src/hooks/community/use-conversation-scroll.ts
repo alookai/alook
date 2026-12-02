@@ -657,7 +657,7 @@ function createScrollEngine(
       }
     },
     syncLayout(hasMessages: boolean, firstKey: string | null, tailKey: string | undefined) {
-      if (!props.visible) return // F8: never advance prev keys or mutate scroll state while hidden
+      if (!props.visible) return // Never advance prev keys or mutate scroll state while hidden
       const root = getRoot()
       const hadPrevFirst = prevFirstKey
       const hadPrevTail = prevTailKey
@@ -735,8 +735,15 @@ function createScrollEngine(
           reconcileScroll("content-resize"); updateNewDividerVisibility(true); return
         }
         if (Math.abs(delta) > 0.5) {
-          if (activeTouch) { if (delta < 0) activeTouch.draggedUp = true; else activeTouch.draggedDown = true }
-          for (const pt of activePointers.values()) { if (delta < 0) pt.draggedUp = true; else pt.draggedDown = true }
+          const upwardAwayFromBottom = delta < 0 && dist > PHYSICAL_BOTTOM_TOLERANCE_PX
+          if (activeTouch) {
+            if (upwardAwayFromBottom) activeTouch.draggedUp = true
+            else if (delta > 0) activeTouch.draggedDown = true
+          }
+          for (const pt of activePointers.values()) {
+            if (upwardAwayFromBottom) pt.draggedUp = true
+            else if (delta > 0) pt.draggedDown = true
+          }
         }
         let anchor: ReadingAnchor | null | undefined
         if (state.mode === "following") {
