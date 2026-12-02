@@ -78,6 +78,7 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
+  --ease-continuity: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .community-ws-connecting-loader {
@@ -455,6 +456,8 @@
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-in: cubic-bezier(0.8, 0, 0.8, 0.2);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --motion-sheet-enter: 380ms;
+  --motion-sheet-exit: 260ms;
   --background: oklch(1 0 0);
   --app-bg: var(--background);
   --app-frame: var(--sidebar);
@@ -3234,7 +3237,7 @@ body {
 .community-user-bar-drawer {
   animation: none;
   transform: translateY(0);
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 320ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .community-user-bar-drawer[data-starting-style],
@@ -3243,7 +3246,7 @@ body {
 }
 
 .community-user-bar-drawer[data-ending-style] {
-  transition-duration: 180ms;
+  transition-duration: 240ms;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3519,4 +3522,427 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
     user-select: text;
     -webkit-touch-callout: default;
   }
+}
+
+/* ── Focused continuity motion: Image Lightbox, Popup Menus, UserBar Morph ── */
+@keyframes alook-lightbox-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes alook-lightbox-chrome-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes alook-popup-in {
+  from {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes alook-popup-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.88);
+  }
+}
+
+@keyframes alook-profile-card-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-10px, 6px, 0) scale(0.82);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes alook-profile-card-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(-8px, 4px, 0) scale(0.86);
+  }
+}
+
+@keyframes alook-menu-item-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes alook-userbar-morph-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.8, 0.68);
+  }
+}
+
+@keyframes alook-reduced-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes alook-reduced-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes alook-sheet-in-right {
+  from { transform: translate3d(calc(100% + 1.5rem), 0, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes alook-sheet-out-right {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(calc(100% + 1.5rem), 0, 0); }
+}
+
+@keyframes alook-sheet-in-left {
+  from { transform: translate3d(calc(-100% - 1.5rem), 0, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes alook-sheet-out-left {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(calc(-100% - 1.5rem), 0, 0); }
+}
+
+@keyframes alook-sheet-in-top {
+  from { transform: translate3d(0, calc(-100% - 1.5rem), 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes alook-sheet-out-top {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(0, calc(-100% - 1.5rem), 0); }
+}
+
+@keyframes alook-sheet-in-bottom {
+  from { transform: translate3d(0, calc(100% + 1.5rem), 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes alook-sheet-out-bottom {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(0, calc(100% + 1.5rem), 0); }
+}
+
+@keyframes alook-sheet-overlay-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes alook-sheet-overlay-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/* Desktop Sheet keyframe animations: run reliably even when callers
+ * conditionally mount <Sheet open={true}>; mobile stays owned by
+ * swipe-container.module.css for swipe-to-dismiss gestures. */
+@media (min-width: 640px) {
+  [data-slot="sheet-overlay"][data-open] {
+    animation: alook-sheet-overlay-in 260ms ease-out both;
+  }
+
+  [data-slot="sheet-overlay"][data-closed] {
+    animation: alook-sheet-overlay-out 220ms ease-out both;
+  }
+
+  [data-slot="sheet-content"][data-side="right"][data-open] {
+    animation: alook-sheet-in-right var(--motion-sheet-enter, 380ms) cubic-bezier(0.32, 0.72, 0, 1) both;
+  }
+
+  [data-slot="sheet-content"][data-side="right"][data-closed] {
+    animation: alook-sheet-out-right var(--motion-sheet-exit, 260ms) cubic-bezier(0.32, 0.72, 0, 1) both;
+  }
+
+  [data-slot="sheet-content"][data-side="left"][data-open] {
+    animation: alook-sheet-in-left var(--motion-sheet-enter, 380ms) cubic-bezier(0.32, 0.72, 0, 1) both;
+  }
+
+  [data-slot="sheet-content"][data-side="left"][data-closed] {
+    animation: alook-sheet-out-left var(--motion-sheet-exit, 260ms) cubic-bezier(0.32, 0.72, 0, 1) both;
+  }
+
+  [data-slot="sheet-content"][data-side="top"][data-open] {
+    animation: alook-sheet-in-top var(--motion-sheet-enter, 380ms) cubic-bezier(0.32, 0.72, 0, 1) both;
+  }
+
+  [data-slot="sheet-content"][data-side="top"][data-closed] {
+    animation: alook-sheet-out-top var(--motion-sheet-exit, 260ms) cubic-bezier(0.32, 0.72, 0, 1) both;
+  }
+
+  [data-slot="sheet-content"][data-side="bottom"][data-open] {
+    animation: alook-sheet-in-bottom var(--motion-sheet-enter, 380ms) cubic-bezier(0.32, 0.72, 0, 1) both;
+  }
+
+  [data-slot="sheet-content"][data-side="bottom"][data-closed] {
+    animation: alook-sheet-out-bottom var(--motion-sheet-exit, 260ms) cubic-bezier(0.32, 0.72, 0, 1) both;
+  }
+}
+
+.alook-lightbox-overlay {
+  animation: alook-lightbox-backdrop-in 220ms ease-out both;
+  transition: opacity 220ms ease-out, backdrop-filter 220ms ease-out;
+}
+
+.alook-lightbox-overlay-closing {
+  opacity: 0 !important;
+  backdrop-filter: none !important;
+  transition: opacity 220ms ease-out, backdrop-filter 220ms ease-out;
+}
+
+.alook-lightbox-chrome {
+  animation: alook-lightbox-chrome-in 180ms cubic-bezier(0.22, 1, 0.36, 1) 40ms both;
+  transition: opacity 140ms ease-out, transform 140ms ease-out;
+}
+
+.alook-lightbox-chrome[data-closing="true"] {
+  opacity: 0;
+  transform: translate3d(0, -6px, 0);
+  pointer-events: none;
+}
+
+[data-alook-popup-motion]:not([data-alook-userbar-popover]):not([data-alook-profile-card-popover])[data-open] {
+  animation: alook-popup-in 240ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+[data-alook-popup-motion]:not([data-alook-userbar-popover]):not([data-alook-profile-card-popover])[data-closed] {
+  animation: alook-popup-out 160ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+[data-alook-profile-card-popover][data-open] {
+  animation: alook-profile-card-in 300ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+[data-alook-profile-card-popover][data-closed] {
+  animation: alook-profile-card-out 210ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+/* Opacity-only menu item stagger: zero vertical displacement guarantees
+ * ScrollAreaViewport never measures spurious overflow or shows a phantom scrollbar. */
+[data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"] {
+  animation: alook-menu-item-fade 140ms ease-out both;
+}
+[data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"]:nth-child(1) { animation-delay: 0ms; }
+[data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"]:nth-child(2) { animation-delay: 18ms; }
+[data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"]:nth-child(3) { animation-delay: 36ms; }
+[data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"]:nth-child(4) { animation-delay: 54ms; }
+[data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"]:nth-child(5) { animation-delay: 72ms; }
+[data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"]:nth-child(n + 6) { animation-delay: 90ms; }
+
+[data-alook-userbar-popover][data-open] {
+  animation: none;
+}
+
+[data-alook-userbar-popover][data-closed] {
+  animation: alook-userbar-morph-out 220ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .alook-lightbox-overlay {
+    animation: alook-reduced-fade-in 150ms ease-out both;
+    transition: opacity 150ms ease-out;
+  }
+
+  .alook-lightbox-overlay-closing {
+    transition: opacity 150ms ease-out;
+  }
+
+  .alook-lightbox-chrome {
+    animation: alook-reduced-fade-in 150ms ease-out both;
+    transition: opacity 150ms ease-out;
+  }
+
+  .alook-lightbox-chrome[data-closing="true"] {
+    transform: none;
+  }
+
+  [data-alook-popup-motion]:not([data-alook-userbar-popover])[data-open],
+  [data-alook-profile-card-popover][data-open] {
+    animation: alook-reduced-fade-in 150ms ease-out both;
+  }
+
+  [data-alook-popup-motion]:not([data-alook-userbar-popover])[data-closed],
+  [data-alook-profile-card-popover][data-closed],
+  [data-alook-userbar-popover][data-closed] {
+    animation: alook-reduced-fade-out 150ms ease-out both;
+  }
+
+  [data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"] {
+    animation: none;
+  }
+
+  [data-slot="sheet-content"][data-open],
+  [data-slot="sheet-overlay"][data-open] {
+    animation: alook-reduced-fade-in 150ms ease-out both;
+  }
+
+  [data-slot="sheet-content"][data-closed],
+  [data-slot="sheet-overlay"][data-closed] {
+    animation: alook-reduced-fade-out 150ms ease-out both;
+  }
+
+  .alook-rail-active-tab,
+  .alook-rail-active-tab-scoop,
+  .alook-rail-active-tab-top-bridge {
+    transition: none !important;
+  }
+}
+
+/* ── Server Rail connected folder-tab indicator ──
+ * Wraps the active Server/Home icon with the sidebar surface color and
+ * continuous shell hairline, curving smoothly into [data-alook="app-surface"]
+ * via concave fillets and gliding smoothly on server switches. */
+[data-community-rail] {
+  position: relative;
+  z-index: 2;
+}
+
+/* Keep active indicator's 32px geometry for layout/a11y contracts while the
+ * connected folder-tab owns the active visual, and prevent old active pills
+ * from flashing black while shrinking back to idle h-0. */
+[data-slot="community-server-rail-indicator"][data-active="true"],
+[data-slot="community-server-rail-indicator"][data-idle="true"] {
+  opacity: 0;
+}
+
+.group:hover [data-slot="community-server-rail-indicator"][data-idle="true"],
+.group:has(:focus-visible) [data-slot="community-server-rail-indicator"][data-idle="true"] {
+  opacity: 1;
+}
+
+.alook-rail-active-tab {
+  position: absolute;
+  top: 0;
+  left: 4px;
+  right: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-color: var(--sidebar);
+  box-shadow: 0 0 0 var(--shell-edge-width, 1px) var(--shell-edge-color, var(--border));
+  border-top-left-radius: 12px;
+  border-bottom-left-radius: 12px;
+  will-change: transform;
+}
+
+.alook-rail-active-tab[data-animate="true"] {
+  transition:
+    transform 280ms cubic-bezier(0.32, 0.72, 0, 1),
+    height 280ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 180ms ease-out;
+}
+
+/* Seam bridge covering [data-alook="app-surface"]'s left hairline along the active tab's inner height */
+.alook-rail-active-tab::after {
+  content: "";
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  right: -2px;
+  width: 2.5px;
+  background-color: var(--sidebar);
+}
+
+.alook-rail-active-tab[data-flush-top="true"]::after {
+  top: 0;
+}
+
+.alook-rail-active-tab-scoop {
+  position: absolute;
+  right: 0;
+  width: 10px;
+  height: 10px;
+  overflow: hidden;
+  transition: opacity 200ms ease-out;
+}
+
+.alook-rail-active-tab-scoop::before {
+  content: "";
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  box-shadow:
+    0 0 0 var(--shell-edge-width, 1px) var(--shell-edge-color, var(--border)),
+    0 0 0 14px var(--sidebar);
+}
+
+.alook-rail-active-tab-scoop[data-corner="top"] {
+  bottom: 100%;
+}
+
+.alook-rail-active-tab-scoop[data-corner="top"]::before {
+  left: -10px;
+  top: -10px;
+}
+
+.alook-rail-active-tab-scoop[data-corner="bottom"] {
+  top: 100%;
+}
+
+.alook-rail-active-tab-scoop[data-corner="bottom"]::before {
+  left: -10px;
+  bottom: -10px;
+}
+
+.alook-rail-active-tab[data-flush-top="true"] .alook-rail-active-tab-scoop[data-corner="top"] {
+  opacity: 0;
+}
+
+.alook-rail-active-tab-top-bridge {
+  position: absolute;
+  top: 0;
+  right: -12px;
+  width: 12px;
+  height: 14px;
+  background-color: var(--sidebar);
+  box-shadow: 0 calc(var(--shell-edge-width, 1px) * -1) 0 0 var(--shell-edge-color, var(--border));
+  opacity: 0;
+  transition: opacity 200ms ease-out;
+}
+
+.alook-rail-active-tab[data-flush-top="true"] .alook-rail-active-tab-top-bridge {
+  opacity: 1;
 }

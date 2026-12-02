@@ -141,6 +141,7 @@ type ContentImageProps = Omit<
   activateLabel?: string
   onReady?: (image: HTMLImageElement) => void
   onStateChange?: (status: RemoteImageStatus) => void
+  lightboxSourceKey?: string
   "data-testid"?: string
 }
 
@@ -160,6 +161,7 @@ function ContentImageAttempt({
   activateLabel,
   onReady,
   onStateChange,
+  lightboxSourceKey,
   "data-testid": testId,
   ...imageProps
 }: ContentImageProps) {
@@ -212,6 +214,7 @@ function ContentImageAttempt({
     <div
       data-remote-image-frame
       data-remote-image-state={status}
+      data-lightbox-source={lightboxSourceKey}
       className={cn("relative overflow-hidden bg-muted/30", frameClassName)}
       style={frameStyle}
     >

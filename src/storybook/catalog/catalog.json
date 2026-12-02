@@ -5566,6 +5566,7 @@
       "application": "Web",
       "candidates": [
         "ServerRail",
+        "ServerRailActiveTab",
         "ServerRailContent",
         "ServerRailFrame",
         "ServerRailPending",

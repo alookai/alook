@@ -59,7 +59,7 @@ describe("CommunitySheet migrations", () => {
     for (const path of migrations) {
       const source = migratedSources[path]
       if (path === "./community-panel.tsx") {
-        expect(source).toContain('desktopWidth={kind === "members" ? 380 : undefined}')
+        expect(source).toContain('desktopWidth={displayed === "members" ? 380 : undefined}')
       } else if (path.includes("bot-activity")) {
         expect(source).toContain("desktopWidth={672}")
       } else {

@@ -46,6 +46,7 @@ import {
 } from "@/lib/community/open-artifact"
 import { useOpenArtifactShellBridge } from "@/hooks/community/use-open-artifact-shell-bridge"
 import { usePageSharePopover } from "@/hooks/community/use-page-share-popover"
+import { useFlipMorph } from "@/hooks/use-flip-morph"
 import {
   OPEN_ARTIFACT_FRAME_ALLOW,
   OPEN_ARTIFACT_SANDBOX,
@@ -180,11 +181,30 @@ export function OpenArtifactSheet({
     key: null,
     nonce: 0,
   })
+  const [retainedTarget, setRetainedTarget] = useState<{
+    page: AlookPageOpenTarget
+    sourceMessageId?: string
+    pageKey: string
+    openNonce: number
+  } | null>(null)
   const currentPageId = open ? page?.id ?? null : null
   const resolvedSourceMessageId = open ? (sourceMessageId ?? page?.sourceMessageId)?.trim() || undefined : undefined
   const activeKey = currentPageId ? `${currentPageId}:${resolvedSourceMessageId ?? ""}` : null
   if (activeKey !== openSession.key) {
     setOpenSession({ key: activeKey, nonce: openSession.nonce + 1 })
+  }
+  const activePageKey = activeKey ? `${activeKey}:${openSession.nonce}` : null
+  if (open && page && activePageKey && (
+    retainedTarget?.page !== page
+    || retainedTarget?.sourceMessageId !== resolvedSourceMessageId
+    || retainedTarget?.pageKey !== activePageKey
+  )) {
+    setRetainedTarget({
+      page,
+      sourceMessageId: resolvedSourceMessageId,
+      pageKey: activePageKey,
+      openNonce: openSession.nonce,
+    })
   }
   const [closeGuard, setCloseGuard] = useState<{
     sessionKey: string | null
@@ -209,7 +229,6 @@ export function OpenArtifactSheet({
 
   const handleCloseConfirmed = useCallback(() => {
     setCloseGuard({ sessionKey: null, leaveLosesWork: false, confirmClose: false })
-    setFullscreen(false)
     onOpenChange(false)
   }, [onOpenChange])
 
@@ -225,15 +244,28 @@ export function OpenArtifactSheet({
     handleCloseConfirmed()
   }, [activeKey, handleCloseConfirmed, leaveLosesWork, onOpenChange])
 
-  const pageKey = activeKey ? `${activeKey}:${openSession.nonce}` : "none"
+  const displayedPage = open ? page : (retainedTarget?.page ?? page)
+  const displayedSourceMessageId = open ? resolvedSourceMessageId : retainedTarget?.sourceMessageId
+  const displayedNonce = open ? openSession.nonce : (retainedTarget?.openNonce ?? openSession.nonce)
+  const pageKey = activePageKey ?? retainedTarget?.pageKey ?? "none"
 
   return (
-    <Sheet open={open} onOpenChange={handleOpenChange} modal>
+    <Sheet
+      open={open}
+      onOpenChange={handleOpenChange}
+      onOpenChangeComplete={(nextOpen) => {
+        if (!nextOpen) {
+          setFullscreen(false)
+          setRetainedTarget(null)
+        }
+      }}
+      modal
+    >
       <OpenArtifactSheetSurface
         key={pageKey}
-        openNonce={openSession.nonce}
-        page={page}
-        sourceMessageId={resolvedSourceMessageId}
+        openNonce={displayedNonce}
+        page={displayedPage}
+        sourceMessageId={displayedSourceMessageId}
         open={open}
         fullscreen={fullscreen}
         onToggleFullscreen={() => setFullscreen((current) => !current)}
@@ -280,8 +312,11 @@ function OpenArtifactSheetSurface({
     defaultWidth: DEFAULT_ARTIFACT_SHEET_WIDTH,
     minWidth: MIN_ARTIFACT_SHEET_WIDTH,
   })
+  const sheetRef = useRef<HTMLDivElement>(null)
   const frameRef = useRef<HTMLIFrameElement>(null)
   const [frameLoaded, setFrameLoaded] = useState(false)
+
+  useFlipMorph(sheetRef, fullscreen, open)
 
   const themeScheme: OpenArtifactThemeScheme = resolvedTheme === "dark" ? "dark" : "light"
   const typeInfo = describePageType(page?.type ?? "page")
@@ -293,8 +328,8 @@ function OpenArtifactSheetSurface({
     queryKey: applicationKey(
       owner,
       "open-artifact-viewer-token",
-      open ? page?.id ?? null : null,
-      open ? sourceMessageId ?? null : null,
+      page?.id ?? null,
+      sourceMessageId ?? null,
       openNonce,
     ),
     enabled: open && page !== null,
@@ -345,6 +380,7 @@ function OpenArtifactSheetSurface({
 
   return (
     <SheetContent
+      ref={sheetRef}
       data-alook="artifact-sheet"
       data-testid={tid.openArtifactSheet}
       data-fullscreen={fullscreen ? "true" : "false"}

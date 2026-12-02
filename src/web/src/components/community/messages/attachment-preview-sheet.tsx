@@ -1,5 +1,6 @@
 "use client"
 
+import { useState } from "react"
 import { EmptyState } from "../empty-state"
 import { useQuery } from "@tanstack/react-query"
 import { applicationKey, assertApplicationOwner, captureApplicationOwner, invalidateApplicationAuthentication, useApplicationOwner } from "@/lib/application-owner"
@@ -158,7 +159,13 @@ export function AttachmentPreviewSheet({
   onOpenChange: (open: boolean) => void
 }) {
   const owner = useApplicationOwner()
-  const selected = attachment
+  const [retained, setRetained] = useState<FileAttachment | null>(null)
+  const [retainedData, setRetainedData] = useState<PreviewState | null>(null)
+  if (open && attachment && retained !== attachment) {
+    setRetained(attachment)
+    setRetainedData(null)
+  }
+  const selected = (open ? attachment : null) ?? retained
   const presentation = selected ? resolveAttachmentPresentation(selected.name, selected.contentType) : null
   const maxBytes = presentation?.previewKind === "pdf" ? MAX_PDF_ATTACHMENT_PREVIEW_BYTES : MAX_TEXT_ATTACHMENT_PREVIEW_BYTES
   const unavailable = !presentation?.previewKind ? "This file type can’t be previewed"
@@ -191,8 +198,12 @@ export function AttachmentPreviewSheet({
       }
     },
   }, owner.queryClient)
-  const preview: PreviewState = !open || !selected ? IDLE_STATE
+  if (open && content.data && retainedData !== content.data) {
+    setRetainedData(content.data)
+  }
+  const preview: PreviewState = !selected ? IDLE_STATE
     : unavailable ? { status: "error", content: null, error: unavailable }
+    : !open ? (retainedData ?? IDLE_STATE)
     : content.isError ? { status: "error", content: null, error: content.error instanceof Error ? content.error.message : "Couldn’t load this attachment" }
     : content.data ?? { status: "loading", content: null, error: null }
   const size = selected
@@ -203,6 +214,12 @@ export function AttachmentPreviewSheet({
     <CommunitySheet
       open={open}
       onOpenChange={onOpenChange}
+      onOpenChangeComplete={(nextOpen) => {
+        if (!nextOpen) {
+          setRetained(null)
+          setRetainedData(null)
+        }
+      }}
       title={selected?.name ?? "Attachment"}
       description={[selected?.contentType || presentation?.category, size].filter(Boolean).join(" · ")}
       footer={selected && (
