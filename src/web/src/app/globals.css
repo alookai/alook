@@ -2493,6 +2493,17 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace) !important;
 }
 
+[data-expanded="true"] [data-streamdown="code-block-body"],
+[data-message-block-fullscreen="code"] [data-streamdown="code-block-body"] {
+  max-height: none !important;
+}
+
+[data-message-block-fullscreen="code"] [data-streamdown="code-block"] {
+  margin: 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
+}
+
 [data-streamdown="code-block-body"] pre,
 [data-streamdown="code-block-body"] pre code,
 [data-streamdown="code-block-body"] pre code span:not([data-redacted]) {
@@ -2517,9 +2528,9 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
 }
 
 /* ── Streamdown block actions: unified styling (matches MessageActionsToolbar) ── */
-[data-streamdown="code-block-actions"],
-[data-streamdown="mermaid-block-actions"],
-[data-streamdown="table-wrapper"]>div:first-child:not(:has([data-streamdown="table"])) {
+[data-streamdown="code-block-actions"]:not([data-slot="message-block-action-bar"]),
+[data-streamdown="mermaid-block-actions"]:not([data-slot="message-block-action-bar"]),
+[data-streamdown="table-wrapper"]>div:first-child:not(:has([data-streamdown="table"])):not([data-slot="message-block-action-bar"]) {
   opacity: 0;
   pointer-events: none;
   transition: opacity 150ms ease;
@@ -2532,9 +2543,9 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
   gap: 0.125rem !important;
 }
 
-[data-streamdown="code-block-actions"] button,
-[data-streamdown="mermaid-block-actions"] button,
-[data-streamdown="table-wrapper"]>div:first-child:not(:has([data-streamdown="table"])) button {
+[data-streamdown="code-block-actions"]:not([data-slot="message-block-action-bar"]) button,
+[data-streamdown="mermaid-block-actions"]:not([data-slot="message-block-action-bar"]) button,
+[data-streamdown="table-wrapper"]>div:first-child:not(:has([data-streamdown="table"])):not([data-slot="message-block-action-bar"]) button {
   width: 1.5rem !important;
   height: 1.5rem !important;
   padding: 0 !important;
@@ -2547,16 +2558,16 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
   transition: color 150ms ease, background-color 150ms ease !important;
 }
 
-[data-streamdown="code-block-actions"] button:not(:disabled):is(:hover, :focus-visible),
-[data-streamdown="mermaid-block-actions"] button:not(:disabled):is(:hover, :focus-visible),
-[data-streamdown="table-wrapper"]>div:first-child:not(:has([data-streamdown="table"])) button:not(:disabled):is(:hover, :focus-visible) {
+[data-streamdown="code-block-actions"]:not([data-slot="message-block-action-bar"]) button:not(:disabled):is(:hover, :focus-visible),
+[data-streamdown="mermaid-block-actions"]:not([data-slot="message-block-action-bar"]) button:not(:disabled):is(:hover, :focus-visible),
+[data-streamdown="table-wrapper"]>div:first-child:not(:has([data-streamdown="table"])):not([data-slot="message-block-action-bar"]) button:not(:disabled):is(:hover, :focus-visible) {
   background: var(--muted) !important;
   color: var(--foreground) !important;
 }
 
-[data-streamdown="code-block-actions"] button svg,
-[data-streamdown="mermaid-block-actions"] button svg,
-[data-streamdown="table-wrapper"]>div:first-child:not(:has([data-streamdown="table"])) button svg {
+[data-streamdown="code-block-actions"]:not([data-slot="message-block-action-bar"]) button svg,
+[data-streamdown="mermaid-block-actions"]:not([data-slot="message-block-action-bar"]) button svg,
+[data-streamdown="table-wrapper"]>div:first-child:not(:has([data-streamdown="table"])):not([data-slot="message-block-action-bar"]) button svg {
   width: 0.875rem !important;
   height: 0.875rem !important;
 }
@@ -2623,7 +2634,7 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
   margin-top: 0.5em !important;
   margin-bottom: 0.5em !important;
   gap: 0 !important;
-  border: 1px solid oklch(1 0 0 / 8%) !important;
+  border: 1px solid var(--border) !important;
   border-radius: var(--radius-md) !important;
   overflow: visible !important;
   background: var(--background) !important;
@@ -2673,7 +2684,7 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
 /* Mermaid download dropdown menu — covered by unified dropdown rule above */
 
 /* Diagram content area */
-[data-streamdown="mermaid-block"]>div:last-child {
+[data-streamdown="mermaid-block"]>div:last-child:not([data-streamdown="mermaid"]) {
   margin: 0 !important;
   border: none !important;
   border-radius: var(--radius-md) !important;
@@ -2748,7 +2759,7 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
 }
 
 /* Table actions: position + hover reveal */
-[data-streamdown="table-wrapper"]>div:first-child:not(:has([data-streamdown="table"])) {
+[data-streamdown="table-wrapper"]>div:first-child:not(:has([data-streamdown="table"])):not([data-slot="message-block-action-bar"]) {
   position: absolute !important;
   top: 0.375rem;
   right: 0.375rem;
@@ -2756,7 +2767,7 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
   margin: 0 !important;
 }
 
-[data-streamdown="table-wrapper"]:is(:hover, :focus-within)>div:first-child:not(:has([data-streamdown="table"])) {
+[data-streamdown="table-wrapper"]:is(:hover, :focus-within)>div:first-child:not(:has([data-streamdown="table"])):not([data-slot="message-block-action-bar"]) {
   opacity: 1;
   pointer-events: auto;
 }
@@ -2857,19 +2868,21 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
 
 /* Mermaid fullscreen: apply same node styling as in-bubble */
 .fixed.inset-0.z-50.bg-background\/95 .node rect,
-.fixed.inset-0.z-50.bg-background\/95 .node .basic {
+.fixed.inset-0.z-50.bg-background\/95 .node .basic,
+[data-message-block-fullscreen="mermaid"] .node rect,
+[data-message-block-fullscreen="mermaid"] .node .basic {
   rx: 8 !important;
   ry: 8 !important;
 }
 
 /* Table fullscreen */
-[data-streamdown="table-fullscreen"] {
+[data-streamdown="table-fullscreen"]:not([data-message-block-fullscreen]) {
   backdrop-filter: blur(8px);
   overflow: hidden;
 }
 
 /* Content area: centered with max-width for readability */
-[data-streamdown="table-fullscreen"] .flex-1.overflow-auto {
+[data-streamdown="table-fullscreen"]:not([data-message-block-fullscreen]) .flex-1.overflow-auto {
   overflow: auto !important;
   display: flex !important;
   align-items: flex-start;
@@ -2877,7 +2890,7 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
   padding: 1rem !important;
 }
 
-[data-streamdown="table-fullscreen"] .flex-1.overflow-auto>* {
+[data-streamdown="table-fullscreen"]:not([data-message-block-fullscreen]) .flex-1.overflow-auto>* {
   max-width: 64rem !important;
   width: 100% !important;
   margin: auto;
@@ -2889,7 +2902,7 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
 }
 
 /* Table fullscreen close button: match mermaid's absolute top-right style */
-[data-streamdown="table-fullscreen"]>div>div:first-child {
+[data-streamdown="table-fullscreen"]:not([data-message-block-fullscreen])>div>div:first-child {
   position: absolute !important;
   top: 0;
   right: 0;
@@ -2897,14 +2910,14 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
   padding: 1rem !important;
 }
 
-[data-streamdown="table-fullscreen"]>div>div:first-child button {
+[data-streamdown="table-fullscreen"]:not([data-message-block-fullscreen])>div>div:first-child button {
   padding: 0.5rem !important;
   border-radius: var(--radius-md) !important;
   color: var(--muted-foreground) !important;
   transition: all 150ms ease !important;
 }
 
-[data-streamdown="table-fullscreen"]>div>div:first-child button:hover {
+[data-streamdown="table-fullscreen"]:not([data-message-block-fullscreen])>div>div:first-child button:hover {
   background: var(--muted) !important;
   color: var(--foreground) !important;
 }

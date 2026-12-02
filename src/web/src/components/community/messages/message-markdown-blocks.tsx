@@ -1,0 +1,488 @@
+"use client"
+
+import {
+  createContext,
+  isValidElement,
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react"
+import {
+  CodeBlock,
+  StreamdownContext,
+  extractTableDataFromElement,
+  tableDataToMarkdown,
+  useIsCodeFenceIncomplete,
+  type DiagramPlugin,
+  type ExtraProps,
+  type StreamdownProps,
+} from "streamdown"
+import {
+  Check,
+  ChevronDown,
+  ChevronUpIcon,
+  Copy,
+  Maximize2,
+  MinusIcon,
+  PlusIcon,
+  RotateCcwIcon,
+} from "@/components/icons/lucide"
+import { Button } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import {
+  useBlockVerticalOverflow,
+  useCopyFeedback,
+  useDiagramZoom,
+  useMermaidDiagram,
+} from "@/hooks/community/use-message-block-actions"
+import { cn } from "@/lib/utils"
+import { MessageBlockActionBar, MessageBlockActionButton } from "./message-block-action-bar"
+import { MessageBlockFullscreenModal } from "./message-block-fullscreen-modal"
+
+const START_LINE_RE = /startLine=(\d+)/
+const NO_LINE_NUMBERS_RE = /\bnoLineNumbers\b/
+const LANGUAGE_RE = /language-([^\s]+)/
+
+const MessageMarkdownPluginsContext = createContext<StreamdownProps["plugins"]>(undefined)
+
+export function MessageMarkdownPluginsProvider({
+  plugins,
+  children,
+}: {
+  plugins: StreamdownProps["plugins"]
+  children: ReactNode
+}) {
+  return (
+    <MessageMarkdownPluginsContext.Provider value={plugins}>
+      {children}
+    </MessageMarkdownPluginsContext.Provider>
+  )
+}
+
+function extractCodeText(children: ReactNode): string {
+  if (typeof children === "string") return children
+  if (isValidElement<{ children?: unknown }>(children) && typeof children.props.children === "string") {
+    return children.props.children
+  }
+  if (Array.isArray(children)) {
+    return children.map((child) => extractCodeText(child)).join("")
+  }
+  return ""
+}
+
+export function MarkdownTableBlock({
+  children,
+  className,
+  node: _node,
+  ...rest
+}: ComponentProps<"table"> & ExtraProps) {
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const tableRef = useRef<HTMLTableElement | null>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [fullscreenOpen, setFullscreenOpen] = useState(false)
+  const { copied, copyTable } = useCopyFeedback()
+  const hasOverflow = useBlockVerticalOverflow(scrollRef, expanded)
+
+  const handleCopy = () => {
+    const table = tableRef.current
+    if (!table) return
+    const data = extractTableDataFromElement(table)
+    const markdown = tableDataToMarkdown(data)
+    void copyTable(table.outerHTML, markdown)
+  }
+
+  return (
+    <div
+      data-streamdown="table-wrapper"
+      data-expanded={expanded ? "true" : undefined}
+      className="group/block relative my-3 flex flex-col"
+    >
+      <MessageBlockActionBar ariaLabel="Table actions" visible={copied}>
+        <MessageBlockActionButton
+          label={copied ? "Copied" : "Copy table"}
+          onClick={handleCopy}
+        >
+          {copied ? <Check /> : <Copy />}
+        </MessageBlockActionButton>
+        {(hasOverflow || expanded) && (
+          <MessageBlockActionButton
+            label={expanded ? "Collapse table" : "Expand table"}
+            pressed={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+          >
+            {expanded ? <ChevronUpIcon /> : <ChevronDown />}
+          </MessageBlockActionButton>
+        )}
+        <MessageBlockActionButton
+          label="View fullscreen"
+          onClick={() => setFullscreenOpen(true)}
+        >
+          <Maximize2 />
+        </MessageBlockActionButton>
+      </MessageBlockActionBar>
+
+      <div
+        ref={scrollRef}
+        className="overflow-x-auto overflow-y-auto"
+        style={expanded ? undefined : { maxHeight: "300px" }}
+      >
+        <table
+          ref={tableRef}
+          data-streamdown="table"
+          className={cn("w-full border-collapse", className)}
+          {...rest}
+        >
+          {children}
+        </table>
+      </div>
+
+      <MessageBlockFullscreenModal
+        open={fullscreenOpen}
+        onOpenChange={setFullscreenOpen}
+        title="Table"
+        blockKind="table"
+        data-streamdown="table-fullscreen"
+      >
+        <ScrollArea orientation="both" className="min-h-0 flex-1" contentClassName="p-4">
+          <table data-streamdown="table" className="w-max min-w-full border-collapse">
+            {children}
+          </table>
+        </ScrollArea>
+      </MessageBlockFullscreenModal>
+    </div>
+  )
+}
+
+function MarkdownCodeBlock({
+  code,
+  language,
+  className,
+  isIncomplete,
+  lineNumbers,
+  startLine,
+  rest,
+}: {
+  code: string
+  language: string
+  className?: string
+  isIncomplete: boolean
+  lineNumbers: boolean
+  startLine?: number
+  rest: Record<string, unknown>
+}) {
+  const wrapperRef = useRef<HTMLDivElement | null>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [fullscreenOpen, setFullscreenOpen] = useState(false)
+  const { copied, copyText } = useCopyFeedback()
+  const hasOverflow = useBlockVerticalOverflow(
+    wrapperRef,
+    expanded,
+    '[data-streamdown="code-block-body"]',
+    `${language}\0${code}`,
+  )
+
+  return (
+    <div
+      ref={wrapperRef}
+      data-expanded={expanded ? "true" : undefined}
+      className="group/block relative"
+    >
+      <MessageBlockActionBar
+        ariaLabel="Code block actions"
+        data-streamdown="code-block-actions"
+        visible={copied}
+      >
+        <MessageBlockActionButton
+          label={copied ? "Copied" : "Copy code"}
+          data-streamdown="code-block-copy-button"
+          onClick={() => void copyText(code)}
+        >
+          {copied ? <Check /> : <Copy />}
+        </MessageBlockActionButton>
+        {(hasOverflow || expanded) && (
+          <MessageBlockActionButton
+            label={expanded ? "Collapse code" : "Expand code"}
+            pressed={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+          >
+            {expanded ? <ChevronUpIcon /> : <ChevronDown />}
+          </MessageBlockActionButton>
+        )}
+        <MessageBlockActionButton
+          label="View fullscreen"
+          onClick={() => setFullscreenOpen(true)}
+        >
+          <Maximize2 />
+        </MessageBlockActionButton>
+      </MessageBlockActionBar>
+
+      <CodeBlock
+        className={className}
+        code={code}
+        language={language}
+        isIncomplete={isIncomplete}
+        lineNumbers={lineNumbers}
+        startLine={startLine}
+        {...rest}
+      />
+
+      <MessageBlockFullscreenModal
+        open={fullscreenOpen}
+        onOpenChange={setFullscreenOpen}
+        title={language ? `${language} code` : "Code block"}
+        blockKind="code"
+        contentClassName="border-white/10 bg-(--code-block-bg,#24292e) text-(--code-block-fg,#e1e4e8)"
+      >
+        <ScrollArea orientation="both" className="min-h-0 flex-1" contentClassName="p-2">
+          <CodeBlock
+            className={className}
+            code={code}
+            language={language}
+            isIncomplete={false}
+            lineNumbers={lineNumbers}
+            startLine={startLine}
+          />
+        </ScrollArea>
+      </MessageBlockFullscreenModal>
+    </div>
+  )
+}
+
+function MermaidFullscreenCanvas({
+  svg,
+  onOpenChange,
+  open,
+}: {
+  svg: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  const { view, isDefault, canZoomIn, canZoomOut, zoomIn, zoomOut, reset, handlers } = useDiagramZoom()
+  const markup = useMemo(() => ({ __html: svg }), [svg])
+
+  return (
+    <MessageBlockFullscreenModal
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) reset()
+        onOpenChange(nextOpen)
+      }}
+      title="Mermaid diagram"
+      blockKind="mermaid"
+      toolbarLabel="Diagram controls"
+      data-streamdown="mermaid-fullscreen"
+      contentClassName="h-[82vh] max-w-6xl bg-background"
+      toolbarControls={
+        <>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-11 sm:size-9"
+            aria-label="Zoom out"
+            title="Zoom out"
+            disabled={!canZoomOut}
+            onClick={zoomOut}
+          >
+            <MinusIcon />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-11 sm:size-9"
+            aria-label="Reset zoom"
+            title="Reset zoom"
+            disabled={isDefault}
+            onClick={reset}
+          >
+            <RotateCcwIcon />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-11 sm:size-9"
+            aria-label="Zoom in"
+            title="Zoom in"
+            disabled={!canZoomIn}
+            onClick={zoomIn}
+          >
+            <PlusIcon />
+          </Button>
+        </>
+      }
+    >
+      <div
+        role="region"
+        aria-label="Mermaid diagram canvas. Use plus and minus to zoom, zero to reset, or drag to pan."
+        tabIndex={0}
+        data-zoom-scale={view.scale}
+        className="relative flex size-full min-h-0 flex-1 cursor-grab items-center justify-center overflow-hidden p-6 select-none active:cursor-grabbing"
+        style={{ touchAction: "none" }}
+        {...handlers}
+      >
+        <div
+          role="img"
+          aria-label="Mermaid diagram"
+          className="flex max-h-full max-w-full items-center justify-center transition-transform duration-100 ease-out motion-reduce:transition-none [&_svg]:max-h-[72vh] [&_svg]:max-w-full"
+          style={{ transform: `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.scale})` }}
+          dangerouslySetInnerHTML={markup}
+        />
+      </div>
+    </MessageBlockFullscreenModal>
+  )
+}
+
+function MarkdownMermaidBlock({
+  chart,
+  plugin,
+}: {
+  chart: string
+  plugin: DiagramPlugin
+}) {
+  const viewportRef = useRef<HTMLDivElement | null>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [fullscreenOpen, setFullscreenOpen] = useState(false)
+  const { copied, copyText } = useCopyFeedback()
+  const { svg, error, loading, retry } = useMermaidDiagram(plugin, chart)
+  const hasOverflow = useBlockVerticalOverflow(viewportRef, expanded, undefined, svg ?? chart)
+  const markup = useMemo(() => (svg ? { __html: svg } : null), [svg])
+
+  return (
+    <div
+      data-streamdown="mermaid-block"
+      data-expanded={expanded ? "true" : undefined}
+      className="group/block relative my-2 flex w-full flex-col overflow-hidden rounded-md border border-border bg-background"
+    >
+      <div className="pointer-events-none absolute top-1.5 left-2.5 z-5 font-mono text-xs text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/block:opacity-50 motion-reduce:transition-none">
+        mermaid
+      </div>
+
+      <MessageBlockActionBar
+        ariaLabel="Diagram actions"
+        data-streamdown="mermaid-block-actions"
+        visible={copied}
+      >
+        <MessageBlockActionButton
+          label={copied ? "Copied" : "Copy diagram source"}
+          onClick={() => void copyText(chart)}
+        >
+          {copied ? <Check /> : <Copy />}
+        </MessageBlockActionButton>
+        {(hasOverflow || expanded) && (
+          <MessageBlockActionButton
+            label={expanded ? "Collapse diagram" : "Expand diagram"}
+            pressed={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+          >
+            {expanded ? <ChevronUpIcon /> : <ChevronDown />}
+          </MessageBlockActionButton>
+        )}
+        <MessageBlockActionButton
+          label="View fullscreen"
+          disabled={!svg}
+          onClick={() => setFullscreenOpen(true)}
+        >
+          <Maximize2 />
+        </MessageBlockActionButton>
+      </MessageBlockActionBar>
+
+      <div
+        ref={viewportRef}
+        data-streamdown="mermaid"
+        className={cn(
+          "w-full overflow-auto p-4",
+          expanded ? "max-h-none" : "max-h-96",
+        )}
+      >
+        {loading && !markup && (
+          <div role="status" className="flex items-center justify-center py-8 text-sm text-muted-foreground">
+            Loading diagram…
+          </div>
+        )}
+        {error && !markup && (
+          <div role="alert" className="flex flex-col gap-2 rounded-md bg-destructive/10 p-3 text-sm text-destructive">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-xs">{error}</span>
+              <Button type="button" variant="outline" size="sm" onClick={retry}>
+                Retry
+              </Button>
+            </div>
+            <pre className="overflow-x-auto rounded bg-muted p-2 font-mono text-xs text-foreground">
+              {chart}
+            </pre>
+          </div>
+        )}
+        {markup && (
+          <div
+            role="img"
+            aria-label="Mermaid diagram"
+            className="flex justify-center [&_svg]:h-auto [&_svg]:max-w-full"
+            dangerouslySetInnerHTML={markup}
+          />
+        )}
+      </div>
+
+      {svg && (
+        <MermaidFullscreenCanvas
+          svg={svg}
+          open={fullscreenOpen}
+          onOpenChange={setFullscreenOpen}
+        />
+      )}
+    </div>
+  )
+}
+
+export function MarkdownCodeOrMermaidBlock({
+  node,
+  className,
+  children,
+  ...props
+}: ComponentProps<"code"> & ExtraProps & { "data-block"?: string }) {
+  const plugins = useContext(MessageMarkdownPluginsContext)
+  const { lineNumbers: defaultLineNumbers } = useContext(StreamdownContext)
+  const isIncomplete = useIsCodeFenceIncomplete()
+
+  if (!("data-block" in props)) {
+    return (
+      <code
+        data-streamdown="inline-code"
+        className={cn("rounded bg-muted px-1.5 py-0.5 font-mono text-sm", className)}
+        {...props}
+      >
+        {children}
+      </code>
+    )
+  }
+
+  const languageMatch = className?.match(LANGUAGE_RE)
+  const language = languageMatch?.[1] ?? ""
+  const code = extractCodeText(children)
+
+  if (language === "mermaid" && plugins?.mermaid) {
+    return <MarkdownMermaidBlock chart={code} plugin={plugins.mermaid} />
+  }
+
+  const metastring = typeof node?.properties?.metastring === "string"
+    ? node.properties.metastring
+    : undefined
+  const startLineMatch = metastring?.match(START_LINE_RE)
+  const parsedStartLine = startLineMatch?.[1] ? Number.parseInt(startLineMatch[1], 10) : undefined
+  const startLine = parsedStartLine !== undefined && parsedStartLine >= 1 ? parsedStartLine : undefined
+  const lineNumbers = !(metastring ? NO_LINE_NUMBERS_RE.test(metastring) : false) && defaultLineNumbers !== false
+  const { "data-block": _dataBlock, ...rest } = props
+
+  return (
+    <MarkdownCodeBlock
+      code={code}
+      language={language}
+      className={className}
+      isIncomplete={isIncomplete}
+      lineNumbers={lineNumbers}
+      startLine={startLine}
+      rest={rest}
+    />
+  )
+}

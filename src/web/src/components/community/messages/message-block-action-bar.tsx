@@ -1,0 +1,73 @@
+"use client"
+
+import type { MouseEventHandler, ReactNode } from "react"
+import { cn } from "@/lib/utils"
+
+export function MessageBlockActionBar({
+  ariaLabel,
+  visible = false,
+  className,
+  "data-streamdown": dataStreamdown,
+  children,
+}: {
+  ariaLabel: string
+  visible?: boolean
+  className?: string
+  "data-streamdown"?: string
+  children: ReactNode
+}) {
+  return (
+    <div
+      role="toolbar"
+      aria-label={ariaLabel}
+      data-slot="message-block-action-bar"
+      data-streamdown={dataStreamdown}
+      className={cn(
+        "absolute top-1.5 right-1.5 z-20 flex items-center gap-0.5 rounded-lg border border-border bg-popover/90 p-0.5 text-popover-foreground shadow-sm backdrop-blur-xs transition-opacity duration-150 ease-out motion-reduce:transition-none",
+        visible
+          ? "pointer-events-auto opacity-100"
+          : "pointer-events-auto opacity-100 [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0 group-hover/block:pointer-events-auto group-hover/block:opacity-100 group-focus-within/block:pointer-events-auto group-focus-within/block:opacity-100",
+        className,
+      )}
+    >
+      {children}
+    </div>
+  )
+}
+
+export function MessageBlockActionButton({
+  label,
+  pressed,
+  disabled,
+  className,
+  "data-streamdown": dataStreamdown,
+  onClick,
+  children,
+}: {
+  label: string
+  pressed?: boolean
+  disabled?: boolean
+  className?: string
+  "data-streamdown"?: string
+  onClick?: MouseEventHandler<HTMLButtonElement>
+  children: ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      data-slot="message-block-action-button"
+      data-streamdown={dataStreamdown}
+      aria-label={label}
+      title={label}
+      aria-pressed={pressed}
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        "inline-flex size-7 cursor-pointer items-center justify-center rounded-md bg-transparent text-muted-foreground transition-colors duration-150 ease-out hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40 motion-reduce:transition-none [&_svg]:size-3.5",
+        className,
+      )}
+    >
+      {children}
+    </button>
+  )
+}

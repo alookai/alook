@@ -1,0 +1,399 @@
+import { afterEach, describe, expect, it, vi } from "vitest"
+import type { DiagramPlugin } from "streamdown"
+import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
+import { renderCommunity } from "@/test/community-owner-harness"
+import { tid } from "@/lib/community/testids"
+import { HtmlAttachmentPreview } from "./html-attachment-preview"
+import { ChannelPill, MentionPill, ServerPill } from "./inline-marks"
+import { MessageBlockActionBar, MessageBlockActionButton } from "./message-block-action-bar"
+import { MessageBlockFullscreenModal } from "./message-block-fullscreen-modal"
+import { MessageBodyView } from "./message-body-view"
+
+const htmlAttachment = {
+  id: "html-1",
+  name: "report.html",
+  contentType: "text/html",
+  kind: "file" as const,
+  url: "/api/community/channels/c1/attachments/html-1",
+  size: "1 KB",
+}
+
+function dispatchFrameMessage(frame: HTMLIFrameElement, data: unknown) {
+  fireEvent(window, new MessageEvent("message", { data, source: frame.contentWindow, origin: "null" }))
+}
+
+function triggerResizeObservers() {
+  for (const callback of resizeCallbacks) {
+    callback([], {} as ResizeObserver)
+  }
+}
+
+const resizeCallbacks = new Set<ResizeObserverCallback>()
+
+function installControlledResizeObserver() {
+  resizeCallbacks.clear()
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      private cb: ResizeObserverCallback
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = cb
+        resizeCallbacks.add(cb)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {
+        resizeCallbacks.delete(this.cb)
+      }
+    },
+  )
+}
+
+describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () => {
+  afterEach(() => {
+    resizeCallbacks.clear()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it("renders a unified hover/focus-within/touch pill with composable button slots", () => {
+    const onClick = vi.fn()
+    const view = renderCommunity(
+      <div className="group/block relative">
+        <MessageBlockActionBar ariaLabel="Custom actions">
+          <MessageBlockActionButton label="Copy item" onClick={onClick}>
+            <span>C</span>
+          </MessageBlockActionButton>
+        </MessageBlockActionBar>
+      </div>,
+    )
+
+    const bar = view.getByRole("toolbar", { name: "Custom actions" })
+    expect(bar.className).toContain("[@media(hover:hover)]:opacity-0")
+    expect(bar.className).toContain("group-hover/block:opacity-100")
+    expect(bar.className).toContain("group-focus-within/block:opacity-100")
+    expect(bar.className).toContain("motion-reduce:transition-none")
+
+    const button = view.getByRole("button", { name: "Copy item" })
+    fireEvent.click(button)
+    expect(onClick).toHaveBeenCalledTimes(1)
+  })
+
+  it("dismisses MessageBlockFullscreenModal on Close button, backdrop click, and Escape, but not canvas clicks", () => {
+    const onOpenChange = vi.fn()
+    renderCommunity(
+      <MessageBlockFullscreenModal
+        open={true}
+        onOpenChange={onOpenChange}
+        title="Code preview"
+        blockKind="code"
+      >
+        <div data-testid="canvas-body">Inside canvas</div>
+      </MessageBlockFullscreenModal>,
+    )
+
+    const modal = document.querySelector('[data-message-block-fullscreen="code"]')!
+    expect(modal).not.toBeNull()
+
+    // Clicking inside the canvas does not close
+    fireEvent.click(screen.getByTestId("canvas-body"))
+    expect(onOpenChange).not.toHaveBeenCalled()
+
+    // Clicking the backdrop stage outside the canvas closes
+    const stage = document.querySelector<HTMLElement>("[data-message-block-fullscreen-stage]")!
+    fireEvent.click(stage)
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+
+    // Clicking Close closes
+    onOpenChange.mockClear()
+    fireEvent.click(screen.getByRole("button", { name: "Close" }))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+
+    // Escape closes
+    onOpenChange.mockClear()
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+})
+
+describe("Per-block unified actions and fullscreen modals", () => {
+  afterEach(() => {
+    resizeCallbacks.clear()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it("HTML Preview exposes overflow-only Expand and Fullscreen modal with minimal Close", () => {
+    const view = renderCommunity(
+      <div data-slot="scroll-area-viewport" data-testid="html-viewport">
+        <HtmlAttachmentPreview attachment={htmlAttachment} />
+      </div>,
+    )
+    const viewport = view.getByTestId("html-viewport")
+    Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 600 })
+    fireEvent(window, new Event("resize"))
+
+    const frame = view.getByTestId(tid.htmlPreviewFrame("html-1")) as HTMLIFrameElement
+    dispatchFrameMessage(frame, { type: "alook-html-height", height: 200 })
+    dispatchFrameMessage(frame, { type: "alook-html-ready" })
+
+    // Short HTML preview: Fullscreen only, no Expand, no Copy
+    expect(view.queryByRole("button", { name: "Expand preview" })).toBeNull()
+    expect(view.queryByRole("button", { name: /copy/i })).toBeNull()
+    expect(view.getByRole("button", { name: "View fullscreen" })).toBeInTheDocument()
+
+    // Overflowing HTML preview: Expand appears and expands inline height
+    dispatchFrameMessage(frame, { type: "alook-html-height", height: 900 })
+    dispatchFrameMessage(frame, { type: "alook-html-scroll", scrollTop: 0, scrollHeight: 900, clientHeight: 300 })
+    expect(frame.style.height).toBe("300px")
+    const expandButton = view.getByRole("button", { name: "Expand preview" })
+    fireEvent.click(expandButton)
+    expect(frame.style.height).toBe("900px")
+    expect(view.getByRole("button", { name: "Collapse preview" })).toHaveAttribute("aria-pressed", "true")
+
+    // Collapse restores capped height
+    fireEvent.click(view.getByRole("button", { name: "Collapse preview" }))
+    expect(frame.style.height).toBe("300px")
+
+    // Fullscreen modal contains minimal Close toolbar only
+    fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))
+    const modal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="html"]')!
+    expect(modal).not.toBeNull()
+    const modalToolbar = modal.querySelector('[role="toolbar"]')!
+    expect(Array.from(modalToolbar.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"))).toEqual(["Close"])
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }))
+    expect(document.querySelector('[data-message-block-fullscreen="html"]')).toBeNull()
+  })
+
+  it("Markdown Table uses one-click HTML+Markdown copy with check feedback, overflow-only Expand, and minimal Fullscreen modal", async () => {
+    installControlledResizeObserver()
+    const clipboardWrite = vi.fn().mockResolvedValue(undefined)
+    const writtenItems: Array<Record<string, Blob>> = []
+    class MockClipboardItem {
+      data: Record<string, Blob>
+      constructor(data: Record<string, Blob>) {
+        this.data = data
+        writtenItems.push(data)
+      }
+    }
+    vi.stubGlobal("ClipboardItem", MockClipboardItem)
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { write: clipboardWrite, writeText: vi.fn() },
+    })
+
+    const tableMd = [
+      "| Feature | Owner |",
+      "| --- | --- |",
+      "| Scroll | Web |",
+      "| Blocks | UI |",
+    ].join("\n")
+
+    const view = renderCommunity(<MessageBodyView plugins={{}} text={tableMd} />)
+    const wrapper = view.container.querySelector<HTMLElement>('[data-streamdown="table-wrapper"]')!
+    const scrollBox = Array.from(wrapper.children).find(
+      (child): child is HTMLElement => child instanceof HTMLElement && Boolean(child.querySelector('[data-streamdown="table"]')),
+    )!
+
+    // One-click copy: no dropdown menu, writes both text/html and text/plain Markdown
+    const copyButton = view.getByRole("button", { name: "Copy table" })
+    fireEvent.click(copyButton)
+
+    await waitFor(() => {
+      expect(clipboardWrite).toHaveBeenCalledTimes(1)
+      expect(view.getByRole("button", { name: "Copied" })).toBeInTheDocument()
+    })
+    expect(writtenItems).toHaveLength(1)
+    const htmlPayload = await writtenItems[0]!["text/html"]!.text()
+    const markdownPayload = await writtenItems[0]!["text/plain"]!.text()
+    expect(htmlPayload).toContain("<table")
+    expect(htmlPayload).toContain("Scroll")
+    expect(markdownPayload).toContain("| Feature | Owner |")
+    expect(markdownPayload).toContain("| Scroll | Web |")
+
+    // Expand hidden when not overflowing
+    expect(view.queryByRole("button", { name: "Expand table" })).toBeNull()
+
+    // Simulate vertical overflow -> Expand appears and removes 300px cap
+    Object.defineProperties(scrollBox, {
+      clientHeight: { configurable: true, value: 300 },
+      scrollHeight: { configurable: true, value: 640 },
+    })
+    act(() => { triggerResizeObservers() })
+    const expandButton = view.getByRole("button", { name: "Expand table" })
+    expect(scrollBox.style.maxHeight).toBe("300px")
+    fireEvent.click(expandButton)
+    expect(scrollBox.style.maxHeight).toBe("")
+    expect(view.getByRole("button", { name: "Collapse table" })).toBeInTheDocument()
+
+    // Fullscreen modal has minimal Close only (no copy/download buttons inside modal)
+    fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))
+    const modal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="table"]')!
+    expect(modal).not.toBeNull()
+    const modalToolbar = modal.querySelector('[role="toolbar"]')!
+    expect(Array.from(modalToolbar.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"))).toEqual(["Close"])
+  })
+
+  it("Code blocks and RedactedCode provide Copy, overflow-only Expand, and minimal Fullscreen modal", async () => {
+    installControlledResizeObserver()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    })
+
+    const markdown = [
+      "```ts",
+      "const greeting = 'hello'",
+      "```",
+      "",
+      "```sh",
+      "export TOKEN=[REDACTED_API_KEY]",
+      "```",
+    ].join("\n")
+
+    const view = renderCommunity(<MessageBodyView plugins={{}} text={markdown} />)
+
+    const copyButtons = view.getAllByRole("button", { name: "Copy code" })
+    expect(copyButtons).toHaveLength(2)
+    fireEvent.click(copyButtons[0]!)
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith("const greeting = 'hello'\n")
+      expect(view.getByRole("button", { name: "Copied" })).toBeInTheDocument()
+    })
+
+    // Simulate overflow on the first code block body
+    const codeBodies = Array.from(view.container.querySelectorAll<HTMLElement>('[data-streamdown="code-block-body"]'))
+    expect(codeBodies).toHaveLength(2)
+    expect(view.queryByRole("button", { name: "Expand code" })).toBeNull()
+    Object.defineProperties(codeBodies[0]!, {
+      clientHeight: { configurable: true, value: 448 },
+      scrollHeight: { configurable: true, value: 920 },
+    })
+    act(() => { triggerResizeObservers() })
+    const expandButton = view.getByRole("button", { name: "Expand code" })
+    fireEvent.click(expandButton)
+    expect(codeBodies[0]!.closest('[data-expanded="true"]')).not.toBeNull()
+
+    // Open fullscreen on RedactedCode (2nd block) and verify redacted badge is preserved with Close-only toolbar
+    const fullscreenButtons = view.getAllByRole("button", { name: "View fullscreen" })
+    fireEvent.click(fullscreenButtons[1]!)
+    const modal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="code"]')!
+    expect(modal).not.toBeNull()
+    expect(modal.querySelector("[data-redacted]")).not.toBeNull()
+    const modalToolbar = modal.querySelector('[role="toolbar"]')!
+    expect(Array.from(modalToolbar.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"))).toEqual(["Close"])
+  })
+
+  it("Mermaid blocks provide Copy, overflow-only Expand, and Fullscreen modal with zoom bar and Close", async () => {
+    installControlledResizeObserver()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    })
+
+    const mockMermaidPlugin: DiagramPlugin = {
+      name: "mermaid",
+      type: "diagram",
+      language: "mermaid",
+      getMermaid: () => ({
+        initialize: () => {},
+        render: async () => ({
+          svg: '<svg viewBox="0 0 200 100"><g class="node"><rect width="80" height="40" /></g></svg>',
+        }),
+      }),
+    }
+
+    const chart = "flowchart LR\n  A --> B"
+    const view = renderCommunity(
+      <MessageBodyView plugins={{ mermaid: mockMermaidPlugin }} text={`\`\`\`mermaid\n${chart}\n\`\`\``} />,
+    )
+
+    await waitFor(() => expect(view.container.querySelector('[data-streamdown="mermaid"] svg')).not.toBeNull())
+
+    // Copy raw Mermaid source
+    fireEvent.click(view.getByRole("button", { name: "Copy diagram source" }))
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(`${chart}\n`)
+      expect(view.getByRole("button", { name: "Copied" })).toBeInTheDocument()
+    })
+
+    // Overflow triggers Expand
+    const mermaidViewport = view.container.querySelector<HTMLElement>('[data-streamdown="mermaid"]')!
+    expect(view.queryByRole("button", { name: "Expand diagram" })).toBeNull()
+    Object.defineProperties(mermaidViewport, {
+      clientHeight: { configurable: true, value: 384 },
+      scrollHeight: { configurable: true, value: 720 },
+    })
+    act(() => { triggerResizeObservers() })
+    fireEvent.click(view.getByRole("button", { name: "Expand diagram" }))
+    expect(mermaidViewport.className).toContain("max-h-none")
+
+    // Fullscreen modal includes Mermaid zoom bar + Close
+    fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))
+    const modal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="mermaid"]')!
+    expect(modal).not.toBeNull()
+    const modalToolbar = modal.querySelector('[role="toolbar"]')!
+    expect(Array.from(modalToolbar.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Zoom out",
+      "Reset zoom",
+      "Zoom in",
+      "Close",
+    ])
+
+    const canvas = modal.querySelector<HTMLElement>("[data-zoom-scale]")!
+    expect(canvas).toHaveAttribute("data-zoom-scale", "1")
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }))
+    expect(canvas).toHaveAttribute("data-zoom-scale", "1.25")
+    fireEvent.click(screen.getByRole("button", { name: "Zoom out" }))
+    expect(canvas).toHaveAttribute("data-zoom-scale", "1")
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }))
+    fireEvent.click(screen.getByRole("button", { name: "Reset zoom" }))
+    expect(canvas).toHaveAttribute("data-zoom-scale", "1")
+  })
+})
+
+describe("Inline mention/channel/server pills inside narrow fixed-layout table cells", () => {
+  it("clamps MentionPill, ChannelPill (including serverPrefix), and ServerPill to container width", () => {
+    const view = renderCommunity(
+      <table className="w-64 table-fixed">
+        <tbody>
+          <tr>
+            <td className="w-20">
+              <MentionPill>@VeryLongMentionHandleName</MentionPill>
+            </td>
+            <td className="w-20">
+              <ChannelPill serverPrefix="VeryLongServerWorkspace">engineering-release</ChannelPill>
+            </td>
+            <td className="w-20">
+              <ServerPill>VeryLongServerWorkspaceName</ServerPill>
+            </td>
+          </tr>
+        </tbody>
+      </table>,
+    )
+
+    const mention = view.getByText("@VeryLongMentionHandleName")
+    expect(mention.className).toContain("max-w-[min(100%,12rem)]")
+    expect(mention.className).toContain("truncate")
+
+    const channelName = view.getByText("engineering-release")
+    const channelPill = channelName.parentElement!
+    expect(channelPill.className).toContain("max-w-[min(100%,16rem)]")
+    expect(channelPill.className).toContain("min-w-0")
+    expect(channelPill.className).toContain("overflow-hidden")
+
+    const serverPrefix = view.getByText("VeryLongServerWorkspace /")
+    expect(serverPrefix.className).toContain("min-w-0")
+    expect(serverPrefix.className).toContain("truncate")
+    expect(serverPrefix.className).not.toContain("shrink-0")
+
+    const serverName = view.getByText("VeryLongServerWorkspaceName")
+    const serverPill = serverName.parentElement!
+    expect(serverPill.className).toContain("max-w-[min(100%,16rem)]")
+    expect(serverPill.className).toContain("min-w-0")
+    expect(serverPill.className).toContain("overflow-hidden")
+  })
+})

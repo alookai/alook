@@ -2458,6 +2458,44 @@
     ],
     "reason": "MessageOverlayHostProvider is mounted inside MessageList to coordinate hover actions and a single shared menu portal across message rows. Runtime pointer, focus and keyboard flows require separate runtime evidence."
   },
+  "src/web/src/components/community/messages/message-block-action-bar.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-embedded-message-blocks--all-blocks",
+        "region": "Unified top-right hover, focus-within, and touch action bar shared by HTML Preview, Table, Code, and Mermaid blocks."
+      }
+    ],
+    "reason": "The story mounts all four embedded message blocks with the unified action bar; clipboard and touch interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/messages/message-block-fullscreen-modal.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-embedded-message-blocks--all-blocks",
+        "region": "Lightbox-style fullscreen overlay with centered canvas, minimal Close, ESC/backdrop dismiss, and Mermaid zoom controls."
+      }
+    ],
+    "reason": "The story mounts the fullscreen modal through each embedded block's Fullscreen action; keyboard and zoom interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/messages/message-markdown-blocks.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-embedded-message-blocks--table",
+        "region": "Markdown table with one-click HTML+Markdown copy, overflow Expand, and fullscreen modal."
+      },
+      {
+        "story": "web-business-embedded-message-blocks--code",
+        "region": "Fenced code block with Copy, overflow Expand, and fullscreen modal."
+      },
+      {
+        "story": "web-business-embedded-message-blocks--mermaid",
+        "region": "Mermaid diagram with Copy, overflow Expand, and fullscreen modal with zoom bar."
+      }
+    ],
+    "reason": "The stories mount the custom Streamdown Table, Code, and Mermaid block wrappers inside MessageBody; clipboard and fullscreen zoom interactions require separate runtime evidence."
+  },
   "src/web/src/components/community/messages/message-markdown.tsx": {
     "kind": "composition",
     "examples": [

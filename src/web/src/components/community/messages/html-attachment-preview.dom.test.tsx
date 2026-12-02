@@ -122,8 +122,12 @@ describe("HTML attachment frame", () => {
     expect(view.queryByRole("status", { name: "Loading preview" })).toBeNull()
     expect(view.getByTestId(tid.htmlPreviewFrame("a1"))).toBe(frame)
     expect(preview).toHaveAttribute("data-html-preview-status", "ready")
-    expect(preview.querySelectorAll("button, a[download], [data-html-preview-actions]")).toHaveLength(0)
-    expect([...preview.children]).toEqual([frame])
+    const toolbar = view.getByRole("toolbar", { name: "HTML preview actions" })
+    expect(preview.querySelectorAll("a[download], [data-html-preview-actions]")).toHaveLength(0)
+    expect(toolbar.querySelectorAll("button")).toHaveLength(1)
+    expect(view.getByRole("button", { name: "View fullscreen" })).toBeInTheDocument()
+    expect(view.queryByRole("button", { name: "Expand preview" })).toBeNull()
+    expect([...preview.children]).toEqual([toolbar, frame])
   })
   it("leaves native Back to the normal page route with an inline preview", () => {
     const originalUrl = window.location.href
@@ -291,7 +295,9 @@ describe("HTML attachment frame", () => {
     expect(scrollbar).not.toBeNull()
     expect(scrollbar).toHaveAttribute("aria-hidden", "true")
     expect(scrollbar).toHaveAttribute("data-visible", "false")
-    expect(preview.querySelectorAll("button, a[download], [data-html-preview-actions]")).toHaveLength(0)
+    expect(preview.querySelectorAll("a[download], [data-html-preview-actions]")).toHaveLength(0)
+    expect(view.getByRole("button", { name: "Expand preview" })).toBeInTheDocument()
+    expect(view.getByRole("button", { name: "View fullscreen" })).toBeInTheDocument()
 
     frameMessage(frame, { type: "alook-html-scroll", scrollTop: 400, scrollHeight: 2400, clientHeight: 300 })
     expect(frame).toHaveAttribute("data-scroll-fade", "both")

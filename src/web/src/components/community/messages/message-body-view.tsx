@@ -16,6 +16,11 @@ import {
   MD_LITERAL_TAGS,
   buildMdComponents,
 } from "./message-markdown"
+import {
+  MarkdownCodeOrMermaidBlock,
+  MarkdownTableBlock,
+  MessageMarkdownPluginsProvider,
+} from "./message-markdown-blocks"
 import { redactedContentPlugin } from "./redacted-content"
 import { CommunityInviteCard } from "../social/community-invite-card"
 import type { MessagePerspective } from "@/components/community/messages/message-presentation-types"
@@ -128,6 +133,8 @@ export function MessageBodyView({
   const components = useMemo(() => ({
     ...buildMdComponents(onOpenProfile),
     htmlpreview: HtmlPreviewMarkdown,
+    table: MarkdownTableBlock,
+    code: MarkdownCodeOrMermaidBlock,
   }), [onOpenProfile])
   const pluginKeys = plugins ? Object.keys(plugins).sort().join(",") : ""
   useMessageBlockScrollFade(bodyRef, `${pluginKeys}\0${text}`)
@@ -137,33 +144,32 @@ export function MessageBodyView({
       data-community-message-body
       className="markdown markdown-chat flex flex-col gap-2 wrap-anywhere select-text text-[15px] leading-snug text-foreground"
     >
-      <HtmlPreviewAttachments.Provider value={selected}>
-        <Streamdown
-          className="message-markdown-blocks flex flex-col gap-2 space-y-0"
-          mode="static"
-          parseIncompleteMarkdown={false}
-          plugins={plugins}
-          remarkPlugins={remarkPlugins}
-          remarkRehypeOptions={{ handlers: chatSyntaxHandlers }}
-          rehypePlugins={REHYPE_PLUGINS}
-          // Deliberately skips the AI-content confirm-before-navigating modal
-          // — that feature exists for LLM-generated content where a model
-          // could be prompt-injected into emitting a malicious-looking link;
-          // community chat links are typed by the human sender, so a plain
-          // hyperlink click is the expected behavior. Protocol/XSS filtering
-          // is unconditional via `rehype-harden` above, unaffected by this
-          // flag either way.
-          linkSafety={{ enabled: false }}
-          controls={{
-            code: { copy: true, download: false },
-            table: { copy: true, download: false, fullscreen: true },
-          }}
-          literalTagContent={MD_LITERAL_TAGS}
-          components={components}
-        >
-          {text}
-        </Streamdown>
-      </HtmlPreviewAttachments.Provider>
+      <MessageMarkdownPluginsProvider plugins={plugins}>
+        <HtmlPreviewAttachments.Provider value={selected}>
+          <Streamdown
+            className="message-markdown-blocks flex flex-col gap-2 space-y-0"
+            mode="static"
+            parseIncompleteMarkdown={false}
+            plugins={plugins}
+            remarkPlugins={remarkPlugins}
+            remarkRehypeOptions={{ handlers: chatSyntaxHandlers }}
+            rehypePlugins={REHYPE_PLUGINS}
+            // Deliberately skips the AI-content confirm-before-navigating modal
+            // — that feature exists for LLM-generated content where a model
+            // could be prompt-injected into emitting a malicious-looking link;
+            // community chat links are typed by the human sender, so a plain
+            // hyperlink click is the expected behavior. Protocol/XSS filtering
+            // is unconditional via `rehype-harden` above, unaffected by this
+            // flag either way.
+            linkSafety={{ enabled: false }}
+            controls={false}
+            literalTagContent={MD_LITERAL_TAGS}
+            components={components}
+          >
+            {text}
+          </Streamdown>
+        </HtmlPreviewAttachments.Provider>
+      </MessageMarkdownPluginsProvider>
       {inviteTokens.length > 0 && (
         <div className="flex flex-col gap-2">
           {inviteTokens.map((token) => (

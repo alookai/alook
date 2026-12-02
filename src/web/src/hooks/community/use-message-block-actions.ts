@@ -1,0 +1,322 @@
+"use client"
+
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+  type WheelEvent as ReactWheelEvent,
+} from "react"
+import type { DiagramPlugin } from "streamdown"
+
+const OVERFLOW_EPSILON_PX = 1
+const COPY_FEEDBACK_MS = 2000
+
+export function useCopyFeedback(timeoutMs = COPY_FEEDBACK_MS) {
+  const [copied, setCopied] = useState(false)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+  }, [])
+
+  const armCopied = useCallback(() => {
+    setCopied(true)
+    if (timerRef.current !== null) clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null
+      setCopied(false)
+    }, timeoutMs)
+  }, [timeoutMs])
+
+  const copyText = useCallback(async (text: string): Promise<boolean> => {
+    if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return false
+    try {
+      await navigator.clipboard.writeText(text)
+      armCopied()
+      return true
+    } catch {
+      return false
+    }
+  }, [armCopied])
+
+  const copyTable = useCallback(async (html: string, markdown: string): Promise<boolean> => {
+    if (typeof navigator === "undefined" || !navigator.clipboard) return false
+    try {
+      if (typeof ClipboardItem !== "undefined" && typeof navigator.clipboard.write === "function") {
+        const item = new ClipboardItem({
+          "text/html": new Blob([html], { type: "text/html" }),
+          "text/plain": new Blob([markdown], { type: "text/plain" }),
+        })
+        await navigator.clipboard.write([item])
+        armCopied()
+        return true
+      }
+      if (typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(markdown)
+        armCopied()
+        return true
+      }
+      return false
+    } catch {
+      return false
+    }
+  }, [armCopied])
+
+  return { copied, copyText, copyTable }
+}
+
+export function useBlockVerticalOverflow(
+  rootRef: RefObject<HTMLElement | null>,
+  expanded: boolean,
+  innerSelector?: string,
+  contentKey?: string,
+): boolean {
+  const [overflowing, setOverflowing] = useState(false)
+
+  useEffect(() => {
+    if (expanded) return
+    const root = rootRef.current
+    if (!root) return
+
+    const resolveTarget = (): HTMLElement | null => {
+      if (!innerSelector) return root
+      return root.querySelector<HTMLElement>(innerSelector)
+    }
+
+    const measure = () => {
+      const target = resolveTarget()
+      if (!target) return
+      const next = target.scrollHeight - target.clientHeight > OVERFLOW_EPSILON_PX
+      setOverflowing((prev) => (prev === next ? prev : next))
+    }
+
+    measure()
+
+    let observedTarget: HTMLElement | null = resolveTarget()
+    let observedChild: Element | null = observedTarget?.firstElementChild ?? null
+
+    const resizeObserver = typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(() => measure())
+      : null
+
+    const syncObserved = () => {
+      if (!resizeObserver) return
+      const nextTarget = resolveTarget()
+      const nextChild = nextTarget?.firstElementChild ?? null
+      if (observedTarget !== nextTarget) {
+        if (observedTarget) resizeObserver.unobserve(observedTarget)
+        observedTarget = nextTarget
+        if (observedTarget) resizeObserver.observe(observedTarget)
+      }
+      if (observedChild !== nextChild) {
+        if (observedChild) resizeObserver.unobserve(observedChild)
+        observedChild = nextChild
+        if (observedChild) resizeObserver.observe(observedChild)
+      }
+    }
+
+    if (resizeObserver) {
+      if (observedTarget) resizeObserver.observe(observedTarget)
+      if (observedChild) resizeObserver.observe(observedChild)
+    }
+
+    const mutationObserver = typeof MutationObserver !== "undefined"
+      ? new MutationObserver(() => {
+          syncObserved()
+          measure()
+        })
+      : null
+
+    mutationObserver?.observe(root, { childList: true, subtree: true })
+
+    return () => {
+      resizeObserver?.disconnect()
+      mutationObserver?.disconnect()
+    }
+  }, [rootRef, expanded, innerSelector, contentKey])
+
+  return overflowing
+}
+
+let mermaidRenderCounter = 0
+
+function readThemeSignature(): string {
+  if (typeof document === "undefined") return "light"
+  const el = document.documentElement
+  return `${el.classList.contains("dark") ? "dark" : "light"}:${el.getAttribute("data-color-mode") ?? ""}:${el.getAttribute("data-theme") ?? ""}`
+}
+
+export function useMermaidDiagram(plugin: DiagramPlugin | undefined, chart: string) {
+  const [attempt, setAttempt] = useState(0)
+  const [themeSignature, setThemeSignature] = useState(readThemeSignature)
+  const renderKey = `${attempt}\0${themeSignature}\0${chart}`
+  const [result, setResult] = useState<{ key: string | null; svg: string | null; error: string | null }>({
+    key: null,
+    svg: null,
+    error: null,
+  })
+
+  useEffect(() => {
+    if (typeof document === "undefined" || typeof MutationObserver === "undefined") return
+    const observer = new MutationObserver(() => {
+      const next = readThemeSignature()
+      setThemeSignature((prev) => (prev === next ? prev : next))
+    })
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "data-color-mode", "data-theme"],
+    })
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    if (!plugin) return
+    let cancelled = false
+
+    const id = `alook-mermaid-${++mermaidRenderCounter}`
+    void plugin
+      .getMermaid()
+      .render(id, chart)
+      .then((rendered) => {
+        if (cancelled) return
+        setResult({ key: renderKey, svg: rendered.svg, error: null })
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return
+        setResult((prev) => ({
+          key: renderKey,
+          svg: prev.svg,
+          error: err instanceof Error ? err.message : "Failed to render diagram",
+        }))
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [plugin, chart, renderKey])
+
+  const retry = useCallback(() => {
+    setAttempt((prev) => prev + 1)
+  }, [])
+
+  const loading = Boolean(plugin) && result.key !== renderKey
+  const error = !plugin
+    ? "Mermaid plugin not available."
+    : result.key === renderKey
+      ? result.error
+      : null
+
+  return { svg: result.svg, error, loading, retry }
+}
+
+const MIN_DIAGRAM_ZOOM = 0.25
+const MAX_DIAGRAM_ZOOM = 4
+const DIAGRAM_ZOOM_STEP = 0.25
+
+function clampZoom(scale: number): number {
+  const clamped = Math.min(MAX_DIAGRAM_ZOOM, Math.max(MIN_DIAGRAM_ZOOM, scale))
+  return Math.round(clamped * 100) / 100
+}
+
+export function useDiagramZoom() {
+  const [view, setView] = useState({ scale: 1, x: 0, y: 0 })
+  const dragRef = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number } | null>(null)
+
+  const zoomIn = useCallback(() => {
+    setView((prev) => ({ ...prev, scale: clampZoom(prev.scale + DIAGRAM_ZOOM_STEP) }))
+  }, [])
+
+  const zoomOut = useCallback(() => {
+    setView((prev) => ({ ...prev, scale: clampZoom(prev.scale - DIAGRAM_ZOOM_STEP) }))
+  }, [])
+
+  const reset = useCallback(() => {
+    setView({ scale: 1, x: 0, y: 0 })
+  }, [])
+
+  const onWheel = useCallback((event: ReactWheelEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    const direction = event.deltaY < 0 ? 1 : -1
+    setView((prev) => ({ ...prev, scale: clampZoom(prev.scale + direction * DIAGRAM_ZOOM_STEP) }))
+  }, [])
+
+  const onPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: view.x,
+      originY: view.y,
+    }
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId)
+    } catch {
+      // Synthetic pointer events in tests may not support capture.
+    }
+  }, [view.x, view.y])
+
+  const onPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    const dx = event.clientX - drag.startX
+    const dy = event.clientY - drag.startY
+    setView((prev) => ({ ...prev, x: drag.originX + dx, y: drag.originY + dy }))
+  }, [])
+
+  const endDrag = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    dragRef.current = null
+    try {
+      if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId)
+      }
+    } catch {
+      // Ignore release failures on synthetic events.
+    }
+  }, [])
+
+  const onKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return
+    if (event.key === "+" || event.key === "=") {
+      event.preventDefault()
+      zoomIn()
+    } else if (event.key === "-" || event.key === "_") {
+      event.preventDefault()
+      zoomOut()
+    } else if (event.key === "0") {
+      event.preventDefault()
+      reset()
+    }
+  }, [reset, zoomIn, zoomOut])
+
+  const isDefault = view.scale === 1 && view.x === 0 && view.y === 0
+  const canZoomIn = view.scale < MAX_DIAGRAM_ZOOM
+  const canZoomOut = view.scale > MIN_DIAGRAM_ZOOM
+
+  return {
+    view,
+    isDefault,
+    canZoomIn,
+    canZoomOut,
+    zoomIn,
+    zoomOut,
+    reset,
+    handlers: {
+      onWheel,
+      onPointerDown,
+      onPointerMove,
+      onPointerUp: endDrag,
+      onPointerCancel: endDrag,
+      onKeyDown,
+    },
+  }
+}

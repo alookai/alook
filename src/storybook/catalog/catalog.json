@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 387,
+    "composition": 390,
     "environment": 14,
     "direct": 174,
     "nonvisual": 33
@@ -3704,7 +3704,8 @@
       "application": "Web",
       "candidates": [
         "HtmlAttachmentPreview",
-        "HtmlPreviewDocument"
+        "HtmlPreviewDocument",
+        "HtmlPreviewFullscreenFrame"
       ],
       "kind": "composition",
       "examples": [
@@ -3782,6 +3783,37 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/message-block-action-bar.tsx",
+      "application": "Web",
+      "candidates": [
+        "MessageBlockActionBar",
+        "MessageBlockActionButton"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-embedded-message-blocks--all-blocks",
+          "region": "Unified top-right hover, focus-within, and touch action bar shared by HTML Preview, Table, Code, and Mermaid blocks."
+        }
+      ],
+      "reason": "The story mounts all four embedded message blocks with the unified action bar; clipboard and touch interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/message-block-fullscreen-modal.tsx",
+      "application": "Web",
+      "candidates": [
+        "MessageBlockFullscreenModal"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-embedded-message-blocks--all-blocks",
+          "region": "Lightbox-style fullscreen overlay with centered canvas, minimal Close, ESC/backdrop dismiss, and Mermaid zoom controls."
+        }
+      ],
+      "reason": "The story mounts the fullscreen modal through each embedded block's Fullscreen action; keyboard and zoom interactions require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/community/messages/message-body-full.tsx",
@@ -3981,6 +4013,35 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/message-markdown-blocks.tsx",
+      "application": "Web",
+      "candidates": [
+        "MarkdownCodeBlock",
+        "MarkdownCodeOrMermaidBlock",
+        "MarkdownMermaidBlock",
+        "MarkdownTableBlock",
+        "MermaidFullscreenCanvas",
+        "MessageMarkdownPluginsContext",
+        "MessageMarkdownPluginsProvider"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-embedded-message-blocks--table",
+          "region": "Markdown table with one-click HTML+Markdown copy, overflow Expand, and fullscreen modal."
+        },
+        {
+          "story": "web-business-embedded-message-blocks--code",
+          "region": "Fenced code block with Copy, overflow Expand, and fullscreen modal."
+        },
+        {
+          "story": "web-business-embedded-message-blocks--mermaid",
+          "region": "Mermaid diagram with Copy, overflow Expand, and fullscreen modal with zoom bar."
+        }
+      ],
+      "reason": "The stories mount the custom Streamdown Table, Code, and Mermaid block wrappers inside MessageBody; clipboard and fullscreen zoom interactions require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/community/messages/message-markdown.tsx",
@@ -4244,7 +4305,8 @@
       "source": "src/web/src/components/community/messages/redacted-content.tsx",
       "application": "Web",
       "candidates": [
-        "RedactedCode"
+        "RedactedCode",
+        "RedactedCodeBlock"
       ],
       "kind": "composition",
       "examples": [
@@ -10307,6 +10369,36 @@
       "title": "Web/Business/Loading and errors",
       "name": "Friends",
       "source": "src/storybook/stories/business/loading-and-errors.stories.tsx"
+    },
+    {
+      "id": "web-business-embedded-message-blocks--html-preview",
+      "title": "Web/Business/Embedded message blocks",
+      "name": "Html Preview",
+      "source": "src/storybook/stories/business/message-blocks.stories.tsx"
+    },
+    {
+      "id": "web-business-embedded-message-blocks--table",
+      "title": "Web/Business/Embedded message blocks",
+      "name": "Table",
+      "source": "src/storybook/stories/business/message-blocks.stories.tsx"
+    },
+    {
+      "id": "web-business-embedded-message-blocks--code",
+      "title": "Web/Business/Embedded message blocks",
+      "name": "Code",
+      "source": "src/storybook/stories/business/message-blocks.stories.tsx"
+    },
+    {
+      "id": "web-business-embedded-message-blocks--mermaid",
+      "title": "Web/Business/Embedded message blocks",
+      "name": "Mermaid",
+      "source": "src/storybook/stories/business/message-blocks.stories.tsx"
+    },
+    {
+      "id": "web-business-embedded-message-blocks--all-blocks",
+      "title": "Web/Business/Embedded message blocks",
+      "name": "All Blocks",
+      "source": "src/storybook/stories/business/message-blocks.stories.tsx"
     },
     {
       "id": "web-business-message-tools--context",
