@@ -102,10 +102,12 @@ describe("GET /api/community/channels/[id]/messages/seq/[seq] — dual-actor seq
     expect(mockGetMessageByChannelAndSeq).not.toHaveBeenCalled()
   })
 
-  it("invalid seq → 400 before any query", async () => {
-    const res = await GET(getReq(), ctx("c1", "0"))
+  it.each(["0", "-1", "NaN", "12abc", "1.5", "1e5", "999999999999999999999"])("invalid seq (%s) → 400 before any query", async (badSeq) => {
+    const res = await GET(getReq(), ctx("c1", badSeq))
     expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: "invalid_seq" })
     expect(mockGetChannel).not.toHaveBeenCalled()
+    expect(mockGetMessageByChannelAndSeq).not.toHaveBeenCalled()
   })
 
   // ── bot arm: ref-in-query (`?ref=`), member-scoped resolve → 404, never 403 ──

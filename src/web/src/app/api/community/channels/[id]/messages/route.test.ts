@@ -1466,6 +1466,55 @@ describe("GET /api/community/channels/[id]/messages", () => {
       // descriptor carries no create-if-missing).
       expect(mockCreateMessage).not.toHaveBeenCalled()
     })
+
+    it.each([
+      ["after=NaN", "invalid after parameter"],
+      ["after=", "invalid after parameter"],
+      ["after=-1", "invalid after parameter"],
+      ["after=1.5", "invalid after parameter"],
+      ["after=Infinity", "invalid after parameter"],
+      ["after=999999999999999999999", "invalid after parameter"],
+      ["after=0x10", "invalid after parameter"],
+      ["before=NaN", "invalid before parameter"],
+      ["before=-5", "invalid before parameter"],
+      ["around=abc", "invalid around parameter"],
+      ["around=2.5", "invalid around parameter"],
+      ["limit=0", "invalid limit parameter"],
+      ["limit=-1", "invalid limit parameter"],
+      ["limit=NaN", "invalid limit parameter"],
+      ["limit=1.5", "invalid limit parameter"],
+      ["limit=", "invalid limit parameter"],
+    ])("rejects invalid bot seq/limit query param (%s) with 400 before querying D1", async (param, error) => {
+      mockResolveServerByNameForMember.mockResolvedValue([{ id: "s1" }])
+      mockResolveChannelByNameForMember.mockResolvedValue([{ id: "c1" }])
+      mockGetChannel.mockResolvedValue({ id: "c1", serverId: "s1", type: "text", parentChannelId: null })
+      mockGetChannelForMember.mockResolvedValue({ id: "c1", serverId: "s1", type: "text", parentChannelId: null })
+
+      const res = await GET(botGetReq(`?ref=%2Fstudio%230042%2Fgeneral&${param}`), botCtx)
+
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error })
+      expect(mockListMessagesBySeq).not.toHaveBeenCalled()
+    })
+
+    it("passes valid finite bot seq anchors and limit to listMessagesBySeq", async () => {
+      mockResolveServerByNameForMember.mockResolvedValue([{ id: "s1" }])
+      mockResolveChannelByNameForMember.mockResolvedValue([{ id: "c1" }])
+      mockGetChannel.mockResolvedValue({ id: "c1", serverId: "s1", type: "text", parentChannelId: null })
+      mockGetChannelForMember.mockResolvedValue({ id: "c1", serverId: "s1", type: "text", parentChannelId: null })
+      mockListMessagesBySeq.mockResolvedValue({ items: [], hasMore: false, latestSeq: undefined })
+      mockToAgentMessages.mockResolvedValue([])
+
+      const res = await GET(botGetReq("?ref=%2Fstudio%230042%2Fgeneral&before=10&limit=25"), botCtx)
+
+      expect(res.status).toBe(200)
+      expect(mockListMessagesBySeq).toHaveBeenCalledWith({}, { channelId: "c1" }, {
+        before: 10,
+        after: undefined,
+        around: undefined,
+        limit: 25,
+      })
+    })
   })
 })
 

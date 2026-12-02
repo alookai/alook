@@ -46,8 +46,8 @@ export const GET = withAuth(communityActorPolicy(), async (req: NextRequest, ctx
     return writeJSON({ error: "invalid_params" }, 400)
   }
 
-  const seq = parseInt(seqStr, 10)
-  if (isNaN(seq) || seq <= 0) {
+  const seq = /^[1-9]\d*$/.test(seqStr) ? Number(seqStr) : NaN
+  if (!Number.isSafeInteger(seq)) {
     return writeJSON({ error: "invalid_seq" }, 400)
   }
 

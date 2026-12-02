@@ -11,6 +11,7 @@ import { resolveAttachmentPresentation, resolveMediaContentType } from "@/lib/co
 import { isInlineAttachmentContentType } from "@/lib/community/attachment-content-type"
 import { isHtmlPreviewFile, MAX_HTML_PREVIEW_BYTES } from "@/lib/community/html-preview-policy"
 import { HTML_PREVIEW_CSP, HtmlPreviewValidationError, prepareHtmlPreview, readHtmlPreview } from "@/lib/community/html-attachment-preview"
+import { withR2Retry } from "@/lib/community/r2-retry"
 
 const log = createLogger({ service: "community-attachments-download" })
 
@@ -77,7 +78,7 @@ export const GET = withPrivateMediaCache(withAuth(communityActorPolicy(), async 
       if (row.size !== null && row.size > MAX_HTML_PREVIEW_BYTES) {
         return NextResponse.json({ error: "HTML exceeds the preview limit" }, { status: 422 })
       }
-      const object = await ctx.env.COMMUNITY_MEDIA.get(row.r2Key)
+      const object = await withR2Retry(() => ctx.env.COMMUNITY_MEDIA.get(row.r2Key), { op: "get" })
       if (!object) return NextResponse.json({ error: "attachment storage unavailable" }, { status: 502 })
       try {
         const html = prepareHtmlPreview(await readHtmlPreview(object.body, req.signal))
@@ -104,7 +105,7 @@ export const GET = withPrivateMediaCache(withAuth(communityActorPolicy(), async 
       : null
     let knownSize = row.size
     if (requestedRange && (!Number.isSafeInteger(knownSize) || (knownSize ?? -1) < 0)) {
-      const metadata = await ctx.env.COMMUNITY_MEDIA.head(row.r2Key)
+      const metadata = await withR2Retry(() => ctx.env.COMMUNITY_MEDIA.head(row.r2Key), { op: "head" })
       if (!metadata) {
         return NextResponse.json({ error: "attachment storage unavailable" }, { status: 502 })
       }
@@ -124,11 +125,14 @@ export const GET = withPrivateMediaCache(withAuth(communityActorPolicy(), async 
       })
     }
 
-    const obj = parsedRange
-      ? await ctx.env.COMMUNITY_MEDIA.get(row.r2Key, {
-          range: { offset: parsedRange.offset, length: parsedRange.length },
-        })
-      : await ctx.env.COMMUNITY_MEDIA.get(row.r2Key)
+    const obj = await withR2Retry(
+      () => parsedRange
+        ? ctx.env.COMMUNITY_MEDIA.get(row.r2Key, {
+            range: { offset: parsedRange.offset, length: parsedRange.length },
+          })
+        : ctx.env.COMMUNITY_MEDIA.get(row.r2Key),
+      { op: "get" },
+    )
     if (!obj) {
       // Row exists but R2 has no object — infra fault, distinct from the
       // enumeration-safe 404 above.

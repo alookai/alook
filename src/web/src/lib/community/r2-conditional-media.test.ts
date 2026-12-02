@@ -58,4 +58,24 @@ describe("getConditionalMediaResponse", () => {
     expect(res).toBeNull()
     expect(get).toHaveBeenCalledExactlyOnceWith("user-avatar/u1")
   })
+
+  it("retries unconditional and conditional get on R2 internal error (10001)", async () => {
+    const get = vi.fn()
+      .mockRejectedValueOnce(new Error("get: We encountered an internal error. Please try again. (10001)"))
+      .mockResolvedValueOnce({
+        body: new ReadableStream(),
+        httpMetadata: { contentType: "image/webp" },
+        httpEtag: '"etag-2"',
+      })
+
+    const res = await getConditionalMediaResponse(
+      { get } as unknown as Pick<R2Bucket, "get">,
+      "user-avatar/u1",
+      new Request("https://example.test/avatar", { headers: { "if-none-match": '"etag-1"' } }),
+      { cacheControl: CACHE_CONTROL },
+    )
+
+    expect(res?.status).toBe(200)
+    expect(get).toHaveBeenCalledTimes(2)
+  })
 })

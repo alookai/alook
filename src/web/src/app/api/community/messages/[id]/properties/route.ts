@@ -86,7 +86,8 @@ export const GET = withAuth(communityActorPolicy(), async (req: NextRequest, ctx
 
   const url = new URL(req.url)
   const ref = url.searchParams.get("ref") ?? ""
-  const seq = Number(url.searchParams.get("seq"))
+  const seqRaw = url.searchParams.get("seq")
+  const seq = seqRaw !== null && /^[1-9]\d*$/.test(seqRaw) ? Number(seqRaw) : NaN
   const db = getDb(ctx.env.DB)
   const target = await resolveTarget(db, gate.bot.userId, { channel: ref, seq })
   if (!target.ok) return writeError(target.error, target.status)

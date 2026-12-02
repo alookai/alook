@@ -22,11 +22,15 @@ vi.mock("@/lib/db", () => ({
 const mockGetChannelType = vi.fn()
 const mockCreateAttachment = vi.fn()
 const mockLogError = vi.fn()
+const mockLogWarn = vi.fn()
 vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
   return {
     ...actual,
-    createLogger: () => ({ error: (...args: unknown[]) => mockLogError(...args) }),
+    createLogger: () => ({
+      error: (...args: unknown[]) => mockLogError(...args),
+      warn: (...args: unknown[]) => mockLogWarn(...args),
+    }),
     queries: {
       ...actual.queries,
       communityChannel: {
@@ -816,4 +820,82 @@ it.each([[new UploadTooLargeError(), 413], [new Error("malformed"), 400]] as con
   expect(result.ok).toBe(false)
   if (!result.ok) expect(result.response.status).toBe(status)
   expect(put).not.toHaveBeenCalled()
+})
+
+describe("R2 transient (10001) retry in upload paths", () => {
+  const r2InternalError = () => new Error("put: We encountered an internal error. Please try again. (10001)")
+
+  it("retries attachment put on R2 10001 and succeeds on retry", async () => {
+    const put = vi.fn()
+      .mockRejectedValueOnce(r2InternalError())
+      .mockResolvedValueOnce(undefined)
+
+    const result = await handleAttachmentUpload(
+      reqWithFile(fakeFile("note.txt", "text/plain", 12)),
+      envWithR2(put),
+    )
+
+    expect(result.ok).toBe(true)
+    expect(put).toHaveBeenCalledTimes(2)
+  })
+
+  it("retries attachment head fallback on R2 10001 when object already exists", async () => {
+    const file = new File(["deduped"], "dup.txt", { type: "text/plain" })
+    let sha256Hex = ""
+    const put = vi.fn(async (_key: string, _body: File, opts: { sha256: string }) => {
+      sha256Hex = opts.sha256
+      return null
+    })
+    const head = vi.fn()
+      .mockRejectedValueOnce(new Error("head: We encountered an internal error. Please try again. (10001)"))
+      .mockImplementationOnce(async () => ({
+        size: file.size,
+        checksums: { sha256: Uint8Array.from(Buffer.from(sha256Hex, "hex")).buffer },
+      }))
+    const env = { COMMUNITY_MEDIA: { put, head, delete: vi.fn() } } as unknown as Env
+
+    const result = await handleAttachmentUpload(reqWithFile(file), env)
+
+    expect(result.ok).toBe(true)
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(head).toHaveBeenCalledTimes(2)
+  })
+
+  it("fails after bounded retries on persistent R2 10001 and does not retry non-10001 errors", async () => {
+    const persistentPut = vi.fn().mockRejectedValue(r2InternalError())
+    await expect(
+      handleAttachmentUpload(reqWithFile(fakeFile("note.txt", "text/plain", 12)), envWithR2(persistentPut)),
+    ).rejects.toThrow("(10001)")
+    expect(persistentPut).toHaveBeenCalledTimes(3)
+
+    const nonRetryablePut = vi.fn().mockRejectedValue(new Error("R2 permission denied"))
+    await expect(
+      handleAttachmentUpload(reqWithFile(fakeFile("note.txt", "text/plain", 12)), envWithR2(nonRetryablePut)),
+    ).rejects.toThrow("R2 permission denied")
+    expect(nonRetryablePut).toHaveBeenCalledTimes(1)
+  })
+
+  it("retries server icon and avatar puts on R2 10001", async () => {
+    const iconPut = vi.fn()
+      .mockRejectedValueOnce(r2InternalError())
+      .mockResolvedValueOnce(undefined)
+    const iconResult = await handleServerIconUpload(
+      reqWithFile(fakeFile("icon.png", "image/png", 16)),
+      envWithR2(iconPut),
+      "s1",
+    )
+    expect(iconResult.ok).toBe(true)
+    expect(iconPut).toHaveBeenCalledTimes(2)
+
+    const avatarPut = vi.fn()
+      .mockRejectedValueOnce(r2InternalError())
+      .mockResolvedValueOnce(undefined)
+    const avatarResult = await handleUserAvatarUpload(
+      reqWithFile(fakeFile("avatar.png", "image/png", 16)),
+      envWithR2(avatarPut),
+      "u1",
+    )
+    expect(avatarResult.ok).toBe(true)
+    expect(avatarPut).toHaveBeenCalledTimes(2)
+  })
 })

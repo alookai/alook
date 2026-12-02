@@ -55,6 +55,8 @@ describe("resolveMessageRefForBot", () => {
   it.each([
     [{ channel: "/demo#0001/general" }, "valid seq required"],
     [{ channel: "/demo#0001/general", seq: 0 }, "valid seq required"],
+    [{ channel: "/demo#0001/general", seq: Number.NaN }, "valid seq required"],
+    [{ channel: "/demo#0001/general", seq: Number.MAX_SAFE_INTEGER + 1 }, "valid seq required"],
     [{ seq: 42 }, "channel ref required"],
   ])("rejects malformed message addressing locally", async (body, error) => {
     await expect(resolveMessageRefForBot({}, "bot_1", body, {

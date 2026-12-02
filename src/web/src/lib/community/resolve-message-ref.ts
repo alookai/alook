@@ -17,7 +17,7 @@ export async function resolveMessageRefForBot(
   const ref = typeof body.channel === "string" ? body.channel : ""
   const seq = typeof body.seq === "number" ? body.seq : NaN
   if (!ref) return { ok: false, status: 400, error: "channel ref required" }
-  if (!Number.isInteger(seq) || seq <= 0) {
+  if (!Number.isSafeInteger(seq) || seq <= 0) {
     return { ok: false, status: 400, error: "valid seq required" }
   }
 
