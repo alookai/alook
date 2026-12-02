@@ -1281,7 +1281,8 @@ describe("InboxPopover inline reply in Unreads", () => {
       })
       expect(editable.getAttribute("enterkeyhint")).toBe("send")
       expect(renderer.getByTestId(tid.inboxReplyAttach("ch_text"))).toBeInTheDocument()
-      expect(renderer.queryByTestId(tid.inboxReplySend("ch_text"))).toBeNull()
+      expect(renderer.getByTestId(tid.inboxReplySend("ch_text"))).toBeDisabled()
+      expect(renderer.queryByRole("button", { name: "Emoji picker" })).toBeNull()
       fireEvent.click(editable)
       expect(onOpenChannel).not.toHaveBeenCalled()
       expect(onOpenDm).not.toHaveBeenCalled()
@@ -1526,9 +1527,12 @@ describe("InboxPopover inline reply in Unreads", () => {
       const footer = composerInput.closest<HTMLElement>('[data-slot="inbox-card-footer"]')!
       const card = composerInput.closest<HTMLElement>('[data-slot="inbox-deck-card"]')!
       const preview = card.querySelector<HTMLElement>('[data-slot="inbox-card-preview"]')!
+      const viewport = preview.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!
       expect(footer).not.toBeNull()
       expect(footer.className).toContain("shrink-0")
-      expect(preview.className).toContain("overflow-y-auto")
+      expect(viewport).not.toBeNull()
+      expect(viewport.className).toContain("overflow-y-auto")
+      expect(viewport.className).toContain("scrollbar-none")
       expect(footer.querySelector('[data-slot="inbox-reply-composer"]')).not.toBeNull()
       expect(footer.querySelector(`[data-testid="${tid.inboxReplySend("dm_kb")}"]`)).not.toBeNull()
       expect(footer.querySelector(`[data-testid="${tid.inboxReplyAttach("dm_kb")}"]`)).not.toBeNull()

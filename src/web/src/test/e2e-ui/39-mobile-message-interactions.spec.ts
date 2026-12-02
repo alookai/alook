@@ -1585,8 +1585,9 @@ test.describe("mobile composer send", () => {
     const send = page.getByTestId(tid.composerSend)
     await expect(editable).toBeVisible({ timeout: 20_000 })
     await expect(editable).toHaveAttribute("enterkeyhint", "send")
-    await expect(send).toHaveCount(0)
-    await expect(page.getByTestId(tid.composerInput).locator("..").getByRole("button", { name: "Emoji picker" })).toBeVisible()
+    await expect(send).toBeVisible()
+    await expect(send).toBeDisabled()
+    await expect(page.getByTestId(tid.composerInput).locator("..").getByRole("button", { name: "Emoji picker" })).toHaveCount(0)
 
     await editable.evaluate((element) => {
       ;(element as HTMLElement).dataset.e2eEditorIdentity = "stable"
@@ -1594,11 +1595,11 @@ test.describe("mobile composer send", () => {
     await page.setViewportSize({ width: 1280, height: 844 })
     await expect(editable).toHaveAttribute("data-e2e-editor-identity", "stable")
     await expect(editable).toHaveAttribute("enterkeyhint", "send")
-    await expect(send).toHaveCount(0)
+    await expect(send).toBeVisible()
     await page.setViewportSize({ width: 390, height: 844 })
     await expect(editable).toHaveAttribute("data-e2e-editor-identity", "stable")
     await expect(editable).toHaveAttribute("enterkeyhint", "send")
-    await expect(send).toHaveCount(0)
+    await expect(send).toBeVisible()
 
     const firstLine = `narrow PC first ${Date.now()}`
     const secondLine = "narrow PC second"

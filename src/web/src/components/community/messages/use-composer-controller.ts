@@ -465,7 +465,7 @@ export function useComposerController(
     showPlaceholder: !editorHasContent && !isComposing,
     hideAttach,
     hideEmoji,
-    showSend: !isForumThreadBody && !hoverCapable,
+    showSend: !isForumThreadBody,
     sending: sendInFlight,
     sendDisabled:
       !active || sendInFlight || pendingFiles.some((file) => file.preparationFailed) || (!editorHasContent && pendingFiles.length === 0),

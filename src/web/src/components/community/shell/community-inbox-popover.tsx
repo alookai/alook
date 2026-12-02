@@ -514,27 +514,34 @@ function UnreadDeckCard({
           </Button>
         </div>
       )}
-      <div
+      <ScrollAreaRoot
         data-slot="inbox-card-preview"
-        className={cn(
-          "min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3.5 py-1.5",
-          styles.deckCardScroll,
-        )}
+        className="min-h-0 flex-1 overflow-hidden"
       >
-        {!isPreviewOnly && (
-          <section aria-label={`Unread messages in ${name}`} className="min-w-0">
-            {renderUnreadMessages({
-              channelId,
-              throughSeq,
-              mentions,
-              onToggleReaction,
-              onReact,
-              onCopyMessage,
-              onReplyMessage: onReply ? handleReplyMessage : undefined,
-            })}
-          </section>
-        )}
-      </div>
+        <ScrollAreaViewport
+          className={cn(
+            "h-full overflow-x-hidden overflow-y-auto",
+            styles.deckCardScroll,
+          )}
+        >
+          <ScrollAreaContent className="px-3.5 py-1.5">
+            {!isPreviewOnly && (
+              <section aria-label={`Unread messages in ${name}`} className="min-w-0">
+                {renderUnreadMessages({
+                  channelId,
+                  throughSeq,
+                  mentions,
+                  onToggleReaction,
+                  onReact,
+                  onCopyMessage,
+                  onReplyMessage: onReply ? handleReplyMessage : undefined,
+                })}
+              </section>
+            )}
+          </ScrollAreaContent>
+        </ScrollAreaViewport>
+        {isActive && <ScrollBar orientation="vertical" className="right-1 py-2" />}
+      </ScrollAreaRoot>
       {onReply && (
         <div
           data-slot="inbox-card-footer"
@@ -887,30 +894,37 @@ function UnreadsTab({
               )}
             </div>
           </header>
-          <div
+          <ScrollAreaRoot
             data-slot="inbox-card-preview"
-            className={cn(
-              "min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3.5 py-2",
-              styles.deckCardScroll,
-            )}
+            className="min-h-0 flex-1 overflow-hidden"
           >
-            {!meta.isPreviewOnly && (
-              <DecisionCard
-                embedded
-                messageId={todo.messageId}
-                card={card}
-                authorId={todo.m.authorId}
-                viewerUserId={viewerUserId ?? undefined}
-                onSubmit={onSubmitTodo
-                  ? (_messageId, content, nonce) => {
-                    latchActiveSelection()
-                    return onSubmitTodo(todo, content, nonce)
-                  }
-                  : undefined}
-                onOpenProfile={onOpenProfile}
-              />
-            )}
-          </div>
+            <ScrollAreaViewport
+              className={cn(
+                "h-full overflow-x-hidden overflow-y-auto",
+                styles.deckCardScroll,
+              )}
+            >
+              <ScrollAreaContent className="px-3.5 py-2">
+                {!meta.isPreviewOnly && (
+                  <DecisionCard
+                    embedded
+                    messageId={todo.messageId}
+                    card={card}
+                    authorId={todo.m.authorId}
+                    viewerUserId={viewerUserId ?? undefined}
+                    onSubmit={onSubmitTodo
+                      ? (_messageId, content, nonce) => {
+                        latchActiveSelection()
+                        return onSubmitTodo(todo, content, nonce)
+                      }
+                      : undefined}
+                    onOpenProfile={onOpenProfile}
+                  />
+                )}
+              </ScrollAreaContent>
+            </ScrollAreaViewport>
+            {meta.isActive && <ScrollBar orientation="vertical" className="right-1 py-2" />}
+          </ScrollAreaRoot>
           {replyTodoHandler && (
             <div
               data-slot="inbox-card-footer"
@@ -1047,27 +1061,29 @@ function UnreadsTab({
         </div>
       )}
       {friendRequests.length > 0 && (
-        <div className="mb-2 flex max-h-36 shrink-0 flex-col gap-1.5 overflow-y-auto px-3">
-          <div className="px-1 text-xs font-medium text-muted-foreground">
-            Friend requests — {friendRequests.length}
-          </div>
-          {friendRequests.map((item) => {
-            const request = item.row
-            if (request.pendingIdentity) {
-              return (
-                <div key={request.id} data-testid={tid.inboxFriendRequest(request.id)} className={cn("flex items-center gap-2 rounded-xl px-3 py-2 sm:px-3.5", styles.cardSurface)}>
-                  <Skeleton className="size-8 shrink-0 rounded-full" />
-                  <div className="flex min-w-0 flex-1 flex-col gap-2">
-                    <Skeleton className="h-3.5 w-28 rounded" />
-                  </div>
-                </div>
-              )
-            }
-            const profile = readCommunityProfile(
-              profilesByUserId.get(request.userId),
-              request.userId,
-            )
-            const pending = item.status === "pending"
+        <ScrollAreaRoot className="mb-2 max-h-36 shrink-0 overflow-hidden">
+          <ScrollAreaViewport className="max-h-36 overflow-x-hidden overflow-y-auto">
+            <ScrollAreaContent className="flex flex-col gap-1.5 px-3">
+              <div className="px-1 text-xs font-medium text-muted-foreground">
+                Friend requests — {friendRequests.length}
+              </div>
+              {friendRequests.map((item) => {
+                const request = item.row
+                if (request.pendingIdentity) {
+                  return (
+                    <div key={request.id} data-testid={tid.inboxFriendRequest(request.id)} className={cn("flex items-center gap-2 rounded-xl px-3 py-2 sm:px-3.5", styles.cardSurface)}>
+                      <Skeleton className="size-8 shrink-0 rounded-full" />
+                      <div className="flex min-w-0 flex-1 flex-col gap-2">
+                        <Skeleton className="h-3.5 w-28 rounded" />
+                      </div>
+                    </div>
+                  )
+                }
+                const profile = readCommunityProfile(
+                  profilesByUserId.get(request.userId),
+                  request.userId,
+                )
+                const pending = item.status === "pending"
             return (
               <div
                 key={request.id}
@@ -1120,7 +1136,10 @@ function UnreadsTab({
               </div>
             )
           })}
-        </div>
+            </ScrollAreaContent>
+          </ScrollAreaViewport>
+          <ScrollBar orientation="vertical" className="right-0.5" />
+        </ScrollAreaRoot>
       )}
       {loading && nothingUnread && <InboxUnreadsSkeleton />}
       {error && nothingUnread && (

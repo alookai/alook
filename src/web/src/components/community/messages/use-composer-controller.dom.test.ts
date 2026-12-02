@@ -708,7 +708,7 @@ describe("useComposerController", () => {
     })
     expect(accept).toHaveBeenCalledOnce()
     expect(setDomAttribute).toHaveBeenLastCalledWith("enterkeyhint", "send")
-    expect(controllerView.showSend).toBe(false)
+    expect(controllerView.showSend).toBe(true)
 
     mocks.hoverCapable = false
     await act(async () => {

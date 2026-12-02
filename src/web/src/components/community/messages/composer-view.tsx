@@ -111,7 +111,7 @@ export function ComposerView({
     : null
 
   const composerRadius = replyingTo || pendingFiles.length > 0
-    ? showSend ? "rounded-b-[24px]" : "rounded-b-xl"
+    ? "rounded-b-(--community-composer-top-radius)"
     : "rounded-(--community-composer-top-radius)"
 
   return (
