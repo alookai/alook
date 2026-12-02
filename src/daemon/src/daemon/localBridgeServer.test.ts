@@ -132,11 +132,12 @@ describe("resolveLocalBridgePath", () => {
   });
 });
 
-describe("LocalBridgeServer (real Unix Domain Socket)", () => {
+describe("LocalBridgeServer (real IPC transport)", () => {
   it("binds with 0600 permissions, serves /v1/health, and cleanly unlinks on close", async () => {
     const dir = makeTempDir();
     const socketPath = resolveLocalBridgePath({
-      env: { [LOCAL_BRIDGE_PATH_ENV]: path.join(dir, "local-bridge.sock") },
+      daemonDataDir: path.join(dir, "health"),
+      env: {},
     })!;
     const channel = new WsControlChannel({
       url: "ws://127.0.0.1:1/ws",
@@ -170,12 +171,17 @@ describe("LocalBridgeServer (real Unix Domain Socket)", () => {
     });
 
     await bridge!.close();
-    expect(fs.existsSync(socketPath)).toBe(false);
+    if (process.platform !== "win32") {
+      expect(fs.existsSync(socketPath)).toBe(false);
+    }
   });
 
   it("dedups local-before-WS and WS-before-local races via WakeCoordinator with exact counters", async () => {
     const dir = makeTempDir();
-    const socketPath = path.join(dir, "race-bridge.sock");
+    const socketPath = resolveLocalBridgePath({
+      daemonDataDir: path.join(dir, "race"),
+      env: {},
+    })!;
     const channel = new WsControlChannel({
       url: "ws://127.0.0.1:1/ws",
       webSocketFactory: () => makeFakeWs(),
@@ -239,7 +245,10 @@ describe("LocalBridgeServer (real Unix Domain Socket)", () => {
 
   it("enforces fail-closed security: 409 mismatch, non-agent:wake rejected, 413 oversize, 400 invalid, 404 unknown", async () => {
     const dir = makeTempDir();
-    const socketPath = path.join(dir, "sec-bridge.sock");
+    const socketPath = resolveLocalBridgePath({
+      daemonDataDir: path.join(dir, "sec"),
+      env: {},
+    })!;
     const channel = new WsControlChannel({
       url: "ws://127.0.0.1:1/ws",
       webSocketFactory: () => makeFakeWs(),
@@ -316,7 +325,7 @@ describe("LocalBridgeServer (real Unix Domain Socket)", () => {
     expect(dispatched).toHaveLength(0);
   });
 
-  it("unlinks stale socket safely on startup and skips bind if another live listener holds it", async () => {
+  it.skipIf(process.platform === "win32")("unlinks stale socket safely on startup and skips bind if another live listener holds it", async () => {
     const dir = makeTempDir();
     const socketPath = path.join(dir, "stale-bridge.sock");
 
