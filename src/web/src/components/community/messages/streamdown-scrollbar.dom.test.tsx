@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { compile, optimize } from "@tailwindcss/node"
 import { beforeAll, describe, expect, it } from "vitest"
-import { act, fireEvent } from "@/test/react-dom-harness"
+import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import fullMessagePlugins from "./message-body-full"
 import { MessageBodyView } from "./message-body-view"
@@ -42,7 +42,7 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
     expect(compiledCss).toContain("not selector(::-webkit-scrollbar)")
   })
 
-  it("matches rendered table-wrapper, table-fullscreen, and regular code blocks while excluding ScrollArea viewports and preserving controls & scroll-fade", () => {
+  it("uses ScrollArea for rendered message tables and fullscreen modal while matching regular code blocks and preserving scroll-fade", async () => {
     const markdown = [
       "| Col A | Col B | Col C |",
       "| --- | --- | --- |",
@@ -67,9 +67,13 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
       )
     })
 
-    // 1. Inline table scroll container matches thin-scrollbar selector and keeps scroll-fade.
-    const tableScroll = view!.container.querySelector<HTMLElement>(TABLE_SCROLL_SELECTOR)
+    // 1. Inline message table uses ScrollArea viewport (excluded from native thin-scrollbar) and keeps scroll-fade.
+    const tableScroll = view!.container.querySelector<HTMLElement>(
+      '[data-streamdown="table-wrapper"] [data-slot="scroll-area-viewport"]',
+    )
     expect(tableScroll).not.toBeNull()
+    expect(tableScroll).toHaveClass("scrollbar-none")
+    expect(tableScroll!.matches(TABLE_SCROLL_SELECTOR)).toBe(false)
     Object.defineProperties(tableScroll!, {
       clientHeight: { configurable: true, writable: true, value: 300 },
       scrollHeight: { configurable: true, writable: true, value: 520 },
@@ -113,17 +117,21 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
     expect(nativeCodeBodies[0]).toHaveAttribute("data-scroll-fade-y", "both")
     expect(nativeCodeBodies[0]).toHaveAttribute("data-scroll-fade-x", "both")
 
-    // 3. Streamdown table fullscreen controls still open/close and match fullscreen thin-scrollbar selector.
+    // 3. Table fullscreen modal opens with ScrollArea viewport and closes cleanly.
     act(() => {
-      fireEvent.click(view!.getByRole("button", { name: /^View fullscreen$/ }))
+      fireEvent.click(view!.getAllByRole("button", { name: /^View fullscreen$/ })[0]!)
     })
-    const fullscreenScroll = document.querySelector<HTMLElement>(TABLE_FULLSCREEN_SCROLL_SELECTOR)
-    expect(fullscreenScroll).not.toBeNull()
-    expect(fullscreenScroll!.querySelector('[data-streamdown="table"]')).not.toBeNull()
+    const fullscreenModal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="table"]')
+    expect(fullscreenModal).not.toBeNull()
+    const fullscreenViewport = fullscreenModal!.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+    expect(fullscreenViewport).not.toBeNull()
+    expect(fullscreenViewport).toHaveClass("scrollbar-none")
+    expect(fullscreenViewport!.matches(TABLE_FULLSCREEN_SCROLL_SELECTOR)).toBe(false)
+    expect(fullscreenViewport!.querySelector('[data-streamdown="table"]')).not.toBeNull()
 
     act(() => {
-      fireEvent.click(view!.getByRole("button", { name: /^Exit fullscreen$/ }))
+      fireEvent.click(screen.getByRole("button", { name: /^Close$/ }))
     })
-    expect(document.querySelector('[data-streamdown="table-fullscreen"]')).toBeNull()
+    await waitFor(() => expect(document.querySelector('[data-message-block-fullscreen="table"]')).toBeNull())
   })
 })

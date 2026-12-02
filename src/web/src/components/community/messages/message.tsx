@@ -384,6 +384,7 @@ function useMessageRowView({
               visibleContent && (
                 <MessageBody
                   key={bodyKey ?? m.id}
+                  messageId={m.id}
                   text={visibleContent}
                   attachments={m.attachments}
                   onOpenProfile={onOpenProfile}
