@@ -1,0 +1,189 @@
+import type { Editor } from "@tiptap/react"
+import type { EditorView } from "@tiptap/pm/view"
+import {
+  createSuggestionCaretRectResolver,
+  type SuggestionCaretAnchorProps,
+} from "@/lib/community/suggestion-caret-anchor"
+
+export type SuggestionBridgePopupState<TItem, TCommandProps> = {
+  items: TItem[]
+  query?: string
+  selectedIndex: number
+  command: ((props: TCommandProps) => void) | null
+  getRect: (() => DOMRect | null) | null
+}
+
+export type SuggestionBridgeCallbackProps<TItem, TCommandProps> = Omit<
+  SuggestionCaretAnchorProps,
+  "editor"
+> & {
+  editor: Editor
+  items: TItem[]
+  query?: string
+  command: (props: TCommandProps) => void
+  clientRect?: (() => DOMRect | null) | null
+}
+
+export type SuggestionBridgeOptions<
+  TItem,
+  TCommandProps,
+  TPopupState extends SuggestionBridgePopupState<TItem, TCommandProps>,
+> = {
+  editorRef: { current: Editor | null }
+  eligible: (editor: Editor) => boolean
+  popupRef: { current: TPopupState }
+  setPopup: (next: TPopupState | ((cur: TPopupState) => TPopupState)) => void
+  emptyState: TPopupState
+  queryRef?: { current: string }
+  mapSelectedItem: (item: TItem) => TCommandProps
+  invokeCommand: (
+    rawCommand: (props: TCommandProps) => void,
+    value: TCommandProps,
+    currentItems: TItem[],
+  ) => void
+  onDismiss?: () => void
+  onExitCleanup?: () => void
+}
+
+export function createSuggestionBridge<
+  TItem,
+  TCommandProps,
+  TPopupState extends SuggestionBridgePopupState<TItem, TCommandProps>,
+>(options: SuggestionBridgeOptions<TItem, TCommandProps, TPopupState>) {
+  const {
+    editorRef,
+    eligible,
+    popupRef,
+    setPopup,
+    emptyState,
+    queryRef,
+    mapSelectedItem,
+    invokeCommand,
+    onDismiss,
+    onExitCleanup,
+  } = options
+
+  return () => {
+    let activeAnchorProps: SuggestionCaretAnchorProps | null = null
+    let stableGetRect: (() => DOMRect | null) | null = null
+
+    const clearRectAnchor = () => {
+      activeAnchorProps = null
+      stableGetRect = null
+    }
+
+    const resolveGetRect = (
+      props: SuggestionCaretAnchorProps,
+    ): (() => DOMRect | null) | null => {
+      if (!props.editor?.view && !props.clientRect) {
+        clearRectAnchor()
+        return null
+      }
+      activeAnchorProps = props
+      if (!stableGetRect) {
+        stableGetRect = () => {
+          if (!activeAnchorProps) return null
+          return createSuggestionCaretRectResolver(activeAnchorProps)?.() ?? null
+        }
+      }
+      return stableGetRect
+    }
+
+    const commandFor = (props: SuggestionBridgeCallbackProps<TItem, TCommandProps>) => {
+      const command = (value: TCommandProps) => {
+        if (!eligible(props.editor) || popupRef.current.command !== command) return
+        invokeCommand(props.command, value, popupRef.current.items)
+      }
+      return command
+    }
+
+    const dismiss = () => {
+      clearRectAnchor()
+      onDismiss?.()
+      if (queryRef) queryRef.current = ""
+      setPopup(emptyState)
+    }
+
+    return {
+      onStart: (props: SuggestionBridgeCallbackProps<TItem, TCommandProps>) => {
+        if (!eligible(props.editor)) return
+        const query = props.query ?? ""
+        if (queryRef) queryRef.current = query
+        setPopup({
+          items: props.items ?? [],
+          query,
+          selectedIndex: 0,
+          command: commandFor(props),
+          getRect: resolveGetRect(props),
+        } as TPopupState)
+      },
+      onUpdate: (props: SuggestionBridgeCallbackProps<TItem, TCommandProps>) => {
+        if (!eligible(props.editor) || !popupRef.current.command) return
+        const query = props.query ?? ""
+        if (queryRef) queryRef.current = query
+        const nextItems = props.items ?? []
+        const getRect = resolveGetRect(props)
+        setPopup((cur) => ({
+          ...cur,
+          items: nextItems,
+          query,
+          selectedIndex: cur.selectedIndex < nextItems.length ? cur.selectedIndex : 0,
+          command: commandFor(props),
+          getRect,
+        }))
+      },
+      onKeyDown: ({ event, view }: { event: KeyboardEvent; view: EditorView }) => {
+        const editor = editorRef.current
+        if (!editor || !eligible(editor) || editor.view !== view) return false
+        if (event.isComposing || view?.composing) return false
+        const cur = popupRef.current
+        if (!cur.command) return false
+        if (event.key === "Escape") {
+          event.preventDefault()
+          event.stopPropagation?.()
+          dismiss()
+          return true
+        }
+        if (cur.items.length === 0) {
+          if (event.key === "Enter") {
+            dismiss()
+          }
+          return false
+        }
+        if (event.key === "ArrowDown") {
+          event.preventDefault()
+          setPopup({
+            ...cur,
+            selectedIndex: (cur.selectedIndex + 1) % cur.items.length,
+          })
+          return true
+        }
+        if (event.key === "ArrowUp") {
+          event.preventDefault()
+          setPopup({
+            ...cur,
+            selectedIndex: (cur.selectedIndex - 1 + cur.items.length) % cur.items.length,
+          })
+          return true
+        }
+        if (event.key === "Enter" || event.key === "Tab") {
+          event.preventDefault()
+          const item = cur.items[cur.selectedIndex]
+          if (item && cur.command) {
+            cur.command(mapSelectedItem(item))
+          }
+          dismiss()
+          return true
+        }
+        return false
+      },
+      onExit: ({ editor }: { editor: Editor }) => {
+        if (editorRef.current !== editor) return
+        clearRectAnchor()
+        onExitCleanup?.()
+        if (queryRef) queryRef.current = ""
+        setPopup(emptyState)
+      },
+    }
+  }
+}

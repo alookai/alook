@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest"
 import {
   draftStorageKey,
+  migrateLegacyComposerDraft,
   readComposerDraft,
   writeComposerDraft,
   scheduleComposerDraftWrite,
@@ -92,10 +93,59 @@ describe("composer-draft", () => {
     expect(readComposerDraft("srv/chan")).toEqual(DOC_WITH_PILL)
   })
 
-  it("round-trips ordered-list start, items, and pills losslessly", () => {
-    writeComposerDraft("srv/chan", DOC_WITH_ORDERED_LIST_AND_PILLS)
-    expect(readComposerDraft("srv/chan"))
-      .toEqual(DOC_WITH_ORDERED_LIST_AND_PILLS)
+  it("migrates legacy ordered-list drafts with start counter, pills, and marks into plain paragraphs", () => {
+    const legacyWithMarks = {
+      type: "doc",
+      content: [
+        DOC_WITH_ORDERED_LIST_AND_PILLS.content[0],
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: "https://example.com",
+              marks: [{ type: "link", attrs: { href: "https://example.com" } }, { type: "underline" }],
+            },
+            { type: "text", text: " bold", marks: [{ type: "bold" }] },
+          ],
+        },
+      ],
+    }
+    writeComposerDraft("srv/chan", legacyWithMarks)
+    expect(readComposerDraft("srv/chan")).toEqual({
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "42. " },
+            { type: "mention", attrs: { id: "u1", label: "Alice#0001" } },
+            { type: "text", text: " see " },
+            {
+              type: "channelRef",
+              attrs: {
+                id: "c1",
+                label: "general",
+                serverId: "s1",
+                serverName: "demo",
+              },
+            },
+          ],
+        },
+        {
+          type: "paragraph",
+          content: [{ type: "text", text: "43. second" }],
+        },
+        {
+          type: "paragraph",
+          content: [{ type: "text", text: "https://example.com bold" }],
+        },
+      ],
+    })
+  })
+
+  it("leaves non-doc corrupt objects untouched so schema validation can clear them", () => {
+    expect(migrateLegacyComposerDraft({ type: "broken" })).toEqual({ type: "broken" })
   })
 
   it("persists as JSON under the key", () => {

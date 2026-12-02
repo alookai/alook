@@ -27,7 +27,17 @@ export function prependReplyMention(
 
   const transaction = closeHistory(state.tr)
   const node = existing?.node ?? state.schema.nodes.mention.create(mention)
-  if (existing) transaction.delete(existing.position, existing.position + node.nodeSize)
+  if (existing) {
+    const from = existing.position
+    const to = existing.position + node.nodeSize
+    const $from = state.doc.resolve(from)
+    const $to = state.doc.resolve(to)
+    const hasSpaceBefore =
+      $from.parentOffset > 0 && state.doc.textBetween(from - 1, from) === " "
+    const hasSpaceAfter =
+      $to.parentOffset < $to.parent.content.size && state.doc.textBetween(to, to + 1) === " "
+    transaction.delete(from, hasSpaceBefore && hasSpaceAfter ? to + 1 : to)
+  }
   const first = transaction.doc.firstChild
   const separator = state.schema.text(" ")
   if (first?.type.name === "paragraph") {

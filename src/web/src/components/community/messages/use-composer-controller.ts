@@ -1,7 +1,6 @@
 import { useConversationActivity } from "@/contexts/view-activity"
-import { useMutation, useIsMutating, useQueryClient } from "@tanstack/react-query";
-import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections";
-import { useAtom, useCreateAtom, useCreateStore } from "@tanstack/react-store";
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { useAtom, useCreateAtom, useCreateStore } from "@tanstack/react-store"
 import {
   useCallback,
   useEffect,
@@ -9,7 +8,6 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
   type ForwardedRef,
 } from "react"
 import { useEditor, type Editor, type JSONContent } from "@tiptap/react"
@@ -32,13 +30,32 @@ import {
   pendingFilesToSendAttachments,
 } from "./composer-file-utils"
 import { createComposerDomKeyDownGuard, handleComposerEditorKeyDown } from "./composer-keydown"
-import { composerDocumentExtensions, preserveComposerPlainTextPaste, serializeComposerDocument } from "./composer-ordered-list"
+import {
+  composerDocumentExtensions,
+  hasSendableContent,
+  isVisuallyBareEmpty,
+  normalizeComposerPaste,
+  serializeComposerDocument,
+} from "./composer-schema"
 import type { ComposerHandle, ComposerProps } from "./composer-types"
 import { mentionNodesForCaretInsertion, textNodeForCaretInsertion } from "./caret-text-insertion"
 import type { ComposerViewProps } from "./composer-view"
 import { useComposerSuggestions } from "./use-composer-suggestions"
 import { useComposerReplyMention } from "./use-composer-reply-mention"
 import { createComposerFilePickerKeyboard } from "./composer-file-picker-keyboard"
+
+type ComposerDocState = {
+  bareEmpty: boolean
+  sendable: boolean
+}
+
+function readDocState(editor: Editor): ComposerDocState {
+  const doc = editor.state.doc
+  return {
+    bareEmpty: isVisuallyBareEmpty(doc),
+    sendable: hasSendableContent(doc),
+  }
+}
 
 export function useComposerController(
   {
@@ -74,30 +91,29 @@ export function useComposerController(
 ): ComposerViewProps {
   const active = useConversationActivity()
   const registry = useOptionalCommunityDbRegistry()
-  const client = useQueryClient()
   const draftKey = registry && requestedDraftKey ? `${registry.accountId}:${requestedDraftKey}` : undefined
   const isForumThreadBody = mode === "forumThreadBody"
-  const isForumThreadBodyRef = useRef(isForumThreadBody)
   const hoverCapable = useHoverCapable()
-  const hoverCapableRef = useRef(hoverCapable)
-  const editorHasContentAtom = useCreateAtom(false)
-  const [editorHasContent] = useAtom(editorHasContentAtom)
+  const docStateAtom = useCreateAtom<ComposerDocState>({ bareEmpty: true, sendable: false })
+  const [docState] = useAtom(docStateAtom)
   const isComposingAtom = useCreateAtom(false)
   const [isComposing] = useAtom(isComposingAtom)
-  const protocol = useCreateStore({ active, generation: 0, scope: "", scopeVersion: 0, draftKey, nextLongPasteIndex: 1, suppress: false, previousHasContent: false })
-  const [sendId] = useState(() => crypto.randomUUID())
-  const sendKey = useMemo(() => ["community", "composer-accept", sendId], [sendId])
-  const sendInFlight = useIsMutating({ mutationKey: sendKey, exact: true }) > 0
+  const sendInFlightAtom = useCreateAtom(false)
+  const [sendInFlight] = useAtom(sendInFlightAtom)
+  const sendInFlightRef = useRef(false)
+  const protocol = useCreateStore({
+    active,
+    hideAttach,
+    generation: 0,
+    scope: "",
+    scopeVersion: 0,
+    draftKey,
+    nextLongPasteIndex: 1,
+    suppress: false,
+    previousHasContent: false,
+  })
   const enterKeyHint = isForumThreadBody || !hoverCapable ? "enter" : "send"
-  const enterKeyHintRef = useRef(enterKeyHint)
   const resolvedPlaceholder = placeholder ?? (context === "channel" ? `Message /${channel}` : `Message ${channel}`)
-  const placeholderRef = useRef(resolvedPlaceholder)
-  useLayoutEffect(() => {
-    hoverCapableRef.current = hoverCapable
-    isForumThreadBodyRef.current = isForumThreadBody
-    enterKeyHintRef.current = enterKeyHint
-    placeholderRef.current = resolvedPlaceholder
-  }, [enterKeyHint, hoverCapable, isForumThreadBody, resolvedPlaceholder])
   const attachments = useFileAttachments(isForumThreadBody ? undefined : draftKey)
   const {
     pendingFiles,
@@ -109,13 +125,78 @@ export function useComposerController(
     fileInputRef,
     dragging,
   } = attachments
-  const addPendingFilesRef = useRef(addPendingFiles)
-  const readPendingFilesRef = useRef(readPendingFiles)
+
+  const latestRef = useRef({
+    hoverCapable,
+    isForumThreadBody,
+    enterKeyHint,
+    placeholder: resolvedPlaceholder,
+    hideAttach,
+    addPendingFiles,
+    readPendingFiles,
+    awaitPendingFiles,
+    transferPendingFiles,
+    pendingFiles,
+    onTyping,
+    onDirty,
+    onDraftChange,
+    sendContract,
+    onAcceptSend,
+    onDeferredSubmit,
+  })
   useLayoutEffect(() => {
-    addPendingFilesRef.current = addPendingFiles
-    readPendingFilesRef.current = readPendingFiles
-  }, [addPendingFiles, readPendingFiles])
+    latestRef.current = {
+      hoverCapable,
+      isForumThreadBody,
+      enterKeyHint,
+      placeholder: resolvedPlaceholder,
+      hideAttach,
+      addPendingFiles,
+      readPendingFiles,
+      awaitPendingFiles,
+      transferPendingFiles,
+      pendingFiles,
+      onTyping,
+      onDirty,
+      onDraftChange,
+      sendContract,
+      onAcceptSend,
+      onDeferredSubmit,
+    }
+  }, [
+    addPendingFiles,
+    awaitPendingFiles,
+    enterKeyHint,
+    hideAttach,
+    hoverCapable,
+    isForumThreadBody,
+    onAcceptSend,
+    onDeferredSubmit,
+    onDirty,
+    onDraftChange,
+    onTyping,
+    pendingFiles,
+    readPendingFiles,
+    resolvedPlaceholder,
+    sendContract,
+    transferPendingFiles,
+  ])
+
   const typingTimer = useRef<NodeJS.Timeout | null>(null)
+  const clearTypingTimer = useCallback(() => {
+    if (typingTimer.current) {
+      clearTimeout(typingTimer.current)
+      typingTimer.current = null
+    }
+  }, [])
+
+  const syncDocState = useCallback((target: Editor, override?: ComposerDocState) => {
+    const next = override ?? readDocState(target)
+    const current = docStateAtom.get()
+    if (current.bareEmpty === next.bareEmpty && current.sendable === next.sendable) return
+    docStateAtom.set(next)
+  }, [docStateAtom])
+
   const sendRef = useRef<() => void>(() => {})
   const editorRef = useRef<Editor | null>(null)
   const scope = `${context}\u0000${channel}\u0000${draftKey ?? ""}`
@@ -133,6 +214,7 @@ export function useComposerController(
     editorRef,
     canSuggest,
     scope,
+    isComposing,
     members,
     context,
     mentionCandidates,
@@ -142,45 +224,59 @@ export function useComposerController(
   })
   const { resetPopups, bindEditor } = suggestions
   useLayoutEffect(() => {
-    protocol.setState((state) => ({ ...state, draftKey, scope, ...(state.scope !== scope ? { scopeVersion: state.scopeVersion + 1, nextLongPasteIndex: 1 } : {}) }))
-  }, [scope, draftKey, protocol])
-  const fireTyping = () => {
-    if (!protocol.get().active || !onTyping || typingTimer.current) return
-    onTyping()
+    protocol.setState((state) => ({
+      ...state,
+      draftKey,
+      hideAttach,
+      scope,
+      ...(state.scope !== scope ? { scopeVersion: state.scopeVersion + 1, nextLongPasteIndex: 1 } : {}),
+    }))
+  }, [scope, draftKey, hideAttach, protocol])
+
+  const fireTyping = useCallback(() => {
+    const onTypingLatest = latestRef.current.onTyping
+    if (!protocol.get().active || !onTypingLatest || typingTimer.current) return
+    onTypingLatest()
     typingTimer.current = setTimeout(() => {
       typingTimer.current = null
     }, 3_000)
-  }
+  }, [protocol])
+
+  const emitDirtyTransition = useCallback((targetEditor: Editor | null) => {
+    if (!targetEditor) return
+    const next = hasSendableContent(targetEditor.state.doc) || latestRef.current.pendingFiles.length > 0
+    if (next === protocol.get().previousHasContent) return
+    protocol.setState((state) => ({ ...state, previousHasContent: next }))
+    latestRef.current.onDirty?.(next)
+  }, [protocol])
+
   const domKeyDownGuard = useMemo(() => createComposerDomKeyDownGuard(), [])
   const extensions = useMemo(
     () => [
-      ...composerDocumentExtensions(isForumThreadBody),
+      ...composerDocumentExtensions(),
       suggestions.mentionExtension,
       suggestions.channelRefExtension,
     ],
-    [isForumThreadBody, suggestions.mentionExtension, suggestions.channelRefExtension],
+    [suggestions.mentionExtension, suggestions.channelRefExtension],
   )
   const editorProps = useMemo<NonNullable<Parameters<typeof useEditor>[0]["editorProps"]>>(
     () => ({
       attributes: () => ({
         class: "outline-none",
-        "aria-label": placeholderRef.current,
-        enterkeyhint: enterKeyHintRef.current,
+        "aria-label": latestRef.current.placeholder,
+        enterkeyhint: latestRef.current.enterKeyHint,
       }),
       handleKeyDown: (view, event) =>
         handleComposerEditorKeyDown(view, event, {
-          hoverCapable: hoverCapableRef.current,
+          hoverCapable: latestRef.current.hoverCapable,
           channelRefOpen:
-            suggestions.channelRefPopupRef.current.items.length > 0 &&
-            suggestions.channelRefPopupRef.current.command !== null,
-          isForumThreadBody: isForumThreadBodyRef.current,
+            suggestions.channelRefPopupRef.current.command !== null
+            && suggestions.channelRefPopupRef.current.items.length > 0,
+          isForumThreadBody: latestRef.current.isForumThreadBody,
           mentionOpen:
-            suggestions.mentionPopupRef.current.items.length > 0 &&
-            suggestions.mentionPopupRef.current.command !== null,
+            suggestions.mentionPopupRef.current.command !== null
+            && suggestions.mentionPopupRef.current.items.length > 0,
           send: () => sendRef.current(),
-          liftEmptyBlock: () => editorRef.current?.commands.liftEmptyBlock() ?? false,
-          splitListItem: () => editorRef.current?.commands.splitListItem("listItem") ?? false,
-          undoInputRule: () => editorRef.current?.commands.undoInputRule() ?? false,
         }),
       handleDOMEvents: {
         compositionstart: () => {
@@ -190,8 +286,15 @@ export function useComposerController(
         },
         compositionend: () => {
           isComposingAtom.set(false)
-          if (editorRef.current) editorHasContentAtom.set(!editorRef.current.isEmpty)
+          if (editorRef.current) syncDocState(editorRef.current)
           domKeyDownGuard.onCompositionEnd()
+          return false
+        },
+        focusout: (view, event) => {
+          const nextTarget = event.relatedTarget
+          if (!(nextTarget instanceof Node) || !view.dom.contains(nextTarget)) {
+            isComposingAtom.set(false)
+          }
           return false
         },
         keydown: (view, event) => domKeyDownGuard.onKeyDown(view, event),
@@ -200,21 +303,25 @@ export function useComposerController(
           const files = clipboardFiles(event.clipboardData?.items)
           if (files.length > 0) {
             event.preventDefault()
-            void addPendingFilesRef.current(files)
+            if (!latestRef.current.hideAttach) {
+              void latestRef.current.addPendingFiles(files)
+            }
             return true
           }
 
-          const clipboardText = event.clipboardData?.getData("text/plain")
-          const attachment = createLongPasteAttachment(
-            clipboardText,
-            readPendingFilesRef.current().map(({ file }) => file.name),
-            protocol.get().nextLongPasteIndex,
-          )
-          if (attachment) {
-            event.preventDefault()
-            protocol.setState((state) => ({ ...state, nextLongPasteIndex: attachment.nextIndex }))
-            void addPendingFilesRef.current([attachment.file])
-            return true
+          if (!latestRef.current.hideAttach) {
+            const clipboardText = event.clipboardData?.getData("text/plain")
+            const attachment = createLongPasteAttachment(
+              clipboardText,
+              latestRef.current.readPendingFiles().map(({ file }) => file.name),
+              protocol.get().nextLongPasteIndex,
+            )
+            if (attachment) {
+              event.preventDefault()
+              protocol.setState((state) => ({ ...state, nextLongPasteIndex: attachment.nextIndex }))
+              void latestRef.current.addPendingFiles([attachment.file])
+              return true
+            }
           }
 
           return false
@@ -222,7 +329,7 @@ export function useComposerController(
       },
       handlePaste: (view, event, slice) => {
         if (!protocol.get().active) { event.preventDefault(); return true }
-        return preserveComposerPlainTextPaste(
+        return normalizeComposerPaste(
           view,
           event.clipboardData?.getData("text/plain"),
           event.clipboardData?.getData("text/html"),
@@ -239,28 +346,32 @@ export function useComposerController(
     }),
     [
       domKeyDownGuard,
-      editorHasContentAtom,
       isComposingAtom,
       protocol,
       suggestions.channelRefPopupRef,
       suggestions.mentionPopupRef,
+      syncDocState,
     ],
   )
   const editor = useEditor({
     immediatelyRender: false,
     extensions,
     editorProps,
+    onCreate: ({ editor: createdEditor }) => {
+      syncDocState(createdEditor)
+    },
     onUpdate: ({ editor: updatedEditor }) => {
-      editorHasContentAtom.set(!updatedEditor.isEmpty)
+      const nextState = readDocState(updatedEditor)
+      syncDocState(updatedEditor, nextState)
       if (protocol.get().suppress) return
       fireTyping()
-      emitDirtyTransition()
-      onDraftChangeRef.current?.()
+      emitDirtyTransition(updatedEditor)
+      latestRef.current.onDraftChange?.()
       const key = protocol.get().draftKey
-      if (key && !isForumThreadBody) {
+      if (key && !latestRef.current.isForumThreadBody) {
         scheduleComposerDraftWrite(
           key,
-          updatedEditor.isEmpty ? null : updatedEditor.getJSON(),
+          nextState.sendable ? updatedEditor.getJSON() : null,
         )
       }
     },
@@ -268,13 +379,14 @@ export function useComposerController(
       isComposingAtom.set(false)
       resetPopups(blurredEditor)
       const key = protocol.get().draftKey
-      if (key && !isForumThreadBody) flushComposerDraft(key)
+      if (key && !latestRef.current.isForumThreadBody) flushComposerDraft(key)
     },
   })
   useLayoutEffect(() => {
     protocol.setState((state) => ({ ...state, active }))
     editor?.setEditable(active, false)
     if (!active) {
+      clearTypingTimer()
       isComposingAtom.set(false)
       editor?.commands.blur()
       resetPopups(editor)
@@ -283,18 +395,20 @@ export function useComposerController(
     }
     const onDestroy = () => {
       if (editorRef.current !== editor) return
+      clearTypingTimer()
       isComposingAtom.set(false)
       protocol.setState((state) => ({ ...state, active: false, generation: state.generation + 1 }))
       resetPopups(editor, false)
     }
     editor?.on("destroy", onDestroy)
     return () => {
+      clearTypingTimer()
       isComposingAtom.set(false)
       protocol.setState((state) => ({ ...state, active: false, generation: state.generation + 1 }))
       editor?.off("destroy", onDestroy)
       resetPopups(editor)
     }
-  }, [active, editor, isComposingAtom, isForumThreadBody, protocol, resetPopups])
+  }, [active, clearTypingTimer, editor, isComposingAtom, isForumThreadBody, protocol, resetPopups])
   useLayoutEffect(() => {
     editorRef.current = editor
     bindEditor?.(editor)
@@ -309,8 +423,18 @@ export function useComposerController(
   useLayoutEffect(() => {
     editor?.view?.dom?.setAttribute("enterkeyhint", enterKeyHint)
   }, [editor, enterKeyHint])
-  useEffect(() => {
+
+  const hydratedScopeRef = useRef<{ editor: Editor | null; draftKey: string | undefined }>({
+    editor: null,
+    draftKey: undefined,
+  })
+  useLayoutEffect(() => {
     if (!editor || isForumThreadBody || !draftKey) return
+    const switchedWhileMounted =
+      hydratedScopeRef.current.editor === editor &&
+      hydratedScopeRef.current.draftKey !== undefined &&
+      hydratedScopeRef.current.draftKey !== draftKey
+    hydratedScopeRef.current = { editor, draftKey }
     const doc = readComposerDraft(draftKey)
     if (doc) {
       resetPopups(editor)
@@ -320,66 +444,32 @@ export function useComposerController(
             emitUpdate: false,
             errorOnInvalidContent: true,
           })
-          editorHasContentAtom.set(!editor.isEmpty)
+          syncDocState(editor)
         } catch {
           clearComposerDraft(draftKey)
         }
+      })
+    } else if (switchedWhileMounted) {
+      resetPopups(editor)
+      suppressSuggestions(() => {
+        editor.commands.clearContent(false)
+        syncDocState(editor, { bareEmpty: true, sendable: false })
       })
     }
     return () => {
       flushComposerDraft(draftKey)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editor, draftKey])
-  const onDirtyRef = useRef(onDirty)
-  const onDraftChangeRef = useRef(onDraftChange)
-  useEffect(() => {
-    onDirtyRef.current = onDirty
-    onDraftChangeRef.current = onDraftChange
-  }, [onDirty, onDraftChange])
-  const emitDirtyTransition = () => {
-    if (!editor) return
-    const next = !editor.isEmpty || pendingFiles.length > 0
-    if (next === protocol.get().previousHasContent) return
-    protocol.setState((state) => ({ ...state, previousHasContent: next }))
-    onDirtyRef.current?.(next)
-  }
+  }, [draftKey, editor, isForumThreadBody, resetPopups, suppressSuggestions, syncDocState])
+
   const previousPendingCountRef = useRef(pendingFiles.length)
   useEffect(() => {
-    emitDirtyTransition()
+    emitDirtyTransition(editor)
     if (previousPendingCountRef.current !== pendingFiles.length) {
       previousPendingCountRef.current = pendingFiles.length
-      if (!protocol.get().suppress) onDraftChangeRef.current?.()
+      if (!protocol.get().suppress) latestRef.current.onDraftChange?.()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingFiles, editor])
+  }, [pendingFiles, editor, emitDirtyTransition, protocol])
 
-  const sendCommand = useMutation({ mutationKey: sendKey, gcTime: 0,
-    mutationFn: async ({ generation, scopeVersion, editor }: { generation: number; scopeVersion: number; editor: Editor }) => {
-      const assert = () => { const current = protocol.get(); if (!current.active || current.generation !== generation || current.scopeVersion !== scopeVersion) throw new DOMException("Retired composer send", "AbortError") }
-      assert()
-      const preparedFiles = await awaitPendingFiles()
-      assert()
-      if (editor.isEmpty && preparedFiles.length === 0) return
-      const markdown = editor.isEmpty ? "" : serializeComposerDocument(editor).trim()
-      const mentionType = detectMentionType(markdown), payload = pendingFilesToSendAttachments([...preparedFiles])
-      if (sendContract === "accepted") { if (!onAcceptSend?.(markdown, payload, mentionType)) return }
-      else await onDeferredSubmit?.(markdown, payload, mentionType)
-      assert()
-      if (isForumThreadBody) return
-      const accepted = sendContract === "accepted"
-      if (accepted && typingTimer.current) clearTimeout(typingTimer.current)
-      if (accepted) typingTimer.current = null
-      protocol.setState((state) => ({ ...state, suppress: accepted }))
-      try { editor.commands.clearContent() } finally { protocol.setState((state) => ({ ...state, suppress: false })) }
-      isComposingAtom.set(false)
-      editorHasContentAtom.set(false)
-      if (protocol.get().draftKey) clearComposerDraft(protocol.get().draftKey!)
-      transferPendingFiles()
-      protocol.setState((state) => ({ ...state, nextLongPasteIndex: 1 }))
-      resetPopups()
-    },
-  })
   const pickerKeyboard = useMemo(() => createComposerFilePickerKeyboard(editor,
     () => protocol.get().active && protocol.get().scope === scope,
     () => suppressSuggestions(() => { editor?.view.dom.blur(); editor?.view.focus() }),
@@ -389,11 +479,58 @@ export function useComposerController(
 
   const send = useCallback(() => {
     pickerKeyboard.retire()
-    if (!editor || client.isMutating({ mutationKey: sendKey, exact: true })) return
+    if (!editor || sendInFlightRef.current) return
     const current = protocol.get()
     if (!current.active) return
-    sendCommand.mutate({ generation: current.generation, scopeVersion: current.scopeVersion, editor })
-  }, [client, editor, pickerKeyboard, protocol, sendCommand, sendKey])
+    const { generation, scopeVersion } = current
+    const targetEditor = editor
+    sendInFlightRef.current = true
+    sendInFlightAtom.set(true)
+    const isCurrent = () => {
+      const state = protocol.get()
+      return state.active && state.generation === generation && state.scopeVersion === scopeVersion
+    }
+    void (async () => {
+      try {
+        if (!isCurrent()) return
+        const preparedFiles = await latestRef.current.awaitPendingFiles()
+        if (!isCurrent()) return
+        const sendable = hasSendableContent(targetEditor.state.doc)
+        if (!sendable && preparedFiles.length === 0) return
+        const markdown = sendable ? serializeComposerDocument(targetEditor).trim() : ""
+        const mentionType = detectMentionType(markdown)
+        const payload = pendingFilesToSendAttachments([...preparedFiles])
+        const {
+          sendContract: contract,
+          onAcceptSend: acceptSend,
+          onDeferredSubmit: deferredSubmit,
+          isForumThreadBody: forumMode,
+        } = latestRef.current
+        if (contract === "accepted") {
+          if (!acceptSend?.(markdown, payload, mentionType)) return
+        } else {
+          await deferredSubmit?.(markdown, payload, mentionType)
+        }
+        if (!isCurrent() || forumMode) return
+        const accepted = contract === "accepted"
+        if (accepted) clearTypingTimer()
+        protocol.setState((state) => ({ ...state, suppress: accepted }))
+        try { targetEditor.commands.clearContent() } finally { protocol.setState((state) => ({ ...state, suppress: false })) }
+        isComposingAtom.set(false)
+        syncDocState(targetEditor, { bareEmpty: true, sendable: false })
+        const activeDraftKey = protocol.get().draftKey
+        if (activeDraftKey) clearComposerDraft(activeDraftKey)
+        latestRef.current.transferPendingFiles()
+        protocol.setState((state) => ({ ...state, nextLongPasteIndex: 1 }))
+        resetPopups()
+      } catch {
+        // Keep draft intact and unlock single-flight gate in finally.
+      } finally {
+        sendInFlightRef.current = false
+        sendInFlightAtom.set(false)
+      }
+    })()
+  }, [clearTypingTimer, editor, isComposingAtom, pickerKeyboard, protocol, resetPopups, sendInFlightAtom, syncDocState])
 
   useLayoutEffect(() => {
     sendRef.current = send
@@ -404,6 +541,7 @@ export function useComposerController(
     attachments,
     () => suppressSuggestions(() => editor?.commands.focus()),
     pickerKeyboard.prepare,
+    () => !protocol.get().hideAttach,
   )
 
   useImperativeHandle(ref, () => ({
@@ -417,7 +555,9 @@ export function useComposerController(
       editor.chain().focus().insertContent(insertion).run()
     },
     insertMentionAtCaret: (mention) => {
-      if (protocol.get().active && editor && mention.id && mention.label) editor.chain().focus().insertContent(mentionNodesForCaretInsertion(mention, editor.state)).run()
+      if (protocol.get().active && editor && mention.id && mention.label) {
+        editor.chain().focus().insertContent(mentionNodesForCaretInsertion(mention, editor.state)).run()
+      }
     },
     submitNow: () => {
       send()
@@ -425,19 +565,25 @@ export function useComposerController(
     resetAfterSubmit: () => {
       if (!protocol.get().active || !editor) return
       pickerKeyboard.retire()
-      editor.commands.clearContent()
+      clearTypingTimer()
+      suppressSuggestions(() => {
+        editor.commands.clearContent()
+      })
       isComposingAtom.set(false)
-      editorHasContentAtom.set(false)
+      syncDocState(editor, { bareEmpty: true, sendable: false })
       clearPendingFiles()
       protocol.setState((state) => ({ ...state, nextLongPasteIndex: 1 }))
       resetPopups()
     },
-    isEmpty: () => !editor || (editor.isEmpty && readPendingFilesRef.current().length === 0),
+    isEmpty: () => !editor || (!hasSendableContent(editor.state.doc) && latestRef.current.readPendingFiles().length === 0),
     openFilePicker: () => {
       if (!protocol.get().active) return
-      fileInputRef.current?.click()
+      const input = fileInputRef.current
+      if (!input) return
+      pickerKeyboard.prepare(input)
+      input.click()
     },
-  }), [clearPendingFiles, editor, editorHasContentAtom, fileInputRef, isComposingAtom, pickerKeyboard, protocol, resetPopups, send, suppressSuggestions])
+  }), [clearPendingFiles, clearTypingTimer, editor, fileInputRef, isComposingAtom, pickerKeyboard, protocol, resetPopups, send, suppressSuggestions, syncDocState])
 
   useEffect(() => {
     if (!active || !autoFocus || !editor || isForumThreadBody || editor.isFocused) return
@@ -450,7 +596,7 @@ export function useComposerController(
   return {
     ...attachmentInputHandlers,
     isForumThreadBody,
-    dragging: active && dragging,
+    dragging: active && !hideAttach && dragging,
     mentionPopup: suggestions.mentionPopup,
     mentionPresentation: suggestions.mentionPresentation,
     mentionPagination: suggestions.mentionPagination,
@@ -462,13 +608,13 @@ export function useComposerController(
     fileInputRef,
     editor,
     placeholder: resolvedPlaceholder,
-    showPlaceholder: !editorHasContent && !isComposing,
+    showPlaceholder: docState.bareEmpty && !isComposing,
     hideAttach,
     hideEmoji,
     showSend: !isForumThreadBody,
     sending: sendInFlight,
     sendDisabled:
-      !active || sendInFlight || pendingFiles.some((file) => file.preparationFailed) || (!editorHasContent && pendingFiles.length === 0),
+      !active || sendInFlight || pendingFiles.some((file) => file.preparationFailed) || (!docState.sendable && pendingFiles.length === 0),
     inputTestId,
     sendTestId,
     attachTestId,

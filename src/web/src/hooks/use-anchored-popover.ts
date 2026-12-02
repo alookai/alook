@@ -130,25 +130,22 @@ export function useAnchoredPopover(
   active: boolean,
 ): AnchoredPopoverGeometry | null {
   const boundary = useSafeAreaBoundary()
-  const [snapshot, setSnapshot] = useAtom(useCreateAtom<{
-    getRect: AnchorRectResolver
-    geometry: AnchoredPopoverGeometry | null
-  } | null>(null))
+  const [snapshot, setSnapshot] = useAtom(useCreateAtom<AnchoredPopoverGeometry | null>(null))
 
   useEffect(() => {
-    if (!active || !getRect) return
+    if (!active || !getRect) {
+      setSnapshot(null)
+      return
+    }
     const refresh = () => {
       const next = readAnchoredPopoverGeometry(getRect, boundary)
-      setSnapshot((current) => current?.getRect === getRect
-        && geometryEqual(current.geometry, next)
-        ? current
-        : { getRect, geometry: next })
+      setSnapshot((current) => (geometryEqual(current, next) ? current : next))
     }
     refresh()
     return subscribeAnchoredPopoverChanges(refresh)
   }, [active, boundary, getRect, setSnapshot])
 
-  return active && snapshot?.getRect === getRect ? snapshot.geometry : null
+  return active && getRect ? snapshot : null
 }
 
 /**
