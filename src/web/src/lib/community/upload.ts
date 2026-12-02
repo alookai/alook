@@ -17,6 +17,7 @@ import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { getPrimaryDb } from "@/lib/db"
 import type { AuthContext } from "@/lib/middleware/auth"
 import { isInlineAttachmentContentType } from "./attachment-content-type"
+import { withR2Retry } from "./r2-retry"
 import {
   buildServerIconKey,
   buildUserAvatarObjectKey,
@@ -222,10 +223,16 @@ async function putAttachmentContent(bucket: R2Bucket, file: File, prefix: string
   }
   const digest = hash.digest("hex")
   const key = `${prefix}/sha256/${digest}`
-  const stored = await bucket.put(key, file, {
-    onlyIf: { etagDoesNotMatch: "*" },
-    sha256: digest,
-  }) ?? await bucket.head(key)
+  const stored = await withR2Retry(
+    () => bucket.put(key, file, {
+      onlyIf: { etagDoesNotMatch: "*" },
+      sha256: digest,
+    }),
+    { op: "put" },
+  ) ?? await withR2Retry(
+    () => bucket.head(key),
+    { op: "head" },
+  )
   if (!stored || stored.size !== file.size || !stored.checksums.sha256
     || Buffer.from(stored.checksums.sha256).toString("hex") !== digest) {
     throw new Error("attachment content verification failed")
@@ -378,9 +385,12 @@ export async function handleServerIconUpload(
   const fileId = crypto.randomUUID()
   const key = buildServerIconKey(serverId, fileId)
 
-  await env.COMMUNITY_MEDIA.put(key, file, {
-    httpMetadata: { contentType: file.type },
-  })
+  await withR2Retry(
+    () => env.COMMUNITY_MEDIA.put(key, file, {
+      httpMetadata: { contentType: file.type },
+    }),
+    { op: "put" },
+  )
 
   return {
     ok: true,
@@ -423,9 +433,12 @@ async function handleAvatarUpload(
     return { ok: false, response: writeError("avatar must be png / jpeg / webp / gif", 400) }
   }
 
-  await env.COMMUNITY_MEDIA.put(key, file, {
-    httpMetadata: { contentType: file.type },
-  })
+  await withR2Retry(
+    () => env.COMMUNITY_MEDIA.put(key, file, {
+      httpMetadata: { contentType: file.type },
+    }),
+    { op: "put" },
+  )
 
   return {
     ok: true,

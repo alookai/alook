@@ -50,4 +50,15 @@ describe("GET attachment thumbnail", () => {
     expect(response.headers.get("Cache-Control")).toBe("private, max-age=31536000, immutable")
     expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff")
   })
+
+  it("retries thumbnail R2 get on transient internal error (10001)", async () => {
+    mockAuthorizeAttachment.mockResolvedValue({ ok: true, row: { thumbnailR2Key: "key.thumb" } })
+    mockR2Get
+      .mockRejectedValueOnce(new Error("get: We encountered an internal error. Please try again. (10001)"))
+      .mockResolvedValueOnce({ body: new ReadableStream() })
+
+    const response = await GET(request, ctx)
+    expect(response.status).toBe(200)
+    expect(mockR2Get).toHaveBeenCalledTimes(2)
+  })
 })

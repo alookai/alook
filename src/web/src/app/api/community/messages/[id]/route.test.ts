@@ -424,8 +424,8 @@ describe("GET /api/community/messages/[id]", () => {
     expect(mockResolveTargetForMember).not.toHaveBeenCalled()
   })
 
-  it("bot non-integer seq → 400", async () => {
-    const res = await GET(botReq("/s/general", "abc"), ctxResolve)
+  it.each(["abc", "NaN", "", " ", "-1", "1.5", "0x5", "1e25", "999999999999999999999"])("bot invalid seq (%s) → 400", async (badSeq) => {
+    const res = await GET(botReq("/s/general", badSeq), ctxResolve)
     expect(res.status).toBe(400)
     expect(mockResolveTargetForMember).not.toHaveBeenCalled()
   })

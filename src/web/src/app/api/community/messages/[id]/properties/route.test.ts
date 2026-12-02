@@ -149,6 +149,19 @@ describe("bot message property route", () => {
     expect(mockResolve).not.toHaveBeenCalled()
   })
 
+  it.each(["NaN", "", "1.5", "0x5", "1e25"])("passes NaN to target resolution when GET seq query (%s) is not a strict positive decimal integer", async (badSeq) => {
+    mockResolve.mockResolvedValueOnce({ ok: false, status: 400, error: "valid seq required" })
+    const res = await GET(
+      new NextRequest(`http://localhost/api/community/messages/resolve/properties?ref=%2Fdemo%231234%2Fforum&seq=${encodeURIComponent(badSeq)}`),
+      ctx,
+    )
+    expect(res.status).toBe(400)
+    expect(mockResolve).toHaveBeenCalledWith(replicaDb, "bot1", {
+      channel: "/demo#1234/forum",
+      seq: Number.NaN,
+    }, { requireSurfaceAccess: true })
+  })
+
   it("masks invalid channel types and failed target resolution on reads", async () => {
     mockGetChannelType.mockResolvedValueOnce("category")
     const invalidType = await GET(getRequest(), ctx)

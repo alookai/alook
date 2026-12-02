@@ -193,11 +193,11 @@ async function handleBotResolve(
   const ref = params.get("ref")
   const seqRaw = params.get("seq")
   if (!ref) return writeError("channel ref required", 400)
-  const seq = seqRaw === null ? NaN : Number(seqRaw)
-  if (!Number.isInteger(seq)) return writeError("valid seq required", 400)
+  if (seqRaw === null || !/^(0|[1-9]\d*)$/.test(seqRaw)) return writeError("valid seq required", 400)
+  const seq = Number(seqRaw)
+  if (!Number.isSafeInteger(seq)) return writeError("valid seq required", 400)
   // seq 0 is the legacy pre-migration sentinel — never a real message.
   if (seq === 0) return writeError("seq 0 is not a real message", 404)
-  if (seq < 0) return writeError("valid seq required", 400)
 
   // Member-scoped resolve FIRST (unreachable → 404 before any lookup, ①-C). No
   // create-if-missing — resolve is pure addressing (resolve≠create).

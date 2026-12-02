@@ -17,12 +17,15 @@ import { handleHumanSend, handleBotSend } from "@/lib/community/message-send.ser
 // one door's single addressing input — id (path) xor ref (body), Gener #752.
 const REF_PLACEHOLDER_ID = "resolve"
 
-// Parse a non-negative integer query param (bot read's seq anchors/limit).
-// Returns undefined for absent/invalid so downstream defaults apply.
-function parseIntParam(raw: string | null): number | undefined {
-  if (raw === null) return undefined
+function parseStrictIntParam(
+  raw: string | null,
+  min: 0 | 1,
+): { ok: true; value: number | undefined } | { ok: false } {
+  if (raw === null) return { ok: true, value: undefined }
+  const pattern = min === 1 ? /^[1-9]\d*$/ : /^(0|[1-9]\d*)$/
+  if (!pattern.test(raw)) return { ok: false }
   const n = Number(raw)
-  return Number.isInteger(n) && n >= 0 ? n : undefined
+  return Number.isSafeInteger(n) ? { ok: true, value: n } : { ok: false }
 }
 
 /**
@@ -79,11 +82,20 @@ export const GET = withAuth(communityActorPolicy(), async (req: NextRequest, ctx
 
   // ── bot arm: seq-anchored window → agent-message projection → {items} ──
   if (ctx.actor.kind === "bot" && !requestsCommunityContract(req.headers)) {
+    const before = parseStrictIntParam(params.get("before"), 0)
+    if (!before.ok) return writeError("invalid before parameter", 400)
+    const after = parseStrictIntParam(params.get("after"), 0)
+    if (!after.ok) return writeError("invalid after parameter", 400)
+    const around = parseStrictIntParam(params.get("around"), 0)
+    if (!around.ok) return writeError("invalid around parameter", 400)
+    const limit = parseStrictIntParam(params.get("limit"), 1)
+    if (!limit.ok) return writeError("invalid limit parameter", 400)
+
     const readParams = {
-      before: parseIntParam(params.get("before")),
-      after: parseIntParam(params.get("after")),
-      around: parseIntParam(params.get("around")),
-      limit: parseIntParam(params.get("limit")),
+      before: before.value,
+      after: after.value,
+      around: around.value,
+      limit: limit.value,
     }
     const { items, hasMore, latestSeq } = await queries.communityAgentInbox.listMessagesBySeq(
       db,

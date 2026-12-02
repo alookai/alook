@@ -448,4 +448,15 @@ describe("HTML attachment preview mode", () => {
     expect(failed.status).toBe(500)
     expect(failed.headers.get("cache-control")).toBe("private, no-store")
   })
+
+  it("retries attachment R2 get on transient internal error (10001)", async () => {
+    allowPersistedHuman(persistedRow())
+    mockR2Get
+      .mockRejectedValueOnce(new Error("get: We encountered an internal error. Please try again. (10001)"))
+      .mockResolvedValueOnce(r2Object())
+
+    const response = await GET(req(), ctx())
+    expect(response.status).toBe(200)
+    expect(mockR2Get).toHaveBeenCalledTimes(2)
+  })
 })

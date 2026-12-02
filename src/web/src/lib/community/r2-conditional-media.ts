@@ -1,3 +1,5 @@
+import { withR2Retry } from "./r2-retry"
+
 function isInvalidConditionalEtagError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
   return error instanceof TypeError || /invalid etag|etag/i.test(message)
@@ -19,14 +21,17 @@ export async function getConditionalMediaResponse(
 
   if (ifNoneMatch) {
     try {
-      obj = await bucket.get(key, { onlyIf: new Headers({ "if-none-match": ifNoneMatch }) })
+      obj = await withR2Retry(
+        () => bucket.get(key, { onlyIf: new Headers({ "if-none-match": ifNoneMatch }) }),
+        { op: "get" },
+      )
       conditionalApplied = true
     } catch (error) {
       if (!isInvalidConditionalEtagError(error)) throw error
-      obj = await bucket.get(key)
+      obj = await withR2Retry(() => bucket.get(key), { op: "get" })
     }
   } else {
-    obj = await bucket.get(key)
+    obj = await withR2Retry(() => bucket.get(key), { op: "get" })
   }
 
   if (!obj) return null

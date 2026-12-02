@@ -6,6 +6,7 @@ import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { withPrivateMediaCache } from "@/lib/middleware/private-media-cache"
 import { authorizeAttachment } from "@/lib/community/attachment-authorization"
 import { ATTACHMENT_PRIVATE_IMMUTABLE_CACHE } from "@/lib/community/storage"
+import { withR2Retry } from "@/lib/community/r2-retry"
 
 const log = createLogger({ service: "community-attachment-thumbnail-download" })
 
@@ -21,7 +22,8 @@ export const GET = withPrivateMediaCache(withAuth(communityActorPolicy(), async 
       return NextResponse.json({ error: "attachment not found" }, { status: 404 })
     }
 
-    const obj = await ctx.env.COMMUNITY_MEDIA.get(authz.row.thumbnailR2Key)
+    const thumbnailR2Key = authz.row.thumbnailR2Key
+    const obj = await withR2Retry(() => ctx.env.COMMUNITY_MEDIA.get(thumbnailR2Key), { op: "get" })
     if (!obj) {
       return NextResponse.json({ error: "attachment storage unavailable" }, { status: 502 })
     }
