@@ -13,8 +13,9 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Avatar } from "../avatar"
 import { PeoplePickerBody, PeoplePickerHeader, PeoplePickerRowsSkeleton, resolvePeoplePickerViewState } from "../people-picker"
 import { hasStatus } from "./status-presets"
+import { isSelfBotFriendship } from "@alook/shared"
 import { useInvitableFriends } from "@/hooks/community/use-invitable-friends"
-import { useResolveOrCreateInvite, useCreateOrGetDm } from "@/hooks/community/mutations"
+import { useResolveOrCreateInvite, useCreateOrGetDm, useAddOwnedBotToServer } from "@/hooks/community/mutations"
 import { useFriendsPresence } from "@/hooks/community/use-friends"
 import { useDmMessageSender, type DmSendReceipt } from "@/hooks/community/use-dm-message-sender"
 import { useCurrentUser } from "@/contexts/community/current-user"
@@ -42,16 +43,20 @@ function inviteUrl(token: string) {
 export const InviteFriendRow = memo(function InviteFriendRow({
   friend,
   tokenReady,
+  friendsReady = tokenReady,
   inviting,
   invited,
   onInvite,
 }: {
   friend: Friend
   tokenReady: boolean
+  friendsReady?: boolean
   inviting: boolean
   invited: boolean
   onInvite: (friend: Friend) => void
 }) {
+  const directJoin = isSelfBotFriendship(friend.id)
+  const ready = directJoin ? friendsReady : tokenReady
   return (
     <div
       data-slot="people-picker-row"
@@ -80,13 +85,15 @@ export const InviteFriendRow = memo(function InviteFriendRow({
       <Button
         size="sm"
         variant={invited ? "secondary" : "default"}
-        disabled={!tokenReady || inviting || invited || !friend.userId}
+        disabled={!ready || inviting || invited || !friend.userId}
         onClick={() => onInvite(friend)}
       >
         {inviting ? (
-          <Loader2 aria-label="Sending invite" className="size-4 animate-spin" />
+          <Loader2 aria-label={directJoin ? "Adding bot" : "Sending invite"} className="size-4 animate-spin" />
         ) : invited ? (
-          "Invited"
+          directJoin ? "Added" : "Invited"
+        ) : directJoin ? (
+          "Add"
         ) : (
           "Invite"
         )}
@@ -148,6 +155,7 @@ export function InviteDialog({
   const { friends } = friendsQuery
   const resolver = useResolveOrCreateInvite(serverId)
   const createOrGetDm = useCreateOrGetDm()
+  const addOwnedBot = useAddOwnedBotToServer()
   const { accept: acceptDmMessage } = useDmMessageSender()
   const currentResolution = resolver.variables?.assert.signal === view.signal
   const selectedCode = currentResolution ? resolver.data?.token : undefined
@@ -161,26 +169,38 @@ export function InviteDialog({
     resolveInvite({ currentUserId: currentUser.id, assert })
   }, [open, currentResolution, view, currentUser.id, resolveInvite])
 
-  type SendIntent = { userId: string; token: string; author: { id: string; name: string; avatar: string }; assert: ReturnType<typeof view.capture> }
+  type SendIntent =
+    | { kind: "bot-add"; userId: string; name: string; assert: ReturnType<typeof view.capture> }
+    | { kind: "dm-invite"; userId: string; token: string; author: { id: string; name: string; avatar: string }; assert: ReturnType<typeof view.capture> }
   const viewportRef = useRef<HTMLDivElement>(null)
   const sendKey = useMemo(() => ["community", "invite-send", serverId] as const, [serverId])
   const sender = useMutation({
     mutationKey: sendKey,
     gcTime: 0,
-    mutationFn: async ({ userId, token, author, assert }: SendIntent) => {
-      assert()
+    mutationFn: async (intent: SendIntent) => {
+      intent.assert()
+      if (intent.kind === "bot-add") {
+        if (!friendsQuery.isCurrentRead()) throw new DOMException("Invite inputs changed", "AbortError")
+        await addOwnedBot.mutateAsync({ serverId, userId: intent.userId, assertActive: intent.assert })
+        intent.assert()
+        ui.setState((state) => ({ ...state, invitedUserIds: new Set(state.invitedUserIds).add(intent.userId) }))
+        toast(`${intent.name} joined ${serverName}`)
+        return
+      }
       if (!friendsQuery.isCurrentRead() || !invitesQuery.isCurrentRead()) throw new DOMException("Invite inputs changed", "AbortError")
-      const dmId = findCachedActiveDmId(client, userId)
-        ?? (await createOrGetDm.mutateAsync({ userId, assertActive: assert })).conversation.id
-      assert()
-      const receipt = acceptDmMessage({ dmId, content: inviteUrl(token), author, assertActive: assert })
-      await awaitCommittedInvite(receipt, () => { assert(); void captureProductAnalytics({ event: "human_invitation_sent" }, assert) })
-      assert()
-      ui.setState((state) => ({ ...state, invitedUserIds: new Set(state.invitedUserIds).add(userId) }))
+      const dmId = findCachedActiveDmId(client, intent.userId)
+        ?? (await createOrGetDm.mutateAsync({ userId: intent.userId, assertActive: intent.assert })).conversation.id
+      intent.assert()
+      const receipt = acceptDmMessage({ dmId, content: inviteUrl(intent.token), author: intent.author, assertActive: intent.assert })
+      await awaitCommittedInvite(receipt, () => { intent.assert(); void captureProductAnalytics({ event: "human_invitation_sent" }, intent.assert) })
+      intent.assert()
+      ui.setState((state) => ({ ...state, invitedUserIds: new Set(state.invitedUserIds).add(intent.userId) }))
     },
     onError: (error, intent) => {
       try { intent.assert() } catch { return }
-      if (!isAbortError(error)) toast(error instanceof Error ? error.message : "Couldn't send invite")
+      if (!isAbortError(error)) {
+        toast(error instanceof Error ? error.message : intent.kind === "bot-add" ? "Couldn't add bot" : "Couldn't send invite")
+      }
     },
   })
   const pending = useMutationState({ filters: { mutationKey: sendKey, status: "pending" }, select: (mutation) => mutation.state.variables as SendIntent | undefined })
@@ -217,11 +237,17 @@ export function InviteDialog({
   const latestInviteRef = useLatestRef({ token, friendsQuery, invitesQuery, ui, view, sendKey, sender, currentUser })
   const inviteFriend = useCallback((friend: Friend) => {
     const { token: currentToken, friendsQuery: currentFriendsQuery, invitesQuery: currentInvitesQuery, ui: currentUi, view: currentView, sendKey: currentSendKey, sender: currentSender, currentUser: user } = latestInviteRef.current
-    if (!currentToken || !currentFriendsQuery.isCurrentRead() || !currentInvitesQuery.isCurrentRead() || !friend.userId || !currentFriendsQuery.friends.some(row => row.userId === friend.userId) || currentUi.get().invitedUserIds.has(friend.userId)) return
+    if (!currentFriendsQuery.isCurrentRead() || !friend.userId || !currentFriendsQuery.friends.some(row => row.userId === friend.userId) || currentUi.get().invitedUserIds.has(friend.userId)) return
+    const directJoin = isSelfBotFriendship(friend.id)
+    if (!directJoin && (!currentToken || !currentInvitesQuery.isCurrentRead())) return
     const assert = currentView.capture()
     const pendingMutations = client.getMutationCache().findAll({ mutationKey: currentSendKey, status: "pending" })
     if (pendingMutations.some((mutation) => { const intent = mutation.state.variables as SendIntent | undefined; return intent && intent.userId === friend.userId && intent.assert.signal === assert.signal })) return
-    currentSender.mutate({ userId: friend.userId, token: currentToken, author: { id: user.id, name: user.name, avatar: user.avatar }, assert })
+    if (directJoin) {
+      currentSender.mutate({ kind: "bot-add", userId: friend.userId, name: friend.name, assert })
+      return
+    }
+    currentSender.mutate({ kind: "dm-invite", userId: friend.userId, token: currentToken!, author: { id: user.id, name: user.name, avatar: user.avatar }, assert })
   }, [client, latestInviteRef])
   const copyLink = () => { if (token && invitesQuery.isCurrentRead() && !copier.isPending) copier.mutate({ token, assert: view.capture() }) }
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
@@ -236,7 +262,8 @@ export function InviteDialog({
     observeElementRect: observeCommunityVirtualizerRect,
   })
   const virtualItems = virtualizer.getVirtualItems()
-  const tokenReady = Boolean(token) && friendsQuery.observed
+  const friendsReady = friendsQuery.observed
+  const tokenReady = Boolean(token) && friendsReady
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -300,6 +327,7 @@ export function InviteDialog({
                     <InviteFriendRow
                       friend={f}
                       tokenReady={tokenReady}
+                      friendsReady={friendsReady}
                       inviting={inviting}
                       invited={invited}
                       onInvite={inviteFriend}

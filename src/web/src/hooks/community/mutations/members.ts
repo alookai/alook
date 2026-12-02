@@ -14,6 +14,7 @@ import { patchMemberKickWindows } from "../use-server-members"
 type MemberView = (() => void) & { signal: AbortSignal }
 export type SetMemberRoleArgs = { serverId: string; memberId: string; role: CommunityRole; assertActive?: MemberView }
 export type KickMemberArgs = { serverId: string; memberId: string; assertActive?: MemberView }
+type AddOwnedBotToServerArgs = { serverId: string; userId: string; assertActive?: MemberView }
 
 function useMemberCommand<TInput extends KickMemberArgs>(kind: "role" | "kick") {
   const origin = useCommunityMutationOrigin(), queryClient = useQueryClient()
@@ -75,3 +76,34 @@ function useMemberCommand<TInput extends KickMemberArgs>(kind: "role" | "kick") 
 
 export const useSetMemberRole = () => useMemberCommand<SetMemberRoleArgs>("role")
 export const useKickMember = () => useMemberCommand<KickMemberArgs>("kick")
+
+export function useAddOwnedBotToServer() {
+  const origin = useCommunityMutationOrigin(), queryClient = useQueryClient()
+  type Intent = { input: AddOwnedBotToServerArgs; original: ReturnType<typeof origin.begin>["token"] }
+  const native = useMutation({
+    mutationKey: ["community", "member-add-bot"],
+    gcTime: 0,
+    mutationFn: async ({ input, original }: Intent) => {
+      origin.assert(original)
+      input.assertActive?.()
+      await origin.request(original, "/api/community/servers/" + input.serverId + "/members", {
+        method: "POST",
+        body: JSON.stringify({ userId: input.userId }),
+        signal: input.assertActive?.signal,
+        assertActive: input.assertActive,
+      })
+      origin.assert(original)
+      void queryClient.invalidateQueries({ queryKey: communityKeys.invitableFriends(input.serverId) }, { cancelRefetch: false })
+      void queryClient.invalidateQueries({ queryKey: communityKeys.botMemberships(input.userId) }, { cancelRefetch: false })
+    },
+  })
+  const capture = useCallback((input: AddOwnedBotToServerArgs): Intent => {
+    input.assertActive?.()
+    return { input, original: origin.begin().token }
+  }, [origin])
+  const assertCurrent = useCallback((intent: Intent) => {
+    origin.assert(intent.original)
+    intent.input.assertActive?.()
+  }, [origin])
+  return useNativeMutationFacade(native, capture, assertCurrent, { projectInput: (intent) => intent.input })
+}

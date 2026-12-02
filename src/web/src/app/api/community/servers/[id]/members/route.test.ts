@@ -6,23 +6,42 @@ vi.mock("@opennextjs/cloudflare", () => ({
 }))
 
 const mockGetMember = vi.fn()
+const mockAddMember = vi.fn()
 const mockListMembersPaginated = vi.fn()
 const mockSearchMembers = vi.fn()
 const mockCountMembers = vi.fn()
 const mockResolveChannelAccessContext = vi.fn()
+const mockGetBotOwnedBy = vi.fn()
+const mockIsBotOnline = vi.fn()
+const mockFanOutToServerMembers = vi.fn()
+const mockResolveBotActor = vi.fn()
 
-vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
+vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
+vi.mock("@/lib/community/fanout", () => ({
+  fanOutToServerMembers: (...a: unknown[]) => mockFanOutToServerMembers(...a),
+}))
+vi.mock("@/lib/middleware/community-agent-runner-auth", () => ({
+  resolveBotActor: (...a: unknown[]) => mockResolveBotActor(...a),
+  resolveOwnedBotActor: vi.fn(),
+}))
 
 vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
   return {
     ...actual,
     queries: {
+      communityBot: {
+        getBotOwnedBy: (...a: unknown[]) => mockGetBotOwnedBy(...a),
+      },
+      communityMachine: {
+        isBotOnline: (...a: unknown[]) => mockIsBotOnline(...a),
+      },
       communityChannel: {
         resolveChannelAccessContext: (...a: unknown[]) => mockResolveChannelAccessContext(...a),
       },
       communityMember: {
         getMember: (...a: unknown[]) => mockGetMember(...a),
+        addMember: (...a: unknown[]) => mockAddMember(...a),
         listMembersPaginated: (...a: unknown[]) => mockListMembersPaginated(...a),
         searchMembers: (...a: unknown[]) => mockSearchMembers(...a),
         countMembers: (...a: unknown[]) => mockCountMembers(...a),
@@ -55,8 +74,8 @@ vi.mock("@/lib/middleware/helpers", () => {
   }
 })
 
-import { GET } from "./route"
-import { MAX_MEMBERS_PAGE_SIZE, DEFAULT_MEMBERS_PAGE_SIZE } from "@alook/shared"
+import { GET, POST } from "./route"
+import { MAX_MEMBERS_PAGE_SIZE, DEFAULT_MEMBERS_PAGE_SIZE, WS_EVENTS } from "@alook/shared"
 
 function buildRow(i: number) {
   return {
@@ -297,5 +316,146 @@ describe("GET /api/community/servers/[id]/members — cursor envelope", () => {
     })
     const forbiddenRes = await GET(getReq("?excludeChannelId=ch_secret"), ctx)
     expect(forbiddenRes.status).toBe(403)
+  })
+})
+
+function postReq(body: unknown, headers?: Record<string, string>) {
+  return new NextRequest("http://localhost/api/community/servers/srv_1/members", {
+    method: "POST",
+    body: typeof body === "string" ? body : JSON.stringify(body),
+    headers,
+  })
+}
+
+describe("POST /api/community/servers/[id]/members — direct add own bot", () => {
+  const ownedBot = {
+    id: "bot_1",
+    name: "Maia",
+    discriminator: "6751",
+    image: null,
+    avatarVersion: 2,
+    ownerUserId: "u1",
+    description: "",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    lastRefreshContextAt: null,
+    machineId: "mach_1",
+    runtime: "claude",
+    modelName: null,
+    reasoningEffort: null,
+    runtimeConfigRevision: 1,
+    isActive: true,
+    avatarObjectKey: null,
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    authOverride = {}
+    mockGetMember.mockResolvedValue({ id: "mem_owner", userId: "u1", serverId: "srv_1", role: "member" })
+    mockGetBotOwnedBy.mockResolvedValue(ownedBot)
+    mockAddMember.mockResolvedValue({
+      id: "mem_bot",
+      serverId: "srv_1",
+      userId: "bot_1",
+      role: "member",
+      joinedAt: "2026-12-02T08:00:00.000Z",
+    })
+    mockIsBotOnline.mockResolvedValue(true)
+    mockFanOutToServerMembers.mockResolvedValue(undefined)
+  })
+
+  it("directly adds the caller's own bot, returns 201, and broadcasts MEMBER_JOIN", async () => {
+    const res = await POST(postReq({ userId: "bot_1" }), ctx)
+    expect(res.status).toBe(201)
+    const body = await res.json() as Record<string, unknown>
+    expect(body).toEqual({
+      serverId: "srv_1",
+      online: true,
+      alreadyMember: false,
+      member: {
+        id: "mem_bot",
+        serverId: "srv_1",
+        userId: "bot_1",
+        role: "member",
+        joinedAt: "2026-12-02T08:00:00.000Z",
+        userName: "Maia",
+        userImage: null,
+        userAvatarVersion: 2,
+        discriminator: "6751",
+      },
+    })
+    expect(mockGetBotOwnedBy).toHaveBeenCalledWith(expect.anything(), "bot_1", "u1")
+    expect(mockAddMember).toHaveBeenCalledWith(expect.anything(), {
+      serverId: "srv_1",
+      userId: "bot_1",
+      role: "member",
+    })
+    expect(mockFanOutToServerMembers).toHaveBeenCalledWith("srv_1", expect.objectContaining({
+      type: WS_EVENTS.MEMBER_JOIN,
+      serverId: "srv_1",
+      online: true,
+      member: expect.objectContaining({
+        id: "mem_bot",
+        userId: "bot_1",
+        name: "Maia",
+        discriminator: "6751",
+        avatarVersion: 2,
+        role: "member",
+      }),
+    }))
+  })
+
+  it("allows adding an offline or inactive owned bot with online=false", async () => {
+    mockGetBotOwnedBy.mockResolvedValue({ ...ownedBot, isActive: false })
+    mockIsBotOnline.mockResolvedValue(false)
+    const res = await POST(postReq({ userId: "bot_1" }), ctx)
+    expect(res.status).toBe(201)
+    expect(await res.json()).toMatchObject({ online: false, alreadyMember: false })
+    expect(mockFanOutToServerMembers).toHaveBeenCalledWith("srv_1", expect.objectContaining({ online: false }))
+  })
+
+  it("returns 200 idempotently without re-broadcasting when the bot is already a member", async () => {
+    mockAddMember.mockRejectedValue(new Error("UNIQUE constraint failed: community_server_member.server_id, community_server_member.user_id"))
+    mockGetMember
+      .mockResolvedValueOnce({ id: "mem_owner", userId: "u1", serverId: "srv_1", role: "member" })
+      .mockResolvedValueOnce({
+        id: "mem_existing",
+        serverId: "srv_1",
+        userId: "bot_1",
+        role: "member",
+        joinedAt: "2026-12-01T00:00:00.000Z",
+      })
+    const res = await POST(postReq({ userId: "bot_1" }), ctx)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({
+      alreadyMember: true,
+      member: { id: "mem_existing", userId: "bot_1" },
+    })
+    expect(mockFanOutToServerMembers).not.toHaveBeenCalled()
+  })
+
+  it("rejects non-owned bots, humans, non-members, bot callers, and malformed payloads", async () => {
+    mockGetBotOwnedBy.mockResolvedValueOnce(null)
+    expect((await POST(postReq({ userId: "other_user" }), ctx)).status).toBe(404)
+    expect(mockAddMember).not.toHaveBeenCalled()
+    expect(mockFanOutToServerMembers).not.toHaveBeenCalled()
+
+    mockGetBotOwnedBy.mockClear()
+    mockGetMember.mockResolvedValueOnce(null)
+    expect((await POST(postReq({ userId: "bot_1" }), ctx)).status).toBe(403)
+    expect(mockGetBotOwnedBy).not.toHaveBeenCalled()
+
+    expect((await POST(postReq({ userId: "   " }), ctx)).status).toBe(400)
+    expect((await POST(postReq("not-json"), ctx)).status).toBe(400)
+    expect((await POST(postReq(null), ctx)).status).toBe(400)
+
+    mockResolveBotActor.mockResolvedValueOnce({
+      kind: "bot",
+      actor: { botUserId: "bot_caller", ownerUserId: "u1", machineId: "mach_1", isActive: true },
+    })
+    expect((await POST(postReq({ userId: "bot_1" }, { Authorization: "Bearer crk_test" }), ctx)).status).toBe(403)
+
+    authOverride = { unauth: true }
+    expect((await POST(postReq({ userId: "bot_1" }), ctx)).status).toBe(401)
   })
 })

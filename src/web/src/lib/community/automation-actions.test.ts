@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-const mocks = vi.hoisted(() => ({ machines: vi.fn(), friends: vi.fn(), servers: vi.fn(), friend: vi.fn(), server: vi.fn(), listInvites: vi.fn(), createInvite: vi.fn(), dm: vi.fn(), message: vi.fn(), rate: vi.fn(), fanout: vi.fn() }))
+const mocks = vi.hoisted(() => ({ machines: vi.fn(), friends: vi.fn(), servers: vi.fn(), friend: vi.fn(), server: vi.fn(), listInvites: vi.fn(), createInvite: vi.fn(), dm: vi.fn(), message: vi.fn(), rate: vi.fn(), fanout: vi.fn(), getBotOwnedBy: vi.fn(), addMember: vi.fn(), getMember: vi.fn(), isBotOnline: vi.fn() }))
 vi.mock("@alook/shared", async (importOriginal) => { const actual = await importOriginal<typeof import("@alook/shared")>(); return { ...actual, queries: { ...actual.queries,
   automation: { listMachines: mocks.machines, listFriends: mocks.friends, getFriendByHandle: mocks.friend },
+  communityBot: { ...actual.queries.communityBot, getBotOwnedBy: mocks.getBotOwnedBy },
+  communityMember: { ...actual.queries.communityMember, addMember: mocks.addMember, getMember: mocks.getMember },
+  communityMachine: { ...actual.queries.communityMachine, isBotOnline: mocks.isBotOnline },
   communityChannel: { listChannelRefDirectoryForUser: mocks.servers },
   communityServer: { resolveServerByNameForMember: mocks.server }, communityInvite: { listServerInvites: mocks.listInvites, createInvite: mocks.createInvite }, communityDm: { createOrGetDM: mocks.dm },
 } } })
@@ -91,6 +94,30 @@ describe("Automation Read and invitation boundaries", () => {
     expect(mocks.friend).toHaveBeenCalledWith({ primary: true }, "owner", "Alice#0001")
     expect(mocks.message).toHaveBeenCalledExactlyOnceWith({ db: { primary: true }, authorId: "owner", authorKind: "human", target: { kind: "dm", channelId: "dm", otherUserId: "friend" }, body: { content: "http://localhost/c/invite/token" }, source: "web" })
     expect(mocks.fanout).toHaveBeenCalledOnce()
+  })
+  it("directly joins an owned bot without creating an invite link or sending a DM", async () => {
+    mocks.friend.mockResolvedValueOnce({ id: "ownbot", name: "Helper", discriminator: "0001", isBot: true, ownerUserId: "owner" })
+    mocks.getBotOwnedBy.mockResolvedValueOnce({ id: "ownbot", name: "Helper", discriminator: "0001", image: null, avatarVersion: 0, ownerUserId: "owner" })
+    mocks.addMember.mockResolvedValueOnce({ id: "mem_bot", serverId: "s1", userId: "ownbot", role: "member", joinedAt: "2026-12-02T08:00:00.000Z" })
+    mocks.isBotOnline.mockResolvedValueOnce(true)
+    const response = await inviteAutomationFriend(request({ friend: "Helper#0001" }), context())
+    expect(response.status).toBe(201)
+    expect(await response.json()).toEqual({ invitation: { server: "demo#0001", friend: "Helper#0001", sent: true, joined: true } })
+    expect(mocks.addMember).toHaveBeenCalledWith({ primary: true }, { serverId: "s1", userId: "ownbot", role: "member" })
+    expect(mocks.fanout).toHaveBeenCalledOnce()
+    expect(mocks.rate).not.toHaveBeenCalled()
+    expect(mocks.listInvites).not.toHaveBeenCalled()
+    expect(mocks.createInvite).not.toHaveBeenCalled()
+    expect(mocks.dm).not.toHaveBeenCalled()
+    expect(mocks.message).not.toHaveBeenCalled()
+  })
+  it("still sends an invitation link DM for another user's bot (pass-as-human)", async () => {
+    mocks.friend.mockResolvedValueOnce({ id: "otherbot", name: "PeerBot", discriminator: "0002", isBot: true, ownerUserId: "other" })
+    const response = await inviteAutomationFriend(request({ friend: "PeerBot#0002" }), context())
+    expect(response.status).toBe(201)
+    expect(await response.json()).toEqual({ invitation: { server: "demo#0001", friend: "PeerBot#0002", sent: true } })
+    expect(mocks.addMember).not.toHaveBeenCalled()
+    expect(mocks.message).toHaveBeenCalledOnce()
   })
   it("does not grant arbitrary DM content, nonfriend targets or inaccessible servers", async () => {
     expect((await inviteAutomationFriend(request({ friend: "Alice#0001", content: "arbitrary text" }), context())).status).toBe(400)

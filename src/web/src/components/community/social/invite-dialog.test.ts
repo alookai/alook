@@ -53,6 +53,7 @@ vi.mock("@/hooks/community/use-invitable-friends", () => ({
 vi.mock("@/hooks/community/mutations", () => ({
   useResolveOrCreateInvite: () => () => Promise.resolve({ token: "token" }),
   useCreateOrGetDm: () => ({ mutateAsync: vi.fn() }),
+  useAddOwnedBotToServer: () => ({ mutateAsync: vi.fn() }),
 }))
 vi.mock("@/hooks/community/use-dm-message-sender", () => ({
   useDmMessageSender: () => ({ accept: vi.fn() }),
@@ -96,18 +97,23 @@ const friend: Friend = {
 }
 
 function renderRow({
+  rowFriend = friend,
   tokenReady = true,
+  friendsReady = tokenReady,
   inviting = false,
   invited = false,
 }: {
+  rowFriend?: Friend
   tokenReady?: boolean
+  friendsReady?: boolean
   inviting?: boolean
   invited?: boolean
 } = {}) {
   return renderToStaticMarkup(
     createElement(InviteFriendRow, {
-      friend,
+      friend: rowFriend,
       tokenReady,
+      friendsReady,
       inviting,
       invited,
       onInvite: () => {},
@@ -143,6 +149,31 @@ describe("InviteFriendRow", () => {
     withRow({ invited: true }, document => {
       const button = document.querySelector<HTMLButtonElement>("button")!
       expect(button.textContent).toBe("Invited")
+      expect(button.disabled).toBe(true)
+    })
+  })
+
+  it("renders direct Add states for an owned bot without waiting for tokenReady", () => {
+    const ownBot: Friend = {
+      ...friend,
+      id: "self-bot:bot_1",
+      userId: "bot_1",
+      name: "Maia",
+      discriminator: "6751",
+    }
+    withRow({ rowFriend: ownBot, tokenReady: false, friendsReady: true }, document => {
+      const button = document.querySelector<HTMLButtonElement>("button")!
+      expect(button.textContent).toBe("Add")
+      expect(button.disabled).toBe(false)
+    })
+    withRow({ rowFriend: ownBot, tokenReady: false, friendsReady: true, inviting: true }, document => {
+      const button = document.querySelector<HTMLButtonElement>("button")!
+      expect(button.disabled).toBe(true)
+      expect(document.querySelector('[aria-label="Adding bot"]')).not.toBeNull()
+    })
+    withRow({ rowFriend: ownBot, tokenReady: false, friendsReady: true, invited: true }, document => {
+      const button = document.querySelector<HTMLButtonElement>("button")!
+      expect(button.textContent).toBe("Added")
       expect(button.disabled).toBe(true)
     })
   })
