@@ -2030,6 +2030,30 @@ describe("backend-owned delivery behavior", () => {
     await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
+  it("allows a fresh retry attemptId after turn_completed_before_command_acceptance on the same session", async () => {
+    const { session, driver } = makeSafeBoundarySession("claude");
+    await session.start({ id: "one", kind: "user", text: "start" });
+    await emit(driver, { kind: "compaction_started" });
+    await session.send({ id: "two", kind: "user", text: "follow two" });
+    driver.rejectWrites = true;
+    emitNow(driver, { kind: "compaction_finished" });
+    emitNow(driver, { kind: "turn_end" });
+    await vi.waitFor(() => expect(session.snapshot().state).toBe("idle"));
+
+    driver.rejectWrites = false;
+    const retry = await session.send({
+      id: "two",
+      attemptId: "two-retry-1",
+      kind: "user",
+      text: "follow two refreshed",
+    });
+    expect(retry.status).not.toBe("rejected");
+    await vi.waitFor(() => expect(driver.writes).toEqual(["follow two", "follow two refreshed"]));
+    expect(session.snapshot()).toMatchObject({ activeTurn: { commandIds: ["two"] }, queuedCommands: [] });
+
+    await session.stop({ reason: "shutdown", forceAfterMs: 10 });
+  });
+
   it("does not start the next turn while a cancelled boundary send is still physically in flight", async () => {
     const { session, driver } = makeSafeBoundarySession("claude");
     await session.start({ id: "one", kind: "user", text: "start" });
