@@ -25,7 +25,7 @@ export function formatMessageRef(channel: string, seq: string): string {
 
 export function formatAgentMessage<T extends Message>(message: T): AgentMessage<T> {
   const { seq, channel, sender, content, time, ...rest } = message;
-  const formattedContent: AgentMessageContent = content.replyTo
+  const formattedContent: AgentMessageContent = content?.replyTo
     ? {
         ...content,
         replyTo: {
@@ -38,9 +38,9 @@ export function formatAgentMessage<T extends Message>(message: T): AgentMessage<
   return {
     msg_ref: formatMessageRef(channel, seq),
     sender,
-    content: formattedContent,
+    ...(formattedContent !== undefined ? { content: formattedContent } : {}),
     ...rest,
-    time: toLocalISO(time),
+    ...(time !== undefined ? { time: toLocalISO(time) } : {}),
   } as AgentMessage<T>;
 }
 
