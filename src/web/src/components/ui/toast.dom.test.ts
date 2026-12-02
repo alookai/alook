@@ -244,7 +244,7 @@ describe("top-center message notification", () => {
 
     const contents = bySlot("message-notification-content")
     expect(contents.some((content) => content.className.includes("grid-cols-[minmax(0,1fr)_auto]"))).toBe(true)
-    expect(contents.every((content) => content.className.includes("motion-reduce:transition-none"))).toBe(true)
+    expect(contents.every((content) => content.className.includes("motion-reduce:duration-150"))).toBe(true)
     const textColumns = Array.from(renderer.container.querySelectorAll<HTMLElement>("*"))
       .filter((node) => node.getAttribute("class")?.includes("row-start-1 flex min-w-0"))
     expect(textColumns.some((node) => node.getAttribute("class")?.includes("col-start-1"))).toBe(true)
@@ -268,8 +268,8 @@ describe("top-center message notification", () => {
     expect(roots).toHaveLength(4)
     expect(roots.filter((root) => root.hasAttribute("data-limited"))).toHaveLength(1)
     expect(roots[0]).toHaveAttribute("data-swipe-direction", "up left right")
-    expect(roots[0].className).toContain("300ms_cubic-bezier(0.2,0.8,0.2,1)")
-    expect(roots[0]).toHaveClass("motion-reduce:transition-none")
+    expect(roots[0].className).toContain("var(--motion-ease-continuity)")
+    expect(roots[0]).toHaveClass("motion-reduce:[transition:opacity_var(--motion-duration-reduced)_ease-out]")
   })
 
   it("runs onClose for action dismissal, close, and swipe dismissal", () => {

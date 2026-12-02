@@ -1,6 +1,7 @@
 "use client"
 
 import { Component, createRef, type ReactNode } from "react"
+import { CONTINUITY_EASE, continuityDuration } from "@/lib/motion/continuity"
 
 type Props = { step: string; order: number; children: ReactNode; className?: string; testId?: string }
 type Snapshot = { previous: HTMLElement | null; forward: boolean; restoreFocus: boolean } | null
@@ -37,17 +38,18 @@ export class StepSlide extends Component<Props> {
     this.stopResize()
     viewport.style.height = `${height}px`
     if (!initialized || Math.abs(from - height) < 0.5 || !viewport.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
-    const animation = viewport.animate([{ height: `${from}px` }, { height: `${height}px` }], { duration: 500, easing: "ease-in-out" })
+    const duration = continuityDuration(420, 300)
+    const animation = viewport.animate([{ height: `${from}px` }, { height: `${height}px` }], { duration, easing: CONTINUITY_EASE })
     this.resizeAnimation = animation
     animation.pause()
     let elapsed = 0
     let previous = performance.now()
     const finish = () => { if (this.resizeAnimation === animation) this.stopResize() }
     const advance = (now: number) => {
-      elapsed = Math.min(500, elapsed + Math.min(32, Math.max(0, now - previous)))
+      elapsed = Math.min(duration, elapsed + Math.min(32, Math.max(0, now - previous)))
       previous = now
       animation.currentTime = elapsed
-      if (elapsed < 500) this.resizeFrame = requestAnimationFrame(advance)
+      if (elapsed < duration) this.resizeFrame = requestAnimationFrame(advance)
       else finish()
     }
     animation.onfinish = finish
@@ -105,7 +107,7 @@ export class StepSlide extends Component<Props> {
     viewport.appendChild(previous)
     content.inert = true
     viewport.dataset.transitioning = "true"
-    const timing = { duration: 500, easing: "ease-in-out" }
+    const timing = { duration: continuityDuration(420, 300), easing: CONTINUITY_EASE }
     const incoming = content.animate([{ transform: `translateX(${forward ? "100%" : "-100%"})` }, { transform: "translateX(0)" }], timing)
     const outgoing = previous.animate([{ transform: "translateX(0)" }, { transform: `translateX(${forward ? "-100%" : "100%"})` }], timing)
     const query = window.matchMedia("(prefers-reduced-motion: reduce)")
