@@ -2,76 +2,36 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { createStore, useSelector } from "@tanstack/react-store"
 import type { FlatItem } from "@/lib/community/message-list-items"
 import { CONVERSATION_TAIL_SPACE_PX, MESSAGE_RAIL_TAIL_PADDING_END_PX } from "@/lib/community/conversation-layout"
-import type { MessagePositionState, MessageRequest, NewPositionResult } from "@/lib/community/message-position"
-import type { ConversationListScope } from "@/lib/community/conversation-qualification"
-import { messageScrollBehavior } from "@/lib/community/message-scroll-behavior"
 import {
-  computeLoadedBelowCount,
-  distanceFromEnd,
-  findMessageIndex,
-  findMountScrollTargetIndex,
-  firstMessageKeyOf,
-  getDocumentVisible,
-  getServerDocumentVisible,
-  measureMessageRow,
-  resolveViewportResizeAnchor,
-  subscribeDocumentVisibility,
-  type ConversationScrollRuntime,
-  type NewDividerVisibility,
-  type PositionOutcome,
-  type ScrollIndicatorState,
-  type ScrollIndicatorStore,
-  type ScrollUiState,
+  COMPOSER_ACCESSORY_SLOT, COMPOSER_BASE_SELECTOR, CONVERSATION_FOOTER_SELECTOR, CONVERSATION_SURFACE_SELECTOR,
+  FOOTER_SELECTION_ACTIVE_ATTR, MESSAGE_LIST_CONTENT_SELECTOR, MESSAGE_ROWS_SELECTOR, READ_POSITION_READY_ATTR,
+  SELECTION_FOOTER_SLOT, queryMessageBodyById, queryRowByKey,
+} from "@/lib/community/conversation-dom-contract"
+import type { MessagePositionState, MessageRequest, MessageRequestResult, NewPositionRequest, NewPositionResult } from "@/lib/community/message-position"
+import type { ConversationListScope } from "@/lib/community/conversation-qualification"
+import { withConversationReadDeadline } from "@/lib/community/conversation-read"
+import { messageScrollBehavior } from "@/lib/community/message-scroll-behavior"
+import { useNativeKeyboardSettle } from "@/hooks/use-native-keyboard"
+import {
+  PHYSICAL_BOTTOM_TOLERANCE_PX, TOUCH_DRAG_THRESHOLD_PX, WHEEL_UPWARD_THRESHOLD_PX,
+  canScrollableDescendantScrollUp, captureVisibleAnchor, clampScrollTop, computeLoadedBelowCount,
+  computeNewDividerVisibility, computeTargetScrollTop, distanceFromEnd, findMessageIndex, findMountScrollTargetIndex,
+  firstMessageKeyOf, getDocumentVisible, getServerDocumentVisible, isInteractiveKeyboardTarget,
+  isInteractiveScrollTarget, measureMessageRow, messageContentBounds, subscribeDocumentVisibility,
+  type NewDividerVisibility, type PositionOutcome, type ReadingAnchor, type ReconcileTrigger,
+  type ScrollIndicatorState, type ScrollIndicatorStore, type ScrollState,
 } from "./use-conversation-scroll-geometry"
-import { useConversationScrollAnchor } from "./use-conversation-scroll-anchor"
-import { useConversationScrollAsync } from "./use-conversation-scroll-async"
-import { useConversationScrollListeners } from "./use-conversation-scroll-listeners"
 
 export {
-  findMessageIndex,
-  findMountScrollTargetIndex,
-  measureMessageRow,
-  resolveViewportResizeAnchor,
-  type NewDividerVisibility,
-  type PositionOutcome,
-  type ScrollIndicatorState,
-  type ScrollIndicatorStore,
+  findMessageIndex, findMountScrollTargetIndex, measureMessageRow,
+  type NewDividerVisibility, type ScrollIndicatorState, type ScrollIndicatorStore,
 }
 
-export function useConversationScroll({
-  items,
-  messageRows,
-  newDividerBefore,
-  newDividerSeq,
-  initialScrollReady,
-  preserveInitialPresentation = false,
-  positionDataState,
-  targetPositionDataState,
-  messageWindow,
-  active = true,
-  positioningActive = active,
-  scrollToMessageId,
-  initialPositionMessageId,
-  positionEntry,
-  positionScope,
-  onScrollTargetPositioned,
-  onScrollTargetCancelled,
-  hasMoreNewer,
-  isFetchingOlder,
-  isFetchingNewer,
-  presentVersion,
-  presentRequest,
-  presentPending,
-  onJumpToPresent,
-  localSubmitVersion,
-  tailPaddingEnd = MESSAGE_RAIL_TAIL_PADDING_END_PX,
-  viewportInsetEnd = 0,
-  onInitialPositionSettled,
-  onUserTakeover,
-  newBoundaryOwner,
-  onNewBoundaryReached,
-  onReadingMessage,
-}: {
+const SMOOTH_IDLE_SNAP_MS = 600
+const SMOOTH_HARD_DEADLINE_MS = 1500
+const PROGRAMMATIC_FENCE_TOLERANCE_PX = 2
+
+type ConversationScrollInput = {
   items: FlatItem[]
   messageRows?: object
   newDividerBefore?: string
@@ -105,615 +65,984 @@ export function useConversationScroll({
   newBoundaryOwner?: object
   onNewBoundaryReached?: (boundary: { id: string; entry: object | null | undefined; owner: object | undefined; epoch: number }) => void
   onReadingMessage?: (messageId: string) => void
-}) {
+}
+
+type ResolvedProps = ConversationScrollInput & {
+  messageRows: object
+  dataState: MessagePositionState
+  targetDataState: MessagePositionState
+  preserveInitialPresentation: boolean
+  active: boolean
+  visible: boolean
+  entryChanged: boolean
+  hasMoreNewer: boolean
+  isFetchingOlder: boolean
+  isFetchingNewer: boolean
+  presentPending: boolean
+  tailPaddingEnd: number
+  viewportInsetEnd: number
+}
+
+type ActiveDrag = { startY: number; interactive: boolean; draggedUp: boolean; draggedDown: boolean }
+type GeometrySnapshot = { clientHeight: number; clientWidth: number; scrollHeight: number; scrollTop: number; tailPaddingEnd: number }
+type WriteFence = { top: number; generation: number; at: number; smooth: boolean }
+type PaginationOp = { direction: "older" | "newer"; beforeRows: object; fillingViewport?: boolean; pinTail?: boolean; fetchingSeen: boolean; receipt?: { result?: MessageRequestResult; before?: object } }
+type NewOp = { epoch: number; id: string; priorTarget: string | null; loaded: boolean; window?: object; prevState: ScrollState; cancel?: () => void; finish: (result: NewPositionResult) => void }
+type PresentOp = { epoch: number; userInitiated: boolean; allowAttachedTail: boolean; fetchingSeen: boolean; receipt?: { result?: MessageRequestResult; before?: object } }
+type UiSnapshot = {
+  committedEntry: object | null | undefined
+  positionOutcome: PositionOutcome
+  readReady: boolean
+  resumeValidated: boolean
+  paginationDirection: "older" | "newer" | null
+  stateRevision: number
+  requestRevision: number
+  mode: ScrollState["mode"]
+  pendingReadReady: boolean
+  positionedTarget: string | null
+}
+
+function createScrollEngine(
+  initialProps: ResolvedProps,
+  uiStore: ReturnType<typeof createStore<UiSnapshot>>,
+  indicatorStore: ScrollIndicatorStore,
+) {
+  let rootEl: HTMLDivElement | null = null
+  const getRoot = () => rootEl
+  let props = initialProps
+  let state: ScrollState = { mode: "following", tailOffsetPx: 0 }
+  let epoch = 0
+  let manualOriginEpoch: number | null = null
+  let presentOriginEpoch: number | null = null
+  let initialSettled = false
+  let entryResolved = false
+  let pendingReadReady = false
+  let readReady = false
+  let positionOutcome: PositionOutcome = "pending"
+  let dividerVisibility: NewDividerVisibility = "pending"
+  let hiddenResumeFollowing: { entry: object | null | undefined; root: HTMLDivElement } | null = null
+  let targetIntent: string | null = null
+  let positionedTarget: string | null = null
+  let presentOp: PresentOp | null = null
+  let newOp: NewOp | null = null
+  let pagination: PaginationOp | null = null
+  let olderFillRetired = false
+  let consumedPresentVersion = initialProps.presentVersion ?? 0
+  let consumedLocalSubmitVersion = initialProps.localSubmitVersion ?? 0
+  let prevFirstKey = firstMessageKeyOf(initialProps.items)
+  let prevTailKey = initialProps.items.findLast((item) => item.kind === "message")?.key
+  let lastGeometry: GeometrySnapshot | null = null
+  let writeFence: WriteFence | null = null
+  let fenceGeneration = 0
+  let fenceClearRaf: number | null = null
+  let smoothSnapTimer: ReturnType<typeof setTimeout> | null = null
+  let activeTouch: ActiveDrag | null = null
+  const activePointers = new Map<number, ActiveDrag>()
+  let lastReportedReading: { entry: object | null | undefined; scope: ConversationListScope | undefined; window: object | undefined; messageId: string } | null = null
+  let automaticReadingEpoch: number | null = null
+  let rafId: number | null = null
+
+  const clearSmoothSnapTimer = () => { if (smoothSnapTimer !== null) { clearTimeout(smoothSnapTimer); smoothSnapTimer = null } }
+  const setReadReady = (ready: boolean) => {
+    if (readReady === ready) return
+    readReady = ready
+    uiStore.setState((cur) => (cur.readReady === ready ? cur : { ...cur, readReady: ready }))
+  }
+  const setResumeValidated = (validated: boolean) => {
+    uiStore.setState((cur) => (cur.resumeValidated === validated ? cur : { ...cur, resumeValidated: validated }))
+  }
+  const setPaginationDirection = (direction: "older" | "newer" | null) => {
+    uiStore.setState((cur) => (cur.paginationDirection === direction ? cur : { ...cur, paginationDirection: direction }))
+  }
+  const bumpRequestRevision = () => uiStore.setState((cur) => ({ ...cur, requestRevision: cur.requestRevision + 1 }))
+  const setOutcomeOnce = (outcome: PositionOutcome) => {
+    if (positionOutcome !== "pending") return
+    positionOutcome = outcome
+    uiStore.setState((cur) => (cur.positionOutcome === outcome ? cur : { ...cur, positionOutcome: outcome }))
+    props.onInitialPositionSettled?.(outcome)
+  }
+
+  const syncIndicators = (incrementRevision = false, knownBelow?: number) => {
+    const readingTail = !props.hasMoreNewer && state.mode === "following"
+    const suppressBelow = !props.hasMoreNewer && (state.mode === "following" || (state.mode === "jumping" && state.kind === "present"))
+    const belowCount = suppressBelow ? 0 : (knownBelow ?? computeLoadedBelowCount(props.items, getRoot(), props.viewportInsetEnd))
+    indicatorStore.setState((cur) => (cur.belowCount === belowCount && cur.readingTail === readingTail ? cur : { ...cur, belowCount, readingTail }))
+    uiStore.setState((cur) => (
+      !incrementRevision && cur.mode === state.mode && cur.pendingReadReady === pendingReadReady && cur.positionedTarget === positionedTarget
+        ? cur
+        : { ...cur, stateRevision: incrementRevision ? cur.stateRevision + 1 : cur.stateRevision, mode: state.mode, pendingReadReady, positionedTarget }
+    ))
+  }
+
+  const finishNewOp = (result: NewPositionResult) => {
+    const op = newOp
+    if (!op) return
+    newOp = null
+    if (result !== "success") {
+      op.cancel?.()
+      if (op.prevState.mode === "following") state = { mode: "following", tailOffsetPx: op.prevState.tailOffsetPx }
+    }
+    op.finish(result)
+  }
+
+  const updateNewDividerVisibility = (notifyBoundary = true) => {
+    const next = computeNewDividerVisibility(getRoot(), props)
+    if (dividerVisibility !== next) {
+      dividerVisibility = next
+      indicatorStore.setState((cur) => (cur.newDividerVisibility === next ? cur : { ...cur, newDividerVisibility: next }))
+    }
+    if (notifyBoundary && presentOriginEpoch === epoch && state.mode !== "jumping" && readReady && (next === "above" || next === "below")) {
+      presentOriginEpoch = null
+    }
+    if (notifyBoundary && next === "visible" && props.newDividerBefore
+      && (manualOriginEpoch === epoch || presentOriginEpoch === epoch)
+      && state.mode !== "jumping" && readReady && props.active && !props.entryChanged
+      && typeof document !== "undefined" && document.visibilityState === "visible") {
+      presentOriginEpoch = null
+      props.onNewBoundaryReached?.({ id: props.newDividerBefore, entry: props.positionEntry, owner: props.newBoundaryOwner, epoch })
+    }
+  }
+
+  const reportReadingMessage = (automatic = false, knownAnchor?: ReadingAnchor | null) => {
+    const root = getRoot()
+    if (!props.onReadingMessage || !root || !props.visible || !props.active || props.dataState !== "ready" || !readReady || state.mode === "jumping") return
+    const content = root.querySelector<HTMLElement>(MESSAGE_LIST_CONTENT_SELECTOR)
+    if (content && content.getAttribute(READ_POSITION_READY_ATTR) === "false") return
+    const anchor = knownAnchor !== undefined ? knownAnchor : captureVisibleAnchor(root, props.items, props.viewportInsetEnd)
+    if (!anchor?.anchorId) return
+    if (automatic) automaticReadingEpoch = epoch
+    const last = lastReportedReading
+    if (last && last.entry === props.positionEntry && last.scope === props.positionScope && last.window === props.messageWindow && last.messageId === anchor.anchorId) return
+    if (!automatic) olderFillRetired = false
+    lastReportedReading = { entry: props.positionEntry, scope: props.positionScope, window: props.messageWindow, messageId: anchor.anchorId }
+    props.onReadingMessage(anchor.anchorId)
+  }
+
+  const detach = (userHandover: boolean, reason: "user" | "new-boundary" | "target" = "user", outcome: PositionOutcome = userHandover ? "user-cancelled" : "cancelled") => {
+    const cancelledTarget = (state.mode === "jumping" || userHandover) && targetIntent && positionedTarget !== targetIntent ? targetIntent : null
+    const wasReadable = readReady
+    clearSmoothSnapTimer()
+    finishNewOp(outcome === "error" ? "error" : "cancelled")
+    presentOp = null
+    writeFence = null
+    hiddenResumeFollowing = null
+    epoch += 1
+    const nextReason = state.mode === "detached" && state.reason === "new-boundary" && reason === "user" ? "new-boundary" : reason
+    state = { mode: "detached", reason: nextReason, anchor: captureVisibleAnchor(getRoot(), props.items, props.viewportInsetEnd) }
+    initialSettled = true
+    entryResolved = true
+    positionedTarget = targetIntent
+    if (userHandover && props.active) {
+      manualOriginEpoch = epoch
+      presentOriginEpoch = null
+      if (wasReadable) setReadReady(true)
+      props.onUserTakeover?.()
+    }
+    if (cancelledTarget) props.onScrollTargetCancelled?.(cancelledTarget)
+    setOutcomeOnce(outcome)
+    syncIndicators(true)
+  }
+
+  const armSmoothSnap = (jumpEpoch: number, deadlineAt: number) => {
+    clearSmoothSnapTimer()
+    const remaining = Math.max(0, Math.min(SMOOTH_IDLE_SNAP_MS, deadlineAt - performance.now()))
+    smoothSnapTimer = setTimeout(() => {
+      smoothSnapTimer = null
+      if (epoch === jumpEpoch && state.mode === "jumping") reconcileScroll("jump", { allowNotify: true, forceSnap: true })
+    }, remaining)
+  }
+
+  const scheduleFrame = () => {
+    if (rafId !== null) return
+    rafId = window.requestAnimationFrame(() => {
+      rafId = null
+      const finishPendingReadReady = () => {
+        pendingReadReady = false
+        if (props.dataState !== "error" && (!props.scrollToMessageId || positionedTarget === props.scrollToMessageId)) setReadReady(true)
+        syncIndicators(false)
+      }
+      const hadPending = pendingReadReady
+      reconcileScroll(state.mode === "jumping" ? "jump" : "content-resize", { allowNotify: true })
+      if (hadPending && pendingReadReady) finishPendingReadReady()
+      else if (pendingReadReady && rafId === null) {
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null
+          reconcileScroll(state.mode === "jumping" ? "jump" : "content-resize", { allowNotify: true })
+          if (pendingReadReady) finishPendingReadReady()
+          updateNewDividerVisibility(true)
+        })
+      }
+      updateNewDividerVisibility(true)
+    })
+  }
+
+  const snapshotGeometry = (root: HTMLDivElement) => {
+    lastGeometry = { clientHeight: root.clientHeight, clientWidth: root.clientWidth, scrollHeight: root.scrollHeight, scrollTop: root.scrollTop, tailPaddingEnd: props.tailPaddingEnd }
+  }
+
+  const reconcileScroll = (trigger: ReconcileTrigger, opts?: { allowNotify?: boolean; forceSnap?: boolean; deltaInsetPx?: number }): boolean => {
+    const root = getRoot()
+    if (!root || !props.visible || root.clientHeight <= 0 || root.clientWidth <= 0) return false
+
+    const writeScrollTop = (top: number, smooth: boolean) => {
+      const clamped = clampScrollTop(root, top)
+      if (smooth) {
+        const effective = messageScrollBehavior("smooth")
+        fenceGeneration += 1
+        writeFence = { top: clamped, generation: fenceGeneration, at: performance.now(), smooth: effective === "smooth" }
+        if (typeof root.scrollTo === "function") root.scrollTo({ top: clamped, behavior: effective })
+        else root.scrollTop = clamped
+      } else if (Math.abs(root.scrollTop - clamped) > 0.5) {
+        root.scrollTop = clamped
+        fenceGeneration += 1
+        const gen = fenceGeneration
+        writeFence = { top: root.scrollTop, generation: gen, at: performance.now(), smooth: false }
+        if (fenceClearRaf !== null) window.cancelAnimationFrame(fenceClearRaf)
+        fenceClearRaf = window.requestAnimationFrame(() => {
+          fenceClearRaf = null
+          if (writeFence?.generation === gen && !writeFence.smooth) writeFence = null
+        })
+      } else if (writeFence?.smooth) {
+        writeFence = null
+      }
+      snapshotGeometry(root)
+    }
+
+    const maxScroll = Math.max(0, root.scrollHeight - root.clientHeight)
+    const prevGeo = lastGeometry
+
+    if (state.mode === "jumping") {
+      if (presentOp) return false
+      const targetData = state.kind === "message" || state.kind === "new" ? props.targetDataState : props.dataState
+      if (state.kind === "new" && props.newDividerBefore !== state.targetId) { finishNewOp("missing"); detach(false, "user", "cancelled"); return false }
+      if (targetData === "pending" && !((state.kind === "present" || state.kind === "initial") && !initialSettled && props.initialScrollReady)) return false
+      if (state.kind !== "present" && state.kind !== "initial" && state.targetId && findMessageIndex(props.items, state.targetId) === null) {
+        if (targetData === "ready") { if (state.kind === "new") finishNewOp("missing"); detach(false, "user", "cancelled") }
+        return false
+      }
+      if (state.notifyTarget && opts?.allowNotify === false) return false
+      const computed = computeTargetScrollTop(root, state.kind, state.targetId, state.align, props.viewportInsetEnd)
+      if (!computed) return false
+      const { top } = computed
+      const needsMove = Math.abs(root.scrollTop - top) > 1
+      const useSmooth = state.behavior === "smooth" && !opts?.forceSnap && messageScrollBehavior("smooth") === "smooth"
+      if (needsMove) {
+        if (useSmooth) {
+          const resized = trigger === "viewport-resize" || trigger === "footer-resize"
+          if (!writeFence?.smooth || resized || Math.abs(writeFence.top - top) > 1) {
+            state.deadlineAt = performance.now() + SMOOTH_HARD_DEADLINE_MS
+            writeScrollTop(top, true)
+            armSmoothSnap(epoch, state.deadlineAt)
+          }
+        } else {
+          writeScrollTop(top, false)
+        }
+      }
+      if (Math.abs(root.scrollTop - top) > 1) {
+        if (useSmooth && smoothSnapTimer === null) {
+          state.deadlineAt ??= performance.now() + SMOOTH_HARD_DEADLINE_MS
+          armSmoothSnap(epoch, state.deadlineAt)
+        }
+        return false
+      }
+      if (writeFence?.smooth) writeScrollTop(top, false)
+      clearSmoothSnapTimer()
+      writeFence = null
+      snapshotGeometry(root)
+      const wasReadReady = readReady
+      const settledState = state
+      initialSettled = true
+      entryResolved = true
+      setOutcomeOnce("success")
+      if (settledState.kind === "present" || settledState.kind === "initial") {
+        state = { mode: "following", tailOffsetPx: 0 }
+      } else if (settledState.kind === "new") {
+        const anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd)
+        state = { mode: "detached", reason: "new-boundary", anchor: anchor ?? (settledState.targetId ? { anchorId: settledState.targetId, anchorKey: null, viewportOffset: 0, firstMessageKey: firstMessageKeyOf(props.items) } : null) }
+      } else if (distanceFromEnd(root) <= PHYSICAL_BOTTOM_TOLERANCE_PX && !props.hasMoreNewer) {
+        state = { mode: "following", tailOffsetPx: 0 }
+      } else {
+        const anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd)
+        state = { mode: "detached", reason: "target", anchor: anchor ?? (settledState.targetId ? { anchorId: settledState.targetId, anchorKey: null, viewportOffset: 0, firstMessageKey: firstMessageKeyOf(props.items) } : null) }
+      }
+      if (wasReadReady && !needsMove) setReadReady(true)
+      else { pendingReadReady = true; scheduleFrame() }
+      setResumeValidated(true)
+      if (settledState.notifyTarget && settledState.targetId) {
+        positionedTarget = settledState.targetId
+        props.onScrollTargetPositioned?.(settledState.targetId)
+      }
+      if (settledState.kind === "new" && newOp?.id === settledState.targetId) finishNewOp("success")
+      automaticReadingEpoch = null
+      updateNewDividerVisibility(true)
+      syncIndicators(true)
+      return true
+    }
+
+    if (state.mode === "following") {
+      if (props.hasMoreNewer && props.dataState === "ready" && initialSettled) { snapshotGeometry(root); syncIndicators(false); return true }
+      if (trigger === "footer-resize" || trigger === "viewport-resize" || trigger === "keyboard-settle") {
+        writeScrollTop(clampScrollTop(root, maxScroll - state.tailOffsetPx), false)
+      } else {
+        state.tailOffsetPx = 0
+        writeScrollTop(maxScroll, false)
+      }
+      syncIndicators(false)
+      return true
+    }
+
+    if (trigger === "keyboard-settle") {
+      const deltaInsetPx = opts?.deltaInsetPx ?? 0
+      const clampedGrowth = !!prevGeo && deltaInsetPx < 0 && root.clientHeight > prevGeo.clientHeight && prevGeo.scrollTop > maxScroll && Math.abs(root.scrollTop - maxScroll) <= 1
+      writeScrollTop((clampedGrowth ? prevGeo.scrollTop : root.scrollTop) + deltaInsetPx, false)
+      state.anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd)
+      syncIndicators(false)
+      return true
+    }
+
+    const resolveAnchorBounds = (anchor: ReadingAnchor) => {
+      const el = queryMessageBodyById(root, anchor.anchorId) ?? (anchor.anchorKey ? queryRowByKey(root, anchor.anchorKey) : null)
+      return el ? messageContentBounds(el) : null
+    }
+    const dragging = Boolean(activeTouch && (activeTouch.draggedUp || activeTouch.draggedDown)) || Array.from(activePointers.values()).some((pt) => pt.draggedUp || pt.draggedDown)
+    if (dragging) {
+      if (prevGeo && prevGeo.clientHeight === root.clientHeight && prevGeo.clientWidth === root.clientWidth && state.anchor) {
+        const shDelta = root.scrollHeight - prevGeo.scrollHeight
+        const bounds = Math.abs(shDelta) > 0.5 ? resolveAnchorBounds(state.anchor) : null
+        if (bounds && bounds.height > 0) {
+          const drift = (bounds.top - root.getBoundingClientRect().top - state.anchor.viewportOffset) + (root.scrollTop - prevGeo.scrollTop)
+          if (Math.abs(drift) > 0.5 && drift * shDelta > 0 && Math.abs(drift) <= Math.abs(shDelta) + 2) {
+            writeScrollTop(root.scrollTop + drift, false)
+            state.anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd)
+          }
+        }
+      }
+      syncIndicators(false)
+      return true
+    }
+
+    const currentFirstKey = firstMessageKeyOf(props.items)
+    const prepended = !!state.anchor?.firstMessageKey && currentFirstKey !== null && state.anchor.firstMessageKey !== currentFirstKey
+    const pureVerticalResize = (trigger === "footer-resize" || trigger === "viewport-resize") && !!prevGeo
+      && prevGeo.clientWidth === root.clientWidth
+      && Math.abs((root.scrollHeight - props.tailPaddingEnd) - (prevGeo.scrollHeight - prevGeo.tailPaddingEnd)) <= 1
+      && !prepended
+    if (pureVerticalResize && prevGeo) {
+      writeScrollTop(Math.min(prevGeo.scrollTop, maxScroll), false)
+      state.anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd)
+      syncIndicators(false)
+      return true
+    }
+
+    if (state.anchor) {
+      const bounds = resolveAnchorBounds(state.anchor)
+      if (bounds && bounds.height > 0) {
+        const drift = (bounds.top - root.getBoundingClientRect().top) - state.anchor.viewportOffset
+        if (Math.abs(drift) > 0.5) {
+          const desired = root.scrollTop + drift
+          writeScrollTop(desired, false)
+          if (Math.abs(root.scrollTop - desired) > 0.5) state.anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd)
+        } else snapshotGeometry(root)
+      }
+      if (prepended && state.anchor) state.anchor.firstMessageKey = currentFirstKey
+    } else snapshotGeometry(root)
+    syncIndicators(false)
+    return true
+  }
+
+  const tryReattach = (explicitDownward: boolean, fromRelease = false) => {
+    const root = getRoot()
+    if (!root || state.mode !== "detached" || !readReady || props.dataState !== "ready"
+      || props.hasMoreNewer || props.isFetchingNewer || pagination?.direction === "newer") return
+    if (activeTouch?.draggedUp || Array.from(activePointers.values()).some((pt) => pt.draggedUp)) return
+    const dist = distanceFromEnd(root)
+    if (state.reason === "new-boundary") {
+      if (explicitDownward && dist <= PHYSICAL_BOTTOM_TOLERANCE_PX) { state = { mode: "following", tailOffsetPx: 0 }; syncIndicators(true) }
+      return
+    }
+    if ((explicitDownward || fromRelease) && dist <= CONVERSATION_TAIL_SPACE_PX) {
+      state = { mode: "following", tailOffsetPx: Math.max(0, Math.min(dist, CONVERSATION_TAIL_SPACE_PX)) }
+      syncIndicators(true)
+    }
+  }
+
+  const requestPresentPosition = (request?: MessageRequest | void, userInitiated = true) => {
+    if (!props.visible || (request && !request.accepted)) return
+    clearSmoothSnapTimer()
+    finishNewOp("cancelled")
+    epoch += 1
+    const opEpoch = epoch
+    if (userInitiated) presentOriginEpoch = opEpoch
+    hiddenResumeFollowing = null
+    initialSettled = true
+    entryResolved = true
+    setReadReady(false)
+    const op: PresentOp = { epoch: opEpoch, userInitiated, allowAttachedTail: false, fetchingSeen: false }
+    if (request?.accepted) {
+      const receipt: NonNullable<PresentOp["receipt"]> = { before: props.messageWindow }
+      op.receipt = receipt
+      const complete = (result: MessageRequestResult) => { if (presentOp === op && epoch === opEpoch) { receipt.result = result; bumpRequestRevision() } }
+      void request.completed.then(complete, () => complete({ status: "error" }))
+    }
+    presentOp = op
+    state = { mode: "jumping", kind: "present", targetId: null, align: "end", behavior: userInitiated ? messageScrollBehavior() : "auto", notifyTarget: false }
+    syncIndicators(true)
+  }
+
+  return {
+    setRoot(next: HTMLDivElement | null) { rootEl = next },
+    setProps(next: ResolvedProps) { props = next },
+    syncIndicators,
+    reconcileScroll,
+    reportReadingMessage,
+    updateNewDividerVisibility,
+    requestPresentPosition,
+    resetForEntry(firstKey: string | null, tailKey: string | undefined) {
+      olderFillRetired = false; pagination = null; setPaginationDirection(null); clearSmoothSnapTimer()
+      finishNewOp("cancelled"); presentOp = null; hiddenResumeFollowing = null; manualOriginEpoch = null
+      presentOriginEpoch = null; targetIntent = null; positionedTarget = null; lastReportedReading = null
+      automaticReadingEpoch = null; writeFence = null
+      consumedPresentVersion = props.presentVersion ?? 0
+      consumedLocalSubmitVersion = props.localSubmitVersion ?? 0
+      epoch += 1
+      if (!(props.preserveInitialPresentation && positionOutcome !== "pending")) {
+        positionOutcome = "pending"
+        uiStore.setState((cur) => (cur.positionOutcome === "pending" ? cur : { ...cur, positionOutcome: "pending" }))
+        initialSettled = false; entryResolved = false; pendingReadReady = false; setReadReady(false)
+        state = { mode: "following", tailOffsetPx: 0 }
+      } else { initialSettled = true; entryResolved = true }
+      prevFirstKey = firstKey; prevTailKey = tailKey
+      syncIndicators(true)
+    },
+    syncVisibility(hasMessages: boolean) {
+      const root = getRoot()
+      if (!props.visible) {
+        if (readReady && props.dataState !== "error" && props.dataState !== "empty" && state.mode === "following" && !props.hasMoreNewer && root) {
+          hiddenResumeFollowing = { entry: props.positionEntry, root }
+        } else if (props.dataState === "error" || props.dataState === "empty") hiddenResumeFollowing = null
+        manualOriginEpoch = null; presentOriginEpoch = null; setResumeValidated(false); pagination = null; setPaginationDirection(null)
+        clearSmoothSnapTimer()
+        if (rafId !== null) { window.cancelAnimationFrame(rafId); rafId = null }
+        return
+      }
+      const hidden = hiddenResumeFollowing
+      if (!hidden) { setResumeValidated(true); return }
+      if (hidden.entry !== props.positionEntry || hidden.root !== root || props.entryChanged || props.dataState === "error" || props.dataState === "empty" || state.mode !== "following") {
+        hiddenResumeFollowing = null; setResumeValidated(true)
+      } else if (props.hasMoreNewer || props.presentPending) {
+        setResumeValidated(false)
+      } else if (props.dataState === "ready" && props.initialScrollReady && hasMessages && !props.isFetchingNewer && !props.isFetchingOlder && root && root.clientHeight > 0) {
+        hiddenResumeFollowing = null; reconcileScroll("resume"); setResumeValidated(true); setReadReady(true); updateNewDividerVisibility(false)
+      } else if (props.initialScrollReady && hasMessages && root && root.clientHeight > 0) {
+        reconcileScroll("resume"); setResumeValidated(false)
+      }
+    },
+    maybeResumePresentJump() {
+      const hidden = hiddenResumeFollowing
+      if (!props.visible || !hidden || hidden.entry !== props.positionEntry || hidden.root !== getRoot()
+        || state.mode === "jumping" || !props.onJumpToPresent || !props.initialScrollReady
+        || (!props.hasMoreNewer && !props.presentPending) || (props.dataState !== "ready" && !props.presentPending)) return
+      const req = props.presentPending ? props.presentRequest : (!props.isFetchingNewer && !props.isFetchingOlder ? props.onJumpToPresent() : undefined)
+      if (req?.accepted) requestPresentPosition(req, false)
+    },
+    syncScrollTarget() {
+      const target = props.scrollToMessageId ?? null
+      if (newOp && newOp.priorTarget === target) return
+      if (!props.visible && target) return
+      const changed = targetIntent !== target
+      if (!changed && (!target || positionedTarget === target || (state.mode === "jumping" && state.targetId === target && state.notifyTarget))) return
+      targetIntent = target
+      if (!target) {
+        if (state.mode === "jumping" && state.kind === "message") detach(false, "target", "cancelled")
+        positionedTarget = null
+        return
+      }
+      if (changed) positionedTarget = null
+      if (props.targetDataState === "pending") {
+        if (changed && (entryResolved || state.mode !== "following")) {
+          epoch += 1; setReadReady(false)
+          state = { mode: "jumping", kind: "message", targetId: target, align: "center", behavior: "auto", notifyTarget: true }
+          if (props.initialScrollReady) setOutcomeOnce("cancelled")
+          syncIndicators(true)
+        }
+        return
+      }
+      if (props.targetDataState === "error" && props.initialScrollReady && positionOutcome === "pending") {
+        positionedTarget = target; props.onScrollTargetCancelled?.(target); return
+      }
+      epoch += 1; initialSettled = true; entryResolved = true; setReadReady(false)
+      state = { mode: "jumping", kind: "message", targetId: target, align: "center", behavior: "auto", notifyTarget: true }
+      syncIndicators(true); scheduleFrame()
+    },
+    syncLocalSubmit(hasMessages: boolean) {
+      const version = props.localSubmitVersion ?? 0
+      if (version === consumedLocalSubmitVersion) return
+      const accepted = version > consumedLocalSubmitVersion
+      consumedLocalSubmitVersion = version
+      if (!accepted || !props.visible) return
+      if ((props.hasMoreNewer || props.isFetchingNewer) && props.presentRequest !== undefined) {
+        if (props.presentRequest) requestPresentPosition(props.presentRequest, false)
+        else detach(false, "user", "cancelled")
+        return
+      }
+      const alreadyFollowing = state.mode === "following" && initialSettled && readReady && hasMessages && !props.hasMoreNewer && !props.isFetchingNewer
+      epoch += 1; initialSettled = true; entryResolved = true; presentOriginEpoch = null
+      if (alreadyFollowing) { state = { mode: "following", tailOffsetPx: 0 }; reconcileScroll("layout-append"); return }
+      if (!hasMessages || props.hasMoreNewer || props.isFetchingNewer) {
+        presentOp = { epoch, userInitiated: false, allowAttachedTail: !props.hasMoreNewer && !props.isFetchingNewer, fetchingSeen: !!props.isFetchingNewer }
+      }
+      state = { mode: "jumping", kind: "present", targetId: null, align: "end", behavior: messageScrollBehavior(), notifyTarget: false }
+      syncIndicators(true)
+    },
+    syncAsyncOps(hasMessages: boolean) {
+      // Present op
+      const completedWindow = hasMessages && !props.hasMoreNewer && !props.isFetchingNewer && !!props.presentVersion && consumedPresentVersion !== props.presentVersion
+      if (completedWindow) consumedPresentVersion = props.presentVersion!
+      if (presentOp && presentOp.epoch === epoch) {
+        if (presentOp.receipt) {
+          const res = presentOp.receipt.result
+          if (res) {
+            if (res.status !== "success" || props.dataState === "error") { presentOp = null; detach(false, "user", "error") }
+            else {
+              const ws = res.windowState?.(props.messageWindow) ?? (props.messageWindow === res.window ? "ready" : props.messageWindow === presentOp.receipt.before ? "pending" : "retired")
+              if (ws === "retired") { presentOp = null; detach(false, "user", "cancelled") }
+              else if (ws !== "pending" && props.dataState !== "pending") {
+                presentOp = null
+                if (props.dataState === "empty") { detach(false, "user", "empty"); setReadReady(true) }
+                else reconcileScroll("jump", { allowNotify: true })
+              }
+            }
+          }
+        } else if (props.dataState !== "pending") {
+          if (props.isFetchingNewer) presentOp.fetchingSeen = true
+          else if (presentOp.fetchingSeen && props.hasMoreNewer) { presentOp = null; detach(false, "user", "cancelled") }
+          else if (hasMessages && !props.hasMoreNewer && (completedWindow || presentOp.allowAttachedTail)) { presentOp = null; reconcileScroll("jump", { allowNotify: true }) }
+        }
+      }
+      // New-boundary op
+      if (newOp && newOp.loaded && props.targetDataState === "ready") {
+        if (newOp.id !== props.newDividerBefore) { finishNewOp("missing"); detach(false, "user", "cancelled") }
+        else if (findMessageIndex(props.items, newOp.id) !== null) {
+          pagination = null; setPaginationDirection(null)
+          if (state.mode !== "jumping" || state.targetId !== newOp.id) state = { mode: "jumping", kind: "new", targetId: newOp.id, align: "start", behavior: messageScrollBehavior(), notifyTarget: false }
+          reconcileScroll("jump", { allowNotify: true })
+        } else if (props.messageWindow === newOp.window) { finishNewOp("missing"); detach(false, "user", "cancelled") }
+      }
+      // Pagination op
+      const page = pagination
+      if (!page) return
+      const finishPage = () => { pagination = null; setPaginationDirection(null) }
+      if (props.dataState === "empty" || props.dataState === "error") { finishPage(); return }
+      const waiting = props.dataState === "pending" && !(page.fillingViewport && props.initialScrollReady)
+      if (page.receipt) {
+        const res = page.receipt.result
+        if (!res) return
+        if (page.fillingViewport && res.status === "retired") olderFillRetired = true
+        const ws = res.status === "success" ? res.windowState?.(props.messageWindow) : undefined
+        if (res.status !== "success" || res.window === page.receipt.before || ws === "retired") { finishPage(); return }
+        const rowsChanged = props.messageRows !== page.beforeRows
+        const applyPinTail = () => {
+          if (page.pinTail && (state.mode === "following" || hiddenResumeFollowing !== null)) {
+            state = { mode: "following", tailOffsetPx: 0 }
+            reconcileScroll("layout-prepend")
+          }
+        }
+        if (props.messageWindow !== res.window && props.messageWindow !== page.receipt.before) { if (rowsChanged) applyPinTail(); finishPage(); return }
+        if (props.messageWindow !== res.window || waiting || !rowsChanged) return
+        applyPinTail(); finishPage()
+      } else {
+        const fetching = page.direction === "older" ? props.isFetchingOlder : props.isFetchingNewer
+        if (fetching) page.fetchingSeen = true
+        else if (page.fetchingSeen) finishPage()
+      }
+    },
+    syncLayout(hasMessages: boolean, firstKey: string | null, tailKey: string | undefined) {
+      if (!props.visible) return // F8: never advance prev keys or mutate scroll state while hidden
+      const root = getRoot()
+      const hadPrevFirst = prevFirstKey
+      const hadPrevTail = prevTailKey
+      prevFirstKey = firstKey
+      prevTailKey = tailKey
+      const eff = state.mode === "jumping" && (state.kind === "message" || state.kind === "new") ? props.targetDataState : props.dataState
+      if (eff === "error" || eff === "empty") {
+        if (eff === "error") { pendingReadReady = false; setReadReady(false) }
+        if (!initialSettled || state.mode === "jumping") {
+          setOutcomeOnce(eff); initialSettled = true; entryResolved = true
+          if (eff === "empty") setReadReady(true)
+          if (state.mode === "jumping") detach(false, "user", eff)
+        }
+        return
+      }
+      if (!root || root.clientHeight <= 0 || root.clientWidth <= 0) { if (hasMessages && (props.initialScrollReady || props.dataState === "ready")) scheduleFrame(); return }
+      if (!entryResolved) {
+        if ((!props.initialScrollReady && props.dataState === "pending") || !hasMessages) return
+        entryResolved = true
+        if (props.initialPositionMessageId) {
+          state = { mode: "jumping", kind: "message", targetId: props.initialPositionMessageId, align: "center", behavior: "auto", notifyTarget: false }
+          reconcileScroll("jump", { allowNotify: true })
+          if (pendingReadReady) scheduleFrame()
+          return
+        }
+        state = { mode: "following", tailOffsetPx: 0 }
+        reconcileScroll("layout-append")
+        initialSettled = true; setOutcomeOnce("success")
+        if (!props.scrollToMessageId) { pendingReadReady = true; scheduleFrame() }
+        updateNewDividerVisibility(false)
+        return
+      }
+      if (state.mode === "jumping") {
+        if (!presentOp) { const settled = reconcileScroll("jump", { allowNotify: false }); if (!settled || pendingReadReady) scheduleFrame() }
+        return
+      }
+      const prepended = firstKey !== null && hadPrevFirst !== null && firstKey !== hadPrevFirst
+      const appended = tailKey !== undefined && hadPrevTail !== undefined && tailKey !== hadPrevTail
+      const vpChanged = !!lastGeometry && (lastGeometry.clientHeight !== root.clientHeight || lastGeometry.clientWidth !== root.clientWidth || lastGeometry.tailPaddingEnd !== props.tailPaddingEnd)
+      const trigger: ReconcileTrigger = prepended ? "layout-prepend" : appended ? "layout-append" : (state.mode === "following" && vpChanged) ? "viewport-resize" : "content-resize"
+      reconcileScroll(trigger)
+      if (props.preserveInitialPresentation && !readReady && props.dataState === "ready" && props.targetDataState === "ready") setReadReady(true)
+      updateNewDividerVisibility(false)
+    },
+    attachDom(root: HTMLDivElement) {
+      const getState = (): ScrollState => state
+      const onScroll = () => {
+        if (!props.visible || root.clientHeight <= 0) return
+        const prevGeo = lastGeometry
+        if (prevGeo && (prevGeo.clientHeight !== root.clientHeight || prevGeo.clientWidth !== root.clientWidth || prevGeo.tailPaddingEnd !== props.tailPaddingEnd)) {
+          if (state.mode !== "jumping" || !presentOp) { reconcileScroll("viewport-resize"); updateNewDividerVisibility(true); return }
+        }
+        const prevTop = prevGeo?.scrollTop ?? root.scrollTop
+        const delta = root.scrollTop - prevTop
+        const dist = distanceFromEnd(root)
+        const fence = writeFence
+        let isOwn = false
+        if (fence) {
+          if (!fence.smooth) { isOwn = Math.abs(root.scrollTop - fence.top) <= PROGRAMMATIC_FENCE_TOLERANCE_PX; writeFence = null }
+          else {
+            const landed = Math.abs(root.scrollTop - fence.top) <= 1
+            const inFlight = !landed && ((fence.top >= prevTop && delta >= -0.5 && root.scrollTop <= fence.top + 1) || (fence.top <= prevTop && delta <= 0.5 && root.scrollTop >= fence.top - 1))
+            if (landed) { isOwn = true; writeFence = null; if (state.mode === "jumping") reconcileScroll("jump", { allowNotify: true }) }
+            else if (inFlight) { isOwn = true; if (state.mode === "jumping" && state.deadlineAt) armSmoothSnap(epoch, state.deadlineAt) }
+            else { writeFence = null; clearSmoothSnapTimer() }
+          }
+        }
+        if (isOwn) { snapshotGeometry(root); syncIndicators(false); updateNewDividerVisibility(true); return }
+        if (state.mode === "following" && hiddenResumeFollowing !== null) {
+          if (props.initialScrollReady && props.items.some((item) => item.kind === "message") && !props.hasMoreNewer && !props.presentPending) reconcileScroll("resume")
+          syncIndicators(false); updateNewDividerVisibility(true); return
+        }
+        const shChanged = !!prevGeo && prevGeo.scrollHeight !== root.scrollHeight
+        if (shChanged && state.mode === "following" && !(props.hasMoreNewer && props.dataState === "ready" && initialSettled)) {
+          reconcileScroll("content-resize"); updateNewDividerVisibility(true); return
+        }
+        if (Math.abs(delta) > 0.5) {
+          if (activeTouch) { if (delta < 0) activeTouch.draggedUp = true; else activeTouch.draggedDown = true }
+          for (const pt of activePointers.values()) { if (delta < 0) pt.draggedUp = true; else pt.draggedDown = true }
+        }
+        let anchor: ReadingAnchor | null | undefined
+        if (state.mode === "following") {
+          if (root.scrollHeight > root.clientHeight + 1 && dist > CONVERSATION_TAIL_SPACE_PX && root.scrollTop < prevTop) detach(true, "user")
+          else if (dist <= CONVERSATION_TAIL_SPACE_PX) state.tailOffsetPx = Math.max(0, Math.min(dist, CONVERSATION_TAIL_SPACE_PX))
+        } else if (state.mode === "detached") {
+          if (delta > 0) tryReattach(true, false)
+          const cur = getState()
+          if (cur.mode === "detached") { anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd); cur.anchor = anchor }
+        } else if (Math.abs(delta) > 0.5 && !shChanged && (!!fence || initialSettled)) {
+          detach(true, "user")
+          if (delta > 0) tryReattach(true, false)
+          const cur = getState()
+          if (cur.mode === "detached") { anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd); cur.anchor = anchor }
+        } else {
+          reconcileScroll("jump", { allowNotify: true })
+        }
+        snapshotGeometry(root); syncIndicators(false); updateNewDividerVisibility(true); reportReadingMessage(false, anchor)
+      }
+
+      const onScrollEnd = () => {
+        if (props.visible && root.clientHeight > 0 && state.mode === "jumping" && state.behavior === "smooth") {
+          reconcileScroll("jump", { allowNotify: true, forceSnap: true })
+        }
+      }
+      const canUpwardTakeover = () => root.scrollHeight > root.clientHeight + 1 || props.hasMoreNewer || state.mode === "jumping"
+      const onUpward = () => {
+        if (!props.visible || root.clientHeight <= 0 || !canUpwardTakeover()) return
+        if (state.mode !== "detached") detach(true, "user")
+        else { manualOriginEpoch = epoch; presentOriginEpoch = null; state.anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd) }
+      }
+      const onDownward = () => {
+        if (!props.visible || root.clientHeight <= 0 || state.mode === "following") return
+        if (state.mode === "jumping") { if (state.kind === "present") return; detach(true, "user") }
+        manualOriginEpoch = epoch; presentOriginEpoch = null; tryReattach(true, false)
+      }
+      const onWheel = (ev: WheelEvent) => {
+        if (!props.visible || root.clientHeight <= 0 || ev.deltaY === 0) return
+        if (ev.deltaY > 0) { onDownward(); return }
+        if (ev.deltaY <= -WHEEL_UPWARD_THRESHOLD_PX && canUpwardTakeover() && !canScrollableDescendantScrollUp(ev.target, root)) onUpward()
+      }
+      const onKeyDown = (ev: KeyboardEvent) => {
+        if (!props.visible || root.clientHeight <= 0 || isInteractiveKeyboardTarget(ev.target)) return
+        if (ev.key === "ArrowUp" || ev.key === "PageUp" || ev.key === "Home" || (ev.key === " " && ev.shiftKey)) onUpward()
+        else if (ev.key === "ArrowDown" || ev.key === "PageDown" || ev.key === "End" || (ev.key === " " && !ev.shiftKey)) onDownward()
+      }
+      const applyDragMove = (drag: ActiveDrag | undefined | null, y: number) => {
+        if (!drag || drag.interactive || drag.draggedUp || drag.draggedDown) return
+        const dy = y - drag.startY
+        if (Math.abs(dy) < TOUCH_DRAG_THRESHOLD_PX) return
+        if (dy > 0) { drag.draggedUp = true; onUpward() } else { drag.draggedDown = true; onDownward() }
+      }
+      const onTouchStart = (ev: TouchEvent) => { activeTouch = { startY: ev.touches[0]?.clientY ?? 0, interactive: isInteractiveScrollTarget(ev.target), draggedUp: false, draggedDown: false } }
+      const onTouchMove = (ev: TouchEvent) => { if (ev.touches[0]) applyDragMove(activeTouch, ev.touches[0].clientY) }
+      const onTouchEnd = (ev: TouchEvent) => { const prev = activeTouch; if (ev.touches.length > 0) return; activeTouch = null; if (prev && (prev.draggedUp || prev.draggedDown)) tryReattach(prev.draggedDown, true) }
+      const onPointerDown = (ev: PointerEvent) => { if (ev.pointerType === "touch" || ev.pointerType === "pen") activePointers.set(ev.pointerId, { startY: ev.clientY, interactive: isInteractiveScrollTarget(ev.target), draggedUp: false, draggedDown: false }) }
+      const onPointerMove = (ev: PointerEvent) => applyDragMove(activePointers.get(ev.pointerId), ev.clientY)
+      const onPointerUp = (ev: PointerEvent) => { const entry = activePointers.get(ev.pointerId); if (!entry) return; activePointers.delete(ev.pointerId); if ((entry.draggedUp || entry.draggedDown) && activePointers.size === 0) tryReattach(entry.draggedDown, true) }
+      const onBlur = () => { activeTouch = null; activePointers.clear() }
+
+      const ac = new AbortController()
+      const opts = { signal: ac.signal }
+      const passive = { passive: true, signal: ac.signal }
+      root.addEventListener("scroll", onScroll, passive)
+      root.addEventListener("scrollend", onScrollEnd, passive)
+      root.addEventListener("wheel", onWheel, passive)
+      root.addEventListener("keydown", onKeyDown, opts)
+      root.addEventListener("touchstart", onTouchStart, passive)
+      root.addEventListener("touchmove", onTouchMove, passive)
+      root.addEventListener("touchend", onTouchEnd, passive)
+      root.addEventListener("touchcancel", onTouchEnd, passive)
+      root.addEventListener("pointerdown", onPointerDown, opts)
+      root.ownerDocument.addEventListener("pointermove", onPointerMove, passive)
+      root.ownerDocument.addEventListener("pointerup", onPointerUp, opts)
+      root.ownerDocument.addEventListener("pointercancel", onPointerUp, opts)
+      root.ownerDocument.defaultView?.addEventListener("blur", onBlur, opts)
+
+      const footer = root.closest<HTMLElement>(CONVERSATION_SURFACE_SELECTOR)?.querySelector<HTMLElement>(CONVERSATION_FOOTER_SELECTOR)
+      let footerQueued = false
+      let alive = true
+      const observedFooter = new WeakSet<Element>()
+      const syncFooter = () => {
+        if (!alive || !root.isConnected || !props.visible || root.clientHeight <= 0) return
+        if (!lastGeometry || lastGeometry.clientHeight !== root.clientHeight || lastGeometry.clientWidth !== root.clientWidth || lastGeometry.tailPaddingEnd !== props.tailPaddingEnd) {
+          reconcileScroll("footer-resize"); updateNewDividerVisibility(false)
+          if (!entryResolved || state.mode === "jumping") syncIndicators(true)
+          else syncIndicators(false)
+        }
+      }
+      const queueFooter = () => { if (footerQueued) return; footerQueued = true; queueMicrotask(() => { footerQueued = false; syncFooter() }) }
+      const footerMo = footer && typeof MutationObserver !== "undefined" ? new MutationObserver(() => { attachFooter(); queueFooter() }) : null
+      const attachFooter = () => {
+        if (!footer || !footerMo) return
+        const obs = (node: Element | null | undefined, opt: MutationObserverInit) => { if (node && !observedFooter.has(node)) { observedFooter.add(node); footerMo.observe(node, opt) } }
+        obs(footer, { attributes: true, attributeFilter: [FOOTER_SELECTION_ACTIVE_ATTR], childList: true, subtree: false })
+        for (const child of footer.children) {
+          const slot = child.getAttribute("data-slot")
+          if (slot !== COMPOSER_ACCESSORY_SLOT && slot !== SELECTION_FOOTER_SLOT) obs(child, { childList: true, subtree: false })
+        }
+        obs(footer.querySelector<HTMLElement>(COMPOSER_BASE_SELECTOR)?.parentElement, { childList: true, subtree: false })
+        obs(footer.querySelector<HTMLElement>('[contenteditable="true"]'), { childList: true, subtree: false })
+      }
+      const onFooterInput = () => { attachFooter(); queueFooter() }
+
+      const ro = new ResizeObserver((entries) => {
+        if (!props.visible || root.clientHeight <= 0) return
+        attachFooter()
+        const isVp = !!lastGeometry && (lastGeometry.clientHeight !== root.clientHeight || lastGeometry.clientWidth !== root.clientWidth || lastGeometry.tailPaddingEnd !== props.tailPaddingEnd)
+        const isFooter = !!footer && entries.some((entry) => entry.target === footer)
+        reconcileScroll(isFooter ? "footer-resize" : isVp ? "viewport-resize" : "content-resize")
+        updateNewDividerVisibility(false)
+        if (!entryResolved || state.mode === "jumping") syncIndicators(true)
+        else syncIndicators(false)
+      })
+      ro.observe(root)
+      let rowsEl = root.querySelector<HTMLElement>(MESSAGE_ROWS_SELECTOR)
+      if (rowsEl) ro.observe(rowsEl)
+      let contentEl = root.querySelector<HTMLElement>(MESSAGE_LIST_CONTENT_SELECTOR)
+      const mo = new MutationObserver(() => {
+        if (!props.visible) return
+        const nextContent = root.querySelector<HTMLElement>(MESSAGE_LIST_CONTENT_SELECTOR)
+        if (nextContent && nextContent !== contentEl) { contentEl = nextContent; mo.observe(nextContent, { childList: true }) }
+        const nextRows = root.querySelector<HTMLElement>(MESSAGE_ROWS_SELECTOR)
+        if (nextRows === rowsEl) return
+        if (rowsEl) ro.unobserve(rowsEl)
+        rowsEl = nextRows
+        if (rowsEl) ro.observe(rowsEl)
+      })
+      mo.observe(root, { childList: true })
+      if (contentEl) mo.observe(contentEl, { childList: true })
+      if (footer) { ro.observe(footer); attachFooter(); footer.addEventListener("input", onFooterInput, opts); footer.addEventListener("focusin", attachFooter, opts) }
+
+      return () => {
+        alive = false
+        ac.abort()
+        ro.disconnect(); mo.disconnect(); footerMo?.disconnect()
+        activeTouch = null; activePointers.clear(); clearSmoothSnapTimer()
+        if (rafId !== null) { window.cancelAnimationFrame(rafId); rafId = null }
+        if (fenceClearRaf !== null) { window.cancelAnimationFrame(fenceClearRaf); fenceClearRaf = null }
+      }
+    },
+    onKeyboardSettle(deltaInsetPx: number) {
+      const root = getRoot()
+      if (!root || !props.visible || root.clientHeight <= 0 || Math.abs(deltaInsetPx) <= 0.01 || state.mode === "jumping") return
+      reconcileScroll("keyboard-settle", { deltaInsetPx })
+    },
+    scrollToBottom() {
+      if (!props.visible) return
+      clearSmoothSnapTimer(); finishNewOp("cancelled")
+      epoch += 1; presentOriginEpoch = epoch; initialSettled = true; entryResolved = true
+      state = { mode: "jumping", kind: "present", targetId: null, align: "end", behavior: messageScrollBehavior(), notifyTarget: false }
+      reconcileScroll("jump", { allowNotify: true }); syncIndicators(true)
+    },
+    jumpTo(messageId: string, behavior: ScrollBehavior = messageScrollBehavior()) {
+      if (!props.visible || findMessageIndex(props.items, messageId) === null) return
+      clearSmoothSnapTimer(); finishNewOp("cancelled")
+      epoch += 1; presentOriginEpoch = null; initialSettled = true; entryResolved = true
+      state = { mode: "jumping", kind: "message", targetId: messageId, align: "center", behavior: messageScrollBehavior(behavior), notifyTarget: false }
+      reconcileScroll("jump", { allowNotify: true }); syncIndicators(true)
+    },
+    requestNewPosition(id: string, load?: () => MessageRequest): NewPositionRequest {
+      if (!props.visible || props.newDividerBefore !== id || newOp || (!load && findMessageIndex(props.items, id) === null)) return { accepted: false }
+      const prevState = state
+      if (prevState.mode === "following") state = { mode: "detached", reason: "new-boundary", anchor: captureVisibleAnchor(getRoot(), props.items, props.viewportInsetEnd) }
+      epoch += 1; const opEpoch = epoch; initialSettled = true; entryResolved = true
+      const timeout = new AbortController()
+      let finish!: (result: NewPositionResult) => void
+      const completed = new Promise<NewPositionResult>((resolve) => { finish = (result) => { resolve(result); timeout.abort() } })
+      const op: NewOp = { epoch: opEpoch, id, priorTarget: targetIntent, loaded: !load, prevState, finish }
+      newOp = op
+      void withConversationReadDeadline(timeout.signal, () => completed).catch(() => { if (newOp === op) detach(false, "user", "error") })
+      try {
+        const request = load?.()
+        if (request && !request.accepted) { finishNewOp("cancelled"); return { accepted: false } }
+        if (request?.accepted) {
+          op.cancel = request.cancel
+          const complete = (result: MessageRequestResult) => {
+            if (newOp !== op || epoch !== opEpoch) return
+            if (result.status === "success") { op.loaded = true; op.window = result.window; bumpRequestRevision() }
+            else { finishNewOp(result.status); detach(false, "user", result.status === "error" ? "error" : "cancelled") }
+          }
+          void request.completed.then(complete, () => complete({ status: "error" }))
+        } else bumpRequestRevision()
+      } catch { detach(false, "user", "error") }
+      return { accepted: true, completed }
+    },
+    capturePageAnchor(direction: "older" | "newer", fillingViewport?: boolean) {
+      if (pagination || state.mode === "jumping" || (direction === "older" && !fillingViewport && olderFillRetired)) return false as const
+      const resumingTail = direction === "newer" && hiddenResumeFollowing !== null
+      const pinTail = (direction === "older" && state.mode === "following") || (!!fillingViewport && !props.hasMoreNewer && state.mode === "following") || resumingTail
+      if (!pinTail) {
+        const anchor = captureVisibleAnchor(getRoot(), props.items, props.viewportInsetEnd)
+        state = { mode: "detached", reason: state.mode === "detached" ? state.reason : "user", anchor }
+      }
+      const page: PaginationOp = { direction, beforeRows: props.messageRows, fillingViewport, pinTail, fetchingSeen: false }
+      pagination = page; setPaginationDirection(direction)
+      return (request: MessageRequest | void) => {
+        if (pagination !== page || !request) return
+        if (!request.accepted) { pagination = null; setPaginationDirection(null); return }
+        const receipt: NonNullable<PaginationOp["receipt"]> = { before: props.messageWindow }
+        page.receipt = receipt
+        const complete = (result: MessageRequestResult) => { if (pagination === page) { receipt.result = result; bumpRequestRevision() } }
+        void request.completed.then(complete, () => complete({ status: "error" }))
+      }
+    },
+    maybeReportAutomaticReading(effectiveReadReady: boolean) {
+      if (!effectiveReadReady || (newOp && !newOp.loaded)) return
+      if (automaticReadingEpoch === epoch || manualOriginEpoch === epoch) return
+      reportReadingMessage(true)
+    },
+    dispose() {
+      finishNewOp("retired"); clearSmoothSnapTimer()
+      if (rafId !== null) { window.cancelAnimationFrame(rafId); rafId = null }
+      if (fenceClearRaf !== null) { window.cancelAnimationFrame(fenceClearRaf); fenceClearRaf = null }
+    },
+  }
+}
+
+export function useConversationScroll(input: ConversationScrollInput) {
+  const {
+    items, messageRows, newDividerBefore, newDividerSeq, initialScrollReady, preserveInitialPresentation = false,
+    positionDataState, targetPositionDataState, messageWindow, active = true, positioningActive = active,
+    scrollToMessageId, initialPositionMessageId, positionEntry, positionScope, onScrollTargetPositioned,
+    onScrollTargetCancelled, hasMoreNewer = false, isFetchingOlder = false, isFetchingNewer = false,
+    presentVersion, presentRequest, presentPending = false, onJumpToPresent, localSubmitVersion,
+    tailPaddingEnd = MESSAGE_RAIL_TAIL_PADDING_END_PX, viewportInsetEnd = 0, onInitialPositionSettled,
+    onUserTakeover, newBoundaryOwner, onNewBoundaryReached, onReadingMessage,
+  } = input
+
   const documentVisible = useSyncExternalStore(subscribeDocumentVisibility, getDocumentVisible, getServerDocumentVisible)
   const visible = positioningActive && documentVisible
-
   const hasMessages = items.some((item) => item.kind === "message")
   const dataState: MessagePositionState = positionDataState ?? (initialScrollReady ? (hasMessages ? "ready" : "empty") : "pending")
   const targetDataState: MessagePositionState = targetPositionDataState ?? dataState
   const firstMessageKey = firstMessageKeyOf(items)
   const tailMessageKey = items.findLast((item) => item.kind === "message")?.key
 
-  const [uiStore] = useState(() => createStore<ScrollUiState>({
-    committedEntry: positionEntry,
-    positionOutcome: "pending",
-    readReady: false,
-    resumeValidated: true,
-    paginationDirection: null,
-    stateRevision: 0,
-    requestRevision: 0,
-    mode: "pinned-to-bottom",
-    pendingReadReady: false,
-    positionedTarget: null,
-    followSuspended: false,
-    followingTail: true,
-  }))
-  const [scrollIndicatorStore] = useState(() => createStore<ScrollIndicatorState>({
-    belowCount: 0,
-    newDividerVisibility: "pending",
-    readingTail: true,
-  }))
-  const ui = useSelector(uiStore, (state) => state)
-  const committedEntry = ui.committedEntry
-  const entryChanged = committedEntry !== positionEntry
-  const positionOutcome = ui.positionOutcome
-  const readReady = ui.readReady
-  const resumeValidated = ui.resumeValidated
-  const paginationDirection = ui.paginationDirection
-  const stateRevision = ui.stateRevision
-  const requestRevision = ui.requestRevision
-
   const scrollRef = useRef<HTMLDivElement>(null)
-  const runtimeRef = useRef<ConversationScrollRuntime>({
-    propsRef: {
-      current: {
-        items,
-        messageRows: messageRows ?? items,
-        dataState,
-        targetDataState,
-        initialScrollReady,
-        preserveInitialPresentation,
-        messageWindow,
-        hasMoreNewer: !!hasMoreNewer,
-        isFetchingOlder: !!isFetchingOlder,
-        isFetchingNewer: !!isFetchingNewer,
-        visible,
-        active,
-        entryChanged,
-        positionEntry,
-        positionScope,
-        scrollToMessageId,
-        newDividerBefore,
-        newDividerSeq,
-        newBoundaryOwner,
-        viewportInsetEnd,
-        tailPaddingEnd,
-        onScrollTargetPositioned,
-        onScrollTargetCancelled,
-        onInitialPositionSettled,
-        onUserTakeover,
-        onNewBoundaryReached,
-        onReadingMessage,
-        onJumpToPresent,
-        presentPending: !!presentPending,
-        presentRequest,
-      },
-    },
-    stateRef: { current: { mode: "pinned-to-bottom" } },
-    epochRef: { current: 0 },
-    manualOriginEpochRef: { current: null },
-    presentOriginEpochRef: { current: null },
-    initialSettledRef: { current: false },
-    entryResolvedRef: { current: false },
-    pendingReadReadyRef: { current: false },
-    followSuspendedRef: { current: false },
-    readingNewRef: { current: false },
-    followingTailRef: { current: true },
-    readingTailRef: { current: true },
-    upwardIntentRef: { current: false },
-    suspendedTailRef: { current: null },
-    targetIntentRef: { current: null },
-    positionedTargetRef: { current: null },
-    presentOpRef: { current: null },
-    newOpRef: { current: null },
-    paginationRef: { current: null },
-    olderFillRetiredRef: { current: false },
-    consumedPresentVersionRef: { current: presentVersion ?? 0 },
-    consumedLocalSubmitVersionRef: { current: localSubmitVersion ?? 0 },
-    prevFirstKeyRef: { current: firstMessageKey },
-    prevTailKeyRef: { current: tailMessageKey },
-    prevDataStateRef: { current: dataState },
-    prevGeometryRef: { current: null },
-    programmaticScrollRef: { current: null },
-    activeTouchRef: { current: null },
-    activePointersRef: { current: new Map() },
-    lastReportedReadingRef: { current: null },
-    automaticReadingEpochRef: { current: null },
-    dividerVisibilityRef: { current: "pending" },
-    positionOutcomeRef: { current: "pending" },
-    readReadyRef: { current: false },
-    rafRef: { current: null },
-    scheduleCheckRef: { current: () => {} },
-  })
-
-  useLayoutEffect(() => {
-    runtimeRef.current.propsRef.current = {
-      items,
-      messageRows: messageRows ?? items,
-      dataState,
-      targetDataState,
-      initialScrollReady,
-      preserveInitialPresentation,
-      messageWindow,
-      hasMoreNewer: !!hasMoreNewer,
-      isFetchingOlder: !!isFetchingOlder,
-      isFetchingNewer: !!isFetchingNewer,
-      visible,
-      active,
-      entryChanged,
-      positionEntry,
-      positionScope,
-      scrollToMessageId,
-      newDividerBefore,
-      newDividerSeq,
-      newBoundaryOwner,
-      viewportInsetEnd,
-      tailPaddingEnd,
-      onScrollTargetPositioned,
-      onScrollTargetCancelled,
-      onInitialPositionSettled,
-      onUserTakeover,
-      onNewBoundaryReached,
-      onReadingMessage,
-      onJumpToPresent,
-      presentPending: !!presentPending,
-      presentRequest,
-    }
-  }, [
-    active,
-    dataState,
-    entryChanged,
-    hasMoreNewer,
-    initialScrollReady,
-    isFetchingNewer,
-    isFetchingOlder,
-    items,
-    messageRows,
-    messageWindow,
-    newBoundaryOwner,
-    newDividerBefore,
-    newDividerSeq,
-    onInitialPositionSettled,
-    onJumpToPresent,
-    onNewBoundaryReached,
-    onReadingMessage,
-    onScrollTargetCancelled,
-    onScrollTargetPositioned,
-    onUserTakeover,
-    positionEntry,
-    positionScope,
-    presentPending,
-    presentRequest,
-    preserveInitialPresentation,
-    scrollRef,
-    runtimeRef,
-    scrollToMessageId,
-    tailPaddingEnd,
-    targetDataState,
-    viewportInsetEnd,
-    visible,
-  ])
-
-  const syncUiSnapshot = useCallback((incrementRevision = false, knownBelowCount?: number) => {
-    const ctx = runtimeRef.current.propsRef.current
-    const nextMode = runtimeRef.current.stateRef.current.mode
-    const nextPendingReadReady = runtimeRef.current.pendingReadReadyRef.current
-    const nextPositionedTarget = runtimeRef.current.positionedTargetRef.current
-    const nextFollowSuspended = runtimeRef.current.followSuspendedRef.current
-    const nextFollowingTail = runtimeRef.current.followingTailRef.current
-    const nextReadingTail = !ctx.hasMoreNewer && !nextFollowSuspended && runtimeRef.current.readingTailRef.current
-    const suppressBelowCount = !ctx.hasMoreNewer && (
-      (nextMode === "pinned-to-bottom" && !nextFollowSuspended)
-      || (nextMode === "jumping-to-target" && runtimeRef.current.stateRef.current.kind === "present")
-    )
-    const nextBelowCount = suppressBelowCount
-      ? 0
-      : (knownBelowCount ?? computeLoadedBelowCount(ctx.items, scrollRef.current, ctx.viewportInsetEnd))
-    scrollIndicatorStore.setState((current) => (
-      current.belowCount === nextBelowCount && current.readingTail === nextReadingTail
-        ? current
-        : { ...current, belowCount: nextBelowCount, readingTail: nextReadingTail }
-    ))
-    uiStore.setState((current) => {
-      if (
-        !incrementRevision
-        && current.mode === nextMode
-        && current.pendingReadReady === nextPendingReadReady
-        && current.positionedTarget === nextPositionedTarget
-        && current.followSuspended === nextFollowSuspended
-        && current.followingTail === nextFollowingTail
-      ) {
-        return current
-      }
-      return {
-        ...current,
-        stateRevision: incrementRevision ? current.stateRevision + 1 : current.stateRevision,
-        mode: nextMode,
-        pendingReadReady: nextPendingReadReady,
-        positionedTarget: nextPositionedTarget,
-        followSuspended: nextFollowSuspended,
-        followingTail: nextFollowingTail,
-      }
+  const [stores] = useState(() => {
+    const uiStore = createStore<UiSnapshot>({
+      committedEntry: positionEntry, positionOutcome: "pending", readReady: false, resumeValidated: true,
+      paginationDirection: null, stateRevision: 0, requestRevision: 0, mode: "following", pendingReadReady: false, positionedTarget: null,
     })
-  }, [scrollIndicatorStore, uiStore])
-
-  const bumpState = useCallback(() => syncUiSnapshot(true), [syncUiSnapshot])
-  const setCommittedEntry = useCallback((entry: object | null | undefined) => {
-    uiStore.setState((current) => (current.committedEntry === entry ? current : { ...current, committedEntry: entry }))
-  }, [uiStore])
-  const setPositionOutcome = useCallback((outcome: PositionOutcome) => {
-    uiStore.setState((current) => (current.positionOutcome === outcome ? current : { ...current, positionOutcome: outcome }))
-  }, [uiStore])
-  const setReadReady = useCallback((ready: boolean) => {
-    uiStore.setState((current) => (current.readReady === ready ? current : { ...current, readReady: ready }))
-  }, [uiStore])
-  const setResumeValidated = useCallback((validated: boolean) => {
-    uiStore.setState((current) => (current.resumeValidated === validated ? current : { ...current, resumeValidated: validated }))
-  }, [uiStore])
-  const setPaginationDirection = useCallback((direction: "older" | "newer" | null) => {
-    uiStore.setState((current) => (current.paginationDirection === direction ? current : { ...current, paginationDirection: direction }))
-  }, [uiStore])
-  const setNewDividerVisibility = useCallback((visibility: NewDividerVisibility) => {
-    scrollIndicatorStore.setState((current) => (current.newDividerVisibility === visibility ? current : { ...current, newDividerVisibility: visibility }))
-  }, [scrollIndicatorStore])
-  const bumpRequestRevision = useCallback(() => {
-    uiStore.setState((current) => ({ ...current, requestRevision: current.requestRevision + 1 }))
-  }, [uiStore])
-
-  const setOutcomeOnce = useCallback((outcome: PositionOutcome) => {
-    if (runtimeRef.current.positionOutcomeRef.current !== "pending") return
-    runtimeRef.current.positionOutcomeRef.current = outcome
-    setPositionOutcome(outcome)
-    runtimeRef.current.propsRef.current.onInitialPositionSettled?.(outcome)
-  }, [setPositionOutcome])
-
-  const writeReadReady = useCallback((ready: boolean) => {
-    if (runtimeRef.current.readReadyRef.current === ready) return
-    runtimeRef.current.readReadyRef.current = ready
-    setReadReady(ready)
-  }, [setReadReady])
-
-  const finishNewOp = useCallback((result: NewPositionResult) => {
-    const op = runtimeRef.current.newOpRef.current
-    if (!op) return
-    runtimeRef.current.newOpRef.current = null
-    if (result !== "success") {
-      op.cancel?.()
-      runtimeRef.current.followSuspendedRef.current = op.wasFollowSuspended
-      runtimeRef.current.followingTailRef.current = !op.wasFollowSuspended
-      if (op.wasPinned) runtimeRef.current.stateRef.current = { mode: "pinned-to-bottom" }
+    const scrollIndicatorStore = createStore<ScrollIndicatorState>({ belowCount: 0, newDividerVisibility: "pending", readingTail: true })
+    const initial: ResolvedProps = {
+      ...input, messageRows: messageRows ?? items, dataState, targetDataState, preserveInitialPresentation, active, visible,
+      entryChanged: false, hasMoreNewer, isFetchingOlder, isFetchingNewer, presentPending, tailPaddingEnd, viewportInsetEnd,
     }
-    op.finish(result)
-  }, [])
-
-  const {
-    writeScrollTopInstant,
-    writeScrollTopSmooth,
-    reportReadingMessage,
-    updateNewDividerVisibility,
-    syncTailFlags,
-    transitionToReadingHistory,
-    settleJumpIfLanded,
-    compensateAnchor,
-    scheduleCheck,
-  } = useConversationScrollAnchor({
-    scrollRef,
-    runtimeRef,
-    syncUiSnapshot,
-    bumpState,
-    setNewDividerVisibility,
-    setOutcomeOnce,
-    setResumeValidated,
-    writeReadReady,
-    finishNewOp,
+    const engine = createScrollEngine(initial, uiStore, scrollIndicatorStore)
+    return { uiStore, scrollIndicatorStore, engine }
   })
+  const { uiStore, scrollIndicatorStore, engine } = stores
+  const ui = useSelector(uiStore, (state) => state)
+  const entryChanged = ui.committedEntry !== positionEntry
 
   useLayoutEffect(() => {
-    if (committedEntry === positionEntry) return
-    setCommittedEntry(positionEntry)
-    runtimeRef.current.olderFillRetiredRef.current = false
-    runtimeRef.current.paginationRef.current = null
-    setPaginationDirection(null)
-    finishNewOp("cancelled")
-    runtimeRef.current.presentOpRef.current = null
-    runtimeRef.current.suspendedTailRef.current = null
-    runtimeRef.current.manualOriginEpochRef.current = null
-    runtimeRef.current.presentOriginEpochRef.current = null
-    runtimeRef.current.upwardIntentRef.current = false
-    runtimeRef.current.targetIntentRef.current = null
-    runtimeRef.current.positionedTargetRef.current = null
-    runtimeRef.current.lastReportedReadingRef.current = null
-    runtimeRef.current.automaticReadingEpochRef.current = null
-    runtimeRef.current.consumedPresentVersionRef.current = presentVersion ?? 0
-    runtimeRef.current.consumedLocalSubmitVersionRef.current = localSubmitVersion ?? 0
-    runtimeRef.current.epochRef.current += 1
-    const preserve = preserveInitialPresentation && runtimeRef.current.positionOutcomeRef.current !== "pending"
-    if (!preserve) {
-      runtimeRef.current.positionOutcomeRef.current = "pending"
-      setPositionOutcome("pending")
-      runtimeRef.current.initialSettledRef.current = false
-      runtimeRef.current.entryResolvedRef.current = false
-      runtimeRef.current.pendingReadReadyRef.current = false
-      writeReadReady(false)
-      runtimeRef.current.stateRef.current = { mode: "pinned-to-bottom" }
-      runtimeRef.current.followSuspendedRef.current = false
-      runtimeRef.current.readingNewRef.current = false
-      runtimeRef.current.followingTailRef.current = true
-      runtimeRef.current.readingTailRef.current = true
-    } else {
-      runtimeRef.current.initialSettledRef.current = true
-      runtimeRef.current.entryResolvedRef.current = true
-    }
-    runtimeRef.current.prevFirstKeyRef.current = firstMessageKey
-    runtimeRef.current.prevTailKeyRef.current = tailMessageKey
-    bumpState()
-  }, [bumpState, committedEntry, finishNewOp, firstMessageKey, localSubmitVersion, positionEntry, preserveInitialPresentation, presentVersion, setCommittedEntry, setPaginationDirection, setPositionOutcome, tailMessageKey, writeReadReady])
-
-  useLayoutEffect(() => {
-    const root = scrollRef.current
-    if (!visible) {
-      if (runtimeRef.current.readReadyRef.current && dataState !== "error" && dataState !== "empty"
-        && runtimeRef.current.stateRef.current.mode === "pinned-to-bottom" && runtimeRef.current.followingTailRef.current && !hasMoreNewer && root) {
-        runtimeRef.current.suspendedTailRef.current = { epoch: runtimeRef.current.epochRef.current, entry: positionEntry, root }
-      } else if (dataState === "error" || dataState === "empty") {
-        runtimeRef.current.suspendedTailRef.current = null
-      }
-      runtimeRef.current.manualOriginEpochRef.current = null
-      runtimeRef.current.presentOriginEpochRef.current = null
-      setResumeValidated(false)
-      runtimeRef.current.paginationRef.current = null
-      setPaginationDirection(null)
-      if (runtimeRef.current.rafRef.current !== null) {
-        window.cancelAnimationFrame(runtimeRef.current.rafRef.current)
-        runtimeRef.current.rafRef.current = null
-      }
-      return
-    }
-    const suspended = runtimeRef.current.suspendedTailRef.current
-    if (suspended) {
-      if (suspended.entry !== positionEntry || suspended.root !== root || entryChanged
-        || dataState === "error" || dataState === "empty" || runtimeRef.current.stateRef.current.mode !== "pinned-to-bottom") {
-        runtimeRef.current.suspendedTailRef.current = null
-        setResumeValidated(true)
-      } else if (hasMoreNewer || presentPending) {
-        setResumeValidated(false)
-      } else if (dataState === "ready" && initialScrollReady && hasMessages && !isFetchingNewer && !isFetchingOlder && root && root.clientHeight > 0) {
-        runtimeRef.current.suspendedTailRef.current = null
-        writeScrollTopInstant(root, root.scrollHeight - root.clientHeight)
-        syncTailFlags(root)
-        setResumeValidated(true)
-        writeReadReady(true)
-        updateNewDividerVisibility(false)
-      } else if (initialScrollReady && hasMessages && root && root.clientHeight > 0) {
-        writeScrollTopInstant(root, root.scrollHeight - root.clientHeight)
-        syncTailFlags(root)
-        setResumeValidated(false)
-      }
-    } else {
-      setResumeValidated(true)
-    }
-  }, [dataState, entryChanged, hasMessages, hasMoreNewer, initialScrollReady, isFetchingNewer, isFetchingOlder, positionEntry, presentPending, setPaginationDirection, setResumeValidated, syncTailFlags, updateNewDividerVisibility, visible, writeReadReady, writeScrollTopInstant])
-
-  const {
-    requestPresentPosition,
-    scrollToBottom,
-    jumpTo,
-    requestNewPosition,
-    captureOlderPageAnchor,
-    captureNewerPageAnchor,
-  } = useConversationScrollAsync({
-    scrollRef,
-    runtimeRef,
-    items,
-    messageRows,
-    newDividerBefore,
-    initialScrollReady,
-    dataState,
-    targetDataState,
-    messageWindow,
-    visible,
-    scrollToMessageId,
-    positionEntry,
-    hasMessages,
-    hasMoreNewer,
-    isFetchingOlder,
-    isFetchingNewer,
-    presentVersion,
-    presentRequest,
-    presentPending,
-    onJumpToPresent,
-    localSubmitVersion,
-    requestRevision,
-    bumpState,
-    bumpRequestRevision,
-    setOutcomeOnce,
-    setPaginationDirection,
-    writeReadReady,
-    finishNewOp,
-    writeScrollTopInstant,
-    writeScrollTopSmooth,
-    syncTailFlags,
-    syncUiSnapshot,
-    transitionToReadingHistory,
-    settleJumpIfLanded,
-    scheduleCheck,
-  })
-
-  useLayoutEffect(() => {
-    const root = scrollRef.current
-    const prevFirstKey = runtimeRef.current.prevFirstKeyRef.current
-    const prevTailKey = runtimeRef.current.prevTailKeyRef.current
-    const prevData = runtimeRef.current.prevDataStateRef.current
-    runtimeRef.current.prevFirstKeyRef.current = firstMessageKey
-    runtimeRef.current.prevTailKeyRef.current = tailMessageKey
-    runtimeRef.current.prevDataStateRef.current = dataState
-
-    if (!visible) return
-    const effectiveState = runtimeRef.current.stateRef.current.mode === "jumping-to-target" && (runtimeRef.current.stateRef.current.kind === "message" || runtimeRef.current.stateRef.current.kind === "new")
-      ? targetDataState
-      : dataState
-
-    if (effectiveState === "error" || effectiveState === "empty") {
-      if (effectiveState === "error") {
-        runtimeRef.current.pendingReadReadyRef.current = false
-        writeReadReady(false)
-      }
-      if (!runtimeRef.current.initialSettledRef.current || runtimeRef.current.stateRef.current.mode === "jumping-to-target") {
-        setOutcomeOnce(effectiveState)
-        runtimeRef.current.initialSettledRef.current = true
-        runtimeRef.current.entryResolvedRef.current = true
-        if (effectiveState === "empty") writeReadReady(true)
-        if (runtimeRef.current.stateRef.current.mode === "jumping-to-target") {
-          transitionToReadingHistory(false, effectiveState)
-        }
-      }
-      return
-    }
-
-    if (!root || root.clientHeight <= 0 || root.clientWidth <= 0) {
-      if (hasMessages && (initialScrollReady || dataState === "ready")) scheduleCheck()
-      return
-    }
-
-    if (!runtimeRef.current.entryResolvedRef.current) {
-      if (!initialScrollReady && dataState === "pending") return
-      if (!hasMessages) return
-      runtimeRef.current.entryResolvedRef.current = true
-      if (initialPositionMessageId) {
-        runtimeRef.current.stateRef.current = {
-          mode: "jumping-to-target",
-          kind: "message",
-          targetId: initialPositionMessageId,
-          align: "center",
-          behavior: "auto",
-          notifyTarget: false,
-        }
-        settleJumpIfLanded(true)
-        if (runtimeRef.current.pendingReadReadyRef.current) scheduleCheck()
-        return
-      }
-      runtimeRef.current.stateRef.current = { mode: "pinned-to-bottom" }
-      writeScrollTopInstant(root, root.scrollHeight - root.clientHeight)
-      runtimeRef.current.initialSettledRef.current = true
-      runtimeRef.current.followingTailRef.current = !hasMoreNewer
-      runtimeRef.current.readingTailRef.current = !hasMoreNewer && distanceFromEnd(root) <= CONVERSATION_TAIL_SPACE_PX
-      setOutcomeOnce("success")
-      if (!scrollToMessageId) {
-        runtimeRef.current.pendingReadReadyRef.current = true
-        scheduleCheck()
-      }
-      updateNewDividerVisibility(false)
-      return
-    }
-
-    if (runtimeRef.current.stateRef.current.mode === "jumping-to-target") {
-      if (!runtimeRef.current.presentOpRef.current) {
-        const settled = settleJumpIfLanded(false)
-        if (!settled || runtimeRef.current.pendingReadReadyRef.current) scheduleCheck()
-      }
-      return
-    }
-
-    if (runtimeRef.current.stateRef.current.mode === "pinned-to-bottom") {
-      const messagesPrepended = firstMessageKey !== null && prevFirstKey !== null && firstMessageKey !== prevFirstKey
-      const settledTailAppend = runtimeRef.current.initialSettledRef.current
-        && runtimeRef.current.readReadyRef.current
-        && dataState === "ready"
-        && prevData === "ready"
-        && tailMessageKey !== undefined
-        && prevTailKey !== undefined
-        && tailMessageKey !== prevTailKey
-        && !messagesPrepended
-        && !hasMoreNewer
-        && !isFetchingOlder
-        && !isFetchingNewer
-        && !runtimeRef.current.paginationRef.current
-      if (settledTailAppend) {
-        const maxScroll = Math.max(0, root.scrollHeight - root.clientHeight)
-        const activeSmooth = runtimeRef.current.programmaticScrollRef.current
-        if (!activeSmooth?.smooth || Math.abs(activeSmooth.target - maxScroll) > 1) {
-          writeScrollTopSmooth(root, maxScroll, messageScrollBehavior())
-        }
-        syncTailFlags(root)
-      } else {
-        compensateAnchor(false)
-      }
-      if (preserveInitialPresentation && !runtimeRef.current.readReadyRef.current && dataState === "ready" && targetDataState === "ready") {
-        writeReadReady(true)
-      }
-      updateNewDividerVisibility(false)
-      return
-    }
-
-    if (runtimeRef.current.stateRef.current.mode === "reading-history") {
-      compensateAnchor(false)
-    }
-    if (preserveInitialPresentation && !runtimeRef.current.readReadyRef.current && dataState === "ready" && targetDataState === "ready") {
-      writeReadReady(true)
-    }
-    updateNewDividerVisibility(false)
+    engine.setRoot(scrollRef.current)
+    engine.setProps({
+      items, messageRows: messageRows ?? items, newDividerBefore, newDividerSeq, initialScrollReady, preserveInitialPresentation,
+      positionDataState, targetPositionDataState, dataState, targetDataState, messageWindow, active, positioningActive, visible,
+      entryChanged, scrollToMessageId, initialPositionMessageId, positionEntry, positionScope, onScrollTargetPositioned,
+      onScrollTargetCancelled, hasMoreNewer, isFetchingOlder, isFetchingNewer, presentVersion, presentRequest, presentPending,
+      onJumpToPresent, localSubmitVersion, tailPaddingEnd, viewportInsetEnd, onInitialPositionSettled, onUserTakeover,
+      newBoundaryOwner, onNewBoundaryReached, onReadingMessage,
+    })
   }, [
-    compensateAnchor,
-    dataState,
-    firstMessageKey,
-    hasMessages,
-    hasMoreNewer,
-    initialPositionMessageId,
-    initialScrollReady,
-    isFetchingNewer,
-    isFetchingOlder,
-    items,
-    messageWindow,
-    preserveInitialPresentation,
-    scrollRef,
-    runtimeRef,
-    scheduleCheck,
-    scrollToMessageId,
-    setOutcomeOnce,
-    settleJumpIfLanded,
-    stateRevision,
-    syncTailFlags,
-    tailMessageKey,
-    tailPaddingEnd,
-    targetDataState,
-    transitionToReadingHistory,
-    updateNewDividerVisibility,
-    viewportInsetEnd,
-    visible,
-    writeReadReady,
-    writeScrollTopInstant,
-    writeScrollTopSmooth,
+    active, dataState, engine, entryChanged, hasMoreNewer, initialPositionMessageId, initialScrollReady,
+    isFetchingNewer, isFetchingOlder, items, localSubmitVersion, messageRows, messageWindow, newBoundaryOwner,
+    newDividerBefore, newDividerSeq, onInitialPositionSettled, onJumpToPresent, onNewBoundaryReached,
+    onReadingMessage, onScrollTargetCancelled, onScrollTargetPositioned, onUserTakeover, positionDataState,
+    positionEntry, positionScope, positioningActive, presentPending, presentRequest, presentVersion,
+    preserveInitialPresentation, scrollToMessageId, tailPaddingEnd, targetDataState, targetPositionDataState,
+    viewportInsetEnd, visible,
   ])
 
-  useConversationScrollListeners({
-    scrollRef,
-    runtimeRef,
-    bumpState,
-    compensateAnchor,
-    reportReadingMessage,
-    settleJumpIfLanded,
-    syncTailFlags,
-    syncUiSnapshot,
-    transitionToReadingHistory,
-    updateNewDividerVisibility,
-    writeScrollTopInstant,
-  })
-
-  useEffect(() => () => {
-    finishNewOp("retired")
-    if (runtimeRef.current.rafRef.current !== null) {
-      window.cancelAnimationFrame(runtimeRef.current.rafRef.current)
-      runtimeRef.current.rafRef.current = null
-    }
-  }, [finishNewOp])
-
   useLayoutEffect(() => {
-    syncUiSnapshot(false)
-  }, [dataState, hasMoreNewer, items, scrollToMessageId, stateRevision, syncUiSnapshot, tailPaddingEnd, viewportInsetEnd, visible])
+    if (ui.committedEntry === positionEntry) return
+    uiStore.setState((cur) => (cur.committedEntry === positionEntry ? cur : { ...cur, committedEntry: positionEntry }))
+    engine.resetForEntry(firstMessageKey, tailMessageKey)
+  }, [engine, firstMessageKey, positionEntry, tailMessageKey, ui.committedEntry, uiStore])
+
+  useLayoutEffect(() => { engine.syncVisibility(hasMessages) }, [dataState, engine, entryChanged, hasMessages, hasMoreNewer, initialScrollReady, isFetchingNewer, isFetchingOlder, positionEntry, presentPending, visible])
+  useEffect(() => { engine.maybeResumePresentJump() }, [dataState, engine, hasMoreNewer, initialScrollReady, isFetchingNewer, isFetchingOlder, onJumpToPresent, positionEntry, presentPending, presentRequest, visible])
+  useLayoutEffect(() => { engine.syncScrollTarget() }, [engine, initialScrollReady, scrollToMessageId, targetDataState, visible])
+  useLayoutEffect(() => { engine.syncLocalSubmit(hasMessages) }, [engine, hasMessages, hasMoreNewer, isFetchingNewer, localSubmitVersion, presentRequest, visible])
+  useLayoutEffect(() => { engine.syncAsyncOps(hasMessages) }, [dataState, engine, hasMessages, hasMoreNewer, initialScrollReady, isFetchingNewer, isFetchingOlder, items, messageRows, messageWindow, newDividerBefore, presentVersion, targetDataState, ui.requestRevision])
+  useLayoutEffect(() => { engine.syncLayout(hasMessages, firstMessageKey, tailMessageKey) }, [dataState, engine, firstMessageKey, hasMessages, hasMoreNewer, initialPositionMessageId, initialScrollReady, isFetchingNewer, isFetchingOlder, items, messageWindow, preserveInitialPresentation, scrollToMessageId, tailMessageKey, tailPaddingEnd, targetDataState, ui.stateRevision, viewportInsetEnd, visible])
+  useLayoutEffect(() => { const root = scrollRef.current; return root ? engine.attachDom(root) : undefined }, [engine])
+  useNativeKeyboardSettle(({ deltaInsetPx }) => engine.onKeyboardSettle(deltaInsetPx))
+  useEffect(() => () => engine.dispose(), [engine])
+  useLayoutEffect(() => { engine.syncIndicators(false) }, [dataState, engine, hasMoreNewer, items, scrollToMessageId, tailPaddingEnd, ui.stateRevision, viewportInsetEnd, visible])
+
+  const scrollToBottom = useCallback(() => engine.scrollToBottom(), [engine])
+  const requestPresentPosition = useCallback((request?: MessageRequest | void, userInitiated = true) => engine.requestPresentPosition(request, userInitiated), [engine])
+  const requestNewPosition = useCallback((id: string, load?: () => MessageRequest) => engine.requestNewPosition(id, load), [engine])
+  const jumpTo = useCallback((messageId: string, behavior?: ScrollBehavior) => engine.jumpTo(messageId, behavior), [engine])
+  const captureOlderPageAnchor = useCallback((fillingViewport?: boolean) => engine.capturePageAnchor("older", fillingViewport), [engine])
+  const captureNewerPageAnchor = useCallback(() => engine.capturePageAnchor("newer"), [engine])
 
   const awaitingTarget = !!scrollToMessageId && ui.positionedTarget !== scrollToMessageId
-  const isSteady = ui.mode !== "jumping-to-target" && positionOutcome !== "pending" && !ui.pendingReadReady
-  const effectiveReadPositionReady = active && visible && dataState !== "pending" && dataState !== "error" && resumeValidated && !entryChanged && readReady
+  const isSteady = ui.mode !== "jumping" && ui.positionOutcome !== "pending" && !ui.pendingReadReady
+  const effectiveReadPositionReady = active && visible && dataState !== "pending" && dataState !== "error" && ui.resumeValidated && !entryChanged && ui.readReady
   const effectivePaginationEnabled = active && visible && dataState !== "pending" && dataState !== "error" && !entryChanged && isSteady && !awaitingTarget
-  const effectiveUnderfillEnabled = active && visible && initialScrollReady && readReady && !entryChanged && isSteady && !awaitingTarget && dataState !== "error"
-  const paginationRequestPending = paginationDirection !== null
+  const effectiveUnderfillEnabled = active && visible && initialScrollReady && ui.readReady && !entryChanged && isSteady && !awaitingTarget && dataState !== "error"
 
-  useEffect(() => {
-    if (!effectiveReadPositionReady || (runtimeRef.current.newOpRef.current && !runtimeRef.current.newOpRef.current.loaded)) return
-    if (runtimeRef.current.automaticReadingEpochRef.current === runtimeRef.current.epochRef.current || runtimeRef.current.manualOriginEpochRef.current === runtimeRef.current.epochRef.current) return
-    reportReadingMessage(true)
-  }, [effectiveReadPositionReady, items, messageWindow, positionEntry, positionOutcome, reportReadingMessage, stateRevision, visible])
+  useEffect(() => { engine.maybeReportAutomaticReading(effectiveReadPositionReady) }, [effectiveReadPositionReady, engine, items, messageWindow, positionEntry, ui.positionOutcome, ui.stateRevision, visible])
 
   return {
     scrollRef,
@@ -721,23 +1050,17 @@ export function useConversationScroll({
     readPositionReady: effectiveReadPositionReady,
     paginationEnabled: effectivePaginationEnabled,
     underfillEnabled: effectiveUnderfillEnabled,
-    paginationRequestPending,
-    get belowCount() {
-      return scrollIndicatorStore.get().belowCount
-    },
-    positionOutcome,
-    jumpToPresentVisible: !!hasMoreNewer && (dataState === "ready" || ui.followSuspended || !!scrollToMessageId || !!initialPositionMessageId),
+    paginationRequestPending: ui.paginationDirection !== null,
+    get belowCount() { return scrollIndicatorStore.get().belowCount },
+    positionOutcome: ui.positionOutcome,
+    jumpToPresentVisible: !!hasMoreNewer && (dataState === "ready" || ui.mode !== "following" || !!scrollToMessageId || !!initialPositionMessageId),
     scrollToBottom,
     requestPresentPosition,
     requestNewPosition,
     jumpTo,
-    get newDividerVisibility() {
-      return scrollIndicatorStore.get().newDividerVisibility
-    },
-    followingTail: !hasMoreNewer && !ui.followSuspended && ui.followingTail,
-    get readingTail() {
-      return !hasMoreNewer && !uiStore.get().followSuspended && scrollIndicatorStore.get().readingTail
-    },
+    get newDividerVisibility() { return scrollIndicatorStore.get().newDividerVisibility },
+    followingTail: !hasMoreNewer && ui.mode === "following",
+    get readingTail() { return !hasMoreNewer && scrollIndicatorStore.get().readingTail },
     captureOlderPageAnchor,
     captureNewerPageAnchor,
   }

@@ -3,7 +3,6 @@ import {
   findMessageIndex,
   findMountScrollTargetIndex,
   measureMessageRow,
-  resolveViewportResizeAnchor,
 } from "./use-conversation-scroll"
 import type { FlatItem } from "@/lib/community/message-list-items"
 
@@ -21,53 +20,6 @@ function message(id: string): FlatItem {
     },
   }
 }
-
-describe("resolveViewportResizeAnchor", () => {
-  it("preserves exact distance from the bottom when anchored at tail", () => {
-    expect(resolveViewportResizeAnchor({
-      previousClientHeight: 500,
-      nextClientHeight: 340,
-      previousScrollHeight: 2000,
-      nextScrollHeight: 2000,
-      previousScrollTop: 1490,
-      atBottom: true,
-    })).toEqual({
-      anchor: "tail",
-      scrollTop: 1650,
-      distanceToEnd: 10,
-    })
-  })
-
-  it("preserves scrollTop when reading history away from tail", () => {
-    expect(resolveViewportResizeAnchor({
-      previousClientHeight: 500,
-      nextClientHeight: 340,
-      previousScrollHeight: 2000,
-      nextScrollHeight: 2000,
-      previousScrollTop: 600,
-      atBottom: false,
-    })).toEqual({
-      anchor: "start",
-      scrollTop: 600,
-      distanceToEnd: 900,
-    })
-  })
-
-  it("clamps requested scrollTop within the new max scroll range", () => {
-    expect(resolveViewportResizeAnchor({
-      previousClientHeight: 500,
-      nextClientHeight: 900,
-      previousScrollHeight: 1200,
-      nextScrollHeight: 1200,
-      previousScrollTop: 680,
-      atBottom: true,
-    })).toEqual({
-      anchor: "tail",
-      scrollTop: 280,
-      distanceToEnd: 20,
-    })
-  })
-})
 
 describe("measureMessageRow", () => {
   it("takes the ceiling of the larger of bounding rect height and scrollHeight", () => {
