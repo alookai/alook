@@ -53,7 +53,14 @@ export function decodeCommunityReadResponse(path: string, method: string | undef
   if (target.resource === "posted") {
     const data = CommunityMessagePostedSchema.parse(value)
     assertScope(data.channelId); assertScope(data.message.channelId)
-    return { profiles: data.profiles, ...(data.relatedMessages ? { relatedMessages: data.relatedMessages } : {}), message: data.message, deduped: data.deduped, ...(data.threadId ? { threadId: data.threadId } : {}) }
+    return {
+      profiles: data.profiles,
+      ...(data.relatedMessages ? { relatedMessages: data.relatedMessages } : {}),
+      message: data.message,
+      deduped: data.deduped,
+      ...(data.threadId ? { threadId: data.threadId } : {}),
+      ...(data.localWakes?.length ? { localWakes: data.localWakes } : {}),
+    }
   }
   if (target.resource === "messages") {
     const data = schemas.messages.parse(value)

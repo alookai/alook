@@ -342,6 +342,7 @@ export async function runPreparedDaemon(
     daemon = await createDaemon({
       machineId: prepared.machineId,
       daemonDir: prepared.daemonDir,
+      daemonDataDir: prepared.baseDir,
       machineKey: prepared.machineKey,
       serverUrl: prepared.serverUrl,
       serverWsUrl: prepared.wsUrl,

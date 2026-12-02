@@ -4,6 +4,8 @@ mod current_listener;
 mod daemon_commands;
 #[cfg(desktop)]
 mod desktop_clipboard;
+#[cfg(desktop)]
+mod local_bridge;
 mod file_save;
 #[cfg(desktop)]
 mod file_save_journal;
@@ -197,6 +199,8 @@ fn run_desktop(mut builder: tauri::Builder<tauri::Wry>) {
         file_save_runtime::file_save_cancel,
         daemon_commands::daemon_runtime_capability,
         daemon_commands::daemon_pair,
+        local_bridge::daemon_local_bridge_status,
+        local_bridge::daemon_local_bridge_push_wakes,
         commands::set_window_theme,
         native_geometry::native_geometry_snapshot,
         commands::close_splashscreen,

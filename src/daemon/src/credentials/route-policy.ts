@@ -30,7 +30,7 @@ export type LocalHandlerId =
 
 export type PreForwardHook = "waitInFlightAcks";
 export type RequestTransform = "piiSend" | "piiExternalSend";
-export type ResponseTransform = "clearZeroReminder" | "annotatePii";
+export type ResponseTransform = "clearZeroReminder" | "annotatePii" | "ingestLocalWakes";
 export type ResponseObserver = "inboxPull" | "inboxAck" | "selfUploadCache";
 
 export interface LocalityPredicateContext {
@@ -255,7 +255,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     auditOperation: "send",
     preForward: ["waitInFlightAcks"],
     requestTransform: "piiSend",
-    responseTransform: ["clearZeroReminder", "annotatePii"],
+    responseTransform: ["clearZeroReminder", "annotatePii", "ingestLocalWakes"],
     locality: { kind: "cloud_only" },
   },
   {

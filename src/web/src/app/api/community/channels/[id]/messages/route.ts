@@ -1,5 +1,5 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { COMMUNITY_RESOURCE_CONTRACT_VERSION, MAX_FORUM_TAG_LENGTH, queries, requestsCommunityContract, requestedCommunityContract } from "@alook/shared"
+import { COMMUNITY_RESOURCE_CONTRACT_VERSION, LOCAL_MACHINE_ID_HEADER, MAX_FORUM_TAG_LENGTH, queries, requestsCommunityContract, requestedCommunityContract } from "@alook/shared"
 import { NextRequest, NextResponse } from "next/server"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeError } from "@/lib/middleware/helpers"
@@ -16,6 +16,13 @@ import { handleHumanSend, handleBotSend } from "@/lib/community/message-send.ser
 // segment. A human/web caller puts the real channelId in the path. This is the
 // one door's single addressing input — id (path) xor ref (body), Gener #752.
 const REF_PLACEHOLDER_ID = "resolve"
+const LOCAL_MACHINE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
+
+function parseLocalMachineIdHeader(headers: Headers): string | undefined {
+  const raw = headers.get(LOCAL_MACHINE_ID_HEADER)?.trim()
+  if (!raw || !LOCAL_MACHINE_ID_PATTERN.test(raw)) return undefined
+  return raw
+}
 
 function parseStrictIntParam(
   raw: string | null,
@@ -170,10 +177,12 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
     return NextResponse.json({ error: "invalid request body" }, { status: 400 })
   }
 
+  const localMachineId = parseLocalMachineIdHeader(req.headers)
   if (ctx.actor.kind === "bot") {
+    if (localMachineId) return handleBotSend(db, ctx.actor.userId, ctx.env, raw, { localMachineId })
     return handleBotSend(db, ctx.actor.userId, ctx.env, raw)
   }
   const pathId = ctx.params?.id
   if (!pathId || pathId === REF_PLACEHOLDER_ID) return NextResponse.json({ error: "missing channel id" }, { status: 400 })
-  return handleHumanSend(db, ctx.actor.userId, ctx.env, { id: pathId }, raw, COMMUNITY_RESOURCE_CONTRACT_VERSION)
+  return handleHumanSend(db, ctx.actor.userId, ctx.env, { id: pathId }, raw, COMMUNITY_RESOURCE_CONTRACT_VERSION, localMachineId ? { localMachineId } : undefined)
 })

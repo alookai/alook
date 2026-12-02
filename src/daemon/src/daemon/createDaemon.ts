@@ -71,7 +71,9 @@ import { ActiveRuntimeTracker, DailyTokenUsageStore } from "../telemetry/index.j
 import { createRecentContextPromptAppender } from "./recentContextPrompt.js";
 import { LocalMachineService } from "./localMachineService.js";
 import { LocalSelfUploadCache } from "./localSelfUploadCache.js";
+import { startLocalBridgeServer, type RunningLocalBridge } from "./localBridgeServer.js";
 import type { DaemonLocalServices } from "./localServices.js";
+import { resolveLocalBridgePath } from "../credentials/localPaths.js";
 
 // Cold-start warmup backoff schedule (ms).
 const WARMUP_BACKOFF_MS = [250, 500, 1000, 2000, 4000] as const;
@@ -207,6 +209,10 @@ export interface CreateDaemonOptions {
   /** Machine id for this daemon; enables `<5ms` self-machine local proxy routes when set. */
   machineId?: string;
   daemonDir?: string;
+  /** Shared daemon data root (`~/.alook/daemon`) used for the OS-private local IPC bridge. */
+  daemonDataDir?: string;
+  /** Explicit override for the local IPC bridge path (primarily for tests). */
+  localBridgePath?: string;
   /** Long-lived credential (`cmk_...`) minted by /activate. */
   machineKey: string;
   /** Server HTTP base, e.g. http://127.0.0.1:4517 (enroll + data plane upstream). */
@@ -747,7 +753,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     },
     selfUploads: localSelfUploadCache,
     waitInFlightAcks: waitForInFlightBackgroundAcks,
-    wakeIngress: (frame) => (channelRef ? channelRef.ingestCommand(frame) : Promise.resolve(false)),
+    wakeIngress: (frame) => (channelRef ? channelRef.ingestLocalWake(frame) : Promise.resolve("rejected")),
+    getWakeCounters: () => channelRef?.getLocalWakeCounters() ?? { localWin: 0, wsWin: 0, localErr: 0 },
+    recordLocalWakeError: () => channelRef?.recordLocalWakeError(),
   };
 
   const broker = new CredentialBroker({ upstreamBaseUrl: opts.serverUrl });
@@ -806,6 +814,20 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       });
     },
   });
+
+  const bridgePath = opts.machineId
+    ? resolveLocalBridgePath({
+      explicitPath: opts.localBridgePath,
+      daemonDataDir: opts.daemonDataDir,
+    })
+    : null;
+  const localBridge: RunningLocalBridge | null = bridgePath
+    ? await startLocalBridgeServer({
+      socketPath: bridgePath,
+      localServices,
+      logger: log.child("local-bridge"),
+    })
+    : null;
 
   const enrolledKeys = new Map<string, string>();
 
@@ -1807,6 +1829,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
           try { await activeRuntimeTracker.flushAll(); } catch (error) { failures.push(error); }
           try { imConnectorManager.stopAll(); } catch (error) { failures.push(error); }
           try { await localPiiStore.close(); } catch (error) { failures.push(error); }
+          try { await localBridge?.close(); } catch (error) { failures.push(error); }
           try { await proxy.close(); } catch (error) { failures.push(error); }
           try { await manager.stopAll(); } catch (error) { failures.push(error); }
         } finally {

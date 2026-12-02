@@ -37,6 +37,14 @@ export interface LocalImService {
   >;
 }
 
+export interface LocalWakeCounters {
+  localWin: number;
+  wsWin: number;
+  localErr: number;
+}
+
+export type LocalWakeIngressResult = "accepted" | "suppressed" | "rejected";
+
 export interface DaemonLocalServices {
   machineId?: string;
   machine: LocalMachineService;
@@ -46,6 +54,7 @@ export interface DaemonLocalServices {
   memory: LocalMemoryService;
   selfUploads: LocalSelfUploadCache;
   waitInFlightAcks?: (agentId: string) => Promise<void> | void;
-  /** Reserved Step 2 local wake ingress slot (`WsControlChannel.ingestCommand`). */
-  wakeIngress: (frame: unknown) => Promise<boolean>;
+  wakeIngress: (frame: unknown) => Promise<LocalWakeIngressResult>;
+  getWakeCounters?: () => LocalWakeCounters;
+  recordLocalWakeError?: () => void;
 }

@@ -6,9 +6,11 @@ import {
   validateCommunityWsEvent,
   reachIsParticipantSet,
   WS_EVENTS,
+  MAX_LOCAL_WAKE_FRAMES,
   createLogger,
   queries,
   withD1Retry,
+  type AgentWakeCommand,
   type CommunityDeliveryOperationId,
   type Database,
   type HostCommand,
@@ -384,49 +386,24 @@ type PreparedDirectWake = {
   audit: WakeAuditInput
 }
 
-async function runWithConcurrency<T>(
-  items: readonly T[],
-  limit: number,
-  worker: (item: T) => Promise<void>,
-): Promise<void> {
-  if (items.length === 0) return
-  let next = 0
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const index = next++
-      await worker(items[index]!)
-    }
-  })
-  await Promise.all(workers)
-}
+type WakeScopeCore = Pick<CommittedMessageCore, "message" | "channel" | "attentionIds">
 
-type SharedChannelRefOutcome =
-  | { ok: true; ref: Awaited<ReturnType<typeof queries.communityAgentInbox.resolveUnreadNoticeChannel>> }
-  | { ok: false; err: unknown }
-
-async function dispatchDirectBotWakes(
+async function buildWakeCommandsForCandidates(
   db: Database,
-  core: CommittedMessageCore,
+  core: WakeScopeCore,
   candidates: readonly WakeCandidateRow[],
-  executionContext?: ExecutionContext,
   prefetchedChannelRefPromise?: Promise<SharedChannelRefOutcome> | null,
-): Promise<number> {
-  if (candidates.length === 0) return 0
-
+): Promise<{
+  byMachine: Map<string, PreparedDirectWake[]>
+  fallbackBotIds: string[]
+  channelRefFailed: boolean
+}> {
   const fallbackBotIds: string[] = []
   const byMachine = new Map<string, PreparedDirectWake[]>()
-  const attentionSet = new Set(core.attentionIds)
-
-  const enqueueFallback = async (botIds: readonly string[]) => {
-    const uniqueBotIds = unique(botIds)
-    if (uniqueBotIds.length === 0) return
-    await enqueueQueueTasks(uniqueBotIds.map((botUserId) => ({
-      version: 1 as const,
-      kind: "bot-wake" as const,
-      messageId: core.message.id,
-      botUserId,
-    })))
+  if (candidates.length === 0) {
+    return { byMachine, fallbackBotIds, channelRefFailed: false }
   }
+  const attentionSet = new Set(core.attentionIds)
 
   let sharedChannelRef: Awaited<ReturnType<typeof queries.communityAgentInbox.resolveUnreadNoticeChannel>> = null
   if (core.channel.type !== "dm") {
@@ -450,11 +427,14 @@ async function dispatchDirectBotWakes(
         botCount: candidates.length,
         err: String(outcome.err),
       })
-      await enqueueFallback(candidates.map((candidate) => candidate.botUserId))
-      return candidates.length
+      return {
+        byMachine,
+        fallbackBotIds: candidates.map((candidate) => candidate.botUserId),
+        channelRefFailed: true,
+      }
     }
     sharedChannelRef = outcome.ref
-    if (!sharedChannelRef) return 0
+    if (!sharedChannelRef) return { byMachine, fallbackBotIds, channelRefFailed: false }
   }
 
   for (const candidate of candidates) {
@@ -509,6 +489,152 @@ async function dispatchDirectBotWakes(
     })
     byMachine.set(built.machineId, group)
   }
+
+  return { byMachine, fallbackBotIds, channelRefFailed: false }
+}
+
+export async function buildLocalMachineWakeCommands(
+  db: Database,
+  messageId: string,
+  verifiedLocalMachineId: string,
+): Promise<AgentWakeCommand[]> {
+  const [message, attentionTargets] = await Promise.all([
+    withD1Retry(
+      () => queries.communityMessage.getMessage(db, messageId),
+      { route: "message-dispatcher:local-wake-message" },
+    ),
+    withD1Retry(
+      () => queries.communityMention.listMessageAttentionTargets(db, messageId),
+      { route: "message-dispatcher:local-wake-attention" },
+    ),
+  ])
+  if (!message) return []
+
+  const channel = await withD1Retry(
+    () => queries.communityChannel.getChannel(db, message.channelId),
+    { route: "message-dispatcher:local-wake-channel" },
+  )
+  if (!channel || channel.id !== message.channelId) return []
+
+  const [contentCandidates, participantCandidates] = await Promise.all([
+    resolveRecipients(db, channel),
+    reachIsParticipantSet(channel.type)
+      ? queries.communityMembersResolver.resolveChannelNotificationRecipientUserIds(
+          db,
+          channel.id,
+          (phase, query) => withD1Retry(query, { route: recipientRetryRoute[phase] }),
+          channel,
+        )
+      : Promise.resolve(null),
+  ])
+  const contentSet = new Set(unique(contentCandidates))
+  const notificationUserIds = unique(participantCandidates ?? contentCandidates)
+    .filter((id) => id !== message.authorId && contentSet.has(id))
+  if (notificationUserIds.length === 0) return []
+
+  const wakeCandidates = await withD1Retry(
+    () => queries.communityBot.findWakeCandidates(db, {
+      recipients: notificationUserIds,
+      channelId: message.channelId,
+      newSeq: message.seq,
+    }),
+    { route: "message-dispatcher:local-wake-candidates" },
+  )
+  const notificationSet = new Set(notificationUserIds)
+  const seenBotIds = new Set<string>()
+  const sameMachineCandidates: WakeCandidateRow[] = []
+  for (const candidate of wakeCandidates) {
+    if (candidate.machineId !== verifiedLocalMachineId) continue
+    if (seenBotIds.has(candidate.botUserId) || !notificationSet.has(candidate.botUserId)) continue
+    seenBotIds.add(candidate.botUserId)
+    sameMachineCandidates.push(candidate)
+  }
+  if (sameMachineCandidates.length === 0) return []
+
+  const eligibility = await withD1Retry(
+    () => queries.communityNotificationEligibility.resolveNotificationEligibilityForUsers(
+      db,
+      sameMachineCandidates.map((candidate) => candidate.botUserId),
+      message.id,
+    ),
+    { route: "message-dispatcher:local-wake-eligibility" },
+  )
+  const eligible = sameMachineCandidates
+    .filter((candidate) => {
+      const state = eligibility.get(candidate.botUserId)
+      return Boolean(
+        state?.isReadable
+        && state.isUnread
+        && queries.communityNotificationSetting.policyAllows(
+          state.currentLevel,
+          state.hasAttention,
+        ),
+      )
+    })
+    .slice(0, MAX_LOCAL_WAKE_FRAMES)
+  if (eligible.length === 0) return []
+
+  const attentionIds = unique(attentionTargets.map((target) => target.userId))
+    .filter((id) => id !== message.authorId)
+  const { byMachine } = await buildWakeCommandsForCandidates(
+    db,
+    { message, channel, attentionIds },
+    eligible,
+  )
+  const group = byMachine.get(verifiedLocalMachineId) ?? []
+  return group
+    .map((entry) => entry.command)
+    .filter((command): command is AgentWakeCommand => command.type === "agent:wake")
+    .slice(0, MAX_LOCAL_WAKE_FRAMES)
+}
+
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) return
+  let next = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++
+      await worker(items[index]!)
+    }
+  })
+  await Promise.all(workers)
+}
+
+type SharedChannelRefOutcome =
+  | { ok: true; ref: Awaited<ReturnType<typeof queries.communityAgentInbox.resolveUnreadNoticeChannel>> }
+  | { ok: false; err: unknown }
+
+async function dispatchDirectBotWakes(
+  db: Database,
+  core: CommittedMessageCore,
+  candidates: readonly WakeCandidateRow[],
+  executionContext?: ExecutionContext,
+  prefetchedChannelRefPromise?: Promise<SharedChannelRefOutcome> | null,
+): Promise<number> {
+  if (candidates.length === 0) return 0
+
+  const enqueueFallback = async (botIds: readonly string[]) => {
+    const uniqueBotIds = unique(botIds)
+    if (uniqueBotIds.length === 0) return
+    await enqueueQueueTasks(uniqueBotIds.map((botUserId) => ({
+      version: 1 as const,
+      kind: "bot-wake" as const,
+      messageId: core.message.id,
+      botUserId,
+    })))
+  }
+
+  const built = await buildWakeCommandsForCandidates(db, core, candidates, prefetchedChannelRefPromise)
+  const fallbackBotIds = [...built.fallbackBotIds]
+  if (built.channelRefFailed) {
+    await enqueueFallback(fallbackBotIds)
+    return candidates.length
+  }
+  const byMachine = built.byMachine
 
   const sharedAuditSenderHandles = new Map<string, Promise<string | null>>()
   const machineEntries = [...byMachine.entries()]
