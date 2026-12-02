@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { createMigratedDb } from "../helpers/migrated-db"
 import { assertNoBusinessTableScans, businessTableScans, type BoundQuery } from "../helpers/query-plan"
 import * as bots from "../../src/db/queries/community/bot"
+import * as channels from "../../src/db/queries/community/channel"
 import * as dm from "../../src/db/queries/community/dm"
 import * as machine from "../../src/db/queries/community/machine"
 import { removeMemberAndOwnerBots } from "../../src/db/queries/community/member"
@@ -69,6 +70,7 @@ describe("database query plans on current migrations", () => {
       await listPendingAccountDeletions(db)
       await registerAttempt(db, { id: "indexed_attempt_123456789", instanceKeyHash: "a".repeat(64), stateHash: "b".repeat(64), pkceChallenge: "c".repeat(43), provider: "google", platform: "macos", redirectPath: "/c" })
       await plans.assignUserPlan(db, "owner", "free")
+      await channels.deleteChannelMemberAndChildParticipants(db, "channel", "owner", { requireSurvivingHuman: true })
       await removeMemberAndOwnerBots(db, "membership", "server", "owner", [botId])
       const state = { serverIds: [], folderIds: [], folders: {} }
       const statements = rail.buildServerRailWriteStatements(db, "owner", { before: state, after: state, createdFolders: [], deletedFolderIds: ["folder"], affectedFolderIds: ["folder"], movedServerIds: ["server"], reorderTopLevel: false, createdFolderIds: {} })

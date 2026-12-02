@@ -2,7 +2,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeError } from "@/lib/middleware/helpers"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import { queries, WS_EVENTS, isThread, DM_SERVER, parseRef } from "@alook/shared"
 import { broadcastToUserSafe } from "@/lib/community/fanout"
 import { requireChannelAccess } from "@/lib/community/permissions"
@@ -23,7 +23,7 @@ export const DELETE = withAuth(communityActorPolicy({ allowInactiveBot: true }),
   const pathTargetUserId = ctx.params?.userId
   if (!pathChannelId || !pathTargetUserId) return writeError("missing params", 400)
 
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   let channelId = pathChannelId
   let targetUserId = pathTargetUserId
 
@@ -68,12 +68,16 @@ export const DELETE = withAuth(communityActorPolicy({ allowInactiveBot: true }),
   // Self-leave is always allowed; removing anyone else is creator-only.
   if (!isSelf && !access.value.isCreator) return writeError("forbidden", 403)
 
-  const removed = await queries.communityChannel.deleteChannelMemberAndChildParticipants(
+  const result = await queries.communityChannel.deleteChannelMemberAndChildParticipants(
     db,
     channelId,
     targetUserId,
+    { requireSurvivingHuman: ctx.actor.kind === "human" && isSelf },
   )
-  if (!removed) return writeError("member not found", 404)
+  if (result.status === "last-human") {
+    return writeError("You are the last human member of this private channel — delete the channel instead", 409)
+  }
+  if (result.status === "not-found") return writeError("member not found", 404)
 
   const event = {
     type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,

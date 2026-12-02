@@ -13,6 +13,11 @@ function createDatabase() {
   try {
     sqlite.exec(`
       PRAGMA foreign_keys = ON;
+      CREATE TABLE user (
+        id TEXT PRIMARY KEY,
+        isBot INTEGER NOT NULL DEFAULT 0,
+        deletedAt TEXT
+      );
       CREATE TABLE community_server (id TEXT PRIMARY KEY);
       CREATE TABLE community_server_rail (user_id TEXT PRIMARY KEY, entries TEXT NOT NULL);
       CREATE TABLE community_server_member (
