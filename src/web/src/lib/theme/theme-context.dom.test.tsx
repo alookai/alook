@@ -125,7 +125,7 @@ describe("ThemePackProvider", () => {
     }
   })
 
-  it("bootstrap script resolves stored dark theme and syncs theme-color metas before next-themes runs", async () => {
+  it("bootstrap script resolves stored dark theme, sets root chrome color, and replaces media-scoped theme-color metas", async () => {
     const { themePackBootstrapScript } = await import("./registry")
     const lightMeta = document.createElement("meta")
     lightMeta.name = "theme-color"
@@ -139,16 +139,23 @@ describe("ThemePackProvider", () => {
     document.head.appendChild(darkMeta)
     document.documentElement.classList.remove("dark", "light")
     document.documentElement.style.removeProperty("--app-startup-background")
+    document.documentElement.style.backgroundColor = ""
+    document.documentElement.style.colorScheme = ""
     localStorage.setItem("theme", "dark")
     try {
       new Function(themePackBootstrapScript)()
       expect(document.documentElement.style.getPropertyValue("--app-startup-background")).toBe("#000000")
-      expect(lightMeta.content).toBe("#000000")
-      expect(darkMeta.content).toBe("#000000")
+      expect(document.documentElement.style.backgroundColor).toBe("rgb(0, 0, 0)")
+      expect(document.documentElement.style.colorScheme).toBe("dark")
+      const metas = Array.from(document.head.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'))
+      expect(metas).toHaveLength(1)
+      expect(metas[0]!.content).toBe("#000000")
+      expect(metas[0]!.hasAttribute("media")).toBe(false)
     } finally {
       localStorage.removeItem("theme")
-      lightMeta.remove()
-      darkMeta.remove()
+      document.head.querySelectorAll('meta[name="theme-color"]').forEach((meta) => meta.remove())
+      document.documentElement.style.backgroundColor = ""
+      document.documentElement.style.colorScheme = ""
     }
   })
 })

@@ -15,6 +15,7 @@ export function syncThemeColorToVisibleBackground(
   let surface = pathname === "/c" || pathname?.startsWith("/c/")
     ? doc.querySelector<HTMLElement>('[data-community-startup-frame] [data-slot="community-frame-paint"]')
       ?? doc.querySelector<HTMLElement>('[data-slot="community-shell-root"] [data-community-mobile-surface]')
+      ?? doc.querySelector<HTMLElement>('[data-slot="community-shell-root"] [data-slot="community-frame-paint"]')
     : null;
   let backgroundColor = "";
   while (surface) {
@@ -26,6 +27,9 @@ export function syncThemeColorToVisibleBackground(
   if (!backgroundColor || TRANSPARENT_COLORS.has(backgroundColor)) return;
 
   let changed = false;
+  if (doc.documentElement?.style && doc.documentElement.style.backgroundColor !== backgroundColor) {
+    doc.documentElement.style.backgroundColor = backgroundColor;
+  }
   if (doc.body.style.getPropertyValue("--app-edge-fade-color") !== backgroundColor) {
     doc.body.style.setProperty("--app-edge-fade-color", backgroundColor);
     changed = true;
@@ -40,12 +44,32 @@ export function syncThemeColorToVisibleBackground(
     themeColorMeta.name = "theme-color";
     doc.head.appendChild(themeColorMeta);
     themeColorMetas = [themeColorMeta];
+  } else if (themeColorMetas.length > 1 && doc.head && typeof themeColorMetas[1]?.remove === "function") {
+    // Collapse duplicate media-scoped theme-color tags so iOS Safari evaluates one authoritative color.
+    for (const extra of themeColorMetas.slice(1)) {
+      extra.remove();
+    }
+    themeColorMetas = [themeColorMetas[0]!];
+    changed = true;
   }
 
   for (const themeColorMeta of themeColorMetas) {
+    let metaUpdated = false;
+    if (typeof themeColorMeta.hasAttribute === "function" && themeColorMeta.hasAttribute("media")) {
+      themeColorMeta.removeAttribute("media");
+      metaUpdated = true;
+    }
     if (themeColorMeta.content !== backgroundColor) {
       themeColorMeta.content = backgroundColor;
+      metaUpdated = true;
+    }
+    if (metaUpdated) {
       changed = true;
+      if (doc.head && themeColorMeta.parentNode === doc.head && typeof doc.head.appendChild === "function") {
+        // Re-inserting into <head> forces WebKit/iOS Safari to re-evaluate theme-color
+        // while preserving element identity for observers and tests.
+        doc.head.appendChild(themeColorMeta);
+      }
     }
   }
   if (changed) doc.defaultView?.dispatchEvent(new Event("alook:theme-color-change"));
