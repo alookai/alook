@@ -4,6 +4,7 @@ import type { Locator, Page, Request, Response } from "@playwright/test"
 import { AccountAttentionSnapshotSchema } from "@alook/shared"
 import { type CaseResources, expect, test } from "./_fixtures/case-fixture"
 import { composerEditable, gotoAfterUserWsAuth } from "./_fixtures/actions"
+import { focusInboxDeckCard } from "./_fixtures/inbox-divider"
 import { tid } from "./_fixtures/testids"
 import { type CapturedCommunityFrame, communityFrameEvents, isCommunityBatchFrame, proxyCommunityWebSockets } from "./_fixtures/community-ws-proxy"
 
@@ -676,9 +677,7 @@ test.describe("account unread projection", () => {
       await inboxTrigger.click()
       await expect(bob.page.getByTestId(tid.inboxUnreadChannel(channelId))).toBeVisible()
       await expect(bob.page.getByRole("tab", { name: "Mentions", exact: true })).toHaveCount(0)
-      await bob.page.getByTestId(tid.inboxToggleChannel(channelId)).click()
       await expect(bob.page.getByTestId(tid.inboxUnreadCard(channelId)).getByText(mentionText, { exact: false })).toBeVisible()
-      await bob.page.getByTestId(tid.inboxToggleChannel(channelId)).click()
 
       await observerGate.block()
       await bob.page.getByTestId(tid.inboxUnreadChannel(channelId)).click()
@@ -790,6 +789,7 @@ test.describe("account unread projection", () => {
           && new URL(request.url()).pathname === `/api/community/channels/${unreadChannel}/read`
         ) targetPuts.push(request.url())
       })
+      await focusInboxDeckCard(page, tid.inboxUnreadCard(unreadChannel))
       await page.getByTestId(tid.inboxUnreadChannel(unreadChannel)).click()
       await expect(page).toHaveURL(`/c/channels/${backgroundServer}/${unreadChannel}`)
       await expect(page.getByText(`Projected channel ${stamp}`, { exact: true })).toBeVisible({

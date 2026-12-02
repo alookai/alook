@@ -7,7 +7,9 @@ import { ProfileRunningBotsCardView } from "@/components/community/social/profil
 import { UserBarExtensionSlot } from "@/components/community/shell/user-bar-extension-slot"
 import { UserBar } from "@/components/community/shell/user-bar"
 import { InboxPopover, type InboxTab } from "@/components/community/shell/community-inbox-popover"
+import { InboxMessagePreview } from "@/components/community/shell/inbox-message-preview"
 import type { InboxTodo, UnreadServer } from "@/lib/community/models/inbox"
+import type { RenderMsg } from "@/lib/community/models/message"
 import { ComposerPreview } from "@/components/community/messages/composer-preview"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { MessageListSkeleton } from "@/components/community/messages/message-list-view"
@@ -144,6 +146,55 @@ const SAMPLE_UNREADS: UnreadServer[] = [
   },
 ]
 
+const SAMPLE_UNREAD_MESSAGES: Record<string, RenderMsg[]> = {
+  "ch-gus-uiux": [
+    {
+      id: "sb-uiux-1",
+      type: "chat",
+      seq: 3781,
+      authorId: "demo-alli",
+      authorName: "Alli",
+      createdAt: "2026-11-24T05:10:00.000Z",
+      content: "Fanned unread card stack is ready for mobile and desktop review.",
+      grouped: false,
+    },
+  ],
+  "ch-gus-issues": [
+    {
+      id: "sb-issues-1",
+      type: "chat",
+      seq: 411,
+      authorId: "demo-evan",
+      authorName: "Evan You",
+      createdAt: "2026-11-24T05:04:00.000Z",
+      content: "Locked horizontal swipe gestures so diagonal swipes stay flat.",
+      grouped: false,
+    },
+    {
+      id: "sb-issues-2",
+      type: "chat",
+      seq: 412,
+      authorId: "demo-shelly",
+      authorName: "Shelly",
+      createdAt: "2026-11-24T05:05:00.000Z",
+      content: "Verified card scrolling and bottom dot scrubbing on iPhone SE.",
+      grouped: false,
+    },
+  ],
+  "ch-release-ops": [
+    {
+      id: "sb-ops-1",
+      type: "chat",
+      seq: 920,
+      authorId: "demo-cecilia",
+      authorName: "Cecilia",
+      createdAt: "2026-11-24T04:55:00.000Z",
+      content: "All CI shards are green and staging preview is live.",
+      grouped: false,
+    },
+  ],
+}
+
 function InteractiveTodoInbox({ surface, initialTab = "todo" }: { surface: "desktop" | "mobile"; initialTab?: InboxTab }) {
   const [tab, setTab] = useState<InboxTab>(initialTab)
   const [todos, setTodos] = useState<InboxTodo[]>(createSampleTodos)
@@ -151,7 +202,7 @@ function InteractiveTodoInbox({ surface, initialTab = "todo" }: { surface: "desk
     <div
       className={surface === "desktop"
         ? "w-120 overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-lg"
-        : "h-168 w-full max-w-90 overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-lg"}
+        : "h-140 w-full max-w-90 overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-lg"}
     >
       <InboxPopover
         surface={surface}
@@ -165,8 +216,16 @@ function InteractiveTodoInbox({ surface, initialTab = "todo" }: { surface: "desk
         viewerUserId="viewer-1"
         hasProjectedUnreads={true}
         hasProjectedMentions={false}
+        renderUnreadMessages={({ channelId }) => (
+          <div data-slot="inbox-card-messages" className="flex min-w-0 flex-col gap-1">
+            {(SAMPLE_UNREAD_MESSAGES[channelId] ?? []).map((message, index) => (
+              <InboxMessagePreview key={message.id} message={message} first={index === 0} viewerUserId="viewer-1" />
+            ))}
+          </div>
+        )}
         onOpenChannel={fn()}
         onMarkChannelRead={fn()}
+        onReplyChannel={fn()}
         onOpenTodo={fn()}
         onDismissTodo={(todo) => {
           setTodos((current) => current.filter((item) => item.messageId !== todo.messageId))

@@ -215,12 +215,15 @@
 .inboxSurface {
   position: absolute;
   z-index: 60;
-  bottom: 60px;
+  bottom: 64px;
   left: 12px;
-  width: 360px;
+  display: flex;
+  width: 380px;
+  height: 372px;
+  flex-direction: column;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
   background: var(--popover);
   color: var(--popover-foreground);
   box-shadow: var(--shadow-md);

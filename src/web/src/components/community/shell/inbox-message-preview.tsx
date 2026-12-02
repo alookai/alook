@@ -7,7 +7,7 @@ import type { RenderMsg } from "@/lib/community/models/message"
 
 const interactivePreviewContent = "a,button,input,textarea,select,label,summary,audio[controls],video[controls],[contenteditable=true],[data-message-controls],[role=button],[role=link],[tabindex]:not([tabindex='-1'])"
 
-export function isInboxPreviewContentClick(event: MouseEvent<HTMLElement>) {
+function isInboxPreviewContentClick(event: MouseEvent<HTMLElement>) {
   const { currentTarget, target } = event
   if (event.defaultPrevented || event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
     || !(target instanceof Element) || !currentTarget.contains(target)) return false

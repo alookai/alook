@@ -17,6 +17,7 @@ import { Message } from "@/components/community/messages/message"
 import { TypingIndicator } from "@/components/community/messages/typing-indicator"
 import { UserBar } from "@/components/community/shell/user-bar"
 import { InboxPopover } from "@/components/community/shell/community-inbox-popover"
+import { InboxMessagePreview } from "@/components/community/shell/inbox-message-preview"
 import { DEMO_CHANNELS, DEMO_MESSAGES, DEMO_PROFILES, DEMO_SERVERS } from "@/components/home/landing-interactive-shell-data"
 import { LANDING_HUMAN_AVATARS } from "@/components/home/landing-human-avatars"
 import { MemberList } from "@/components/community/members/member-list"
@@ -350,12 +351,12 @@ export function AppComponents() {
             </ConversationFooterSlotProvider>
           </div>
         </Specimen>
-        <Specimen label="UserBar and Inbox" note="Open the inbox · swipe across tabs on mobile" className={s.specUser}>
+        <Specimen label="UserBar and Inbox" note="Open the inbox · swipe or scrub unread cards" className={s.specUser}>
           <div className={s.userHost}>
             {inboxOpen ? (
               <div className={s.inboxHost}>
                 <InboxPopover
-                  surface="mobile"
+                  surface="extension"
                   unreads={[{
                     serverId: "demo-studio",
                     serverName: "Studio",
@@ -374,10 +375,29 @@ export function AppComponents() {
                     channelId: "demo-general",
                     m: MESSAGES[0]!,
                   }]}
+                  viewerUserId="demo-gus"
                   hasProjectedUnreads={inboxReadIds.size < 2}
                   hasProjectedMentions={false}
+                  renderUnreadMessages={({ channelId }) => (
+                    <div data-slot="inbox-card-messages" className="flex min-w-0 flex-col gap-1">
+                      {(DEMO_MESSAGES[channelId] ?? MESSAGES).slice(-2).map((message, index) => (
+                        <InboxMessagePreview
+                          key={message.id}
+                          message={{ ...message, grouped: false }}
+                          first={index === 0}
+                          viewerUserId="demo-gus"
+                        />
+                      ))}
+                    </div>
+                  )}
+                  onReplyChannel={async (channelId) => {
+                    setInboxReadIds((prev) => new Set([...prev, channelId]))
+                  }}
                   onMarkChannelRead={async (channelId) => {
                     setInboxReadIds((prev) => new Set([...prev, channelId]))
+                  }}
+                  onMarkAllRead={() => {
+                    setInboxReadIds(new Set(["demo-general", "demo-design-review"]))
                   }}
                   onUnmark={(messageId) => {
                     setInboxUnmarkedIds((prev) => new Set([...prev, messageId]))

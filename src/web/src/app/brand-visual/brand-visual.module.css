@@ -1004,8 +1004,10 @@
 }
 
 .inboxHost {
+  display: flex;
+  height: 460px;
+  flex-direction: column;
   margin-bottom: 8px;
-  max-height: 420px;
   overflow: hidden;
   border-radius: 16px;
 }

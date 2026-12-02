@@ -55,10 +55,15 @@ export function UserBarExtensionSlot({
   const popupClearance = `var(--app-popup-user-bar-clearance, ${COMMUNITY_USER_BAR_HEIGHT_CSS})`
   const slotClearance = `max(0px, calc(${userBarHeightCss} - var(--alook-keyboard-progress, 0px)))`
   const slotBoundedHeight = `min(28rem, max(0px, calc(var(--app-overlay-safe-height) - ${slotClearance})))`
+  const mobileInboxBoundedHeight = `min(35rem, calc(var(--app-native-window-height, 100dvh) * 0.75), max(0px, calc(var(--app-overlay-safe-height) - ${slotClearance})))`
   const popupBoundedHeight = `min(28rem, max(0px, calc(var(--app-overlay-safe-height) - ${popupClearance} - 1rem)))`
   const desktopInboxBoundedHeight = `min(40rem, max(0px, calc(var(--app-overlay-safe-height) - ${popupClearance} - 1rem)))`
   const boundedHeight = presentation === "popup" ? popupBoundedHeight : slotBoundedHeight
-  const activeHeight = active === "inbox" && presentation === "popup" ? desktopInboxBoundedHeight : boundedHeight
+  const activeHeight = active === "inbox"
+    ? presentation === "popup"
+      ? desktopInboxBoundedHeight
+      : mobileInboxBoundedHeight
+    : boundedHeight
   const unframedMobileProfile = presentation === "slot" && active === "profile"
 
   useEffect(() => {
