@@ -96,9 +96,9 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
     expect(onClick).toHaveBeenCalledTimes(1)
   })
 
-  it("renders MessageBlockFullscreenModal transparent edge-to-edge with floating top-right Close and dismisses on backdrop click, Close, or Escape", () => {
+  it("renders MessageBlockFullscreenModal opaque by default (theme viewport color, no black tint) and supports translucent ImageLightbox-style backdrop", () => {
     const onOpenChange = vi.fn()
-    renderCommunity(
+    const opaqueView = renderCommunity(
       <MessageBlockFullscreenModal
         open={true}
         onOpenChange={onOpenChange}
@@ -111,20 +111,25 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
 
     const modal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="code"]')!
     expect(modal).not.toBeNull()
+    expect(modal).toHaveAttribute("data-message-block-backdrop", "opaque")
     expect(modal.className).toContain("inset-0")
     expect(modal.className).toContain("h-dvh")
     expect(modal.className).toContain("w-screen")
     expect(modal.className).toContain("max-w-none")
     expect(modal.className).toContain("rounded-none")
     expect(modal.className).toContain("border-0")
-    expect(modal.className).toContain("bg-transparent")
     expect(modal.className).toContain("p-0")
-    expect(modal.className).not.toContain("bg-background")
     expect(modal.className).not.toContain("rounded-xl")
     expect(modal.className).not.toContain("max-w-5xl")
 
+    const opaqueOverlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!
+    expect(opaqueOverlay).not.toBeNull()
+    expect(opaqueOverlay.className).toContain("bg-(--app-edge-fade-color,var(--app-bg))")
+    expect(opaqueOverlay.className).not.toContain("bg-black/10")
+
     const canvas = modal.querySelector<HTMLElement>("[data-message-block-fullscreen-canvas]")!
     expect(canvas.className).toContain("size-full")
+    expect(canvas.className).toContain("bg-(--app-edge-fade-color,var(--app-bg))")
     expect(canvas.className).not.toContain("rounded-xl")
     expect(canvas.className).not.toContain("shadow-2xl")
 
@@ -138,7 +143,7 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
     fireEvent.click(screen.getByTestId("canvas-body"))
     expect(onOpenChange).not.toHaveBeenCalled()
 
-    // Clicking transparent backdrop outside content closes
+    // Clicking backdrop outside content closes
     fireEvent.click(canvas)
     expect(onOpenChange).toHaveBeenCalledWith(false)
 
@@ -155,6 +160,30 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
     // Exempt from Technostalgia paper-sticker dialog frame and reset as a frameless viewer
     expect(technostalgiaCss).toContain("[data-message-block-fullscreen],")
     expect(technostalgiaCss).toContain('.theme [data-slot="dialog-content"][data-message-block-fullscreen],')
+
+    opaqueView.unmount()
+
+    // Explicit translucent mode preserves the frosted ImageLightbox-style backdrop
+    renderCommunity(
+      <MessageBlockFullscreenModal
+        open={true}
+        onOpenChange={onOpenChange}
+        title="Translucent preview"
+        blockKind="mermaid"
+        backdrop="translucent"
+      >
+        <div>Translucent body</div>
+      </MessageBlockFullscreenModal>,
+    )
+    const translucentModal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="mermaid"]')!
+    expect(translucentModal).toHaveAttribute("data-message-block-backdrop", "translucent")
+    const translucentOverlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!
+    expect(translucentOverlay.className).toContain("bg-black/10")
+    expect(translucentOverlay.className).toContain("backdrop-blur-xs")
+    expect(translucentOverlay.className).not.toContain("bg-(--app-edge-fade-color,var(--app-bg))")
+    const translucentCanvas = translucentModal.querySelector<HTMLElement>("[data-message-block-fullscreen-canvas]")!
+    expect(translucentCanvas.className).toContain("bg-transparent")
+    expect(translucentCanvas.className).not.toContain("bg-(--app-edge-fade-color,var(--app-bg))")
   })
 
   it("handles requestNativeBack(document) by returning 'requested' and closing only the fullscreen modal", async () => {

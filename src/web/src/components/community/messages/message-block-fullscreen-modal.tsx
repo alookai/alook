@@ -7,12 +7,14 @@ import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
 
 type MessageBlockKind = "html" | "table" | "code" | "mermaid"
+type MessageBlockFullscreenBackdrop = "opaque" | "translucent"
 
 export function MessageBlockFullscreenModal({
   open,
   onOpenChange,
   title,
   blockKind,
+  backdrop = "opaque",
   toolbarLabel,
   toolbarControls,
   closeLabel = "Close",
@@ -24,6 +26,7 @@ export function MessageBlockFullscreenModal({
   onOpenChange: (open: boolean) => void
   title: string
   blockKind: MessageBlockKind
+  backdrop?: MessageBlockFullscreenBackdrop
   toolbarLabel?: string
   toolbarControls?: ReactNode
   closeLabel?: string
@@ -36,6 +39,7 @@ export function MessageBlockFullscreenModal({
     setMounted(true)
   }
   const closing = !open && mounted
+  const isOpaque = backdrop === "opaque"
 
   const handleBackdropClick = (event: MouseEvent<HTMLDivElement>) => {
     if (event.target === event.currentTarget) {
@@ -54,9 +58,13 @@ export function MessageBlockFullscreenModal({
       {mounted && (
         <DialogContent
           disableContentAnimation
-          overlayClassName={closing ? "alook-lightbox-overlay-closing" : "alook-lightbox-overlay"}
+          overlayClassName={cn(
+            closing ? "alook-lightbox-overlay-closing" : "alook-lightbox-overlay",
+            isOpaque && "bg-(--app-edge-fade-color,var(--app-bg)) supports-backdrop-filter:backdrop-blur-none",
+          )}
           aria-label={title}
           data-message-block-fullscreen={blockKind}
+          data-message-block-backdrop={backdrop}
           data-streamdown={dataStreamdown}
           className={cn(
             "inset-0 flex h-dvh max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-transparent p-0 text-foreground shadow-none ring-0 sm:max-w-none",
@@ -66,7 +74,10 @@ export function MessageBlockFullscreenModal({
         >
           <div
             data-message-block-fullscreen-canvas
-            className="relative flex size-full min-h-0 flex-col overflow-hidden"
+            className={cn(
+              "relative flex size-full min-h-0 flex-col overflow-hidden",
+              isOpaque ? "bg-(--app-edge-fade-color,var(--app-bg))" : "bg-transparent",
+            )}
             onClick={handleBackdropClick}
           >
             <div
