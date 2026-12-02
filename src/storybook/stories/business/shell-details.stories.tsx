@@ -235,6 +235,10 @@ function InteractiveTodoInbox({ surface, initialTab = "todo" }: { surface: "desk
           setTodos((current) => current.filter((item) => item.messageId !== todo.messageId))
           return { replyToId: todo.messageId }
         }}
+        onReplyTodo={async (todo) => {
+          setTodos((current) => current.filter((item) => item.messageId !== todo.messageId))
+          return { replyToId: todo.messageId }
+        }}
       />
     </div>
   )

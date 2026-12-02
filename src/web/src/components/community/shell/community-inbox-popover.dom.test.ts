@@ -1109,6 +1109,96 @@ describe("InboxPopover Todo tab", () => {
       window.matchMedia = originalMatchMedia
     }
   })
+
+  it("renders pending questions in a horizontal swipeable card deck with dots, edge navigation, promotion on dismiss, and fanned loading skeleton", () => {
+    const makeTodo = (id: string, summary: string, channel: string): InboxTodo => ({
+      id: `question:${id}`,
+      messageId: id,
+      channelId: `ch_${id}`,
+      serverId: "srv_1",
+      server: "Alook",
+      channel,
+      parentChannelId: null,
+      createdAt: "2026-11-23T03:50:00.000Z",
+      m: {
+        id,
+        type: "question",
+        seq: 20,
+        authorId: "bot_evan",
+        authorName: "Evan You",
+        createdAt: "2026-11-23T03:50:00.000Z",
+        content: summary,
+        decisionCard: buildDecisionCardEmbed(
+          DecisionCardInputSchema.parse({
+            summary,
+            questions: [{
+              id: `q_${id}`,
+              question: summary,
+              options: [
+                { id: "yes", label: "Yes", recommended: true },
+                { id: "no", label: "No" },
+              ],
+            }],
+          }),
+          [{ userId: "u_gus", handle: "gus#1813" }],
+        ),
+      },
+    })
+
+    const loadingView = render(React.createElement(InboxPopover, {
+      unreads: [],
+      unreadDms: [],
+      mentions: [],
+      todos: [],
+      loading: true,
+      marked: [],
+      activeTab: "todo",
+      hasProjectedUnreads: false,
+      hasProjectedMentions: false,
+    }))
+    expect(loadingView.getByRole("status", { name: "Loading pending questions" })).toBeInTheDocument()
+    loadingView.unmount()
+
+    const todo1 = makeTodo("m_d1", "Ship Questions deck?", "gus-uiux")
+    const todo2 = makeTodo("m_d2", "Keep 7-dot scrubber?", "gus-issues")
+    const todo3 = makeTodo("m_d3", "Deploy tonight?", "release-ops")
+    const onDismissTodo = vi.fn()
+    const baseProps = {
+      unreads: [],
+      unreadDms: [],
+      mentions: [],
+      marked: [],
+      activeTab: "todo" as const,
+      viewerUserId: "u_gus",
+      hasProjectedUnreads: false,
+      hasProjectedMentions: false,
+      onDismissTodo,
+    }
+    const view = render(React.createElement(InboxPopover, {
+      ...baseProps,
+      todos: [todo1, todo2, todo3],
+    }))
+
+    expect(view.getByTestId(tid.inboxTodoDeck)).toBeInTheDocument()
+    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Question card 1 of 3")
+    expect(view.getByTestId(tid.inboxTodoCard("m_d1")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "0")
+    expect(view.getByTestId(tid.inboxTodoCard("m_d2")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "1")
+    // Embedded decision cards must not set data-swipe-ignore so horizontal card-deck gestures work
+    expect(view.getByTestId(tid.inboxTodoCard("m_d1")).querySelector("[data-swipe-ignore]")).toBeNull()
+
+    fireEvent.click(view.getByTestId(tid.inboxDeckNext))
+    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Question card 2 of 3")
+    expect(view.getByTestId(tid.inboxTodoCard("m_d2")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "0")
+
+    fireEvent.click(view.getByTestId(tid.inboxTodoDismiss("m_d2")))
+    expect(onDismissTodo).toHaveBeenCalledExactlyOnceWith(todo2)
+    view.rerender(React.createElement(InboxPopover, {
+      ...baseProps,
+      todos: [todo1, todo3],
+    }))
+    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Question card 2 of 2")
+    expect(view.getByTestId(tid.inboxTodoCard("m_d3")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "0")
+  })
 })
 
 describe("InboxPopover inline reply in Unreads", () => {

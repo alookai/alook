@@ -400,6 +400,7 @@ export const tid = {
   inboxUnreadMessages: (id: string) => `community-inbox-unread-messages-${id}`,
   inboxMarkChannelRead: (id: string) => `community-inbox-mark-channel-read-${id}`,
   inboxUnreadDeck: "community-inbox-unread-deck",
+  inboxTodoDeck: "community-inbox-todo-deck",
   inboxDeckPrev: "community-inbox-deck-prev",
   inboxDeckNext: "community-inbox-deck-next",
   inboxDeckDots: "community-inbox-deck-dots",

@@ -214,4 +214,29 @@ describe("InboxUnreadCardDeck", () => {
     expect(vertMove.defaultPrevented).toBe(false)
     fireTouch("touchend", 202, 240)
   })
+
+  it("isolates card swipes from outer drawer swipe-down and tracks drag direction for non-overlapping z-index stacking", () => {
+    const onActiveIndexChange = vi.fn()
+    const view = render(
+      <InboxUnreadCardDeck
+        items={ITEMS}
+        getKey={(item) => item.id}
+        activeIndex={2}
+        onActiveIndexChange={onActiveIndexChange}
+        renderCard={(item) => <article data-testid={`card-${item.id}`}>{item.label}</article>}
+      />,
+    )
+    const deck = view.getByTestId("community-inbox-unread-deck")
+    expect(deck).toHaveAttribute("data-base-ui-swipe-ignore", "")
+
+    const viewport = deck.querySelector<HTMLElement>("[data-deck-phase]")!
+    // Dragging right sets data-deck-dir="prev" so slot -1 stacks cleanly above slot +1
+    dispatchPointer(viewport, "pointerdown", { clientX: 120, clientY: 200, pointerId: 21 })
+    dispatchPointer(viewport, "pointermove", { clientX: 200, clientY: 202, pointerId: 21 })
+    expect(viewport).toHaveAttribute("data-deck-dir", "prev")
+    dispatchPointer(viewport, "pointermove", { clientX: 60, clientY: 202, pointerId: 21 })
+    expect(viewport).toHaveAttribute("data-deck-dir", "next")
+    dispatchPointer(viewport, "pointercancel", { clientX: 60, clientY: 202, pointerId: 21 })
+    expect(viewport).not.toHaveAttribute("data-deck-dir")
+  })
 })

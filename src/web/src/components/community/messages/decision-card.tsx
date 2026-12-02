@@ -129,6 +129,7 @@ export function DecisionCard({
   liveRespondedUserIds,
   onOpenProfile,
   compact,
+  embedded = false,
   header,
   footer,
   className,
@@ -141,6 +142,7 @@ export function DecisionCard({
   liveRespondedUserIds?: readonly string[]
   onOpenProfile?: OpenProfile
   compact?: boolean
+  embedded?: boolean
   header?: ReactNode
   footer?: ReactNode
   className?: string
@@ -622,6 +624,49 @@ export function DecisionCard({
   )
 
   if (collapsed) {
+    const collapsedBody = (
+      <>
+        {header && (
+          <div className="border-b border-border/60 pb-3">
+            {header}
+          </div>
+        )}
+        <button
+          type="button"
+          data-testid={tid.decisionCardToggle}
+          aria-expanded={false}
+          aria-label={`Expand ${collapsedTitle}`}
+          onClick={() => setExpandedOverride(true)}
+          className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-md text-left transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7"
+        >
+          <span className="flex min-w-0 flex-1 items-center gap-2">
+            <span className="min-w-0 truncate text-sm font-semibold leading-snug tracking-[-0.015em] text-foreground">
+              {collapsedTitle}
+            </span>
+            {statusBadge}
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground">
+            <span>Show</span>
+            <ChevronDown isAnimated={false} className="size-4" aria-hidden />
+          </span>
+        </button>
+        {respondersRow}
+      </>
+    )
+    if (embedded) {
+      return (
+        <div
+          role="region"
+          aria-label={card.summary ?? "Decision card"}
+          data-testid={tid.decisionCard}
+          data-collapsed="true"
+          data-message-controls=""
+          className={cn("flex min-w-0 flex-col gap-1.5", className)}
+        >
+          {collapsedBody}
+        </div>
+      )
+    }
     return (
       <Card
         size="sm"
@@ -635,33 +680,166 @@ export function DecisionCard({
         className={cn("my-2 w-full max-w-lg min-w-0", className)}
       >
         <CardContent className="flex flex-col gap-1.5">
-          {header && (
-            <div className="border-b border-border/60 pb-3">
-              {header}
-            </div>
-          )}
-          <button
-            type="button"
-            data-testid={tid.decisionCardToggle}
-            aria-expanded={false}
-            aria-label={`Expand ${collapsedTitle}`}
-            onClick={() => setExpandedOverride(true)}
-            className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-md text-left transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7"
-          >
-            <span className="flex min-w-0 flex-1 items-center gap-2">
-              <span className="min-w-0 truncate text-sm font-semibold leading-snug tracking-[-0.015em] text-foreground">
-                {collapsedTitle}
-              </span>
-              {statusBadge}
-            </span>
-            <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground">
-              <span>Show</span>
-              <ChevronDown isAnimated={false} className="size-4" aria-hidden />
-            </span>
-          </button>
-          {respondersRow}
+          {collapsedBody}
         </CardContent>
       </Card>
+    )
+  }
+
+  const expandedBody = (
+    <>
+      {header && (
+        <div className="border-b border-border/60 pb-2.5">
+          {header}
+        </div>
+      )}
+      {(card.summary || hasAssignees || respondedUserIds.size > 0 || defaultCollapsed) && (
+        <div className="flex flex-col gap-1.5">
+          {(card.summary || defaultCollapsed) && (
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                {card.summary && (
+                  <p className="wrap-anywhere text-sm font-semibold leading-snug tracking-[-0.015em] text-foreground">
+                    {card.summary}
+                  </p>
+                )}
+                {statusBadge}
+              </div>
+              {defaultCollapsed && (
+                <button
+                  type="button"
+                  data-testid={tid.decisionCardToggle}
+                  aria-expanded={true}
+                  aria-label={`Collapse ${collapsedTitle}`}
+                  onClick={() => setExpandedOverride(false)}
+                  className="-mr-1.5 inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7"
+                >
+                  <span>Hide</span>
+                  <ChevronDown isAnimated={false} className="size-4 rotate-180" aria-hidden />
+                </button>
+              )}
+            </div>
+          )}
+          {respondersRow}
+        </div>
+      )}
+
+      {isMultiQuestion ? (
+        <Tabs
+          value={resolvedActiveId}
+          onValueChange={(value) => setActiveQuestionId(String(value))}
+          className="gap-3"
+        >
+          <TabsList className="scrollbar-none">
+            {card.questions.map((question, qIndex) => {
+              const answered = isQuestionAnswered(question, draft[question.id])
+              return (
+                <TabsTrigger
+                  key={question.id}
+                  value={question.id}
+                  data-testid={tid.decisionCardTab(question.id)}
+                  className="gap-1.5"
+                >
+                  <span>{question.header ?? `Q${qIndex + 1}`}</span>
+                  {answered && <Check className="size-3 text-primary" aria-hidden />}
+                </TabsTrigger>
+              )
+            })}
+          </TabsList>
+          {card.questions.map((question, qIndex) => (
+            <TabsContent key={question.id} value={question.id}>
+              {renderQuestionBlock(question, qIndex)}
+            </TabsContent>
+          ))}
+        </Tabs>
+      ) : (
+        currentQuestion && renderQuestionBlock(currentQuestion, 0)
+      )}
+
+      {errorMessage && (
+        <p role="alert" className="wrap-anywhere text-xs font-medium text-destructive">
+          {errorMessage}
+        </p>
+      )}
+
+      {interactive ? (
+        (allAnswered || (isMultiQuestion && currentAnswered && nextUnansweredId) || submittedNotice || isMultiQuestion) && (
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            {allAnswered ? (
+              <Button
+                type="button"
+                size="sm"
+                disabled={submitting}
+                data-testid={tid.decisionCardSubmit}
+                onClick={handleSubmit}
+                className="h-11 sm:h-9"
+              >
+                {submitting
+                  ? "Sending…"
+                  : isMultiQuestion
+                    ? "Send answers"
+                    : "Send answer"}
+              </Button>
+            ) : isMultiQuestion && currentAnswered && nextUnansweredId ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={submitting}
+                data-testid={tid.decisionCardNext}
+                onClick={advanceToNextQuestion}
+                className="h-11 sm:h-9"
+              >
+                Next
+              </Button>
+            ) : isMultiQuestion ? (
+              <span className="text-xs text-muted-foreground">
+                {answeredCount}/{card.questions.length} answered
+              </span>
+            ) : null}
+
+            {submittedNotice && (
+              <span role="status" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Check className="size-3.5 text-primary" aria-hidden />
+                <span>Answer sent</span>
+              </span>
+            )}
+          </div>
+        )
+      ) : (
+        hasAssignees && !viewerIsAssignee && (
+          <p data-testid={tid.decisionCardReadonlyNotice} className="text-xs text-muted-foreground">
+            {"Waiting for "}
+            {card.assignees.map((assignee, idx) => (
+              <span key={assignee.userId}>
+                {idx > 0 ? ", " : null}
+                <AssigneeMention assignee={assignee} onOpenProfile={onOpenProfile} />
+              </span>
+            ))}
+            {" to answer"}
+          </p>
+        )
+      )}
+
+      {footer && (
+        <div className="border-t border-border/60 pt-3">
+          {footer}
+        </div>
+      )}
+    </>
+  )
+
+  if (embedded) {
+    return (
+      <div
+        role="region"
+        aria-label={card.summary ?? "Decision card"}
+        data-testid={tid.decisionCard}
+        data-message-controls=""
+        className={cn("flex min-w-0 flex-col", header || footer ? "gap-3" : "gap-3.5", className)}
+      >
+        {expandedBody}
+      </div>
     )
   }
 
@@ -677,144 +855,7 @@ export function DecisionCard({
       className={cn("my-2 w-full max-w-lg min-w-0", className)}
     >
       <CardContent className={cn("flex flex-col", header || footer ? "gap-3" : "gap-4")}>
-        {header && (
-          <div className="border-b border-border/60 pb-2.5">
-            {header}
-          </div>
-        )}
-        {(card.summary || hasAssignees || respondedUserIds.size > 0 || defaultCollapsed) && (
-          <div className="flex flex-col gap-1.5">
-            {(card.summary || defaultCollapsed) && (
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                  {card.summary && (
-                    <p className="wrap-anywhere text-sm font-semibold leading-snug tracking-[-0.015em] text-foreground">
-                      {card.summary}
-                    </p>
-                  )}
-                  {statusBadge}
-                </div>
-                {defaultCollapsed && (
-                  <button
-                    type="button"
-                    data-testid={tid.decisionCardToggle}
-                    aria-expanded={true}
-                    aria-label={`Collapse ${collapsedTitle}`}
-                    onClick={() => setExpandedOverride(false)}
-                    className="-mr-1.5 inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7"
-                  >
-                    <span>Hide</span>
-                    <ChevronDown isAnimated={false} className="size-4 rotate-180" aria-hidden />
-                  </button>
-                )}
-              </div>
-            )}
-            {respondersRow}
-          </div>
-        )}
-
-        {isMultiQuestion ? (
-          <Tabs
-            value={resolvedActiveId}
-            onValueChange={(value) => setActiveQuestionId(String(value))}
-            className="gap-3"
-          >
-            <TabsList className="scrollbar-none">
-              {card.questions.map((question, qIndex) => {
-                const answered = isQuestionAnswered(question, draft[question.id])
-                return (
-                  <TabsTrigger
-                    key={question.id}
-                    value={question.id}
-                    data-testid={tid.decisionCardTab(question.id)}
-                    className="gap-1.5"
-                  >
-                    <span>{question.header ?? `Q${qIndex + 1}`}</span>
-                    {answered && <Check className="size-3 text-primary" aria-hidden />}
-                  </TabsTrigger>
-                )
-              })}
-            </TabsList>
-            {card.questions.map((question, qIndex) => (
-              <TabsContent key={question.id} value={question.id}>
-                {renderQuestionBlock(question, qIndex)}
-              </TabsContent>
-            ))}
-          </Tabs>
-        ) : (
-          currentQuestion && renderQuestionBlock(currentQuestion, 0)
-        )}
-
-        {errorMessage && (
-          <p role="alert" className="wrap-anywhere text-xs font-medium text-destructive">
-            {errorMessage}
-          </p>
-        )}
-
-        {interactive ? (
-          (allAnswered || (isMultiQuestion && currentAnswered && nextUnansweredId) || submittedNotice || isMultiQuestion) && (
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              {allAnswered ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={submitting}
-                  data-testid={tid.decisionCardSubmit}
-                  onClick={handleSubmit}
-                  className="h-11 sm:h-9"
-                >
-                  {submitting
-                    ? "Sending…"
-                    : isMultiQuestion
-                      ? "Send answers"
-                      : "Send answer"}
-                </Button>
-              ) : isMultiQuestion && currentAnswered && nextUnansweredId ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  disabled={submitting}
-                  data-testid={tid.decisionCardNext}
-                  onClick={advanceToNextQuestion}
-                  className="h-11 sm:h-9"
-                >
-                  Next
-                </Button>
-              ) : isMultiQuestion ? (
-                <span className="text-xs text-muted-foreground">
-                  {answeredCount}/{card.questions.length} answered
-                </span>
-              ) : null}
-
-              {submittedNotice && (
-                <span role="status" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <Check className="size-3.5 text-primary" aria-hidden />
-                  <span>Answer sent</span>
-                </span>
-              )}
-            </div>
-          )
-        ) : (
-          hasAssignees && !viewerIsAssignee && (
-            <p data-testid={tid.decisionCardReadonlyNotice} className="text-xs text-muted-foreground">
-              {"Waiting for "}
-              {card.assignees.map((assignee, idx) => (
-                <span key={assignee.userId}>
-                  {idx > 0 ? ", " : null}
-                  <AssigneeMention assignee={assignee} onOpenProfile={onOpenProfile} />
-                </span>
-              ))}
-              {" to answer"}
-            </p>
-          )
-        )}
-
-        {footer && (
-          <div className="border-t border-border/60 pt-3">
-            {footer}
-          </div>
-        )}
+        {expandedBody}
       </CardContent>
     </Card>
   )
