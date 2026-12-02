@@ -11,11 +11,12 @@ upload_source_maps = false
 # "__name is not defined" at runtime in the browser.
 keep_names = false
 
-# Run dynamic API/SSR requests near backend bindings (WNAM D1/R2/DO) instead of
-# paying multiple cross-region RTTs per request. Static `[assets]` without
+# Pin dynamic API/SSR requests explicitly to US West near backend bindings
+# (WNAM D1 primary + all 4 WNAM R2 buckets) so placement cannot drift to Europe
+# (observed `mode = "smart"` -> `remote-WAW`). Static `[assets]` without
 # `run_worker_first` continue to be served at the edge.
 [placement]
-mode = "smart"
+region = "aws:us-west-1"
 
 [observability]
 enabled = true

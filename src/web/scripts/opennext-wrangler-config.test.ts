@@ -188,10 +188,11 @@ describe("OpenNext and Wrangler refresh", () => {
     }
   })
 
-  it("enables Smart Placement only on the DB-backed Web Worker while keeping static assets at the edge", () => {
+  it("pins explicit US-West placement only on the DB-backed Web Worker while keeping static assets at the edge", () => {
     const webToml = readRepositoryFile("src/web/wrangler.toml")
     expect(webToml.match(/^\[placement\]\s*$/gm)).toHaveLength(1)
-    expect(webToml).toMatch(/^\[placement\]\nmode\s*=\s*"smart"\s*$/m)
+    expect(webToml).toMatch(/^\[placement\]\nregion\s*=\s*"aws:us-west-1"\s*$/m)
+    expect(webToml).not.toMatch(/^[ \t]*mode\s*=\s*"smart"\s*$/m)
     expect(webToml).not.toMatch(/^[ \t]*run_worker_first\s*=/m)
 
     const blogToml = readRepositoryFile("src/web/blog/wrangler.toml")
