@@ -139,6 +139,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/ui/icon-button.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-foundations-iconbutton--default",
+        "region": "Variant, size, disabled explanation and hover-gated tooltip controls"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/components/ui/input-otp.tsx": {
     "kind": "direct",
     "examples": [

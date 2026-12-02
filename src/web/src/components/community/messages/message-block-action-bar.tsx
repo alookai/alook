@@ -1,6 +1,8 @@
 "use client"
 
 import type { MouseEventHandler, ReactNode } from "react"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { cn } from "@/lib/utils"
 
 export function MessageBlockActionBar({
@@ -59,13 +61,13 @@ export function MessageBlockActionButton({
   onClick?: MouseEventHandler<HTMLButtonElement>
   children: ReactNode
 }) {
-  return (
+  const hoverCapable = useHoverCapable()
+  const button = (
     <button
       type="button"
       data-slot="message-block-action-button"
       data-streamdown={dataStreamdown}
       aria-label={label}
-      title={label}
       aria-pressed={pressed}
       disabled={disabled}
       onClick={onClick}
@@ -76,5 +78,33 @@ export function MessageBlockActionButton({
     >
       {children}
     </button>
+  )
+
+  if (!hoverCapable) return button
+
+  if (disabled) {
+    return (
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <span
+              data-slot="icon-button-disabled-trigger"
+              className="inline-flex shrink-0"
+              tabIndex={0}
+            />
+          }
+        >
+          {button}
+        </TooltipTrigger>
+        <TooltipContent>{label}</TooltipContent>
+      </Tooltip>
+    )
+  }
+
+  return (
+    <Tooltip>
+      <TooltipTrigger render={button} />
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   )
 }

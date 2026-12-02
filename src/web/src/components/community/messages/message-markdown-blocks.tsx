@@ -30,6 +30,7 @@ import {
   RotateCcwIcon,
 } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   hashBlockContent,
@@ -334,39 +335,36 @@ function MermaidFullscreenCanvas({
       data-streamdown="mermaid-fullscreen"
       toolbarControls={
         <>
-          <Button
+          <IconButton
             variant="ghost"
             size="icon"
             className="size-10 sm:size-8"
-            aria-label="Zoom out"
-            title="Zoom out"
+            tooltip="Zoom out"
             disabled={!canZoomOut}
             onClick={zoomOut}
           >
             <MinusIcon />
-          </Button>
-          <Button
+          </IconButton>
+          <IconButton
             variant="ghost"
             size="icon"
             className="size-10 sm:size-8"
-            aria-label="Reset zoom"
-            title="Reset zoom"
+            tooltip="Reset zoom"
             disabled={isDefault}
             onClick={reset}
           >
             <RotateCcwIcon />
-          </Button>
-          <Button
+          </IconButton>
+          <IconButton
             variant="ghost"
             size="icon"
             className="size-10 sm:size-8"
-            aria-label="Zoom in"
-            title="Zoom in"
+            tooltip="Zoom in"
             disabled={!canZoomIn}
             onClick={zoomIn}
           >
             <PlusIcon />
-          </Button>
+          </IconButton>
         </>
       }
     >

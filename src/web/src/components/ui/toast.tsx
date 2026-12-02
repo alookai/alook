@@ -5,6 +5,8 @@ import { Toast as ToastPrimitive } from "@base-ui/react/toast"
 import { CircleCheckIcon, InfoIcon, Loader2Icon, OctagonXIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { cn } from "@/lib/utils"
 
 export type MessageNotificationData = {
@@ -116,13 +118,16 @@ function ToastAction({
 function ToastClose({
   className,
   children,
-  render = <Button variant="ghost" size="icon-sm" />,
+  render,
+  tooltip,
   ...props
-}: ToastPrimitive.Close.Props) {
-  return (
+}: ToastPrimitive.Close.Props & { tooltip?: React.ReactNode }) {
+  const hoverCapable = useHoverCapable()
+  const resolvedTooltip = tooltip ?? props["aria-label"] ?? "Close"
+  const closeElement = (
     <ToastPrimitive.Close
       data-slot="message-notification-close"
-      render={render}
+      render={render ?? <Button variant="ghost" size="icon-sm" />}
       className={cn(
         "relative col-start-3 row-start-1 size-11 shrink-0 text-muted-foreground after:absolute after:-inset-2 after:content-[''] hover:text-foreground sm:col-start-4 sm:size-7",
         className,
@@ -131,6 +136,17 @@ function ToastClose({
     >
       {children ?? <XIcon aria-hidden="true" />}
     </ToastPrimitive.Close>
+  )
+
+  if (!hoverCapable || !resolvedTooltip) {
+    return closeElement
+  }
+
+  return (
+    <Tooltip>
+      <TooltipTrigger render={closeElement} />
+      <TooltipContent>{resolvedTooltip}</TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -211,7 +227,7 @@ function ToastList() {
             />
             <ToastClose
               aria-label={closeLabel}
-              title={closeLabel}
+              tooltip={closeLabel}
               className={hasIcon ? undefined : "col-start-2 sm:col-start-3"}
             >
               <XIcon aria-hidden="true" />

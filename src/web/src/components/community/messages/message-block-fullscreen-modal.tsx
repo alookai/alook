@@ -2,7 +2,7 @@
 
 import { useState, type MouseEvent, type ReactNode } from "react"
 import { XIcon } from "@/components/icons/lucide"
-import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
 
@@ -87,16 +87,15 @@ export function MessageBlockFullscreenModal({
               className="alook-lightbox-chrome absolute top-3 right-3 z-30 flex items-center gap-1 rounded-lg border border-border bg-background/90 p-1 text-foreground shadow-sm backdrop-blur-xs"
             >
               {toolbarControls}
-              <Button
+              <IconButton
                 variant="ghost"
                 size="icon"
                 className="size-10 sm:size-8"
-                aria-label={closeLabel}
-                title={closeLabel}
+                tooltip={closeLabel}
                 onClick={() => onOpenChange(false)}
               >
                 <XIcon />
-              </Button>
+              </IconButton>
             </div>
             {children}
           </div>

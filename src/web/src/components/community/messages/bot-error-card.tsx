@@ -3,6 +3,7 @@
 import { botErrorActivityHref, formatBotErrorFixPrompt, type BotErrorEmbed } from "@alook/shared"
 import { Check, CircleAlert, Copy } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
+import { IconButton } from "@/components/ui/icon-button"
 import { useTransientState } from "@/hooks/use-transient-state"
 import { useUiHandlers } from "@/stores/community"
 import { tid } from "@/lib/community/testids"
@@ -112,21 +113,23 @@ export function BotErrorCard({
               {time.short}
             </time>
             {!readOnly && (
-              <button
+              <IconButton
                 type="button"
+                variant="ghost"
+                size="icon-xs"
                 data-testid={tid.botErrorCardCopy}
                 data-copied={copied ? "true" : undefined}
+                tooltip={copied ? "Copied" : "Copy fix prompt"}
                 aria-label="Copy fix prompt"
-                title="Copy fix prompt"
                 onClick={() => void handleCopy()}
-                className="pointer-events-auto relative z-20 grid size-6 cursor-pointer place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="pointer-events-auto relative z-20 size-6 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 {copied ? (
                   <Check aria-hidden="true" className="size-3.5 text-primary" />
                 ) : (
                   <Copy aria-hidden="true" className="size-3.5" />
                 )}
-              </button>
+              </IconButton>
             )}
           </div>
         </div>

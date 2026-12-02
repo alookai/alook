@@ -122,7 +122,7 @@ function MarkdownImageAttempt({
         <>
           <span className="pointer-events-none absolute inset-0 hidden rounded-lg bg-foreground/10 group-hover:block" />
           <FileDownloadButton
-            title="Download image"
+            tooltip="Download image"
             url={src}
             filename={src.split(/[?#]/)[0].split("/").pop() || alt || "image"}
             className="absolute right-2 bottom-2 flex size-8 cursor-pointer items-center justify-center rounded-md border border-border bg-background/90 opacity-0 shadow-sm backdrop-blur-sm transition-all duration-200 hover:bg-background group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"

@@ -6,6 +6,7 @@ import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import type { PiiPlugin, QuotaLimit, ReasoningEffort } from "@alook/shared"
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { BarChart3, Bot as BotIcon, ChevronDown, Monitor, MoreVertical, RotateCcw } from "@/components/icons/lucide"
 import { CreateBotSheet } from "@/components/community/bots/create-bot-sheet"
@@ -715,14 +716,14 @@ function TokenUsageOverviewSpecimen() {
     id === "m-mac" ? "Gus's MacBook" : "Studio box"
 
   const botActions = (
-    <Button
+    <IconButton
       variant="ghost"
       size="icon"
-      aria-label="Bot actions"
+      tooltip="Bot actions"
       className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
     >
       <MoreVertical className="size-4" />
-    </Button>
+    </IconButton>
   )
 
   return (

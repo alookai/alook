@@ -5,6 +5,8 @@ import { Drawer as DialogPrimitive } from "@base-ui/react/drawer"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { AppEdgeFade, appBackdropClassName } from "./app-edge-fade"
 import { XIcon } from "@/components/icons/lucide";
 import { SwipeRoot, SwipePortal, SwipeViewport, SwipePopup, SwipeBackdrop, type SwipeRootProps } from "./swipe-container"
@@ -69,6 +71,15 @@ function DialogContent({
   overlayClassName?: string
   disableContentAnimation?: boolean
 }) {
+  const hoverCapable = useHoverCapable()
+  const closeButton = showCloseButton ? (
+    <Button
+      variant="ghost"
+      className="absolute top-0.5 right-0.5 size-11 sm:top-2 sm:right-2 sm:size-7"
+      size="icon-sm"
+    />
+  ) : null
+
   return (
     <DialogPortal>
       <DialogOverlay className={overlayClassName} forceRender />
@@ -94,21 +105,24 @@ function DialogContent({
         onTouchStart={onTouchStart}
       >
         {children}
-        {showCloseButton && (
-          <DialogPrimitive.Close
-            data-slot="dialog-close"
-            render={
-              <Button
-                variant="ghost"
-                className="absolute top-0.5 right-0.5 size-11 sm:top-2 sm:right-2 sm:size-7"
-                size="icon-sm"
-              />
-            }
-          >
-            <XIcon
-            />
-            <span className="sr-only">Close</span>
-          </DialogPrimitive.Close>
+        {closeButton && (
+          hoverCapable ? (
+            <Tooltip>
+              <DialogPrimitive.Close
+                data-slot="dialog-close"
+                render={<TooltipTrigger render={closeButton} />}
+              >
+                <XIcon />
+                <span className="sr-only">Close</span>
+              </DialogPrimitive.Close>
+              <TooltipContent>Close</TooltipContent>
+            </Tooltip>
+          ) : (
+            <DialogPrimitive.Close data-slot="dialog-close" render={closeButton}>
+              <XIcon />
+              <span className="sr-only">Close</span>
+            </DialogPrimitive.Close>
+          )
         )}
       </SwipePopup>
       </SwipeViewport>
