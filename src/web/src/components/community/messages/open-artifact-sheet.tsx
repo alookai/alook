@@ -46,6 +46,7 @@ import {
 } from "@/lib/community/open-artifact"
 import { useOpenArtifactShellBridge } from "@/hooks/community/use-open-artifact-shell-bridge"
 import { usePageSharePopover } from "@/hooks/community/use-page-share-popover"
+import { useFlipMorph } from "@/hooks/use-continuity-motion"
 import {
   OPEN_ARTIFACT_FRAME_ALLOW,
   OPEN_ARTIFACT_SANDBOX,
@@ -280,8 +281,10 @@ function OpenArtifactSheetSurface({
     defaultWidth: DEFAULT_ARTIFACT_SHEET_WIDTH,
     minWidth: MIN_ARTIFACT_SHEET_WIDTH,
   })
+  const sheetRef = useRef<HTMLDivElement>(null)
   const frameRef = useRef<HTMLIFrameElement>(null)
   const [frameLoaded, setFrameLoaded] = useState(false)
+  useFlipMorph(sheetRef, fullscreen, open)
 
   const themeScheme: OpenArtifactThemeScheme = resolvedTheme === "dark" ? "dark" : "light"
   const typeInfo = describePageType(page?.type ?? "page")
@@ -345,6 +348,8 @@ function OpenArtifactSheetSurface({
 
   return (
     <SheetContent
+      ref={sheetRef}
+      originRect={page?.originRect}
       data-alook="artifact-sheet"
       data-testid={tid.openArtifactSheet}
       data-fullscreen={fullscreen ? "true" : "false"}

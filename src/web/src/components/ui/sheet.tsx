@@ -4,6 +4,8 @@ import * as React from "react"
 import { Drawer as SheetPrimitive } from "@base-ui/react/drawer"
 
 import { cn } from "@/lib/utils"
+import { useFlipFromOrigin } from "@/hooks/use-continuity-motion"
+import type { MotionRect } from "@/lib/motion/continuity"
 import { Button } from "@/components/ui/button"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "./scroll-area"
 import { AppEdgeFade, appBackdropClassName } from "./app-edge-fade"
@@ -36,7 +38,7 @@ function SheetOverlay({ className, children, ...props }: SheetPrimitive.Backdrop
       data-slot="sheet-overlay"
       className={cn(
         appBackdropClassName,
-        "fixed inset-0 z-50 transition-[opacity,backdrop-filter] duration-200 ease-out data-ending-style:opacity-0 data-ending-style:backdrop-blur-none data-starting-style:opacity-0 data-starting-style:backdrop-blur-none",
+        "fixed inset-0 z-50 transition-[opacity,backdrop-filter] duration-200 ease-out data-ending-style:opacity-0 data-ending-style:backdrop-blur-none data-starting-style:opacity-0 data-starting-style:backdrop-blur-none motion-reduce:transition-opacity motion-reduce:duration-150",
         className
       )}
       {...props}
@@ -53,13 +55,24 @@ function SheetContent({
   side = "right",
   showCloseButton = true,
   showOverlay = true,
+  originRect,
+  ref,
   render,
   ...props
 }: SheetPrimitive.Popup.Props & {
   side?: "top" | "right" | "bottom" | "left"
   showCloseButton?: boolean
   showOverlay?: boolean
+  originRect?: MotionRect | null
 }) {
+  const internalRef = React.useRef<HTMLDivElement>(null)
+  const setRefs = React.useCallback((node: HTMLDivElement | null) => {
+    internalRef.current = node
+    if (typeof ref === "function") ref(node)
+    else if (ref && "current" in ref) (ref as React.RefObject<HTMLDivElement | null>).current = node
+  }, [ref])
+  useFlipFromOrigin(internalRef, originRect, Boolean(originRect), { fadeIn: true })
+
   const setDirection = React.useContext(SheetDirectionContext)
   React.useLayoutEffect(() => {
     setDirection?.(side === "bottom" ? "down" : side === "top" ? "up" : side)
@@ -69,10 +82,11 @@ function SheetContent({
       {showOverlay && <SheetOverlay forceRender />}
       <SwipeViewport className="app-safe-viewport app-safe-overlay-viewport app-safe-portal-viewport fixed z-50">
       <SwipePopup
+        ref={setRefs}
         data-slot="sheet-content"
         data-side={side}
         className={cn(
-          "fixed z-50 flex flex-col bg-background text-foreground shadow-xl outline-none transition duration-300 ease-in-out data-ending-style:opacity-0 data-starting-style:opacity-0",
+          "fixed z-50 flex flex-col bg-background text-foreground shadow-xl outline-none transition-[transform,opacity] duration-(--motion-duration-expand) ease-continuity data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-opacity motion-reduce:duration-150",
           "data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:w-full data-[side=right]:max-w-md data-[side=right]:border-l data-[side=right]:data-ending-style:translate-x-10 data-[side=right]:data-starting-style:translate-x-10",
           "data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:w-full data-[side=left]:max-w-md data-[side=left]:border-r data-[side=left]:data-ending-style:-translate-x-10 data-[side=left]:data-starting-style:-translate-x-10",
           "data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b data-[side=top]:data-ending-style:-translate-y-10 data-[side=top]:data-starting-style:-translate-y-10",

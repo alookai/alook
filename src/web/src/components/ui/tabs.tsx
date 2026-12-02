@@ -1,5 +1,6 @@
 "use client"
 
+import * as React from "react"
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs"
 import { cva, type VariantProps } from "class-variance-authority"
 
@@ -8,12 +9,40 @@ import { cn } from "@/lib/utils"
 function Tabs({
   className,
   orientation = "horizontal",
+  onValueChange,
   ...props
 }: TabsPrimitive.Root.Props) {
+  const rootRef = React.useRef<HTMLDivElement>(null)
+  const [direction, setDirection] = React.useState<"forward" | "backward" | null>(null)
+  const prevIndexRef = React.useRef<number | null>(null)
+
+  const handleValueChange: TabsPrimitive.Root.Props["onValueChange"] = (nextValue, eventDetails) => {
+    const root = rootRef.current
+    if (root) {
+      const triggers = Array.from(root.querySelectorAll<HTMLElement>('[data-slot="tabs-trigger"]'))
+      const activeIndex = triggers.findIndex((el) => el.hasAttribute("data-active") || el.getAttribute("aria-selected") === "true")
+      const clickedTarget = eventDetails?.event?.target instanceof Element
+        ? eventDetails.event.target.closest<HTMLElement>('[data-slot="tabs-trigger"]')
+        : null
+      const nextIndex = clickedTarget ? triggers.indexOf(clickedTarget) : -1
+      const fromIndex = activeIndex >= 0 ? activeIndex : prevIndexRef.current
+      if (fromIndex !== null && nextIndex >= 0 && nextIndex !== fromIndex) {
+        setDirection(nextIndex > fromIndex ? "forward" : "backward")
+        prevIndexRef.current = nextIndex
+      } else if (nextIndex >= 0) {
+        prevIndexRef.current = nextIndex
+      }
+    }
+    onValueChange?.(nextValue, eventDetails)
+  }
+
   return (
     <TabsPrimitive.Root
+      ref={rootRef}
       data-slot="tabs"
       data-orientation={orientation}
+      data-tab-direction={direction ?? undefined}
+      onValueChange={handleValueChange}
       className={cn(
         "group/tabs flex min-w-0 gap-2 data-horizontal:flex-col",
         className

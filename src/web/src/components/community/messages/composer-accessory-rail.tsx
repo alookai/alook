@@ -158,7 +158,7 @@ export function MessageSelectionFooter({
   return (
     <div
       data-selection="active"
-      className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-(--app-bg) px-2 sm:px-4"
+      className="alook-selection-bar pointer-events-auto absolute inset-0 flex items-center justify-center bg-(--app-bg) px-2 sm:px-4"
     >
       <SelectionToolbar selectedCount={selectedCount} onCancel={onCancel} onShare={onShare} />
     </div>

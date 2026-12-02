@@ -41,14 +41,17 @@ export function MessageEmbedList({
                   testId={tid.messageImage(message.id, i)}
                   attachment={a}
                   contextMenuDisabled={selectMode}
-                  onOpen={onPreviewImage && (() => onPreviewImage(withImageGallery({
-                    key: `${message.id}:${i}`,
-                    originalUrl: a.url,
-                    thumbnailUrl: a.thumbnailUrl,
-                    name: a.name,
-                    width: a.width,
-                    height: a.height,
-                  }, [message])))}
+                  onOpen={onPreviewImage && ((originRect) => onPreviewImage({
+                    ...withImageGallery({
+                      key: `${message.id}:${i}`,
+                      originalUrl: a.url,
+                      thumbnailUrl: a.thumbnailUrl,
+                      name: a.name,
+                      width: a.width,
+                      height: a.height,
+                    }, [message]),
+                    ...(originRect ? { originRect } : {}),
+                  }))}
                   onReady={onImageLoad}
                 />
               )

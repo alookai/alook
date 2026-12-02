@@ -2,6 +2,7 @@ import { z } from "zod"
 import { apiFetch } from "@/lib/api/client"
 import { ApiError, CommunityResourceError } from "@/lib/errors"
 import { normalizeAllowedOrigin, type OpenArtifactSavedState } from "./open-artifact-policy"
+import type { MotionRect } from "@/lib/motion/continuity"
 
 const PRODUCTION_PAGE_HOST_ORIGIN = "https://page.alook.ai"
 
@@ -34,6 +35,7 @@ export type AlookPageEmbed = z.infer<typeof AlookPageEmbedSchema>
 
 export type AlookPageOpenTarget = AlookPageEmbed & {
   sourceMessageId?: string
+  originRect?: MotionRect | null
 }
 
 const PageViewerTokenResponseSchema = z.object({

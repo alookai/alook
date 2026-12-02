@@ -1,4 +1,13 @@
-.base { height: 48px; }
+.base {
+  height: 48px;
+  transition: border-radius 200ms var(--motion-ease-continuity);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .base {
+    transition: none;
+  }
+}
 
 .target {
   position: relative;

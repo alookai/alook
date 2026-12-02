@@ -315,7 +315,7 @@ function useMessageRowView({
                 aria-hidden
                 data-message-selection-checkbox
                 className={[
-                  "absolute right-0 top-0 z-20 grid size-4 place-items-center rounded-[5px] border transition-colors",
+                  "alook-selection-bar absolute right-0 top-0 z-20 grid size-4 place-items-center rounded-[5px] border transition-colors",
                   selected ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50 bg-card",
                 ].join(" ")}
               >
@@ -339,7 +339,7 @@ function useMessageRowView({
                     aria-hidden
                     data-message-selection-checkbox
                     className={[
-                      "absolute right-0 top-1/2 z-20 grid size-4 -translate-y-1/2 place-items-center rounded-[5px] border transition-colors",
+                      "alook-selection-bar absolute right-0 top-1/2 z-20 grid size-4 -translate-y-1/2 place-items-center rounded-[5px] border transition-colors",
                       selected ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50 bg-card",
                     ].join(" ")}
                   >

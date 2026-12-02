@@ -17,8 +17,8 @@
 @media (max-width: 639px) {
   .popup {
     animation: none !important;
-    transition-duration: 220ms;
-    transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+    transition-duration: 320ms;
+    transition-timing-function: var(--motion-ease-continuity, cubic-bezier(0.32, 0.72, 0, 1));
     transform: translate3d(var(--drawer-swipe-movement-x, 0px), var(--drawer-swipe-movement-y, 0px), 0);
   }
 
@@ -58,11 +58,11 @@
   }
 
   .popup[data-slot="mobile-page"] {
-    transition-duration: 280ms;
+    transition-duration: 360ms;
   }
 
   .popup[data-slot="mobile-page"][data-ending-style] {
-    transition-duration: calc(var(--drawer-swipe-strength, 1) * 240ms);
+    transition-duration: calc(var(--drawer-swipe-strength, 1) * 300ms);
   }
 
   .popup[data-slot="mobile-page"][data-swiping] {
@@ -80,7 +80,7 @@
 
   .backdrop {
     opacity: calc(1 - var(--drawer-swipe-progress, 0));
-    transition: opacity 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    transition: opacity 260ms var(--motion-ease-continuity, cubic-bezier(0.32, 0.72, 0, 1));
   }
 
   .backdrop[data-starting-style],
@@ -96,8 +96,16 @@
 @media (prefers-reduced-motion: reduce) {
   .popup,
   .backdrop {
-    transition-property: none !important;
-    transition-duration: 0ms !important;
+    transition-property: opacity !important;
+    transition-duration: var(--motion-duration-reduced, 150ms) !important;
+    transition-timing-function: ease-out !important;
+    transform: none !important;
     animation: none !important;
+  }
+
+  .popup[data-starting-style],
+  .popup[data-ending-style] {
+    opacity: 0;
+    transform: none !important;
   }
 }

@@ -11,6 +11,7 @@ import {
   type AlookPageOpenTarget,
 } from "@/lib/community/open-artifact"
 import { tid } from "@/lib/community/testids"
+import { captureRect } from "@/lib/motion/continuity"
 import { useUiHandlers } from "@/stores/community"
 import styles from "./open-artifact-card.module.css"
 
@@ -256,7 +257,19 @@ export function OpenArtifactCard({
       data-testid={tid.openArtifactCard(page.id)}
       data-page-type={page.type}
       data-has-cover={isError ? "false" : "true"}
-      onClick={() => onOpen?.(sourceMessageId ? { ...page, sourceMessageId } : page)}
+      onClick={(event) => {
+        if (!onOpen) return
+        const originRect = captureRect(event.currentTarget)
+        if (sourceMessageId || originRect) {
+          onOpen({
+            ...page,
+            ...(sourceMessageId ? { sourceMessageId } : {}),
+            ...(originRect ? { originRect } : {}),
+          })
+        } else {
+          onOpen(page)
+        }
+      }}
       aria-label={`Open ${typeInfo.label}: ${page.title}`}
       className={`${styles.card} focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none`}
     >

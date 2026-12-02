@@ -4,6 +4,8 @@ import * as React from "react"
 import { Drawer as DialogPrimitive } from "@base-ui/react/drawer"
 
 import { cn } from "@/lib/utils"
+import { useFlipFromOrigin } from "@/hooks/use-continuity-motion"
+import type { MotionRect } from "@/lib/motion/continuity"
 import { Button } from "@/components/ui/button"
 import { AppEdgeFade, appBackdropClassName } from "./app-edge-fade"
 import { XIcon } from "@/components/icons/lucide";
@@ -35,7 +37,7 @@ function DialogOverlay({
       data-slot="dialog-overlay"
       className={cn(
         appBackdropClassName,
-        "fixed inset-0 z-50 duration-150 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        "fixed inset-0 z-50 duration-200 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 motion-reduce:animate-none motion-reduce:transition-opacity motion-reduce:duration-150",
         className
       )}
       {...props}
@@ -51,6 +53,8 @@ function DialogContent({
   overlayClassName,
   children,
   showCloseButton = true,
+  originRect,
+  ref,
   onClick,
   onContextMenu,
   onPointerCancel,
@@ -66,15 +70,26 @@ function DialogContent({
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean
   overlayClassName?: string
+  originRect?: MotionRect | null
 }) {
+  const internalRef = React.useRef<HTMLDivElement>(null)
+  const setRefs = React.useCallback((node: HTMLDivElement | null) => {
+    internalRef.current = node
+    if (typeof ref === "function") ref(node)
+    else if (ref && "current" in ref) (ref as React.RefObject<HTMLDivElement | null>).current = node
+  }, [ref])
+  useFlipFromOrigin(internalRef, originRect, Boolean(originRect), { fadeIn: true })
+
   return (
     <DialogPortal>
       <DialogOverlay className={overlayClassName} forceRender />
       <SwipeViewport className="app-safe-viewport app-safe-overlay-viewport app-safe-portal-viewport fixed z-50">
       <SwipePopup
+        ref={setRefs}
         data-slot="dialog-content"
         className={cn(
-          "app-safe-popup scrollbar-none fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-150 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "app-safe-popup scrollbar-none fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-(--motion-duration-panel) ease-continuity outline-none sm:max-w-sm motion-reduce:animate-none motion-reduce:transition-opacity motion-reduce:duration-150",
+          !originRect && "data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className
         )}
         {...props}

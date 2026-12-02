@@ -8,6 +8,7 @@ import { memo, useCallback } from "react"
 import { ChevronDown, Plus, Settings, MessagesSquare, MessageSquareLock, Trash2 } from "@/components/icons/lucide";
 import { ChannelDndBinding, useChannelDndRow } from "./channel-dnd"
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, isKeyboardContextMenu } from "@/components/ui/context-menu"
+import { CollapsibleReveal } from "@/components/ui/collapsible-reveal"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { tid } from "@/lib/community/testids"
 import { DropLine } from "../drop-line"
@@ -54,6 +55,7 @@ export const SortableCategory = memo(function SortableCategory({
 }) {
   const [confirmingDelete, setConfirmingDelete] = useAtom(useCreateAtom(false))
   const [menuActivated, setMenuActivated] = useAtom(useCreateAtom(false))
+  const [animateEnter, setAnimateEnter] = useAtom(useCreateAtom(false))
   const {
     elementRef,
     headerRef,
@@ -94,8 +96,8 @@ export const SortableCategory = memo(function SortableCategory({
       activateMenu?.()
       if (event.key === "Enter" || event.key === " " || isKeyboardContextMenu(event.nativeEvent)) resumeClick(event)
     },
-    onClick: () => { if (hasChannels && !suppressClick()) onToggle(catDndId) },
-    onKeyDown: (event: React.KeyboardEvent) => { if (event.target === event.currentTarget && hasChannels && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); if (!suppressClick()) onToggle(catDndId) } },
+    onClick: () => { if (hasChannels && !suppressClick()) { setAnimateEnter(true); onToggle(catDndId) } },
+    onKeyDown: (event: React.KeyboardEvent) => { if (event.target === event.currentTarget && hasChannels && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); if (!suppressClick()) { setAnimateEnter(true); onToggle(catDndId) } } },
     className: `group flex w-full touch-manipulation items-center gap-1 rounded px-1 py-1 text-xs font-semibold text-muted-foreground/80 select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${placement === "append" ? "bg-primary/5 ring-1 ring-primary" : ""} ${canReorder ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`,
   }
   const headerInner = (
@@ -126,7 +128,7 @@ export const SortableCategory = memo(function SortableCategory({
         <Plus className="size-3" />
       </Button>
       )}
-      {hasChannels && <ChevronDown className={`pointer-events-none size-3 shrink-0 transition-transform ${open ? "" : "-rotate-90"}`} />}
+      {hasChannels && <ChevronDown className={`pointer-events-none size-3 shrink-0 transition-transform duration-200 ease-continuity motion-reduce:transition-none ${open ? "" : "-rotate-90"}`} />}
     </>
   )
   const canDelete = Boolean(onRequestDelete || onDelete)
@@ -167,9 +169,14 @@ export const SortableCategory = memo(function SortableCategory({
         />
       )}
       {open && children != null && (
-        <div className={`rounded-md transition-colors ${isOver ? "bg-accent/40" : ""}`}>
+        <CollapsibleReveal
+          open
+          animateOnEnter={animateEnter}
+          instant={isDragging}
+          innerClassName={`rounded-md transition-colors ${isOver ? "bg-accent/40" : ""}`}
+        >
           {children}
-        </div>
+        </CollapsibleReveal>
       )}
       {onDelete && !onRequestDelete && confirmingDelete && (
         <ConfirmDialog

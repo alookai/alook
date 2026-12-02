@@ -120,7 +120,11 @@ export function UserBarExtensionSlot({
         presentation === "popup"
           ? "rounded-xl border"
           : !unframedMobileProfile && "rounded-t-xl border-x border-t [clip-path:inset(-2rem_-2rem_0)]",
-        animate && "motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-150",
+        animate && (
+          presentation === "popup"
+            ? "motion-safe:animate-in motion-safe:fade-in motion-safe:duration-150"
+            : "motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-150"
+        ),
         active === "inbox" && "flex flex-col",
       )}
       style={{

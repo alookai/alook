@@ -10,7 +10,7 @@
     "server-output": 11,
     "composition": 383,
     "environment": 14,
-    "direct": 173,
+    "direct": 174,
     "nonvisual": 33
   },
   "entries": [
@@ -9121,6 +9121,21 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/ui/collapsible-reveal.tsx",
+      "application": "Web",
+      "candidates": [
+        "CollapsibleReveal"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-foundations-step-motion--collapsible-section",
+          "region": "Toggle open/closed state to animate collapsible reveal height and opacity"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/ui/confirm-dialog.tsx",
       "application": "Web",
       "candidates": [
@@ -10746,6 +10761,12 @@
       "id": "web-foundations-step-motion--forward-and-back",
       "title": "Web/Foundations/Step motion",
       "name": "Forward And Back",
+      "source": "src/storybook/stories/foundations/motion.stories.tsx"
+    },
+    {
+      "id": "web-foundations-step-motion--collapsible-section",
+      "title": "Web/Foundations/Step motion",
+      "name": "Collapsible Section",
       "source": "src/storybook/stories/foundations/motion.stories.tsx"
     },
     {

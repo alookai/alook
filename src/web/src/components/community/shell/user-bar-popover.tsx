@@ -3,6 +3,7 @@
 import type { ReactNode, RefObject } from "react"
 import { Popover, PopoverPortal, PopoverPositioner, PopoverPopup } from "@/components/ui/popover"
 import { tid } from "@/lib/community/testids"
+import { useFlipMorph } from "@/hooks/use-continuity-motion"
 import { useProfileSecondaryPosition } from "@/components/community/social/profile-secondary-position"
 import { USER_BAR_INTERACTIVE_SELECTOR } from "./user-bar-extension-state"
 
@@ -21,6 +22,8 @@ export function UserBarPopover({ anchor, children, companion, inbox, onDismiss, 
     position,
     ready,
   } = useProfileSecondaryPosition(Boolean(companion), "user-bar-profile", 0, 0)
+  const panelMorphKey = inbox ? "inbox" : companion ? "profile" : "other"
+  useFlipMorph(cardRef, panelMorphKey, true, { phoneMs: 360, desktopMs: 240 })
 
   return (
     <Popover open onOpenChange={(open, details) => {
@@ -63,12 +66,11 @@ export function UserBarPopover({ anchor, children, companion, inbox, onDismiss, 
                 data-placement={position?.placement}
                 data-measurement-ready={ready ? "true" : "false"}
                 aria-hidden={!ready}
-                className="absolute w-full"
+                className="alook-companion-dock absolute w-full"
                 style={{
                   left: position?.left ?? 0,
                   top: position?.top ?? 0,
                   height: position?.height,
-                  visibility: ready ? "visible" : "hidden",
                   pointerEvents: ready ? undefined : "none",
                 }}
               >

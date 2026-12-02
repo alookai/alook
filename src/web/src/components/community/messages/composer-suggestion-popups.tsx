@@ -136,7 +136,7 @@ export function CommunityMentionList({
   return createPortal(
     <div
       data-testid={tid.mentionPopup}
-      className="fixed z-100 w-64 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-(--e2)"
+      className="alook-suggestion-popup fixed z-100 w-64 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-(--e2)"
       style={anchoredPopoverStyle(
         geometry.rect,
         geometry.viewport,
@@ -270,7 +270,7 @@ export function ChannelRefList({
   return createPortal(
     <div
       data-testid={tid.channelRefPopup}
-      className="fixed z-100 w-64 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-(--e2)"
+      className="alook-suggestion-popup fixed z-100 w-64 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-(--e2)"
       style={anchoredPopoverStyle(
         geometry.rect,
         geometry.viewport,

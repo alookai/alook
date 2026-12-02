@@ -246,14 +246,23 @@ function PreviewGallery({ image, onClose }: { image: ImagePreview; onClose: () =
   const images = image.images?.length ? image.images : [image]
   const initial = Math.max(0, images.findIndex(item => image.key ? item.key === image.key : item.originalUrl === image.originalUrl))
   const [index, setIndex] = useState(initial)
+  const [slideDirection, setSlideDirection] = useState<"next" | "prev" | null>(null)
   const [focusOnMount, setFocusOnMount] = useState(false)
   const selected = images[index] ?? image
   const navigate = (step: number, keyboard = false) => {
     setFocusOnMount(keyboard)
-    setIndex(current => Math.max(0, Math.min(images.length - 1, current + step)))
+    setIndex((current) => {
+      const next = Math.max(0, Math.min(images.length - 1, current + step))
+      if (next !== current) setSlideDirection(next > current ? "next" : "prev")
+      return next
+    })
   }
   return <>
-    <div className="min-h-0 flex-1">
+    <div
+      key={`stage-${index}`}
+      data-slide-direction={slideDirection ?? undefined}
+      className="alook-gallery-stage min-h-0 flex-1"
+    >
       <PreviewFrame key={`${index}\u0000${selected.originalUrl}`} image={selected} onClose={onClose}
         onNavigate={images.length > 1 ? navigate : undefined} focusOnMount={focusOnMount} />
     </div>
@@ -276,6 +285,7 @@ export function ImageLightbox({ image, onClose }: { image: ImagePreview | null; 
       onOpenChangeComplete={(open) => { if (!open) setRetained(null) }}>
       <DialogContent
         ref={popupRef}
+        originRect={displayed.originRect}
         initialFocus={displayed.images && displayed.images.length > 1 ? () => popupRef.current?.querySelector<HTMLElement>(`[data-testid="${tid.imageLightbox}"]`) ?? false : undefined}
         aria-label={displayed.images && displayed.images.length > 1 ? "Image preview" : displayed.name}
         className="top-4 right-4 left-4 flex flex-col gap-2 h-[calc(100%-2rem)] w-auto max-w-none translate-x-0 translate-y-0 overflow-visible border-none bg-transparent p-0 shadow-none ring-0 sm:max-w-none"

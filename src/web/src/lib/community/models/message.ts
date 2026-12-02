@@ -27,7 +27,17 @@ export type ImagePreviewItem = {
   height?: number
 }
 
-export type ImagePreview = ImagePreviewItem & { images?: readonly ImagePreviewItem[] }
+type ImagePreviewOriginRect = {
+  readonly top: number
+  readonly left: number
+  readonly width: number
+  readonly height: number
+}
+
+export type ImagePreview = ImagePreviewItem & {
+  images?: readonly ImagePreviewItem[]
+  originRect?: ImagePreviewOriginRect | null
+}
 
 const optionalString = z.string().optional().catch(undefined)
 const optionalNumber = z.number().optional().catch(undefined)

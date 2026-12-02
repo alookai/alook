@@ -1,6 +1,7 @@
 import { Network, Activity, ChevronDown, Link2, Monitor, MoreVertical, RotateCcw } from "@/components/icons/lucide";
 import { isPresenceOnline } from "@alook/shared"
 import { Button } from "@/components/ui/button"
+import { CollapsibleReveal } from "@/components/ui/collapsible-reveal"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -74,7 +75,7 @@ export function renderBotMachineGroup(
           <MachineQuotaSummary machineId={machineId} entries={machine?.quota} />
         </div>
       </div>
-      <div className="flex flex-col gap-3" hidden={collapsed}>
+      <CollapsibleReveal open={!collapsed} hidden={collapsed} innerClassName="flex flex-col gap-3">
         {bots.map((bot) => {
           const online = bot.isActive
             && controller.profilesByUserId.get(bot.id)?.presence === "online"
@@ -182,7 +183,7 @@ export function renderBotMachineGroup(
             />
           )
         })}
-      </div>
+      </CollapsibleReveal>
     </div>
   )
 }

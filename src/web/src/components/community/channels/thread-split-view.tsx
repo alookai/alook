@@ -9,6 +9,7 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
 import { tid } from "@/lib/community/testids"
+import { useFlipMorph, useSlideFadeOnEnter } from "@/hooks/use-continuity-motion"
 import { cn } from "@/lib/utils"
 import { ConversationResolutionPendingFrame } from "./conversation-resolution-pending-frame"
 import styles from "./thread-split-view.module.css"
@@ -68,6 +69,9 @@ export function ThreadSplitView({
   }, [onLayoutChanged, restorePersistedLayout])
   const isThread = conversationSubtype === "thread"
   const resumeParentRead = parentReadPaused ? onResumeParentRead : undefined
+  const threadSectionRef = useRef<HTMLElement>(null)
+  useSlideFadeOnEnter(threadSectionRef, isThread && split && !resolvingParent && !layoutPending, { x: 32 }, { phoneMs: 360, desktopMs: 260 })
+  useFlipMorph(threadSectionRef, split, isThread && !resolvingParent && !layoutPending, { phoneMs: 380, desktopMs: 280 })
 
   return (
     <main
@@ -145,6 +149,7 @@ export function ThreadSplitView({
           className="flex min-h-0 min-w-0 flex-col bg-background"
         >
           <section
+            ref={threadSectionRef}
             data-alook={isThread ? "thread-panel" : undefined}
             data-testid={isThread ? tid.threadSplitPanel : undefined}
             aria-label={isThread ? split ? "Thread panel" : "Thread" : "Conversation"}

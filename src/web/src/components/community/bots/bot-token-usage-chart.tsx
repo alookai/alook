@@ -21,6 +21,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import type { BotSummary, BotUsageDay } from "@/hooks/community/use-bots"
 import { tid } from "@/lib/community/testids"
+import { captureRect, type MotionRect } from "@/lib/motion/continuity"
 import { cn } from "@/lib/utils"
 import type { BotMachineGroup } from "./bot-list-types"
 import {
@@ -205,7 +206,7 @@ function TokenMixShareBar({
           <div
             key={segment.key}
             className={cn(
-              "h-full min-w-1 transition-all duration-200 ease-out motion-reduce:transition-none first:rounded-l-full last:rounded-r-full",
+              "h-full min-w-1 transition-all duration-300 ease-continuity motion-reduce:transition-none first:rounded-l-full last:rounded-r-full",
               segment.barClass,
             )}
             style={{ flex: `${segment.value} 1 0` }}
@@ -827,14 +828,14 @@ function InteractiveUsageChart({
                       isActiveMode ? (
                         <span
                           className={cn(
-                            "animate-token-bar-rise w-full rounded-t-xs transition-all duration-200 ease-out motion-reduce:transition-none",
+                            "animate-token-bar-rise w-full rounded-t-xs transition-all duration-300 ease-continuity motion-reduce:transition-none",
                             isSelected ? "bg-primary" : "bg-primary/80 group-hover:bg-primary",
                           )}
                           style={{ height: `${hPct}%`, animationDelay: `${Math.min(index * 4, 80)}ms` }}
                         />
                       ) : (
                         <span
-                          className="animate-token-bar-rise flex w-full flex-col justify-end overflow-hidden rounded-t-xs transition-all duration-200 ease-out motion-reduce:transition-none"
+                          className="animate-token-bar-rise flex w-full flex-col justify-end overflow-hidden rounded-t-xs transition-all duration-300 ease-continuity motion-reduce:transition-none"
                           style={{ height: `${hPct}%`, animationDelay: `${Math.min(index * 4, 80)}ms` }}
                         >
                           {cachePct > 0 && (
@@ -922,11 +923,13 @@ function BotUsageDetailDialog({
   bot,
   machineLabel,
   windowDays,
+  originRect,
   onClose,
 }: {
   bot: BotSummary | null
   machineLabel: string | null
   windowDays: UsageWindowDays
+  originRect?: MotionRect | null
   onClose: () => void
 }) {
   const rollup = useMemo(() => rollupBotUsage(bot?.usage, windowDays), [bot?.usage, windowDays])
@@ -955,7 +958,7 @@ function BotUsageDetailDialog({
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent data-testid={tid.botUsageDialog(bot.id)} className="flex min-w-0 flex-col gap-4 overflow-hidden">
+      <DialogContent originRect={originRect} data-testid={tid.botUsageDialog(bot.id)} className="flex min-w-0 flex-col gap-4 overflow-hidden">
         <DialogHeader className="min-w-0 shrink-0">
           <DialogTitle className="pr-6 text-balance">
             {bot.name} · {isActiveMode ? "Active time" : "Token usage"}
@@ -1035,12 +1038,14 @@ function BotUsageDetailDialog({
 function AgentUsageDetailDialog({
   agent,
   windowDays,
+  originRect,
   onSelectModel,
   onClose,
 }: {
   agent: AgentUsageRankItem | null
   windowDays: UsageWindowDays
-  onSelectModel: (modelKey: string) => void
+  originRect?: MotionRect | null
+  onSelectModel: (modelKey: string, originRect?: MotionRect | null) => void
   onClose: () => void
 }) {
   const defaultMode: UsageMetricMode = agent && !agent.hasKnownData && agent.hasActiveTimeData ? "active_time" : "tokens"
@@ -1059,7 +1064,7 @@ function AgentUsageDetailDialog({
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent data-testid={tid.botUsageAgentDetail(agent.backendId)} className="flex min-w-0 flex-col gap-4 overflow-hidden">
+      <DialogContent originRect={originRect} data-testid={tid.botUsageAgentDetail(agent.backendId)} className="flex min-w-0 flex-col gap-4 overflow-hidden">
         <DialogHeader className="min-w-0 shrink-0">
           <DialogTitle className="flex items-center gap-2 pr-6 text-balance">
             <span className="grid size-6 shrink-0 place-items-center rounded-md bg-secondary text-foreground">
@@ -1110,7 +1115,7 @@ function AgentUsageDetailDialog({
                   <button
                     key={item.key}
                     type="button"
-                    onClick={() => onSelectModel(item.key)}
+                    onClick={(event) => onSelectModel(item.key, captureRect(event.currentTarget))}
                     className="group flex min-h-11 w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-2 text-left transition-colors motion-reduce:transition-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-10"
                   >
                     <span className="flex min-w-0 flex-1 items-center gap-2">
@@ -1149,12 +1154,14 @@ function AgentUsageDetailDialog({
 function ModelUsageDetailDialog({
   modelItem,
   windowDays,
+  originRect,
   onSelectBot,
   onClose,
 }: {
   modelItem: ModelUsageRankItem | null
   windowDays: UsageWindowDays
-  onSelectBot: (botId: string) => void
+  originRect?: MotionRect | null
+  onSelectBot: (botId: string, originRect?: MotionRect | null) => void
   onClose: () => void
 }) {
   const defaultMode: UsageMetricMode = modelItem && !modelItem.hasKnownData && modelItem.hasActiveTimeData ? "active_time" : "tokens"
@@ -1173,7 +1180,7 @@ function ModelUsageDetailDialog({
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent data-testid={tid.botUsageModelDetail(modelItem.key)} className="flex min-w-0 flex-col gap-4 overflow-hidden">
+      <DialogContent originRect={originRect} data-testid={tid.botUsageModelDetail(modelItem.key)} className="flex min-w-0 flex-col gap-4 overflow-hidden">
         <DialogHeader className="min-w-0 shrink-0">
           <DialogTitle className="flex items-center gap-2 pr-6 text-balance">
             <span className="grid size-6 shrink-0 place-items-center rounded-md bg-secondary text-foreground">
@@ -1231,7 +1238,7 @@ function ModelUsageDetailDialog({
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => onSelectBot(item.id)}
+                    onClick={(event) => onSelectBot(item.id, captureRect(event.currentTarget))}
                     className="group flex min-h-11 w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-2 text-left transition-colors motion-reduce:transition-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-10"
                   >
                     <span className="flex min-w-0 flex-1 items-center gap-2">
@@ -1269,13 +1276,15 @@ function MachineUsageDetailDialog({
   group,
   machineLabel,
   windowDays,
+  originRect,
   onSelectBot,
   onClose,
 }: {
   group: BotMachineGroup | null
   machineLabel: string
   windowDays: UsageWindowDays
-  onSelectBot: (botId: string) => void
+  originRect?: MotionRect | null
+  onSelectBot: (botId: string, originRect?: MotionRect | null) => void
   onClose: () => void
 }) {
   const rollup = useMemo(
@@ -1297,7 +1306,7 @@ function MachineUsageDetailDialog({
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent data-testid={tid.machineTokenUsageDetail(group.machineId)} className="flex min-w-0 flex-col gap-4 overflow-hidden">
+      <DialogContent originRect={originRect} data-testid={tid.machineTokenUsageDetail(group.machineId)} className="flex min-w-0 flex-col gap-4 overflow-hidden">
         <DialogHeader className="min-w-0 shrink-0">
           <DialogTitle className="pr-6 text-balance">
             {machineLabel} · {isActiveMode ? "Active time" : "Token usage"}
@@ -1346,7 +1355,7 @@ function MachineUsageDetailDialog({
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => onSelectBot(item.id)}
+                    onClick={(event) => onSelectBot(item.id, captureRect(event.currentTarget))}
                     className="group flex min-h-11 w-full min-w-0 items-center justify-between gap-2 rounded-md px-2 py-2 text-left transition-colors motion-reduce:transition-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-10"
                   >
                     <span className="flex min-w-0 flex-1 items-center gap-2">
@@ -1494,6 +1503,7 @@ export function BotTokenUsagePanel({
   const [selectedMachineId, setSelectedMachineId] = useAtom(useCreateAtom<string | null>(null))
   const [selectedAgentId, setSelectedAgentId] = useAtom(useCreateAtom<string | null>(null))
   const [selectedModelKey, setSelectedModelKey] = useAtom(useCreateAtom<string | null>(null))
+  const [detailOriginRect, setDetailOriginRect] = useAtom(useCreateAtom<MotionRect | null>(null))
 
   const effectiveSelectedDayKey =
     selectedDayKey && rollup.days.some((day) => day.day === selectedDayKey)
@@ -1694,7 +1704,10 @@ export function BotTokenUsagePanel({
                     key={item.id}
                     type="button"
                     data-testid={tid.botUsageTrigger(item.id)}
-                    onClick={() => setSelectedBotId(item.id)}
+                    onClick={(event) => {
+                      setDetailOriginRect(captureRect(event.currentTarget))
+                      setSelectedBotId(item.id)
+                    }}
                     className="group grid min-h-12 grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-4 rounded-md px-2 py-2 text-left transition-colors motion-reduce:transition-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_6.5rem]"
                   >
                     <RankBadge rank={rank} />
@@ -1735,7 +1748,10 @@ export function BotTokenUsagePanel({
                     key={item.machineId}
                     type="button"
                     data-testid={tid.machineTokenUsage(item.machineId)}
-                    onClick={() => setSelectedMachineId(item.machineId)}
+                    onClick={(event) => {
+                      setDetailOriginRect(captureRect(event.currentTarget))
+                      setSelectedMachineId(item.machineId)
+                    }}
                     className="group grid min-h-12 grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-4 rounded-md px-2 py-2 text-left transition-colors motion-reduce:transition-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_6.5rem]"
                   >
                     <RankBadge rank={rank} />
@@ -1788,7 +1804,10 @@ export function BotTokenUsagePanel({
                     key={item.backendId}
                     type="button"
                     data-testid={tid.botUsageAgent(item.backendId)}
-                    onClick={() => setSelectedAgentId(item.backendId)}
+                    onClick={(event) => {
+                      setDetailOriginRect(captureRect(event.currentTarget))
+                      setSelectedAgentId(item.backendId)
+                    }}
                     className="group grid min-h-12 grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-4 rounded-md px-2 py-2 text-left transition-colors motion-reduce:transition-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_6.5rem]"
                   >
                     <RankBadge rank={rank} />
@@ -1825,7 +1844,10 @@ export function BotTokenUsagePanel({
                     key={item.key}
                     type="button"
                     data-testid={tid.botUsageModel(item.key)}
-                    onClick={() => setSelectedModelKey(item.key)}
+                    onClick={(event) => {
+                      setDetailOriginRect(captureRect(event.currentTarget))
+                      setSelectedModelKey(item.key)
+                    }}
                     className="group grid min-h-12 grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-4 rounded-md px-2 py-2 text-left transition-colors motion-reduce:transition-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:grid-cols-[2.5rem_minmax(0,1fr)_auto_6.5rem]"
                   >
                     <RankBadge rank={rank} />
@@ -1903,38 +1925,57 @@ export function BotTokenUsagePanel({
         bot={selectedBot}
         machineLabel={selectedBot ? machineLabelByBotId.get(selectedBot.id) ?? null : null}
         windowDays={windowDays}
-        onClose={() => setSelectedBotId(null)}
+        originRect={detailOriginRect}
+        onClose={() => {
+          setSelectedBotId(null)
+          setDetailOriginRect(null)
+        }}
       />
 
       <MachineUsageDetailDialog
         group={selectedGroup}
         machineLabel={selectedGroup ? machineName(selectedGroup.machineId) : ""}
         windowDays={windowDays}
-        onSelectBot={(botId) => {
+        originRect={detailOriginRect}
+        onSelectBot={(botId, rect) => {
+          if (rect) setDetailOriginRect(rect)
           setSelectedMachineId(null)
           setSelectedBotId(botId)
         }}
-        onClose={() => setSelectedMachineId(null)}
+        onClose={() => {
+          setSelectedMachineId(null)
+          setDetailOriginRect(null)
+        }}
       />
 
       <AgentUsageDetailDialog
         agent={selectedAgent}
         windowDays={windowDays}
-        onSelectModel={(modelKey) => {
+        originRect={detailOriginRect}
+        onSelectModel={(modelKey, rect) => {
+          if (rect) setDetailOriginRect(rect)
           setSelectedAgentId(null)
           setSelectedModelKey(modelKey)
         }}
-        onClose={() => setSelectedAgentId(null)}
+        onClose={() => {
+          setSelectedAgentId(null)
+          setDetailOriginRect(null)
+        }}
       />
 
       <ModelUsageDetailDialog
         modelItem={selectedModel}
         windowDays={windowDays}
-        onSelectBot={(botId) => {
+        originRect={detailOriginRect}
+        onSelectBot={(botId, rect) => {
+          if (rect) setDetailOriginRect(rect)
           setSelectedModelKey(null)
           setSelectedBotId(botId)
         }}
-        onClose={() => setSelectedModelKey(null)}
+        onClose={() => {
+          setSelectedModelKey(null)
+          setDetailOriginRect(null)
+        }}
       />
     </div>
   )

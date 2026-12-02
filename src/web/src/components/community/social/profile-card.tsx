@@ -448,7 +448,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
             data-placement={previewPosition?.placement}
             data-measurement-ready={previewReady ? "true" : "false"}
             aria-hidden={!previewReady}
-            className="absolute w-full"
+            className="alook-companion-dock absolute w-full"
             style={{
               left: previewPosition?.left ?? 0,
               top: previewPosition?.top ?? 0,

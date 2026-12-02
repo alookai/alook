@@ -89,6 +89,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/ui/collapsible-reveal.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-foundations-step-motion--collapsible-section",
+        "region": "Toggle open/closed state to animate collapsible reveal height and opacity"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/components/ui/confirm-dialog.tsx": {
     "kind": "direct",
     "examples": [
