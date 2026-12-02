@@ -4,6 +4,7 @@ import { memo, useRef } from "react"
 import { SmilePlus, MessagesSquare, UserPlus, Reply, MoreHorizontal, X, Share, Check, ChevronRight, Copy } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { IconButton } from "@/components/ui/icon-button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { MessageCell } from "./renderers/message-cell"
 import { MessageReplyPreview } from "./message-reply-preview"
@@ -63,6 +64,106 @@ export {
   shouldActivateMessageOverlays,
   shouldAdoptDesktopMenuInput,
   shouldSuppressTouchMenuOpen,
+}
+
+function MessageHoverToolbar({
+  messageId,
+  seq,
+  grouped,
+  hasReplyTo,
+  insetToolbar,
+  toolbarOpen,
+  setToolbarOpen,
+  hoverCapable,
+  onReact,
+  onReply,
+  showQuickCopy,
+  onCopy,
+  canShare,
+  onEnterSelect,
+  onShareSingle,
+  menuHandlers,
+}: {
+  messageId: string
+  seq?: number | null
+  grouped?: boolean
+  hasReplyTo: boolean
+  insetToolbar: boolean
+  toolbarOpen: boolean
+  setToolbarOpen: (open: boolean) => void
+  hoverCapable: boolean
+  onReact?: (emoji: string) => void
+  onReply?: () => void
+  showQuickCopy: boolean
+  onCopy?: (selectedText?: string) => void
+  canShare: boolean
+  onEnterSelect?: () => void
+  onShareSingle?: () => void
+  menuHandlers: Omit<Parameters<typeof MessageDropdownItemsWithMark>[0], "messageId">
+}) {
+  const reactButton = (
+    <Button variant="ghost" size="icon-sm" data-testid={tid.reactionAdd(messageId)} className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-expanded:text-foreground" aria-label="Add reaction">
+      <SmilePlus className="size-4" />
+    </Button>
+  )
+  const moreButton = (
+    <Button variant="ghost" size="icon-sm" aria-label="More actions" className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-expanded:text-foreground" />
+  )
+  return (
+    <div data-message-controls="" className={`absolute right-2 z-20 flex items-center gap-1 rounded-lg border border-border/60 bg-card px-2 py-1 shadow-(--e1) transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none ${insetToolbar ? "top-1" : grouped ? "bottom-full" : hasReplyTo ? "top-5" : "-top-2"} ${toolbarOpen ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-0.5 opacity-0 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100"}`}>
+      {seq != null && seq > 0 && (
+        <span className="mr-0.5 select-none font-mono text-xs text-muted-foreground" aria-label={`Message ${seq}`}>
+          <span className="opacity-60">#</span>{seq}
+        </span>
+      )}
+      {onReact && (
+        hoverCapable ? (
+          <Tooltip>
+            <EmojiPickerPopover side="bottom" align="end" onPick={(e) => onReact(e)} onOpenChange={setToolbarOpen}>
+              <TooltipTrigger render={reactButton} />
+            </EmojiPickerPopover>
+            <TooltipContent>Add reaction</TooltipContent>
+          </Tooltip>
+        ) : (
+          <EmojiPickerPopover side="bottom" align="end" onPick={(e) => onReact(e)} onOpenChange={setToolbarOpen}>
+            {reactButton}
+          </EmojiPickerPopover>
+        )
+      )}
+      {onReply && (
+        <IconButton variant="ghost" size="icon-sm" onClick={onReply} className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" tooltip="Reply">
+          <Reply className="size-4" />
+        </IconButton>
+      )}
+      {showQuickCopy && onCopy && (
+        <IconButton variant="ghost" size="icon-sm" onClick={() => onCopy()} className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" tooltip="Copy text">
+          <Copy className="size-4" />
+        </IconButton>
+      )}
+      {canShare && (onEnterSelect || onShareSingle) && (
+        <IconButton variant="ghost" size="icon-sm" data-testid={tid.messageShare(messageId)} onClick={onEnterSelect ?? onShareSingle} className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" tooltip="Share as image">
+          <Share className="size-4" />
+        </IconButton>
+      )}
+      <DropdownMenu onOpenChange={setToolbarOpen}>
+        {hoverCapable ? (
+          <Tooltip>
+            <DropdownMenuTrigger render={<TooltipTrigger render={moreButton} />}>
+              <MoreHorizontal className="size-4" />
+            </DropdownMenuTrigger>
+            <TooltipContent>More actions</TooltipContent>
+          </Tooltip>
+        ) : (
+          <DropdownMenuTrigger render={moreButton}>
+            <MoreHorizontal className="size-4" />
+          </DropdownMenuTrigger>
+        )}
+        <DropdownMenuContent align="end" className="w-48">
+          <MessageDropdownItemsWithMark messageId={messageId} {...menuHandlers} />
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  )
 }
 
 type MessageProps = {
@@ -260,49 +361,28 @@ function useMessageRowView({
         onToggleReaction={onToggleReaction}
         onContentResize={onImageLoad}
         slots={{
-          actions: <>
-            {interactions.toolbarMounted && (
-              <div data-message-controls="" className={`absolute right-2 z-20 flex items-center gap-1 rounded-lg border border-border/60 bg-card px-2 py-1 shadow-(--e1) transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none ${insetToolbar ? "top-1" : m.grouped ? "bottom-full" : m.replyTo ? "top-5" : "-top-2"} ${interactions.toolbarOpen ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-0.5 opacity-0 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100"}`}>
-                {m.seq != null && m.seq > 0 && (
-                  <span className="mr-0.5 select-none font-mono text-xs text-muted-foreground" aria-label={`Message ${m.seq}`}>
-                    <span className="opacity-60">#</span>{m.seq}
-                  </span>
-                )}
-                {onReact && (
-                  <EmojiPickerPopover side="bottom" align="end" onPick={(e) => onReact(e)} onOpenChange={interactions.setToolbarOpen}>
-                    <Button variant="ghost" size="icon-sm" data-testid={tid.reactionAdd(m.id)} className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-expanded:text-foreground" aria-label="Add reaction">
-                      <SmilePlus className="size-4" />
-                    </Button>
-                  </EmojiPickerPopover>
-                )}
-                {onReply && (
-                  <Button variant="ghost" size="icon-sm" onClick={onReply} className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" aria-label="Reply">
-                    <Reply className="size-4" />
-                  </Button>
-                )}
-                {showQuickCopy && onCopy && (
-                  <Button variant="ghost" size="icon-sm" onClick={() => onCopy()} className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" aria-label="Copy text">
-                    <Copy className="size-4" />
-                  </Button>
-                )}
-                {canShare && (onEnterSelect || onShareSingle) && (
-                  <Button variant="ghost" size="icon-sm" data-testid={tid.messageShare(m.id)} onClick={onEnterSelect ?? onShareSingle} className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" aria-label="Share as image">
-                    <Share className="size-4" />
-                  </Button>
-                )}
-                <DropdownMenu onOpenChange={interactions.setToolbarOpen}>
-                  <DropdownMenuTrigger
-                    render={<Button variant="ghost" size="icon-sm" aria-label="More actions" className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-expanded:text-foreground" />}
-                  >
-                    <MoreHorizontal className="size-4" />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-48">
-                    <MessageDropdownItemsWithMark messageId={m.id} {...menuHandlers} />
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            )}
-          </>,
+          actions: (
+            interactions.toolbarMounted ? (
+              <MessageHoverToolbar
+                messageId={m.id}
+                seq={m.seq}
+                grouped={m.grouped}
+                hasReplyTo={Boolean(m.replyTo)}
+                insetToolbar={insetToolbar}
+                toolbarOpen={interactions.toolbarOpen}
+                setToolbarOpen={interactions.setToolbarOpen}
+                hoverCapable={hoverCapable}
+                onReact={onReact}
+                onReply={onReply}
+                showQuickCopy={showQuickCopy}
+                onCopy={onCopy}
+                canShare={canShare}
+                onEnterSelect={onEnterSelect}
+                onShareSingle={onShareSingle}
+                menuHandlers={menuHandlers}
+              />
+            ) : null
+          ),
           reply: <MessageReplyPreview reply={m.replyTo} authorName={replyAuthorName} onJump={onJumpReply} />,
           avatar: <>
             {m.grouped ? (

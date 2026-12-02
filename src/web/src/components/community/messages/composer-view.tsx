@@ -10,6 +10,9 @@ import { isMobile } from "@alook/shared"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import type { PendingFile } from "@/hooks/use-file-attachments"
 import type {
   ChannelRefCandidatePresentation,
@@ -113,6 +116,15 @@ export function ComposerView({
   const isQuoteReply = Boolean(quotedPreview)
   const replyPreview = quotedPreview ?? (replyingTo ? replyingTo.text : null)
 
+  const hoverCapable = useHoverCapable()
+  const emojiButton = (
+    <Button variant="ghost" size="icon"
+      className="absolute right-2 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
+      aria-label="Emoji picker"
+    >
+      <Smile className="size-5" />
+    </Button>
+  )
   const composerRadius = replyingTo || pendingFiles.length > 0
     ? "rounded-b-(--community-composer-top-radius)"
     : "rounded-(--community-composer-top-radius)"
@@ -157,13 +169,13 @@ export function ComposerView({
             <span aria-hidden="true"> · </span>
             <span className="text-foreground/70">{replyPreview}</span>
           </div>
-          <Button variant="ghost" size="icon"
+          <IconButton variant="ghost" size="icon"
             onClick={onCancelReply}
             className="ml-auto grid size-4 shrink-0 place-items-center rounded-full hover:bg-foreground/10 hover:text-foreground"
-            aria-label={isQuoteReply ? "Cancel quote" : "Cancel reply"}
+            tooltip={isQuoteReply ? "Cancel quote" : "Cancel reply"}
           >
             <X className="size-3.5" />
-          </Button>
+          </IconButton>
         </div>
       )}
 
@@ -188,13 +200,13 @@ export function ComposerView({
                   {pendingFile.file.name}
                 </span>
                 {pendingFile.preparing && <span role="status" className="text-muted-foreground">Preparing…</span>}
-                <Button variant="ghost" size="icon"
+                <IconButton variant="ghost" size="icon"
                   onClick={() => removePendingFile(index)}
                   className="grid size-4 shrink-0 place-items-center rounded-full hover:bg-destructive/10 hover:text-destructive"
-                  aria-label="Remove file"
+                  tooltip="Remove file"
                 >
                   <X className="size-3" />
-                </Button>
+                </IconButton>
                 {pendingFile.preparationFailed && <span role="alert" className="basis-full text-destructive">Could not prepare. Remove this file and try again.</span>}
               </div>
             )
@@ -259,11 +271,11 @@ export function ComposerView({
           )}
         </div>
         {!hideAttach && (
-          <Button variant="ghost" size="icon"
+          <IconButton variant="ghost" size="icon"
             type="button"
             data-testid={attachTestId ?? tid.composerAttach}
             className="absolute left-2 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
-            aria-label="Add file"
+            tooltip="Add file"
             onPointerDown={(event) => {
               if (event.isPrimary && event.button === 0 && editor?.isFocused) event.preventDefault()
             }}
@@ -273,17 +285,21 @@ export function ComposerView({
             onClick={onUploadFile}
           >
             <PlusCircle className="size-5" />
-          </Button>
+          </IconButton>
         )}
         {!hideEmoji && !showSend && (
-          <EmojiPickerPopover side="top" align="end" onPick={onEmojiPick}>
-            <Button variant="ghost" size="icon"
-              className="absolute right-2 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
-              aria-label="Emoji picker"
-            >
-              <Smile className="size-5" />
-            </Button>
-          </EmojiPickerPopover>
+          hoverCapable ? (
+            <Tooltip>
+              <EmojiPickerPopover side="top" align="end" onPick={onEmojiPick}>
+                <TooltipTrigger render={emojiButton} />
+              </EmojiPickerPopover>
+              <TooltipContent>Emoji</TooltipContent>
+            </Tooltip>
+          ) : (
+            <EmojiPickerPopover side="top" align="end" onPick={onEmojiPick}>
+              {emojiButton}
+            </EmojiPickerPopover>
+          )
         )}
         {showSend && (
           <ComposerSendButton

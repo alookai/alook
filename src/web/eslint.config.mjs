@@ -11,9 +11,6 @@ const repoRoot = resolve(import.meta.dirname, "../..");
 const viewEffectRatchet = JSON.parse(
   readFileSync(resolve(repoRoot, "scripts/ci/fixtures/web-view-effect-ratchet.json"), "utf8"),
 );
-const iconButtonTooltipRatchet = JSON.parse(
-  readFileSync(resolve(repoRoot, "scripts/ci/fixtures/web-icon-button-tooltip-ratchet.json"), "utf8"),
-);
 const guardedEffectNames = new Set(["useEffect", "useLayoutEffect"]);
 const ICON_BUTTON_SIZES = new Set(["icon", "icon-xs", "icon-sm", "icon-lg"]);
 const TOOLTIP_TRIGGER_TAGS = new Set(["TooltipTrigger", "TooltipPrimitive.Trigger"]);
@@ -647,13 +644,6 @@ const alookPlugin = {
         schema: [],
       },
       create(context) {
-        const filename = context.filename;
-        const resolvedFilename = isAbsolute(filename)
-          ? filename
-          : resolve(import.meta.dirname, filename);
-        const repoRelativePath = relative(repoRoot, resolvedFilename).split(sep).join("/");
-        const maxAllowedBare = iconButtonTooltipRatchet.maxViolationsByFile[repoRelativePath] ?? 0;
-
         const iconImportNames = new Set();
         const tooltipWrappedIdentifiers = new Set();
         const candidateButtons = [];
@@ -686,8 +676,6 @@ const alookPlugin = {
             }
           },
           "Program:exit"() {
-            let bareViolationCount = 0;
-
             for (const { node, tagName } of candidateButtons) {
               const opening = node.openingElement;
 
@@ -739,16 +727,11 @@ const alookPlugin = {
               if (hasSmHiddenSelfOrAncestor(node)) continue;
               if (isCoveredByTooltipTrigger(node, tooltipWrappedIdentifiers)) continue;
 
-              bareViolationCount += 1;
-              if (bareViolationCount > maxAllowedBare) {
-                context.report({
-                  node: opening,
-                  message:
-                    maxAllowedBare === 0
-                      ? 'Icon-only button must provide an accessible tooltip. Use `<IconButton tooltip="...">` for standalone buttons or wrap composite Base UI triggers with `<Tooltip>` + `<TooltipTrigger>`.'
-                      : `Bare icon-only button count in ${repoRelativePath} exceeds ratchet cap (${bareViolationCount} > ${maxAllowedBare}). Use \`<IconButton tooltip="...">\` or \`<Tooltip>\` + \`<TooltipTrigger>\`.`,
-                });
-              }
+              context.report({
+                node: opening,
+                message:
+                  'Icon-only button must provide an accessible tooltip. Use `<IconButton tooltip="...">` for standalone buttons or wrap composite Base UI triggers with `<Tooltip>` + `<TooltipTrigger>`.',
+              });
             }
           },
         };

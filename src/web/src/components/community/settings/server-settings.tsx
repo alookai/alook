@@ -16,6 +16,7 @@ import {
 import { ConfirmDialog, UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { FieldLabel } from "@/components/ui/field"
 import { formatRelativeTime } from "@/lib/community/format-time"
@@ -333,7 +334,7 @@ export function SettingsMembers({ members, loading, known, failed, retrying, onR
                   </DropdownMenu>
                 )}
                 {m.role !== "owner" && (
-                  <Button disabled={!onKickMember} variant="ghost" size="icon-sm" className="size-11 text-muted-foreground hover:text-destructive sm:size-7" aria-label="Remove member" onClick={() => setRemovingMember(m)}><Trash2 className="size-4" /></Button>
+                  <IconButton disabled={!onKickMember} variant="ghost" size="icon-sm" className="size-11 text-muted-foreground hover:text-destructive sm:size-7" tooltip="Remove member" onClick={() => setRemovingMember(m)}><Trash2 className="size-4" /></IconButton>
                 )}
               </div>
             </div>
@@ -382,7 +383,7 @@ function SettingsInvites({ invites, loading, onRevokeInvite, onCopyInvite }: {
             <div className="text-xs text-muted-foreground" suppressHydrationWarning>by {iv.by} · {iv.uses}{iv.maxUses ? ` / ${iv.maxUses}` : ""} uses · {iv.expiresAt ? `expires ${formatRelativeTime(iv.expiresAt)}` : "never expires"}</div>
           </div>
           <Button disabled={!onCopyInvite} variant="secondary" size="sm" className="h-11 sm:h-8" data-testid={tid.inviteCopy} onClick={() => onCopyInvite?.(iv.code)}>Copy</Button>
-          <Button disabled={!onRevokeInvite} variant="ghost" size="icon-sm" className="size-11 text-muted-foreground hover:text-destructive sm:size-8" aria-label="Revoke invite" onClick={() => setRevokingCode(iv.code)}><X className="size-4" /></Button>
+          <IconButton disabled={!onRevokeInvite} variant="ghost" size="icon-sm" className="size-11 text-muted-foreground hover:text-destructive sm:size-8" tooltip="Revoke invite" onClick={() => setRevokingCode(iv.code)}><X className="size-4" /></IconButton>
         </div>
       ))}
       <ConfirmDialog

@@ -7,6 +7,8 @@ import { MoreHorizontal, Trash2, Shield } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 
 
@@ -28,6 +30,7 @@ export function BotPiiList({
   onDelete: (id: string) => Promise<boolean>
 }) {
   const [deletingId, setDeletingId] = useAtom(useCreateAtom<string | null>(null))
+  const hoverCapable = useHoverCapable()
   const deleting = plugins.find((plugin) => plugin.id === deletingId)
   const disabled = pending || Boolean(unavailable)
 
@@ -54,9 +57,26 @@ export function BotPiiList({
                     <Switch className="after:-inset-x-1.5 after:-inset-y-3.5" checked={plugin.enabled} disabled={disabled} onCheckedChange={(enabled) => onSetEnabled(plugin.id, enabled)} aria-label={`${plugin.name} filter`} aria-describedby={`pii-description-${plugin.id}`} data-testid={`pii-plugin-${plugin.id}-switch`} />
                   </div>
                   <DropdownMenu>
-                    <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="size-11" disabled={disabled} aria-label={`Actions for ${plugin.name}`} data-testid={`pii-plugin-${plugin.id}-menu`} />}>
-                      <MoreHorizontal className="size-4" />
-                    </DropdownMenuTrigger>
+                    {(() => {
+                      const triggerButton = (
+                        <Button variant="ghost" size="icon" className="size-11" disabled={disabled} aria-label={`Actions for ${plugin.name}`} data-testid={`pii-plugin-${plugin.id}-menu`} />
+                      )
+                      if (!hoverCapable) {
+                        return (
+                          <DropdownMenuTrigger render={triggerButton}>
+                            <MoreHorizontal className="size-4" />
+                          </DropdownMenuTrigger>
+                        )
+                      }
+                      return (
+                        <Tooltip>
+                          <DropdownMenuTrigger render={<TooltipTrigger render={triggerButton} />}>
+                            <MoreHorizontal className="size-4" />
+                          </DropdownMenuTrigger>
+                          <TooltipContent>Filter actions</TooltipContent>
+                        </Tooltip>
+                      )
+                    })()}
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem variant="destructive" className="whitespace-nowrap" onClick={() => setDeletingId(plugin.id)}><Trash2 className="size-4" />Delete</DropdownMenuItem>
                     </DropdownMenuContent>

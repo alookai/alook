@@ -56,6 +56,7 @@ export const Secondary: Story = {
 export const DisabledWithExplanation: Story = {
   args: {
     disabled: true,
+    tooltipWhenDisabled: true,
     tooltip: "The server owner cannot leave",
     "aria-label": "Leave server",
     children: <X />,

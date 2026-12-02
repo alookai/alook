@@ -7,6 +7,9 @@ import { Bell, BellOff, Pin, Users, MessagesSquare, ChevronLeft, Check, Pencil, 
 import { NOTIF_LEVELS, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
+import { IconButton } from "@/components/ui/icon-button"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { avatarInitial } from "@/lib/community/avatar"
 import { Input } from "@/components/ui/input"
 import { onEnterSubmit } from "@/lib/ime"
@@ -111,20 +114,20 @@ export function ChannelHeader({
 }) {
 
   const tool = (k: Exclude<RightPanel, null>, Icon: LucideIcon, label: string) => (
-    <Button
+    <IconButton
       variant="ghost"
       size="icon-sm"
       onClick={() => onToggle(k)}
-      aria-label={label}
+      tooltip={label}
       className={`text-muted-foreground hover:text-foreground ${rightPanel === k ? "bg-accent text-foreground" : ""}`}
     >
       <Icon className="size-4" />
-    </Button>
+    </IconButton>
   )
   const leading = (
     <span data-channel-header-full className="contents">
       {onBack && (
-        <Button variant="ghost" size="icon-sm" onClick={onBack} className="text-muted-foreground hover:text-foreground" aria-label="Back"><ChevronLeft className="size-5" /></Button>
+        <IconButton variant="ghost" size="icon-sm" onClick={onBack} className="text-muted-foreground hover:text-foreground" tooltip="Back"><ChevronLeft className="size-5" /></IconButton>
       )}
       {mobileBack && <MessageHeaderMobileBack onNavigate={mobileBack} display={mobileBackDisplay} />}
     </span>
@@ -137,10 +140,10 @@ export function ChannelHeader({
       </div>
       {titleState === "ready" ? <span className="min-w-0 truncate text-base font-semibold" title={channel}>{channel}</span>
         : <MessageHeaderTitlePlaceholder state={titleState} />}
-      {titleState === "unavailable" && onRetryTitle && <Button variant="ghost" size="icon-sm"
-        className="size-11 sm:size-7" aria-label="Retry title" disabled={retryingTitle} onClick={onRetryTitle}>
+      {titleState === "unavailable" && onRetryTitle && <IconButton variant="ghost" size="icon-sm"
+        className="size-11 sm:size-7" tooltip="Retry title" disabled={retryingTitle} onClick={onRetryTitle}>
         <RotateCcw className="size-4" />
-      </Button>}
+      </IconButton>}
       {onRename && titleState === "ready" && (
         <span data-channel-header-full className="contents">
           <HeaderRename
@@ -199,6 +202,7 @@ function ChannelOverflowMenu({
   const [leaving, setLeaving] = useAtom(useCreateAtom(false))
   const leavingRef = useRef(false)
   const active = useConversationActivity()
+  const hoverCapable = useHoverCapable()
   const confirmOpen = active && confirmTarget === channel
   const hasLeaveAction = Boolean(onLeave) || Boolean(showLeave)
   const showMenu = showThreads || showPinned || hasLeaveAction
@@ -220,21 +224,30 @@ function ChannelOverflowMenu({
     }
   }
 
+  const triggerButton = (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label="More channel options"
+      className={`${CHANNEL_OVERFLOW_GAP_CLASS_NAME} text-muted-foreground hover:text-foreground ${activeInside ? "bg-accent text-foreground" : ""}`}
+    />
+  )
+
   return (
     <>
       {showMenu && <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="More channel options"
-              className={`${CHANNEL_OVERFLOW_GAP_CLASS_NAME} text-muted-foreground hover:text-foreground ${activeInside ? "bg-accent text-foreground" : ""}`}
-            />
-          }
-        >
-          <MoreHorizontal className="size-4" />
-        </DropdownMenuTrigger>
+        {hoverCapable ? (
+          <Tooltip>
+            <DropdownMenuTrigger render={<TooltipTrigger render={triggerButton} />}>
+              <MoreHorizontal className="size-4" />
+            </DropdownMenuTrigger>
+            <TooltipContent>More channel options</TooltipContent>
+          </Tooltip>
+        ) : (
+          <DropdownMenuTrigger render={triggerButton}>
+            <MoreHorizontal className="size-4" />
+          </DropdownMenuTrigger>
+        )}
         <DropdownMenuContent align="end" className="w-48">
           {showThreads && (
             <DropdownMenuItem onClick={() => onToggle("threads")}>
@@ -308,14 +321,26 @@ function ChannelNotifDropdown({ level, onSetLevel }: {
   level: ChannelNotifLevel
   onSetLevel?: (l: ChannelNotifLevel) => void
 }) {
+  const hoverCapable = useHoverCapable()
   const isMuted = level === MUTED_LEVEL
+  const triggerButton = (
+    <Button variant="ghost" size="icon-sm" className={`text-muted-foreground hover:text-foreground ${isMuted ? "text-destructive" : ""}`} aria-label="Channel notifications" />
+  )
+  const triggerIcon = isMuted ? <BellOff className="size-4" /> : <Bell className="size-4" />
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger
-        render={<Button variant="ghost" size="icon-sm" className={`text-muted-foreground hover:text-foreground ${isMuted ? "text-destructive" : ""}`} aria-label="Channel notifications" />}
-      >
-        {isMuted ? <BellOff className="size-4" /> : <Bell className="size-4" />}
-      </DropdownMenuTrigger>
+      {hoverCapable ? (
+        <Tooltip>
+          <DropdownMenuTrigger render={<TooltipTrigger render={triggerButton} />}>
+            {triggerIcon}
+          </DropdownMenuTrigger>
+          <TooltipContent>Channel notifications</TooltipContent>
+        </Tooltip>
+      ) : (
+        <DropdownMenuTrigger render={triggerButton}>
+          {triggerIcon}
+        </DropdownMenuTrigger>
+      )}
       <DropdownMenuContent align="end" className="w-60">
         <DropdownMenuItem onClick={() => onSetLevel?.(isMuted ? USE_SERVER_DEFAULT : MUTED_LEVEL)}>
           {isMuted ? <Bell className="size-4" /> : <BellOff className="size-4" />}
@@ -370,9 +395,9 @@ function HeaderRename({ label, onRename, className = "" }: {
   }
   return (
     <>
-      <Button variant="ghost" size="icon-sm" onClick={() => { setDraft(label); setOpen(true) }} className={`text-muted-foreground hover:text-foreground ${className}`} aria-label="Rename">
+      <IconButton variant="ghost" size="icon-sm" onClick={() => { setDraft(label); setOpen(true) }} className={`text-muted-foreground hover:text-foreground ${className}`} tooltip="Rename">
         <Pencil className="size-3.5" />
-      </Button>
+      </IconButton>
       {open && (
         <CreateDialogShell
           open

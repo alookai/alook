@@ -1,6 +1,7 @@
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { BarChart3, Bot, ChevronLeft, HelpCircle } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { Card } from "@/components/ui/card"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -167,15 +168,15 @@ export function renderBotListView(
               <BotActiveSummary onViewPlan={controller.viewPlan} summary={controller.planSummary} isFounder={controller.planSummary?.isFounder} />
             </div>
             <div className="flex items-center gap-1">
-              <Button
+              <IconButton
                 variant="ghost"
                 size="icon"
-                aria-label="How your agent works"
+                tooltip="How your agent works"
                 onClick={() => controller.setHelpOpen(true)}
                 className="text-muted-foreground hover:text-foreground"
               >
                 <HelpCircle className="size-5" />
-              </Button>
+              </IconButton>
               <div data-onboarding-target="create-bot" className="w-fit">
                 <Button
                   onClick={controller.openCreate}

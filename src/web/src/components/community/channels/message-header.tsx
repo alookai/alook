@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
 import { ChevronLeft } from "@/components/icons/lucide";
-import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { useHydratedClient } from "@/components/community/shell/use-hydrated-client"
 import { cn } from "@/lib/utils"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -65,7 +65,7 @@ export function MessageHeaderMobileBack({
 }) {
   const hydrated = useHydratedClient()
   return (
-    <Button
+    <IconButton
       variant="ghost"
       size="icon"
       onClick={onNavigate}
@@ -74,9 +74,9 @@ export function MessageHeaderMobileBack({
         "size-11 shrink-0 text-muted-foreground hover:text-foreground",
         display === "viewport" && "sm:hidden",
       )}
-      aria-label={label}
+      tooltip={label}
     >
       <ChevronLeft className="size-5" />
-    </Button>
+    </IconButton>
   )
 }
