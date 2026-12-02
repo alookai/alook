@@ -25,6 +25,7 @@ import { cn } from "@/lib/utils"
 import type { BotMachineGroup } from "./bot-list-types"
 import {
   computeCacheSharePct,
+  countEstimatedCostDataDays,
   formatActiveDuration,
   formatCompactTokens,
   formatEstimatedCostSummary,
@@ -380,16 +381,18 @@ function DayTooltipBody({
   day,
   rawDay,
   metricMode = "tokens",
+  showActiveTime = false,
 }: {
   day: AggregatedUsageDay
   rawDay?: BotUsageDay
   metricMode?: UsageMetricMode
+  showActiveTime?: boolean
 }) {
   const dayCachePct = computeCacheSharePct(day.total, day.cache)
   const dayCostLabel = day.estimatedCostUsd !== null && day.estimatedCostUsd !== undefined
     ? `~${formatEstimatedUsd(day.estimatedCostUsd)}${day.estimatedCostPartial ? "+" : ""}`
     : null
-  const hasActive = !day.activeUnavailable && day.activeMs > 0
+  const hasActive = showActiveTime && !day.activeUnavailable && day.activeMs > 0
 
   if (metricMode === "active_time") {
     return (
@@ -556,6 +559,7 @@ function InteractiveUsageChart({
   days,
   windowDays,
   metricMode = "tokens",
+  showActiveTime = false,
   activePillDisplay = "total",
   total,
   dailyAvg,
@@ -566,6 +570,7 @@ function InteractiveUsageChart({
   cache,
   totalActiveMs = 0,
   dailyAvgActiveMs = 0,
+  activeTimeDataDays = 0,
   todayActiveMs,
   hasActiveTimeData = false,
   busiestActiveDay,
@@ -582,6 +587,7 @@ function InteractiveUsageChart({
   days: AggregatedUsageDay[]
   windowDays: UsageWindowDays
   metricMode?: UsageMetricMode
+  showActiveTime?: boolean
   activePillDisplay?: "total" | "daily_avg"
   total: number
   dailyAvg: number
@@ -592,6 +598,7 @@ function InteractiveUsageChart({
   cache: number
   totalActiveMs?: number
   dailyAvgActiveMs?: number
+  activeTimeDataDays?: number
   todayActiveMs?: number | null
   hasActiveTimeData?: boolean
   busiestActiveDay?: AggregatedUsageDay | null
@@ -647,15 +654,16 @@ function InteractiveUsageChart({
         : (todayTotal !== undefined && todayTotal !== null ? formatCompactTokens(todayTotal) : null))
     : null
 
-  const dailyAvgCostLabel = !isActiveMode && !selected && estimatedCost && estimatedCost.coverage !== "none"
-    ? `~${formatEstimatedUsd(estimatedCost.usd / Math.max(1, days.length))}${estimatedCost.coverage === "partial" ? "+" : ""}/d`
+  const costDataDays = countEstimatedCostDataDays(days)
+  const dailyAvgCostLabel = !isActiveMode && !selected && estimatedCost && estimatedCost.coverage !== "none" && costDataDays > 0
+    ? `~${formatEstimatedUsd(estimatedCost.usd / costDataDays)}${estimatedCost.coverage === "partial" ? "+" : ""}/d`
     : null
 
   const hasModeData = isActiveMode ? hasActiveTimeData : hasKnownData
   const dailyAvgLabel = isActiveMode
     ? `${formatActiveDuration(dailyAvgActiveMs)}/d`
     : `${formatCompactTokens(dailyAvg)}/d`
-  const inlineActiveLabel = !isActiveMode
+  const inlineActiveLabel = showActiveTime && !isActiveMode
     ? (selected
         ? (!selected.activeUnavailable && selected.activeMs > 0 ? `${formatActiveDuration(selected.activeMs)} active` : null)
         : (hasActiveTimeData && totalActiveMs > 0
@@ -709,9 +717,9 @@ function InteractiveUsageChart({
                 </TooltipTrigger>
                 <TooltipContent side="top" sideOffset={6} className="max-w-72 text-xs">
                   {selected
-                    ? "Cumulative time bots spent actively working on this day (excludes idle standby)."
+                    ? "Cumulative time this bot spent actively working on this day (excludes idle standby)."
                     : activePillDisplay === "daily_avg"
-                      ? `Average daily active runtime over the last ${windowDays} days (${formatActiveDuration(totalActiveMs)} total). Excludes idle standby.`
+                      ? `Average daily active runtime across ${Math.max(1, activeTimeDataDays)} ${activeTimeDataDays === 1 ? "day" : "days"} with data (${formatActiveDuration(totalActiveMs)} total). Excludes idle standby.`
                       : "Cumulative time spent actively working (excludes idle standby)."}
                 </TooltipContent>
               </Tooltip>
@@ -862,7 +870,7 @@ function InteractiveUsageChart({
                     )}
                   </TooltipTrigger>
                   <TooltipContent side="top" sideOffset={6} className="max-w-72">
-                    <DayTooltipBody day={day} rawDay={rawDay} metricMode={metricMode} />
+                    <DayTooltipBody day={day} rawDay={rawDay} metricMode={metricMode} showActiveTime={showActiveTime || isActiveMode} />
                   </TooltipContent>
                 </Tooltip>
               )
@@ -970,6 +978,8 @@ function BotUsageDetailDialog({
             days={rollup.aggregatedDays}
             windowDays={windowDays}
             metricMode={metricMode}
+            showActiveTime
+            activePillDisplay="daily_avg"
             total={rollup.total}
             dailyAvg={rollup.dailyAvg}
             todayTotal={rollup.todayTotal}
@@ -979,6 +989,7 @@ function BotUsageDetailDialog({
             cache={rollup.cache}
             totalActiveMs={rollup.totalActiveMs}
             dailyAvgActiveMs={rollup.dailyAvgActiveMs}
+            activeTimeDataDays={rollup.activeTimeDataDays}
             todayActiveMs={rollup.todayActiveMs}
             hasActiveTimeData={rollup.hasActiveTimeData}
             busiestActiveDay={rollup.busiestActiveDay}
@@ -1043,19 +1054,11 @@ function AgentUsageDetailDialog({
   onSelectModel: (modelKey: string) => void
   onClose: () => void
 }) {
-  const defaultMode: UsageMetricMode = agent && !agent.hasKnownData && agent.hasActiveTimeData ? "active_time" : "tokens"
-  const [metricMode, setMetricMode] = useScopedMetricMode(`${agent?.backendId ?? ""}:${windowDays}`, defaultMode)
-  const [selectedDayKey, setSelectedDayKey] = useScopedSelectedDay(`${agent?.backendId ?? ""}:${windowDays}:${metricMode}`)
-  const isActiveMode = metricMode === "active_time"
-  const sortedModels = useMemo(() => {
-    if (!agent) return []
-    if (!isActiveMode) return agent.byModel
-    return [...agent.byModel].sort((a, b) => b.activeMs - a.activeMs || b.total - a.total || a.label.localeCompare(b.label))
-  }, [agent, isActiveMode])
+  const [selectedDayKey, setSelectedDayKey] = useScopedSelectedDay(`${agent?.backendId ?? ""}:${windowDays}`)
 
   if (!agent) return null
 
-  const peakModel = sortedModels.reduce((max, row) => Math.max(max, isActiveMode ? row.activeMs : row.total), 0)
+  const peakModel = agent.byModel.reduce((max, row) => Math.max(max, row.total), 0)
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
@@ -1065,20 +1068,17 @@ function AgentUsageDetailDialog({
             <span className="grid size-6 shrink-0 place-items-center rounded-md bg-secondary text-foreground">
               <ProviderLogo provider={agent.backendId} className="size-3.5" />
             </span>
-            <span className="truncate">{agent.label} · {isActiveMode ? "Active time" : "Token usage"}</span>
+            <span className="truncate">{agent.label} · Token usage</span>
           </DialogTitle>
           <DialogDescription className="text-pretty">
             Last {windowDays} days · {agent.modelCount} {agent.modelCount === 1 ? "model" : "models"} · {agent.botCount} {agent.botCount === 1 ? "bot" : "bots"}
           </DialogDescription>
         </DialogHeader>
 
-        <DetailMetricTabs value={metricMode} onChange={setMetricMode} />
-
         <div className="scrollbar-none flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain">
           <InteractiveUsageChart
             days={agent.days}
             windowDays={windowDays}
-            metricMode={metricMode}
             total={agent.total}
             dailyAvg={agent.dailyAvg}
             todayTotal={agent.todayTotal}
@@ -1086,27 +1086,21 @@ function AgentUsageDetailDialog({
             input={agent.input}
             output={agent.output}
             cache={agent.cache}
-            totalActiveMs={agent.activeMs}
-            dailyAvgActiveMs={agent.dailyAvgActiveMs}
-            todayActiveMs={agent.todayActiveMs}
-            hasActiveTimeData={agent.hasActiveTimeData}
             estimatedCost={agent.estimatedCost}
             selectedDayKey={selectedDayKey}
             onSelectDay={setSelectedDayKey}
             showPeriodLabel={false}
             heightClass="h-20"
-            ariaLabel={isActiveMode
-              ? `Daily active time for ${agent.label} over the last ${windowDays} days`
-              : `Daily token usage for ${agent.label} over the last ${windowDays} days`}
+            ariaLabel={`Daily token usage for ${agent.label} over the last ${windowDays} days`}
           />
 
-          {sortedModels.length > 0 && (
+          {agent.byModel.length > 0 && (
             <div className="flex min-w-0 flex-col gap-2 border-t border-border/70 pt-3">
               <span className="text-xs font-medium text-muted-foreground">
                 Models used
               </span>
               <div className="flex min-w-0 flex-col">
-                {sortedModels.map((item, idx) => (
+                {agent.byModel.map((item, idx) => (
                   <button
                     key={item.key}
                     type="button"
@@ -1125,12 +1119,9 @@ function AgentUsageDetailDialog({
                       </span>
                     </span>
                     <span className="flex shrink-0 items-center gap-2">
-                      <RetroStepMeter value={isActiveMode ? item.activeMs : item.total} peak={peakModel} rank={idx + 1} />
+                      <RetroStepMeter value={item.total} peak={peakModel} rank={idx + 1} />
                       <DialogRowMetric
-                        metricMode={metricMode}
                         total={item.total}
-                        activeMs={item.activeMs}
-                        activeSharePct={item.activeSharePct}
                         cost={item.estimatedCost}
                       />
                       <ChevronRight className="size-3.5 text-muted-foreground" />
@@ -1157,19 +1148,11 @@ function ModelUsageDetailDialog({
   onSelectBot: (botId: string) => void
   onClose: () => void
 }) {
-  const defaultMode: UsageMetricMode = modelItem && !modelItem.hasKnownData && modelItem.hasActiveTimeData ? "active_time" : "tokens"
-  const [metricMode, setMetricMode] = useScopedMetricMode(`${modelItem?.key ?? ""}:${windowDays}`, defaultMode)
-  const [selectedDayKey, setSelectedDayKey] = useScopedSelectedDay(`${modelItem?.key ?? ""}:${windowDays}:${metricMode}`)
-  const isActiveMode = metricMode === "active_time"
-  const sortedBots = useMemo(() => {
-    if (!modelItem) return []
-    if (!isActiveMode) return modelItem.byBot
-    return [...modelItem.byBot].sort((a, b) => b.activeMs - a.activeMs || b.total - a.total || a.name.localeCompare(b.name))
-  }, [isActiveMode, modelItem])
+  const [selectedDayKey, setSelectedDayKey] = useScopedSelectedDay(`${modelItem?.key ?? ""}:${windowDays}`)
 
   if (!modelItem) return null
 
-  const peakBot = sortedBots.reduce((max, row) => Math.max(max, isActiveMode ? row.activeMs : row.total), 0)
+  const peakBot = modelItem.byBot.reduce((max, row) => Math.max(max, row.total), 0)
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
@@ -1182,24 +1165,19 @@ function ModelUsageDetailDialog({
             <span className="truncate">{modelItem.label}</span>
           </DialogTitle>
           <DialogDescription className="text-pretty">
-            {isActiveMode ? "Active time" : "Token usage"} · {modelItem.backendLabel} · Last {windowDays} days · {modelItem.botCount} {modelItem.botCount === 1 ? "bot" : "bots"}
+            Token usage · {modelItem.backendLabel} · Last {windowDays} days · {modelItem.botCount} {modelItem.botCount === 1 ? "bot" : "bots"}
           </DialogDescription>
-          {!isActiveMode && (
-            <p className="font-mono text-xs text-muted-foreground">
-              {modelItem.pricing
-                ? `API list rate: ${formatModelRateLine(modelItem.pricing)}`
-                : "No public API list rate mapped"}
-            </p>
-          )}
+          <p className="font-mono text-xs text-muted-foreground">
+            {modelItem.pricing
+              ? `API list rate: ${formatModelRateLine(modelItem.pricing)}`
+              : "No public API list rate mapped"}
+          </p>
         </DialogHeader>
-
-        <DetailMetricTabs value={metricMode} onChange={setMetricMode} />
 
         <div className="scrollbar-none flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain">
           <InteractiveUsageChart
             days={modelItem.days}
             windowDays={windowDays}
-            metricMode={metricMode}
             total={modelItem.total}
             dailyAvg={modelItem.dailyAvg}
             todayTotal={modelItem.todayTotal}
@@ -1207,27 +1185,21 @@ function ModelUsageDetailDialog({
             input={modelItem.input}
             output={modelItem.output}
             cache={modelItem.cache}
-            totalActiveMs={modelItem.activeMs}
-            dailyAvgActiveMs={modelItem.dailyAvgActiveMs}
-            todayActiveMs={modelItem.todayActiveMs}
-            hasActiveTimeData={modelItem.hasActiveTimeData}
             estimatedCost={modelItem.estimatedCost}
             selectedDayKey={selectedDayKey}
             onSelectDay={setSelectedDayKey}
             showPeriodLabel={false}
             heightClass="h-20"
-            ariaLabel={isActiveMode
-              ? `Daily active time for ${modelItem.label} over the last ${windowDays} days`
-              : `Daily token usage for ${modelItem.label} over the last ${windowDays} days`}
+            ariaLabel={`Daily token usage for ${modelItem.label} over the last ${windowDays} days`}
           />
 
-          {sortedBots.length > 0 && (
+          {modelItem.byBot.length > 0 && (
             <div className="flex min-w-0 flex-col gap-2 border-t border-border/70 pt-3">
               <span className="text-xs font-medium text-muted-foreground">
                 Bots using this model
               </span>
               <div className="flex min-w-0 flex-col">
-                {sortedBots.map((item, idx) => (
+                {modelItem.byBot.map((item, idx) => (
                   <button
                     key={item.id}
                     type="button"
@@ -1244,12 +1216,9 @@ function ModelUsageDetailDialog({
                       </span>
                     </span>
                     <span className="flex shrink-0 items-center gap-2">
-                      <RetroStepMeter value={isActiveMode ? item.activeMs : item.total} peak={peakBot} rank={idx + 1} />
+                      <RetroStepMeter value={item.total} peak={peakBot} rank={idx + 1} />
                       <DialogRowMetric
-                        metricMode={metricMode}
                         total={item.total}
-                        activeMs={item.activeMs}
-                        activeSharePct={item.activeSharePct}
                         cost={item.estimatedCost}
                       />
                       <ChevronRight className="size-3.5 text-muted-foreground" />
@@ -1282,38 +1251,28 @@ function MachineUsageDetailDialog({
     () => rollupCollectionUsage(group?.bots ?? [], windowDays),
     [group?.bots, windowDays],
   )
-  const defaultMode: UsageMetricMode = !rollup.hasKnownData && rollup.hasActiveTimeData ? "active_time" : "tokens"
-  const [metricMode, setMetricMode] = useScopedMetricMode(`${group?.machineId ?? ""}:${windowDays}`, defaultMode)
-  const [selectedDayKey, setSelectedDayKey] = useScopedSelectedDay(`${group?.machineId ?? ""}:${windowDays}:${metricMode}`)
-  const isActiveMode = metricMode === "active_time"
-  const sortedBots = useMemo(() => {
-    if (!isActiveMode) return rollup.byBot
-    return [...rollup.byBot].sort((a, b) => b.activeMs - a.activeMs || b.total - a.total || a.name.localeCompare(b.name))
-  }, [isActiveMode, rollup.byBot])
+  const [selectedDayKey, setSelectedDayKey] = useScopedSelectedDay(`${group?.machineId ?? ""}:${windowDays}`)
 
   if (!group) return null
 
-  const peakBot = sortedBots.reduce((max, row) => Math.max(max, isActiveMode ? row.activeMs : row.total), 0)
+  const peakBot = rollup.byBot.reduce((max, row) => Math.max(max, row.total), 0)
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
       <DialogContent data-testid={tid.machineTokenUsageDetail(group.machineId)} className="flex min-w-0 flex-col gap-4 overflow-hidden">
         <DialogHeader className="min-w-0 shrink-0">
           <DialogTitle className="pr-6 text-balance">
-            {machineLabel} · {isActiveMode ? "Active time" : "Token usage"}
+            {machineLabel} · Token usage
           </DialogTitle>
           <DialogDescription className="text-pretty">
             Last {windowDays} days · {rollup.supportedBotCount} {rollup.supportedBotCount === 1 ? "bot" : "bots"}
           </DialogDescription>
         </DialogHeader>
 
-        <DetailMetricTabs value={metricMode} onChange={setMetricMode} />
-
         <div className="scrollbar-none flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain">
           <InteractiveUsageChart
             days={rollup.days}
             windowDays={windowDays}
-            metricMode={metricMode}
             total={rollup.total}
             dailyAvg={rollup.dailyAvg}
             todayTotal={rollup.todayTotal}
@@ -1321,28 +1280,21 @@ function MachineUsageDetailDialog({
             input={rollup.input}
             output={rollup.output}
             cache={rollup.cache}
-            totalActiveMs={rollup.totalActiveMs}
-            dailyAvgActiveMs={rollup.dailyAvgActiveMs}
-            todayActiveMs={rollup.todayActiveMs}
-            hasActiveTimeData={rollup.hasActiveTimeData}
-            busiestActiveDay={rollup.busiestActiveDay}
             estimatedCost={rollup.estimatedCost}
             selectedDayKey={selectedDayKey}
             onSelectDay={setSelectedDayKey}
             showPeriodLabel={false}
             heightClass="h-20"
-            ariaLabel={isActiveMode
-              ? `Daily active time for ${machineLabel} over the last ${windowDays} days`
-              : `Daily token usage for ${machineLabel} over the last ${windowDays} days`}
+            ariaLabel={`Daily token usage for ${machineLabel} over the last ${windowDays} days`}
           />
 
-          {sortedBots.length > 0 && (
+          {rollup.byBot.length > 0 && (
             <div className="flex min-w-0 flex-col gap-2 border-t border-border/70 pt-3">
               <span className="text-xs font-medium text-muted-foreground">
                 Bots on this machine
               </span>
               <div className="flex min-w-0 flex-col">
-                {sortedBots.map((item, idx) => (
+                {rollup.byBot.map((item, idx) => (
                   <button
                     key={item.id}
                     type="button"
@@ -1357,12 +1309,9 @@ function MachineUsageDetailDialog({
                       <span title={item.name} className="truncate text-sm font-medium text-foreground">{item.name}</span>
                     </span>
                     <span className="flex shrink-0 items-center gap-2">
-                      <RetroStepMeter value={isActiveMode ? item.activeMs : item.total} peak={peakBot} rank={idx + 1} />
+                      <RetroStepMeter value={item.total} peak={peakBot} rank={idx + 1} />
                       <DialogRowMetric
-                        metricMode={metricMode}
                         total={item.total}
-                        activeMs={item.activeMs}
-                        activeSharePct={item.activeSharePct}
                         cost={item.estimatedCost}
                       />
                       <ChevronRight className="size-3.5 text-muted-foreground" />
@@ -1598,7 +1547,6 @@ export function BotTokenUsagePanel({
         <InteractiveUsageChart
           days={rollup.days}
           windowDays={windowDays}
-          activePillDisplay="daily_avg"
           total={rollup.total}
           dailyAvg={rollup.dailyAvg}
           todayTotal={rollup.todayTotal}
@@ -1606,11 +1554,6 @@ export function BotTokenUsagePanel({
           input={rollup.input}
           output={rollup.output}
           cache={rollup.cache}
-          totalActiveMs={rollup.totalActiveMs}
-          dailyAvgActiveMs={rollup.dailyAvgActiveMs}
-          todayActiveMs={rollup.todayActiveMs}
-          hasActiveTimeData={rollup.hasActiveTimeData}
-          busiestActiveDay={rollup.busiestActiveDay}
           estimatedCost={rollup.estimatedCost}
           selectedDayKey={effectiveSelectedDayKey}
           onSelectDay={setSelectedDayKey}
@@ -1774,7 +1717,6 @@ export function BotTokenUsagePanel({
 
                     <LeaderboardMetricCell
                       total={item.total}
-                      activeMs={item.activeMs}
                       cost={item.estimatedCost}
                     />
                   </button>
@@ -1811,7 +1753,6 @@ export function BotTokenUsagePanel({
 
                     <LeaderboardMetricCell
                       total={item.total}
-                      activeMs={item.activeMs}
                       cost={item.estimatedCost}
                     />
                   </button>
@@ -1848,7 +1789,6 @@ export function BotTokenUsagePanel({
 
                     <LeaderboardMetricCell
                       total={item.total}
-                      activeMs={item.activeMs}
                       cost={item.estimatedCost}
                       unpricedLabel={item.pricing ? undefined : "Unpriced"}
                     />

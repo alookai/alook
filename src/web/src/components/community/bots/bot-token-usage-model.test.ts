@@ -295,4 +295,43 @@ describe("bot-token-usage-model", () => {
       ["cursor", 45 * 60_000, true],
     ])
   })
+
+  it("divides daily averages by days with actual data rather than the full 30-day window", () => {
+    const days = makeThirtyDays({
+      29: { input: 100_000, output: 50_000, cache: 850_000, activeMs: 60 * 60_000 },
+      30: { input: 200_000, output: 100_000, cache: 1_700_000, activeMs: 120 * 60_000 },
+    })
+    days[28] = {
+      ...days[28]!,
+      breakdowns: [
+        { backendId: "agy", model: "gemini-3-pro", metrics: { input: 100_000, output: 50_000, cache: 850_000, activeMs: 60 * 60_000 } },
+      ],
+    }
+    days[29] = {
+      ...days[29]!,
+      breakdowns: [
+        { backendId: "agy", model: "gemini-3-pro", metrics: { input: 200_000, output: 100_000, cache: 1_700_000, activeMs: 120 * 60_000 } },
+      ],
+    }
+
+    const bot = { id: "b_sparse", name: "Evan You", image: null, usage: { capability: "supported" as const, days } }
+
+    const botRollup = rollupBotUsage(bot.usage, 30)
+    expect(botRollup.tokenDataDays).toBe(2)
+    expect(botRollup.activeTimeDataDays).toBe(2)
+    expect(botRollup.dailyAvg).toBe(1_500_000)
+    expect(botRollup.dailyAvgActiveMs).toBe(90 * 60_000)
+
+    const collection = rollupCollectionUsage([bot], 30)
+    expect(collection.tokenDataDays).toBe(2)
+    expect(collection.activeTimeDataDays).toBe(2)
+    expect(collection.dailyAvg).toBe(1_500_000)
+    expect(collection.dailyAvgActiveMs).toBe(90 * 60_000)
+
+    const breakdowns = rollupBreakdownsUsage([bot], 30)
+    expect(breakdowns.byAgent[0]?.dailyAvg).toBe(1_500_000)
+    expect(breakdowns.byAgent[0]?.dailyAvgActiveMs).toBe(90 * 60_000)
+    expect(breakdowns.byModel[0]?.dailyAvg).toBe(1_500_000)
+    expect(breakdowns.byModel[0]?.dailyAvgActiveMs).toBe(90 * 60_000)
+  })
 })
