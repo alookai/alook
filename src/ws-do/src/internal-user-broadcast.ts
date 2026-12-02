@@ -13,6 +13,7 @@ export function createInternalUserBroadcastRequest(
   body: BodyInit | null,
   sourceHeaders?: Headers,
   streamingBody = false,
+  signal?: AbortSignal,
 ): Request {
   const headers = new Headers()
   const contentType = sourceHeaders?.get("content-type")
@@ -23,6 +24,7 @@ export function createInternalUserBroadcastRequest(
     method: "POST",
     headers,
     body,
+    ...(signal ? { signal } : {}),
   } as RequestInit & { duplex?: "half" }
   if (streamingBody) init.duplex = "half"
 
@@ -33,6 +35,7 @@ export function createInternalCommunityUserBroadcastRequest(
   targetUserId: string,
   body: BodyInit | null,
   contract: CommunityContract = BUSINESS_SCHEMA_VERSION,
+  signal?: AbortSignal,
 ): Request {
   const headers = new Headers({
     "content-type": "application/json",
@@ -43,6 +46,7 @@ export function createInternalCommunityUserBroadcastRequest(
     method: "POST",
     headers,
     body,
+    ...(signal ? { signal } : {}),
   })
 }
 

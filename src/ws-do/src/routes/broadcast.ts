@@ -11,6 +11,7 @@ import {
   createInternalUserBroadcastRequest,
 } from "../internal-user-broadcast"
 import { settleInBatches } from "../settle-in-batches"
+import { fetchStubWithTimeout, StubFetchTimeoutError } from "../stub-fetch"
 import {
   decodeCommunityTargetPathSegment,
   invalidCommunityBrowserEventResponse,
@@ -32,6 +33,7 @@ type BulkBroadcastBody = {
 
 type BulkTargetResult =
   | { ok: true; sent: number }
+  | { ok: false; failureKind: "throw"; err: string; timedOut: boolean }
   | { ok: false; failureKind: "non-ok" | "invalid-json" | "invalid-sent"; status: number }
 
 type BulkFailureKind = "throw" | "non-ok" | "invalid-json" | "invalid-sent"
@@ -81,10 +83,26 @@ async function broadcastToBulkTarget(
   userId: string,
   messageBody: string,
 ): Promise<BulkTargetResult> {
-  const doId = env.WS_DO.idFromName("user:" + userId)
-  const stub = env.WS_DO.get(doId)
-  const response = await stub.fetch(createInternalUserBroadcastRequest(userId, messageBody))
-  if (!response.ok) return { ok: false, failureKind: "non-ok", status: response.status }
+  let response: Response
+  try {
+    const doId = env.WS_DO.idFromName("user:" + userId)
+    const stub = env.WS_DO.get(doId)
+    response = await fetchStubWithTimeout(
+      stub,
+      (signal) => createInternalUserBroadcastRequest(userId, messageBody, undefined, false, signal),
+    )
+  } catch (err) {
+    return {
+      ok: false,
+      failureKind: "throw",
+      err: String(err),
+      timedOut: err instanceof StubFetchTimeoutError,
+    }
+  }
+  if (!response.ok) {
+    void response.body?.cancel()?.catch(() => {})
+    return { ok: false, failureKind: "non-ok", status: response.status }
+  }
 
   let payload: unknown
   try {
@@ -110,10 +128,26 @@ async function broadcastCommunityToBulkTarget(
   messageBody: string,
   contract: CommunityContract,
 ): Promise<BulkTargetResult> {
-  const doId = env.WS_DO.idFromName("user:" + userId)
-  const stub = env.WS_DO.get(doId)
-  const response = await stub.fetch(createInternalCommunityUserBroadcastRequest(userId, messageBody, contract))
-  if (!response.ok) return { ok: false, failureKind: "non-ok", status: response.status }
+  let response: Response
+  try {
+    const doId = env.WS_DO.idFromName("user:" + userId)
+    const stub = env.WS_DO.get(doId)
+    response = await fetchStubWithTimeout(
+      stub,
+      (signal) => createInternalCommunityUserBroadcastRequest(userId, messageBody, contract, signal),
+    )
+  } catch (err) {
+    return {
+      ok: false,
+      failureKind: "throw",
+      err: String(err),
+      timedOut: err instanceof StubFetchTimeoutError,
+    }
+  }
+  if (!response.ok) {
+    void response.body?.cancel()?.catch(() => {})
+    return { ok: false, failureKind: "non-ok", status: response.status }
+  }
   let payload: unknown
   try {
     payload = await response.json()
@@ -136,9 +170,18 @@ export async function handleUserBroadcast({ request, env, url, traceId, log }: R
 
   const doId = env.WS_DO.idFromName("user:" + userId)
   const stub = env.WS_DO.get(doId)
-  return stub.fetch(
-    createInternalUserBroadcastRequest(userId, request.body, request.headers, true),
-  )
+  try {
+    return await fetchStubWithTimeout(
+      stub,
+      (signal) => createInternalUserBroadcastRequest(userId, request.body, request.headers, true, signal),
+    )
+  } catch (err) {
+    reqLog.warn("user_broadcast_failed", {
+      err: String(err),
+      timedOut: err instanceof StubFetchTimeoutError,
+    })
+    return new Response("broadcast failed", { status: 503 })
+  }
 }
 
 export async function handleCommunityUserBroadcast({ request, env, url, traceId, log }: RouterContext): Promise<Response | null> {
@@ -159,7 +202,18 @@ export async function handleCommunityUserBroadcast({ request, env, url, traceId,
   reqLog.debug("broadcasting community event to user")
   const doId = env.WS_DO.idFromName("user:" + target.target)
   const stub = env.WS_DO.get(doId)
-  return stub.fetch(createInternalCommunityUserBroadcastRequest(target.target, event.body, event.contract))
+  try {
+    return await fetchStubWithTimeout(
+      stub,
+      (signal) => createInternalCommunityUserBroadcastRequest(target.target, event.body, event.contract, signal),
+    )
+  } catch (err) {
+    reqLog.warn("community_user_broadcast_failed", {
+      err: String(err),
+      timedOut: err instanceof StubFetchTimeoutError,
+    })
+    return new Response("broadcast failed", { status: 503 })
+  }
 }
 
 export async function handleUsersBroadcast({ request, env, url, traceId, log }: RouterContext): Promise<Response | null> {
@@ -218,15 +272,25 @@ export async function handleUsersBroadcast({ request, env, url, traceId, log }: 
       reqLog.warn("bulk user broadcast target failed", {
         userId,
         failureKind: "throw",
+        err: String(result.reason),
       })
     } else if (!result.value.ok) {
       failureCount += 1
       failureCounts[result.value.failureKind] += 1
-      reqLog.warn("bulk user broadcast target failed", {
-        userId,
-        failureKind: result.value.failureKind,
-        status: result.value.status,
-      })
+      if (result.value.failureKind === "throw") {
+        reqLog.warn("bulk user broadcast target failed", {
+          userId,
+          failureKind: "throw",
+          err: result.value.err,
+          timedOut: result.value.timedOut,
+        })
+      } else {
+        reqLog.warn("bulk user broadcast target failed", {
+          userId,
+          failureKind: result.value.failureKind,
+          status: result.value.status,
+        })
+      }
     } else {
       successCount += 1
       sent += result.value.sent
@@ -328,13 +392,27 @@ export async function handleCommunityUsersBroadcast({ request, env, url, traceId
     "invalid-json": 0,
     "invalid-sent": 0,
   }
-  for (const result of results) {
+  for (const [index, result] of results.entries()) {
+    const userId = targetUserIds[index]
     if (result.status === "rejected") {
       failureCount += 1
       failureCounts.throw += 1
+      reqLog.warn("community bulk user broadcast target failed", {
+        userId,
+        failureKind: "throw",
+        err: String(result.reason),
+      })
     } else if (!result.value.ok) {
       failureCount += 1
       failureCounts[result.value.failureKind] += 1
+      if (result.value.failureKind === "throw") {
+        reqLog.warn("community bulk user broadcast target failed", {
+          userId,
+          failureKind: "throw",
+          err: result.value.err,
+          timedOut: result.value.timedOut,
+        })
+      }
     } else {
       successCount += 1
       sent += result.value.sent
@@ -440,13 +518,27 @@ export async function handleCommunityDeliveriesBroadcast({ request, env, url, tr
     "invalid-json": 0,
     "invalid-sent": 0,
   }
-  for (const result of results) {
+  for (const [index, result] of results.entries()) {
+    const userId = normalizedDeliveries[index]?.userId
     if (result.status === "rejected") {
       failureCount += 1
       failureCounts.throw += 1
+      reqLog.warn("community bulk deliveries broadcast target failed", {
+        userId,
+        failureKind: "throw",
+        err: String(result.reason),
+      })
     } else if (!result.value.ok) {
       failureCount += 1
       failureCounts[result.value.failureKind] += 1
+      if (result.value.failureKind === "throw") {
+        reqLog.warn("community bulk deliveries broadcast target failed", {
+          userId,
+          failureKind: "throw",
+          err: result.value.err,
+          timedOut: result.value.timedOut,
+        })
+      }
     } else {
       successCount += 1
       sent += result.value.sent

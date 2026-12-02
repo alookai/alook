@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { handleRateLimit } from "./rate-limit"
 import {
   createRouterTestContext,
   loadRouter,
@@ -7,6 +6,7 @@ import {
   type RouterHandler,
   type RouterTestContext,
 } from "./test-harness"
+import { handleRateLimit } from "./rate-limit"
 
 const sharedMocks = getSharedMocks()
 const mockHashCredential = sharedMocks.hashCredential
@@ -15,6 +15,7 @@ const mockGetActiveDoNamesForMachine = sharedMocks.getActiveDoNamesForMachine
 const loggerMocks = {
   child: sharedMocks.loggerChild,
   debug: sharedMocks.loggerDebug,
+  warn: sharedMocks.loggerWarn,
 }
 
 describe("ws-do router", () => {
@@ -99,6 +100,41 @@ describe("ws-do router", () => {
       expect(res.status).toBe(201)
       expect(res.headers.get("x-rate-limit")).toBe("ok")
       expect(await res.json()).toEqual({ allowed: true })
+    })
+
+    it("returns 503 and logs warn without raw key on RATE_LIMIT_DO disconnect", async () => {
+      rateLimitMock.stubFetch.mockRejectedValue(new Error("Network connection lost."))
+      const res = await handler.fetch(new Request("http://localhost/rate-limit/check", {
+        method: "POST",
+        headers: { "content-type": "application/json", "X-Trace-Id": "trace-rl" },
+        body: JSON.stringify({ name: "auth-otp", key: "private@example.com", windowMs: 60_000, max: 5 }),
+      }), env as any)
+
+      expect(res.status).toBe(503)
+      expect(loggerMocks.warn).toHaveBeenCalledWith("rate_limit_do_fetch_failed", {
+        traceId: "trace-rl",
+        name: "auth-otp",
+        automation: false,
+        err: "Error: Network connection lost.",
+      })
+      expect(JSON.stringify(loggerMocks.warn.mock.calls)).not.toContain("private@example.com")
+    })
+
+    it("returns 503 and logs warn on /rate-limit/automation DO disconnect", async () => {
+      rateLimitMock.stubFetch.mockRejectedValue(new Error("Network connection lost."))
+      const res = await handler.fetch(new Request("http://localhost/rate-limit/automation", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "server.create", key: "code-123", period: "day", max: 10 }),
+      }), env as any)
+
+      expect(res.status).toBe(503)
+      expect(loggerMocks.warn).toHaveBeenCalledWith("rate_limit_do_fetch_failed", {
+        name: "server.create",
+        automation: true,
+        err: "Error: Network connection lost.",
+      })
+      expect(JSON.stringify(loggerMocks.warn.mock.calls)).not.toContain("code-123")
     })
   })
 })

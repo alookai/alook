@@ -114,4 +114,23 @@ describe("ws-do workerd runtime", () => {
       wasClean: true,
     })
   })
+
+  it("forwards single-user and bulk broadcasts with bounded timeout signals through real Durable Objects", async () => {
+    const userId = `runtime-broadcast-${crypto.randomUUID()}`
+    const single = await worker.fetch(new Request(`https://worker.test/broadcast/user/${userId}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "runtime.ping" }),
+    }))
+    expect(single.status).toBe(200)
+    await expect(single.json()).resolves.toEqual({ sent: 0 })
+
+    const bulk = await worker.fetch(new Request("https://worker.test/broadcast/users", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ userIds: [userId], message: { type: "runtime.ping" } }),
+    }))
+    expect(bulk.status).toBe(200)
+    await expect(bulk.json()).resolves.toEqual({ sent: 0 })
+  })
 })

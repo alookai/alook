@@ -6,6 +6,7 @@ import {
 import type { RouterContext } from "../router-context"
 import { createInternalCommunityUserBroadcastRequest } from "../internal-user-broadcast"
 import { logCommunityBrowserEventRejected } from "../community-browser-event-ingress"
+import { fetchStubWithTimeout, StubFetchTimeoutError } from "../stub-fetch"
 
 export async function handleAuditBroadcast({ request, env, url, log }: RouterContext): Promise<Response | null> {
   // POST /internal/broadcast-bot-audit-event — the queue-worker calls this
@@ -89,19 +90,25 @@ export async function handleAuditBroadcast({ request, env, url, log }: RouterCon
     })
     return new Response("invalid browser event", { status: 400 })
   }
-  const doId = env.WS_DO.idFromName("user:" + b.ownerUserId)
+  const ownerUserId = b.ownerUserId
+  const doId = env.WS_DO.idFromName("user:" + ownerUserId)
   const stub = env.WS_DO.get(doId)
   try {
-    await stub.fetch(
-      createInternalCommunityUserBroadcastRequest(
-        b.ownerUserId,
+    const response = await fetchStubWithTimeout(
+      stub,
+      (signal) => createInternalCommunityUserBroadcastRequest(
+        ownerUserId,
         encoded.body,
+        undefined,
+        signal,
       ),
     )
+    void response?.body?.cancel()?.catch(() => {})
   } catch (err) {
     log.warn("internal_broadcast_bot_audit_event_failed", {
       err: String(err),
-      ownerUserId: b.ownerUserId,
+      timedOut: err instanceof StubFetchTimeoutError,
+      ownerUserId,
       botId: b.botId,
     })
     return new Response("broadcast failed", { status: 503 })
