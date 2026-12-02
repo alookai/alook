@@ -1,28 +1,30 @@
 {
   "name": "@ameyateams/daemon",
   "version": "0.1.77",
-  "description": "Alook agent daemon — host-side runtime backend, process manager, credential proxy, and control plane.",
+  "description": "AmeyaTeams bot runtime — runs AI agents on your local machine, connects to AmeyaTeams workspaces over WebSocket.",
   "license": "Apache-2.0",
-  "homepage": "https://github.com/alookai/alook#readme",
+  "author": "Ameya Cloud",
+  "homepage": "https://teams.ameyacloud.workers.dev",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/alookai/alook.git",
+    "url": "git+https://github.com/mohankumar-ameya/ameyateams.git",
     "directory": "src/daemon"
   },
   "bugs": {
     "url": "https://github.com/alookai/alook/issues"
   },
   "keywords": [
-    "alook",
-    "daemon",
-    "ai",
-    "agent",
-    "email"
+    "ameyateams",
+    "bot",
+    "ai-agent",
+    "claude-code",
+    "cloudflare",
+    "daemon"
   ],
   "type": "module",
   "main": "./dist/index.js",
   "bin": {
-    "alook-daemon": "dist/cli/index.js"
+    "ameyateams-daemon": "dist/cli/index.js"
   },
   "files": [
     "dist",

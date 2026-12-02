@@ -40,7 +40,7 @@ function packFixture(version: string): string {
     version,
     type: "module",
     main: "./dist/index.js",
-    bin: { "alook-daemon": "dist/cli/index.js" },
+    bin: { "ameyateams-daemon": "dist/cli/index.js" },
     files: ["dist"],
     engines: sourcePackage.engines,
     dependencies: sourcePackage.dependencies,
@@ -68,7 +68,7 @@ function runNpmPackage(
   return new Promise((resolve, reject) => {
     const packageCommand = withoutNpmExecPath
       ? [process.execPath, strippedNpmContextLauncher]
-      : ["alook-daemon"];
+      : ["ameyateams-daemon"];
     execFile("npm", ["exec", "--yes", "--no-audit", `--package=${tgz}`, "--", ...packageCommand, ...args], {
       env: { ...process.env, ...env },
       maxBuffer: 10 * 1024 * 1024,
@@ -243,7 +243,7 @@ beforeAll(() => {
     'import { spawnSync } from "node:child_process";',
     "const env = { ...process.env };",
     "delete env.npm_execpath;",
-    'const executable = process.platform === "win32" ? "alook-daemon.cmd" : "alook-daemon";',
+    'const executable = process.platform === "win32" ? "ameyateams-daemon.cmd" : "ameyateams-daemon";',
     'const result = spawnSync(executable, process.argv.slice(2), { env, stdio: "inherit", shell: process.platform === "win32" });',
     "if (result.error) throw result.error;",
     "process.exit(result.status ?? 1);",

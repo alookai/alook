@@ -216,7 +216,7 @@ function readTestPackageMap(baseDir: string, machineId: string): Record<string, 
 export function packageSpec(baseDir: string, machineId: string, version: "latest" | string): string {
   const mapped = readTestPackageMap(baseDir, machineId)?.[version];
   if (mapped) return mapped;
-  return `@alook/daemon@${version}`;
+  return `@ameyateams/daemon@${version}`;
 }
 
 export function fixedNpmArgs(args: {
@@ -232,7 +232,7 @@ export function fixedNpmArgs(args: {
     "--no-audit",
     `--package=${args.packageSpec}`,
     "--",
-    "alook-daemon",
+    "ameyateams-daemon",
     "daemon",
     args.command,
     "--id",
