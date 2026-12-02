@@ -115,6 +115,12 @@ interface ActiveSpawnState {
   acceptedCallbacks: Map<string, { onAccepted?: () => void; inlinedMessages?: Message[]; typingChannels?: readonly TypingChannelScope[] }>;
   pendingTypingChannels: Map<string, readonly TypingChannelScope[]>;
   pendingTimelineInboxPulls: Map<string, Message[]>;
+  retriedCommandIds: Set<string>;
+}
+
+function isTurnBoundarySteeringCancellation(code: string): boolean {
+  return code === "turn_completed_before_command_acceptance"
+    || code === "turn_closed_before_command_acceptance";
 }
 interface ManagedSessionLifecycle {
   session: DaemonAgentSession;
@@ -1573,7 +1579,7 @@ export class AgentProcessManager {
                 }
                 return;
               }
-              const finalMsg = prepared
+              const preparedMsg = prepared
                 ? this.prepareDelivery({
                     ...effect.message,
                     id: baseId,
@@ -1582,6 +1588,15 @@ export class AgentProcessManager {
                     preparedInput: undefined,
                   })
                 : this.prepareDelivery({ ...effect.message, id: baseId });
+              const finalMsg = exactOwner.retriedCommandIds.has(baseId)
+                ? {
+                    ...preparedMsg,
+                    preparedInput: {
+                      ...preparedMsg.preparedInput,
+                      attemptId: randomUUID(),
+                    },
+                  }
+                : preparedMsg;
               effect.message = finalMsg;
               const input = finalMsg.preparedInput;
               const hasExistingRoot = exactOwner.activeSpan != null;
@@ -1607,8 +1622,24 @@ export class AgentProcessManager {
                 exactOwner.acceptedCallbacks.delete(input.id);
                 exactOwner.pendingTimelineInboxPulls.delete(input.id);
                 if (!exactOwner.pendingDeliverySpans.has(input.id)) return;
-                this.settlePendingDelivery(exactOwner, input.id, hasExistingRoot ? "rejected" : "failed");
+                const turnBoundarySteeringCancelled = hasExistingRoot && isTurnBoundarySteeringCancellation(code);
+                if (turnBoundarySteeringCancelled) {
+                  exactOwner.retriedCommandIds.add(input.id);
+                }
+                this.settlePendingDelivery(
+                  exactOwner,
+                  input.id,
+                  hasExistingRoot && !turnBoundarySteeringCancelled ? "rejected" : "failed",
+                );
                 exactOwner.inputDeliveries.delete(input.id);
+                if (turnBoundarySteeringCancelled) {
+                  this.log.info("steering delivery cancelled at turn boundary; requeued for next turn", {
+                    agentId: effect.agentId,
+                    commandId: input.id,
+                    code,
+                  });
+                  return;
+                }
                 this.emitErrorAudit(effect.agentId, "runtime", code, detail);
                 if (!hasExistingRoot) {
                   this.closeTurn(exactOwner, associatedSpan, { event: "turn_abort", abortCause: "send_threw" });
@@ -1649,7 +1680,16 @@ export class AgentProcessManager {
             });
             break;
           }
-          const message = this.prepareDelivery(effect.message);
+          const preparedMessage = this.prepareDelivery(effect.message);
+          const message = exactOwner?.retriedCommandIds.has(preparedMessage.preparedInput.id)
+            ? {
+                ...preparedMessage,
+                preparedInput: {
+                  ...preparedMessage.preparedInput,
+                  attemptId: randomUUID(),
+                },
+              }
+            : preparedMessage;
           effect.message = message;
           const input = message.preparedInput;
           const deferUnreadInSession = Boolean(
@@ -1676,8 +1716,24 @@ export class AgentProcessManager {
             exactOwner.acceptedCallbacks.delete(input.id);
             exactOwner.pendingTimelineInboxPulls.delete(input.id);
             if (!exactOwner.pendingDeliverySpans.has(input.id)) return;
-            this.settlePendingDelivery(exactOwner, input.id, hasExistingRoot ? "rejected" : "failed");
+            const turnBoundarySteeringCancelled = hasExistingRoot && isTurnBoundarySteeringCancellation(code);
+            if (turnBoundarySteeringCancelled) {
+              exactOwner.retriedCommandIds.add(input.id);
+            }
+            this.settlePendingDelivery(
+              exactOwner,
+              input.id,
+              hasExistingRoot && !turnBoundarySteeringCancelled ? "rejected" : "failed",
+            );
             exactOwner.inputDeliveries.delete(input.id);
+            if (turnBoundarySteeringCancelled) {
+              this.log.info("steering delivery cancelled at turn boundary; requeued for next turn", {
+                agentId: effect.agentId,
+                commandId: input.id,
+                code,
+              });
+              return;
+            }
             this.emitErrorAudit(effect.agentId, "runtime", code, detail);
             if (!hasExistingRoot) {
               this.closeTurn(exactOwner, associatedSpan, { event: "turn_abort", abortCause: "send_threw" });
@@ -1995,6 +2051,7 @@ export class AgentProcessManager {
       acceptedCallbacks: new Map(),
       pendingTypingChannels: new Map(),
       pendingTimelineInboxPulls: new Map(),
+      retriedCommandIds: new Set(),
     };
     const previousOwner = this.activeSpawnState.get(agentId);
     if (previousOwner && previousOwner !== state) {
@@ -2064,6 +2121,7 @@ export class AgentProcessManager {
       state.acceptedCallbacks.clear();
       state.pendingTypingChannels.clear();
       state.pendingTimelineInboxPulls.clear();
+      state.retriedCommandIds.clear();
       if (state.session && this.sessions.get(agentId) === state.session) this.sessions.delete(agentId);
       this.liveSessions.delete(agentId);
       if (this.activeSpawnState.get(agentId) === state) this.liveBackendIds.delete(agentId);
@@ -2388,7 +2446,8 @@ export class AgentProcessManager {
             return remaining;
           }
           const resolvedTypingChannels = prepared.typingChannels ?? fallbackTypingChannels;
-          const formattedMsg = this.prepareDelivery({
+          const keptAttemptId = batch[firstUnreadIdx]?.attemptId;
+          const preparedFormattedMsg = this.prepareDelivery({
             ...representativeMsg,
             id: keptId,
             text: prepared.text,
@@ -2396,6 +2455,15 @@ export class AgentProcessManager {
             typingChannels: resolvedTypingChannels,
             preparedInput: undefined,
           });
+          const formattedMsg = keptAttemptId
+            ? {
+                ...preparedFormattedMsg,
+                preparedInput: {
+                  ...preparedFormattedMsg.preparedInput,
+                  attemptId: keptAttemptId,
+                },
+              }
+            : preparedFormattedMsg;
           state.inputDeliveries.set(keptId, formattedMsg);
           state.pendingTypingChannels.delete(keptId);
           if (prepared.onAccepted || prepared.inlinedMessages?.length || resolvedTypingChannels.length > 0) {
@@ -2642,8 +2710,26 @@ export class AgentProcessManager {
       owner.acceptedCallbacks.delete(event.commandId);
       owner.pendingTimelineInboxPulls.delete(event.commandId);
       const inputFailure = event.scope === "input" || (event.scope !== "turn" && owner.pendingDeliverySpans.get(event.commandId)?.mode === "busy");
-      const pending = this.settlePendingDelivery(owner, event.commandId, inputFailure ? "rejected" : "failed");
+      const turnBoundarySteeringCancelled = inputFailure && isTurnBoundarySteeringCancellation(event.error.code);
+      if (turnBoundarySteeringCancelled) {
+        owner.retriedCommandIds.add(event.commandId);
+      }
+      const pending = this.settlePendingDelivery(
+        owner,
+        event.commandId,
+        inputFailure && !turnBoundarySteeringCancelled ? "rejected" : "failed",
+      );
       owner.inputDeliveries.delete(event.commandId);
+      if (turnBoundarySteeringCancelled) {
+        if (pending) {
+          this.log.info("steering delivery cancelled at turn boundary; requeued for next turn", {
+            agentId,
+            commandId: event.commandId,
+            code: event.error.code,
+          });
+        }
+        return;
+      }
       if (inputFailure) {
         this.emitErrorAudit(agentId, "runtime", event.error.code, event.error.message);
         return;

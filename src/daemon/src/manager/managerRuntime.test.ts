@@ -7076,4 +7076,251 @@ describe("JIT pre-delivery unread preparation", () => {
       await mgr.stopAll();
     }
   });
+
+  it("requeues turn_completed_before_command_acceptance for immediate next turn without error audit and cleans JIT/typing state", async () => {
+    const session = b1Session([], "codex", "root-turn");
+    const onBotAuditEvent = vi.fn();
+    const onTypingChannelsActivated = vi.fn();
+    const onAcceptedFirst = vi.fn();
+    const onAcceptedRetry = vi.fn();
+    let prepareCount = 0;
+    const mgr = new AgentProcessManager({
+      driverFor: () => b1PersistentDriver(),
+      baseContextFor: () => ({
+        workingDirectory: "/tmp",
+        agentId: "a1",
+        standingPrompt: "",
+        config: {} as LaunchContext["config"],
+        credentialProxy: {} as LaunchContext["credentialProxy"],
+      }),
+      sessionFactory: (hooks) => bindFactorySession(hooks, session),
+      onBotAuditEvent,
+      onTypingChannelsActivated,
+      sessionSupportsBatchPreparation: false,
+      prepareUnreadDelivery: vi.fn(async () => {
+        prepareCount += 1;
+        return {
+          kind: "deliver" as const,
+          text: `unread batch ${prepareCount}`,
+          includeWakeFooter: false,
+          typingChannels: [{ channelId: "ch-1" }],
+          onAccepted: prepareCount === 1 ? onAcceptedFirst : onAcceptedRetry,
+        };
+      }),
+    });
+    mgr.register("a1", { launchId: "launch-a" });
+    mgr.deliver("a1", { id: "first", seq: 1, text: "first" });
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+
+    const sentInputs: Array<{ id: string; attemptId?: string; text: string }> = [];
+    session.send = vi.fn(async (input) => {
+      sentInputs.push({ id: input.id, attemptId: input.attemptId, text: input.text });
+      return { status: "accepted" as const, delivery: "steer" as const, commandId: input.id, turnId: "root-turn" };
+    });
+
+    mgr.deliver("a1", {
+      id: "steer-1",
+      seq: 2,
+      text: "You have 1 new unread message.",
+      includeWakeFooter: true,
+      typingChannels: [{ channelId: "ch-1" }],
+    });
+    await vi.waitFor(() => expect(sentInputs).toHaveLength(1));
+
+    const internal = mgr as unknown as {
+      activeSpawnState: Map<string, {
+        pendingUnreadMessages: Map<string, unknown>;
+        pendingTypingChannels: Map<string, unknown>;
+        acceptedCallbacks: Map<string, unknown>;
+      }>;
+      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex">, runtimeId: "codex", owner: object): void;
+    };
+    const owner = internal.activeSpawnState.get("a1")!;
+    internal.onAgentEvent("a1", {
+      type: "command_failed",
+      scope: "input",
+      commandId: "steer-1",
+      turnId: "root-turn",
+      error: {
+        category: "cancelled",
+        code: "turn_completed_before_command_acceptance",
+        message: "Turn completed before command acceptance",
+        retryable: false,
+      },
+      sequence: 300,
+      sessionInstanceId: "test-instance",
+      at: Date.now(),
+    } as never, "codex", owner);
+
+    expect(owner.pendingUnreadMessages.has("steer-1")).toBe(false);
+    expect(owner.pendingTypingChannels.has("steer-1")).toBe(false);
+    expect(owner.acceptedCallbacks.has("steer-1")).toBe(false);
+    expect(mgr.snapshot().agents.a1.inbox).toHaveLength(1);
+    expect(mgr.snapshot().agents.a1.inbox[0]?.id).toBe("steer-1");
+    expect(session.stop).not.toHaveBeenCalled();
+    expect(onBotAuditEvent).not.toHaveBeenCalled();
+    expect(onAcceptedFirst).not.toHaveBeenCalled();
+    expect(onTypingChannelsActivated).not.toHaveBeenCalled();
+
+    internal.onAgentEvent("a1", {
+      type: "turn_completed",
+      turnId: "root-turn",
+      commandIds: ["first"],
+      result: { outcome: "success", backendSessionId: "s1" },
+      sequence: 301,
+      sessionInstanceId: "test-instance",
+      at: Date.now(),
+    } as never, "codex", owner);
+
+    await vi.waitFor(() => expect(sentInputs).toHaveLength(2));
+    expect(sentInputs[1]!.id).toBe("steer-1");
+    expect(sentInputs[1]!.attemptId).toBeTruthy();
+    expect(sentInputs[1]!.attemptId).not.toBe(sentInputs[0]!.attemptId);
+    expect(sentInputs[1]!.text).toContain("unread batch 2");
+
+    internal.onAgentEvent("a1", {
+      type: "command_accepted",
+      commandId: "steer-1",
+      turnId: "next-turn",
+      delivery: "prompt",
+      sequence: 302,
+      sessionInstanceId: "test-instance",
+      at: Date.now(),
+    } as never, "codex", owner);
+
+    expect(onAcceptedFirst).not.toHaveBeenCalled();
+    expect(onAcceptedRetry).toHaveBeenCalledTimes(1);
+    expect(onTypingChannelsActivated).toHaveBeenCalledWith({
+      agentId: "a1",
+      channels: [{ channelId: "ch-1" }],
+    });
+    expect(onBotAuditEvent).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "turn_completed_before_command_acceptance",
+    "turn_closed_before_command_acceptance",
+  ] as const)("handles %s rejection receipt before command_failed once without error audit", async (code) => {
+    const session = b1Session([], "codex", "root-turn");
+    const onBotAuditEvent = vi.fn();
+    const { mgr } = b1Manager({
+      sessions: [session],
+      onBotAuditEvent,
+    });
+    mgr.deliver("a1", { id: "first", seq: 1, text: "first" });
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+
+    const sentInputs: Array<{ id: string; attemptId?: string }> = [];
+    let attempt = 0;
+    session.send = vi.fn(async (input) => {
+      attempt += 1;
+      sentInputs.push({ id: input.id, attemptId: input.attemptId });
+      if (attempt === 1) {
+        return {
+          status: "rejected" as const,
+          reason: "runtime_unavailable" as const,
+          error: {
+            category: "cancelled" as const,
+            code,
+            message: "Turn completed before command acceptance",
+            retryable: false,
+          },
+        };
+      }
+      return { status: "accepted" as const, delivery: "prompt" as const, commandId: input.id, turnId: "next-turn" };
+    });
+
+    mgr.deliver("a1", { id: "steer-race", seq: 2, text: "follow-up" });
+    await vi.waitFor(() => expect(mgr.snapshot().agents.a1.inbox).toHaveLength(1));
+
+    const internal = mgr as unknown as {
+      activeSpawnState: Map<string, object>;
+      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex">, runtimeId: "codex", owner: object): void;
+    };
+    const owner = internal.activeSpawnState.get("a1")!;
+    internal.onAgentEvent("a1", {
+      type: "command_failed",
+      scope: "input",
+      commandId: "steer-race",
+      turnId: "root-turn",
+      error: {
+        category: "cancelled",
+        code,
+        message: "Turn completed before command acceptance",
+        retryable: false,
+      },
+      sequence: 300,
+      sessionInstanceId: "test-instance",
+      at: Date.now(),
+    } as never, "codex", owner);
+
+    expect(mgr.snapshot().agents.a1.inbox).toHaveLength(1);
+    expect(session.stop).not.toHaveBeenCalled();
+    expect(onBotAuditEvent).not.toHaveBeenCalled();
+
+    internal.onAgentEvent("a1", {
+      type: "turn_completed",
+      turnId: "root-turn",
+      commandIds: ["first"],
+      result: { outcome: "success", backendSessionId: "s1" },
+      sequence: 301,
+      sessionInstanceId: "test-instance",
+      at: Date.now(),
+    } as never, "codex", owner);
+
+    await vi.waitFor(() => expect(sentInputs).toHaveLength(2));
+    expect(sentInputs[1]!.id).toBe("steer-race");
+    expect(sentInputs[1]!.attemptId).toBeTruthy();
+    expect(onBotAuditEvent).not.toHaveBeenCalled();
+  });
+
+  it("still rejects and emits an error audit for non-boundary input failures", async () => {
+    const session = b1Session([], "codex", "root-turn");
+    const onBotAuditEvent = vi.fn();
+    const { mgr } = b1Manager({
+      sessions: [session],
+      onBotAuditEvent,
+    });
+    mgr.deliver("a1", { id: "first", seq: 1, text: "first" });
+    await Promise.resolve();
+    await session.fire("runtime_event", { kind: "session_init", sessionId: "s1" });
+
+    session.send = vi.fn(async () => ({ status: "queued" as const, reason: "runtime_busy" as const, commandId: "steer-err" }));
+    mgr.deliver("a1", { id: "steer-err", seq: 2, text: "follow-up" });
+    await Promise.resolve();
+
+    const internal = mgr as unknown as {
+      activeSpawnState: Map<string, object>;
+      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex">, runtimeId: "codex", owner: object): void;
+    };
+    const owner = internal.activeSpawnState.get("a1")!;
+    internal.onAgentEvent("a1", {
+      type: "command_failed",
+      scope: "input",
+      commandId: "steer-err",
+      turnId: "root-turn",
+      error: {
+        category: "process",
+        code: "delivery_failed",
+        message: "pipe write failed",
+        retryable: true,
+      },
+      sequence: 300,
+      sessionInstanceId: "test-instance",
+      at: Date.now(),
+    } as never, "codex", owner);
+
+    expect(mgr.snapshot().agents.a1.inbox).toEqual([]);
+    expect(session.stop).not.toHaveBeenCalled();
+    expect(onBotAuditEvent).toHaveBeenCalledWith(
+      "a1",
+      expect.objectContaining({
+        kind: "error",
+        payload: expect.objectContaining({ scope: "runtime", code: "delivery_failed" }),
+      }),
+      expect.anything(),
+    );
+  });
 });

@@ -69,8 +69,14 @@ interface CommandRecord {
   ordinal: number;
   admitted: boolean;
   returned: boolean;
+  retryableFailure: boolean;
   pendingReturn?: { evidence: InputReturnEvidence; reason: string; retryable: boolean };
   observations: Set<"native_ack" | "user_message" | "conversation">;
+}
+
+function isTurnBoundaryBeforeAcceptanceCode(code: string): boolean {
+  return code === "turn_completed_before_command_acceptance"
+    || code === "turn_closed_before_command_acceptance";
 }
 
 interface SafeBoundaryDelivery {
@@ -511,15 +517,20 @@ implements AgentSession<Specs, Id> {
       return Promise.resolve({ status: "rejected", reason: "duplicate_conflict" });
     }
     const previous = this.latestCommands.get(message.id);
-    if (previous && (!previous.returned || JSON.stringify([previous.message.kind, previous.message.text, previous.message.sequence]) !== JSON.stringify([message.kind, message.text, message.sequence]))) {
-      return Promise.resolve({ status: "rejected", reason: "duplicate_conflict" });
+    if (previous) {
+      const canRetryUnadmitted = !previous.admitted && previous.retryableFailure;
+      const samePayload = JSON.stringify([previous.message.kind, previous.message.text, previous.message.sequence])
+        === JSON.stringify([message.kind, message.text, message.sequence]);
+      if (!canRetryUnadmitted && (!previous.returned || !samePayload)) {
+        return Promise.resolve({ status: "rejected", reason: "duplicate_conflict" });
+      }
     }
     let resolve!: (receipt: DeliveryReceipt) => void;
     let reject!: (error: unknown) => void;
     const promise = new Promise<DeliveryReceipt>((yes, no) => { resolve = yes; reject = no; });
     const record: CommandRecord = {
       method, canonical, promise, message: { ...message }, attemptId,
-      ordinal: previous?.ordinal ?? ++this.commandOrdinal, admitted: false, returned: false,
+      ordinal: previous?.ordinal ?? ++this.commandOrdinal, admitted: false, returned: false, retryableFailure: false,
       observations: new Set(),
     };
     this.commands.set(key, record);
@@ -1369,6 +1380,12 @@ implements AgentSession<Specs, Id> {
     }
   }
 
+  private markCommandRetryableFailure(commandId: string, code: string): void {
+    if (!isTurnBoundaryBeforeAcceptanceCode(code)) return;
+    const record = this.latestCommands.get(commandId);
+    if (record && !record.admitted) record.retryableFailure = true;
+  }
+
   private failSafeBoundaryDelivery(
     category: AgentDriverError["category"],
     code: string,
@@ -1379,6 +1396,7 @@ implements AgentSession<Specs, Id> {
     delivery.finalized = true;
     const error = driverError(category, code, message);
     for (const item of delivery.items) {
+      this.markCommandRetryableFailure(item.message.id, code);
       this.emit({
         type: "command_failed",
         scope: "input",
@@ -1668,6 +1686,7 @@ implements AgentSession<Specs, Id> {
         : driverError("process", "delivery_failed", String(error), true));
       if (!delivery.finalized) {
         delivery.finalized = true;
+        this.markCommandRetryableFailure(message.id, failure.code);
         this.emit({ type: "command_failed", scope: "input", commandId: message.id, turnId: activeTurn.turnId, error: failure });
       }
       return { status: "rejected", reason: "runtime_unavailable", error: failure };
@@ -1765,6 +1784,7 @@ implements AgentSession<Specs, Id> {
             : driverError("process", "delivery_failed", String(error), true));
           if (!entry.finalized) {
             entry.finalized = true;
+            this.markCommandRetryableFailure(entry.message.id, failure.code);
             this.emit({ type: "command_failed", scope: "input", commandId: entry.message.id, turnId: activeTurn.turnId, error: failure });
           }
           entry.resolve({ status: "rejected", reason: "runtime_unavailable", error: failure });
@@ -1793,6 +1813,7 @@ implements AgentSession<Specs, Id> {
       if (delivery.finalized) continue;
       delivery.finalized = true;
       delivery.failure = error;
+      this.markCommandRetryableFailure(delivery.message.id, code);
       this.emit({
         type: "command_failed",
         scope: "input",
