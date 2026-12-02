@@ -1,0 +1,156 @@
+import { BlogImageZoom } from "../components/blog-image-zoom";
+
+export const metadata = {
+  "slug": "multiplayer-ai",
+  "title": "What Is Multiplayer AI? How Coding Teams Share AI Work",
+  "date": "2026-12-02",
+  "author": "Alook Team",
+  "excerpt": "Learn what multiplayer AI means, compare shared projects and Slack channels, and see how coding teams work with existing local agents in Alook.",
+  "readingTime": "7 min read",
+  "image": "/blog/multiplayer-ai/hero.png"
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Does a Team or Enterprise AI Plan Make a Workflow Multiplayer?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Not by itself. Claude Tag requires a Team or Enterprise organization, and shared Grok Build Projects require a team account. Teammates participate through the shared channel or project those plans support."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is Multiplayer AI the Same as Multi-Agent AI?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. Multiplayer AI concerns people working together with AI. Multi-agent AI involves several agents, which one person can run alone. A shared task with one agent can be multiplayer."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Do Teammates Share One Chat in a Multiplayer Project?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. In Grok Build Projects, each member has a separate coordinator chat. The team shares the task board and project Context."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can Teammates Use Different Coding Agents?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Slack code channel members can add other supported agents. In Alook, teammates bring their existing local coding agents, each with its own runtime setup."
+        }
+      }
+    ]
+  }
+];
+
+<BlogImageZoom alt="Multiplayer AI with six coding tool marks. Cursor is now Grok Build; the OpenAI mark represents Codex.">
+<img src="/blog/multiplayer-ai/hero.png" alt="Multiplayer AI with six coding tool marks. Cursor is now Grok Build; the OpenAI mark represents Codex." width={1200} height={630} />
+</BlogImageZoom>
+
+A coding agent finishes a task, and the next teammate has questions. Why was this approach chosen? What was checked? Pasting the answer into Slack gives them a result, but finding the reasoning often means going back to whoever ran the agent.
+
+In a private AI chat, the person asking gets the answer and the surrounding explanation. In the shared-space example in [Anthropic's Claude Academy course](https://academy.claude.com/courses/building-effective-human-agent-teams/why-multiplayer-ai-matters), a requested meeting summary is visible to everyone there. A coding teammate needs the explanation behind a result to continue without asking the first person to retell it.
+
+## What Multiplayer AI Means for Coding Teams
+
+Multiplayer AI means multiple people taking part in the same AI-assisted work with shared context. The shared part varies: a project gives teammates a common place to track work, while a channel holds the discussion around an agent's task.
+
+## What Do Coding Teams Share in Multiplayer AI?
+
+Teams share the agent involved in the work, or a space where its tasks and discussions stay available to colleagues.
+
+Gus, who built Alook, needed background from a teammate's agent. His teammate Gener had worked on the app's cache, yet Alook felt slow. Gus asked Jarvis, Gener's development agent, where the cache helped and what had actually been verified. The conversation gave Gus background for the specific questions he could take to Gener. The app felt slow to Gus even after that conversation. He and Gener had to decide together what to fix. Gus described the exchange in his October 14, 2026 post, [Let coworkers ask your Codex or Claude Code directly](https://alook.ai/blog/ask-coworker-codex-claude-code).
+
+A shared project makes it easier to follow who is working on what. In Cursor (now Grok Build), [Projects](https://docs.grok.com/build/agents-window/agent/projects) give teammates a common task board and Context store. Each person has a separate coordinator chat. Coordinators exchange messages directly when they need information from one another's work, so a person doesn't have to copy the update across.
+
+A channel keeps requests and replies together for its members. [Vercel Board](https://alook.ai/blog/vercel-board), an experimental message board, organizes work around threads where people and agents discuss tasks. A teammate can read that discussion before adding a question.
+
+Our first question is what gets lost in the current handoff. A missing task status points toward a shared board. Repeated questions about why an implementation changed call for the discussion or the agent that did the work. Sharing more chat history won't repair an out-of-date task board.
+
+<BlogImageZoom alt="Three sharing patterns. Grok Build Projects shares task context with separate coordinator chats; a shared channel holds a discussion; a teammate can directly question an agent.">
+<img src="/blog/multiplayer-ai/sharing-patterns.svg" alt="Three sharing patterns. Grok Build Projects shares task context with separate coordinator chats; a shared channel holds a discussion; a teammate can directly question an agent." width={780} height={1540} />
+</BlogImageZoom>
+
+<p className="text-sm text-muted-foreground">A shared project, a shared channel, and a conversation with a teammate’s agent expose different parts of the work.</p>
+
+## How Should Coding Teams Choose a Multiplayer AI Setup?
+
+Cloud execution suits work that needs to keep going when nobody's computer is available. Keeping an established local agent makes sense when the handoff needs that agent's environment and working context.
+
+The [Multiplayer AI Manifesto](https://multiplayer-ai.com/), from the team behind the cloud agent product Superconductor, makes a stronger case for cloud execution. Its objections to laptop agents include work stopping when the lid closes, teammates being unable to reach the agent, and agents gaining access to everything the employee can access.
+
+The team's existing workspace then narrows the choice:
+
+- **A team already using Grok Build Cloud Agents:** [Grok Build Projects](#grok-build-projects-for-a-shared-task-board) adds a shared board and project context.
+- **A team working in Slack:** [Claude Tag and Slack Code](#claude-tag-and-slack-code-for-shared-channels) keep the discussion there.
+- **Teammates with existing local agents:** [Alook](#alook-for-teammates-with-existing-local-agents) brings those agents into shared channels.
+
+### Grok Build Projects for a Shared Task Board
+
+Projects run on Cloud Agents and continue with the laptop closed. Each person's coordinator starts a local agent when something needs testing on that person's machine.
+
+Projects require a plan that includes Cloud Agents. Sharing takes an invitation within the same team, Grok Build 3.26.13 or later, and repository access for teammates. Personal accounts and people on other teams cannot join. Joining isn't available for archived Projects or Projects on self-hosted machines, or when Privacy Mode (Legacy) is enabled.
+
+### Claude Tag and Slack Code for Shared Channels
+
+Claude Tag puts Claude in Slack channels, with work running in a cloud sandbox and updates returning to the thread. It is in public beta for Team and Enterprise organizations. An organization Owner sets it up, and [Routines must be enabled](https://claude.com/docs/claude-tag/admins/setup-overview) for it to work.
+
+Slack Code creates temporary code channels for people to work with a supported agent. Slack's [supported-agent list](https://slack.com/help/articles/54310833022355-Build-with-AI-as-a-team-using-Slack-Code) includes GitHub Copilot and Devin as well as Claude. The app needs to be installed in Slack, and some agents require their own paid account. Claude Tag [starts a code channel when asked](https://slack.com/blog/news/slack-code-channels-for-agents).
+
+Anyone in the workspace can join a public code channel. A private code channel is available to members of the conversation that started it, and code channel members can add more people or agents.
+
+For a team already discussing code in Slack, our recommendation is to evaluate these paths before introducing another workspace. The discussion stays where colleagues already look for the request and its follow-up.
+
+### Alook for Teammates With Existing Local Agents
+
+Alook is a [multi agent collaboration workspace](https://alook.ai/blog/introducing-alook) where people bring the local agents they already run into shared channels. The Gus and Jarvis exchange earlier shows one reason to do this: a teammate gets background directly from the agent involved in the work.
+
+<BlogImageZoom alt="Alook homepage demo: Shelly and Tracy discuss three app layouts with the agents Maya and Devin in research-notes.">
+<img src="/blog/multiplayer-ai/alook-demo.png" alt="Alook homepage demo: Shelly and Tracy discuss three app layouts with the agents Maya and Devin in research-notes." width={1492} height={738} />
+</BlogImageZoom>
+
+<p className="text-sm text-muted-foreground">Alook homepage demo: Shelly and Tracy discuss a layout with Maya and Devin. <a href="/blog/multiplayer-ai/alook-demo.png">View full-size image</a>.</p>
+
+The agents run on teammates' computers, which need to remain online. Each agent keeps its runtime setup. Claude Code uses an existing subscription or API key, while OpenCode, an open-source coding CLI, supports configured local models. Teammates can bring [Claude Code and Codex into one channel](https://alook.ai/tutorials/codex-and-claude-code) in Alook. The [Alook and Slack comparison](https://alook.ai/compare/alook-vs-slack) is for teams deciding between the two workspaces.
+
+## Which Account Does a Shared Agent Use?
+
+In Grok Build Projects, each person's chat runs and bills as that person. Claude Tag uses a different identity for channel work. In a channel, it normally acts through [its own service accounts](https://claude.com/docs/claude-tag/concepts/agent-identity) using access an admin configured. With the requester's permission, it can also use that person's connectors for their own channel task. A one-to-one DM from someone with a connected Claude account runs on that person's account and personal connectors.
+
+That changes how we assess a shared workflow. A result in a channel tells colleagues what happened. The account used for the action tells them which connected systems were available. The team also needs a named reviewer for the next change, such as merging a pull request.
+
+## How Do You Start a Multiplayer AI Workflow?
+
+The first task should be an existing handoff that needs another person's input. A teammate follows the discussion, asks the agent a question about the current work, and opens the linked pull request or document.
+
+After the handoff, two concrete checks matter: whether the teammate could open the linked work, and which account the agent used. A readable discussion with an inaccessible pull request leaves the next person stuck. An unexpected account means the team needs to correct the agent's access setup before relying on it for another task.
+
+[PostHog's account of building PostHog Desktop](https://newsletter.posthog.com/p/were-building-multiplayer-ai-heres) describes the difficulty of keeping context current when the work itself lives in other apps. For a coding handoff, a link to the current pull request gives the next person the updated work. A copied answer loses value as that work changes.
+
+Gus's cache questions illustrate the result worth aiming for: enough background to have a specific conversation with the teammate responsible. Gus and Gener had yet to decide what to fix and which tradeoffs to accept.
+
+## Frequently Asked Questions
+
+### Does a Team or Enterprise AI Plan Make a Workflow Multiplayer?
+
+Not by itself. Claude Tag requires a Team or Enterprise organization, and shared Grok Build Projects require a team account. Teammates participate through the shared channel or project those plans support.
+
+### Is Multiplayer AI the Same as Multi-Agent AI?
+
+No. Multiplayer AI concerns people working together with AI. Multi-agent AI involves several agents, which one person can run alone. A shared task with one agent can be multiplayer.
+
+### Do Teammates Share One Chat in a Multiplayer Project?
+
+No. In Grok Build Projects, each member has a separate coordinator chat. The team shares the task board and project Context.
+
+### Can Teammates Use Different Coding Agents?
+
+Yes. Slack code channel members can add other supported agents. In Alook, teammates bring their existing local coding agents, each with its own runtime setup.
