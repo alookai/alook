@@ -1,6 +1,6 @@
 "use client"
 
-import { forwardRef, useCallback, useContext, useRef, useState, type ReactNode } from "react"
+import { forwardRef, useCallback, useContext, useState, type ReactNode } from "react"
 import { QueryClient, QueryClientContext, QueryClientProvider } from "@tanstack/react-query"
 import type { CommunityChannelResource, MentionType } from "@alook/shared"
 import { ConversationActivityContext } from "@/contexts/view-activity"
@@ -62,45 +62,46 @@ export const InboxReplyComposer = forwardRef<ComposerHandle, InboxReplyComposerP
     ref,
   ) {
     const [errorMessage, setErrorMessage] = useState<string | null>(null)
-    const pendingNonceRef = useRef<{ signature: string; nonce: string } | null>(null)
 
     const handleDraftChange = useCallback(() => {
-      pendingNonceRef.current = null
       setErrorMessage(null)
     }, [])
 
     const handleCancelReply = useCallback(() => {
-      pendingNonceRef.current = null
       setErrorMessage(null)
       onCancelReply?.()
     }, [onCancelReply])
 
-    const handleDeferredSubmit = useCallback(
-      async (markdown: string, attachments?: SendAttachment[], mentionType?: MentionType) => {
-        const attachmentSig = attachments?.map((item) => `${item.file.name}:${item.file.size}:${item.file.lastModified}`).join(",") ?? ""
+    // Optimistic fire-and-forget send: clears the composer immediately without
+    // spinning or blocking, while uploads and message delivery finish in the
+    // background (with rollback + error feedback on failure).
+    const handleAcceptSend = useCallback(
+      (markdown: string, attachments?: SendAttachment[], mentionType?: MentionType) => {
         const replyToId = replyingTo?.id
-        const signature = `${markdown}\0${replyToId ?? ""}\0${attachmentSig}`
-        const nonce = pendingNonceRef.current?.signature === signature
-          ? pendingNonceRef.current.nonce
-          : generateReplyNonce()
-        pendingNonceRef.current = { signature, nonce }
+        const nonce = generateReplyNonce()
         setErrorMessage(null)
-        try {
-          const options: InboxChannelReplyOptions = {
-            ...(replyToId ? { replyToId } : {}),
-            ...(mentionType ? { mentionType } : {}),
-            ...(attachments && attachments.length > 0 ? { attachments } : {}),
-          }
-          const hasOptions = Boolean(options.replyToId || options.mentionType || options.attachments)
-          await onSend(markdown, nonce, hasOptions ? options : undefined)
-          pendingNonceRef.current = null
-          onCancelReply?.()
-        } catch (error) {
-          if (!isAbortError(error)) {
-            setErrorMessage(formatInlineReplyError(error))
-          }
-          throw error
+        onCancelReply?.()
+        const options: InboxChannelReplyOptions = {
+          ...(replyToId ? { replyToId } : {}),
+          ...(mentionType ? { mentionType } : {}),
+          ...(attachments && attachments.length > 0 ? { attachments } : {}),
         }
+        const hasOptions = Boolean(options.replyToId || options.mentionType || options.attachments)
+        const previewUrls = attachments
+          ?.map((attachment) => attachment.previewObjectUrl)
+          .filter((url): url is string => Boolean(url))
+        void Promise.resolve(onSend(markdown, nonce, hasOptions ? options : undefined))
+          .catch((error) => {
+            if (!isAbortError(error)) {
+              setErrorMessage(formatInlineReplyError(error))
+            }
+          })
+          .finally(() => {
+            if (!previewUrls || previewUrls.length === 0) return
+            if (typeof URL === "undefined" || typeof URL.revokeObjectURL !== "function") return
+            for (const url of previewUrls) URL.revokeObjectURL(url)
+          })
+        return true
       },
       [onCancelReply, onSend, replyingTo?.id],
     )
@@ -117,7 +118,7 @@ export const InboxReplyComposer = forwardRef<ComposerHandle, InboxReplyComposerP
             <Composer
               ref={ref}
               mode="chat"
-              sendContract="deferred"
+              sendContract="accepted"
               channel={channel}
               channelType={channelType}
               context={context}
@@ -130,7 +131,7 @@ export const InboxReplyComposer = forwardRef<ComposerHandle, InboxReplyComposerP
               } : undefined}
               onCancelReply={replyingTo ? handleCancelReply : undefined}
               onDraftChange={handleDraftChange}
-              onDeferredSubmit={handleDeferredSubmit}
+              onAcceptSend={handleAcceptSend}
               inputTestId={inputTestId}
               sendTestId={sendTestId}
               attachTestId={attachTestId}
