@@ -5,6 +5,8 @@ import { Drawer as SheetPrimitive } from "@base-ui/react/drawer"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "./scroll-area"
 import { AppEdgeFade, appBackdropClassName } from "./app-edge-fade"
 import { XIcon } from "@/components/icons/lucide";
@@ -60,6 +62,14 @@ function SheetContent({
   showCloseButton?: boolean
   showOverlay?: boolean
 }) {
+  const hoverCapable = useHoverCapable()
+  const closeButton = showCloseButton ? (
+    <Button
+      variant="ghost"
+      className="absolute top-3 right-3 z-10"
+      size="icon-sm"
+    />
+  ) : null
   const setDirection = React.useContext(SheetDirectionContext)
   React.useLayoutEffect(() => {
     setDirection?.(side === "bottom" ? "down" : side === "top" ? "up" : side)
@@ -83,20 +93,24 @@ function SheetContent({
         render={render}
       >
         {children}
-        {showCloseButton && (
-          <SheetPrimitive.Close
-            data-slot="sheet-close"
-            render={
-              <Button
-                variant="ghost"
-                className="absolute top-3 right-3 z-10"
-                size="icon-sm"
-              />
-            }
-          >
-            <XIcon />
-            <span className="sr-only">Close</span>
-          </SheetPrimitive.Close>
+        {closeButton && (
+          hoverCapable ? (
+            <Tooltip>
+              <SheetPrimitive.Close
+                data-slot="sheet-close"
+                render={<TooltipTrigger render={closeButton} />}
+              >
+                <XIcon />
+                <span className="sr-only">Close</span>
+              </SheetPrimitive.Close>
+              <TooltipContent>Close</TooltipContent>
+            </Tooltip>
+          ) : (
+            <SheetPrimitive.Close data-slot="sheet-close" render={closeButton}>
+              <XIcon />
+              <span className="sr-only">Close</span>
+            </SheetPrimitive.Close>
+          )
         )}
       </SwipePopup>
       </SwipeViewport>

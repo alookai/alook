@@ -8,6 +8,7 @@ import { Tabs, TabsList, TabsTrigger, TabsCount, TabsContent } from "@/component
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { CommunityNavigationLink } from "./community-navigation-link"
 import { InboxInlineReply } from "./inbox-inline-reply"
 import { InboxMessagePreview } from "./inbox-message-preview"
@@ -247,10 +248,10 @@ const expandedIdentityActionClassName = "-mx-1.5 px-1.5 py-0.5 hover:bg-foregrou
 const cardActionClassName = "size-11 shrink-0 sm:size-8"
 
 function InboxIconAction({ children, className, compact, ...props }:
-  Omit<ComponentProps<typeof Button>, "className" | "size" | "variant"> & { className?: string; compact?: boolean }
+  Omit<ComponentProps<typeof IconButton>, "className" | "size" | "variant"> & { className?: string; compact?: boolean }
 ) {
   return (
-    <Button {...props} variant="ghost" size="icon" className={cn(
+    <IconButton {...props} variant="ghost" size="icon" className={cn(
       compact ? "size-11 shrink-0 bg-transparent!" : `${cardActionClassName} rounded-full max-sm:bg-transparent! hover:bg-foreground/7 dark:hover:bg-foreground/9`,
       "focus-visible:ring-inset",
       className,
@@ -261,7 +262,7 @@ function InboxIconAction({ children, className, compact, ...props }:
       )}>
         {children}
       </span>
-    </Button>
+    </IconButton>
   )
 }
 
@@ -481,19 +482,18 @@ function UnreadDeckCard({
         {identity}
         <div className="flex shrink-0 items-center gap-1.5">
           <InboxDeckCountPill count={unreadCount} />
-          <Button
+          <IconButton
             variant="secondary"
             size="icon"
             tabIndex={isActive ? undefined : -1}
             className="relative size-8 shrink-0 rounded-full focus-visible:ring-inset"
             data-testid={tid.inboxMarkChannelRead(channelId)}
-            aria-label={`Mark ${name} read`}
-            title={`Mark ${name} read`}
+            tooltip={`Mark ${name} read`}
             disabled={!onMarkChannelRead || throughSeq <= 0 || pending}
             onClick={() => mark(throughSeq)}
           >
             {pending ? <LoaderCircle className="size-4 animate-spin" /> : <Check className="size-4" />}
-          </Button>
+          </IconButton>
         </div>
       </header>
       {read?.status === "error" && (
@@ -875,14 +875,14 @@ function UnreadsTab({
                 Question
               </span>
               {onDismissTodo && (
-                <Button
+                <IconButton
                   type="button"
                   variant="ghost"
                   size="icon-sm"
                   tabIndex={meta.isActive ? undefined : -1}
                   data-testid={tid.inboxTodoDismiss(todo.messageId)}
                   aria-label="Dismiss question"
-                  title="Dismiss"
+                  tooltip="Dismiss"
                   onClick={() => {
                     latchActiveSelection()
                     onDismissTodo(todo)
@@ -890,7 +890,7 @@ function UnreadsTab({
                   className="size-8 shrink-0 rounded-full text-muted-foreground hover:bg-accent/80 hover:text-foreground focus-visible:ring-inset"
                 >
                   <X className="size-4" />
-                </Button>
+                </IconButton>
               )}
             </div>
           </header>
@@ -1107,6 +1107,7 @@ function UnreadsTab({
                       data-testid={tid.inboxFriendRequestAccept(request.id)}
                       disabled={pending}
                       onClick={() => onAcceptFriendRequest?.(item)}
+                      tooltip="Accept"
                       aria-label={`Accept ${profile.name}'s friend request`}
                       className="text-muted-foreground"
                     >
@@ -1118,6 +1119,7 @@ function UnreadsTab({
                       data-testid={tid.inboxFriendRequestReject(request.id)}
                       disabled={pending}
                       onClick={() => onRejectFriendRequest?.(item)}
+                      tooltip="Reject"
                       aria-label={`Reject ${profile.name}'s friend request`}
                       className="text-muted-foreground"
                     >
@@ -1222,7 +1224,7 @@ function MarkedTab({ marked, loading, error, retrying, onRetry, onOpenMarked, on
                 userId={peer?.userId ?? mk.channelId} discriminator={peer?.discriminator}
                 showJumpCue={Boolean(open)} />}
         </button>}
-        actions={onUnmark && <InboxIconAction aria-label="Unmark" title="Unmark"
+        actions={onUnmark && <InboxIconAction tooltip="Unmark"
           data-testid={tid.inboxUnmark(mk.m.id)}
           className="-me-1.5 text-muted-foreground hover:text-foreground sm:-me-1"
           onClick={() => onUnmark(mk.m.id)}>

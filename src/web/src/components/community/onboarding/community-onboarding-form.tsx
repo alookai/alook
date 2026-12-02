@@ -14,7 +14,7 @@ import { usePathname } from "next/navigation"
 
 import { finishCommunityOnboardingAgentSetup, switchCommunityOnboardingHarness, switchCommunityOnboardingSetup, advanceCommunityOnboarding, completeCommunityOnboarding, recoverCommunityOnboardingHarness, skipCommunityOnboarding, useCommunityOnboarding, readCommunityOnboardingState, updateCommunityOnboardingInitialization } from "@/lib/community-onboarding"
 
-import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { X } from "@/components/icons/lucide";
@@ -312,7 +312,7 @@ export function CommunityOnboardingForm() {
             {(["agent", "manual"] as const).map((value) => <TabsTrigger key={value} value={value} data-testid={`onboarding-mode-${value}`} disabled={!switching || (value === "agent" && !agentSetup)}>{value === "agent" ? "With agent" : "Terminal"}</TabsTrigger>)}
           </TabsList>
         </Tabs> : <span className="text-sm text-muted-foreground">Set up your first bot</span>}
-        <Button type="button" variant="ghost" size="icon" aria-label="Exit setup" title="Exit setup" className="size-11 text-foreground" onClick={() => skipCommunityOnboarding(runtime)}><X aria-hidden className="size-4" /></Button>
+        <IconButton type="button" variant="ghost" size="icon" tooltip="Exit setup" className="size-11 text-foreground" onClick={() => skipCommunityOnboarding(runtime)}><X aria-hidden className="size-4" /></IconButton>
       </header>
       <ScrollArea className="flex min-h-0 flex-1 flex-col" viewportClassName="min-h-0 flex-1">
         <StepSlide testId="onboarding-step-transition" step={`${state.stage}-${mode}`} order={["harness", "machine", "model", "identity", "initializing"].indexOf(state.stage) * 2 + (mode === "manual" ? 1 : 0)}>

@@ -10,7 +10,7 @@
     "server-output": 11,
     "composition": 390,
     "environment": 14,
-    "direct": 174,
+    "direct": 175,
     "nonvisual": 33
   },
   "entries": [
@@ -9400,6 +9400,21 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/ui/icon-button.tsx",
+      "application": "Web",
+      "candidates": [
+        "IconButton"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-foundations-iconbutton--default",
+          "region": "Variant, size, disabled explanation and hover-gated tooltip controls"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/ui/input-otp.tsx",
       "application": "Web",
       "candidates": [
@@ -10909,6 +10924,24 @@
       "title": "Web/Foundations/Form fields",
       "name": "Disabled",
       "source": "src/storybook/stories/foundations/fields.stories.tsx"
+    },
+    {
+      "id": "web-foundations-iconbutton--default",
+      "title": "Web/Foundations/IconButton",
+      "name": "Default",
+      "source": "src/storybook/stories/foundations/icon-button.stories.tsx"
+    },
+    {
+      "id": "web-foundations-iconbutton--secondary",
+      "title": "Web/Foundations/IconButton",
+      "name": "Secondary",
+      "source": "src/storybook/stories/foundations/icon-button.stories.tsx"
+    },
+    {
+      "id": "web-foundations-iconbutton--disabled-with-explanation",
+      "title": "Web/Foundations/IconButton",
+      "name": "Disabled With Explanation",
+      "source": "src/storybook/stories/foundations/icon-button.stories.tsx"
     },
     {
       "id": "web-foundations-icons--all-identities",

@@ -102,7 +102,9 @@ describe("MessageBody — remote image geometry", () => {
       naturalHeight: { configurable: true, value: 450 },
     })
     await act(async () => fireEvent.load(image))
-    expect(renderer!.getByTitle("Download image").tagName).toBe("BUTTON")
+    const downloadButton = renderer!.getByRole("button", { name: "Download image" })
+    expect(downloadButton.tagName).toBe("BUTTON")
+    expect(downloadButton).not.toHaveAttribute("title")
   })
 
   it("caps community Markdown images at 300px without distorting their ratio", () => {

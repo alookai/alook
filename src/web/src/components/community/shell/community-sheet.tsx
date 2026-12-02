@@ -3,7 +3,7 @@
 import * as React from "react"
 import { XIcon } from "@/components/icons/lucide";
 
-import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import {
   Sheet,
@@ -209,17 +209,18 @@ function CommunitySheetContent({
           {footerContent}
         </SheetFooter>
       )}
-      <Button
+      <IconButton
         type="button"
         variant="ghost"
         size="icon-sm"
+        tooltip={closeLabel}
         className="absolute top-0.5 right-0.5 z-20 size-11 sm:top-3 sm:right-3 sm:size-7"
         aria-label={closeLabel}
         onClick={requestClose}
       >
         <XIcon />
         <span className="sr-only">{closeLabel}</span>
-      </Button>
+      </IconButton>
     </SheetContent>
   )
 }

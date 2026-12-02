@@ -4,7 +4,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useLayoutEffect } from "react"
 import { Loader2, Lock, LogOut, Network } from "@/components/icons/lucide";
 import { AgentAvatar } from "@/components/avatar"
-import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { CommunitySheet } from "../shell/community-sheet"
@@ -47,13 +47,13 @@ export function BotMembershipsSheet({ bot, open, onOpenChange }: {
           <div className="flex min-h-11 items-center gap-2">
             <ServerIcon id={server.id} name={server.name} initial={avatarInitial(server.name)} icon={server.icon} size={16} className="shrink-0 rounded-sm" />
             <h3 className="min-w-0 flex-1 truncate text-sm font-medium" title={server.name}>{server.name}</h3>
-            <Button variant="ghost" size="icon" className="size-11 shrink-0 text-muted-foreground hover:text-destructive" disabled={!memberships.confirmed || memberships.pending || !server.canLeave} aria-label={`Leave ${server.name}`} title={!memberships.confirmed ? "Refresh to confirm membership" : server.canLeave ? "Leave server" : "The server owner cannot leave"} data-testid={tid.botMembershipsLeave(server.id)} onClick={() => select({ kind: "server", id: server.id, ref: server.handle, name: server.name })}><LogOut className="size-4" aria-hidden="true" /></Button>
+            <IconButton variant="ghost" size="icon" className="size-11 shrink-0 text-muted-foreground hover:text-destructive" disabled={!memberships.confirmed || memberships.pending || !server.canLeave} aria-label={`Leave ${server.name}`} tooltip={!memberships.confirmed ? "Refresh to confirm membership" : server.canLeave ? "Leave server" : "The server owner cannot leave"} data-testid={tid.botMembershipsLeave(server.id)} onClick={() => select({ kind: "server", id: server.id, ref: server.handle, name: server.name })}><LogOut className="size-4" aria-hidden="true" /></IconButton>
           </div>
           {server.channels.length === 0 ? <p className="py-3 pl-6 text-sm text-muted-foreground">No channels available</p> : server.channels.map((channel) => <div key={channel.id} data-testid={tid.botMembershipsChannel(channel.id)} className="flex min-h-11 items-center gap-2 rounded-md">
             <span className="flex w-4 shrink-0 justify-center">{channel.visibility === "private" && <Lock className="size-3 translate-x-2 text-muted-foreground" aria-label="Private channel" />}</span>
             <EntityIcon kind={channel.type} className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="min-w-0 flex-1 truncate text-sm" title={channel.name}>{channel.name}</span>
-            <Button variant="ghost" size="icon" className="size-11 shrink-0 text-muted-foreground hover:text-destructive" disabled={!memberships.confirmed || memberships.pending || (channel.visibility === "private" ? !channel.canLeave : !server.canLeave)} aria-label={`Leave ${channel.name}`} title={!memberships.confirmed ? "Refresh to confirm membership" : !channel.canLeave && !server.canLeave ? "The server owner cannot leave" : "Leave channel"} data-testid={tid.botMembershipsLeave(channel.id)} onClick={() => select(channel.visibility === "private" ? { kind: "channel", id: channel.id, ref: channel.id, resourceId: channel.channelId, name: channel.name, serverName: server.name } : { kind: "server", id: server.id, ref: server.handle, name: server.name, publicChannelName: channel.name })}><LogOut className="size-4" aria-hidden="true" /></Button>
+            <IconButton variant="ghost" size="icon" className="size-11 shrink-0 text-muted-foreground hover:text-destructive" disabled={!memberships.confirmed || memberships.pending || (channel.visibility === "private" ? !channel.canLeave : !server.canLeave)} aria-label={`Leave ${channel.name}`} tooltip={!memberships.confirmed ? "Refresh to confirm membership" : !channel.canLeave && !server.canLeave ? "The server owner cannot leave" : "Leave channel"} data-testid={tid.botMembershipsLeave(channel.id)} onClick={() => select(channel.visibility === "private" ? { kind: "channel", id: channel.id, ref: channel.id, resourceId: channel.channelId, name: channel.name, serverName: server.name } : { kind: "server", id: server.id, ref: server.handle, name: server.name, publicChannelName: channel.name })}><LogOut className="size-4" aria-hidden="true" /></IconButton>
           </div>)}
         </section>)}</div>}
     </CommunitySheet>
