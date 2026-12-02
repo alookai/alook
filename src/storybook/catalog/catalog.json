@@ -5138,7 +5138,6 @@
         "InboxUnreadsSkeleton",
         "MarkedTab",
         "ResizeObserverConstructor",
-        "TodoTab",
         "UnreadDeckCard",
         "UnreadsTab"
       ],

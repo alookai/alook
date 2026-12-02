@@ -574,14 +574,15 @@ test.describe("account unread projection", () => {
     try {
       await triggerReadback()
       await railHeld
-      await page.getByTestId(tid.inboxTrigger).click()
-      const inboxRow = page.getByTestId(inboxRowTestId)
-      await expect(inboxRow).toBeVisible({ timeout: 30_000 })
       const messagesResponse = page.waitForResponse((response) => (
         response.request().method() === "GET"
         && new URL(response.url()).pathname === `/api/community/channels/${channelId}/messages`
         && response.status() === 200
       ), { timeout: 30_000 })
+      await page.getByTestId(tid.inboxTrigger).click()
+      await focusInboxDeckCard(page, tid.inboxUnreadCard(channelId))
+      const inboxRow = page.getByTestId(inboxRowTestId)
+      await expect(inboxRow).toBeVisible({ timeout: 30_000 })
       await inboxRow.click()
 
       const response = await messagesResponse

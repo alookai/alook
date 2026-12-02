@@ -59,7 +59,6 @@
 }
 
 .deckViewport[data-deck-phase="dragging"] .deckCardScroll {
-  overflow-y: hidden;
   touch-action: none;
 }
 
@@ -67,13 +66,13 @@
   position: absolute;
   inset: 0;
   transform-origin: 50% 92%;
-  will-change: transform, opacity, filter;
+  backface-visibility: hidden;
+  will-change: transform;
 }
 
 .deckViewport[data-deck-phase="settling"] .deckSlot {
   transition:
     transform 290ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
     filter 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -86,9 +85,8 @@
     )
     scale(calc(0.865 + var(--deck-prev-p) * 0.065))
     rotate(calc(-6.2deg + var(--deck-prev-p) * 2.6deg));
-  opacity: calc(0.56 + var(--deck-prev-p) * 0.32);
   filter: blur(calc(1.8px - var(--deck-prev-p) * 0.9px))
-    brightness(calc(0.88 + var(--deck-prev-p) * 0.09));
+    brightness(calc(0.84 + var(--deck-prev-p) * 0.09));
 }
 
 .deckSlot[data-deck-slot="-1"] {
@@ -100,9 +98,8 @@
     )
     scale(calc(0.93 + var(--deck-prev-p) * 0.07 - var(--deck-next-p) * 0.065))
     rotate(calc(-3.6deg + var(--deck-prev-p) * 3.6deg - var(--deck-next-p) * 2.6deg));
-  opacity: calc(0.88 + var(--deck-prev-p) * 0.12 - var(--deck-next-p) * 0.32);
   filter: blur(calc(0.9px - var(--deck-prev-p) * 0.9px + var(--deck-next-p) * 0.9px))
-    brightness(calc(0.97 + var(--deck-prev-p) * 0.03 - var(--deck-next-p) * 0.09));
+    brightness(calc(0.93 + var(--deck-prev-p) * 0.07 - var(--deck-next-p) * 0.09));
 }
 
 .deckSlot[data-deck-slot="0"] {
@@ -114,7 +111,6 @@
     )
     scale(calc(1 - (var(--deck-next-p) + var(--deck-prev-p)) * 0.04))
     rotate(calc(var(--deck-next-p) * -5.4deg + var(--deck-prev-p) * 5.4deg));
-  opacity: calc(1 - (var(--deck-next-p) + var(--deck-prev-p)) * 0.14);
 }
 
 .deckSlot[data-deck-slot="1"] {
@@ -126,9 +122,8 @@
     )
     scale(calc(0.93 + var(--deck-next-p) * 0.07 - var(--deck-prev-p) * 0.065))
     rotate(calc(3.6deg - var(--deck-next-p) * 3.6deg + var(--deck-prev-p) * 2.6deg));
-  opacity: calc(0.88 + var(--deck-next-p) * 0.12 - var(--deck-prev-p) * 0.32);
   filter: blur(calc(0.9px - var(--deck-next-p) * 0.9px + var(--deck-prev-p) * 0.9px))
-    brightness(calc(0.97 + var(--deck-next-p) * 0.03 - var(--deck-prev-p) * 0.09));
+    brightness(calc(0.93 + var(--deck-next-p) * 0.07 - var(--deck-prev-p) * 0.09));
 }
 
 .deckSlot[data-deck-slot="2"] {
@@ -140,9 +135,41 @@
     )
     scale(calc(0.865 + var(--deck-next-p) * 0.065))
     rotate(calc(6.2deg - var(--deck-next-p) * 2.6deg));
-  opacity: calc(0.56 + var(--deck-next-p) * 0.32);
   filter: blur(calc(1.8px - var(--deck-next-p) * 0.9px))
-    brightness(calc(0.88 + var(--deck-next-p) * 0.09));
+    brightness(calc(0.84 + var(--deck-next-p) * 0.09));
+}
+
+/* During horizontal drag, keep the incoming side cleanly stacked above the opposite side */
+.deckViewport[data-deck-dir="prev"] .deckSlot[data-deck-slot="-1"] {
+  z-index: 25;
+}
+
+.deckViewport[data-deck-dir="prev"] .deckSlot[data-deck-slot="-2"] {
+  z-index: 18;
+}
+
+.deckViewport[data-deck-dir="prev"] .deckSlot[data-deck-slot="1"] {
+  z-index: 12;
+}
+
+.deckViewport[data-deck-dir="prev"] .deckSlot[data-deck-slot="2"] {
+  z-index: 5;
+}
+
+.deckViewport[data-deck-dir="next"] .deckSlot[data-deck-slot="1"] {
+  z-index: 25;
+}
+
+.deckViewport[data-deck-dir="next"] .deckSlot[data-deck-slot="2"] {
+  z-index: 18;
+}
+
+.deckViewport[data-deck-dir="next"] .deckSlot[data-deck-slot="-1"] {
+  z-index: 12;
+}
+
+.deckViewport[data-deck-dir="next"] .deckSlot[data-deck-slot="-2"] {
+  z-index: 5;
 }
 
 /* On commit, incoming card rises cleanly in front while outgoing card tucks into the opposite fan */
@@ -153,8 +180,19 @@
 .deckViewport[data-deck-commit="next"] .deckSlot[data-deck-slot="0"] {
   z-index: 22;
   transform: translate3d(-22px, 6px, 0) scale(0.93) rotate(-3.6deg);
-  opacity: 0.88;
-  filter: blur(0.9px) brightness(0.97);
+  filter: blur(0.9px) brightness(0.93);
+}
+
+.deckViewport[data-deck-commit="next"] .deckSlot[data-deck-slot="2"] {
+  z-index: 20;
+}
+
+.deckViewport[data-deck-commit="next"] .deckSlot[data-deck-slot="-1"] {
+  z-index: 10;
+}
+
+.deckViewport[data-deck-commit="next"] .deckSlot[data-deck-slot="-2"] {
+  z-index: 5;
 }
 
 .deckViewport[data-deck-commit="prev"] .deckSlot[data-deck-slot="-1"] {
@@ -164,8 +202,19 @@
 .deckViewport[data-deck-commit="prev"] .deckSlot[data-deck-slot="0"] {
   z-index: 22;
   transform: translate3d(22px, 6px, 0) scale(0.93) rotate(3.6deg);
-  opacity: 0.88;
-  filter: blur(0.9px) brightness(0.97);
+  filter: blur(0.9px) brightness(0.93);
+}
+
+.deckViewport[data-deck-commit="prev"] .deckSlot[data-deck-slot="-2"] {
+  z-index: 20;
+}
+
+.deckViewport[data-deck-commit="prev"] .deckSlot[data-deck-slot="1"] {
+  z-index: 10;
+}
+
+.deckViewport[data-deck-commit="prev"] .deckSlot[data-deck-slot="2"] {
+  z-index: 5;
 }
 
 .deckCard {

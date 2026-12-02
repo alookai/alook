@@ -78,7 +78,6 @@ export function useShellInboxController({
   const [activeTab, setActiveTab] = useAtom(useCreateAtom<InboxTab>("unreads"))
   const scrollOffsetsRef = useRef<Record<InboxTab, number>>({
     unreads: 0,
-    todo: 0,
     marked: 0,
   })
   const inboxMarked = useInboxMarked(markedTabOpened)

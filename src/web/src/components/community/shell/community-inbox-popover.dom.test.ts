@@ -655,9 +655,8 @@ describe("InboxPopover attention errors", () => {
       hasProjectedMentions: false,
     }))
     expect(renderer.queryByText("Caught up")).toBeNull()
-    expect(renderer.getAllByRole("alert")).toHaveLength(2)
+    expect(renderer.getAllByRole("alert")).toHaveLength(1)
     expect(renderer.getAllByRole("alert")[0]).toHaveTextContent("Couldn\'t load Inbox")
-    expect(renderer.getAllByRole("alert")[1]).toHaveTextContent("Couldn\'t load Inbox")
     fireEvent.click(renderer.getAllByRole("button", { name: "Retry" })[0]!)
     expect(onRetryAttention).toHaveBeenCalledTimes(1)
   })
@@ -830,7 +829,7 @@ describe("InboxPopover responsive continuity", () => {
     expect(header?.contains(markAll)).toBe(false)
   })
 
-  it("renders Mark all read only inside the Unreads tab content and not in header, Questions, or Marked tabs", () => {
+  it("renders Mark all read only inside the Unreads tab content and exposes only Unreads and Marked tabs", () => {
     const renderer = render(React.createElement(InboxPopover, {
       unreads: unreadFixture(),
       unreadDms: [],
@@ -845,13 +844,14 @@ describe("InboxPopover responsive continuity", () => {
     expect(markAllButtons).toHaveLength(1)
     const markAll = markAllButtons[0]!
     expect(renderer.container.querySelector('tabs-content[value="unreads"]')?.contains(markAll)).toBe(true)
-    expect(renderer.container.querySelector('tabs-content[value="todo"]')?.contains(markAll)).toBe(false)
+    expect(renderer.container.querySelector('tabs-content[value="todo"]')).toBeNull()
     expect(renderer.container.querySelector('tabs-content[value="marked"]')?.contains(markAll)).toBe(false)
     expect(renderer.container.querySelector('[data-slot="inbox-header"]')?.contains(markAll)).toBe(false)
+    expect(renderer.queryByRole("tab", { name: /Questions/i })).toBeNull()
   })
 })
 
-describe("InboxPopover Todo tab", () => {
+describe("InboxPopover Questions in unified Unreads stream", () => {
   it("renders pending question cards and submits directly inside Inbox without navigating away", async () => {
     const card = buildDecisionCardEmbed(
       DecisionCardInputSchema.parse({
@@ -897,7 +897,7 @@ describe("InboxPopover Todo tab", () => {
       mentions: [],
       todos: [todo],
       marked: [],
-      activeTab: "todo",
+      activeTab: "unreads",
       viewerUserId: "u_gus",
       hasProjectedUnreads: true,
       hasProjectedMentions: false,
@@ -906,7 +906,7 @@ describe("InboxPopover Todo tab", () => {
       onDismissTodo,
     }))
 
-    expect(renderer.getByTestId(tid.inboxTabScroll("todo"))).toBeInTheDocument()
+    expect(renderer.getByTestId(tid.inboxTabScroll("unreads"))).toBeInTheDocument()
     expect(renderer.getByTestId(tid.inboxTodoCard("m_q1"))).toBeInTheDocument()
     expect(renderer.getByLabelText("1 pending question")).toHaveTextContent("1")
 
@@ -931,19 +931,19 @@ describe("InboxPopover Todo tab", () => {
     expect(onOpenTodo).toHaveBeenCalledExactlyOnceWith(todo)
   })
 
-  it("renders an empty state when there are no pending questions", () => {
+  it("renders Caught up when there are neither pending questions nor unreads", () => {
     const renderer = render(React.createElement(InboxPopover, {
       unreads: [],
       unreadDms: [],
       mentions: [],
       todos: [],
       marked: [],
-      activeTab: "todo",
+      activeTab: "unreads",
       hasProjectedUnreads: false,
       hasProjectedMentions: false,
     }))
 
-    expect(renderer.getByText("No pending questions")).toBeInTheDocument()
+    expect(renderer.getByText("Caught up")).toBeInTheDocument()
   })
 
   it("renders a plus suffix on the Todo badge when pending questions are truncated", () => {
@@ -991,7 +991,7 @@ describe("InboxPopover Todo tab", () => {
       todos: [todo],
       todosTruncated: true,
       marked: [],
-      activeTab: "todo",
+      activeTab: "unreads",
       hasProjectedUnreads: false,
       hasProjectedMentions: false,
     }))
@@ -1045,7 +1045,7 @@ describe("InboxPopover Todo tab", () => {
       mentions: [],
       todos: [todo],
       marked: [],
-      activeTab: "todo",
+      activeTab: "unreads",
       viewerUserId: "u_gus",
       hasProjectedUnreads: true,
       hasProjectedMentions: false,
@@ -1075,7 +1075,7 @@ describe("InboxPopover Todo tab", () => {
         mentions: [],
         todos: [todo],
         marked: [],
-        activeTab: "todo",
+        activeTab: "unreads",
         viewerUserId: "u_gus",
         hasProjectedUnreads: true,
         hasProjectedMentions: false,
@@ -1108,6 +1108,86 @@ describe("InboxPopover Todo tab", () => {
     } finally {
       window.matchMedia = originalMatchMedia
     }
+  })
+
+  it("floats pending question cards ahead of unread channels in one unified horizontal deck and promotes cleanly on dismiss", () => {
+    const makeTodo = (id: string, summary: string, channel: string): InboxTodo => ({
+      id: `question:${id}`,
+      messageId: id,
+      channelId: `ch_${id}`,
+      serverId: "srv_1",
+      server: "Alook",
+      channel,
+      parentChannelId: null,
+      createdAt: "2026-11-23T03:50:00.000Z",
+      m: {
+        id,
+        type: "question",
+        seq: 20,
+        authorId: "bot_evan",
+        authorName: "Evan You",
+        createdAt: "2026-11-23T03:50:00.000Z",
+        content: summary,
+        decisionCard: buildDecisionCardEmbed(
+          DecisionCardInputSchema.parse({
+            summary,
+            questions: [{
+              id: `q_${id}`,
+              question: summary,
+              options: [
+                { id: "yes", label: "Yes", recommended: true },
+                { id: "no", label: "No" },
+              ],
+            }],
+          }),
+          [{ userId: "u_gus", handle: "gus#1813" }],
+        ),
+      },
+    })
+
+    const todo1 = makeTodo("m_d1", "Ship unified Inbox stream?", "gus-uiux")
+    const todo2 = makeTodo("m_d2", "Keep 7-dot scrubber?", "gus-issues")
+    const onDismissTodo = vi.fn()
+    const baseProps = {
+      unreads: unreadFixture(),
+      unreadDms: [],
+      mentions: [],
+      marked: [],
+      activeTab: "unreads" as const,
+      viewerUserId: "u_gus",
+      hasProjectedUnreads: true,
+      hasProjectedMentions: false,
+      onDismissTodo,
+    }
+    const view = render(React.createElement(InboxPopover, {
+      ...baseProps,
+      todos: [todo1, todo2],
+    }))
+
+    // 2 pending questions float ahead of the 3 unread channels/threads in one unified deck
+    expect(view.getByTestId(tid.inboxUnreadDeck)).toBeInTheDocument()
+    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 1 of 5")
+    expect(view.getByTestId(tid.inboxTodoCard("m_d1")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "0")
+    expect(view.getByTestId(tid.inboxTodoCard("m_d2")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "1")
+    // Embedded decision cards must not set data-swipe-ignore so horizontal card-deck gestures work
+    expect(view.getByTestId(tid.inboxTodoCard("m_d1")).querySelector("[data-swipe-ignore]")).toBeNull()
+
+    const firstUnreadId = baseProps.unreads[0]!.channels[0]!.channelId
+    fireEvent.click(view.getByTestId(tid.inboxDeckNext))
+    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 2 of 5")
+    expect(view.getByTestId(tid.inboxTodoCard("m_d2")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "0")
+    // Slot +1 is now the first unread channel right after the last question
+    expect(view.getByTestId(tid.inboxUnreadCard(firstUnreadId)).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "1")
+
+    fireEvent.click(view.getByTestId(tid.inboxTodoDismiss("m_d2")))
+    expect(onDismissTodo).toHaveBeenCalledExactlyOnceWith(todo2)
+    view.rerender(React.createElement(InboxPopover, {
+      ...baseProps,
+      todos: [todo1],
+    }))
+    // Dismissing the second question promotes the first unread channel straight to slot 0
+    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 2 of 4")
+    expect(view.getByTestId(tid.inboxUnreadCard(firstUnreadId)).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "0")
   })
 })
 

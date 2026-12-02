@@ -427,7 +427,7 @@ export const tid = {
   inboxMobileSurface: "community-inbox-mobile-surface",
   inboxMobileCard: "community-inbox-mobile-card",
   inboxTabList: "community-inbox-tab-list",
-  inboxTabScroll: (tab: "unreads" | "todo" | "marked") =>
+  inboxTabScroll: (tab: "unreads" | "marked") =>
     `community-inbox-${tab}-scroll`,
   channelRefPill: (id: string) => `community-channel-ref-pill-${id}`,
   signInStepTrack: "sign-in-step-track",

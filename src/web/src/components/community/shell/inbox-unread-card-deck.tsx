@@ -8,6 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react"
+import { flushSync } from "react-dom"
 import { isSystemSwipeStart } from "@/components/ui/swipe-gesture-policy"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
@@ -106,6 +107,7 @@ export function InboxUnreadCardDeck<T>({
   const suppressClickRef = useRef(false)
   const scrubSuppressClickRef = useRef(false)
   const settleTimerRef = useRef<number | null>(null)
+  const settleCleanupRef = useRef<(() => void) | null>(null)
   const settlingRef = useRef(false)
   const rafRef = useRef<number | null>(null)
 
@@ -141,6 +143,10 @@ export function InboxUnreadCardDeck<T>({
   }, [])
 
   const resetDeckImmediate = useCallback(() => {
+    if (settleCleanupRef.current) {
+      settleCleanupRef.current()
+      settleCleanupRef.current = null
+    }
     if (settleTimerRef.current !== null) {
       window.clearTimeout(settleTimerRef.current)
       settleTimerRef.current = null
@@ -154,6 +160,7 @@ export function InboxUnreadCardDeck<T>({
     if (el) {
       el.setAttribute("data-deck-phase", "idle")
       el.removeAttribute("data-deck-commit")
+      el.removeAttribute("data-deck-dir")
     }
     applyVars({ frontX: 0, nextP: 0, prevP: 0 })
   }, [applyVars])
@@ -229,6 +236,10 @@ export function InboxUnreadCardDeck<T>({
       node.removeEventListener("touchmove", onTouchMove)
       node.removeEventListener("touchend", clearTouchLock)
       node.removeEventListener("touchcancel", clearTouchLock)
+      if (settleCleanupRef.current) {
+        settleCleanupRef.current()
+        settleCleanupRef.current = null
+      }
       if (settleTimerRef.current !== null) {
         window.clearTimeout(settleTimerRef.current)
         settleTimerRef.current = null
@@ -278,16 +289,49 @@ export function InboxUnreadCardDeck<T>({
     el.setAttribute("data-deck-phase", "settling")
 
     const commitMotion = () => {
+      el.setAttribute("data-deck-dir", direction)
       el.setAttribute("data-deck-commit", direction)
       if (direction === "next") {
         applyVars({ frontX: -22, nextP: 1, prevP: 0 })
       } else {
         applyVars({ frontX: 22, nextP: 0, prevP: 1 })
       }
-      settleTimerRef.current = window.setTimeout(() => {
+
+      const incomingSlot = el.querySelector<HTMLElement>(
+        `[data-deck-slot="${direction === "next" ? "1" : "-1"}"]`,
+      )
+      let completed = false
+      const completeCommit = () => {
+        if (completed) return
+        completed = true
+        if (settleCleanupRef.current) {
+          settleCleanupRef.current()
+          settleCleanupRef.current = null
+        }
+        if (settleTimerRef.current !== null) {
+          window.clearTimeout(settleTimerRef.current)
+          settleTimerRef.current = null
+        }
+        // Commit the new active index synchronously and clear CSS vars in the
+        // exact same paint frame so the card stack never flashes back 1 frame.
+        flushSync(() => {
+          onActiveIndexChange(nextIndex)
+        })
         resetDeckImmediate()
-        onActiveIndexChange(nextIndex)
-      }, SETTLE_DURATION_MS)
+      }
+
+      if (incomingSlot) {
+        const onTransitionEnd = (event: TransitionEvent) => {
+          if (event.target !== incomingSlot || event.propertyName !== "transform") return
+          completeCommit()
+        }
+        incomingSlot.addEventListener("transitionend", onTransitionEnd)
+        settleCleanupRef.current = () => {
+          incomingSlot.removeEventListener("transitionend", onTransitionEnd)
+        }
+      }
+
+      settleTimerRef.current = window.setTimeout(completeCommit, SETTLE_DURATION_MS + 60)
     }
 
     if (!fromGesture) {
@@ -350,8 +394,10 @@ export function InboxUnreadCardDeck<T>({
     }
 
     if (gesture.axis !== "horizontal") return
-    const width = viewportRef.current?.clientWidth || FALLBACK_DECK_WIDTH_PX
+    const el = viewportRef.current
+    const width = el?.clientWidth || FALLBACK_DECK_WIDTH_PX
     if (dx < 0) {
+      el?.setAttribute("data-deck-dir", "next")
       if (hasNext) {
         const progress = Math.max(0, Math.min(1, -dx / width))
         applyVars({ frontX: dx, nextP: progress, prevP: 0 })
@@ -359,6 +405,7 @@ export function InboxUnreadCardDeck<T>({
         applyVars({ frontX: rubberBandOffset(dx), nextP: 0, prevP: 0 })
       }
     } else if (dx > 0) {
+      el?.setAttribute("data-deck-dir", "prev")
       if (hasPrev) {
         const progress = Math.max(0, Math.min(1, dx / width))
         applyVars({ frontX: dx, nextP: 0, prevP: progress })
@@ -366,6 +413,7 @@ export function InboxUnreadCardDeck<T>({
         applyVars({ frontX: rubberBandOffset(dx), nextP: 0, prevP: 0 })
       }
     } else {
+      el?.removeAttribute("data-deck-dir")
       applyVars({ frontX: 0, nextP: 0, prevP: 0 })
     }
   }, [applyVars, hasNext, hasPrev, resetDeckImmediate])
@@ -485,6 +533,7 @@ export function InboxUnreadCardDeck<T>({
     <div
       data-testid={tid.inboxUnreadDeck}
       data-slot="inbox-unread-deck"
+      data-base-ui-swipe-ignore=""
       className={cn("relative flex min-h-0 flex-1 flex-col overflow-x-clip", className)}
       onKeyDown={onKeyDown}
     >

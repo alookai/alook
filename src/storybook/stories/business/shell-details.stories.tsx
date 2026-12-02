@@ -195,8 +195,8 @@ const SAMPLE_UNREAD_MESSAGES: Record<string, RenderMsg[]> = {
   ],
 }
 
-function InteractiveTodoInbox({ surface, initialTab = "todo" }: { surface: "desktop" | "mobile"; initialTab?: InboxTab }) {
-  const [tab, setTab] = useState<InboxTab>(initialTab)
+function InteractiveTodoInbox({ surface, includeUnreads = true }: { surface: "desktop" | "mobile"; includeUnreads?: boolean }) {
+  const [tab, setTab] = useState<InboxTab>("unreads")
   const [todos, setTodos] = useState<InboxTodo[]>(createSampleTodos)
   return (
     <div
@@ -208,13 +208,13 @@ function InteractiveTodoInbox({ surface, initialTab = "todo" }: { surface: "desk
         surface={surface}
         activeTab={tab}
         onActiveTabChange={setTab}
-        unreads={SAMPLE_UNREADS}
+        unreads={includeUnreads ? SAMPLE_UNREADS : []}
         unreadDms={[]}
         mentions={[]}
         todos={todos}
         marked={[]}
         viewerUserId="viewer-1"
-        hasProjectedUnreads={true}
+        hasProjectedUnreads={includeUnreads}
         hasProjectedMentions={false}
         renderUnreadMessages={({ channelId }) => (
           <div data-slot="inbox-card-messages" className="flex min-w-0 flex-col gap-1">
@@ -235,6 +235,10 @@ function InteractiveTodoInbox({ surface, initialTab = "todo" }: { surface: "desk
           setTodos((current) => current.filter((item) => item.messageId !== todo.messageId))
           return { replyToId: todo.messageId }
         }}
+        onReplyTodo={async (todo) => {
+          setTodos((current) => current.filter((item) => item.messageId !== todo.messageId))
+          return { replyToId: todo.messageId }
+        }}
       />
     </div>
   )
@@ -246,8 +250,8 @@ type Story = StoryObj<typeof meta>
 export const RunningBots: Story = { render: () => <div className="max-w-sm"><ProfileRunningBotsCardView runningBots={[{ id: "demo-alli", name: "Alli", image: "avatar:beam:demo-alli", activityEmoji: "💻", activityText: "Reviewing the project" }]} onOpenBotAudit={fn()} /></div> }
 export const UserBarInboxExtension: Story = { render: () => <div className="max-w-sm"><UserBarExtensionSlot active="inbox" inbox={<EmptyInbox />} update={null} eligibleMachines={[]} onDismiss={fn()} onRequestUpdate={fn()} animate={false} /></div> }
 export const UserBarUnread: Story = { render: () => <div className="max-w-72 p-4"><UserBar breakpoint="desktop" hasUnread user={{ id: "viewer-1", name: "Gus", avatar: "G", presence: "online" }} inbox={<EmptyInbox />} unreadCount={3} inboxOpen={false} onInboxOpenChange={fn()} onEditProfile={fn()} /></div> }
-export const InboxTodoDesktop: Story = { render: () => <div className="p-4"><InteractiveTodoInbox surface="desktop" /></div> }
-export const InboxTodoMobile: Story = { render: () => <div className="p-3"><InteractiveTodoInbox surface="mobile" /></div> }
-export const InboxUnreadsDesktop: Story = { render: () => <div className="p-4"><InteractiveTodoInbox surface="desktop" initialTab="unreads" /></div> }
-export const InboxUnreadsMobile: Story = { render: () => <div className="p-3"><InteractiveTodoInbox surface="mobile" initialTab="unreads" /></div> }
+export const InboxTodoDesktop: Story = { render: () => <div className="p-4"><InteractiveTodoInbox surface="desktop" includeUnreads={false} /></div> }
+export const InboxTodoMobile: Story = { render: () => <div className="p-3"><InteractiveTodoInbox surface="mobile" includeUnreads={false} /></div> }
+export const InboxUnreadsDesktop: Story = { render: () => <div className="p-4"><InteractiveTodoInbox surface="desktop" /></div> }
+export const InboxUnreadsMobile: Story = { render: () => <div className="p-3"><InteractiveTodoInbox surface="mobile" /></div> }
 export const ChannelFrame: Story = { render: () => <div className="flex h-128 flex-col"><ChannelHeader channel="general" kind="text" rightPanel={null} onToggle={fn()} /><div className="flex min-h-0 flex-1 flex-col"><MessageListSkeleton /><ComposerPreview /></div></div> }

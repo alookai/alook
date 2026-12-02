@@ -1,5 +1,5 @@
 
-import { AlertCircle, ArrowUpRight, Bookmark, Check, CircleCheck, Inbox, LoaderCircle, X } from "@/components/icons/lucide";
+import { AlertCircle, ArrowUpRight, Bookmark, Check, Inbox, LoaderCircle, X } from "@/components/icons/lucide";
 import { EntityIcon } from "../entity-icon"
 import { ServerIcon } from "../server-icon"
 import { Tabs, TabsList, TabsTrigger, TabsCount, TabsContent } from "@/components/ui/tabs"
@@ -55,12 +55,11 @@ import {
 const EMPTY_MENTIONS: Mention[] = []
 const INBOX_VIRTUALIZE_THRESHOLD = 25
 const INBOX_VIRTUALIZER_INITIAL_RECT = { width: 380, height: 600 }
-const INBOX_TODO_CARD_ESTIMATE = 220
 const INBOX_MARKED_CARD_ESTIMATE = 136
 
 type UnreadChannel = UnreadServer["channels"][number]
 type UnreadChild = UnreadChannel["children"][number]
-export type InboxTab = "unreads" | "todo" | "marked"
+export type InboxTab = "unreads" | "marked"
 
 function focusedScrollTargetInside(container: HTMLElement): HTMLElement | null {
   const active = container.ownerDocument.activeElement
@@ -516,6 +515,7 @@ function AttentionLoadError({ onRetry, retrying = false }: { onRetry?: () => voi
 
 function UnreadsTab({
   friendRequests,
+  todos,
   servers,
   dms,
   loading,
@@ -529,6 +529,11 @@ function UnreadsTab({
   onOpenChannel,
   onOpenThread,
   onOpenDm,
+  onOpenTodo,
+  onSubmitTodo,
+  onReplyTodo,
+  onDismissTodo,
+  onOpenProfile,
   renderUnreadMessages,
   onMarkChannelRead,
   onMarkAllRead,
@@ -542,6 +547,7 @@ function UnreadsTab({
   directory,
 }: {
   friendRequests: Array<ActionableFriendRequest<InboxFriendRequest>>
+  todos: InboxTodo[]
   servers: UnreadServer[]
   dms: UnreadDm[]
   loading?: boolean
@@ -559,6 +565,11 @@ function UnreadsTab({
   ) => void
   onOpenThread: (server: UnreadServer, parent: UnreadChannel, child: UnreadChild) => void
   onOpenDm?: (dm: UnreadDm) => void
+  onOpenTodo?: (todo: InboxTodo) => void
+  onSubmitTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
+  onReplyTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
+  onDismissTodo?: (todo: InboxTodo) => void
+  onOpenProfile?: OpenProfile
   renderUnreadMessages?: (input: InboxUnreadMessagesInput) => ReactNode
   onMarkChannelRead?: (channelId: string, throughSeq: number) => Promise<unknown>
   onMarkAllRead?: () => void
@@ -575,6 +586,8 @@ function UnreadsTab({
     key: null,
     fallbackIndex: 0,
   })
+  const peersByChannel = useMemo(() => new Map(directory.dms?.map(dm => [dm.id, dm])), [directory.dms])
+  const replyTodoHandler = onReplyTodo ?? onSubmitTodo
   const mentionsByChannel = useMemo(() => {
     const map = new Map<string, Mention[]>()
     for (const mention of mentions) {
@@ -606,11 +619,16 @@ function UnreadsTab({
     </div>
   ))
   type UnreadRowEntry =
+    | { kind: "todo"; key: string; todo: InboxTodo }
     | { kind: "dm"; key: string; dm: UnreadDm }
     | { kind: "channel"; key: string; server: UnreadServer; channel: UnreadChannel }
     | { kind: "child"; key: string; server: UnreadServer; channel: UnreadChannel; child: UnreadChild }
   const unreadEntries = useMemo<UnreadRowEntry[]>(() => {
     const entries: UnreadRowEntry[] = []
+    for (const todo of todos) {
+      if (!todo.m.decisionCard) continue
+      entries.push({ kind: "todo", key: todo.id, todo })
+    }
     for (const dm of dms) {
       entries.push({ kind: "dm", key: `dm:${dm.channelId}`, dm })
     }
@@ -627,7 +645,7 @@ function UnreadsTab({
       }
     }
     return entries
-  }, [dms, servers])
+  }, [dms, servers, todos])
 
   const matchedIndex = selection.key
     ? unreadEntries.findIndex((entry) => entry.key === selection.key)
@@ -648,23 +666,25 @@ function UnreadsTab({
     setSelection({ key: nextEntry?.key ?? null, fallbackIndex: clamped })
   }, [unreadEntries])
 
-  const handleMarkChannelRead = useCallback((channelId: string, throughSeq: number) => {
+  const latchActiveSelection = useCallback(() => {
     if (activeEntry) {
       setSelection({ key: activeEntry.key, fallbackIndex: activeIndex })
     }
+  }, [activeEntry, activeIndex])
+
+  const handleMarkChannelRead = useCallback((channelId: string, throughSeq: number) => {
+    latchActiveSelection()
     return onMarkChannelRead
       ? onMarkChannelRead(channelId, throughSeq)
       : Promise.resolve(undefined)
-  }, [activeEntry, activeIndex, onMarkChannelRead])
+  }, [latchActiveSelection, onMarkChannelRead])
 
   const handleReplyChannel = useCallback((channelId: string, content: string, nonce: string) => {
-    if (activeEntry) {
-      setSelection({ key: activeEntry.key, fallbackIndex: activeIndex })
-    }
+    latchActiveSelection()
     return onReplyChannel
       ? onReplyChannel(channelId, content, nonce)
       : Promise.resolve(undefined)
-  }, [activeEntry, activeIndex, onReplyChannel])
+  }, [latchActiveSelection, onReplyChannel])
 
   const nothingUnread = friendRequests.length === 0 && unreadEntries.length === 0
 
@@ -672,7 +692,166 @@ function UnreadsTab({
     entry: UnreadRowEntry,
     meta: { isActive: boolean; isPreviewOnly: boolean },
   ) => (
-    entry.kind === "dm" ? (() => {
+    entry.kind === "todo" ? (() => {
+      const { todo } = entry
+      const card = todo.m.decisionCard
+      if (!card) return null
+      const channel = directory.channels.get(todo.channelId)
+      const server = todo.serverId ? directory.servers.get(todo.serverId) : undefined
+      const peer = peersByChannel.get(todo.channelId)
+      const channelName = peer?.name ?? channel?.name ?? todo.channel
+      const serverName = server?.name ?? todo.server
+      const location = todo.serverId ? channelLocation(directory, todo.channelId, todo.parentChannelId) : undefined
+      const context = todo.serverId
+        ? (location ? `${serverName} › ${location}` : serverName)
+        : "Direct Messages"
+      const authorProfile = todo.m.authorId ? profilesByUserId.get(todo.m.authorId) : undefined
+      const authorName = authorProfile?.name ?? todo.m.authorName ?? ""
+      const timestamp = todo.m.createdAt ? formatMessageTime(todo.m.createdAt) : ""
+      const open = onOpenTodo ? () => onOpenTodo(todo) : undefined
+      const channelKind = channel?.type === "dm" ? undefined : channel?.type
+      return (
+        <article
+          data-testid={tid.inboxTodoCard(todo.messageId)}
+          data-slot="inbox-deck-card"
+          className={cn(
+            "flex h-full min-h-0 flex-col overflow-hidden rounded-3xl",
+            styles.deckCard,
+          )}
+        >
+          <header className="flex shrink-0 items-center gap-2 px-3.5 pt-2.5 pb-1.5">
+            <button
+              type="button"
+              data-testid={tid.inboxTodoOpen(todo.messageId)}
+              tabIndex={meta.isActive ? undefined : -1}
+              onClick={open}
+              disabled={!open}
+              className="group/todo-source flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-xl py-1 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none sm:min-h-0"
+            >
+              {todo.serverId ? (
+                <ServerIcon
+                  id={todo.serverId}
+                  name={serverName}
+                  initial={avatarInitial(serverName)}
+                  icon={server?.icon}
+                  size={32}
+                  className="shrink-0 rounded-lg"
+                />
+              ) : (
+                <Avatar
+                  label={peer?.avatar ?? avatarInitial(channelName)}
+                  seed={peer?.userId ?? todo.channelId}
+                  size={32}
+                />
+              )}
+              <span className="min-w-0 flex-1">
+                <span className="flex min-w-0 items-center gap-1 text-sm font-medium leading-snug text-foreground">
+                  {todo.serverId && (
+                    <EntityIcon
+                      kind={channelKind}
+                      className={cn(entityIconClassName(channelKind), "text-muted-foreground")}
+                    />
+                  )}
+                  <span className="truncate" title={channelName}>{channelName}</span>
+                  {todo.serverId && authorName && (
+                    <>
+                      <span aria-hidden="true" className="shrink-0 text-xs font-normal text-muted-foreground">·</span>
+                      <span className="truncate text-xs font-normal text-muted-foreground" title={authorName}>{authorName}</span>
+                    </>
+                  )}
+                  {open && (
+                    <ArrowUpRight
+                      aria-hidden="true"
+                      className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover/todo-source:text-foreground"
+                    />
+                  )}
+                </span>
+                <span className="flex min-w-0 items-center gap-1 text-xs leading-snug text-muted-foreground">
+                  <span className="truncate" title={context}>{context}</span>
+                  {timestamp && (
+                    <>
+                      <span aria-hidden="true" className="shrink-0">·</span>
+                      <span className="shrink-0" suppressHydrationWarning>{timestamp}</span>
+                    </>
+                  )}
+                </span>
+              </span>
+            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <span className="inline-flex h-6 shrink-0 items-center rounded-full bg-foreground/6 px-2 text-xs font-medium text-muted-foreground dark:bg-white/10">
+                Question
+              </span>
+              {onDismissTodo && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  tabIndex={meta.isActive ? undefined : -1}
+                  data-testid={tid.inboxTodoDismiss(todo.messageId)}
+                  aria-label="Dismiss question"
+                  title="Dismiss"
+                  onClick={() => {
+                    latchActiveSelection()
+                    onDismissTodo(todo)
+                  }}
+                  className="size-8 shrink-0 rounded-full text-muted-foreground hover:bg-accent/80 hover:text-foreground focus-visible:ring-inset"
+                >
+                  <X className="size-4" />
+                </Button>
+              )}
+            </div>
+          </header>
+          <div
+            data-slot="inbox-card-preview"
+            className={cn(
+              "min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3.5 py-2",
+              styles.deckCardScroll,
+            )}
+          >
+            {!meta.isPreviewOnly && (
+              <DecisionCard
+                embedded
+                messageId={todo.messageId}
+                card={card}
+                authorId={todo.m.authorId}
+                viewerUserId={viewerUserId ?? undefined}
+                onSubmit={onSubmitTodo
+                  ? (_messageId, content, nonce) => {
+                    latchActiveSelection()
+                    return onSubmitTodo(todo, content, nonce)
+                  }
+                  : undefined}
+                onOpenProfile={onOpenProfile}
+              />
+            )}
+          </div>
+          {replyTodoHandler && (
+            <div
+              data-slot="inbox-card-footer"
+              className="min-w-0 shrink-0 px-3 pt-1 pb-3"
+            >
+              <InboxInlineReply
+                placeholder="Or reply directly…"
+                inputLabel="Reply directly to question"
+                inputTestId={tid.inboxTodoReplyInput(todo.messageId)}
+                sendTestId={tid.inboxTodoReplySend(todo.messageId)}
+                disabled={!meta.isActive}
+                onSend={async (content, nonce) => {
+                  latchActiveSelection()
+                  const receipt = await replyTodoHandler(todo, content, nonce)
+                  if (receipt.replyToId !== todo.messageId) {
+                    return {
+                      accepted: false,
+                      error: "Your reply couldn't be attached to this question. Refresh the page and try again.",
+                    }
+                  }
+                }}
+              />
+            </div>
+          )}
+        </article>
+      )
+    })() : entry.kind === "dm" ? (() => {
       const dm = entry.dm
       const profile = readCommunityProfile(profilesByUserId.get(dm.otherUserId), dm.otherUserId)
       return (
@@ -755,7 +934,7 @@ function UnreadsTab({
   )
 
   return (
-    <div data-testid={tid.inboxTabScroll("unreads")} className="flex h-full min-h-0 flex-col">
+    <div data-testid={tid.inboxTabScroll("unreads")} className="flex min-h-0 flex-1 flex-col">
       {onMarkAllRead && (
         <div className="flex shrink-0 items-center justify-start px-3 pb-1">
           <Button
@@ -870,224 +1049,6 @@ function UnreadsTab({
         />
       )}
     </div>
-  )
-}
-
-function TodoTab({
-  todos,
-  viewerUserId,
-  loading,
-  error,
-  retrying,
-  onRetry,
-  onOpenTodo,
-  onSubmitTodo,
-  onReplyTodo,
-  onDismissTodo,
-  onOpenProfile,
-  profilesByUserId,
-  directory,
-  getScrollOffset,
-  onScrollOffsetChange,
-}: {
-  todos: InboxTodo[]
-  viewerUserId?: string | null
-  loading?: boolean
-  error?: boolean
-  retrying?: boolean
-  onRetry?: () => void
-  onOpenTodo?: (todo: InboxTodo) => void
-  onSubmitTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
-  onReplyTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
-  onDismissTodo?: (todo: InboxTodo) => void
-  onOpenProfile?: OpenProfile
-  profilesByUserId: ReadonlyMap<string, CommunityProfile>
-  directory: InboxCardDirectory
-  getScrollOffset?: (tab: InboxTab) => number
-  onScrollOffsetChange?: (tab: InboxTab, scrollTop: number) => void
-}) {
-  const viewportRef = useRef<HTMLDivElement>(null)
-  const peersByChannel = useMemo(() => new Map(directory.dms?.map(dm => [dm.id, dm])), [directory.dms])
-  const replyTodoHandler = onReplyTodo ?? onSubmitTodo
-  const visibleTodos = useMemo(() => todos.filter((todo) => Boolean(todo.m.decisionCard)), [todos])
-  const todoVirtualized = visibleTodos.length > INBOX_VIRTUALIZE_THRESHOLD
-  const getTodoItemKey = useCallback(
-    (index: number) => visibleTodos[index]?.id ?? index,
-    [visibleTodos],
-  )
-  // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
-  const todoVirtualizer = useVirtualizer({
-    ...COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
-    directDomUpdatesMode: "position",
-    count: todoVirtualized ? visibleTodos.length : 0,
-    getScrollElement: () => viewportRef.current,
-    getItemKey: getTodoItemKey,
-    estimateSize: () => INBOX_TODO_CARD_ESTIMATE,
-    overscan: 4,
-    initialRect: INBOX_VIRTUALIZER_INITIAL_RECT,
-    measureElement: measureCommunityVirtualizerElement,
-    observeElementRect: observeCommunityVirtualizerRect,
-  })
-  const todoVirtualItems = todoVirtualized ? todoVirtualizer.getVirtualItems() : []
-  const renderTodoCard = (todo: InboxTodo) => {
-    const card = todo.m.decisionCard
-    if (!card) return null
-    const channel = directory.channels.get(todo.channelId)
-    const server = todo.serverId ? directory.servers.get(todo.serverId) : undefined
-    const peer = peersByChannel.get(todo.channelId)
-    const channelName = peer?.name ?? channel?.name ?? todo.channel
-    const serverName = server?.name ?? todo.server
-    const location = todo.serverId ? channelLocation(directory, todo.channelId, todo.parentChannelId) : undefined
-    const context = todo.serverId
-      ? (location ? `${serverName} › ${location}` : serverName)
-      : "Direct Messages"
-    const authorProfile = todo.m.authorId ? profilesByUserId.get(todo.m.authorId) : undefined
-    const authorName = authorProfile?.name ?? todo.m.authorName ?? ""
-    const timestamp = todo.m.createdAt ? formatMessageTime(todo.m.createdAt) : ""
-    const open = onOpenTodo ? () => onOpenTodo(todo) : undefined
-    const channelKind = channel?.type === "dm" ? undefined : channel?.type
-    const sourceHeader = (
-      <div className="-mx-2 -my-1 flex min-w-0 items-center gap-1">
-        <button
-          type="button"
-          data-testid={tid.inboxTodoOpen(todo.messageId)}
-          onClick={open}
-          disabled={!open}
-          className="group/todo-source flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors duration-150 hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none sm:min-h-0"
-        >
-          {todo.serverId ? (
-            <ServerIcon
-              id={todo.serverId}
-              name={serverName}
-              initial={avatarInitial(serverName)}
-              icon={server?.icon}
-              size={32}
-              className="shrink-0 rounded-lg"
-            />
-          ) : (
-            <Avatar
-              label={peer?.avatar ?? avatarInitial(channelName)}
-              seed={peer?.userId ?? todo.channelId}
-              size={32}
-            />
-          )}
-          <span className="min-w-0 flex-1">
-            <span className="flex min-w-0 items-center gap-1 text-sm font-medium leading-snug text-foreground">
-              {todo.serverId && (
-                <EntityIcon
-                  kind={channelKind}
-                  className={cn(entityIconClassName(channelKind), "text-muted-foreground")}
-                />
-              )}
-              <span className="truncate" title={channelName}>{channelName}</span>
-              {todo.serverId && authorName && (
-                <>
-                  <span aria-hidden="true" className="shrink-0 text-xs font-normal text-muted-foreground">·</span>
-                  <span className="truncate text-xs font-normal text-muted-foreground" title={authorName}>{authorName}</span>
-                </>
-              )}
-            </span>
-            <span className="flex min-w-0 items-center gap-1 text-xs leading-snug text-muted-foreground">
-              <span className="truncate" title={context}>{context}</span>
-              {timestamp && (
-                <>
-                  <span aria-hidden="true" className="shrink-0">·</span>
-                  <span className="shrink-0" suppressHydrationWarning>{timestamp}</span>
-                </>
-              )}
-            </span>
-          </span>
-          {open && (
-            <ArrowUpRight
-              aria-hidden="true"
-              className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover/todo-source:text-foreground"
-            />
-          )}
-        </button>
-        {onDismissTodo && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            data-testid={tid.inboxTodoDismiss(todo.messageId)}
-            aria-label="Dismiss question"
-            title="Dismiss"
-            onClick={() => onDismissTodo(todo)}
-            className="size-9 shrink-0 rounded-lg text-muted-foreground hover:bg-accent/80 hover:text-foreground sm:size-7"
-          >
-            <X className="size-3.5" />
-          </Button>
-        )}
-      </div>
-    )
-    const replyFooter = replyTodoHandler ? (
-      <InboxInlineReply
-        placeholder="Or reply directly…"
-        inputLabel="Reply directly to question"
-        inputTestId={tid.inboxTodoReplyInput(todo.messageId)}
-        sendTestId={tid.inboxTodoReplySend(todo.messageId)}
-        onSend={async (content, nonce) => {
-          const receipt = await replyTodoHandler(todo, content, nonce)
-          if (receipt.replyToId !== todo.messageId) {
-            return {
-              accepted: false,
-              error: "Your reply couldn't be attached to this question. Refresh the page and try again.",
-            }
-          }
-        }}
-      />
-    ) : undefined
-    return (
-      <article data-testid={tid.inboxTodoCard(todo.messageId)} className="min-w-0">
-        <DecisionCard
-          messageId={todo.messageId}
-          card={card}
-          authorId={todo.m.authorId}
-          viewerUserId={viewerUserId ?? undefined}
-          header={sourceHeader}
-          footer={replyFooter}
-          className="my-0"
-          onSubmit={onSubmitTodo
-            ? (_messageId, content, nonce) => onSubmitTodo(todo, content, nonce)
-            : undefined}
-          onOpenProfile={onOpenProfile}
-        />
-      </article>
-    )
-  }
-  return (
-    <InboxScrollBody tab="todo" viewportRef={viewportRef} getScrollOffset={getScrollOffset} onScrollOffsetChange={onScrollOffsetChange}>
-      {loading && todos.length === 0 && <InboxRowsSkeleton />}
-      {error && todos.length === 0 && <AttentionLoadError onRetry={onRetry} retrying={retrying} />}
-      {!loading && !error && todos.length === 0 && <EmptyState icon={CircleCheck} label="No pending questions" description="When a bot or teammate asks you to pick an option or confirm a step, it shows up here." />}
-      {visibleTodos.length > 0 && (
-        todoVirtualized ? (
-          <div ref={todoVirtualizer.containerRef} className="relative w-full pb-3" style={{ height: todoVirtualizer.getTotalSize() }}>
-            {todoVirtualItems.map((virtualItem) => {
-              const todo = visibleTodos[virtualItem.index]
-              if (!todo) return null
-              return (
-                <div
-                  key={todo.id}
-                  data-index={virtualItem.index}
-                  ref={todoVirtualizer.measureElement}
-                  className="flow-root pb-3"
-                  style={{ position: "absolute", top: virtualItem.start, left: 0, width: "100%" }}
-                >
-                  {renderTodoCard(todo)}
-                </div>
-              )
-            })}
-          </div>
-        ) : (
-          <div className="flex flex-col gap-3 pb-3">
-            {visibleTodos.map((todo) => (
-              <Fragment key={todo.id}>{renderTodoCard(todo)}</Fragment>
-            ))}
-          </div>
-        )
-      )}
-    </InboxScrollBody>
   )
 }
 
@@ -1330,7 +1291,7 @@ export const InboxPopover = memo(function InboxPopover({
   const hasUnreads = hasProjectedUnreads
   const hasMentions = hasProjectedMentions
   const showUnreadDot = selectUnreadPresentation({
-    accountUnread: hasUnreads || hasOutstandingFriendRequest,
+    accountUnread: hasUnreads || hasOutstandingFriendRequest || todos.length > 0,
   }).showDot
   const hasMessageUnread = hasUnreads || hasMentions
   const [internalTab, setInternalTab] = useState<InboxTab>(activeTab ?? "unreads")
@@ -1362,29 +1323,26 @@ export const InboxPopover = memo(function InboxPopover({
           className={cn(styles.headerTabs, "min-w-0 shrink")}
         >
           <TabsTrigger value="unreads">
-            <span className="inline-flex items-center gap-1">
-              Unreads
-              {showUnreadDot && <span className="size-1.5 rounded-full bg-primary" />}
-            </span>
-          </TabsTrigger>
-          <TabsTrigger value="todo">
             <span className="inline-flex items-center gap-1.5">
-              Questions
-              {todos.length > 0 && (
+              Unreads
+              {todos.length > 0 ? (
                 <TabsCount
                   aria-label={`${todos.length}${todosTruncated ? "+" : ""} pending ${todos.length === 1 && !todosTruncated ? "question" : "questions"}`}
                 >
                   {todosTruncated ? `${todos.length}+` : todos.length}
                 </TabsCount>
-              )}
+              ) : showUnreadDot ? (
+                <span className="size-1.5 rounded-full bg-primary" />
+              ) : null}
             </span>
           </TabsTrigger>
           <TabsTrigger value="marked">Marked</TabsTrigger>
         </TabsList>
       </div>
-      <TabsContent value="unreads" className="min-h-0 flex-1 pt-1">
+      <TabsContent value="unreads" className="flex min-h-0 flex-1 flex-col pt-1">
         <UnreadsTab
           friendRequests={friendRequests}
+          todos={todos}
           servers={unreads}
           dms={unreadDms}
           mentions={mentions}
@@ -1394,6 +1352,11 @@ export const InboxPopover = memo(function InboxPopover({
           hasMessageUnread={hasMessageUnread}
           onReplyChannel={onReplyChannel}
           onSubmitDecisionCard={onSubmitDecisionCard}
+          onOpenTodo={onOpenTodo}
+          onSubmitTodo={onSubmitTodo}
+          onReplyTodo={onReplyTodo}
+          onDismissTodo={onDismissTodo}
+          onOpenProfile={onOpenProfile}
           viewerUserId={viewerUserId}
           channelReadActions={channelReadActions}
           loading={loading}
@@ -1411,26 +1374,7 @@ export const InboxPopover = memo(function InboxPopover({
           directory={directory}
         />
       </TabsContent>
-      <TabsContent value="todo" className="min-h-0 flex-1 pt-1">
-        <TodoTab
-          todos={todos}
-          viewerUserId={viewerUserId}
-          loading={loading}
-          error={attentionError}
-          retrying={attentionRetrying}
-          onRetry={onRetryAttention}
-          onOpenTodo={onOpenTodo}
-          onSubmitTodo={onSubmitTodo}
-          onReplyTodo={onReplyTodo}
-          onDismissTodo={onDismissTodo}
-          onOpenProfile={onOpenProfile}
-          profilesByUserId={profilesByUserId}
-          directory={directory}
-          getScrollOffset={getScrollOffset}
-          onScrollOffsetChange={onScrollOffsetChange}
-        />
-      </TabsContent>
-      <TabsContent value="marked" className="min-h-0 flex-1 pt-1">
+      <TabsContent value="marked" className="flex min-h-0 flex-1 flex-col pt-1">
         <MarkedTab marked={marked} loading={markedLoading} error={markedError} retrying={markedRetrying} onRetry={onRetryMarked} onOpenMarked={onOpenMarked} onUnmark={onUnmark} directory={directory} getScrollOffset={getScrollOffset} onScrollOffsetChange={onScrollOffsetChange} />
       </TabsContent>
     </Tabs>
