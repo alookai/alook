@@ -422,15 +422,18 @@ mod tests {
         F: Fn(String) -> Fut + Send + Sync + 'static,
         Fut: std::future::Future<Output = Vec<u8>> + Send + 'static,
     {
+        use std::sync::atomic::{AtomicU64, Ordering};
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::UnixListener;
 
+        static NEXT_SOCKET_ID: AtomicU64 = AtomicU64::new(1);
+        let seq = NEXT_SOCKET_ID.fetch_add(1, Ordering::Relaxed);
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "alook-lb-{}-{nonce}.sock",
+            "alook-lb-{}-{seq}-{nonce}.sock",
             std::process::id()
         ));
         let _ = std::fs::remove_file(&path);
