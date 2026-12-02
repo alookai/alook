@@ -14,9 +14,11 @@ import {
 import {
   createAnnotatePiiTransform,
   createClearZeroReminderTransform,
+  createIngestLocalWakesTransform,
   pipeJsonResponse,
   type JsonResponseTransform,
 } from "./jsonResponsePipeline.js";
+import { LOCAL_MACHINE_ID_HEADER } from "@alook/shared";
 import * as crypto from "crypto";
 import * as fs from "fs";
 import * as http from "http";
@@ -686,6 +688,8 @@ export async function startCredentialProxy(
   const selfMachineId = localServices?.machineId ?? machineService?.machineId;
   const selfUploads = localServices?.selfUploads;
   const waitInFlightAcks = localServices?.waitInFlightAcks;
+  const wakeIngress = localServices?.wakeIngress;
+  const recordLocalWakeError = localServices?.recordLocalWakeError;
 
   const onPull = options.onInboxPullResponse;
   const onAck = options.onInboxAckResponse;
@@ -1030,6 +1034,9 @@ export async function startCredentialProxy(
       if (wantsPiiAnnotation) {
         responseTransforms.push(createAnnotatePiiTransform(piiTriggeredFilters));
       }
+      if (declaredResponseTransforms.includes("ingestLocalWakes") && selfMachineId && wakeIngress) {
+        responseTransforms.push(createIngestLocalWakesTransform({ wakeIngress, recordLocalWakeError }));
+      }
 
       const reqContentType = firstHeaderValue(req.headers["content-type"]) ?? "";
       const shouldCaptureSelfUpload = Boolean(
@@ -1053,10 +1060,14 @@ export async function startCredentialProxy(
       delete outHeaders["connection"];
       delete outHeaders["keep-alive"];
       delete outHeaders[LOCAL_REMIND_AFTER_HEADER];
+      delete outHeaders[LOCAL_MACHINE_ID_HEADER.toLowerCase()];
       outHeaders["authorization"] = `Bearer ${reg.runnerKey}`;
       outHeaders[broker.headerNames.agentId.toLowerCase()] = reg.agentId;
       outHeaders[broker.headerNames.client.toLowerCase()] = broker.clientLabel;
       outHeaders[broker.headerNames.capabilities.toLowerCase()] = [...reg.capabilities].join(",");
+      if (matched?.spec.id === "channels.messages.send" && selfMachineId) {
+        outHeaders[LOCAL_MACHINE_ID_HEADER.toLowerCase()] = selfMachineId;
+      }
       if (
         isInboxPull
         || isInboxAck

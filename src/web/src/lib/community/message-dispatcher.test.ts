@@ -93,7 +93,7 @@ vi.mock("./wake-delivery-transport", () => ({
   sendDirectMachineWakes: (...args: unknown[]) => mockSendDirectMachineWakes(...args),
   recordDirectWakeAudits: (...args: unknown[]) => mockRecordDirectWakeAudits(...args),
 }))
-import { dispatchCommittedMessage, planCommittedMessage } from "./message-dispatcher"
+import { buildLocalMachineWakeCommands, dispatchCommittedMessage, planCommittedMessage } from "./message-dispatcher"
 import { BUSINESS_SCHEMA_VERSION, deriveCommunityDeliveryOperationId } from "@alook/shared"
 
 const message = {
@@ -1206,6 +1206,68 @@ describe("dispatchCommittedMessage", () => {
       }),
       expect.any(String),
     )
+  })
+
+  it("buildLocalMachineWakeCommands emits agent:wake only for eligible bots on verifiedLocalMachineId", async () => {
+    mockGetMessage.mockResolvedValue(message)
+    mockGetChannel.mockResolvedValue({ id: "c1", type: "text", serverId: "srv_1", name: "general", parentChannelId: null })
+    mockListAttention.mockResolvedValue([{ userId: "bot_local" }])
+    mockResolveRecipients.mockResolvedValue(["author_1", "bot_local", "bot_muted", "bot_remote"])
+    mockFindWakeCandidates.mockResolvedValue([
+      {
+        botUserId: "bot_local",
+        name: "LocalBot",
+        discriminator: "0001",
+        ownerUserId: "author_1",
+        machineId: "cm_same",
+        runtime: "codex",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 1,
+      },
+      {
+        botUserId: "bot_muted",
+        name: "MutedBot",
+        discriminator: "0002",
+        ownerUserId: "author_1",
+        machineId: "cm_same",
+        runtime: "codex",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 1,
+      },
+      {
+        botUserId: "bot_remote",
+        name: "RemoteBot",
+        discriminator: "0003",
+        ownerUserId: "author_1",
+        machineId: "cm_other",
+        runtime: "codex",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 1,
+      },
+    ])
+    mockResolveEligibility.mockResolvedValue(new Map([
+      ["bot_local", { isReadable: true, isUnread: true, currentLevel: "all", hasAttention: true, isBot: true }],
+      ["bot_muted", { isReadable: true, isUnread: true, currentLevel: "none", hasAttention: false, isBot: true }],
+    ]))
+    mockResolveUnreadNoticeChannel.mockResolvedValue("/srv#0001/general")
+
+    const wakes = await buildLocalMachineWakeCommands({} as never, "msg_1", "cm_same")
+    expect(wakes).toHaveLength(1)
+    expect(wakes[0]).toMatchObject({
+      type: "agent:wake",
+      agentId: "bot_local",
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/srv#0001/general",
+        latestSeq: 7,
+        channelId: "c1",
+      },
+    })
+    // Remote machine bot was filtered out before eligibility lookup.
+    expect(mockResolveEligibility).toHaveBeenCalledWith(expect.anything(), ["bot_local", "bot_muted"], "msg_1")
   })
 
 })

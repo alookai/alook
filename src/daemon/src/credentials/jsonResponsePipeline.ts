@@ -1,4 +1,6 @@
 import type * as http from "node:http";
+import { AgentWakeCommandSchema, MAX_LOCAL_BRIDGE_WAKE_FRAMES } from "@alook/shared";
+import type { LocalWakeIngressResult } from "../daemon/localServices.js";
 import { LOCAL_REMINDER_CLEARED_HEADER } from "./localPaths.js";
 
 export const DEFAULT_JSON_PIPELINE_MAX_BYTES = 64 * 1024;
@@ -182,5 +184,44 @@ export function createAnnotatePiiTransform(
     if (!isCommunitySend && !isExternalSend) return;
     ctx.body = { ...ctx.body, pii: { triggeredFilters: [...triggeredFilters] } };
     ctx.bodyModified = true;
+  };
+}
+
+export function createIngestLocalWakesTransform(args: {
+  wakeIngress: (frame: unknown) => Promise<LocalWakeIngressResult>;
+  recordLocalWakeError?: () => void;
+}): JsonResponseTransform {
+  return (ctx) => {
+    if (!("localWakes" in ctx.body)) return;
+    const rawWakes = ctx.body.localWakes;
+    const rest: Record<string, unknown> = { ...ctx.body };
+    delete rest.localWakes;
+    ctx.body = rest;
+    ctx.bodyModified = true;
+
+    void (async () => {
+      if (!Array.isArray(rawWakes)) {
+        args.recordLocalWakeError?.();
+        return;
+      }
+      const frames = rawWakes.slice(0, MAX_LOCAL_BRIDGE_WAKE_FRAMES);
+      for (const frame of frames) {
+        if (
+          !frame
+          || typeof frame !== "object"
+          || Array.isArray(frame)
+          || (frame as { type?: unknown }).type !== "agent:wake"
+          || !AgentWakeCommandSchema.safeParse(frame).success
+        ) {
+          args.recordLocalWakeError?.();
+          continue;
+        }
+        try {
+          await args.wakeIngress(frame);
+        } catch {
+          args.recordLocalWakeError?.();
+        }
+      }
+    })();
   };
 }
