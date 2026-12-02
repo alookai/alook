@@ -1,9 +1,9 @@
-# @alook/daemon
+# @ameyateams/daemon
 
 Alook's host daemon: control-plane connectivity, agent scheduling, credentials,
 diagnostics, and lifecycle orchestration.
 
-The public `@alook/daemon` package requires Node.js >= 22.12, as does
+The public `@ameyateams/daemon` package requires Node.js >= 22.12, as does
 `@alook/app`. The Windows Node20 SDK adapter check is a legacy compatibility
 probe; it does not qualify public package installation on Node20. The independent
 `@alook/agent-driver` package retains its own runtime support contract.
@@ -31,19 +31,19 @@ The web Machines sheet generates the full command. Production commands use the
 built-in Alook endpoints; local development commands include explicit local URLs:
 
 ```sh
-npx --yes @alook/daemon@latest daemon start --machine-key '<cmt_pair_token>'
+npx --yes @ameyateams/daemon@latest daemon start --machine-key '<cmt_pair_token>'
 ```
 
 Restart a previously paired machine without rotating its credential:
 
 ```sh
-npx --yes @alook/daemon@latest daemon start --id '<machine_id>'
+npx --yes @ameyateams/daemon@latest daemon start --id '<machine_id>'
 ```
 
 Reconnect/rotate only with the command generated for that exact machine:
 
 ```sh
-npx --yes @alook/daemon@latest daemon reconnect \
+npx --yes @ameyateams/daemon@latest daemon reconnect \
   --id '<machine_id>' --machine-key '<cmt_reconnect_token>'
 ```
 
@@ -333,7 +333,7 @@ posting a message in a channel it's a member of — the real wake-producer path
 (`src/web` → `src/queue-worker` → `src/ws-do`) delivers `agent:wake` over the
 daemon's real `WsControlChannel`.
 
-`pnpm --filter @alook/daemon build` emits a self-contained daemon bundle. The
+`pnpm --filter @ameyateams/daemon build` emits a self-contained daemon bundle. The
 published tarball includes the runtime-driver implementation, while
 `@alook/agent-driver` is also independently buildable and publishable for hosts
 that want only the logical-session SDK.
@@ -416,17 +416,17 @@ Create an access code in user Settings → Automation. Choose Write permissions 
 `use` runs independently of a daemon connection or Alook bot session. It calls dedicated Automation APIs authenticated by access code; the normal client and bot APIs keep their original authentication and do not consume Automation quotas. Set `ALOOK_ACCESS_CODE` in the calling process, or pass `--access-code-file <path>` before the resource command. Keep the file private. Do not put the code in a command argument or URL.
 
 ```sh
-npx @alook/daemon use bot --create '{"name":"Helper","machineId":"mac1","backendId":"codex","model":"gpt-6"}'
-npx @alook/daemon use server --create '{"name":"demo","description":"Team work"}'
-npx @alook/daemon use server --invite '{"server":"demo#0042","friend":"alice#0042"}'
-npx @alook/daemon use machine --list
-npx @alook/daemon use friend --list
-npx @alook/daemon use server --list
-npx @alook/daemon use message --send --target '/demo#0042/general' --as me --file './message.txt'
-npx @alook/daemon use message --send --target '/.dm/alice#0042' --as '@Helper#0042' --file './message.txt'
+npx @ameyateams/daemon use bot --create '{"name":"Helper","machineId":"mac1","backendId":"codex","model":"gpt-6"}'
+npx @ameyateams/daemon use server --create '{"name":"demo","description":"Team work"}'
+npx @ameyateams/daemon use server --invite '{"server":"demo#0042","friend":"alice#0042"}'
+npx @ameyateams/daemon use machine --list
+npx @ameyateams/daemon use friend --list
+npx @ameyateams/daemon use server --list
+npx @ameyateams/daemon use message --send --target '/demo#0042/general' --as me --file './message.txt'
+npx @ameyateams/daemon use message --send --target '/.dm/alice#0042' --as '@Helper#0042' --file './message.txt'
 ```
 
-Run `npx @alook/daemon use expire` to expire the supplied access code immediately. It needs no extra permission or remaining quota and affects only that code. Later requests, including repeated expiry, are refused. Expired codes leave the active list; their records remain stored. Returning to Automation refreshes the list.
+Run `npx @ameyateams/daemon use expire` to expire the supplied access code immediately. It needs no extra permission or remaining quota and affects only that code. Later requests, including repeated expiry, are refused. Expired codes leave the active list; their records remain stored. Returning to Automation refreshes the list.
 
 These are examples. Use an existing machine ID owned by the code's user, an available backend, and a supported model. Optional bot fields are `description` and `reasoningEffort`. Bot creation keeps the same machine readiness, model and plan checks as the web form. The code grants each selected action directly. Machine, friend and server listing each require their own Read permission; other account actions are unavailable. Creating a server does not add bots to it.
 

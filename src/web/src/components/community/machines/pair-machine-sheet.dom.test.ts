@@ -111,7 +111,7 @@ describe("PairMachineSheet desktop daemon integration", () => {
   it("opens command help by keyboard and tap without changing the command or copying it", async () => {
     const user = setupUser()
     const onCopy = vi.fn()
-    const command = "npx --yes @alook/daemon@latest daemon start --machine-key cmt_example"
+    const command = "npx --yes @ameyateams/daemon@latest daemon start --machine-key cmt_example"
     const view = render(React.createElement(PairMachineSteps, {
       command, generating: false, onCopy, connectedHostname: null, concise: true,
     }))
@@ -162,9 +162,9 @@ describe("PairMachineSheet desktop daemon integration", () => {
     expect(mocks.toastSuccess).toHaveBeenCalledWith("This computer is connecting")
     expect(renderer.getByTestId(tid.machinePairDesktopConnect)).toBeDisabled()
     const command = (await renderer.findByTestId(tid.machinePairCommand)).textContent ?? ""
-    expect(command).toContain("npx --yes @alook/daemon@latest daemon start")
+    expect(command).toContain("npx --yes @ameyateams/daemon@latest daemon start")
     expect(command).toContain("--machine-key cmt_desktop_token")
-    expect(command).not.toContain("npm exec --yes --package=@alook/daemon@latest -- alook-daemon")
+    expect(command).not.toContain("npm exec --yes --package=@ameyateams/daemon@latest -- ameyateams-daemon")
     expect(command).toContain(`--server-url ${location.origin}`)
     expect(command).toContain(`--ws-url ${location.origin.replace("http", "ws")}/api/ws/community-daemon`)
   })
@@ -180,7 +180,7 @@ describe("PairMachineSheet desktop daemon integration", () => {
     }))
 
     const command = (await renderer.findByTestId(tid.machinePairCommand)).textContent ?? ""
-    expect(command).toContain("npx --yes @alook/daemon@latest daemon reconnect")
+    expect(command).toContain("npx --yes @ameyateams/daemon@latest daemon reconnect")
     expect(command).toContain("--id cm_abcdefgh --machine-key cmt_reconnect_token")
     expect(command).toContain(`--server-url ${location.origin}`)
     expect(command).toContain(`--ws-url ${location.origin.replace("http", "ws")}/api/ws/community-daemon`)
@@ -314,7 +314,7 @@ describe("PairMachineSheet desktop daemon integration", () => {
 
   it("keeps the command copy surface in the reusable browser steps", () => {
     const renderer = render(React.createElement(PairMachineSteps, {
-      command: "npx --yes @alook/daemon@latest daemon start",
+      command: "npx --yes @ameyateams/daemon@latest daemon start",
       generating: false,
       onCopy: vi.fn(),
       connectedHostname: null,
@@ -351,7 +351,7 @@ describe("PairMachineSheet desktop daemon integration", () => {
     }))
 
     const command = (await renderer.findByTestId(tid.machinePairCommand)).textContent ?? ""
-    expect(command).toContain("npx --yes @alook/daemon@latest daemon start --machine-key cmt_local_token")
+    expect(command).toContain("npx --yes @ameyateams/daemon@latest daemon start --machine-key cmt_local_token")
     expect(command).toContain("--server-url http://localhost:3000")
     expect(command).toContain("--ws-url ws://localhost:8788/api/ws/community-daemon")
   })
@@ -366,10 +366,10 @@ describe("portable pairing commands", () => {
       ? " --server-url http://localhost:3235 --ws-url ws://localhost:8788/api/ws/community-daemon"
       : " --server-url https://teams.example.dev --ws-url wss://teams.example.dev/api/ws/community-daemon"
     expect(buildPairCommand("test-key")).toBe(
-      `npx --yes @alook/daemon@latest daemon start --machine-key test-key${endpoints}`,
+      `npx --yes @ameyateams/daemon@latest daemon start --machine-key test-key${endpoints}`,
     )
     expect(buildPairCommand("test-key", "test-machine")).toBe(
-      `npx --yes @alook/daemon@latest daemon reconnect --id test-machine --machine-key test-key${endpoints}`,
+      `npx --yes @ameyateams/daemon@latest daemon reconnect --id test-machine --machine-key test-key${endpoints}`,
     )
   })
 })

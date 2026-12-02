@@ -235,7 +235,7 @@ function MachineDialogLaunchers() {
           open harness="claude" harnessLabel="Claude Code" totalSteps={3}
           {...(dialog === "connected"
             ? { previewConnectedMachine: { id: "m-mac", hostname: "gus-mbp" } }
-            : { previewCommand: "npx --yes @alook/daemon@latest daemon start --machine-key mk_7F3C2A91" })}
+            : { previewCommand: "npx --yes @ameyateams/daemon@latest daemon start --machine-key mk_7F3C2A91" })}
           onConnected={noop} onChooseAnotherHarness={() => setDialog(null)} onManageMachines={() => setDialog(null)} onExit={() => setDialog(null)}
         />
       ) : null}
@@ -309,9 +309,9 @@ function TileSpecimens() {
 function PairStepsSpecimen() {
   const states = [
     ["Generating", { command: "", generating: true, connectedHostname: null }],
-    ["Command ready", { command: "npx --yes @alook/daemon@latest daemon start --machine-key mk_7F3C2A91", generating: false, connectedHostname: null }],
+    ["Command ready", { command: "npx --yes @ameyateams/daemon@latest daemon start --machine-key mk_7F3C2A91", generating: false, connectedHostname: null }],
     ["Key failed", { command: "", generating: false, generationError: "Couldn't generate a key — try again.", connectedHostname: null }],
-    ["Connected", { command: "npx --yes @alook/daemon@latest daemon start --machine-key mk_7F3C2A91", generating: false, connectedHostname: "gus-mbp" }],
+    ["Connected", { command: "npx --yes @ameyateams/daemon@latest daemon start --machine-key mk_7F3C2A91", generating: false, connectedHostname: "gus-mbp" }],
   ] as const
   return (
     <>

@@ -39,7 +39,7 @@ Connecting a machine does not create a bot. Keep its computer, network and backe
 To create a machine connection, run the human-provided command on the computer they selected. The initial connection command has this form:
 
 ```sh
-npx --yes @alook/daemon@latest daemon start --machine-key '<pairing-key-from-generated-command>'
+npx --yes @ameyateams/daemon@latest daemon start --machine-key '<pairing-key-from-generated-command>'
 ```
 
 Use the complete generated command, including any extra endpoint options. Keep its key private; do not invent a key or request it in chat. The first activation registers this computer as a new machine, saves its local connection credential and starts the daemon. Confirm the returned machine ID and status, then report the result to the human. Creating the machine does not create a bot.
@@ -49,10 +49,10 @@ For a reconnect, use the newly generated **Reconnect…** command for the existi
 To inspect or manage an existing local connection, use its saved machine record:
 
 ```sh
-npx --yes @alook/daemon@latest daemon list
-npx --yes @alook/daemon@latest daemon status '<machine-id>'
-npx --yes @alook/daemon@latest daemon stop '<machine-id>'
-npx --yes @alook/daemon@latest daemon start --id '<machine-id>'
+npx --yes @ameyateams/daemon@latest daemon list
+npx --yes @ameyateams/daemon@latest daemon status '<machine-id>'
+npx --yes @ameyateams/daemon@latest daemon stop '<machine-id>'
+npx --yes @ameyateams/daemon@latest daemon start --id '<machine-id>'
 ```
 
 Run only the requested operation. Get the ID from `daemon list`; `start --id` restarts a saved connection. If the connection used a custom data directory, use that same directory. Stopping leaves the machine record in AmeyaTeams. These commands use saved local machine credentials; an Automation code cannot replace them.
@@ -93,7 +93,7 @@ Use the configured `ALOOK_ACCESS_CODE` environment variable or a private text fi
 With a private file, add `--access-code-file` after `use` in each command:
 
 ```sh
-npx --yes @alook/daemon@latest use --access-code-file '/private/path/alook-code.txt' machine --list
+npx --yes @ameyateams/daemon@latest use --access-code-file '/private/path/alook-code.txt' machine --list
 ```
 
 The file takes precedence over the environment variable. The remaining examples assume `ALOOK_ACCESS_CODE` is set. Replace fictional IDs, handles and model choices with returned account values.
@@ -105,7 +105,7 @@ The file takes precedence over the environment variable. The remaining examples 
 Create and configure the agreed bots with the existing bot commands in section 3 first. Keep their returned full handles. `use onboard-setup` only uses the existing `server.create`, `server.invite` and `message.send` grants: it creates a new server, directly joins one to three selected owned bots by full handle, sends the first task to public `all`, and returns the server link. It does not create or configure bots, choose machines/backends/models, or wait for replies. Follow [onboard.md](./onboard.md) for the complete workflow.
 
 ```sh
-npx --yes @alook/daemon@latest use onboard-setup \
+npx --yes @ameyateams/daemon@latest use onboard-setup \
   --server "Growth Lab" --bot "Mireille#0042" \
   --task-file first-task.txt
 ```
@@ -134,9 +134,9 @@ Required permissions: `machine.read` for discovery and `bot.create` for creation
 3. Create the requested bot once. Return its full handle to the human.
 
 ```sh
-npx --yes @alook/daemon@latest use machine --list
-npx --yes @alook/daemon@latest use machine --list-models --id mac1 --backend codex
-npx --yes @alook/daemon@latest use bot --create \
+npx --yes @ameyateams/daemon@latest use machine --list
+npx --yes @ameyateams/daemon@latest use machine --list-models --id mac1 --backend codex
+npx --yes @ameyateams/daemon@latest use bot --create \
   '{"name":"Helper","machineId":"mac1","backendId":"codex","model":"<supported-model-id>"}'
 ```
 
@@ -165,8 +165,8 @@ To delegate creation, enable **Create servers** in section 2 and give the agent 
 Required permissions: `server.create` to create; `server.read` to list servers and participating top-level channels.
 
 ```sh
-npx --yes @alook/daemon@latest use server --list
-npx --yes @alook/daemon@latest use server --create \
+npx --yes @ameyateams/daemon@latest use server --list
+npx --yes @ameyateams/daemon@latest use server --create \
   '{"name":"demo","description":"Team work"}'
 ```
 
@@ -193,9 +193,9 @@ To delegate, enable **Invite friends to servers** in section 2. Give the agent t
 Required permission: `server.invite`. Discovery also uses `friend.read` or `server.read` when needed.
 
 ```sh
-npx --yes @alook/daemon@latest use friend --list
-npx --yes @alook/daemon@latest use server --list
-npx --yes @alook/daemon@latest use server --invite \
+npx --yes @ameyateams/daemon@latest use friend --list
+npx --yes @ameyateams/daemon@latest use server --list
+npx --yes @ameyateams/daemon@latest use server --invite \
   '{"server":"demo#0042","friend":"alice#0042"}'
 ```
 
@@ -219,11 +219,11 @@ Required permission: `message.send`. Save the requested text in a UTF-8 file. `-
 
 ```sh
 # Send as the human who issued the code.
-npx --yes @alook/daemon@latest use message --send \
+npx --yes @ameyateams/daemon@latest use message --send \
   --target '/demo#0042/general' --as me --file './message.txt'
 
 # Send as one of that human’s bots.
-npx --yes @alook/daemon@latest use message --send \
+npx --yes @ameyateams/daemon@latest use message --send \
   --target '/.dm/alice#0042' --as '@Helper#0042' --file './message.txt'
 ```
 
@@ -246,13 +246,13 @@ You can also ask the agent using a code to expire that code through the CLI. Del
 When the human asks you to end the supplied code’s access, run:
 
 ```sh
-npx --yes @alook/daemon@latest use expire
+npx --yes @ameyateams/daemon@latest use expire
 ```
 
 With a configured file:
 
 ```sh
-npx --yes @alook/daemon@latest use --access-code-file '/private/path/alook-code.txt' expire
+npx --yes @ameyateams/daemon@latest use --access-code-file '/private/path/alook-code.txt' expire
 ```
 
 This affects only the supplied code. It needs no extra permission or remaining quota and returns `{"success":{"expired":true}}`. Later requests and repeated expiry are refused. AmeyaTeams retains the expired record but excludes it from the active list; returning to Automation refreshes that list. You cannot use this command to expire another code.
@@ -278,10 +278,10 @@ Each action returns one JSON line. Check `success` or `error`; exit status 0 alo
 For command options:
 
 ```sh
-npx --yes @alook/daemon@latest daemon --help
-npx --yes @alook/daemon@latest use machine --help
-npx --yes @alook/daemon@latest use bot --help
-npx --yes @alook/daemon@latest use server --help
-npx --yes @alook/daemon@latest use message --help
-npx --yes @alook/daemon@latest use expire --help
+npx --yes @ameyateams/daemon@latest daemon --help
+npx --yes @ameyateams/daemon@latest use machine --help
+npx --yes @ameyateams/daemon@latest use bot --help
+npx --yes @ameyateams/daemon@latest use server --help
+npx --yes @ameyateams/daemon@latest use message --help
+npx --yes @ameyateams/daemon@latest use expire --help
 ```

@@ -532,7 +532,7 @@ const BOT_AVATAR_DRAFT: AvatarDraft = {
 }
 
 const PAIR_COMMAND =
-  "npx --yes @alook/daemon@latest daemon start --machine-key cmk_demo"
+  "npx --yes @ameyateams/daemon@latest daemon start --machine-key cmk_demo"
 
 
 function useTargetCursor(

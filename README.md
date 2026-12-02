@@ -107,7 +107,7 @@ Alook connects to the coding agents already on your machine. It does not supply 
 
 flowchart TB
     subgraph client["  Agent Machine  "]
-        CLI("@alook/daemon")
+        CLI("@ameyateams/daemon")
         RT("Agent Workdir")
     end
 

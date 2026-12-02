@@ -16,7 +16,7 @@ This will:
 4. Run database migrations (SQLite via Cloudflare D1 local)
 5. Start all services (web, email worker, WebSocket, wake worker)
 6. Create your local account
-7. Pair this machine and start `@alook/daemon`
+7. Pair this machine and start `@ameyateams/daemon`
 8. Open the dashboard in your browser
 
 ## Commands
@@ -30,7 +30,7 @@ This will:
 
 ### Embedded daemon
 
-`@alook/app` bundles the current `@alook/daemon` CLI. Pairing happens automatically during onboard; saved machine credentials remain private in the app-owned data directory.
+`@alook/app` bundles the current `@ameyateams/daemon` CLI. Pairing happens automatically during onboard; saved machine credentials remain private in the app-owned data directory.
 
 ```bash
 npx @alook/app daemon list                   # List paired/running daemons

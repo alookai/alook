@@ -24,7 +24,7 @@ import { MachinePairMessageDiagram } from "./machine-pair-message-diagram"
 // Only ever called once `pendingTokenId` is set, which happens from a
 // client-only effect — safe to touch `location`.
 export function buildPairCommand(machineKey: string, machineId?: string): string {
-  const bin = "npx --yes @alook/daemon@latest daemon"
+  const bin = "npx --yes @ameyateams/daemon@latest daemon"
   const action = machineId
     ? `reconnect --id ${machineId} --machine-key ${machineKey}`
     : `start --machine-key ${machineKey}`

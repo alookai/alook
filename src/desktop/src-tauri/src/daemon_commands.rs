@@ -97,9 +97,9 @@ fn daemon_config_for(is_debug: bool) -> DaemonConfig {
             base_args: &[
                 "exec",
                 "--yes",
-                "--package=@alook/daemon@latest",
+                "--package=@ameyateams/daemon@latest",
                 "--",
-                "alook-daemon",
+                "ameyateams-daemon",
             ],
             cwd: None,
         }
@@ -929,9 +929,9 @@ mod tests {
             &[
                 "exec",
                 "--yes",
-                "--package=@alook/daemon@latest",
+                "--package=@ameyateams/daemon@latest",
                 "--",
-                "alook-daemon",
+                "ameyateams-daemon",
             ]
         );
         assert!(release.cwd.is_none());
@@ -947,9 +947,9 @@ mod tests {
             vec![
                 "exec",
                 "--yes",
-                "--package=@alook/daemon@latest",
+                "--package=@ameyateams/daemon@latest",
                 "--",
-                "alook-daemon",
+                "ameyateams-daemon",
                 "daemon",
                 "reconnect",
                 "--id",

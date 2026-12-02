@@ -41,7 +41,7 @@ This triggers:
 - **CI** — the complete regression for release commits; ordinary main commits use key smoke checks and relevant artifacts
 - **Auto-Tag & Release** — CI detects the `release: vX.Y.Z` commit message, creates the git tag, and creates a GitHub Release with generated changelog (`auto-tag-release.yml`)
 - **@alook/app** → auto-published to npm via `publish-app.yml` (watches `src/app/package.json`)
-- **@alook/daemon** → auto-published to npm via `publish-daemon.yml` (watches `src/daemon/package.json`)
+- **@ameyateams/daemon** → auto-published to npm via `publish-daemon.yml` (watches `src/daemon/package.json`)
 - **CF Workers** → existing Cloudflare Git integration and watch rules determine deployments; GitHub CI is not an external deployment gate
 
 ### CI and browser tests

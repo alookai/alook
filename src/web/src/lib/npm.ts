@@ -11,5 +11,5 @@ async function fetchLatestPackageVersion(pkg: string): Promise<{ version: string
 }
 
 export function fetchLatestDaemonVersion(): Promise<{ version: string; package: string } | null> {
-  return fetchLatestPackageVersion("@alook/daemon")
+  return fetchLatestPackageVersion("@ameyateams/daemon")
 }

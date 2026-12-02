@@ -164,7 +164,7 @@ export function OnboardingMachineDialog({
 
   const command = tokenId ? buildPairCommand(tokenId) : ""
   const displayedCommand = previewConnectedMachine
-    ? "npx --yes @alook/daemon@latest daemon start --machine-key preview-machine-key"
+    ? "npx --yes @ameyateams/daemon@latest daemon start --machine-key preview-machine-key"
     : previewCommand ?? command
   const copyCommand = async () => {
     if (!displayedCommand) return

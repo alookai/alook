@@ -21,7 +21,7 @@ import { defaultTutorialPair, tutorialAgents, type TutorialPair, type TutorialRu
 import { DeferredDemo } from "./deferred-demo";
 import styles from "./guide.module.css";
 
-const pairingCommand = "npx --yes @alook/daemon@latest daemon start --machine-key <YOUR_MACHINE_KEY>";
+const pairingCommand = "npx --yes @ameyateams/daemon@latest daemon start --machine-key <YOUR_MACHINE_KEY>";
 const ignore = () => {};
 const machine: CommunityMachineSummary = {
   id: "tutorial-machine", hostname: "studio-mac", displayName: "Studio Mac", platform: "darwin", arch: "arm64", osRelease: "15.6", daemonVersion: "0.1.60",

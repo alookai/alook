@@ -121,9 +121,9 @@ describe("landing content contract", () => {
 
     expect(shellSource).not.toMatch(/<h[1-6]\b/)
     expect(shellSource).toContain(
-      "npx --yes @alook/daemon@latest daemon start",
+      "npx --yes @ameyateams/daemon@latest daemon start",
     )
-    expect(shellSource).not.toContain("npm exec --yes --package=@alook/daemon@latest -- alook-daemon")
+    expect(shellSource).not.toContain("npm exec --yes --package=@ameyateams/daemon@latest -- ameyateams-daemon")
     expect(shellSource).not.toContain("--server-url https://alook.ai")
     expect(shellSource).not.toContain("--ws-url wss://alook.ai")
     expect(shellSource).toContain('headingAs="div"')

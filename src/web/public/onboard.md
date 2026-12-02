@@ -11,7 +11,7 @@ Read [agent.md](https://teams.ameyacloud.workers.dev/agent.md) for commands and 
 3. **Create or select the bots first.** Use the existing bot creation commands in [agent.md, section 3](https://teams.ameyacloud.workers.dev/agent.md#3-create-a-bot) for the agreed names, descriptions, machines, backends and any required models. Confirm backend and model choices before creation; do not guess missing values. Keep each successful command's `success.bot.handle` value, such as `Mireille#0042`. If the user has already supplied a full owned bot handle, you can reuse it. Use the full handle, not a database ID. Creating a bot does not join it to a server. If creation is blocked, explain the result and resolve it with the user before continuing.
 
    ```sh
-   npx --yes @alook/daemon@latest use bot --create \
+   npx --yes @ameyateams/daemon@latest use bot --create \
      '{"name":"Mireille","machineId":"<machine-id>","backendId":"<backend-id>","description":"Review the current draft"}'
    ```
 
@@ -26,7 +26,7 @@ Read [agent.md](https://teams.ameyacloud.workers.dev/agent.md) for commands and 
 4. **Create the server and send the first task once.** Save the first task in a UTF-8 file, including the goal, current progress and next action. Pass the agreed server name and one `--bot <name#NNNN>` for each already-created or selected owned bot. The command creates only the server, directly joins those bots, then sends the task to its public `all` channel with their mentions.
 
    ```sh
-   npx --yes @alook/daemon@latest use onboard-setup \
+   npx --yes @ameyateams/daemon@latest use onboard-setup \
      --server "AmeyaTeams Growth Lab" \
      --bot "Mireille#0042" --bot "Thiago#0043" \
      --task-file first-task.txt
