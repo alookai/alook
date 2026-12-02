@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Bundle script — run in CI before `npm publish` of @alook/app.
+ * Bundle script — run in CI before `npm publish` of @ameyateams/app.
  * Builds web (opennextjs-cloudflare), email-worker, ws-do, and queue-worker into
  * pre-compiled bundles that can run with `wrangler dev --local` without
  * needing source code or node_modules.
@@ -50,7 +50,7 @@ if (existsSync(bundledDir)) rmSync(bundledDir, { recursive: true });
 
 console.log("\n=== Building Web (opennextjs-cloudflare) ===\n");
 const webSrc = join(monoRoot, "src", "web");
-run("node ../../scripts/ci/run-turbo.mjs run @alook/web#build @alook/email-worker#build @alook/ws-do#build @alook/queue-worker#build", appRoot);
+run("node ../../scripts/ci/run-turbo.mjs run @ameyateams/web#build @ameyateams/email-worker#build @ameyateams/ws-do#build @ameyateams/queue-worker#build", appRoot);
 
 const webDest = join(bundledDir, "web");
 mkdirSync(webDest, { recursive: true });

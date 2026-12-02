@@ -9,8 +9,8 @@ const mockGetMessagesByIdsInScope = vi.fn()
 const mockGetFirstMessageByChannelIds = vi.fn()
 const mockGetDirectChildThreadsByIds = vi.fn()
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return {
     ...actual,
     queries: {

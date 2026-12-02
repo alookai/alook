@@ -3,7 +3,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { ChevronDown, Gauge } from "@/components/icons/lucide";
-import type { QuotaLimit } from "@alook/shared"
+import type { QuotaLimit } from "@ameyateams/shared"
 import { ProviderLogo } from "@/components/provider-logo"
 import {
   Popover,

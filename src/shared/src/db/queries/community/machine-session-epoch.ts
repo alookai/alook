@@ -204,7 +204,7 @@ async function rotateMachineSessionEpoch(
   if (token.machineId && !command.expectedMachineId) {
     throw new MachineSessionRotationError(
       "expected_machine_required",
-      "reconnect requires an explicit expected machine id; update @alook/daemon and retry",
+      "reconnect requires an explicit expected machine id; update @ameyateams/daemon and retry",
       "not_committed",
     );
   }

@@ -8,7 +8,7 @@ import {
   defaultBotImAccessPolicy,
   queries,
   type BotImConfig,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { withAuth } from "@/lib/middleware/auth-policy"

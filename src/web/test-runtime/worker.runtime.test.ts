@@ -3,7 +3,7 @@
 import { runInDurableObject } from "cloudflare:test"
 import { env, exports } from "cloudflare:workers"
 import { describe, expect, it } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, CommunityForumSidebarEnvelopeSchema, CommunityForumSidebarChannelSummarySchema, createDb, queries } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, CommunityForumSidebarEnvelopeSchema, CommunityForumSidebarChannelSummarySchema, createDb, queries } from "@ameyateams/shared"
 import { hydrateAttentionResources, readCommunityResourceBundle } from "@/lib/community/attention-resources.server"
 
 const runtimeEnv = env as unknown as CloudflareEnv

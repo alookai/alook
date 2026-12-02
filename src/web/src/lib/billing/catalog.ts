@@ -1,4 +1,4 @@
-import { BillingOfferSchema, PublicPricingSchema, queries, type Database } from "@alook/shared"
+import { BillingOfferSchema, PublicPricingSchema, queries, type Database } from "@ameyateams/shared"
 import type Stripe from "stripe"
 import { assertStripeMode, BillingError } from "./client"
 

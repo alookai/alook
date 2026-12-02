@@ -31,7 +31,7 @@ import { ImageCropDialog } from "@/components/community/image-crop-dialog"
 import { acquireIconCropSource, type IconCropSource } from "@/lib/community/image-crop"
 import type { SettingsSection } from "@/components/community/settings/settings-types"
 import { supportsSidebarThreads } from "@/lib/community/forum-sidebar"
-import { canManageServer, notifLevelDisplay, type ChannelType } from "@alook/shared"
+import { canManageServer, notifLevelDisplay, type ChannelType } from "@ameyateams/shared"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import {
   useServer,

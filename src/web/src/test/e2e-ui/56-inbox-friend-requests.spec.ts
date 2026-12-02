@@ -1,4 +1,4 @@
-import { CommunityAcceptedFriendsReadSchema } from "@alook/shared"
+import { CommunityAcceptedFriendsReadSchema } from "@ameyateams/shared"
 import { CURRENT_COMMUNITY_FIXTURE_HEADERS, confirmCommunityFixtureApiResponse, currentCommunityFixtureError } from "./_fixtures/business-contract"
 import type { Locator, Page } from "@playwright/test"
 import { expect, test } from "./_fixtures/case-fixture"

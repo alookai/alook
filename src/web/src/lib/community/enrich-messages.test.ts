@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
@@ -16,8 +16,8 @@ const mocks = vi.hoisted(() => ({
   getLatestSeq: vi.fn(),
 }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return {
     ...actual,
     withD1Retry: (operation: () => unknown) => operation(),

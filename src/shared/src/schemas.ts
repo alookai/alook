@@ -481,7 +481,7 @@ export type CommunityServerOnboardRequest = z.infer<
 
 // ---------------------------------------------------------------------------
 // Community REST agent-door request/response validators. Mirror the lifted
-// `@alook/shared/community-cli-contract`
+// `@ameyateams/shared/community-cli-contract`
 // wire types verbatim (see `community-cli-contract.ts`). `agentId` is deliberately
 // OMITTED from every request schema below — identity comes from the `crk_` bearer
 // via `withAgentRunnerAuth`, never a client-supplied field (see plan §2/§7).

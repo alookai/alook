@@ -1,4 +1,4 @@
-import type { CommunityBotAuditEvent } from "@alook/shared"
+import type { CommunityBotAuditEvent } from "@ameyateams/shared"
 
 export type AuditKind = CommunityBotAuditEvent["kind"]
 

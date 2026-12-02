@@ -86,9 +86,9 @@ export type {
   ExternalSendResponse,
   DaemonImTriggerConfig,
   DaemonImDeliveryReport,
-} from "@alook/shared/community-cli-contract";
+} from "@ameyateams/shared/community-cli-contract";
 
-export { RUNTIME_MODEL_DISCOVERY_CAPABILITY, IM_CONNECTOR_CAPABILITY } from "@alook/shared/community-cli-contract";
+export { RUNTIME_MODEL_DISCOVERY_CAPABILITY, IM_CONNECTOR_CAPABILITY } from "@ameyateams/shared/community-cli-contract";
 
 export {
   CONTROL_HEARTBEAT_CAPABILITY,
@@ -99,4 +99,4 @@ export {
   parseSeq,
   formatSeq,
   HostCommandSchema,
-} from "@alook/shared/community-cli-contract";
+} from "@ameyateams/shared/community-cli-contract";

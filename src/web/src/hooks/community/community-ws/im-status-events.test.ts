@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { QueryClient } from "@tanstack/react-query"
-import type { BotImQrStatusResponse, BotWebhookSummary } from "@alook/shared"
+import type { BotImQrStatusResponse, BotWebhookSummary } from "@ameyateams/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { handleBotImStatus } from "./im-status-events"
 

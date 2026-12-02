@@ -13,7 +13,7 @@ import {
   type QueryFunctionContext,
   type UseQueryResult,
 } from "@tanstack/react-query"
-import { notifLevelDisplay } from "@alook/shared"
+import { notifLevelDisplay } from "@ameyateams/shared"
 import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import { useCallback } from "react"

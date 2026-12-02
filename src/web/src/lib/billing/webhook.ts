@@ -1,4 +1,4 @@
-import { queries, type Database } from "@alook/shared"
+import { queries, type Database } from "@ameyateams/shared"
 import Stripe from "stripe"
 import { assertStripeMode, BillingError, stripeId } from "./client"
 import { reconcileBilling } from "./reconcile"

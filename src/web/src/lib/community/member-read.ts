@@ -1,4 +1,4 @@
-import { COMMUNITY_CONTRACT_VERSION, type CommunityContract, CommunityResourceProfileSchema, communityReadSchemas, queries, type Database } from "@alook/shared"
+import { COMMUNITY_CONTRACT_VERSION, type CommunityContract, CommunityResourceProfileSchema, communityReadSchemas, queries, type Database } from "@ameyateams/shared"
 import { requireMessageSurfaceAccess } from "./permissions"
 import { writeError } from "@/lib/middleware/helpers"
 import { writeCommunityContractJSON } from "./read-contract"

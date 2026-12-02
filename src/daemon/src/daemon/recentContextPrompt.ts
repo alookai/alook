@@ -1,4 +1,4 @@
-import type { BuiltinBackendId, RecentContextDiscoveryResult } from "@alook/agent-driver";
+import type { BuiltinBackendId, RecentContextDiscoveryResult } from "@ameyateams/agent-driver";
 import type { RuntimeConfig } from "../runtimeConfig.js";
 import { toAgentBackendSelection } from "../runtimeConfig.js";
 

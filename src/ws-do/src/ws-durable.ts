@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers"
-import { createLogger, TYPING_INDICATOR_THROTTLE_MS } from "@alook/shared"
+import { createLogger, TYPING_INDICATOR_THROTTLE_MS } from "@ameyateams/shared"
 import type { WsDurableContext } from "./ws-durable/internal"
 import { ChannelAccessCache } from "./ws-durable/channel-access-cache"
 import { createScopeRoomState, handleScopeRoomFetch } from "./ws-durable/scope-room"

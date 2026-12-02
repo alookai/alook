@@ -1,6 +1,6 @@
 "use client"
 
-import type { CommunityReadAdvanceSchema } from "@alook/shared"
+import type { CommunityReadAdvanceSchema } from "@ameyateams/shared"
 import type { z } from "zod"
 import { createStore } from "@tanstack/react-store"
 import type { Mutation, QueryClient } from "@tanstack/react-query"

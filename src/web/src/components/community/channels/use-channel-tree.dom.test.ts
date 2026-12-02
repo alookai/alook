@@ -3,7 +3,7 @@ import staticContractInput1 from "./channel-route.tsx?raw"
 import { act, renderHook } from "@/test/react-dom-harness"
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
-import { UNCATEGORIZED_CATEGORY_ID } from "@alook/shared"
+import { UNCATEGORIZED_CATEGORY_ID } from "@ameyateams/shared"
 import { catOf, projectChannelTreeDrop, resolveChannelTreeDrop, useChannelTree, type ChannelTreeDrop } from "./use-channel-tree"
 import type { Category, Channel } from "@/lib/community/models/navigation"
 

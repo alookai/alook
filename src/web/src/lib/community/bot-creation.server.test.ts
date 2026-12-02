@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest"
 const mocks = vi.hoisted(() => ({ connect: vi.fn(), push: vi.fn() }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return { ...actual, queries: { ...actual.queries, communityFriendship: { ensureNewSiblingBotFriendships: mocks.connect } } }
 })
 vi.mock("./bot-push", () => ({ pushBotEventToMachine: mocks.push }))

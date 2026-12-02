@@ -1,5 +1,5 @@
 import type { Msg, SendAttachment, CanonicalMessage } from "@/lib/community/models/message"
-import type { MentionType } from "@alook/shared"
+import type { MentionType } from "@ameyateams/shared"
 import { presentCanonicalMessage } from "@/lib/community/message-wire"
 import { presentMessageAttachment } from "@/lib/community/attachment-presentation"
 

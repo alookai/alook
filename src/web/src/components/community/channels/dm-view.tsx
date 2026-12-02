@@ -3,7 +3,7 @@
 import { Lock } from "@/components/icons/lucide";
 import { EmptyState } from "../empty-state"
 import { useCanonicalMessagesById } from "@/lib/community-db/projections"
-import { messagePreviewText } from "@alook/shared"
+import { messagePreviewText } from "@ameyateams/shared"
 
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCallback, useEffect, useMemo, useState } from "react"
@@ -51,7 +51,7 @@ import {
   communityWsEndTyping,
 } from "@/hooks/community/use-community-ws"
 
-import { notifLevelDisplay, type NotifLevel } from "@alook/shared"
+import { notifLevelDisplay, type NotifLevel } from "@ameyateams/shared"
 import { useNotificationSettings } from "@/hooks/community/use-notification-settings"
 import { useSetChannelNotif } from "@/hooks/community/mutations"
 import { toastApiError } from "@/lib/api/client"

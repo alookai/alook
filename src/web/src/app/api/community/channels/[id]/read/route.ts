@@ -1,11 +1,11 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { COMMUNITY_RESOURCE_CONTRACT_VERSION, communityReadSchemas } from "@alook/shared"
+import { COMMUNITY_RESOURCE_CONTRACT_VERSION, communityReadSchemas } from "@ameyateams/shared"
 import { writeCommunityContractJSON } from "@/lib/community/read-contract"
 import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError } from "@/lib/middleware/helpers"
 import { getPrimaryDb } from "@/lib/db"
-import { queries, WS_EVENTS, withD1Retry } from "@alook/shared"
+import { queries, WS_EVENTS, withD1Retry } from "@ameyateams/shared"
 import { requireMessageSurfaceAccess } from "@/lib/community/permissions"
 import { broadcastToUserSafe } from "@/lib/community/fanout"
 

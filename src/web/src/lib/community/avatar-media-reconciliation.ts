@@ -1,5 +1,5 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare"
-import { createLogger, queries, type Database } from "@alook/shared"
+import { createLogger, queries, type Database } from "@ameyateams/shared"
 import {
   communityMediaCleanupErrorCategory,
 } from "./community-media-cleanup"

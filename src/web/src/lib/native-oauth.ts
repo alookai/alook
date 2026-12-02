@@ -6,7 +6,7 @@ import {
   type NativeOauthFailureCode,
   type NativeOauthPlatform,
   type NativeOauthProvider,
-} from "@alook/shared";
+} from "@ameyateams/shared";
 import { formatLastLoginMethodSetCookie } from "@/lib/last-login-method";
 export {
   nativeOauthExchangeSchema,

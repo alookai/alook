@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION, CommunityReadErrorSchema } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, CommunityReadErrorSchema } from "@ameyateams/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 const mocks = vi.hoisted(() => ({ session: vi.fn(), liveUser: vi.fn(), bot: vi.fn(), machine: vi.fn(), dispatch: vi.fn() }))
@@ -6,8 +6,8 @@ vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: vi.fn(async () 
 vi.mock("@/lib/db", () => ({ getPrimaryDb: vi.fn(() => ({})), getDb: vi.fn(() => ({})) }))
 vi.mock("@/lib/auth", () => ({ getAuth: () => ({ api: { getSession: mocks.session, signOut: vi.fn() } }) }))
 vi.mock("@/lib/broadcast", () => ({ wsDoFetch: mocks.dispatch }))
-vi.mock("@alook/shared", async (original) => ({
-  ...await original<typeof import("@alook/shared")>(),
+vi.mock("@ameyateams/shared", async (original) => ({
+  ...await original<typeof import("@ameyateams/shared")>(),
   queries: {
     user: { getUserInternal: mocks.liveUser },
     communityBot: { getBotOwnedBy: mocks.bot },

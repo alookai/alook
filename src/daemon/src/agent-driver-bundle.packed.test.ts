@@ -48,18 +48,18 @@ describe("packed daemon agent-driver boundary", () => {
       shell: process.platform === "win32",
     });
 
-    const installedRoot = join(installRoot, "node_modules/@alook/daemon");
+    const installedRoot = join(installRoot, "node_modules/@ameyateams/daemon");
     const manifest = JSON.parse(readFileSync(join(installedRoot, "package.json"), "utf8")) as {
       dependencies?: Record<string, string>;
     };
-    expect(manifest.dependencies).not.toHaveProperty("@alook/agent-driver");
+    expect(manifest.dependencies).not.toHaveProperty("@ameyateams/agent-driver");
     for (const file of javascriptFiles(join(installedRoot, "dist"))) {
-      expect(readFileSync(file, "utf8"), file).not.toContain("@alook/agent-driver");
+      expect(readFileSync(file, "utf8"), file).not.toContain("@ameyateams/agent-driver");
     }
     await execFileAsync(process.execPath, [
       "--input-type=module",
       "--eval",
-      "await import('@alook/daemon')",
+      "await import('@ameyateams/daemon')",
     ], { cwd: installRoot, maxBuffer: 10 * 1024 * 1024 });
     if (process.env.ALOOK_NATIVE_SDK_ROOT && process.platform !== "win32") {
       const script = join(packageRoot, "agent-driver", "scripts", "test-bundled-sdk-workers.mjs");

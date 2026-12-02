@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@ameyateams/shared"
 import { SESSION_ACCOUNT_HEADER } from "@/lib/session-account"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
@@ -35,8 +35,8 @@ const nativeMocks = vi.hoisted(() => ({
   mobile: true,
   invoke: vi.fn(),
 }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return {
     ...actual,
     isTauri: () => nativeMocks.tauri,

@@ -1,6 +1,6 @@
 import { messageProfilesFixture } from "@/test/community-resource-fixtures"
 import { decodeCommunityReadResponse } from "@/lib/community/read-response"
-import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 import { fullResourceBundleFixture, serverResourceFixture, messageResourceFixture, channelResourceFixture } from "@/test/community-resource-fixtures"
 import { seedCommunityAttentionScope } from "@/test/community-query-owner"
 import { createElement, useLayoutEffect, type PropsWithChildren } from "react"

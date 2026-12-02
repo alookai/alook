@@ -12,7 +12,7 @@ import {
   isCommunityEventType,
   isUserWsConnectionPong,
   type CommunityWsEvent,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import {
   type CommunityWsFrameDropReason,
   type CommunityWsLifecycleRecoveryTrigger,

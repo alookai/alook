@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { BUILTIN_BACKEND_IDS, type AgentSessionResult } from "@alook/agent-driver";
+import { BUILTIN_BACKEND_IDS, type AgentSessionResult } from "@ameyateams/agent-driver";
 import { AgentProcessManager, type DaemonAgentSession } from "./managerRuntime.js";
 
 function fakeSession(): DaemonAgentSession {

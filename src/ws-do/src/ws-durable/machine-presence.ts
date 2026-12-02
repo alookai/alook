@@ -1,4 +1,4 @@
-import { createDb, queries, WS_EVENTS, validateCommunityWsEvent, type CommunityMachineStatus, type CommunityMachineUpdated } from "@alook/shared"
+import { createDb, queries, WS_EVENTS, validateCommunityWsEvent, type CommunityMachineStatus, type CommunityMachineUpdated } from "@ameyateams/shared"
 import { logCommunityBrowserEventRejected } from "../community-browser-event-ingress"
 import type { WsDurableContext } from "./internal"
 import { broadcastPresence, notifyUserDO } from "./presence-typing"

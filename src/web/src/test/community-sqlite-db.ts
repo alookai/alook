@@ -1,13 +1,13 @@
 import type { SQLInputValue } from "node:sqlite"
 import { createRequire } from "node:module"
-import { createDb } from "@alook/shared"
+import { createDb } from "@ameyateams/shared"
 import * as machineTables from "../../../shared/src/db/community-machine-schema"
 import * as tables from "../../../shared/src/db/community-schema"
 import { user } from "../../../shared/src/db/schema"
 import { prepareNativeD1BatchStatement } from "../../../shared/test/helpers/native-batch-prepare"
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite")
-const requireShared = createRequire(import.meta.resolve("@alook/shared"))
+const requireShared = createRequire(import.meta.resolve("@ameyateams/shared"))
 const { is } = requireShared("drizzle-orm") as { is: (value: unknown, kind: unknown) => boolean }
 const { SQLiteTable, getTableConfig, SQLiteSyncDialect } = requireShared("drizzle-orm/sqlite-core") as {
   SQLiteTable: unknown

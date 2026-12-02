@@ -1,4 +1,4 @@
-import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, CommunityChannelReadSchema } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, CommunityChannelReadSchema } from "@ameyateams/shared"
 import { singleMessageReadFixture, messageResourceFixture, channelResourceFixture } from "@/test/community-resource-fixtures"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createElement, type PropsWithChildren } from "react"

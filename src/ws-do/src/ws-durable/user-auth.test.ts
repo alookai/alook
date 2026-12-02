@@ -1,12 +1,12 @@
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
-import { makeD1Error } from "@alook/shared/db/resilience-testing"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@ameyateams/shared"
+import { makeD1Error } from "@ameyateams/shared/db/resilience-testing"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   deriveCommunityDeliveryOperationId,
   prepareCommunityDeliveryEvents,
   decodeCommunityBrowserEventBatch,
   utf8ByteLength,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { createMockWebSocket } from "../__mocks__/cf"
 import { handleUpgrade } from "../routes/upgrade"
 import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
@@ -239,7 +239,7 @@ describe("WebSocketDurableObject", () => {
       ["permanent", 1, 503, 0],
       ["healthy", 1, 200, 1],
     ] as const)("uses real D1 retries for %s access checks on both routes", async (mode, calls, status, sent) => {
-      const { withD1Retry } = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+      const { withD1Retry } = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
       mockWithD1Retry.mockImplementation(async <T>(fn: () => Promise<T>): Promise<T> =>
         withD1Retry(fn, { baseDelayMs: 0 }))
       for (const bundle of [false, true]) {
@@ -1431,7 +1431,7 @@ describe("persisted user session lease", () => {
   })
 
   it("retries transient D1 errors on session refresh and recovers without disconnecting", async () => {
-    const { withD1Retry } = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+    const { withD1Retry } = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
     mockWithD1Retry.mockImplementation(async <T>(fn: () => Promise<T>): Promise<T> =>
       withD1Retry(fn, { baseDelayMs: 0 }))
     const { durable, ctx } = createDO()

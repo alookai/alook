@@ -10,7 +10,7 @@ import {
   AuditLogSessionResetPayloadSchema,
   AuditLogNapPayloadSchema,
   AuditLogErrorPayloadSchema,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 
 /**
  * Parse a stored audit-event `payload` (JSON in the DB) into the shape the

@@ -3,7 +3,7 @@ import { getCloudflareContext } from "@opennextjs/cloudflare"
 import { getDb } from "@/lib/db"
 import { resolveHumanAuth } from "./auth"
 import type { AuthPolicy } from "./auth-policy"
-import { COMMUNITY_BOT_ACTOR_HEADER } from "@alook/shared"
+import { COMMUNITY_BOT_ACTOR_HEADER } from "@ameyateams/shared"
 import { resolveBotActor, resolveOwnedBotActor } from "./community-agent-runner-auth"
 import { protectCommunityJsonResponse, rejectUnknownCommunityContract, varyPrivateResponseByCredentials } from "./response-cache"
 

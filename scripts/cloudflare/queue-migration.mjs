@@ -30,13 +30,13 @@ export function buildQueueMigrationPlan() {
       {
         id: "deploy-compatible-consumer",
         mutating: true,
-        commands: ["pnpm --filter @alook/queue-worker deploy"],
+        commands: ["pnpm --filter @ameyateams/queue-worker deploy"],
         gate: "Verify the new consumer accepts legacy wake and v1 queue tasks.",
       },
       {
         id: "producer-cutover",
         mutating: true,
-        commands: ["pnpm --filter @alook/web deploy"],
+        commands: ["pnpm --filter @ameyateams/web deploy"],
         gate: `Verify Web has exactly one producer binding, targeting ${names.newQueue}; never dual-write.`,
       },
       {

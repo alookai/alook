@@ -10,7 +10,7 @@ import { captureCommunityLiveSnapshotToken, projectCommunityWsEventToDb, publish
 import { retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
 import { readChannelRefPointers } from "@/lib/community/channel-ref-pointers"
 import { channelResourceFixture, messageResourceFixture, profileResourceFixture, serverResourceFixture } from "@/test/community-resource-fixtures"
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 import { reconcileCommunityServerRail } from "@/hooks/community/community-ws/server-rail-reconciliation"
 import { runCommunityWsProjectionTransaction } from "@/hooks/community/community-ws/projection-transaction"
 import { invalidateChannelRefDirectory } from "@/hooks/community/community-ws/invalidation-projections"

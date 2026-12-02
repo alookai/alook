@@ -1,6 +1,6 @@
 "use client"
 import { createAtom, createStore, useAtom, useCreateAtom } from "@tanstack/react-store";
-import { messagePreviewText } from "@alook/shared"
+import { messagePreviewText } from "@ameyateams/shared"
 import { useCanonicalMessagesById } from "@/lib/community-db/projections"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useQueryClient } from "@tanstack/react-query"
@@ -18,7 +18,7 @@ import { useConversationActivity } from "@/contexts/view-activity"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { usePathname, useSearchParams } from "next/navigation"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation"
-import type { MentionType } from "@alook/shared"
+import type { MentionType } from "@ameyateams/shared"
 
 import type { Msg } from "@/lib/community/models/message"
 import type { SendAttachment } from "./composer"

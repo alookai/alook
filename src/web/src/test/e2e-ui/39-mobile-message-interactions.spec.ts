@@ -1,5 +1,5 @@
 import { CURRENT_COMMUNITY_FIXTURE_HEADERS, confirmCommunityFixtureApiResponse } from "./_fixtures/business-contract"
-import { COMMUNITY_CONTRACT_VERSION } from "@alook/shared"
+import { COMMUNITY_CONTRACT_VERSION } from "@ameyateams/shared"
 import { CONVERSATION_TAIL_SPACE_PX } from "@/lib/community/conversation-layout"
 import type { ElementHandle, Locator, Page, Request, Route, TestInfo } from "@playwright/test"
 import type { TiptapEditorHTMLElement } from "@tiptap/react"

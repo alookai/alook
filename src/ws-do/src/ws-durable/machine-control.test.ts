@@ -187,7 +187,7 @@ describe("WebSocketDurableObject", () => {
 
 
       it("rejects offline admission at capacity before accepting a socket", async () => {
-        const { queries } = await import("@alook/shared")
+        const { queries } = await import("@ameyateams/shared")
         mockFindCredentialByHash.mockResolvedValue(auth)
         mockGetMachineByIdForUser.mockResolvedValue({ id: "cm_1", status: "offline" })
         mockAssertMachineCapacity.mockRejectedValue(new queries.productPlan.MachineLimitReachedError({ plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 1, ownedCount: 2, onlineCount: 1 }))

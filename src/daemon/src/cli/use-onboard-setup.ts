@@ -1,6 +1,6 @@
 import { readFile, stat } from "node:fs/promises"
 import type { Command } from "commander"
-import { AutomationSetupInputSchema, AutomationSetupResultSchema, MAX_MESSAGE_CONTENT_LENGTH } from "@alook/shared"
+import { AutomationSetupInputSchema, AutomationSetupResultSchema, MAX_MESSAGE_CONTENT_LENGTH } from "@ameyateams/shared"
 
 type AutomationRequest = (path: string, body?: unknown, timeoutMs?: number) => Promise<{ result: Record<string, unknown>; origin: string }>
 type SetupOptions = { server: string; description?: string; bot: string[]; taskFile: string }

@@ -197,7 +197,7 @@ vi.mock("@/components/community/shell/community-panel", () => ({ CommunityPanel:
 vi.mock("@/components/community/messages/message-context-sheet", () => ({ MessageContextSheet: () => null }))
 vi.mock("@/components/community/messages/thread-opener", () => ({ ThreadOpener: () => null }))
 vi.mock("@/components/community/members/add-members-dialog", () => ({ AddMembersDialog: () => null }))
-vi.mock("@alook/shared", async (importOriginal) => ({ ...await importOriginal<typeof import("@alook/shared")>(),
+vi.mock("@ameyateams/shared", async (importOriginal) => ({ ...await importOriginal<typeof import("@ameyateams/shared")>(),
   canManageServer: mockCanManageServer,
   devWsDoPort: () => 8789,
   isForum: () => false,
@@ -834,7 +834,7 @@ describe("ChannelRoute message surface ownership", () => {
   it("forwards canShowLeaveChannel from ThreadSplitParentSurface to private forum parents while inactive", async () => {
     await observeSecondary()
     const { ThreadSplitParentSurface } = await vi.importActual<typeof import("./thread-split-parent-surface")>("./thread-split-parent-surface")
-    const shared = await import("@alook/shared")
+    const shared = await import("@ameyateams/shared")
     const isForumSpy = vi.spyOn(shared, "isForum").mockImplementation((type) => type === "forum")
     try {
       configureThreadRoute()

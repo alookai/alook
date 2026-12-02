@@ -17,7 +17,7 @@ import {
   calendarDayKeyDaysAgo,
   dayKeyInTimeZone,
   utcDayKeyDaysAgo,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { handleFrameForBoundBot } from "./bound-bot-frame"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import {

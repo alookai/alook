@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type Stripe from "stripe"
-import type { Database } from "@alook/shared"
+import type { Database } from "@ameyateams/shared"
 
 const mocked = vi.hoisted(() => ({
   claimPurchaseDelivery: vi.fn(),
@@ -8,7 +8,7 @@ const mocked = vi.hoisted(() => ({
   getAnalyticsConsent: vi.fn(),
   listPrices: vi.fn(),
 }))
-vi.mock("@alook/shared", () => ({ queries: { billing: mocked } }))
+vi.mock("@ameyateams/shared", () => ({ queries: { billing: mocked } }))
 import { deliverInvoicePurchase, validatePurchasePayloadForAcceptance } from "./purchase-analytics"
 
 const db = {} as Database

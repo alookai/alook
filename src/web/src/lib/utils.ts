@@ -1,6 +1,6 @@
 import { clsx, type ClassValue } from "clsx"
 import { twMerge } from "tailwind-merge"
-import { resolveMode, cliCommand, daemonCommand, isTauri, isMobile, devWsDoPort, type AlookMode } from "@alook/shared"
+import { resolveMode, cliCommand, daemonCommand, isTauri, isMobile, devWsDoPort, type AlookMode } from "@ameyateams/shared"
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))

@@ -52,7 +52,7 @@ describe("UI E2E service definitions", () => {
       command: "pnpm",
       args: [
         "--filter",
-        "@alook/web",
+        "@ameyateams/web",
         "dev:zones:worker",
         "--with-ws-do",
         "--wrangler-entry",
@@ -71,7 +71,7 @@ describe("UI E2E service definitions", () => {
       { name: "queue-worker", command: "pnpm" },
     ])
     expect(serviceDefinitions(false).find(({ name }) => name === "queue-worker")).toEqual({
-      name: "queue-worker", command: "pnpm", args: ["--filter", "@alook/queue-worker", "dev"],
+      name: "queue-worker", command: "pnpm", args: ["--filter", "@ameyateams/queue-worker", "dev"],
       healthUrl: "http://localhost:8790/health", expectedStatus: 200, expectedBody: { status: "ok" },
     })
     expect(serviceDefinitions(false).find(({ name }) => name === "ws-do")?.healthUrl)

@@ -2,7 +2,7 @@ import { type CaseActors, type CaseResources, expect, test } from "./_fixtures/c
 import { composerEditable, gotoAfterUserWsAuth } from "./_fixtures/actions"
 import { proxyCommunityWebSockets } from "./_fixtures/community-ws-proxy"
 import { tid } from "./_fixtures/testids"
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 import type { Page, Route } from "@playwright/test"
 import { communityKeys } from "@/lib/query-keys"
 import { CURRENT_COMMUNITY_FIXTURE_HEADERS, confirmCommunityFixtureApiResponse, currentCommunityFixtureError } from "./_fixtures/business-contract"

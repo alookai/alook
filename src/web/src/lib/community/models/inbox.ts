@@ -1,4 +1,4 @@
-import type { MentionKind } from "@alook/shared"
+import type { MentionKind } from "@ameyateams/shared"
 import type { EntityKind } from "./navigation"
 import type { Msg } from "./message"
 

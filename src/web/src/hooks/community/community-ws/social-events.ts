@@ -10,7 +10,7 @@ import {
   type CommunityInboxChanged,
   type CommunityReadStateAdvanced,
   type CommunityWsEvent,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import type { SocialEventContext } from "@/hooks/community/community-ws/handler-context"
 import {
   invalidateFriends,

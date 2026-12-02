@@ -2,7 +2,7 @@ import React from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
-import type { BotImQrStatusResponse, BotWebhookDelivery, BotWebhookSummary } from "@alook/shared"
+import type { BotImQrStatusResponse, BotWebhookDelivery, BotWebhookSummary } from "@ameyateams/shared"
 
 const mocks = vi.hoisted(() => ({
   webhooks: [] as BotWebhookSummary[],

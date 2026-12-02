@@ -12,8 +12,8 @@ vi.mock("@/lib/community/resolve-ref", () => ({
   resolveTargetForMember: (...a: unknown[]) => mockResolveTargetForMember(...a),
 }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return {
     ...actual,
     queries: {

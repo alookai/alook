@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { HostCommand } from "@alook/shared";
+import type { HostCommand } from "@ameyateams/shared";
 import { WakeCoordinator } from "./wakeCoordinator.js";
 
 type Wake = Extract<HostCommand, { type: "agent:wake" }>;

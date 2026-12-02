@@ -1,7 +1,7 @@
 import type { ManagerFsmTraceEvent } from "../manager/managerRuntime.js";
 import type { ManagerEffect } from "../manager/managerPolicy.js";
 import type { LogLevel } from "../logger.js";
-import { scrubAgentDriverDiagnosticText } from "@alook/agent-driver/host";
+import { scrubAgentDriverDiagnosticText } from "@ameyateams/agent-driver/host";
 
 type FieldRule =
   | { type: "string"; maxChars: number; values?: readonly string[]; scrub?: true; nullable?: true }
@@ -25,50 +25,50 @@ const RUNTIME = string(64);
 const ACK_CODES = ["bot_unknown", "bot_enroll_failed", "bot_runtime_missing", "internal_error"] as const;
 
 export const DAEMON_LOG_DIAGNOSTIC_POLICY: readonly DaemonLogPolicyEntry[] = [
-  { header: "@alook/daemon", message: "daemon startup", scope: "machine", fields: {
+  { header: "@ameyateams/daemon", message: "daemon startup", scope: "machine", fields: {
     machineId: string(128), version: string(128), healthyRuntimeIds: stringArray(128, 64), unhealthyRuntimeIds: stringArray(128, 64),
   } },
-  { header: "@alook/daemon", message: "daemon up", scope: "machine", fields: {
+  { header: "@ameyateams/daemon", message: "daemon up", scope: "machine", fields: {
     proxyProtocol: string(16, { values: ["http", "https", "unknown"] }),
     controlProtocol: string(16, { values: ["ws", "wss", "unknown"] }),
   } },
-  { header: "@alook/daemon", message: "control plane OPEN", scope: "machine", fields: {} },
-  { header: "@alook/daemon", message: "shutting down…", scope: "machine", fields: {} },
-  { header: "@alook/daemon", message: "daemon teardown failed", scope: "machine", fields: { errorClass: string(64) } },
-  { header: "@alook/daemon", message: "daemon ownership release failed", scope: "machine", fields: { errorClass: string(64) } },
-  { header: "@alook/daemon", message: "uncaught exception", scope: "machine", fields: { errorClass: string(64) } },
-  { header: "@alook/daemon", message: "unhandled rejection", scope: "machine", fields: { errorClass: string(64) } },
-  { header: "@alook/daemon", message: "daemon runner initialization failed", scope: "machine", fields: { errorClass: string(64) } },
-  { header: "@alook/daemon:ws", message: "control channel open", scope: "machine", fields: { attempt: integer(0, 1_000_000) } },
-  { header: "@alook/daemon:ws", message: "resync sent", scope: "machine", fields: {
+  { header: "@ameyateams/daemon", message: "control plane OPEN", scope: "machine", fields: {} },
+  { header: "@ameyateams/daemon", message: "shutting down…", scope: "machine", fields: {} },
+  { header: "@ameyateams/daemon", message: "daemon teardown failed", scope: "machine", fields: { errorClass: string(64) } },
+  { header: "@ameyateams/daemon", message: "daemon ownership release failed", scope: "machine", fields: { errorClass: string(64) } },
+  { header: "@ameyateams/daemon", message: "uncaught exception", scope: "machine", fields: { errorClass: string(64) } },
+  { header: "@ameyateams/daemon", message: "unhandled rejection", scope: "machine", fields: { errorClass: string(64) } },
+  { header: "@ameyateams/daemon", message: "daemon runner initialization failed", scope: "machine", fields: { errorClass: string(64) } },
+  { header: "@ameyateams/daemon:ws", message: "control channel open", scope: "machine", fields: { attempt: integer(0, 1_000_000) } },
+  { header: "@ameyateams/daemon:ws", message: "resync sent", scope: "machine", fields: {
     ready: integer(0, 1_000_000), sessions: integer(0, 1_000_000), activities: integer(0, 1_000_000),
   } },
-  { header: "@alook/daemon:ws", message: "control channel closed", scope: "machine", fields: { code: integer(0, 65_535) } },
-  { header: "@alook/daemon:ws", message: "reconnecting", scope: "machine", fields: {
+  { header: "@ameyateams/daemon:ws", message: "control channel closed", scope: "machine", fields: { code: integer(0, 65_535) } },
+  { header: "@ameyateams/daemon:ws", message: "reconnecting", scope: "machine", fields: {
     attempt: integer(0, 1_000_000), delayMs: integer(0, 3_600_000),
   } },
-  { header: "@alook/daemon:ws", message: "heartbeat pong timeout — forcing reconnect", scope: "machine", fields: {} },
-  { header: "@alook/daemon:manager", message: "spawning agent", scope: "target", fields: {
+  { header: "@ameyateams/daemon:ws", message: "heartbeat pong timeout — forcing reconnect", scope: "machine", fields: {} },
+  { header: "@ameyateams/daemon:manager", message: "spawning agent", scope: "target", fields: {
     agentId: AGENT, runtime: RUNTIME, model: string(256, { scrub: true }),
   } },
-  { header: "@alook/daemon:manager", message: "spawn failed", scope: "target", fields: {
+  { header: "@ameyateams/daemon:manager", message: "spawn failed", scope: "target", fields: {
     agentId: AGENT, runtime: RUNTIME, reason: string(64, { scrub: true }),
   } },
-  { header: "@alook/daemon:manager", message: "runtime stderr", scope: "target", fields: {
+  { header: "@ameyateams/daemon:manager", message: "runtime stderr", scope: "target", fields: {
     agentId: AGENT, runtime: RUNTIME, text: string(65_536, { scrub: true }),
   } },
-  { header: "@alook/daemon:manager", message: "agent session established", scope: "target", fields: {
+  { header: "@ameyateams/daemon:manager", message: "agent session established", scope: "target", fields: {
     agentId: AGENT, runtime: RUNTIME, sessionId: string(256, { scrub: true }),
   } },
-  { header: "@alook/daemon:manager", message: "agent session ended", scope: "target", fields: {
+  { header: "@ameyateams/daemon:manager", message: "agent session ended", scope: "target", fields: {
     agentId: AGENT,
     reason: string(32, { values: ["turn_end", "stopped", "terminate_stalled", "exit"] }),
     sessionId: string(256, { scrub: true }),
   } },
-  { header: "@alook/daemon:manager", message: "steering message submitted to logical session", scope: "target", fields: {
+  { header: "@ameyateams/daemon:manager", message: "steering message submitted to logical session", scope: "target", fields: {
     agentId: AGENT, mode: string(8, { values: ["busy", "idle"] }),
   } },
-  { header: "@alook/daemon:manager", message: "gated busy message held", scope: "target", fields: {
+  { header: "@ameyateams/daemon:manager", message: "gated busy message held", scope: "target", fields: {
     agentId: AGENT,
     reason: string(32, { values: ["mid_turn_wake", "tool_batch_complete", "compaction_finished", "review_finished"] }),
     blockedReason: string(32, { nullable: true, values: [
@@ -76,12 +76,12 @@ export const DAEMON_LOG_DIAGNOSTIC_POLICY: readonly DaemonLogPolicyEntry[] = [
       "non_gated", "missing_session", "empty_inbox", "tool_boundary_flush_disabled", "outstanding_tool_uses",
     ] }),
   } },
-  { header: "@alook/daemon:router", message: "agent:wake received", scope: "target", fields: { agentId: AGENT } },
-  { header: "@alook/daemon:router", message: "agent:wake ack", scope: "target", fields: {
+  { header: "@ameyateams/daemon:router", message: "agent:wake received", scope: "target", fields: { agentId: AGENT } },
+  { header: "@ameyateams/daemon:router", message: "agent:wake ack", scope: "target", fields: {
     agentId: AGENT, status: string(8, { values: ["ok", "error"] }), "error.code": string(32, { values: ACK_CODES }),
   } },
-  { header: "@alook/daemon:router", message: "agent:stop received", scope: "target", fields: { agentId: AGENT } },
-  { header: "@alook/daemon:router", message: "agent:stop ack", scope: "target", fields: {
+  { header: "@ameyateams/daemon:router", message: "agent:stop received", scope: "target", fields: { agentId: AGENT } },
+  { header: "@ameyateams/daemon:router", message: "agent:stop ack", scope: "target", fields: {
     agentId: AGENT, status: string(8, { values: ["ok", "error"] }), "error.code": string(32, { values: ACK_CODES }),
   } },
 ];

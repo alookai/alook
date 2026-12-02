@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { tauriInvoke } from "@alook/shared"
+import { tauriInvoke } from "@ameyateams/shared"
 import {
   MOBILE_SHARE_IMAGE_MAX_BYTES,
   MobileShareImageError,
@@ -7,7 +7,7 @@ import {
   saveMobileShareImage,
 } from "./mobile-share-image"
 
-vi.mock("@alook/shared", () => ({ tauriInvoke: vi.fn() }))
+vi.mock("@ameyateams/shared", () => ({ tauriInvoke: vi.fn() }))
 
 function bytes(length: number): Uint8Array {
   return Uint8Array.from({ length }, (_, index) => index % 251)

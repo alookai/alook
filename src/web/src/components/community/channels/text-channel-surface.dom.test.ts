@@ -67,7 +67,7 @@ vi.mock("@/components/community/shell/community-panel", () => ({
 vi.mock("@/components/community/messages/message-context-sheet", () => ({
   MessageContextSheet: vi.fn(() => null),
 }))
-vi.mock("@alook/shared", async (importOriginal) => ({ ...await importOriginal<typeof import("@alook/shared")>(),
+vi.mock("@ameyateams/shared", async (importOriginal) => ({ ...await importOriginal<typeof import("@ameyateams/shared")>(),
   deriveThreadName: () => "thread",
  }))
 vi.mock("@/stores/community", async (importOriginal) => {

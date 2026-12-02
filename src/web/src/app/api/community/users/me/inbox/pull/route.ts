@@ -1,7 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { flattenError } from "zod"
 import { NextResponse, type NextRequest } from "next/server"
-import { queries, withD1Retry, CommunityAgentInboxPullRequestSchema } from "@alook/shared"
+import { queries, withD1Retry, CommunityAgentInboxPullRequestSchema } from "@ameyateams/shared"
 import { getDb } from "@/lib/db"
 import { log } from "@/lib/logger"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"

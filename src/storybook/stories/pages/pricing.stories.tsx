@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
-import type { PublicPricing } from "@alook/shared"
+import type { PublicPricing } from "@ameyateams/shared"
 import { fn } from "storybook/test"
 import { PricingDetails, PricingFrame } from "@/app/pricing/pricing-view"
 import type { PricingController } from "@/app/pricing/pricing-client"

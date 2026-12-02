@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo } from "react"
 import { useQuery,useQueryClient,type QueryFunctionContext,type UseQueryResult } from "@tanstack/react-query"
-import { CommunityAcceptedFriendsReadSchema } from "@alook/shared"
+import { CommunityAcceptedFriendsReadSchema } from "@ameyateams/shared"
 import { apiFetch } from "@/lib/api/client"
 import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
 import { communityUserProfilePatch } from "@/lib/community/profile-seed"

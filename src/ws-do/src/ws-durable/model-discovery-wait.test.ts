@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { fingerprintRuntimeModelCatalog } from "@alook/shared"
+import { fingerprintRuntimeModelCatalog } from "@ameyateams/shared"
 import { waitForModelDiscovery, completeModelDiscoveryWait } from "./model-discovery-wait"
 const command = { requestId: "request", runtimeId: "codex" }
 const result = { status: "complete" as const, catalog: { updateMode: "unsupported" as const, models: [{ id: "fresh-model", supportedReasoningEfforts: [] }] } }

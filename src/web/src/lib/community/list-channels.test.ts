@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const reads = vi.hoisted(() => ({ channels: vi.fn(), categories: vi.fn() }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return { ...actual, queries: { ...actual.queries, communityChannel: { ...actual.queries.communityChannel, listChannelsForMember: reads.channels },
     communityCategory: { ...actual.queries.communityCategory, listCategoriesByServer: reads.categories } } }
 })

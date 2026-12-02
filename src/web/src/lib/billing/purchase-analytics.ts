@@ -1,4 +1,4 @@
-import { queries, type Database } from "@alook/shared"
+import { queries, type Database } from "@ameyateams/shared"
 import type Stripe from "stripe"
 import { assertStripeMode, stripeId } from "./client"
 import { stripeAmountToMajorUnit } from "./currency"

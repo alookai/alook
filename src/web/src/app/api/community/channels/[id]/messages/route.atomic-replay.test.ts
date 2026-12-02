@@ -28,8 +28,8 @@ vi.mock("@/lib/community/fanout", () => ({
   broadcastToUserSafe: vi.fn(), fanOutToChannel: vi.fn(), fanOutToServerMembers: vi.fn(),
 }))
 vi.mock("@/lib/community/message-dispatcher", () => ({ dispatchCommittedMessage: vi.fn() }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return { ...actual, queries: { ...actual.queries,
     automation: { ...actual.queries.automation, getOwnedBotByHandle: async () => ({ id: "author" }) },
     communityChannel: { ...actual.queries.communityChannel, isChannelPrivate: async () => false },
@@ -55,7 +55,7 @@ vi.mock("@alook/shared", async () => {
 
 import { POST } from "./route"
 import { sendAutomationMessage } from "@/lib/community/automation-message.server"
-import { queries } from "@alook/shared"
+import { queries } from "@ameyateams/shared"
 import { dispatchCommittedMessage } from "@/lib/community/message-dispatcher"
 
 describe("message HTTP route — concurrent nonce with real SQL writes", () => {

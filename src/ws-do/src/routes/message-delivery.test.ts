@@ -5,7 +5,7 @@ import {
   MESSAGE_DELIVERY_MAX_EVENTS_PER_USER,
   deriveCommunityDeliveryOperationId,
   type MessageDeliveryBatch,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { createCommunityDeliveryReceipt } from "../community-delivery-receipt"
 import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
 import {

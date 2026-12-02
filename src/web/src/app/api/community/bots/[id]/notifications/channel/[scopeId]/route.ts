@@ -1,6 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
-import { NOTIFICATION_LEVEL_VALUES, queries } from "@alook/shared"
+import { NOTIFICATION_LEVEL_VALUES, queries } from "@ameyateams/shared"
 import { requireMessageSurfaceAccess } from "@/lib/community/permissions"
 import { getDb } from "@/lib/db"
 import { humanAuthPolicy, type AuthContext } from "@/lib/middleware/auth"

@@ -6,7 +6,7 @@ import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 import { useCallback } from "react"
 
 import { useMutation,useQueryClient,type Query } from "@tanstack/react-query"
-import { normalizeNotifLevel,USE_SERVER_DEFAULT } from "@alook/shared"
+import { normalizeNotifLevel,USE_SERVER_DEFAULT } from "@ameyateams/shared"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { useCommunityViewSource } from "../use-community-view-source"
 import { communityKeys } from "@/lib/query-keys"

@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, render as renderDom } from "@/test/rea
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
-import type { CommunityMachineSummary } from "@alook/shared"
+import type { CommunityMachineSummary } from "@ameyateams/shared"
 const mocks = vi.hoisted(() => ({
   request: vi.fn(), refetch: vi.fn(), copy: vi.fn(),
   machines: [] as CommunityMachineSummary[],

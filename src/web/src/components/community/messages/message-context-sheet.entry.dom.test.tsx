@@ -8,7 +8,7 @@ import { messageReadPageFixture, messageResourceFixture } from "@/test/community
 import { captureCommunityLiveSnapshotToken, publishCommunityMessages, retireCommunityChannelReading } from "@/lib/community-db/sync"
 import { retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
 import { ApiError } from "@/lib/errors"
-import { COMMUNITY_CONVERSATION_ANCHOR_MISSING } from "@alook/shared"
+import { COMMUNITY_CONVERSATION_ANCHOR_MISSING } from "@ameyateams/shared"
 
 const load = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => load(...args), toastApiError: vi.fn() }))

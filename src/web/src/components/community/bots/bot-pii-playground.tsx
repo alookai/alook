@@ -1,6 +1,6 @@
 "use client"
 
-import { PII_TEXT_MAX_BYTES, utf8ByteLength } from "@alook/shared"
+import { PII_TEXT_MAX_BYTES, utf8ByteLength } from "@ameyateams/shared"
 import { Check, ListFilter, Play } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"

@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import type { CommunityMachineSummary } from "@alook/shared"
+import type { CommunityMachineSummary } from "@ameyateams/shared"
 import { BotCardView } from "@/components/community/bots/bot-card-view"
 import { MachineCard } from "@/components/community/machines/machine-card"
 import { CommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"

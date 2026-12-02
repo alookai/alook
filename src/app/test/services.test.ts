@@ -68,7 +68,7 @@ describe("services", () => {
   }
 
   // Windows CI can spend >15s on the cold Vitest transform of services.ts
-  // (pulls @alook/shared). Warm the graph once so per-test dynamic imports
+  // (pulls @ameyateams/shared). Warm the graph once so per-test dynamic imports
   // hit the transform cache instead of timing out.
   beforeAll(async () => {
     await import("../src/lib/pid.js");

@@ -1,4 +1,4 @@
-import { admitCommunityBrowserEventBatch, decodeCommunityBrowserEvent, isCommunityBrowserEventBatchCandidate, type CommunityWsEvent } from "@alook/shared"
+import { admitCommunityBrowserEventBatch, decodeCommunityBrowserEvent, isCommunityBrowserEventBatchCandidate, type CommunityWsEvent } from "@ameyateams/shared"
 import { expect, type BrowserContext, type Page, type Request } from "@playwright/test"
 import { proxyCommunityWebSockets } from "./community-ws-proxy"
 

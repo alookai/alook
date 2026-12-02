@@ -4,7 +4,7 @@ import { renderCommunity as render } from "@/test/community-owner-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { DmView } from "@/components/community/channels/dm-view"
 import { DmRoute } from "@/components/community/channels/dm-route"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@ameyateams/shared"
 
 const {
   mockDismissConversation,
@@ -157,8 +157,8 @@ vi.mock("@/lib/community-onboarding", () => ({
   advanceCommunityOnboarding: vi.fn(),
   readCommunityOnboardingState: () => null,
 }))
-vi.mock("@alook/shared", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@alook/shared")>(), notifLevelDisplay: () => "all" }))
+vi.mock("@ameyateams/shared", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@ameyateams/shared")>(), notifLevelDisplay: () => "all" }))
 vi.mock("@/hooks/community/use-notification-settings", () => ({
   useNotificationSettings: () => ({ channel: {} }),
 }))

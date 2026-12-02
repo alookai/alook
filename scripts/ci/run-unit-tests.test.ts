@@ -5,14 +5,14 @@ import { projectFullReason, selectUnitSpecifications, unitProjects } from "./run
 const spec = (project: string, file: string) => ({ project: { name: project }, moduleId: resolve(file) })
 const plan = (path: string, status = "M") => ({
   full: false, plan_hash: "selection-fixture", paths: [path],
-  changes: [{ path, status }], suites: { unit_tasks: ["@alook/web#test"], smoke: [] },
+  changes: [{ path, status }], suites: { unit_tasks: ["@ameyateams/web#test"], smoke: [] },
 })
 
 describe("native unit selection boundary", () => {
   it("admits the App filesystem contract when the native import graph has no related files", async () => {
-    const app = { ...plan("src/web/src/lib/worker-runtime.ts"), suites: { unit_tasks: ["@alook/app#test"], smoke: [] } }
-    const packed = spec("@alook/app", "src/app/test/packed-artifact.test.ts")
-    const ordinary = spec("@alook/app", "src/app/test/index.test.ts")
+    const app = { ...plan("src/web/src/lib/worker-runtime.ts"), suites: { unit_tasks: ["@ameyateams/app#test"], smoke: [] } }
+    const packed = spec("@ameyateams/app", "src/app/test/packed-artifact.test.ts")
+    const ordinary = spec("@ameyateams/app", "src/app/test/index.test.ts")
     const ctx = { globTestSpecifications: async () => [packed, ordinary, spec("web-node", "src/web/src/lib/worker-runtime.test.ts")], getRelevantTestSpecifications: async () => [] }
     const selected = await selectUnitSpecifications(ctx, app, unitProjects(app))
     expect(selected.specs).toEqual(expect.arrayContaining([packed, ordinary]))
@@ -31,9 +31,9 @@ describe("native unit selection boundary", () => {
       "src/daemon/src/cli/daemonSelfUpdate.real.test.ts",
     ]
     const ordinary = spec("daemon-node", "src/daemon/src/config.test.ts")
-    const all = [...files.map(file => spec(file.includes("agent-driver/src") ? "@alook/agent-driver" : "daemon-node", file)), ordinary]
+    const all = [...files.map(file => spec(file.includes("agent-driver/src") ? "@ameyateams/agent-driver" : "daemon-node", file)), ordinary]
     const ctx = { globTestSpecifications: async () => all }
-    const scope = { projects: ["daemon-node", "@alook/agent-driver"], fullProjects: [], smoke: [] }
+    const scope = { projects: ["daemon-node", "@ameyateams/agent-driver"], fullProjects: [], smoke: [] }
     const full = { ...plan("source.ts"), full: true }
     const selected = await selectUnitSpecifications(ctx, full, scope, { ci: true })
     expect(selected.specs).toEqual([ordinary])
@@ -87,10 +87,10 @@ describe("native unit selection boundary", () => {
 
   it("rejects an unmapped native unit task and retains structural project execution", () => {
     const unknown = plan("source.ts")
-    unknown.suites.unit_tasks = ["@alook/web#test:unknown"]
+    unknown.suites.unit_tasks = ["@ameyateams/web#test:unknown"]
     expect(() => unitProjects(unknown)).toThrow("no execution project")
     const contracts = plan("source.ts")
-    contracts.suites.unit_tasks = ["@alook/web#test:contracts"]
+    contracts.suites.unit_tasks = ["@ameyateams/web#test:contracts"]
     expect(unitProjects(contracts)).toEqual({ projects: ["web-contracts"], fullProjects: ["web-contracts"], smoke: [] })
   })
 })

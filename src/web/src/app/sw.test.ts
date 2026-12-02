@@ -9,7 +9,7 @@ type WorkerListener = (event: MessageEvent & { waitUntil: (promise: Promise<unkn
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.resetModules() })
 
 async function workerWithLegacyWindow(navigate: (url: string) => Promise<unknown>) {
-  const { BUSINESS_SCHEMA_VERSION } = await import("@alook/shared/business-schema-version")
+  const { BUSINESS_SCHEMA_VERSION } = await import("@ameyateams/shared/business-schema-version")
   const location = new URL("https://example.test/sw.js")
   const listeners = new Map<string, WorkerListener[]>()
   const client = { id: "legacy-document", url: "https://example.test/c/me", navigate: vi.fn(navigate),
@@ -32,7 +32,7 @@ async function workerWithLegacyWindow(navigate: (url: string) => Promise<unknown
 
 describe("public worker activation", () => {
   it.each(["completed", "refused", "rejected"] as const)("finishes prepared activation while legacy navigation is pending, then %s", async outcome => {
-    const { BUSINESS_SCHEMA_VERSION } = await import("@alook/shared/business-schema-version")
+    const { BUSINESS_SCHEMA_VERSION } = await import("@ameyateams/shared/business-schema-version")
     const { WEB_BUILD_ID } = await import("../lib/web-build")
     let started!: () => void
     const navigationStarted = new Promise<void>(resolve => { started = resolve })
@@ -208,7 +208,7 @@ describe("public worker activation", () => {
 })
 
 it.each(["completed", "refused"] as const)("holds the actual forced-update completion reply until navigation is %s", async outcome => {
-  const { BUSINESS_SCHEMA_VERSION } = await import("@alook/shared/business-schema-version")
+  const { BUSINESS_SCHEMA_VERSION } = await import("@ameyateams/shared/business-schema-version")
   const { CURRENT_DOCUMENT_REQUEST } = await import("../lib/service-worker/business-upgrade")
   const { WEB_BUILD_ID } = await import("../lib/web-build")
   let started!: () => void
@@ -234,7 +234,7 @@ it.each(["completed", "refused"] as const)("holds the actual forced-update compl
 })
 
 it.each(["probe", "probe-no-port", "unrelated", "missing-source", "source-without-id", "wrong-version", "wrong-build", "missing-shell", "missing-client", "public-client", "current-marker", "navigate", "legacy-request", "retry-marker", "navigation-refused"])("handles the actual worker message lifecycle: %s", async scenario => {
-  const { BUSINESS_SCHEMA_VERSION } = await import("@alook/shared/business-schema-version")
+  const { BUSINESS_SCHEMA_VERSION } = await import("@ameyateams/shared/business-schema-version")
   const { CURRENT_DOCUMENT_REQUEST, WORKER_VERSION_PROBE, businessUpdateUrl } = await import("../lib/service-worker/business-upgrade")
   const { WEB_BUILD_ID } = await import("../lib/web-build")
   const location = new URL("https://example.test/sw.js")

@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import Stripe from "stripe"
-import type { Database } from "@alook/shared"
+import type { Database } from "@ameyateams/shared"
 const mocked = vi.hoisted(() => ({ getBillingByCustomer: vi.fn(), getBilling: vi.fn(), getEffectivePlan: vi.fn(), updateBilling: vi.fn(), reconcileBilling: vi.fn(), deliverInvoicePurchase: vi.fn() }))
-vi.mock("@alook/shared", () => ({ queries: { billing: mocked } }))
+vi.mock("@ameyateams/shared", () => ({ queries: { billing: mocked } }))
 vi.mock("./reconcile", () => ({ reconcileBilling: mocked.reconcileBilling }))
 vi.mock("./purchase-analytics", () => ({ deliverInvoicePurchase: mocked.deliverInvoicePurchase }))
 import { handleBillingWebhook } from "./webhook"

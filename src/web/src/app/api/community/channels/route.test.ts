@@ -1,4 +1,4 @@
-import { CommunityChannelResourceSchema } from "@alook/shared"
+import { CommunityChannelResourceSchema } from "@ameyateams/shared"
 import { channelResourceFixture } from "@/test/community-resource-fixtures"
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { NextRequest } from "next/server"

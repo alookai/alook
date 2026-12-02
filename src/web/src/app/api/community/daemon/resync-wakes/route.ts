@@ -1,6 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextResponse } from "next/server"
-import { queries, dispatchOneUnreadWake, withD1Retry } from "@alook/shared"
+import { queries, dispatchOneUnreadWake, withD1Retry } from "@ameyateams/shared"
 import { getDb } from "@/lib/db"
 import { wsDoFetch } from "@/lib/broadcast"
 import { resyncSystemPrivateInboxForBots } from "@/lib/community/bot-webhook.server"

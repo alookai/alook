@@ -46,7 +46,7 @@ vi.mock("@/components/ui/input", () => {
 })
 
 import { ModelField } from "./model-field"
-import type { CommunityMachineRuntime } from "@alook/shared"
+import type { CommunityMachineRuntime } from "@ameyateams/shared"
 
 function itemValues(renderer: ReturnType<typeof rtlRender>): string[] {
   return [...renderer.container.querySelectorAll('[data-mock="item"]')]

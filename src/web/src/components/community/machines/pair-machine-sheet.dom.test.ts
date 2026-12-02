@@ -14,8 +14,8 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn(),
 }))
 
-vi.mock("@alook/shared", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@alook/shared")>(),
+vi.mock("@ameyateams/shared", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@ameyateams/shared")>(),
   isDesktop: () => true,
   isTauri: mocks.isTauri,
   tauriInvoke: mocks.invoke,
@@ -256,7 +256,7 @@ describe("PairMachineSheet desktop daemon integration", () => {
       if (command === "daemon_runtime_capability") {
         return Promise.resolve({ available: true, reason: null, nodeVersion: "v16.0.0" })
       }
-      return Promise.reject("Node.js 20.9 or newer is required by @alook/daemon")
+      return Promise.reject("Node.js 20.9 or newer is required by @ameyateams/daemon")
     })
     const renderer = render(React.createElement(PairMachineSheet, {
       open: true,
@@ -269,9 +269,9 @@ describe("PairMachineSheet desktop daemon integration", () => {
     fireEvent.click(await renderer.findByTestId(tid.machinePairDesktopConnect))
 
     await waitFor(() => expect(mocks.toastError)
-      .toHaveBeenCalledWith("Node.js 20.9 or newer is required by @alook/daemon"))
+      .toHaveBeenCalledWith("Node.js 20.9 or newer is required by @ameyateams/daemon"))
     expect(renderer.getByTestId(tid.machinePairRuntimeHint).textContent)
-      .toContain("Node.js 20.9 or newer is required by @alook/daemon")
+      .toContain("Node.js 20.9 or newer is required by @ameyateams/daemon")
     expect(renderer.getByTestId(tid.machinePairCopy)).toBeInTheDocument()
   })
 
@@ -321,7 +321,7 @@ describe("PairMachineSheet desktop daemon integration", () => {
     }))
 
     expect(renderer.getByTestId(tid.machinePairCommand).textContent)
-      .toContain("@alook/daemon")
+      .toContain("@ameyateams/daemon")
     expect(renderer.queryAllByTestId(tid.machinePairDesktopConnect)).toHaveLength(0)
   })
 

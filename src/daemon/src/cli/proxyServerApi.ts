@@ -1,4 +1,4 @@
-import { AlookPageEmbedSchema } from "@alook/shared";
+import { AlookPageEmbedSchema } from "@ameyateams/shared";
 import { LOCAL_MEMORY_COMMIT_PATH } from "../memory/commit.js";
 import { communityProxyRoutes } from "../credentials/route-policy.js";
 import { withTransientMutationRetry } from "./transientMutationRetry.js";
@@ -10,7 +10,7 @@ import {
   type ScheduleEvent,
   type ScheduleListResponse,
   type ScheduleUpdateRequest,
-} from "@alook/shared";
+} from "@ameyateams/shared";
 /**
  * Proxy-routed `ServerApi` client — the agent's REAL data-plane path.
  *
@@ -68,7 +68,7 @@ import {
   CommunityAgentUpdateProfileRequestSchema,
   formatHandle,
   parseRef,
-} from "@alook/shared";
+} from "@ameyateams/shared";
 
 export interface ProxyServerApiConfig {
   /** The credential proxy base URL (from `<PREFIX>_PROXY_URL`). */

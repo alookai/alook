@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { AgentDriverHost, PreparedExecutionResource } from "@alook/agent-driver/host";
+import type { AgentDriverHost, PreparedExecutionResource } from "@ameyateams/agent-driver/host";
 import type { HostLaunchContext } from "./hostContext.js";
 import { buildGitIdentityEnv, readHostGitIdentity } from "../drivers/gitIdentityEnv.js";
 import { withoutNpmExecPackage } from "../npmEnvironment.js";

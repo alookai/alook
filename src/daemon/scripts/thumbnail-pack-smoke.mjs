@@ -12,11 +12,11 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), "alook-daemon-thumbnail-smoke
 
 try {
   execFileSync("npm", ["install", "--ignore-scripts=false", tarball], { cwd: temp, stdio: "inherit" })
-  const installedPackage = JSON.parse(fs.readFileSync(path.join(temp, "node_modules/@alook/daemon/package.json"), "utf8"))
+  const installedPackage = JSON.parse(fs.readFileSync(path.join(temp, "node_modules/@ameyateams/daemon/package.json"), "utf8"))
   assert(installedPackage.dependencies?.sharp, "packed daemon must declare sharp as a runtime dependency")
 
   const png = path.join(temp, "valid.png")
-  const requireFromDaemon = createRequire(path.join(temp, "node_modules/@alook/daemon/package.json"))
+  const requireFromDaemon = createRequire(path.join(temp, "node_modules/@ameyateams/daemon/package.json"))
   const sharp = requireFromDaemon("sharp")
   await sharp({
     create: { width: 1200, height: 800, channels: 3, background: "#336699" },
@@ -39,7 +39,7 @@ try {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
   const address = server.address()
   assert(address && typeof address === "object")
-  const cli = path.join(temp, "node_modules/@alook/daemon/dist/cli/index.js")
+  const cli = path.join(temp, "node_modules/@ameyateams/daemon/dist/cli/index.js")
   const child = spawn(process.execPath, [cli, "message", "attachment", "upload", "--target", "/demo#1234/general", "--file", png], {
     env: {
       ...process.env,

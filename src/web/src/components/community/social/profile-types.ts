@@ -11,7 +11,7 @@ export type Profile = {
   // Variable-width (≥4-digit) decimal discriminator derived from user.id
   // (`"0042"`, widens on collision) — undefined while the profile fetch is in
   // flight. Shown at its true width, never re-padded. See computeDiscriminator
-  // in @alook/shared.
+  // in @ameyateams/shared.
   discriminator?: string
   avatar?: string
   avatarVersion?: number

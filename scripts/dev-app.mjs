@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Dev wrapper for @alook/app — run from monorepo root:
+ * Dev wrapper for @ameyateams/app — run from monorepo root:
  *   pnpm dev:app onboard
  *   pnpm dev:app start
  *   pnpm dev:app stop

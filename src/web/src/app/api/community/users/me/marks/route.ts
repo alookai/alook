@@ -10,7 +10,7 @@ import {
   MAX_INBOX_PAGE_SIZE,
   readOrStale,
   withD1Retry,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { parseBoundedInt } from "@/lib/community/messages"
 
 // Cross-channel Marked tab: every message the current user has marked, newest

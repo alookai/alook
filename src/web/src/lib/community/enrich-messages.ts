@@ -1,4 +1,4 @@
-import { DECISION_CARD_MESSAGE_TYPE, queries, withD1Retry, CommunityChannelResourceSchema, CommunityMessageThreadParticipantSchema, type CommunityMessageResource, type CommunityResourceProfile, type CommunityContract } from "@alook/shared"
+import { DECISION_CARD_MESSAGE_TYPE, queries, withD1Retry, CommunityChannelResourceSchema, CommunityMessageThreadParticipantSchema, type CommunityMessageResource, type CommunityResourceProfile, type CommunityContract } from "@ameyateams/shared"
 import type { getDb } from "@/lib/db"
 import { loadApiMessageContext, mapMessageForApi, readCommunityMessageProfiles } from "@/lib/community/message-payload"
 import { canonicalUserImage } from "@/lib/community/storage"
@@ -119,7 +119,7 @@ export async function enrichMessages(
       botCreationByMessageId,
       respondedUserIdsByMessageId,
       dismissedQuestionMessageIds,
-      approvalByMessageId: approvalByMessageId as Map<string, import("@alook/shared").FriendApprovalPayload>,
+      approvalByMessageId: approvalByMessageId as Map<string, import("@ameyateams/shared").FriendApprovalPayload>,
     }, scope.contract, scope.channelId),
   )
   return { messages, relatedMessages: context.relatedMessages ?? [], profiles: await readCommunityMessageProfiles(db, [...messages, ...(context.relatedMessages ?? [])], readProfiles), latestSeq }

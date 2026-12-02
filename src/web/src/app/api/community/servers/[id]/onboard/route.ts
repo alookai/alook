@@ -11,8 +11,8 @@ import {
   resolveModelConfig,
   ROLES,
   WS_EVENTS,
-} from "@alook/shared"
-import type { CommunityMemberJoin } from "@alook/shared"
+} from "@ameyateams/shared"
+import type { CommunityMemberJoin } from "@ameyateams/shared"
 
 import { pushBotEventToMachine } from "@/lib/community/bot-push"
 import {

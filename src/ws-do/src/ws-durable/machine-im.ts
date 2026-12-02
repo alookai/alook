@@ -7,7 +7,7 @@ import {
   type BotImQrStatus,
   type ImQrStartCommand,
   type ImStatusFrame,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import { notifyUserDO } from "./presence-typing"
 

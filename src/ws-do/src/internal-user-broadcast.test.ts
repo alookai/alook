@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, deriveCommunityDeliveryOperationId, prepareCommunityDeliveryEvents } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, deriveCommunityDeliveryOperationId, prepareCommunityDeliveryEvents } from "@ameyateams/shared"
 import { createInternalCommunityUserBundleRequest, getInternalCommunityUserTarget } from "./internal-user-broadcast"
 import { readCommunityBrowserEventBundleRequest } from "./community-browser-event-ingress"
 

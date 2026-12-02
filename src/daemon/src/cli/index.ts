@@ -5,7 +5,7 @@ import {
   BOT_FEEDBACK_MAX_BYTES,
   DECISION_CARD_MAX_BYTES,
   parseDecisionCardCliInput,
-} from "@alook/shared";
+} from "@ameyateams/shared";
 import { preparePageDirectory } from "./pageDirectory.js";
 import { preparePageCover } from "./pageCover.js";
 import {
@@ -47,12 +47,12 @@ import { proxyServerApiFromEnv } from "./proxyServerApi.js";
 import { daemonReconnect, daemonResume, daemonRunFromIpc, daemonStart, daemonStartById, daemonStop, daemonList, daemonStatus, type DaemonInfo } from "./daemonStart.js";
 import { daemonReplace } from "./daemonUpdate.js";
 import { armMessageReminderFromEnv, parseRemindAfter } from "./messageReminderClient.js";
-import { parseInviteToken } from "@alook/shared/lib/invite-link";
+import { parseInviteToken } from "@ameyateams/shared/lib/invite-link";
 import {
   ALLOWED_ICON_MIME_TYPES,
   MAX_PROFILE_ABOUT_LENGTH,
   MAX_SERVER_ICON_SIZE_BYTES,
-} from "@alook/shared/constants/community";
+} from "@ameyateams/shared/constants/community";
 import { nowLocalISO, toLocalISO } from "../util/localTime.js";
 import { MESSAGE_SEND_STDIN_POLICY } from "../drivers/systemPrompt.js";
 import { prepareCommunityImageUpload } from "./imageThumbnail.js";

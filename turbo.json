@@ -63,7 +63,7 @@
         "^source"
       ]
     },
-    "@alook/web#knip": {
+    "@ameyateams/web#knip": {
       "dependsOn": [
         "^source",
         "build:blog"
@@ -73,7 +73,7 @@
       "cache": false,
       "persistent": true
     },
-    "@alook/web#typecheck": {
+    "@ameyateams/web#typecheck": {
       "dependsOn": [
         "^source"
       ],
@@ -113,7 +113,7 @@
         "open-next-handler.d.ts"
       ]
     },
-    "@alook/web#lint": {
+    "@ameyateams/web#lint": {
       "dependsOn": [
         "^source"
       ],
@@ -154,7 +154,7 @@
         "open-next-handler.d.ts"
       ]
     },
-    "@alook/web#test": {
+    "@ameyateams/web#test": {
       "dependsOn": [
         "^source"
       ],
@@ -198,7 +198,7 @@
       ],
       "outputs": []
     },
-    "@alook/web#typecheck:blog": {
+    "@ameyateams/web#typecheck:blog": {
       "dependsOn": [
         "^source"
       ],
@@ -244,7 +244,7 @@
         "open-next-handler.d.ts"
       ]
     },
-    "@alook/web#lint:blog": {
+    "@ameyateams/web#lint:blog": {
       "dependsOn": [
         "^source"
       ],
@@ -290,7 +290,7 @@
         "open-next-handler.d.ts"
       ]
     },
-    "@alook/web#test:blog": {
+    "@ameyateams/web#test:blog": {
       "dependsOn": [
         "^source"
       ],
@@ -337,7 +337,7 @@
       ],
       "outputs": []
     },
-    "@alook/web#typecheck:auth": {
+    "@ameyateams/web#typecheck:auth": {
       "dependsOn": [],
       "inputs": [
         "package.json",
@@ -365,7 +365,7 @@
         "open-next-handler.d.ts"
       ]
     },
-    "@alook/web#lint:auth": {
+    "@ameyateams/web#lint:auth": {
       "dependsOn": [],
       "inputs": [
         "package.json",
@@ -393,7 +393,7 @@
         "open-next-handler.d.ts"
       ]
     },
-    "@alook/web#test:auth": {
+    "@ameyateams/web#test:auth": {
       "dependsOn": [],
       "inputs": [
         "package.json",
@@ -423,7 +423,7 @@
       ],
       "outputs": []
     },
-    "@alook/web#test:runtime": {
+    "@ameyateams/web#test:runtime": {
       "dependsOn": [
         "^source"
       ],
@@ -465,7 +465,7 @@
       "outputs": [],
       "cache": false
     },
-    "@alook/web#test:auth:runtime": {
+    "@ameyateams/web#test:auth:runtime": {
       "dependsOn": [],
       "inputs": [
         "package.json",
@@ -495,7 +495,7 @@
       "outputs": [],
       "cache": false
     },
-    "@alook/web#build": {
+    "@ameyateams/web#build": {
       "dependsOn": [
         "^source"
       ],
@@ -561,7 +561,7 @@
         "WORKERS_CI_COMMIT_SHA"
       ]
     },
-    "@alook/web#build:blog": {
+    "@ameyateams/web#build:blog": {
       "dependsOn": [
         "^source"
       ],
@@ -638,7 +638,7 @@
         "WORKERS_CI_COMMIT_SHA"
       ]
     },
-    "@alook/web#build:auth": {
+    "@ameyateams/web#build:auth": {
       "inputs": [
         "package.json",
         "tsconfig*.json",
@@ -682,13 +682,13 @@
         "WS_*"
       ]
     },
-    "@alook/agent-driver#lint": {
+    "@ameyateams/agent-driver#lint": {
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/src/daemon/eslint.config.ts"
       ]
     },
-    "@alook/agent-driver#test": {
+    "@ameyateams/agent-driver#test": {
       "dependsOn": [
         "build"
       ],
@@ -699,10 +699,10 @@
       ],
       "outputs": []
     },
-    "@alook/daemon#test": {
+    "@ameyateams/daemon#test": {
       "dependsOn": [
         "^source",
-        "@alook/agent-driver#build"
+        "@ameyateams/agent-driver#build"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -711,9 +711,9 @@
       ],
       "outputs": []
     },
-    "@alook/app#build": {
+    "@ameyateams/app#build": {
       "dependsOn": [
-        "@alook/daemon#build"
+        "@ameyateams/daemon#build"
       ],
       "outputs": [
         "dist/**"
@@ -727,7 +727,7 @@
         "$TURBO_ROOT$/scripts/ci/repository-git.mjs"
       ]
     },
-    "@alook/ws-do#test:runtime": {
+    "@ameyateams/ws-do#test:runtime": {
       "dependsOn": [
         "^source"
       ],
@@ -740,7 +740,7 @@
       "outputs": [],
       "cache": false
     },
-    "@alook/email-worker#test:runtime": {
+    "@ameyateams/email-worker#test:runtime": {
       "dependsOn": [
         "^source"
       ],
@@ -753,7 +753,7 @@
       "outputs": [],
       "cache": false
     },
-    "@alook/queue-worker#test:runtime": {
+    "@ameyateams/queue-worker#test:runtime": {
       "dependsOn": [
         "^source"
       ],
@@ -766,10 +766,10 @@
       "outputs": [],
       "cache": false
     },
-    "@alook/web#test:contracts": {
+    "@ameyateams/web#test:contracts": {
       "dependsOn": [
         "^source",
-        "@alook/agent-driver#build"
+        "@ameyateams/agent-driver#build"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -795,7 +795,7 @@
       ],
       "outputs": []
     },
-    "@alook/web#test:tooling": {
+    "@ameyateams/web#test:tooling": {
       "dependsOn": [
         "^source"
       ],
@@ -826,22 +826,22 @@
       ],
       "outputs": []
     },
-    "@alook/daemon#typecheck": {
+    "@ameyateams/daemon#typecheck": {
       "dependsOn": [
         "^source",
-        "@alook/agent-driver#build"
+        "@ameyateams/agent-driver#build"
       ]
     },
-    "@alook/daemon#lint": {
+    "@ameyateams/daemon#lint": {
       "dependsOn": [
         "^source",
-        "@alook/agent-driver#build"
+        "@ameyateams/agent-driver#build"
       ]
     },
-    "@alook/daemon#build": {
+    "@ameyateams/daemon#build": {
       "dependsOn": [
         "^source",
-        "@alook/agent-driver#build"
+        "@ameyateams/agent-driver#build"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -857,7 +857,7 @@
         "ALOOK_TASK_BUN"
       ]
     },
-    "@alook/agent-driver#build": {
+    "@ameyateams/agent-driver#build": {
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/LICENSE",
@@ -869,7 +869,7 @@
         "LICENSE"
       ]
     },
-    "@alook/app#test": {
+    "@ameyateams/app#test": {
       "dependsOn": [
         "^source"
       ],
@@ -882,7 +882,7 @@
       ],
       "outputs": []
     },
-    "@alook/storybook#build": {
+    "@ameyateams/storybook#build": {
       "dependsOn": [
         "^source"
       ],

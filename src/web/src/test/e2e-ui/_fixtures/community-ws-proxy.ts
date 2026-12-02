@@ -1,5 +1,5 @@
 import type { BrowserContext, WebSocketRoute } from "@playwright/test"
-import { isCommunityBrowserEventBatchCandidate } from "@alook/shared"
+import { isCommunityBrowserEventBatchCandidate } from "@ameyateams/shared"
 
 export type CapturedCommunityFrame = {
   type: string

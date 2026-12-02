@@ -4,7 +4,7 @@ import { NextRequest } from "next/server"
 const getMachine = vi.fn()
 const pushStop = vi.fn()
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
-vi.mock("@alook/shared", () => ({ queries: { communityMachine: { getMachineByIdForUser: (...args: unknown[]) => getMachine(...args) } } }))
+vi.mock("@ameyateams/shared", () => ({ queries: { communityMachine: { getMachineByIdForUser: (...args: unknown[]) => getMachine(...args) } } }))
 vi.mock("@/lib/community/bot-push", () => ({ pushMachineStop: (...args: unknown[]) => pushStop(...args) }))
 vi.mock("@/lib/middleware/auth", () => ({
   humanAuthPolicy: { resolve: async (request: NextRequest) => ({ context: { env: { DB: {} }, userId: "owner", email: "owner@test.local" } }) },

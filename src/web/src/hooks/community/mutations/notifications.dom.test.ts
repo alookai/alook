@@ -1,7 +1,7 @@
 import { seedCommunityAttentionScope } from "@/test/community-query-owner"
 import { createElement, type PropsWithChildren } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { USE_SERVER_DEFAULT } from "@alook/shared"
+import { USE_SERVER_DEFAULT } from "@ameyateams/shared"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"

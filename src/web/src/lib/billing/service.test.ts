@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { Database } from "@alook/shared"
+import type { Database } from "@ameyateams/shared"
 import type Stripe from "stripe"
 
 const mocked = vi.hoisted(() => ({
   getEffectivePlan: vi.fn(), getUserInternal: vi.fn(), ensureBilling: vi.fn(), getBilling: vi.fn(), updateBilling: vi.fn(), listPrices: vi.fn(),
   requireOffer: vi.fn(), getOffers: vi.fn(), currentSubscription: vi.fn(), reconcileBilling: vi.fn(),
 }))
-vi.mock("@alook/shared", () => ({ queries: { billing: mocked, user: mocked } }))
+vi.mock("@ameyateams/shared", () => ({ queries: { billing: mocked, user: mocked } }))
 vi.mock("./catalog", () => ({ requireOffer: mocked.requireOffer, getOffers: mocked.getOffers }))
 vi.mock("./reconcile", () => ({ currentSubscription: mocked.currentSubscription, reconcileBilling: mocked.reconcileBilling }))
 import { createCheckout, createPortal, getBillingSummary, cancelScheduledChange } from "./service"

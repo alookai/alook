@@ -1,4 +1,4 @@
-import type { queries } from "@alook/shared"
+import type { queries } from "@ameyateams/shared"
 import type { QueryClient } from "@tanstack/react-query"
 
 export type ReadCoordinatorSnapshot = {

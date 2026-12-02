@@ -10,8 +10,8 @@ import type { ForumThread } from "@/lib/community/models/message"
 const profileState = vi.hoisted(() => ({ map: new Map<string, Record<string, unknown>>() }))
 const platformState = vi.hoisted(() => ({ hydrated: false, platform: "unknown" as "unknown" | "desktop" | "mobile" }))
 vi.mock("@/hooks/use-hydrated-client", () => ({ useHydratedClient: () => platformState.hydrated }))
-vi.mock("@alook/shared", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@alook/shared")>(),
+vi.mock("@ameyateams/shared", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@ameyateams/shared")>(),
   getClientPlatform: () => platformState.platform,
 }))
 beforeEach(() => {

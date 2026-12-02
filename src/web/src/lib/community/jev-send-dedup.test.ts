@@ -5,11 +5,11 @@ import {
   buildDecisionCardEmbed,
   toDecisionCardAgentPayload,
   type Database,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 
 const mocks = vi.hoisted(() => ({ recent: vi.fn(), author: vi.fn(), previous: vi.fn(), decide: vi.fn(), create: vi.fn() }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return { ...actual, queries: { ...actual.queries, communityMessage: {
     ...actual.queries.communityMessage, listRecentMessagesForDuplicateCheck: mocks.recent,
   }, user: { ...actual.queries.user, getUserSelf: mocks.author }, communityAttachment: { listByMessageIds: mocks.previous } } }

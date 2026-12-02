@@ -4,7 +4,7 @@ import { resetCommunityWsHarness, cleanupCommunityWsHarness, mountHook, seedCano
   canonicalRegistry, canonicalMessage, hasCanonicalChannelNotify } from "./test-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_DELIVERY_OPERATION_ID_HEADER, createLogger, decodeCommunityBrowserEvent, encodeCommunityBrowserEvent,
-  deriveCommunityDeliveryOperationId, encodePreparedCommunityBrowserEventBatch, serializeMessageDeliveryBatch, type MessageDeliveryBatch } from "@alook/shared"
+  deriveCommunityDeliveryOperationId, encodePreparedCommunityBrowserEventBatch, serializeMessageDeliveryBatch, type MessageDeliveryBatch } from "@ameyateams/shared"
 import { handleMessageDelivery } from "../../../../../ws-do/src/routes/message-delivery"
 import { readCommunityBrowserEventBundleRequest } from "../../../../../ws-do/src/community-browser-event-ingress"
 import { createCommunityDeliveryReceipt } from "../../../../../ws-do/src/community-delivery-receipt"

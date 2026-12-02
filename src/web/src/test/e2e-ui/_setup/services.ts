@@ -350,7 +350,7 @@ export function serviceBuildCommands(
   return zones.map(zone => ({
     name: zone === "web" ? "web worker" : "Blog worker",
     command: "node",
-    args: ["scripts/ci/run-turbo.mjs", "run", zone === "web" ? "@alook/web#build" : "@alook/web#build:blog"],
+    args: ["scripts/ci/run-turbo.mjs", "run", zone === "web" ? "@ameyateams/web#build" : "@ameyateams/web#build:blog"],
   }))
 }
 
@@ -443,7 +443,7 @@ export function serviceDefinitions(singleRuntime = SINGLE_RUNTIME, zones = requi
       {
         name: "web",
         command: "pnpm",
-        args: ["--filter", "@alook/web", "dev"],
+        args: ["--filter", "@ameyateams/web", "dev"],
         healthUrl: webHealth,
         expectedStatus: 200,
         expectedBody: { status: "ok" },
@@ -451,7 +451,7 @@ export function serviceDefinitions(singleRuntime = SINGLE_RUNTIME, zones = requi
       {
         name: "ws-do",
         command: "pnpm",
-        args: ["--filter", "@alook/ws-do", "dev"],
+        args: ["--filter", "@ameyateams/ws-do", "dev"],
         healthUrl: wsHealth,
         expectedStatus: 200,
         expectedBody: { status: "ok" },
@@ -459,7 +459,7 @@ export function serviceDefinitions(singleRuntime = SINGLE_RUNTIME, zones = requi
       {
         name: "queue-worker",
         command: "pnpm",
-        args: ["--filter", "@alook/queue-worker", "dev"],
+        args: ["--filter", "@ameyateams/queue-worker", "dev"],
         healthUrl: `${QUEUE_URL}/health`,
         expectedStatus: 200,
         expectedBody: { status: "ok" },
@@ -475,7 +475,7 @@ export function serviceDefinitions(singleRuntime = SINGLE_RUNTIME, zones = requi
     command: "pnpm",
     args: [
       "--filter",
-      "@alook/web",
+      "@ameyateams/web",
       "dev:zones:worker",
       "--with-ws-do",
       "--wrangler-entry",

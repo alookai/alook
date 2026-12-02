@@ -1,5 +1,5 @@
 import { Readable } from "node:stream";
-import type { DiagnosticReportFailureCode } from "@alook/shared";
+import type { DiagnosticReportFailureCode } from "@ameyateams/shared";
 import type { DiagnosticTransport, DiagnosticTransportResult } from "./types.js";
 
 type TransportOutcome = DiagnosticTransportResult | { kind: "retryable" };

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@ameyateams/shared"
 import { createCommunitySqliteDb } from "@/test/community-sqlite-db"
 import { resolveChannelRefTarget } from "./channel-ref-target"
 import { readCommunityConversationEntry } from "./conversation-entry.server"

@@ -1,7 +1,7 @@
 import { createRef, useLayoutEffect, type ComponentProps, type ReactNode } from "react"
 import { EditorContent, type Editor } from "@tiptap/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { USE_SERVER_DEFAULT } from "@alook/shared"
+import { USE_SERVER_DEFAULT } from "@ameyateams/shared"
 import { act, fireEvent, screen, setupUser, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"

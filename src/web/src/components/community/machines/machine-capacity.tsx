@@ -4,7 +4,7 @@ import { ArrowRight } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import type { MachineCapacitySummary } from "@alook/shared"
+import type { MachineCapacitySummary } from "@ameyateams/shared"
 
 export function MachineCapacityUsage({ summary, onViewPlan }: { summary: MachineCapacitySummary | null; onViewPlan: () => void }) {
   const online = summary?.onlineCount ?? 0

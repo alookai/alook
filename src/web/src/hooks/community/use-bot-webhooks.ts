@@ -20,7 +20,7 @@ import {
   type BotWebhookTestResponse,
   type BotWebhookUpdateInput,
   type BotWebhookUpdateResponse,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"

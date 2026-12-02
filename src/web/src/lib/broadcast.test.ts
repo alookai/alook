@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, createLogger } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, createLogger } from "@ameyateams/shared"
 import { currentCommunityEventFixture } from "@/test/community-resource-fixtures"
 import { describe, it, expect, vi, beforeEach, afterAll } from "vitest"
 
@@ -13,8 +13,8 @@ vi.mock("@opennextjs/cloudflare", () => ({
   getCloudflareContext: (...a: unknown[]) => mockGetCloudflareContext(...(a as [])),
 }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return {
     ...actual,
     createLogger: () => ({

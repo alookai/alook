@@ -1,6 +1,6 @@
 import {
   MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { renderCommunityThumbnail, requiresCommunityThumbnail, type CommunityImagePreparation, type CommunityImageWorkerResult } from "./community-image-thumbnail"
 
 export type { CommunityImagePreparation } from "./community-image-thumbnail"

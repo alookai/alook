@@ -1,4 +1,4 @@
-import { COMMUNITY_CONVERSATION_ANCHOR_MISSING } from "@alook/shared"
+import { COMMUNITY_CONVERSATION_ANCHOR_MISSING } from "@ameyateams/shared"
 
 export const CONVERSATION_READ_TIMEOUT_MS = 15_000
 

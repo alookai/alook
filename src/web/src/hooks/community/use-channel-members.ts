@@ -7,7 +7,7 @@ import { useCallback,useMemo } from "react"
 import { useMutation,useQuery,useQueryClient,type QueryClient,type QueryFunctionContext,type UseQueryResult } from "@tanstack/react-query"
 import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
-import { MAX_MEMBERS_PAGE_SIZE, parseCommunityServerMembersRead, type CommunityMembersRead, type CommunityRole, type CommunityMemberRelation, type CommunityResourceProfile } from "@alook/shared"
+import { MAX_MEMBERS_PAGE_SIZE, parseCommunityServerMembersRead, type CommunityMembersRead, type CommunityRole, type CommunityMemberRelation, type CommunityResourceProfile } from "@ameyateams/shared"
 import type { CommunityProfile, CommunityUserCore, Presence } from "@/lib/community/models/people"
 
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"

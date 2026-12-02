@@ -1,7 +1,7 @@
 import { MEMORY_COMMIT_LOG_PREPARATION, MEMORY_REVIEW_STEPS } from "./memoryReviewPrompt.js";
 
 import type { HostCommand, HostControlChannel, HostReady, HostReadyRuntime, UnreadNotice, AgentSessionReport, SessionErrorFrame, AgentId, HostAgentActivity } from "../server/contract.js";
-import { IM_CONNECTOR_CAPABILITY, MACHINE_REFRESH_CAPABILITY, PII_CAPABILITY, type ProviderQuotaSnapshot } from "@alook/shared";
+import { IM_CONNECTOR_CAPABILITY, MACHINE_REFRESH_CAPABILITY, PII_CAPABILITY, type ProviderQuotaSnapshot } from "@ameyateams/shared";
 import { CONTROL_HEARTBEAT_CAPABILITY, MACHINE_STOP_CAPABILITY, RUNTIME_MODEL_DISCOVERY_CAPABILITY } from "../server/contract.js";
 import { getDriver, type AgentBackend } from "../drivers/index.js";
 import type { AgentProcessManager } from "./managerRuntime.js";
@@ -142,7 +142,7 @@ export class AgentRouter {
   private readonly log: Logger;
 
   constructor(private readonly opts: AgentRouterOpts) {
-    this.log = opts.logger ?? createLogger({ header: "@alook/daemon:router" });
+    this.log = opts.logger ?? createLogger({ header: "@ameyateams/daemon:router" });
     this.scheduleResend = opts.scheduleReadyResend ?? queueMicrotask.bind(globalThis);
     for (const r of opts.runtimeReport) {
       this.runtimes.set(r.id, {

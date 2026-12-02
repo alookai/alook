@@ -1,5 +1,5 @@
-import { parseAttemptedCountReceipt } from "@alook/shared";
-import type { DiagnosticCollectPayload } from "@alook/shared";
+import { parseAttemptedCountReceipt } from "@ameyateams/shared";
+import type { DiagnosticCollectPayload } from "@ameyateams/shared";
 import { wsDoFetch } from "@/lib/broadcast";
 
 export type DiagnosticDeliveryOutcome =

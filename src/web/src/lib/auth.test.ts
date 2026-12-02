@@ -68,8 +68,8 @@ vi.mock("@/lib/db", () => ({
   getPrimaryDb: vi.fn(() => makeFakeDb()),
 }));
 
-vi.mock("@alook/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@alook/shared")>()
+vi.mock("@ameyateams/shared", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@ameyateams/shared")>()
   return {
     ...actual,
     createLogger: () => authLogMocks,
@@ -937,7 +937,7 @@ describe("createAuth databaseHooks — user.create.before", () => {
   it("rejects a bot-domain signup before any contact work", async () => {
     const createAuth = await loadCreateAuth()
     const opts = (createAuth(makeEnv({ RESEND_API_KEY: "mock-key" }) as never) as { __options: AuthOptions }).__options
-    const { COMMUNITY_BOT_EMAIL_DOMAIN } = await import("@alook/shared")
+    const { COMMUNITY_BOT_EMAIL_DOMAIN } = await import("@ameyateams/shared")
     await expect(opts.databaseHooks!.user!.create!.before!({ email: `bot@${COMMUNITY_BOT_EMAIL_DOMAIN}`, name: "Bot" }))
       .resolves.toBe(false)
     expect(contactMocks.signup).not.toHaveBeenCalled()
@@ -990,7 +990,7 @@ describe("createAuth databaseHooks — user.create.before", () => {
     const createAuth = await loadCreateAuth()
     const opts = (createAuth(makeEnv({ NODE_ENV: "production" }) as never) as { __options: AuthOptions }).__options
     const beforeHook = opts.databaseHooks!.user!.create!.before!
-    const { computeDiscriminator } = await import("@alook/shared")
+    const { computeDiscriminator } = await import("@ameyateams/shared")
     const a = await beforeHook({ id: "u_fixed_id", name: "x", email: "x@example.com" })
     const b = await beforeHook({ id: "u_fixed_id", name: "y", email: "y@example.com" })
     expect(a.data.discriminator).toBe(b.data.discriminator)
@@ -1002,7 +1002,7 @@ describe("createAuth databaseHooks — user.create.before", () => {
     const createAuth = await loadCreateAuth()
     const opts = (createAuth(makeEnv({ NODE_ENV: "production" }) as never) as { __options: AuthOptions }).__options
     const beforeHook = opts.databaseHooks!.user!.create!.before!
-    const { computeDiscriminator } = await import("@alook/shared")
+    const { computeDiscriminator } = await import("@ameyateams/shared")
     const unsalted = computeDiscriminator("u_collide")
     // First probe (unsalted discriminator) reports a live collision; the
     // salted retry's probe reports the coast is clear.
@@ -1053,7 +1053,7 @@ describe("development OTP opt-in", () => {
   })
 
   it("disables only the signing-out mobile installation on session delete when the installation header is valid", async () => {
-    const { queries } = await import("@alook/shared")
+    const { queries } = await import("@ameyateams/shared")
     const { PUSH_INSTALLATION_ID_HEADER } = await import("@/lib/community/notification-device-schema")
     const disableSpy = vi.spyOn(queries.communityPushDevice, "disablePushDevice").mockResolvedValue(true)
     const createAuth = await loadCreateAuth()

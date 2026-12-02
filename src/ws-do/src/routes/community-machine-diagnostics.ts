@@ -4,7 +4,7 @@ import {
   DiagnosticCollectPayloadSchema,
   parseAttemptedCountReceipt,
   queries,
-} from "@alook/shared";
+} from "@ameyateams/shared";
 import { decodePathSegment, type RouterContext } from "../router-context";
 
 export async function handleMachineDiagnostics(

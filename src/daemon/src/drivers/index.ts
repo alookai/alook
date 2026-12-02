@@ -5,7 +5,7 @@ import {
   type BackendCapabilities,
   type BackendProbe,
   type BuiltinBackendId,
-} from "@alook/agent-driver";
+} from "@ameyateams/agent-driver";
 
 export type RuntimeId = BuiltinBackendId;
 

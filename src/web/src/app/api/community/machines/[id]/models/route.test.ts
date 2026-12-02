@@ -2,8 +2,8 @@ import { beforeEach, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 const mocks = vi.hoisted(() => ({ machine: vi.fn(), actor: { kind: "human", userId: "owner", ownerUserId: "owner" } }))
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({ primary: true }) }))
-vi.mock("@alook/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@alook/shared")>()
+vi.mock("@ameyateams/shared", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@ameyateams/shared")>()
   return { ...actual, queries: { ...actual.queries, communityBot: { ...actual.queries.communityBot, getMachineForOwner: mocks.machine } } }
 })
 vi.mock("@/lib/middleware/community-actor", () => ({ communityActorPolicy: () => ({ resolve: async (req: NextRequest) => ({ context: { env: { DB: {} }, actor: mocks.actor } }) }) }))

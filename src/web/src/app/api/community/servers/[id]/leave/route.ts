@@ -3,7 +3,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
-import { queries, isServerOwner, parseNameAndTag } from "@alook/shared"
+import { queries, isServerOwner, parseNameAndTag } from "@ameyateams/shared"
 
 import { requireServerMember } from "@/lib/community/permissions"
 

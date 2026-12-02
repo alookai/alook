@@ -6,8 +6,8 @@ import {
   queries,
   supportsMessageProperty,
   WS_EVENTS,
-} from "@alook/shared"
-import type { Database } from "@alook/shared"
+} from "@ameyateams/shared"
+import type { Database } from "@ameyateams/shared"
 import { fanOutToChannel } from "@/lib/community/fanout"
 import { requireChannelAccess } from "@/lib/community/permissions"
 

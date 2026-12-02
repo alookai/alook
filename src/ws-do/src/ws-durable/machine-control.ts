@@ -1,7 +1,7 @@
 import { waitForModelDiscovery } from "./model-discovery-wait"
 import { getCachedImQrStatus, waitForImQrStart } from "./machine-im"
 import { readBoundedJsonRequest } from "../community-browser-event-ingress"
-import { ImCommandSchema, MachineRefreshCommandSchema, createDb, PII_REQUEST_MAX_BYTES, PiiCommandSchema, DiagnosticCollectCommandSchema, RuntimeModelDiscoveryCommandSchema, RUNTIME_MODEL_CATALOG_FINGERPRINT_HEADER, queries } from "@alook/shared"
+import { ImCommandSchema, MachineRefreshCommandSchema, createDb, PII_REQUEST_MAX_BYTES, PiiCommandSchema, DiagnosticCollectCommandSchema, RuntimeModelDiscoveryCommandSchema, RUNTIME_MODEL_CATALOG_FINGERPRINT_HEADER, queries } from "@ameyateams/shared"
 import {
   HANDLE_KEY,
   IDENTITY_KEY,

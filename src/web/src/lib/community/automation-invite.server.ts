@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server"
-import { queries, parseNameAndTag, formatHandle, MAX_ACTIVE_INVITES_PER_SERVER, WS_EVENTS } from "@alook/shared"
+import { queries, parseNameAndTag, formatHandle, MAX_ACTIVE_INVITES_PER_SERVER, WS_EVENTS } from "@ameyateams/shared"
 import { z } from "zod"
 import { getPrimaryDb } from "@/lib/db"
 import { parseBody, writeError, writeJSON } from "@/lib/middleware/helpers"

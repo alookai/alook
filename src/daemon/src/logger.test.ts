@@ -29,11 +29,11 @@ describe("createLogger", () => {
     expect(JSON.stringify(records[0]).split("\n")).toHaveLength(1);
   });
 
-  it("emits `<iso> @alook/daemon <LEVEL> <message>` by default", () => {
+  it("emits `<iso> @ameyateams/daemon <LEVEL> <message>` by default", () => {
     const c = capture();
     const log = createLogger({ now: FIXED, ...c.sink });
     log.info("control plane OPEN");
-    expect(c.out).toEqual(["2026-06-25T12:00:00.000Z @alook/daemon INFO  control plane OPEN"]);
+    expect(c.out).toEqual(["2026-06-25T12:00:00.000Z @ameyateams/daemon INFO  control plane OPEN"]);
   });
 
   it("routes warn/error to stderr, info/debug to stdout", () => {
@@ -60,14 +60,14 @@ describe("createLogger", () => {
     const c = capture();
     const log = createLogger({ now: FIXED, ...c.sink }).child("daemon");
     log.info("up");
-    expect(c.out[0]).toBe("2026-06-25T12:00:00.000Z @alook/daemon:daemon INFO  up");
+    expect(c.out[0]).toBe("2026-06-25T12:00:00.000Z @ameyateams/daemon:daemon INFO  up");
   });
 
   it("honors a custom header", () => {
     const c = capture();
-    const log = createLogger({ header: "@alook/daemon:daemon", now: FIXED, ...c.sink });
+    const log = createLogger({ header: "@ameyateams/daemon:daemon", now: FIXED, ...c.sink });
     log.warn("careful");
-    expect(c.err[0]).toBe("2026-06-25T12:00:00.000Z @alook/daemon:daemon WARN  careful");
+    expect(c.err[0]).toBe("2026-06-25T12:00:00.000Z @ameyateams/daemon:daemon WARN  careful");
   });
 
   it("formats object args as key=value pairs", () => {
@@ -103,7 +103,7 @@ describe("createLogger", () => {
     const c = capture();
     const log = createLogger({ now: FIXED, ...c.sink });
     log.info("plain message");
-    expect(c.out[0]).toBe("2026-06-25T12:00:00.000Z @alook/daemon INFO  plain message");
+    expect(c.out[0]).toBe("2026-06-25T12:00:00.000Z @ameyateams/daemon INFO  plain message");
   });
 });
 
@@ -131,7 +131,7 @@ describe("createLogger — ALOOK_LOG_LEVEL env fallback", () => {
     const c = capture();
     const log = createLogger({ now: FIXED, level: "debug", ...c.sink });
     log.debug("shown");
-    expect(c.out).toEqual(["2026-06-25T12:00:00.000Z @alook/daemon DEBUG shown"]);
+    expect(c.out).toEqual(["2026-06-25T12:00:00.000Z @ameyateams/daemon DEBUG shown"]);
   });
 
   it("an invalid ALOOK_LOG_LEVEL value falls back to the info default", () => {
@@ -140,6 +140,6 @@ describe("createLogger — ALOOK_LOG_LEVEL env fallback", () => {
     const log = createLogger({ now: FIXED, ...c.sink });
     log.debug("hidden");
     log.info("shown");
-    expect(c.out).toEqual(["2026-06-25T12:00:00.000Z @alook/daemon INFO  shown"]);
+    expect(c.out).toEqual(["2026-06-25T12:00:00.000Z @ameyateams/daemon INFO  shown"]);
   });
 });

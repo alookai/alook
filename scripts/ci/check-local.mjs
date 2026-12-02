@@ -43,10 +43,10 @@ export function localCheckCommands(plan) {
   turbo(plan.suites.static_tasks.filter((task) => task.split("#")[1].startsWith("lint")))
   turbo(plan.suites.unit_build_tasks)
   if (plan.suites.unit_tasks.length) commands.push(["node", "scripts/ci/run-unit-tests.mjs", "--plan", ".ci/local-execution-plan.json"])
-  if (plan.suites.static.some((name) => ["@alook/web", "@alook/shared", "@alook/ws-do"].includes(name))) {
+  if (plan.suites.static.some((name) => ["@ameyateams/web", "@ameyateams/shared", "@ameyateams/ws-do"].includes(name))) {
     commands.push(["pnpm", "typegrep:ws"])
   }
-  if (plan.suites.static.some((name) => ["@alook/agent-driver", "@alook/daemon"].includes(name))) {
+  if (plan.suites.static.some((name) => ["@ameyateams/agent-driver", "@ameyateams/daemon"].includes(name))) {
     commands.push(["pnpm", "typegrep:agent-driver"])
   }
   turbo(plan.suites.knip_tasks)

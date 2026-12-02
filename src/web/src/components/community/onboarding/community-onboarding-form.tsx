@@ -36,7 +36,7 @@ import { tid } from "@/lib/community/testids"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { OnboardingSelectDialog } from "./onboarding-select-dialog"
 import { OnboardingStatusDialog } from "./onboarding-status-dialog"
-import { requiresExplicitModel } from "@alook/shared"
+import { requiresExplicitModel } from "@ameyateams/shared"
 import { useMachines } from "@/hooks/community/use-machines"
 import { OnboardingModelDialog } from "./onboarding-model-dialog"
 

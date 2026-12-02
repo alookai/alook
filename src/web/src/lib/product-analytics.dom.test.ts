@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent } from "@/test/react-dom-harness"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@ameyateams/shared"
 import { createStore } from "@tanstack/store"
 import { drainCommunityFunnelEvents, _resetCommunityFunnelAnalyticsForTesting } from "./community/funnel-analytics"
 import { QueryClient } from "@tanstack/react-query"
 import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
 import { advanceCommunityOnboarding, finishCommunityOnboardingAgentSetup, completeCommunityOnboarding, readCommunityOnboardingState, startCommunityOnboarding, updateCommunityOnboardingInitialization, skipCommunityOnboarding } from "./community-onboarding"
 const mocks = vi.hoisted(() => ({ native: false, consent: null as string | null }))
-vi.mock("@alook/shared", async original => ({ ...await original<typeof import("@alook/shared")>(), isTauri: () => mocks.native }))
+vi.mock("@ameyateams/shared", async original => ({ ...await original<typeof import("@ameyateams/shared")>(), isTauri: () => mocks.native }))
 vi.mock("@/lib/analytics-consent", async original => ({ ...await original<typeof import("@/lib/analytics-consent")>(), readAnalyticsConsent: () => mocks.consent }))
 import { GOOGLE_ADS_SIGNUP_DESTINATION, ONBOARDING_ANALYTICS_STAGES } from "./product-analytics-contract"
 import { beginOnboardingAnalytics, captureOnboardingFirstMessage, captureProductAnalytics, type ProductAnalyticsInput } from "./product-analytics"

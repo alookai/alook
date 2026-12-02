@@ -1,5 +1,5 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { BUSINESS_SCHEMA_VERSION, CommunityInvitesReadSchema } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, CommunityInvitesReadSchema } from "@ameyateams/shared"
 import { readCommunityResourceBundle } from "@/lib/community/attention-resources.server"
 import { writeCommunityContractJSON } from "@/lib/community/read-contract"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
@@ -12,8 +12,8 @@ import {
   MAX_INVITE_EXPIRY_DAYS,
   MAX_ACTIVE_INVITES_PER_SERVER,
   WS_EVENTS,
-} from "@alook/shared"
-import type { CommunityInviteCreate } from "@alook/shared"
+} from "@ameyateams/shared"
+import type { CommunityInviteCreate } from "@ameyateams/shared"
 import { fanOutToServerMembers } from "@/lib/community/fanout"
 import { requireServerMember } from "@/lib/community/permissions"
 

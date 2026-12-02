@@ -1,5 +1,5 @@
 import { wsDoFetch } from "@/lib/broadcast"
-import { RATE_LIMITS, type RateLimitName, type RateLimitPolicy, type RateLimitResult } from "@alook/shared"
+import { RATE_LIMITS, type RateLimitName, type RateLimitPolicy, type RateLimitResult } from "@ameyateams/shared"
 
 export type { RateLimitName, RateLimitPolicy, RateLimitResult }
 

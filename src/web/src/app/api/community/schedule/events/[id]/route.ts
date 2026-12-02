@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server"
-import { queries, ScheduleUpdateRequestSchema, withD1Retry } from "@alook/shared"
+import { queries, ScheduleUpdateRequestSchema, withD1Retry } from "@ameyateams/shared"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"

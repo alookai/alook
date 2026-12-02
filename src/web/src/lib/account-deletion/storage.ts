@@ -1,4 +1,4 @@
-import type { queries } from "@alook/shared"
+import type { queries } from "@ameyateams/shared"
 import { deleteCommunityMediaObjects } from "@/lib/community/community-media-cleanup"
 
 type Snapshot = queries.accountDeletion.AccountDeletionSnapshot

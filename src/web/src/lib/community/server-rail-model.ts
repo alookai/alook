@@ -1,4 +1,4 @@
-import { MAX_SERVER_RAIL_FOLDERS, serverRailTopOrder, type ServerRailCommand, type ServerRailEntry } from "@alook/shared"
+import { MAX_SERVER_RAIL_FOLDERS, serverRailTopOrder, type ServerRailCommand, type ServerRailEntry } from "@ameyateams/shared"
 import type { CommunityFolder } from "@/lib/community/models/navigation"
 
 export type RailEntity = ServerRailEntry

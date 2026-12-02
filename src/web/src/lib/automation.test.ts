@@ -11,7 +11,7 @@ vi.mock("@/lib/middleware/auth", () => ({ humanAuthPolicy: {
   resolve: fallback.mockImplementation(async () => ({ context: { env: { DB: {} }, userId: "human" } })),
   respond: (_req: NextRequest, response: Response) => response,
 } }))
-vi.mock("@alook/shared", async (importOriginal) => ({ ...await importOriginal<typeof import("@alook/shared")>(), queries: { automation: { authenticateAccessCode: authenticate, expireAccessCode: expire } } }))
+vi.mock("@ameyateams/shared", async (importOriginal) => ({ ...await importOriginal<typeof import("@ameyateams/shared")>(), queries: { automation: { authenticateAccessCode: authenticate, expireAccessCode: expire } } }))
 
 import { hashAutomationSecret, newAutomationSecret, automationPolicy, automationManagementPolicy, automationSetupPolicy } from "./automation"
 import { POST as expireCode } from "@/app/api/community/automation/expire/route"

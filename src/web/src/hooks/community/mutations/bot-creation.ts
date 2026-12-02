@@ -2,7 +2,7 @@
 import { completeCommunityPublication } from "@/lib/community-db/sync"
 
 import { useQueryClient } from "@tanstack/react-query"
-import { BotCreationPayloadSchema, type BotCreationPayload } from "@alook/shared"
+import { BotCreationPayloadSchema, type BotCreationPayload } from "@ameyateams/shared"
 import { useCommunityCommandMutation } from "../use-community-command-mutation"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { publishCommunityMessageFields } from "@/lib/community-db/sync"

@@ -5,8 +5,8 @@ const mockGetChannelType = vi.fn()
 const mockRequireSurfaceAccess = vi.fn()
 const mockRequireCommunicationAccess = vi.fn()
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return {
     ...actual,
     queries: {

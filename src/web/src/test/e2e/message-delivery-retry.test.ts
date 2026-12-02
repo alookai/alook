@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { messageResourceFixture, profileResourceFixture } from "../community-resource-fixtures"
-import { BUSINESS_SCHEMA_VERSION, type MessageDeliveryBatch } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, type MessageDeliveryBatch } from "@ameyateams/shared"
 
 const fake = vi.hoisted(() => ({ url: "" }))
 

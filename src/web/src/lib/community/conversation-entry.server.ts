@@ -1,5 +1,5 @@
-import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
-import { COMMUNITY_CONVERSATION_ANCHOR_MISSING, communityChannelResourceFromStorage, CommunityConversationEntryReadSchema, CommunityThreadsReadSchema, queries, withD1Retry, type CommunityConversationEntryRead, type Database } from "@alook/shared"
+import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@ameyateams/shared"
+import { COMMUNITY_CONVERSATION_ANCHOR_MISSING, communityChannelResourceFromStorage, CommunityConversationEntryReadSchema, CommunityThreadsReadSchema, queries, withD1Retry, type CommunityConversationEntryRead, type Database } from "@ameyateams/shared"
 import { createCommunityResourceProfileReader, type CommunityResourceProfileReader } from "./resource-profiles.server"
 import { readCommunityMessageWindow } from "./message-window.server"
 import { communityMessagesReadFromPage } from "./read-contract"

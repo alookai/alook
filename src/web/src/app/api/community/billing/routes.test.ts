@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@ameyateams/shared"
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 import { createAnalyticsConsentProof } from "@/lib/analytics-consent-server"
@@ -17,8 +17,8 @@ vi.mock("@/lib/auth", () => ({
   createAuth: vi.fn(() => ({ api: { getSession: mocks.session, signOut: vi.fn() } })),
   getAuth: vi.fn(() => ({ api: { getSession: mocks.session, signOut: vi.fn() } })),
 }))
-vi.mock("@alook/shared", async (original) => ({
-  ...await original<typeof import("@alook/shared")>(),
+vi.mock("@ameyateams/shared", async (original) => ({
+  ...await original<typeof import("@ameyateams/shared")>(),
   queries: { user: { getUserInternal: mocks.owner }, billing: { recordAnalyticsConsent: mocks.recordConsent } },
 }))
 vi.mock("@/lib/billing/service", () => ({

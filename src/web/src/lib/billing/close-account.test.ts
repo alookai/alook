@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 const mocks = vi.hoisted(() => ({ billing: vi.fn(), current: vi.fn(), expire: vi.fn(), cancel: vi.fn(), retrieve: vi.fn(), list: vi.fn() }))
-vi.mock("@alook/shared", () => ({ queries: { billing: { getBilling: mocks.billing } } }))
+vi.mock("@ameyateams/shared", () => ({ queries: { billing: { getBilling: mocks.billing } } }))
 vi.mock("./reconcile", () => ({ currentSubscription: mocks.current, reconcileBilling: vi.fn() }))
 vi.mock("./client", async importOriginal => ({ ...await importOriginal<typeof import("./client")>(), billingClient: () => ({
   checkout: { sessions: { retrieve: mocks.retrieve, list: mocks.list, expire: mocks.expire } },

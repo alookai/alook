@@ -1,4 +1,4 @@
-import { tauriInvoke } from "@alook/shared"
+import { tauriInvoke } from "@ameyateams/shared"
 
 export const MOBILE_SHARE_IMAGE_MAX_BYTES = 10 * 1024 * 1024
 

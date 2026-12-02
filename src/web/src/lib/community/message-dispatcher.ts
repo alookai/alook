@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 import { getCloudflareContext } from "@opennextjs/cloudflare"
 import {
   deriveCommunityDeliveryOperationId,
@@ -13,7 +13,7 @@ import {
   type MessageDeliveryBatch,
   type CommunityContract,
   type AlookQueueTask,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { mapMessageForWs, loadApiMessageContext, readCommunityMessageProfiles } from "./message-payload"
 import { sendMessageDeliveryBatch } from "./message-delivery-transport"
 import { enqueueQueueTasks } from "./queue-producer"

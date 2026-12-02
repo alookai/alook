@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers"
-import { AUTOMATION_PERMISSION_LIMITS } from "@alook/shared"
+import { AUTOMATION_PERMISSION_LIMITS } from "@ameyateams/shared"
 
 // One DO per policy/key keeps admission atomic. Automation uses rolling windows;
 // general policies use caller-supplied fixed windows.

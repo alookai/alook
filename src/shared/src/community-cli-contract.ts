@@ -61,7 +61,7 @@ import type {
  *   - the **agent CLI** (the client) calls these methods;
  *   - a **server** (real Alook, or the local mock for tests) answers them.
  *
- * Lifted from `src/daemon/src/server/contract.ts` into `@alook/shared` so the
+ * Lifted from `src/daemon/src/server/contract.ts` into `@ameyateams/shared` so the
  * real server routes (`src/web`) and the wake producer/consumer
  * (`src/web`, `src/queue-worker`) can share the exact same types the daemon's
  * CLI and mock server already implement against. `src/daemon`'s
@@ -1590,9 +1590,9 @@ export function formatSeq(seq: Seq): string {
 // asymmetry — the uplink was validated, the downlink was not.
 //
 // Colocated with the `HostCommand` TYPE (above) rather than in `schemas.ts`
-// on purpose: the daemon reaches this file via the `@alook/shared/community-cli-contract`
+// on purpose: the daemon reaches this file via the `@ameyateams/shared/community-cli-contract`
 // subpath (see `src/daemon/src/server/contract.ts`) and deliberately never
-// imports the main `@alook/shared` barrel, which would drag the server/DB code
+// imports the main `@ameyateams/shared` barrel, which would drag the server/DB code
 // (drizzle, queries) into the daemon bundle. The lockstep guard below also only
 // compiles here, where the `HostCommand` type is in scope.
 //

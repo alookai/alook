@@ -1,4 +1,4 @@
-import { queries, type Database } from "@alook/shared"
+import { queries, type Database } from "@ameyateams/shared"
 import { getAuthOtpRateLimitPolicy, sendOtpEmail } from "@/lib/auth"
 import { checkRateLimit } from "@/lib/rate-limit"
 

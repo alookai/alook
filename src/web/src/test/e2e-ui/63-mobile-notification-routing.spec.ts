@@ -1,6 +1,6 @@
 import { communityFixtureFetch } from "./_fixtures/business-contract"
 import { devices } from "@playwright/test"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, DEFAULT_MESSAGE_PAGE_SIZE, type CommunityConversationEntryRead } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, DEFAULT_MESSAGE_PAGE_SIZE, type CommunityConversationEntryRead } from "@ameyateams/shared"
 import { expect, test } from "./_fixtures/case-fixture"
 import { composerEditable } from "./_fixtures/actions"
 import { expectPublicCommunityDocument } from "./_fixtures/community-ssr-frame"

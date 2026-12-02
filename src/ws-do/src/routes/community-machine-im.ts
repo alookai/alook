@@ -1,4 +1,4 @@
-import { createDb, ImCommandSchema, queries } from "@alook/shared"
+import { createDb, ImCommandSchema, queries } from "@ameyateams/shared"
 import { readBoundedJsonRequest } from "../community-browser-event-ingress"
 import { decodePathSegment, type RouterContext } from "../router-context"
 

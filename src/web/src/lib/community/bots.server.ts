@@ -1,4 +1,4 @@
-import { tokenUsageCapability, parseCommunityBotsProfileRead, queries, DAILY_TOKEN_USAGE_WINDOW_DAYS, calendarDayKeyDaysAgo, dayKeyInTimeZone, utcDayKey, utcDayKeyDaysAgo, type Database } from "@alook/shared"
+import { tokenUsageCapability, parseCommunityBotsProfileRead, queries, DAILY_TOKEN_USAGE_WINDOW_DAYS, calendarDayKeyDaysAgo, dayKeyInTimeZone, utcDayKey, utcDayKeyDaysAgo, type Database } from "@ameyateams/shared"
 import { canonicalUserImage } from "./storage"
 
 export function tokenUsageDayWindow(now: Date, timeZone: string | null | undefined): string[] {

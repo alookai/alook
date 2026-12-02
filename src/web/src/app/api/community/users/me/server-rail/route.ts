@@ -6,7 +6,7 @@ import {
   projectServerRailCommit,
   queries,
   serverRailCommitRequestSchema,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { broadcastToUserSafe } from "@/lib/community/fanout"
 import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"

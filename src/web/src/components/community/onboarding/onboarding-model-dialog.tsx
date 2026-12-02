@@ -1,6 +1,6 @@
 "use client"
 
-import type { CommunityMachineRuntime } from "@alook/shared"
+import type { CommunityMachineRuntime } from "@ameyateams/shared"
 import { Button } from "@/components/ui/button"
 import { ProviderLogo } from "@/components/provider-logo"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, OnboardingProgress } from "./onboarding-surface"

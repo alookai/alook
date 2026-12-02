@@ -1,5 +1,5 @@
 import { communityKeys } from "@/lib/query-keys"
-import type { CommunityWsEvent } from "@alook/shared"
+import type { CommunityWsEvent } from "@ameyateams/shared"
 import type { QueryClient } from "@tanstack/react-query"
 
 export type ScheduleChangedWsEvent = Extract<

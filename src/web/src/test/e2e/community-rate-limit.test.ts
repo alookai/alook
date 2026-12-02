@@ -11,7 +11,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest"
 import { randomUUID } from "crypto"
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION, DEV_WS_DO_URL, RATE_LIMITS, type RateLimitResult } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION, DEV_WS_DO_URL, RATE_LIMITS, type RateLimitResult } from "@ameyateams/shared"
 import {
   seedTestData,
   cleanupTestData,
@@ -19,7 +19,7 @@ import {
   signIn,
   sqlRun,
   type TestSeed,
-} from "@alook/test-utils"
+} from "@ameyateams/test-utils"
 
 let seed: TestSeed
 let cookie: string

@@ -9,7 +9,7 @@ import {
   isCommunityEventCandidate,
   visibilityIsDmParticipant,
   type Database,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import type { ConnectionState, UserConnectionState, WsDurableContext } from "./internal"
 import { createInternalBrowserBroadcastRequest } from "../internal-user-broadcast"
 import { logCommunityBrowserEventRejected } from "../community-browser-event-ingress"

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterAll } from "vitest"
-import { sql, sqlRun, sqlQuery } from "@alook/test-utils"
+import { sql, sqlRun, sqlQuery } from "@ameyateams/test-utils"
 
 /**
  * Real-DB verification that deleting an owner cannot orphan a bot row.

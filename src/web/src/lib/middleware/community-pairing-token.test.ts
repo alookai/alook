@@ -20,7 +20,7 @@ const pairingQuerySpies = {
   findCredentialByHash: vi.fn(),
 }
 const sessionTransitionSpy = vi.fn()
-vi.mock("@alook/shared", () => ({
+vi.mock("@ameyateams/shared", () => ({
   queries: {
     communityMachine: pairingQuerySpies,
     communityMachineSession: { transitionMachineSessionEpoch: sessionTransitionSpy },

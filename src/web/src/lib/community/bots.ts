@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/react-query"
-import { parseCommunityBotsProfileRead, CommunityBotProfileSummarySchema, type CommunityBotsProfileRead } from "@alook/shared"
-import type { DailyUsageMetric, ReasoningEffort, StoredModelObservation } from "@alook/shared"
+import { parseCommunityBotsProfileRead, CommunityBotProfileSummarySchema, type CommunityBotsProfileRead } from "@ameyateams/shared"
+import type { DailyUsageMetric, ReasoningEffort, StoredModelObservation } from "@ameyateams/shared"
 import type { CommunityProfilePatch } from "./models/people"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityKeys } from "@/lib/query-keys"

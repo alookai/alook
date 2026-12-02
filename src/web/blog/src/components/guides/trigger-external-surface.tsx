@@ -1,7 +1,7 @@
 "use client";
 
 import { motion, useReducedMotion } from "motion/react";
-import { BOT_WEBHOOK_PROVIDER_META, type BotWebhookProvider } from "@alook/shared";
+import { BOT_WEBHOOK_PROVIDER_META, type BotWebhookProvider } from "@ameyateams/shared";
 import { AgentAvatar } from "@/components/avatar";
 import { WebhookProviderIcon } from "@/components/community/bots/webhook-provider-icon";
 import {

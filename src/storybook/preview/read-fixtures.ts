@@ -3,7 +3,7 @@ import {
   CommunityResourceProfileSchema, CommunityChannelResourceSchema, CommunityMessageResourceSchema,
   CommunityResourceBundleSchema, CommunityConversationEntryReadSchema, CommunityMessagesReadSchema,
   CommunityThreadsReadSchema, CommunityInvitesReadSchema, CommunityDmsReadSchema, CommunityForumSidebarEnvelopeSchema,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { DEMO_MESSAGES, DEMO_PROFILES } from "@/components/home/landing-interactive-shell-data"
 import type { PinsResponse } from "@/hooks/community/use-channel-panels"
 import type { ChannelRefDirectory } from "@/lib/community/channel-ref"

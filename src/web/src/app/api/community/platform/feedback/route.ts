@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { withAuth } from "@/lib/middleware/auth-policy";
-import { BotFeedbackSchema, BOT_FEEDBACK_BODY_MAX_BYTES, BOT_FEEDBACK_MAX_BYTES, queries, readBoundedJsonRequest } from "@alook/shared";
+import { BotFeedbackSchema, BOT_FEEDBACK_BODY_MAX_BYTES, BOT_FEEDBACK_MAX_BYTES, queries, readBoundedJsonRequest } from "@ameyateams/shared";
 import { getPrimaryDb } from "@/lib/db";
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor";
 import { writeJSON } from "@/lib/middleware/helpers";

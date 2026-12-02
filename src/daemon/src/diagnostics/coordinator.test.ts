@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { DiagnosticCollectCommand, DiagnosticReportFailureCode } from "@alook/shared";
+import type { DiagnosticCollectCommand, DiagnosticReportFailureCode } from "@ameyateams/shared";
 
 type TransportResult =
   | { kind: "terminal"; status: "uploaded" | "failed" }

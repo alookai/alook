@@ -1,5 +1,5 @@
 import { z } from "zod"
-import type { CommunityChannelResource, CommunityMessageResource, CommunityMessageAttachment, CommunityMessagesRead, DecisionCardEmbed } from "@alook/shared"
+import type { CommunityChannelResource, CommunityMessageResource, CommunityMessageAttachment, CommunityMessagesRead, DecisionCardEmbed } from "@ameyateams/shared"
 import type { InfiniteData } from "@tanstack/react-query"
 import type { AlookPageEmbed } from "@/lib/community/open-artifact"
 

@@ -8,7 +8,7 @@ import { createCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/commu
 import { CommunityDbProvider, useServerTreeProjection, useChannelRefDirectoryProjection } from "@/lib/community-db/projections"
 import { captureCommunityLiveSnapshotToken, publishCommunityLiveSnapshot } from "@/lib/community-db/sync"
 import { communityKeys } from "@/lib/query-keys"
-import { UNCATEGORIZED_CATEGORY_ID } from "@alook/shared"
+import { UNCATEGORIZED_CATEGORY_ID } from "@ameyateams/shared"
 import * as commands from "./channels"
 import { useChannelTree } from "@/components/community/channels/use-channel-tree"
 import type { ServerDetail } from "../use-servers"

@@ -1,4 +1,4 @@
-import type { DevPortProfile } from "@alook/shared";
+import type { DevPortProfile } from "@ameyateams/shared";
 import { SELF_HOSTED_DIR } from "./constants.js";
 import { assertInstallationComplete, getMissingInstallFiles, installBundled, isInstalled } from "./install.js";
 import { ensureSecrets } from "./secrets.js";

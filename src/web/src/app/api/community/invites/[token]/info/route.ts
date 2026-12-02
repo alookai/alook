@@ -2,7 +2,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { optionalAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
-import { queries } from "@alook/shared"
+import { queries } from "@ameyateams/shared"
 import { canonicalUserImage, serverIconUrl } from "@/lib/community/storage"
 import { avatarInitial } from "@/lib/community/avatar"
 

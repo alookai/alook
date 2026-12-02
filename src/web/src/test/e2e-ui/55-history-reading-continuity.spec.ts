@@ -1,6 +1,6 @@
 import { CONVERSATION_TAIL_SPACE_PX } from "@/lib/community/conversation-layout"
 import type { Locator, Page, Request, Response, TestInfo } from "@playwright/test"
-import { CommunityConversationEntryReadSchema, CommunityMessagesReadSchema, communityReadSchemas } from "@alook/shared"
+import { CommunityConversationEntryReadSchema, CommunityMessagesReadSchema, communityReadSchemas } from "@ameyateams/shared"
 import { test, expect, type CaseActors } from "./_fixtures/case-fixture"
 import { composerEditable, gotoAfterUserWsAuth } from "./_fixtures/actions"
 import { communityFixtureFetch, confirmCommunityFixtureApiResponse, currentCommunityFixtureError, CURRENT_COMMUNITY_FIXTURE_HEADERS } from "./_fixtures/business-contract"

@@ -1,7 +1,7 @@
 "use client"
 
 import type { ReactNode } from "react"
-import { BOT_WEBHOOK_PROVIDER_META, type BotWebhookProvider } from "@alook/shared"
+import { BOT_WEBHOOK_PROVIDER_META, type BotWebhookProvider } from "@ameyateams/shared"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { tid } from "@/lib/community/testids"
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog"

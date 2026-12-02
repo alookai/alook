@@ -12,7 +12,7 @@ import { conversationEntryOptions } from "@/lib/community/conversation-entry"
 import { useChannelMetadata } from "./use-channel-metadata"
 
 import { CommunityApiError } from "@/lib/errors"
-import { CommunityReadErrorSchema, BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { CommunityReadErrorSchema, BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 
 const apiFetch = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args) }))

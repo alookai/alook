@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest"
 import { randomUUID } from "crypto"
-import { COMMUNITY_CONTRACT_VERSION, DEV_WS_DO_URL } from "@alook/shared"
-import { signUp, signIn, sessionRequest, sqlRun } from "@alook/test-utils"
+import { COMMUNITY_CONTRACT_VERSION, DEV_WS_DO_URL } from "@ameyateams/shared"
+import { signUp, signIn, sessionRequest, sqlRun } from "@ameyateams/test-utils"
 
 const WS_DO_WS = DEV_WS_DO_URL.replace(/^http/, "ws")
 

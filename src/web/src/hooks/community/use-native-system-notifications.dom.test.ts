@@ -39,8 +39,8 @@ const hookMocks = vi.hoisted(() => ({
   mobileDismissConversation: vi.fn(async () => undefined),
   mobileRevalidate: vi.fn(),
 }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return {
     ...actual,
     isDesktop: () => hookMocks.desktop,

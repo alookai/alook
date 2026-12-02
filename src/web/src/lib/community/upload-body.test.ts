@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { MAX_ATTACHMENT_SIZE_BYTES } from "@alook/shared"
+import { MAX_ATTACHMENT_SIZE_BYTES } from "@ameyateams/shared"
 import { readUploadFormData, UploadTooLargeError } from "./upload-body"
 
 describe("bounded multipart upload", () => {

@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 import {
   DiagnosticReportCreateRequestSchema,
   queries,
-} from "@alook/shared";
+} from "@ameyateams/shared";
 import { getDb } from "@/lib/db";
 import { pushDiagnosticReportToMachine } from "@/lib/community/diagnostic-report-push";
 import {

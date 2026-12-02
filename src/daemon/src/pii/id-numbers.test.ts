@@ -1,5 +1,5 @@
 import { afterAll, expect, it } from "vitest";
-import { PiiSnapshotSchema, PII_SOURCE_MAX_BYTES, PII_TEXT_MAX_BYTES } from "@alook/shared";
+import { PiiSnapshotSchema, PII_SOURCE_MAX_BYTES, PII_TEXT_MAX_BYTES } from "@ameyateams/shared";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

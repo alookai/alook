@@ -3,7 +3,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite"
 import { createRequire } from "node:module"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-import { WS_EVENTS } from "@alook/shared"
+import { WS_EVENTS } from "@ameyateams/shared"
 import { user } from "../../../../../../../../shared/src/db/schema"
 import { prepareNativeD1BatchStatement } from "../../../../../../../../shared/test/helpers/native-batch-prepare"
 import {
@@ -15,12 +15,12 @@ import {
   communityServerMember,
 } from "../../../../../../../../shared/src/db/community-schema"
 
-const { getTableConfig } = createRequire(import.meta.resolve("@alook/shared"))("drizzle-orm/sqlite-core") as {
+const { getTableConfig } = createRequire(import.meta.resolve("@ameyateams/shared"))("drizzle-orm/sqlite-core") as {
   getTableConfig: (table: object) => { name: string; columns: Array<{ name: string; getSQLType: () => string; default?: unknown }> }
 }
 
-const { is } = createRequire(import.meta.resolve("@alook/shared"))("drizzle-orm") as { is: (value: unknown, type: unknown) => boolean }
-const { SQLiteTable } = createRequire(import.meta.resolve("@alook/shared"))("drizzle-orm/sqlite-core") as { SQLiteTable: unknown }
+const { is } = createRequire(import.meta.resolve("@ameyateams/shared"))("drizzle-orm") as { is: (value: unknown, type: unknown) => boolean }
+const { SQLiteTable } = createRequire(import.meta.resolve("@ameyateams/shared"))("drizzle-orm/sqlite-core") as { SQLiteTable: unknown }
 
 const { state, fanOut } = vi.hoisted(() => ({
   state: { binding: null as unknown as D1Database, userId: "admin" },

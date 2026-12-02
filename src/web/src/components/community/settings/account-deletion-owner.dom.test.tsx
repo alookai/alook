@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@ameyateams/shared"
 import { useLayoutEffect } from "react"
 import "fake-indexeddb/auto"
 import React from "react"

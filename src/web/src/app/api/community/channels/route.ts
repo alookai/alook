@@ -1,5 +1,5 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { communityChannelResourceFromStorage } from "@alook/shared"
+import { communityChannelResourceFromStorage } from "@ameyateams/shared"
 import { NextRequest } from "next/server"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"

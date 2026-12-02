@@ -9,8 +9,8 @@ const mockFetch = vi.fn<(...args: unknown[]) => Promise<Response>>()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return {
     ...actual,
     queries: {
@@ -51,7 +51,7 @@ beforeEach(() => {
 })
 
 import { GET } from "./route"
-import { PRESENCE_MEMBER_CAP } from "@alook/shared"
+import { PRESENCE_MEMBER_CAP } from "@ameyateams/shared"
 
 function getReq() {
   return new NextRequest("http://localhost/api/community/servers/s1/presence", { method: "GET" })

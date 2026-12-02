@@ -1,4 +1,4 @@
-import { BOT_MODEL_NAME_MAX_LENGTH, requiresExplicitModel } from "@alook/shared"
+import { BOT_MODEL_NAME_MAX_LENGTH, requiresExplicitModel } from "@ameyateams/shared"
 
 export interface BotCreateRequiredFields {
   name: string

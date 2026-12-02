@@ -1,4 +1,4 @@
-import { MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES } from "@alook/shared/constants/community"
+import { MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES } from "@ameyateams/shared/constants/community"
 import { renderCommunityThumbnail, requiresCommunityThumbnail, type CommunityImageWorkerResult } from "./community-image-thumbnail"
 
 self.addEventListener("message", (event: MessageEvent<File>) => {

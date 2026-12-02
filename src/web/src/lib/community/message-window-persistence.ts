@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { communityMessageProfileIds, type CommunityCollectionRows } from "@alook/shared"
+import { communityMessageProfileIds, type CommunityCollectionRows } from "@ameyateams/shared"
 import type { QueryKey } from "@tanstack/react-query"
 import { messageWindowIdentity, type MessageWindowData } from "./message-window-contract"
 import { messageWindowPage } from "./models/message"

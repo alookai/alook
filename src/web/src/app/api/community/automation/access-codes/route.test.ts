@@ -8,7 +8,7 @@ vi.mock("@/lib/middleware/auth", () => ({ humanAuthPolicy: {
     : { context: { env: { DB: {} }, userId: "owner" } },
   respond: (_req: NextRequest, response: Response) => response,
 } }))
-vi.mock("@alook/shared", async (importOriginal) => ({ ...await importOriginal<typeof import("@alook/shared")>(), queries: { automation: { listAccessCodes: mocks.list, createAccessCode: mocks.create, updateAccessCode: mocks.update, deleteAccessCode: mocks.remove } } }))
+vi.mock("@ameyateams/shared", async (importOriginal) => ({ ...await importOriginal<typeof import("@ameyateams/shared")>(), queries: { automation: { listAccessCodes: mocks.list, createAccessCode: mocks.create, updateAccessCode: mocks.update, deleteAccessCode: mocks.remove } } }))
 import { GET, POST } from "./route"
 import { PATCH, DELETE } from "./[codeId]/route"
 import { hashAutomationSecret } from "@/lib/automation"

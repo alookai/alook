@@ -405,8 +405,8 @@ describe("daemonCommand", () => {
 });
 
 describe("cliPackageName", () => {
-  it("app → @alook/app", () => {
-    expect(cliPackageName("app")).toBe("@alook/app");
+  it("app → @ameyateams/app", () => {
+    expect(cliPackageName("app")).toBe("@ameyateams/app");
   });
 
   it("production → @alook/cli", () => {
@@ -427,7 +427,7 @@ describe("cliPackageName", () => {
 });
 
 describe("updateCommand", () => {
-  it("app → stop, update, start with @alook/app", () => {
+  it("app → stop, update, start with @ameyateams/app", () => {
     expect(updateCommand("app")).toBe(
       "npx @alook/app stop && npx @alook/app@latest update && npx @alook/app start",
     );

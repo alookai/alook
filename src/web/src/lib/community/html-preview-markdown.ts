@@ -1,6 +1,6 @@
 import type { Plugin } from "unified"
 import type { Root } from "mdast"
-import { replaceHtmlPreviewMarkers, selectHtmlPreviews as select } from "@alook/shared/html-preview"
+import { replaceHtmlPreviewMarkers, selectHtmlPreviews as select } from "@ameyateams/shared/html-preview"
 import type { Attachment, FileAttachment } from "./models/message"
 
 type Options = { text: string; attachments?: readonly Attachment[] }

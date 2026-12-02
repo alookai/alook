@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useCallback, useMemo } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { BillingSummarySchema, BillingRedirectResponseSchema } from "@alook/shared"
+import { BillingSummarySchema, BillingRedirectResponseSchema } from "@ameyateams/shared"
 import { useCommunityMutationOrigin, useCommunityOnlineAccount } from "./community-origin"
 import { useCreateStore, useSelector } from "@tanstack/react-store"
 import { applicationKey, captureApplicationOwner, assertApplicationOwner, invalidateApplicationAuthentication, type ApplicationOwner } from "@/lib/application-owner"

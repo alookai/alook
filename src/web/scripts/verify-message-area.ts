@@ -292,7 +292,7 @@ function main() {
   for (const browser of options.browsers) {
     const check = browserExecutableExists(browser)
     if (!check.exists) {
-      const hint = `Playwright ${browser} binary missing at ${check.path}. Install with: pnpm --filter @alook/web exec playwright install ${browser}`
+      const hint = `Playwright ${browser} binary missing at ${check.path}. Install with: pnpm --filter @ameyateams/web exec playwright install ${browser}`
       if (browser === "webkit" && options.allowMissingWebkit) {
         skippedBrowsers.push({ browser, reason: hint })
         continue

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { WS_EVENTS } from "@alook/shared"
+import { WS_EVENTS } from "@ameyateams/shared"
 
 const mocks = vi.hoisted(() => ({
   getBotOwnedBy: vi.fn(),
@@ -8,8 +8,8 @@ const mocks = vi.hoisted(() => ({
   notify: vi.fn(),
 }))
 
-vi.mock("@alook/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@alook/shared")>()
+vi.mock("@ameyateams/shared", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@ameyateams/shared")>()
   return {
     ...actual,
     createDb: () => ({}),

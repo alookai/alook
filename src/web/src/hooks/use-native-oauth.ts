@@ -2,7 +2,7 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useCallback, useEffect, useRef } from "react"
-import type { NativeOauthProvider } from "@alook/shared"
+import type { NativeOauthProvider } from "@ameyateams/shared"
 import {
   createNativeOauthController,
   nativeOauthBrowserDeps,

@@ -22,8 +22,8 @@ const mockGetLatestUnreadMessageForAgent = vi.fn();
 const mockDispatchOneUnreadWake = vi.fn();
 const mockResyncBotPrivateInboxForBots = vi.fn();
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<any>("@alook/shared");
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<any>("@ameyateams/shared");
   return {
     ...actual,
     dispatchOneUnreadWake: (...a: unknown[]) => mockDispatchOneUnreadWake(...a),
@@ -44,7 +44,7 @@ vi.mock("@alook/shared", async () => {
 });
 
 import { POST } from "./route";
-import { makeRuntimeConfig, sendWakeToMachine, type HostCommand } from "@alook/shared";
+import { makeRuntimeConfig, sendWakeToMachine, type HostCommand } from "@ameyateams/shared";
 
 afterEach(() => {
   vi.unstubAllEnvs();

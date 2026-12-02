@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { BotAuditEventSchema, parseNameAndTag, parseRef, type CommunityCollectionRows } from "@alook/shared"
+import { BotAuditEventSchema, parseNameAndTag, parseRef, type CommunityCollectionRows } from "@ameyateams/shared"
 import type { AuditKind } from "./models/audit"
 import { compareAuditEventsNewestFirst } from "./models/audit"
 import { auxiliaryWindowRetiredKeys, auxiliaryWindowScopeKey, MAX_PERSISTED_AUXILIARY_ROWS, type AuxiliaryReadReference } from "./auxiliary-window-contract"

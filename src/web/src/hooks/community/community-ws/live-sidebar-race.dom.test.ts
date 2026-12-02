@@ -3,7 +3,7 @@ import { capturedOnMessage, capturedQueryClient, cleanupCommunityWsHarness, getC
   mountCanonicalHook, mountHook, resetCommunityWsHarness, seedCanonicalForumSidebar } from "./test-harness"
 import { act } from "@/test/react-dom-harness"
 import { afterEach, beforeEach, expect, it } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, communityBrowserEventBatchType, deriveCommunityDeliveryOperationId, encodeCommunityBrowserEventBatchForContract, prepareCommunityDeliveryEvents, type CommunityWsEvent } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, communityBrowserEventBatchType, deriveCommunityDeliveryOperationId, encodeCommunityBrowserEventBatchForContract, prepareCommunityDeliveryEvents, type CommunityWsEvent } from "@ameyateams/shared"
 import { patchCanonicalCommunityChannel } from "@/lib/community-db/sync"
 import { useForumSidebarThreads, type SidebarThreadEnvelope } from "../use-forum-sidebar-threads"
 import { communityKeys } from "@/lib/query-keys"

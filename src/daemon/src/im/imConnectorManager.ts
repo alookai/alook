@@ -1,4 +1,4 @@
-import { defaultBotImAccessPolicy } from "@alook/shared";
+import { defaultBotImAccessPolicy } from "@ameyateams/shared";
 import type {
   DaemonImDeliveryReport,
   DaemonImTriggerConfig,

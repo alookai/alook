@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 const mocks = vi.hoisted(() => ({ bot: vi.fn(), epoch: vi.fn(), notify: vi.fn() }))
-vi.mock("@alook/shared", async original => ({
-  ...await original<typeof import("@alook/shared")>(), createDb: () => ({}),
+vi.mock("@ameyateams/shared", async original => ({
+  ...await original<typeof import("@ameyateams/shared")>(), createDb: () => ({}),
   queries: { communityBot: { getBotOwnedBy: mocks.bot }, communityMachineSession: { transitionMachineSessionEpoch: mocks.epoch } },
 }))
 vi.mock("./presence-typing", () => ({ notifyUserDO: mocks.notify }))

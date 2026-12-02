@@ -1,4 +1,4 @@
-import { FORUM_ARCHIVE_TAG, communityReadSchemas, messagePreviewText, type CommunityChannelResource, type CommunityThreadsRead, type CommunityMessageResource, type CommunityMemberRelation } from "@alook/shared"
+import { FORUM_ARCHIVE_TAG, communityReadSchemas, messagePreviewText, type CommunityChannelResource, type CommunityThreadsRead, type CommunityMessageResource, type CommunityMemberRelation } from "@ameyateams/shared"
 import { replaceEqualDeep, type InfiniteData } from "@tanstack/react-query"
 import { avatarInitial } from "@/lib/community/avatar"
 import type { ForumThread, Msg, Thread } from "@/lib/community/models/message"

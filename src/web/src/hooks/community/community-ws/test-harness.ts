@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { createElement, type ReactNode } from "react"
 import { act, renderHook, type RenderHookResult } from "@/test/react-dom-harness"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
-import { CommunityChannelResourceSchema, type CommunityMessageCreate } from "@alook/shared"
+import { CommunityChannelResourceSchema, type CommunityMessageCreate } from "@ameyateams/shared"
 import { vi } from "vitest"
 import type { UseUserWsOptions, UserWsConnectionPhase } from "@/lib/use-user-ws"
 import {

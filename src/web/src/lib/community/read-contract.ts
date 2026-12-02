@@ -4,7 +4,7 @@ import {
   CommunityConversationEntryReadSchema, CommunityMessagesReadSchema,
   type CommunityAccessDecision, type CommunityMessageSurfaceReceipt, type CommunityMessagesRead,
   type CommunityConversationEntryRead,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 
 function versionedJSON(data: unknown, contract: CommunityContract = COMMUNITY_CONTRACT_VERSION): NextResponse {
   return NextResponse.json(data, { headers: { [COMMUNITY_CONTRACT_HEADER]: String(contract) } })

@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { basename, extname } from "node:path";
 import type { Command } from "commander";
-import { PII_SOURCE_MAX_BYTES, PiiSnapshotSchema } from "@alook/shared";
+import { PII_SOURCE_MAX_BYTES, PiiSnapshotSchema } from "@ameyateams/shared";
 import { LOCAL_PII_PATH } from "../pii/proxy.js";
 
 export function registerPiiCommands(program: Command, output: (value: { success: unknown }) => void) {

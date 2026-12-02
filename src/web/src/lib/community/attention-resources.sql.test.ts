@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-import { queries, BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, AccountAttentionSnapshotSchema } from "@alook/shared"
+import { queries, BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, AccountAttentionSnapshotSchema } from "@ameyateams/shared"
 import { createCommunitySqliteDb } from "@/test/community-sqlite-db"
 import { hydrateAttentionResources, readCommunityResourceBundle } from "./attention-resources.server"
 import { readCommunityServerDirectory } from "./server-directory.server"
@@ -155,7 +155,7 @@ it("returns opted-in category data only for the readable resource window", async
 })
 
 it("uses one scoped SQL statement for a deduplicated collection, without hiding fanout in batch", async () => {
-  const { queries } = await import("@alook/shared")
+  const { queries } = await import("@ameyateams/shared")
   const { db, record, ids } = fixture(500)
   expect(await queries.communityChannel.listReadableMessageChannelsForUser(db, "viewer", [])).toEqual([])
   expect(record.statements).toHaveLength(0)
@@ -221,7 +221,7 @@ it("rejects a missing item after valid items and preserves request order without
 })
 
 it("hydrates unread actionable question cards as type=question resources in GET /attention", async () => {
-  const { buildDecisionCardEmbed, DecisionCardInputSchema, extractDecisionCardFromEmbeds } = await import("@alook/shared")
+  const { buildDecisionCardEmbed, DecisionCardInputSchema, extractDecisionCardFromEmbeds } = await import("@ameyateams/shared")
   const store = await dmFixture("none")
   const embed = buildDecisionCardEmbed(
     DecisionCardInputSchema.parse({

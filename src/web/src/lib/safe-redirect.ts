@@ -1,1 +1,1 @@
-export { isSafeRedirectPath, safeRedirectPath } from "@alook/shared";
+export { isSafeRedirectPath, safeRedirectPath } from "@ameyateams/shared";

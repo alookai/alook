@@ -6,7 +6,7 @@ import { act, screen, setupUser, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity, renderCommunityHook } from "@/test/community-owner-harness"
 import { DmRoute } from "./dm-route"
 import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
-import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, CommunityReadErrorSchema } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, CommunityReadErrorSchema } from "@ameyateams/shared"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { ingestDms } from "@/lib/community-db/sync"
 

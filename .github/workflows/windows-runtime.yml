@@ -83,12 +83,12 @@ jobs:
           $packDir = Join-Path $env:RUNNER_TEMP 'Alook candidate pack'
           $installDir = Join-Path $env:RUNNER_TEMP 'Alook candidate install'
           New-Item -ItemType Directory -Force $packDir | Out-Null
-          pnpm --filter @alook/daemon pack --pack-destination "$packDir"
+          pnpm --filter @ameyateams/daemon pack --pack-destination "$packDir"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $archive = (Get-ChildItem $packDir -Filter '*.tgz').FullName
           npm install --ignore-scripts --no-audit --no-fund --prefix "$installDir" "$archive"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $cliPath = Join-Path $installDir 'node_modules/@alook/daemon/dist/cli/index.js'
+          $cliPath = Join-Path $installDir 'node_modules/@ameyateams/daemon/dist/cli/index.js'
           if (-not (Test-Path $cliPath)) { throw 'Missing candidate CLI' }
           "ALOOK_NATIVE_CLI_PATH=$cliPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "ALOOK_NATIVE_BASH_PATH=C:/Program Files/Git/bin/bash.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -132,7 +132,7 @@ jobs:
             $installExit = $LASTEXITCODE
             if ($installExit -ne 0) { exit $installExit }
             $stage = 'dependency-check'
-            $modulePath = Join-Path $consumer 'node_modules/@alook/daemon/dist/index.js'
+            $modulePath = Join-Path $consumer 'node_modules/@ameyateams/daemon/dist/index.js'
             $sqliteJson = & $node20 --input-type=module -e 'import {createRequire} from "node:module"; import {readFileSync} from "node:fs"; import {dirname,join} from "node:path"; const require=createRequire(process.argv[1]); const path=require.resolve("better-sqlite3/package.json"); const sqlite=JSON.parse(readFileSync(path,"utf8")); const daemon=JSON.parse(readFileSync(join(dirname(process.argv[1]),"../package.json"),"utf8")); if(sqlite.version!==daemon.optionalDependencies["better-sqlite3"]) throw new Error("Installed SQLite differs from the packed declaration"); console.log(JSON.stringify({version:sqlite.version,directory:dirname(path)}));' $modulePath
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $sqlite = $sqliteJson | ConvertFrom-Json
@@ -153,7 +153,7 @@ jobs:
             @{ stage = $stage; installExit = $installExit; buildExit = $buildExit; exitCode = $runtimeExit; checkout = $env:GITHUB_SHA; runtime = $runtime; buildHost = $hostVersion; sqlite = $sqlite; archiveSHA256 = (Get-FileHash $archives[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant() } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $evidenceDir 'agy-node20-terminal.json') -Encoding utf8
           }
       - name: Exercise the native agent callback CLI
-        run: pnpm --filter @alook/agent-driver exec vitest run src/internal/cliLink.windows.test.ts --no-file-parallelism
+        run: pnpm --filter @ameyateams/agent-driver exec vitest run src/internal/cliLink.windows.test.ts --no-file-parallelism
       - name: Install isolated native providers in a space-containing prefix
         shell: pwsh
         run: |
@@ -203,7 +203,7 @@ jobs:
         run: |
           $evidenceDir = Join-Path $env:RUNNER_TEMP 'Alook runtime evidence'
           New-Item -ItemType Directory -Force $evidenceDir | Out-Null
-          pnpm --filter @alook/agent-driver exec vitest run src/adapters/agy/probe.test.ts src/adapters/agy/native.windows.test.ts --no-file-parallelism 2>&1 | Tee-Object -FilePath (Join-Path $evidenceDir 'agy-discovery.log')
+          pnpm --filter @ameyateams/agent-driver exec vitest run src/adapters/agy/probe.test.ts src/adapters/agy/native.windows.test.ts --no-file-parallelism 2>&1 | Tee-Object -FilePath (Join-Path $evidenceDir 'agy-discovery.log')
           $suiteExit = $LASTEXITCODE
           @{ exitCode = $suiteExit; checkout = $env:GITHUB_SHA; runId = $env:GITHUB_RUN_ID; attempt = $env:GITHUB_RUN_ATTEMPT } | ConvertTo-Json | Set-Content -Path (Join-Path $evidenceDir 'agy-discovery-terminal.json') -Encoding utf8
           exit $suiteExit
@@ -212,7 +212,7 @@ jobs:
         run: |
           $evidenceDir = Join-Path $env:RUNNER_TEMP 'Alook runtime evidence'
           New-Item -ItemType Directory -Force $evidenceDir | Out-Null
-          pnpm --filter @alook/agent-driver exec vitest run src/internal/probe.test.ts src/internal/probe.windows.test.ts src/internal/killTree.windows-errors.test.ts --no-file-parallelism 2>&1 | Tee-Object -FilePath (Join-Path $evidenceDir 'native-suite.log')
+          pnpm --filter @ameyateams/agent-driver exec vitest run src/internal/probe.test.ts src/internal/probe.windows.test.ts src/internal/killTree.windows-errors.test.ts --no-file-parallelism 2>&1 | Tee-Object -FilePath (Join-Path $evidenceDir 'native-suite.log')
           $suiteExit = $LASTEXITCODE
           @{ exitCode = $suiteExit; checkout = $env:GITHUB_SHA; runId = $env:GITHUB_RUN_ID; attempt = $env:GITHUB_RUN_ATTEMPT } | ConvertTo-Json | Set-Content -Path (Join-Path $evidenceDir 'native-suite-terminal.json') -Encoding utf8
           exit $suiteExit

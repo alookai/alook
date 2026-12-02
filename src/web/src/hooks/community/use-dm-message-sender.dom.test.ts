@@ -10,7 +10,7 @@ import { getMessageStreamState } from "@/test/community-query-owner"
 import { materializeMessageStream } from "@/lib/community/message-stream"
 import { ingestMessages } from "@/lib/community-db/sync"
 import { ApiError } from "@/lib/errors"
-import { MESSAGE_PREVIEW_LENGTH } from "@alook/shared"
+import { MESSAGE_PREVIEW_LENGTH } from "@ameyateams/shared"
 import { useDmMessageSender, type AcceptDmMessageArgs, type DmSendReceipt } from "./use-dm-message-sender"
 
 const mocks = vi.hoisted(() => ({ api: vi.fn(), upload: vi.fn(), post: vi.fn() }))

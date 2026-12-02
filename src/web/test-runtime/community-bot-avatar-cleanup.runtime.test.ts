@@ -2,7 +2,7 @@
 
 import { env } from "cloudflare:workers"
 import { afterEach, describe, expect, it } from "vitest"
-import { createDb, queries } from "@alook/shared"
+import { createDb, queries } from "@ameyateams/shared"
 import { deleteCommunityMediaObjects } from "../src/lib/community/community-media-cleanup"
 import { persistUploadedBotAvatar } from "../src/lib/community/bot-avatar-persistence"
 import {

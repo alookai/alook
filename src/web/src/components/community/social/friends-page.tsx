@@ -27,7 +27,7 @@ import { FriendRowsSkeleton, FriendsPageSkeleton } from "./friends-page-skeleton
 import { hasStatus } from "./status-presets"
 import type { Friend, PendingRequest, BlockedUser } from "@/lib/community/models/people"
 import type { OpenProfile } from "@/components/community/social/profile-types"
-import { isSelfBotFriendship, isPresenceOffline, MIN_SEARCH_LENGTH } from "@alook/shared"
+import { isSelfBotFriendship, isPresenceOffline, MIN_SEARCH_LENGTH } from "@ameyateams/shared"
 import { useCanonicalProfilesProjection } from "@/lib/community-db/projections"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { readCommunityProfile } from "@/lib/community/profile-read"

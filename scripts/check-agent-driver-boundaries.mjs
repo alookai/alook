@@ -14,7 +14,7 @@ function visit(directory) {
       continue;
     }
     if (!name.endsWith(".ts") || name.endsWith(".test.ts")) continue;
-    if (readFileSync(path, "utf8").includes("@alook/agent-driver/adapter-author")) {
+    if (readFileSync(path, "utf8").includes("@ameyateams/agent-driver/adapter-author")) {
       violations.push(relative(root, path));
     }
   }

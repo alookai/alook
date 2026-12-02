@@ -11,7 +11,7 @@ import {
   type DecisionCardAgentPayload,
   type DecisionCardAssignee,
   type DecisionCardInput,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import type { MessageTarget } from "./message-handler"
 import { readCommunityResourceProfiles } from "./resource-profiles.server"
 

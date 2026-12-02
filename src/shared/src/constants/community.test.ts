@@ -41,7 +41,7 @@ describe("icon-crop constants", () => {
     expect(ALLOWED_ICON_SOURCE_MIME_TYPES).not.toContain("image/gif")
   })
 
-  it("all four constants round-trip through the @alook/shared index re-export", () => {
+  it("all four constants round-trip through the @ameyateams/shared index re-export", () => {
     expect(alook.ICON_CROP_MIN_ZOOM).toBe(ICON_CROP_MIN_ZOOM)
     expect(alook.ICON_CROP_MAX_ZOOM).toBe(ICON_CROP_MAX_ZOOM)
     expect(alook.ICON_CROP_OUTPUT_SIZE).toBe(ICON_CROP_OUTPUT_SIZE)
@@ -71,7 +71,7 @@ describe("truncateMessagePreview", () => {
     expect(beforeEllipsis < 0xd800 || beforeEllipsis > 0xdbff).toBe(true)
   })
 
-  it("round-trips through the @alook/shared index re-export", () => {
+  it("round-trips through the @ameyateams/shared index re-export", () => {
     expect(alook.truncateMessagePreview).toBe(truncateMessagePreview)
   })
 })

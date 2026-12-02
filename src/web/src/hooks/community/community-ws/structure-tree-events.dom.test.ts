@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 import { currentCommunityEventFixture, forumFeedScenarioFixture, channelResourceFixture, categoryResourceFixture } from "@/test/community-resource-fixtures"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { seedCommunityAttentionScope } from "@/test/community-query-owner"
@@ -25,7 +25,7 @@ import type {
   CommunityChildChannelUpdate,
   CommunityServerDelete,
   CommunityServerUpdate,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { getMessageStreamState } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
 import {

@@ -1,7 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { flattenError } from "zod"
 import { NextResponse, type NextRequest } from "next/server"
-import { queries, withD1Retry, CommunityAgentAckRequestSchema, type CommunityCliAckResponse } from "@alook/shared"
+import { queries, withD1Retry, CommunityAgentAckRequestSchema, type CommunityCliAckResponse } from "@ameyateams/shared"
 import { getDb } from "@/lib/db"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
 import { resolveTargetForMember } from "@/lib/community/resolve-ref"

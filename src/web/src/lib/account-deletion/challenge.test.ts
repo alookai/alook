@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   sendEmail: vi.fn(),
 }))
 
-vi.mock("@alook/shared", () => ({
+vi.mock("@ameyateams/shared", () => ({
   queries: {
     accountDeletion: {
       upsertDeletionChallenge: mocks.upsert,

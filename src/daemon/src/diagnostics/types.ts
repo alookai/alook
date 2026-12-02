@@ -1,5 +1,5 @@
 import type { Readable } from "node:stream";
-import type { DiagnosticCollectCommand, DiagnosticReportFailureCode } from "@alook/shared";
+import type { DiagnosticCollectCommand, DiagnosticReportFailureCode } from "@ameyateams/shared";
 
 export type SnapshotSourceName = "daemon_log" | "fsm_trace";
 export type SnapshotWarningCode =

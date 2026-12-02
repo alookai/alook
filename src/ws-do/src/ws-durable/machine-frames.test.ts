@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION, type ProviderQuotaSnapshot } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, type ProviderQuotaSnapshot } from "@ameyateams/shared"
 import { DatabaseSync } from "node:sqlite"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createMockWebSocket } from "../__mocks__/cf"

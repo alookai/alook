@@ -1,5 +1,5 @@
 import type { ReactNode } from "react"
-import { formatModelLabel } from "@alook/shared"
+import { formatModelLabel } from "@ameyateams/shared"
 import { AgentAvatar } from "@/components/avatar"
 import { ProviderLogo } from "@/components/provider-logo"
 import { Card } from "@/components/ui/card"

@@ -1,11 +1,11 @@
-import { createLogger } from "@alook/shared"
+import { createLogger } from "@ameyateams/shared"
 import type {
   BotAddedFrame,
   BotUpdatedFrame,
   BotRemovedFrame,
   HostCommand,
   RuntimeConfig,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { wsDoFetch } from "@/lib/broadcast"
 
 const log = createLogger({ service: "community-bot-push" })

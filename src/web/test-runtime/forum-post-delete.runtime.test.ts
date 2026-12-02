@@ -2,7 +2,7 @@
 
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it } from "vitest";
-import { createDb, queries } from "@alook/shared";
+import { createDb, queries } from "@ameyateams/shared";
 
 const runtimeEnv = env as unknown as CloudflareEnv;
 const createdServers: string[] = [];

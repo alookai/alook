@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@ameyateams/shared"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
@@ -16,7 +16,7 @@ vi.mock("@/lib/analytics", () => ({
   trackInvitedHumanJoined: mocks.joined,
 }))
 
-vi.mock("@alook/shared", async (importOriginal) => ({ ...await importOriginal<typeof import("@alook/shared")>(), isTauri: () => mocks.native }))
+vi.mock("@ameyateams/shared", async (importOriginal) => ({ ...await importOriginal<typeof import("@ameyateams/shared")>(), isTauri: () => mocks.native }))
 vi.mock("@/lib/analytics-consent", () => ({ readAnalyticsConsent: () => mocks.consent }))
 vi.mock("@/lib/product-analytics", () => ({ captureProductAnalytics: mocks.product }))
 import { createStore } from "@tanstack/store"

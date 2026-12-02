@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { WS_CONTROL_COMMAND_CONSUMED, WsControlChannel } from "./wsControlChannel";
 import type { WebSocketLike, HostReady, AgentSessionReport, HostCommand } from "./contract";
 import type { Logger } from "../logger";
-import { HostRuntimeModelsFrameSchema } from "@alook/shared";
+import { HostRuntimeModelsFrameSchema } from "@ameyateams/shared";
 
 /**
  * A controllable fake socket: records sent frames, lets the test drive open/close
@@ -87,7 +87,7 @@ describe("WsControlChannel — resync on (re)connect", () => {
     ch.connect();
     sockets[0].emit("open");
     // First connect: ready + agent_session sent. `ready` fields are spread flat
-    // so the shape matches HostReadyMessageSchema in @alook/shared.
+    // so the shape matches HostReadyMessageSchema in @ameyateams/shared.
     let f = sockets[0].frames();
     expect(f[0]).toMatchObject({ type: "ready", runningAgents: ["a1"] });
     expect(f[0].runtimeReport[0].reasoning).toEqual(reasoning);

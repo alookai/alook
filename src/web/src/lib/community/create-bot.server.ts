@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server"
-import { queries, CommunityBotCreateRequestSchema, resolveBotCreationConfiguration, BotCreationError, requiresExplicitModel } from "@alook/shared"
+import { queries, CommunityBotCreateRequestSchema, resolveBotCreationConfiguration, BotCreationError, requiresExplicitModel } from "@ameyateams/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { writeJSON, writeError, parseBody } from "@/lib/middleware/helpers"
 import { completeBotCreation } from "@/lib/community/bot-creation.server"

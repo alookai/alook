@@ -13,8 +13,8 @@ const mockFanOut = vi.fn();
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }));
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual("@alook/shared");
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual("@ameyateams/shared");
   return {
     ...actual,
     queries: {

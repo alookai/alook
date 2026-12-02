@@ -1,11 +1,11 @@
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 import type { RouterContext } from "../router-context"
 import {
   COMMUNITY_BULK_BODY_MAX_BYTES,
   COMMUNITY_CONTRACT_HEADER,
   isValidCommunityUserTarget,
   type CommunityContract,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import {
   createInternalCommunityUserBroadcastRequest,
   createInternalUserBroadcastRequest,

@@ -1,4 +1,4 @@
-import type { CommunityChannelResource, MentionType } from "@alook/shared"
+import type { CommunityChannelResource, MentionType } from "@ameyateams/shared"
 import type { ChannelRefCandidate } from "@/lib/community/channel-ref-extension"
 import type { MentionContext } from "@/lib/community/mention-extension"
 import type { SendAttachment } from "@/lib/community/models/message"

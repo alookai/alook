@@ -12,7 +12,7 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query"
 import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessageResourcesSchema, CommunityResourceProfileSchema, communityMessageProfileIds, type CommunityMessageRead } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessageResourcesSchema, CommunityResourceProfileSchema, communityMessageProfileIds, type CommunityMessageRead } from "@ameyateams/shared"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityKeys } from "@/lib/query-keys"
 import type { MessagesReadPage, Msg } from "@/lib/community/models/message"

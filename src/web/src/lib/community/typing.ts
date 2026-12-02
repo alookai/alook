@@ -1,4 +1,4 @@
-import { TYPING_INDICATOR_TIMEOUT_MS } from "@alook/shared"
+import { TYPING_INDICATOR_TIMEOUT_MS } from "@ameyateams/shared"
 import type { QueryClient } from "@tanstack/react-query"
 import { getCommunityRuntime } from "@/stores/community/runtime-owner"
 

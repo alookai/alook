@@ -1,6 +1,6 @@
 import { messageResourceFixture } from "@/test/community-resource-fixtures"
 import { describe, expect, it } from "vitest"
-import type { CommunityMessageCreate } from "@alook/shared"
+import type { CommunityMessageCreate } from "@ameyateams/shared"
 import { presentCanonicalMessage, projectCommunityMessageCreate, projectPostedMessage } from "./message-wire"
 
 function wire(
@@ -215,7 +215,7 @@ describe("projectPostedMessage", () => {
   })
 
   it("extracts decision_card embeds onto decisionCard and keeps old MessageEmbedSchema ignoring them", async () => {
-    const { buildDecisionCardEmbed, DecisionCardInputSchema } = await import("@alook/shared")
+    const { buildDecisionCardEmbed, DecisionCardInputSchema } = await import("@ameyateams/shared")
     const { MessageEmbedSchema } = await import("@/lib/community/models/message")
     const card = buildDecisionCardEmbed(
       DecisionCardInputSchema.parse({

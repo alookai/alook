@@ -350,7 +350,7 @@ describe("E2E UI workflow", () => {
     expect(shard).toContain(devVars)
     expect(producer).toContain("run_worker_build == 'true'")
     expect(producer).toContain('node scripts/ci/run-turbo.mjs run "${tasks[@]}" --concurrency=1')
-    expect(producer).toContain('"@alook/web#build:blog"')
+    expect(producer).toContain('"@ameyateams/web#build:blog"')
     expect(producer).toContain("e2e-build-artifact.mjs create")
     expect(producer).toContain("name: ${{ steps.artifact_identity.outputs.artifact_name }}")
     expect(producer).toContain("ui-e2e-build-manifest.json")
@@ -363,7 +363,7 @@ describe("E2E UI workflow", () => {
     expect(shard).toContain("e2e-build-artifact.mjs verify")
     expect(shard).toContain('ALOOK_E2E_PREBUILT: "1"')
     expect(shard).not.toContain("opennextjs-cloudflare build")
-    expect(shard).not.toContain("pnpm --filter @alook/web build:blog")
+    expect(shard).not.toContain("pnpm --filter @ameyateams/web build:blog")
     expect(shard.indexOf("e2e-build-artifact.mjs verify"))
       .toBeLessThan(shard.indexOf("playwright test"))
 
@@ -410,7 +410,7 @@ describe("E2E UI workflow", () => {
     const shard = ciJob("e2e-ui")
     expect(shard).toContain("timeout-minutes: 14")
     expect(shard).toContain("E2E_SHARD_SPECS: ${{ toJSON(matrix.specs) }}")
-    expect(shard).toContain('pnpm --filter @alook/web exec playwright test "${specs[@]}"')
+    expect(shard).toContain('pnpm --filter @ameyateams/web exec playwright test "${specs[@]}"')
     expect(shard).not.toContain("--shard=")
     expect(shard).not.toContain("--native-shard")
     expect(shard).not.toContain("55-history-reading-continuity.spec.ts")
@@ -455,7 +455,7 @@ describe("Local package test isolation", () => {
 
     const rootTest = rootPackageJson.scripts.test
     const workspaceTests = rootTest.indexOf("scripts/ci/run-turbo.mjs run test")
-    const driverTests = rootTest.indexOf("@alook/agent-driver#test")
+    const driverTests = rootTest.indexOf("@ameyateams/agent-driver#test")
     const scriptTests = rootTest.indexOf("vitest run --project ci-scripts")
     expect(workspaceTests).toBeGreaterThanOrEqual(0)
     expect(driverTests).toBeGreaterThan(workspaceTests)
@@ -544,14 +544,14 @@ describe("CI workflow graph", () => {
     expect(e2e).toContain("- run: pnpm run db:migrate")
     expect(e2e).toContain("- name: Start dev servers\n        run: |")
     expect(e2e).toContain("- name: Wait for services\n        run: |")
-    expect(e2e.indexOf("pnpm --filter @alook/ws-do dev &")).toBeLessThan(
-      e2e.indexOf("pnpm --filter @alook/queue-worker dev &"),
+    expect(e2e.indexOf("pnpm --filter @ameyateams/ws-do dev &")).toBeLessThan(
+      e2e.indexOf("pnpm --filter @ameyateams/queue-worker dev &"),
     )
-    expect(e2e.indexOf("pnpm --filter @alook/queue-worker dev &")).toBeLessThan(
-      e2e.indexOf("pnpm --filter @alook/email-worker dev &"),
+    expect(e2e.indexOf("pnpm --filter @ameyateams/queue-worker dev &")).toBeLessThan(
+      e2e.indexOf("pnpm --filter @ameyateams/email-worker dev &"),
     )
-    expect(e2e.indexOf("pnpm --filter @alook/email-worker dev &")).toBeLessThan(
-      e2e.indexOf("pnpm --filter @alook/web dev &"),
+    expect(e2e.indexOf("pnpm --filter @ameyateams/email-worker dev &")).toBeLessThan(
+      e2e.indexOf("pnpm --filter @ameyateams/web dev &"),
     )
     expect(e2e).not.toContain('pkill -f "wrangler"')
     expect(e2e.match(new RegExp(webCondition.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g")))
@@ -559,7 +559,7 @@ describe("CI workflow graph", () => {
     expect(e2e.match(new RegExp(daemonCondition.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g")))
       .toHaveLength(1)
     expect(e2e).toContain(`${webCondition}\n        run: pnpm test:e2e`)
-    expect(e2e).toContain(`${daemonCondition}\n        run: pnpm --filter @alook/daemon run test:integration`)
+    expect(e2e).toContain(`${daemonCondition}\n        run: pnpm --filter @ameyateams/daemon run test:integration`)
   })
 
   it("consolidates static work and preserves non-blocking Knip steps", () => {
@@ -687,7 +687,7 @@ describe("Private agent driver package", () => {
     expect(agentDriverPackage.private).toBe(true)
     expect(agentDriverPackage).not.toHaveProperty("publishConfig")
     expect(workspaceManifest).toContain('"src/daemon/agent-driver"')
-    expect(daemonPackage.devDependencies?.["@alook/agent-driver"]).toBe("workspace:*")
+    expect(daemonPackage.devDependencies?.["@ameyateams/agent-driver"]).toBe("workspace:*")
   })
 
   it("cannot be published by a repository workflow", () => {
@@ -695,10 +695,10 @@ describe("Private agent driver package", () => {
   })
 
   it("builds the daemon publish input through the native prerequisite graph", () => {
-    expect(publishDaemonWorkflow).toContain("node scripts/ci/run-turbo.mjs run @alook/daemon#build")
+    expect(publishDaemonWorkflow).toContain("node scripts/ci/run-turbo.mjs run @ameyateams/daemon#build")
     const config = JSON.parse(readFileSync(resolve(repositoryRoot, "turbo.json"), "utf8"))
-    expect(config.tasks["@alook/daemon#build"].dependsOn).toContain("@alook/agent-driver#build")
-    expect(daemonPackage.scripts.prepack).toContain("@alook/daemon#build")
+    expect(config.tasks["@ameyateams/daemon#build"].dependsOn).toContain("@ameyateams/agent-driver#build")
+    expect(daemonPackage.scripts.prepack).toContain("@ameyateams/daemon#build")
   })
 
   it("keeps runtime and artifact contracts without the removed API report mechanism", () => {
@@ -736,10 +736,10 @@ describe("CI test budgets", () => {
   it("runs the Windows process fixtures before their complete test suites", () => {
     const driver = ciJob("test-windows-agent-driver")
     const processAuthority = driver.indexOf(
-      "pnpm --filter @alook/agent-driver exec vitest run src/internal/killTree.test.ts",
+      "pnpm --filter @ameyateams/agent-driver exec vitest run src/internal/killTree.test.ts",
     )
     const driverTests = driver.indexOf(
-      "pnpm --filter @alook/agent-driver exec vitest run --no-file-parallelism --coverage --coverage.reporter=json --coverage.reporter=text",
+      "pnpm --filter @ameyateams/agent-driver exec vitest run --no-file-parallelism --coverage --coverage.reporter=json --coverage.reporter=text",
     )
     const coverageUpload = driver.indexOf("files: ./src/daemon/agent-driver/coverage/coverage-final.json")
     expect(processAuthority).toBeGreaterThan(0)
@@ -747,11 +747,11 @@ describe("CI test budgets", () => {
     expect(coverageUpload).toBeGreaterThan(driverTests)
 
     const daemon = ciJob("test-windows-daemon")
-    const driverBuild = daemon.indexOf("pnpm --filter @alook/agent-driver build")
+    const driverBuild = daemon.indexOf("pnpm --filter @ameyateams/agent-driver build")
     const focusedAdmission = daemon.indexOf(
-      "pnpm --filter @alook/daemon exec vitest run src/daemon/createDaemon.test.ts",
+      "pnpm --filter @ameyateams/daemon exec vitest run src/daemon/createDaemon.test.ts",
     )
-    const daemonTests = daemon.indexOf("pnpm --filter @alook/daemon test")
+    const daemonTests = daemon.indexOf("pnpm --filter @ameyateams/daemon test")
     expect(driverBuild).toBeGreaterThan(0)
     expect(focusedAdmission).toBeGreaterThan(driverBuild)
     expect(daemonTests).toBeGreaterThan(focusedAdmission)
@@ -767,11 +767,11 @@ describe("CI test budgets", () => {
   it("runs only Windows-relevant workspace packages in the workspace job", () => {
     const windows = ciJob("test-windows")
     expect(windows).toContain("for suite in app shared")
-    expect(windows).toContain('filters+=("--filter=@alook/$suite")')
+    expect(windows).toContain('filters+=("--filter=@ameyateams/$suite")')
     expect(windows).toContain('node scripts/ci/run-turbo.mjs run test "${filters[@]}"')
     expect(windows).not.toContain("--affected")
     for (const packageName of ["web", "email-worker", "ws-do", "queue-worker"]) {
-      expect(windows).not.toContain(`--filter=@alook/${packageName}`)
+      expect(windows).not.toContain(`--filter=@ameyateams/${packageName}`)
     }
     expect(windows).not.toContain("--project ci-scripts")
   })
@@ -971,7 +971,7 @@ describe("Turbo CI execution", () => {
     expect(linux).toContain("node scripts/ci/run-unit-tests.mjs")
     expect(linux).toContain("--ci --receipt .ci/unit-execution.json")
     const windowsDaemon = ciJob("test-windows-daemon")
-    expect(windowsDaemon).toContain("run: pnpm --filter @alook/daemon test")
+    expect(windowsDaemon).toContain("run: pnpm --filter @ameyateams/daemon test")
     expect(windowsDaemon.match(/VITEST_MAX_WORKERS: 1/g)).toHaveLength(1)
     expect(ciJob("test-windows")).toContain('node scripts/ci/run-turbo.mjs run test "${filters[@]}"')
   })
@@ -1101,12 +1101,12 @@ describe("Turbo CI execution", () => {
     expect(linux.match(/codecov\/codecov-action/g)).toHaveLength(1)
     expect(linux).toContain("files: ./coverage/coverage-final.json")
     expect(linux).toContain("fail_ci_if_error: true")
-    expect(linux).toContain("pnpm --filter @alook/daemon exec vitest run --no-file-parallelism")
+    expect(linux).toContain("pnpm --filter @ameyateams/daemon exec vitest run --no-file-parallelism")
     for (const path of ["src/cli/daemonLifecycle.real.test.ts", "src/cli/diagnosticsLifecycle.real.test.ts", "src/cli/daemonStop.test.ts"]) {
       expect(linux.slice(linux.indexOf("- name: Run selected daemon real-process tests"))).toContain(path)
     }
-    expect(linux).toContain("pnpm --filter @alook/agent-driver exec vitest run --no-file-parallelism src/pack.test.ts")
-    expect(linux).toContain("pnpm --filter @alook/daemon exec vitest run --no-file-parallelism src/version.packed.test.ts src/agent-driver-bundle.packed.test.ts src/cli/daemonSelfUpdate.real.test.ts")
+    expect(linux).toContain("pnpm --filter @ameyateams/agent-driver exec vitest run --no-file-parallelism src/pack.test.ts")
+    expect(linux).toContain("pnpm --filter @ameyateams/daemon exec vitest run --no-file-parallelism src/version.packed.test.ts src/agent-driver-bundle.packed.test.ts src/cli/daemonSelfUpdate.real.test.ts")
     const phases = ["Run selected unit files", "Verify selected coverage", "Run selected daemon real-process tests", "Run selected package artifact tests", "Upload coverage"].map(phase => linux.indexOf("- name: " + phase))
     expect(phases.every((position, index) => position >= 0 && (!index || position > phases[index - 1]!))).toBe(true)
     expect(ciWorkflow).not.toMatch(/^  coverage:/m)
@@ -1563,7 +1563,7 @@ describe("Native OAuth association contract", () => {
     const authBuild = ciJob("auth-build")
     expect(authBuild).toContain("if: needs.scope.outputs.run_auth_build == 'true'")
     expect(authBuild).toContain("CI_PROJECTION_NAME: run_auth_build")
-    expect(authBuild).toContain("pnpm --filter @alook/web build:auth")
+    expect(authBuild).toContain("pnpm --filter @ameyateams/web build:auth")
     expect(authBuild).not.toContain("deploy:auth")
     expect(directWorkerModules[3].packageJson.scripts["build:auth"])
       .toContain("wrangler deploy --dry-run --config auth/wrangler.toml")

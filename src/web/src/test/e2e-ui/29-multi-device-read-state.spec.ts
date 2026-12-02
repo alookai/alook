@@ -1,5 +1,5 @@
 import { CURRENT_COMMUNITY_FIXTURE_HEADERS, confirmCommunityFixtureApiResponse } from "./_fixtures/business-contract"
-import { COMMUNITY_CONTRACT_VERSION } from "@alook/shared"
+import { COMMUNITY_CONTRACT_VERSION } from "@ameyateams/shared"
 import type { Route } from "@playwright/test"
 import { test, expect } from "./_fixtures/case-fixture"
 import { gotoAfterUserWsAuth } from "./_fixtures/actions"

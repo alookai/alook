@@ -20,7 +20,7 @@ import { useChannelMemberViewModel } from "@/components/community/members/channe
 import { ServerMemberProvider } from "@/hooks/community/server-member-context"
 import { ConversationResourceProvider } from "@/hooks/community/conversation-resource-context"
 import type { OpenProfile } from "@/components/community/social/profile-types"
-import { canManageServer, USE_SERVER_DEFAULT } from "@alook/shared"
+import { canManageServer, USE_SERVER_DEFAULT } from "@ameyateams/shared"
 import { commitCommunityChannelRoute } from "@/lib/community/last-community-route"
 import { resolveChannelDisplayName } from "@/lib/community/channel-display-name"
 import { toChannelRefCandidate } from "@/lib/community/channel-ref-extension"

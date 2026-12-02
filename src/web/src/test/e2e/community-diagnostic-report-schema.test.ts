@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest"
-import { sql, sqlQuery, sqlRun } from "@alook/test-utils"
+import { sql, sqlQuery, sqlRun } from "@ameyateams/test-utils"
 
 const TABLE = "community_diagnostic_report"
 const OWNER = "e2e_diag_owner"

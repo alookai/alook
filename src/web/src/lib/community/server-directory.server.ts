@@ -1,4 +1,4 @@
-import { queries, UNCATEGORIZED_CATEGORY_ID, type Database } from "@alook/shared"
+import { queries, UNCATEGORIZED_CATEGORY_ID, type Database } from "@ameyateams/shared"
 import type { ServerDetail } from "@/lib/community/models/navigation"
 import { requireServerMember } from "./permissions"
 import { serverIconUrl } from "./storage"

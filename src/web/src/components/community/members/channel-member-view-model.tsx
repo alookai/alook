@@ -5,7 +5,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useContext, useEffect, useMemo, type ComponentProps, type ReactNode } from "react"
 import { toast } from "sonner"
 import { supportsSidebarThreads } from "@/lib/community/forum-sidebar"
-import { type CommunityRole as Role, type CommunityChannelIdentity } from "@alook/shared"
+import { type CommunityRole as Role, type CommunityChannelIdentity } from "@ameyateams/shared"
 import type { Category, Channel } from "@/lib/community/models/navigation"
 import { AddMembersDialog } from "@/components/community/members/add-members-dialog"
 import type { CommunityPanel } from "@/components/community/shell/community-panel"

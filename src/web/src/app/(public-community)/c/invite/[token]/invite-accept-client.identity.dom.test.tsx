@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto"
 import { StrictMode, createContext, useContext } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@ameyateams/shared"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { clearAllPersistedCaches } from "@/lib/query-persister"
 import { InviteAcceptClient } from "./invite-accept-client"

@@ -1,7 +1,7 @@
 import { serverRailResponseFixture } from "@/test/community-resource-fixtures"
 import { conversationEntryFromChannel } from "@/test/conversation-entry-fixtures"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import type { CommunityMessageCreate, CommunityWsEvent } from "@alook/shared"
+import type { CommunityMessageCreate, CommunityWsEvent } from "@ameyateams/shared"
 import { QueryClient } from "@tanstack/react-query"
 import { createCommunityDbRegistry, getCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
 import { ingestServers, captureCommunityLiveSnapshotToken, publishCommunityCreatedChannel } from "@/lib/community-db/sync"
@@ -21,8 +21,8 @@ import {
 const invoke = vi.hoisted(() => vi.fn())
 const desktopMode = vi.hoisted(() => ({ value: true }))
 const channelMetadataMocks = vi.hoisted(() => ({ fetch: vi.fn() }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return { ...actual, isDesktop: vi.fn(() => desktopMode.value), tauriInvoke: invoke }
 })
 vi.mock("@/lib/api/client", () => ({ apiFetch: channelMetadataMocks.fetch }))

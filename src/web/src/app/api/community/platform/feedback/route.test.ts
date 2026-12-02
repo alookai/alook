@@ -7,8 +7,8 @@ vi.mock("@/lib/middleware/community-actor", async () => ({
   ...await vi.importActual<typeof import("@/lib/middleware/community-actor")>("@/lib/middleware/community-actor"),
   communityActorPolicy: () => ({ resolve: async () => mocks.unauthenticated ? NextResponse.json({ error: "unauthorized" }, { status: 401 }) : { context: { env: { DB: {} }, actor: mocks.actor } } }),
 }));
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared");
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared");
   return { ...actual, queries: { ...actual.queries, communityFeedback: { submitFeedback: (...args: unknown[]) => mocks.submit(...args) } } };
 });
 import { POST } from "./route";

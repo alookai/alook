@@ -1,6 +1,6 @@
 "use client"
 import { apiFetchProfiles } from "@/lib/community/account-cache-lifecycle"
-import { parseCommunityReactionDetailsRead, type CommunityReactionDetailsRead, type CommunityReactionActorProfile } from "@alook/shared"
+import { parseCommunityReactionDetailsRead, type CommunityReactionDetailsRead, type CommunityReactionActorProfile } from "@ameyateams/shared"
 import { createStore } from "@tanstack/react-store"
 import { useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
 import { useCommunityViewSource } from "./use-community-view-source"

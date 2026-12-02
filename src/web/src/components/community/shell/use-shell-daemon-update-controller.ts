@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type Dispatch } from "react"
-import { parseReleaseVersion } from "@alook/shared"
+import { parseReleaseVersion } from "@ameyateams/shared"
 import {
   eligibleDaemonUpdateMachines,
   requestMachineUpdate,

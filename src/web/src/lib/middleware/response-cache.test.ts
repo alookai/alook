@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@ameyateams/shared"
 import { protectCommunityJsonResponse, rejectUnknownCommunityContract } from "./response-cache"
 
 describe("protected community JSON policy", () => {

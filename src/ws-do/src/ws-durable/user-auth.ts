@@ -8,7 +8,7 @@ import {
   isValidCommunityUserTarget,
   queries,
   withD1Retry,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import {
   createCommunityDeliveryReceipt,
   type CommunityDeliverySocketResult,
@@ -452,7 +452,7 @@ function broadcast(
   return sent
 }
 
-function broadcastCommunity(context: WsDurableContext, event: import("@alook/shared").CommunityWsEvent, targetUserId: string, sourceContract: CommunityContract = BUSINESS_SCHEMA_VERSION) {
+function broadcastCommunity(context: WsDurableContext, event: import("@ameyateams/shared").CommunityWsEvent, targetUserId: string, sourceContract: CommunityContract = BUSINESS_SCHEMA_VERSION) {
   const encoded = encodeCommunityBrowserEvent(event, sourceContract)
   if (!encoded.ok) return 0
   let sent = 0

@@ -1,4 +1,4 @@
-import { fingerprintRuntimeModelCatalog, type RuntimeModelDiscoveryRequest, type RuntimeModelDiscoveryResult } from "@alook/shared"
+import { fingerprintRuntimeModelCatalog, type RuntimeModelDiscoveryRequest, type RuntimeModelDiscoveryResult } from "@ameyateams/shared"
 import type { WsDurableContext } from "./internal"
 
 const PREFIX = "model-discovery-wait:"

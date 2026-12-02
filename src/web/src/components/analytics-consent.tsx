@@ -2,7 +2,7 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { GoogleTagManager } from "@next/third-parties/google"
-import { isMobile, isTauri } from "@alook/shared"
+import { isMobile, isTauri } from "@ameyateams/shared"
 import { usePathname } from "next/navigation"
 import { useCallback, useEffect, useRef } from "react"
 import {

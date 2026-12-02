@@ -12,7 +12,7 @@ vi.mock("@/lib/middleware/auth", () => ({
   optionalAuthPolicy: { resolve: async (request: NextRequest) => ({ context: { env: mocks.env, userId: mocks.userId } }) },
 }))
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => mocks.env.DB }))
-vi.mock("@alook/shared", async original => ({ ...await original<typeof import("@alook/shared")>(), queries: { billing: { recordAnalyticsConsent: mocks.recordAnalyticsConsent } } }))
+vi.mock("@ameyateams/shared", async original => ({ ...await original<typeof import("@ameyateams/shared")>(), queries: { billing: { recordAnalyticsConsent: mocks.recordAnalyticsConsent } } }))
 
 import { POST } from "./route"
 

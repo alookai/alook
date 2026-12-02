@@ -3,7 +3,7 @@
 import { withImageGallery } from "./image-preview-gallery"
 
 import { Button } from "@/components/ui/button"
-import { messagePreviewText } from "@alook/shared"
+import { messagePreviewText } from "@ameyateams/shared"
 import { useAtom, useCreateAtom, useSelector } from "@tanstack/react-store"
 
 import { useCommunityRuntime } from "@/stores/community/runtime"
@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef } from "react"
 import { useCommunityRouter } from "@/contexts/community/module-route"
 import { toast } from "sonner"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { CommunityMessageResourcesSchema, CommunityResourceProfileSchema, communityMessageProfileIds, deriveThreadName } from "@alook/shared"
+import { CommunityMessageResourcesSchema, CommunityResourceProfileSchema, communityMessageProfileIds, deriveThreadName } from "@ameyateams/shared"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { MessageRow } from "./message-row"
 import { MessageShareDialog } from "./message-share-dialog"

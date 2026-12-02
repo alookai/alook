@@ -2,7 +2,7 @@ import {
   isCommunityDeliveryDigest,
   isCommunityDeliveryOperationId,
   utf8ByteLength,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import {
   COMMUNITY_CONNECTION_STATE_JSON_MAX_BYTES,
   COMMUNITY_DELIVERY_PROGRESS_LIMIT,

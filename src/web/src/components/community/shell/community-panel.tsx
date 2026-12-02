@@ -3,7 +3,7 @@
 import { EmptyState } from "../empty-state"
 import { useMemo, useState } from "react"
 import { MessagesSquare, Pin, Users } from "@/components/icons/lucide";
-import { messagePreviewText, type CommunityRole as Role } from "@alook/shared"
+import { messagePreviewText, type CommunityRole as Role } from "@ameyateams/shared"
 
 import { Avatar } from "@/components/community/avatar"
 import { MemberList } from "@/components/community/members/member-list"

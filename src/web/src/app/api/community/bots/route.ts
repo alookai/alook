@@ -1,6 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { getDb } from "@/lib/db"
-import { queries } from "@alook/shared"
+import { queries } from "@ameyateams/shared"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON } from "@/lib/middleware/helpers"

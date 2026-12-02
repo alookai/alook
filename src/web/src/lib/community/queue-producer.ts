@@ -4,7 +4,7 @@
  * committed-message dispatcher.
  */
 import { getCloudflareContext } from "@opennextjs/cloudflare"
-import { createLogger, type AlookQueueTask } from "@alook/shared"
+import { createLogger, type AlookQueueTask } from "@ameyateams/shared"
 import { createDevHttpQueueTransport, createQueueTransport } from "./queue-transport"
 import type { QueueTransport } from "./queue-transport"
 

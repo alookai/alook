@@ -3,7 +3,7 @@ import { Command } from "commander";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PII_SOURCE_MAX_BYTES } from "@alook/shared";
+import { PII_SOURCE_MAX_BYTES } from "@ameyateams/shared";
 import { CredentialBroker, startCredentialProxy } from "../credentials/credentialProxy.js";
 import { PiiStore } from "../pii/store.js";
 import { registerPiiCommands } from "./pii.js";

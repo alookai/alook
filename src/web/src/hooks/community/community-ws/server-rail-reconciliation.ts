@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query"
-import type { CommunityServerRailChanged } from "@alook/shared"
+import type { CommunityServerRailChanged } from "@ameyateams/shared"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { serverRailMutationKey } from "@/lib/community-db/server-rail"
 import { communityKeys } from "@/lib/query-keys"

@@ -1,6 +1,6 @@
-import { BUSINESS_SCHEMA_VERSION, type CommunityChannelIdentity } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, type CommunityChannelIdentity } from "@ameyateams/shared"
 import { channelResourceFixture, profileResourceFixture } from "./community-resource-fixtures"
-import type { CommunityConversationEntryRead } from "@alook/shared"
+import type { CommunityConversationEntryRead } from "@ameyateams/shared"
 
 export function conversationEntryFixture(): CommunityConversationEntryRead {
   const at = "2026-10-01T00:00:01.000Z"

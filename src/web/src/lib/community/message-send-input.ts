@@ -1,4 +1,4 @@
-import type { CommunityMessagePosted, MentionType, CommunityResourceProfile } from "@alook/shared"
+import type { CommunityMessagePosted, MentionType, CommunityResourceProfile } from "@ameyateams/shared"
 import type { Attachment, Msg } from "./models/message"
 import type { UploadFileResult } from "./attachment-upload"
 import { presentMessageAttachment } from "./attachment-presentation"

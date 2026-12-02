@@ -30,10 +30,10 @@ import {
 import {
   COMMUNITY_WS_FAILED_AFTER_MS,
 } from "./community-ws/connection-status"
-import { BUSINESS_SCHEMA_VERSION, communityBrowserEventBatchType, deriveCommunityDeliveryOperationId, encodeCommunityBrowserEventBatch, prepareCommunityDeliveryEvents } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, communityBrowserEventBatchType, deriveCommunityDeliveryOperationId, encodeCommunityBrowserEventBatch, prepareCommunityDeliveryEvents } from "@ameyateams/shared"
 import * as schemaLifecycle from "@/lib/business-schema-lifecycle"
 import { currentCommunityEventFixture, machineResourceFixture } from "@/test/community-resource-fixtures"
-import type { CommunityMachineUpdated } from "@alook/shared"
+import type { CommunityMachineUpdated } from "@ameyateams/shared"
 
 beforeEach(resetCommunityWsHarness)
 afterEach(cleanupCommunityWsHarness)

@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server"
-import { formatHandle } from "@alook/shared"
+import { formatHandle } from "@ameyateams/shared"
 import { writeJSON } from "@/lib/middleware/helpers"
 import { createBotForUser, type ResourceCreationContext } from "./create-bot.server"
 import { createServerForUser } from "./create-server.server"

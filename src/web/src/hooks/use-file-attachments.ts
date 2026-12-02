@@ -2,7 +2,7 @@ import { createStore, useCreateStore, useSelector } from "@tanstack/react-store"
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import React, { useCallback, useLayoutEffect, useRef, useMemo } from "react";
 import { toast } from "sonner";
-import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_ATTACHMENT_SIZE_BYTES } from "@alook/shared";
+import { MAX_ATTACHMENTS_PER_MESSAGE, MAX_ATTACHMENT_SIZE_BYTES } from "@ameyateams/shared";
 import { prepareCommunityImage } from "../lib/image-thumbnail";
 import {
   appendComposerAttachmentSession,

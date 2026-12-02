@@ -1,6 +1,6 @@
 import { createElement } from "react"
 import { afterEach, expect, it } from "vitest"
-import { queries } from "@alook/shared"
+import { queries } from "@ameyateams/shared"
 import { createCommunitySqliteDb } from "@/test/community-sqlite-db"
 import { act, mockElementGeometry, render } from "@/test/react-dom-harness"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"

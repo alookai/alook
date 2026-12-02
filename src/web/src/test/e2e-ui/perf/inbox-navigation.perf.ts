@@ -1,7 +1,7 @@
 import { test, expect, type APIRequestContext, type BrowserContext, type Page } from "@playwright/test"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { DEV_PASSWORD } from "@alook/shared"
+import { DEV_PASSWORD } from "@ameyateams/shared"
 import { tid } from "../_fixtures/testids"
 
 const BASE_URL = process.env.ALOOK_SERVER_URL || "http://localhost:3000"

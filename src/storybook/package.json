@@ -1,5 +1,5 @@
 {
-  "name": "@alook/storybook",
+  "name": "@ameyateams/storybook",
   "version": "0.1.77",
   "private": true,
   "type": "module",
@@ -13,8 +13,8 @@
     "prepare:assets": "tsx scripts/prepare-assets.ts"
   },
   "dependencies": {
-    "@alook/shared": "workspace:*",
-    "@alook/web": "workspace:*",
+    "@ameyateams/shared": "workspace:*",
+    "@ameyateams/web": "workspace:*",
     "lucide-react": "1.81.0",
     "next": "16.4.6",
     "next-themes": "0.4.6",

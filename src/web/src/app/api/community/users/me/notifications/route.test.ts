@@ -4,7 +4,7 @@ import { NextRequest } from "next/server"
 const mocks = vi.hoisted(() => ({ resolve: vi.fn(), getSettings: vi.fn(), db: {} }))
 vi.mock("@/lib/middleware/auth", () => ({ humanAuthPolicy: { resolve: mocks.resolve } }))
 vi.mock("@/lib/db", () => ({ getDb: () => mocks.db }))
-vi.mock("@alook/shared", () => ({
+vi.mock("@ameyateams/shared", () => ({
   queries: { communityNotificationSetting: { getSettings: mocks.getSettings } },
 }))
 

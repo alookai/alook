@@ -12,7 +12,7 @@ import { hashKey, replaceEqualDeep, useIsRestoring, useQuery, useQueryClient, ty
 import { useConversationActivity, useConversationPresentation } from "@/contexts/view-activity"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { channelHref, normalizeCommunityHref } from "@/lib/community/community-route"
-import { communityMessageProfileIds, type CommunityReadStateResource } from "@alook/shared"
+import { communityMessageProfileIds, type CommunityReadStateResource } from "@ameyateams/shared"
 import { useCanonicalMessagesById, useCanonicalProfilesProjection, useChannelReadStateProjection, useChannelRosterRows, useRouteChannelProjection } from "@/lib/community-db/projections"
 import { canonicalMessageResource } from "@/lib/community-db/resources"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"

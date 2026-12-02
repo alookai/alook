@@ -1,6 +1,6 @@
 "use client"
 
-import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, isTauri, type CommunityFunnelAnalyticsEvent } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, isTauri, type CommunityFunnelAnalyticsEvent } from "@ameyateams/shared"
 import { readAnalyticsConsent } from "@/lib/analytics-consent"
 import { captureProductAnalytics } from "@/lib/product-analytics"
 import type { CommunityRuntime } from "@/stores/community/runtime"

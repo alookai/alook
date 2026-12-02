@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { sqlQuery, sqlRun } from "@alook/test-utils";
+import { sqlQuery, sqlRun } from "@ameyateams/test-utils";
 
 const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
 const ORIGIN = new URL(APP_URL).origin;

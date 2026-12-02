@@ -2,7 +2,7 @@ import { communityFixtureFetch } from "./business-contract"
 import { createRequire } from "node:module"
 import { resolve } from "node:path"
 import { expect } from "@playwright/test"
-import type { CommunityMachineSummary } from "@alook/shared"
+import type { CommunityMachineSummary } from "@ameyateams/shared"
 import type { CaseResources } from "./case-fixture"
 import { MACHINE_WS_URL, REPO_ROOT, WEB_URL } from "../_setup/paths"
 

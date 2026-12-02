@@ -1,4 +1,4 @@
-import { CommunityResourceBundleSchema, attachDecisionCardViewerDismissed, extractDecisionCardFromEmbeds, markDecisionCardViewerDismissed, AttentionIncludedSchema, type AccountAttentionSnapshot } from "@alook/shared"
+import { CommunityResourceBundleSchema, attachDecisionCardViewerDismissed, extractDecisionCardFromEmbeds, markDecisionCardViewerDismissed, AttentionIncludedSchema, type AccountAttentionSnapshot } from "@ameyateams/shared"
 import type { Transaction } from "@tanstack/react-db"
 import { notifyManager, type QueryClient, type Query } from "@tanstack/react-query"
 import { createStore } from "@tanstack/store"

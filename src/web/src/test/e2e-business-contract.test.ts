@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@ameyateams/shared"
 import { protectCommunityJsonResponse, rejectUnknownCommunityContract } from "@/lib/middleware/response-cache"
 import { communityFixtureFetch } from "./e2e-ui/_fixtures/business-contract"
 import { createSeed } from "./e2e-ui/_fixtures/seed"
@@ -122,7 +122,7 @@ describe("stock caller isolated serialized execution", () => {
   it("admits current notification frames in wire order while retaining exact rejected raw frames", async () => {
     const { EventEmitter } = await import("node:events")
     const { captureNotificationRequests } = await import("./e2e-ui/_fixtures/community-notification-requests")
-    const { encodeCommunityBrowserEvent, encodeCommunityBrowserEventBatch, prepareCommunityDeliveryEvents } = await import("@alook/shared")
+    const { encodeCommunityBrowserEvent, encodeCommunityBrowserEventBatch, prepareCommunityDeliveryEvents } = await import("@ameyateams/shared")
     const { communityWsEventFixtures } = await import("../../../shared/test/community-ws-events.fixtures")
     const page = new EventEmitter()
     const socket = new EventEmitter()

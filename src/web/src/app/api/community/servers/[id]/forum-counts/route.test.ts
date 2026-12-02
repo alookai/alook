@@ -4,8 +4,8 @@ import { NextRequest } from "next/server"
 const mocks = vi.hoisted(() => ({ member: vi.fn(), visible: vi.fn(), count: vi.fn() }))
 vi.mock("@/lib/db", () => ({ getDb: () => ({}) }))
 vi.mock("@/lib/middleware/auth", () => ({ humanAuthPolicy: { resolve: async () => ({ context: { env: { DB: {} }, userId: "viewer", email: "viewer@example.com" } }) } }))
-vi.mock("@alook/shared", async importOriginal => {
-  const actual = await importOriginal<typeof import("@alook/shared")>()
+vi.mock("@ameyateams/shared", async importOriginal => {
+  const actual = await importOriginal<typeof import("@ameyateams/shared")>()
   return { ...actual, queries: { ...actual.queries,
     communityMember: { ...actual.queries.communityMember, getMember: mocks.member },
     communityChannel: { ...actual.queries.communityChannel, listServerChannelsForViewer: mocks.visible },

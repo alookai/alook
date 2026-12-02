@@ -3,7 +3,7 @@ import {
   isThread,
   isDm,
   supportsMessageProperty,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 
 type GuardOk = { ok: true }
 type GuardErr = { ok: false; status: 400; error: string }

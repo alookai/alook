@@ -33,7 +33,7 @@ vi.mock("./daemonRefresh.js", async (importOriginal) => ({
 }));
 import { main, setApiForTesting, setLocalPageCoverCapturerForTesting, decodeTextEscapes, type CliInputStream } from "./index";
 import type { ServerApi } from "../server/contract";
-import { MAX_SERVER_ICON_SIZE_BYTES } from "@alook/shared/constants/community";
+import { MAX_SERVER_ICON_SIZE_BYTES } from "@ameyateams/shared/constants/community";
 import { MESSAGE_SEND_STDIN_POLICY } from "../drivers/systemPrompt";
 
 /** Capture exactly the JSON object the CLI prints to stdout. */

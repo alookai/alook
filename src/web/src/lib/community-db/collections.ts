@@ -1,6 +1,6 @@
 import { createOwnerServerDeleteStore, emptyOwnerServerDeleteState } from "@/stores/community/server-eject-store"
 import type { z } from "zod"
-import { AttentionScopeSchema, AttentionItemSchema } from "@alook/shared"
+import { AttentionScopeSchema, AttentionItemSchema } from "@ameyateams/shared"
 import { clearPersistedCache, type QualifiedPersister, type CommunityRestoredCollections } from "@/lib/query-persister"
 import type { AuxiliaryWindowScope } from "@/lib/community/auxiliary-window-contract"
 import {

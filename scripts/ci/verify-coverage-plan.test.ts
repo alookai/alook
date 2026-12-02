@@ -16,8 +16,8 @@ function buildExecutionPlan(changes, options) {
     const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim()
     nativeInventory = queryNativeTasks({ baseSha: head, headSha: head }).inventory
   }
-  const selected = changes.every(change => change.path.startsWith("src/web/")) ? ["@alook/web"]
-    : changes.every(change => change.path.startsWith("src/email-worker/")) ? ["@alook/email-worker"] : null
+  const selected = changes.every(change => change.path.startsWith("src/web/")) ? ["@ameyateams/web"]
+    : changes.every(change => change.path.startsWith("src/email-worker/")) ? ["@ameyateams/email-worker"] : null
   return createExecutionPlan(changes, {
     ...options,
     nativeTasks: { inventory: nativeInventory, affected: nativeInventory.filter(task => !selected || selected.includes(task.package.name)) },

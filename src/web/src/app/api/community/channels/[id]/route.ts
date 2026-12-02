@@ -13,7 +13,7 @@ import {
   MAX_CHANNEL_TOPIC_LENGTH,
   WS_EVENTS,
   slugify,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { broadcastDeliveriesSafe, fanOutToChannel, fanOutToServerMembers, fanOutToUsers } from "@/lib/community/fanout"
 import { requireChannelAccess, requireMessageSurfaceAccess } from "@/lib/community/permissions"
 import { writeCommunityChannelRead } from "@/lib/community/read-contract"

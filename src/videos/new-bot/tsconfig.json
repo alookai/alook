@@ -19,7 +19,7 @@
       "@/*": [
         "../../web/src/*"
       ],
-      "@alook/shared": [
+      "@ameyateams/shared": [
         "../../shared/src/index.ts"
       ],
       "react": [

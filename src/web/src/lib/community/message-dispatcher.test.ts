@@ -21,8 +21,8 @@ const mockListActivePushTargetsForUsers = vi.fn()
 const mockLogWarn = vi.fn()
 const mockHydrateCreation = vi.fn()
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return {
     ...actual,
     createLogger: () => ({
@@ -83,7 +83,7 @@ vi.mock("./queue-producer", () => ({
   enqueueQueueTasks: (...args: unknown[]) => mockEnqueueQueueTasks(...args),
 }))
 import { dispatchCommittedMessage, planCommittedMessage } from "./message-dispatcher"
-import { BUSINESS_SCHEMA_VERSION, deriveCommunityDeliveryOperationId } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, deriveCommunityDeliveryOperationId } from "@ameyateams/shared"
 
 const message = {
   id: "msg_1",

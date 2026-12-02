@@ -5,7 +5,7 @@ import {
   MAX_ATTACHMENT_SIZE_BYTES,
   parseImReplyRefPlatform,
   queries,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"

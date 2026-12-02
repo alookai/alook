@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { AlookPageEmbedSchema, queries, type Database } from "@alook/shared"
+import { AlookPageEmbedSchema, queries, type Database } from "@ameyateams/shared"
 import { fetchPageHost, pageHostOrigin } from "./page-viewer.server"
 
 export async function registerPageArchive(db: Database, env: RuntimeEnv, botId: string, attachmentId: string) {

@@ -3,7 +3,7 @@ import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getPrimaryDb } from "@/lib/db"
-import { channelReorderRequestSchema, queries, WS_EVENTS } from "@alook/shared"
+import { channelReorderRequestSchema, queries, WS_EVENTS } from "@ameyateams/shared"
 import { fanOutToServerMembers } from "@/lib/community/fanout"
 import { requireServerAdmin } from "@/lib/community/permissions"
 

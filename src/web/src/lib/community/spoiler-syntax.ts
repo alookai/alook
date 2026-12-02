@@ -1,2 +1,2 @@
-export { spoilerSyntax, spoilerFromMarkdown } from "@alook/shared/spoiler-syntax"
-export type { SpoilerNode } from "@alook/shared/spoiler-syntax"
+export { spoilerSyntax, spoilerFromMarkdown } from "@ameyateams/shared/spoiler-syntax"
+export type { SpoilerNode } from "@ameyateams/shared/spoiler-syntax"

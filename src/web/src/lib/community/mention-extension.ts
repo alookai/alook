@@ -2,7 +2,7 @@ import { detectChatMentionType } from "./chat-markdown"
 import Mention from "@tiptap/extension-mention"
 import type { Editor } from "@tiptap/react"
 import { PluginKey } from "@tiptap/pm/state"
-import { MENTION_TYPES, type MentionType } from "@alook/shared"
+import { MENTION_TYPES, type MentionType } from "@ameyateams/shared"
 import type { Member } from "@/lib/community/models/people"
 import {
   createSuggestionCaretRectResolver,

@@ -1,4 +1,4 @@
-import { DM_SERVER, formatRef, parseNameAndTag, parseRef, type CommunityChannelResource, type CommunityServerResource } from "@alook/shared"
+import { DM_SERVER, formatRef, parseNameAndTag, parseRef, type CommunityChannelResource, type CommunityServerResource } from "@ameyateams/shared"
 import type { CommunityWsStoreState } from "@/stores/community/ws-store"
 
 export type ChannelRefResources = {

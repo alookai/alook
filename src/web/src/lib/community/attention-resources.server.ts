@@ -2,7 +2,7 @@ import {
   AccountAttentionSnapshotSchema, communityMessageProfileIds, COMMUNITY_RESOURCE_CONTRACT_VERSION,
   CommunityCategoryResourceSchema, CommunityChannelMembershipResourceSchema, CommunityResourceBundleSchema, CommunityServerResourceSchema, communityChannelResourceFromStorage, isServerOwner, queries,
   withD1Retry, type CommunityResourceBundle, type AccountAttentionProjection, type AccountAttentionSnapshot, type Database,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { loadApiMessageContext, mapMessageForApi } from "./message-payload"
 import { serverIconUrl } from "./storage"
 import { readCommunityResourceProfiles } from "./resource-profiles.server"

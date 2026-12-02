@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, categorySchema, channelSchema, serverSchema } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, categorySchema, channelSchema, serverSchema } from "@ameyateams/shared"
 import { readServerDirectoryWindow, serverDirectoryWindowComplete, ServerDirectorySnapshotSchema } from "./server-directory-window"
 
 const server = serverSchema.parse({ id: "s", position: 0, name: "Server", discriminator: "0042", description: "", ownerId: "viewer", icon: null, official: false, isOwner: true })

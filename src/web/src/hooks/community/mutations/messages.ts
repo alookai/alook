@@ -2,7 +2,7 @@
 import { type OriginalView, type SendMessageArgs, type SendMessageResult, type SendDmMessageArgs } from "@/lib/community/message-send-input"
 import { completeCommunityPublication } from "@/lib/community-db/sync"
 
-import { CommunityChannelResourceSchema, type CommunityChannelResource } from "@alook/shared"
+import { CommunityChannelResourceSchema, type CommunityChannelResource } from "@ameyateams/shared"
 
 import { captureOnboardingFirstMessage } from "@/lib/product-analytics"
 
@@ -34,7 +34,7 @@ import {
   isForumSidebarParent,
   patchForumSidebarActivityExact,
 } from "@/hooks/community/use-forum-sidebar-threads"
-import { isBlocked } from "@alook/shared"
+import { isBlocked } from "@ameyateams/shared"
 import { reconcileAccountReadState } from "@/hooks/community/community-ws/read-state-reconciliation"
 import { reconcileAccountAttention } from "@/hooks/community/use-account-attention"
 import {

@@ -1,7 +1,7 @@
 import Mention from "@tiptap/extension-mention"
 import type { Editor } from "@tiptap/react"
 import { PluginKey } from "@tiptap/pm/state"
-import { formatHandle } from "@alook/shared"
+import { formatHandle } from "@ameyateams/shared"
 import {
   createSuggestionCaretRectResolver,
   type SuggestionCaretAnchorProps,

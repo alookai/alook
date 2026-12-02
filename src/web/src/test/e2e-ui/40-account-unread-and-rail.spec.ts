@@ -1,7 +1,7 @@
 import { CURRENT_COMMUNITY_FIXTURE_HEADERS, confirmCommunityFixtureApiResponse, currentCommunityFixtureError } from "./_fixtures/business-contract"
 import { expectInertBackground } from "./_fixtures/inert-background"
 import type { Locator, Page, Request, Response } from "@playwright/test"
-import { AccountAttentionSnapshotSchema } from "@alook/shared"
+import { AccountAttentionSnapshotSchema } from "@ameyateams/shared"
 import { type CaseResources, expect, test } from "./_fixtures/case-fixture"
 import { composerEditable, gotoAfterUserWsAuth } from "./_fixtures/actions"
 import { tid } from "./_fixtures/testids"

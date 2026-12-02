@@ -1,7 +1,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare"
 import { NextResponse, type NextRequest } from "next/server"
 import { z } from "zod"
-import { AlookPageCommentSchema, queries, readBoundedJsonRequest } from "@alook/shared"
+import { AlookPageCommentSchema, queries, readBoundedJsonRequest } from "@ameyateams/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { pageServiceAuthorized } from "@/lib/community/page-viewer.server"
 import { sendPageComment } from "@/lib/community/page-comments.server"

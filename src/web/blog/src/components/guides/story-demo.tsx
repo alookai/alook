@@ -7,7 +7,7 @@ import { ForumView } from "@/components/community/channels/forum-view";
 import { LandingShellMotion } from "@/components/home/landing-shell-motion";
 import { CommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation";
 import { MachineCard } from "@/components/community/machines/machine-card";
-import type { CommunityMachineSummary } from "@alook/shared";
+import type { CommunityMachineSummary } from "@ameyateams/shared";
 import { MentionRow } from "@/components/community/messages/composer-suggestion-popups";
 import { ComposerPreview } from "@/components/community/messages/composer-preview";
 import { Message } from "@/components/community/messages/message";

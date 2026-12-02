@@ -1,7 +1,7 @@
 import { withAuth } from "./auth-policy"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest, NextResponse } from "next/server"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@ameyateams/shared"
 import { communityActorPolicy } from "./community-actor"
 import { apiFetch } from "@/lib/api/client"
 import { humanAuthPolicy, cookieHumanAuthPolicy, optionalAuthPolicy } from "./auth"
@@ -11,8 +11,8 @@ vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: vi.fn(async () 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 vi.mock("./community-agent-runner-auth", () => ({ resolveBotActor: mocks.bot }))
 vi.mock("@/lib/auth", () => ({ getAuth: vi.fn(() => ({ api: { getSession: mocks.session, signOut: mocks.signOut } })) }))
-vi.mock("@alook/shared", async original => {
-  const actual = await original<typeof import("@alook/shared")>()
+vi.mock("@ameyateams/shared", async original => {
+  const actual = await original<typeof import("@ameyateams/shared")>()
   return { ...actual, createDb: vi.fn(() => ({})), queries: { ...actual.queries, user: { ...actual.queries.user, getUserInternal: mocks.user } } }
 })
 

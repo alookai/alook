@@ -1,8 +1,8 @@
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 const mocks = vi.hoisted(() => ({ access: vi.fn(), channel: vi.fn(), participants: vi.fn(), audience: vi.fn(), users: vi.fn(), serverMembers: vi.fn(), resolve: vi.fn() }))
 vi.mock("./permissions", () => ({ requireMessageSurfaceAccess: mocks.access }))
-vi.mock("@alook/shared", async (original) => ({ ...await original<typeof import("@alook/shared")>(), queries: {
+vi.mock("@ameyateams/shared", async (original) => ({ ...await original<typeof import("@ameyateams/shared")>(), queries: {
   communityChannel: { getChannelForMember: mocks.channel, listChannelMemberUserIds: mocks.audience },
   communityThread: { listThreadParticipants: mocks.participants }, user: { getUsersByIds: mocks.users },
   communityMember: { getMembersByUserIds: mocks.serverMembers }, communityMembersResolver: { resolveScopeMembers: mocks.resolve },

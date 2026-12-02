@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { randomUUID } from "node:crypto"
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION, DEV_WEB_URL } from "@alook/shared"
-import { signUp, signIn, sessionRequest, sqlRun } from "@alook/test-utils"
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION, DEV_WEB_URL } from "@ameyateams/shared"
+import { signUp, signIn, sessionRequest, sqlRun } from "@ameyateams/test-utils"
 
 const appUrl = process.env.APP_URL ?? DEV_WEB_URL
 const email = `retired-cli-${randomUUID()}@test.local`

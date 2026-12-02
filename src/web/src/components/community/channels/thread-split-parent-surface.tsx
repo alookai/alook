@@ -2,7 +2,7 @@
 
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useLayoutEffect, useState, type ComponentProps } from "react"
-import { canManageServer, isForum, USE_SERVER_DEFAULT } from "@alook/shared"
+import { canManageServer, isForum, USE_SERVER_DEFAULT } from "@ameyateams/shared"
 import { toastApiError } from "@/lib/api/client"
 import type { Channel } from "@/lib/community/models/navigation"
 import type { ServerDetail } from "@/hooks/community/use-servers"

@@ -1,7 +1,7 @@
 "use client"
 
 import type { ComponentPropsWithoutRef, MouseEvent } from "react"
-import { isTauri } from "@alook/shared"
+import { isTauri } from "@ameyateams/shared"
 import { toast } from "sonner"
 
 export const MESSAGE_EXTERNAL_LINK_ERROR = "Couldn't open link in your browser"

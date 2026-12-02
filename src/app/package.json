@@ -1,5 +1,5 @@
 {
-  "name": "@alook/app",
+  "name": "@ameyateams/app",
   "version": "0.1.77",
   "description": "Run Alook locally — one command, no clone needed",
   "license": "Apache-2.0",
@@ -31,7 +31,7 @@
   },
   "scripts": {
     "build": "bun build src/index.ts --outdir dist --target node --format esm --external commander --external wrangler && node scripts/bundle-daemon.mjs",
-    "prepack": "node ../../scripts/ci/run-turbo.mjs run @alook/app#build && node -e \"const{existsSync}=require('fs');if(!existsSync('bundled/web'))throw new Error('bundled/ missing — run pnpm bundle first')\"",
+    "prepack": "node ../../scripts/ci/run-turbo.mjs run @ameyateams/app#build && node -e \"const{existsSync}=require('fs');if(!existsSync('bundled/web'))throw new Error('bundled/ missing — run pnpm bundle first')\"",
     "bundle": "bun run scripts/bundle.ts",
     "knip": "knip",
     "lint": "eslint src/ --max-warnings=0",
@@ -45,7 +45,7 @@
     "wrangler": "4.168.0"
   },
   "devDependencies": {
-    "@alook/shared": "workspace:*",
+    "@ameyateams/shared": "workspace:*",
     "@types/bun": "^1.4.5",
     "eslint": "^9.39.5",
     "knip": "^6.32.2",

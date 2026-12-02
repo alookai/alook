@@ -3,7 +3,7 @@ import * as path from "path";
 import * as fs from "fs";
 import { fileURLToPath } from "url";
 import { getDriver, listRuntimeIds, type RuntimeId } from "./drivers/index.js";
-import type { RuntimeReasoningCatalog } from "@alook/agent-driver";
+import type { RuntimeReasoningCatalog } from "@ameyateams/agent-driver";
 
 /**
  * Locate the Alook agent CLI entry point.

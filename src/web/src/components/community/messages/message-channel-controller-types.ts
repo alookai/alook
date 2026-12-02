@@ -1,6 +1,6 @@
 import type { CommunityUserCore } from "@/lib/community/models/people"
 import type { ReactNode } from "react"
-import type { MentionType, CommunityResourceProfile } from "@alook/shared"
+import type { MentionType, CommunityResourceProfile } from "@ameyateams/shared"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
 import type { SendAttachment } from "./composer"
 import type { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"

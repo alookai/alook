@@ -1,7 +1,7 @@
 import { act } from "@/test/react-dom-harness"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, CommunityAcceptedFriendsReadSchema, CommunityBlockedFriendsReadSchema, CommunityPendingFriendsReadSchema } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, CommunityAcceptedFriendsReadSchema, CommunityBlockedFriendsReadSchema, CommunityPendingFriendsReadSchema } from "@ameyateams/shared"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
 
@@ -16,8 +16,8 @@ vi.mock("@/lib/middleware/community-actor", () => {
   }
 })
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => mocks.api(...args) }))
-vi.mock("@alook/shared", async original => {
-  const actual = await original<typeof import("@alook/shared")>()
+vi.mock("@ameyateams/shared", async original => {
+  const actual = await original<typeof import("@ameyateams/shared")>()
   return { ...actual, queries: { ...actual.queries,
     communityFriendship: { ...actual.queries.communityFriendship, listFriends: (...args: unknown[]) => mocks.accepted(...args), listBlocked: (...args: unknown[]) => mocks.blocked(...args), listPending: (...args: unknown[]) => mocks.pending(...args) },
     communityMessage: { ...actual.queries.communityMessage, getMessagesByIdsInChannels: vi.fn(async () => []) },

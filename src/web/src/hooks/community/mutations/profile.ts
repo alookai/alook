@@ -1,6 +1,6 @@
 "use client"
 
-import { parseCommunitySelfProfileRead, type CommunitySelfProfileRead } from "@alook/shared"
+import { parseCommunitySelfProfileRead, type CommunitySelfProfileRead } from "@ameyateams/shared"
 
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 

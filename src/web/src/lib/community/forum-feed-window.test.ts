@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, communityReadSchemas } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, communityReadSchemas } from "@ameyateams/shared"
 
 const mocks = vi.hoisted(() => ({
   apiFetch: vi.fn(),
@@ -14,8 +14,8 @@ vi.mock("@/lib/api/client", async (original) => {
   }
 })
 
-vi.mock("@alook/shared", async (original) => {
-  const actual = await original<typeof import("@alook/shared")>()
+vi.mock("@ameyateams/shared", async (original) => {
+  const actual = await original<typeof import("@ameyateams/shared")>()
   return {
     ...actual,
     communityReadSchemas: (...args: Parameters<typeof actual.communityReadSchemas>) => {

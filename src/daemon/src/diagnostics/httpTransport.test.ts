@@ -1,6 +1,6 @@
 import { Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import type { DiagnosticReportFailureCode } from "@alook/shared";
+import type { DiagnosticReportFailureCode } from "@ameyateams/shared";
 
 type TransportResult =
   | { kind: "terminal"; status: "uploaded" | "failed" }

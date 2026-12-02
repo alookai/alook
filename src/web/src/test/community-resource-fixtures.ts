@@ -1,6 +1,6 @@
-import { parseCommunityServerMembersRead, CommunityResourceProfileSchema, CommunityInvitesReadSchema, type CommunityInviteListItem, type CommunityResourceProfile } from "@alook/shared"
+import { parseCommunityServerMembersRead, CommunityResourceProfileSchema, CommunityInvitesReadSchema, type CommunityInviteListItem, type CommunityResourceProfile } from "@ameyateams/shared"
 import { CommunityAcceptedFriendsReadSchema, CommunityBlockedFriendsReadSchema, CommunityPendingFriendsReadSchema, AccountAttentionSnapshotSchema, CommunityThreadsReadSchema, encodeCommunityBrowserEvent, BUSINESS_SCHEMA_VERSION, CommunityMachineSummarySchema, CommunityChannelResourceSchema, CommunityMessageResourceSchema, CommunityServerResourceSchema, CommunityCategoryResourceSchema, CommunityResourceBundleSchema,
-  type CommunityChannelResource, type CommunityMessageResource, type CommunityResourceBundle } from "@alook/shared"
+  type CommunityChannelResource, type CommunityMessageResource, type CommunityResourceBundle } from "@ameyateams/shared"
 
 export function channelResourceFixture(fields: Partial<CommunityChannelResource> = {}): CommunityChannelResource {
   return CommunityChannelResourceSchema.parse({ id: "c1", type: "text", serverId: "s1", categoryId: null,
@@ -155,7 +155,7 @@ export function forumFeedScenarioFixture(channelId: string, scenario: ForumFeedS
   })
 }
 
-export function attentionSnapshotScenarioFixture(scenario: Omit<import("@alook/shared").AccountAttentionSnapshot, "resources">, viewerId = "viewer") {
+export function attentionSnapshotScenarioFixture(scenario: Omit<import("@ameyateams/shared").AccountAttentionSnapshot, "resources">, viewerId = "viewer") {
   const { included } = scenario
   const servers = included.servers.map(row => serverResourceFixture({ ...row, ownerId: viewerId }))
   const channels = [

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { flattenError } from "zod"
-import { queries, withD1Retry, CommunityAgentSendRequestSchema, WS_EVENTS, PARTICIPANT_SOURCE, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, type CommunityContract } from "@alook/shared"
+import { queries, withD1Retry, CommunityAgentSendRequestSchema, WS_EVENTS, PARTICIPANT_SOURCE, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, type CommunityContract } from "@ameyateams/shared"
 import { getDb } from "@/lib/db"
 import { mapPostedMessageForApi, readCommunityMessageProfiles } from "./message-payload"
 import { checkRateLimit } from "@/lib/rate-limit"
@@ -103,7 +103,7 @@ export async function handleHumanSend(
   return response
 }
 
-async function humanMessageConfirmation(db: ReturnType<typeof getDb>, contract: CommunityContract, channelId: string, payload: { message: unknown; relatedMessages?: import("@alook/shared").CommunityMessageResource[]; deduped?: boolean; threadId?: string }, status: number): Promise<NextResponse> {
+async function humanMessageConfirmation(db: ReturnType<typeof getDb>, contract: CommunityContract, channelId: string, payload: { message: unknown; relatedMessages?: import("@ameyateams/shared").CommunityMessageResource[]; deduped?: boolean; threadId?: string }, status: number): Promise<NextResponse> {
   const message = CommunityMessagePostedSchema.shape.message.parse(payload.message)
   const profiles = await readCommunityMessageProfiles(db, [message, ...(payload.relatedMessages ?? [])])
   return NextResponse.json(CommunityMessagePostedSchema.parse({ contractVersion: contract, channelId, ...payload, profiles, deduped: payload.deduped === true }), {

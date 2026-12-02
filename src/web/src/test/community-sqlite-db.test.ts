@@ -1,11 +1,11 @@
 import rawContractInput0 from "../../migrations/0068_dm_to_channel.sql?raw"
 import { afterEach, expect, it } from "vitest"
 import { createRequire } from "node:module"
-import { queries } from "@alook/shared"
+import { queries } from "@ameyateams/shared"
 import { user } from "../../../shared/src/db/schema"
 import { createCommunitySqliteDb } from "./community-sqlite-db"
 
-const { eq } = createRequire(import.meta.resolve("@alook/shared"))("drizzle-orm") as { eq: (column: typeof user.id, value: string) => ReturnType<typeof user.id.getSQL> }
+const { eq } = createRequire(import.meta.resolve("@ameyateams/shared"))("drizzle-orm") as { eq: (column: typeof user.id, value: string) => ReturnType<typeof user.id.getSQL> }
 const stores: ReturnType<typeof createCommunitySqliteDb>[] = []
 afterEach(() => { for (const store of stores) store.sqlite.close(); stores.length = 0 })
 function fixture() {

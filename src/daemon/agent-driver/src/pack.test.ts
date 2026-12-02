@@ -29,7 +29,7 @@ function packageVersion(root: string): string {
   return (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version;
 }
 
-describe("packed @alook/agent-driver", () => {
+describe("packed @ameyateams/agent-driver", () => {
   it("shares the daemon version and installs with only its documented exports", { timeout: 120_000 }, async () => {
     expect(packageVersion(packageRoot)).toBe(packageVersion(join(repositoryRoot, "src/daemon")));
 
@@ -53,7 +53,7 @@ describe("packed @alook/agent-driver", () => {
       shell: process.platform === "win32",
     });
     writeFileSync(join(root, "usage.ts"), `
-import { createAgentDriverSdk, type AgyConfig, type AgyCapabilities } from "@alook/agent-driver";
+import { createAgentDriverSdk, type AgyConfig, type AgyCapabilities } from "@ameyateams/agent-driver";
 
 const sdk = createAgentDriverSdk();
 const agyConfig: AgyConfig = { model: { kind: "default" } };
@@ -144,8 +144,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       chmodSync(executable, 0o755);
     }
     writeFileSync(join(root, "runtime.mjs"), `
-import { createBuiltinAgentDriverSdk } from "@alook/agent-driver/host";
-import { createFakeAgentDriverHost } from "@alook/agent-driver/testing";
+import { createBuiltinAgentDriverSdk } from "@ameyateams/agent-driver/host";
+import { createFakeAgentDriverHost } from "@ameyateams/agent-driver/testing";
 const sdk = createBuiltinAgentDriverSdk({ host: createFakeAgentDriverHost({
   environmentLayers: {
     base: process.env,
@@ -173,7 +173,7 @@ await opened.session.stop({ reason: "owner_request", forceAfterMs: 1_000 });
 await opened.session.closed;
 if (!events.some((event) => event.type === "assistant_message_completed" && event.text === "packed-ok")) throw new Error("missing packed text event: " + JSON.stringify(events));
 try {
-  await import("@alook/agent-driver/internal/adapter");
+  await import("@ameyateams/agent-driver/internal/adapter");
   throw new Error("private subpath unexpectedly exported");
 } catch (error) {
   if (error?.code !== "ERR_PACKAGE_PATH_NOT_EXPORTED") throw error;
@@ -181,14 +181,14 @@ try {
 `);
     await execFileAsync(process.execPath, [join(root, "runtime.mjs")], { cwd: root });
 
-    const declarationFiles = readdirSync(join(root, "node_modules/@alook/agent-driver/dist"), { recursive: true })
+    const declarationFiles = readdirSync(join(root, "node_modules/@ameyateams/agent-driver/dist"), { recursive: true })
       .filter((name): name is string => typeof name === "string" && name.endsWith(".d.ts"));
     const declarations = declarationFiles
-      .map((name) => readFileSync(join(root, "node_modules/@alook/agent-driver/dist", name), "utf8"))
+      .map((name) => readFileSync(join(root, "node_modules/@ameyateams/agent-driver/dist", name), "utf8"))
       .join("\n");
-    expect(declarations).not.toContain("@alook/daemon");
+    expect(declarations).not.toContain("@ameyateams/daemon");
     expect(declarations).not.toContain("src/daemon/src");
-    const installedDist = join(root, "node_modules/@alook/agent-driver/dist");
+    const installedDist = join(root, "node_modules/@ameyateams/agent-driver/dist");
     const rootDeclaration = readFileSync(join(installedDist, "index.d.ts"), "utf8");
     const testingDeclaration = readFileSync(join(installedDist, "testing/index.d.ts"), "utf8");
     const hostDeclaration = readFileSync(join(installedDist, "host.d.ts"), "utf8");

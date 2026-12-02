@@ -1,4 +1,4 @@
-import { createDb, queries } from "@alook/shared"
+import { createDb, queries } from "@ameyateams/shared"
 import type { RouterContext } from "../router-context"
 
 export type MachineCommandForwarding =

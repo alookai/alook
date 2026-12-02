@@ -10,10 +10,10 @@ const source = join(daemonRoot, "dist", "cli", "index.js");
 const targetDir = join(appRoot, "dist", "daemon");
 const target = join(targetDir, "index.js");
 
-if (!existsSync(source)) throw new Error("@alook/daemon build did not produce dist/cli/index.js");
+if (!existsSync(source)) throw new Error("@ameyateams/daemon build did not produce dist/cli/index.js");
 
 rmSync(join(appRoot, "dist", "cli"), { recursive: true, force: true });
 rmSync(targetDir, { recursive: true, force: true });
 mkdirSync(targetDir, { recursive: true });
 cpSync(source, target);
-console.log("[bundle-daemon] Copied @alook/daemon dist/cli/index.js → dist/daemon/index.js");
+console.log("[bundle-daemon] Copied @ameyateams/daemon dist/cli/index.js → dist/daemon/index.js");

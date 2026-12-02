@@ -1,5 +1,5 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { BillingPortalRequestSchema, BillingRedirectResponseSchema } from "@alook/shared"
+import { BillingPortalRequestSchema, BillingRedirectResponseSchema } from "@ameyateams/shared"
 import { cookieHumanAuthPolicy } from "@/lib/middleware/auth"
 import { getPrimaryDb } from "@/lib/db"
 import { billingClient, billingFailure, billingResponse } from "@/lib/billing/client"

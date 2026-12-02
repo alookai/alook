@@ -10,7 +10,7 @@
  *   4. Fallback: `RuntimeError`.
  */
 import { createHash } from "crypto";
-import { scrubAgentDriverDiagnosticText } from "@alook/agent-driver/host";
+import { scrubAgentDriverDiagnosticText } from "@ameyateams/agent-driver/host";
 
 /** Excerpt cap for the runtime-error diagnostic envelope's `runtime_error_message_excerpt`. */
 const ERROR_EXCERPT_MAX_BYTES = 4000;

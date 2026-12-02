@@ -12,7 +12,7 @@ import {
   encodeCommunityBrowserEventBatchForContract,
   prepareCommunityDeliveryEvents,
   type CommunityWsEvent,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { communityKeys } from "@/lib/query-keys"
 
 const reconcileCommunityWsReconnect = vi.hoisted(() => vi.fn(async () => ({

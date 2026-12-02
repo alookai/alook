@@ -34,7 +34,7 @@ export function buildOutputRoots(zones = ["web", "blog"]) {
 }
 
 function nativeBuildHashes(root, outputRoots, nodeVersion) {
-  const tasks = outputRoots.map(path => path.includes("/blog/") ? "@alook/web#build:blog" : "@alook/web#build")
+  const tasks = outputRoots.map(path => path.includes("/blog/") ? "@ameyateams/web#build:blog" : "@ameyateams/web#build")
   const result = queryTurboTasks(tasks, { root, nodeVersion })
   if (result.error || result.status !== 0) throw new Error("native build identity query failed")
   const report = JSON.parse(result.stdout)
@@ -50,13 +50,13 @@ function buildIdentity(root, outputRoots, nodeVersionForHash) {
   const packageManager = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8")).packageManager
   requiredString(packageManager, "package manager")
   const turbo = JSON.parse(readFileSync(resolve(root, "turbo.json"), "utf8"))
-  const tasks = outputRoots.map(path => path.includes("/blog/") ? "@alook/web#build:blog" : "@alook/web#build")
+  const tasks = outputRoots.map(path => path.includes("/blog/") ? "@ameyateams/web#build:blog" : "@ameyateams/web#build")
   const patterns = [...turbo.globalEnv || [], ...tasks.flatMap(task => turbo.tasks[task].env || [])]
   const names = Object.keys(process.env).filter(name => !name.startsWith("ALOOK_TASK_")
     && patterns.some(pattern => pattern.endsWith("*") ? name.startsWith(pattern.slice(0, -1)) : name === pattern)).sort()
   const env = Object.fromEntries(names.map(name => [name, process.env[name]]))
   const files = {}
-  for (const folder of ["src/web", ...(tasks.includes("@alook/web#build:blog") ? ["src/web/blog"] : [])]) {
+  for (const folder of ["src/web", ...(tasks.includes("@ameyateams/web#build:blog") ? ["src/web/blog"] : [])]) {
     const absolute = resolve(root, folder)
     for (const name of existsSync(absolute) ? readdirSync(absolute).sort() : []) {
       if (/^(?:\.env|\.dev\.vars)(?:\..*)?$/.test(name) && statSync(resolve(absolute, name)).isFile()) {

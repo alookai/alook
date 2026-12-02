@@ -5,7 +5,7 @@ import {
   parseNameAndTag,
   isBlocked,
   CommunityAgentFriendRequestSchema,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { getDb } from "@/lib/db"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import type { BotActor, CommunityActor } from "@/lib/middleware/community-actor"

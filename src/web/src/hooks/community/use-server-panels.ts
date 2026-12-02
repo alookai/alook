@@ -1,6 +1,6 @@
 "use client"
 import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
-import { CommunityInvitesReadSchema, CommunityPresenceReadSchema, type CommunityPresenceRead } from "@alook/shared"
+import { CommunityInvitesReadSchema, CommunityPresenceReadSchema, type CommunityPresenceRead } from "@ameyateams/shared"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import type { QueryFunctionContext } from "@tanstack/react-query"
 

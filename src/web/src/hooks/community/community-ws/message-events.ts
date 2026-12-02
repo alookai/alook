@@ -8,7 +8,7 @@ import {
   type CommunityMessageUpdated,
   type CommunityPinAdd,
   type CommunityPinRemove,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { scheduleAccountAttentionReconcile } from "@/hooks/community/use-account-attention"
 
 import {

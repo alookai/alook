@@ -5,7 +5,7 @@ import { handleServerRailChanged } from "./server-rail-reconciliation"
 
 import { getCommunityRuntime } from "@/stores/community/runtime"
 
-import type { CommunityWsEvent } from "@alook/shared"
+import type { CommunityWsEvent } from "@ameyateams/shared"
 import type { CommunityWsReconcilePolicy } from "@/lib/community/ws-connection-types"
 import type {
   CommunityWsDispatchContext,

@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest"
 import { randomUUID } from "node:crypto"
-import { sqlQuery, sqlRun } from "@alook/test-utils"
+import { sqlQuery, sqlRun } from "@ameyateams/test-utils"
 
 const TABLE = "deviceCode"
 const seed = randomUUID()

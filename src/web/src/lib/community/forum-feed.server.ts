@@ -1,4 +1,4 @@
-import { queries, type Database } from "@alook/shared"
+import { queries, type Database } from "@ameyateams/shared"
 import { encodeForumCreatedAtCursor, type ForumCreatedAtCursor } from "./forum-feed-cursor"
 
 export async function readCommunityForumRows(db: Database, channelId: string, input: { tag?: string; cursor?: Pick<ForumCreatedAtCursor, "createdAt" | "id">; pageSize: number; includes: ReadonlySet<string> }) {

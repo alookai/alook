@@ -1,6 +1,6 @@
 import { messageReadPageFixture } from "@/test/community-resource-fixtures"
 import { dmListRowFixture, messageSeedFixture, serverDirectoryFixture } from "@/test/community-resource-fixtures"
-import { COMMUNITY_CONVERSATION_ANCHOR_MISSING } from "@alook/shared"
+import { COMMUNITY_CONVERSATION_ANCHOR_MISSING } from "@ameyateams/shared"
 import { ingestDms, ingestMessages, ingestServerDetail, retireCommunityChannelReading } from "@/lib/community-db/sync"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"

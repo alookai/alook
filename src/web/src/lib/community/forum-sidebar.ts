@@ -1,4 +1,4 @@
-import { compareAsciiSqliteBinary, FORUM_ARCHIVE_TAG, FORUM_SIDEBAR_MAX_PER_PARENT, FORUM_SIDEBAR_ACTIVITY_WINDOW_MS } from "@alook/shared"
+import { compareAsciiSqliteBinary, FORUM_ARCHIVE_TAG, FORUM_SIDEBAR_MAX_PER_PARENT, FORUM_SIDEBAR_ACTIVITY_WINDOW_MS } from "@ameyateams/shared"
 import type { AttentionScopeRow, ChannelMembershipRow, ChannelRow, MessageRow } from "@/lib/community-db/schema"
 
 export type ForumSidebarThread = Pick<ChannelRow, "id"> & { unread: boolean } & {

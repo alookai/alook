@@ -23,9 +23,9 @@ import type {
   AgentSessionResult,
   BuiltinBackendSpecs,
   DeliveryReceipt,
-} from "@alook/agent-driver";
-import type { AdapterEvent } from "@alook/agent-driver/adapter-author";
-import { createBuiltinAgentDriverRegistry } from "@alook/agent-driver/adapter-author";
+} from "@ameyateams/agent-driver";
+import type { AdapterEvent } from "@ameyateams/agent-driver/adapter-author";
+import { createBuiltinAgentDriverRegistry } from "@ameyateams/agent-driver/adapter-author";
 import type { AgentBackend as Driver } from "../drivers/index.js";
 import type { HostLaunchContext as LaunchContext } from "./hostContext.js";
 import type { RuntimeConfig } from "../runtimeConfig.js";

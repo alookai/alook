@@ -1,5 +1,5 @@
-import { createLogger, queries, type Database, type MobilePushQueueTaskV1 } from "@alook/shared"
-import { decrypt } from "@alook/shared/crypto"
+import { createLogger, queries, type Database, type MobilePushQueueTaskV1 } from "@ameyateams/shared"
+import { decrypt } from "@ameyateams/shared/crypto"
 import { buildPushNotificationPayload } from "./notification-payload"
 import { sendApnsNotification } from "./providers/apns"
 import {

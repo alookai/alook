@@ -1,9 +1,9 @@
 import type { Handler, Handlers } from "mdast-util-to-hast"
 import type { Element } from "hast"
-import type { MentionNode, ChannelRefNode, ServerRefNode } from "@alook/shared/chat-syntax"
-import type { SpoilerNode } from "@alook/shared/spoiler-syntax"
-export { chatSyntaxPlugin } from "@alook/shared/chat-syntax"
-export type { MentionNode, ChannelRefNode, ServerRefNode } from "@alook/shared/chat-syntax"
+import type { MentionNode, ChannelRefNode, ServerRefNode } from "@ameyateams/shared/chat-syntax"
+import type { SpoilerNode } from "@ameyateams/shared/spoiler-syntax"
+export { chatSyntaxPlugin } from "@ameyateams/shared/chat-syntax"
+export type { MentionNode, ChannelRefNode, ServerRefNode } from "@ameyateams/shared/chat-syntax"
 
 // `remarkRehypeOptions.handlers` — converts each custom mdast node directly
 // into a hast element, skipping the HTML-string round-trip entirely. Tag

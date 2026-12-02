@@ -3,7 +3,7 @@ import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_FOCUS_SET_EVENT,
   WS_EVENTS,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { createMockCtx, createMockWebSocket } from "../__mocks__/cf"
 import { createCountingSqliteD1, seedServerWithMembers } from "../test/sqlite-d1"
 

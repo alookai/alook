@@ -1,5 +1,5 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { queries, withD1Retry } from "@alook/shared"
+import { queries, withD1Retry } from "@ameyateams/shared"
 import { writeJSON } from "@/lib/middleware/helpers"
 import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy, rejectBot } from "@/lib/middleware/community-actor"

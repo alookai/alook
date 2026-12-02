@@ -25,7 +25,7 @@ import {Rocket,Plus,X} from 'lucide-react';
 import {ClosingLaptop} from './ClosingLaptop';
 import {OpeningQuestion} from './OpeningQuestion';
 import {ProductComposer} from './ProductComposer';
-import type {BotCreationPayload} from '@alook/shared';
+import type {BotCreationPayload} from '@ameyateams/shared';
 import type {CommunityProfile} from '@/lib/community/models/people';
 import timing from './timing.json';
 const ease={extrapolateLeft:'clamp',extrapolateRight:'clamp',easing:Easing.bezier(.22,1,.36,1)} as const;

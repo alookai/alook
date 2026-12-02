@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
-import { USE_SERVER_DEFAULT } from "@alook/shared"
+import { USE_SERVER_DEFAULT } from "@ameyateams/shared"
 import { fn } from "storybook/test"
 import { PreviewCommunityShell } from "../../preview/community-shell"
 import { TextChannelSurface } from "@/components/community/channels/text-channel-surface"

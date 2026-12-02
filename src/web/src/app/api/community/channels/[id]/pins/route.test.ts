@@ -19,8 +19,8 @@ const mockFanOut = vi.fn();
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }));
 
 // Keep the real isUniqueConstraintError; only stub the query functions.
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual("@alook/shared");
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual("@ameyateams/shared");
   return {
     ...actual,
     queries: {

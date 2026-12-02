@@ -1,4 +1,4 @@
-import { createLogger, queries } from "@alook/shared";
+import { createLogger, queries } from "@ameyateams/shared";
 import { getPrimaryDb } from "@/lib/db";
 import { withEnv } from "@/lib/middleware/env";
 import {

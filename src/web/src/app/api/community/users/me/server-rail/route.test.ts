@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-import { MAX_SERVER_RAIL_REQUEST_BYTES } from "@alook/shared"
+import { MAX_SERVER_RAIL_REQUEST_BYTES } from "@ameyateams/shared"
 
 vi.mock("@opennextjs/cloudflare", () => ({
   getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
@@ -16,8 +16,8 @@ vi.mock("nanoid", async () => {
   const actual = await vi.importActual<typeof import("nanoid")>("nanoid")
   return { ...actual, nanoid: vi.fn(() => "folder_generated") }
 })
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return {
     ...actual,
     queries: {

@@ -1,4 +1,4 @@
-import type { BotCreationPayload } from "@alook/shared"
+import type { BotCreationPayload } from "@ameyateams/shared"
 
 export function botCreationFixture(overrides: Partial<BotCreationPayload> = {}): BotCreationPayload {
   return {

@@ -1,4 +1,4 @@
-import { queries, type Database } from "@alook/shared"
+import { queries, type Database } from "@ameyateams/shared"
 import { pushBotEventToMachine } from "./bot-push"
 
 export async function completeBotCreation(env: Env, db: Database, ownerId: string, owner: { name: string; discriminator: string }, bots: readonly { id: string; name: string; discriminator: string; description: string; machineId: string }[]) {

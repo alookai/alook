@@ -14,7 +14,7 @@ import {
   encodeCommunityBrowserEvent,
   encodeCommunityUserTargetPathSegment,
   utf8ByteLength,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { communityWsEventFixtures } from "../../../shared/test/community-ws-events.fixtures"
 
 const sharedMocks = getSharedMocks()

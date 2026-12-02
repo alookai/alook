@@ -11,13 +11,13 @@ import { ChevronLeft } from "@/components/icons/lucide";
 import { useQueryClient, useQuery, useMutation } from "@tanstack/react-query"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import type { AlookMode } from "@alook/shared"
+import type { AlookMode } from "@ameyateams/shared"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import {
   isPresenceOnline,
   releaseVersionGte,
   SELF_UPDATE_MIN_DAEMON_VERSION,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"

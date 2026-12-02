@@ -1,7 +1,7 @@
 import {
   buildCommunityNotificationCopy,
   type queries,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 
 export interface PushNotificationPayload {
   notificationId: string

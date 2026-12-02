@@ -18,7 +18,7 @@ import { createCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/commu
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { MousePointer2 } from "lucide-react";
 import { Activity, Check, MoreVertical, RotateCcw, Search, UserPlus } from "@/components/icons/lucide";
-import type { CommunityMachineSummary } from "@alook/shared"
+import type { CommunityMachineSummary } from "@ameyateams/shared"
 import type { AvatarDraft } from "@/components/avatar"
 import { Button } from "@/components/ui/button"
 import { ComposerPreview } from "@/components/community/messages/composer-preview"

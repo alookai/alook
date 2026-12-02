@@ -2,7 +2,7 @@ import { afterAll, afterEach, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { PII_SOURCE_MAX_BYTES } from "@alook/shared";
+import { PII_SOURCE_MAX_BYTES } from "@ameyateams/shared";
 import { PII_DEFAULTS } from "./defaults.js";
 import { compilePiiSource, PiiRunner } from "./evaluator.js";
 import { PiiStore } from "./store.js";

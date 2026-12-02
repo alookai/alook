@@ -4,7 +4,7 @@ import { QueryClient } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { useBotWebhookDeliveries, useBotWebhooks } from "./use-bot-webhooks"
-import type { BotWebhookDelivery, BotWebhookSummary } from "@alook/shared"
+import type { BotWebhookDelivery, BotWebhookSummary } from "@ameyateams/shared"
 
 const apiFetch = vi.fn()
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args) }))

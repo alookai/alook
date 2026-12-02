@@ -6,14 +6,14 @@ import {
   MAX_MARK_NOTE_BYTES,
   messagePropertyCapabilities,
   type MessagePropertyMutation,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { getDb, getPrimaryDb } from "@/lib/db"
 import { listForumTagsForActor, mutateForumTagsForActor } from "@/lib/community/forum-tag-operations"
 import { listReactionsForActor, removeReactionForActor, setReactionForActor } from "@/lib/community/reaction-operations"
 import { resolveMessageRefForBot } from "@/lib/community/resolve-message-ref"
 import { requireBot, communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
-import { queries } from "@alook/shared"
+import { queries } from "@ameyateams/shared"
 
 type PropertyType = MessagePropertyMutation["type"]
 

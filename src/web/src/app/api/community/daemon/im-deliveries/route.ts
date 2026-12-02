@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server"
-import { DaemonImDeliveryReportSchema, queries } from "@alook/shared"
+import { DaemonImDeliveryReportSchema, queries } from "@ameyateams/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { machineAuthPolicy } from "@/lib/middleware/community-daemon-auth"

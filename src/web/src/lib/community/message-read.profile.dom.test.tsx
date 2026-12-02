@@ -1,6 +1,6 @@
 import { createElement, Profiler } from "react"
 import { afterEach, expect, it, vi } from "vitest"
-import { COMMUNITY_CONTRACT_VERSION, CommunityMessagesReadSchema, encodeCommunityBrowserEvent, decodeCommunityBrowserEvent } from "@alook/shared"
+import { COMMUNITY_CONTRACT_VERSION, CommunityMessagesReadSchema, encodeCommunityBrowserEvent, decodeCommunityBrowserEvent } from "@ameyateams/shared"
 import { createCommunitySqliteDb } from "@/test/community-sqlite-db"
 import { act, render, waitFor } from "@/test/react-dom-harness"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
@@ -88,7 +88,7 @@ it.each(["messages", "entry", "committed-ws"].flatMap(scenario => [false, true].
 })
 
 it.each(["initial", "two-hop"])("carries the actual SQL approval author through strict encoding and first native consumption (%s)", async scenario => {
-  const { queries } = await import("@alook/shared")
+  const { queries } = await import("@ameyateams/shared")
   const store = createCommunitySqliteDb(); stores.push(store)
   const { sqlite, db } = store
   const stamp = "2026-10-28T00:00:00Z"
@@ -138,7 +138,7 @@ it.each(["initial", "two-hop"])("carries the actual SQL approval author through 
 })
 
 it.each([false, true])("keeps current actual DB profile facts on first native consumption of a retained old create (warm=%s)", async warm => {
-  const { queries } = await import("@alook/shared")
+  const { queries } = await import("@ameyateams/shared")
   const store = createCommunitySqliteDb(); stores.push(store)
   const { sqlite, db } = store
   const stamp = "2026-10-28T00:00:00Z"

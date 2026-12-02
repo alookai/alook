@@ -42,7 +42,7 @@ import {
   shouldAdoptDesktopMenuInput,
   shouldSuppressTouchMenuOpen,
 } from "./message-interaction-helpers"
-import { messagePreviewText } from "@alook/shared"
+import { messagePreviewText } from "@ameyateams/shared"
 import { selectHtmlPreviews } from "@/lib/community/html-preview-markdown"
 import { formatMessageTime } from "@/lib/community/format-time"
 import { tid } from "@/lib/community/testids"

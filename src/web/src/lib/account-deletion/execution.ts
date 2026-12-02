@@ -1,4 +1,4 @@
-import { createLogger, queries, WS_EVENTS, type Database } from "@alook/shared"
+import { createLogger, queries, WS_EVENTS, type Database } from "@ameyateams/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { pushBotEventToMachine } from "@/lib/community/bot-push"
 import { fanOutToUsers, broadcastToUserSafe } from "@/lib/community/fanout"

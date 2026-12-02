@@ -11,7 +11,7 @@ import {
   isAssignableRole,
   ASSIGNABLE_ROLES,
   WS_EVENTS,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { fanOutToServerMembers } from "@/lib/community/fanout"
 import { requireServerAdmin } from "@/lib/community/permissions"
 

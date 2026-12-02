@@ -9,7 +9,7 @@ import { RailDndBinding, railInstructionAt, useServerRailDnd, type RailDndContro
 import { ChannelDndScope, ChannelDropContainer, useChannelDndItem } from "./channels/channel-dnd"
 import { ChannelSidebar } from "./channels/channel-sidebar"
 import { tid } from "@/lib/community/testids"
-import { UNCATEGORIZED_CATEGORY_ID } from "@alook/shared"
+import { UNCATEGORIZED_CATEGORY_ID } from "@ameyateams/shared"
 import { useChannelTree, type ChannelTreeDrop } from "./channels/use-channel-tree"
 import type { Category } from "@/lib/community/models/navigation"
 import type { RailInstruction, RailState } from "@/lib/community/server-rail-model"

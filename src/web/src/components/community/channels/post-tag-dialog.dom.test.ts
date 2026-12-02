@@ -1,5 +1,5 @@
 import { createElement, type ReactNode } from "react"
-import { FORUM_ARCHIVE_TAG, MAX_FORUM_TAG_LENGTH, MAX_FORUM_TAGS_PER_POST } from "@alook/shared"
+import { FORUM_ARCHIVE_TAG, MAX_FORUM_TAG_LENGTH, MAX_FORUM_TAGS_PER_POST } from "@ameyateams/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { tid } from "@/lib/community/testids"
 import { act, fireEvent, render, type RenderResult } from "@/test/react-dom-harness"

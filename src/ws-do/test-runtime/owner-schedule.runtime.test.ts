@@ -3,7 +3,7 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test"
 import { env, exports } from "cloudflare:workers"
 import { describe, expect, it } from "vitest"
-import { createDb, queries, schema } from "@alook/shared"
+import { createDb, queries, schema } from "@ameyateams/shared"
 import {
   communityBotBinding,
   communityMachine,

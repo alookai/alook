@@ -1,7 +1,7 @@
 import {
   BOT_ACTIVITY_PRESETS,
   RUNNING_PRESETS,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 
 type StatusPair = { emoji: string; text: string }
 

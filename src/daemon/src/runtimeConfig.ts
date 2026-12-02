@@ -2,7 +2,7 @@
  * RuntimeConfig — the structured, versioned agent runtime configuration.
  *
  * The canonical `RuntimeConfig`/`makeRuntimeConfig` now live in
- * `@alook/shared/runtime-config` (lifted there so the `src/web` wake producer
+ * `@ameyateams/shared/runtime-config` (lifted there so the `src/web` wake producer
  * and `src/queue-worker` consumer, neither of which can depend on this
  * CLI/daemon package, can construct the `config` field of an `agent:wake`
  * `HostCommand`. Re-exported here so existing
@@ -10,26 +10,26 @@
  *
  * The daemon only translates the shared wire shape into the public agent-driver
  * contract and projects backend-neutral display fields. Backend launch/provider
- * interpretation belongs exclusively to `@alook/agent-driver`.
+ * interpretation belongs exclusively to `@ameyateams/agent-driver`.
  */
 
 export {
   RUNTIME_CONFIG_VERSION,
   makeRuntimeConfig,
-} from "@alook/shared/runtime-config";
+} from "@ameyateams/shared/runtime-config";
 export type {
   ReasoningEffort,
   ModelConfig,
   ProviderConfig,
   ModeConfig,
   RuntimeConfig,
-} from "@alook/shared/runtime-config";
+} from "@ameyateams/shared/runtime-config";
 
-import type { RuntimeConfig } from "@alook/shared/runtime-config";
+import type { RuntimeConfig } from "@ameyateams/shared/runtime-config";
 import {
   toBuiltinBackendSelection,
   type BuiltinBackendSelection,
-} from "@alook/agent-driver";
+} from "@ameyateams/agent-driver";
 
 export type AgentBackendSelection = BuiltinBackendSelection;
 

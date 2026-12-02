@@ -10,7 +10,7 @@ import {
 } from "@tanstack/react-query"
 import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
-import type { ServerRailEntry } from "@alook/shared"
+import type { ServerRailEntry } from "@ameyateams/shared"
 import { avatarInitial } from "@/lib/community/avatar"
 import type { CommunityFolder, FoldersResponse } from "@/lib/community/models/navigation"
 import {

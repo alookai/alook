@@ -1,5 +1,5 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { CommunityCategoryResourceSchema } from "@alook/shared"
+import { CommunityCategoryResourceSchema } from "@ameyateams/shared"
 import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
@@ -9,7 +9,7 @@ import {
   isUniqueConstraintError,
   MAX_CATEGORY_NAME_LENGTH,
   WS_EVENTS,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { fanOutToServerMembers } from "@/lib/community/fanout"
 import { requireServerAdmin, requireServerMember } from "@/lib/community/permissions"
 import { readCommunityServerCategoryRows } from "@/lib/community/server-directory.server"

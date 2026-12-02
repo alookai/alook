@@ -3,7 +3,7 @@ import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
-import { queries } from "@alook/shared"
+import { queries } from "@ameyateams/shared"
 import { requireMessageSurfaceAccess } from "@/lib/community/permissions"
 
 /**

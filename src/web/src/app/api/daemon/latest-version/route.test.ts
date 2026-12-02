@@ -17,8 +17,8 @@ describe("GET /api/daemon/latest-version", () => {
     const response = await GET()
 
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ version: "0.1.8", package: "@alook/daemon" })
-    expect(mockFetch).toHaveBeenCalledWith("https://registry.npmjs.org/@alook/daemon/latest")
+    expect(await response.json()).toEqual({ version: "0.1.8", package: "@ameyateams/daemon" })
+    expect(mockFetch).toHaveBeenCalledWith("https://registry.npmjs.org/@ameyateams/daemon/latest")
   })
 
   it.each([

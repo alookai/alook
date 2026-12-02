@@ -20,7 +20,7 @@ vi.mock("@/app/c/community-shell", () => ({ CommunityShell: CachedShell }))
 vi.mock("@/components/community/shell/community-route-frame", () => ({ CommunityRouteFrame: () => null }))
 vi.mock("@/lib/product-analytics", () => ({ captureProductAnalytics: (...args: unknown[]) => state.analytics(...args) }))
 vi.mock("@/lib/analytics", () => ({ trackCommunityOnboardingStarted: vi.fn() }))
-vi.mock("@alook/shared", async original => ({ ...await original<typeof import("@alook/shared")>(), isTauri: () => true, isDesktop: () => true, tauriInvoke: (...args: unknown[]) => state.invoke(...args) }))
+vi.mock("@ameyateams/shared", async original => ({ ...await original<typeof import("@ameyateams/shared")>(), isTauri: () => true, isDesktop: () => true, tauriInvoke: (...args: unknown[]) => state.invoke(...args) }))
 
 import { CommunityLayoutClient } from "./community-layout-client"
 import { CommunityAuthenticatedEntry } from "./community-authenticated-entry"

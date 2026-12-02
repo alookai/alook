@@ -4,7 +4,7 @@ import { tid } from "./_fixtures/testids"
 import { composerEditable, openChannel } from "./_fixtures/actions"
 import type { Locator, Page } from "@playwright/test"
 import type { z } from "zod"
-import { CommunityServerMemberReadSchema, CommunityServerMemberSearchReadSchema, CommunityServerMembersReadSchema } from "@alook/shared"
+import { CommunityServerMemberReadSchema, CommunityServerMemberSearchReadSchema, CommunityServerMembersReadSchema } from "@ameyateams/shared"
 
 // Journey 13 — mandatory mention discriminator. Every member mention serializes
 // as `@Name#dddd`, which lets a name with spaces render as one pill AND makes a

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 import { businessDocumentVersionBootstrapScript, businessUpdateUrl, DOCUMENT_UPDATE_AVAILABLE, probeBusinessIdentity, probeBusinessVersion, upgradeBusinessWindow } from "./business-upgrade"
 import { WEB_BUILD_ID } from "../web-build"
 

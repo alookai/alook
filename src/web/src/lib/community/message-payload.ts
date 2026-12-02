@@ -1,6 +1,6 @@
 
-import { attachDecisionCardResponders, attachDecisionCardViewerDismissed, BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, communityMessageProfileIds, DECISION_CARD_MESSAGE_TYPE, queries, type CommunityContract, type Database, type MentionType, type CommunityMessageResource, type CommunityMessageAttachment } from "@alook/shared"
-import type { BotCreationPayload, FriendApprovalPayload } from "@alook/shared"
+import { attachDecisionCardResponders, attachDecisionCardViewerDismissed, BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, communityMessageProfileIds, DECISION_CARD_MESSAGE_TYPE, queries, type CommunityContract, type Database, type MentionType, type CommunityMessageResource, type CommunityMessageAttachment } from "@ameyateams/shared"
+import type { BotCreationPayload, FriendApprovalPayload } from "@ameyateams/shared"
 
 import { readCommunityResourceProfiles, type CommunityResourceProfileReader } from "./resource-profiles.server"
 import { canonicalUserImage } from "@/lib/community/storage"

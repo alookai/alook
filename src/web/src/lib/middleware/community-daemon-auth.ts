@@ -1,7 +1,7 @@
 import type { AuthPolicy } from "./auth-policy"
 import { NextResponse } from "next/server"
 import { getCloudflareContext } from "@opennextjs/cloudflare"
-import { queries, withD1Retry } from "@alook/shared"
+import { queries, withD1Retry } from "@ameyateams/shared"
 import { getDb } from "@/lib/db"
 
 interface CommunityDaemonAuthContext {

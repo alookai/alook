@@ -1,4 +1,4 @@
-import type { CommunityWsEvent } from "@alook/shared"
+import type { CommunityWsEvent } from "@ameyateams/shared"
 
 export type CachedReadableChannel = {
   serverId: string | null

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { COMMUNITY_CONVERSATION_ANCHOR_MISSING, BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, CommunityReadErrorSchema } from "@alook/shared"
+import { COMMUNITY_CONVERSATION_ANCHOR_MISSING, BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, CommunityReadErrorSchema } from "@ameyateams/shared"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { conversationEntryFixture, dmConversationEntryFixture, seedConversationEntry } from "@/test/conversation-entry-fixtures"
 import { protectCommunityJsonResponse } from "@/lib/middleware/response-cache"

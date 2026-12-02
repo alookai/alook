@@ -1,5 +1,5 @@
 import type { DiagramPlugin } from "streamdown"
-import { REDACTED } from "@alook/shared/redaction"
+import { REDACTED } from "@ameyateams/shared/redaction"
 
 const SVG = "http://www.w3.org/2000/svg"
 const HTML = "http://www.w3.org/1999/xhtml"

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll } from "vitest"
 import { randomUUID } from "crypto"
-import { DEV_WS_DO_URL } from "@alook/shared"
+import { DEV_WS_DO_URL } from "@ameyateams/shared"
 
 let wsAvailable = false
 

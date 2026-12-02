@@ -4,8 +4,8 @@ import {
   MAX_EMOJI_BYTES,
   queries,
   WS_EVENTS,
-} from "@alook/shared"
-import type { Database, MessagePropertyEmojiEntry } from "@alook/shared"
+} from "@ameyateams/shared"
+import type { Database, MessagePropertyEmojiEntry } from "@ameyateams/shared"
 import { fanOutToChannel, fanOutToDM } from "@/lib/community/fanout"
 import { authorizeReaction } from "@/lib/community/reaction-access"
 

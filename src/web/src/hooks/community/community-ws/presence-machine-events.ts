@@ -13,7 +13,7 @@ import type {
   CommunityPresenceSnapshot,
   CommunityPresenceUpdate,
   CommunityWsEvent,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { communityKeys } from "@/lib/query-keys"
 
 import type { PresenceMachineEventContext } from "@/hooks/community/community-ws/handler-context"

@@ -6,7 +6,7 @@ import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { FounderPlanChangeDialog } from "./founder-plan-change-dialog"
 import { ExternalLink, RefreshCw } from "@/components/icons/lucide";
-import type { BillingSummary } from "@alook/shared"
+import type { BillingSummary } from "@ameyateams/shared"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"

@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { MAX_FORUM_TAG_LENGTH, communityMessageProfileIds, type CommunityCollectionRows } from "@alook/shared"
+import { MAX_FORUM_TAG_LENGTH, communityMessageProfileIds, type CommunityCollectionRows } from "@ameyateams/shared"
 
 const id = z.string().min(1)
 const ids = z.array(id).refine(rows => new Set(rows).size === rows.length)

@@ -2,7 +2,7 @@ import { messageProfilesFixture } from "@/test/community-resource-fixtures"
 import { channelResourceFixture, messageResourceFixture, forumFeedScenarioFixture } from "@/test/community-resource-fixtures"
 import { QueryClient } from "@tanstack/react-query"
 import { afterEach, describe, expect, it } from "vitest"
-import type { CommunityWsEvent } from "@alook/shared"
+import type { CommunityWsEvent } from "@ameyateams/shared"
 import {
   createCommunityDbRegistry,
   registerCommunityDbRegistry,

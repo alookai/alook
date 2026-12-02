@@ -1,4 +1,4 @@
-import { AlookPageSourceSchema, readBoundedJsonRequest } from "@alook/shared"
+import { AlookPageSourceSchema, readBoundedJsonRequest } from "@ameyateams/shared"
 import { NextResponse } from "next/server"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"

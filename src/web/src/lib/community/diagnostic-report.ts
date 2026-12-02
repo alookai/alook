@@ -2,7 +2,7 @@ import {
   OwnerDiagnosticReportSchema,
   type DiagnosticReportFailureCode,
   type OwnerDiagnosticReport,
-} from "@alook/shared";
+} from "@ameyateams/shared";
 
 export type OwnerDiagnosticReportSource = Readonly<{
   id: string;

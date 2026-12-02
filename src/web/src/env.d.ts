@@ -40,7 +40,7 @@ declare namespace Cloudflare {
     BUG_REPORTS: R2Bucket
     WS_DO_WORKER: Fetcher
     EMAIL_WORKER: Fetcher
-    TASK_QUEUE: Queue<import("@alook/shared").AlookQueueTask>
+    TASK_QUEUE: Queue<import("@ameyateams/shared").AlookQueueTask>
     QUEUE_WORKER: Fetcher
     WORKER_SELF_REFERENCE: Fetcher
     NEXT_INC_CACHE_R2_BUCKET: R2Bucket

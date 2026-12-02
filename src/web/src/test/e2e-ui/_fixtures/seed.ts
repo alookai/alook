@@ -7,7 +7,7 @@ import { isRetryableSeedStatus, retrySeedRequest, seedRetryDelayMs } from "./see
 import { manifest } from "./manifest"
 
 // API-driven precondition seeding for the Playwright specs. Deliberately does
-// NOT import @alook/test-utils (that barrel pulls in better-sqlite3 +
+// NOT import @ameyateams/test-utils (that barrel pulls in better-sqlite3 +
 // import.meta, which Playwright's CJS test loader can't evaluate). These call
 // the same community routes over HTTP with a user's session cookie — the
 // operations under test are still exercised through the UI in the specs.

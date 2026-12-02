@@ -15,7 +15,7 @@ describe("stageSharedBlogAssets", () => {
 			mkdirSync(dirname(source), { recursive: true });
 			writeFileSync(source, Buffer.from(`asset-${index}\0bytes`));
 		}
-		writeFileSync(join(root, "package.json"), '{"name":"@alook/web"}');
+		writeFileSync(join(root, "package.json"), '{"name":"@ameyateams/web"}');
 
 		stageSharedBlogAssets(root);
 
@@ -37,7 +37,7 @@ describe("stageSharedBlogAssets", () => {
 			writeFileSync(source, Buffer.from(`asset-${index}`));
 		}
 		mkdirSync(join(root, "blog"), { recursive: true });
-		writeFileSync(join(root, "package.json"), '{"name":"@alook/web"}');
+		writeFileSync(join(root, "package.json"), '{"name":"@ameyateams/web"}');
 		writeFileSync(join(root, "blog/package.json"), '{"name":"wrong"}');
 
 		expect(() => stageSharedBlogAssets(root)).toThrow("Unexpected nested Blog package manifest");

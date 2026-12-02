@@ -4,7 +4,7 @@ import {
   tauriInvoke,
   type CommunityMessageCreate,
   type CommunityWsEvent,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import type { QueryClient } from "@tanstack/react-query"
 import { channelMetadataOptions } from "@/lib/community/channel-metadata"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"

@@ -1,7 +1,7 @@
 "use client"
 import { useMemo } from "react"
 import { useQuery, type UseQueryResult, type UseQueryOptions } from "@tanstack/react-query"
-import { isPresenceOnline } from "@alook/shared"
+import { isPresenceOnline } from "@ameyateams/shared"
 import { machinesOptions, machineObservationsOptions, type MachinesResponse, type MachineSummary } from "@/lib/community/machines"
 export type { MachineBackendQuota, MachineSummary, MachinesResponse } from "@/lib/community/machines"
 

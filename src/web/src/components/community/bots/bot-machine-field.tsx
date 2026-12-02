@@ -1,7 +1,7 @@
 "use client"
 
 import type { MachineSummary } from "@/hooks/community/use-machines"
-import { isPresenceOnline } from "@alook/shared"
+import { isPresenceOnline } from "@ameyateams/shared"
 import { Label } from "@/components/ui/label"
 import { FieldLabel } from "@/components/ui/field"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"

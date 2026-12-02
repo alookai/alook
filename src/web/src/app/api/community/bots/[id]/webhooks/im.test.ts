@@ -5,7 +5,7 @@ import { resolve } from "node:path"
 import type { SQLInputValue } from "node:sqlite"
 import { NextRequest } from "next/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { createDb, queries, type Database } from "@alook/shared"
+import { createDb, queries, type Database } from "@ameyateams/shared"
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite")
 

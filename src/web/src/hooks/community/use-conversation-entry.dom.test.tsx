@@ -5,7 +5,7 @@ import { createCommunityRestorePersister, createIdbPersister, clearPersistedCach
 import { discardCommunityRestoreReplacements, restoreCommunityCollections, publishCommunityForumFeed } from "@/lib/community-db/sync"
 import { channelResourceFixture, messageResourceFixture, forumFeedScenarioFixture } from "@/test/community-resource-fixtures"
 import { forumFeedWindow, normalizeThreadResources } from "@/lib/community/forum-feed-window"
-import { CommunityChannelResourceSchema, CommunityResourceProfileSchema } from "@alook/shared"
+import { CommunityChannelResourceSchema, CommunityResourceProfileSchema } from "@ameyateams/shared"
 import { conversationEntryFromChannel, seedConversationEntry } from "@/test/conversation-entry-fixtures"
 import { resourceBundleFixture, fullResourceBundleFixture, serverResourceFixture, profileResourceFixture } from "@/test/community-resource-fixtures"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"

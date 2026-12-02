@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@ameyateams/shared"
 import { createCommunitySqliteDb } from "@/test/community-sqlite-db"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"

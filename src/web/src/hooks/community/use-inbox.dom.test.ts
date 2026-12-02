@@ -3,7 +3,7 @@ import { serverRailResponseFixture } from "@/test/community-resource-fixtures"
 import { attentionSnapshotScenarioFixture, fullResourceBundleFixture, serverResourceFixture, channelResourceFixture, messageResourceFixture, profileResourceFixture } from "@/test/community-resource-fixtures"
 import React, { useLayoutEffect } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { COMMUNITY_INBOX_CONTEXT_HEADER, type AccountAttentionSnapshot } from "@alook/shared"
+import { COMMUNITY_INBOX_CONTEXT_HEADER, type AccountAttentionSnapshot } from "@ameyateams/shared"
 import type { CommunityProfile } from "@/lib/community/models/people"
 import { act, render, renderHook, waitFor } from "@/test/react-dom-harness"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -886,7 +886,7 @@ describe("useInboxAttention", () => {
   })
 
   it("projects unread question attention items into todos and drops them immediately when viewer responds", async () => {
-    const { buildDecisionCardEmbed, DecisionCardInputSchema, appendDecisionCardResponder } = await import("@alook/shared")
+    const { buildDecisionCardEmbed, DecisionCardInputSchema, appendDecisionCardResponder } = await import("@ameyateams/shared")
     const embed = buildDecisionCardEmbed(
       DecisionCardInputSchema.parse({
         summary: "Confirm rollout",
@@ -989,7 +989,7 @@ describe("useInboxAttention", () => {
   })
 
   it("projects server-channel Todo items with server name and skips question items without a decisionCard", async () => {
-    const { buildDecisionCardEmbed, DecisionCardInputSchema } = await import("@alook/shared")
+    const { buildDecisionCardEmbed, DecisionCardInputSchema } = await import("@ameyateams/shared")
     const embed = buildDecisionCardEmbed(
       DecisionCardInputSchema.parse({
         summary: "Approve migration",

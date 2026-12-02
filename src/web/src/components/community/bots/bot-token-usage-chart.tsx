@@ -19,7 +19,7 @@ import {
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { tid } from "@/lib/community/testids"
 import type { BotTokenUsage, BotUsageDay } from "@/hooks/community/use-bots"
-import type { DailyUsageMetric } from "@alook/shared"
+import type { DailyUsageMetric } from "@ameyateams/shared"
 
 const TOKEN_FMT = new Intl.NumberFormat(undefined)
 const DAY_FMT = new Intl.DateTimeFormat(undefined, {

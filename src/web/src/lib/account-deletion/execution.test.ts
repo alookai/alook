@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
   unsubscribe: vi.fn(),
 }))
 
-vi.mock("@alook/shared", () => ({
+vi.mock("@ameyateams/shared", () => ({
   createLogger: () => ({ warn: mocks.warn }),
   WS_EVENTS: {
     SERVER_DELETE: "server:delete",

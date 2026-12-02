@@ -2,7 +2,7 @@ import { serverDirectoryFixture, channelResourceFixture, currentCommunityEventFi
 import { getCapturedRuntime } from "./test-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { QueryClient } from "@tanstack/react-query"
-import type { CommunityWsEvent } from "@alook/shared"
+import type { CommunityWsEvent } from "@ameyateams/shared"
 import type { ThreadsResponse } from "@/hooks/community/use-channel-panels"
 import type { ForumFeedPage } from "@/hooks/community/use-forum-feed"
 import { communityKeys } from "@/lib/query-keys"

@@ -3,11 +3,11 @@
  *
  * One consistent line shape so logs are scannable and greppable:
  *
- *   2026-06-25T12:33:00.123Z @alook/daemon INFO  control plane OPEN
+ *   2026-06-25T12:33:00.123Z @ameyateams/daemon INFO  control plane OPEN
  *   <ISO-8601 timestamp>      <header>   <LEVEL> <message>
  *
- * - `header` defaults to `@alook/daemon` (the package), overridable per component
- *   (e.g. a sub-tag like `@alook/daemon:daemon`) so a line still says where it came
+ * - `header` defaults to `@ameyateams/daemon` (the package), overridable per component
+ *   (e.g. a sub-tag like `@ameyateams/daemon:daemon`) so a line still says where it came
  *   from without each call site hand-prefixing `[daemon]`.
  * - Default level is `info`; `debug` lines are suppressed unless the level is
  *   lowered. `warn`/`error` go to stderr, `info`/`debug` to stdout. When
@@ -56,7 +56,7 @@ export interface LogRecord {
   fields: Record<string, unknown>;
 }
 
-const DEFAULT_HEADER = "@alook/daemon";
+const DEFAULT_HEADER = "@ameyateams/daemon";
 const VALID_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
 
 function envLevel(): LogLevel | undefined {

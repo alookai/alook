@@ -7,7 +7,7 @@ import {
   isPresenceOnline,
   parseReleaseVersion,
   releaseVersionGte,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import type { MachinesResponse, MachineSummary } from "@/hooks/community/use-machines"
 import { messageNotification } from "@/components/ui/toast"
 import { applicationKey, assertApplicationOwner, captureApplicationOwner, runApplicationRequest, useApplicationOwner } from "@/lib/application-owner"

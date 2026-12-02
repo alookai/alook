@@ -1,4 +1,4 @@
-import { CommunityUserSearchReadSchema, type CommunityUserSearchRead } from "@alook/shared"
+import { CommunityUserSearchReadSchema, type CommunityUserSearchRead } from "@ameyateams/shared"
 import type { QueryClient } from "@tanstack/react-query"
 import type { ApiRequestOptions } from "@/lib/api/client"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"

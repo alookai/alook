@@ -21,7 +21,7 @@ import {
   type BotImAttachmentRef,
   type FormattedWebhookEvent,
   type StoredBotWebhook,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { withEnv } from "@/lib/middleware/env"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"

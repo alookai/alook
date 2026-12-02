@@ -16,8 +16,8 @@ import { parseAttemptedCountReceipt } from "../transport-receipt";
 
 /**
  * Deliberately NOT `@cloudflare/workers-types`' `Fetcher` — this module is
- * imported (transitively, via the `@alook/shared` barrel) by non-Workers
- * consumers too (`@alook/cli`, `@alook/daemon`), whose tsconfigs don't
+ * imported (transitively, via the `@ameyateams/shared` barrel) by non-Workers
+ * consumers too (`@alook/cli`, `@ameyateams/daemon`), whose tsconfigs don't
  * include `@cloudflare/workers-types` in `types`. A real `Fetcher` service
  * binding satisfies this structurally at the two real call sites
  * (`src/web`, `src/queue-worker`, both of which DO have workers-types).

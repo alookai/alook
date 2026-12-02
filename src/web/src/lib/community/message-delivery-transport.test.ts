@@ -1,12 +1,12 @@
 import { messageResourceFixture } from "@/test/community-resource-fixtures"
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   COMMUNITY_DELIVERY_OPERATION_ID_HEADER,
   MESSAGE_DELIVERY_BODY_MAX_BYTES,
   deriveCommunityDeliveryOperationId,
   type MessageDeliveryBatch,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 
 const {
   bindingFetch,
@@ -29,8 +29,8 @@ vi.mock("@opennextjs/cloudflare", () => ({
   }),
 }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return {
     ...actual,
     createLogger: () => ({

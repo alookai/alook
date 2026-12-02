@@ -1,5 +1,5 @@
 import type { CommunityProfilePatch } from "@/lib/community/models/people"
-import { BUSINESS_SCHEMA_VERSION, CommunityChannelResourceSchema, type CommunityWsEvent, type CommunityContract } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, CommunityChannelResourceSchema, type CommunityWsEvent, type CommunityContract } from "@ameyateams/shared"
 import { notifyManager, type QueryClient } from "@tanstack/react-query"
 import { applyMessageReaction, type Msg } from "@/lib/community/models/message"
 import { communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/community/profile-seed"

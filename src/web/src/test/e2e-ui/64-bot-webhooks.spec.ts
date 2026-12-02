@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto"
-import { IM_CONNECTOR_CAPABILITY } from "@alook/shared"
+import { IM_CONNECTOR_CAPABILITY } from "@ameyateams/shared"
 import { expect, test } from "./_fixtures/case-fixture"
 import { gotoAfterUserWsAuth } from "./_fixtures/actions"
 import { tid } from "./_fixtures/testids"

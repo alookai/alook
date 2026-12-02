@@ -1,5 +1,5 @@
-import { queries } from "@alook/shared"
-import type { Database } from "@alook/shared"
+import { queries } from "@ameyateams/shared"
+import type { Database } from "@ameyateams/shared"
 import { requireNotBlocked } from "./permissions"
 
 export type GuardDmOpenResult =

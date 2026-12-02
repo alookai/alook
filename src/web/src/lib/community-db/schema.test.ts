@@ -1,7 +1,7 @@
 import { channelResourceFixture, serverResourceFixture, messageResourceFixture } from "@/test/community-resource-fixtures"
 import { describe, expect, it } from "vitest"
-import { PARTICIPANT_SOURCE } from "@alook/shared/constants/community"
-import { AttentionScopeSchema, AttentionItemSchema } from "@alook/shared"
+import { PARTICIPANT_SOURCE } from "@ameyateams/shared/constants/community"
+import { AttentionScopeSchema, AttentionItemSchema } from "@ameyateams/shared"
 import {
   canonicalChannelRow, channelSchema, messageSchema, profileSchema,
   channelMembershipKey,

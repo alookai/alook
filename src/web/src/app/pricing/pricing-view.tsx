@@ -12,7 +12,7 @@ import { PlanBots, PlanBarcode } from "@/components/pricing/plan-art"
 import styles from "./pricing.module.css"
 import type { PricingController } from "./pricing-client"
 
-function PricingPrice({ offer, free, className, inverse }: { offer?: import("@alook/shared").BillingOffer; free?: boolean; className: string; inverse?: boolean }) {
+function PricingPrice({ offer, free, className, inverse }: { offer?: import("@ameyateams/shared").BillingOffer; free?: boolean; className: string; inverse?: boolean }) {
   if (free) return <div className={className}><span className={styles.currency}>$</span><span className={styles.amount}>0</span><span className={styles.cadence}> / month</span></div>
   if (!offer) return <div className={className} aria-label="Price unavailable"><span className={styles.amount}>—</span></div>
   const currency = offer.currency.toUpperCase()

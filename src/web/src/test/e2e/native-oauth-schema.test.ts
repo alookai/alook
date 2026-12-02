@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { sqlQuery, sqlRun } from "@alook/test-utils";
+import { sqlQuery, sqlRun } from "@ameyateams/test-utils";
 
 const TABLE = "native_oauth_attempt";
 const NOW = 1_788_531_200_000;

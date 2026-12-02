@@ -2,9 +2,9 @@
  * Perf-diagnosis harness for community server/channel switching.
  *
  * ## Perf diagnosis (workflow)
- *   1. pnpm --filter @alook/web seed:stress          # heavy local dataset
- *   2. NEXT_PUBLIC_PERF_TRACE=1 pnpm --filter @alook/web dev
- *   3. pnpm --filter @alook/web perf:switch          # this spec + report
+ *   1. pnpm --filter @ameyateams/web seed:stress          # heavy local dataset
+ *   2. NEXT_PUBLIC_PERF_TRACE=1 pnpm --filter @ameyateams/web dev
+ *   3. pnpm --filter @ameyateams/web perf:switch          # this spec + report
  *   → perf-artifacts/switch-report.md
  *
  * Caveats:
@@ -32,7 +32,7 @@
 import { test, expect, type Page, type BrowserContext } from "@playwright/test"
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { DEV_PASSWORD } from "@alook/shared"
+import { DEV_PASSWORD } from "@ameyateams/shared"
 import { PERSIST_BUSTER, PERSIST_CACHE_PREFIX, PERSIST_VERSION } from "@/lib/query-persister"
 import { communityKeys } from "@/lib/query-keys"
 import { operatePerfQueryCache } from "./perf-query-cache"
@@ -62,7 +62,7 @@ function loadManifest(): SeedManifest {
     return JSON.parse(readFileSync(SEED_MANIFEST, "utf8")) as SeedManifest
   } catch {
     throw new Error(
-      `Missing ${SEED_MANIFEST}. Run \`pnpm --filter @alook/web seed:stress\` first.`,
+      `Missing ${SEED_MANIFEST}. Run \`pnpm --filter @ameyateams/web seed:stress\` first.`,
     )
   }
 }

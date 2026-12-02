@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@ameyateams/shared"
 import { channelResourceFixture, messageResourceFixture } from "@/test/community-resource-fixtures"
 import { communityReadTarget, decodeCommunityReadResponse } from "./read-response"
 

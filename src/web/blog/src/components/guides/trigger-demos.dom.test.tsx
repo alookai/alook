@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { BOT_WEBHOOK_PROVIDERS } from "@alook/shared";
+import { BOT_WEBHOOK_PROVIDERS } from "@ameyateams/shared";
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness";
 import { TriggerFlowDemo } from "./trigger-flow-demo";
 import { TriggerSetupDemo } from "./trigger-setup-demo";

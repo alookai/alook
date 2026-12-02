@@ -105,7 +105,7 @@ describe("deriveCliFallbackCandidates", () => {
     expect(deriveCliFallbackCandidates("")).toEqual([]);
   });
 
-  it("derives @alook/daemon candidate from a node_modules path", () => {
+  it("derives @ameyateams/daemon candidate from a node_modules path", () => {
     const primary = "/home/user/project/node_modules/@other/pkg/dist/cli/index.js";
     const candidates = deriveCliFallbackCandidates(primary);
     expect(candidates.length).toBe(1);
@@ -115,7 +115,7 @@ describe("deriveCliFallbackCandidates", () => {
   });
 
   it("excludes the input path from candidates", () => {
-    const primary = "/home/user/node_modules/@alook/daemon/dist/cli/index.js";
+    const primary = "/home/user/node_modules/@ameyateams/daemon/dist/cli/index.js";
     const candidates = deriveCliFallbackCandidates(primary);
     expect(candidates).not.toContain(primary);
   });

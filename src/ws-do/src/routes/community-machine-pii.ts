@@ -1,4 +1,4 @@
-import { createDb, PII_REQUEST_MAX_BYTES, PiiCommandSchema, queries } from "@alook/shared"
+import { createDb, PII_REQUEST_MAX_BYTES, PiiCommandSchema, queries } from "@ameyateams/shared"
 import { readBoundedJsonRequest } from "../community-browser-event-ingress"
 import { decodePathSegment, type RouterContext } from "../router-context"
 

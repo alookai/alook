@@ -3,8 +3,8 @@ import {
   DECISION_CARD_MESSAGE_TYPE,
   DecisionCardInputSchema,
   queries,
-} from "@alook/shared"
-import type { Database } from "@alook/shared"
+} from "@ameyateams/shared"
+import type { Database } from "@ameyateams/shared"
 import { prepareBotDecisionCard } from "./decision-card.server"
 
 const readProfiles = vi.hoisted(() => vi.fn())

@@ -10,8 +10,8 @@ const sharedMocks = vi.hoisted(() => ({
   tauriInvoke: vi.fn(),
 }))
 
-vi.mock("@alook/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@alook/shared")>()
+vi.mock("@ameyateams/shared", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@ameyateams/shared")>()
   return { ...actual, ...sharedMocks }
 })
 

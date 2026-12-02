@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { BOT_WEBHOOK_PROVIDER_META, BOT_WEBHOOK_PROVIDERS, type BotWebhookProvider } from "@alook/shared";
+import { BOT_WEBHOOK_PROVIDER_META, BOT_WEBHOOK_PROVIDERS, type BotWebhookProvider } from "@ameyateams/shared";
 import { AgentAvatar } from "@/components/avatar";
 import { WebhookProviderIcon } from "@/components/community/bots/webhook-provider-icon";
 import { Check, ChevronRight, Copy, Link2, Shield } from "@/components/icons/lucide";

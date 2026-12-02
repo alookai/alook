@@ -83,7 +83,7 @@ vi.mock("cloudflare:workers", () => ({
   },
 }))
 
-// Mock @alook/shared
+// Mock @ameyateams/shared
 export const mockGetValidSession = vi.fn<(db: unknown, token: string) => Promise<string | null>>()
 export const mockGetValidSessionByIdForUser = vi.fn().mockResolvedValue({ expiresAt: "2099-01-01T00:00:00.000Z" })
 export const mockGetValidSessionWithIdentity = vi.fn<(db: unknown, token: string) => Promise<{ userId: string; name: string; discriminator: string } | null>>()
@@ -173,8 +173,8 @@ export const mockToSummary = vi.fn((row: any) => ({
   updatedAt: row.updatedAt ?? "",
 }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   mockEncodeCommunityBrowserEventBatchForContract.mockImplementation(
     (input: Parameters<typeof actual.encodeCommunityBrowserEventBatchForContract>[0]) =>
       actual.encodeCommunityBrowserEventBatchForContract(input),
@@ -188,7 +188,7 @@ vi.mock("@alook/shared", async () => {
   }
   // Bare-minimum safeParse stubs — the DO only calls `.safeParse(msg)` and
   // reads `.success` / `.data`. Enough to route the test frames correctly
-  // without pulling in zod (which isn't a direct dep of @alook/ws-do).
+  // without pulling in zod (which isn't a direct dep of @ameyateams/ws-do).
   const SessionErrorFrameSchema = {
     safeParse(v: unknown) {
       const m = v as { type?: unknown; code?: unknown; agentId?: unknown; launchId?: unknown; payload?: unknown }
@@ -318,7 +318,7 @@ vi.mock("@alook/shared", async () => {
     ) => mockEncodeCommunityBrowserEventBatchForContract(input),
     // Real WS event-type strings the DO reads at runtime (#5 T2 — ws-do
     // broadcasts now use WS_EVENTS.* instead of raw literals). Values match
-    // @alook/shared so the event assertions still hold.
+    // @ameyateams/shared so the event assertions still hold.
     WS_EVENTS: {
       TYPING_START: "community:typing.start",
       TYPING_STOP: "community:typing.stop",

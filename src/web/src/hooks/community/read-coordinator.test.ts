@@ -1,5 +1,5 @@
 import { messageSeedFixture, fullResourceBundleFixture, channelResourceFixture, serverResourceFixture, messageResourceFixture, resourceBundleFixture } from "@/test/community-resource-fixtures"
-import { AccountAttentionSnapshotSchema } from "@alook/shared"
+import { AccountAttentionSnapshotSchema } from "@ameyateams/shared"
 import { QueryClient } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ApiError } from "@/lib/errors"

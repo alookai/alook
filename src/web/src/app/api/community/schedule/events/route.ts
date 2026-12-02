@@ -5,7 +5,7 @@ import {
   SCHEDULE_MAX_EVENTS_PER_OWNER,
   ScheduleCreateRequestSchema,
   withD1Retry,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"

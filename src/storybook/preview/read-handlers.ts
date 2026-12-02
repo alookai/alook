@@ -1,6 +1,6 @@
 import { http } from "msw"
 import { communityJson, communityError } from "./community-response"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityPresenceReadSchema } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityPresenceReadSchema } from "@ameyateams/shared"
 import { parseChannelRefDestination } from "@/lib/community/channel-ref"
 import { fixtureViewer, fixtureServerId, fixtureServer, fixtureCategory, fixtureChannels, fixtureProfiles, fixtureMessages, fixtureThreadMessage, fixtureDmMessages, fixtureChannel, fixtureRows, fixtureMembers, fixtureTime, emptyResources, fixtureRead, fixtureForum, fixtureInvites, fixtureDirectory, fixtureTopChannels, fixtureDms, fixtureSidebar, fixturePins } from "./read-fixtures"
 

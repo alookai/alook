@@ -13,7 +13,7 @@ import type {
   CommunityMachineRemoved,
   CommunityPresenceUpdate,
   CommunityStatusUpdate,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { communityKeys } from "@/lib/query-keys"
 import type { MachinesResponse } from "@/hooks/community/use-machines"
 import {

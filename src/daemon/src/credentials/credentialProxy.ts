@@ -48,7 +48,7 @@ import * as os from "os";
 import * as path from "path";
 import { URL } from "url";
 import { formatRef, parseRef, type Cursor, type ExternalSendResponse, type Message } from "../server/contract.js";
-import { parseNameAndTag } from "@alook/shared/lib/discriminator";
+import { parseNameAndTag } from "@ameyateams/shared/lib/discriminator";
 import { LOCAL_PII_PATH, handleLocalPii, filterPiiRequest, filterPiiExternalSendRequest, forwardPiiSendResponse, writePiiError, type PiiProxy } from "../pii/proxy.js";
 
 export const LOCAL_MESSAGE_REMINDER_PATH = "/__alook/local/message-reminder";

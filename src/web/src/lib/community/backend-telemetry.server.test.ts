@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest"
 const mocks = vi.hoisted(() => ({ machines: vi.fn(), bots: vi.fn(), quotas: vi.fn(async () => new Map()) }))
-vi.mock("@alook/shared", async (original) => {
-  const actual = await original<typeof import("@alook/shared")>()
+vi.mock("@ameyateams/shared", async (original) => {
+  const actual = await original<typeof import("@ameyateams/shared")>()
   return { ...actual, queries: { ...actual.queries,
     communityMachine: { ...actual.queries.communityMachine, listMachinesForUser: mocks.machines, listMachineBackendQuotasForUser: mocks.quotas },
     communityBot: { ...actual.queries.communityBot, listBotsForOwner: mocks.bots, getBotDailyTokenUsageForOwner: vi.fn(async () => new Map()) },

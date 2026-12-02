@@ -3,7 +3,7 @@
 import { useState, type CSSProperties, type ReactNode } from "react"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
-import type { BotCreationItem, BotCreationPayload, FriendApprovalPayload, NotifLevel } from "@alook/shared"
+import type { BotCreationItem, BotCreationPayload, FriendApprovalPayload, NotifLevel } from "@ameyateams/shared"
 import { Button } from "@/components/ui/button"
 import { FriendsPage } from "@/components/community/social/friends-page"
 import { InviteFriendRow } from "@/components/community/social/invite-dialog"

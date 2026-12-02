@@ -11,7 +11,7 @@ import { communityKeys } from "@/lib/query-keys"
 import {
   DiagnosticReportFailureCodeSchema,
   type DiagnosticReportFailureCode,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 
 export const BUG_REPORT_POLL_INTERVAL_MS = 1_000
 const BUG_REPORT_GC_TIME_MS = 5 * 60_000

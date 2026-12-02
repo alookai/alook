@@ -1,6 +1,6 @@
 "use client"
 
-import type { CommunityMachineSummary } from "@alook/shared"
+import type { CommunityMachineSummary } from "@ameyateams/shared"
 import { BotCardView } from "@/components/community/bots/bot-card-view"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { MachineCard } from "@/components/community/machines/machine-card"

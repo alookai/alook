@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDb } from "@alook/shared";
-import { sqlQuery, sqlRun } from "@alook/test-utils";
+import { createDb } from "@ameyateams/shared";
+import { sqlQuery, sqlRun } from "@ameyateams/test-utils";
 
 interface UploadModule {
   createDiagnosticUploadQueryPort(db: unknown): unknown;

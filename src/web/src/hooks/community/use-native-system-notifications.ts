@@ -12,7 +12,7 @@ import { isAbortError } from "@/lib/errors"
 import { normalizeCommunityHref, type CommunityCommittedFrame } from "@/lib/community/community-route"
 import { cachedConversationNavigationHref } from "@/lib/community/navigation-metadata"
 import { useCommunityRouteFrame, type NativeNotificationConversationConsumer, type CommunityNavigationController } from "@/contexts/community/route-frame"
-import { isDesktop, isMobile } from "@alook/shared"
+import { isDesktop, isMobile } from "@ameyateams/shared"
 import {
   ackDesktopSystemNotificationActivation,
   clearDesktopSystemNotificationsForViewer,

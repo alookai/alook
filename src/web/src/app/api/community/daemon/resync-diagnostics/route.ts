@@ -1,6 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextResponse } from "next/server";
-import { queries } from "@alook/shared";
+import { queries } from "@ameyateams/shared";
 import { getDb } from "@/lib/db";
 import { pushDiagnosticReportToMachine } from "@/lib/community/diagnostic-report-push";
 import { machineAuthPolicy } from "@/lib/middleware/community-daemon-auth";

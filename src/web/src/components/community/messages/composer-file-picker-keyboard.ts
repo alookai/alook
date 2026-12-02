@@ -1,4 +1,4 @@
-import { isTauri } from "@alook/shared"
+import { isTauri } from "@ameyateams/shared"
 import type { Editor } from "@tiptap/react"
 
 type PickerCommand = { command: "capturePicker" | "restorePicker" | "cancelPicker"; token: string }

@@ -5,7 +5,7 @@ import { messageSeedFixture } from "@/test/community-resource-fixtures"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { describe, expect, it, vi } from "vitest"
 import { notifyManager, QueryClient } from "@tanstack/react-query"
-import { WS_EVENTS } from "@alook/shared"
+import { WS_EVENTS } from "@ameyateams/shared"
 import { communityWsEventFixtures } from "../../../../../shared/test/community-ws-events.fixtures"
 import type {
   CommunityWsDispatchContext,

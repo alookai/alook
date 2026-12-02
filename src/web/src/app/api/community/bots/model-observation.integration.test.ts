@@ -1,13 +1,13 @@
 import { createMigratedDb } from "../../../../../../shared/test/helpers/migrated-db"
 import { describe, expect, it, vi } from "vitest"
 import { NextRequest, NextResponse } from "next/server"
-import { queries, type Database } from "@alook/shared"
+import { queries, type Database } from "@ameyateams/shared"
 import { handleCommunityMachineMessage } from "../../../../../../ws-do/src/ws-durable/machine-frames"
 import { IDENTITY_KEY, type WsDurableContext } from "../../../../../../ws-do/src/ws-durable/internal"
 import type { MachineRestartHooks } from "../../../../../../ws-do/src/ws-durable/machine-restart"
 
 const fixture = vi.hoisted(() => ({ db: undefined as Database | undefined, botId: "" }))
-vi.mock("@alook/shared", async original => ({ ...await original<typeof import("@alook/shared")>(), createDb: () => fixture.db }))
+vi.mock("@ameyateams/shared", async original => ({ ...await original<typeof import("@ameyateams/shared")>(), createDb: () => fixture.db }))
 vi.mock("../../../../../../ws-do/src/ws-durable/presence-typing", () => ({ broadcastToAudience: vi.fn(), fanOutTyping: vi.fn(), fanOutTypingStop: vi.fn(), notifyUserDO: vi.fn() }))
 vi.mock("@/lib/db", () => ({ getDb: () => fixture.db }))
 vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: async () => ({ env: { DB: {} } }) }))

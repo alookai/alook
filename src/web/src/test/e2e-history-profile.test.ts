@@ -16,7 +16,7 @@ import { createMessage } from "../../../shared/src/db/queries/community/message"
 import { fillHistoricalProfile, type HistoricalActor, type HistoricalRow } from "./e2e-ui/_fixtures/historical-profile"
 
 type Condition = ReturnType<typeof communityMessage.id.getSQL>
-const { and, asc, eq } = createRequire(import.meta.resolve("@alook/shared"))("drizzle-orm") as {
+const { and, asc, eq } = createRequire(import.meta.resolve("@ameyateams/shared"))("drizzle-orm") as {
   and: (...conditions: Array<Condition | undefined>) => Condition | undefined
   asc: (column: unknown) => Condition
   eq: (column: unknown, value: unknown) => Condition
@@ -82,7 +82,7 @@ describe("case historical profile through native local D1", () => {
     const history = pathToFileURL(resolve(import.meta.dirname, "e2e-ui/_fixtures/local-history.ts")).href
     const requireFromTest = createRequire(import.meta.url)
     const playwrightTest = requireFromTest.resolve("@playwright/test")
-    const shared = requireFromTest.resolve("@alook/shared")
+    const shared = requireFromTest.resolve("@ameyateams/shared")
     writeFileSync(resolve(directory, "playwright.config.ts"), 'export default { testDir: ".", testMatch: "loader.spec.ts", workers: 1, retries: 0, timeout: 10000, reporter: "json" }\n')
     writeFileSync(resolve(directory, "loader.spec.ts"), `
       import { test, expect } from ${JSON.stringify(playwrightTest)}

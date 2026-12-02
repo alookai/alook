@@ -1,5 +1,5 @@
 import { Network, Activity, ChevronDown, Link2, Monitor, MoreVertical, RotateCcw } from "@/components/icons/lucide";
-import { isPresenceOnline } from "@alook/shared"
+import { isPresenceOnline } from "@ameyateams/shared"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,

@@ -1,4 +1,4 @@
-import { CommunityResourceProfileSchema, communityReadSchemas, communityChannelResourceFromStorage, COMMUNITY_CONTRACT_VERSION, type CommunityContract, queries, type Database } from "@alook/shared"
+import { CommunityResourceProfileSchema, communityReadSchemas, communityChannelResourceFromStorage, COMMUNITY_CONTRACT_VERSION, type CommunityContract, queries, type Database } from "@ameyateams/shared"
 import { writeCommunityContractJSON } from "./read-contract"
 import { loadApiMessageContext, mapMessageForApi } from "./message-payload"
 import { canonicalUserImage } from "./storage"

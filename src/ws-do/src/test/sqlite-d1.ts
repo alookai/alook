@@ -5,7 +5,7 @@ import * as communityTables from "../../../shared/src/db/community-schema"
 import { session, user } from "../../../shared/src/db/schema"
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite")
-const requireShared = createRequire(import.meta.resolve("@alook/shared"))
+const requireShared = createRequire(import.meta.resolve("@ameyateams/shared"))
 const { is } = requireShared("drizzle-orm") as { is: (value: unknown, kind: unknown) => boolean }
 const { SQLiteTable, getTableConfig, SQLiteSyncDialect } = requireShared("drizzle-orm/sqlite-core") as {
   SQLiteTable: unknown

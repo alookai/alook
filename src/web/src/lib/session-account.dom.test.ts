@@ -4,7 +4,7 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { serversProjectedQueryFn } from "@/hooks/community/use-servers"
 import { communityKeys } from "@/lib/query-keys"
 import { serverRailResponseFixture } from "@/test/community-resource-fixtures"
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@ameyateams/shared"
 import { createSessionTransport } from "./session-transport"
 import { SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER } from "./session-account"
 

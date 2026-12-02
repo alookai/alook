@@ -1,4 +1,4 @@
-import type { FriendCard } from "@alook/shared"
+import type { FriendCard } from "@ameyateams/shared"
 import { wsDoFetch } from "@/lib/broadcast"
 
 export type FriendPeerRow = {

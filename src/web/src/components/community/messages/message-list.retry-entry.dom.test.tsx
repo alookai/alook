@@ -1,7 +1,7 @@
 import { createElement, type PropsWithChildren } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { CommunityWsEventSchema } from "@alook/shared"
+import { CommunityWsEventSchema } from "@ameyateams/shared"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"

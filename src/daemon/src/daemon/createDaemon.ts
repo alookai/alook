@@ -26,11 +26,11 @@ import type { AgentBackend } from "../drivers/index.js";
 import type { HostLaunchContext } from "../manager/hostContext.js";
 import type { RuntimeConfig } from "../runtimeConfig.js";
 import type { HostCommand } from "../server/contract.js";
-import { formatHandle } from "@alook/shared/lib/discriminator";
-import { isProviderQuotaBackend, makeRuntimeConfig, resolveModelConfig, tokenUsageCapability, type DaemonImTriggerConfig, type DiagnosticCollectCommand } from "@alook/shared";
-import { createBuiltinAgentDriverSdk, readBuiltinProviderQuota, supportsBuiltinQuotaPolling } from "@alook/agent-driver/host";
-import type { BuiltinBackendId, ProviderQuotaObservation } from "@alook/agent-driver";
-import type { HostAgentActivity, ProviderQuotaSnapshot } from "@alook/shared";
+import { formatHandle } from "@ameyateams/shared/lib/discriminator";
+import { isProviderQuotaBackend, makeRuntimeConfig, resolveModelConfig, tokenUsageCapability, type DaemonImTriggerConfig, type DiagnosticCollectCommand } from "@ameyateams/shared";
+import { createBuiltinAgentDriverSdk, readBuiltinProviderQuota, supportsBuiltinQuotaPolling } from "@ameyateams/agent-driver/host";
+import type { BuiltinBackendId, ProviderQuotaObservation } from "@ameyateams/agent-driver";
+import type { HostAgentActivity, ProviderQuotaSnapshot } from "@ameyateams/shared";
 import {
   createDiagnosticsCommandListener,
   type DiagnosticFailureReport,
@@ -180,7 +180,7 @@ export interface CreateDaemonOptions {
     status?: "healthy" | "unhealthy";
     lastError?: string;
     lastErrorAt?: string;
-    reasoning?: import("@alook/shared").RuntimeReasoningCatalog;
+    reasoning?: import("@ameyateams/shared").RuntimeReasoningCatalog;
   }>;
   /**
    * Per-agent runtime driver. `runtimeConfig` (server-pushed on
@@ -228,7 +228,7 @@ export interface CreateDaemonOptions {
   daemonVersion?: string;
   /**
    * Shared logger for the whole daemon process. Defaults to
-   * `createLogger({ header: "@alook/daemon" })`; `.child("ws")` /
+   * `createLogger({ header: "@ameyateams/daemon" })`; `.child("ws")` /
    * `.child("router")` / `.child("manager")` are passed into the respective
    * collaborators so every line from one daemon process shares one header
    * family. `daemonStart.ts` passes its own instance here so the process has
@@ -306,7 +306,7 @@ export function createBuiltinDaemonSessionFactory(
 }
 
 export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDaemon> {
-  const log = opts.logger ?? createLogger({ header: "@alook/daemon" });
+  const log = opts.logger ?? createLogger({ header: "@ameyateams/daemon" });
   const recentContextSdk = createBuiltinAgentDriverSdk();
   const appendRecentContext = createRecentContextPromptAppender(
     (input) => recentContextSdk.discoverRecentContext(input as never),

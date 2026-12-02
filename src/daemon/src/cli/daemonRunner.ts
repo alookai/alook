@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { createDaemonRefreshHandler } from "./daemonRefreshHandler.js";
 import { WebSocket } from "ws";
-import type { DiagnosticCollectCommand, DiagnosticReportFailureCode } from "@alook/shared";
+import type { DiagnosticCollectCommand, DiagnosticReportFailureCode } from "@ameyateams/shared";
 import { createDaemon } from "../daemon/createDaemon.js";
 import {
   buildDiagnosticBundle,
@@ -203,7 +203,7 @@ export function createDaemonProcessLogger(
       warnedOversize = true;
       sink.write(JSON.stringify({
         time: new Date().toISOString(),
-        header: "@alook/daemon",
+        header: "@ameyateams/daemon",
         level: "warn",
         message: operation === "oversize"
           ? "daemon log record dropped: oversize"
@@ -215,7 +215,7 @@ export function createDaemonProcessLogger(
   if (!sink.secure()) throw new Error("failed to secure daemon log generations");
   const quiet = () => {};
   const logger = createLogger({
-    header: "@alook/daemon",
+    header: "@ameyateams/daemon",
     out: foreground ? (line) => process.stdout.write(line + "\n") : quiet,
     err: foreground ? (line) => process.stderr.write(line + "\n") : quiet,
     record: (record) => sink.write(JSON.stringify(record)),

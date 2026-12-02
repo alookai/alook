@@ -2,10 +2,10 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import type { AgentSession, BuiltinBackendSpecs } from "@alook/agent-driver";
-import { createAgentDriverSdkWithRegistry, createBuiltinAgentDriverRegistry } from "@alook/agent-driver/adapter-author";
-import { createFakeAgentDriverHost } from "@alook/agent-driver/testing";
-import type { HostAgentActivity } from "@alook/shared";
+import type { AgentSession, BuiltinBackendSpecs } from "@ameyateams/agent-driver";
+import { createAgentDriverSdkWithRegistry, createBuiltinAgentDriverRegistry } from "@ameyateams/agent-driver/adapter-author";
+import { createFakeAgentDriverHost } from "@ameyateams/agent-driver/testing";
+import type { HostAgentActivity } from "@ameyateams/shared";
 import { AgentProcessManager } from "./managerRuntime.js";
 
 describe("native model observation through the logical driver and manager", () => {

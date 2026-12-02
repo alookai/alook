@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import type { DailyUsageSnapshot, ProviderQuotaSnapshot } from "@alook/shared";
+import type { DailyUsageSnapshot, ProviderQuotaSnapshot } from "@ameyateams/shared";
 import {
   prepareActivityProfileUpsert,
   prepareQuotaReplace,

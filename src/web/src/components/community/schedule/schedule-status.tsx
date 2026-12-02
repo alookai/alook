@@ -1,7 +1,7 @@
 "use client"
 
 import type { CSSProperties } from "react"
-import { DM_SERVER, parseNameAndTag, parseRef } from "@alook/shared"
+import { DM_SERVER, parseNameAndTag, parseRef } from "@ameyateams/shared"
 import {
   Check,
   RefreshCw,

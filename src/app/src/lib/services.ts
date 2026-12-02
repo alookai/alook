@@ -1,9 +1,9 @@
 import { SELF_HOSTED_SERVICES } from "./service-topology.js";
-import type { DevPortProfile } from "@alook/shared";
+import type { DevPortProfile } from "@ameyateams/shared";
 import { spawn, execSync, type ChildProcess } from "child_process";
 import { join } from "path";
 import { openSync, mkdirSync, closeSync } from "fs";
-import { resolveMode } from "@alook/shared";
+import { resolveMode } from "@ameyateams/shared";
 import { SELF_HOSTED_DIR } from "./constants.js";
 import { writePids, readPids, isAlive, clearPids } from "./pid.js";
 import { wranglerProcess } from "./wrangler.js";

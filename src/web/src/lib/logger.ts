@@ -1,4 +1,4 @@
-import { createLogger } from "@alook/shared"
+import { createLogger } from "@ameyateams/shared"
 
 export const log = createLogger({
   service: "web",

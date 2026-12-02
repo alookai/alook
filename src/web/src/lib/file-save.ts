@@ -1,4 +1,4 @@
-import { isTauri, tauriInvoke } from "@alook/shared"
+import { isTauri, tauriInvoke } from "@ameyateams/shared"
 import { hasAccountDeletionAuthTransition, redirectToSignIn } from "./api/client"
 import { ApiError, UnauthorizedError } from "./errors"
 import { SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER } from "./session-account"

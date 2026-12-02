@@ -2,7 +2,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import {
   DiagnosticReportIdSchema,
   queries,
-} from "@alook/shared";
+} from "@ameyateams/shared";
 import { getDb } from "@/lib/db";
 import { projectOwnerDiagnosticReport } from "@/lib/community/diagnostic-report";
 import { humanAuthPolicy } from "@/lib/middleware/auth";

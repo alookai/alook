@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 const mocks = vi.hoisted(() => ({ machines: vi.fn(), friends: vi.fn(), servers: vi.fn(), friend: vi.fn(), server: vi.fn(), listInvites: vi.fn(), createInvite: vi.fn(), dm: vi.fn(), message: vi.fn(), rate: vi.fn(), fanout: vi.fn() }))
-vi.mock("@alook/shared", async (importOriginal) => { const actual = await importOriginal<typeof import("@alook/shared")>(); return { ...actual, queries: { ...actual.queries,
+vi.mock("@ameyateams/shared", async (importOriginal) => { const actual = await importOriginal<typeof import("@ameyateams/shared")>(); return { ...actual, queries: { ...actual.queries,
   automation: { listMachines: mocks.machines, listFriends: mocks.friends, getFriendByHandle: mocks.friend },
   communityChannel: { listChannelRefDirectoryForUser: mocks.servers },
   communityServer: { resolveServerByNameForMember: mocks.server }, communityInvite: { listServerInvites: mocks.listInvites, createInvite: mocks.createInvite }, communityDm: { createOrGetDM: mocks.dm },

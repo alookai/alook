@@ -1,6 +1,6 @@
 import type { Command } from "commander"
 import { randomUUID } from "node:crypto"
-import { BotCreationSubmitSchema, BOT_CREATION_BODY_MAX_BYTES, BotFeedbackSchema, BOT_FEEDBACK_MAX_BYTES } from "@alook/shared"
+import { BotCreationSubmitSchema, BOT_CREATION_BODY_MAX_BYTES, BotFeedbackSchema, BOT_FEEDBACK_MAX_BYTES } from "@ameyateams/shared"
 import type { ServerApi } from "../server/contract.js"
 
 const failure = (message: string, code: string, details?: Record<string, unknown>) => Object.assign(new Error(message), { code, platformDetails: details })

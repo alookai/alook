@@ -8,7 +8,7 @@ import {
   COMMUNITY_INBOX_CONTEXT_HEADER,
   COMMUNITY_RESOURCE_CONTRACT_VERSION,
   type AccountAttentionSnapshot,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { isAbortError } from "@/lib/errors"
 import { conversationReadRetryPolicy } from "@/lib/community/conversation-read"
 import { apiFetch, type ApiRequestOptions } from "@/lib/api/client"

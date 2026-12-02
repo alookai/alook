@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 import { channelResourceFixture, categoryResourceFixture, serverResourceFixture, messageSeedFixture } from "@/test/community-resource-fixtures"
 import { serverRailResponseFixture } from "@/test/community-resource-fixtures"
 import { serverDirectoryFixture } from "@/test/community-resource-fixtures"

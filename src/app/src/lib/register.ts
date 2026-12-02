@@ -1,5 +1,5 @@
 import { createInterface } from "readline";
-import { DEV_PASSWORD } from "@alook/shared";
+import { DEV_PASSWORD } from "@ameyateams/shared";
 import { SELF_HOSTED_DIR } from "./constants.js";
 import { join } from "path";
 

@@ -9,7 +9,7 @@ import type {
   CommunityMemberJoin,
   CommunityMemberLeave,
   CommunityMemberUpdate,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { communityKeys } from "@/lib/query-keys"
 
 import { patchMemberWindows } from "@/hooks/community/use-server-members"

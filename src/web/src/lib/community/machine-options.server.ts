@@ -1,6 +1,6 @@
 import { visibleRuntimes } from "./runtime-label"
-import { queries, requiresExplicitModel, type CommunityMachineRuntime, type RuntimeReasoningCatalog } from "@alook/shared"
-import type { Database } from "@alook/shared"
+import { queries, requiresExplicitModel, type CommunityMachineRuntime, type RuntimeReasoningCatalog } from "@ameyateams/shared"
+import type { Database } from "@ameyateams/shared"
 
 export async function readPlatformMachines(db: Database, ownerId: string, requesterMachineId: string) {
   const machines = await queries.communityMachine.listMachinesForUser(db, ownerId)

@@ -1,7 +1,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare"
 import { NextResponse, type NextRequest } from "next/server"
 import { z } from "zod"
-import { readBoundedJsonRequest } from "@alook/shared"
+import { readBoundedJsonRequest } from "@ameyateams/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { pageServiceAuthorized } from "@/lib/community/page-viewer.server"
 import { pageAccessRole } from "@/lib/community/page-access.server"

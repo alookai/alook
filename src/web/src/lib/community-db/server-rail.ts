@@ -1,4 +1,4 @@
-import { sortServerRailRows, serverRailTopOrder, type ServerRailProjection, type ServerRailState } from "@alook/shared"
+import { sortServerRailRows, serverRailTopOrder, type ServerRailProjection, type ServerRailState } from "@ameyateams/shared"
 import type { CommunityDbRegistry } from "./collections"
 import { folderItemKey } from "./schema"
 

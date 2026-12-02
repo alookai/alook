@@ -1,4 +1,4 @@
-import { MAX_ATTACHMENT_SIZE_BYTES, MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES } from "@alook/shared"
+import { MAX_ATTACHMENT_SIZE_BYTES, MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES } from "@ameyateams/shared"
 
 export class UploadTooLargeError extends Error {}
 

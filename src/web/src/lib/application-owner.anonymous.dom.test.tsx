@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, CommunityReadErrorSchema } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, CommunityReadErrorSchema } from "@ameyateams/shared"
 import "fake-indexeddb/auto"
 import { createContext, useContext, useLayoutEffect } from "react"
 import { QueryClient, dehydrate } from "@tanstack/react-query"

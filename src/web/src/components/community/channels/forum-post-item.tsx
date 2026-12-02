@@ -12,7 +12,7 @@ import type { CommunityProfile } from "@/lib/community/models/people"
 import { readCommunityProfile } from "@/lib/community/profile-read"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
-import { FORUM_ARCHIVE_TAG } from "@alook/shared"
+import { FORUM_ARCHIVE_TAG } from "@ameyateams/shared"
 import { Avatar } from "../avatar"
 
 const MAX_AVATARS = 5

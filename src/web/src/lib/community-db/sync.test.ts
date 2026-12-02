@@ -8,7 +8,7 @@ import { normalizeThreadResources } from "@/lib/community/forum-feed-window"
 import { projectPostedMessage } from "@/lib/community/message-wire"
 import { QueryClient } from "@tanstack/react-query"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, WS_EVENTS, validateCommunityWsEvent, CommunityChannelResourceSchema, AccountAttentionSnapshotSchema, CommunityMessageResourceSchema, type CommunityWsEvent } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, WS_EVENTS, validateCommunityWsEvent, CommunityChannelResourceSchema, AccountAttentionSnapshotSchema, CommunityMessageResourceSchema, type CommunityWsEvent } from "@ameyateams/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { canonicalChannelRow, serverMembershipKey } from "./schema"
 import { rememberMessageAccessScope } from "./message-access-scope"
@@ -3262,7 +3262,7 @@ describe("current message reference windows", () => {
 })
 
 it.each(["warm", "cold", "normal"])("retains newer profile and status domains when an older complete message create is delivered later (%s)", async order => {
-  const { encodeCommunityBrowserEvent, decodeCommunityBrowserEvent } = await import("@alook/shared")
+  const { encodeCommunityBrowserEvent, decodeCommunityBrowserEvent } = await import("@ameyateams/shared")
   const db = await registry()
   const oldProfile = profileResourceFixture({ id: "late-author", name: "Before", aboutMe: "Before about", bannerColor: null, statusEmoji: "old", statusText: "Before status" })
   if (order === "warm") await publishCommunityResourceBundle(db.queryClient, resourceBundleFixture({ profiles: [oldProfile] }), { token: captureCommunityLiveSnapshotToken(db.queryClient) })
@@ -3321,7 +3321,7 @@ it.each([
 
 describe("decision card responder preservation in community-db sync", () => {
   it("preserves hydrated out-of-window responders across unchecked snapshots and appends live committed replies", async () => {
-    const { buildDecisionCardEmbed, extractDecisionCardFromEmbeds } = await import("@alook/shared")
+    const { buildDecisionCardEmbed, extractDecisionCardFromEmbeds } = await import("@ameyateams/shared")
     const db = await registry()
     const baseEmbed = buildDecisionCardEmbed(
       {

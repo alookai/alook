@@ -1,7 +1,7 @@
 import { CommunityResourceError } from "@/lib/errors"
 import { ZodError, type z } from "zod"
 import type { CommunityProfilePatch } from "@/lib/community/models/people"
-import { CommunityResourceProfileSchema, type CommunityResourceProfile, type CommunityDmsRead as DmsResponse, type queries } from "@alook/shared"
+import { CommunityResourceProfileSchema, type CommunityResourceProfile, type CommunityDmsRead as DmsResponse, type queries } from "@ameyateams/shared"
 import { reconcileExistingServerDirectoryWindows, type ServerDirectorySnapshot } from "@/lib/community/server-directory-window"
 import { getCommunityRuntime } from "@/stores/community/runtime-owner"
 import { notifyManager, type QueryClient } from "@tanstack/react-query"

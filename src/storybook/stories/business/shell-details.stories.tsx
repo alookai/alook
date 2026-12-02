@@ -1,7 +1,7 @@
 import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { fn } from "storybook/test"
-import { buildDecisionCardEmbed, DecisionCardInputSchema } from "@alook/shared"
+import { buildDecisionCardEmbed, DecisionCardInputSchema } from "@ameyateams/shared"
 import { BusinessFixtures } from "../../preview/business-fixtures"
 import { ProfileRunningBotsCardView } from "@/components/community/social/profile-running-bots-card"
 import { UserBarExtensionSlot } from "@/components/community/shell/user-bar-extension-slot"

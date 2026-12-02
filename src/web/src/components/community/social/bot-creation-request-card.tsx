@@ -2,7 +2,7 @@
 
 import { Monitor, Box, Gauge } from "@/components/icons/lucide";
 import { ScrollArea } from "@base-ui/react/scroll-area"
-import type { BotCreationItem, BotCreationPayload } from "@alook/shared"
+import type { BotCreationItem, BotCreationPayload } from "@ameyateams/shared"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { ScrollArea as OverlayScrollArea } from "@/components/ui/scroll-area"

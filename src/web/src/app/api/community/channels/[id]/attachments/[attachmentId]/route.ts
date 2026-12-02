@@ -1,7 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { contentDisposition, encodeRfc5987 } from "@/lib/content-disposition"
 import { NextResponse, type NextRequest } from "next/server"
-import { createLogger } from "@alook/shared"
+import { createLogger } from "@ameyateams/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { withPrivateMediaCache } from "@/lib/middleware/private-media-cache"

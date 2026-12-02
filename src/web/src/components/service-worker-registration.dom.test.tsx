@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from "@/test/react-dom-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ServiceWorkerRegistration } from "./service-worker-registration"
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 import { businessDocumentVersionBootstrapScript, CURRENT_DOCUMENT_REQUEST, DOCUMENT_VERSION_PROBE, WORKER_VERSION_PROBE } from "@/lib/service-worker/business-upgrade"
 import { WEB_BUILD_ID } from "@/lib/web-build"
 import { businessSchemaLifecycle, registerBusinessSchemaOwner, requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"

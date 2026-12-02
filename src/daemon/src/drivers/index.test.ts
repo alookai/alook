@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { BUILTIN_BACKEND_IDS, getBuiltinBackendCapabilities } from "@alook/agent-driver";
+import { BUILTIN_BACKEND_IDS, getBuiltinBackendCapabilities } from "@ameyateams/agent-driver";
 import { getDriver } from "./index";
 
 const probe = vi.hoisted(() => vi.fn());
-vi.mock("@alook/agent-driver", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@alook/agent-driver")>();
+vi.mock("@ameyateams/agent-driver", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@ameyateams/agent-driver")>();
   return { ...actual, createAgentDriverSdk: () => ({ probe }) };
 });
 beforeEach(() => probe.mockReset());

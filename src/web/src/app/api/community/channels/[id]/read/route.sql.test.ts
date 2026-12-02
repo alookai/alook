@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 import { beforeEach, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 import { createCommunitySqliteDb } from "@/test/community-sqlite-db"

@@ -1,10 +1,10 @@
-import { BUSINESS_SCHEMA_VERSION, CommunityMembersReadSchema, type CommunityMemberRelation, type CommunityResourceProfile } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, CommunityMembersReadSchema, type CommunityMemberRelation, type CommunityResourceProfile } from "@ameyateams/shared"
 import { createElement, type PropsWithChildren } from "react"
 import { CommunityTestProvider as QueryClientProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
-import { PARTICIPANT_SOURCE } from "@alook/shared/constants/community"
+import { PARTICIPANT_SOURCE } from "@ameyateams/shared/constants/community"
 import { channelMembershipKey, profileSchema, serverMembershipKey } from "@/lib/community-db/schema"
 
 const profile = (id: string, name: string, discriminator = "0042", avatarVersion = 0): CommunityResourceProfile => ({ id, name, discriminator, avatar: name[0], avatarVersion })

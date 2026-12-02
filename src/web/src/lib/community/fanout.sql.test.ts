@@ -2,7 +2,7 @@ import type { SQLInputValue } from "node:sqlite"
 import { createRequire } from "node:module"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-import * as sharedActual from "@alook/shared"
+import * as sharedActual from "@ameyateams/shared"
 import * as machineTables from "../../../../shared/src/db/community-machine-schema"
 import * as communityTables from "../../../../shared/src/db/community-schema"
 import { user } from "../../../../shared/src/db/schema"
@@ -54,7 +54,7 @@ import { POST as addParticipantRoute } from "@/app/api/community/channels/[id]/p
 import { publishServerMemberLeaves } from "./fanout"
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite")
-const requireShared = createRequire(import.meta.resolve("@alook/shared"))
+const requireShared = createRequire(import.meta.resolve("@ameyateams/shared"))
 const { is } = requireShared("drizzle-orm") as { is: (value: unknown, kind: unknown) => boolean }
 const { SQLiteTable, getTableConfig, SQLiteSyncDialect } = requireShared("drizzle-orm/sqlite-core") as {
   SQLiteTable: unknown

@@ -9,7 +9,7 @@ vi.mock("@opennextjs/cloudflare", () => ({
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
 const mockFindActiveCredential = vi.fn()
-vi.mock("@alook/shared", () => ({
+vi.mock("@ameyateams/shared", () => ({
   withD1Retry: (fn: () => Promise<unknown>) => fn(),
   queries: {
     communityMachine: {

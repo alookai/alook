@@ -14,9 +14,9 @@ import type {
   CommunityInviteCreate,
   CommunityServerDelete,
   CommunityServerUpdate,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { supportsSidebarThreads } from "@/lib/community/forum-sidebar"
-import { FORUM_ARCHIVE_TAG } from "@alook/shared"
+import { FORUM_ARCHIVE_TAG } from "@ameyateams/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { getCanonicalCommunityChannels, retireCommunityChannelReading } from "@/lib/community-db/sync"

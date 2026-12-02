@@ -1,5 +1,5 @@
 import { messageProfilesFixture } from "@/test/community-resource-fixtures"
-import { AccountAttentionSnapshotSchema, AttentionIncludedChannelSchema, AttentionIncludedMessageSchema, extractDecisionCardFromEmbeds, type AccountAttentionSnapshot, BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { AccountAttentionSnapshotSchema, AttentionIncludedChannelSchema, AttentionIncludedMessageSchema, extractDecisionCardFromEmbeds, type AccountAttentionSnapshot, BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 import { messageResourceFixture, channelResourceFixture, serverResourceFixture, fullResourceBundleFixture, messageSeedFixture } from "@/test/community-resource-fixtures"
 import { serverDirectoryFixture } from "@/test/community-resource-fixtures"
 import { serverRailResponseFixture } from "@/test/community-resource-fixtures"
@@ -49,7 +49,7 @@ function makeCache(msgs: Array<{ id: string } & Record<string, unknown>> = []) {
   }
 }
 
-function postedMessage(id: string, seq: number, channelId: string, fields: Partial<import("@alook/shared").CommunityMessageResource> = {}) {
+function postedMessage(id: string, seq: number, channelId: string, fields: Partial<import("@ameyateams/shared").CommunityMessageResource> = {}) {
   return messageResourceFixture({ id, seq, channelId,
     createdAt: "2026-08-07T10:00:00.000Z", content: "canonical content", authorId: "u_me",
     authorName: "Canonical Name", authorAvatar: "https://avatar.test/me.png",
@@ -1422,7 +1422,7 @@ describe("useSubmitInboxDecisionCard & useDismissInboxTodo", () => {
   async function seedPendingQuestionTodo(messageId = "m_q1", channelId = "ch_1") {
     await installCanonicalRegistry()
     const { ingestAttentionSnapshot } = await import("@/lib/community-db/sync")
-    const { buildDecisionCardEmbed, DecisionCardInputSchema } = await import("@alook/shared")
+    const { buildDecisionCardEmbed, DecisionCardInputSchema } = await import("@ameyateams/shared")
     const embed = buildDecisionCardEmbed(
       DecisionCardInputSchema.parse({
         summary: "Confirm rollout",
@@ -1546,7 +1546,7 @@ describe("useSubmitInboxDecisionCard & useDismissInboxTodo", () => {
   it("removes the Todo and marks the decision card responded optimistically before POST settles, and rolls back only this viewer on error while preserving concurrent peer replies", async () => {
     const mod = await loadMod()
     const canonical = await seedPendingQuestionTodo("m_q1", "ch_1")
-    const { extractDecisionCardFromEmbeds } = await import("@alook/shared")
+    const { extractDecisionCardFromEmbeds } = await import("@ameyateams/shared")
     const { projectCommunityWsEventToDb } = await import("@/lib/community-db/sync")
     let rejectPost!: (error: Error) => void
     apiFetchMock.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectPost = reject }))

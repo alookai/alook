@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 import "fake-indexeddb/auto"
 import React from "react"
 import { dehydrate, useIsRestoring } from "@tanstack/react-query"

@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server"
 import { nanoid } from "nanoid"
-import { buildBotWebhookEventPrompt, queries } from "@alook/shared"
+import { buildBotWebhookEventPrompt, queries } from "@ameyateams/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { withAuth } from "@/lib/middleware/auth-policy"

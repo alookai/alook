@@ -8,7 +8,7 @@ import { useCommunityViewSource } from "@/hooks/community/use-community-view-sou
 import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { CircleHelp, Copy, Loader2, RefreshCw, TerminalIcon } from "@/components/icons/lucide";
-import { isDesktop, isTauri, tauriInvoke } from "@alook/shared"
+import { isDesktop, isTauri, tauriInvoke } from "@ameyateams/shared"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"

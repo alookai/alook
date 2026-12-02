@@ -13,7 +13,7 @@ type UseQueryResult,
 import { apiFetch } from "@/lib/api/client"
 import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
 import { communityKeys } from "@/lib/query-keys"
-import { COMMUNITY_INBOX_CONTEXT_HEADER, type CommunityResourceBundle } from "@alook/shared"
+import { COMMUNITY_INBOX_CONTEXT_HEADER, type CommunityResourceBundle } from "@ameyateams/shared"
 import type {
 InboxFriendRequest,
 InboxTodo,

@@ -1,4 +1,4 @@
-import * as builtinDriverHost from "@alook/agent-driver/host";
+import * as builtinDriverHost from "@ameyateams/agent-driver/host";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { EventEmitter } from "events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -25,7 +25,7 @@ import type {
   AgentSessionResult,
   BuiltinBackendId,
   BuiltinBackendSpecs,
-} from "@alook/agent-driver";
+} from "@ameyateams/agent-driver";
 import { AgentRouter } from "../manager/agentRouter";
 import { WsControlChannel } from "../server/wsControlChannel";
 import { CredentialBroker } from "../credentials/credentialProxy";
@@ -1851,8 +1851,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     const sockets: FakeSocket[] = [];
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ bots: [], attempted: 0 })));
     let pending = false;
-    let resolveQuota!: (quota: import("@alook/shared").ProviderQuotaObservation) => void;
-    const wait = { promise: new Promise<import("@alook/shared").ProviderQuotaObservation>((resolve) => { resolveQuota = resolve; }), resolve: (quota: import("@alook/shared").ProviderQuotaObservation) => resolveQuota(quota) };
+    let resolveQuota!: (quota: import("@ameyateams/shared").ProviderQuotaObservation) => void;
+    const wait = { promise: new Promise<import("@ameyateams/shared").ProviderQuotaObservation>((resolve) => { resolveQuota = resolve; }), resolve: (quota: import("@ameyateams/shared").ProviderQuotaObservation) => resolveQuota(quota) };
     const reader = vi.fn(async (backend: string) => {
       if (pending && backend === "copilot") return wait.promise;
       if (pending) return null;
@@ -1902,7 +1902,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       .find((f: any) => f.type === "ready");
     expect(ready).toBeDefined();
     // Fields are spread FLAT into the frame so it validates against
-    // HostReadyMessageSchema in @alook/shared (see WsControlChannel).
+    // HostReadyMessageSchema in @ameyateams/shared (see WsControlChannel).
     expect(ready).toMatchObject({
       type: "ready",
       hostname: "my-mac",
@@ -3727,7 +3727,7 @@ describe("createDaemon — inactive bot PII management", () => {
       capabilities: [], workingDirectoryBase, logger, sessionFactory,
     });
     sockets[0]!.emit("open");
-    const manage = async (requestId: string, operation: import("@alook/shared").PiiOperation = { action: "list" }) => {
+    const manage = async (requestId: string, operation: import("@ameyateams/shared").PiiOperation = { action: "list" }) => {
       sockets[0]!.emit("message", JSON.stringify({ type: "pii:manage", botId: "inactive", requestId, operation }));
       let response: { result: { status: string; code?: string; output?: string; snapshot?: { plugins: unknown[] } } } | undefined;
       await vi.waitFor(() => {

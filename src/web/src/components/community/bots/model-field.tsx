@@ -9,8 +9,8 @@ import {
   MODEL_SELECT_DEFAULT,
   MODEL_SELECT_CUSTOM,
   requiresExplicitModel,
-} from "@alook/shared"
-import type { CommunityMachineRuntime } from "@alook/shared"
+} from "@ameyateams/shared"
+import type { CommunityMachineRuntime } from "@ameyateams/shared"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"

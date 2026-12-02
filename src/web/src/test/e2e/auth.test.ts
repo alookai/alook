@@ -1,7 +1,7 @@
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@ameyateams/shared"
 import { afterAll, describe, expect, it } from "vitest"
 import { randomUUID } from "crypto"
-import { signUp, signIn, sessionRequest, sqlRun } from "@alook/test-utils"
+import { signUp, signIn, sessionRequest, sqlRun } from "@ameyateams/test-utils"
 
 const APP_URL = process.env.APP_URL ?? "http://localhost:3000"
 

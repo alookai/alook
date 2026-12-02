@@ -126,7 +126,7 @@ export function computeRuntimeCacheKey() {
 
 export function packLocalRuntime() {
   if (!existsSync(join(serverDir, "cli.mjs")) || !existsSync(join(serverDir, "editors/_shared/assets"))) {
-    throw new Error("Slimmed upstream runtime not built yet. Run `pnpm --filter @alook/page-host build` first.");
+    throw new Error("Slimmed upstream runtime not built yet. Run `pnpm --filter @ameyateams/page-host build` first.");
   }
 
   const cacheKey = computeRuntimeCacheKey();

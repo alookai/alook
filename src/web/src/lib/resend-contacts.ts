@@ -1,4 +1,4 @@
-import { createLogger } from "@alook/shared"
+import { createLogger } from "@ameyateams/shared"
 import { Resend } from "resend"
 
 const log = createLogger({ service: "resend-contacts" })

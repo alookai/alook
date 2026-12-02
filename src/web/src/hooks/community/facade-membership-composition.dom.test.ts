@@ -1,5 +1,5 @@
 import { serverMembersReadFixture, friendBucketScenarioFixture, staleFriendBucketFixture } from "@/test/community-resource-fixtures"
-import { BUSINESS_SCHEMA_VERSION, CommunityMembersReadSchema } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, CommunityMembersReadSchema } from "@ameyateams/shared"
 import { createElement, type PropsWithChildren } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"

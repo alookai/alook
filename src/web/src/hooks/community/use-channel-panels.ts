@@ -23,7 +23,7 @@ import {
 } from "@/lib/community-db/sync"
 import type { CommunityFreshQueryProof } from "@/lib/community-db/sync"
 import { normalizeThreadResources, projectThread } from "@/lib/community/forum-feed-window"
-import { type CommunityThreadsRead, type CommunityChannelResource, type CommunityMessageResource } from "@alook/shared"
+import { type CommunityThreadsRead, type CommunityChannelResource, type CommunityMessageResource } from "@ameyateams/shared"
 import type { ChannelRow } from "@/lib/community-db/schema"
 import { forumTagsReadSchema, type ForumTagsSnapshot } from "@/lib/community/page-list-persistence"
 import { useCommunityOnlineAccount } from "./community-origin"
@@ -111,7 +111,7 @@ export function useForumTags(channelId: string | null, enabled: boolean) {
   })
 }
 
-export type PinsResponse = { pins: Array<Pick<CommunityMessageResource, "id">>; resources: import("@alook/shared").CommunityResourceBundle }
+export type PinsResponse = { pins: Array<Pick<CommunityMessageResource, "id">>; resources: import("@ameyateams/shared").CommunityResourceBundle }
 export type PinsWindowResponse = { pins: Array<Pick<CommunityMessageResource, "id">> }
 
 export const pinsQueryFn = (channelId: string, queryClient: QueryClient) =>

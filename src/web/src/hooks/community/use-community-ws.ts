@@ -41,7 +41,7 @@ import {
   type CommunityFocusSetFrame,
   type CommunityWsEvent,
   type CommunityContract,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import {
   createCommunityWsConnectionStatusController,
   type CommunityWsConnectionStatusController,

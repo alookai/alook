@@ -1,4 +1,4 @@
-import { buildDecisionCardEmbed, DecisionCardInputSchema } from "@alook/shared"
+import { buildDecisionCardEmbed, DecisionCardInputSchema } from "@ameyateams/shared"
 import { describe, expect, it, vi } from "vitest"
 import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"

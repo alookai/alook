@@ -1,4 +1,4 @@
-import type { DevPortProfile } from "@alook/shared";
+import type { DevPortProfile } from "@ameyateams/shared";
 import type { ServiceKey } from "./service-topology.js";
 import { readFileSync, writeFileSync, existsSync, unlinkSync, mkdirSync } from "fs";
 import { dirname } from "path";

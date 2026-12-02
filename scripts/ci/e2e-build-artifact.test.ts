@@ -40,12 +40,12 @@ function fixture(zones?: string[], producerNode?: string) {
   writeFileSync(join(root, "pnpm-workspace.yaml"), 'packages:\n  - "src/web"\n')
   writeFileSync(join(root, ".gitignore"), "node_modules\n")
   mkdirSync(join(root, "src/web"), { recursive: true })
-  writeFileSync(join(root, "src/web/package.json"), JSON.stringify({ name: "@alook/web", scripts: { build: "node -e 0", "build:blog": "node -e 0" } }))
+  writeFileSync(join(root, "src/web/package.json"), JSON.stringify({ name: "@ameyateams/web", scripts: { build: "node -e 0", "build:blog": "node -e 0" } }))
   writeFileSync(join(root, "src/web/source.ts"), "export const value = 1\n")
   symlinkSync(resolve(import.meta.dirname, "../../node_modules"), join(root, "node_modules"), process.platform === "win32" ? "junction" : "dir")
   writeFileSync(join(root, "turbo.json"), JSON.stringify({ globalEnv: ["CI", "ALOOK_TASK_NODE", "ALOOK_TASK_PLATFORM", "ALOOK_TASK_WORKSPACE"], tasks: {
-    "@alook/web#build": { env: ["NEXT_PUBLIC_*"], inputs: ["package.json", "source.ts"], outputs: [".open-next/**"] },
-    "@alook/web#build:blog": { env: ["NEXT_PUBLIC_*"], inputs: ["package.json", "source.ts"], outputs: ["blog/.open-next/**"] },
+    "@ameyateams/web#build": { env: ["NEXT_PUBLIC_*"], inputs: ["package.json", "source.ts"], outputs: [".open-next/**"] },
+    "@ameyateams/web#build:blog": { env: ["NEXT_PUBLIC_*"], inputs: ["package.json", "source.ts"], outputs: ["blog/.open-next/**"] },
   } }))
   writeFileSync(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
   for (const output of BUILD_OUTPUT_ROOTS) {
@@ -62,7 +62,7 @@ function fixture(zones?: string[], producerNode?: string) {
     zones,
   })
   if (producerNode !== undefined) {
-    const tasks = result.manifestData.roots.map(path => path.includes("/blog/") ? "@alook/web#build:blog" : "@alook/web#build")
+    const tasks = result.manifestData.roots.map(path => path.includes("/blog/") ? "@ameyateams/web#build:blog" : "@ameyateams/web#build")
     const query = queryTurboTasks(tasks, { root, nodeVersion: producerNode })
     expect(query.status).toBe(0)
     const report = JSON.parse(query.stdout)
@@ -87,10 +87,10 @@ describe("UI E2E build artifact", () => {
   it("accepts a same-major producer patch while preserving its full version and native source identity", () => {
     const producerNode = otherPatch()
     const artifact = fixture(undefined, producerNode)
-    const current = queryTurboTasks(["@alook/web#build"], { root: artifact.root })
+    const current = queryTurboTasks(["@ameyateams/web#build"], { root: artifact.root })
     expect(current.status).toBe(0)
-    const currentHash = JSON.parse(current.stdout).tasks.find(task => task.taskId === "@alook/web#build").hash
-    expect(currentHash).not.toBe(artifact.manifestData.taskHashes["@alook/web#build"])
+    const currentHash = JSON.parse(current.stdout).tasks.find(task => task.taskId === "@ameyateams/web#build").hash
+    expect(currentHash).not.toBe(artifact.manifestData.taskHashes["@ameyateams/web#build"])
     const result = verifyBuildArtifact({ root: artifact.root, directory: ".ci/ui-e2e-build", runId: "123", attempt: 2, headSha: HEAD_SHA })
     expect(result.toolchain.node).toBe(producerNode)
     expect(taskEnvironment(artifact.root).ALOOK_TASK_NODE).toBe(process.versions.node)
@@ -106,14 +106,14 @@ describe("UI E2E build artifact", () => {
     pkg.scripts.build = "node capture.cjs"
     writeFileSync(join(web, "package.json"), JSON.stringify(pkg))
     const config = JSON.parse(readFileSync(join(artifact.root, "turbo.json"), "utf8"))
-    config.tasks["@alook/web#build"].inputs.push("capture.cjs")
+    config.tasks["@ameyateams/web#build"].inputs.push("capture.cjs")
     writeFileSync(join(artifact.root, "turbo.json"), JSON.stringify(config))
     vi.stubEnv("ALOOK_TASK_NODE", "0.0.0")
-    const query = queryTurboTasks(["@alook/web#build"], { root: artifact.root, nodeVersion: otherPatch() })
+    const query = queryTurboTasks(["@ameyateams/web#build"], { root: artifact.root, nodeVersion: otherPatch() })
     expect(query.status).toBe(0)
     expect(() => readFileSync(capture)).toThrow()
-    expect(() => queryTurboTasks(["--", "@alook/web#build"], { root: artifact.root, nodeVersion: otherPatch() })).toThrow("requires named tasks")
-    const executed = executeTurbo(["run", "@alook/web#build"], { root: artifact.root, stdio: ["ignore", "pipe", "pipe"] })
+    expect(() => queryTurboTasks(["--", "@ameyateams/web#build"], { root: artifact.root, nodeVersion: otherPatch() })).toThrow("requires named tasks")
+    const executed = executeTurbo(["run", "@ameyateams/web#build"], { root: artifact.root, stdio: ["ignore", "pipe", "pipe"] })
     expect(executed.status, executed.stderr).toBe(0)
     expect(JSON.parse(readFileSync(capture, "utf8"))).toEqual({ node: process.versions.node, taskNode: process.versions.node })
     expect(process.env.ALOOK_TASK_NODE).toBe("0.0.0")
@@ -178,7 +178,7 @@ describe("UI E2E build artifact", () => {
     else {
       const path = join(artifact.root, "turbo.json")
       const config = JSON.parse(readFileSync(path, "utf8"))
-      config.tasks["@alook/web#build"].outputs.push("another-output/**")
+      config.tasks["@ameyateams/web#build"].outputs.push("another-output/**")
       writeFileSync(path, JSON.stringify(config))
     }
     expect(() => verifyBuildArtifact({ root: artifact.root, directory: ".ci/ui-e2e-build", runId: "123", attempt: 2, headSha: HEAD_SHA })).toThrow("native build task hashes mismatch")

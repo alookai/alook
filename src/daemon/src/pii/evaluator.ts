@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { Worker } from "node:worker_threads";
 import { transform } from "sucrase";
-import { PII_SOURCE_MAX_BYTES } from "@alook/shared";
+import { PII_SOURCE_MAX_BYTES } from "@ameyateams/shared";
 
 export class PiiError extends Error {
   constructor(readonly code: string, readonly pluginId?: string) {

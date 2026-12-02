@@ -12,7 +12,7 @@ import {
   BotWebhookUpdateResponseSchema,
   createDb,
   type Database,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite")
 

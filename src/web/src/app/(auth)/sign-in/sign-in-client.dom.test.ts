@@ -22,8 +22,8 @@ const mocks = vi.hoisted(() => ({
   nativeOauthDispose: vi.fn(),
 }))
 
-vi.mock("@alook/shared", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@alook/shared")>()),
+vi.mock("@ameyateams/shared", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@ameyateams/shared")>()),
   isTauri: () => mocks.tauri,
 }))
 vi.mock("@/lib/native-oauth-client", () => ({

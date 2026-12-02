@@ -1,5 +1,5 @@
 import { channelResourceFixture, messageResourceFixture, profileResourceFixture } from "@/test/community-resource-fixtures"
-import { buildDecisionCardEmbed, DecisionCardInputSchema, extractDecisionCardFromEmbeds } from "@alook/shared"
+import { buildDecisionCardEmbed, DecisionCardInputSchema, extractDecisionCardFromEmbeds } from "@ameyateams/shared"
 import "fake-indexeddb/auto"
 import { del, get, set } from "idb-keyval"
 import { afterEach, describe, expect, it, vi } from "vitest"

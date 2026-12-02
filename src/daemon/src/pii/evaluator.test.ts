@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { PII_SOURCE_MAX_BYTES } from "@alook/shared";
+import { PII_SOURCE_MAX_BYTES } from "@ameyateams/shared";
 
 const state = vi.hoisted(() => ({ fail: false, stall: false, malformed: false, workers: [] as Array<{ terminate: () => Promise<number> }> }));
 vi.mock("node:worker_threads", async () => {

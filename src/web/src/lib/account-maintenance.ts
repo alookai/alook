@@ -1,4 +1,4 @@
-import { createLogger, queries } from "@alook/shared"
+import { createLogger, queries } from "@ameyateams/shared"
 import { getPrimaryDb } from "./db"
 import { executeAccountDeletion } from "./account-deletion/execution"
 import { billingClient } from "./billing/client"

@@ -9,7 +9,7 @@ import {
   PII_TEXT_MAX_BYTES,
   decisionCardUtf8Bytes,
   type DecisionCardInput,
-} from "@alook/shared";
+} from "@ameyateams/shared";
 import type { PiiStore } from "./store.js";
 import { PiiError } from "./evaluator.js";
 

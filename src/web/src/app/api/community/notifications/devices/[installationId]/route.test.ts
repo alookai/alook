@@ -15,7 +15,7 @@ vi.mock("@/lib/db", () => ({
   getPrimaryDb: vi.fn(() => mocks.db),
 }));
 
-vi.mock("@alook/shared", () => ({
+vi.mock("@ameyateams/shared", () => ({
   queries: {
     communityPushDevice: {
       disablePushDevice: (...args: unknown[]) =>

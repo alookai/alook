@@ -132,7 +132,7 @@ describe("FriendsPage actionable requests", () => {
 
 describe("FriendsPage search owner", () => {
   it.each(["cold", "warm", "newer"])("keeps a null search avatar canonical with mode=%s", async mode => {
-    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared")
+    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@ameyateams/shared")
     const { writeCommunityProfilePatches } = await import("@/lib/community/profile-seed")
     const { client, registry } = await createCommunityQueryOwner()
     if (mode !== "cold") writeCommunityProfilePatches([{ id: "alice", identityAbout: { name: "Alice", discriminator: "0042", aboutMe: "Keep complete", bannerColor: "#123456" }, avatar: { avatar: "old-image", avatarVersion: 2 }, status: { statusText: "Keep status", statusEmoji: "🙂" } }], registry)
@@ -178,7 +178,7 @@ describe("FriendsPage search owner", () => {
 
 describe("FriendsPage add-friend feedback (QA #8)", () => {
   async function searchFor(users: Array<{ id: string; name: string; discriminator: string }>, onSendRequest?: (target: { userId: string; username: string }) => Promise<boolean | void>) {
-    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared")
+    const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@ameyateams/shared")
     const { client, registry } = await createCommunityQueryOwner()
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ users: users.map((user) => ({ ...user, image: null, avatarVersion: 1 })) }), { headers: { "Content-Type": "application/json", [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION) } })))
     const view = render(<QueryClientProvider client={client} registry={registry} retainOwner><FriendsPage friends={[]} pending={[]} blocked={[]} activeTab="new" onSendRequest={onSendRequest} /></QueryClientProvider>)

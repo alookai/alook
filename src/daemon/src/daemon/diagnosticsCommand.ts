@@ -1,4 +1,4 @@
-import type { DiagnosticCollectCommand } from "@alook/shared";
+import type { DiagnosticCollectCommand } from "@ameyateams/shared";
 import type { HostCommand } from "../server/contract.js";
 import { WS_CONTROL_COMMAND_CONSUMED } from "../server/wsControlChannel.js";
 

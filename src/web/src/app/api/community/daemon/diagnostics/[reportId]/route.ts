@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import {
   DiagnosticReportIdSchema,
   type DiagnosticReportFailureCode,
-} from "@alook/shared";
+} from "@ameyateams/shared";
 import { getDb } from "@/lib/db";
 import { machineAuthPolicy } from "@/lib/middleware/community-daemon-auth";
 import {

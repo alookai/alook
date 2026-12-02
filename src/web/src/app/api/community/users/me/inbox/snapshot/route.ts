@@ -1,6 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextResponse, type NextRequest } from "next/server"
-import { queries, withD1Retry } from "@alook/shared"
+import { queries, withD1Retry } from "@ameyateams/shared"
 import { getDb } from "@/lib/db"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
 

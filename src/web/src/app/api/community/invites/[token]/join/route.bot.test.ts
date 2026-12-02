@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@ameyateams/shared"
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { NextRequest } from "next/server"
 
@@ -29,8 +29,8 @@ const mockGetServer = vi.fn()
 const mockFanOutToServerMembers = vi.fn()
 const mockBroadcastToUserSafe = vi.fn()
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return {
     ...actual,
     queries: {
@@ -56,7 +56,7 @@ vi.mock("@/lib/community/fanout", () => ({
 }))
 
 import { POST } from "./route"
-import { isUniqueConstraintError } from "@alook/shared"
+import { isUniqueConstraintError } from "@ameyateams/shared"
 
 // Bot-path coverage for the UNIFIED join route (folded from /agent/joinServer,
 // plan §9 phase 4/5). The token is a ROUTE PARAM now (`[token]`), not a body

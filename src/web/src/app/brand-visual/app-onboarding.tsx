@@ -3,7 +3,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
-import type { BillingSummary, MachineCapacitySummary } from "@alook/shared"
+import type { BillingSummary, MachineCapacitySummary } from "@ameyateams/shared"
 import { Button } from "@/components/ui/button"
 import { CurrentUserProvider } from "@/contexts/community/current-user"
 import { useCommunityRuntime } from "@/stores/community/runtime"

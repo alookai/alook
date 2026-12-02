@@ -1,6 +1,6 @@
 import { completeCommunityPublication } from "@/lib/community-db/sync"
-import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
-import { COMMUNITY_CONTRACT_HEADER, CommunityMessageResourceSchema, type CommunityMessageRefs } from "@alook/shared"
+import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@ameyateams/shared"
+import { COMMUNITY_CONTRACT_HEADER, CommunityMessageResourceSchema, type CommunityMessageRefs } from "@ameyateams/shared"
 import { CancelledError, hashKey, queryOptions, type InfiniteData, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query"
 import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"

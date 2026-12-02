@@ -8,7 +8,7 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
 }
 import React, { useState } from "react"
 import { NextRequest } from "next/server"
-import { BUSINESS_SCHEMA_VERSION, CommunityMembersReadSchema } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, CommunityMembersReadSchema } from "@ameyateams/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"

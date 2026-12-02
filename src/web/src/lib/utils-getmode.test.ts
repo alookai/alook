@@ -4,7 +4,7 @@ const mockIsTauri = vi.fn(() => false);
 const mockIsMobile = vi.fn(() => false);
 const mockResolveMode = vi.fn(() => "production" as const);
 
-vi.mock("@alook/shared", () => ({
+vi.mock("@ameyateams/shared", () => ({
   resolveMode: (...args: any[]) => mockResolveMode(...args),
   cliCommand: vi.fn(() => "npx @alook/cli"),
   daemonCommand: vi.fn(() => "npx @alook/cli daemon start"),

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { CONVERSATION_READ_TIMEOUT_MS, ConversationReadTimeoutError, isConversationAccessError, isConversationAnchorMissingError, retryConversationRead, withConversationReadDeadline } from "./conversation-read"
-import { COMMUNITY_CONVERSATION_ANCHOR_MISSING } from "@alook/shared"
+import { COMMUNITY_CONVERSATION_ANCHOR_MISSING } from "@ameyateams/shared"
 
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())

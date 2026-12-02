@@ -1,5 +1,5 @@
 import { publishMachinePresence } from "./machine-presence"
-import { IM_CONNECTOR_CAPABILITY, PII_CAPABILITY } from "@alook/shared"
+import { IM_CONNECTOR_CAPABILITY, PII_CAPABILITY } from "@ameyateams/shared"
 import {
   CONTROL_HEARTBEAT_CAPABILITY,
   MACHINE_STOP_CAPABILITY,
@@ -12,8 +12,8 @@ import {
   dayKeyInTimeZone,
   queries,
   WS_EVENTS,
-} from "@alook/shared"
-import type { CommunityMachineRuntime, CommunityMachineSummary } from "@alook/shared"
+} from "@ameyateams/shared"
+import type { CommunityMachineRuntime, CommunityMachineSummary } from "@ameyateams/shared"
 import {
   HANDLE_KEY,
   IDENTITY_KEY,

@@ -1,7 +1,7 @@
 import React from "react"
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
-import type { AutomationAccessCode } from "@alook/shared"
+import type { AutomationAccessCode } from "@ameyateams/shared"
 import { AutomationCodeForm, AutomationSettings } from "./automation-settings"
 
 vi.mock("./automation-setup-prompt", () => ({ AutomationSetupPrompt: () => null }))

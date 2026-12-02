@@ -10,7 +10,7 @@ import {
   type BotAuditWakeBroadcastEvent,
   type HostCommand,
   type StoredScheduleRun,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { createInternalBrowserBroadcastRequest } from "./internal-user-broadcast"
 
 const log = createLogger({ service: "owner-schedule-do" })

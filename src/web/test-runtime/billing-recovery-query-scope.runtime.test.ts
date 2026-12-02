@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers"
 import { expect, it } from "vitest"
-import { createDb, queries } from "@alook/shared"
+import { createDb, queries } from "@ameyateams/shared"
 
 it.each(["unbilled", "deleted-billed"] as const)("bounds billing cursor pages as unrelated %s accounts grow", async kind => {
   const raw = (env as unknown as { DB: D1Database }).DB

@@ -1,4 +1,4 @@
-import { createDb, PiiResultFrameSchema, queries, WS_EVENTS } from "@alook/shared"
+import { createDb, PiiResultFrameSchema, queries, WS_EVENTS } from "@ameyateams/shared"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import { notifyUserDO } from "./presence-typing"
 

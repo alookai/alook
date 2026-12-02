@@ -18,8 +18,8 @@ vi.mock("./create-channels", () => ({
   createThreadForUser: (...a: unknown[]) => mockCreateThreadForUser(...a),
 }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return {
     ...actual,
     isUniqueConstraintError: (...a: unknown[]) => mockIsUniqueConstraintError(...a),

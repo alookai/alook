@@ -1,5 +1,5 @@
 import { conversationEntryFromChannel } from "@/test/conversation-entry-fixtures"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@ameyateams/shared"
 import type { UserProfile } from "@/hooks/community/use-user-profile"
 import { serverResourceFixture, messageResourceFixture, channelResourceFixture } from "@/test/community-resource-fixtures"
 import { canonicalChannelRow } from "@/lib/community-db/schema"

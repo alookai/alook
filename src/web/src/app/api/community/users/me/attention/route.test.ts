@@ -1,6 +1,6 @@
 import { channelResourceFixture } from "@/test/community-resource-fixtures"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@ameyateams/shared"
 
 const mocks = vi.hoisted(() => ({
   snapshot: vi.fn(),
@@ -10,8 +10,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/db", () => ({
   getPrimaryDb: (...args: unknown[]) => mocks.getPrimaryDb(...args),
 }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return {
     ...actual,
     queries: {

@@ -12,7 +12,7 @@ import {
   prepareCommunityDeliveryEvents,
   type CommunityWsEvent,
   type CommunityContract,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import type { UseUserWsOptions } from "./use-user-ws"
 import * as schemaLifecycle from "./business-schema-lifecycle"
 

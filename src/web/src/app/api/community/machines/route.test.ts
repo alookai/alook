@@ -7,8 +7,8 @@ const mockListMachineBackendQuotasForUser = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getPrimaryDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return {
     ...actual,
     queries: {
@@ -34,7 +34,7 @@ vi.mock("@/lib/middleware/helpers", async () => {
 })
 
 import { GET } from "./route"
-import { queries } from "@alook/shared"
+import { queries } from "@ameyateams/shared"
 
 describe("GET /api/community/machines — provider quota", () => {
   beforeEach(() => {

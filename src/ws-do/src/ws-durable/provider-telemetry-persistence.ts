@@ -1,7 +1,7 @@
 import type {
   DailyUsageSnapshot,
   ProviderQuotaSnapshot,
-} from "@alook/shared";
+} from "@ameyateams/shared";
 
 const USAGE_UPSERT_SQL = `
   INSERT INTO community_bot_daily_token_usage (

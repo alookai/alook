@@ -9,7 +9,7 @@ import {
   type ScheduleEvent,
   type ScheduleOccurrence,
   type ScheduleRecurrence,
-} from "@alook/shared";
+} from "@ameyateams/shared";
 import type { ServerApi } from "../server/contract.js";
 import { toLocalISO } from "../util/localTime.js";
 

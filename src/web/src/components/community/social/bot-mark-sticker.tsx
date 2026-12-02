@@ -3,7 +3,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 
-import { AuditLogTextPayloadSchema } from "@alook/shared"
+import { AuditLogTextPayloadSchema } from "@ameyateams/shared"
 import { compareAuditEventsNewestFirst } from "@/lib/community/models/audit"
 import { CircleStop, LoaderCircle, Lock, Square } from "@/components/icons/lucide";
 import { useEffect, useId, useLayoutEffect, useRef } from "react"

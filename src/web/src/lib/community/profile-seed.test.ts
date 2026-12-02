@@ -248,7 +248,7 @@ describe("partial identity facts", () => {
 
 describe("actual card facts through canonical mapper ownership",()=>{
   it.each(["human","other-bot","owned-bot"] as const)("keeps actual %s null/zero/false and single-field card facts",async kind=>{
-    const {CommunityUserCardReadSchema}=await import("@alook/shared")
+    const {CommunityUserCardReadSchema}=await import("@ameyateams/shared")
     const {userProfileQueryFn}=await import("@/hooks/community/use-user-profile")
     const profile=CommunityUserCardReadSchema.parse({id:"card-peer",name:"Peer",discriminator:"0042",image:null,avatarVersion:0,aboutMe:"",bannerColor:null,statusEmoji:null,statusText:null,mutualServers:0,
       ...(kind==="human"?{kind:"human"}:{kind:"bot",runtime:kind==="owned-bot"?"codex-app":null,ownerProfile:{id:kind==="owned-bot"?"viewer":"other",handle:"Owner#0043"},ownedByViewer:kind==="owned-bot"})})

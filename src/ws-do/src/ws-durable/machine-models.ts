@@ -1,4 +1,4 @@
-import { createDb, HostRuntimeModelsFrameSchema, queries, WS_EVENTS, type RuntimeModelDiscoveryResult } from "@alook/shared"
+import { createDb, HostRuntimeModelsFrameSchema, queries, WS_EVENTS, type RuntimeModelDiscoveryResult } from "@ameyateams/shared"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import { completeModelDiscoveryWait } from "./model-discovery-wait"
 import { notifyUserDO } from "./presence-typing"

@@ -5,7 +5,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useEffect, type ReactNode } from "react"
 import { toastApiError } from "@/lib/api/client"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import { canManageServer, type CommunityRole as Role } from "@alook/shared"
+import { canManageServer, type CommunityRole as Role } from "@ameyateams/shared"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { RightPanel } from "@/components/community/shell/panel-types"
 import { ChannelHeader, type ChannelNotifLevel } from "@/components/community/channels/channel-header"

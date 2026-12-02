@@ -4,7 +4,7 @@ import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { MessageNeighborhood, MessagePositionState, MessageRequest } from "@/lib/community/message-position"
 import type { ConversationListScope } from "@/lib/community/conversation-qualification"
 import type { EntityKind } from "@/lib/community/models/navigation"
-import type { CommunityConversationEntryRead } from "@alook/shared"
+import type { CommunityConversationEntryRead } from "@ameyateams/shared"
 
 export type MessageListProps = {
   channelId?: string

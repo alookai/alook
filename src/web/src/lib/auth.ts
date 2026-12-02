@@ -16,7 +16,7 @@ import {
   RATE_LIMITS,
   isValidEmail,
   sanitizeCommunityName,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { getDb, getPrimaryDb } from "@/lib/db"
 import { checkRateLimit } from "@/lib/rate-limit"
 import {

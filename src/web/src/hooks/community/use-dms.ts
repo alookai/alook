@@ -11,7 +11,7 @@ import {
 } from "@tanstack/react-query"
 import { communityUserProfilePatch } from "@/lib/community/profile-seed"
 import { communityKeys } from "@/lib/query-keys"
-import { parseCommunityDmsRead } from "@alook/shared"
+import { parseCommunityDmsRead } from "@ameyateams/shared"
 import { apiFetch } from "@/lib/api/client"
 import type { DM } from "@/lib/community/models/people"
 import { useMemo } from "react"

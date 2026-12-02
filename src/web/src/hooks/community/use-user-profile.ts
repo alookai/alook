@@ -2,7 +2,7 @@
 
 import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { parseCommunityUserCardRead, type CommunityUserCardRead } from "@alook/shared"
+import { parseCommunityUserCardRead, type CommunityUserCardRead } from "@ameyateams/shared"
 import { apiFetch } from "@/lib/api/client"
 import type { QueryFunctionContext } from "@tanstack/react-query"
 

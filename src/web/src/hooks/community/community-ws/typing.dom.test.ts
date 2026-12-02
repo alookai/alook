@@ -1,6 +1,6 @@
 import { getCapturedRuntime, capturedQueryClient, resetCommunityWsHarness, cleanupCommunityWsHarness } from "./test-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { TYPING_INDICATOR_TIMEOUT_MS } from "@alook/shared"
+import { TYPING_INDICATOR_TIMEOUT_MS } from "@ameyateams/shared"
 import { useCommunityStore } from "@/stores/community"
 import {
   applyTypingIndicator,

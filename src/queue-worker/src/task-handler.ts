@@ -3,7 +3,7 @@ import {
   dispatchOneUnreadWake,
   type AlookQueueTask,
   type Database,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { processMobilePush } from "./mobile-push"
 
 const log = createLogger({ service: "queue-worker-task-handler" })

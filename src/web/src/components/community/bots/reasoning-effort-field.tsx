@@ -6,7 +6,7 @@ import {
   resolveReasoningEffort,
   type ReasoningEffort,
   type RuntimeReasoningDescriptor,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { Label } from "@/components/ui/label"
 import {
   Select,

@@ -3,7 +3,7 @@ import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
-import { queries, WS_EVENTS, isThread, PARTICIPANT_SOURCE } from "@alook/shared"
+import { queries, WS_EVENTS, isThread, PARTICIPANT_SOURCE } from "@ameyateams/shared"
 import { fanOutToUsers } from "@/lib/community/fanout"
 import { requireChannelAccess } from "@/lib/community/permissions"
 

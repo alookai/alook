@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useAtom, useCreateAtom, useCreateStore } from "@tanstack/react-store"
-import type { AutomationAccessCodeCreate, AutomationAccessCodeUpdate, AutomationAccessCodeCreateResponse } from "@alook/shared"
+import type { AutomationAccessCodeCreate, AutomationAccessCodeUpdate, AutomationAccessCodeCreateResponse } from "@ameyateams/shared"
 import { AccessCodeDisplaySchema } from "@/lib/community/display-window-persistence"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"

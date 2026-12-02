@@ -32,7 +32,7 @@ import {
   type LandingScene,
 } from "@/components/home/landing-shell-motion-timeline"
 import galleryStyles from "@/components/home/landing-shell-motion.module.css"
-import { DEV_PASSWORD, isTauri } from "@alook/shared"
+import { DEV_PASSWORD, isTauri } from "@ameyateams/shared"
 import { ArrowLeft, CircleCheck, Mail } from "@/components/icons/lucide";
 import Image from "next/image"
 import { useNativeOauth } from "@/hooks/use-native-oauth"

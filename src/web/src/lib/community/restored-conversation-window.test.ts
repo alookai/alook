@@ -1,7 +1,7 @@
 import { dehydrate } from "@tanstack/react-query"
 import "fake-indexeddb/auto"
 import { afterEach, expect, it, vi } from "vitest"
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@ameyateams/shared"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { conversationEntryFixture, dmConversationEntryFixture, seedConversationEntry } from "@/test/conversation-entry-fixtures"
 import { profileResourceFixture, serverResourceFixture } from "@/test/community-resource-fixtures"

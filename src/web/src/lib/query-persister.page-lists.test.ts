@@ -1,4 +1,4 @@
-import { CommunityChannelResourceSchema, CommunityResourceProfileSchema } from "@alook/shared"
+import { CommunityChannelResourceSchema, CommunityResourceProfileSchema } from "@ameyateams/shared"
 import { conversationEntryFromChannel, seedConversationEntry } from "@/test/conversation-entry-fixtures"
 import { messageWindowPage } from "@/lib/community/models/message"
 import { messageWindowOptions, type MessageWindowData } from "@/lib/community/message-window"

@@ -1,4 +1,4 @@
-import { CommunitySelfProfileReadSchema } from "@alook/shared"
+import { CommunitySelfProfileReadSchema } from "@ameyateams/shared"
 
 export function assertCaseProfileBaseline(value: unknown, actor: { userId: string; name: string }, key: string) {
   const profile = CommunitySelfProfileReadSchema.parse(value)

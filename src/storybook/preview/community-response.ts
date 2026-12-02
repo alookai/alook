@@ -1,5 +1,5 @@
 import { HttpResponse, type HttpResponseInit, type JsonBodyType } from "msw"
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION, CommunityReadErrorSchema } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION, CommunityReadErrorSchema } from "@ameyateams/shared"
 
 export function communityJson<T extends JsonBodyType>(body: T, init?: HttpResponseInit) {
   const headers = new Headers(init?.headers)

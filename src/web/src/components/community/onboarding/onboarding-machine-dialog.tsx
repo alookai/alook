@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import { isPresenceOnline, isTauri } from "@alook/shared"
+import { isPresenceOnline, isTauri } from "@ameyateams/shared"
 import { Check, CircleAlert } from "@/components/icons/lucide";
 import { toast } from "sonner"
 import { getCommunityRuntime } from "@/stores/community/runtime"

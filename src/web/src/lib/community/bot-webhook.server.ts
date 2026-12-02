@@ -10,7 +10,7 @@ import {
   type StoredBotPrivateInboxEvent,
   type StoredBotPrivateInboxSummary,
   type StoredBotWebhook,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { wsDoFetch } from "@/lib/broadcast"
 import { pushBotEventToMachine } from "./bot-push"
 import { syncOwnerScheduleAlarm } from "./schedule.server"

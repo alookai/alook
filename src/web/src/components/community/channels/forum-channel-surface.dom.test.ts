@@ -32,8 +32,8 @@ vi.mock("@/hooks/community/mutations", () => ({
     variables: { threadId: "post_deleting" },
   }),
 }))
-vi.mock("@alook/shared", async (importOriginal) => {
-  const original = await importOriginal<typeof import("@alook/shared")>()
+vi.mock("@ameyateams/shared", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@ameyateams/shared")>()
   return { ...original, canManageServer: (role: string | undefined) => role === "owner" || role === "admin" }
 })
 vi.mock("@/components/community/channels/channel-header", () => ({

@@ -10,7 +10,7 @@ import {
   type DecisionCardAssignee,
   type DecisionCardEmbed,
   type DecisionCardNormalizedQuestion,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { Check, ChevronDown } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"

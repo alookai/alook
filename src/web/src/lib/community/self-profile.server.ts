@@ -1,4 +1,4 @@
-import { CommunitySelfProfileReadSchema, queries, withD1Retry, type Database } from "@alook/shared"
+import { CommunitySelfProfileReadSchema, queries, withD1Retry, type Database } from "@ameyateams/shared"
 import { canonicalUserImage } from "./storage"
 
 export async function readCommunitySelfProfile(db: Database, userId: string) {

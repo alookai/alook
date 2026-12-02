@@ -22,8 +22,8 @@ vi.mock("@/lib/community/machine-disconnect", () => ({
 const mockActivate = vi.fn()
 const mockGetMachine = vi.fn()
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<any>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<any>("@ameyateams/shared")
   class MockRotationError extends Error {
     constructor(
       public readonly kind: string,
@@ -65,7 +65,7 @@ vi.mock("@alook/shared", async () => {
 
 // Retrieve the mocked domain error constructor after mocks have been hoisted.
 async function getMockError(): Promise<any> {
-  const { queries } = await import("@alook/shared")
+  const { queries } = await import("@ameyateams/shared")
   return (queries as any).communityMachineSession.MachineSessionRotationError
 }
 
@@ -238,7 +238,7 @@ describe("POST /api/community/daemon/activate", () => {
     })
   })
   it("marks quota denial as not committed and does not notify a creation", async () => {
-    const { queries } = await import("@alook/shared")
+    const { queries } = await import("@ameyateams/shared")
     const capacity = { plan: { id: "free", displayName: "Free" }, isFounder: false, limit: 1, ownedCount: 1, onlineCount: 0 }
     mockActivate.mockRejectedValue(new queries.productPlan.MachineLimitReachedError(capacity))
     const response = await POST(jsonReq(goodBody, { Authorization: "Bearer cmt_pairtoken" }))

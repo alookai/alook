@@ -13,7 +13,7 @@ import {
   type CommunityResolvedChannelRef,
   type CommunityServerResource,
   type Database,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { parseChannelRefDestination, type ChannelRefResources, type ChannelRefTarget } from "./channel-ref"
 import { requireChannelAccess } from "./permissions"
 import { resolveTargetForMember } from "./resolve-ref"

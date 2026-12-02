@@ -15,8 +15,8 @@ vi.mock("@/lib/middleware/auth", () => ({ humanAuthPolicy: {
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: (...args: unknown[]) => mocks.rate(...args) }))
 vi.mock("@/lib/community/permissions", () => ({ requireMessageSurfaceCommunicationAccess: (...args: unknown[]) => mocks.communication(...args) }))
 vi.mock("@/lib/community/message-send.server", () => ({ handleHumanSend: (...args: unknown[]) => mocks.send(...args) }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return { ...actual, queries: { ...actual.queries,
     communityPage: {
       getReadablePage: (...args: unknown[]) => mocks.read(...args),

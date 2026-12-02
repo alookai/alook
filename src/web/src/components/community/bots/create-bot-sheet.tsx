@@ -15,7 +15,7 @@ import {
   isPresenceOnline,
   requiresExplicitModel,
   type ReasoningEffort,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 
 
 import { CommunitySheet } from "@/components/community/shell/community-sheet"

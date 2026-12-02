@@ -18,7 +18,7 @@ import {
   createLogger,
   resolveReasoningEffort,
   requiresExplicitModel,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { getDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError, parseBody } from "@/lib/middleware/helpers"
@@ -60,7 +60,7 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
   }
   const restartChanged = runtimeChanged || modelChanged
   const configRequested = restartChanged || "reasoningEffort" in body
-  let runtimeDescriptor: import("@alook/shared").CommunityMachineRuntime | null = null
+  let runtimeDescriptor: import("@ameyateams/shared").CommunityMachineRuntime | null = null
   let botOnline = false
 
   if (configRequested) {

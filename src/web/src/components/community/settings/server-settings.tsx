@@ -12,7 +12,7 @@ import {
   NOTIF_LEVELS,
   notifLevelDisplay,
   type CommunityRole as Role,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"

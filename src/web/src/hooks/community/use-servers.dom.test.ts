@@ -1,4 +1,4 @@
-import { CommunityChannelResourceSchema, AttentionIncludedChannelSchema } from "@alook/shared"
+import { CommunityChannelResourceSchema, AttentionIncludedChannelSchema } from "@ameyateams/shared"
 import { serverRailResponseFixture, serverResourceFixture, categoryResourceFixture, channelResourceFixture, fullResourceBundleFixture, serverDirectoryFixture, resourceBundleFixture } from "@/test/community-resource-fixtures"
 import { createElement, type PropsWithChildren } from "react"
 import { QueryClient, QueryClientProvider, CancelledError } from "@tanstack/react-query"

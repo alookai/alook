@@ -17,7 +17,7 @@ import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurr
 import { communityRequestOptions, retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
 import { clearPersistedCache } from "@/lib/query-persister"
 import { z } from "zod"
-import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, CommunityReadErrorSchema } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, CommunityReadErrorSchema } from "@ameyateams/shared"
 import { BusinessSchemaMismatch, requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
 import { CommunityResourceError, isAbortError } from "@/lib/errors"
 import { parseRetryAfterSeconds } from "@/lib/retry-after"

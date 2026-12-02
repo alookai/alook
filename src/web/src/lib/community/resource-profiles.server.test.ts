@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest"
-import { queries, type Database } from "@alook/shared"
+import { queries, type Database } from "@ameyateams/shared"
 import { profileResourceFixture } from "@/test/community-resource-fixtures"
 import { createCommunityResourceProfileReader } from "./resource-profiles.server"
 

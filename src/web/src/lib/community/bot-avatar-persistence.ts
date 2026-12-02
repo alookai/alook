@@ -1,4 +1,4 @@
-import { createLogger, queries, type Database } from "@alook/shared"
+import { createLogger, queries, type Database } from "@ameyateams/shared"
 import { communityMediaCleanupErrorCategory } from "./community-media-cleanup"
 import { cleanupAvatarCandidate } from "./avatar-media-reconciliation"
 import { botAvatarUrl } from "./storage"

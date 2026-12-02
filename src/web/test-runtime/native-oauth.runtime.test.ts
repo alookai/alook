@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 
 import { env } from "cloudflare:workers"
-import { createDb, queries } from "@alook/shared"
+import { createDb, queries } from "@ameyateams/shared"
 import { describe, expect, it } from "vitest"
 
 const runtimeEnv = env as unknown as CloudflareEnv

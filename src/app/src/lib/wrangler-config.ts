@@ -1,4 +1,4 @@
-import type { DevPortProfile } from "@alook/shared";
+import type { DevPortProfile } from "@ameyateams/shared";
 import { SELF_HOSTED_SERVICES } from "./service-topology.js";
 import { readFileSync, writeFileSync } from "fs";
 import { join } from "path";

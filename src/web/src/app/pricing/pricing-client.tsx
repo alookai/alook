@@ -5,7 +5,7 @@
 import { Suspense, useEffect, useRef, type ReactNode, type RefObject } from "react"
 import { useSearchParams } from "next/navigation"
 import { useQuery } from "@tanstack/react-query"
-import { PublicPricingSchema, type PublicPricing, type BillingOffer } from "@alook/shared"
+import { PublicPricingSchema, type PublicPricing, type BillingOffer } from "@ameyateams/shared"
 import { useSession } from "@/lib/auth-client"
 import { apiFetch } from "@/lib/api/client"
 import { useBilling } from "@/hooks/community/use-billing"

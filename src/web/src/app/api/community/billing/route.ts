@@ -1,5 +1,5 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { BillingSummarySchema, queries } from "@alook/shared"
+import { BillingSummarySchema, queries } from "@ameyateams/shared"
 import { optionalAuthPolicy } from "@/lib/middleware/auth"
 import { getPrimaryDb } from "@/lib/db"
 import { billingClient, billingFailure, billingResponse } from "@/lib/billing/client"

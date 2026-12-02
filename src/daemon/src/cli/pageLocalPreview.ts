@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, extname, join, resolve } from "node:path";
 import WebSocket from "ws";
-import { PAGE_COVER_MAX_BYTES, pageCoverContentType } from "@alook/shared";
+import { PAGE_COVER_MAX_BYTES, pageCoverContentType } from "@ameyateams/shared";
 import { isAllowedPageRelativePath, preparePageDirectory } from "./pageDirectory.js";
 import { ensurePageRuntime, type EnsurePageRuntimeOptions } from "./pageRuntime.js";
 

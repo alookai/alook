@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { AlookPageCommentSchema, COMMUNITY_RESOURCE_CONTRACT_VERSION, queries, readBoundedJsonRequest, requestedCommunityContract } from "@alook/shared"
+import { AlookPageCommentSchema, COMMUNITY_RESOURCE_CONTRACT_VERSION, queries, readBoundedJsonRequest, requestedCommunityContract } from "@ameyateams/shared"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { getPrimaryDb } from "@/lib/db"

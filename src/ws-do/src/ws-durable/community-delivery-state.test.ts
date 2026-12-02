@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { deriveCommunityDeliveryOperationId } from "@alook/shared"
+import { deriveCommunityDeliveryOperationId } from "@ameyateams/shared"
 import {
   preflightCommunityConnectionState,
   readCommunityDeliveryProgress,

@@ -2,7 +2,7 @@ import { CURRENT_COMMUNITY_FIXTURE_HEADERS, confirmCommunityFixtureApiResponse }
 import { test, expect } from "./_fixtures/case-fixture"
 import { composerEditable, expectMessageVisible, gotoAfterUserWsAuth, sendMessage } from "./_fixtures/actions"
 import type { Frame, Page, Request, Response as PlaywrightResponse } from "@playwright/test"
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION, communityBrowserEventBatchType, CommunityMessageResourceSchema, AccountAttentionSnapshotSchema, requestedCommunityContract } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION, communityBrowserEventBatchType, CommunityMessageResourceSchema, AccountAttentionSnapshotSchema, requestedCommunityContract } from "@ameyateams/shared"
 import { decodeCommunityReadResponse } from "@/lib/community/read-response"
 import type { MessagesPage } from "@/lib/community/models/message"
 

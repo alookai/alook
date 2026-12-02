@@ -7,8 +7,8 @@ vi.mock("@/lib/middleware/community-actor", async () => {
   const actual = await vi.importActual<typeof import("@/lib/middleware/community-actor")>("@/lib/middleware/community-actor")
   return { ...actual, communityActorPolicy: () => ({ resolve: async (req: NextRequest) => ({ context: { env: { DB: {} }, actor: mocks.actor } }) }) }
 })
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return { ...actual, queries: { ...actual.queries, user: { ...actual.queries.user, getUserPublic: async () => ({ name: "Owner", discriminator: "0001" }) }, communityBotCreation: { ...actual.queries.communityBotCreation, submitCreationRequest: (...args: unknown[]) => mocks.submit(...args), getCreationRequest: (...args: unknown[]) => mocks.get(...args), decideCreationRequest: (...args: unknown[]) => mocks.decide(...args) } } }
 })
 vi.mock("@/lib/community/message-dispatcher", () => ({ dispatchCommittedMessage: (...args: unknown[]) => mocks.dispatch(...args) }))
@@ -16,7 +16,7 @@ vi.mock("@/lib/community/fanout", () => ({ broadcastToUserSafe: (...args: unknow
 vi.mock("@/lib/community/bot-creation.server", async () => ({ ...await vi.importActual<typeof import("@/lib/community/bot-creation.server")>("@/lib/community/bot-creation.server"), completeBotCreation: (...args: unknown[]) => mocks.complete(...args) }))
 import { POST } from "./route"
 import { PATCH } from "./[id]/route"
-import { BotCreationError } from "@alook/shared"
+import { BotCreationError } from "@ameyateams/shared"
 
 const item = { itemId: "item", name: "Reviewer", description: "Review sources", reason: "Independent review", machineId: "machine", machineName: "Work Mac", backendId: "codex", model: "custom/model", reasoningEffort: null, createdBot: null }
 const row = { id: "request", requesterId: "requester", ownerId: "owner", channelId: "dm", messageId: "card", status: "pending" as const, bots: [item], createdAt: "2026-10-22T00:00:00.000Z", resolvedAt: null, decisionNonce: null }

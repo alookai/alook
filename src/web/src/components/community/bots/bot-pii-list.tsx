@@ -1,7 +1,7 @@
 "use client"
 
 import { EmptyState } from "../empty-state"
-import type { PiiPlugin } from "@alook/shared"
+import type { PiiPlugin } from "@ameyateams/shared"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { MoreHorizontal, Trash2, Shield } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"

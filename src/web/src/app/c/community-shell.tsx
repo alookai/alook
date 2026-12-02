@@ -1,7 +1,7 @@
 "use client"
 
 import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
-import { CommunitySelfProfileReadSchema, parseCommunitySelfProfileRead } from "@alook/shared"
+import { CommunitySelfProfileReadSchema, parseCommunitySelfProfileRead } from "@ameyateams/shared"
 import { apiFetch } from "@/lib/api/client"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useQuery, useQueryClient } from "@tanstack/react-query"

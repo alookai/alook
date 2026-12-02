@@ -1,7 +1,7 @@
 import {
   MAX_ATTACHMENT_THUMBNAIL_EDGE_PX,
   MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
-} from "@alook/shared/constants/community";
+} from "@ameyateams/shared/constants/community";
 
 const RASTER_CONTENT_TYPES = new Set([
   "image/png",

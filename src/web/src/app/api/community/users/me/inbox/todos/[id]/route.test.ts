@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-import { DECISION_CARD_MESSAGE_TYPE, WS_EVENTS } from "@alook/shared"
+import { DECISION_CARD_MESSAGE_TYPE, WS_EVENTS } from "@ameyateams/shared"
 
 const mocks = vi.hoisted(() => ({
   getMessage: vi.fn(),
@@ -20,8 +20,8 @@ vi.mock("@/lib/middleware/auth", () => ({
 vi.mock("@/lib/community/fanout", () => ({
   broadcastToUserSafe: (...args: unknown[]) => mocks.broadcastToUserSafe(...args),
 }))
-vi.mock("@alook/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@alook/shared")>()
+vi.mock("@ameyateams/shared", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@ameyateams/shared")>()
   return {
     ...actual,
     queries: {

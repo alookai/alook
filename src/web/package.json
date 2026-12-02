@@ -1,5 +1,5 @@
 {
-  "name": "@alook/web",
+  "name": "@ameyateams/web",
   "version": "0.1.77",
   "private": true,
   "scripts": {
@@ -48,7 +48,7 @@
     "build:next": "tsx scripts/build-web.ts"
   },
   "dependencies": {
-    "@alook/shared": "workspace:*",
+    "@ameyateams/shared": "workspace:*",
     "@base-ui/react": "^1.9.0",
     "@emoji-mart/data": "^1.2.1",
     "@emoji-mart/react": "^1.1.1",
@@ -135,7 +135,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@alook/test-utils": "workspace:*",
+    "@ameyateams/test-utils": "workspace:*",
     "@cloudflare/vitest-plugin": "1.9.2",
     "@mdx-js/rollup": "3.1.1",
     "@playwright/test": "^1.65.1",

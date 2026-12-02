@@ -2,7 +2,7 @@ import {
   WS_EVENTS,
   encodeCommunityBrowserEvent,
   isValidCommunityUserTarget,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import type { RouterContext } from "../router-context"
 import { createInternalCommunityUserBroadcastRequest } from "../internal-user-broadcast"
 import { logCommunityBrowserEventRejected } from "../community-browser-event-ingress"

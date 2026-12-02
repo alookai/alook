@@ -3,7 +3,7 @@ import { createWriteStream, unlinkSync } from "node:fs";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
-import { DIAGNOSTIC_GZIP_MAX_BYTES } from "@alook/shared";
+import { DIAGNOSTIC_GZIP_MAX_BYTES } from "@ameyateams/shared";
 import type { BundleArtifact, DiagnosticEventRow } from "./types.js";
 
 export const DIAGNOSTIC_NDJSON_MAX_BYTES = 9 * 1024 * 1024;

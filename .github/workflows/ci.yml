@@ -204,7 +204,7 @@ jobs:
           restore-keys: |
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @alook/web build:auth
+      - run: pnpm --filter @ameyateams/web build:auth
 
   blog-build:
     name: Blog build
@@ -248,7 +248,7 @@ jobs:
           restore-keys: |
             turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @alook/web validate:blog
+      - run: pnpm --filter @ameyateams/web validate:blog
       - run: node scripts/ci/write-ui-fixture-env.mjs
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -264,7 +264,7 @@ jobs:
             --run-id "${{ github.run_id }}" \
             --attempt "${{ needs.ui-e2e-build.outputs.artifact_attempt }}" \
             --head-sha "${{ github.sha }}" --zones "$zones"
-      - run: pnpm --filter @alook/web verify:blog-dry-run
+      - run: pnpm --filter @ameyateams/web verify:blog-dry-run
 
   static-checks:
     name: Static checks
@@ -312,7 +312,7 @@ jobs:
       - run: pnpm typegrep:agent-driver
       - name: Build selected non-Web tasks
         if: needs.scope.outputs.build_tasks != '[]'
-        run: node scripts/ci/run-turbo.mjs --plan-group build_tasks --filter=!@alook/web
+        run: node scripts/ci/run-turbo.mjs --plan-group build_tasks --filter=!@ameyateams/web
       - name: Dead code detection for selected tasks
         if: needs.scope.outputs.knip_tasks != '[]'
         continue-on-error: true
@@ -391,11 +391,11 @@ jobs:
           retention-days: 14
       - name: Run selected Page Worker native tests
         if: contains(fromJSON(needs.scope.outputs.linux_suites), 'page-host')
-        run: pnpm --filter @alook/page-host test:native
+        run: pnpm --filter @ameyateams/page-host test:native
       - name: Run selected daemon real-process tests
         if: contains(fromJSON(needs.scope.outputs.linux_suites), 'daemon-real')
         run: |
-          pnpm --filter @alook/daemon exec vitest run --no-file-parallelism \
+          pnpm --filter @ameyateams/daemon exec vitest run --no-file-parallelism \
             src/cli/daemonLifecycle.real.test.ts src/cli/diagnosticsLifecycle.real.test.ts \
             src/cli/daemonStop.test.ts
       - name: Run selected package artifact tests
@@ -404,10 +404,10 @@ jobs:
           LINUX_SUITES: ${{ needs.scope.outputs.linux_suites }}
         run: |
           if node -e 'process.exit(JSON.parse(process.env.LINUX_SUITES).includes("agent-driver-packed") ? 0 : 1)'; then
-            pnpm --filter @alook/agent-driver exec vitest run --no-file-parallelism src/pack.test.ts
+            pnpm --filter @ameyateams/agent-driver exec vitest run --no-file-parallelism src/pack.test.ts
           fi
           if node -e 'process.exit(JSON.parse(process.env.LINUX_SUITES).includes("daemon-packed") ? 0 : 1)'; then
-            pnpm --filter @alook/daemon exec vitest run --no-file-parallelism src/version.packed.test.ts src/agent-driver-bundle.packed.test.ts src/cli/daemonSelfUpdate.real.test.ts
+            pnpm --filter @ameyateams/daemon exec vitest run --no-file-parallelism src/version.packed.test.ts src/agent-driver-bundle.packed.test.ts src/cli/daemonSelfUpdate.real.test.ts
           fi
       - name: Upload coverage
         if: env.RUN_COVERAGE == 'true'
@@ -460,9 +460,9 @@ jobs:
           CI_PROJECTION_VALUE: ${{ needs.scope.outputs.windows_suites }}
         run: node scripts/ci/validate-execution-plan.mjs
       - name: Run Windows process authority fixtures
-        run: pnpm --filter @alook/agent-driver exec vitest run src/internal/killTree.test.ts
+        run: pnpm --filter @ameyateams/agent-driver exec vitest run src/internal/killTree.test.ts
       - name: Run agent-driver tests in isolation
-        run: pnpm --filter @alook/agent-driver exec vitest run --no-file-parallelism --coverage --coverage.reporter=json --coverage.reporter=text
+        run: pnpm --filter @ameyateams/agent-driver exec vitest run --no-file-parallelism --coverage --coverage.reporter=json --coverage.reporter=text
       - name: Upload Windows agent-driver coverage
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
         with:
@@ -505,12 +505,12 @@ jobs:
         run: node scripts/ci/validate-execution-plan.mjs
       - name: Run Windows daemon admission fixture
         run: |
-          pnpm --filter @alook/agent-driver build
-          pnpm --filter @alook/daemon exec vitest run src/daemon/createDaemon.test.ts -t "starts the builtin Codex lane from a fresh nested daemon workspace"
+          pnpm --filter @ameyateams/agent-driver build
+          pnpm --filter @ameyateams/daemon exec vitest run src/daemon/createDaemon.test.ts -t "starts the builtin Codex lane from a fresh nested daemon workspace"
       - name: Run daemon tests in isolation
         env:
           VITEST_MAX_WORKERS: 1
-        run: pnpm --filter @alook/daemon test
+        run: pnpm --filter @ameyateams/daemon test
 
   test-windows:
     name: Windows Tests (App / Shared)
@@ -557,7 +557,7 @@ jobs:
           filters=()
           for suite in app shared; do
             if node -e 'process.exit(JSON.parse(process.env.WINDOWS_SUITES).includes(process.argv[1]) ? 0 : 1)' "$suite"; then
-              filters+=("--filter=@alook/$suite")
+              filters+=("--filter=@ameyateams/$suite")
             fi
           done
           node scripts/ci/run-turbo.mjs run test "${filters[@]}"
@@ -663,13 +663,13 @@ jobs:
               if [ $elapsed -ge $timeout ]; then return 1; fi
             done
           }
-          pnpm --filter @alook/ws-do dev &
+          pnpm --filter @ameyateams/ws-do dev &
           wait_for http://localhost:8789/health
-          pnpm --filter @alook/queue-worker dev &
+          pnpm --filter @ameyateams/queue-worker dev &
           wait_for http://localhost:8790/health
-          pnpm --filter @alook/email-worker dev &
+          pnpm --filter @ameyateams/email-worker dev &
           wait_for http://localhost:8787/health
-          pnpm --filter @alook/web dev &
+          pnpm --filter @ameyateams/web dev &
       - name: Wait for services
         run: |
           wait_for() {
@@ -683,7 +683,7 @@ jobs:
       - if: contains(fromJSON(needs.scope.outputs.integration_suites), 'web')
         run: pnpm test:e2e
       - if: contains(fromJSON(needs.scope.outputs.integration_suites), 'daemon')
-        run: pnpm --filter @alook/daemon run test:integration
+        run: pnpm --filter @ameyateams/daemon run test:integration
 
   desktop-rust:
     name: Desktop Rust (${{ matrix.platform }})
@@ -790,10 +790,10 @@ jobs:
         run: |
           mapfile -t zones < <(node -e 'for (const value of JSON.parse(process.env.WORKER_ZONES)) console.log(value)')
           tasks=(); for zone in "${zones[@]}"; do
-            if [[ "$zone" == web ]]; then tasks+=("@alook/web#build"); else tasks+=("@alook/web#build:blog"); fi
+            if [[ "$zone" == web ]]; then tasks+=("@ameyateams/web#build"); else tasks+=("@ameyateams/web#build:blog"); fi
           done
           node scripts/ci/run-turbo.mjs run "${tasks[@]}" --concurrency=1
-          if [[ "$WORKER_ZONES" == '["web","blog"]' ]]; then pnpm --filter @alook/web verify:zone-output; fi
+          if [[ "$WORKER_ZONES" == '["web","blog"]' ]]; then pnpm --filter @ameyateams/web verify:zone-output; fi
       - name: Create exact-head build artifact
         run: |
           zones=$(node -e 'console.log(JSON.parse(process.env.WORKER_ZONES).join(","))')
@@ -887,10 +887,10 @@ jobs:
           E2E_SHARD_SPECS: ${{ toJSON(matrix.specs) }}
         run: |
           mapfile -t specs < <(node -e 'for (const spec of JSON.parse(process.env.E2E_SHARD_SPECS)) console.log(spec)')
-          pnpm --filter @alook/web exec playwright test "${specs[@]}"
+          pnpm --filter @ameyateams/web exec playwright test "${specs[@]}"
       - name: Restore browser services
         if: ${{ always() && contains(fromJSON('["success","failure","cancelled"]'), steps.playwright.outcome) }}
-        run: pnpm --filter @alook/web exec tsx -e 'import teardown from "./src/test/e2e-ui/_setup/global-teardown.ts"; teardown().catch(error => { console.error(error); process.exitCode = 1 })'
+        run: pnpm --filter @ameyateams/web exec tsx -e 'import teardown from "./src/test/e2e-ui/_setup/global-teardown.ts"; teardown().catch(error => { console.error(error); process.exitCode = 1 })'
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -970,12 +970,12 @@ jobs:
           ALOOK_E2E_PREBUILT: "1"
           ALOOK_E2E_ZONES: '["web"]'
         run: |
-          pnpm --filter @alook/web exec playwright test \
+          pnpm --filter @ameyateams/web exec playwright test \
             src/test/e2e-ui/53-mobile-inbox-surface.spec.ts \
             --grep 'preserves Marked tab, scroll, and request ownership across 639↔640'
       - name: Restore browser services
         if: ${{ always() && contains(fromJSON('["success","failure","cancelled"]'), steps.playwright.outcome) }}
-        run: pnpm --filter @alook/web exec tsx -e 'import teardown from "./src/test/e2e-ui/_setup/global-teardown.ts"; teardown().catch(error => { console.error(error); process.exitCode = 1 })'
+        run: pnpm --filter @ameyateams/web exec tsx -e 'import teardown from "./src/test/e2e-ui/_setup/global-teardown.ts"; teardown().catch(error => { console.error(error); process.exitCode = 1 })'
       - if: failure()
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -1037,7 +1037,7 @@ jobs:
       - env:
           PLAYWRIGHT_HTML_OUTPUT_DIR: ${{ github.workspace }}/playwright-report
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/merged-report.json
-        run: pnpm --filter @alook/web exec playwright merge-reports --reporter html,json "${{ github.workspace }}/verified-blob-reports"
+        run: pnpm --filter @ameyateams/web exec playwright merge-reports --reporter html,json "${{ github.workspace }}/verified-blob-reports"
       - env:
           E2E_MATRIX: ${{ needs.scope.outputs.e2e_matrix }}
         run: node scripts/ci/e2e-shard-artifacts.mjs verify-merged --report merged-report.json

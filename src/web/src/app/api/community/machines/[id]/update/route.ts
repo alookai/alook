@@ -3,7 +3,7 @@ import {
   SELF_UPDATE_MIN_DAEMON_VERSION,
   queries,
   releaseVersionGte,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { getDb } from "@/lib/db"
 import { pushMachineUpdate } from "@/lib/community/bot-push"
 import { humanAuthPolicy } from "@/lib/middleware/auth"

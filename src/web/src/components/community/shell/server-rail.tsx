@@ -15,7 +15,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react"
-import type { ServerRailEntry } from "@alook/shared"
+import type { ServerRailEntry } from "@ameyateams/shared"
 import { Plus } from "@/components/icons/lucide";
 import { CommunityDndProvider, useCommunityDndScrolling } from "../community-dnd"
 import { RailIcon } from "./rail-icon"

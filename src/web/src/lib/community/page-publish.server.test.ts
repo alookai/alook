@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest"
 const mocks = vi.hoisted(() => ({ owned: vi.fn(), binding: vi.fn(), resource: vi.fn(), create: vi.fn() }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return { ...actual, queries: { ...actual.queries,
     communityAttachment: { getOwnedAttachmentById: (...args: unknown[]) => mocks.owned(...args) },
     communityPage: { pageBindingStatement: (...args: unknown[]) => mocks.binding(...args), getReadableResource: (...args: unknown[]) => mocks.resource(...args), createPage: (...args: unknown[]) => mocks.create(...args) },

@@ -3,7 +3,7 @@ import {
   createDb,
   queries,
   withD1Retry,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import type { UserConnectionState, WsDurableContext } from "./internal"
 
 export async function handleUserAgentInterrupt(

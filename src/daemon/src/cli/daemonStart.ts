@@ -23,7 +23,7 @@ import {
   CommunityDaemonActivateErrorResponseSchema,
   CommunityDaemonActivateResponseSchema,
   parseReleaseVersion,
-} from "@alook/shared";
+} from "@ameyateams/shared";
 const START_RECEIPT_TIMEOUT_MS = 15_000;
 const PAIRING_ACTIVATION_TIMEOUT_MS = 30_000;
 const RUNNER_TERM_GRACE_MS = 2_000;
@@ -31,7 +31,7 @@ const RUNNER_KILL_GRACE_MS = 2_000;
 const DEFAULT_SERVER_URL = "https://teams.ameyacloud.workers.dev";
 const DEFAULT_WS_URL = "wss://teams.ameyacloud.workers.dev/api/ws/community-daemon";
 
-const log = createLogger({ header: "@alook/daemon" });
+const log = createLogger({ header: "@ameyateams/daemon" });
 
 export interface DaemonListOpts {
   baseDir?: string;

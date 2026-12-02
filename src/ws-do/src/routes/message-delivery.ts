@@ -9,7 +9,7 @@ import {
   prepareCommunityDeliveryEvents,
   type CommunityDeliveryOperationId,
   type CommunityWsEvent,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { readBoundedJsonRequest } from "../community-browser-event-ingress"
 import { isExactCommunityDeliveryReceipt, isExactCommunityDeliveryCancellation } from "../community-delivery-receipt"
 import { createInternalCommunityUserBundleRequest } from "../internal-user-broadcast"

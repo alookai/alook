@@ -1,4 +1,4 @@
-import { queries, visibilityIsDmParticipant, type Database } from "@alook/shared"
+import { queries, visibilityIsDmParticipant, type Database } from "@ameyateams/shared"
 import { requireMessageSurfaceCommunicationAccess } from "./permissions"
 
 export async function pageAccessRole(db: Database, artifactId: string, subject: string) {

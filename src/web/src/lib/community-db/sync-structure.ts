@@ -1,7 +1,7 @@
 import { readForumSidebarWindowResult } from "@/lib/community/forum-sidebar-window"
 import { ZodError } from "zod"
 import type { DM, CommunityProfilePatch } from "@/lib/community/models/people"
-import { parseCommunityDmsRead, CommunityResourceBundleSchema, type CommunityResourceBundle, serverRailTopOrder, FORUM_ARCHIVE_TAG, CommunityChannelResourceSchema, CommunityResourceProfileSchema, CommunityMemberRelationSchema, type CommunityChannelResource, type CommunityMemberRelation, type CommunityResourceProfile, type CommunityMessageResource, type ServerRailProjection, type CommunityDmsRead as DmsResponse } from "@alook/shared"
+import { parseCommunityDmsRead, CommunityResourceBundleSchema, type CommunityResourceBundle, serverRailTopOrder, FORUM_ARCHIVE_TAG, CommunityChannelResourceSchema, CommunityResourceProfileSchema, CommunityMemberRelationSchema, type CommunityChannelResource, type CommunityMemberRelation, type CommunityResourceProfile, type CommunityMessageResource, type ServerRailProjection, type CommunityDmsRead as DmsResponse } from "@ameyateams/shared"
 import { ServerDirectorySnapshotSchema, recordServerDirectoryWindow, type ServerDirectorySnapshot } from "@/lib/community/server-directory-window"
 import { isOwnerServerDeleteScopeEvictionBlocked } from "@/lib/community/eject-server"
 import { notifyManager, type QueryClient } from "@tanstack/react-query"

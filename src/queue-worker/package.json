@@ -1,5 +1,5 @@
 {
-  "name": "@alook/queue-worker",
+  "name": "@ameyateams/queue-worker",
   "version": "0.1.77",
   "private": true,
   "scripts": {
@@ -13,7 +13,7 @@
     "build": "wrangler deploy --dry-run --outdir dist"
   },
   "dependencies": {
-    "@alook/shared": "workspace:*"
+    "@ameyateams/shared": "workspace:*"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.9.2",

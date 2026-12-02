@@ -8,7 +8,7 @@ import {
   toDecisionCardAgentPayload,
   type Database,
   type DecisionCardAgentPayload,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { createJevDecisionProvider, resolveJevProviderConfig } from "./jev-decision-provider"
 
 const log = createLogger({ service: "jev-send-dedup" })

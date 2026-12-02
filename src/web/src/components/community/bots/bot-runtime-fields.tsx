@@ -14,7 +14,7 @@ import { ModelField } from "./model-field"
 import { ReasoningEffortField } from "./reasoning-effort-field"
 import type {
   ReasoningEffort,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 
 const ignoreReasoningEffortChange = () => {}
 

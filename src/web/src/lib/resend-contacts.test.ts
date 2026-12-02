@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const logs = vi.hoisted(() => ({ warn: vi.fn() }))
-vi.mock("@alook/shared", () => ({ createLogger: () => logs }))
+vi.mock("@ameyateams/shared", () => ({ createLogger: () => logs }))
 
 import {
   BLOG_NEWSLETTER_SEGMENT_ID,

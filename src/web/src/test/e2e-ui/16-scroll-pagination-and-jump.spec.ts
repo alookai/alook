@@ -1,4 +1,4 @@
-import { CommunityConversationEntryReadSchema, CommunityMessagesReadSchema } from "@alook/shared"
+import { CommunityConversationEntryReadSchema, CommunityMessagesReadSchema } from "@ameyateams/shared"
 import type { Page, Route } from "@playwright/test"
 import { communityFixtureFetch, confirmCommunityFixtureApiResponse } from "./_fixtures/business-contract"
 import { test, expect, type CaseActors, type CaseResources } from "./_fixtures/case-fixture"

@@ -11,7 +11,7 @@ import {
   MAX_SERVER_DESCRIPTION_LENGTH,
   WS_EVENTS,
   slugify,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { broadcastDeliveriesSafe, fanOutToServerMembers, fanOutToUsers } from "@/lib/community/fanout"
 import { requireServerAdmin } from "@/lib/community/permissions"
 import { scheduleCommunityMediaCleanup } from "@/lib/community/community-media-cleanup"

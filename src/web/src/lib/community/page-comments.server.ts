@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { COMMUNITY_RESOURCE_CONTRACT_VERSION, MAX_MESSAGE_CONTENT_LENGTH, queries, type CommunityContract, type Database } from "@alook/shared"
+import { COMMUNITY_RESOURCE_CONTRACT_VERSION, MAX_MESSAGE_CONTENT_LENGTH, queries, type CommunityContract, type Database } from "@ameyateams/shared"
 import { putAttachmentContent } from "./upload"
 import { handleHumanSend } from "./message-send.server"
 

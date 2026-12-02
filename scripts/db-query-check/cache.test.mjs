@@ -79,7 +79,7 @@ test('computeInputFingerprint is deterministic and sensitive to every input clas
       root,
       queryFiles: ['src/shared/src/db/queries/user.ts'],
       fixtureFiles: ['src/shared/test/queries/user.test.ts'],
-      workspaceDependencies: [{ consumer: 'src/web', dependency: '@alook/shared', target: 'src/shared' }],
+      workspaceDependencies: [{ consumer: 'src/web', dependency: '@ameyateams/shared', target: 'src/shared' }],
       sqliteVersion: '3.50.0',
       dependencyVersions: baseDeps,
     }

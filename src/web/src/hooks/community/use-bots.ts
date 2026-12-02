@@ -8,7 +8,7 @@ retireCommunityProfile,
 } from "@/lib/community/profile-seed"
 import { communityKeys } from "@/lib/query-keys"
 import type { CommunityProfilePatch } from "@/lib/community/models/people"
-import type { ReasoningEffort } from "@alook/shared"
+import type { ReasoningEffort } from "@ameyateams/shared"
 import { useCallback,useMemo } from "react"
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 import { readCommunityProfile } from "@/lib/community/profile-read"

@@ -4,7 +4,7 @@ import { captureProductAnalytics } from "@/lib/product-analytics"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useEffect, useRef } from "react"
 import { safeRedirectPath } from "@/lib/safe-redirect"
-import { isTauri, type NativeOauthProvider } from "@alook/shared"
+import { isTauri, type NativeOauthProvider } from "@ameyateams/shared"
 import { SiApple, SiGithub, SiGoogle } from "@icons-pack/react-simple-icons"
 import { Loader2 } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"

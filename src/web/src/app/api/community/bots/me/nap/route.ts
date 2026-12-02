@@ -8,7 +8,7 @@ import {
   resolveModelConfig,
   formatHandle,
   CommunityAgentNapRequestSchema,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { getDb } from "@/lib/db"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
 import { pushAgentNapToMachine } from "@/lib/community/bot-push"

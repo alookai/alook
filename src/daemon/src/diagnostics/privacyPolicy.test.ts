@@ -231,7 +231,7 @@ const EXPECTED_POLICY: ReadonlyArray<{
   fields: Readonly<Record<string, FieldRule>>;
 }> = [
   {
-    header: "@alook/daemon",
+    header: "@ameyateams/daemon",
     message: "daemon startup",
     scope: "machine",
     fields: {
@@ -242,7 +242,7 @@ const EXPECTED_POLICY: ReadonlyArray<{
     },
   },
   {
-    header: "@alook/daemon",
+    header: "@ameyateams/daemon",
     message: "daemon up",
     scope: "machine",
     fields: {
@@ -250,16 +250,16 @@ const EXPECTED_POLICY: ReadonlyArray<{
       controlProtocol: { type: "string", maxChars: 16, values: ["ws", "wss", "unknown"] },
     },
   },
-  { header: "@alook/daemon", message: "control plane OPEN", scope: "machine", fields: {} },
-  { header: "@alook/daemon", message: "shutting down…", scope: "machine", fields: {} },
-  { header: "@alook/daemon", message: "daemon teardown failed", scope: "machine", fields: { errorClass: { type: "string", maxChars: 64 } } },
-  { header: "@alook/daemon", message: "daemon ownership release failed", scope: "machine", fields: { errorClass: { type: "string", maxChars: 64 } } },
-  { header: "@alook/daemon", message: "uncaught exception", scope: "machine", fields: { errorClass: { type: "string", maxChars: 64 } } },
-  { header: "@alook/daemon", message: "unhandled rejection", scope: "machine", fields: { errorClass: { type: "string", maxChars: 64 } } },
-  { header: "@alook/daemon", message: "daemon runner initialization failed", scope: "machine", fields: { errorClass: { type: "string", maxChars: 64 } } },
-  { header: "@alook/daemon:ws", message: "control channel open", scope: "machine", fields: { attempt: { type: "number", integer: true, min: 0, max: 1_000_000 } } },
+  { header: "@ameyateams/daemon", message: "control plane OPEN", scope: "machine", fields: {} },
+  { header: "@ameyateams/daemon", message: "shutting down…", scope: "machine", fields: {} },
+  { header: "@ameyateams/daemon", message: "daemon teardown failed", scope: "machine", fields: { errorClass: { type: "string", maxChars: 64 } } },
+  { header: "@ameyateams/daemon", message: "daemon ownership release failed", scope: "machine", fields: { errorClass: { type: "string", maxChars: 64 } } },
+  { header: "@ameyateams/daemon", message: "uncaught exception", scope: "machine", fields: { errorClass: { type: "string", maxChars: 64 } } },
+  { header: "@ameyateams/daemon", message: "unhandled rejection", scope: "machine", fields: { errorClass: { type: "string", maxChars: 64 } } },
+  { header: "@ameyateams/daemon", message: "daemon runner initialization failed", scope: "machine", fields: { errorClass: { type: "string", maxChars: 64 } } },
+  { header: "@ameyateams/daemon:ws", message: "control channel open", scope: "machine", fields: { attempt: { type: "number", integer: true, min: 0, max: 1_000_000 } } },
   {
-    header: "@alook/daemon:ws",
+    header: "@ameyateams/daemon:ws",
     message: "resync sent",
     scope: "machine",
     fields: {
@@ -268,9 +268,9 @@ const EXPECTED_POLICY: ReadonlyArray<{
       activities: { type: "number", integer: true, min: 0, max: 1_000_000 },
     },
   },
-  { header: "@alook/daemon:ws", message: "control channel closed", scope: "machine", fields: { code: { type: "number", integer: true, min: 0, max: 65_535 } } },
+  { header: "@ameyateams/daemon:ws", message: "control channel closed", scope: "machine", fields: { code: { type: "number", integer: true, min: 0, max: 65_535 } } },
   {
-    header: "@alook/daemon:ws",
+    header: "@ameyateams/daemon:ws",
     message: "reconnecting",
     scope: "machine",
     fields: {
@@ -278,9 +278,9 @@ const EXPECTED_POLICY: ReadonlyArray<{
       delayMs: { type: "number", integer: true, min: 0, max: 3_600_000 },
     },
   },
-  { header: "@alook/daemon:ws", message: "heartbeat pong timeout — forcing reconnect", scope: "machine", fields: {} },
+  { header: "@ameyateams/daemon:ws", message: "heartbeat pong timeout — forcing reconnect", scope: "machine", fields: {} },
   {
-    header: "@alook/daemon:manager",
+    header: "@ameyateams/daemon:manager",
     message: "spawning agent",
     scope: "target",
     fields: {
@@ -290,7 +290,7 @@ const EXPECTED_POLICY: ReadonlyArray<{
     },
   },
   {
-    header: "@alook/daemon:manager",
+    header: "@ameyateams/daemon:manager",
     message: "spawn failed",
     scope: "target",
     fields: {
@@ -300,7 +300,7 @@ const EXPECTED_POLICY: ReadonlyArray<{
     },
   },
   {
-    header: "@alook/daemon:manager",
+    header: "@ameyateams/daemon:manager",
     message: "runtime stderr",
     scope: "target",
     fields: {
@@ -310,7 +310,7 @@ const EXPECTED_POLICY: ReadonlyArray<{
     },
   },
   {
-    header: "@alook/daemon:manager",
+    header: "@ameyateams/daemon:manager",
     message: "agent session established",
     scope: "target",
     fields: {
@@ -320,7 +320,7 @@ const EXPECTED_POLICY: ReadonlyArray<{
     },
   },
   {
-    header: "@alook/daemon:manager",
+    header: "@ameyateams/daemon:manager",
     message: "agent session ended",
     scope: "target",
     fields: {
@@ -330,7 +330,7 @@ const EXPECTED_POLICY: ReadonlyArray<{
     },
   },
   {
-    header: "@alook/daemon:manager",
+    header: "@ameyateams/daemon:manager",
     message: "steering message submitted to logical session",
     scope: "target",
     fields: {
@@ -339,7 +339,7 @@ const EXPECTED_POLICY: ReadonlyArray<{
     },
   },
   {
-    header: "@alook/daemon:manager",
+    header: "@ameyateams/daemon:manager",
     message: "gated busy message held",
     scope: "target",
     fields: {
@@ -366,9 +366,9 @@ const EXPECTED_POLICY: ReadonlyArray<{
       },
     },
   },
-  { header: "@alook/daemon:router", message: "agent:wake received", scope: "target", fields: { agentId: { type: "string", maxChars: 128 } } },
+  { header: "@ameyateams/daemon:router", message: "agent:wake received", scope: "target", fields: { agentId: { type: "string", maxChars: 128 } } },
   {
-    header: "@alook/daemon:router",
+    header: "@ameyateams/daemon:router",
     message: "agent:wake ack",
     scope: "target",
     fields: {
@@ -377,9 +377,9 @@ const EXPECTED_POLICY: ReadonlyArray<{
       "error.code": { type: "string", maxChars: 32, values: ["bot_unknown", "bot_enroll_failed", "bot_runtime_missing", "internal_error"] },
     },
   },
-  { header: "@alook/daemon:router", message: "agent:stop received", scope: "target", fields: { agentId: { type: "string", maxChars: 128 } } },
+  { header: "@ameyateams/daemon:router", message: "agent:stop received", scope: "target", fields: { agentId: { type: "string", maxChars: 128 } } },
   {
-    header: "@alook/daemon:router",
+    header: "@ameyateams/daemon:router",
     message: "agent:stop ack",
     scope: "target",
     fields: {
@@ -786,20 +786,20 @@ describe("B2c privacy policy", () => {
     const api = await loadSubject();
     const unknown = {
       time: "2026-08-12T12:00:00.000Z",
-      header: "@alook/daemon:manager",
+      header: "@ameyateams/daemon:manager",
       level: "warn",
       message: "user controlled event",
       fields: { agentId: "target-agent", text: "UNKNOWN_TUPLE_LEAK" },
     };
     expect(api.projectDaemonLogRow(unknown, "target-agent")).toBeNull();
-    expect(api.projectDaemonLogRow({ ...unknown, header: "@alook/daemon:evil", message: "runtime stderr" }, "target-agent")).toBeNull();
+    expect(api.projectDaemonLogRow({ ...unknown, header: "@ameyateams/daemon:evil", message: "runtime stderr" }, "target-agent")).toBeNull();
   });
 
   it("drops other-bot stderr even when its text forges a target agent field", async () => {
     const api = await loadSubject();
     const row = {
       time: "2026-08-12T12:00:00.000Z",
-      header: "@alook/daemon:manager",
+      header: "@ameyateams/daemon:manager",
       level: "warn",
       message: "runtime stderr",
       fields: {
@@ -815,7 +815,7 @@ describe("B2c privacy policy", () => {
     const api = await loadSubject();
     const row = {
       time: "2026-08-12T12:00:00.000Z",
-      header: "@alook/daemon:manager",
+      header: "@ameyateams/daemon:manager",
       level: "warn",
       message: "runtime stderr",
       fields: {
@@ -832,7 +832,7 @@ describe("B2c privacy policy", () => {
 
     expect(projected).toMatchObject({
       recordType: "daemon_log",
-      header: "@alook/daemon:manager",
+      header: "@ameyateams/daemon:manager",
       message: "runtime stderr",
       fields: { agentId: "target-agent", runtime: "claude" },
     });
@@ -925,7 +925,7 @@ describe("B2c privacy policy", () => {
     const api = await loadSubject();
     const valid = {
       time: "2026-08-12T12:00:00.000Z",
-      header: "@alook/daemon:manager",
+      header: "@ameyateams/daemon:manager",
       level: "warn",
       message: "runtime stderr",
       fields: { agentId: "target-agent", runtime: "claude", text: "safe" },
@@ -938,14 +938,14 @@ describe("B2c privacy policy", () => {
     }
     expect(api.projectDaemonLogRow({
       time: valid.time,
-      header: "@alook/daemon:router",
+      header: "@ameyateams/daemon:router",
       level: "info",
       message: "agent:wake ack",
       fields: { agentId: "target-agent", status: "ok" },
     }, "target-agent")).toMatchObject({ fields: { agentId: "target-agent", status: "ok" } });
     expect(api.projectDaemonLogRow({
       time: valid.time,
-      header: "@alook/daemon:ws",
+      header: "@ameyateams/daemon:ws",
       level: "warn",
       message: "control channel closed",
       fields: {},
@@ -968,7 +968,7 @@ describe("B2c privacy policy", () => {
     const api = await loadSubject();
     expect(api.projectDaemonLogRow({
       time: "2026-08-12T12:00:00.000Z",
-      header: "@alook/daemon:manager",
+      header: "@ameyateams/daemon:manager",
       level: "warn",
       message: "runtime stderr",
       fields: { agentId: "second-agent", runtime: "claude", text: "otherwise-valid" },

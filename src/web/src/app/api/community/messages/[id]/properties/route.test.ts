@@ -24,8 +24,8 @@ vi.mock("@/lib/db", () => ({
 vi.mock("@/lib/community/resolve-message-ref", () => ({
   resolveMessageRefForBot: (...args: unknown[]) => mockResolve(...args),
 }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return {
     ...actual,
     queries: {

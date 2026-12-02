@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto"
-import { BUSINESS_SCHEMA_VERSION, CommunityMembersReadSchema } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, CommunityMembersReadSchema } from "@ameyateams/shared"
 import { createElement, useEffect, type PropsWithChildren } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { dehydrate, QueryClient, useQuery } from "@tanstack/react-query"

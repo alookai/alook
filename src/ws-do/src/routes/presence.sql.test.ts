@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, createLogger } from "@alook/shared"
-import { makeD1Error } from "@alook/shared/db/resilience-testing"
+import { BUSINESS_SCHEMA_VERSION, createLogger } from "@ameyateams/shared"
+import { makeD1Error } from "@ameyateams/shared/db/resilience-testing"
 import { createMockCtx, createMockWebSocket } from "../__mocks__/cf"
 import { createCountingSqliteD1 } from "../test/sqlite-d1"
 import { handleBatchPresence } from "./presence"

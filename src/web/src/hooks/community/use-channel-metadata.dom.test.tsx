@@ -11,7 +11,7 @@ import { applyCommunityDmBlockAccess, captureCommunityLiveSnapshotToken } from "
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
 import { ConversationReadTimeoutError } from "@/lib/community/conversation-read"
-import { COMMUNITY_CONVERSATION_ANCHOR_MISSING } from "@alook/shared"
+import { COMMUNITY_CONVERSATION_ANCHOR_MISSING } from "@ameyateams/shared"
 import { ApiError } from "@/lib/errors"
 import { useChannelMetadata } from "./use-channel-metadata"
 

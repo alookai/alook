@@ -1,6 +1,6 @@
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { calendarDayKeyDaysAgo, dayKeyInTimeZone } from "@alook/shared"
+import { calendarDayKeyDaysAgo, dayKeyInTimeZone } from "@ameyateams/shared"
 import { createMockWebSocket } from "../__mocks__/cf"
 import {
   CFResponse,

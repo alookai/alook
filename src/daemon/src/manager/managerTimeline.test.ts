@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { setImmediate as drainEventTasks } from "node:timers/promises";
 import { AgentProcessManager, type TimelineRecorder } from "./managerRuntime";
 import type { HostLaunchContext as LaunchContext } from "./hostContext.js";
-import type { AgentEvent, AgentSessionResult, BuiltinBackendSpecs } from "@alook/agent-driver";
+import type { AgentEvent, AgentSessionResult, BuiltinBackendSpecs } from "@ameyateams/agent-driver";
 
 /** A recorder that records calls + can supply a resume session id. */
 function fakeRecorder(resume: Record<string, string> = {}) {

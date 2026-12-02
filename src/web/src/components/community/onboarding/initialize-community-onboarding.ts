@@ -3,7 +3,7 @@ import type { OnboardingInitializedBot, OnboardingInitializationStep, Onboarding
 export type { OnboardingInitializationStep, OnboardingInitializationCheckpoint, OnboardingInitializationResult } from "@/lib/community/models/onboarding"
 import { randomBeamAvatar } from "@/lib/avatar/seed-url"
 import { randomBotName } from "@/lib/community/bot-random-name"
-import { formatHandle, MAX_SERVER_NAME_LENGTH, requiresExplicitModel, slugify } from "@alook/shared"
+import { formatHandle, MAX_SERVER_NAME_LENGTH, requiresExplicitModel, slugify } from "@ameyateams/shared"
 
 import { resolveStarterPack, starterPackWakePrompt, type StarterPackBotIdentity } from "./starter-packs"
 

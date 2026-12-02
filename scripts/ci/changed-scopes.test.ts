@@ -263,27 +263,27 @@ describe("canonical execution plan", () => {
   it("builds the cold service dependency for Web contracts without daemon unit selection", () => {
     const result = plan(["src/web/src/components/home/landing-content.ts"])
     expect(result.full).toBe(false)
-    expect(result.suites.unit_tasks).toContain("@alook/web#test:contracts")
-    expect(result.suites.unit_tasks).not.toContain("@alook/daemon#test")
-    expect(result.suites.unit_build_tasks).toContain("@alook/agent-driver#build")
+    expect(result.suites.unit_tasks).toContain("@ameyateams/web#test:contracts")
+    expect(result.suites.unit_tasks).not.toContain("@ameyateams/daemon#test")
+    expect(result.suites.unit_build_tasks).toContain("@ameyateams/agent-driver#build")
   })
 
   it.each([
     {
       path: "src/web/src/hooks/community/use-friends.ts",
-      owner: "@alook/web",
+      owner: "@ameyateams/web",
       unitRoot: "src/web",
       consumers: ["04-dm.spec.ts", "07-invite.spec.ts"],
     },
     {
       path: "src/web/src/hooks/community/community-ws/presence-machine-events.ts",
-      owner: "@alook/web",
+      owner: "@ameyateams/web",
       unitRoot: "src/web",
       consumers: ["07-invite.spec.ts", "30-bot-lifecycle-audit-modal.spec.ts"],
     },
     {
       path: "src/ws-do/src/ws-durable/presence-typing.ts",
-      owner: "@alook/ws-do",
+      owner: "@ameyateams/ws-do",
       unitRoot: "src/ws-do",
       consumers: ["07-invite.spec.ts"],
     },
@@ -489,18 +489,18 @@ describe("canonical execution plan", () => {
     const result = plan(["src/web/blog/src/app/page.tsx"])
 
     expect(result.change_class).toBe("blog")
-    expect(result.packages.direct).toEqual(["@alook/web"])
-    expect(result.packages.affected).toEqual(["@alook/agent-driver", "@alook/storybook", "@alook/web"])
-    expect(result.suites.unit_build_tasks).toEqual(["@alook/agent-driver#build"])
-    expect(result.suites.unit_tasks).not.toContain("@alook/agent-driver#test")
+    expect(result.packages.direct).toEqual(["@ameyateams/web"])
+    expect(result.packages.affected).toEqual(["@ameyateams/agent-driver", "@ameyateams/storybook", "@ameyateams/web"])
+    expect(result.suites.unit_build_tasks).toEqual(["@ameyateams/agent-driver#build"])
+    expect(result.suites.unit_tasks).not.toContain("@ameyateams/agent-driver#test")
     expect(result.suites.unit).toEqual(["src/web"])
     expect(result.coverage.targets).toEqual(["web"])
     expect(result.coverage.include_roots).toEqual(["src/web/**/*.{ts,tsx,js,jsx}"])
     expect(result.ui.specs).toEqual(["54-blog-multizone.spec.ts"])
     expect(result.suites.integration).toEqual([])
     expect(result.suites.windows).toEqual([])
-    expect(result.suites.build_tasks).toContain("@alook/web#build:blog")
-    expect(result.suites.knip_tasks).toContain("@alook/web#knip")
+    expect(result.suites.build_tasks).toContain("@ameyateams/web#build:blog")
+    expect(result.suites.knip_tasks).toContain("@ameyateams/web#knip")
     expect(result.jobs.blog_build).toBe(true)
     expect(result.jobs.app_packed_artifact).toBe(false)
   })
@@ -513,13 +513,13 @@ describe("canonical execution plan", () => {
 
     expect(result.change_class).toBe("blog")
     expect(result.blog_only).toBe(true)
-    expect(result.packages.direct).toEqual(["@alook/web"])
-    expect(result.packages.affected).toEqual(["@alook/agent-driver", "@alook/storybook", "@alook/web"])
-    expect(result.suites.unit_build_tasks).toEqual(["@alook/agent-driver#build"])
-    expect(result.suites.unit_tasks).not.toContain("@alook/agent-driver#test")
+    expect(result.packages.direct).toEqual(["@ameyateams/web"])
+    expect(result.packages.affected).toEqual(["@ameyateams/agent-driver", "@ameyateams/storybook", "@ameyateams/web"])
+    expect(result.suites.unit_build_tasks).toEqual(["@ameyateams/agent-driver#build"])
+    expect(result.suites.unit_tasks).not.toContain("@ameyateams/agent-driver#test")
     expect(result.suites.unit).toEqual(["src/web"])
-    expect(result.suites.unit_tasks).toContain("@alook/web#test:blog")
-    expect(result.suites.unit_tasks).not.toContain("@alook/web#test")
+    expect(result.suites.unit_tasks).toContain("@ameyateams/web#test:blog")
+    expect(result.suites.unit_tasks).not.toContain("@ameyateams/web#test")
     expect(result.coverage.include_roots).toEqual(["src/web/**/*.{ts,tsx,js,jsx}"])
     expect(result.ui.specs).toEqual(["54-blog-multizone.spec.ts"])
     expect(result.jobs.blog_build).toBe(true)
@@ -528,18 +528,18 @@ describe("canonical execution plan", () => {
   it("routes the standalone auth Worker through Web checks and its own dry-run only", () => {
     const result = plan(["src/web/auth/index.ts"])
 
-    expect(result.native_tasks.affected.find(task => task.fullName === "@alook/web#build:blog").reason).toEqual({
+    expect(result.native_tasks.affected.find(task => task.fullName === "@ameyateams/web#build:blog").reason).toEqual({
       __typename: "TaskAllChanged", description: "required by an affected task",
     })
     expect(result.change_class).toBe("auth")
     expect(result.auth_only).toBe(true)
-    expect(result.packages.direct).toEqual(["@alook/web"])
-    expect(result.packages.affected).toEqual(["@alook/agent-driver", "@alook/storybook", "@alook/web"])
-    expect(result.suites.unit_build_tasks).toEqual(["@alook/agent-driver#build"])
-    expect(result.suites.unit_tasks).not.toContain("@alook/agent-driver#test")
-    expect(result.suites.static).toEqual(["@alook/storybook", "@alook/web"])
-    expect(result.suites.build_tasks).toEqual(["@alook/web#build:auth"])
-    expect(result.suites.knip_tasks).toEqual(["@alook/web#knip"])
+    expect(result.packages.direct).toEqual(["@ameyateams/web"])
+    expect(result.packages.affected).toEqual(["@ameyateams/agent-driver", "@ameyateams/storybook", "@ameyateams/web"])
+    expect(result.suites.unit_build_tasks).toEqual(["@ameyateams/agent-driver#build"])
+    expect(result.suites.unit_tasks).not.toContain("@ameyateams/agent-driver#test")
+    expect(result.suites.static).toEqual(["@ameyateams/storybook", "@ameyateams/web"])
+    expect(result.suites.build_tasks).toEqual(["@ameyateams/web#build:auth"])
+    expect(result.suites.knip_tasks).toEqual(["@ameyateams/web#knip"])
     expect(result.suites.unit).toEqual(["src/web"])
     expect(result.coverage.targets).toEqual(["web"])
     expect(result.suites.integration).toEqual([])
@@ -554,9 +554,9 @@ describe("canonical execution plan", () => {
     const result = plan(["src/storybook/stories/foundations/button.stories.tsx"])
 
     expect(result.full).toBe(false)
-    expect(result.packages.direct).toEqual(["@alook/storybook"])
-    expect(result.packages.affected).toEqual(["@alook/storybook"])
-    expect(result.suites.static_tasks).toEqual(["@alook/storybook#typecheck", "@alook/storybook#lint"])
+    expect(result.packages.direct).toEqual(["@ameyateams/storybook"])
+    expect(result.packages.affected).toEqual(["@ameyateams/storybook"])
+    expect(result.suites.static_tasks).toEqual(["@ameyateams/storybook#typecheck", "@ameyateams/storybook#lint"])
     expect(result.suites.unit_tasks).toEqual([])
     expect(result.suites.unit_build_tasks).toEqual([])
     expect(result.coverage.targets).toEqual([])
@@ -573,8 +573,8 @@ describe("canonical execution plan", () => {
   it("selects the active app package without retired CLI suites", () => {
     const result = plan(["src/app/src/commands/inbox.ts"])
     expect(result.change_class).toBe("package")
-    expect(result.packages.affected).toEqual(["@alook/agent-driver", "@alook/app", "@alook/daemon"])
-    expect(result.suites.static).toEqual(["@alook/app"])
+    expect(result.packages.affected).toEqual(["@ameyateams/agent-driver", "@ameyateams/app", "@ameyateams/daemon"])
+    expect(result.suites.static).toEqual(["@ameyateams/app"])
     expect(result.suites.unit).toEqual(["src/app"])
     expect(result.suites.integration).toEqual([])
     expect(result.suites.windows).toEqual(["app"])
@@ -617,16 +617,16 @@ describe("canonical execution plan", () => {
 
     expect(result.change_class).toBe("shared")
     expect(result.packages.affected).toEqual([
-      "@alook/agent-driver",
-      "@alook/app",
-      "@alook/daemon",
-      "@alook/email-worker",
-      "@alook/queue-worker",
-      "@alook/shared",
-      "@alook/storybook",
-      "@alook/test-utils",
-      "@alook/web",
-      "@alook/ws-do",
+      "@ameyateams/agent-driver",
+      "@ameyateams/app",
+      "@ameyateams/daemon",
+      "@ameyateams/email-worker",
+      "@ameyateams/queue-worker",
+      "@ameyateams/shared",
+      "@ameyateams/storybook",
+      "@ameyateams/test-utils",
+      "@ameyateams/web",
+      "@ameyateams/ws-do",
     ])
     expect(result.suites.integration).toEqual(["daemon", "web"])
     expect(result.suites.windows).toEqual(["app", "daemon", "shared"])
@@ -810,9 +810,9 @@ describe("coverage name-status contract", () => {
       "src/web/src/lib/runtime-lookalike.config.ts",
     ])
 
-    expect(result.packages.affected).toEqual(["@alook/agent-driver", "@alook/app", "@alook/storybook", "@alook/web"])
-    expect(result.suites.unit_build_tasks).toEqual(["@alook/agent-driver#build"])
-    expect(result.suites.unit_tasks).not.toContain("@alook/agent-driver#test")
+    expect(result.packages.affected).toEqual(["@ameyateams/agent-driver", "@ameyateams/app", "@ameyateams/storybook", "@ameyateams/web"])
+    expect(result.suites.unit_build_tasks).toEqual(["@ameyateams/agent-driver#build"])
+    expect(result.suites.unit_tasks).not.toContain("@ameyateams/agent-driver#test")
     expect(result.suites.unit).toEqual(["src/app", "src/web"])
     expect(result.coverage.targets).toEqual(["web"])
     expect(result.coverage.required_changed_files).toEqual([
@@ -924,7 +924,7 @@ describe("scope manifest", () => {
     expect(() => validateScopeManifest(missingPackage)).toThrow("pnpm-workspace")
 
     const packageMismatch = structuredClone(manifest)
-    packageMismatch.packages[0].name = "@alook/future"
+    packageMismatch.packages[0].name = "@ameyateams/future"
     expect(() => validateScopeManifest(packageMismatch)).toThrow("package manifest mismatch")
 
     const unknownCodecov = structuredClone(manifest)
@@ -996,16 +996,16 @@ describe("compatibility and CLI fail-closed behavior", () => {
     const dry = (task: string) => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/run-turbo.mjs")), "run", task, "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks
     try {
       process.env.WORKERS_CI_COMMIT_SHA = "a".repeat(40)
-      const web = dry("@alook/web#knip")
-      const unrelated = dry("@alook/agent-driver#knip")
-      const knip = web.find(task => task.taskId === "@alook/web#knip")
-      expect(web.map(task => task.taskId)).toContain("@alook/web#build:blog")
-      expect(knip.dependencies).toContain("@alook/web#build:blog")
-      expect(unrelated.map(task => task.taskId)).not.toContain("@alook/web#build:blog")
-      expect(unrelated.map(task => task.taskId)).not.toContain("@alook/web#knip")
+      const web = dry("@ameyateams/web#knip")
+      const unrelated = dry("@ameyateams/agent-driver#knip")
+      const knip = web.find(task => task.taskId === "@ameyateams/web#knip")
+      expect(web.map(task => task.taskId)).toContain("@ameyateams/web#build:blog")
+      expect(knip.dependencies).toContain("@ameyateams/web#build:blog")
+      expect(unrelated.map(task => task.taskId)).not.toContain("@ameyateams/web#build:blog")
+      expect(unrelated.map(task => task.taskId)).not.toContain("@ameyateams/web#knip")
       process.env.WORKERS_CI_COMMIT_SHA = "b".repeat(40)
-      expect(dry("@alook/web#knip").find(task => task.taskId === "@alook/web#knip").hash).not.toBe(knip.hash)
-      expect(dry("@alook/agent-driver#knip").find(task => task.taskId === "@alook/agent-driver#knip").hash).toBe(unrelated.find(task => task.taskId === "@alook/agent-driver#knip").hash)
+      expect(dry("@ameyateams/web#knip").find(task => task.taskId === "@ameyateams/web#knip").hash).not.toBe(knip.hash)
+      expect(dry("@ameyateams/agent-driver#knip").find(task => task.taskId === "@ameyateams/agent-driver#knip").hash).toBe(unrelated.find(task => task.taskId === "@ameyateams/agent-driver#knip").hash)
     } finally {
       if (previous === undefined) delete process.env.WORKERS_CI_COMMIT_SHA
       else process.env.WORKERS_CI_COMMIT_SHA = previous
@@ -1015,7 +1015,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
 
   it("ignores generated Web outputs through the capture public alias and hashes real public and capture inputs", () => {
     const fixture = gitDiffFixture()
-    const dry = () => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/run-turbo.mjs")), "run", "@alook/web#build", "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks.find(task => task.taskId === "@alook/web#build")
+    const dry = () => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/run-turbo.mjs")), "run", "@ameyateams/web#build", "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks.find(task => task.taskId === "@ameyateams/web#build")
     try {
       const web = join(fixture.root, "src/web")
       const alias = join(web, "readme-capture/public")
@@ -1036,7 +1036,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
 
   it("ignores untracked generated Blog images and hashes tracked manifests and canonical image inputs", () => {
     const fixture = gitDiffFixture()
-    const dry = () => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/run-turbo.mjs")), "run", "@alook/web#build:blog", "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks.find(task => task.taskId === "@alook/web#build:blog")
+    const dry = () => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/run-turbo.mjs")), "run", "@ameyateams/web#build:blog", "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks.find(task => task.taskId === "@ameyateams/web#build:blog")
     try {
       const before = dry()
       const generated = join(fixture.root, "src/web/blog/public/blog/_generated")
@@ -1059,7 +1059,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     "src/web/package.json",
   ])("selects and invalidates the App filesystem contract for %s", path => {
     const fixture = gitDiffFixture()
-    const dry = () => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/run-turbo.mjs")), "run", "@alook/app#test", "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks.find(task => task.taskId === "@alook/app#test")
+    const dry = () => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/run-turbo.mjs")), "run", "@ameyateams/app#test", "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks.find(task => task.taskId === "@ameyateams/app#test")
     try {
       const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" }).trim()
       const before = dry()
@@ -1068,22 +1068,22 @@ describe("compatibility and CLI fail-closed behavior", () => {
       writeFileSync(file, path.endsWith("package.json") ? JSON.stringify({ ...JSON.parse(bytes), nativeAppContractFixture: true }) : bytes + "\n// changed borrowed runtime source\n")
       const facts = queryNativeTasks({ root: fixture.root, baseSha: head, headSha: head })
       expect(facts.reason).toBeNull()
-      expect(facts.affected.map(task => task.fullName)).toContain("@alook/app#test")
+      expect(facts.affected.map(task => task.fullName)).toContain("@ameyateams/app#test")
       expect(dry().hash).not.toBe(before.hash)
-      expect(createExecutionPlan([{ status: "M", path }], { nativeTasks: facts }).suites.unit_tasks).toContain("@alook/app#test")
+      expect(createExecutionPlan([{ status: "M", path }], { nativeTasks: facts }).suites.unit_tasks).toContain("@ameyateams/app#test")
     } finally { fixture.cleanup() }
   })
 
   it("keeps an unrelated Web component outside the App filesystem task and cache", () => {
     const fixture = gitDiffFixture()
-    const dry = () => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/run-turbo.mjs")), "run", "@alook/app#test", "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks.find(task => task.taskId === "@alook/app#test")
+    const dry = () => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/run-turbo.mjs")), "run", "@ameyateams/app#test", "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks.find(task => task.taskId === "@ameyateams/app#test")
     try {
       const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" }).trim()
       const before = dry()
       writeFileSync(join(fixture.root, "src/web/src/components/home/landing-content.ts"), "export const unrelated = true\n")
       const facts = queryNativeTasks({ root: fixture.root, baseSha: head, headSha: head })
       expect(facts.reason).toBeNull()
-      expect(facts.affected.map(task => task.fullName)).not.toContain("@alook/app#test")
+      expect(facts.affected.map(task => task.fullName)).not.toContain("@ameyateams/app#test")
       expect(dry().hash).toBe(before.hash)
     } finally { fixture.cleanup() }
   })
@@ -1091,13 +1091,13 @@ describe("compatibility and CLI fail-closed behavior", () => {
   it("hashes the real Worker-CI telemetry release input in both builds", () => {
     const fixture = gitDiffFixture("src/web/src/lib/worker-source-input-fixture.ts")
     const previous = process.env.WORKERS_CI_COMMIT_SHA
-    const dry = () => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/run-turbo.mjs")), "run", "@alook/web#build", "@alook/web#build:blog", "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks
+    const dry = () => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/run-turbo.mjs")), "run", "@ameyateams/web#build", "@ameyateams/web#build:blog", "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks
     try {
       process.env.WORKERS_CI_COMMIT_SHA = "a".repeat(40)
       const before = dry()
       process.env.WORKERS_CI_COMMIT_SHA = "b".repeat(40)
       const after = dry()
-      for (const id of ["@alook/web#build", "@alook/web#build:blog"]) {
+      for (const id of ["@ameyateams/web#build", "@ameyateams/web#build:blog"]) {
         expect(after.find(task => task.taskId === id).hash).not.toBe(before.find(task => task.taskId === id).hash)
       }
     } finally {
@@ -1109,7 +1109,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
 
   it("invalidates builds when their shared repository Git policy changes", () => {
     const fixture = gitDiffFixture("src/app/src/policy-input-fixture.ts")
-    const tasks = ["@alook/agent-driver#build", "@alook/web#build"]
+    const tasks = ["@ameyateams/agent-driver#build", "@ameyateams/web#build"]
     const dry = () => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/run-turbo.mjs")), "run", ...tasks, "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks
     try {
       const before = dry()
@@ -1122,7 +1122,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
 
   it("invalidates the driver build for root LICENSE and declares its ignored license output", () => {
     const fixture = gitDiffFixture("src/daemon/agent-driver/src/license-input-fixture.ts")
-    const dry = () => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/run-turbo.mjs")), "run", "@alook/agent-driver#build", "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks.find(task => task.taskId === "@alook/agent-driver#build")
+    const dry = () => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/run-turbo.mjs")), "run", "@ameyateams/agent-driver#build", "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks.find(task => task.taskId === "@ameyateams/agent-driver#build")
     try {
       const before = dry()
       writeFileSync(join(fixture.root, "LICENSE"), "changed root license input")
@@ -1137,7 +1137,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     try {
       const file = join(fixture.root, "turbo.json")
       const config = JSON.parse(readFileSync(file, "utf8"))
-      config.tasks["@alook/web#test"].inputs.push("!public/{sw.js,sw.js.map,community-shell/**}")
+      config.tasks["@ameyateams/web#test"].inputs.push("!public/{sw.js,sw.js.map,community-shell/**}")
       writeFileSync(file, JSON.stringify(config))
       const git = (...args: string[]) => execFileSync("git", args, { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })
       git("add", "turbo.json")
@@ -1259,7 +1259,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
       expect(writtenPlan.full).toBe(true)
       expect(writtenPlan.full_reason).toBe("classifier_error")
       expect(writtenPlan.suites.static_tasks.length).toBeGreaterThan(0)
-      expect(writtenPlan.suites.unit_build_tasks).toContain("@alook/agent-driver#build")
+      expect(writtenPlan.suites.unit_build_tasks).toContain("@ameyateams/agent-driver#build")
       expect(writtenPlan.compatibility.resizable_panels).toBe(true)
       expect(readFileSync(summary, "utf8")).toContain("Fail-closed reason:")
     } finally {

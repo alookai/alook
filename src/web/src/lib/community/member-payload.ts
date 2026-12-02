@@ -1,4 +1,4 @@
-import { CommunityResourceProfileSchema, type CommunityResourceProfile } from "@alook/shared"
+import { CommunityResourceProfileSchema, type CommunityResourceProfile } from "@ameyateams/shared"
 
 import { canonicalUserImage } from "./storage"
 

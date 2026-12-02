@@ -1,4 +1,4 @@
-import { PAGE_COVER_MAX_BYTES } from "@alook/shared"
+import { PAGE_COVER_MAX_BYTES } from "@ameyateams/shared"
 
 export const pageCoverKey = (id: string) => `page-covers/${id}`
 

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { AlookPageSourceSchema, pageCoverContentType, queries } from "@alook/shared"
+import { AlookPageSourceSchema, pageCoverContentType, queries } from "@ameyateams/shared"
 import { NextResponse } from "next/server"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"

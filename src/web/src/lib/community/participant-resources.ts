@@ -1,4 +1,4 @@
-import type { CommunityMemberRelation, CommunityResourceProfile, CommunityThreadsRead } from "@alook/shared"
+import type { CommunityMemberRelation, CommunityResourceProfile, CommunityThreadsRead } from "@ameyateams/shared"
 
 export function resourceProfile(
   fields: Pick<CommunityResourceProfile, "id" | "name" | "discriminator" | "avatar" | "avatarVersion"> & Partial<CommunityResourceProfile>,

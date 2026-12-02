@@ -1,5 +1,5 @@
 "use client"
-import type { CommunityResourceBundle } from "@alook/shared"
+import type { CommunityResourceBundle } from "@ameyateams/shared"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 
 import {

@@ -9,8 +9,8 @@ vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({}) }))
 vi.mock("@/lib/middleware/community-agent-runner-auth", () => ({
   resolveOwnedBotActor: async () => ({ kind: "bot", actor: { botUserId: "bot" } }),
 }))
-vi.mock("@alook/shared", async (original) => {
-  const actual = await original<typeof import("@alook/shared")>()
+vi.mock("@ameyateams/shared", async (original) => {
+  const actual = await original<typeof import("@ameyateams/shared")>()
   return { ...actual, queries: { ...actual.queries,
     automation: { ...actual.queries.automation, getOwnedBotByHandle: async () => ({ id: "bot" }) },
     communityAgentInbox: { ...actual.queries.communityAgentInbox,

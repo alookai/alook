@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import type { Command } from "commander"
 import { readFile, stat } from "node:fs/promises"
 import { z } from "zod"
-import { CommunityBotCreateRequestSchema, MAX_SERVER_DESCRIPTION_LENGTH, MAX_SERVER_NAME_LENGTH, parseNameAndTag, AutomationMessageSendSchema, AutomationMessageSentSchema, MAX_MESSAGE_CONTENT_LENGTH } from "@alook/shared"
+import { CommunityBotCreateRequestSchema, MAX_SERVER_DESCRIPTION_LENGTH, MAX_SERVER_NAME_LENGTH, parseNameAndTag, AutomationMessageSendSchema, AutomationMessageSentSchema, MAX_MESSAGE_CONTENT_LENGTH } from "@ameyateams/shared"
 
 const BotInput = z.strictObject({
   ...CommunityBotCreateRequestSchema.omit({ runtime: true, image: true }).shape,

@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const mockCreateDb = vi.fn((..._args: unknown[]) => ({ database: true }))
 const { mockLogWarn } = vi.hoisted(() => ({ mockLogWarn: vi.fn() }))
-vi.mock("@alook/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@alook/shared")>()
+vi.mock("@ameyateams/shared", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@ameyateams/shared")>()
   return {
     ...actual,
     createLogger: () => ({

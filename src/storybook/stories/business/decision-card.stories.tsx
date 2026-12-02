@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
-import { DecisionCardInputSchema, buildDecisionCardEmbed } from "@alook/shared"
+import { DecisionCardInputSchema, buildDecisionCardEmbed } from "@ameyateams/shared"
 import { Fixtures } from "../../../web/src/app/brand-visual/app-components"
 import { ChannelHeader } from "../../../web/src/components/community/channels/channel-header"
 import { DateDivider } from "../../../web/src/components/community/dividers"

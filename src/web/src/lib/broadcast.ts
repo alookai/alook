@@ -1,6 +1,6 @@
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@ameyateams/shared"
 import { getCloudflareContext } from "@opennextjs/cloudflare"
-import type { CommunityWsEvent } from "@alook/shared"
+import type { CommunityWsEvent } from "@ameyateams/shared"
 import {
   COMMUNITY_BULK_BODY_MAX_BYTES,
   COMMUNITY_CONTRACT_HEADER,
@@ -10,7 +10,7 @@ import {
   encodeCommunityUserTargetPathSegment,
   isValidCommunityUserTarget,
   type CommunityContract,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { fetchViaBindingOrDevFallback } from "./dev-binding-fetch"
 
 const log = createLogger({ service: "broadcast" })
@@ -29,7 +29,7 @@ function encodeCommunityProducerEvent(message: unknown) {
  * Prefers the `WS_DO_WORKER` service binding (production). If the binding
  * isn't available (local dev, unit tests) OR the binding responds with a
  * non-OK status (5xx), falls through to an HTTP fetch against
- * `env.DEV_WS_DO_URL` (or the shared default in `@alook/shared`).
+ * `env.DEV_WS_DO_URL` (or the shared default in `@ameyateams/shared`).
  *
  * Thin wrapper around `fetchViaBindingOrDevFallback` — see that module for
  * the actual "try binding → non-OK/throw → HTTP fallback" decision tree so

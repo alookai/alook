@@ -1,4 +1,4 @@
-import { decrypt } from "@alook/shared/crypto";
+import { decrypt } from "@ameyateams/shared/crypto";
 import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -19,7 +19,7 @@ vi.mock("@/lib/db", () => ({
   getPrimaryDb: vi.fn(() => mocks.db),
 }));
 
-vi.mock("@alook/shared", () => ({
+vi.mock("@ameyateams/shared", () => ({
   queries: {
     communityPushDevice: {
       registerPushDevice: (...args: unknown[]) =>

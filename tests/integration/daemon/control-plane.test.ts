@@ -12,8 +12,8 @@
  *       real `enroll-agent` → canonical pull/ack/send HTTP chain
  *     → the reply is visible via a real read of the channel.
  *
- * Requires `wrangler dev` (`@alook/web`), `@alook/ws-do dev`, and
- * `@alook/queue-worker dev` all already running (same servers CI's `e2e`
+ * Requires `wrangler dev` (`@ameyateams/web`), `@ameyateams/ws-do dev`, and
+ * `@ameyateams/queue-worker dev` all already running (same servers CI's `e2e`
  * job boots for `@alook/cli`'s integration tests, plus `queue-worker`).
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest"
@@ -28,8 +28,8 @@ import {
   cleanupCommunityBot,
   type TestSeed,
   type SeededCommunityBot,
-} from "@alook/test-utils"
-import { parseSeq } from "@alook/shared"
+} from "@ameyateams/test-utils"
+import { parseSeq } from "@ameyateams/shared"
 import { WsControlChannel } from "../../../src/daemon/src/server/wsControlChannel"
 import type { HostCommand } from "../../../src/daemon/src/server/contract"
 import { nanoid, seedPairedBot, cleanupPairedBot, type DaemonItFixture } from "./seed-helpers"

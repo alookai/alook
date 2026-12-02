@@ -2,8 +2,8 @@
 import { refreshForumPostCounts } from "../use-forum-post-counts"
 import { completeCommunityPublication } from "@/lib/community-db/sync"
 
-import type { CommunityMessagePosted } from "@alook/shared"
-import type { CommunityChannelResource } from "@alook/shared"
+import type { CommunityMessagePosted } from "@ameyateams/shared"
+import type { CommunityChannelResource } from "@ameyateams/shared"
 
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 
@@ -22,8 +22,8 @@ import { apiFetch } from "@/lib/api/client"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { communityKeys } from "@/lib/query-keys"
 import type { UploadFileResult } from "@/lib/community/attachment-upload"
-import type { MentionType } from "@alook/shared"
-import { FORUM_ARCHIVE_TAG } from "@alook/shared"
+import type { MentionType } from "@ameyateams/shared"
+import { FORUM_ARCHIVE_TAG } from "@ameyateams/shared"
 import {
   applyForumPostUnitClientEffects,
   type ForumPostUnitIdentity,

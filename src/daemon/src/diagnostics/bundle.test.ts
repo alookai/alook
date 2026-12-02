@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { DIAGNOSTIC_GZIP_MAX_BYTES } from "@alook/shared";
+import { DIAGNOSTIC_GZIP_MAX_BYTES } from "@ameyateams/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 interface DiagnosticEventRow {

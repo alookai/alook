@@ -1,4 +1,4 @@
-import type { DevPortProfile } from "@alook/shared";
+import type { DevPortProfile } from "@ameyateams/shared";
 import type { Command } from "commander";
 
 export const SELF_HOSTED_SERVICES = [

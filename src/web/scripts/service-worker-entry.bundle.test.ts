@@ -46,7 +46,7 @@ describe("actual SW entry isolated browser dependency bundle", () => {
     console.info(JSON.stringify({ case: "isolated-actual-sw-entry-browser-global", bytes: output.outputFiles[0]!.text.length, listeners: fixture.listeners, sharedInputs: inputs.filter(path => path.includes("shared/src/")) }))
   })
   it("detects the old broad version dependency rather than supplying a process shim", async () => {
-    const output = await build({ ...options, stdin: { contents: 'import { BUSINESS_SCHEMA_VERSION } from "@alook/shared";self.addEventListener("message",()=>BUSINESS_SCHEMA_VERSION)', resolveDir: webRoot, sourcefile: "old-root-version-dependency.ts" } })
+    const output = await build({ ...options, stdin: { contents: 'import { BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared";self.addEventListener("message",()=>BUSINESS_SCHEMA_VERSION)', resolveDir: webRoot, sourcefile: "old-root-version-dependency.ts" } })
     expect(Object.keys(output.metafile.inputs).some(path => path.endsWith("shared/src/constants.ts"))).toBe(true)
     const fixture = workerGlobal()
     expect(() => runInNewContext(output.outputFiles[0]!.text, fixture.context, { timeout: 1000 })).toThrow("process is not defined")

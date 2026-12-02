@@ -6,12 +6,12 @@ import type {
   CommunityFriendBlock,
   CommunityMentionCreate,
   CommunityWsEvent,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import {
   deriveCommunityDeliveryOperationId,
   encodeCommunityBrowserEventBatch,
   prepareCommunityDeliveryEvents,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { getMessageStreamState } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
 import { act } from "@/test/react-dom-harness"
@@ -39,8 +39,8 @@ const notificationMocks = vi.hoisted(() => ({
   dismissConversation: vi.fn(async () => undefined),
   clearDesktop: vi.fn(async () => undefined),
 }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return { ...actual, isDesktop: vi.fn(() => desktopMode.value) }
 })
 vi.mock("@/lib/community/desktop-system-notification", async () => {

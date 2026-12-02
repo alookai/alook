@@ -52,7 +52,7 @@ describe("service test project ownership", () => {
     const source = [
       'import { queryNativeTasks, buildExecutionPlan } from "./scripts/ci/changed-scopes.mjs"',
       'import { writeFileSync } from "node:fs"',
-      'const {inventory}=queryNativeTasks(); const affected=inventory.filter(task=>["@alook/web#test:auth","@alook/web#test","@alook/daemon#test"].includes(task.fullName))',
+      'const {inventory}=queryNativeTasks(); const affected=inventory.filter(task=>["@ameyateams/web#test:auth","@ameyateams/web#test","@ameyateams/daemon#test"].includes(task.fullName))',
       `const plan=buildExecutionPlan(${JSON.stringify(files)}.map(path=>({status:"M",path})),{nativeTasks:{inventory,affected}})`,
       'writeFileSync(process.argv[1],JSON.stringify(plan))',
     ].join("\n")

@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, extractDecisionCardFromEmbeds, messagePreview, type CommunityMessageResource } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, extractDecisionCardFromEmbeds, messagePreview, type CommunityMessageResource } from "@ameyateams/shared"
 import { MessageEmbedSchema, type Msg, type CanonicalMessage } from "@/lib/community/models/message"
 import { avatarInitial } from "@/lib/community/avatar"
 import { presentMessageAttachment } from "@/lib/community/attachment-presentation"

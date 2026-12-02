@@ -1,4 +1,4 @@
-import { queries, type Database, type BillingSubscription, type ResolvedProductPlan } from "@alook/shared"
+import { queries, type Database, type BillingSubscription, type ResolvedProductPlan } from "@ameyateams/shared"
 import type Stripe from "stripe"
 import { assertStripeMode, BillingError, stripeId } from "./client"
 import { getCatalog } from "./catalog"

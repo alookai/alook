@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers"
 import { expect, it } from "vitest"
-import { createDb, queries } from "@alook/shared"
+import { createDb, queries } from "@ameyateams/shared"
 
 it("keeps single-owner plan changes independent of other-plan live resources", async () => {
   const raw = (env as unknown as { DB: D1Database }).DB

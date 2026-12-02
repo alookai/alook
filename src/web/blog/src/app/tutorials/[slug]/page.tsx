@@ -2,7 +2,7 @@ import { tutorialTask, tutorialModel } from "@blog/components/guides/example-dat
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
 import technostalgia from "@/components/brand/technostalgia.module.css";
-import { requiresExplicitModel } from "@alook/shared";
+import { requiresExplicitModel } from "@ameyateams/shared";
 import Image from "next/image";
 import { ProviderLogo } from "@/components/provider-logo";
 import { notFound } from "next/navigation";

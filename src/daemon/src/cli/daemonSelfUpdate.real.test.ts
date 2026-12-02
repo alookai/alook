@@ -36,7 +36,7 @@ function packFixture(version: string): string {
   fs.cpSync(path.join(packageRoot, "dist"), path.join(dir, "dist"), { recursive: true });
   const sourcePackage = JSON.parse(fs.readFileSync(path.join(packageRoot, "package.json"), "utf8"));
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({
-    name: "@alook/daemon",
+    name: "@ameyateams/daemon",
     version,
     type: "module",
     main: "./dist/index.js",

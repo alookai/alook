@@ -1,4 +1,4 @@
-import { queries, formatHandle, formatCanonicalRef, parseNameAndTag, DEFAULT_MEMBERS_PAGE_SIZE } from "@alook/shared"
+import { queries, formatHandle, formatCanonicalRef, parseNameAndTag, DEFAULT_MEMBERS_PAGE_SIZE } from "@ameyateams/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import type { NextRequest } from "next/server"

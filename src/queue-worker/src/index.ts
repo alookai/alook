@@ -4,8 +4,8 @@ import {
   parseQueueTask,
   parseQueueTaskBatch,
   queueTaskIdentity,
-} from "@alook/shared"
-import type { AlookQueueTask, Database } from "@alook/shared"
+} from "@ameyateams/shared"
+import type { AlookQueueTask, Database } from "@ameyateams/shared"
 import { executeQueueTask } from "./task-handler"
 
 const log = createLogger({ service: "queue-worker" })

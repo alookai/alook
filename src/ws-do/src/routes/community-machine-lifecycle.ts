@@ -1,5 +1,5 @@
 import { forwardMachineCommand } from "./machine-command-forwarding"
-import { queries } from "@alook/shared"
+import { queries } from "@ameyateams/shared"
 import { decodePathSegment, type RouterContext } from "../router-context"
 
 export async function handleMachineLifecycleCommand({ request, env, url, traceId, log }: RouterContext): Promise<Response | null> {
@@ -17,7 +17,7 @@ export async function handleMachineLifecycleCommand({ request, env, url, traceId
 
   let doNames: string[]
   try {
-    const shared = await import("@alook/shared")
+    const shared = await import("@ameyateams/shared")
     const db = shared.createDb(env.DB)
     doNames = await queries.communityMachine.getActiveDoNamesForMachine(db, machineId)
   } catch (err) {

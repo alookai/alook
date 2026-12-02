@@ -1,7 +1,7 @@
 import * as http from "node:http";
 import { describe, expect, it, vi } from "vitest";
 import { Command } from "commander";
-import { makeRuntimeConfig, type HostCommand, type ScheduleEvent } from "@alook/shared";
+import { makeRuntimeConfig, type HostCommand, type ScheduleEvent } from "@ameyateams/shared";
 import { registerScheduleCommands } from "./schedule.js";
 import { createProxyServerApi } from "./proxyServerApi.js";
 import { CredentialBroker, startCredentialProxy } from "../credentials/credentialProxy.js";

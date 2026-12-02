@@ -1,4 +1,4 @@
-import { createDb, queries, readOrStale } from "@alook/shared"
+import { createDb, queries, readOrStale } from "@ameyateams/shared"
 import type { RouterContext } from "../router-context"
 import { checkBatchPresenceTargetsWithRelay } from "../ws-durable/scope-room"
 

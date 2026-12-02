@@ -1,4 +1,4 @@
-import { MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES } from "@alook/shared/constants/community"
+import { MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES } from "@ameyateams/shared/constants/community"
 import { promisifyRequest } from "idb-keyval"
 import { cacheTransaction } from "@/lib/query-cache-store"
 import {

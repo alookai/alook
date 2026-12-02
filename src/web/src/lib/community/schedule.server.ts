@@ -18,7 +18,7 @@ import {
   type ScheduleSourceMessage,
   type StoredScheduleEvent,
   type StoredScheduleRun,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { wsDoFetch } from "@/lib/broadcast"
 import { requireChannelMember, requireDMAccess } from "@/lib/community/permissions"
 import type { CommunityActor } from "@/lib/middleware/community-actor"

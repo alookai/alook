@@ -114,7 +114,7 @@ vi.mock("@/components/community/settings/server-settings", () => ({
 }))
 vi.mock("@/components/community/image-crop-dialog", () => ({ ImageCropDialog: () => null }))
 vi.mock("@/lib/community/image-crop", () => ({ validateIconSourceFile: () => ({ ok: true }) }))
-vi.mock("@alook/shared", async (importOriginal) => ({ ...await importOriginal<typeof import("@alook/shared")>(),
+vi.mock("@ameyateams/shared", async (importOriginal) => ({ ...await importOriginal<typeof import("@ameyateams/shared")>(),
   canManageServer: () => false,
   isForum: () => false,
   notifLevelDisplay: (value: string) => value,

@@ -1,7 +1,7 @@
 import { readDaemonOwnership, sameDaemonOwnership } from "./daemonOwnership.js";
 import * as fs from "node:fs";
 import { spawn } from "node:child_process";
-import { parseReleaseVersion, releaseVersionGte } from "@alook/shared";
+import { parseReleaseVersion, releaseVersionGte } from "@ameyateams/shared";
 import { readDaemonVersion } from "../version.js";
 import { daemonResume } from "./daemonStart.js";
 import { acquireDaemonReplacementLock, pidfilePathById, readDaemonLaunchRecord, readPidFile, removeReplacementLockIfMatches, stopExactDaemonPid } from "./daemonState.js";

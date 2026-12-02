@@ -165,7 +165,7 @@ export async function generateLogoAssets() {
   await writeFile(fullBleedPath, fullBleedSvg(canonical))
 
   for (const [source, output] of [[canonicalPath, roundedOutput], [fullBleedPath, fullBleedOutput]]) {
-    execFileSync("pnpm", ["--filter", "@alook/desktop", "tauri", "icon", "--output", output, source], {
+    execFileSync("pnpm", ["--filter", "@ameyateams/desktop", "tauri", "icon", "--output", output, source], {
       cwd: repoRoot,
       stdio: "inherit",
     })

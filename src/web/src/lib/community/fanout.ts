@@ -4,8 +4,8 @@
  */
 
 import { getCloudflareContext } from "@opennextjs/cloudflare"
-import { queries, createLogger, WS_EVENTS, withD1Retry } from "@alook/shared"
-import type { CommunityWsEvent, Database } from "@alook/shared"
+import { queries, createLogger, WS_EVENTS, withD1Retry } from "@ameyateams/shared"
+import type { CommunityWsEvent, Database } from "@ameyateams/shared"
 import { getDb } from "../db"
 import { broadcastCommunityDeliveries, broadcastToUser, broadcastToUsers, type CommunityUserDelivery } from "../broadcast"
 

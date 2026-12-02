@@ -13,7 +13,7 @@ import {
   type ChannelType,
   type StoredChannelType,
   type Database,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { fanOutToServerMembers, fanOutToChannel } from "@/lib/community/fanout"
 import { createWithCollisionPolicy } from "@/lib/community/create-collision"
 import { requireServerMember, requireChannelMember } from "@/lib/community/permissions"

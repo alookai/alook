@@ -4,8 +4,8 @@ const { mockLogInfo, mockLogWarn } = vi.hoisted(() => ({
   mockLogInfo: vi.fn(),
   mockLogWarn: vi.fn(),
 }))
-vi.mock("@alook/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@alook/shared")>()
+vi.mock("@ameyateams/shared", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@ameyateams/shared")>()
   return {
     ...actual,
     createLogger: () => ({

@@ -1,5 +1,5 @@
 import type { Page, TestInfo } from "@playwright/test"
-import { communityBrowserEventBatchType } from "@alook/shared"
+import { communityBrowserEventBatchType } from "@ameyateams/shared"
 import { createElement } from "react"
 import { expect, it, vi } from "vitest"
 import { mockElementGeometry, render } from "@/test/react-dom-harness"

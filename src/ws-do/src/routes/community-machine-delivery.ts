@@ -1,4 +1,4 @@
-import { parseAttemptedCountReceipt, queries, withD1Retry } from "@alook/shared"
+import { parseAttemptedCountReceipt, queries, withD1Retry } from "@ameyateams/shared"
 import { decodePathSegment, type RouterContext } from "../router-context"
 
 export async function handleMachinePush({ request, env, url, traceId, log }: RouterContext): Promise<Response | null> {
@@ -15,7 +15,7 @@ export async function handleMachinePush({ request, env, url, traceId, log }: Rou
 
   let doNames: string[] = []
   try {
-    const shared = await import("@alook/shared")
+    const shared = await import("@ameyateams/shared")
     const db = shared.createDb((env as unknown as { DB: D1Database }).DB)
     doNames = await queries.communityMachine.getActiveDoNamesForMachine(db, machineId)
   } catch {
@@ -71,7 +71,7 @@ export async function handleMachineWake({ request, env, url, traceId, log }: Rou
 
   let doNames: string[] = []
   try {
-    const shared = await import("@alook/shared")
+    const shared = await import("@ameyateams/shared")
     const db = shared.createDb((env as unknown as { DB: D1Database }).DB)
     doNames = await withD1Retry(
       () => queries.communityMachine.getActiveDoNamesForMachine(db, machineId),

@@ -3,7 +3,7 @@
   "policy_version": 4,
   "packages": [
     {
-      "name": "@alook/agent-driver",
+      "name": "@ameyateams/agent-driver",
       "root": "src/daemon/agent-driver",
       "static": true,
       "build": false,
@@ -23,7 +23,7 @@
       "app_artifact": true
     },
     {
-      "name": "@alook/app",
+      "name": "@ameyateams/app",
       "root": "src/app",
       "static": true,
       "build": false,
@@ -41,7 +41,7 @@
       "app_artifact": true
     },
     {
-      "name": "@alook/daemon",
+      "name": "@ameyateams/daemon",
       "root": "src/daemon",
       "static": true,
       "build": false,
@@ -65,7 +65,7 @@
       "app_artifact": true
     },
     {
-      "name": "@alook/desktop",
+      "name": "@ameyateams/desktop",
       "root": "src/desktop",
       "static": false,
       "build": false,
@@ -80,7 +80,7 @@
       "rust": true
     },
     {
-      "name": "@alook/email-worker",
+      "name": "@ameyateams/email-worker",
       "root": "src/email-worker",
       "static": true,
       "build": true,
@@ -99,7 +99,7 @@
       "app_artifact": true
     },
     {
-      "name": "@alook/page-host",
+      "name": "@ameyateams/page-host",
       "root": "src/page-host",
       "static": true,
       "build": true,
@@ -117,7 +117,7 @@
       "app_artifact": false
     },
     {
-      "name": "@alook/queue-worker",
+      "name": "@ameyateams/queue-worker",
       "root": "src/queue-worker",
       "static": true,
       "build": true,
@@ -135,7 +135,7 @@
       "app_artifact": true
     },
     {
-      "name": "@alook/shared",
+      "name": "@ameyateams/shared",
       "root": "src/shared",
       "static": true,
       "build": true,
@@ -154,7 +154,7 @@
       "app_artifact": true
     },
     {
-      "name": "@alook/storybook",
+      "name": "@ameyateams/storybook",
       "root": "src/storybook",
       "static": true,
       "build": false,
@@ -168,7 +168,7 @@
       "app_artifact": false
     },
     {
-      "name": "@alook/test-utils",
+      "name": "@ameyateams/test-utils",
       "root": "tests/utils",
       "static": true,
       "build": false,
@@ -182,7 +182,7 @@
       "app_artifact": false
     },
     {
-      "name": "@alook/web",
+      "name": "@ameyateams/web",
       "root": "src/web",
       "static": true,
       "build": true,
@@ -201,7 +201,7 @@
       "app_artifact": true
     },
     {
-      "name": "@alook/ws-do",
+      "name": "@ameyateams/ws-do",
       "root": "src/ws-do",
       "static": true,
       "build": true,
@@ -412,106 +412,106 @@
     "src/web/src/test/e2e-service-lifecycle.test.ts"
   ],
   "unit_tasks": {
-    "@alook/shared#test": {
+    "@ameyateams/shared#test": {
       "projects": [
-        "@alook/shared"
+        "@ameyateams/shared"
       ]
     },
-    "@alook/app#test": {
+    "@ameyateams/app#test": {
       "projects": [
-        "@alook/app"
+        "@ameyateams/app"
       ],
       "selection": "project"
     },
-    "@alook/agent-driver#test": {
+    "@ameyateams/agent-driver#test": {
       "projects": [
-        "@alook/agent-driver"
+        "@ameyateams/agent-driver"
       ]
     },
-    "@alook/daemon#test": {
+    "@ameyateams/daemon#test": {
       "projects": [
         "daemon-node"
       ]
     },
-    "@alook/test-utils#test": {
+    "@ameyateams/test-utils#test": {
       "projects": [
-        "@alook/test-utils"
+        "@ameyateams/test-utils"
       ]
     },
-    "@alook/web#test": {
+    "@ameyateams/web#test": {
       "projects": [
         "web-node",
         "web-dom"
       ]
     },
-    "@alook/web#test:contracts": {
+    "@ameyateams/web#test:contracts": {
       "projects": [
         "web-contracts"
       ],
       "selection": "project"
     },
-    "@alook/web#test:tooling": {
+    "@ameyateams/web#test:tooling": {
       "projects": [
         "web-tooling"
       ],
       "selection": "project"
     },
-    "@alook/web#test:blog": {
+    "@ameyateams/web#test:blog": {
       "projects": [
         "blog-node",
         "blog-dom"
       ]
     },
-    "@alook/web#test:auth": {
+    "@ameyateams/web#test:auth": {
       "projects": [
         "auth-node"
       ]
     },
-    "@alook/web#test:runtime": {
+    "@ameyateams/web#test:runtime": {
       "projects": [
         "web-runtime"
       ],
       "selection": "project"
     },
-    "@alook/web#test:auth:runtime": {
+    "@ameyateams/web#test:auth:runtime": {
       "projects": [
         "auth-runtime"
       ],
       "selection": "project"
     },
-    "@alook/ws-do#test": {
+    "@ameyateams/ws-do#test": {
       "projects": [
         "ws-do-node"
       ]
     },
-    "@alook/ws-do#test:runtime": {
+    "@ameyateams/ws-do#test:runtime": {
       "projects": [
         "ws-do-runtime"
       ],
       "selection": "project"
     },
-    "@alook/email-worker#test": {
+    "@ameyateams/email-worker#test": {
       "projects": [
         "email-worker-node"
       ]
     },
-    "@alook/email-worker#test:runtime": {
+    "@ameyateams/email-worker#test:runtime": {
       "projects": [
         "email-worker-runtime"
       ],
       "selection": "project"
     },
-    "@alook/page-host#test": {
+    "@ameyateams/page-host#test": {
       "projects": [
         "page-host"
       ]
     },
-    "@alook/queue-worker#test": {
+    "@ameyateams/queue-worker#test": {
       "projects": [
         "queue-worker-node"
       ]
     },
-    "@alook/queue-worker#test:runtime": {
+    "@ameyateams/queue-worker#test:runtime": {
       "projects": [
         "queue-worker-runtime"
       ],

@@ -122,7 +122,7 @@ vi.mock("@/lib/api/config", () => ({
 }))
 vi.mock("@/lib/utils", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/utils")>(), getAppMode: () => "production" }))
 
-import type { CommunityMachineSummary } from "@alook/shared"
+import type { CommunityMachineSummary } from "@ameyateams/shared"
 import { tid } from "@/lib/community/testids"
 import {
   canUpdateMachine,
@@ -204,7 +204,7 @@ describe("machine daemon update UI", () => {
     mocks.startOnboarding.mockReset()
     mocks.fetchLatestDaemonVersion.mockResolvedValue({
       version: "0.1.8",
-      package: "@alook/daemon",
+      package: "@ameyateams/daemon",
     })
     mocks.capacityPending.current = false
     mocks.machinesLoading.current = false
@@ -522,7 +522,7 @@ describe("machine daemon update UI", () => {
     mocks.machinesLoading.current = false
     mocks.machinesError.current = false
     mocks.capacityPending.current = false
-    mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.8", package: "@alook/daemon" })
+    mocks.fetchLatestDaemonVersion.mockResolvedValue({ version: "0.1.8", package: "@ameyateams/daemon" })
     let finish!: (value: unknown) => void
     let fail!: (error: Error) => void
     mocks.apiFetch.mockReturnValue(new Promise((resolve, reject) => { finish = resolve; fail = reject }))

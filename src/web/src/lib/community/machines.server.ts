@@ -1,4 +1,4 @@
-import { providerQuotaCapability, queries, type Database } from "@alook/shared"
+import { providerQuotaCapability, queries, type Database } from "@ameyateams/shared"
 
 export async function readCommunityMachines(db: Database, userId: string) {
     const [machines, entitlement] = await Promise.all([

@@ -22,8 +22,8 @@ vi.mock("@/lib/db", () => ({
 const mockGetChannelType = vi.fn()
 const mockCreateAttachment = vi.fn()
 const mockLogError = vi.fn()
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return {
     ...actual,
     createLogger: () => ({ error: (...args: unknown[]) => mockLogError(...args) }),
@@ -54,7 +54,7 @@ import {
   handleBotAvatarUpload,
   runAttachmentUpload,
 } from "./upload"
-import { MAX_ATTACHMENT_SIZE_BYTES, MAX_SERVER_ICON_SIZE_BYTES } from "@alook/shared"
+import { MAX_ATTACHMENT_SIZE_BYTES, MAX_SERVER_ICON_SIZE_BYTES } from "@ameyateams/shared"
 
 function envWithR2(put: ReturnType<typeof vi.fn>, del = vi.fn().mockResolvedValue(undefined)) {
   return { COMMUNITY_MEDIA: {

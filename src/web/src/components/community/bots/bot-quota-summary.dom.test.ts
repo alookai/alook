@@ -1,7 +1,7 @@
 import React, { createContext, useContext } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { fireEvent, render as renderDom } from "@/test/react-dom-harness"
-import type { QuotaLimit } from "@alook/shared"
+import type { QuotaLimit } from "@ameyateams/shared"
 import type { MachineBackendQuota } from "@/hooks/community/use-machines"
 
 vi.mock("@/components/icons/lucide", () => ({ ChevronDown: "chevron-icon", Gauge: "gauge-icon" }))

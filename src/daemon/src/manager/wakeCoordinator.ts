@@ -1,4 +1,4 @@
-import type { HostCommand } from "@alook/shared";
+import type { HostCommand } from "@ameyateams/shared";
 
 type WakeCommand = Extract<HostCommand, { type: "agent:wake" }>;
 

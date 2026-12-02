@@ -3,7 +3,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
 import { get, keys, set } from "idb-keyval"
 import * as storage from "@/lib/query-cache-store"
 import { clearAllPersistedCaches, clearPersistedCache, createIdbPersister, getPersistedCacheSizeBytes } from "@/lib/query-persister"
-import { MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES } from "@alook/shared/constants/community"
+import { MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES } from "@ameyateams/shared/constants/community"
 import {
   captureVideoPreviewOwner,
   isVideoPreviewCacheKey,

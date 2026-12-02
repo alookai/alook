@@ -24,7 +24,7 @@ const config: StorybookConfig = {
     config.css = { ...config.css, postcss: resolve(here, "..") }
     config.optimizeDeps = {
       ...config.optimizeDeps,
-      include: [...(config.optimizeDeps?.include ?? []), "@alook/web > @tanstack/react-store > use-sync-external-store/shim/with-selector.js"],
+      include: [...(config.optimizeDeps?.include ?? []), "@ameyateams/web > @tanstack/react-store > use-sync-external-store/shim/with-selector.js"],
     }
     config.plugins = [...(config.plugins ?? []), {
       name: "vite-plugin-alook-storybook-env",

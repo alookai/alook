@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef } from "react"
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query"
-import { RuntimeModelDiscoveryResultSchema } from "@alook/shared"
+import { RuntimeModelDiscoveryResultSchema } from "@ameyateams/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { isAbortError } from "@/lib/errors"
 import { handleRuntimeModels, type RuntimeModelsState } from "./community-ws/presence-machine-events"

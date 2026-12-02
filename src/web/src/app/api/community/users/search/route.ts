@@ -9,7 +9,7 @@ import {
   MAX_SEARCH_LENGTH,
   DEFAULT_USER_SEARCH_LIMIT,
   parseNameAndTag,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { canonicalUserImage } from "@/lib/community/storage"
 
 export const GET = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {

@@ -23,8 +23,8 @@ vi.mock("@/lib/middleware/helpers", () => ({
   writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
   writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
 }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return {
     ...actual,
     queries: {

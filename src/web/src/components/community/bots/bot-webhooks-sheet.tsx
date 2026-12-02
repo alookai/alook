@@ -19,7 +19,7 @@ import {
   type BotWebhookProvider,
   type BotWebhookSummary,
   type BotWebhookUpdateInput,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import {
   Check,
   ChevronDown,

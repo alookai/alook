@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react"
-import { isMobile } from "@alook/shared"
+import { isMobile } from "@ameyateams/shared"
 import {
   hasNativeBackOwner,
   requestNativeBack,

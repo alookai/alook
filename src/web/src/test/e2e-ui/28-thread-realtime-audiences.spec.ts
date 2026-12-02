@@ -1,5 +1,5 @@
 import { CURRENT_COMMUNITY_FIXTURE_HEADERS, communityFixtureFetch, confirmCommunityFixtureApiResponse } from "./_fixtures/business-contract"
-import { COMMUNITY_CONTRACT_VERSION, WS_EVENTS } from "@alook/shared"
+import { COMMUNITY_CONTRACT_VERSION, WS_EVENTS } from "@ameyateams/shared"
 import { test, expect } from "./_fixtures/case-fixture"
 import { captureNotificationRequests, gotoAfterNotificationStartup } from "./_fixtures/community-notification-requests"
 

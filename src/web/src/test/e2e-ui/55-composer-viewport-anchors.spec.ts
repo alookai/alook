@@ -1,5 +1,5 @@
 import { CONVERSATION_TAIL_SPACE_PX } from "@/lib/community/conversation-layout"
-import { CommunityConversationEntryReadSchema } from "@alook/shared"
+import { CommunityConversationEntryReadSchema } from "@ameyateams/shared"
 import { test, expect } from "./_fixtures/case-fixture"
 import { composerEditable, gotoAfterUserWsAuth, ignoreNextDevToolsPointerCapture, installInputCapability, sendMessage } from "./_fixtures/actions"
 import { DEFAULT_KEYBOARD_OPEN_HEIGHT, DEFAULT_MOBILE_VIEWPORT, installMobileKeyboard } from "./_fixtures/mobile-keyboard"

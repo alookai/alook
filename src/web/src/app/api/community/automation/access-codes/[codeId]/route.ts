@@ -1,5 +1,5 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { AutomationAccessCodeUpdateSchema, queries } from "@alook/shared"
+import { AutomationAccessCodeUpdateSchema, queries } from "@ameyateams/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { automationManagementPolicy } from "@/lib/automation"
 import { parseBody, writeError, writeJSON } from "@/lib/middleware/helpers"

@@ -1,4 +1,4 @@
-import { requiresExplicitModel } from "@alook/shared";
+import { requiresExplicitModel } from "@ameyateams/shared";
 import { tutorialModel } from "../example-data";
 import { demoMotion } from "./motion";
 

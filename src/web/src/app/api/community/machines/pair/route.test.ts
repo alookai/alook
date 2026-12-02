@@ -4,8 +4,8 @@ const mockCreatePairingToken = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getPrimaryDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return {
   queries: {
     productPlan: actual.queries.productPlan,
@@ -27,7 +27,7 @@ vi.mock("@/lib/middleware/helpers", () => {
 })
 
 import { POST } from "./route"
-import { queries } from "@alook/shared"
+import { queries } from "@ameyateams/shared"
 
 describe("POST /api/community/machines/pair", () => {
   beforeEach(() => {

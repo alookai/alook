@@ -5,7 +5,7 @@ import {
   nativeOauthExchangeSchema,
   tauriInvoke,
   type NativeOauthProvider,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { z } from "zod"
 import { nativeOauthSnapshotSchema, type NativeOauthSnapshot } from "@/lib/native-oauth-schema"
 

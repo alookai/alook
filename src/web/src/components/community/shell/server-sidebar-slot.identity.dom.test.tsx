@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 import { serverRailResponseFixture, serverDirectoryFixture, resourceBundleFixture } from "@/test/community-resource-fixtures"
 import { IsRestoringProvider } from "@tanstack/react-query"
 import { useLayoutEffect } from "react"

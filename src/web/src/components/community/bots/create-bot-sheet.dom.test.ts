@@ -12,7 +12,7 @@ import {
   firstHealthyRuntimeId,
 } from "@/lib/community/machines"
 import { CreateBotSheet, firstOnlineMachineId } from "./create-bot-sheet"
-import type { CommunityMachineSummary, RuntimeReasoningCatalog } from "@alook/shared"
+import type { CommunityMachineSummary, RuntimeReasoningCatalog } from "@ameyateams/shared"
 import { hasBotCreateFieldErrors, validateBotCreateFields } from "./bot-form-validation"
 
 it("guards programmatic create submissions while preserving other backend defaults", () => {

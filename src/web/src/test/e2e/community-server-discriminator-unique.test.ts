@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest"
-import { sqlRun, sqlQuery } from "@alook/test-utils"
-import { computeDiscriminator, createDb, queries } from "@alook/shared"
+import { sqlRun, sqlQuery } from "@ameyateams/test-utils"
+import { computeDiscriminator, createDb, queries } from "@ameyateams/shared"
 import { resolveTargetForMember } from "../../lib/community/resolve-ref"
 
 /**

@@ -2,7 +2,7 @@ import {
   isCommunityDeliveryDigest,
   isCommunityDeliveryOperationId,
   isValidCommunityUserTarget,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 
 type CommunityDeliveryOutcome =
   | "enqueued"

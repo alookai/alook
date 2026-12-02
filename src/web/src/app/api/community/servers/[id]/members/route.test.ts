@@ -13,8 +13,8 @@ const mockResolveChannelAccessContext = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return {
     ...actual,
     queries: {
@@ -56,7 +56,7 @@ vi.mock("@/lib/middleware/helpers", () => {
 })
 
 import { GET } from "./route"
-import { MAX_MEMBERS_PAGE_SIZE, DEFAULT_MEMBERS_PAGE_SIZE } from "@alook/shared"
+import { MAX_MEMBERS_PAGE_SIZE, DEFAULT_MEMBERS_PAGE_SIZE } from "@ameyateams/shared"
 
 function buildRow(i: number) {
   return {

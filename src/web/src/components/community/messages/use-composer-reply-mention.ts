@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react"
 import type { Editor } from "@tiptap/react"
-import { formatHandle } from "@alook/shared"
+import { formatHandle } from "@ameyateams/shared"
 import { useCanonicalCommunityIdentity, useCanonicalProfileLookup } from "@/lib/community-db/projections"
 import type { Member } from "@/lib/community/models/people"
 import type { ComposerProps, ComposerReplyTarget } from "./composer-types"

@@ -1,7 +1,7 @@
 import { messageWindowIdentity, readPersistedMessageWindow, persistedMessageWindowComplete, boundPersistedMessageWindow, messageWindowMessageIds, messageWindowDependencies, type PersistedMessageWindow } from "@/lib/community/message-window-persistence"
 import { isChannelRefPointersKey, readChannelRefPointers, scrubChannelRefPointers } from "@/lib/community/channel-ref-pointers"
 import { isServerDirectoryWindowKey, readServerDirectoryWindow, serverDirectoryWindowComplete, type ServerDirectoryWindow } from "@/lib/community/server-directory-window"
-import { CommunitySelfProfileReadSchema, communityMessageProfileIds } from "@alook/shared"
+import { CommunitySelfProfileReadSchema, communityMessageProfileIds } from "@ameyateams/shared"
 import { forumSidebarWindowComplete, isForumSidebarWindowKey, readForumSidebarWindowResult } from "@/lib/community/forum-sidebar-window"
 import { clearLegacyChatCaches, getLegacyChatCacheSizeBytes } from "@/lib/legacy-chat-persistence"
 import { clearPublicWorkerCaches, getPublicWorkerCacheSizeBytes } from "@/lib/service-worker/public-cache-storage"

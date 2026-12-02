@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 const mocks = vi.hoisted(() => ({ owned: vi.fn(), actor: vi.fn(), human: vi.fn(), bot: vi.fn(), admit: vi.fn() }))
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({ primary: true }) }))
-vi.mock("@alook/shared", async (original) => ({ ...await original<typeof import("@alook/shared")>(), queries: { automation: { getOwnedBotByHandle: mocks.owned } } }))
+vi.mock("@ameyateams/shared", async (original) => ({ ...await original<typeof import("@ameyateams/shared")>(), queries: { automation: { getOwnedBotByHandle: mocks.owned } } }))
 vi.mock("@/lib/middleware/community-agent-runner-auth", () => ({ resolveOwnedBotActor: mocks.actor }))
 vi.mock("./message-send.server", () => ({ handleHumanSend: mocks.human, handleBotSend: mocks.bot }))
 import { sendAutomationMessage } from "./automation-message.server"

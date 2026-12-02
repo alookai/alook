@@ -1,5 +1,5 @@
 import { messageProfilesFixture, profileResourceFixture } from "@/test/community-resource-fixtures"
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 import { messageResourceFixture, currentCommunityEventFixture } from "@/test/community-resource-fixtures"
 import { botCreationFixture } from "@/test/bot-creation-fixtures"
 import { conversationEntryFromChannel } from "@/test/conversation-entry-fixtures"
@@ -11,7 +11,7 @@ import type {
   CommunityMessageCreate,
   CommunityPinAdd,
   CommunityReactionAdd,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { writeCommunityProfilePatches, beginCommunityProfileSeed, communityUserProfilePatch } from "@/lib/community/profile-seed"
 import { getMessageStreamState } from "@/test/community-query-owner"
@@ -1472,7 +1472,7 @@ describe("useCommunityWs — does NOT auto-mark-read on WS message.create", () =
 
 describe("assigned question card realtime attention sync (Inbox closed)", () => {
   const buildCardEmbeds = async (assignees: Array<{ userId: string; handle: string }>) => {
-    const { buildDecisionCardEmbed, DecisionCardInputSchema } = await import("@alook/shared")
+    const { buildDecisionCardEmbed, DecisionCardInputSchema } = await import("@ameyateams/shared")
     return [
       buildDecisionCardEmbed(
         DecisionCardInputSchema.parse({

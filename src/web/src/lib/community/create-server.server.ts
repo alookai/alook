@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server"
-import { queries, MAX_SERVER_NAME_LENGTH, MAX_SERVER_DESCRIPTION_LENGTH, ROLES, WS_EVENTS, slugify } from "@alook/shared"
+import { queries, MAX_SERVER_NAME_LENGTH, MAX_SERVER_DESCRIPTION_LENGTH, ROLES, WS_EVENTS, slugify } from "@ameyateams/shared"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
 import { fanOutToServerMembers } from "@/lib/community/fanout"

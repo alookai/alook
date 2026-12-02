@@ -54,9 +54,9 @@ function installMocks() {
   vi.doMock("@/lib/auth", () => ({
     getAuth: () => ({ api: authMocks }),
   }));
-  vi.doMock("@alook/shared", async () => {
-    const actual = await vi.importActual<typeof import("@alook/shared")>(
-      "@alook/shared",
+  vi.doMock("@ameyateams/shared", async () => {
+    const actual = await vi.importActual<typeof import("@ameyateams/shared")>(
+      "@ameyateams/shared",
     );
     return {
       ...actual,

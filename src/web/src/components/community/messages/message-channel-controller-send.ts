@@ -1,4 +1,4 @@
-import type { MentionType } from "@alook/shared"
+import type { MentionType } from "@ameyateams/shared"
 import type { SendAttachment } from "./composer"
 import type { ReplyTarget, Viewer } from "./message-channel-controller-types"
 import { acceptMessageIntent, prepareMessageIntent } from "@/lib/community/message-send-intent"

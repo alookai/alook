@@ -2,7 +2,7 @@ import { SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER } from "@/lib/s
 import { withAuth } from "./auth-policy"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest, NextResponse } from "next/server"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_ACTOR_HEADER, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_ACTOR_HEADER, COMMUNITY_CONTRACT_HEADER } from "@ameyateams/shared"
 import { humanAuthPolicy, cookieHumanAuthPolicy, optionalAuthPolicy } from "./auth"
 import { communityActorPolicy, rejectBot } from "./community-actor"
 import { machineAuthPolicy } from "./community-daemon-auth"
@@ -23,8 +23,8 @@ vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: vi.fn(async () 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 vi.mock("@/lib/cache", () => ({ bindCacheKV: vi.fn() }))
 vi.mock("@/lib/auth", () => ({ getAuth: () => ({ api: { getSession: m.session, signOut: m.signOut } }) }))
-vi.mock("@alook/shared", async original => {
-  const actual = await original<typeof import("@alook/shared")>()
+vi.mock("@ameyateams/shared", async original => {
+  const actual = await original<typeof import("@ameyateams/shared")>()
   return { ...actual, withD1Retry: async (fn: () => Promise<unknown>) => fn(), queries: {
     ...actual.queries,
     communityNotificationSetting: { ...actual.queries.communityNotificationSetting, getSettings: m.settings },

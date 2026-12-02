@@ -1,4 +1,4 @@
-import type { CommunityResourceProfile, CommunityMemberRelation, CommunityChannelIdentity } from "@alook/shared"
+import type { CommunityResourceProfile, CommunityMemberRelation, CommunityChannelIdentity } from "@ameyateams/shared"
 
 export type Presence = "online" | "offline"
 
@@ -23,7 +23,7 @@ export type Member = CommunityUserCore & Pick<CommunityProfile, "statusEmoji" | 
   id: string
   status: Presence
   sub: string
-  role: import("@alook/shared").CommunityRole
+  role: import("@ameyateams/shared").CommunityRole
   source?: CommunityMemberRelation["source"]
 }
 

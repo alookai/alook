@@ -10,8 +10,8 @@ import {
 import { UnauthorizedError } from "./errors"
 import { SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER } from "./session-account"
 const bridge = vi.hoisted(() => ({ native: false, invoke: vi.fn() }))
-vi.mock("@alook/shared", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@alook/shared")>(),
+vi.mock("@ameyateams/shared", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@ameyateams/shared")>(),
   isTauri: () => bridge.native,
   tauriInvoke: bridge.invoke,
 }))

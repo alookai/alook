@@ -1,5 +1,5 @@
 import type { z } from "zod"
-import type { CommunityReadErrorSchema } from "@alook/shared"
+import type { CommunityReadErrorSchema } from "@ameyateams/shared"
 
 export type CommunityApiErrorPayload = z.infer<typeof CommunityReadErrorSchema>["error"]
 

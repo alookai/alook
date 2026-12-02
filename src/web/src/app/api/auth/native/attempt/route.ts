@@ -2,7 +2,7 @@ import {
   createLogger,
   isUniqueConstraintError,
   queries,
-} from "@alook/shared";
+} from "@ameyateams/shared";
 import { getPrimaryDb } from "@/lib/db";
 import { withEnv } from "@/lib/middleware/env";
 import {

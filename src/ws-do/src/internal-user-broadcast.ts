@@ -4,7 +4,7 @@ import {
   COMMUNITY_CONTRACT_HEADER,
   type CommunityContract,
   isCommunityEventCandidate,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 
 export const INTERNAL_USER_TARGET_HEADER = "x-alook-internal-user-target"
 

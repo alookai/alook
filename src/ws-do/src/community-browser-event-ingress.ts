@@ -1,4 +1,4 @@
-import { readBoundedJsonRequest as readBoundedHttpJsonRequest } from "@alook/shared"
+import { readBoundedJsonRequest as readBoundedHttpJsonRequest } from "@ameyateams/shared"
 import {
   COMMUNITY_BROWSER_EVENT_MAX_BYTES,
   COMMUNITY_CONTRACT_HEADER,
@@ -19,7 +19,7 @@ import {
   type CommunityDeliveryDigest,
   type PreparedCommunityDeliveryEvents,
   type CommunityWsEvent,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 
 export type CommunityBrowserEventIngressFailure = {
   ok: false

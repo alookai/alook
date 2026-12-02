@@ -8,7 +8,7 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { dmsProjectedQueryFn } from "./use-dms"
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityWsStore } from "@/stores/community/ws"
-import type { CommunityDmsRead } from "@alook/shared"
+import type { CommunityDmsRead } from "@ameyateams/shared"
 import type { DM } from "@/lib/community/models/people"
 import { inboxDmRowTarget } from "./inbox-read-reservation"
 import {

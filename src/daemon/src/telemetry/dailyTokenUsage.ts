@@ -1,8 +1,8 @@
 import { chmod, mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import type { TokenUsageDelta, TokenUsageIdentity } from "@alook/agent-driver";
-import { calendarDayKeyDaysAgo, dayKeyInTimeZone } from "@alook/shared";
+import type { TokenUsageDelta, TokenUsageIdentity } from "@ameyateams/agent-driver";
+import { calendarDayKeyDaysAgo, dayKeyInTimeZone } from "@ameyateams/shared";
 
 const TOKEN_USAGE_WINDOW_DAYS = 30;
 const TOKEN_USAGE_RECOVERY_DAYS = 2;

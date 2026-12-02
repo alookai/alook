@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   publish:
-    name: Publish @alook/daemon to npm
+    name: Publish @ameyateams/daemon to npm
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -29,9 +29,9 @@ jobs:
       - name: Check if version already published
         id: check
         run: |
-          if npm view "@alook/daemon@${{ steps.version.outputs.version }}" version >/dev/null 2>&1; then
+          if npm view "@ameyateams/daemon@${{ steps.version.outputs.version }}" version >/dev/null 2>&1; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::@alook/daemon@${{ steps.version.outputs.version }} already on npm — skipping"
+            echo "::notice::@ameyateams/daemon@${{ steps.version.outputs.version }} already on npm — skipping"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
@@ -62,7 +62,7 @@ jobs:
 
       - name: Build daemon and its native prerequisites
         if: steps.check.outputs.skip == 'false'
-        run: node scripts/ci/run-turbo.mjs run @alook/daemon#build
+        run: node scripts/ci/run-turbo.mjs run @ameyateams/daemon#build
 
       - name: Publish to npm (OIDC)
         if: steps.check.outputs.skip == 'false'

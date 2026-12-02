@@ -2,7 +2,7 @@ import {
   isValidCommunityUserTarget,
   validateCommunityWsEvent,
   WS_EVENTS,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { createInternalBrowserBroadcastRequest } from "../internal-user-broadcast"
 import { settleInBatches } from "../settle-in-batches"
 import type { WsDurableContext } from "./internal"

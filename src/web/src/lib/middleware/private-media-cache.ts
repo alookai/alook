@@ -1,4 +1,4 @@
-import { createLogger } from "@alook/shared"
+import { createLogger } from "@ameyateams/shared"
 import type { NextRequest } from "next/server"
 import { writeError } from "./helpers"
 

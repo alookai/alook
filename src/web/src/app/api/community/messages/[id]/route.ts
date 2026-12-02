@@ -3,7 +3,7 @@ import { NextRequest } from "next/server"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import { canManageServer, queries, WS_EVENTS } from "@alook/shared"
+import { canManageServer, queries, WS_EVENTS } from "@ameyateams/shared"
 import {
   requireChannelMember,
   requireDMAccess,
@@ -18,7 +18,7 @@ import {
   fanOutToUsers,
 } from "@/lib/community/fanout"
 import { readCommunityMessageResource, readCommunityMessageProfiles } from "@/lib/community/message-payload"
-import { CommunityMessageReadSchema, COMMUNITY_RESOURCE_CONTRACT_VERSION, type CommunityContract } from "@alook/shared"
+import { CommunityMessageReadSchema, COMMUNITY_RESOURCE_CONTRACT_VERSION, type CommunityContract } from "@ameyateams/shared"
 import { writeCommunityContractJSON } from "@/lib/community/read-contract"
 
 // A bot addresses by ref-in-query (`?ref=` + `?seq=`, the folded `resolve`

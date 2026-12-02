@@ -29,7 +29,7 @@ import {
   isServerOwner,
   ROLES,
   type CommunityRole as Role,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { MemberIdentityRow } from "./member-identity-row"
 import { VirtualRows } from "../messages/virtual-cursor-list"
 

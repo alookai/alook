@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { extractMentionedUserIds } from "@alook/shared"
+import { extractMentionedUserIds } from "@ameyateams/shared"
 import {
   mentionNodesForCaretInsertion,
   textNodeForCaretInsertion,

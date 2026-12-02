@@ -10,7 +10,7 @@ import {
   type ScheduleRecurrence,
   type ScheduleRunStatus,
   type ScheduleSourceMessageStatus,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 import { apiFetchCommunity } from "./account-cache-lifecycle"

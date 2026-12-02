@@ -1,4 +1,4 @@
-import { MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES } from "@alook/shared"
+import { MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES } from "@ameyateams/shared"
 import { isInlineAttachmentContentType } from "./attachment-content-type"
 
 export type UploadTarget = {

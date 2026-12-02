@@ -3,8 +3,8 @@ import { NextRequest } from "next/server"
 
 const mocks = vi.hoisted(() => ({ member: vi.fn(), roots: vi.fn(), categories: vi.fn(), reorder: vi.fn(), fanout: vi.fn(), primary: vi.fn(() => ({})) }))
 vi.mock("@/lib/db", () => ({ getPrimaryDb: mocks.primary }))
-vi.mock("@alook/shared", async () => ({
-  ...await vi.importActual<typeof import("@alook/shared")>("@alook/shared"),
+vi.mock("@ameyateams/shared", async () => ({
+  ...await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared"),
   queries: {
     communityMember: { getMember: mocks.member },
     communityCategory: { listCategoriesByServer: mocks.categories },

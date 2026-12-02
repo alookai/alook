@@ -4,7 +4,7 @@ import type {
   BotTriggerConnectionStatus,
   BotWebhookSummary,
   CommunityBotImStatus,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { communityKeys } from "@/lib/query-keys"
 import type { PresenceMachineEventContext } from "./handler-context"
 

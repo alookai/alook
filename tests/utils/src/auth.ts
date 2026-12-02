@@ -1,4 +1,4 @@
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION, DEV_WEB_URL } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION, DEV_WEB_URL } from "@ameyateams/shared"
 import { fetchWithRetry } from "./fetch"
 
 const APP_URL = process.env.APP_URL ?? DEV_WEB_URL

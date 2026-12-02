@@ -1,6 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
-import { CACHE_REVALIDATE, createLogger, queries } from "@alook/shared"
+import { CACHE_REVALIDATE, createLogger, queries } from "@ameyateams/shared"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { withPrivateMediaCache } from "@/lib/middleware/private-media-cache"
 import { writeError } from "@/lib/middleware/helpers"

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 const mocks = vi.hoisted(() => ({ list: vi.fn(async () => []) }))
 vi.mock("@/lib/db", () => ({ getDb: () => "normal-db", getPrimaryDb: () => "primary-db" }))
-vi.mock("@alook/shared", () => ({ queries: { communityBot: { listBotsForMachine: mocks.list } } }))
+vi.mock("@ameyateams/shared", () => ({ queries: { communityBot: { listBotsForMachine: mocks.list } } }))
 vi.mock("@/lib/middleware/community-daemon-auth", () => ({ machineAuthPolicy: { resolve: async (req: NextRequest) => ({ context: { env: { DB: {} }, machineId: "bound-machine" } }) } }))
 import { GET } from "./route"
 describe("daemon bound bot inventory", () => {

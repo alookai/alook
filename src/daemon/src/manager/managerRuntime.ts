@@ -1,4 +1,4 @@
-import { BOT_AUDIT_TEXT_MAX_BYTES, type AgentModelReport } from "@alook/shared";
+import { BOT_AUDIT_TEXT_MAX_BYTES, type AgentModelReport } from "@ameyateams/shared";
 import { MEMORY_MAINTENANCE_PROMPT } from "./memoryMaintenancePrompt.js";
 import {
   reduceManager,
@@ -28,7 +28,7 @@ import type {
   ProviderQuotaObservation,
   TokenUsageDelta,
   TokenUsageIdentity,
-} from "@alook/agent-driver";
+} from "@ameyateams/agent-driver";
 import type { HostLaunchContext } from "./hostContext.js";
 import { runtimeModelName, type RuntimeConfig } from "../runtimeConfig.js";
 import { scrubRuntimeErrorDiagnosticText } from "../runtime/errorDiagnostics.js";
@@ -540,7 +540,7 @@ export class AgentProcessManager {
       ...opts,
     };
     this.now = opts.now ?? (() => Date.now());
-    this.log = opts.logger ?? createLogger({ header: "@alook/daemon:manager" });
+    this.log = opts.logger ?? createLogger({ header: "@ameyateams/daemon:manager" });
     this.state = createInitialManagerState(
       this.opts.staleThresholdMs,
       this.opts.idleTimeoutMs,

@@ -8,7 +8,7 @@ import {
   type ImConfigSyncCommand,
   type ImQrStartCommand,
   type ImStatusFrame,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { wsDoFetch } from "@/lib/broadcast"
 import { decryptBotWebhookSecret, encryptBotWebhookSecret } from "./bot-webhook.server"
 

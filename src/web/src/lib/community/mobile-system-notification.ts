@@ -1,6 +1,6 @@
 import { createNotificationActivationDrain } from "./notification-activation-drain"
 import { NOTIFICATION_UUID_RE } from "./system-notification-route"
-import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, isMobile, isTauri, tauriInvoke } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, isMobile, isTauri, tauriInvoke } from "@ameyateams/shared"
 import { SESSION_ACCOUNT_HEADER } from "@/lib/session-account"
 import { createStore } from "@tanstack/store"
 import { QueryClient } from "@tanstack/react-query"

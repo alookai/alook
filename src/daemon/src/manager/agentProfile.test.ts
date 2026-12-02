@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { AgentProcessManager } from "./managerRuntime";
 import type { HostLaunchContext as LaunchContext } from "./hostContext.js";
 import { makeRuntimeConfig } from "../runtimeConfig";
-import type { AgentSessionResult } from "@alook/agent-driver";
+import type { AgentSessionResult } from "@ameyateams/agent-driver";
 
 /**
  * The daemon does not invent an agent's identity: when the server downlinks a

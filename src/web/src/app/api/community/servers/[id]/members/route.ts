@@ -8,7 +8,7 @@ import {
   parseNameAndTag,
   DEFAULT_MEMBERS_PAGE_SIZE,
   MAX_MEMBERS_PAGE_SIZE,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { requireChannelAccess, requireServerMember } from "@/lib/community/permissions"
 import { parseBoundedInt, parseMemberCursor, buildMemberPaginatedResponse } from "@/lib/community/messages"

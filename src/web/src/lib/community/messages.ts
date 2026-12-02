@@ -1,4 +1,4 @@
-import { DEFAULT_MESSAGE_PAGE_SIZE, MAX_MESSAGE_PAGE_SIZE, type CommunityMessageAttachment, type CommunityMessageResource } from "@alook/shared"
+import { DEFAULT_MESSAGE_PAGE_SIZE, MAX_MESSAGE_PAGE_SIZE, type CommunityMessageAttachment, type CommunityMessageResource } from "@ameyateams/shared"
 import { attachmentThumbnailUrl, attachmentUrl } from "./storage"
 
 export function parseCommunityMessageWindow(params: URLSearchParams) {

@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers"
 import { expect, it } from "vitest"
-import { createDb, queries } from "@alook/shared"
+import { createDb, queries } from "@ameyateams/shared"
 
 it("bounds account snapshots and deletion as unrelated live accounts and read states grow", async () => {
   const raw = (env as unknown as { DB: D1Database }).DB

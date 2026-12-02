@@ -9,9 +9,9 @@ import {
   ALLOWED_ICON_MIME_TYPES,
   queries,
   createLogger,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { requireMessageBearingSurface, requireChildSurface } from "./channel-write-guard"
-import { isThread } from "@alook/shared"
+import { isThread } from "@ameyateams/shared"
 import { requireMessageSurfaceCommunicationAccess } from "./permissions"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { getPrimaryDb } from "@/lib/db"

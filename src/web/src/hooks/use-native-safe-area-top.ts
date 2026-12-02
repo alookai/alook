@@ -1,6 +1,6 @@
 "use client"
 
-import { isMobile } from "@alook/shared"
+import { isMobile } from "@ameyateams/shared"
 import { useNativeGeometry } from "./use-native-geometry"
 
 export function useNativeSafeAreaTop() {

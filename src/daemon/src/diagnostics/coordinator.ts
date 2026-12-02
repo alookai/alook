@@ -15,7 +15,7 @@ import {
   writeSync,
 } from "node:fs";
 import { join } from "node:path";
-import type { DiagnosticCollectCommand, DiagnosticReportFailureCode } from "@alook/shared";
+import type { DiagnosticCollectCommand, DiagnosticReportFailureCode } from "@ameyateams/shared";
 import type {
   DiagnosticBundleBuilder,
   DiagnosticCoordinatorResult,

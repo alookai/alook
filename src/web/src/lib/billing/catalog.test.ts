@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type Stripe from "stripe"
-import type { Database } from "@alook/shared"
+import type { Database } from "@ameyateams/shared"
 
 const mocked = vi.hoisted(() => ({ listPrices: vi.fn(), getDefaultPlanOffer: vi.fn() }))
-vi.mock("@alook/shared", async (original) => ({
-  ...await original<typeof import("@alook/shared")>(),
+vi.mock("@ameyateams/shared", async (original) => ({
+  ...await original<typeof import("@ameyateams/shared")>(),
   queries: { billing: mocked },
 }))
 import { getCatalog, getOffers, getPublicPricing, requireOffer } from "./catalog"

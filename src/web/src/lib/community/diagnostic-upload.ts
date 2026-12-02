@@ -5,7 +5,7 @@ import {
   withD1Retry,
   type Database,
   type DiagnosticReportFailureCode,
-} from "@alook/shared";
+} from "@ameyateams/shared";
 
 type ReportRow = {
   id: string;

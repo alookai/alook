@@ -6,7 +6,7 @@ import type {
 } from "react"
 import { EditorContent, type Editor } from "@tiptap/react"
 import { Smile, FileIcon, ImageIcon, PlusCircle, X } from "@/components/icons/lucide";
-import { isMobile } from "@alook/shared"
+import { isMobile } from "@ameyateams/shared"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"

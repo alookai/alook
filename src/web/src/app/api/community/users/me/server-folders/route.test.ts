@@ -3,8 +3,8 @@ import { NextRequest } from "next/server"
 
 const { listFolders } = vi.hoisted(() => ({ listFolders: vi.fn() }))
 vi.mock("@/lib/db", () => ({ getDb: () => ({ id: "db" }), getPrimaryDb: () => ({ id: "db" }) }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return { ...actual, queries: { communityServerFolder: { listFolders } } }
 })
 vi.mock("@/lib/middleware/auth", () => ({

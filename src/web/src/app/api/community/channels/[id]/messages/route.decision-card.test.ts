@@ -6,7 +6,7 @@ import {
   extractDecisionCardFromEmbeds,
   queries,
   type Database,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { communityWriteDb } from "../../../../../../../../shared/test/helpers/community-write-db"
 import { enrichMessages } from "@/lib/community/enrich-messages"
 

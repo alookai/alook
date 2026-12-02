@@ -6,7 +6,7 @@ import { publishMachinePresence } from "./machine-presence"
 import { getPresenceAudience, broadcastPresence, sendPresenceSnapshot } from "./presence-typing"
 import { ChannelAccessCache } from "./channel-access-cache"
 import { createScopeRoomState } from "./scope-room"
-import { BUSINESS_SCHEMA_VERSION, createLogger, TYPING_INDICATOR_THROTTLE_MS } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, createLogger, TYPING_INDICATOR_THROTTLE_MS } from "@ameyateams/shared"
 
 function createPresenceDomain() {
   const { ctx, env } = createDO()

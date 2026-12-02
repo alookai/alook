@@ -10,7 +10,7 @@ Config.overrideWebpackConfig((config) => ({
     alias: {
       ...config.resolve?.alias,
       "@": path.join(web, "src"),
-      "@alook/shared": path.resolve("../../shared/src/index.ts"),
+      "@ameyateams/shared": path.resolve("../../shared/src/index.ts"),
       react: path.resolve("node_modules/react"),
       "react-dom": path.resolve("node_modules/react-dom"),
       "next/image": path.resolve("src/next-image.tsx"),

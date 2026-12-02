@@ -137,7 +137,7 @@ describe("normal UI service startup", () => {
     }
     const seen: unknown[] = []
     transport.spawnSync.mockImplementation((command, args) => {
-      if (command !== "node" || !args.includes("@alook/web#build")) return { status: 0, stdout: "", stderr: "" }
+      if (command !== "node" || !args.includes("@ameyateams/web#build")) return { status: 0, stdout: "", stderr: "" }
       seen.push({
         original: readFileSync(resolve(backupDir, "prior-state"), "utf8"),
         mode: lstatSync(resolve(backupDir, "prior-state")).mode & 0o777,

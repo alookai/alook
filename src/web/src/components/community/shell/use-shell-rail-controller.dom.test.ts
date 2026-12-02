@@ -1,6 +1,6 @@
 import { canonicalChannelRow } from "@/lib/community-db/schema"
 import { createStore } from "@tanstack/store"
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 import { QueryClient } from "@tanstack/react-query"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityKeys } from "@/lib/query-keys"

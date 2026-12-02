@@ -1,5 +1,5 @@
 import { CancelledError } from "@tanstack/react-query"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, CommunityInvitesReadSchema } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, CommunityInvitesReadSchema } from "@ameyateams/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { invitesReadFixture } from "@/test/community-resource-fixtures"
 import { retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
@@ -15,8 +15,8 @@ const mocks = vi.hoisted(() => ({ list: vi.fn(), users: vi.fn(), profiles: vi.fn
 vi.mock("@/lib/db", () => ({ getDb: () => mocks.db }))
 vi.mock("@/lib/middleware/auth", () => ({ humanAuthPolicy: { resolve: async (request: NextRequest) => ({ context: { userId: "viewer", env: { DB: mocks.db } } }) } }))
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => mocks.api(...args) }))
-vi.mock("@alook/shared", async original => {
-  const actual = await original<typeof import("@alook/shared")>()
+vi.mock("@ameyateams/shared", async original => {
+  const actual = await original<typeof import("@ameyateams/shared")>()
   return { ...actual, queries: { ...actual.queries,
     communityInvite: { ...actual.queries.communityInvite, listServerInvites: (...args: unknown[]) => mocks.list(...args) },
     communityMember: { ...actual.queries.communityMember, getMember: (...args: unknown[]) => mocks.member(...args) },

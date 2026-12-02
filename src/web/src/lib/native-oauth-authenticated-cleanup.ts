@@ -2,7 +2,7 @@ import {
   isTauri,
   nativeOauthProofSchema,
   tauriInvoke,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { nativeOauthSnapshotSchema } from "@/lib/native-oauth-schema"
 
 const browserDeps = {

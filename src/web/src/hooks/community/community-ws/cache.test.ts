@@ -1,7 +1,7 @@
 import { messageProfilesFixture } from "@/test/community-resource-fixtures"
 import { messageResourceFixture } from "@/test/community-resource-fixtures"
 import { describe, expect, it } from "vitest"
-import type { CommunityReactionAdd, CommunityReactionRemove } from "@alook/shared"
+import type { CommunityReactionAdd, CommunityReactionRemove } from "@ameyateams/shared"
 import { applyMessageReaction, type Msg } from "@/lib/community/models/message"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { captureCommunityLiveSnapshotToken, publishCommunityMessages, ingestMessages, projectCommunityWsEventToDb } from "@/lib/community-db/sync"

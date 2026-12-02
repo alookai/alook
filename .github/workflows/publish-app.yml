@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   publish:
-    name: Publish @alook/app to npm
+    name: Publish @ameyateams/app to npm
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -29,9 +29,9 @@ jobs:
       - name: Check if version already published
         id: check
         run: |
-          if npm view "@alook/app@${{ steps.version.outputs.version }}" version >/dev/null 2>&1; then
+          if npm view "@ameyateams/app@${{ steps.version.outputs.version }}" version >/dev/null 2>&1; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::@alook/app@${{ steps.version.outputs.version }} already on npm — skipping"
+            echo "::notice::@ameyateams/app@${{ steps.version.outputs.version }} already on npm — skipping"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
@@ -66,7 +66,7 @@ jobs:
 
       - name: Build app CLI
         if: steps.check.outputs.skip == 'false'
-        run: node scripts/ci/run-turbo.mjs run @alook/app#build
+        run: node scripts/ci/run-turbo.mjs run @ameyateams/app#build
 
       - name: Publish to npm (OIDC)
         if: steps.check.outputs.skip == 'false'

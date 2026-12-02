@@ -425,7 +425,7 @@ function affectedUiSpecs(paths, manifest) {
   const selected = new Set(manifest.ui.contracts.smoke)
   const relevant = paths.filter((path) => {
     const owner = findPackage(path, manifest)?.name
-    return ["@alook/web", "@alook/ws-do", "@alook/shared", "@alook/test-utils"].includes(owner)
+    return ["@ameyateams/web", "@ameyateams/ws-do", "@ameyateams/shared", "@ameyateams/test-utils"].includes(owner)
       && !isMarkdown(path)
       && (!/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path) || pathWithin(path, manifest.ui.root))
   })
@@ -451,7 +451,7 @@ function planClass({ full, benchmarkOnly, docsOnly, blogPathsOnly, authPathsOnly
   if (docsOnly) return "docs"
   if (blogPathsOnly) return "blog"
   if (authPathsOnly) return "auth"
-  if (direct.length === 1 && direct[0] === "@alook/shared") return "shared"
+  if (direct.length === 1 && direct[0] === "@ameyateams/shared") return "shared"
   if (direct.length === 1) return "package"
   return "mixed"
 }
@@ -544,8 +544,8 @@ export function buildExecutionPlan(inputChanges, options = {}) {
     suites.linux = []
   }
 
-  const authBuild = full || suites.build_tasks.includes("@alook/web#build:auth")
-  const blogBuild = full || suites.build_tasks.includes("@alook/web#build:blog")
+  const authBuild = full || suites.build_tasks.includes("@ameyateams/web#build:auth")
+  const blogBuild = full || suites.build_tasks.includes("@ameyateams/web#build:blog")
   if (!full && blogBuild && uiSpecs.length > 0 && !uiSpecs.includes(manifest.ui.all)
     && paths.some((path) => !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path))) {
     uiSpecs = sorted([...uiSpecs, ...manifest.ui.contracts.blog])
@@ -587,7 +587,7 @@ export function buildExecutionPlan(inputChanges, options = {}) {
   jobs.merge_reports = jobs.ui_e2e
   const browserZones = browserZonesForSpecs(uiSpecs, manifest)
   const workerZones = ["web", "blog"].filter(zone => browserZones.includes(zone)
-    || (zone === "web" ? suites.build_tasks.includes("@alook/web#build") : blogBuild))
+    || (zone === "web" ? suites.build_tasks.includes("@ameyateams/web#build") : blogBuild))
   jobs.worker_build = workerZones.length > 0
   jobs.resizable_panels_compat = options.resizablePanelsChanged === true && !mainSmoke
 

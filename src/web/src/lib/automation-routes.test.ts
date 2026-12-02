@@ -5,7 +5,7 @@ vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: async () => ({ 
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({ primary: true }) }))
 vi.mock("@/lib/broadcast", () => ({ wsDoFetch: mocks.limiter }))
 vi.mock("@/lib/middleware/auth", () => ({ humanAuthPolicy: { resolve: () => { throw new Error("normal authentication must not be used") } } }))
-vi.mock("@alook/shared", async (original) => ({ ...await original<typeof import("@alook/shared")>(), queries: { automation: { authenticateAccessCode: mocks.authenticate } } }))
+vi.mock("@ameyateams/shared", async (original) => ({ ...await original<typeof import("@ameyateams/shared")>(), queries: { automation: { authenticateAccessCode: mocks.authenticate } } }))
 vi.mock("@/lib/community/create-bot.server", () => ({ createBotForUser: mocks.action }))
 vi.mock("@/lib/community/create-server.server", () => ({ createServerForUser: mocks.action }))
 vi.mock("@/lib/community/automation-read.server", () => ({ readAutomationMachines: mocks.action, readAutomationFriends: mocks.action, readAutomationServers: mocks.action, readAutomationMembers: mocks.action }))

@@ -6,7 +6,7 @@ import {
   MAX_INBOX_PAGE_SIZE,
   queries,
   readOrStale,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { hydrateAttentionResources } from "@/lib/community/attention-resources.server"
 import { parseBoundedInt } from "@/lib/community/messages"

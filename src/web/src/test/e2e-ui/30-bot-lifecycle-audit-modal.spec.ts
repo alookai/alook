@@ -5,7 +5,7 @@ import { tid } from "./_fixtures/testids"
 import { REPO_ROOT, WEB_URL } from "./_setup/paths"
 import { connectMachine } from "./_fixtures/community-machine"
 import { type ActivityAnchorPage, activityAnchorSnapshot, attachPageScreenshot, enrollBot, expectActivityHeader, expectActivityPosition, gateOlderActivityPages, observeActivityFrames, openBotProfile, prepareCase, publishActivityReset, seedActivityHistory, sendBotMessage, setBotMark, settleActivityPosition, settleSheet, visibleActivityAnchor } from "./_fixtures/bot-profile-audit"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_ACTOR_HEADER, COMMUNITY_CONTRACT_HEADER, type CommunityWsEvent, WS_EVENTS, admitCommunityBrowserEventBatch, decodeCommunityBrowserEvent, isCommunityBrowserEventBatchCandidate } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_ACTOR_HEADER, COMMUNITY_CONTRACT_HEADER, type CommunityWsEvent, WS_EVENTS, admitCommunityBrowserEventBatch, decodeCommunityBrowserEvent, isCommunityBrowserEventBatchCandidate } from "@ameyateams/shared"
 import { spawnSync } from "node:child_process"
 import type { Page } from "@playwright/test"
 

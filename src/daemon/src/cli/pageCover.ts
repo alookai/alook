@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
-import { PAGE_COVER_MAX_BYTES, pageCoverContentType } from "@alook/shared";
+import { PAGE_COVER_MAX_BYTES, pageCoverContentType } from "@ameyateams/shared";
 
 export async function preparePageCover(file: string) {
   const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));

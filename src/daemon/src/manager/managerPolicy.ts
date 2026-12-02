@@ -1,4 +1,4 @@
-import type { AgentMessage, SessionActivityObservation } from "@alook/agent-driver";
+import type { AgentMessage, SessionActivityObservation } from "@ameyateams/agent-driver";
 
 export type AgentStatus = "idle" | "starting" | "running" | "stopping";
 

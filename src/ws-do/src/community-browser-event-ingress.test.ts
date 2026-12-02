@@ -11,7 +11,7 @@ import {
   type CommunityBotAuditEvent,
   type CommunityMessageCreate,
   type CommunityWsEvent,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import {
   communityWsEventFixtures,
   requiredFixturePaths,

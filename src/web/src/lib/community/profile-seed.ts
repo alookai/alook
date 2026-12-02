@@ -3,7 +3,7 @@ import type {
   CommunityProfilePatch,
 } from "@/lib/community/models/people"
 import type { MessageInput } from "@/lib/community/models/message"
-import { canonicalCommunityUserImage, type CommunityResourceProfile, type FriendApprovalPayload } from "@alook/shared"
+import { canonicalCommunityUserImage, type CommunityResourceProfile, type FriendApprovalPayload } from "@ameyateams/shared"
 import {
   type CommunityDbRegistry,
 } from "@/lib/community-db/collections"

@@ -1,5 +1,5 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { queries, BotCreationDecisionSchema, WS_EVENTS } from "@alook/shared"
+import { queries, BotCreationDecisionSchema, WS_EVENTS } from "@ameyateams/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError, parseBody } from "@/lib/middleware/helpers"

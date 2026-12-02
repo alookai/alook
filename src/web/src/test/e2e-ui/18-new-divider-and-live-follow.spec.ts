@@ -1,5 +1,5 @@
 import { CONVERSATION_TAIL_SPACE_PX } from "@/lib/community/conversation-layout"
-import { CommunityConversationEntryReadSchema, CommunityMessagesReadSchema, type CommunityConversationEntryRead } from "@alook/shared"
+import { CommunityConversationEntryReadSchema, CommunityMessagesReadSchema, type CommunityConversationEntryRead } from "@ameyateams/shared"
 import type { Request, Response, Route } from "@playwright/test"
 import { communityFixtureFetch, confirmCommunityFixtureApiResponse } from "./_fixtures/business-contract"
 import { test, expect } from "./_fixtures/case-fixture"

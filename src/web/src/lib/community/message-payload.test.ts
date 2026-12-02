@@ -1,8 +1,8 @@
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 import { beforeEach, describe, it, expect, vi } from "vitest"
 const creationMocks = vi.hoisted(() => ({ hydrate: vi.fn(), approvals: vi.fn(), attachments: vi.fn(), reactions: vi.fn() }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return { ...actual, queries: { ...actual.queries, communityFriendship: { ...actual.queries.communityFriendship, hydrateApprovalsForDmMessages: creationMocks.approvals }, communityBotCreation: { hydrateCreationRequestsForDmMessages: creationMocks.hydrate }, communityAttachment: { listByMessageIds: creationMocks.attachments }, communityReaction: { listReactionsByMessageIds: creationMocks.reactions } } }
 })
 import { flattenMessageItems } from "./message-list-items"
@@ -259,7 +259,7 @@ describe("single-message creation payload hydration", () => {
 
   it("validates profiles and graph completeness without re-parsing each message resource", async () => {
     const { readCommunityMessageProfiles } = await import("./message-payload")
-    const { CommunityMessageResourceSchema } = await import("@alook/shared")
+    const { CommunityMessageResourceSchema } = await import("@ameyateams/shared")
     const mapped = mapMessageForApi(baseRow, emptyApiCtx, BUSINESS_SCHEMA_VERSION, "channel")
     const parseSpy = vi.spyOn(CommunityMessageResourceSchema, "parse")
     try {

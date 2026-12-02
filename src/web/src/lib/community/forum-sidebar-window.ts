@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 import { readServerDirectoryWindow, type ServerDirectoryWindow } from "./server-directory-window"
 import { z } from "zod"
 import { projectForumSidebar, supportsSidebarThreads, type ForumSidebarThread } from "./forum-sidebar"

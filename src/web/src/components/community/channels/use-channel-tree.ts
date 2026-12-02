@@ -2,7 +2,7 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useCallback, useMemo } from "react"
-import { UNCATEGORIZED_CATEGORY_ID, type ChannelCategoryMove } from "@alook/shared"
+import { UNCATEGORIZED_CATEGORY_ID, type ChannelCategoryMove } from "@ameyateams/shared"
 import type { Category, Channel } from "@/lib/community/models/navigation"
 
 export type ChannelOrder = Record<string, Channel[]>
@@ -12,7 +12,7 @@ export type ChannelTreeDrop = {
   over: ChannelTreeEntity
   placement: "before" | "after" | "append"
 }
-export type { ChannelCategoryMove } from "@alook/shared"
+export type { ChannelCategoryMove } from "@ameyateams/shared"
 export type ChannelTreeCommit = { categoryIds: string[] } | { channelIds: string[]; move?: ChannelCategoryMove }
 
 export function catOf(id: string, order: ChannelOrder): string | undefined {

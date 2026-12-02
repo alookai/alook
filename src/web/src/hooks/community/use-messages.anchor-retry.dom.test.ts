@@ -7,7 +7,7 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { conversationEntryFixture, dmConversationEntryFixture } from "@/test/conversation-entry-fixtures"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { ApiError } from "@/lib/errors"
-import { COMMUNITY_CONVERSATION_ANCHOR_MISSING } from "@alook/shared"
+import { COMMUNITY_CONVERSATION_ANCHOR_MISSING } from "@ameyateams/shared"
 import { ConversationReadTimeoutError } from "@/lib/community/conversation-read"
 import { useMessages, useDmMessages } from "./use-messages"
 

@@ -5,7 +5,7 @@ import { RefreshCw } from "@/components/icons/lucide";
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
-import { isPresenceOnline } from "@alook/shared"
+import { isPresenceOnline } from "@ameyateams/shared"
 import { useBots } from "@/hooks/community/use-bots"
 import { useMachines } from "@/hooks/community/use-machines"
 import { useBotPii } from "@/hooks/community/use-bot-pii"

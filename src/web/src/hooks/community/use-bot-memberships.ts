@@ -1,7 +1,7 @@
 "use client"
 
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { COMMUNITY_BOT_ACTOR_HEADER, parseRef, type CommunityCliChannelGroup } from "@alook/shared"
+import { COMMUNITY_BOT_ACTOR_HEADER, parseRef, type CommunityCliChannelGroup } from "@ameyateams/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"

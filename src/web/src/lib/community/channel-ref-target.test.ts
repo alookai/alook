@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const q = vi.hoisted(() => ({ server: vi.fn(), getServer: vi.fn(), listUserServers: vi.fn(), channel: vi.fn(), resolveTopLevelBatch: vi.fn(), access: vi.fn(), root: vi.fn(), rootsBatch: vi.fn(), thread: vi.fn(), threadsBatch: vi.fn(), createThread: vi.fn(), createDm: vi.fn() }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared")
   return { ...actual, queries: { ...actual.queries,
     communityServer: { ...actual.queries.communityServer, resolveServerByNameForMember: q.server, getServer: q.getServer, listUserServers: q.listUserServers },
     communityChannel: { ...actual.queries.communityChannel, resolveChannelByNameForMember: q.channel, resolveTopLevelChannelsForRefBatch: q.resolveTopLevelBatch, resolveChannelAccessContext: q.access, getThreadChannelByParentMessage: q.thread, listChildChannelsByParentMessageIds: q.threadsBatch },

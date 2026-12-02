@@ -1,5 +1,5 @@
 import { hasVirtualProps } from "@tanstack/react-db"
-import { CommunityMessageResourceSchema, CommunityResourceProfileSchema, communityMessageProfileIds, type CommunityMessageResource, type CommunityResourceProfile } from "@alook/shared"
+import { CommunityMessageResourceSchema, CommunityResourceProfileSchema, communityMessageProfileIds, type CommunityMessageResource, type CommunityResourceProfile } from "@ameyateams/shared"
 import type { z } from "zod"
 import { communityKeys } from "@/lib/query-keys"
 import type { CommunityDbRegistry } from "./collections"

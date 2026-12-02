@@ -1,4 +1,4 @@
-import type { CommunityContract, Logger } from "@alook/shared"
+import type { CommunityContract, Logger } from "@ameyateams/shared"
 import type { ChannelAccessCache } from "./channel-access-cache"
 import type { ScopeRoomState } from "./scope-room"
 

@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-plugin/types" />
 import { env } from "cloudflare:workers"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { queries, createDb } from "@alook/shared"
+import { queries, createDb } from "@ameyateams/shared"
 import { handleAttachmentUpload } from "../src/lib/community/upload"
 import { collectAttachmentObjects } from "../scripts/attachment-maintenance"
 import { structuredJpegFixture } from "../src/test/fixtures/media"

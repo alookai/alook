@@ -1,6 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextResponse } from "next/server";
-import { DiagnosticReportIdSchema } from "@alook/shared";
+import { DiagnosticReportIdSchema } from "@ameyateams/shared";
 import { getDb } from "@/lib/db";
 import { machineAuthPolicy } from "@/lib/middleware/community-daemon-auth";
 import {
@@ -9,7 +9,7 @@ import {
   type DiagnosticUploadResult,
 } from "@/lib/community/diagnostic-upload";
 
-import { DIAGNOSTIC_GZIP_MAX_BYTES } from "@alook/shared";
+import { DIAGNOSTIC_GZIP_MAX_BYTES } from "@ameyateams/shared";
 
 function responseStatus(result: DiagnosticUploadResult): number {
   if (result.kind === "retryable") return 503;

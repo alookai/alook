@@ -1,6 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
-import { queries, NOTIFICATION_LEVEL_VALUES, WS_EVENTS } from "@alook/shared"
+import { queries, NOTIFICATION_LEVEL_VALUES, WS_EVENTS } from "@ameyateams/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"

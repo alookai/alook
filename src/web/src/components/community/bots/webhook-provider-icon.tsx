@@ -1,6 +1,6 @@
 "use client"
 
-import type { BotWebhookProvider } from "@alook/shared"
+import type { BotWebhookProvider } from "@ameyateams/shared"
 import { Link2 } from "@/components/icons/lucide"
 import { OpenAILogo } from "@/components/provider-logo"
 import { cn } from "@/lib/utils"

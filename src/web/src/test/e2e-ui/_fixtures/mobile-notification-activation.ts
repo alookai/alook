@@ -1,7 +1,7 @@
 import type { z } from "zod"
 import { communityFixtureFetch } from "./business-contract"
 import { type Page } from "@playwright/test"
-import { CommunityMessageReadSchema } from "@alook/shared"
+import { CommunityMessageReadSchema } from "@ameyateams/shared"
 import { expect } from "./case-fixture"
 import { WEB_URL } from "../_setup/paths"
 import type { CaseActors } from "./case-fixture"

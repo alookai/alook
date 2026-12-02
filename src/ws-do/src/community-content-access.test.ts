@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { WS_EVENTS } from "@alook/shared"
+import { WS_EVENTS } from "@ameyateams/shared"
 import { communityWsEventFixtures } from "../../shared/test/community-ws-events.fixtures"
 import { canDeliverCommunityContent, communityContentAccessKinds } from "./community-content-access"
 
 const { readable, messageScope } = vi.hoisted(() => ({ readable: vi.fn(), messageScope: vi.fn() }))
-vi.mock("@alook/shared", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@alook/shared")>(),
+vi.mock("@ameyateams/shared", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@ameyateams/shared")>(),
   queries: { communityChannel: { listReadableChannelsForUser: readable, getReadableMessageChannelId: messageScope } },
 }))
 beforeEach(() => {

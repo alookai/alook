@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers"
 import { expect, it } from "vitest"
-import { createDb, queries } from "@alook/shared"
+import { createDb, queries } from "@ameyateams/shared"
 
 it.each([true, false])("keeps exact-tag search bounded while preserving case sensitivity (matching case: %s)", async matchingCase => {
   const raw = (env as unknown as { DB: D1Database }).DB

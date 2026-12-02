@@ -7,7 +7,7 @@ vi.mock("@/lib/middleware/community-actor", () => ({
   communityActorPolicy: () => ({ resolve: async () => ({ context: { actor: mocks.actor, env: mocks.env } }) }),
   requireBot: (actor: { kind: string }) => actor.kind === "bot" ? { ok: true, bot: mocks.actor } : { ok: false, response: NextResponse.json({ error: "forbidden" }, { status: 403 }) },
 }))
-vi.mock("@alook/shared", async () => { const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared"); return { ...actual, queries: { ...actual.queries, communityPage: { getPublishedPage: (...args: unknown[]) => mocks.published(...args) } } } })
+vi.mock("@ameyateams/shared", async () => { const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared"); return { ...actual, queries: { ...actual.queries, communityPage: { getPublishedPage: (...args: unknown[]) => mocks.published(...args) } } } })
 import { POST } from "./route"
 const context = { params: Promise.resolve({ id: "page" }) }
 const request = (body: unknown) => new NextRequest("https://alook.invalid/api/community/pages/page/operations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })

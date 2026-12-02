@@ -1,4 +1,4 @@
-import type { PiiResult } from "@alook/shared"
+import type { PiiResult } from "@ameyateams/shared"
 import { communityKeys } from "@/lib/query-keys"
 import type { BotPiiState } from "../use-bot-pii"
 import type { PresenceMachineEventContext } from "./handler-context"

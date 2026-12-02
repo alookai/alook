@@ -1,5 +1,5 @@
 import { messageSeedFixture, resourceBundleFixture } from "./community-resource-fixtures"
-import { AttentionScopeSchema, AttentionItemSchema } from "@alook/shared"
+import { AttentionScopeSchema, AttentionItemSchema } from "@ameyateams/shared"
 import { beforeEach } from "vitest"
 import { act } from "react"
 import { retireCommunityQueryOwners } from "./community-owner-cleanup"

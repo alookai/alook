@@ -207,7 +207,7 @@ describe("daemon runner logger", () => {
     const lines = fs.readFileSync(logPath, "utf8").trimEnd().split("\n");
     expect(lines).toHaveLength(1);
     expect(JSON.parse(lines[0]!)).toMatchObject({
-      header: "@alook/daemon",
+      header: "@ameyateams/daemon",
       level: "info",
       message: "hostile\nmessage",
       fields: { header: "spoof", agentId: "a1" },

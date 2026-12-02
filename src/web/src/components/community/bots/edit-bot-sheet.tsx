@@ -35,7 +35,7 @@ import { BotRuntimeFields } from "./bot-runtime-fields"
 import { validateBotModel } from "./bot-form-validation"
 import { randomBotName } from "@/lib/community/bot-random-name"
 import { normalizeRuntimes } from "@/lib/community/machines"
-import { requiresExplicitModel, type ReasoningEffort } from "@alook/shared"
+import { requiresExplicitModel, type ReasoningEffort } from "@ameyateams/shared"
 
 function draftFromBot(bot: BotSummary): AvatarDraft {
   if (isPhotoAvatarUrl(bot.image)) return { kind: "photo", file: null, previewUrl: bot.image! }

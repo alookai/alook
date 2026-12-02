@@ -6,7 +6,7 @@ const mockGetBotOwnedBy = vi.fn()
 const mockGetBotBinding = vi.fn()
 const mockLogWarn = vi.fn()
 
-vi.mock("@alook/shared", () => ({
+vi.mock("@ameyateams/shared", () => ({
   createLogger: () => ({ warn: (...args: unknown[]) => mockLogWarn(...args) }),
   withD1Retry: async (fn: () => Promise<unknown>) => fn(),
   queries: {

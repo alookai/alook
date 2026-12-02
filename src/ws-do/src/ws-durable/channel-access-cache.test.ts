@@ -6,7 +6,7 @@ import {
   encodeCommunityBrowserEvent,
   prepareCommunityDeliveryEvents,
   WS_EVENTS,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { createMockCtx, createMockWebSocket } from "../__mocks__/cf"
 import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
 import { createCountingSqliteD1, seedServerWithMembers } from "../test/sqlite-d1"

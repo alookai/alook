@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 const mocks = vi.hoisted(() => ({ pending: vi.fn(), page: vi.fn(), touch: vi.fn(), remove: vi.fn(), reconcile: vi.fn(), warn: vi.fn(), get: vi.fn(), put: vi.fn() }))
-vi.mock("@alook/shared", () => ({ createLogger: () => ({ warn: mocks.warn }), queries: {
+vi.mock("@ameyateams/shared", () => ({ createLogger: () => ({ warn: mocks.warn }), queries: {
   accountDeletion: { listPendingAccountDeletions: mocks.pending },
   billing: { listBillingRecoveryPage: mocks.page, recordBillingRecoveryAttempt: mocks.touch },
 } }))

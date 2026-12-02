@@ -21,8 +21,8 @@ vi.mock("@/lib/middleware/auth", () => ({
     } });
   } },
 }));
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared");
+vi.mock("@ameyateams/shared", async () => {
+  const actual = await vi.importActual<typeof import("@ameyateams/shared")>("@ameyateams/shared");
   return {
     ...actual,
     queries: {
@@ -38,7 +38,7 @@ vi.mock("@alook/shared", async () => {
 });
 
 import { POST } from "./route";
-import { queries } from "@alook/shared";
+import { queries } from "@ameyateams/shared";
 
 const NOW = 1_700_086_400_000;
 const NONCE = "00000000-0000-4000-8000-000000000001";

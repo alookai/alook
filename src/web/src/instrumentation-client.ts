@@ -1,6 +1,6 @@
 import { installSessionTransport } from "@/lib/session-transport"
 import { installReactScan } from "@/lib/perf/react-scan-install"
-import { isTauri } from "@alook/shared"
+import { isTauri } from "@ameyateams/shared"
 import { bootstrapGoogleAnalytics, updateGooglePageFields } from "@/lib/analytics-consent"
 
 installSessionTransport()

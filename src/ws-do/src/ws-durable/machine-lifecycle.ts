@@ -8,7 +8,7 @@ import {
   WS_EVENTS,
   createDb,
   queries,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import {
   DIAGNOSTIC_ALARM_HINT_KEY,
   HANDLE_KEY,

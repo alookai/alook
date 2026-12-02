@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query"
 import type { CommunityRuntime } from "@/stores/community/runtime"
 import type { CommunityWsProjectionTransaction } from "@/hooks/community/community-ws/projection-transaction"
-import type { CommunityWsEvent, CommunityContract } from "@alook/shared"
+import type { CommunityWsEvent, CommunityContract } from "@ameyateams/shared"
 
 export type Subscription = {
 

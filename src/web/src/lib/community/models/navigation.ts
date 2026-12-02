@@ -1,4 +1,4 @@
-import type { ChannelType, CommunityRole, ServerRailEntry } from "@alook/shared"
+import type { ChannelType, CommunityRole, ServerRailEntry } from "@ameyateams/shared"
 
 export type EntityKind = "text" | "forum" | "thread"
 

@@ -1,4 +1,4 @@
-import { compareAsciiSqliteBinary } from "@alook/shared"
+import { compareAsciiSqliteBinary } from "@ameyateams/shared"
 
 export type DmOrderKey = {
   id: string

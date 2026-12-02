@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@ameyateams/shared"
 import { serverDirectoryFixture, serverRailResponseFixture, channelResourceFixture, serverResourceFixture, fullResourceBundleFixture } from "@/test/community-resource-fixtures"
 import { IsRestoringProvider } from "@tanstack/react-query"
 import { beforeEach, expect, it, vi } from "vitest"

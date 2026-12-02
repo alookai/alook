@@ -1,4 +1,4 @@
-import { decodeCommunityBrowserEvent, type CommunityWsEvent } from "@alook/shared"
+import { decodeCommunityBrowserEvent, type CommunityWsEvent } from "@ameyateams/shared"
 import { CURRENT_COMMUNITY_FIXTURE_HEADERS, communityFixtureFetch } from "./_fixtures/business-contract"
 import type { Page, WebSocket } from "@playwright/test"
 import { test, expect } from "./_fixtures/case-fixture"

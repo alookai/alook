@@ -1,6 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { encrypt } from "@alook/shared/crypto";
-import { queries } from "@alook/shared";
+import { encrypt } from "@ameyateams/shared/crypto";
+import { queries } from "@ameyateams/shared";
 import { getPrimaryDb } from "@/lib/db";
 import {
   hashProviderToken,

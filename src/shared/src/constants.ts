@@ -46,7 +46,7 @@ export const DEV_PASSWORD = "dev-password-000";
 /**
  * Shape shared by every "which port does each service run on" profile in the
  * monorepo — the monorepo-local dev profile below (`DEV_PORTS`) and the
- * self-hosted `@alook/app` profile (`DEFAULT_PORTS` in
+ * self-hosted `@ameyateams/app` profile (`DEFAULT_PORTS` in
  * src/app/src/lib/constants.ts, which uses the 1521x range so it doesn't
  * collide with a developer's own `pnpm dev` checkout). Same format, two
  * separate value sets on purpose.

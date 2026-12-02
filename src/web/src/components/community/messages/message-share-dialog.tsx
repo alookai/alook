@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as R
 import { toBlob } from "html-to-image"
 import { toast } from "sonner"
 import { Check, Copy, Download, Highlighter, Loader2 } from "@/components/icons/lucide";
-import { isDesktop, isMobile, isTauri, tauriInvoke } from "@alook/shared"
+import { isDesktop, isMobile, isTauri, tauriInvoke } from "@ameyateams/shared"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"

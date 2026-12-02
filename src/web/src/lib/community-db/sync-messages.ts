@@ -1,4 +1,4 @@
-import { appendDecisionCardResponder, mergeDecisionCardEmbeds, CommunityChannelResourceSchema, CommunityMessageRefsSchema, CommunityServerResourceSchema, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, communityMessageProfileIds, CommunityResourceProfileSchema, type CommunityChannelResource, type CommunityMessageRefs, type CommunityResourceProfile, type CommunityMessageResource, type CommunityServerResource } from "@alook/shared"
+import { appendDecisionCardResponder, mergeDecisionCardEmbeds, CommunityChannelResourceSchema, CommunityMessageRefsSchema, CommunityServerResourceSchema, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, communityMessageProfileIds, CommunityResourceProfileSchema, type CommunityChannelResource, type CommunityMessageRefs, type CommunityResourceProfile, type CommunityMessageResource, type CommunityServerResource } from "@ameyateams/shared"
 import type { Transaction } from "@tanstack/react-db"
 import { notifyManager, type QueryClient } from "@tanstack/react-query"
 import { applyMessageReaction, type Msg, type MessageInput } from "@/lib/community/models/message"

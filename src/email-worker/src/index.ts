@@ -1,4 +1,4 @@
-import { toAlookAddress } from "@alook/shared"
+import { toAlookAddress } from "@ameyateams/shared"
 import type { EmailEnv } from "./types"
 
 export { ImapPollerDO } from "./imap-poller-do"

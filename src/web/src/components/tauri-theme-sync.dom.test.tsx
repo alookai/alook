@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   theme: "light" as string | undefined,
 }))
 
-vi.mock("@alook/shared", () => ({
+vi.mock("@ameyateams/shared", () => ({
   isDesktop: () => mocks.desktop,
   isTauri: () => mocks.tauri,
   tauriInvoke: mocks.invoke,

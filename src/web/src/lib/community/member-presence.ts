@@ -1,5 +1,5 @@
 import { wsDoFetch } from "@/lib/broadcast"
-import { CommunityPresenceResultSchema, type CommunityPresenceResult, type CommunityCliMemberStatus as MemberStatus } from "@alook/shared"
+import { CommunityPresenceResultSchema, type CommunityPresenceResult, type CommunityCliMemberStatus as MemberStatus } from "@ameyateams/shared"
 
 const PRESENCE_FETCH_CHUNK_SIZE = 400
 

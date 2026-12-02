@@ -20,7 +20,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @alook/agent-driver build
+      - run: pnpm --filter @ameyateams/agent-driver build
       - name: Compute DB Query Check input hash
         id: input-hash
         if: ${{ github.event_name != 'workflow_dispatch' }}

@@ -1,4 +1,4 @@
-import type { queries, CommunityInboxChanged } from "@alook/shared"
+import type { queries, CommunityInboxChanged } from "@ameyateams/shared"
 import { CancelledError, queryOptions, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { apiFetch } from "@/lib/api/client"

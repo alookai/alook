@@ -7,7 +7,7 @@ import {
   MAX_EMOJI_BYTES,
   BANNER_COLOR_REGEX,
   validateCommunityName,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { getDb } from "@/lib/db"
 import { getAuth } from "@/lib/auth"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"

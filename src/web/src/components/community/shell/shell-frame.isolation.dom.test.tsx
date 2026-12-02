@@ -1,5 +1,5 @@
 import { createElement, memo, type ReactNode } from "react"
-import { RUNNING_PRESETS } from "@alook/shared"
+import { RUNNING_PRESETS } from "@ameyateams/shared"
 import { DndProvider } from "react-dnd"
 import { HTML5Backend } from "react-dnd-html5-backend"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"

@@ -1,5 +1,5 @@
-import { messagePreviewText } from "@alook/shared"
-import { deriveThreadName } from "@alook/shared"
+import { messagePreviewText } from "@ameyateams/shared"
+import { deriveThreadName } from "@ameyateams/shared"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
 import type { FileAttachment, ImagePreview, Msg } from "@/lib/community/models/message"

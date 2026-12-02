@@ -11,7 +11,7 @@ import {
   serializeMessageDeliveryBatch,
   type MessageDeliveryBatch,
   type CommunityDeliveryOperationId,
-} from "@alook/shared"
+} from "@ameyateams/shared"
 import { fetchViaBindingOrDevFallback } from "../dev-binding-fetch"
 
 const log = createLogger({ service: "message-delivery-transport" })
