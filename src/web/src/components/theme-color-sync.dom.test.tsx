@@ -11,6 +11,7 @@ const publicationListeners: EventListener[] = [];
 
 afterEach(() => {
   document.head.querySelectorAll('meta[name="theme-color"]').forEach((meta) => meta.remove());
+  document.documentElement.style.backgroundColor = "";
   document.body.style.backgroundColor = "";
   document.body.style.removeProperty("--app-edge-fade-color");
   for (const listener of publicationListeners.splice(0)) {
@@ -150,4 +151,26 @@ it("preserves both prior publications for a transparent document", () => {
   syncThemeColorToVisibleBackground();
   expect(color()).toBe("prior-native");
   expect(edgeColor()).toBe("prior-edge");
+});
+
+it("collapses duplicate media-scoped theme-color metas and syncs documentElement background for iOS Safari", () => {
+  document.body.style.backgroundColor = "rgb(0, 0, 0)";
+  const lightMeta = document.createElement("meta");
+  lightMeta.name = "theme-color";
+  lightMeta.media = "(prefers-color-scheme: light)";
+  lightMeta.content = "#faf6ee";
+  const darkMeta = document.createElement("meta");
+  darkMeta.name = "theme-color";
+  darkMeta.media = "(prefers-color-scheme: dark)";
+  darkMeta.content = "#000000";
+  document.head.appendChild(lightMeta);
+  document.head.appendChild(darkMeta);
+
+  syncThemeColorToVisibleBackground();
+
+  const metas = Array.from(document.head.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'));
+  expect(metas).toHaveLength(1);
+  expect(metas[0]!.content).toBe("rgb(0, 0, 0)");
+  expect(metas[0]!.hasAttribute("media")).toBe(false);
+  expect(document.documentElement.style.backgroundColor).toBe("rgb(0, 0, 0)");
 });
