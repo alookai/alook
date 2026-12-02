@@ -9,7 +9,9 @@ import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover
 import { Sheet, SheetClose, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { ProviderLogo } from "@/components/provider-logo"
+import { ComposerSendButton } from "../messages/composer-send-button"
 import { runtimeLabel } from "@/lib/community/runtime-label"
 import { Avatar } from "../avatar"
 import { profileBannerBackground } from "@/lib/avatar/profile-banner"
@@ -194,6 +196,12 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
     if (mobile && (embedded || extension)) onClose()
     else close()
   }
+  const openDm = () => {
+    if (!canSendMessage || !data.userId) return
+    onMessage?.(data.userId, "")
+    if (mobile && (embedded || extension)) onClose()
+    else close()
+  }
   const interruptAgent = () => {
     if (!registry?.runtime.lifecycle.get().active || !data.userId || interruptPending) return
     setInterruptPending(true)
@@ -348,25 +356,50 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
             </div>
           )}
           {canSendMessage && (
-            <div className="relative mt-4">
-              <Input
-                value={msg}
-                onChange={(e) => setMsg(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key !== "Enter" || e.nativeEvent.isComposing) return
-                  send()
-                }}
-                className="h-9 pr-10 text-[15px]"
-                placeholder={`Message @${name}`}
-              />
-              <Button variant="ghost" size="icon-sm"
-                onClick={send}
-                className="absolute inset-y-0 right-1 my-auto grid size-7 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                aria-label="Send message"
-              >
-                <MessagesSquare className="size-4" />
-              </Button>
-            </div>
+            <TooltipProvider>
+              <div className="mt-4 flex items-center gap-1.5">
+                <div className="relative flex-1">
+                  <Input
+                    value={msg}
+                    onChange={(e) => setMsg(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key !== "Enter" || e.nativeEvent.isComposing) return
+                      send()
+                    }}
+                    className="h-9 pr-10 text-[15px]"
+                    placeholder={`Message @${name}`}
+                  />
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <ComposerSendButton
+                          size="sm"
+                          disabled={!msg.trim()}
+                          onClick={send}
+                        />
+                      }
+                    />
+                    <TooltipContent>Send message</TooltipContent>
+                  </Tooltip>
+                </div>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon-lg"
+                        aria-label="Open DM"
+                        onClick={openDm}
+                      >
+                        <MessagesSquare className="size-4" />
+                      </Button>
+                    }
+                  />
+                  <TooltipContent>Open DM</TooltipContent>
+                </Tooltip>
+              </div>
+            </TooltipProvider>
           )}
         </div>
       </div>

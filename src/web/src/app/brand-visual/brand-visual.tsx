@@ -173,7 +173,7 @@ function AvatarStudio() {
         </Card>
         <div className={s.profileStage}>
           <div key={person.id} className={s.profileIn}>
-            <ProfileCard embedded data={{ name: person.name, userId: person.id, avatar: person.avatar, contextLabel: person.bot ? undefined : "Member", identity: person.bot ? { kind: "bot", runtime: person.runtime, ownerProfile: { id: "gus", handle: "Gus#1813" }, ownedByViewer: false } : { kind: "human" }, about: person.about, mutual: 0, presence: person.presence }} x={0} y={0} bp="desktop" onClose={() => undefined} initialStatusText={person.status || undefined} />
+            <ProfileCard embedded canMessage onMessage={() => undefined} data={{ name: person.name, userId: person.id, avatar: person.avatar, contextLabel: person.bot ? undefined : "Member", identity: person.bot ? { kind: "bot", runtime: person.runtime, ownerProfile: { id: "gus", handle: "Gus#1813" }, ownedByViewer: false } : { kind: "human" }, about: person.about, mutual: 0, presence: person.presence }} x={0} y={0} bp="desktop" onClose={() => undefined} initialStatusText={person.status || undefined} />
           </div>
         </div>
       </div>

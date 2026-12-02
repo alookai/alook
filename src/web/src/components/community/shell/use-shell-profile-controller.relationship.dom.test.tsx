@@ -7,11 +7,12 @@ import { act, render, waitFor } from "@/test/react-dom-harness"
 import { QueryProvider } from "@/app/c/QueryProvider"
 import { clearAllPersistedCaches } from "@/lib/query-persister"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
+import { canonicalChannelMembershipRow } from "@/lib/community-db/schema"
 import { projectCommunityWsEventToDb } from "@/lib/community-db/sync"
 import { communityKeys } from "@/lib/query-keys"
 import { useShellProfileController } from "./use-shell-profile-controller"
 
-const mocks = vi.hoisted(() => ({ viewer: "A", api: vi.fn() }))
+const mocks = vi.hoisted(() => ({ viewer: "A", pathname: "/c/channels/server/channel", api: vi.fn() }))
 vi.mock("@/lib/api/client", async (original) => ({
   ...await original<typeof import("@/lib/api/client")>(),
   apiFetch: mocks.api,
@@ -26,7 +27,7 @@ vi.mock("@/contexts/community/current-user", () => ({
 }))
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: vi.fn(), replace: vi.fn() }),
-  usePathname: () => "/c/channels/server/channel",
+  usePathname: () => mocks.pathname,
   useSearchParams: () => new URLSearchParams(),
 }))
 vi.mock("@tanstack/react-query-devtools", () => ({ ReactQueryDevtools: () => null }))
@@ -58,19 +59,27 @@ function holdFriends() {
   return held
 }
 
-async function mountController() {
+async function mountController(initialView: "server" | "dm" = "server") {
   let current!: ReturnType<typeof useShellProfileController>
   let client!: QueryClient
   const router = { captureIntent: () => () => true, push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }
-  function Probe() {
+  function Probe({ view }: { view: "server" | "dm" }) {
     client = useQueryClient()
-    current = useShellProfileController({ queryClient: client, router, cancelPendingNavigation: vi.fn(), view: "server", activeServerId: "server" })
+    current = useShellProfileController({
+      queryClient: client,
+      router,
+      cancelPendingNavigation: vi.fn(),
+      view,
+      activeServerId: view === "server" ? "server" : undefined,
+    })
     return null
   }
-  function Root({ viewer }: { viewer: string }) {
-    return <QueryProvider userId={viewer}><Probe /></QueryProvider>
+  function Root({ viewer, view }: { viewer: string; view: "server" | "dm" }) {
+    return <QueryProvider userId={viewer}><Probe view={view} /></QueryProvider>
   }
-  const view = render(<Root viewer={mocks.viewer} />)
+  let currentViewer = mocks.viewer
+  let currentView = initialView
+  const view = render(<Root viewer={currentViewer} view={currentView} />)
   await waitFor(() => expect(client).toBeDefined())
   await act(async () => { await getCommunityDbRegistry(client)!.ready; await getCommunityDbRegistry(client)!.preload() })
   return {
@@ -81,13 +90,17 @@ async function mountController() {
       act(() => current.openProfile(name, { clientX: 1, clientY: 1 } as never, undefined, userId))
     },
     switchAccount(viewer: string) {
-      act(() => { mocks.viewer = viewer; view.rerender(<Root viewer={viewer} />) })
+      act(() => { currentViewer = viewer; mocks.viewer = viewer; view.rerender(<Root viewer={viewer} view={currentView} />) })
+    },
+    navigate(pathname: string, nextView: "server" | "dm") {
+      act(() => { mocks.pathname = pathname; currentView = nextView; view.rerender(<Root viewer={currentViewer} view={nextView} />) })
     },
   }
 }
 beforeEach(async () => {
   await clearAllPersistedCaches()
   mocks.viewer = "A"
+  mocks.pathname = "/c/channels/server/channel"
   mocks.api.mockReset().mockImplementation((path: string) => Promise.resolve(response(path)))
 })
 
@@ -197,5 +210,38 @@ describe("profile message visibility from the existing relationship owner", () =
     await waitFor(() => expect(hook.client.getQueryData(communityKeys.friends())).toBeDefined())
     expect(hook.current.canMessage).toBe(false)
     expect([...getCommunityDbRegistry(hook.client)!.collections.friendships.values()]).toHaveLength(0)
+  })
+
+  it("sets canMessage to false only for the active DM's own peer while keeping it true for other friends mentioned in that DM", async () => {
+    const secondFriend = { ...peer, id: "relationship-other", userId: "other", name: "Other", discriminator: "0002" }
+    mocks.api.mockImplementation((path: string) => Promise.resolve(response(path, { ...empty, friends: [peer, secondFriend] })))
+    mocks.pathname = "/c/me/dm-peer"
+    const hook = await mountController("dm")
+    await waitFor(() => expect(hook.client.getQueryData(communityKeys.friends())).toBeDefined())
+    const registry = getCommunityDbRegistry(hook.client)!
+    await act(async () => {
+      registry.collections.channelMemberships.utils.writeUpsert(canonicalChannelMembershipRow("dm-peer", "A", "access", { source: "explicit" }))
+      registry.collections.channelMemberships.utils.writeUpsert(canonicalChannelMembershipRow("dm-peer", "peer", "access", { source: "explicit" }))
+      registry.collections.channelMemberships.utils.writeUpsert(canonicalChannelMembershipRow("dm-other", "A", "access", { source: "explicit" }))
+      registry.collections.channelMemberships.utils.writeUpsert(canonicalChannelMembershipRow("dm-other", "other", "access", { source: "explicit" }))
+    })
+
+    hook.open("peer")
+    await waitFor(() => expect(hook.current.profile?.data.userId).toBe("peer"))
+    expect(hook.current.canMessage).toBe(false)
+
+    hook.open("other", "Other")
+    await waitFor(() => expect(hook.current.profile?.data.userId).toBe("other"))
+    expect(hook.current.canMessage).toBe(true)
+
+    hook.navigate("/c/me/dm-other", "dm")
+    await waitFor(() => expect(hook.current.canMessage).toBe(false))
+
+    hook.open("peer")
+    await waitFor(() => expect(hook.current.canMessage).toBe(true))
+
+    hook.navigate("/c/me/friends", "dm")
+    hook.open("other", "Other")
+    await waitFor(() => expect(hook.current.canMessage).toBe(true))
   })
 })

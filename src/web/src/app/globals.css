@@ -2174,11 +2174,14 @@
 }
 
 .community-composer-send:enabled {
-  width: 44px;
   color: var(--composer-send-active-foreground);
   transition:
     color 180ms cubic-bezier(0.22, 1, 0.36, 1),
     width 260ms cubic-bezier(0.22, 1.12, 0.36, 1);
+}
+
+.community-composer-send:not([data-composer-send-size="sm"]):enabled {
+  width: 44px;
 }
 
 .community-composer-send-fill {
@@ -2248,56 +2251,56 @@
 }
 
 @media (width < 640px) {
-  .community-composer-send {
+  .community-composer-send:not([data-composer-send-size="sm"]) {
     right: 2px;
     bottom: 2px;
     width: 44px;
     height: 44px;
   }
 
-  .community-composer-send:enabled {
+  .community-composer-send:not([data-composer-send-size="sm"]):enabled {
     width: 56px;
   }
 
-  .community-composer-send-glyph {
+  .community-composer-send:not([data-composer-send-size="sm"]) .community-composer-send-glyph {
     width: 24px;
     height: 24px;
     transform: scale(0.8333);
   }
 
-  .community-composer-send:enabled .community-composer-send-glyph {
+  .community-composer-send:not([data-composer-send-size="sm"]):enabled .community-composer-send-glyph {
     transform: scale(1);
   }
 
-  .community-composer-send:enabled:active .community-composer-send-glyph {
+  .community-composer-send:not([data-composer-send-size="sm"]):enabled:active .community-composer-send-glyph {
     transform: scale(0.94);
   }
 }
 
 /* Preview hook for /brand-visual so the exact mobile 44px <-> 56px transition
    can be inspected at any viewport width. */
-[data-composer-send-mobile] .community-composer-send {
+[data-composer-send-mobile] .community-composer-send:not([data-composer-send-size="sm"]) {
   right: 2px;
   bottom: 2px;
   width: 44px;
   height: 44px;
 }
 
-[data-composer-send-mobile] .community-composer-send:enabled {
+[data-composer-send-mobile] .community-composer-send:not([data-composer-send-size="sm"]):enabled {
   width: 56px;
 }
 
-[data-composer-send-mobile] .community-composer-send-glyph {
+[data-composer-send-mobile] .community-composer-send:not([data-composer-send-size="sm"]) .community-composer-send-glyph {
   width: 24px;
   height: 24px;
   transform: scale(0.8333);
 }
 
-[data-composer-send-mobile] .community-composer-send:enabled .community-composer-send-glyph {
+[data-composer-send-mobile] .community-composer-send:not([data-composer-send-size="sm"]):enabled .community-composer-send-glyph {
   transform: scale(1);
 }
 
-[data-composer-send-mobile] .community-composer-send:enabled:active .community-composer-send-glyph {
+[data-composer-send-mobile] .community-composer-send:not([data-composer-send-size="sm"]):enabled:active .community-composer-send-glyph {
   transform: scale(0.94);
 }
 
