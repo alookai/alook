@@ -277,7 +277,7 @@ describe("BotTokenUsagePanel", () => {
     expect(modelDialog).toHaveTextContent("API list rate: $5 in · $25 out · $0.5 read · $6.25 write / 1M")
     expect(modelDialog).toHaveTextContent("Est. API")
     expect(modelDialog).toHaveTextContent("~$19.90")
-    expect(modelDialog).toHaveTextContent("(~$0.66/d)")
+    expect(modelDialog).toHaveTextContent("(~$19.90/d)")
     expect(modelDialog).toHaveTextContent("Bots using this model")
     expect(modelDialog).toHaveTextContent("Alli")
     expect(modelDialog.className).toContain("overflow-hidden")
@@ -290,7 +290,7 @@ describe("BotTokenUsagePanel", () => {
     expect(codexModelRow).toHaveTextContent("~$4.08")
   })
 
-  it("shows daily average active runtime in overview and switches Tokens/Active time inside detail dialogs", () => {
+  it("shows active time only inside bot detail dialogs and averages strictly over days with data", () => {
     const claudeDays = thirtyDays({
       29: { input: 200_000, output: 50_000, cache: 750_000, activeMs: 30 * 60_000 },
       30: { input: 300_000, output: 100_000, cache: 600_000, activeMs: 45 * 60_000 },
@@ -332,27 +332,47 @@ describe("BotTokenUsagePanel", () => {
       onWindowDaysChange: vi.fn(),
     }))
 
-    // Overview stays token-first (no top-level Active time view switcher) with secondary daily average active runtime badge
+    // Overview stays token-only (no Avg active badge or active-time switcher) and averages over 2 days with token data (2M / 2 = 1M/d)
     const overview = renderer.getByTestId(tid.botUsageOverview)
     expect(overview).toHaveTextContent("Total usage")
     expect(overview).toHaveTextContent("2M")
-    expect(overview).toHaveTextContent("Avg active")
-    expect(overview).toHaveTextContent("8m/d")
-    const summaryBadges = Array.from(renderer.getByTestId(tid.botUsageOverviewSummary).querySelectorAll("[data-slot='badge']"))
-    expect(summaryBadges.some((el) => el.textContent?.includes("Avg active"))).toBe(true)
+    expect(overview).toHaveTextContent("1M/d")
+    expect(overview).not.toHaveTextContent("Avg active")
     expect(renderer.queryByTestId(tid.botUsageDetailMetric("active_time"))).toBeNull()
 
-    // Leaderboard stays token-ordered and notes active runtime for token-unsupported bots
+    // Non-bot aggregate dialogs (Machine / Agent / Model) stay token-only with no Active time switcher
+    fireEvent.click(renderer.getByRole("tab", { name: /By machine/ }))
+    fireEvent.click(renderer.getByTestId(tid.machineTokenUsage("m1")))
+    const machineDialog = renderer.getByTestId(tid.machineTokenUsageDetail("m1"))
+    expect(machineDialog).toHaveTextContent("MacBook · Token usage")
+    expect(machineDialog).not.toHaveTextContent("Avg active")
+    expect(renderer.queryByTestId(tid.botUsageDetailMetric("active_time"))).toBeNull()
+    fireEvent.keyDown(machineDialog, { key: "Escape" })
+
+    fireEvent.click(renderer.getByRole("tab", { name: /By agent/ }))
+    fireEvent.click(renderer.getByTestId(tid.botUsageAgent("claude")))
+    const agentDialog = renderer.getByTestId(tid.botUsageAgentDetail("claude"))
+    expect(agentDialog).toHaveTextContent("Claude · Token usage")
+    expect(agentDialog).not.toHaveTextContent("Avg active")
+    expect(renderer.queryByTestId(tid.botUsageDetailMetric("active_time"))).toBeNull()
+    fireEvent.keyDown(agentDialog, { key: "Escape" })
+
+    // Bot leaderboard keeps token ordering and notes active runtime for token-unsupported bots
+    fireEvent.click(renderer.getByRole("tab", { name: /By bot/ }))
     expect(renderer.getByTestId(tid.botUsageTrigger("b_claude"))).toHaveTextContent("1st")
     expect(renderer.getByTestId(tid.botUsageTrigger("b_cursor"))).toHaveTextContent("2h 30m")
 
-    // Clicking ClaudeBot opens detail dialog with Tokens | Active time toggle inside
+    // Clicking ClaudeBot opens Bot detail dialog with Tokens | Active time toggle and days-with-data averages:
+    // 2 active days (30m + 45m = 75m) -> 37.5m -> "38m/d" (NOT 75m / 30 = "3m/d")
     fireEvent.click(renderer.getByTestId(tid.botUsageTrigger("b_claude")))
     const claudeDialog = renderer.getByTestId(tid.botUsageDialog("b_claude"))
     expect(claudeDialog).toHaveTextContent("ClaudeBot · Token usage")
+    expect(claudeDialog).toHaveTextContent("Avg active")
+    expect(claudeDialog).toHaveTextContent("38m/d")
     fireEvent.click(renderer.getByTestId(tid.botUsageDetailMetric("active_time")))
     expect(claudeDialog).toHaveTextContent("ClaudeBot · Active time")
     expect(claudeDialog).toHaveTextContent("1h 15m")
+    expect(claudeDialog).toHaveTextContent("38m/d")
     expect(claudeDialog).toHaveTextContent("Today")
     expect(claudeDialog).toHaveTextContent("45m")
 

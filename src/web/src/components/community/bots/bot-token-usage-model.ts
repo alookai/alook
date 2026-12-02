@@ -95,11 +95,13 @@ export type AgentUsageRankItem = {
   cacheSharePct: number | null
   todayTotal: number | null
   dailyAvg: number
+  tokenDataDays: number
   hasKnownData: boolean
   sharePct: number
   activeMs: number
   todayActiveMs: number | null
   dailyAvgActiveMs: number
+  activeTimeDataDays: number
   hasActiveTimeData: boolean
   activeSharePct: number
   estimatedCost: EstimatedCostSummary
@@ -130,11 +132,13 @@ export type ModelUsageRankItem = {
   cacheSharePct: number | null
   todayTotal: number | null
   dailyAvg: number
+  tokenDataDays: number
   hasKnownData: boolean
   sharePct: number
   activeMs: number
   todayActiveMs: number | null
   dailyAvgActiveMs: number
+  activeTimeDataDays: number
   hasActiveTimeData: boolean
   activeSharePct: number
   pricing: ModelPricing | null
@@ -172,11 +176,13 @@ export type TokenUsageRollup = {
   cacheSharePct: number | null
   todayTotal: number | null
   dailyAvg: number
+  tokenDataDays: number
   busiestDay: AggregatedUsageDay | null
   hasKnownData: boolean
   totalActiveMs: number
   todayActiveMs: number | null
   dailyAvgActiveMs: number
+  activeTimeDataDays: number
   busiestActiveDay: AggregatedUsageDay | null
   hasActiveTimeData: boolean
   estimatedCost: EstimatedCostSummary
@@ -354,6 +360,32 @@ function sliceUsageDays(days: BotUsageDay[], windowDays: UsageWindowDays): BotUs
   return days.slice(days.length - windowDays)
 }
 
+function countTokenDataDays(days: readonly AggregatedUsageDay[]): number {
+  let count = 0
+  for (const day of days) {
+    if (!day.unavailable && day.total > 0) count += 1
+  }
+  return count
+}
+
+function countActiveTimeDataDays(days: readonly AggregatedUsageDay[]): number {
+  let count = 0
+  for (const day of days) {
+    if (!day.activeUnavailable && day.activeMs > 0) count += 1
+  }
+  return count
+}
+
+export function countEstimatedCostDataDays(days: readonly AggregatedUsageDay[]): number {
+  let count = 0
+  for (const day of days) {
+    if (day.estimatedCostUsd !== null && day.estimatedCostUsd !== undefined && day.estimatedCostUsd > 0) {
+      count += 1
+    }
+  }
+  return count
+}
+
 export function breakdownModelKey(backendId: string, model: string | null): string {
   return `${backendId}:${model ?? "__default__"}`
 }
@@ -396,12 +428,14 @@ export function rollupBotUsage(
   cacheSharePct: number | null
   todayTotal: number | null
   dailyAvg: number
+  tokenDataDays: number
   busiestDay: AggregatedUsageDay | null
   hasKnownData: boolean
   peakDayTotal: number
   totalActiveMs: number
   todayActiveMs: number | null
   dailyAvgActiveMs: number
+  activeTimeDataDays: number
   busiestActiveDay: AggregatedUsageDay | null
   hasActiveTimeData: boolean
   peakDayActiveMs: number
@@ -420,12 +454,14 @@ export function rollupBotUsage(
       cacheSharePct: null,
       todayTotal: null,
       dailyAvg: 0,
+      tokenDataDays: 0,
       busiestDay: null,
       hasKnownData: false,
       peakDayTotal: 0,
       totalActiveMs: 0,
       todayActiveMs: null,
       dailyAvgActiveMs: 0,
+      activeTimeDataDays: 0,
       busiestActiveDay: null,
       hasActiveTimeData: false,
       peakDayActiveMs: 0,
@@ -534,7 +570,8 @@ export function rollupBotUsage(
   const newest = aggregatedDays.at(-1)
   const todayTotal = newest && !newest.unavailable ? newest.total : null
   const todayActiveMs = newest && !newest.activeUnavailable ? newest.activeMs : null
-  const activeSpan = Math.max(1, aggregatedDays.length)
+  const tokenDataDays = countTokenDataDays(aggregatedDays)
+  const activeTimeDataDays = countActiveTimeDataDays(aggregatedDays)
   const attributedSum = [...breakdownTotals.values()].reduce((sum, item) => sum + item.total, 0)
   const attributedActiveSum = [...breakdownTotals.values()].reduce((sum, item) => sum + item.activeMs, 0)
   const breakdowns: BotBreakdownRankItem[] = [...breakdownTotals.entries()]
@@ -562,13 +599,15 @@ export function rollupBotUsage(
     cache,
     cacheSharePct: computeCacheSharePct(total, cache),
     todayTotal,
-    dailyAvg: total / activeSpan,
+    dailyAvg: tokenDataDays > 0 ? total / tokenDataDays : 0,
+    tokenDataDays,
     busiestDay,
     hasKnownData,
     peakDayTotal,
     totalActiveMs,
     todayActiveMs,
-    dailyAvgActiveMs: totalActiveMs / activeSpan,
+    dailyAvgActiveMs: activeTimeDataDays > 0 ? totalActiveMs / activeTimeDataDays : 0,
+    activeTimeDataDays,
     busiestActiveDay,
     hasActiveTimeData,
     peakDayActiveMs,
@@ -692,7 +731,8 @@ export function rollupCollectionUsage(
   const newest = days.at(-1)
   const todayTotal = newest && !newest.unavailable ? newest.total : null
   const todayActiveMs = newest && !newest.activeUnavailable ? newest.activeMs : null
-  const activeSpan = Math.max(1, days.length)
+  const tokenDataDays = countTokenDataDays(days)
+  const activeTimeDataDays = countActiveTimeDataDays(days)
 
   const byBot: BotUsageRankItem[] = botTotals
     .sort((a, b) => b.total - a.total || b.activeMs - a.activeMs || a.name.localeCompare(b.name))
@@ -717,12 +757,14 @@ export function rollupCollectionUsage(
     cache,
     cacheSharePct: computeCacheSharePct(total, cache),
     todayTotal,
-    dailyAvg: total / activeSpan,
+    dailyAvg: tokenDataDays > 0 ? total / tokenDataDays : 0,
+    tokenDataDays,
     busiestDay,
     hasKnownData,
     totalActiveMs,
     todayActiveMs,
-    dailyAvgActiveMs: totalActiveMs / activeSpan,
+    dailyAvgActiveMs: activeTimeDataDays > 0 ? totalActiveMs / activeTimeDataDays : 0,
+    activeTimeDataDays,
     busiestActiveDay,
     hasActiveTimeData,
     estimatedCost: finalizeCostSummary(collectionCost),
@@ -1049,13 +1091,14 @@ export function rollupBreakdownsUsage(
   const windowTimeline = sortedTimeline.length > windowDays
     ? sortedTimeline.slice(sortedTimeline.length - windowDays)
     : sortedTimeline
-  const activeSpan = Math.max(1, windowTimeline.length)
 
   const byAgent: AgentUsageRankItem[] = [...agents.values()]
     .sort((a, b) => b.total - a.total || b.activeMs - a.activeMs || runtimeLabel(a.backendId).localeCompare(runtimeLabel(b.backendId)))
     .map((entry) => {
       const days = buildWindowTimelineDays(windowTimeline, entry.byDay)
       const newest = days.at(-1)
+      const tokenDataDays = countTokenDataDays(days)
+      const activeTimeDataDays = countActiveTimeDataDays(days)
       return {
         backendId: entry.backendId,
         label: runtimeLabel(entry.backendId),
@@ -1067,12 +1110,14 @@ export function rollupBreakdownsUsage(
         cache: entry.cache,
         cacheSharePct: computeCacheSharePct(entry.total, entry.cache),
         todayTotal: newest && !newest.unavailable ? newest.total : null,
-        dailyAvg: entry.total / activeSpan,
+        dailyAvg: tokenDataDays > 0 ? entry.total / tokenDataDays : 0,
+        tokenDataDays,
         hasKnownData: entry.hasTokens,
         sharePct: attributedTotal > 0 ? Math.round((entry.total / attributedTotal) * 100) : 0,
         activeMs: entry.activeMs,
         todayActiveMs: newest && !newest.activeUnavailable ? newest.activeMs : null,
-        dailyAvgActiveMs: entry.activeMs / activeSpan,
+        dailyAvgActiveMs: activeTimeDataDays > 0 ? entry.activeMs / activeTimeDataDays : 0,
+        activeTimeDataDays,
         hasActiveTimeData: entry.hasActiveMs,
         activeSharePct: attributedActiveMs > 0 ? Math.round((entry.activeMs / attributedActiveMs) * 100) : 0,
         estimatedCost: finalizeCostSummary(entry.cost),
@@ -1097,6 +1142,8 @@ export function rollupBreakdownsUsage(
     .map((entry) => {
       const days = buildWindowTimelineDays(windowTimeline, entry.byDay)
       const newest = days.at(-1)
+      const tokenDataDays = countTokenDataDays(days)
+      const activeTimeDataDays = countActiveTimeDataDays(days)
       return {
         key: entry.key,
         backendId: entry.backendId,
@@ -1110,12 +1157,14 @@ export function rollupBreakdownsUsage(
         cache: entry.cache,
         cacheSharePct: computeCacheSharePct(entry.total, entry.cache),
         todayTotal: newest && !newest.unavailable ? newest.total : null,
-        dailyAvg: entry.total / activeSpan,
+        dailyAvg: tokenDataDays > 0 ? entry.total / tokenDataDays : 0,
+        tokenDataDays,
         hasKnownData: entry.hasTokens,
         sharePct: attributedTotal > 0 ? Math.round((entry.total / attributedTotal) * 100) : 0,
         activeMs: entry.activeMs,
         todayActiveMs: newest && !newest.activeUnavailable ? newest.activeMs : null,
-        dailyAvgActiveMs: entry.activeMs / activeSpan,
+        dailyAvgActiveMs: activeTimeDataDays > 0 ? entry.activeMs / activeTimeDataDays : 0,
+        activeTimeDataDays,
         hasActiveTimeData: entry.hasActiveMs,
         activeSharePct: attributedActiveMs > 0 ? Math.round((entry.activeMs / attributedActiveMs) * 100) : 0,
         pricing: resolveModelPricing(entry.model, entry.backendId),
