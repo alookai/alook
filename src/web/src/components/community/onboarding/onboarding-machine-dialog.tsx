@@ -16,6 +16,7 @@ import {
 } from "@/components/community/machines/pair-machine-sheet"
 import { ProviderLogo } from "@/components/provider-logo"
 import { Button, buttonVariants } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Dialog,
   DialogContent,
@@ -213,8 +214,12 @@ export function OnboardingMachineDialog({
       <DialogContent
         data-testid={tid.onboardingMachineDialog}
         showCloseButton={Boolean(onExit)}
-        className="max-h-[calc(var(--app-overlay-safe-height)-2rem)] gap-0 overflow-y-auto border-0 p-0 shadow-(--e2) ring-0 scrollbar-none sm:max-w-lg"
+        className="flex max-h-[calc(var(--app-overlay-safe-height)-2rem)] flex-col gap-0 overflow-hidden border-0 p-0 shadow-(--e2) ring-0 sm:max-w-lg"
       >
+        <ScrollArea
+          className="flex min-h-0 flex-1 flex-col"
+          viewportClassName="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+        >
         <DialogHeader className="min-w-0 gap-4 px-4 pt-4 pb-4 sm:px-6 sm:pt-6 sm:pb-6">
           <OnboardingProgress current={2} total={totalSteps} />
           <div className="flex flex-col gap-2">
@@ -431,6 +436,7 @@ export function OnboardingMachineDialog({
             </Button>
           )}
         </DialogFooter>
+        </ScrollArea>
       </DialogContent>
     </Dialog>
   )

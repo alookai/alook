@@ -19,14 +19,13 @@
 // `DOMParser.parseSlice` (which computes slice open depths correctly — never
 // hand-rolled here).
 
-// Split on 2+ newlines (allowing \r\n / \r), trimming a single leading/trailing
-// blank-line run so a copied block with surrounding whitespace doesn't yield
-// empty leading/trailing paragraphs.
+// Split on 2+ newlines (allowing \r\n / \r), preserving leading and trailing
+// newlines so pasted blank lines or single "\n" characters are never dropped.
 const PARAGRAPH_SPLIT = /(?:\r\n?|\n){2,}/
 
 export function splitPlainTextToBlocks(text: string): string[] {
-  const normalized = text.replace(/\r\n?/g, "\n").replace(/^\n+|\n+$/g, "")
-  if (normalized === "") return []
+  if (text === "") return []
+  const normalized = text.replace(/\r\n?/g, "\n")
   return normalized.split(PARAGRAPH_SPLIT)
 }
 

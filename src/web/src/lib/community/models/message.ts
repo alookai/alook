@@ -2,6 +2,7 @@ import { z } from "zod"
 import type { BotErrorEmbed, CommunityChannelResource, CommunityMessageResource, CommunityMessageAttachment, CommunityMessagesRead, DecisionCardEmbed } from "@alook/shared"
 import type { InfiniteData } from "@tanstack/react-query"
 import type { AlookPageEmbed } from "@/lib/community/open-artifact"
+import type { FlightRect } from "@/lib/motion/lightbox-flight"
 
 // ── Messages ───────────────────────────────────────────────────────────────
 export type AttachmentPreview = Pick<CommunityMessageAttachment, "name" | "url"> & Partial<Omit<CommunityMessageAttachment, "name" | "url">>
@@ -27,7 +28,10 @@ export type ImagePreviewItem = {
   height?: number
 }
 
-export type ImagePreview = ImagePreviewItem & { images?: readonly ImagePreviewItem[] }
+export type ImagePreview = ImagePreviewItem & {
+  images?: readonly ImagePreviewItem[]
+  originRect?: FlightRect | null
+}
 
 const optionalString = z.string().optional().catch(undefined)
 const optionalNumber = z.number().optional().catch(undefined)

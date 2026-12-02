@@ -1,12 +1,17 @@
 "use client"
 
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
+import { useMemo } from "react"
+import { useQuery, useQueryClient, type QueryClient, type UseQueryResult } from "@tanstack/react-query"
 import { apiFetch } from "@/lib/api/client"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityOnlineAccount } from "./community-origin"
 import { forumPostCountsReadSchema } from "@/lib/community/page-list-persistence"
+import {
+  applyOptimisticForumPostCountDeltas,
+  useOptimisticForumPostCountDeltas,
+} from "./forum-optimistic-state"
 
 export function refreshForumPostCounts(queryClient: QueryClient, serverId: string) {
   const queryKey = communityKeys.forumPostCounts(serverId)
@@ -26,10 +31,10 @@ export const forumPostCountsQueryFn = (serverId: string, queryClient: QueryClien
     return result.counts
   }
 
-export function useForumPostCounts(serverId: string, enabled: boolean) {
+export function useForumPostCounts(serverId: string, enabled: boolean): UseQueryResult<Record<string, number>> {
   const queryClient = useQueryClient()
   const online = useCommunityOnlineAccount()
-  return useQuery({
+  const query = useQuery({
     queryKey: communityKeys.forumPostCounts(serverId),
     enabled: enabled && online && !!serverId,
     staleTime: 30_000,
@@ -38,4 +43,10 @@ export function useForumPostCounts(serverId: string, enabled: boolean) {
     throwOnError: false,
     queryFn: forumPostCountsQueryFn(serverId, queryClient),
   })
+  const optimisticDeltas = useOptimisticForumPostCountDeltas(serverId)
+  const data = useMemo(
+    () => applyOptimisticForumPostCountDeltas(query.data, optimisticDeltas),
+    [query.data, optimisticDeltas],
+  )
+  return data === query.data ? query : ({ ...query, data } as UseQueryResult<Record<string, number>>)
 }

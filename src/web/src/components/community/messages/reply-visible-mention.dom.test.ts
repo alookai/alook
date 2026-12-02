@@ -5,7 +5,7 @@ import { act } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { buildCommunityMentionExtension, EMPTY_MENTION_STATE } from "@/lib/community/mention-extension"
 import { readComposerDraft, writeComposerDraft } from "@/lib/community/composer-draft"
-import { composerDocumentExtensions, serializeComposerDocument } from "./composer-ordered-list"
+import { composerDocumentExtensions, serializeComposerDocument } from "./composer-schema"
 import { prependReplyMention } from "./prepend-reply-mention"
 import { useComposerController } from "./use-composer-controller"
 import type { ComposerHandle, ComposerProps } from "./composer-types"
@@ -35,7 +35,7 @@ function makeEditor(content = doc(paragraph())) {
   const editor = new Editor({
     element: document.createElement("div"),
     extensions: [
-      ...composerDocumentExtensions(false),
+      ...composerDocumentExtensions(),
       buildCommunityMentionExtension({
         editorRef: { current: null }, canSuggest: () => false,
         membersRef: { current: [] }, contextRef: { current: "dm" },
@@ -79,24 +79,22 @@ describe("native reply mention transaction", () => {
     expect(mentionIds(editor)).toEqual(["author"])
   })
 
-  it("reuses an old membership atom by its complete account handle when the roster is empty", () => {
+  it("reuses an old membership atom by its complete account handle when the roster is empty and collapses double spaces", () => {
     const editor = makeEditor(doc(paragraph(text("before "), mentionNode("legacy-membership"), text(" after"))))
     prependReplyMention(editor, author)
     expect(mentionIds(editor)).toEqual(["legacy-membership"])
-    expect(serializeComposerDocument(editor)).toBe("@Same#1234 before  after")
+    expect(serializeComposerDocument(editor)).toBe("@Same#1234 before after")
   })
 
   it("moves a membership-ID atom once and preserves structured draft and other identities", () => {
     const editor = makeEditor(doc(
       paragraph(text("start "), mentionNode("other", "Same#5678"), text(" keep")),
-      { type: "orderedList", attrs: { start: 3 }, content: [{ type: "listItem", content: [
-        paragraph(text("item "), mentionNode("member-author"), text(" end")),
-      ] }] },
+      paragraph(text("3. item "), mentionNode("member-author"), text(" end")),
     ))
     const before = editor.getJSON()
     prependReplyMention(editor, author, ["author", "member-author"])
     expect(mentionIds(editor)).toEqual(["member-author", "other"])
-    expect(serializeComposerDocument(editor)).toBe("@Same#1234 start @Same#5678 keep\n\n3. item  end")
+    expect(serializeComposerDocument(editor)).toBe("@Same#1234 start @Same#5678 keep\n\n3. item end")
     const after = editor.getJSON()
     expect(editor.commands.undo()).toBe(true)
     expect(editor.getJSON()).toEqual(before)
@@ -104,13 +102,11 @@ describe("native reply mention transaction", () => {
     expect(editor.getJSON()).toEqual(after)
   })
 
-  it("preserves an initial list and separates the reply operation from preceding typing", () => {
-    const list = { type: "orderedList", attrs: { start: 9 }, content: [{ type: "listItem", content: [paragraph(text("item"))] }] }
-    const editor = makeEditor(doc(list))
+  it("preserves multiple paragraphs and separates the reply operation from preceding typing", () => {
+    const editor = makeEditor(doc(paragraph(text("9. item"))))
     editor.commands.insertContent("typed")
     const before = editor.getJSON()
     prependReplyMention(editor, author)
-    expect(editor.getJSON().content?.[1]).toEqual(before.content?.[0])
     expect(mentionIds(editor)).toEqual(["author"])
     expect(editor.commands.undo()).toBe(true)
     expect(editor.getJSON()).toEqual(before)
@@ -162,7 +158,7 @@ describe("real common composer reply lifecycle", () => {
   it.each(["author", "member-author"])("keeps the restored manual %s atom in place across DM reply changes", async (id) => {
     const saved = makeEditor(doc(
       paragraph(text("before  "), mentionNode(id), text(" after @Same#1234")),
-      { type: "orderedList", attrs: { start: 3 }, content: [{ type: "listItem", content: [paragraph(text("item"))] }] },
+      paragraph(text("3. item")),
     )).getJSON()
     writeComposerDraft("viewer:dm-reply", saved)
     const base = { ...props(), channelType: "dm" as const, context: "dm" as const }
@@ -237,18 +233,27 @@ describe("real common composer reply lifecycle", () => {
     }]
     await act(async () => { render(createElement(Harness, { ...base, replyingTo: reply })) })
     expect(mentionIds(view.editor!)).toEqual([id])
-    expect(serializeComposerDocument(view.editor!)).toBe("@Same#1234 before  after")
+    expect(serializeComposerDocument(view.editor!)).toBe("@Same#1234 before after")
   })
 
-  it("completes a pending selection when its canonical profile becomes ready", async () => {
+  it("completes a pending selection when its canonical profile becomes ready without hijacking caret if user started typing", async () => {
     profiles.value = new Map()
     const base = props()
     let renderer!: ReturnType<typeof render>
     await act(async () => { renderer = render(createElement(Harness, { ...base, replyingTo: reply })) })
     expect(mentionIds(view.editor!)).toEqual([])
+    await act(async () => {
+      view.editor!.view.dom.focus()
+      view.editor!.commands.insertContent("hello world")
+      view.editor!.commands.setTextSelection(7)
+    })
     profiles.value = new Map([["author", { id: "author", name: "Same", discriminator: "1234" }]])
     await act(async () => { renderer.rerender(createElement(Harness, { ...base, replyingTo: reply })) })
     expect(mentionIds(view.editor!)).toEqual(["author"])
+    expect(serializeComposerDocument(view.editor!)).toBe("@Same#1234 hello world")
+    // Caret stayed between "hello " and "world" (shifted forward by mention+space = 2), not hijacked to end.
+    expect(view.editor!.state.selection.from).toBe(9)
+    expect(view.editor!.state.selection.to).toBe(9)
   })
 
   it("restores first, inserts once, persists the atom and does not reinsert after deletion or send", async () => {

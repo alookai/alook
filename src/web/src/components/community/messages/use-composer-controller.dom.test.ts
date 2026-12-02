@@ -1,8 +1,4 @@
-import resolvedRawInput0 from "./use-composer-controller.ts?raw"
-
-import { resolve } from "node:path"
 import { forwardRef, createElement, createRef } from "react"
-import { useQueryClient } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, waitFor } from "@/test/react-dom-harness"
 import { ConversationActivityContext } from "@/contexts/view-activity"
@@ -94,10 +90,12 @@ vi.mock("./consecutive-hard-break", () => ({
   normalizeConsecutiveTerminalHardBreak: (...args: unknown[]) =>
     mocks.normalizeHardBreak(...args),
 }))
-vi.mock("./composer-ordered-list", () => ({
+vi.mock("./composer-schema", () => ({
   composerDocumentExtensions: (...args: unknown[]) =>
     mocks.composerDocumentExtensions(...args),
-  preserveComposerPlainTextPaste: (...args: unknown[]) =>
+  hasSendableContent: (doc: { isEmpty?: () => boolean } | undefined) => !(doc?.isEmpty?.() ?? false),
+  isVisuallyBareEmpty: (doc: { isEmpty?: () => boolean } | undefined) => Boolean(doc?.isEmpty?.()),
+  normalizeComposerPaste: (...args: unknown[]) =>
     mocks.preservePlainTextPaste(...args),
   serializeComposerDocument: (...args: unknown[]) =>
     mocks.serializeDocument(...args),
@@ -108,7 +106,6 @@ import type { ComposerHandle, ComposerProps } from "./composer-types"
 import type { PendingFile } from "@/hooks/use-file-attachments"
 
 let controllerView: ReturnType<typeof useComposerController>
-let controllerClient: ReturnType<typeof useQueryClient>
 
 type EditorOptions = {
   extensions: unknown[]
@@ -165,7 +162,6 @@ type TestEditor = {
 const Harness = forwardRef<ComposerHandle, ComposerProps>(
   function Harness(props, ref) {
     const view = useComposerController(props, ref)
-    controllerClient = useQueryClient()
     controllerView = view
     return createElement("div", { "data-controller-probe": "" })
   },
@@ -227,6 +223,7 @@ describe("useComposerController", () => {
         selection: { from: 5, to: 5 },
         doc: {
           content: { size: 10 },
+          isEmpty: () => editor.isEmpty,
           textBetween: vi.fn((from: number, to: number) => to === 5 ? "o" : from === 5 ? "w" : ""),
         },
       },
@@ -350,7 +347,7 @@ describe("useComposerController", () => {
     if (timing === "during-send") await enter()
     await act(async () => { fail(new Error("decode failed")); await preparation })
     if (timing === "before-send") await enter()
-    await waitFor(() => expect(controllerClient.isMutating({ mutationKey: ["community", "composer-accept"] })).toBe(0))
+    await waitFor(() => expect(controllerView.sending).toBe(false))
     expect(controllerView.sendDisabled).toBe(true)
     expect(accept).not.toHaveBeenCalled()
     expect(clearContent).not.toHaveBeenCalled()
@@ -494,7 +491,13 @@ describe("useComposerController", () => {
     expect(blocked).not.toHaveBeenCalled()
     expect(accept).not.toHaveBeenCalled()
 
+    // Active suggestion session with 0 items allows Enter send (e.g. literal `@everyone`).
     mentionPopupRef.current = { items: [], command: vi.fn() }
+    await enter()
+    expect(accept).toHaveBeenCalledOnce()
+
+    accept.mockClear()
+    mentionPopupRef.current = { items: [], command: null }
     await enter()
     expect(accept).toHaveBeenCalledOnce()
 
@@ -666,7 +669,7 @@ describe("useComposerController", () => {
     expect(secondEditor).toBe(firstEditor)
     expect(mocks.useEditor).toHaveBeenCalledTimes(2)
     expect(mocks.composerDocumentExtensions).toHaveBeenCalledTimes(1)
-    expect(mocks.composerDocumentExtensions).toHaveBeenNthCalledWith(1, false)
+    expect(mocks.composerDocumentExtensions).toHaveBeenNthCalledWith(1)
     expect(editorOptions.extensions).toBe(firstExtensions)
     expect(editorOptions.editorProps).toBe(firstEditorProps)
   })
@@ -1249,14 +1252,14 @@ describe("useComposerController", () => {
     )
     expect(mocks.normalizeHardBreak).not.toHaveBeenCalled()
     expect(accept).not.toHaveBeenCalled()
-    channelRefPopupRef.current = { items: [], command: vi.fn() }
+    channelRefPopupRef.current = { items: [], command: null }
 
     mentionPopupRef.current = { items: [{}], command: vi.fn() }
     expect(editorOptions.editorProps.handleKeyDown(editorView, key())).toBe(
       false,
     )
     expect(mocks.normalizeHardBreak).not.toHaveBeenCalled()
-    mentionPopupRef.current = { items: [], command: vi.fn() }
+    mentionPopupRef.current = { items: [], command: null }
 
     mocks.normalizeHardBreak.mockReturnValueOnce(true)
     const softBreak = key({ shiftKey: true })
@@ -1277,14 +1280,6 @@ describe("useComposerController", () => {
     ).toBe(false)
     expect(mocks.normalizeHardBreak).not.toHaveBeenCalled()
     expect(accept).not.toHaveBeenCalled()
-
-    editor.commands.undoInputRule.mockReturnValueOnce(true)
-    const undoKey = key({ key: "z", metaKey: true })
-    expect(editorOptions.editorProps.handleKeyDown(editorView, undoKey)).toBe(
-      true,
-    )
-    expect(editor.commands.undoInputRule).toHaveBeenCalledOnce()
-    expect(undoKey.preventDefault).toHaveBeenCalledOnce()
 
     const forumProps: ComposerProps = {
       channel: "forum",
@@ -1385,27 +1380,27 @@ describe("useComposerController", () => {
     expect(mocks.useSuggestions.mock.lastCall![0].canSuggest(editor)).toBe(true)
   })
 
-  it("pins the layout/draft/typing ordering boundaries in source", () => {
-    const source = resolvedRawInput0
-    const gate = source.indexOf("if (!editor || client.isMutating(")
-    const awaitFiles = source.indexOf("await awaitPendingFiles()")
-    const secondCheck = source.indexOf("assert()", awaitFiles)
-    const empty = source.indexOf("editor.isEmpty && preparedFiles.length === 0")
-    const markdown = source.indexOf("const markdown =")
-    expect(gate).toBeGreaterThan(-1)
-    expect(source).toContain("current.scopeVersion !== scopeVersion")
-    expect(awaitFiles).toBeLessThan(secondCheck)
-    expect(secondCheck).toBeLessThan(empty)
-    expect(empty).toBeLessThan(markdown)
-    expect(source).toContain("sendRef.current = send")
-    expect(source).toContain("useLayoutEffect(")
-    expect(source).toContain("emitUpdate: false")
-    expect(source).toContain("errorOnInvalidContent: true")
-    expect(source).toContain("suppress: false")
-    expect(source).toContain("3_000")
-    expect(source.indexOf("clearTimeout(typingTimer.current)"))
-      .toBeLessThan(source.indexOf("editor.commands.clearContent()"))
-    expect(source).toContain("typingTimer.current = null")
+  it("clears the typing timer when activity is lost so reactivation can emit typing immediately", async () => {
+    vi.useFakeTimers()
+    const onTyping = vi.fn()
+    const node = (active: boolean) => createElement(
+      ConversationActivityContext.Provider,
+      { value: active },
+      createElement(Harness, { ...acceptedProps(() => true), onTyping }),
+    )
+    const view = render(node(true))
+    await act(async () => {
+      editorOptions.onUpdate({ editor })
+    })
+    expect(onTyping).toHaveBeenCalledTimes(1)
+
+    view.rerender(node(false))
+    view.rerender(node(true))
+    await act(async () => {
+      editorOptions.onUpdate({ editor })
+    })
+    expect(onTyping).toHaveBeenCalledTimes(2)
+    view.unmount()
   })
 
   it.each(["emoji", "upload", "file", "drop", "paste", "remove", "cancel", "send", "drag-enter", "drag-over"] as const)("rejects a retained %s input callback after activity is lost", async kind => {

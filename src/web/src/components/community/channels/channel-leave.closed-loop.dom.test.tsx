@@ -204,7 +204,10 @@ describe("Channel & Thread Leave — real SQLite + Next DELETE route + UI closed
           const res = await deleteMemberRoute(new NextRequest(`http://localhost${path}`, { method: "DELETE" }), { params: { id, userId } })
           deleteStatuses.push({ path, status: res.status })
           qualify()
-          if (!res.ok) throw new Error(`DELETE ${path} failed: ${res.status}`)
+          if (!res.ok) {
+            const body = await res.json().catch(() => null) as { error?: string } | null
+            throw Object.assign(new Error(body?.error ?? `DELETE ${path} failed: ${res.status}`), { status: res.status })
+          }
           return undefined
         }
         const partMatch = path.match(/^\/api\/community\/channels\/([^/]+)\/participants\/([^/]+)$/)
@@ -213,13 +216,22 @@ describe("Channel & Thread Leave — real SQLite + Next DELETE route + UI closed
           const res = await deleteParticipantRoute(new NextRequest(`http://localhost${path}`, { method: "DELETE" }), { params: { id, userId } })
           deleteStatuses.push({ path, status: res.status })
           qualify()
-          if (!res.ok) throw new Error(`DELETE ${path} failed: ${res.status}`)
+          if (!res.ok) {
+            const body = await res.json().catch(() => null) as { error?: string } | null
+            throw Object.assign(new Error(body?.error ?? `DELETE ${path} failed: ${res.status}`), { status: res.status })
+          }
           return undefined
         }
       }
       if (path.includes("/members?relation=")) {
         const [, id, rel] = path.match(/^\/api\/community\/channels\/([^/]+)\/members\?relation=(access|notify)$/)!
         const rows = sqlite.prepare(`SELECT user_id FROM community_channel_member WHERE channel_id = ? AND relation = ?`).all(id, rel) as Array<{ user_id: string }>
+        const rowIds = new Set(rows.map((r) => r.user_id))
+        const allProfiles = [
+          { id: "alice", name: "Alice", discriminator: "0001", avatar: "A", avatarVersion: 0 },
+          { id: "viewer", name: "Viewer", discriminator: "0002", avatar: "V", avatarVersion: 0 },
+          { id: "bot1", name: "Helper", discriminator: "0099", avatar: "H", avatarVersion: 0 },
+        ]
         return CommunityMembersReadSchema.parse({
           contractVersion: BUSINESS_SCHEMA_VERSION,
           channelId: id,
@@ -228,10 +240,7 @@ describe("Channel & Thread Leave — real SQLite + Next DELETE route + UI closed
             channelId: id, userId: r.user_id, relation: rel, source: "explicit",
             role: r.user_id === "alice" ? "owner" : "member", memberId: `sm_${r.user_id}`, isCreator: r.user_id === "alice",
           })),
-          profiles: [
-            { id: "alice", name: "Alice", discriminator: "0001", avatar: "A", avatarVersion: 0 },
-            { id: "viewer", name: "Viewer", discriminator: "0002", avatar: "V", avatarVersion: 0 },
-          ],
+          profiles: allProfiles.filter((p) => rowIds.has(p.id)),
         })
       }
       if (path.includes("/servers/s1/members")) {
@@ -244,7 +253,7 @@ describe("Channel & Thread Leave — real SQLite + Next DELETE route + UI closed
     const serverModel = {
       categories: [
         { private: false, channels: [{ id: "pub-text", type: "text" }] },
-        { private: true, channels: [{ id: "priv-text", type: "text" }, { id: "priv-forum", type: "forum" }, { id: "priv-stale", type: "text" }] },
+        { private: true, channels: [{ id: "priv-text", type: "text" }, { id: "priv-forum", type: "forum" }, { id: "priv-stale", type: "text" }, { id: "priv-solo", type: "text" }] },
       ],
     }
 
@@ -388,6 +397,32 @@ describe("Channel & Thread Leave — real SQLite + Next DELETE route + UI closed
     expect(toastApiErrorMock).toHaveBeenCalledTimes(1)
     expect(navigatedTo).toEqual(["/c/channels/s1", "/c/channels/s1", "/c/channels/s1/pub-text"])
     staleView.unmount()
+
+    // 5. Last remaining human in a private channel (with a bot still present): DELETE -> 409, surfaces actionable error, preserves membership and channel row!
+    sqlite.prepare(`INSERT INTO user (id, name, email, emailVerified, discriminator, isBot, ownerUserId, createdAt, updatedAt) VALUES (?, ?, ?, 1, ?, 1, 'viewer', ?, ?)`).run("bot1", "Helper", "bot1@test.local", "0099", now, now)
+    sqlite.prepare(`INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES ('sm_bot1', 's1', 'bot1', 'member', ?)`).run(now)
+    sqlite.prepare(`INSERT INTO community_channel (id, server_id, category_id, name, type, creator_id, created_at) VALUES ('priv-solo', 's1', 'cat_priv', 'solo-room', 'text', 'viewer', ?)`).run(now)
+    sqlite.prepare(`INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES ('cm_solo_bot', 'priv-solo', 'bot1', 'access', 'added', ?), ('cm_solo_viewer', 'priv-solo', 'viewer', 'access', 'added', ?)`).run(now, now)
+    const soloOwner = await createSeededOwner("priv-solo", "text")
+    const soloView = render(
+      <CommunityTestProvider client={soloOwner.client}>
+        <LiveSurface initialChannelId="priv-solo" kind="text" />
+      </CommunityTestProvider>,
+    )
+    await waitFor(() => expect(screen.getByRole("button", { name: "More channel options" })).toBeVisible())
+    await user.click(screen.getByRole("button", { name: "More channel options" }))
+    await user.click(await screen.findByRole("menuitem", { name: "Leave" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Leave" }))
+    await waitFor(() => expect(deleteStatuses).toContainEqual({ path: "/api/community/channels/priv-solo/members/viewer", status: 409 }))
+    expect(toastApiErrorMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: 409, message: "You are the last human member of this private channel — delete the channel instead" }),
+      "Failed to leave",
+      expect.any(Function),
+    )
+    expect(sqlite.prepare(`SELECT creator_id AS creatorId FROM community_channel WHERE id = 'priv-solo'`).get()).toEqual({ creatorId: "viewer" })
+    expect(sqlite.prepare(`SELECT count(*) AS c FROM community_channel_member WHERE channel_id = 'priv-solo' AND user_id = 'viewer'`).get()).toEqual({ c: 1 })
+    expect(soloOwner.registry.collections.channels.has("priv-solo")).toBe(true)
+    soloView.unmount()
 
     sqlite.close()
   })

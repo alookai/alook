@@ -4,10 +4,7 @@ import type { Editor } from "@tiptap/react"
 import { PluginKey } from "@tiptap/pm/state"
 import { MENTION_TYPES, type MentionType } from "@alook/shared"
 import type { Member } from "@/lib/community/models/people"
-import {
-  createSuggestionCaretRectResolver,
-  type SuggestionCaretAnchorProps,
-} from "@/lib/community/suggestion-caret-anchor"
+import { createSuggestionBridge } from "@/lib/community/suggestion-bridge"
 
 export type MentionContext = "channel" | "thread" | "dm"
 
@@ -117,14 +114,6 @@ export const EMPTY_MENTION_STATE: MentionPopupState = {
   getRect: null,
 }
 
-type SuggestionProps = Omit<SuggestionCaretAnchorProps, "editor"> & {
-  editor: Editor
-  items: MentionItem[]
-  query?: string
-  command: (props: { id: string; label: string }) => void
-  clientRect?: (() => DOMRect | null) | null
-}
-
 /**
  * ArrowUp/Down wrap; Enter and Tab pick; Escape closes.
  * During IME composition, Enter must confirm the composition, not the mention.
@@ -151,14 +140,6 @@ export function buildCommunityMentionExtension(opts: {
 }) {
   const { editorRef, canSuggest, membersRef, contextRef, popupRef, setPopup, onSearchMembersRef, queryRef } = opts
   const eligible = (editor: Editor) => contextRef.current !== "dm" && canSuggest(editor)
-  const commandFor = (props: SuggestionProps) => {
-    const command: NonNullable<MentionPopupState["command"]> = (value) => {
-      if (!eligible(props.editor) || popupRef.current.command !== command) return
-      const item = popupRef.current.items.find((candidate) => candidate.id === value.id && candidate.label === value.label)
-      props.command({ ...value, id: item?.kind === "member" ? item.userId : value.id })
-    }
-    return command
-  }
 
   return Mention.configure({
     HTMLAttributes: { class: "mention-highlight" },
@@ -181,79 +162,29 @@ export function buildCommunityMentionExtension(opts: {
         if (!eligible(editor)) return []
         if (queryRef) queryRef.current = query
         onSearchMembersRef?.current?.(query)
-        return rankMentionItems(
-          query && onSearchMembersRef?.current ? [] : membersRef.current,
-          contextRef.current,
-          query,
-        )
+        return rankMentionItems(membersRef.current, contextRef.current, query)
       },
-      render: () => ({
-        onStart: (props: SuggestionProps) => {
-          if (!eligible(props.editor)) return
-          setPopup({
-            items: props.items ?? [],
-            query: queryRef?.current ?? props.query ?? "",
-            selectedIndex: 0,
-            command: commandFor(props),
-            getRect: createSuggestionCaretRectResolver(props),
-          })
+      render: createSuggestionBridge<MentionItem, { id: string; label: string }, MentionPopupState>({
+        editorRef,
+        eligible,
+        popupRef,
+        setPopup,
+        emptyState: EMPTY_MENTION_STATE,
+        queryRef,
+        mapSelectedItem: (item) => ({ id: item.id, label: item.label }),
+        invokeCommand: (rawCommand, value, currentItems) => {
+          const item = currentItems.find(
+            (candidate) => candidate.id === value.id && candidate.label === value.label,
+          )
+          rawCommand({ ...value, id: item?.kind === "member" ? item.userId : value.id })
         },
-        onUpdate: (props: SuggestionProps) => {
-          if (!eligible(props.editor) || !popupRef.current.command) return
-          setPopup((cur) => ({
-            items: props.items ?? [],
-            query: queryRef?.current ?? props.query ?? "",
-            selectedIndex:
-              cur.selectedIndex < (props.items?.length ?? 0)
-                ? cur.selectedIndex
-                : 0,
-            command: commandFor(props),
-            getRect: createSuggestionCaretRectResolver(props),
-          }))
+        onDismiss: () => {
+          onSearchMembersRef?.current?.("")
         },
-        onKeyDown: ({ event, view }) => {
-          const editor = editorRef.current
-          if (!editor || !eligible(editor) || editor.view !== view) return false
-          if (event.isComposing) return false
-          const cur = popupRef.current
-          if (cur.items.length === 0) return false
-          if (event.key === "ArrowDown") {
-            event.preventDefault()
-            setPopup({
-              ...cur,
-              selectedIndex: (cur.selectedIndex + 1) % cur.items.length,
-            })
-            return true
-          }
-          if (event.key === "ArrowUp") {
-            event.preventDefault()
-            setPopup({
-              ...cur,
-              selectedIndex:
-                (cur.selectedIndex - 1 + cur.items.length) % cur.items.length,
-            })
-            return true
-          }
-          if (event.key === "Enter" || event.key === "Tab") {
-            event.preventDefault()
-            const item = cur.items[cur.selectedIndex]
-            if (item && cur.command) cur.command({ id: item.id, label: item.label })
+        onExitCleanup: () => {
+          if (queryRef?.current || popupRef.current.command) {
             onSearchMembersRef?.current?.("")
-            setPopup(EMPTY_MENTION_STATE)
-            return true
           }
-          if (event.key === "Escape") {
-            onSearchMembersRef?.current?.("")
-            setPopup(EMPTY_MENTION_STATE)
-            return true
-          }
-          return false
-        },
-        onExit: ({ editor }) => {
-          if (editorRef.current !== editor) return
-          if (queryRef?.current || popupRef.current.command) onSearchMembersRef?.current?.("")
-          if (queryRef) queryRef.current = ""
-          setPopup(EMPTY_MENTION_STATE)
         },
       }),
     },

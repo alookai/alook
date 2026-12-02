@@ -1192,7 +1192,7 @@ describe("InboxPopover Questions in unified Unreads stream", () => {
 })
 
 describe("InboxPopover inline reply in Unreads", () => {
-  it("renders inline reply in expanded DM, text channel, and thread cards, omits it on forum containers, and preserves draft + nonce on failure", async () => {
+  it("renders inline reply in expanded DM, text channel, and thread cards, omits it on forum containers, and clears immediately while sending in background", async () => {
     const originalMatchMedia = window.matchMedia
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({
       matches: query === "(hover: hover) and (pointer: fine)",
@@ -1207,8 +1207,9 @@ describe("InboxPopover inline reply in Unreads", () => {
     try {
       const onOpenChannel = vi.fn()
       const onOpenDm = vi.fn()
+      let rejectFirst!: (reason: unknown) => void
       const onReplyChannel = vi.fn()
-        .mockRejectedValueOnce(new Error("Temporary outage"))
+        .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectFirst = reject }))
         .mockResolvedValueOnce({ id: "m_sent", seq: 9 })
 
       const renderer = render(React.createElement(InboxPopover, {
@@ -1287,7 +1288,7 @@ describe("InboxPopover inline reply in Unreads", () => {
       expect(onOpenChannel).not.toHaveBeenCalled()
       expect(onOpenDm).not.toHaveBeenCalled()
 
-      // Attach a file and verify it appears in the pending file strip and forwards to onReplyChannel
+      // Attach a file and verify it clears immediately on submit even before the background send resolves
       const fileInput = renderer.getByTestId(tid.inboxReplyFileInput("ch_text")) as HTMLInputElement
       const sampleFile = new File(["hello"], "notes.txt", { type: "text/plain" })
       fireEvent.change(fileInput, { target: { files: [sampleFile] } })
@@ -1300,20 +1301,35 @@ describe("InboxPopover inline reply in Unreads", () => {
       expect(onReplyChannel).not.toHaveBeenCalled()
       fireEvent.keyDown(editable, { key: "Enter" })
       await waitFor(() => {
-        expect(renderer.getByRole("alert")).toHaveTextContent("Temporary outage")
+        expect(onReplyChannel).toHaveBeenCalledTimes(1)
+        expect(renderer.queryByText("notes.txt")).toBeNull()
       })
-      expect(renderer.getByText("notes.txt")).toBeInTheDocument()
+      expect(renderer.getByTestId(tid.inboxReplySend("ch_text")).querySelector(".animate-spin")).toBeNull()
       const firstNonce = onReplyChannel.mock.calls[0]?.[2]
       expect(firstNonce).toEqual(expect.any(String))
       expect(onReplyChannel.mock.calls[0]?.[3]?.attachments?.[0]?.file.name).toBe("notes.txt")
 
+      // If the background send rejects while still mounted, surface the inline alert
+      rejectFirst(new Error("Temporary outage"))
+      await waitFor(() => {
+        expect(renderer.getByRole("alert")).toHaveTextContent("Temporary outage")
+      })
+
+      // Sending again uses a fresh nonce and clears immediately
+      const retryFile = new File(["retry"], "retry.txt", { type: "text/plain" })
+      fireEvent.change(fileInput, { target: { files: [retryFile] } })
+      await waitFor(() => {
+        expect(renderer.getByText("retry.txt")).toBeInTheDocument()
+        expect(renderer.queryByRole("alert")).toBeNull()
+      })
       fireEvent.keyDown(editable, { key: "Enter" })
       await waitFor(() => {
         expect(onReplyChannel).toHaveBeenCalledTimes(2)
-        expect(renderer.queryByText("notes.txt")).toBeNull()
+        expect(renderer.queryByText("retry.txt")).toBeNull()
       })
       expect(onReplyChannel.mock.calls[1]?.[0]).toBe("ch_text")
-      expect(onReplyChannel.mock.calls[1]?.[2]).toBe(firstNonce)
+      expect(onReplyChannel.mock.calls[1]?.[2]).toEqual(expect.any(String))
+      expect(onReplyChannel.mock.calls[1]?.[2]).not.toBe(firstNonce)
 
       fireEvent.click(renderer.getByTestId(tid.inboxDeckNext))
       expect(renderer.getByTestId(tid.inboxReplyInput("ch_thread"))).toBeInTheDocument()
@@ -1395,7 +1411,7 @@ describe("InboxPopover inline reply in Unreads", () => {
     expect(onOpenChannel).not.toHaveBeenCalled()
   })
 
-  it("formats ApiError (429, 403 blocked, generic) and non-Error failures and resets nonce after editing", async () => {
+  it("formats ApiError (429, 403 blocked, generic) and non-Error failures when background send rejects while mounted", async () => {
     const originalMatchMedia = window.matchMedia
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({
       matches: false,
@@ -1440,46 +1456,44 @@ describe("InboxPopover inline reply in Unreads", () => {
       expect(send).toHaveClass("community-composer-send")
       expect(send).toBeDisabled()
 
-      const firstFile = new File(["draft-1"], "first.txt", { type: "text/plain" })
-      fireEvent.change(fileInput, { target: { files: [firstFile] } })
-      await waitFor(() => {
-        expect(send).toBeEnabled()
-      })
+      const submitFile = async (name: string) => {
+        const file = new File([name], name, { type: "text/plain" })
+        fireEvent.change(fileInput, { target: { files: [file] } })
+        await waitFor(() => {
+          expect(send).toBeEnabled()
+          expect(renderer.queryByRole("alert")).toBeNull()
+        })
+        fireEvent.click(send)
+        await waitFor(() => {
+          expect(renderer.queryByText(name)).toBeNull()
+        })
+      }
 
-      fireEvent.click(send)
+      await submitFile("first.txt")
       await waitFor(() => {
         expect(renderer.getByRole("alert")).toHaveTextContent("You're sending messages too quickly — wait a moment and try again.")
       })
-      const firstNonce = onReplyChannel.mock.calls[0]?.[2]
 
-      fireEvent.click(send)
+      await submitFile("second.txt")
       await waitFor(() => {
         expect(renderer.getByRole("alert")).toHaveTextContent("User is blocked")
       })
-      expect(onReplyChannel.mock.calls[1]?.[2]).toBe(firstNonce)
 
-      const secondFile = new File(["draft-2"], "second.txt", { type: "text/plain" })
-      fireEvent.change(fileInput, { target: { files: [secondFile] } })
-      await waitFor(() => {
-        expect(renderer.queryByRole("alert")).toBeNull()
-      })
-      fireEvent.click(send)
+      await submitFile("third.txt")
       await waitFor(() => {
         expect(renderer.getByRole("alert")).toHaveTextContent("Server overloaded")
       })
-      const secondNonce = onReplyChannel.mock.calls[2]?.[2]
-      expect(secondNonce).not.toBe(firstNonce)
 
-      fireEvent.click(send)
+      await submitFile("fourth.txt")
       await waitFor(() => {
         expect(renderer.getByRole("alert")).toHaveTextContent("Could not send reply — try again.")
       })
 
-      fireEvent.click(send)
+      await submitFile("fifth.txt")
       await waitFor(() => {
-        expect(renderer.queryByText("first.txt")).toBeNull()
-        expect(renderer.queryByText("second.txt")).toBeNull()
+        expect(onReplyChannel).toHaveBeenCalledTimes(5)
       })
+      expect(renderer.queryByRole("alert")).toBeNull()
     } finally {
       window.matchMedia = originalMatchMedia
     }

@@ -1922,6 +1922,98 @@ describe("useReplyInboxChannel", () => {
       }),
     )
   })
+
+  it("optimistically clears channel unread scope before the background POST resolves, and rolls back with a toast on failure", async () => {
+    const mod = await loadMod()
+    const { ApiError } = await import("@/lib/errors")
+    await installCanonicalRegistry()
+    const { ingestAttentionSnapshot } = await import("@/lib/community-db/sync")
+    const canonical = attentionScenarioFixture({
+      scopes: [{
+        scopeId: "ch_opt",
+        channelId: "ch_opt",
+        serverId: "s_1",
+        parentChannelId: null,
+        ordinaryUnread: true,
+        lastUnreadSeq: 5,
+        attentionCount: 1,
+        lastAttentionSeq: 5,
+      }],
+      items: [
+        {
+          id: "mention:m_opt_5",
+          sourceId: "m_opt_5",
+          kind: "mention" as const,
+          scopeId: "ch_opt",
+          messageId: "m_opt_5",
+          actorUserId: "u_2",
+          createdAt: "2026-11-23T01:00:00.000Z",
+        },
+        {
+          id: "question:m_opt_q1",
+          sourceId: "m_opt_q1",
+          kind: "question" as const,
+          scopeId: "ch_opt",
+          messageId: "m_opt_q1",
+          actorUserId: "u_2",
+          createdAt: "2026-11-23T01:00:00.000Z",
+        },
+      ],
+      limit: 100,
+      truncated: false,
+      included: attentionIncluded({
+        profiles: [{
+          userId: "u_2", name: "Two", discriminator: "0002", avatar: "T", avatarVersion: 1,
+        }],
+        messages: [
+          {
+            id: "m_opt_5", channelId: "ch_opt", authorId: "u_2", content: "Ping",
+            createdAt: "2026-11-23T01:00:00.000Z", seq: 5,
+          },
+          {
+            id: "m_opt_q1", channelId: "ch_opt", authorId: "u_2", content: "Confirm",
+            createdAt: "2026-11-23T01:00:00.000Z", seq: 4, type: "question",
+          },
+        ],
+      }),
+    })
+    ingestAttentionSnapshot(canonicalRegistry!, canonical)
+
+    let rejectPost!: (reason: unknown) => void
+    apiFetchMock.mockImplementation((path: string) => {
+      if (path === "/api/community/channels/ch_opt/messages") {
+        return new Promise((_resolve, reject) => { rejectPost = reject })
+      }
+      if (path === "/api/community/users/me/attention") {
+        return Promise.resolve(canonical)
+      }
+      throw new Error("unexpected " + path)
+    })
+
+    mountHook(() => mod.useReplyInboxChannel())
+    const pending = startMutation({
+      channelId: "ch_opt",
+      content: "Optimistic reply",
+      nonce: "nonce-opt-fail",
+    })
+
+    // Unread scope and mention clear optimistically while the POST is still in flight; question Todo remains
+    await waitFor(() => {
+      expect(rejectPost).toBeTypeOf("function")
+      expect(canonicalRegistry.collections.attentionScopes.get("ch_opt")).toBeUndefined()
+      expect(canonicalRegistry.collections.attentionItems.get("mention:m_opt_5")).toBeUndefined()
+    })
+    expect(canonicalRegistry.collections.attentionItems.get("question:m_opt_q1")).toBeDefined()
+
+    // Failing in the background restores the unread scope and fires an error toast
+    await act(async () => {
+      rejectPost(new ApiError("rate_limited", 429))
+      await pending
+    })
+    expect(canonicalRegistry.collections.attentionScopes.get("ch_opt")).toBeDefined()
+    expect(canonicalRegistry.collections.attentionItems.get("mention:m_opt_5")).toBeDefined()
+    expect(toastMock).toHaveBeenCalledWith("You're sending messages too quickly — wait a moment and try again.")
+  })
 })
 
 describe("useSendScopedMessage — per-scope FIFO serialization", () => {

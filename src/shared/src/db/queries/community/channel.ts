@@ -1,6 +1,6 @@
 import { readServerRailSnapshot } from "./server-rail";
 import { sortServerRailRows } from "../../../community-server-rail";
-import { eq, and, asc, desc, isNotNull, isNull, inArray, lt, lte, ne, or, sql } from "drizzle-orm";
+import { eq, and, asc, desc, exists, isNotNull, isNull, inArray, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import type { SQLWrapper } from "drizzle-orm";
 import {
   communityChannel,
@@ -781,6 +781,7 @@ export function buildCreatorHandoffStatement(
   db: Database,
   scope: CreatorHandoffScope,
   removedUserIds: string[],
+  extraCondition?: SQL<unknown>,
 ) {
   const removedUsersJson = JSON.stringify([...new Set(removedUserIds)]);
   const scopePredicate = scope.kind === "server"
@@ -803,8 +804,12 @@ export function buildCreatorHandoffStatement(
     INNER JOIN ${communityServerMember} AS handoff_server_member
       ON handoff_server_member.server_id = ${communityChannel.serverId}
       AND handoff_server_member.user_id = handoff_member.user_id
+    CROSS JOIN ${user} AS handoff_user
     WHERE handoff_member.channel_id = ${communityChannel.id}
       AND handoff_member.relation = ${relation}
+      AND handoff_user.id = handoff_member.user_id
+      AND handoff_user.isBot = 0
+      AND handoff_user.deletedAt IS NULL
       AND ${notRemoved(sql.raw("handoff_member.user_id"))}
     ORDER BY handoff_member.added_at ASC, handoff_member.id ASC
     LIMIT 1
@@ -812,7 +817,11 @@ export function buildCreatorHandoffStatement(
   const serverMemberSuccessor = sql<string>`(
     SELECT handoff_server_member.user_id
     FROM ${communityServerMember} AS handoff_server_member
+    CROSS JOIN ${user} AS handoff_user
     WHERE handoff_server_member.server_id = ${communityChannel.serverId}
+      AND handoff_user.id = handoff_server_member.user_id
+      AND handoff_user.isBot = 0
+      AND handoff_user.deletedAt IS NULL
       AND ${notRemoved(sql.raw("handoff_server_member.user_id"))}
     ORDER BY handoff_server_member.joined_at ASC, handoff_server_member.id ASC
     LIMIT 1
@@ -820,8 +829,12 @@ export function buildCreatorHandoffStatement(
   const managerFallback = sql<string>`(
     SELECT handoff_manager.user_id
     FROM ${communityServerMember} AS handoff_manager
+    CROSS JOIN ${user} AS handoff_user
     WHERE handoff_manager.server_id = ${communityChannel.serverId}
       AND handoff_manager.role IN ('owner', 'admin')
+      AND handoff_user.id = handoff_manager.user_id
+      AND handoff_user.isBot = 0
+      AND handoff_user.deletedAt IS NULL
       AND ${notRemoved(sql.raw("handoff_manager.user_id"))}
     ORDER BY handoff_manager.joined_at ASC, handoff_manager.id ASC
     LIMIT 1
@@ -854,6 +867,7 @@ export function buildCreatorHandoffStatement(
         FROM json_each(${removedUsersJson}) AS removed_creator
         WHERE CAST(removed_creator.value AS TEXT) = ${communityChannel.creatorId}
       )`,
+      ...(extraCondition ? [extraCondition] : []),
     ))
     .returning({
       id: communityChannel.id,
@@ -863,17 +877,61 @@ export function buildCreatorHandoffStatement(
 
 /**
  * Atomically removes an access row and all notify rows below that access
- * unit. The child cleanup uses a subquery so the batch has no read/write gap.
+ * unit. When `requireSurvivingHuman` is set, every write in the batch is gated
+ * on another active human server member still holding access so the last human
+ * cannot leave a private channel orphaned behind bots.
  */
 export async function deleteChannelMemberAndChildParticipants(
   db: Database,
   channelId: string,
   userId: string,
-) {
+  opts?: { requireSurvivingHuman?: boolean },
+): Promise<
+  | { status: "removed"; removed: typeof communityChannelMember.$inferSelect | { id: string; creatorId: string | null } }
+  | { status: "last-human" }
+  | { status: "not-found" }
+> {
+  const requireSurvivingHuman = opts?.requireSurvivingHuman === true;
+  const survivingHumanGuard = requireSurvivingHuman
+    ? sql<boolean>`(
+        EXISTS (
+          SELECT 1
+          FROM ${communityChannelMember} AS surviving_member
+          INNER JOIN ${communityChannel} AS target_channel
+            ON target_channel.id = surviving_member.channel_id
+          INNER JOIN ${communityServerMember} AS surviving_server_member
+            ON surviving_server_member.server_id = target_channel.server_id
+            AND surviving_server_member.user_id = surviving_member.user_id
+          INNER JOIN ${user} AS surviving_user
+            ON surviving_user.id = surviving_member.user_id
+            AND surviving_user.isBot = 0
+            AND surviving_user.deletedAt IS NULL
+          WHERE surviving_member.channel_id = ${channelId}
+            AND surviving_member.relation = 'access'
+            AND surviving_member.user_id != ${userId}
+        )
+        OR EXISTS (
+          SELECT 1
+          FROM ${communityChannel} AS target_channel
+          INNER JOIN ${communityServerMember} AS surviving_server_member
+            ON surviving_server_member.server_id = target_channel.server_id
+            AND surviving_server_member.user_id = target_channel.creator_id
+          INNER JOIN ${user} AS surviving_user
+            ON surviving_user.id = target_channel.creator_id
+            AND surviving_user.isBot = 0
+            AND surviving_user.deletedAt IS NULL
+          WHERE target_channel.id = ${channelId}
+            AND target_channel.creator_id IS NOT NULL
+            AND target_channel.creator_id != ${userId}
+        )
+      )`
+    : undefined;
+
   const handoffCreators = buildCreatorHandoffStatement(
     db,
     { kind: "channel-tree", channelId },
     [userId],
+    survivingHumanGuard,
   );
   const removeAccess = db
     .delete(communityChannelMember)
@@ -882,6 +940,7 @@ export async function deleteChannelMemberAndChildParticipants(
         eq(communityChannelMember.channelId, channelId),
         eq(communityChannelMember.userId, userId),
         eq(communityChannelMember.relation, "access"),
+        ...(survivingHumanGuard ? [survivingHumanGuard] : []),
       ),
     )
     .returning();
@@ -896,16 +955,50 @@ export async function deleteChannelMemberAndChildParticipants(
         inArray(communityChannelMember.channelId, childIds),
         eq(communityChannelMember.userId, userId),
         eq(communityChannelMember.relation, "notify"),
+        ...(survivingHumanGuard ? [survivingHumanGuard] : []),
       ),
     );
+  const stillMemberOrCreator = requireSurvivingHuman
+    ? db
+        .select({ id: communityChannel.id })
+        .from(communityChannel)
+        .where(
+          and(
+            eq(communityChannel.id, channelId),
+            or(
+              eq(communityChannel.creatorId, userId),
+              exists(
+                db
+                  .select({ id: communityChannelMember.id })
+                  .from(communityChannelMember)
+                  .where(
+                    and(
+                      eq(communityChannelMember.channelId, channelId),
+                      eq(communityChannelMember.userId, userId),
+                      eq(communityChannelMember.relation, "access"),
+                    ),
+                  ),
+              ),
+            ),
+          ),
+        )
+        .limit(1)
+    : null;
+
   const results = (await db.batch([
     handoffCreators,
     removeAccess,
     removeChildParticipants,
+    ...(stillMemberOrCreator ? [stillMemberOrCreator] : []),
   ] as any)) as any[];
-  return (results[1] as Array<typeof communityChannelMember.$inferSelect>)[0]
+  const removed = (results[1] as Array<typeof communityChannelMember.$inferSelect>)[0]
     ?? (results[0] as Array<{ id: string; creatorId: string | null }>)[0]
     ?? null;
+  if (removed) return { status: "removed", removed };
+  if (stillMemberOrCreator && (results[3] as Array<{ id: string }>).length > 0) {
+    return { status: "last-human" };
+  }
+  return { status: "not-found" };
 }
 
 export async function deleteThreadParticipantWithCreatorHandoff(

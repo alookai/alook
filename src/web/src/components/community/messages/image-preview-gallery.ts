@@ -6,5 +6,7 @@ export function withImageGallery(image: ImagePreview, messages: readonly Pick<Ms
       thumbnailUrl: attachment.thumbnailUrl, name: attachment.name, width: attachment.width, height: attachment.height }] : [],
   ))
   const selected = images.find(item => image.key ? item.key === image.key : item.originalUrl === image.originalUrl)
-  return selected ? { ...selected, images } : image
+  return selected
+    ? { ...selected, images, ...(image.originRect ? { originRect: image.originRect } : {}) }
+    : image
 }

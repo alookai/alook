@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { ImageCropDialog } from "@/components/community/image-crop-dialog";
 import { acquireIconCropSource, type IconCropSource } from "@/lib/community/image-crop";
@@ -83,9 +84,14 @@ export function BotAvatarPickerDialog({ image, onChange }: BotAvatarPickerDialog
 
         <DialogContent className={
           isMobile
-            ? "top-auto left-0 translate-x-0 translate-y-0 bottom-0 max-w-full sm:max-w-full w-full rounded-b-none rounded-t-xl max-h-[85%] overflow-y-auto scrollbar-none pb-4"
-            : "sm:max-w-120"
+            ? "top-auto left-0 translate-x-0 translate-y-0 bottom-0 flex max-h-[85%] w-full max-w-full flex-col overflow-hidden rounded-t-xl rounded-b-none p-0 sm:max-w-full"
+            : "flex flex-col overflow-hidden p-0 sm:max-w-120"
         }>
+          <ScrollArea
+            className="flex min-h-0 flex-1 flex-col"
+            viewportClassName="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+            contentClassName="flex flex-col gap-4 p-4"
+          >
           <DialogHeader>
             <DialogTitle>Choose Avatar</DialogTitle>
           </DialogHeader>
@@ -145,6 +151,7 @@ export function BotAvatarPickerDialog({ image, onChange }: BotAvatarPickerDialog
               Done
             </Button>
           )}
+          </ScrollArea>
         </DialogContent>
       </Dialog>
       {pendingCropSrc && (

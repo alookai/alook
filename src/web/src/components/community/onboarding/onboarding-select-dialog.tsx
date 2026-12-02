@@ -5,6 +5,7 @@ import { type LucideIcon } from "lucide-react";
 import { CheckIcon, ChevronDown, LoaderCircleIcon, PencilIcon, RefreshCwIcon } from "@/components/icons/lucide";
 
 import { Button } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { ProviderLogo } from "@/components/provider-logo"
 import {
   Dialog,
@@ -156,10 +157,14 @@ export function OnboardingSelectDialog({
       <DialogContent
         data-testid={testId}
         showCloseButton={dismissible}
-        className="max-h-[calc(var(--app-overlay-safe-height)-2rem)] gap-0 overflow-y-auto border-0 p-0 shadow-(--e2) ring-0 scrollbar-none sm:max-w-xl"
+        className="flex max-h-[calc(var(--app-overlay-safe-height)-2rem)] flex-col gap-0 overflow-hidden border-0 p-0 shadow-(--e2) ring-0 sm:max-w-xl"
         initialFocus={false}
         aria-busy={busy}
       >
+        <ScrollArea
+          className="flex min-h-0 flex-1 flex-col"
+          viewportClassName="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+        >
         <form onSubmit={handleSubmit}>
           <DialogHeader className="gap-4 px-4 pt-4 pb-4 sm:px-6 sm:pt-6 sm:pb-6">
             {step ? (
@@ -410,6 +415,7 @@ export function OnboardingSelectDialog({
             </Button>
           </DialogFooter>}
         </form>
+        </ScrollArea>
       </DialogContent>
     </Dialog>
   )

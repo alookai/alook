@@ -8,9 +8,9 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 385,
+    "composition": 387,
     "environment": 14,
-    "direct": 173,
+    "direct": 174,
     "nonvisual": 33
   },
   "entries": [
@@ -786,6 +786,21 @@
         }
       ],
       "reason": "Server parameter/tracking wrapper delegates visual output to the original InviteAcceptClient, mounted by the invitation stories. The wrapper and SignupTracker are not claimed as mounted or validated."
+    },
+    {
+      "source": "src/web/src/app/(public-community)/p/[token]/loading.tsx",
+      "application": "Web",
+      "candidates": [
+        "PublicSharedPageLoading"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-open-artifact--public-share-loading",
+          "region": "Route-level loading wrapper delegating to PageLoadingOverlay"
+        }
+      ],
+      "reason": "Route-level loading boundary delegates directly to PageLoadingOverlay, mounted by the PublicShareLoading story."
     },
     {
       "source": "src/web/src/app/(public-community)/p/[token]/page.tsx",
@@ -3894,6 +3909,34 @@
       "reason": "The story mounts the product component with local fixture data."
     },
     {
+      "source": "src/web/src/components/community/messages/message-image-stack.tsx",
+      "application": "Web",
+      "candidates": [
+        "MessageImageStack",
+        "StackCard"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-attachments-and-rich-content--image-stack-three",
+          "region": "Three consecutive images rendered as an angled stack that fans out on hover or focus and opens the gallery lightbox."
+        },
+        {
+          "story": "web-business-attachments-and-rich-content--image-stack-overflow",
+          "region": "Six consecutive images capped at four visible fanned cards with a +2 overflow badge and full lightbox gallery."
+        },
+        {
+          "story": "web-business-attachments-and-rich-content--image-stack-mixed-ratios",
+          "region": "Mixed aspect-ratio images clamped to a fixed 3:4 to 4:3 outer frame with object-cover."
+        },
+        {
+          "story": "web-business-attachments-and-rich-content--image-stack-touch-swipe",
+          "region": "Draggable touch-mode card stack supporting live horizontal drag-follow, spring-back, throw-to-back, and activeIndex/total pill."
+        }
+      ],
+      "reason": "The stories mount MessageImageStack with local image fixtures wired to ImageLightbox; touch swipe and download outcomes require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/community/messages/message-list-row.tsx",
       "application": "Web",
       "candidates": [],
@@ -4643,6 +4686,21 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/pages/page-loading-overlay.tsx",
+      "application": "Web",
+      "candidates": [
+        "PageLoadingOverlay"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-open-artifact--public-share-loading",
+          "region": "Branded Alook Page loading overlay with 5-bot orbiting mark"
+        }
+      ],
+      "reason": "The authored story mounts PageLoadingOverlay directly in fullscreen public Page layout."
     },
     {
       "source": "src/web/src/components/community/pages/public-page-viewer.tsx",
@@ -5566,6 +5624,7 @@
       "application": "Web",
       "candidates": [
         "ServerRail",
+        "ServerRailActiveTab",
         "ServerRailContent",
         "ServerRailFrame",
         "ServerRailPending",
@@ -9947,6 +10006,36 @@
       "source": "src/storybook/stories/business/attachments.stories.tsx"
     },
     {
+      "id": "web-business-attachments-and-rich-content--image-stack-three",
+      "title": "Web/Business/Attachments and rich content",
+      "name": "Image Stack Three",
+      "source": "src/storybook/stories/business/attachments.stories.tsx"
+    },
+    {
+      "id": "web-business-attachments-and-rich-content--image-stack-four",
+      "title": "Web/Business/Attachments and rich content",
+      "name": "Image Stack Four",
+      "source": "src/storybook/stories/business/attachments.stories.tsx"
+    },
+    {
+      "id": "web-business-attachments-and-rich-content--image-stack-overflow",
+      "title": "Web/Business/Attachments and rich content",
+      "name": "Image Stack Overflow",
+      "source": "src/storybook/stories/business/attachments.stories.tsx"
+    },
+    {
+      "id": "web-business-attachments-and-rich-content--image-stack-mixed-ratios",
+      "title": "Web/Business/Attachments and rich content",
+      "name": "Image Stack Mixed Ratios",
+      "source": "src/storybook/stories/business/attachments.stories.tsx"
+    },
+    {
+      "id": "web-business-attachments-and-rich-content--image-stack-touch-swipe",
+      "title": "Web/Business/Attachments and rich content",
+      "name": "Image Stack Touch Swipe",
+      "source": "src/storybook/stories/business/attachments.stories.tsx"
+    },
+    {
       "id": "web-business-attachments-and-rich-content--download",
       "title": "Web/Business/Attachments and rich content",
       "name": "Download",
@@ -10340,6 +10429,12 @@
       "id": "web-business-open-artifact--public-share-live",
       "title": "Web/Business/Open Artifact",
       "name": "Public Share Live",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--public-share-loading",
+      "title": "Web/Business/Open Artifact",
+      "name": "Public Share Loading",
       "source": "src/storybook/stories/business/open-artifact.stories.tsx"
     },
     {

@@ -43,5 +43,10 @@
     "source": "/blog/prevent-claude-code-opencode-duplicating-work",
     "destination": "/blog/prevent-coding-agents-duplicating-work",
     "statusCode": 301
+  },
+  {
+    "source": "/blog/run-ai-agent-team-that-stays-on-track",
+    "destination": "/blog/human-agent-collaboration",
+    "statusCode": 301
   }
 ]

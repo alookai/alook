@@ -51,6 +51,11 @@ describe("blogRedirects", () => {
 				destination: "/blog/prevent-coding-agents-duplicating-work",
 				statusCode: 301,
 			},
+			{
+				source: "/blog/run-ai-agent-team-that-stays-on-track",
+				destination: "/blog/human-agent-collaboration",
+				statusCode: 301,
+			},
 		]);
 	});
 	it("keeps redirect sources retired and destinations final published articles", () => {

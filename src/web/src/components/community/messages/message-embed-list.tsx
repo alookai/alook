@@ -5,6 +5,8 @@ import { MessageExternalLink } from "./message-external-link"
 import { AttachmentCard } from "./attachment-card"
 import { MessageOpenArtifactCard } from "./open-artifact-card"
 import { MessageImageAttachment } from "./message-image-attachment"
+import { MessageImageStack } from "./message-image-stack"
+import { groupVisibleAttachments } from "./message-image-stack-layout"
 import { RemoteContentImage, RemoteIdentityImage } from "@/components/remote-image/remote-image"
 import { avatarInitial } from "@/lib/community/avatar"
 import { tid } from "@/lib/community/testids"
@@ -29,26 +31,46 @@ export function MessageEmbedList({
   onOpenPage?: (page: AlookPageOpenTarget) => void
   onImageLoad?: () => void
 }) {
+  const attachmentGroups = groupVisibleAttachments(visibleAttachments)
+
   return (
     <>
-      {visibleAttachments.length > 0 && (
+      {attachmentGroups.length > 0 && (
         <div className="flex flex-col gap-2">
-          {visibleAttachments.map(({ attachment: a, index: i }) => {
+          {attachmentGroups.map((group) => {
+            if (group.kind === "image-stack") {
+              const firstIndex = group.items[0]?.index ?? 0
+              return (
+                <MessageImageStack
+                  key={`${message.id}:stack:${firstIndex}`}
+                  message={message}
+                  items={group.items}
+                  selectMode={selectMode}
+                  onPreviewImage={onPreviewImage}
+                  onImageLoad={onImageLoad}
+                />
+              )
+            }
+            const { attachment: a, index: i } = group.item
             if (a.kind === "image") {
               return (
                 <MessageImageAttachment
                   key={`${message.id}:${i}`}
+                  sourceKey={`${message.id}:${i}`}
                   testId={tid.messageImage(message.id, i)}
                   attachment={a}
                   contextMenuDisabled={selectMode}
-                  onOpen={onPreviewImage && (() => onPreviewImage(withImageGallery({
-                    key: `${message.id}:${i}`,
-                    originalUrl: a.url,
-                    thumbnailUrl: a.thumbnailUrl,
-                    name: a.name,
-                    width: a.width,
-                    height: a.height,
-                  }, [message])))}
+                  onOpen={onPreviewImage && ((originRect) => onPreviewImage({
+                    ...withImageGallery({
+                      key: `${message.id}:${i}`,
+                      originalUrl: a.url,
+                      thumbnailUrl: a.thumbnailUrl,
+                      name: a.name,
+                      width: a.width,
+                      height: a.height,
+                    }, [message]),
+                    ...(originRect ? { originRect } : {}),
+                  }))}
                   onReady={onImageLoad}
                 />
               )

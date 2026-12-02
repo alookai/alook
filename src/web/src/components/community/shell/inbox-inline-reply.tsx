@@ -41,40 +41,32 @@ export function InboxInlineReply({
   onSend: (content: string, nonce: string) => Promise<InboxInlineReplyOutcome>
 }) {
   const [value, setValue] = useState("")
-  const [sending, setSending] = useState(false)
-  const [pendingNonce, setPendingNonce] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   const trimmed = value.trim()
-  const canSend = !disabled && !sending && trimmed.length > 0
+  const canSend = !disabled && trimmed.length > 0
 
-  const submit = async () => {
+  const submit = () => {
     if (!canSend) return
-    const nonce = pendingNonce ?? generateReplyNonce()
-    if (pendingNonce === null) setPendingNonce(nonce)
+    const payload = trimmed
+    const nonce = generateReplyNonce()
+    setValue("")
     setErrorMessage(null)
-    setSending(true)
-    try {
-      const outcome = await onSend(trimmed, nonce)
+    void Promise.resolve(onSend(payload, nonce)).then((outcome) => {
       if (outcome && outcome.accepted === false) {
-        setPendingNonce(null)
+        setValue((current) => (current.length === 0 ? payload : current))
         setErrorMessage(outcome.error ?? "Could not send reply — try again.")
-        return
       }
-      setValue("")
-      setPendingNonce(null)
-    } catch (error) {
-      if (!isAbortError(error)) {
-        setErrorMessage(formatInlineReplyError(error))
-      }
-    } finally {
-      setSending(false)
-    }
+    }).catch((error) => {
+      if (isAbortError(error)) return
+      setValue((current) => (current.length === 0 ? payload : current))
+      setErrorMessage(formatInlineReplyError(error))
+    })
   }
 
   const handleSubmit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault()
-    void submit()
+    submit()
   }
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -85,7 +77,7 @@ export function InboxInlineReply({
     if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) {
       return
     }
-    void submit()
+    submit()
   }
 
   return (
@@ -110,13 +102,12 @@ export function InboxInlineReply({
             enterKeyHint="send"
             data-testid={inputTestId}
             value={value}
-            disabled={disabled || sending}
+            disabled={disabled}
             placeholder={placeholder}
             aria-label={inputLabel}
             aria-invalid={errorMessage ? true : undefined}
             onChange={(event) => {
               setValue(event.target.value)
-              if (pendingNonce !== null) setPendingNonce(null)
               if (errorMessage) setErrorMessage(null)
             }}
             onKeyDown={handleKeyDown}
@@ -128,7 +119,6 @@ export function InboxInlineReply({
           testId={sendTestId}
           ariaLabel="Send reply"
           disabled={!canSend}
-          sending={sending}
         />
       </div>
       {errorMessage && (

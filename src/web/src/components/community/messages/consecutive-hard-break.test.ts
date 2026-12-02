@@ -41,8 +41,9 @@ function keyEvent(overrides: Partial<KeyboardEvent> = {}): KeyboardEvent {
   } as unknown as KeyboardEvent
 }
 
-function viewFor(editor: Editor): EditorView {
+function viewFor(editor: Editor, composing = false): EditorView {
   return {
+    composing,
     state: editor.state,
     dispatch: (transaction) => editor.view.updateState(editor.state.apply(transaction)),
   } as EditorView
@@ -129,6 +130,9 @@ describe("consecutive terminal hard breaks", () => {
     { key: "Escape" },
     { shiftKey: false },
     { isComposing: true },
+    { metaKey: true },
+    { ctrlKey: true },
+    { altKey: true },
   ])("ignores non-soft-break key paths: %o", (overrides) => {
     const editor = createEditor({
       type: "doc",
@@ -141,6 +145,21 @@ describe("consecutive terminal hard breaks", () => {
     const event = keyEvent(overrides)
 
     expect(normalizeConsecutiveTerminalHardBreak(viewFor(editor), event)).toBe(false)
+    expect(event.preventDefault).not.toHaveBeenCalled()
+  })
+
+  it("ignores Shift+Enter when view.composing is true", () => {
+    const editor = createEditor({
+      type: "doc",
+      content: [{
+        type: "paragraph",
+        content: [{ type: "hardBreak" }],
+      }],
+    })
+    editor.commands.setTextSelection(editor.state.doc.content.size)
+    const event = keyEvent()
+
+    expect(normalizeConsecutiveTerminalHardBreak(viewFor(editor, true), event)).toBe(false)
     expect(event.preventDefault).not.toHaveBeenCalled()
   })
 })

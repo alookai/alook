@@ -6,7 +6,7 @@ import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
 import { serverMembershipKey, profileSchema } from "@/lib/community-db/schema"
-import { useSetMemberRole, useKickMember } from "./members"
+import { useSetMemberRole, useKickMember, useAddOwnedBotToServer } from "./members"
 import { useServerMembers } from "../use-server-members"
 import { captureCommunityLiveSnapshotToken, publishCommunityMemberRole } from "@/lib/community-db/sync"
 
@@ -123,5 +123,26 @@ describe("Native member command canonical publication", () => {
     view.confirmRemoteRole("owner")
     await act(async () => { view.held.reject(new Error("failed")); await request })
     await waitFor(() => expect(view.rendered.result.current.roster.members[0]?.role).toBe("owner"))
+  })
+
+  it("directly adds an owned bot via POST /members and invalidates invitable friends and bot memberships", async () => {
+    const owner = await createCommunityQueryOwner()
+    const invalidateSpy = vi.spyOn(owner.client, "invalidateQueries")
+    apiFetch.mockResolvedValueOnce({ serverId: "srv_1", online: true, alreadyMember: false, member: { id: "mem_bot", userId: "bot_1" } })
+    const wrapper = ({ children }: PropsWithChildren) => createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, retainOwner: true }, children)
+    const rendered = renderHook(() => useAddOwnedBotToServer(), { wrapper })
+    await act(async () => {
+      await rendered.result.current.mutateAsync({ serverId: "srv_1", userId: "bot_1" })
+    })
+    expect(apiFetch).toHaveBeenCalledWith(
+      "/api/community/servers/srv_1/members",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ userId: "bot_1" }),
+        authenticationAccount: "viewer",
+      }),
+    )
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: communityKeys.invitableFriends("srv_1") }, { cancelRefetch: false })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: communityKeys.botMemberships("bot_1") }, { cancelRefetch: false })
   })
 })

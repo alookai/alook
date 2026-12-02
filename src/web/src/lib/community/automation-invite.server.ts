@@ -6,6 +6,7 @@ import { parseBody, writeError, writeJSON } from "@/lib/middleware/helpers"
 import { checkRateLimit } from "@/lib/rate-limit"
 import { createCommunityMessage } from "./message-handler"
 import { fanOutToServerMembers } from "./fanout"
+import { addOwnedBotToServer } from "./server-bot-join.server"
 
 const InvitationInput = z.strictObject({ friend: z.string().min(1).max(128).refine((value) => Boolean(parseNameAndTag(value)), "Use a full friend handle") })
 
@@ -21,6 +22,22 @@ export async function inviteAutomationFriend(req: NextRequest, ctx: { env: Env; 
   if (!server) return writeError("Server not found", 404)
   const friend = await queries.automation.getFriendByHandle(db, ctx.userId, body.friend)
   if (!friend) return writeError("Friend not found", 404)
+  if (friend.isBot && friend.ownerUserId === ctx.userId) {
+    const joined = await addOwnedBotToServer(db, {
+      serverId: server.id,
+      botId: friend.id,
+      ownerUserId: ctx.userId,
+    })
+    if (!joined.ok) return writeError(joined.error, joined.status)
+    return writeJSON({
+      invitation: {
+        server: formatHandle(server.name, server.discriminator),
+        friend: formatHandle(friend.name, friend.discriminator),
+        sent: true,
+        joined: true,
+      },
+    }, 201)
+  }
   const messageLimit = await checkRateLimit(ctx.env, "community:msgSend", ctx.userId)
   if (!messageLimit.allowed) return writeError("Message rate limit exceeded", 429, { "Retry-After": String(messageLimit.retryAfterSec) })
   const now = new Date().toISOString()

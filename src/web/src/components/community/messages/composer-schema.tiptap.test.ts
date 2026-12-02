@@ -1,0 +1,290 @@
+import { Editor } from "@tiptap/react"
+import { DOMParser as PMDOMParser, Slice } from "@tiptap/pm/model"
+import { JSDOM } from "jsdom"
+import { afterEach, describe, expect, it } from "vitest"
+import {
+  buildCommunityChannelRefExtension,
+  EMPTY_CHANNEL_REF_STATE,
+} from "@/lib/community/channel-ref-extension"
+import {
+  buildCommunityMentionExtension,
+  EMPTY_MENTION_STATE,
+} from "@/lib/community/mention-extension"
+import { migrateLegacyComposerDraft } from "@/lib/community/composer-draft"
+import { buildPasteDom } from "@/lib/community/paste-plain-text"
+import {
+  composerDocumentExtensions,
+  hasSendableContent,
+  isVisuallyBareEmpty,
+  normalizeComposerPaste,
+  serializeComposerDocument,
+} from "./composer-schema"
+
+const editors: Editor[] = []
+
+function createComposerEditor(
+  content: Parameters<typeof Editor>[0]["content"] = { type: "doc", content: [{ type: "paragraph" }] },
+): Editor {
+  const editor = new Editor({
+    element: null,
+    extensions: [
+      ...composerDocumentExtensions(),
+      buildCommunityMentionExtension({
+        editorRef: { current: null },
+        canSuggest: () => false,
+        membersRef: { current: [] },
+        contextRef: { current: "channel" },
+        popupRef: { current: EMPTY_MENTION_STATE },
+        setPopup: () => {},
+      }),
+      buildCommunityChannelRefExtension({
+        editorRef: { current: null },
+        canSuggest: () => false,
+        candidatesRef: { current: [] },
+        popupRef: { current: EMPTY_CHANNEL_REF_STATE },
+        setPopup: () => {},
+      }),
+    ],
+    content,
+  })
+  editors.push(editor)
+  return editor
+}
+
+afterEach(() => {
+  editors.splice(0).forEach((editor) => editor.destroy())
+})
+
+describe("composer allowlist schema", () => {
+  it("registers the exact allowlist of ProseMirror nodes and zero marks", () => {
+    const editor = createComposerEditor()
+    expect(Object.keys(editor.schema.nodes).sort()).toEqual([
+      "channelRef",
+      "doc",
+      "hardBreak",
+      "mention",
+      "paragraph",
+      "text",
+    ])
+    expect(Object.keys(editor.schema.marks)).toEqual([])
+  })
+
+  it("keeps markdown syntax, URLs, and Cmd+U as literal plain text with zero auto-conversion", () => {
+    const editor = createComposerEditor()
+    const samples = [
+      "1. ordered item",
+      "- bullet item",
+      "> quoted text",
+      "```ts",
+      "# heading",
+      "https://example.com/path?a=1",
+    ]
+    for (const sample of samples) {
+      editor.commands.setContent({ type: "doc", content: [{ type: "paragraph" }] })
+      editor.commands.insertContent({ type: "text", text: sample })
+      expect(editor.state.doc.childCount).toBe(1)
+      expect(editor.state.doc.firstChild?.type.name).toBe("paragraph")
+      expect(serializeComposerDocument(editor)).toBe(sample)
+    }
+
+    // No underline or link mark commands exist in the schema.
+    expect("toggleUnderline" in editor.commands).toBe(false)
+    expect("setLink" in editor.commands).toBe(false)
+    expect("toggleBold" in editor.commands).toBe(false)
+    expect("toggleOrderedList" in editor.commands).toBe(false)
+  })
+
+  it("serializes paragraphs, hard breaks, mentions, and channel refs losslessly", () => {
+    const editor = createComposerEditor({
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "1. Ping " },
+            { type: "mention", attrs: { id: "u1", label: "Alice#0001" } },
+            { type: "hardBreak" },
+            { type: "text", text: "2. Check " },
+            {
+              type: "channelRef",
+              attrs: {
+                id: "c1",
+                label: "general",
+                serverId: "s1",
+                serverName: "Alook",
+                serverDiscriminator: "5620",
+              },
+            },
+          ],
+        },
+        {
+          type: "paragraph",
+          content: [{ type: "text", text: "Closing paragraph" }],
+        },
+      ],
+    })
+    expect(serializeComposerDocument(editor)).toBe(
+      "1. Ping @Alice#0001\n2. Check /Alook#5620/general\n\nClosing paragraph",
+    )
+  })
+
+  it("hydrates migrated legacy orderedList/mark drafts with errorOnInvalidContent enabled", () => {
+    const legacy = {
+      type: "doc",
+      content: [
+        {
+          type: "orderedList",
+          attrs: { start: 3 },
+          content: [
+            {
+              type: "listItem",
+              content: [{
+                type: "paragraph",
+                content: [
+                  { type: "mention", attrs: { id: "u1", label: "Alice#0001" } },
+                  { type: "text", text: " review ", marks: [{ type: "underline" }] },
+                  { type: "text", text: "https://example.com", marks: [{ type: "link", attrs: { href: "https://example.com" } }] },
+                ],
+              }],
+            },
+            {
+              type: "listItem",
+              content: [{
+                type: "paragraph",
+                content: [{ type: "text", text: "follow up" }],
+              }],
+            },
+          ],
+        },
+      ],
+    }
+    const migrated = migrateLegacyComposerDraft(legacy)
+    const editor = createComposerEditor()
+    expect(() =>
+      editor.commands.setContent(migrated as Parameters<typeof editor.commands.setContent>[0], {
+        emitUpdate: false,
+        errorOnInvalidContent: true,
+      }),
+    ).not.toThrow()
+    expect(serializeComposerDocument(editor)).toBe(
+      "3. @Alice#0001 review https://example.com\n\n4. follow up",
+    )
+  })
+
+  it("normalizes external HTML via text/plain while leaving internal ProseMirror pill slices intact", () => {
+    const domDoc = new JSDOM("<!doctype html><html><body></body></html>").window.document
+    const editor = createComposerEditor()
+    const view = {
+      dom: { ownerDocument: domDoc },
+      get state() { return editor.state },
+      dispatch: (tr: Parameters<typeof editor.state.apply>[0]) => {
+        editor.view.updateState(editor.state.apply(tr))
+      },
+    } as unknown as Parameters<typeof normalizeComposerPaste>[0]
+
+    const externalHandled = normalizeComposerPaste(
+      view,
+      "1. Alpha\n2. Beta\n\nGamma",
+      "<h1>1. Alpha</h1><ul><li><b>2. Beta</b></li></ul><p><a href='https://x.test'>Gamma</a></p>",
+      Slice.empty,
+    )
+    expect(externalHandled).toBe(true)
+    expect(serializeComposerDocument(editor)).toBe("1. Alpha\n2. Beta\n\nGamma")
+
+    const internalHandled = normalizeComposerPaste(
+      view,
+      "@Alice#0001",
+      '<span data-pm-slice="1 1 []" data-type="mention" data-id="u1" data-label="Alice#0001">@Alice</span>',
+      Slice.empty,
+    )
+    expect(internalHandled).toBe(false)
+  })
+
+  it("round-trips plain-text pastes with leading and trailing newlines through DOMParser", () => {
+    const domDoc = new JSDOM("<!doctype html><html><body></body></html>").window.document
+    const editor = createComposerEditor()
+    const samples = ["\n", "\nleading", "trailing\n", "\n\nblank-before", "blank-after\n\n"]
+    for (const sample of samples) {
+      editor.commands.setContent({ type: "doc", content: [{ type: "paragraph" }] })
+      const dom = buildPasteDom(sample, domDoc)
+      const slice = PMDOMParser.fromSchema(editor.schema).parseSlice(dom, {
+        preserveWhitespace: true,
+        context: editor.state.selection.$from,
+      })
+      editor.view.updateState(editor.state.apply(editor.state.tr.replaceSelection(slice)))
+      expect(serializeComposerDocument(editor)).toBe(sample)
+    }
+  })
+})
+
+describe("composer dual doc predicates", () => {
+  it("distinguishes visually bare empty docs from blank lines, whitespace, and sendable content", () => {
+    const cases: Array<{
+      name: string
+      content: Parameters<typeof Editor>[0]["content"]
+      bareEmpty: boolean
+      sendable: boolean
+    }> = [
+      {
+        name: "bare empty paragraph",
+        content: { type: "doc", content: [{ type: "paragraph" }] },
+        bareEmpty: true,
+        sendable: false,
+      },
+      {
+        name: "spaces only",
+        content: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "   " }] }] },
+        bareEmpty: false,
+        sendable: false,
+      },
+      {
+        name: "single Shift+Enter hardBreak",
+        content: { type: "doc", content: [{ type: "paragraph", content: [{ type: "hardBreak" }] }] },
+        bareEmpty: false,
+        sendable: false,
+      },
+      {
+        name: "double Shift+Enter or mobile/forum Enter blank paragraphs",
+        content: { type: "doc", content: [{ type: "paragraph" }, { type: "paragraph" }] },
+        bareEmpty: false,
+        sendable: false,
+      },
+      {
+        name: "literal ordered list marker 1. ",
+        content: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "1. " }] }] },
+        bareEmpty: false,
+        sendable: true,
+      },
+      {
+        name: "mention pill only",
+        content: {
+          type: "doc",
+          content: [{ type: "paragraph", content: [{ type: "mention", attrs: { id: "u1", label: "Alice#0001" } }] }],
+        },
+        bareEmpty: false,
+        sendable: true,
+      },
+      {
+        name: "channelRef pill only",
+        content: {
+          type: "doc",
+          content: [{
+            type: "paragraph",
+            content: [{
+              type: "channelRef",
+              attrs: { id: "c1", label: "general", serverId: "s1", serverName: "Alook", serverDiscriminator: "5620" },
+            }],
+          }],
+        },
+        bareEmpty: false,
+        sendable: true,
+      },
+    ]
+
+    for (const testCase of cases) {
+      const editor = createComposerEditor(testCase.content)
+      expect(isVisuallyBareEmpty(editor.state.doc), `${testCase.name}: bareEmpty`).toBe(testCase.bareEmpty)
+      expect(hasSendableContent(editor.state.doc), `${testCase.name}: sendable`).toBe(testCase.sendable)
+    }
+  })
+})

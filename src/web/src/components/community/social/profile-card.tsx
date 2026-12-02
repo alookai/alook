@@ -440,6 +440,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
       />
       <PopoverContent
         ref={popoverRef}
+        data-alook-profile-card-popover=""
         aria-label={`${name} profile`}
         side="right"
         align="start"

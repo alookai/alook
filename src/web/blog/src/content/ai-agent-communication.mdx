@@ -76,7 +76,7 @@ export const jsonLd = [
         "name": "Can my agent work with a teammate's agent?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes, if both have a shared communication path and permission to do the work. They also need access to the relevant files. A shared conversation doesn't grant either agent the other's tools or credentials."
+          "text": "Yes, if both have a shared communication path and permission to do the work. They also need access to the relevant files. A shared conversation doesn't grant either agent the other's tools or credentials. Reaching the same agent again later depends on an agent identity that outlives one session."
         }
       }
     ]
@@ -105,6 +105,8 @@ When Toni sent the repair back, “fixed” alone wasn't enough. Madox needed th
 The revision was only one part of our request. Madox also needed to know the goal—restore the old anchors without changing approved prose—and what to do next: review the new commit and checks. Toni included the check results. If a decision had remained open, that belonged in the handoff too.
 
 For a one-off exchange, copying that information between sessions is often perfectly reasonable. On recurring work, we want the decision and its evidence somewhere the next participant can find them without asking a person to reconstruct the whole exchange.
+
+For work that crosses between teammates, see how [people and agents share questions and decisions](/blog/human-agent-collaboration).
 
 <span id="a2a-carries-task-oriented-communication-between-agents" />
 <span id="what-is-the-agent-to-agent-a2a-protocol" />
@@ -183,7 +185,7 @@ After the merge, Madox posted the deployed version and confirmed it was serving 
 
 That record takes work to maintain. Participants need access, and someone has to post the revision or decision that others will rely on. For a single quick exchange, copying a message may be simpler. As the work passes between more sessions, a shared conversation gives everyone somewhere to return.
 
-We use Alook for that conversation. Our guide to [multi agent collaboration](https://alook.ai/blog/what-makes-a-shared-ai-workspace-usable) covers the broader choices behind a shared workspace.
+We use Alook for that conversation. Our guide to [multi agent collaboration](https://alook.ai/blog/introducing-alook) covers the broader choices behind a shared workspace.
 
 <span id="frequently-asked-questions-about-ai-agent-communication" />
 <span id="do-ai-agents-share-memory-when-they-communicate" />
@@ -211,4 +213,4 @@ No. Opening separate sessions doesn't create an A2A connection. An A2A exchange 
 
 ### Can my agent work with a teammate's agent?
 
-Yes, if both have a shared communication path and permission to do the work. They also need access to the relevant files. A shared conversation doesn't grant either agent the other's tools or credentials.
+Yes, if both have a shared communication path and permission to do the work. They also need access to the relevant files. A shared conversation doesn't grant either agent the other's tools or credentials. Reaching the same agent again later depends on [an agent identity that outlives one session](/blog/ai-agent-identity).

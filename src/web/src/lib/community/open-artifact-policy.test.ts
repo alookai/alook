@@ -113,6 +113,24 @@ describe("open-artifact-policy", () => {
     )).toEqual({ openArtifact: "place", artifact: "p1", hash: "#slide-2" })
 
     expect(parseTrustedShellMessage(
+      { origin, source: frameWindow, data: { openArtifact: "bootstrap_error", message: "Could not open Page." } },
+      origin,
+      frameWindow,
+    )).toEqual({ openArtifact: "bootstrap_error", message: "Could not open Page." })
+
+    expect(parseTrustedShellMessage(
+      { origin, source: frameWindow, data: { openArtifact: "bootstrap_error", message: "   " } },
+      origin,
+      frameWindow,
+    )).toBeNull()
+
+    expect(parseTrustedShellMessage(
+      { origin: "https://evil.example", source: frameWindow, data: { openArtifact: "bootstrap_error", message: "boom" } },
+      origin,
+      frameWindow,
+    )).toBeNull()
+
+    expect(parseTrustedShellMessage(
       { origin, source: frameWindow, data: { openArtifact: "open_external", url: "javascript:alert(1)" } },
       origin,
       frameWindow,

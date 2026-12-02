@@ -2488,6 +2488,28 @@
     ],
     "reason": "The story mounts the product component with local fixture data."
   },
+  "src/web/src/components/community/messages/message-image-stack.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-attachments-and-rich-content--image-stack-three",
+        "region": "Three consecutive images rendered as an angled stack that fans out on hover or focus and opens the gallery lightbox."
+      },
+      {
+        "story": "web-business-attachments-and-rich-content--image-stack-overflow",
+        "region": "Six consecutive images capped at four visible fanned cards with a +2 overflow badge and full lightbox gallery."
+      },
+      {
+        "story": "web-business-attachments-and-rich-content--image-stack-mixed-ratios",
+        "region": "Mixed aspect-ratio images clamped to a fixed 3:4 to 4:3 outer frame with object-cover."
+      },
+      {
+        "story": "web-business-attachments-and-rich-content--image-stack-touch-swipe",
+        "region": "Draggable touch-mode card stack supporting live horizontal drag-follow, spring-back, throw-to-back, and activeIndex/total pill."
+      }
+    ],
+    "reason": "The stories mount MessageImageStack with local image fixtures wired to ImageLightbox; touch swipe and download outcomes require separate runtime evidence."
+  },
   "src/web/src/components/community/messages/message-menu.tsx": {
     "kind": "composition",
     "examples": [
@@ -3645,6 +3667,16 @@
       }
     ],
     "reason": "Server parameter/tracking wrapper delegates visual output to the original InviteAcceptClient, mounted by the invitation stories. The wrapper and SignupTracker are not claimed as mounted or validated."
+  },
+  "src/web/src/app/(public-community)/p/[token]/loading.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-open-artifact--public-share-loading",
+        "region": "Route-level loading wrapper delegating to PageLoadingOverlay"
+      }
+    ],
+    "reason": "Route-level loading boundary delegates directly to PageLoadingOverlay, mounted by the PublicShareLoading story."
   },
   "src/web/src/app/(public-community)/p/[token]/page.tsx": {
     "kind": "nonvisual",
@@ -5909,6 +5941,16 @@
       }
     ],
     "reason": "The authored story mounts the original OpenArtifactSheet component in active and revoked states; cross-origin OA Shell handshakes require separate runtime evidence."
+  },
+  "src/web/src/components/community/pages/page-loading-overlay.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-open-artifact--public-share-loading",
+        "region": "Branded Alook Page loading overlay with 5-bot orbiting mark"
+      }
+    ],
+    "reason": "The authored story mounts PageLoadingOverlay directly in fullscreen public Page layout."
   },
   "src/web/src/components/community/pages/public-page-viewer.tsx": {
     "kind": "direct",

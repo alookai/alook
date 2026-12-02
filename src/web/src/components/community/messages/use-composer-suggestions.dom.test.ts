@@ -48,8 +48,8 @@ const editor = {
   isDestroyed: false,
   on: vi.fn(),
   off: vi.fn(),
-  view: { dom: document.createElement("div"), hasFocus: () => editor.isFocused, composing: false },
-} as import("@tiptap/react").Editor
+  view: { dom: document.createElement("div"), state: {}, hasFocus: () => editor.isFocused, composing: false },
+} as unknown as import("@tiptap/react").Editor
 const editorRef = { current: editor }
 const canSuggest = (candidate: import("@tiptap/react").Editor) => candidate === editor && candidate.isFocused
 
@@ -124,7 +124,7 @@ describe("useComposerSuggestions", () => {
     mocks.rankChannel.mockReset()
     mocks.buildMention.mockImplementation((options) => ({
       name: "mention-extension",
-      options: { suggestion: { pluginKey: {} } },
+      options: { suggestion: { pluginKey: { getState: vi.fn(() => ({ active: true })) } } },
       allow: () => options.contextRef.current !== "dm",
       runQuery: (query: string) => {
         if (options.contextRef.current === "dm") return []
@@ -139,7 +139,7 @@ describe("useComposerSuggestions", () => {
     }))
     mocks.buildChannel.mockImplementation((options) => ({
       name: "channel-extension",
-      options: { suggestion: { pluginKey: {} } },
+      options: { suggestion: { pluginKey: { getState: vi.fn(() => ({ active: true })) } } },
       runQuery: (query: string) => {
         options.queryRef.current = query
         options.onIntentRef.current?.()
@@ -173,6 +173,16 @@ describe("useComposerSuggestions", () => {
       expect(current.mentionPopupRef.current.command).toBeTypeOf("function")
       current.resetPopups(editor, false)
       expect(current.mentionPopupRef.current.command).toBeNull()
+    })
+    expect(exitSuggestion).not.toHaveBeenCalled()
+
+    // Inactive suggestion plugin keys must not dispatch no-op exitSuggestion transactions.
+    const mentionKey = current.mentionExtension.options.suggestion.pluginKey as { getState: ReturnType<typeof vi.fn> }
+    const channelKey = current.channelRefExtension.options.suggestion.pluginKey as { getState: ReturnType<typeof vi.fn> }
+    mentionKey.getState.mockReturnValue({ active: false })
+    channelKey.getState.mockReturnValue({ active: false })
+    act(() => {
+      current.resetPopups(editor)
     })
     expect(exitSuggestion).not.toHaveBeenCalled()
   })
@@ -690,7 +700,10 @@ describe("useComposerSuggestions", () => {
     await show(candidateSource(vi.fn(), { searchQuery: "ad", searchStatus: "error", failed: true }))
     expect(resultRef.current!.mentionPresentation.status).toBe("error")
     expect(resultRef.current!.mentionPopup.items).toEqual([item])
-    await show(candidateSource(vi.fn(), { searchQuery: "older", searchStatus: "ready" }))
+    await show(candidateSource(vi.fn(), { searchQuery: "older", searchStatus: "ready", hasMore: true }))
+    expect(resultRef.current!.mentionPresentation.status).toBe("loading-more")
+    expect(resultRef.current!.mentionPopup.items).toEqual([item])
+    await show(candidateSource(vi.fn(), { searchQuery: "older", searchStatus: "ready", hasMore: true }), [])
     expect(resultRef.current!.mentionPresentation.status).toBe("loading")
     expect(resultRef.current!.mentionPopup.items).toEqual([])
     await show(local(false, false))

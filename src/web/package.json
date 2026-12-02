@@ -76,7 +76,6 @@
     "@tanstack/react-store": "0.11.4",
     "@tanstack/react-virtual": "3.14.28",
     "@tanstack/store": "0.11.3",
-    "@tiptap/extension-list": "^3.35.1",
     "@tiptap/extension-mention": "^3.35.1",
     "@tiptap/pm": "^3.35.1",
     "@tiptap/react": "^3.35.1",

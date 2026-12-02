@@ -252,6 +252,7 @@ function keyboardEvent(key: string, isComposing = false) {
     key,
     isComposing,
     preventDefault: vi.fn(),
+    stopPropagation: vi.fn(),
   } as unknown as KeyboardEvent
 }
 
@@ -493,27 +494,31 @@ describe("buildCommunityMentionExtension — suggestion.render callbacks", () =>
     expect(harness.search).not.toHaveBeenCalled()
   })
 
-  it("starts and updates popup state while preserving only an in-range selection", () => {
+  it("starts and updates popup state with a stable getRect identity while preserving only an in-range selection", () => {
     const harness = setup()
     const firstCommand = vi.fn()
-    const firstRect = vi.fn(() => null)
+    const rectA = { top: 10, bottom: 26, left: 20, right: 24 } as DOMRect
+    const rectB = { top: 30, bottom: 46, left: 40, right: 44 } as DOMRect
+    const firstRect = vi.fn(() => rectA)
     harness.callbacks.onStart({
       items,
       query: "ad",
       command: firstCommand,
       clientRect: firstRect,
     })
+    const initialGetRect = harness.popup().getRect
     expect(harness.popup()).toEqual({
       items,
       query: "ad",
       selectedIndex: 0,
       command: expect.any(Function),
-      getRect: firstRect,
+      getRect: expect.any(Function),
     })
+    expect(initialGetRect?.()).toBe(rectA)
 
     harness.setPopup({ ...harness.popup(), selectedIndex: 1 })
     const nextCommand = vi.fn()
-    const nextRect = vi.fn(() => null)
+    const nextRect = vi.fn(() => rectB)
     harness.callbacks.onUpdate({
       items,
       query: "ade",
@@ -525,8 +530,9 @@ describe("buildCommunityMentionExtension — suggestion.render callbacks", () =>
       query: "ade",
       selectedIndex: 1,
       command: expect.any(Function),
-      getRect: nextRect,
+      getRect: initialGetRect,
     })
+    expect(harness.popup().getRect?.()).toBe(rectB)
 
     harness.callbacks.onUpdate({
       items: items.slice(0, 1),
@@ -542,26 +548,45 @@ describe("buildCommunityMentionExtension — suggestion.render callbacks", () =>
     })
   })
 
-  it("prefers the live query ref over callback query snapshots", () => {
-    const queryRef = { current: "live-start" }
+  it("uses props.query directly on onStart/onUpdate instead of a stale queryRef and keeps queryRef synced", () => {
+    const queryRef = { current: "stale-previous" }
     const harness = setup(queryRef)
     const command = vi.fn()
     harness.callbacks.onStart({
       items,
-      query: "stale-start",
+      query: "al",
       command,
       clientRect: null,
     })
-    expect(harness.popup().query).toBe("live-start")
+    expect(harness.popup().query).toBe("al")
+    expect(queryRef.current).toBe("al")
 
-    queryRef.current = "live-update"
+    queryRef.current = "stale-mid-session"
     harness.callbacks.onUpdate({
       items,
-      query: "stale-update",
+      query: "ali",
       command,
       clientRect: null,
     })
-    expect(harness.popup().query).toBe("live-update")
+    expect(harness.popup().query).toBe("ali")
+    expect(queryRef.current).toBe("ali")
+  })
+
+  it("returns matching local members immediately even when remote search is configured", () => {
+    const membersRef = {
+      current: [member("m1", "Alice", "0001"), member("m2", "Bob", "0002")] as Member[],
+    }
+    const search = vi.fn()
+    const ext = buildCommunityMentionExtension({
+      membersRef,
+      contextRef: { current: "channel" as MentionContext },
+      popupRef: { current: EMPTY_MENTION_STATE as MentionPopupState },
+      setPopup: () => {},
+      onSearchMembersRef: { current: search },
+    })
+    const result = getItemsCallback(ext)({ query: "al" }) as Array<{ id: string }>
+    expect(search).toHaveBeenCalledWith("al")
+    expect(result.map((item) => item.id)).toEqual(["m1"])
   })
 
   it("selects with Enter and Tab, then clears search and popup state", () => {
@@ -614,8 +639,37 @@ describe("buildCommunityMentionExtension — suggestion.render callbacks", () =>
     expect(up.preventDefault).toHaveBeenCalledOnce()
     expect(harness.popup().selectedIndex).toBe(items.length - 1)
 
-    expect(harness.callbacks.onKeyDown({ event: keyboardEvent("Escape") })).toBe(true)
+    const escape = keyboardEvent("Escape")
+    expect(harness.callbacks.onKeyDown({ event: escape })).toBe(true)
+    expect(escape.preventDefault).toHaveBeenCalledOnce()
+    expect(escape.stopPropagation).toHaveBeenCalledOnce()
     expect(harness.search).toHaveBeenLastCalledWith("")
+    expect(harness.popup()).toEqual(EMPTY_MENTION_STATE)
+
+    harness.setPopup({
+      items: [],
+      query: "missing",
+      selectedIndex: 0,
+      command: vi.fn(),
+      getRect: null,
+    })
+    const emptyEnter = keyboardEvent("Enter")
+    expect(harness.callbacks.onKeyDown({ event: emptyEnter })).toBe(false)
+    expect(emptyEnter.preventDefault).not.toHaveBeenCalled()
+    expect(harness.search).toHaveBeenLastCalledWith("")
+    expect(harness.popup()).toEqual(EMPTY_MENTION_STATE)
+
+    harness.setPopup({
+      items: [],
+      query: "missing",
+      selectedIndex: 0,
+      command: vi.fn(),
+      getRect: null,
+    })
+    const emptyEscape = keyboardEvent("Escape")
+    expect(harness.callbacks.onKeyDown({ event: emptyEscape })).toBe(true)
+    expect(emptyEscape.preventDefault).toHaveBeenCalledOnce()
+    expect(emptyEscape.stopPropagation).toHaveBeenCalledOnce()
     expect(harness.popup()).toEqual(EMPTY_MENTION_STATE)
 
     harness.setPopup({

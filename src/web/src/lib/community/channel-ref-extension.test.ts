@@ -415,13 +415,30 @@ describe("buildCommunityChannelRefExtension — keyboard callback", () => {
     expect(setPopup).toHaveBeenCalledWith(expect.objectContaining({ selectedIndex: 1 }))
   })
 
-  it("Escape closes the popup", () => {
+  it("Escape closes the popup and calls preventDefault and stopPropagation even when empty", () => {
     const items = [candidate("c1", "a")]
-    const { ext, setPopup } = build(items, { items, selectedIndex: 0, command: vi.fn(), rect: null })
+    const { ext, setPopup } = build(items, { items, selectedIndex: 0, command: vi.fn(), getRect: null })
     const onKeyDown = getKeyDownCallback(ext)
-    const esc = { key: "Escape", preventDefault: vi.fn(), isComposing: false } as unknown as KeyboardEvent
+    const esc = { key: "Escape", preventDefault: vi.fn(), stopPropagation: vi.fn(), isComposing: false } as unknown as KeyboardEvent
     expect(onKeyDown({ event: esc })).toBe(true)
+    expect(esc.preventDefault).toHaveBeenCalledOnce()
+    expect(esc.stopPropagation).toHaveBeenCalledOnce()
     expect(setPopup).toHaveBeenCalledWith(EMPTY_CHANNEL_REF_STATE)
+
+    const empty = build([], { items: [], selectedIndex: 0, command: vi.fn(), getRect: null })
+    const emptyKeyDown = getKeyDownCallback(empty.ext)
+    const emptyEnter = { key: "Enter", preventDefault: vi.fn(), stopPropagation: vi.fn(), isComposing: false } as unknown as KeyboardEvent
+    expect(emptyKeyDown({ event: emptyEnter })).toBe(false)
+    expect(emptyEnter.preventDefault).not.toHaveBeenCalled()
+    expect(empty.setPopup).toHaveBeenCalledWith(EMPTY_CHANNEL_REF_STATE)
+
+    const emptyForEsc = build([], { items: [], selectedIndex: 0, command: vi.fn(), getRect: null })
+    const emptyEscKeyDown = getKeyDownCallback(emptyForEsc.ext)
+    const emptyEsc = { key: "Escape", preventDefault: vi.fn(), stopPropagation: vi.fn(), isComposing: false } as unknown as KeyboardEvent
+    expect(emptyEscKeyDown({ event: emptyEsc })).toBe(true)
+    expect(emptyEsc.preventDefault).toHaveBeenCalledOnce()
+    expect(emptyEsc.stopPropagation).toHaveBeenCalledOnce()
+    expect(emptyForEsc.setPopup).toHaveBeenCalledWith(EMPTY_CHANNEL_REF_STATE)
   })
 
   it("IME composition bails (returns false) even with the popup open", () => {

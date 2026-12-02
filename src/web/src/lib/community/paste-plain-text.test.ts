@@ -14,16 +14,20 @@ describe("splitPlainTextToBlocks", () => {
     expect(splitPlainTextToBlocks("a\n\n\nb")).toEqual(["a", "b"])
   })
 
-  it("trims leading/trailing blank lines so there are no empty edge blocks", () => {
-    expect(splitPlainTextToBlocks("\n\nmiddle\n\n")).toEqual(["middle"])
+  it("preserves leading and trailing newlines without silently dropping them", () => {
+    expect(splitPlainTextToBlocks("\n")).toEqual(["\n"])
+    expect(splitPlainTextToBlocks("\nmiddle")).toEqual(["\nmiddle"])
+    expect(splitPlainTextToBlocks("middle\n")).toEqual(["middle\n"])
+    expect(splitPlainTextToBlocks("\n\nmiddle\n\n")).toEqual(["", "middle", ""])
   })
 
   it("normalizes CRLF", () => {
     expect(splitPlainTextToBlocks("a\r\n\r\nb")).toEqual(["a", "b"])
   })
 
-  it("returns an empty array for whitespace-only text", () => {
-    expect(splitPlainTextToBlocks("\n\n\n")).toEqual([])
+  it("returns an empty array only for empty text", () => {
+    expect(splitPlainTextToBlocks("")).toEqual([])
+    expect(splitPlainTextToBlocks("\n\n\n")).toEqual(["", ""])
   })
 })
 
@@ -39,16 +43,15 @@ describe("planPastedBlocks", () => {
   })
 
   it("preserves both levels together (paragraphs with internal line breaks)", () => {
-    // A title line + body line in one paragraph, then a separate paragraph —
-    // mirrors the reported agent-answer paste (blank line between sections,
-    // single newline between a heading and its text).
     expect(planPastedBlocks("**title**\nbody line\n\nnext para")).toEqual([
       ["**title**", "body line"],
       ["next para"],
     ])
   })
 
-  it("returns an empty plan for whitespace-only text", () => {
-    expect(planPastedBlocks("\n\n")).toEqual([])
+  it("preserves single newline and blank-line-only pastes", () => {
+    expect(planPastedBlocks("")).toEqual([])
+    expect(planPastedBlocks("\n")).toEqual([["", ""]])
+    expect(planPastedBlocks("\n\n")).toEqual([[""], [""]])
   })
 })

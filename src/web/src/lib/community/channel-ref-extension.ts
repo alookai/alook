@@ -2,10 +2,7 @@ import Mention from "@tiptap/extension-mention"
 import type { Editor } from "@tiptap/react"
 import { PluginKey } from "@tiptap/pm/state"
 import { formatHandle } from "@alook/shared"
-import {
-  createSuggestionCaretRectResolver,
-  type SuggestionCaretAnchorProps,
-} from "@/lib/community/suggestion-caret-anchor"
+import { createSuggestionBridge } from "@/lib/community/suggestion-bridge"
 
 export type ChannelRefCandidate = {
   id: string
@@ -82,14 +79,6 @@ export function rankChannelRefItems(
   return [...prefix, ...substr].slice(0, CHANNEL_REF_LIMIT)
 }
 
-type SuggestionProps = Omit<SuggestionCaretAnchorProps, "editor"> & {
-  editor: Editor
-  items: ChannelRefCandidate[]
-  query?: string
-  command: (props: ChannelRefCommandProps) => void
-  clientRect?: (() => DOMRect | null) | null
-}
-
 /**
  * Load-bearing rename: the default `Mention` export always creates a node
  * literally named `"mention"` — the composer already registers one
@@ -131,13 +120,6 @@ export function buildCommunityChannelRefExtension(opts: {
 }) {
   const { editorRef, canSuggest, candidatesRef, popupRef, onIntentRef, setPopup, queryRef } = opts
   let intentSessionActive = false
-  const commandFor = (props: SuggestionProps) => {
-    const command: NonNullable<ChannelRefPopupState["command"]> = (value) => {
-      if (!canSuggest(props.editor) || popupRef.current.command !== command) return
-      props.command(value)
-    }
-    return command
-  }
 
   return ChannelRefNode.configure({
     HTMLAttributes: { class: "channel-ref-highlight" },
@@ -180,74 +162,17 @@ export function buildCommunityChannelRefExtension(opts: {
         if (queryRef) queryRef.current = query
         return rankChannelRefItems(candidatesRef.current, query)
       },
-      render: () => ({
-        onStart: (props: SuggestionProps) => {
-          if (!canSuggest(props.editor)) return
-          setPopup({
-            items: props.items ?? [],
-            query: props.query ?? "",
-            selectedIndex: 0,
-            command: commandFor(props),
-            getRect: createSuggestionCaretRectResolver(props),
-          })
-        },
-        onUpdate: (props: SuggestionProps) => {
-          if (!canSuggest(props.editor) || !popupRef.current.command) return
-          setPopup((cur) => ({
-            items: props.items ?? [],
-            query: props.query ?? "",
-            selectedIndex:
-              cur.selectedIndex < (props.items?.length ?? 0)
-                ? cur.selectedIndex
-                : 0,
-            command: commandFor(props),
-            getRect: createSuggestionCaretRectResolver(props),
-          }))
-        },
-        onKeyDown: ({ event, view }) => {
-          const editor = editorRef.current
-          if (!editor || !canSuggest(editor) || editor.view !== view) return false
-          if (event.isComposing) return false
-          const cur = popupRef.current
-          if (cur.items.length === 0) return false
-          if (event.key === "ArrowDown") {
-            event.preventDefault()
-            setPopup({
-              ...cur,
-              selectedIndex: (cur.selectedIndex + 1) % cur.items.length,
-            })
-            return true
-          }
-          if (event.key === "ArrowUp") {
-            event.preventDefault()
-            setPopup({
-              ...cur,
-              selectedIndex:
-                (cur.selectedIndex - 1 + cur.items.length) % cur.items.length,
-            })
-            return true
-          }
-          if (event.key === "Enter" || event.key === "Tab") {
-            event.preventDefault()
-            const item = cur.items[cur.selectedIndex]
-            // The command stores attrs verbatim; map the candidate name to label.
-            if (item && cur.command) {
-              cur.command(toChannelRefCommandProps(item))
-            }
-            setPopup(EMPTY_CHANNEL_REF_STATE)
-            return true
-          }
-          if (event.key === "Escape") {
-            setPopup(EMPTY_CHANNEL_REF_STATE)
-            return true
-          }
-          return false
-        },
-        onExit: ({ editor }) => {
-          if (editorRef.current !== editor) return
+      render: createSuggestionBridge<ChannelRefCandidate, ChannelRefCommandProps, ChannelRefPopupState>({
+        editorRef,
+        eligible: canSuggest,
+        popupRef,
+        setPopup,
+        emptyState: EMPTY_CHANNEL_REF_STATE,
+        queryRef,
+        mapSelectedItem: toChannelRefCommandProps,
+        invokeCommand: (rawCommand, value) => rawCommand(value),
+        onExitCleanup: () => {
           intentSessionActive = false
-          if (queryRef) queryRef.current = ""
-          setPopup(EMPTY_CHANNEL_REF_STATE)
         },
       }),
     },
