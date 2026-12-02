@@ -130,7 +130,7 @@ export function MarkdownTableBlock({
         viewportProps={{
           style: expanded ? undefined : { maxHeight: "300px" },
         }}
-        contentClassName="w-max min-w-full"
+        contentClassName="min-w-fit"
       >
         <table
           ref={tableRef}
