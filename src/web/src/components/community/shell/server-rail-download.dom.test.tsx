@@ -56,7 +56,7 @@ describe("ServerRail Download entry", () => {
     vi.unstubAllGlobals()
   })
 
-  it("renders divider and solid Download App button below Add a Server on hydrated non-Tauri web browsers", () => {
+  it("renders dashed-circle Download App button directly below Add a Server without a divider on hydrated non-Tauri web browsers", () => {
     const { container, getByTestId } = render(
       <ServerRail servers={servers} folders={[]} view="server" onHome={vi.fn()} />,
     )
@@ -67,12 +67,8 @@ describe("ServerRail Download entry", () => {
     expect(addSlot?.className).toContain("gap-2")
 
     const addButton = getByTestId(tid.serverAdd)
-    const divider = container.querySelector('[data-slot="community-server-rail-download-divider"]')
     const downloadLink = getByTestId(tid.serverRailDownload)
-    expect(divider).not.toBeNull()
-    expect(divider?.className).toContain("w-6")
-    expect(divider?.className).toContain("border-t")
-    expect(divider?.className).toContain("border-border/50")
+    expect(container.querySelector('[data-slot="community-server-rail-download-divider"]')).toBeNull()
 
     expect(downloadLink.tagName).toBe("A")
     expect(downloadLink).toHaveAttribute("href", "/download")
@@ -80,35 +76,33 @@ describe("ServerRail Download entry", () => {
     expect(downloadLink).toHaveAttribute("rel", "noopener noreferrer")
     expect(downloadLink).toHaveAttribute("aria-label", "Download App")
     expect(downloadLink.className).toContain("rounded-[20px]")
-    expect(downloadLink.className).toContain("bg-secondary")
+    expect(downloadLink.className).toContain("border-dashed")
+    expect(downloadLink.className).toContain("border-foreground/15")
     expect(downloadLink.className).toContain("text-muted-foreground")
-    expect(downloadLink.className).toContain("hover:bg-accent")
+    expect(downloadLink.className).toContain("hover:border-foreground/30")
     expect(downloadLink.className).toContain("hover:text-foreground")
+    expect(downloadLink.className).toContain("hover:bg-accent")
     expect(downloadLink.className).toContain("hover:rounded-2xl")
-    expect(downloadLink.className).not.toContain("border-dashed")
+    expect(downloadLink.className).not.toContain("bg-secondary")
     expect(downloadLink.previousElementSibling).toHaveAttribute("data-slot", "community-server-rail-indicator")
 
     expect(
-      addButton.compareDocumentPosition(divider!) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
-    expect(
-      divider!.compareDocumentPosition(downloadLink) & Node.DOCUMENT_POSITION_FOLLOWING,
+      addButton.compareDocumentPosition(downloadLink) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
   })
 
-  it("hides Download App and its divider inside Tauri runtimes", () => {
+  it("hides Download App inside Tauri runtimes", () => {
     mocks.tauri = true
-    const { container, queryByTestId, getByTestId } = render(
+    const { queryByTestId, getByTestId } = render(
       <ServerRail servers={servers} folders={[]} view="server" onHome={vi.fn()} />,
     )
 
     expect(getByTestId(tid.serverAdd)).toBeInTheDocument()
     expect(queryByTestId(tid.serverRailDownload)).toBeNull()
-    expect(container.querySelector('[data-slot="community-server-rail-download-divider"]')).toBeNull()
   })
 
-  it("hides Download App and its divider in preview navigation mode", () => {
-    const { container, queryByTestId, getByTestId } = render(
+  it("hides Download App in preview navigation mode", () => {
+    const { queryByTestId, getByTestId } = render(
       <CommunityPreviewNavigation value={true}>
         <ServerRail servers={servers} folders={[]} view="server" onHome={vi.fn()} />
       </CommunityPreviewNavigation>,
@@ -116,18 +110,16 @@ describe("ServerRail Download entry", () => {
 
     expect(getByTestId(tid.serverAdd)).toBeInTheDocument()
     expect(queryByTestId(tid.serverRailDownload)).toBeNull()
-    expect(container.querySelector('[data-slot="community-server-rail-download-divider"]')).toBeNull()
   })
 
   it("hides Download App before client hydration to avoid SSR mismatch", () => {
     mocks.hydrated = false
-    const { container, queryByTestId, getByTestId } = render(
+    const { queryByTestId, getByTestId } = render(
       <ServerRail servers={servers} folders={[]} view="server" onHome={vi.fn()} />,
     )
 
     expect(getByTestId(tid.serverAdd)).toBeInTheDocument()
     expect(queryByTestId(tid.serverRailDownload)).toBeNull()
-    expect(container.querySelector('[data-slot="community-server-rail-download-divider"]')).toBeNull()
   })
 
   it("hides both Add and Download while initial server list is pending", () => {

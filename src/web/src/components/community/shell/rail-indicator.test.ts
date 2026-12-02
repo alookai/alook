@@ -62,11 +62,11 @@ describe("RailIndicator", () => {
     expect(html).not.toContain("h-8")
   })
 
-  it("renders RailIcon as an external link with indicator and testId when href is provided", () => {
+  it("renders RailIcon as an external link with dashed accent style, indicator, and testId when href is provided", () => {
     const html = renderToStaticMarkup(createElement(RailIcon, {
       label: "D",
       round: true,
-      muted: true,
+      accent: true,
       tooltip: "Download App",
       testId: tid.serverRailDownload,
       href: "/download",
@@ -82,9 +82,10 @@ describe("RailIndicator", () => {
     expect(html).toContain('aria-label="Download App"')
     expect(html).toContain(`data-testid="${tid.serverRailDownload}"`)
     expect(html).toContain('data-slot="community-server-rail-indicator"')
-    expect(html).toContain("bg-secondary")
+    expect(html).toContain("border-dashed")
+    expect(html).toContain("border-foreground/15")
     expect(html).toContain("text-muted-foreground")
-    expect(html).not.toContain("border-dashed")
+    expect(html).not.toContain("bg-secondary")
     expect(html).toContain("rounded-[20px]")
   })
 })
