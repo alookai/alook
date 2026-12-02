@@ -7,7 +7,7 @@ import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { avatarInitial } from "@/lib/community/avatar"
 import { canonicalUserImage } from "@/lib/community/storage"
 
-const PREVIEW_LIMIT = 4
+const MARKS_LIMIT = 50
 
 export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
   const botId = ctx.params?.id as string
@@ -16,7 +16,7 @@ export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
   if (!bot) return writeError("bot not found", 404)
 
   const rows = await queries.communityMessageMark.listMarksForUser(db, botId, {
-    limit: PREVIEW_LIMIT,
+    limit: MARKS_LIMIT,
   })
   const channelIds = [...new Set(rows.map(({ mark }) => mark.channelId))]
   const channels = channelIds.length > 0
@@ -41,6 +41,9 @@ export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
         channel: channel?.name ?? "",
         channelId: mark.channelId,
         parentChannelId: channel?.parentChannelId ?? null,
+        note: mark.note ?? null,
+        markedAt: mark.createdAt,
+        noteUpdatedAt: mark.updatedAt,
         m: {
           id: message.id,
           authorId: author.id,

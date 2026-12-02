@@ -5898,10 +5898,9 @@
       "candidates": [
         "BotMarkSticker",
         "BotMarkStickerView",
-        "NotebookBinding",
-        "StickerState",
-        "ThoughtTime",
-        "ThoughtsLoading"
+        "EmptyMarks",
+        "MarksLoading",
+        "StickerState"
       ],
       "kind": "composition",
       "examples": [

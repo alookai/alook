@@ -47,31 +47,30 @@ vi.mock("@/hooks/community/use-running-owned-bots", () => ({
 
 vi.mock("./bot-mark-sticker", () => ({
   BotMarkSticker: ({
+    botId,
     showStop,
     stopPending,
     onStop,
-    onOpenActivity,
   }: {
+    botId: string
     showStop: boolean
     stopPending: boolean
     onStop: () => void
-    onOpenActivity?: () => void
   }) => {
     mocks.stop = onStop
     return createElement(
-    "section",
-    { "data-testid": "community-bot-mark-sticker" },
-    showStop
-      ? createElement("button", {
-          type: "button",
-          onClick: onStop,
-          disabled: stopPending,
-          "aria-label": stopPending
-            ? "Stopping current agent turn"
-            : "Stop current agent turn",
-        }, stopPending ? "Stopping…" : "Stop")
-      : null,
-    createElement("button", { type: "button", onClick: onOpenActivity }, "Activity"),
+      "section",
+      { "data-testid": "community-bot-mark-sticker", "data-bot-id": botId },
+      showStop
+        ? createElement("button", {
+            type: "button",
+            onClick: onStop,
+            disabled: stopPending,
+            "aria-label": stopPending
+              ? "Stopping current agent turn"
+              : "Stop current agent turn",
+          }, stopPending ? "Stopping…" : "Stop")
+        : null,
     )
   },
 }))
@@ -438,26 +437,20 @@ describe("ProfileCard contextual metadata", () => {
     view.unmount()
   })
 
-  it("opens the current bot audit from Activity after the profile target changes", () => {
+  it("updates the owned BotMarkSticker target when the profile bot changes", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const onOpenBotAudit = vi.fn()
     mocks.bots.push({ id: "agent_2", runtime: "claude" })
     const card = (userId: string) => createElement(CommunityTestProvider, { client }, createElement(ProfileCard, {
       embedded: true,
       data: { name: "Ren", userId, identity: {
         kind: "bot", ownerProfile: { id: "owner_1", handle: "Owner#0042" }, ownedByViewer: true,
       } },
-      x: 0, y: 0, bp: "desktop", onClose: vi.fn(), onOpenBotAudit,
+      x: 0, y: 0, bp: "desktop", onClose: vi.fn(),
     }))
     const view = render(card("agent_1"))
-    expect(onOpenBotAudit).not.toHaveBeenCalled()
-    fireEvent.click(view.getByRole("button", { name: "Activity" }))
-    expect(onOpenBotAudit).toHaveBeenCalledExactlyOnceWith("agent_1")
+    expect(view.getByTestId("community-bot-mark-sticker")).toHaveAttribute("data-bot-id", "agent_1")
     view.rerender(card("agent_2"))
-    expect(onOpenBotAudit).toHaveBeenCalledTimes(1)
-    fireEvent.click(view.getByRole("button", { name: "Activity" }))
-    expect(onOpenBotAudit).toHaveBeenCalledTimes(2)
-    expect(onOpenBotAudit).toHaveBeenLastCalledWith("agent_2")
+    expect(view.getByTestId("community-bot-mark-sticker")).toHaveAttribute("data-bot-id", "agent_2")
     view.unmount()
   })
 })

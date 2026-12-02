@@ -71,6 +71,11 @@ export type Marked = {
   // Legacy cached payloads may include the parent for read/grouping metadata.
   // Flat channel navigation never encodes it as a route segment.
   parentChannelId?: string | null
+  // Shared bot progress note & timestamps attached to the mark row (present on
+  // `/api/community/bots/[id]/marks`, optional for older cached payloads).
+  note?: string | null
+  markedAt?: string
+  noteUpdatedAt?: string
   m: Msg
 }
 
