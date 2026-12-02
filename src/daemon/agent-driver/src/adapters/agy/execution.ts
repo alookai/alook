@@ -9,7 +9,12 @@ type Database = { prepare(sql: string): { all(...params: unknown[]): unknown[] }
 type Sqlite = { DatabaseSync: new(path: string, options: { readOnly: boolean }) => Database };
 type PortableSqlite = new(path: string, options: { readonly: boolean; fileMustExist: boolean; timeout: number }) => Database;
 type Checkpoint = { index: number; executionId: string | null; lastStepIndex: number };
-type Execution = { executionId: string; reason: number; hasError: boolean; lastStepIndex: number };
+type NativeExecutionOutcome = "success" | "interrupted" | "failed";
+type NativeExecutionTerminal = { readonly outcome: NativeExecutionOutcome; readonly errorMessage?: string };
+type Execution = { executionId: string; reason: number; hasError: boolean; errorMessage?: string; lastStepIndex: number };
+
+const MAX_NATIVE_ERROR_BYTES = 4_096;
+const MAX_NATIVE_ERROR_CHARS = 1_000;
 
 type AgySemver = readonly [number, number, number];
 type AgyUsageProfile = {
@@ -105,6 +110,58 @@ export function agyStateHome(env: NodeJS.ProcessEnv, cwd: string): string {
   return resolve(cwd, env.GEMINI_HOME?.trim().replace(/^~(?=[/\\]|$)/, home) || join(home, ".gemini"));
 }
 
+function utf8PrefixSlice(bytes: Uint8Array, maxBytes: number): Uint8Array {
+  if (bytes.length <= maxBytes) return bytes;
+  let leadIndex = maxBytes - 1;
+  let steps = 0;
+  while (leadIndex > 0 && steps < 3 && (bytes[leadIndex]! & 0xc0) === 0x80) {
+    leadIndex -= 1;
+    steps += 1;
+  }
+  const lead = bytes[leadIndex]!;
+  const expectedLen = (lead & 0x80) === 0
+    ? 1
+    : (lead & 0xe0) === 0xc0
+      ? 2
+      : (lead & 0xf0) === 0xe0
+        ? 3
+        : (lead & 0xf8) === 0xf0
+          ? 4
+          : 0;
+  if (expectedLen > 0 && leadIndex + expectedLen <= maxBytes) {
+    return bytes.subarray(0, maxBytes);
+  }
+  return bytes.subarray(0, leadIndex);
+}
+
+function hasControlChar(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x08 || code === 0x0b || code === 0x0c || (code >= 0x0e && code <= 0x1f) || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function decodeNativeExecutionError(bytes: Uint8Array | undefined): string | undefined {
+  if (!bytes || bytes.length === 0) return undefined;
+  const slice = utf8PrefixSlice(bytes, MAX_NATIVE_ERROR_BYTES);
+  if (slice.length === 0) return undefined;
+  let decoded: string;
+  try {
+    decoded = new TextDecoder("utf-8", { fatal: true }).decode(slice);
+  } catch {
+    return undefined;
+  }
+  if (hasControlChar(decoded)) return undefined;
+  const normalized = decoded.replace(/\s+/g, " ").trim();
+  if (!normalized) return undefined;
+  return normalized.length > MAX_NATIVE_ERROR_CHARS
+    ? normalized.slice(0, MAX_NATIVE_ERROR_CHARS)
+    : normalized;
+}
+
 export function parseNativeExecution(data: Uint8Array): Execution {
   if (data.length > 1024 * 1024) throw new Error("Native execution record too large");
   let offset = 0;
@@ -143,7 +200,15 @@ export function parseNativeExecution(data: Uint8Array): Execution {
   if (error !== undefined && !(error instanceof Uint8Array)) throw new Error("Invalid native execution error");
   const lastStep = fields.get(3) ?? 0n;
   if (typeof lastStep !== "bigint" || lastStep > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("Invalid native execution step index");
-  return { executionId, reason: Number(reason), lastStepIndex: Number(lastStep), hasError: error instanceof Uint8Array && error.length > 0 };
+  const hasError = error instanceof Uint8Array && error.length > 0;
+  const errorMessage = hasError ? decodeNativeExecutionError(error) : undefined;
+  return {
+    executionId,
+    reason: Number(reason),
+    lastStepIndex: Number(lastStep),
+    hasError,
+    ...(errorMessage ? { errorMessage } : {}),
+  };
 }
 
 export class NativeExecutionReader {
@@ -160,13 +225,14 @@ export class NativeExecutionReader {
     const execution = parseNativeExecution(Buffer.from(row.data, "hex"));
     return { index: row.idx, executionId: execution.executionId, lastStepIndex: execution.lastStepIndex };
   }
-  async terminal(checkpoint: Checkpoint): Promise<"success" | "interrupted" | "failed"> {
+  async terminal(checkpoint: Checkpoint): Promise<NativeExecutionTerminal> {
     const max = this.continuations ? 32 : 1;
     const rows = await this.readRows(this.path, checkpoint.index, checkpoint.lastStepIndex, undefined, max + 1);
     if (!rows.length || rows.length > max) throw new Error("Native execution terminal unavailable or ambiguous");
     let lastStep = checkpoint.lastStepIndex;
     const identities = new Set([checkpoint.executionId]);
-    let outcome: "success" | "interrupted" | "failed" = "success";
+    let outcome: NativeExecutionOutcome = "success";
+    let errorMessage: string | undefined;
     for (let index = 0; index < rows.length; index++) {
       const row = this.validate(rows[index]);
       const execution = parseNativeExecution(Buffer.from(row.data, "hex"));
@@ -174,10 +240,12 @@ export class NativeExecutionReader {
       if (row.idx !== checkpoint.index + index + 1 || identities.has(execution.executionId) || this.continuations && execution.lastStepIndex <= lastStep) throw new Error("Native execution terminal does not belong to the new root");
       identities.add(execution.executionId);
       lastStep = execution.lastStepIndex;
-      if (execution.hasError || (execution.reason !== 2 && execution.reason !== 4)) outcome = "failed";
-      else if (execution.reason === 2 && outcome !== "failed") outcome = "interrupted";
+      if (execution.hasError || (execution.reason !== 2 && execution.reason !== 4)) {
+        outcome = "failed";
+        if (execution.errorMessage) errorMessage = execution.errorMessage;
+      } else if (execution.reason === 2 && outcome !== "failed") outcome = "interrupted";
     }
-    return outcome;
+    return outcome === "failed" && errorMessage ? { outcome, errorMessage } : { outcome };
   }
   private validate(row: Row): Row {
     if (!Number.isSafeInteger(row.idx) || row.idx < 0 || !/^(?:[a-f0-9]{2})+$/i.test(row.data) || row.data.length > 2 * 1024 * 1024) throw new Error("Invalid native execution row");

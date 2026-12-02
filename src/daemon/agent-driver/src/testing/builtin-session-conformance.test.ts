@@ -42,7 +42,7 @@ import { createAgentDriverSdkWithRegistry } from "../sdk.js";
 
 beforeEach(() => {
   vi.spyOn(NativeExecutionReader.prototype, "checkpoint").mockResolvedValue({ index: -1, executionId: null, lastStepIndex: -1 });
-  vi.spyOn(NativeExecutionReader.prototype, "terminal").mockResolvedValue("success");
+  vi.spyOn(NativeExecutionReader.prototype, "terminal").mockResolvedValue({ outcome: "success" });
   vi.spyOn(NativeSessionActivityReader.prototype, "activity").mockResolvedValue("idle");
 });
 

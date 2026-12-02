@@ -15,7 +15,7 @@ import { AgyDriver } from "./index.js";
 type Message = { id?: number; method?: string; params?: Record<string, unknown> };
 beforeEach(() => {
   vi.spyOn(NativeExecutionReader.prototype, "checkpoint").mockResolvedValue({ index: -1, executionId: null, lastStepIndex: -1 });
-  vi.spyOn(NativeExecutionReader.prototype, "terminal").mockResolvedValue("success");
+  vi.spyOn(NativeExecutionReader.prototype, "terminal").mockResolvedValue({ outcome: "success" });
   vi.spyOn(NativeSessionActivityReader.prototype, "activity").mockResolvedValue("idle");
 });
 
@@ -223,7 +223,7 @@ describe("Antigravity CLI native ACP", () => {
 
   it.each(["failed", "unreadable"])("does not convert native end_turn and positive usage into success: %s", async (mode) => {
     const f = fixture();
-    if (mode === "failed") vi.mocked(NativeExecutionReader.prototype.terminal).mockResolvedValue("failed");
+    if (mode === "failed") vi.mocked(NativeExecutionReader.prototype.terminal).mockResolvedValue({ outcome: "failed" });
     else vi.mocked(NativeExecutionReader.prototype.terminal).mockRejectedValue(new Error("private database detail"));
     try {
       await f.lane.start({ text: "first" });
@@ -233,9 +233,84 @@ describe("Antigravity CLI native ACP", () => {
     } finally { await f.lane.stop(); }
   });
 
+  it("prioritizes verificationError -> nativeError -> ACP error -> generic fallback and scrubs sensitive text downstream", async () => {
+    const f1 = fixture();
+    vi.mocked(NativeExecutionReader.prototype.terminal).mockResolvedValue({
+      outcome: "failed",
+      errorMessage: "transport error (NotFound, HTTP 404): Requested entity was not found.",
+    });
+    try {
+      await f1.lane.start({ text: "first" });
+      await f1.respond(f1.prompts[0]!, { stopReason: "end_turn" });
+      await vi.waitFor(() => expect(endings(f1.events)).toHaveLength(1));
+      expect(f1.events.filter(event => event.kind === "error")).toEqual([{
+        kind: "error",
+        code: "agy.prompt_failed",
+        message: "transport error (NotFound, HTTP 404): Requested entity was not found.",
+      }]);
+    } finally { await f1.lane.stop(); }
+
+    const f2 = fixture();
+    vi.mocked(NativeExecutionReader.prototype.terminal).mockResolvedValue({ outcome: "failed" });
+    try {
+      await f2.lane.start({ text: "first" });
+      f2.fail(f2.prompts[0]!, -32001, "ACP rate limit exceeded");
+      await vi.waitFor(() => expect(endings(f2.events)).toHaveLength(1));
+      expect(f2.events.filter(event => event.kind === "error")).toEqual([{
+        kind: "error",
+        code: "agy.prompt_failed",
+        message: "ACP rate limit exceeded",
+      }]);
+    } finally { await f2.lane.stop(); }
+
+    const f3 = fixture();
+    vi.mocked(NativeExecutionReader.prototype.terminal).mockResolvedValue({ outcome: "failed" });
+    try {
+      await f3.lane.start({ text: "first" });
+      await f3.respond(f3.prompts[0]!, { stopReason: "end_turn" });
+      await vi.waitFor(() => expect(endings(f3.events)).toHaveLength(1));
+      expect(f3.events.filter(event => event.kind === "error")).toEqual([{
+        kind: "error",
+        code: "agy.prompt_failed",
+        message: "Antigravity CLI native executor failed",
+      }]);
+    } finally { await f3.lane.stop(); }
+
+    const f4 = fixture();
+    vi.mocked(NativeExecutionReader.prototype.terminal).mockResolvedValue({
+      outcome: "failed",
+      errorMessage: "transport error (HTTP 404) Bearer sk-secret-token at /Users/alice/private.txt",
+    });
+    vi.spyOn(AgyDriver.prototype, "spawn").mockResolvedValue({ process: f4.process, stateHome: f4.directory });
+    const host = createFakeAgentDriverHost();
+    const opened = await createAgentDriverSdk({ host }).open({
+      backend: "agy",
+      config: { model: { kind: "default" } },
+      launch: { workingDirectory: f4.directory, instructions: { format: "markdown", content: "standing" }, launchId: "scrub" },
+    });
+    if (!opened.ok) throw new Error(opened.error.message);
+    const session = opened.session;
+    const sessionEvents: Array<{ type: string; result?: { outcome?: string; error?: { code?: string; message?: string } } }> = [];
+    const collecting = (async () => { for await (const event of session.events) sessionEvents.push(event as never); })();
+    try {
+      await session.start({ id: "first", kind: "user", text: "first" });
+      await f4.respond(f4.prompts[0]!, { stopReason: "end_turn" });
+      await vi.waitFor(() => expect(sessionEvents.some(event => event.type === "turn_completed")).toBe(true));
+      const completed = sessionEvents.find(event => event.type === "turn_completed");
+      expect(completed?.result?.outcome).toBe("failed");
+      expect(completed?.result?.error?.code).toBe("agy.prompt_failed");
+      expect(completed?.result?.error?.message).toContain("HTTP 404");
+      expect(completed?.result?.error?.message).not.toContain("sk-secret-token");
+      expect(completed?.result?.error?.message).not.toContain("/Users/alice/private.txt");
+    } finally {
+      await session.stop({ reason: "shutdown", forceAfterMs: 0 });
+      await collecting;
+    }
+  });
+
   it("fences a pending terminal read after stop and refuses late steering without accepting it", async () => {
     const f = fixture();
-    let release!: (outcome: "success") => void;
+    let release!: (terminal: { outcome: "success" }) => void;
     vi.mocked(NativeExecutionReader.prototype.terminal).mockImplementation(() => new Promise(resolve => { release = resolve; }));
     await f.lane.start({ text: "first" });
     await f.respond(f.prompts[0]!, { stopReason: "end_turn" });
@@ -245,7 +320,7 @@ describe("Antigravity CLI native ACP", () => {
     const stopping = f.lane.stop({ forceAfterMs: 0 }).then(() => { stopped = true; });
     await Promise.resolve();
     expect(stopped).toBe(false);
-    release("success");
+    release({ outcome: "success" });
     await stopping;
     await Promise.resolve();
     expect(endings(f.events)).toHaveLength(0);
@@ -261,7 +336,7 @@ describe("Antigravity CLI native ACP", () => {
 
   it("preserves a late public SDK command once while native terminal verification is pending", async () => {
     const f = fixture();
-    let release!: (outcome: "success") => void;
+    let release!: (terminal: { outcome: "success" }) => void;
     vi.mocked(NativeExecutionReader.prototype.terminal).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
     vi.spyOn(AgyDriver.prototype, "spawn").mockResolvedValue({ process: f.process, stateHome: f.directory });
     const host = createFakeAgentDriverHost();
@@ -276,7 +351,7 @@ describe("Antigravity CLI native ACP", () => {
       await f.respond(f.prompts[0]!, { stopReason: "end_turn" });
       expect(await session.send({ id: "late", kind: "user", text: "late" })).toMatchObject({ status: "queued" });
       expect(f.prompts).toHaveLength(1);
-      release("success");
+      release({ outcome: "success" });
       await vi.waitFor(() => expect(f.prompts).toHaveLength(2));
       expect(f.prompts[1]!.params?.prompt).toEqual([{ type: "text", text: "late" }]);
       await f.respond(f.prompts[1]!, { stopReason: "end_turn" });
@@ -544,7 +619,7 @@ describe("Antigravity CLI native ACP", () => {
       await f.respond(f.prompts[0]!, { stopReason: "end_turn" });
       await vi.waitFor(() => expect(endings(f.events)).toHaveLength(1));
       await f.lane.send({ text: "new request", mode: "idle" });
-      vi.mocked(NativeExecutionReader.prototype.terminal).mockResolvedValue("failed");
+      vi.mocked(NativeExecutionReader.prototype.terminal).mockResolvedValue({ outcome: "failed", errorMessage: "stale background failure" });
       f.update({ sessionUpdate: "tool_call_update", toolCallId: "old", status: "failed" });
       await f.respond(f.prompts[1]!, { stopReason: "end_turn" });
       await vi.waitFor(() => expect(endings(f.events)).toHaveLength(2));
