@@ -26,6 +26,8 @@ export const tid = {
   composerAccessoryRail: "community-composer-accessory-rail",
   scrollToPresent: "community-scroll-to-present",
   messageSelectionToolbar: "community-message-selection-toolbar",
+  messageSelectionQuotePill: "community-message-selection-quote-pill",
+  messageSelectionQuoteBar: "community-message-selection-quote-bar",
   messageScroller: "community-message-scroller",
   businessSchemaUpdate: "business-schema-update",
   wsReconnectOverlay: "community-ws-reconnect-overlay",

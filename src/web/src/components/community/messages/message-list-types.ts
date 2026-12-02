@@ -32,6 +32,7 @@ export type MessageListProps = {
   onReact?: (id: string, emoji: string) => void
   onOpenContextId?: (id: string) => void
   onReply?: (id: string) => void
+  onQuote?: (id: string, quotedText: string) => void
   onSubmitDecisionCard?: (messageId: string, content: string, nonce: string) => Promise<{ replyToId: string | null; queued?: boolean }>
   resolveAuthorMentionText?: (authorId: string) => string | null
   onInsertMentionText?: (text: string) => void
@@ -82,6 +83,7 @@ export type MessageListProps = {
   presentRequest?: MessageRequest | null
   localSubmitVersion?: number
   unreadCount?: number
+  hoverCapable?: boolean
 }
 
 export type ResolvedMessageListProps = MessageListProps & {

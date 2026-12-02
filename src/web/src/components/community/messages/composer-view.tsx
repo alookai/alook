@@ -19,6 +19,7 @@ import type {
   MentionCandidatePresentation,
   MentionPopupState,
 } from "@/lib/community/mention-extension"
+import { formatQuotedSelectionPreview } from "@/lib/community/message-selection-quote"
 import { tid } from "@/lib/community/testids"
 import { EmojiPickerPopover } from "./emoji-picker"
 import {
@@ -106,9 +107,11 @@ export function ComposerView({
   onEmojiPick,
 }: ComposerViewProps) {
   const nativeMobile = useHydratedClient() && isMobile()
-  const replyPreview = replyingTo
-    ? replyingTo.text
+  const quotedPreview = replyingTo?.quotedText
+    ? formatQuotedSelectionPreview(replyingTo.quotedText)
     : null
+  const isQuoteReply = Boolean(quotedPreview)
+  const replyPreview = quotedPreview ?? (replyingTo ? replyingTo.text : null)
 
   const composerRadius = replyingTo || pendingFiles.length > 0
     ? "rounded-b-(--community-composer-top-radius)"
@@ -139,12 +142,15 @@ export function ComposerView({
       />
 
       {replyingTo && (
-        <div className="pointer-events-auto flex items-center gap-2 rounded-t-xl border border-b-0 border-border/40 bg-muted px-4 py-2 text-xs text-muted-foreground">
+        <div
+          data-quote-reply={isQuoteReply ? "true" : undefined}
+          className="pointer-events-auto flex items-center gap-2 rounded-t-xl border border-b-0 border-border/40 bg-muted px-4 py-2 text-xs text-muted-foreground"
+        >
           <div
             data-slot="composer-reply-preview"
-            className="min-w-0 flex-1 truncate"
+            className={`min-w-0 flex-1 truncate${isQuoteReply ? " border-l-2 border-foreground/25 pl-2" : ""}`}
           >
-            Replying to{" "}
+            {isQuoteReply ? "Quoting " : "Replying to "}
             <span className="font-medium text-foreground">
               {replyingTo.authorName}
             </span>
@@ -154,7 +160,7 @@ export function ComposerView({
           <Button variant="ghost" size="icon"
             onClick={onCancelReply}
             className="ml-auto grid size-4 shrink-0 place-items-center rounded-full hover:bg-foreground/10 hover:text-foreground"
-            aria-label="Cancel reply"
+            aria-label={isQuoteReply ? "Cancel quote" : "Cancel reply"}
           >
             <X className="size-3.5" />
           </Button>
