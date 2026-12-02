@@ -38,7 +38,9 @@ describe("agent selection", () => {
         />
       </OnboardingSurface>,
     )
-    expect(screen.getByRole("radio", { name: /Claude Code/ })).toBeInTheDocument()
+    const claudeRadio = screen.getByRole("radio", { name: /Claude Code/ })
+    const claudeTitle = screen.getByText("Claude Code")
+    expect(claudeRadio.compareDocumentPosition(claudeTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getByRole("radio", { name: /Antigravity CLI/ })).toBeInTheDocument()
     expect(screen.queryByRole("radio", { name: /Codex CLI/ })).not.toBeInTheDocument()
 
@@ -46,7 +48,10 @@ describe("agent selection", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "false")
     fireEvent.click(toggle)
     expect(toggle).toHaveAttribute("aria-expanded", "true")
-    fireEvent.click(screen.getByRole("radio", { name: /Codex CLI/ }))
+    const codexCliRadio = screen.getByRole("radio", { name: /Codex CLI/ })
+    const codexCliTitle = screen.getByText("Codex CLI")
+    expect(codexCliRadio.compareDocumentPosition(codexCliTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    fireEvent.click(codexCliRadio)
     expect(submit).toHaveBeenCalledExactlyOnceWith("codex-cli")
   })
 })
