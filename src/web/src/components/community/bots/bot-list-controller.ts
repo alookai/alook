@@ -6,8 +6,10 @@ import { useMutationState, useQueryClient } from "@tanstack/react-query"
 import { communityKeys } from "@/lib/query-keys"
 import { useStartBotChat } from "@/hooks/community/use-start-bot-chat"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react"
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef } from "react"
 import { useCommunityModuleLocation } from "@/contexts/community/module-route"
+import { CommunityRouteContext } from "@/contexts/community/route-frame"
+import { findCachedActiveDmId } from "@/lib/community/dm-cache"
 
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
@@ -39,6 +41,8 @@ export function useBotListController(): BotListController {
   const source = useCommunityViewSource("bot-list")
   const uiHandlers = useUiHandlers()
   const { router, searchParams, routeCommitted } = useCommunityModuleLocation()
+  const navigation = useContext(CommunityRouteContext)?.navigation
+  const dmOpenSeqRef = useRef(0)
   const botsQuery = useBots()
   const { bots } = botsQuery
   const isLoading = botsQuery.isPending || botsQuery.profilesPending === true
@@ -133,13 +137,26 @@ export function useBotListController(): BotListController {
   const chatWithBot = async (bot: BotSummary) => {
     const assert = source.capture()
     assert()
+    const requestId = ++dmOpenSeqRef.current
     uiHandlers.cancelPendingNavigation?.()
+    const intentCurrent = navigation?.captureIntent() ?? (() => true)
+    const assertUi = () => {
+      assert()
+      if (dmOpenSeqRef.current !== requestId || !intentCurrent()) {
+        throw new DOMException("Retired bot chat navigation", "AbortError")
+      }
+    }
+    const cachedDmId = findCachedActiveDmId(client, bot.id)
+    if (cachedDmId) {
+      router.push(`/c/me/${cachedDmId}`)
+      return
+    }
     try {
       const data = await createOrGetDm.mutateAsync({ userId: bot.id, assertActive: assert })
-      assert()
+      assertUi()
       router.push(`/c/me/${data.conversation.id}`)
     } catch (e) {
-      toastApiError(e, "Failed to open chat", assert)
+      toastApiError(e, "Failed to open chat", assertUi)
     }
   }
 

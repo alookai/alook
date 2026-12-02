@@ -6,8 +6,9 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCommunityRuntime } from "@/stores/community/runtime"
 
 
-import { useCallback, useLayoutEffect, useMemo, type ComponentProps } from "react"
+import { useCallback, useLayoutEffect, useMemo, useRef, type ComponentProps } from "react"
 import { useQuery } from "@tanstack/react-query"
+import { findCachedActiveDmId } from "@/lib/community/dm-cache"
 import { useCanonicalCommunityProfile } from "@/lib/community-db/projections"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { usePathname, useSearchParams } from "next/navigation"
@@ -104,6 +105,7 @@ export function useShellProfileController({
   const profileServerId = resolveProfileServerId(view, activeServerId)
   const { members } = useServerMembers(profileTarget ? profileServerId : null)
   const createOrGetDm = useCreateOrGetDm()
+  const profileDmSeqRef = useRef(0)
   const { accept: acceptDmMessage } = useDmMessageSender()
   const updateProfile = useUpdateProfile()
   const uploadUserAvatar = useUploadUserAvatar()
@@ -265,20 +267,25 @@ export function useShellProfileController({
       toast("Could not find user")
       return
     }
+    const requestId = ++profileDmSeqRef.current
     cancelPendingNavigation()
     const intentCurrent = router.captureIntent?.() ?? (() => true)
     const assertUi = () => {
       assert()
-      if (!intentCurrent()) throw new DOMException("Retired profile navigation", "AbortError")
+      if (profileDmSeqRef.current !== requestId || !intentCurrent()) {
+        throw new DOMException("Retired profile navigation", "AbortError")
+      }
     }
-    let dmId: string
-    try {
-      const data = await createOrGetDm.mutateAsync({ userId, assertActive: assert })
-      assertUi()
-      dmId = data.conversation.id
-    } catch (error) {
-      toastApiError(error, "Failed to open DM", assertUi)
-      return
+    let dmId = findCachedActiveDmId(queryClient, userId)
+    if (!dmId) {
+      try {
+        const data = await createOrGetDm.mutateAsync({ userId, assertActive: assert })
+        assertUi()
+        dmId = data.conversation.id
+      } catch (error) {
+        toastApiError(error, "Failed to open DM", assertUi)
+        return
+      }
     }
     const trimmed = text.trim()
     if (trimmed) {

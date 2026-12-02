@@ -1,6 +1,112 @@
-import { expect, it } from "vitest"
-import { dmSummaryFromInbox } from "./dm-cache"
+import { describe, expect, it } from "vitest"
+import { createCommunityQueryOwner } from "@/test/community-query-owner"
+import { channelResourceFixture } from "@/test/community-resource-fixtures"
+import { canonicalChannelMembershipRow, canonicalChannelRow } from "@/lib/community-db/schema"
+import { writeCommunityCollectionRows } from "@/lib/community-db/write"
+import { communityKeys } from "@/lib/query-keys"
+import { dmSummaryFromInbox, findCachedActiveDmId } from "./dm-cache"
 
 it("projects a provisional Inbox peer without claiming canonical presence", () => {
   expect(dmSummaryFromInbox({ channelId: "dm-new", otherUserId: "peer", otherUserName: "New peer", otherUserDiscriminator: "2222", otherUserAvatar: "N", lastMessageAt: "2026-08-24T05:00:00.000Z" })).toEqual({ id: "dm-new", userId: "peer", name: "New peer", discriminator: "2222", avatar: "N", status: "offline", preview: "", activityAt: "2026-08-24T05:00:00.000Z", unread: false })
+})
+
+async function seedDm(
+  owner: Awaited<ReturnType<typeof createCommunityQueryOwner>>,
+  entries: Array<{ dmId: string; peerUserId: string; active?: boolean }>,
+  viewerId = "viewer",
+) {
+  await writeCommunityCollectionRows(
+    owner.registry,
+    "channels",
+    entries.map(({ dmId }) => canonicalChannelRow(channelResourceFixture({ id: dmId, type: "dm", serverId: null, name: null }))),
+    (row) => row.id,
+  )
+  await writeCommunityCollectionRows(
+    owner.registry,
+    "channelMemberships",
+    entries.flatMap(({ dmId, peerUserId }) => [
+      canonicalChannelMembershipRow(dmId, viewerId, "access", { source: "added" }),
+      canonicalChannelMembershipRow(dmId, peerUserId, "access", { source: "added" }),
+    ]),
+    (row) => row.id,
+  )
+  owner.client.setQueryData(communityKeys.dms(), {
+    ids: entries.filter((entry) => entry.active !== false).map((entry) => entry.dmId),
+  })
+}
+
+describe("findCachedActiveDmId", () => {
+  it("returns the active cached DM channel ID for a matching peer", async () => {
+    const owner = await createCommunityQueryOwner("viewer")
+    await seedDm(owner, [
+      { dmId: "dm-bot", peerUserId: "bot-1" },
+      { dmId: "dm-friend", peerUserId: "friend-1" },
+    ])
+
+    expect(findCachedActiveDmId(owner.client, "bot-1")).toBe("dm-bot")
+    expect(findCachedActiveDmId(owner.client, "friend-1")).toBe("dm-friend")
+    expect(findCachedActiveDmId(owner.client, "unknown")).toBeNull()
+  })
+
+  it("misses when communityKeys.dms() is unloaded or invalidated", async () => {
+    const owner = await createCommunityQueryOwner("viewer")
+    await writeCommunityCollectionRows(
+      owner.registry,
+      "channels",
+      [canonicalChannelRow(channelResourceFixture({ id: "dm-1", type: "dm", serverId: null, name: null }))],
+      (row) => row.id,
+    )
+    await writeCommunityCollectionRows(
+      owner.registry,
+      "channelMemberships",
+      [
+        canonicalChannelMembershipRow("dm-1", "viewer", "access", { source: "added" }),
+        canonicalChannelMembershipRow("dm-1", "peer-1", "access", { source: "added" }),
+      ],
+      (row) => row.id,
+    )
+
+    expect(findCachedActiveDmId(owner.client, "peer-1")).toBeNull()
+
+    owner.client.setQueryData(communityKeys.dms(), { ids: ["dm-1"] })
+    expect(findCachedActiveDmId(owner.client, "peer-1")).toBe("dm-1")
+
+    await owner.client.invalidateQueries({ queryKey: communityKeys.dms(), refetchType: "none" })
+    expect(findCachedActiveDmId(owner.client, "peer-1")).toBeNull()
+  })
+
+  it("misses for hidden DMs that exist in community-db but are absent from active communityKeys.dms().ids", async () => {
+    const owner = await createCommunityQueryOwner("viewer")
+    await seedDm(owner, [
+      { dmId: "dm-visible", peerUserId: "peer-visible", active: true },
+      { dmId: "dm-hidden", peerUserId: "peer-hidden", active: false },
+    ])
+
+    expect(findCachedActiveDmId(owner.client, "peer-visible")).toBe("dm-visible")
+    expect(findCachedActiveDmId(owner.client, "peer-hidden")).toBeNull()
+  })
+
+  it("misses for blocked peers, revoked channel access, self-DM, or retired registry", async () => {
+    const owner = await createCommunityQueryOwner("viewer")
+    await seedDm(owner, [
+      { dmId: "dm-blocked", peerUserId: "peer-blocked" },
+      { dmId: "dm-revoked", peerUserId: "peer-revoked" },
+      { dmId: "dm-active", peerUserId: "peer-active" },
+    ])
+    await writeCommunityCollectionRows(
+      owner.registry,
+      "friendships",
+      [{ id: "blocked:peer-blocked", userId: "peer-blocked", kind: "blocked" }],
+      (row) => row.id,
+    )
+    owner.registry.runtime.ws.actions.revokeChannelAccess(null, "dm-revoked", "blocked")
+
+    expect(findCachedActiveDmId(owner.client, "peer-blocked")).toBeNull()
+    expect(findCachedActiveDmId(owner.client, "peer-revoked")).toBeNull()
+    expect(findCachedActiveDmId(owner.client, "viewer")).toBeNull()
+    expect(findCachedActiveDmId(owner.client, "peer-active")).toBe("dm-active")
+
+    owner.registry.cleanup()
+    expect(findCachedActiveDmId(owner.client, "peer-active")).toBeNull()
+  })
 })

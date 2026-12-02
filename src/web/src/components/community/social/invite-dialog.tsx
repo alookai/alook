@@ -27,6 +27,7 @@ import {
 } from "@/hooks/community/virtualizer-react-options"
 import { useInvites } from "@/hooks/community/use-server-panels"
 import { isAbortError } from "@/lib/errors"
+import { findCachedActiveDmId } from "@/lib/community/dm-cache"
 import type { Friend } from "@/lib/community/models/people"
 import { captureProductAnalytics } from "@/lib/product-analytics"
 
@@ -169,9 +170,10 @@ export function InviteDialog({
     mutationFn: async ({ userId, token, author, assert }: SendIntent) => {
       assert()
       if (!friendsQuery.isCurrentRead() || !invitesQuery.isCurrentRead()) throw new DOMException("Invite inputs changed", "AbortError")
-      const { conversation } = await createOrGetDm.mutateAsync({ userId, assertActive: assert })
+      const dmId = findCachedActiveDmId(client, userId)
+        ?? (await createOrGetDm.mutateAsync({ userId, assertActive: assert })).conversation.id
       assert()
-      const receipt = acceptDmMessage({ dmId: conversation.id, content: inviteUrl(token), author, assertActive: assert })
+      const receipt = acceptDmMessage({ dmId, content: inviteUrl(token), author, assertActive: assert })
       await awaitCommittedInvite(receipt, () => { assert(); void captureProductAnalytics({ event: "human_invitation_sent" }, assert) })
       assert()
       ui.setState((state) => ({ ...state, invitedUserIds: new Set(state.invitedUserIds).add(userId) }))

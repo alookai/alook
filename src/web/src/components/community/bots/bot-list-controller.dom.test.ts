@@ -9,6 +9,9 @@ import { normalizeCommunityHref } from "@/lib/community/community-route"
 import { CommunityModuleRouteContext } from "@/contexts/community/module-route"
 import { useQueryClient } from "@tanstack/react-query"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
+import { canonicalChannelMembershipRow, canonicalChannelRow } from "@/lib/community-db/schema"
+import { writeCommunityCollectionRows } from "@/lib/community-db/write"
+import { channelResourceFixture } from "@/test/community-resource-fixtures"
 import { communityKeys } from "@/lib/query-keys"
 import { resolve } from "node:path"
 
@@ -1091,6 +1094,66 @@ describe("useBotListController", () => {
     expect(latest.initialError).toBe(false)
     expect(mocks.botsLoad).toHaveBeenCalledTimes(2)
     expect(mocks.botsLoad.mock.calls.map(([url]) => url)).toEqual(["/api/community/bots", "/api/community/bots"])
+    view.unmount()
+  })
+
+  it("opens a cached active bot DM immediately with zero POSTs, falls back on hidden DM, and suppresses stale miss navigation", async () => {
+    let registry!: CommunityDbRegistry
+    function CaptureOwner({ children }: React.PropsWithChildren) {
+      const qc = useQueryClient()
+      React.useLayoutEffect(() => {
+        registry = getCommunityDbRegistry(qc)!
+      }, [qc])
+      return children
+    }
+    const view = rtlRender(React.createElement(CaptureOwner, null, React.createElement(Probe)))
+    await act(async () => {
+      await writeCommunityCollectionRows(
+        registry,
+        "channels",
+        [
+          canonicalChannelRow(channelResourceFixture({ id: "dm-b1", type: "dm", serverId: null, name: null })),
+          canonicalChannelRow(channelResourceFixture({ id: "dm-hidden", type: "dm", serverId: null, name: null })),
+        ],
+        (row) => row.id,
+      )
+      await writeCommunityCollectionRows(
+        registry,
+        "channelMemberships",
+        [
+          canonicalChannelMembershipRow("dm-b1", "viewer", "access", { source: "added" }),
+          canonicalChannelMembershipRow("dm-b1", "b1", "access", { source: "added" }),
+          canonicalChannelMembershipRow("dm-hidden", "viewer", "access", { source: "added" }),
+          canonicalChannelMembershipRow("dm-hidden", "b-hidden", "access", { source: "added" }),
+        ],
+        (row) => row.id,
+      )
+      registry.queryClient.setQueryData(communityKeys.dms(), { ids: ["dm-b1"] })
+    })
+
+    // Cache hit: synchronous navigation with 0 POST calls.
+    act(() => { void latest.chatWithBot(bot("b1", "mac1")) })
+    expect(mocks.createDm).not.toHaveBeenCalled()
+    expect(mocks.push).toHaveBeenCalledExactlyOnceWith("/c/me/dm-b1")
+
+    mocks.push.mockClear()
+    // Hidden DM (present in community-db, omitted from active communityKeys.dms().ids): falls back to POST.
+    let resolveHidden!: (value: { conversation: { id: string } }) => void
+    mocks.createDm.mockReturnValueOnce(new Promise((done) => { resolveHidden = done }))
+    let staleAttempt!: Promise<void>
+    act(() => { staleAttempt = latest.chatWithBot(bot("b-hidden", "mac1")) })
+    expect(mocks.createDm).toHaveBeenCalledExactlyOnceWith({ userId: "b-hidden", assertActive: expect.any(Function) })
+
+    // Newer click on cached b1 supersedes the in-flight miss POST for b-hidden.
+    act(() => { void latest.chatWithBot(bot("b1", "mac1")) })
+    expect(mocks.push).toHaveBeenCalledExactlyOnceWith("/c/me/dm-b1")
+
+    // Late resolution of b-hidden must not hijack navigation back to dm-hidden.
+    await act(async () => {
+      resolveHidden({ conversation: { id: "dm-hidden" } })
+      await staleAttempt
+    })
+    expect(mocks.push).toHaveBeenCalledExactlyOnceWith("/c/me/dm-b1")
     view.unmount()
   })
 
