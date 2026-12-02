@@ -352,6 +352,7 @@ export async function setBotMark(
   runnerKey: string,
   channel: string,
   seq: number,
+  note?: string,
 ): Promise<void> {
   const response = await fetch(`${WEB_URL}/api/community/messages/resolve/properties`, {
     method: "PUT",
@@ -363,7 +364,11 @@ export async function setBotMark(
     body: JSON.stringify({
       channel,
       seq,
-      property: { type: "mark", value: true },
+      property: {
+        type: "mark",
+        value: true,
+        ...(note !== undefined ? { note } : {}),
+      },
     }),
   })
   expect(response.status).toBe(200)

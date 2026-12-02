@@ -386,7 +386,6 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
         || (interruptPending && !activityIdle)}
       stopPending={interruptPending}
       onStop={interruptAgent}
-      onOpenActivity={() => onOpenBotAudit?.(data.userId!)}
     />
   ) : null)
 

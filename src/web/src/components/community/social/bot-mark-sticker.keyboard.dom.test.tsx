@@ -5,26 +5,47 @@ import { renderCommunity } from "@/test/community-owner-harness"
 import { BotMarkStickerView } from "./bot-mark-sticker"
 
 describe("Bot log keyboard navigation", () => {
-  it("links panels, selects with Enter, and preserves the footer", async () => {
+  it("expands a long mark note via keyboard and preserves the footer Stop control", async () => {
     const user = setupUser()
-    const renderer = renderCommunity(<BotMarkStickerView
-      active={false} showStop stopPending={false} onStop={vi.fn()}
-      activity={{ events: [], isLoading: false, isError: false, isNotFound: false }}
-      marks={[]} isLoading={false} isError={false}
-    />)
-    const thoughts = renderer.getByRole("tab", { name: "Thoughts" })
-    const marks = renderer.getByRole("tab", { name: "Marked messages" })
-    const footer = renderer.container.querySelector("footer")
-    act(() => thoughts.focus())
-    await user.keyboard("{ArrowRight}{Enter}")
-    expect(marks).toHaveFocus()
-    expect(marks).toHaveAttribute("aria-selected", "true")
-    const panel = renderer.getByRole("tabpanel", { name: "Marked messages" })
-    expect(panel.id).toBe(marks.getAttribute("aria-controls"))
-    expect(panel).toHaveTextContent("No marked messages")
-    expect(renderer.container.querySelector("footer")).toBe(footer)
-    await user.keyboard("{ArrowLeft}{Enter}")
-    expect(thoughts).toHaveFocus()
-    expect(renderer.getByRole("tabpanel", { name: "Recent thoughts" })).toBeVisible()
+    const onStop = vi.fn()
+    const longNote = "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6"
+    const renderer = renderCommunity(
+      <BotMarkStickerView
+        active
+        showStop
+        stopPending={false}
+        onStop={onStop}
+        marks={[{
+          id: "m_1",
+          server: "Alook",
+          serverId: "s_1",
+          channel: "gus-uiux",
+          channelId: "c_1",
+          note: longNote,
+          noteUpdatedAt: "2026-10-21T07:00:00.000Z",
+          m: {
+            id: "msg_1",
+            type: "chat",
+            authorId: "u_1",
+            authorName: "Gus",
+            authorAvatar: "G",
+            content: "Redesign Bot log",
+            createdAt: "2026-10-21T06:55:00.000Z",
+          },
+        }]}
+        isLoading={false}
+        isError={false}
+      />,
+    )
+    const toggle = renderer.getByRole("button", { name: "Show more" })
+    const stop = renderer.getByRole("button", { name: "Stop bot" })
+    const header = renderer.container.querySelector("header")
+    act(() => toggle.focus())
+    await user.keyboard("{Enter}")
+    expect(renderer.getByRole("button", { name: "Show less" })).toHaveFocus()
+    expect(renderer.container.querySelector("header")).toBe(header)
+    act(() => stop.focus())
+    await user.keyboard("{Enter}")
+    expect(onStop).toHaveBeenCalledOnce()
   })
 })

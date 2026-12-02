@@ -289,11 +289,6 @@
       "count": 4
     }
   },
-  "src/components/community/social/bot-mark-sticker.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 4
-    }
-  },
   "src/components/community/social/invite-dialog.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 2

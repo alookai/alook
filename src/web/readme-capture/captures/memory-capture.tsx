@@ -5,7 +5,6 @@ import { Message } from "@/components/community/messages/message"
 import { ServerIcon } from "@/components/community/server-icon"
 import { BotMarkStickerView } from "@/components/community/social/bot-mark-sticker"
 import { LANDING_HUMAN_AVATARS } from "@/components/home/landing-human-avatars"
-import type { AuditEvent } from "@/lib/community/models/audit"
 import type { Marked } from "@/lib/community/models/inbox"
 import type { RenderMsg } from "@/lib/community/models/message"
 import type { CommunityProfile, DM } from "@/lib/community/models/people"
@@ -80,38 +79,10 @@ const STUDIO_MESSAGES: RenderMsg[] = [
   },
 ]
 
-const BOT_THOUGHTS: AuditEvent[] = [
-  {
-    id: "mem-th-1",
-    kind: "text",
-    payload: { text: "Marked Gus’s DM request across two rooms: Studio review + Home Saturday plan.", truncated: false, chars: 76 },
-    sessionId: null,
-    launchId: null,
-    createdAt: "2026-10-21T08:30:25.000Z",
-  },
-  {
-    id: "mem-th-2",
-    kind: "text",
-    payload: { text: "Checked mobile headline rhythm and pinged Shelly in /Studio/frontend-design.", truncated: false, chars: 76 },
-    sessionId: null,
-    launchId: null,
-    createdAt: "2026-10-21T08:32:05.000Z",
-  },
-  {
-    id: "mem-th-3",
-    kind: "text",
-    payload: { text: "Shelly signed off on mobile. Next: confirm Saturday dinner with Tracy in /Home/family.", truncated: false, chars: 86 },
-    sessionId: null,
-    launchId: null,
-    createdAt: "2026-10-21T08:33:00.000Z",
-  },
-]
-
 const BOT_MARKS: Marked[] = [
-  { id: "mem-mk-1", server: "Studio", serverId: "studio", channel: "frontend-design", channelId: "ch-fe", m: STUDIO_MESSAGES[0] },
-  { id: "mem-mk-2", server: "", serverId: null, channel: "Gus", channelId: "dm-gus", m: DM_MESSAGES[0] },
-  { id: "mem-mk-3", server: "Home", serverId: "home", channel: "family", channelId: "ch-fam", m: DM_MESSAGES[1] },
-  { id: "mem-mk-4", server: "Studio", serverId: "studio", channel: "launch", channelId: "ch-launch", m: STUDIO_MESSAGES[1] },
+  { id: "mem-mk-1", server: "Studio", serverId: "studio", channel: "frontend-design", channelId: "ch-fe", note: "Shelly signed off on the mobile headline rhythm — ready to ship.", markedAt: "2026-10-21T08:32:05.000Z", noteUpdatedAt: "2026-10-21T08:32:30.000Z", m: STUDIO_MESSAGES[0] },
+  { id: "mem-mk-2", server: "", serverId: null, channel: "Gus", channelId: "dm-gus", note: "Next: confirm Saturday dinner with Tracy in /Home/family.", markedAt: "2026-10-21T08:30:25.000Z", noteUpdatedAt: "2026-10-21T08:33:00.000Z", m: DM_MESSAGES[0] },
+  { id: "mem-mk-3", server: "Home", serverId: "home", channel: "family", channelId: "ch-fam", note: null, markedAt: "2026-10-21T08:30:40.000Z", noteUpdatedAt: "2026-10-21T08:30:40.000Z", m: DM_MESSAGES[1] },
 ]
 
 export function MemoryCapture() {
@@ -189,7 +160,6 @@ export function MemoryCapture() {
                 showStop={true}
                 stopPending={false}
                 onStop={ignore}
-                activity={{ events: BOT_THOUGHTS, isLoading: false, isError: false, isNotFound: false }}
                 marks={BOT_MARKS}
                 isLoading={false}
                 isError={false}
