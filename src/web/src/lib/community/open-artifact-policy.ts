@@ -52,6 +52,7 @@ export type OpenArtifactShellMessage =
       type: string
     }
   | { openArtifact: "shell_ready"; artifact: string }
+  | { openArtifact: "bootstrap_error"; message: string }
   | { openArtifact: "close" }
   | { openArtifact: "place"; artifact: string; hash: string }
   | { openArtifact: "saved"; state: OpenArtifactSavedState | null; leaveLosesWork: boolean }
@@ -180,6 +181,14 @@ export function parseTrustedShellMessage(
         openArtifact: "shell_ready",
         artifact: hostText(data.artifact, 200),
       }
+    case "bootstrap_error": {
+      const message = hostText(data.message, 500).trim()
+      if (!message) return null
+      return {
+        openArtifact: "bootstrap_error",
+        message,
+      }
+    }
     case "close":
       return { openArtifact: "close" }
     case "place":

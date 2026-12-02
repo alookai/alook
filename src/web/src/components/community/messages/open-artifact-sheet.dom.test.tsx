@@ -25,10 +25,21 @@ const samplePage = {
 describe("OpenArtifactSheet", () => {
   beforeEach(() => {
     themeState.resolvedTheme = "light"
+    vi.stubGlobal("matchMedia", vi.fn(() => ({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })))
+    vi.stubGlobal("IntersectionObserver", class {
+      observe = vi.fn()
+      disconnect = vi.fn()
+      unobserve = vi.fn()
+    })
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
   it("validates allowedOrigins, mounts iframe, toggles fullscreen without remounting, and syncs host_hello theme", async () => {
@@ -425,5 +436,60 @@ describe("OpenArtifactSheet", () => {
     await waitFor(() => screen.getByTestId(tid.openArtifactFrame))
     expect(screen.queryByTestId(tid.openArtifactShareTrigger)).toBeNull()
     expect(screen.queryByTestId(tid.publicPageBadge)).toBeNull()
+  })
+
+  it("keeps branded loading overlay across bootstrap onLoad until shell_ready and recovers from bootstrap_error", async () => {
+    const fetchSpy = vi.spyOn(apiClient, "apiFetch")
+    fetchSpy.mockResolvedValueOnce({
+      embedUrl: "https://oa.alook.ai/alook/open/art_sheet#ticket=first",
+      allowedOrigins: ["https://oa.alook.ai"],
+      expiresAt: "2026-11-27T13:00:00Z",
+    })
+    fetchSpy.mockResolvedValueOnce({
+      embedUrl: "https://oa.alook.ai/alook/open/art_sheet#ticket=second",
+      allowedOrigins: ["https://oa.alook.ai"],
+      expiresAt: "2026-11-27T13:05:00Z",
+    })
+
+    renderCommunity(
+      <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />,
+    )
+
+    const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
+    const fakeWindow = { postMessage: vi.fn() } as unknown as Window
+    Object.defineProperty(frame, "contentWindow", { value: fakeWindow, configurable: true })
+
+    fireEvent.load(frame)
+    expect(screen.getByTestId(tid.publicPageLoading)).toBeTruthy()
+    expect(frame.className).toContain("opacity-0")
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: "https://oa.alook.ai",
+        source: fakeWindow,
+        data: { openArtifact: "bootstrap_error", message: "Could not open Page." },
+      }))
+    })
+
+    const retryButton = await waitFor(() => screen.getByTestId(tid.openArtifactRetry))
+    expect(screen.queryByTestId(tid.openArtifactFrame)).toBeNull()
+
+    fireEvent.click(retryButton)
+    const retriedFrame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
+    expect(retriedFrame.getAttribute("src")).toBe("https://oa.alook.ai/alook/open/art_sheet#ticket=second")
+    Object.defineProperty(retriedFrame, "contentWindow", { value: fakeWindow, configurable: true })
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: "https://oa.alook.ai",
+        source: fakeWindow,
+        data: { openArtifact: "shell_ready", artifact: "art_sheet" },
+      }))
+    })
+
+    await waitFor(() => {
+      expect(screen.queryByTestId(tid.publicPageLoading)).toBeNull()
+    })
+    expect(retriedFrame.className).toContain("opacity-100")
   })
 })

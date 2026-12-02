@@ -13,6 +13,9 @@
   border-radius: 9999px;
   background: var(--surface-raised, var(--card));
   color: var(--foreground);
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
   box-shadow:
     0 2px 10px rgb(31 26 21 / 9%),
     0 1px 2px rgb(31 26 21 / 6%);
@@ -22,6 +25,11 @@
     border-color 180ms ease-out;
 }
 
+.badgeAnchor .badgeShell[data-swiping="true"] {
+  transform: none;
+  transition: none;
+}
+
 .badgeAnchor .badgeShell:hover,
 .badgeAnchor .badgeShell:focus-within {
   transform: translateY(-1px);
@@ -29,6 +37,11 @@
   box-shadow:
     0 6px 18px rgb(31 26 21 / 12%),
     0 2px 4px rgb(31 26 21 / 7%);
+}
+
+.badgeAnchor .badgeShell[data-swiping="true"]:hover,
+.badgeAnchor .badgeShell[data-swiping="true"]:focus-within {
+  transform: none;
 }
 
 :global(.dark) .badgeAnchor .badgeShell,
@@ -58,6 +71,8 @@
   text-decoration: none;
   color: inherit;
   outline: none;
+  touch-action: pan-y;
+  -webkit-user-drag: none;
 }
 
 .brandLink:focus-visible {

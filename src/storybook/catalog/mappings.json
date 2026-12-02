@@ -3636,6 +3636,16 @@
     ],
     "reason": "Server parameter/tracking wrapper delegates visual output to the original InviteAcceptClient, mounted by the invitation stories. The wrapper and SignupTracker are not claimed as mounted or validated."
   },
+  "src/web/src/app/(public-community)/p/[token]/loading.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-open-artifact--public-share-loading",
+        "region": "Route-level loading wrapper delegating to PageLoadingOverlay"
+      }
+    ],
+    "reason": "Route-level loading boundary delegates directly to PageLoadingOverlay, mounted by the PublicShareLoading story."
+  },
   "src/web/src/app/(public-community)/p/[token]/page.tsx": {
     "kind": "nonvisual",
     "examples": [
@@ -5899,6 +5909,16 @@
       }
     ],
     "reason": "The authored story mounts the original OpenArtifactSheet component in active and revoked states; cross-origin OA Shell handshakes require separate runtime evidence."
+  },
+  "src/web/src/components/community/pages/page-loading-overlay.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-open-artifact--public-share-loading",
+        "region": "Branded Alook Page loading overlay with 5-bot orbiting mark"
+      }
+    ],
+    "reason": "The authored story mounts PageLoadingOverlay directly in fullscreen public Page layout."
   },
   "src/web/src/components/community/pages/public-page-viewer.tsx": {
     "kind": "direct",

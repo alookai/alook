@@ -109,6 +109,8 @@ test("the bootstrap removes its fragment before exchanging the ticket, preconnec
   assert.match(html, /<link rel="modulepreload" href="\/_open-artifact\/shell\/assets\/shell-abc123\.js" crossorigin>/);
   assert.match(html, /history.replaceState/);
   assert.match(html, /fetch\('\/alook\/session'/);
+  assert.match(html, /openArtifact:'bootstrap_error'/);
+  assert.doesNotMatch(html, /Opening Page/);
   assert.doesNotMatch(html, /\?ticket=/);
 });
 

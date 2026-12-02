@@ -21,6 +21,7 @@ import {
   Shield,
   XIcon,
 } from "@/components/icons/lucide"
+import { PageLoadingOverlay } from "@/components/community/pages/page-loading-overlay"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
@@ -281,7 +282,7 @@ function OpenArtifactSheetSurface({
     minWidth: MIN_ARTIFACT_SHEET_WIDTH,
   })
   const frameRef = useRef<HTMLIFrameElement>(null)
-  const [frameLoaded, setFrameLoaded] = useState(false)
+  const [retryNonce, setRetryNonce] = useState(0)
 
   const themeScheme: OpenArtifactThemeScheme = resolvedTheme === "dark" ? "dark" : "light"
   const typeInfo = describePageType(page?.type ?? "page")
@@ -321,27 +322,37 @@ function OpenArtifactSheetSurface({
   }, owner.queryClient)
 
   const verifiedEmbed = useMemo(() => {
-    if (!tokenQuery.data) return null
+    if (!tokenQuery.data || tokenQuery.isFetching) return null
     return verifyOpenArtifactEmbedUrl(tokenQuery.data.embedUrl, tokenQuery.data.allowedOrigins)
-  }, [tokenQuery.data])
+  }, [tokenQuery.data, tokenQuery.isFetching])
 
   const verifiedOrigin = verifiedEmbed?.ok ? verifiedEmbed.origin : null
   const verifiedUrl = verifiedEmbed?.ok ? verifiedEmbed.url : null
   if (verifiedOrigin) {
     preconnect(verifiedOrigin)
   }
-  const errorInfo = tokenQuery.isError ? classifyPageViewerError(tokenQuery.error) : null
+  const errorInfo = !tokenQuery.isFetching && tokenQuery.isError
+    ? classifyPageViewerError(tokenQuery.error)
+    : null
+  const bridgeResetKey = verifiedUrl ? `${verifiedUrl}#${retryNonce}` : null
 
-  const { shellReady, savedState } = useOpenArtifactShellBridge({
+  const { shellReady, fallbackRevealed, savedState, bootstrapError } = useOpenArtifactShellBridge({
     frameRef,
     open,
     verifiedOrigin,
+    resetKey: bridgeResetKey,
     themeScheme,
     onConfirmClose,
     onLeaveLosesWorkChange,
   })
 
+  const handleRetry = useCallback(() => {
+    setRetryNonce((current) => current + 1)
+    void tokenQuery.refetch()
+  }, [tokenQuery])
+
   const saveLabel = describePageSaveState(savedState)
+  const contentVisible = Boolean(verifiedUrl) && (shellReady || fallbackRevealed)
 
   return (
     <SheetContent
@@ -448,15 +459,12 @@ function OpenArtifactSheetSurface({
       )}
 
       <div className="relative flex min-h-0 flex-1 flex-col bg-background">
-        {tokenQuery.isPending && (
-          <div
-            role="status"
-            data-testid={tid.openArtifactStatus}
-            className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-sm text-muted-foreground"
-          >
-            <Loader2 className="size-5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-            <span>Opening {typeInfo.label}…</span>
-          </div>
+        {(tokenQuery.isPending || tokenQuery.isFetching) && (
+          <PageLoadingOverlay
+            compact
+            label={`Opening ${typeInfo.label}…`}
+            testId={tid.openArtifactStatus}
+          />
         )}
 
         {errorInfo && (
@@ -481,13 +489,53 @@ function OpenArtifactSheetSurface({
                   variant="outline"
                   size="sm"
                   data-testid={tid.openArtifactRetry}
-                  onClick={() => { void tokenQuery.refetch() }}
+                  onClick={handleRetry}
                   className="min-h-11 gap-1.5 sm:min-h-8"
                 >
                   <RefreshCw className="size-3.5" aria-hidden="true" />
                   <span>Retry</span>
                 </Button>
               )}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onConfirmClose}
+                className="min-h-11 sm:min-h-8"
+              >
+                Close
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {!errorInfo && bootstrapError && (
+          <div
+            role="alert"
+            data-testid={tid.openArtifactStatus}
+            className="flex flex-1 flex-col items-center justify-center gap-4 px-6 py-12 text-center"
+          >
+            <div className="flex flex-col items-center gap-3">
+              <div className="grid size-14 place-items-center rounded-full bg-muted text-muted-foreground">
+                <AlertCircle className="size-7" aria-hidden="true" />
+              </div>
+              <p className="max-w-65 text-sm font-medium text-foreground">Couldn&apos;t open {typeInfo.label}</p>
+              <p className="-mt-1.5 max-w-xs text-xs leading-relaxed text-muted-foreground">
+                This page couldn&apos;t finish loading. Try again in a moment.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid={tid.openArtifactRetry}
+                onClick={handleRetry}
+                className="min-h-11 gap-1.5 sm:min-h-8"
+              >
+                <RefreshCw className="size-3.5" aria-hidden="true" />
+                <span>Retry</span>
+              </Button>
               <Button
                 type="button"
                 variant="outline"
@@ -528,16 +576,15 @@ function OpenArtifactSheetSurface({
           </div>
         )}
 
-        {verifiedUrl && page && (
+        {verifiedUrl && page && !bootstrapError && (
           <>
-            {!frameLoaded && !shellReady && (
-              <div
-                role="status"
-                className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 bg-background/80 text-sm text-muted-foreground"
-              >
-                <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                <span>Loading {typeInfo.label}…</span>
-              </div>
+            {!contentVisible && (
+              <PageLoadingOverlay
+                compact
+                label={`Loading ${typeInfo.label}…`}
+                testId={tid.publicPageLoading}
+                className="pointer-events-none absolute inset-0 z-10"
+              />
             )}
             <iframe
               ref={frameRef}
@@ -547,8 +594,11 @@ function OpenArtifactSheetSurface({
               sandbox={OPEN_ARTIFACT_SANDBOX}
               allow={OPEN_ARTIFACT_FRAME_ALLOW}
               referrerPolicy="no-referrer"
-              onLoad={() => setFrameLoaded(true)}
-              className="block size-full flex-1 border-0 bg-background"
+              aria-hidden={!contentVisible || undefined}
+              className={cn(
+                "block size-full flex-1 border-0 bg-background transition-opacity duration-200",
+                contentVisible ? "opacity-100" : "opacity-0",
+              )}
             />
           </>
         )}

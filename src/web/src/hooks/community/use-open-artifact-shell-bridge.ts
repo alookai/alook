@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState, type RefObject } from "react"
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import {
   buildOpenArtifactHostHello,
   parseTrustedShellMessage,
@@ -10,24 +10,74 @@ import {
 import { readComputedEmbedTheme } from "@/lib/theme/embed-theme"
 import { THEME_PACK_CHANGE_EVENT } from "@/lib/theme/registry"
 
+const DEFAULT_SHELL_READY_FALLBACK_MS = 12_000
+
+type BridgeState = {
+  sessionKey: string | null
+  shellReady: boolean
+  shellHelloReceived: boolean
+  savedState: OpenArtifactSavedState | null
+  bootstrapError: string | null
+  fallbackRevealed: boolean
+}
+
+const EMPTY_BRIDGE_STATE: Omit<BridgeState, "sessionKey"> = {
+  shellReady: false,
+  shellHelloReceived: false,
+  savedState: null,
+  bootstrapError: null,
+  fallbackRevealed: false,
+}
+
 export function useOpenArtifactShellBridge({
   frameRef,
   open,
   verifiedOrigin,
+  resetKey,
   themeScheme,
+  fallbackRevealMs = DEFAULT_SHELL_READY_FALLBACK_MS,
   onConfirmClose,
   onLeaveLosesWorkChange,
 }: {
   frameRef: RefObject<HTMLIFrameElement | null>
   open: boolean
   verifiedOrigin: string | null
+  resetKey?: string | null
   themeScheme: OpenArtifactThemeScheme
+  fallbackRevealMs?: number
   onConfirmClose: () => void
   onLeaveLosesWorkChange: (value: boolean) => void
 }) {
-  const [shellReady, setShellReady] = useState(false)
-  const [shellHelloReceived, setShellHelloReceived] = useState(false)
-  const [savedState, setSavedState] = useState<OpenArtifactSavedState | null>(null)
+  const sessionKey = open && verifiedOrigin ? `${verifiedOrigin}::${resetKey ?? ""}` : null
+  const [state, setState] = useState<BridgeState>({
+    sessionKey,
+    ...EMPTY_BRIDGE_STATE,
+  })
+  const themeSchemeRef = useRef(themeScheme)
+
+  useEffect(() => {
+    themeSchemeRef.current = themeScheme
+  }, [themeScheme])
+
+  const active = state.sessionKey === sessionKey ? state : EMPTY_BRIDGE_STATE
+
+  const updateSessionState = useCallback((
+    targetSessionKey: string,
+    patch: (current: Omit<BridgeState, "sessionKey">) => Partial<Omit<BridgeState, "sessionKey">>,
+  ) => {
+    setState((current) => {
+      const base = current.sessionKey === targetSessionKey ? current : EMPTY_BRIDGE_STATE
+      return {
+        sessionKey: targetSessionKey,
+        shellReady: base.shellReady,
+        shellHelloReceived: base.shellHelloReceived,
+        savedState: base.savedState,
+        bootstrapError: base.bootstrapError,
+        fallbackRevealed: base.fallbackRevealed,
+        ...patch(base),
+      }
+    })
+  }, [])
 
   const postHostHello = useCallback((origin: string, scheme: OpenArtifactThemeScheme) => {
     const frame = frameRef.current
@@ -43,7 +93,7 @@ export function useOpenArtifactShellBridge({
   }, [frameRef])
 
   useEffect(() => {
-    if (!open || !verifiedOrigin) return
+    if (!open || !verifiedOrigin || !sessionKey) return
     const onMessage = (event: MessageEvent<unknown>) => {
       const parsed = parseTrustedShellMessage(
         event,
@@ -53,14 +103,27 @@ export function useOpenArtifactShellBridge({
       if (!parsed) return
       switch (parsed.openArtifact) {
         case "shell_hello":
-          setShellHelloReceived(true)
-          postHostHello(verifiedOrigin, themeScheme)
+          updateSessionState(sessionKey, () => ({
+            shellHelloReceived: true,
+            bootstrapError: null,
+          }))
+          postHostHello(verifiedOrigin, themeSchemeRef.current)
           break
         case "shell_ready":
-          setShellReady(true)
+          updateSessionState(sessionKey, () => ({
+            shellReady: true,
+            bootstrapError: null,
+          }))
+          break
+        case "bootstrap_error":
+          updateSessionState(sessionKey, () => ({
+            bootstrapError: parsed.message,
+          }))
           break
         case "saved":
-          setSavedState(parsed.state)
+          updateSessionState(sessionKey, () => ({
+            savedState: parsed.state,
+          }))
           onLeaveLosesWorkChange(parsed.leaveLosesWork)
           break
         case "close":
@@ -73,18 +136,45 @@ export function useOpenArtifactShellBridge({
     }
     window.addEventListener("message", onMessage)
     return () => window.removeEventListener("message", onMessage)
-  }, [frameRef, onConfirmClose, onLeaveLosesWorkChange, open, postHostHello, themeScheme, verifiedOrigin])
+  }, [
+    frameRef,
+    onConfirmClose,
+    onLeaveLosesWorkChange,
+    open,
+    postHostHello,
+    sessionKey,
+    updateSessionState,
+    verifiedOrigin,
+  ])
 
   useEffect(() => {
-    if (!open || !verifiedOrigin || !shellHelloReceived) return
+    if (!open || !verifiedOrigin || !sessionKey || active.shellReady || active.bootstrapError) return
+    const timer = window.setTimeout(() => {
+      updateSessionState(sessionKey, () => ({ fallbackRevealed: true }))
+    }, fallbackRevealMs)
+    return () => window.clearTimeout(timer)
+  }, [
+    active.bootstrapError,
+    active.shellReady,
+    fallbackRevealMs,
+    open,
+    sessionKey,
+    updateSessionState,
+    verifiedOrigin,
+  ])
+
+  useEffect(() => {
+    if (!open || !verifiedOrigin || !active.shellHelloReceived) return
     postHostHello(verifiedOrigin, themeScheme)
     const onPackChange = () => postHostHello(verifiedOrigin, themeScheme)
     window.addEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
     return () => window.removeEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
-  }, [open, postHostHello, shellHelloReceived, themeScheme, verifiedOrigin])
+  }, [active.shellHelloReceived, open, postHostHello, themeScheme, verifiedOrigin])
 
   return {
-    shellReady,
-    savedState,
+    shellReady: active.shellReady,
+    fallbackRevealed: active.fallbackRevealed,
+    savedState: active.savedState,
+    bootstrapError: active.bootstrapError,
   }
 }

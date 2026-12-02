@@ -5,6 +5,7 @@ import { AccountFixtures } from "../../preview/business-fixtures"
 import { Message } from "@/components/community/messages/message"
 import { OpenArtifactCard } from "@/components/community/messages/open-artifact-card"
 import { OpenArtifactSheet } from "@/components/community/messages/open-artifact-sheet"
+import { PageLoadingOverlay } from "@/components/community/pages/page-loading-overlay"
 import { PublicPageUnavailable, PublicPageViewer } from "@/components/community/pages/public-page-viewer"
 import type { AlookPageEmbed } from "@/lib/community/open-artifact"
 
@@ -102,6 +103,15 @@ export const RevokedState: Story = {
 export const PublicShareLive: Story = {
   parameters: { layout: "fullscreen" },
   render: () => <PublicPageViewer token="Xk9mP2qR7vW4nL8zA3cF6hJ0bN5tY1uE2dG8sK4wM7p" title="Q4 Architecture Brief" />,
+}
+
+export const PublicShareLoading: Story = {
+  parameters: { layout: "fullscreen" },
+  render: () => (
+    <main className="fixed inset-0 flex flex-col bg-background">
+      <PageLoadingOverlay title="Q4 Architecture Brief" label="Opening page…" />
+    </main>
+  ),
 }
 
 export const PublicShareUnavailable: Story = {
