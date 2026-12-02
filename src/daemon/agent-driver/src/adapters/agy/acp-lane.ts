@@ -640,13 +640,19 @@ export class AgyAcpLane implements RuntimeLane {
 
   private async verifyLoop(owner: string): Promise<void> {
     let nativeOutcome: "success" | "interrupted" | "failed" | "unknown" = "failed";
+    let nativeErrorMessage: string | undefined;
     let verificationError: Error | undefined;
     try {
       if (!this.executionReader || !this.executionCheckpoint) throw new Error("Native execution checkpoint missing");
       const read = this.executionReader.terminal(this.executionCheckpoint);
       this.executionRead = read;
-      nativeOutcome = await read;
-      if (!this.executionIsolated) nativeOutcome = "unknown";
+      const terminal = await read;
+      nativeOutcome = terminal.outcome;
+      nativeErrorMessage = terminal.errorMessage;
+      if (!this.executionIsolated) {
+        nativeOutcome = "unknown";
+        nativeErrorMessage = undefined;
+      }
     } catch {
       if (this.executionIsolated) verificationError = new Error("Antigravity CLI native execution terminal could not be verified");
       else nativeOutcome = "unknown";
@@ -662,8 +668,13 @@ export class AgyAcpLane implements RuntimeLane {
     this.finishing = false;
     const outcomes = [...this.promptOutcomes].sort(([a], [b]) => b - a);
     let latest = outcomes.find(([, outcome]) => outcome.error)?.[1] ?? outcomes[0]?.[1];
-    if (verificationError || nativeOutcome === "failed") latest = { stopReason: "failed", error: verificationError ?? new Error("Antigravity CLI native executor failed") };
-    else if (!latest?.error && nativeOutcome === "interrupted") latest = { ...latest, stopReason: "cancelled" };
+    if (verificationError || nativeOutcome === "failed") {
+      const error = verificationError
+        ?? (nativeErrorMessage ? new Error(nativeErrorMessage) : undefined)
+        ?? latest?.error
+        ?? new Error("Antigravity CLI native executor failed");
+      latest = { stopReason: "failed", error };
+    } else if (!latest?.error && nativeOutcome === "interrupted") latest = { ...latest, stopReason: "cancelled" };
     const terminalOwner = this.terminalOwner;
     const usage = outcomes.find(([, outcome]) => outcome.usage)?.[1].usage;
     const projected = usage && this.sessionId && this.usageProfile ? this.usage.project({

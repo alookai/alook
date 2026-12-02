@@ -18,11 +18,24 @@ import {
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
-const payload = (reason: number, id: string, error?: string) => Buffer.concat([
-  Buffer.from([8, reason, 74, Buffer.byteLength(id)]), Buffer.from(id),
-  ...(error ? [Buffer.from([98, Buffer.byteLength(error)]), Buffer.from(error)] : []),
-]);
-const row = (idx: number, reason: number, id: string, error?: string) => ({ idx, has_children: 0, data: payload(reason, id, error).toString("hex") });
+const varint = (value: number) => {
+  const bytes: number[] = [];
+  let remaining = value;
+  while (remaining >= 0x80) {
+    bytes.push((remaining & 0x7f) | 0x80);
+    remaining >>>= 7;
+  }
+  bytes.push(remaining);
+  return Buffer.from(bytes);
+};
+const payload = (reason: number, id: string, error?: string | Buffer) => {
+  const errorBytes = error === undefined ? undefined : Buffer.isBuffer(error) ? error : Buffer.from(error);
+  return Buffer.concat([
+    Buffer.from([8, reason, 74, Buffer.byteLength(id)]), Buffer.from(id),
+    ...(errorBytes ? [Buffer.from([98]), varint(errorBytes.length), errorBytes] : []),
+  ]);
+};
+const row = (idx: number, reason: number, id: string, error?: string | Buffer) => ({ idx, has_children: 0, data: payload(reason, id, error).toString("hex") });
 
 describe("agy persisted execution outcome", () => {
   it("keeps failed history out of later successful and resumed roots", async () => {
@@ -31,17 +44,17 @@ describe("agy persisted execution outcome", () => {
     const reader = new NativeExecutionReader("/isolated", "native", read);
     const first = await reader.checkpoint();
     rows.push(row(0, 1, "failure", "private provider failure"));
-    expect(await reader.terminal(first)).toBe("failed");
+    expect(await reader.terminal(first)).toEqual({ outcome: "failed", errorMessage: "private provider failure" });
     const second = await reader.checkpoint();
     rows.push(row(1, 4, "recovered"));
-    expect(await reader.terminal(second)).toBe("success");
+    expect(await reader.terminal(second)).toEqual({ outcome: "success" });
     const resumed = new NativeExecutionReader("/isolated", "native", read);
     const third = await resumed.checkpoint();
     rows.push(row(2, 1, "resume-failure", "private provider failure"));
-    expect(await resumed.terminal(third)).toBe("failed");
+    expect(await resumed.terminal(third)).toEqual({ outcome: "failed", errorMessage: "private provider failure" });
     const fourth = await resumed.checkpoint();
     rows.push(row(3, 4, "resume-recovered"));
-    expect(await resumed.terminal(fourth)).toBe("success");
+    expect(await resumed.terminal(fourth)).toEqual({ outcome: "success" });
     rows = [];
     await expect(resumed.terminal(fourth)).rejects.toThrow("unavailable");
   });
@@ -58,9 +71,9 @@ describe("agy persisted execution outcome", () => {
     let rows = [continued(0), continued(1)];
     const reader = new NativeExecutionReader("/isolated", "native", async () => rows, true);
     const checkpoint = { index: -1, executionId: null, lastStepIndex: -1 };
-    expect(await reader.terminal(checkpoint)).toBe("success");
+    expect(await reader.terminal(checkpoint)).toEqual({ outcome: "success" });
     rows = [continued(0), continued(1, 1)];
-    expect(await reader.terminal(checkpoint)).toBe("failed");
+    expect(await reader.terminal(checkpoint)).toEqual({ outcome: "failed" });
     for (const invalid of [
       [continued(0), continued(2)],
       [continued(0), continued(1, 4, "execution-0")],
@@ -74,12 +87,39 @@ describe("agy persisted execution outcome", () => {
 
   it.each([[1, "failed"], [2, "interrupted"], [3, "failed"], [4, "success"], [11, "failed"]] as const)("maps native reason %s without assistant-text or usage inference", async (reason, outcome) => {
     const reader = new NativeExecutionReader("/isolated", "native", async () => [row(0, reason, "new")]);
-    expect(await reader.terminal({ index: -1, executionId: null, lastStepIndex: -1 })).toBe(outcome);
+    expect(await reader.terminal({ index: -1, executionId: null, lastStepIndex: -1 })).toEqual({ outcome });
   });
 
   it("retains a native error even with an otherwise successful reason", async () => {
     const reader = new NativeExecutionReader("/isolated", "native", async () => [row(0, 4, "new", "private")]);
-    expect(await reader.terminal({ index: -1, executionId: null, lastStepIndex: -1 })).toBe("failed");
+    expect(await reader.terminal({ index: -1, executionId: null, lastStepIndex: -1 })).toEqual({
+      outcome: "failed",
+      errorMessage: "private",
+    });
+  });
+
+  it("safely decodes bounded UTF-8 field 12 errors and tolerates invalid UTF-8 or nested protobuf bytes", async () => {
+    const longMultiByte = "错".repeat(2_000);
+    const parsedLong = parseNativeExecution(payload(1, "long-err", longMultiByte));
+    expect(parsedLong.hasError).toBe(true);
+    expect(parsedLong.errorMessage).toBe("错".repeat(1_000));
+
+    const multiLine = parseNativeExecution(payload(1, "ws-err", "transport error\n  (NotFound, HTTP 404)\tRequested entity was not found."));
+    expect(multiLine.hasError).toBe(true);
+    expect(multiLine.errorMessage).toBe("transport error (NotFound, HTTP 404) Requested entity was not found.");
+
+    const invalidUtf8 = parseNativeExecution(payload(1, "bad-utf8", Buffer.from([0xff, 0xfe, 0x80])));
+    expect(invalidUtf8.hasError).toBe(true);
+    expect(invalidUtf8.errorMessage).toBeUndefined();
+
+    const nestedProto = parseNativeExecution(payload(1, "nested-proto", Buffer.from([0x08, 0x01, 0x12, 0x05, ...Buffer.from("hello")])));
+    expect(nestedProto.hasError).toBe(true);
+    expect(nestedProto.errorMessage).toBeUndefined();
+
+    const reader = new NativeExecutionReader("/isolated", "native", async () => [
+      row(0, 1, "bad-utf8", Buffer.from([0xff, 0xfe, 0x80])),
+    ]);
+    expect(await reader.terminal({ index: -1, executionId: null, lastStepIndex: -1 })).toEqual({ outcome: "failed" });
   });
 
   it("rejects malformed records and traversal identities", () => {
@@ -103,7 +143,7 @@ describe("agy persisted execution outcome", () => {
       const reader = new NativeExecutionReader(root, "native");
       const checkpoint = await reader.checkpoint();
       db.prepare("INSERT INTO executor_metadata(idx,data) VALUES(?,?)").run(0, payload(1, "actual", "native failure"));
-      expect(await reader.terminal(checkpoint)).toBe("failed");
+      expect(await reader.terminal(checkpoint)).toEqual({ outcome: "failed", errorMessage: "native failure" });
       expect(await queryExecutionRows(path, 0, -1, path => openNativeExecutionDatabase(path, async () => { throw new Error("Node20"); }))).toEqual([]);
       db.prepare("INSERT INTO steps(idx,has_subtrajectory) VALUES(?,?)").run(0, 1);
       await expect(reader.terminal(checkpoint)).rejects.toThrow("subtrajectory");
