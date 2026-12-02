@@ -23,6 +23,7 @@ import {
 } from "@/components/icons/lucide"
 import { PageLoadingOverlay } from "@/components/community/pages/page-loading-overlay"
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
   Sheet,
@@ -147,16 +148,16 @@ function PageSharePopover({ pageId }: { pageId: string }) {
                   {copied ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
                   <span>{copied ? "Copied" : "Copy link"}</span>
                 </Button>
-                <Button
+                <IconButton
                   type="button"
-                  size="sm"
+                  size="icon-sm"
                   variant="outline"
                   data-testid={tid.openArtifactShareOpen}
-                  aria-label="Open public link"
+                  tooltip="Open public link"
                   onClick={() => window.open(shareUrl, "_blank", "noopener,noreferrer")}
                 >
                   <ExternalLink className="size-3.5" aria-hidden="true" />
-                </Button>
+                </IconButton>
               </div>
             </div>
           )}
@@ -448,29 +449,29 @@ function OpenArtifactSheetSurface({
             <PageSharePopover pageId={page.id} />
           )}
 
-          <Button
+          <IconButton
             type="button"
             variant="ghost"
             size="icon-sm"
             data-testid={tid.openArtifactFullscreen}
-            aria-label={fullscreen ? "Exit full screen" : "Expand to full screen"}
+            tooltip={fullscreen ? "Exit full screen" : "Expand to full screen"}
             aria-pressed={fullscreen}
             onClick={onToggleFullscreen}
             className="hidden size-8 sm:inline-flex"
           >
             {fullscreen ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
-          </Button>
+          </IconButton>
 
-          <Button
+          <IconButton
             type="button"
             variant="ghost"
             size="icon-sm"
-            aria-label="Close page"
+            tooltip="Close page"
             onClick={onRequestClose}
             className="size-11 sm:size-8"
           >
             <XIcon className="size-4" />
-          </Button>
+          </IconButton>
         </div>
       </header>
 

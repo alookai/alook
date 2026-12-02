@@ -2091,7 +2091,9 @@
     {
       "source": "src/web/src/components/community/bots/bot-list-machine-group.tsx",
       "application": "Web",
-      "candidates": [],
+      "candidates": [
+        "BotActionsMenuTrigger"
+      ],
       "kind": "composition",
       "examples": [
         {
@@ -3637,7 +3639,8 @@
       "source": "src/web/src/components/community/messages/create-forum-thread.tsx",
       "application": "Web",
       "candidates": [
-        "CreateForumThread"
+        "CreateForumThread",
+        "ForumThreadAddMenu"
       ],
       "kind": "composition",
       "examples": [
@@ -4198,6 +4201,7 @@
         "HostedMessageRow",
         "Icon",
         "Message",
+        "MessageHoverToolbar",
         "MessageImpl",
         "StandaloneMessageRow"
       ],
@@ -4962,6 +4966,7 @@
       "source": "src/web/src/components/community/schedule/schedule-workspace.tsx",
       "application": "Web",
       "candidates": [
+        "ScheduleDesktopNavTray",
         "ScheduleWorkspace"
       ],
       "kind": "direct",
@@ -6029,6 +6034,7 @@
       "application": "Web",
       "candidates": [
         "BlockedFriendRow",
+        "FriendActionsDropdown",
         "FriendRow",
         "FriendSection",
         "FriendsPage",

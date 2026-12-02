@@ -4,6 +4,7 @@ import type { MouseEvent, PointerEvent } from "react"
 import { createPortal } from "react-dom"
 import { Reply, X } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import {
   computeFloatingQuotePosition,
   formatQuotedSelectionPreview,
@@ -105,10 +106,11 @@ export function MobileSelectionQuoteBar({
         <Reply aria-hidden="true" className="size-4" />
         <span>Quote</span>
       </Button>
-      <Button
+      <IconButton
         type="button"
         variant="ghost"
         size="icon"
+        tooltip="Dismiss"
         aria-label="Dismiss quote selection"
         className="size-11 shrink-0 rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
         onPointerDown={preventSelectionCollapse}
@@ -116,7 +118,7 @@ export function MobileSelectionQuoteBar({
         onClick={onDismiss}
       >
         <X aria-hidden="true" className="size-4" />
-      </Button>
+      </IconButton>
     </div>
   )
 }

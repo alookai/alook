@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { Settings, X } from "@/components/icons/lucide"
-import { fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { Button } from "./button"
 import { Dialog, DialogContent, DialogTitle } from "./dialog"
 import {
@@ -82,6 +82,76 @@ describe("IconButton", () => {
     expect(onClick).toHaveBeenCalledTimes(1)
   })
 
+  it("preserves button DOM identity without remounting when hover capability changes on touch devices", () => {
+    let listener: (() => void) | null = null
+    let matches = true
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      get matches() {
+        return query.includes("hover: hover") ? matches : false
+      },
+      media: query,
+      onchange: null,
+      addEventListener: (_event: string, cb: () => void) => {
+        if (query.includes("hover: hover")) listener = cb
+      },
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+
+    render(
+      <TooltipProvider delay={0}>
+        <IconButton tooltip="Copy command">
+          <Settings />
+        </IconButton>
+      </TooltipProvider>,
+    )
+
+    const initialButton = screen.getByRole("button", { name: "Copy command" })
+    initialButton.setAttribute("data-preserved", "yes")
+
+    matches = false
+    act(() => {
+      listener?.()
+    })
+
+    const afterToggleButton = screen.getByRole("button", { name: "Copy command" })
+    expect(afterToggleButton).toBe(initialButton)
+    expect(afterToggleButton).toHaveAttribute("data-preserved", "yes")
+  })
+
+  it("preserves button DOM identity when disabled toggles and registers zero window blur listeners at rest", () => {
+    stubHoverCapable(true)
+    const addWindowListener = vi.spyOn(window, "addEventListener")
+
+    const view = render(
+      <TooltipProvider delay={0}>
+        <IconButton tooltip="Retry" disabled={false}>
+          <Settings />
+        </IconButton>
+      </TooltipProvider>,
+    )
+
+    const blurListeners = addWindowListener.mock.calls.filter(([type]) => String(type) === "blur")
+    expect(blurListeners).toHaveLength(0)
+
+    const initialButton = screen.getByRole("button", { name: "Retry" })
+    expect(initialButton).toBeEnabled()
+
+    view.rerender(
+      <TooltipProvider delay={0}>
+        <IconButton tooltip="Retry" disabled={true}>
+          <Settings />
+        </IconButton>
+      </TooltipProvider>,
+    )
+
+    const disabledButton = screen.getByRole("button", { name: "Retry" })
+    expect(disabledButton).toBe(initialButton)
+    expect(disabledButton).toBeDisabled()
+  })
+
   it("preserves native disabled state while exposing the disabled tooltip explanation on hover/focus", async () => {
     stubHoverCapable(true)
     const onClick = vi.fn()
@@ -90,6 +160,7 @@ describe("IconButton", () => {
       <TooltipProvider delay={0}>
         <IconButton
           disabled
+          tooltipWhenDisabled
           aria-label="Leave server"
           tooltip="The server owner cannot leave"
           onClick={onClick}

@@ -1165,6 +1165,7 @@ function PrototypeChannelSidebar({
         currentUserId="gus"
       />
       {(room || serverNameOverride) && (
+        // eslint-disable-next-line alook/require-icon-button-tooltip -- decorative non-interactive landing motion mockup
         <Button
           variant="ghost"
           size="icon"
@@ -1837,6 +1838,7 @@ export function BotCard({
         statusKnown={status !== "Status unknown"}
         statusLabel={status}
         actions={(
+          // eslint-disable-next-line alook/require-icon-button-tooltip -- decorative non-interactive landing motion mockup
           <Button
             variant="ghost"
             size="icon"

@@ -2,7 +2,10 @@ import { Bell, BellOff, Check, RotateCcw } from "@/components/icons/lucide";
 import { NOTIF_LEVELS, type NotifLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { Avatar } from "../avatar"
 import type { DM } from "@/lib/community/models/people"
 import { tid } from "@/lib/community/testids"
@@ -43,19 +46,31 @@ export function DmHeader({ dm, onBack, titleAs: Title = "h1", titleState = "read
 }
 
 function RetryRecipient({ onRetry, retrying }: { onRetry: () => void; retrying?: boolean }) {
-  return <Button variant="ghost" size="icon-sm" className="size-11 sm:size-7" aria-label="Retry recipient" disabled={retrying}
-    onClick={onRetry}><RotateCcw className="size-4" /></Button>
+  return <IconButton variant="ghost" size="icon-sm" className="size-11 sm:size-7" tooltip="Retry recipient" disabled={retrying}
+    onClick={onRetry}><RotateCcw className="size-4" /></IconButton>
 }
 
 function DmNotifDropdown({ level, onSetLevel }: { level: NotifLevel; onSetLevel?: (level: NotifLevel) => void }) {
+  const hoverCapable = useHoverCapable()
   const muted = level === "Nothing"
+  const triggerButton = (
+    <Button variant="ghost" size="icon-sm" className={muted ? "text-destructive" : "text-muted-foreground"} aria-label="Direct message notifications" />
+  )
+  const triggerIcon = muted ? <BellOff className="size-4" /> : <Bell className="size-4" />
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={
-        <Button variant="ghost" size="icon-sm" className={muted ? "text-destructive" : "text-muted-foreground"} aria-label="Direct message notifications" />
-      }>
-        {muted ? <BellOff className="size-4" /> : <Bell className="size-4" />}
-      </DropdownMenuTrigger>
+      {hoverCapable ? (
+        <Tooltip>
+          <DropdownMenuTrigger render={<TooltipTrigger render={triggerButton} />}>
+            {triggerIcon}
+          </DropdownMenuTrigger>
+          <TooltipContent>Direct message notifications</TooltipContent>
+        </Tooltip>
+      ) : (
+        <DropdownMenuTrigger render={triggerButton}>
+          {triggerIcon}
+        </DropdownMenuTrigger>
+      )}
       <DropdownMenuContent align="end" className="w-60">
         {NOTIF_LEVELS.map((option) => (
           <DropdownMenuItem key={option.value} onClick={() => onSetLevel?.(option.display)}>
