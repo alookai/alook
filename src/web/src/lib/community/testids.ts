@@ -289,6 +289,7 @@ export const tid = {
 
   message: (id: string) => `community-message-${id}`,
   messageImage: (id: string, index: number) => `community-message-image-${id}-${index}`,
+  messageImageStack: (id: string, firstIndex: number) => `community-message-image-stack-${id}-${firstIndex}`,
   threadOpenerImage: (index: number) => `community-thread-opener-image-${index}`,
   htmlPreview: (id: string) => `community-html-preview-${id}`,
   htmlPreviewFrame: (id: string) => `community-html-preview-frame-${id}`,

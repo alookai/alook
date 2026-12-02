@@ -8,11 +8,12 @@ import { HtmlAttachmentPreview } from "@/components/community/messages/html-atta
 import { ImageLightbox } from "@/components/community/messages/image-lightbox"
 import { Message } from "@/components/community/messages/message"
 import { MessageImageAttachment } from "@/components/community/messages/message-image-attachment"
+import { MessageImageStack } from "@/components/community/messages/message-image-stack"
 import { CodePreview } from "@/components/community/messages/code-preview"
 import { FileDownloadButton } from "@/components/file-download-button"
 import { Spoiler, MentionPill, ChannelPill, ServerPill } from "@/components/community/messages/inline-marks"
 import { RedactedText } from "@/components/community/messages/redacted-text"
-import type { FileAttachment } from "@/lib/community/models/message"
+import type { Attachment, FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
 
 const pdf: FileAttachment = { id: "storybook-pdf", kind: "file", name: "example.pdf", url: "/preview/example.pdf", size: "1 KB", contentType: "application/pdf" }
 const html = { id: "storybook-html", kind: "file" as const, name: "attachment.html", url: "/preview/attachment.html", size: "1 KB", contentType: "text/html" }
@@ -35,6 +36,37 @@ function ImageExample() {
     <ImageLightbox image={open ? { originalUrl: image.url, name: image.name } : null} onClose={() => setOpen(false)} />
   </>
 }
+type StoryImage = Extract<Attachment, { kind: "image" }>
+const stackImages: readonly StoryImage[] = [
+  { kind: "image", name: "Continuity poster", url: "/landing/posters/continuity.webp", width: 1200, height: 900 },
+  { kind: "image", name: "Identity poster", url: "/landing/posters/identity.webp", width: 1200, height: 900 },
+  { kind: "image", name: "Machine poster", url: "/landing/posters/machine.webp", width: 1200, height: 900 },
+  { kind: "image", name: "Mobile poster", url: "/landing/posters/mobile.webp", width: 1200, height: 900 },
+  { kind: "image", name: "Profile poster", url: "/landing/posters/profile.webp", width: 1200, height: 900 },
+  { kind: "image", name: "Server poster", url: "/landing/posters/server.webp", width: 1200, height: 900 },
+]
+const mixedRatioStackImages: readonly StoryImage[] = [
+  { kind: "image", name: "Tall portrait", url: "/landing/people/nina.webp", width: 300, height: 900 },
+  { kind: "image", name: "Wide landscape", url: "/landing/values/attention.webp", width: 1600, height: 600 },
+  { kind: "image", name: "Square portrait", url: "/landing/people/alex.webp", width: 480, height: 480 },
+  { kind: "image", name: "Wide flow", url: "/landing/values/flows.webp", width: 1280, height: 720 },
+]
+function ImageStackExample({ id, images }: { id: string; images: readonly StoryImage[] }) {
+  const [preview, setPreview] = useState<ImagePreview | null>(null)
+  const message: RenderMsg = {
+    id,
+    type: "chat",
+    authorName: "Alli",
+    content: "",
+    grouped: false,
+    attachments: [...images],
+  }
+  const items = images.map((attachment, index) => ({ attachment, index }))
+  return <div className="max-w-xl">
+    <MessageImageStack message={message} items={items} onPreviewImage={setPreview} />
+    <ImageLightbox image={preview} onClose={() => setPreview(null)} />
+  </div>
+}
 const meta = { title: "Web/Business/Attachments and rich content", tags: ["ai-generated"], decorators: [(Story) => <AccountFixtures><Story /></AccountFixtures>], parameters: { docs: { description: { component: "Actual attachment renderers with local PDF/HTML/code/audio files. Media playback, clipboard and OS download outcomes require their own actual checks." } } } } satisfies Meta
 export default meta
 type Story = StoryObj<typeof meta>
@@ -44,5 +76,9 @@ export const Code: Story = { render: () => <CodePreview language="typescript" co
 export const Audio: Story = { render: () => <AttachmentCard attachment={{ id: "storybook-audio", kind: "file", name: "tone.wav", url: "/preview/tone.wav", size: "16 KB", contentType: "audio/wav" }} /> }
 export const UnavailableVideo: Story = { render: () => <AttachmentCard attachment={{ id: "storybook-video", kind: "file", name: "unavailable.mp4", url: "/preview/unavailable.mp4", size: "0 KB", contentType: "video/mp4" }} /> }
 export const Image: Story = { render: () => <ImageExample /> }
+export const ImageStackThree: Story = { render: () => <ImageStackExample id="storybook-image-stack-3" images={stackImages.slice(0, 3)} /> }
+export const ImageStackFour: Story = { render: () => <ImageStackExample id="storybook-image-stack-4" images={stackImages.slice(0, 4)} /> }
+export const ImageStackOverflow: Story = { render: () => <ImageStackExample id="storybook-image-stack-6" images={stackImages} /> }
+export const ImageStackMixedRatios: Story = { render: () => <ImageStackExample id="storybook-image-stack-mixed" images={mixedRatioStackImages} /> }
 export const Download: Story = { render: () => <FileDownloadButton url="/preview/example.txt" filename="example.ts">Download local example</FileDownloadButton> }
 export const InlineContent: Story = { render: () => <div className="flex flex-wrap items-center gap-3"><Spoiler>Hidden until opened</Spoiler><MentionPill onClick={fn()}>Alli</MentionPill><ChannelPill onClick={fn()}>general</ChannelPill><ServerPill onClick={fn()}>Studio</ServerPill><RedactedText text="Contact: [REDACTED]" /></div> }

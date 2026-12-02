@@ -2478,6 +2478,24 @@
     ],
     "reason": "The story mounts the product component with local fixture data."
   },
+  "src/web/src/components/community/messages/message-image-stack.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-attachments-and-rich-content--image-stack-three",
+        "region": "Three consecutive images rendered as an angled stack that fans out on hover or focus and opens the gallery lightbox."
+      },
+      {
+        "story": "web-business-attachments-and-rich-content--image-stack-overflow",
+        "region": "Six consecutive images capped at four visible fanned cards with a +2 overflow badge and full lightbox gallery."
+      },
+      {
+        "story": "web-business-attachments-and-rich-content--image-stack-mixed-ratios",
+        "region": "Mixed aspect-ratio images clamped to a fixed 3:4 to 4:3 outer frame with object-cover."
+      }
+    ],
+    "reason": "The stories mount MessageImageStack with local image fixtures wired to ImageLightbox; touch swipe and download outcomes require separate runtime evidence."
+  },
   "src/web/src/components/community/messages/message-menu.tsx": {
     "kind": "composition",
     "examples": [
