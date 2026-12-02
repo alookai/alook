@@ -112,12 +112,14 @@ const REHYPE_PLUGINS: PluggableList = [
 // card renders BELOW it. Both surfaces coexist so users can still copy/share
 // the raw link even when the card is present.
 export function MessageBodyView({
+  messageId,
   text,
   attachments,
   plugins,
   onOpenProfile,
   perspective = "neutral",
 }: {
+  messageId?: string
   text: string
   attachments?: readonly Attachment[]
   plugins: ComponentProps<typeof Streamdown>["plugins"]
@@ -144,7 +146,7 @@ export function MessageBodyView({
       data-community-message-body
       className="markdown markdown-chat flex flex-col gap-2 wrap-anywhere select-text text-[15px] leading-snug text-foreground"
     >
-      <MessageMarkdownPluginsProvider plugins={plugins}>
+      <MessageMarkdownPluginsProvider plugins={plugins} messageId={messageId}>
         <HtmlPreviewAttachments.Provider value={selected}>
           <Streamdown
             className="message-markdown-blocks flex flex-col gap-2 space-y-0"

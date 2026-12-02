@@ -6,9 +6,10 @@ import type { Plugin } from "unified"
 import { CodeBlockContainer, CodeBlockHeader } from "streamdown"
 import { Check, ChevronDown, ChevronUpIcon, Copy, Maximize2 } from "@/components/icons/lucide"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { useBlockVerticalOverflow, useCopyFeedback } from "@/hooks/community/use-message-block-actions"
+import { hashBlockContent, useBlockVerticalOverflow, useCopyFeedback, usePersistedBlockExpanded } from "@/hooks/community/use-message-block-actions"
 import { MessageBlockActionBar, MessageBlockActionButton } from "./message-block-action-bar"
 import { MessageBlockFullscreenModal } from "./message-block-fullscreen-modal"
+import { useMessageMarkdownId } from "./message-markdown-blocks"
 
 import { REDACTED, parts, RedactedBadge } from "./redacted-text"
 export { RedactedBadge } from "./redacted-text"
@@ -64,8 +65,10 @@ function RedactedCodeBlock({
   language: string
   content: ReactNode
 }) {
+  const messageId = useMessageMarkdownId()
   const wrapperRef = useRef<HTMLDivElement | null>(null)
-  const [expanded, setExpanded] = useState(false)
+  const storageKey = messageId ? `${messageId}:code:h${hashBlockContent(`${language}\0${text}`)}` : null
+  const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey)
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const { copied, copyText } = useCopyFeedback()
   const hasOverflow = useBlockVerticalOverflow(

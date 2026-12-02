@@ -5,6 +5,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
@@ -14,6 +15,139 @@ import type { DiagramPlugin } from "streamdown"
 
 const OVERFLOW_EPSILON_PX = 1
 const COPY_FEEDBACK_MS = 2000
+export const MESSAGE_BLOCK_EXPANDED_STORAGE_KEY = "alook:message-block-expanded:v1"
+const MESSAGE_BLOCK_EXPANDED_LRU_CAP = 200
+
+const expandedStoreListeners = new Set<() => void>()
+let cachedRawExpanded: string | null | undefined = undefined
+let cachedExpandedSet = new Set<string>()
+let storageEventSubscribed = false
+
+function readExpandedKeysFromStorage(): string[] {
+  if (typeof window === "undefined") return []
+  try {
+    const raw = window.localStorage.getItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    const unique: string[] = []
+    const seen = new Set<string>()
+    for (const item of parsed) {
+      if (typeof item === "string" && item.length > 0 && !seen.has(item)) {
+        seen.add(item)
+        unique.push(item)
+      }
+    }
+    return unique.length > MESSAGE_BLOCK_EXPANDED_LRU_CAP
+      ? unique.slice(-MESSAGE_BLOCK_EXPANDED_LRU_CAP)
+      : unique
+  } catch {
+    return []
+  }
+}
+
+function getExpandedSetSnapshot(): Set<string> {
+  if (typeof window === "undefined") return cachedExpandedSet
+  try {
+    const raw = window.localStorage.getItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)
+    if (raw === cachedRawExpanded) return cachedExpandedSet
+    cachedRawExpanded = raw
+    cachedExpandedSet = new Set(readExpandedKeysFromStorage())
+    return cachedExpandedSet
+  } catch {
+    return cachedExpandedSet
+  }
+}
+
+function notifyExpandedListeners() {
+  for (const listener of expandedStoreListeners) {
+    listener()
+  }
+}
+
+function handleWindowStorageEvent(event: StorageEvent) {
+  if (event.key !== null && event.key !== MESSAGE_BLOCK_EXPANDED_STORAGE_KEY) return
+  cachedRawExpanded = undefined
+  notifyExpandedListeners()
+}
+
+function subscribeExpandedStore(listener: () => void): () => void {
+  expandedStoreListeners.add(listener)
+  if (typeof window !== "undefined" && !storageEventSubscribed) {
+    window.addEventListener("storage", handleWindowStorageEvent)
+    storageEventSubscribed = true
+  }
+  return () => {
+    expandedStoreListeners.delete(listener)
+    if (typeof window !== "undefined" && storageEventSubscribed && expandedStoreListeners.size === 0) {
+      window.removeEventListener("storage", handleWindowStorageEvent)
+      storageEventSubscribed = false
+    }
+  }
+}
+
+function writePersistedExpandedState(key: string, nextExpanded: boolean) {
+  if (typeof window === "undefined") return
+  try {
+    const current = readExpandedKeysFromStorage().filter((entry) => entry !== key)
+    if (nextExpanded) {
+      current.push(key)
+      if (current.length > MESSAGE_BLOCK_EXPANDED_LRU_CAP) {
+        current.splice(0, current.length - MESSAGE_BLOCK_EXPANDED_LRU_CAP)
+      }
+    }
+    if (current.length === 0) {
+      window.localStorage.removeItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)
+      cachedRawExpanded = null
+      cachedExpandedSet = new Set()
+    } else {
+      const serialized = JSON.stringify(current)
+      window.localStorage.setItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, serialized)
+      cachedRawExpanded = serialized
+      cachedExpandedSet = new Set(current)
+    }
+    notifyExpandedListeners()
+  } catch {
+    // Ignore storage quota or restricted-mode errors.
+  }
+}
+
+export function hashBlockContent(input: string): string {
+  let hash = 0x811c9dc5
+  for (let index = 0; index < input.length; index++) {
+    hash ^= input.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return (hash >>> 0).toString(36)
+}
+
+export function usePersistedBlockExpanded(
+  storageKey: string | null | undefined,
+): [boolean, (next: boolean | ((prev: boolean) => boolean)) => void] {
+  const [localExpanded, setLocalExpanded] = useState(false)
+  const persistedExpanded = useSyncExternalStore(
+    subscribeExpandedStore,
+    () => (storageKey ? getExpandedSetSnapshot().has(storageKey) : false),
+    () => false,
+  )
+
+  const expanded = storageKey ? persistedExpanded : localExpanded
+
+  const setExpanded = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      if (!storageKey) {
+        setLocalExpanded(next)
+        return
+      }
+      const current = getExpandedSetSnapshot().has(storageKey)
+      const resolved = typeof next === "function" ? next(current) : next
+      writePersistedExpandedState(storageKey, resolved)
+    },
+    [storageKey],
+  )
+
+  return [expanded, setExpanded]
+}
 
 export function useCopyFeedback(timeoutMs = COPY_FEEDBACK_MS) {
   const [copied, setCopied] = useState(false)

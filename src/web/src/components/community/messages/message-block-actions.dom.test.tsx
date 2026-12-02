@@ -1,7 +1,11 @@
+import { useState } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { DiagramPlugin } from "streamdown"
 import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { requestNativeBack } from "@/components/ui/native-back-layer"
+import { MESSAGE_BLOCK_EXPANDED_STORAGE_KEY } from "@/hooks/community/use-message-block-actions"
 import { tid } from "@/lib/community/testids"
 import { HtmlAttachmentPreview } from "./html-attachment-preview"
 import { ChannelPill, MentionPill, ServerPill } from "./inline-marks"
@@ -51,6 +55,7 @@ function installControlledResizeObserver() {
 
 describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () => {
   afterEach(() => {
+    window.localStorage.removeItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)
     resizeCallbacks.clear()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
@@ -114,10 +119,45 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" })
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
+
+  it("handles requestNativeBack(document) by returning 'requested' and closing only the fullscreen modal", async () => {
+    const onParentOpenChange = vi.fn()
+    function ModalWithParentLayer() {
+      const [open, setOpen] = useState(true)
+      return (
+        <Dialog open={true} onOpenChange={onParentOpenChange}>
+          <DialogContent aria-label="Parent sheet" showCloseButton={false}>
+            <div data-testid="parent-surface">Parent</div>
+            <MessageBlockFullscreenModal
+              open={open}
+              onOpenChange={setOpen}
+              title="Table preview"
+              blockKind="table"
+            >
+              <div>Modal body</div>
+            </MessageBlockFullscreenModal>
+          </DialogContent>
+        </Dialog>
+      )
+    }
+
+    renderCommunity(<ModalWithParentLayer />)
+    expect(document.querySelector('[data-message-block-fullscreen="table"]')).not.toBeNull()
+
+    let result: string | undefined
+    act(() => {
+      result = requestNativeBack(document)
+    })
+    expect(result).toBe("requested")
+    expect(onParentOpenChange).not.toHaveBeenCalled()
+    await waitFor(() => expect(document.querySelector('[data-message-block-fullscreen="table"]')).toBeNull())
+    expect(screen.getByTestId("parent-surface")).toBeInTheDocument()
+  })
 })
 
 describe("Per-block unified actions and fullscreen modals", () => {
   afterEach(() => {
+    window.localStorage.removeItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)
     resizeCallbacks.clear()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
@@ -350,6 +390,57 @@ describe("Per-block unified actions and fullscreen modals", () => {
     fireEvent.click(screen.getByRole("button", { name: "Zoom in" }))
     fireEvent.click(screen.getByRole("button", { name: "Reset zoom" }))
     expect(canvas).toHaveAttribute("data-zoom-scale", "1")
+  })
+
+  it("persists expanded state across unmount/remount, deletes on collapse, and enforces the 200-entry LRU cap", () => {
+    installControlledResizeObserver()
+    const seed = Array.from({ length: 200 }, (_, i) => `seed:code:o${i}`)
+    window.localStorage.setItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, JSON.stringify(seed))
+
+    const tableMd = "| A | B |\n| --- | --- |\n| 1 | 2 |"
+    const first = renderCommunity(<MessageBodyView messageId="msg-42" plugins={{}} text={tableMd} />)
+    const scrollBox = first.container.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!
+    Object.defineProperties(scrollBox, {
+      clientHeight: { configurable: true, value: 300 },
+      scrollHeight: { configurable: true, value: 640 },
+    })
+    act(() => { triggerResizeObservers() })
+
+    fireEvent.click(first.getByRole("button", { name: "Expand table" }))
+    const storedAfterExpand = JSON.parse(window.localStorage.getItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY) ?? "[]") as string[]
+    expect(storedAfterExpand).toHaveLength(200)
+    expect(storedAfterExpand[0]).toBe("seed:code:o1")
+    expect(storedAfterExpand.at(-1)).toMatch(/^msg-42:table:/)
+
+    // Unmount and remount -> expanded state is restored immediately
+    first.unmount()
+    const remounted = renderCommunity(<MessageBodyView messageId="msg-42" plugins={{}} text={tableMd} />)
+    expect(remounted.container.querySelector('[data-streamdown="table-wrapper"]')).toHaveAttribute("data-expanded", "true")
+    expect(remounted.getByRole("button", { name: "Collapse table" })).toBeInTheDocument()
+
+    // Collapsing deletes the key from localStorage
+    fireEvent.click(remounted.getByRole("button", { name: "Collapse table" }))
+    const storedAfterCollapse = JSON.parse(window.localStorage.getItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY) ?? "[]") as string[]
+    expect(storedAfterCollapse.some((key) => key.startsWith("msg-42:table:"))).toBe(false)
+    remounted.unmount()
+
+    // HTML Preview persists under html:${attachment.id}
+    const htmlFirst = renderCommunity(
+      <div data-slot="scroll-area-viewport" data-testid="html-vp-persist">
+        <HtmlAttachmentPreview attachment={htmlAttachment} />
+      </div>,
+    )
+    Object.defineProperty(htmlFirst.getByTestId("html-vp-persist"), "clientHeight", { configurable: true, value: 600 })
+    fireEvent(window, new Event("resize"))
+    const frame1 = htmlFirst.getByTestId(tid.htmlPreviewFrame("html-1")) as HTMLIFrameElement
+    dispatchFrameMessage(frame1, { type: "alook-html-height", height: 900 })
+    dispatchFrameMessage(frame1, { type: "alook-html-ready" })
+    fireEvent.click(htmlFirst.getByRole("button", { name: "Expand preview" }))
+    expect(JSON.parse(window.localStorage.getItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY) ?? "[]")).toContain("html:html-1")
+    htmlFirst.unmount()
+
+    const htmlSecond = renderCommunity(<HtmlAttachmentPreview attachment={htmlAttachment} />)
+    expect(htmlSecond.getByTestId(tid.htmlPreview("html-1"))).toHaveAttribute("data-expanded", "true")
   })
 })
 

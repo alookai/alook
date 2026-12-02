@@ -11,6 +11,7 @@ import { applicationKey, assertApplicationOwner, captureApplicationOwner, useApp
 import { HTML_PREVIEW_SANDBOX } from "@/lib/community/html-preview-policy"
 import { useHtmlPreviewHeight } from "@/hooks/community/use-html-preview-height"
 import { useHtmlPreviewBridge, useHtmlPreviewViewport, useHtmlPreviewVisibility } from "@/hooks/community/use-html-preview-viewport"
+import { usePersistedBlockExpanded } from "@/hooks/community/use-message-block-actions"
 import type { FileAttachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
@@ -96,7 +97,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
   const { height: naturalHeight, recordHeight } = useHtmlPreviewHeight(owner, id, attachment.url)
   const root = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
-  const [expanded, setExpanded] = useState(false)
+  const [expanded, setExpanded] = usePersistedBlockExpanded(`html:${id}`)
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const {
     attachRoot,

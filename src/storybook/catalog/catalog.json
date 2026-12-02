@@ -4023,7 +4023,7 @@
         "MarkdownMermaidBlock",
         "MarkdownTableBlock",
         "MermaidFullscreenCanvas",
-        "MessageMarkdownPluginsContext",
+        "MessageMarkdownContext",
         "MessageMarkdownPluginsProvider"
       ],
       "kind": "composition",

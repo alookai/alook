@@ -33,10 +33,12 @@ import {
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
+  hashBlockContent,
   useBlockVerticalOverflow,
   useCopyFeedback,
   useDiagramZoom,
   useMermaidDiagram,
+  usePersistedBlockExpanded,
 } from "@/hooks/community/use-message-block-actions"
 import { cn } from "@/lib/utils"
 import { MessageBlockActionBar, MessageBlockActionButton } from "./message-block-action-bar"
@@ -46,20 +48,44 @@ const START_LINE_RE = /startLine=(\d+)/
 const NO_LINE_NUMBERS_RE = /\bnoLineNumbers\b/
 const LANGUAGE_RE = /language-([^\s]+)/
 
-const MessageMarkdownPluginsContext = createContext<StreamdownProps["plugins"]>(undefined)
+const MessageMarkdownContext = createContext<{
+  plugins: StreamdownProps["plugins"]
+  messageId?: string
+}>({ plugins: undefined })
 
 export function MessageMarkdownPluginsProvider({
   plugins,
+  messageId,
   children,
 }: {
   plugins: StreamdownProps["plugins"]
+  messageId?: string
   children: ReactNode
 }) {
+  const value = useMemo(() => ({ plugins, messageId }), [plugins, messageId])
   return (
-    <MessageMarkdownPluginsContext.Provider value={plugins}>
+    <MessageMarkdownContext.Provider value={value}>
       {children}
-    </MessageMarkdownPluginsContext.Provider>
+    </MessageMarkdownContext.Provider>
   )
+}
+
+export function useMessageMarkdownId(): string | undefined {
+  return useContext(MessageMarkdownContext).messageId
+}
+
+function resolveBlockStorageKey(
+  messageId: string | undefined,
+  kind: "table" | "code" | "mermaid",
+  node: ExtraProps["node"],
+  fallbackContent: string,
+): string | null {
+  if (!messageId) return null
+  const offset = node?.position?.start?.offset
+  const suffix = typeof offset === "number" && Number.isFinite(offset) && offset >= 0
+    ? `o${offset}`
+    : `h${hashBlockContent(fallbackContent)}`
+  return `${messageId}:${kind}:${suffix}`
 }
 
 function extractCodeText(children: ReactNode): string {
@@ -76,12 +102,14 @@ function extractCodeText(children: ReactNode): string {
 export function MarkdownTableBlock({
   children,
   className,
-  node: _node,
+  node,
   ...rest
 }: ComponentProps<"table"> & ExtraProps) {
+  const { messageId } = useContext(MessageMarkdownContext)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const tableRef = useRef<HTMLTableElement | null>(null)
-  const [expanded, setExpanded] = useState(false)
+  const storageKey = resolveBlockStorageKey(messageId, "table", node, extractCodeText(children))
+  const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey)
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const { copied, copyTable } = useCopyFeedback()
   const hasOverflow = useBlockVerticalOverflow(scrollRef, expanded)
@@ -166,6 +194,7 @@ function MarkdownCodeBlock({
   isIncomplete,
   lineNumbers,
   startLine,
+  storageKey,
   rest,
 }: {
   code: string
@@ -174,10 +203,11 @@ function MarkdownCodeBlock({
   isIncomplete: boolean
   lineNumbers: boolean
   startLine?: number
+  storageKey: string | null
   rest: Record<string, unknown>
 }) {
   const wrapperRef = useRef<HTMLDivElement | null>(null)
-  const [expanded, setExpanded] = useState(false)
+  const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey)
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const { copied, copyText } = useCopyFeedback()
   const hasOverflow = useBlockVerticalOverflow(
@@ -340,12 +370,14 @@ function MermaidFullscreenCanvas({
 function MarkdownMermaidBlock({
   chart,
   plugin,
+  storageKey,
 }: {
   chart: string
   plugin: DiagramPlugin
+  storageKey: string | null
 }) {
   const viewportRef = useRef<HTMLDivElement | null>(null)
-  const [expanded, setExpanded] = useState(false)
+  const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey)
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const { copied, copyText } = useCopyFeedback()
   const { svg, error, loading, retry } = useMermaidDiagram(plugin, chart)
@@ -449,7 +481,7 @@ export function MarkdownCodeOrMermaidBlock({
   children,
   ...props
 }: ComponentProps<"code"> & ExtraProps & { "data-block"?: string }) {
-  const plugins = useContext(MessageMarkdownPluginsContext)
+  const { plugins, messageId } = useContext(MessageMarkdownContext)
   const { lineNumbers: defaultLineNumbers } = useContext(StreamdownContext)
   const isIncomplete = useIsCodeFenceIncomplete()
 
@@ -470,7 +502,8 @@ export function MarkdownCodeOrMermaidBlock({
   const code = extractCodeText(children)
 
   if (language === "mermaid" && plugins?.mermaid) {
-    return <MarkdownMermaidBlock chart={code} plugin={plugins.mermaid} />
+    const storageKey = resolveBlockStorageKey(messageId, "mermaid", node, code)
+    return <MarkdownMermaidBlock chart={code} plugin={plugins.mermaid} storageKey={storageKey} />
   }
 
   const metastring = typeof node?.properties?.metastring === "string"
@@ -481,6 +514,7 @@ export function MarkdownCodeOrMermaidBlock({
   const startLine = parsedStartLine !== undefined && parsedStartLine >= 1 ? parsedStartLine : undefined
   const lineNumbers = !(metastring ? NO_LINE_NUMBERS_RE.test(metastring) : false) && defaultLineNumbers !== false
   const { "data-block": _dataBlock, ...rest } = props
+  const storageKey = resolveBlockStorageKey(messageId, "code", node, `${language}\0${code}`)
 
   return (
     <MarkdownCodeBlock
@@ -490,6 +524,7 @@ export function MarkdownCodeOrMermaidBlock({
       isIncomplete={isIncomplete}
       lineNumbers={lineNumbers}
       startLine={startLine}
+      storageKey={storageKey}
       rest={rest}
     />
   )
