@@ -17,7 +17,7 @@ const { evaluationFailure, metadata } = vi.hoisted(() => ({
 }));
 
 vi.mock("@blog/content/ai-agent-identity.mdx", () => ({ metadata }));
-vi.mock("@blog/content/run-ai-agent-team-that-stays-on-track.mdx", () => ({
+vi.mock("@blog/content/paperclip-alternatives.mdx", () => ({
   get metadata() {
     throw evaluationFailure;
   },
@@ -47,7 +47,7 @@ describe("importMdxMetadata", () => {
   it("returns loaded metadata and propagates unexpected loader failures", async () => {
     await expect(importMdxMetadata("ai-agent-identity")).resolves.toEqual(metadata);
     await expect(
-      importMdxMetadata("run-ai-agent-team-that-stays-on-track"),
+      importMdxMetadata("paperclip-alternatives"),
     ).rejects.toBe(evaluationFailure);
   });
 });
