@@ -58,9 +58,11 @@ import {
   restoreDecisionCardRespondedOptimistically,
   type AttentionDomain,
   type AttentionIntent,
+  type AttentionScopeOptimisticSnapshot,
   type DecisionCardDismissOptimisticSnapshot,
   type DecisionCardResponderOptimisticSnapshot,
 } from "@/lib/community-db/sync"
+import { beginOptimisticInboxReplyClear } from "@/hooks/community/inbox-read-reservation"
 
 function sendMessageScope(input: SendMessageArgs | SendDmMessageArgs): MessageScope {
   return "dmId" in input ? { kind: "dm", id: input.dmId } : { kind: "channel", id: input.channelId, serverId: input.serverId }
@@ -375,78 +377,136 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
   const origin = useCommunityMutationOrigin()
   const queryClient = useQueryClient()
   type Original = ReturnType<typeof origin.begin>["token"]
+  type Context = {
+    attentionSnapshot?: AttentionScopeOptimisticSnapshot
+  }
   const mutation = useMutation<
     { id: string; seq: number },
     Error,
-    { input: ReplyInboxChannelArgs; original: Original }
+    { input: ReplyInboxChannelArgs; original: Original },
+    Context
   >({
     mutationFn: async ({ input: { channelId, content, nonce, replyToId, mentionType, attachments }, original }) => {
       origin.assert(original)
-      let uploadedIds: string[] | undefined
-      if (attachments && attachments.length > 0) {
-        const uploadPath = `/api/community/channels/${encodeURIComponent(channelId)}/attachments`
-        const uploads = await Promise.all(
-          attachments.map((attachment) => (
-            origin.request<UploadFileResult>(original, uploadPath, {
-              method: "POST",
-              body: buildAttachmentUploadFormData({
-                file: attachment.file,
-                thumbnailBlob: attachment.thumbnailBlob,
-                width: attachment.width,
-                height: attachment.height,
-              }),
-            })
-          )),
-        )
+      return runScopedSendFifo(queryClient, channelId, undefined, async () => {
         origin.assert(original)
-        uploadedIds = uploads.map((upload) => upload.id)
-      }
-      const result = await origin.request<SendMessageResult>(
-        original,
-        `/api/community/channels/${encodeURIComponent(channelId)}/messages`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            content,
-            nonce,
-            ...(replyToId ? { replyToId } : {}),
-            ...(mentionType ? { mentionType } : {}),
-            ...(uploadedIds ? { attachments: uploadedIds } : {}),
-          }),
-        },
-      )
-      await origin.registry!.collections.messages.preload()
-      origin.assert(original)
-      const message = postedMessageForIntent(result.message, nonce, channelId)
-      await publishCommunityMessages(queryClient, {
-        channelId,
-        profiles: result.profiles,
-        messages: [message],
-        relatedMessages: result.relatedMessages,
-        proof: { token: original },
+        let uploadedIds: string[] | undefined
+        if (attachments && attachments.length > 0) {
+          const uploadPath = `/api/community/channels/${encodeURIComponent(channelId)}/attachments`
+          const uploads = await Promise.all(
+            attachments.map((attachment) => (
+              origin.request<UploadFileResult>(original, uploadPath, {
+                method: "POST",
+                body: buildAttachmentUploadFormData({
+                  file: attachment.file,
+                  thumbnailBlob: attachment.thumbnailBlob,
+                  width: attachment.width,
+                  height: attachment.height,
+                }),
+              })
+            )),
+          )
+          origin.assert(original)
+          uploadedIds = uploads.map((upload) => upload.id)
+        }
+        const result = await origin.request<SendMessageResult>(
+          original,
+          `/api/community/channels/${encodeURIComponent(channelId)}/messages`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              content,
+              nonce,
+              ...(replyToId ? { replyToId } : {}),
+              ...(mentionType ? { mentionType } : {}),
+              ...(uploadedIds ? { attachments: uploadedIds } : {}),
+            }),
+          },
+        )
+        await origin.registry!.collections.messages.preload()
+        origin.assert(original)
+        const message = postedMessageForIntent(result.message, nonce, channelId)
+        await publishCommunityMessages(queryClient, {
+          channelId,
+          profiles: result.profiles,
+          messages: [message],
+          relatedMessages: result.relatedMessages,
+          proof: { token: original },
+        })
+        appendContiguousTailMessageToWindow(queryClient, channelId, message)
+        return { id: result.message.id, seq: result.message.seq ?? 0 }
       })
-      appendContiguousTailMessageToWindow(queryClient, channelId, message)
-      return { id: result.message.id, seq: result.message.seq ?? 0 }
     },
-    onSuccess: async (data, { input: { channelId }, original }) => {
-      try { origin.assert(original) } catch { return }
+    onMutate: async ({ input: { channelId }, original }) => {
       const registry = origin.registry
+      await registry?.ready
+      origin.assert(original)
+      if (!registry) return {}
+      await Promise.all([
+        registry.collections.attentionScopes.preload(),
+        registry.collections.attentionItems.preload(),
+        registry.collections.messages.preload(),
+      ])
+      origin.assert(original)
+      const attentionSnapshot = beginOptimisticInboxReplyClear(registry, channelId)
+      return { attentionSnapshot }
+    },
+    onSuccess: async (data, { input: { channelId }, original }, context) => {
+      const registry = origin.registry
+      try { origin.assert(original) } catch {
+        if (registry && context?.attentionSnapshot) {
+          void commitAttentionOptimisticSnapshot(registry, context.attentionSnapshot)
+        }
+        return
+      }
       if (registry) {
-        if (data.seq > 0) {
+        if (context?.attentionSnapshot) {
+          await commitAttentionOptimisticSnapshot(registry, context.attentionSnapshot)
+        }
+        if (data.seq > (context?.attentionSnapshot?.targetSeq ?? 0)) {
           await commitConfirmedAttentionScopeRead(registry, channelId, data.seq)
-          if (dismissConversation && registry.accountId) {
-            const channel = registry.collections.channels.get(channelId)
-            const remaining = registry.collections.attentionScopes.get(channelId)
-            if (channel && Math.max(remaining?.lastUnreadSeq ?? 0, remaining?.lastAttentionSeq ?? 0) <= data.seq) {
-              if (channel.type === "dm") dismissConversation(registry.accountId, { kind: "dm", channelId })
-              else if (channel.serverId) dismissConversation(registry.accountId, { kind: "server", serverId: channel.serverId, channelId })
-            }
+        }
+        if (data.seq > 0 && dismissConversation && registry.accountId) {
+          const channel = registry.collections.channels.get(channelId)
+          const remaining = registry.collections.attentionScopes.get(channelId)
+          if (channel && Math.max(remaining?.lastUnreadSeq ?? 0, remaining?.lastAttentionSeq ?? 0) <= data.seq) {
+            if (channel.type === "dm") dismissConversation(registry.accountId, { kind: "dm", channelId })
+            else if (channel.serverId) dismissConversation(registry.accountId, { kind: "server", serverId: channel.serverId, channelId })
           }
         }
         void reconcileAccountReadState(queryClient).catch(() => undefined)
         void reconcileAccountAttention(registry).catch(() => undefined)
       }
       toast("Reply sent")
+    },
+    onError: (err, { input: { channelId, nonce }, original }, context) => {
+      const registry = origin.registry
+      const confirmed = getConfirmedSentMessage(err, origin, original, channelId, nonce)
+      if (confirmed) {
+        appendContiguousTailMessageToWindow(queryClient, channelId, confirmed)
+        if (registry) {
+          if (context?.attentionSnapshot) {
+            void commitAttentionOptimisticSnapshot(registry, context.attentionSnapshot)
+          }
+          if (typeof confirmed.seq === "number" && confirmed.seq > (context?.attentionSnapshot?.targetSeq ?? 0)) {
+            void commitConfirmedAttentionScopeRead(registry, channelId, confirmed.seq)
+          }
+          void reconcileAccountReadState(queryClient).catch(() => undefined)
+          void reconcileAccountAttention(registry).catch(() => undefined)
+        }
+        return
+      }
+      if (registry && context?.attentionSnapshot) {
+        restoreAttentionOptimisticSnapshot(registry, context.attentionSnapshot)
+      }
+      try { origin.assert(original) } catch { return }
+      if (isAbortError(err)) return
+      if (registry) void reconcileAccountAttention(registry).catch(() => undefined)
+      if (err instanceof ApiError && err.status === 429) {
+        toast.error("You're sending messages too quickly — wait a moment and try again.")
+      } else {
+        toastApiError(err, "Failed to send reply")
+      }
     },
   })
   return {

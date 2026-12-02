@@ -905,6 +905,16 @@ export function clearThreadOpenerReservationHandoff(queryClient: QueryClient) {
     : false
 }
 
+export function beginOptimisticInboxReplyClear(
+  registry: CommunityDbRegistry,
+  channelId: string,
+): AttentionScopeOptimisticSnapshot | undefined {
+  const scope = registry.collections.attentionScopes.get(channelId)
+  const targetSeq = Math.max(scope?.lastUnreadSeq ?? 0, scope?.lastAttentionSeq ?? 0)
+  if (targetSeq <= 0) return undefined
+  return clearAttentionScopeOptimistically(registry, channelId, targetSeq)
+}
+
 export function disposeInboxReadReservation(queryClient: QueryClient) {
   const state = managers.get(queryClient)
   if (!state || state.disposed) return
