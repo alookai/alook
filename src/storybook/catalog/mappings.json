@@ -2592,6 +2592,10 @@
     "kind": "composition",
     "examples": [
       {
+        "story": "web-business-share-card--interactive-presets",
+        "region": "Open share dialog from the interactive ShareCard presets workbench; clipboard/save outcome is not implied"
+      },
+      {
         "story": "web-business-message-tools--share-card",
         "region": "Open actual share card; clipboard/save outcome is not implied"
       }
@@ -2679,11 +2683,15 @@
     "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
   },
   "src/web/src/components/community/messages/share-card.tsx": {
-    "kind": "composition",
+    "kind": "direct",
     "examples": [
       {
-        "story": "web-business-message-tools--share-card",
-        "region": "Live ShareCard mounted inside MessageShareDialog; clipboard/save outcome is not implied"
+        "story": "web-business-share-card--interactive-presets",
+        "region": "Fixed-width ShareCard presets (420/560/680px), proportional preview scaling, and highlight preservation"
+      },
+      {
+        "story": "web-business-share-card--mobile-scaled-preview",
+        "region": "Proportionally scaled ShareCard inside a 360px mobile stage"
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -2692,8 +2700,8 @@
     "kind": "composition",
     "examples": [
       {
-        "story": "web-business-message-tools--share-card",
-        "region": "Adaptive die-cut SVG sticker frame mounted inside ShareCard; clipboard/save outcome is not implied"
+        "story": "web-business-share-card--interactive-presets",
+        "region": "Adaptive die-cut SVG sticker frame tracking ShareCard fixed-width presets"
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."

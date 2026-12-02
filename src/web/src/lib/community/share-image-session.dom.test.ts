@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act } from "@/test/react-dom-harness"
-import { getFontEmbedCSS } from "html-to-image"
+import { createContext, destroyContext, domToForeignObjectSvg } from "modern-screenshot"
 import {
   capturePreparedShareImage,
   prepareShareImageSession,
@@ -8,7 +8,11 @@ import {
 
 const FONT_CSS = "@font-face{font-family:Brand;src:url(data:font/woff2;base64,AA==)}"
 
-vi.mock("html-to-image", () => ({ getFontEmbedCSS: vi.fn() }))
+vi.mock("modern-screenshot", () => ({
+  createContext: vi.fn(),
+  destroyContext: vi.fn(),
+  domToForeignObjectSvg: vi.fn(),
+}))
 
 class DecodableImage {
   onload: ((event: Event) => void) | null = null
@@ -103,7 +107,13 @@ function cellContentNodes(element: Element): unknown[] {
 }
 
 beforeEach(() => {
-  vi.mocked(getFontEmbedCSS).mockResolvedValue(FONT_CSS)
+  vi.clearAllMocks()
+  vi.mocked(createContext).mockImplementation(async () => ({
+    fontCssTexts: new Map([["brand", FONT_CSS]]),
+  }) as unknown as Awaited<ReturnType<typeof createContext>>)
+  vi.mocked(domToForeignObjectSvg).mockResolvedValue(
+    document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+  )
   vi.stubGlobal("Image", DecodableImage)
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 320, 180))
   Object.defineProperty(document, "fonts", {
@@ -136,7 +146,12 @@ describe("prepareShareImageSession", () => {
     const prepared = await prepareShareImageSession(source)
 
     expect(prepared.markup).toContain("default options")
-    expect(getFontEmbedCSS).toHaveBeenCalledTimes(1)
+    expect(createContext).toHaveBeenCalledWith(expect.any(HTMLElement), {
+      autoDestruct: false,
+      fetch: { bypassingCache: false },
+    })
+    expect(domToForeignObjectSvg).toHaveBeenCalledTimes(1)
+    expect(destroyContext).toHaveBeenCalledTimes(1)
     expect(Object.isFrozen(prepared)).toBe(true)
   })
 
@@ -1364,10 +1379,10 @@ describe("capturePreparedShareImage", () => {
 
     expect(result).toBe(blob)
     expect(rasterize).toHaveBeenCalledWith(expect.any(HTMLElement), expect.objectContaining({
-      pixelRatio: 2,
-      fontEmbedCSS: FONT_CSS,
-      cacheBust: false,
-      includeQueryParams: true,
+      scale: 2,
+      font: { cssText: FONT_CSS },
+      fetch: { bypassingCache: false },
+      timeout: expect.any(Number),
     }))
     expect(preview.hasAttribute("data-mutated-during-capture")).toBe(false)
     expect(document.querySelector("[data-share-detached-tree]")).toBeNull()
@@ -1391,7 +1406,7 @@ describe("capturePreparedShareImage", () => {
       await capturePreparedShareImage(readyCard, FONT_CSS, rasterize)
       expect(rasterize).toHaveBeenCalledWith(
         expect.any(HTMLElement),
-        expect.objectContaining({ backgroundColor: undefined, pixelRatio: 2 }),
+        expect.objectContaining({ backgroundColor: null, scale: 2 }),
       )
       readyCard.remove()
       source.remove()
@@ -1411,6 +1426,25 @@ describe("capturePreparedShareImage", () => {
 
     await capturePreparedShareImage(preview, FONT_CSS, rasterize)
     expect(rasterize).toHaveBeenCalledTimes(1)
+  })
+
+  it("prefers declared data-share-card-width over transform-scaled bounding rect width when offsetWidth is unavailable", async () => {
+    const preview = sourceCard("<span>fixed-width card</span>")
+    preview.setAttribute("data-share-sticker", "")
+    preview.setAttribute("data-share-card-width", "680")
+    preview.style.width = "680px"
+    vi.spyOn(preview, "offsetWidth", "get").mockReturnValue(0)
+    vi.spyOn(preview, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 340, 220))
+    const rasterize = vi.fn(async (node: HTMLElement) => {
+      expect(node.parentElement?.style.width).toBe("680px")
+      return new Blob(["png"], { type: "image/png" })
+    })
+
+    await capturePreparedShareImage(preview, FONT_CSS, rasterize)
+    expect(rasterize).toHaveBeenCalledWith(
+      expect.any(HTMLElement),
+      expect.objectContaining({ width: 680, scale: 2, backgroundColor: null }),
+    )
   })
 
   it("re-syncs sticker frame and passes final scrollHeight when card grows after preview", async () => {
@@ -1435,7 +1469,7 @@ describe("capturePreparedShareImage", () => {
     await capturePreparedShareImage(preview, FONT_CSS, rasterize)
     expect(rasterize).toHaveBeenCalledWith(
       expect.any(HTMLElement),
-      expect.objectContaining({ width: 640, height: 342, backgroundColor: undefined, pixelRatio: 2 }),
+      expect.objectContaining({ width: 640, height: 342, backgroundColor: null, scale: 2 }),
     )
   })
 

@@ -6,7 +6,7 @@
 // selects a non-Text node). Instead we wrap only the TEXT NODES the selection
 // covers (splitting the boundary nodes so only the selected slice is wrapped)
 // in a `<mark>`. The mark is a plain DOM element with a CSS background, so
-// html-to-image rasterises it into the exported PNG (WYSIWYG).
+// modern-screenshot rasterises it into the exported PNG (WYSIWYG).
 //
 
 const HIGHLIGHT_CLASS = "share-hl"

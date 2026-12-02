@@ -10,16 +10,24 @@ export type ShareStickerFrameSize = Readonly<{
 }>
 
 const DEFAULT_SHARE_STICKER_FRAME_SIZE: ShareStickerFrameSize = {
-  width: 640,
+  width: 560,
   height: 220,
   dark: false,
 }
 
 const snapshotCache = new WeakMap<HTMLDivElement, ShareStickerFrameSize>()
 
+function readDeclaredWidth(node: HTMLDivElement): number {
+  const attr = Number.parseFloat(node.dataset.shareCardWidth ?? "")
+  if (Number.isFinite(attr) && attr > 0) return attr
+  const inline = Number.parseFloat(node.style.width)
+  return node.style.width.endsWith("px") && Number.isFinite(inline) && inline > 0 ? inline : 0
+}
+
 function readShareStickerFrameSize(node: HTMLDivElement | null): ShareStickerFrameSize {
   if (!node) return DEFAULT_SHARE_STICKER_FRAME_SIZE
-  const width = Math.max(80, Math.ceil(node.offsetWidth || node.getBoundingClientRect().width))
+  const rawWidth = node.offsetWidth || readDeclaredWidth(node) || node.getBoundingClientRect().width
+  const width = Math.max(80, Math.ceil(rawWidth))
   const height = Math.max(60, Math.ceil(Math.max(node.offsetHeight, node.scrollHeight)))
   const dark = isDarkShareTheme(node)
   const prev = snapshotCache.get(node)

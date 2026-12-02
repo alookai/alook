@@ -4,7 +4,7 @@ import { Blob as NodeBlob } from "node:buffer"
 import React from "react"
 import { act, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
-import { toBlob } from "html-to-image"
+import { domToBlob } from "modern-screenshot"
 import { toast } from "sonner"
 import {
   MessageShareDialog,
@@ -47,7 +47,7 @@ vi.mock("@/lib/community/share-image-session", () => {
     capturePreparedShareImage: sessionMocks.capture,
   }
 })
-vi.mock("html-to-image", () => ({ toBlob: vi.fn() }))
+vi.mock("modern-screenshot", () => ({ domToBlob: vi.fn() }))
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock("@/components/community/shell/animated-alook-logo", () => ({
   AnimatedAlookLogo: (props: React.ComponentProps<"svg">) => React.createElement(
@@ -185,15 +185,15 @@ beforeEach(() => {
   sessionMocks.capture.mockImplementation(async (
     source: HTMLElement,
     fontEmbedCSS: string,
-    rasterize: typeof toBlob,
+    rasterize: typeof domToBlob,
     options: { signal?: AbortSignal },
   ) => {
     if (options.signal?.aborted) throw new DOMException("aborted", "AbortError")
-    const blob = await rasterize(source, { fontEmbedCSS })
+    const blob = await rasterize(source, { font: { cssText: fontEmbedCSS } })
     if (!blob) throw new ShareImageSessionError("rasterize")
     return blob
   })
-  vi.mocked(toBlob).mockResolvedValue(new Blob(["png"], { type: "image/png" }))
+  vi.mocked(domToBlob).mockResolvedValue(new Blob(["png"], { type: "image/png" }))
 })
 
 afterEach(() => {
@@ -529,7 +529,7 @@ describe("MessageShareDialog exports", () => {
     })
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh")
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
-    vi.mocked(toBlob).mockResolvedValueOnce(new Blob([
+    vi.mocked(domToBlob).mockResolvedValueOnce(new Blob([
       new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
     ], { type: "image/png" }))
 
@@ -564,7 +564,7 @@ describe("MessageShareDialog exports", () => {
       }))
       await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Saved"))
       expect(toast.error).not.toHaveBeenCalled()
-      expect(toBlob).toHaveBeenCalledTimes(1)
+      expect(domToBlob).toHaveBeenCalledTimes(1)
       expect(click).not.toHaveBeenCalled()
       expect(invoke).toHaveBeenCalledTimes(3)
     } finally {
@@ -598,7 +598,7 @@ describe("MessageShareDialog exports", () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Download started"))
 
     expect(sessionMocks.capture).toHaveBeenCalledTimes(1)
-    expect(toBlob).toHaveBeenCalledTimes(1)
+    expect(domToBlob).toHaveBeenCalledTimes(1)
     expect(write).toHaveBeenCalledTimes(1)
     expect(click).toHaveBeenCalledTimes(1)
     expect(createObjectURL).toHaveBeenCalledTimes(1)
@@ -896,6 +896,108 @@ describe("MessageShareDialog exports", () => {
 
     expect(click).not.toHaveBeenCalled()
     expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it("defaults ShareCard to Standard 560px with zero sm: breakpoints and switches Narrow/Wide presets", async () => {
+    const renderer = await renderReady()
+    const card = renderer.container.querySelector<HTMLElement>("[data-share-card]")!
+    const narrowBtn = renderer.container.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageShareWidth("narrow")}"]`)!
+    const standardBtn = renderer.container.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageShareWidth("standard")}"]`)!
+    const wideBtn = renderer.container.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageShareWidth("wide")}"]`)!
+
+    expect(standardBtn.getAttribute("aria-checked")).toBe("true")
+    expect(card.dataset.shareCardWidth).toBe("560")
+    expect(card.style.width).toBe("560px")
+    expect(card.style.minWidth).toBe("560px")
+    expect(card.style.maxWidth).toBe("560px")
+
+    // Verify zero sm: responsive breakpoint utility classes exist on ShareCard or its descendants.
+    const cardElements = [card, ...card.querySelectorAll<HTMLElement>("*")]
+    for (const element of cardElements) {
+      const className = typeof element.className === "string" ? element.className : ""
+      expect(className).not.toMatch(/\bsm:/)
+    }
+
+    act(() => narrowBtn.click())
+    expect(narrowBtn.getAttribute("aria-checked")).toBe("true")
+    expect(card.dataset.shareCardWidth).toBe("420")
+    expect(card.style.width).toBe("420px")
+
+    act(() => wideBtn.click())
+    expect(wideBtn.getAttribute("aria-checked")).toBe("true")
+    expect(card.dataset.shareCardWidth).toBe("680")
+    expect(card.style.width).toBe("680px")
+  })
+
+  it("scales preview proportionally in narrow stages while preserving highlights and exporting unscaled width", async () => {
+    let observerCallback: ResizeObserverCallback | null = null
+    class MockResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        observerCallback = callback
+      }
+      observe = vi.fn()
+      disconnect = vi.fn()
+      unobserve = vi.fn()
+    }
+    vi.stubGlobal("ResizeObserver", MockResizeObserver)
+    const write = installWebClipboard()
+
+    const renderer = await renderReady(message({ content: "Highlight this fixed width share card text" }))
+    const stage = renderer.container.querySelector<HTMLElement>("[data-share-preview-stage]")!
+    const card = renderer.container.querySelector<HTMLElement>("[data-share-card]")!
+    const body = renderer.container.querySelector<HTMLElement>("[data-share-body-id]")!
+    const textNode = body.querySelector("[data-mock-message-body]")!.firstChild as Text
+
+    // Simulate a 340px mobile preview stage and 200px tall card.
+    Object.defineProperty(stage, "clientWidth", { get: () => 340, configurable: true })
+    Object.defineProperty(card, "offsetHeight", { get: () => 200, configurable: true })
+    Object.defineProperty(card, "scrollHeight", { get: () => 200, configurable: true })
+    act(() => {
+      observerCallback?.([], {} as ResizeObserver)
+    })
+
+    const frame = renderer.container.querySelector<HTMLElement>("[data-share-preview-frame]")!
+    const transform = renderer.container.querySelector<HTMLElement>("[data-share-preview-transform]")!
+    const meta = renderer.container.querySelector<HTMLElement>("[data-share-preview-meta]")!
+    expect(Number(frame.dataset.sharePreviewScale)).toBeCloseTo(340 / 560, 3)
+    expect(frame.style.width).toBe("340px")
+    expect(frame.style.height).toBe(`${Math.ceil(200 * (340 / 560))}px`)
+    expect(transform.style.transform).toContain("scale(")
+    expect(meta.textContent).toBe(`560px · ${Math.round((340 / 560) * 100)}%`)
+
+    // Highlight text inside the proportionally scaled card.
+    const range = document.createRange()
+    range.setStart(textNode, 0)
+    range.setEnd(textNode, 9)
+    vi.spyOn(window, "getSelection").mockReturnValue({
+      isCollapsed: false,
+      rangeCount: 1,
+      getRangeAt: () => range,
+      removeAllRanges: vi.fn(),
+    } as unknown as Selection)
+    act(() => {
+      body.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }))
+    })
+    expect(body.querySelectorAll("mark[data-hl]")).toHaveLength(1)
+    expect(body.querySelector("mark[data-hl]")?.textContent).toBe("Highlight")
+
+    // Export at Standard (560px), then switch to Wide (680px) and verify highlight persists & export re-captures at 680px.
+    await act(async () => buttonWithText(renderer.container, "Copy image").click())
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Image copied to clipboard"))
+    expect(sessionMocks.capture).toHaveBeenCalledTimes(1)
+    expect((sessionMocks.capture.mock.calls[0]![0] as HTMLElement).dataset.shareCardWidth).toBe("560")
+
+    const wideBtn = renderer.container.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageShareWidth("wide")}"]`)!
+    act(() => wideBtn.click())
+    expect(card.dataset.shareCardWidth).toBe("680")
+    expect(body.querySelectorAll("mark[data-hl]")).toHaveLength(1)
+    expect(body.querySelector("mark[data-hl]")?.textContent).toBe("Highlight")
+
+    await act(async () => buttonWithText(renderer.container, "Copy image").click())
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(2))
+    expect(sessionMocks.capture).toHaveBeenCalledTimes(2)
+    expect((sessionMocks.capture.mock.calls[1]![0] as HTMLElement).dataset.shareCardWidth).toBe("680")
+    expect(domToBlob).toHaveBeenCalledTimes(2)
   })
 })
 

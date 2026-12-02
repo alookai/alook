@@ -354,6 +354,7 @@ export const tid = {
   messageShare: (msgId: string) => `community-message-share-${msgId}`,
   messageShareImage: (msgId: string, index: number) =>
     `message-share-image-${msgId}-${index}`,
+  messageShareWidth: (preset: string) => `community-message-share-width-${preset}`,
   messageShareCopy: `community-message-share-copy`,
   messageShareSave: `community-message-share-save`,
   threadIndicator: (msgId: string) => `community-thread-indicator-${msgId}`,

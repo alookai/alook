@@ -20,10 +20,33 @@ import { AnimatedAlookLogo } from "@/components/community/shell/animated-alook-l
 
 export type ShareProfilesMap = ReturnType<typeof useCanonicalProfilesByUserId>
 
+export type ShareCardWidthPreset = "narrow" | "standard" | "wide"
+
+export type ShareCardWidthPresetOption = Readonly<{
+  id: ShareCardWidthPreset
+  label: string
+  width: number
+}>
+
+export const DEFAULT_SHARE_CARD_WIDTH_PRESET: ShareCardWidthPreset = "standard"
+
+export const SHARE_CARD_WIDTH_PRESETS: readonly ShareCardWidthPresetOption[] = [
+  { id: "narrow", label: "Narrow", width: 420 },
+  { id: "standard", label: "Standard", width: 560 },
+  { id: "wide", label: "Wide", width: 680 },
+] as const
+
+export const MAX_SHARE_CARD_WIDTH = 680
+
+export function shareCardWidthPx(preset: ShareCardWidthPreset): number {
+  return SHARE_CARD_WIDTH_PRESETS.find((option) => option.id === preset)?.width ?? 560
+}
+
 export type ShareCardProps = {
   messages: readonly RenderMsg[]
   profilesByUserId: ShareProfilesMap
   mode: "prepare" | "ready"
+  width?: number
   resolvedAssets?: ReadonlyMap<string, string | null> | null
   cardRef?: (node: HTMLDivElement | null) => void
 }
@@ -32,6 +55,7 @@ export const ShareCard = memo(function ShareCard({
   messages,
   profilesByUserId,
   mode,
+  width = shareCardWidthPx(DEFAULT_SHARE_CARD_WIDTH_PRESET),
   resolvedAssets = null,
   cardRef,
 }: ShareCardProps) {
@@ -46,12 +70,14 @@ export const ShareCard = memo(function ShareCard({
       ref={setRefs}
       data-share-card={mode === "ready" ? "" : undefined}
       data-share-card-source={mode === "prepare" ? "" : undefined}
+      data-share-card-width={width}
       data-share-session-state={mode === "ready" ? "ready" : undefined}
       data-share-sticker=""
-      className="relative isolate mx-auto w-full min-w-0 max-w-160 overflow-hidden rounded-2xl bg-transparent p-2.5 sm:p-3"
+      style={{ width: `${width}px`, minWidth: `${width}px`, maxWidth: `${width}px` }}
+      className="relative isolate shrink-0 overflow-hidden rounded-2xl bg-transparent p-3"
     >
       {mode === "ready" && <ShareStickerFrame targetRef={internalRef} />}
-      <div className="relative z-10 flex min-w-0 flex-col p-4 sm:p-6">
+      <div className="relative z-10 flex min-w-0 flex-col p-6">
         <ShareImagePreparationContext value={mode === "prepare"}>
           <ShareImageResolvedAssetsContext value={mode === "ready" ? resolvedAssets : null}>
             {messages.map((msg) => {
@@ -85,7 +111,7 @@ export const ShareCard = memo(function ShareCard({
                       )}
                     </div>
                   )}
-                  <div className="flex min-w-0 gap-2.5 sm:gap-3">
+                  <div className="flex min-w-0 gap-3">
                     {msg.grouped
                       ? <div className="w-10 shrink-0" aria-hidden />
                       : (
