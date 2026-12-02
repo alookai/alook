@@ -81,9 +81,6 @@ type InboxUnreadCardDeckProps<T> = {
     },
   ) => ReactNode
   promotedKey?: string | null
-  deckTestId?: string
-  itemLabel?: string
-  cardLabel?: string
   className?: string
 }
 
@@ -103,9 +100,6 @@ export function InboxUnreadCardDeck<T>({
   onActiveIndexChange,
   renderCard,
   promotedKey,
-  deckTestId = tid.inboxUnreadDeck,
-  itemLabel = "unread channel",
-  cardLabel = "Unread card",
   className,
 }: InboxUnreadCardDeckProps<T>) {
   const viewportRef = useRef<HTMLDivElement>(null)
@@ -534,11 +528,10 @@ export function InboxUnreadCardDeck<T>({
 
   const isFanned = items.length > 1
   const dotWindow = computeDotWindow(items.length, clampedIndex)
-  const capitalizedItemLabel = itemLabel.charAt(0).toUpperCase() + itemLabel.slice(1)
 
   return (
     <div
-      data-testid={deckTestId}
+      data-testid={tid.inboxUnreadDeck}
       data-slot="inbox-unread-deck"
       data-base-ui-swipe-ignore=""
       className={cn("relative flex min-h-0 flex-1 flex-col overflow-x-clip", className)}
@@ -592,7 +585,7 @@ export function InboxUnreadCardDeck<T>({
             <button
               type="button"
               data-testid={tid.inboxDeckPrev}
-              aria-label={`Previous ${itemLabel}`}
+              aria-label="Previous unread channel"
               onClick={() => {
                 if (!settlingRef.current) animateToStep("prev")
               }}
@@ -603,7 +596,7 @@ export function InboxUnreadCardDeck<T>({
             <button
               type="button"
               data-testid={tid.inboxDeckNext}
-              aria-label={`Next ${itemLabel}`}
+              aria-label="Next unread channel"
               onClick={() => {
                 if (!settlingRef.current) animateToStep("next")
               }}
@@ -616,7 +609,7 @@ export function InboxUnreadCardDeck<T>({
         <div
           data-testid={tid.inboxDeckDots}
           data-slot="inbox-deck-dots"
-          aria-label={`${cardLabel} ${clampedIndex + 1} of ${items.length}`}
+          aria-label={`Unread card ${clampedIndex + 1} of ${items.length}`}
           className="flex shrink-0 items-center justify-center pt-0.5 pb-2.5"
         >
           <div
@@ -638,7 +631,7 @@ export function InboxUnreadCardDeck<T>({
                 <button
                   key={getKey(item)}
                   type="button"
-                  aria-label={`${capitalizedItemLabel} ${index + 1} of ${items.length}`}
+                  aria-label={`Unread channel ${index + 1} of ${items.length}`}
                   aria-current={active ? "true" : undefined}
                   onClick={() => {
                     if (settlingRef.current || index === clampedIndex) return

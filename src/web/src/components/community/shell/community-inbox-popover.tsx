@@ -1,5 +1,5 @@
 
-import { AlertCircle, ArrowUpRight, Bookmark, Check, CircleCheck, Inbox, LoaderCircle, X } from "@/components/icons/lucide";
+import { AlertCircle, ArrowUpRight, Bookmark, Check, Inbox, LoaderCircle, X } from "@/components/icons/lucide";
 import { EntityIcon } from "../entity-icon"
 import { ServerIcon } from "../server-icon"
 import { Tabs, TabsList, TabsTrigger, TabsCount, TabsContent } from "@/components/ui/tabs"
@@ -59,7 +59,7 @@ const INBOX_MARKED_CARD_ESTIMATE = 136
 
 type UnreadChannel = UnreadServer["channels"][number]
 type UnreadChild = UnreadChannel["children"][number]
-export type InboxTab = "unreads" | "todo" | "marked"
+export type InboxTab = "unreads" | "marked"
 
 function focusedScrollTargetInside(container: HTMLElement): HTMLElement | null {
   const active = container.ownerDocument.activeElement
@@ -515,6 +515,7 @@ function AttentionLoadError({ onRetry, retrying = false }: { onRetry?: () => voi
 
 function UnreadsTab({
   friendRequests,
+  todos,
   servers,
   dms,
   loading,
@@ -528,6 +529,11 @@ function UnreadsTab({
   onOpenChannel,
   onOpenThread,
   onOpenDm,
+  onOpenTodo,
+  onSubmitTodo,
+  onReplyTodo,
+  onDismissTodo,
+  onOpenProfile,
   renderUnreadMessages,
   onMarkChannelRead,
   onMarkAllRead,
@@ -541,6 +547,7 @@ function UnreadsTab({
   directory,
 }: {
   friendRequests: Array<ActionableFriendRequest<InboxFriendRequest>>
+  todos: InboxTodo[]
   servers: UnreadServer[]
   dms: UnreadDm[]
   loading?: boolean
@@ -558,6 +565,11 @@ function UnreadsTab({
   ) => void
   onOpenThread: (server: UnreadServer, parent: UnreadChannel, child: UnreadChild) => void
   onOpenDm?: (dm: UnreadDm) => void
+  onOpenTodo?: (todo: InboxTodo) => void
+  onSubmitTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
+  onReplyTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
+  onDismissTodo?: (todo: InboxTodo) => void
+  onOpenProfile?: OpenProfile
   renderUnreadMessages?: (input: InboxUnreadMessagesInput) => ReactNode
   onMarkChannelRead?: (channelId: string, throughSeq: number) => Promise<unknown>
   onMarkAllRead?: () => void
@@ -574,6 +586,8 @@ function UnreadsTab({
     key: null,
     fallbackIndex: 0,
   })
+  const peersByChannel = useMemo(() => new Map(directory.dms?.map(dm => [dm.id, dm])), [directory.dms])
+  const replyTodoHandler = onReplyTodo ?? onSubmitTodo
   const mentionsByChannel = useMemo(() => {
     const map = new Map<string, Mention[]>()
     for (const mention of mentions) {
@@ -605,11 +619,16 @@ function UnreadsTab({
     </div>
   ))
   type UnreadRowEntry =
+    | { kind: "todo"; key: string; todo: InboxTodo }
     | { kind: "dm"; key: string; dm: UnreadDm }
     | { kind: "channel"; key: string; server: UnreadServer; channel: UnreadChannel }
     | { kind: "child"; key: string; server: UnreadServer; channel: UnreadChannel; child: UnreadChild }
   const unreadEntries = useMemo<UnreadRowEntry[]>(() => {
     const entries: UnreadRowEntry[] = []
+    for (const todo of todos) {
+      if (!todo.m.decisionCard) continue
+      entries.push({ kind: "todo", key: todo.id, todo })
+    }
     for (const dm of dms) {
       entries.push({ kind: "dm", key: `dm:${dm.channelId}`, dm })
     }
@@ -626,7 +645,7 @@ function UnreadsTab({
       }
     }
     return entries
-  }, [dms, servers])
+  }, [dms, servers, todos])
 
   const matchedIndex = selection.key
     ? unreadEntries.findIndex((entry) => entry.key === selection.key)
@@ -647,23 +666,25 @@ function UnreadsTab({
     setSelection({ key: nextEntry?.key ?? null, fallbackIndex: clamped })
   }, [unreadEntries])
 
-  const handleMarkChannelRead = useCallback((channelId: string, throughSeq: number) => {
+  const latchActiveSelection = useCallback(() => {
     if (activeEntry) {
       setSelection({ key: activeEntry.key, fallbackIndex: activeIndex })
     }
+  }, [activeEntry, activeIndex])
+
+  const handleMarkChannelRead = useCallback((channelId: string, throughSeq: number) => {
+    latchActiveSelection()
     return onMarkChannelRead
       ? onMarkChannelRead(channelId, throughSeq)
       : Promise.resolve(undefined)
-  }, [activeEntry, activeIndex, onMarkChannelRead])
+  }, [latchActiveSelection, onMarkChannelRead])
 
   const handleReplyChannel = useCallback((channelId: string, content: string, nonce: string) => {
-    if (activeEntry) {
-      setSelection({ key: activeEntry.key, fallbackIndex: activeIndex })
-    }
+    latchActiveSelection()
     return onReplyChannel
       ? onReplyChannel(channelId, content, nonce)
       : Promise.resolve(undefined)
-  }, [activeEntry, activeIndex, onReplyChannel])
+  }, [latchActiveSelection, onReplyChannel])
 
   const nothingUnread = friendRequests.length === 0 && unreadEntries.length === 0
 
@@ -671,7 +692,166 @@ function UnreadsTab({
     entry: UnreadRowEntry,
     meta: { isActive: boolean; isPreviewOnly: boolean },
   ) => (
-    entry.kind === "dm" ? (() => {
+    entry.kind === "todo" ? (() => {
+      const { todo } = entry
+      const card = todo.m.decisionCard
+      if (!card) return null
+      const channel = directory.channels.get(todo.channelId)
+      const server = todo.serverId ? directory.servers.get(todo.serverId) : undefined
+      const peer = peersByChannel.get(todo.channelId)
+      const channelName = peer?.name ?? channel?.name ?? todo.channel
+      const serverName = server?.name ?? todo.server
+      const location = todo.serverId ? channelLocation(directory, todo.channelId, todo.parentChannelId) : undefined
+      const context = todo.serverId
+        ? (location ? `${serverName} › ${location}` : serverName)
+        : "Direct Messages"
+      const authorProfile = todo.m.authorId ? profilesByUserId.get(todo.m.authorId) : undefined
+      const authorName = authorProfile?.name ?? todo.m.authorName ?? ""
+      const timestamp = todo.m.createdAt ? formatMessageTime(todo.m.createdAt) : ""
+      const open = onOpenTodo ? () => onOpenTodo(todo) : undefined
+      const channelKind = channel?.type === "dm" ? undefined : channel?.type
+      return (
+        <article
+          data-testid={tid.inboxTodoCard(todo.messageId)}
+          data-slot="inbox-deck-card"
+          className={cn(
+            "flex h-full min-h-0 flex-col overflow-hidden rounded-3xl",
+            styles.deckCard,
+          )}
+        >
+          <header className="flex shrink-0 items-center gap-2 px-3.5 pt-2.5 pb-1.5">
+            <button
+              type="button"
+              data-testid={tid.inboxTodoOpen(todo.messageId)}
+              tabIndex={meta.isActive ? undefined : -1}
+              onClick={open}
+              disabled={!open}
+              className="group/todo-source flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-xl py-1 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none sm:min-h-0"
+            >
+              {todo.serverId ? (
+                <ServerIcon
+                  id={todo.serverId}
+                  name={serverName}
+                  initial={avatarInitial(serverName)}
+                  icon={server?.icon}
+                  size={32}
+                  className="shrink-0 rounded-lg"
+                />
+              ) : (
+                <Avatar
+                  label={peer?.avatar ?? avatarInitial(channelName)}
+                  seed={peer?.userId ?? todo.channelId}
+                  size={32}
+                />
+              )}
+              <span className="min-w-0 flex-1">
+                <span className="flex min-w-0 items-center gap-1 text-sm font-medium leading-snug text-foreground">
+                  {todo.serverId && (
+                    <EntityIcon
+                      kind={channelKind}
+                      className={cn(entityIconClassName(channelKind), "text-muted-foreground")}
+                    />
+                  )}
+                  <span className="truncate" title={channelName}>{channelName}</span>
+                  {todo.serverId && authorName && (
+                    <>
+                      <span aria-hidden="true" className="shrink-0 text-xs font-normal text-muted-foreground">·</span>
+                      <span className="truncate text-xs font-normal text-muted-foreground" title={authorName}>{authorName}</span>
+                    </>
+                  )}
+                  {open && (
+                    <ArrowUpRight
+                      aria-hidden="true"
+                      className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover/todo-source:text-foreground"
+                    />
+                  )}
+                </span>
+                <span className="flex min-w-0 items-center gap-1 text-xs leading-snug text-muted-foreground">
+                  <span className="truncate" title={context}>{context}</span>
+                  {timestamp && (
+                    <>
+                      <span aria-hidden="true" className="shrink-0">·</span>
+                      <span className="shrink-0" suppressHydrationWarning>{timestamp}</span>
+                    </>
+                  )}
+                </span>
+              </span>
+            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <span className="inline-flex h-6 shrink-0 items-center rounded-full bg-foreground/6 px-2 text-xs font-medium text-muted-foreground dark:bg-white/10">
+                Question
+              </span>
+              {onDismissTodo && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  tabIndex={meta.isActive ? undefined : -1}
+                  data-testid={tid.inboxTodoDismiss(todo.messageId)}
+                  aria-label="Dismiss question"
+                  title="Dismiss"
+                  onClick={() => {
+                    latchActiveSelection()
+                    onDismissTodo(todo)
+                  }}
+                  className="size-8 shrink-0 rounded-full text-muted-foreground hover:bg-accent/80 hover:text-foreground focus-visible:ring-inset"
+                >
+                  <X className="size-4" />
+                </Button>
+              )}
+            </div>
+          </header>
+          <div
+            data-slot="inbox-card-preview"
+            className={cn(
+              "min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3.5 py-2",
+              styles.deckCardScroll,
+            )}
+          >
+            {!meta.isPreviewOnly && (
+              <DecisionCard
+                embedded
+                messageId={todo.messageId}
+                card={card}
+                authorId={todo.m.authorId}
+                viewerUserId={viewerUserId ?? undefined}
+                onSubmit={onSubmitTodo
+                  ? (_messageId, content, nonce) => {
+                    latchActiveSelection()
+                    return onSubmitTodo(todo, content, nonce)
+                  }
+                  : undefined}
+                onOpenProfile={onOpenProfile}
+              />
+            )}
+          </div>
+          {replyTodoHandler && (
+            <div
+              data-slot="inbox-card-footer"
+              className="min-w-0 shrink-0 px-3 pt-1 pb-3"
+            >
+              <InboxInlineReply
+                placeholder="Or reply directly…"
+                inputLabel="Reply directly to question"
+                inputTestId={tid.inboxTodoReplyInput(todo.messageId)}
+                sendTestId={tid.inboxTodoReplySend(todo.messageId)}
+                disabled={!meta.isActive}
+                onSend={async (content, nonce) => {
+                  latchActiveSelection()
+                  const receipt = await replyTodoHandler(todo, content, nonce)
+                  if (receipt.replyToId !== todo.messageId) {
+                    return {
+                      accepted: false,
+                      error: "Your reply couldn't be attached to this question. Refresh the page and try again.",
+                    }
+                  }
+                }}
+              />
+            </div>
+          )}
+        </article>
+      )
+    })() : entry.kind === "dm" ? (() => {
       const dm = entry.dm
       const profile = readCommunityProfile(profilesByUserId.get(dm.otherUserId), dm.otherUserId)
       return (
@@ -754,7 +934,7 @@ function UnreadsTab({
   )
 
   return (
-    <div data-testid={tid.inboxTabScroll("unreads")} className="flex h-full min-h-0 flex-col">
+    <div data-testid={tid.inboxTabScroll("unreads")} className="flex min-h-0 flex-1 flex-col">
       {onMarkAllRead && (
         <div className="flex shrink-0 items-center justify-start px-3 pb-1">
           <Button
@@ -863,259 +1043,6 @@ function UnreadsTab({
           onActiveIndexChange={handleActiveIndexChange}
           promotedKey={promotedKey}
           renderCard={(entry, meta) => renderUnreadEntry(entry, {
-            isActive: meta.isActive,
-            isPreviewOnly: meta.isPreviewOnly,
-          })}
-        />
-      )}
-    </div>
-  )
-}
-
-function TodoTab({
-  todos,
-  viewerUserId,
-  loading,
-  error,
-  retrying,
-  onRetry,
-  onOpenTodo,
-  onSubmitTodo,
-  onReplyTodo,
-  onDismissTodo,
-  onOpenProfile,
-  profilesByUserId,
-  directory,
-}: {
-  todos: InboxTodo[]
-  viewerUserId?: string | null
-  loading?: boolean
-  error?: boolean
-  retrying?: boolean
-  onRetry?: () => void
-  onOpenTodo?: (todo: InboxTodo) => void
-  onSubmitTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
-  onReplyTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
-  onDismissTodo?: (todo: InboxTodo) => void
-  onOpenProfile?: OpenProfile
-  profilesByUserId: ReadonlyMap<string, CommunityProfile>
-  directory: InboxCardDirectory
-}) {
-  const peersByChannel = useMemo(() => new Map(directory.dms?.map(dm => [dm.id, dm])), [directory.dms])
-  const replyTodoHandler = onReplyTodo ?? onSubmitTodo
-  const visibleTodos = useMemo(() => todos.filter((todo) => Boolean(todo.m.decisionCard)), [todos])
-  const [selection, setSelection] = useState<{ key: string | null; fallbackIndex: number }>({
-    key: null,
-    fallbackIndex: 0,
-  })
-
-  const matchedIndex = selection.key
-    ? visibleTodos.findIndex((todo) => todo.id === selection.key)
-    : -1
-  const activeIndex = visibleTodos.length === 0
-    ? 0
-    : matchedIndex !== -1
-      ? matchedIndex
-      : Math.max(0, Math.min(selection.fallbackIndex, visibleTodos.length - 1))
-  const activeTodo = visibleTodos[activeIndex] ?? null
-  const promotedKey = selection.key !== null && matchedIndex === -1 && activeTodo
-    ? activeTodo.id
-    : null
-
-  const handleActiveIndexChange = useCallback((nextIndex: number) => {
-    const clamped = Math.max(0, Math.min(nextIndex, Math.max(0, visibleTodos.length - 1)))
-    const nextTodo = visibleTodos[clamped]
-    setSelection({ key: nextTodo?.id ?? null, fallbackIndex: clamped })
-  }, [visibleTodos])
-
-  const latchActiveSelection = useCallback(() => {
-    if (activeTodo) {
-      setSelection({ key: activeTodo.id, fallbackIndex: activeIndex })
-    }
-  }, [activeIndex, activeTodo])
-
-  const renderTodoCard = (
-    todo: InboxTodo,
-    meta: { isActive: boolean; isPreviewOnly: boolean },
-  ) => {
-    const card = todo.m.decisionCard
-    if (!card) return null
-    const channel = directory.channels.get(todo.channelId)
-    const server = todo.serverId ? directory.servers.get(todo.serverId) : undefined
-    const peer = peersByChannel.get(todo.channelId)
-    const channelName = peer?.name ?? channel?.name ?? todo.channel
-    const serverName = server?.name ?? todo.server
-    const location = todo.serverId ? channelLocation(directory, todo.channelId, todo.parentChannelId) : undefined
-    const context = todo.serverId
-      ? (location ? `${serverName} › ${location}` : serverName)
-      : "Direct Messages"
-    const authorProfile = todo.m.authorId ? profilesByUserId.get(todo.m.authorId) : undefined
-    const authorName = authorProfile?.name ?? todo.m.authorName ?? ""
-    const timestamp = todo.m.createdAt ? formatMessageTime(todo.m.createdAt) : ""
-    const open = onOpenTodo ? () => onOpenTodo(todo) : undefined
-    const channelKind = channel?.type === "dm" ? undefined : channel?.type
-    return (
-      <article
-        data-testid={tid.inboxTodoCard(todo.messageId)}
-        data-slot="inbox-deck-card"
-        className={cn(
-          "flex h-full min-h-0 flex-col overflow-hidden rounded-3xl",
-          styles.deckCard,
-        )}
-      >
-        <header className="flex shrink-0 items-center gap-2 px-3.5 pt-2.5 pb-1.5">
-          <button
-            type="button"
-            data-testid={tid.inboxTodoOpen(todo.messageId)}
-            tabIndex={meta.isActive ? undefined : -1}
-            onClick={open}
-            disabled={!open}
-            className="group/todo-source flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-xl py-1 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none sm:min-h-0"
-          >
-            {todo.serverId ? (
-              <ServerIcon
-                id={todo.serverId}
-                name={serverName}
-                initial={avatarInitial(serverName)}
-                icon={server?.icon}
-                size={32}
-                className="shrink-0 rounded-lg"
-              />
-            ) : (
-              <Avatar
-                label={peer?.avatar ?? avatarInitial(channelName)}
-                seed={peer?.userId ?? todo.channelId}
-                size={32}
-              />
-            )}
-            <span className="min-w-0 flex-1">
-              <span className="flex min-w-0 items-center gap-1 text-sm font-medium leading-snug text-foreground">
-                {todo.serverId && (
-                  <EntityIcon
-                    kind={channelKind}
-                    className={cn(entityIconClassName(channelKind), "text-muted-foreground")}
-                  />
-                )}
-                <span className="truncate" title={channelName}>{channelName}</span>
-                {todo.serverId && authorName && (
-                  <>
-                    <span aria-hidden="true" className="shrink-0 text-xs font-normal text-muted-foreground">·</span>
-                    <span className="truncate text-xs font-normal text-muted-foreground" title={authorName}>{authorName}</span>
-                  </>
-                )}
-                {open && (
-                  <ArrowUpRight
-                    aria-hidden="true"
-                    className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover/todo-source:text-foreground"
-                  />
-                )}
-              </span>
-              <span className="flex min-w-0 items-center gap-1 text-xs leading-snug text-muted-foreground">
-                <span className="truncate" title={context}>{context}</span>
-                {timestamp && (
-                  <>
-                    <span aria-hidden="true" className="shrink-0">·</span>
-                    <span className="shrink-0" suppressHydrationWarning>{timestamp}</span>
-                  </>
-                )}
-              </span>
-            </span>
-          </button>
-          {onDismissTodo && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              tabIndex={meta.isActive ? undefined : -1}
-              data-testid={tid.inboxTodoDismiss(todo.messageId)}
-              aria-label="Dismiss question"
-              title="Dismiss"
-              onClick={() => {
-                latchActiveSelection()
-                onDismissTodo(todo)
-              }}
-              className="size-8 shrink-0 rounded-full text-muted-foreground hover:bg-accent/80 hover:text-foreground focus-visible:ring-inset"
-            >
-              <X className="size-4" />
-            </Button>
-          )}
-        </header>
-        <div
-          data-slot="inbox-card-preview"
-          className={cn(
-            "min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3.5 py-2",
-            styles.deckCardScroll,
-          )}
-        >
-          {!meta.isPreviewOnly && (
-            <DecisionCard
-              embedded
-              messageId={todo.messageId}
-              card={card}
-              authorId={todo.m.authorId}
-              viewerUserId={viewerUserId ?? undefined}
-              onSubmit={onSubmitTodo
-                ? (_messageId, content, nonce) => {
-                  latchActiveSelection()
-                  return onSubmitTodo(todo, content, nonce)
-                }
-                : undefined}
-              onOpenProfile={onOpenProfile}
-            />
-          )}
-        </div>
-        {replyTodoHandler && (
-          <div
-            data-slot="inbox-card-footer"
-            className="min-w-0 shrink-0 px-3 pt-1 pb-3"
-          >
-            <InboxInlineReply
-              placeholder="Or reply directly…"
-              inputLabel="Reply directly to question"
-              inputTestId={tid.inboxTodoReplyInput(todo.messageId)}
-              sendTestId={tid.inboxTodoReplySend(todo.messageId)}
-              disabled={!meta.isActive}
-              onSend={async (content, nonce) => {
-                latchActiveSelection()
-                const receipt = await replyTodoHandler(todo, content, nonce)
-                if (receipt.replyToId !== todo.messageId) {
-                  return {
-                    accepted: false,
-                    error: "Your reply couldn't be attached to this question. Refresh the page and try again.",
-                  }
-                }
-              }}
-            />
-          </div>
-        )}
-      </article>
-    )
-  }
-
-  return (
-    <div data-testid={tid.inboxTabScroll("todo")} className="flex h-full min-h-0 flex-col">
-      {loading && todos.length === 0 && <InboxUnreadsSkeleton variant="todo" />}
-      {error && todos.length === 0 && (
-        <div className="flex min-h-0 flex-1 flex-col px-3 pb-3">
-          <AttentionLoadError onRetry={onRetry} retrying={retrying} />
-        </div>
-      )}
-      {!loading && !error && visibleTodos.length === 0 && (
-        <div className="flex min-h-0 flex-1 flex-col px-3 pb-3">
-          <EmptyState icon={CircleCheck} label="No pending questions" description="When a bot or teammate asks you to pick an option or confirm a step, it shows up here." />
-        </div>
-      )}
-      {visibleTodos.length > 0 && (
-        <InboxUnreadCardDeck
-          items={visibleTodos}
-          getKey={(todo) => todo.id}
-          activeIndex={activeIndex}
-          onActiveIndexChange={handleActiveIndexChange}
-          promotedKey={promotedKey}
-          deckTestId={tid.inboxTodoDeck}
-          itemLabel="pending question"
-          cardLabel="Question card"
-          renderCard={(todo, meta) => renderTodoCard(todo, {
             isActive: meta.isActive,
             isPreviewOnly: meta.isPreviewOnly,
           })}
@@ -1364,7 +1291,7 @@ export const InboxPopover = memo(function InboxPopover({
   const hasUnreads = hasProjectedUnreads
   const hasMentions = hasProjectedMentions
   const showUnreadDot = selectUnreadPresentation({
-    accountUnread: hasUnreads || hasOutstandingFriendRequest,
+    accountUnread: hasUnreads || hasOutstandingFriendRequest || todos.length > 0,
   }).showDot
   const hasMessageUnread = hasUnreads || hasMentions
   const [internalTab, setInternalTab] = useState<InboxTab>(activeTab ?? "unreads")
@@ -1396,29 +1323,26 @@ export const InboxPopover = memo(function InboxPopover({
           className={cn(styles.headerTabs, "min-w-0 shrink")}
         >
           <TabsTrigger value="unreads">
-            <span className="inline-flex items-center gap-1">
-              Unreads
-              {showUnreadDot && <span className="size-1.5 rounded-full bg-primary" />}
-            </span>
-          </TabsTrigger>
-          <TabsTrigger value="todo">
             <span className="inline-flex items-center gap-1.5">
-              Questions
-              {todos.length > 0 && (
+              Unreads
+              {todos.length > 0 ? (
                 <TabsCount
                   aria-label={`${todos.length}${todosTruncated ? "+" : ""} pending ${todos.length === 1 && !todosTruncated ? "question" : "questions"}`}
                 >
                   {todosTruncated ? `${todos.length}+` : todos.length}
                 </TabsCount>
-              )}
+              ) : showUnreadDot ? (
+                <span className="size-1.5 rounded-full bg-primary" />
+              ) : null}
             </span>
           </TabsTrigger>
           <TabsTrigger value="marked">Marked</TabsTrigger>
         </TabsList>
       </div>
-      <TabsContent value="unreads" className="min-h-0 flex-1 pt-1">
+      <TabsContent value="unreads" className="flex min-h-0 flex-1 flex-col pt-1">
         <UnreadsTab
           friendRequests={friendRequests}
+          todos={todos}
           servers={unreads}
           dms={unreadDms}
           mentions={mentions}
@@ -1428,6 +1352,11 @@ export const InboxPopover = memo(function InboxPopover({
           hasMessageUnread={hasMessageUnread}
           onReplyChannel={onReplyChannel}
           onSubmitDecisionCard={onSubmitDecisionCard}
+          onOpenTodo={onOpenTodo}
+          onSubmitTodo={onSubmitTodo}
+          onReplyTodo={onReplyTodo}
+          onDismissTodo={onDismissTodo}
+          onOpenProfile={onOpenProfile}
           viewerUserId={viewerUserId}
           channelReadActions={channelReadActions}
           loading={loading}
@@ -1445,24 +1374,7 @@ export const InboxPopover = memo(function InboxPopover({
           directory={directory}
         />
       </TabsContent>
-      <TabsContent value="todo" className="min-h-0 flex-1 pt-1">
-        <TodoTab
-          todos={todos}
-          viewerUserId={viewerUserId}
-          loading={loading}
-          error={attentionError}
-          retrying={attentionRetrying}
-          onRetry={onRetryAttention}
-          onOpenTodo={onOpenTodo}
-          onSubmitTodo={onSubmitTodo}
-          onReplyTodo={onReplyTodo}
-          onDismissTodo={onDismissTodo}
-          onOpenProfile={onOpenProfile}
-          profilesByUserId={profilesByUserId}
-          directory={directory}
-        />
-      </TabsContent>
-      <TabsContent value="marked" className="min-h-0 flex-1 pt-1">
+      <TabsContent value="marked" className="flex min-h-0 flex-1 flex-col pt-1">
         <MarkedTab marked={marked} loading={markedLoading} error={markedError} retrying={markedRetrying} onRetry={onRetryMarked} onOpenMarked={onOpenMarked} onUnmark={onUnmark} directory={directory} getScrollOffset={getScrollOffset} onScrollOffsetChange={onScrollOffsetChange} />
       </TabsContent>
     </Tabs>
@@ -1494,12 +1406,11 @@ function InboxRowsSkeleton() {
   )
 }
 
-function InboxUnreadsSkeleton({ variant = "unreads" }: { variant?: "unreads" | "todo" } = {}) {
-  const isTodo = variant === "todo"
+function InboxUnreadsSkeleton() {
   return (
     <div
       role="status"
-      aria-label={isTodo ? "Loading pending questions" : "Loading unread channels"}
+      aria-label="Loading unread channels"
       className="relative flex min-h-0 flex-1 flex-col overflow-x-clip"
     >
       <div className={cn("relative flex min-h-0 flex-1 flex-col", styles.deckFanned)}>
@@ -1525,54 +1436,40 @@ function InboxUnreadsSkeleton({ variant = "unreads" }: { variant?: "unreads" | "
                 <Skeleton className="h-2.5 w-1/4 rounded opacity-70" />
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
-                {!isTodo && <Skeleton className="h-6 w-6 rounded-full" />}
+                <Skeleton className="h-6 w-6 rounded-full" />
                 <Skeleton className="size-8 rounded-full" />
               </div>
             </div>
-            {isTodo ? (
-              <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden px-3.5 py-2.5">
-                <div className="flex flex-col gap-1.5">
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden px-3.5 py-2.5">
+              <div className="flex items-start gap-2">
+                <Skeleton className="size-8 shrink-0 rounded-full" />
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
+                  <div className="flex items-center gap-2">
+                    <Skeleton className="h-3 w-24 rounded" />
+                    <Skeleton className="h-2.5 w-10 rounded opacity-65" />
+                  </div>
+                  <Skeleton className="h-3.5 w-11/12 rounded" />
                   <Skeleton className="h-3.5 w-4/5 rounded" />
-                  <Skeleton className="h-2.5 w-2/5 rounded opacity-65" />
-                </div>
-                <div className="flex flex-col gap-2 pt-0.5">
-                  <Skeleton className="h-14 w-full rounded-xl" />
-                  <Skeleton className="h-14 w-full rounded-xl opacity-75" />
-                  <Skeleton className="h-10 w-full rounded-xl opacity-45" />
                 </div>
               </div>
-            ) : (
-              <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden px-3.5 py-2.5">
-                <div className="flex items-start gap-2">
-                  <Skeleton className="size-8 shrink-0 rounded-full" />
-                  <div className="flex min-w-0 flex-1 flex-col gap-2">
-                    <div className="flex items-center gap-2">
-                      <Skeleton className="h-3 w-24 rounded" />
-                      <Skeleton className="h-2.5 w-10 rounded opacity-65" />
-                    </div>
-                    <Skeleton className="h-3.5 w-11/12 rounded" />
-                    <Skeleton className="h-3.5 w-4/5 rounded" />
+              <div className="flex items-start gap-2 opacity-70">
+                <Skeleton className="size-8 shrink-0 rounded-full" />
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
+                  <div className="flex items-center gap-2">
+                    <Skeleton className="h-3 w-20 rounded" />
+                    <Skeleton className="h-2.5 w-9 rounded opacity-65" />
                   </div>
-                </div>
-                <div className="flex items-start gap-2 opacity-70">
-                  <Skeleton className="size-8 shrink-0 rounded-full" />
-                  <div className="flex min-w-0 flex-1 flex-col gap-2">
-                    <div className="flex items-center gap-2">
-                      <Skeleton className="h-3 w-20 rounded" />
-                      <Skeleton className="h-2.5 w-9 rounded opacity-65" />
-                    </div>
-                    <Skeleton className="h-3.5 w-5/6 rounded" />
-                    <Skeleton className="h-3.5 w-3/5 rounded" />
-                  </div>
-                </div>
-                <div className="flex items-start gap-2 opacity-40">
-                  <div className="w-8 shrink-0" />
-                  <div className="flex min-w-0 flex-1 flex-col gap-2">
-                    <Skeleton className="h-3.5 w-1/2 rounded" />
-                  </div>
+                  <Skeleton className="h-3.5 w-5/6 rounded" />
+                  <Skeleton className="h-3.5 w-3/5 rounded" />
                 </div>
               </div>
-            )}
+              <div className="flex items-start gap-2 opacity-40">
+                <div className="w-8 shrink-0" />
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
+                  <Skeleton className="h-3.5 w-1/2 rounded" />
+                </div>
+              </div>
+            </div>
             <div className="shrink-0 px-3 pt-1 pb-3">
               <Skeleton className="h-11 w-full rounded-full opacity-75" />
             </div>
