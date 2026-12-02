@@ -18,6 +18,7 @@ export const CONVERSATION_FOOTER_SLOT = "community-conversation-footer"
 export const CONVERSATION_FOOTER_SELECTOR = `[data-slot="${CONVERSATION_FOOTER_SLOT}"]`
 export const COMPOSER_ACCESSORY_SLOT = "community-composer-accessory-slot"
 export const SELECTION_FOOTER_SLOT = "community-selection-footer-slot"
+export const SELECTION_QUOTE_SLOT = "community-selection-quote-slot"
 export const COMPOSER_BASE_SELECTOR = '[data-slot="community-composer-base"]'
 export const FOOTER_SELECTION_ACTIVE_ATTR = "data-selection-active"
 

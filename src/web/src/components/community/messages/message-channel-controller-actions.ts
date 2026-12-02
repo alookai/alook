@@ -2,6 +2,7 @@ import { messagePreviewText } from "@alook/shared"
 import { deriveThreadName } from "@alook/shared"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
+import { normalizeQuotedSelectionText } from "@/lib/community/message-selection-quote"
 import type { FileAttachment, ImagePreview, Msg } from "@/lib/community/models/message"
 import type { CommunityRuntime } from "@/stores/community/runtime"
 import { isAbortError } from "@/lib/errors"
@@ -107,6 +108,20 @@ export function createMessageActions({
           ...(message.authorId ? { authorId: message.authorId } : {}),
           authorName: message.authorName ?? "",
           text: messagePreviewText(message),
+        })
+      }
+    },
+    onQuote: (id, quotedText) => {
+      captureView()()
+      const message = getMessage(id)
+      const normalized = normalizeQuotedSelectionText(quotedText)
+      if (message && !message.failed && normalized) {
+        setReplyTo({
+          id: message.id,
+          ...(message.authorId ? { authorId: message.authorId } : {}),
+          authorName: message.authorName ?? "",
+          text: messagePreviewText(message),
+          quotedText: normalized,
         })
       }
     },

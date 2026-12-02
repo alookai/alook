@@ -1,0 +1,436 @@
+import { useState } from "react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
+import { renderCommunity as render } from "@/test/community-owner-harness"
+import { messagePreviewText, type MentionType } from "@alook/shared"
+import type { Msg, ReplyTarget, SendAttachment } from "@/lib/community/models/message"
+import { tid } from "@/lib/community/testids"
+import {
+  resolveMessageSelectionQuote,
+  type QuotableMessageSnapshot,
+} from "@/lib/community/message-selection-quote"
+import { ConversationFooterShell, ConversationFooterSlotProvider } from "./conversation-footer-shell"
+import { MessageList } from "./message-list"
+import { Composer } from "./composer"
+
+const MESSAGES: Msg[] = [
+  {
+    id: "m1",
+    type: "chat",
+    seq: 1,
+    authorId: "u-alli",
+    authorName: "Alli",
+    authorAvatar: "A",
+    content: "First message with @everyone and a sharp detail to quote.",
+    createdAt: "2026-12-02T10:00:00.000Z",
+  },
+  {
+    id: "m2",
+    type: "chat",
+    seq: 2,
+    authorId: "u-gus",
+    authorName: "Gus",
+    authorAvatar: "G",
+    content: "Second message line one\nSecond message line two",
+    createdAt: "2026-12-02T10:01:00.000Z",
+  },
+  {
+    id: "m-failed",
+    type: "chat",
+    authorId: "u-gus",
+    authorName: "Gus",
+    authorAvatar: "G",
+    content: "Failed unsent message text",
+    createdAt: "2026-12-02T10:02:00.000Z",
+    failed: true,
+    clientNonce: "nonce-failed",
+  },
+]
+
+function selectTextRange(
+  startNode: Node,
+  startOffset: number,
+  endNode: Node,
+  endOffset: number,
+  rect = { top: 220, left: 160, right: 320, bottom: 240, width: 160, height: 20 },
+) {
+  const range = document.createRange()
+  range.setStart(startNode, startOffset)
+  range.setEnd(endNode, endOffset)
+  range.getBoundingClientRect = () => ({
+    ...rect,
+    x: rect.left,
+    y: rect.top,
+    toJSON: () => rect,
+  })
+  const selection = window.getSelection()!
+  selection.removeAllRanges()
+  selection.addRange(range)
+  return range
+}
+
+function allTextNodes(root: Element): Text[] {
+  const nodes: Text[] = []
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  let current = walker.nextNode()
+  while (current) {
+    nodes.push(current as Text)
+    current = walker.nextNode()
+  }
+  return nodes
+}
+
+function firstTextNode(root: Element): Text {
+  const node = allTextNodes(root)[0]
+  if (!node) throw new Error("Expected a text node inside element")
+  return node
+}
+
+function QuoteConversationHarness({
+  hoverCapable,
+  messages = MESSAGES,
+  onSendCapture,
+}: {
+  hoverCapable: boolean
+  messages?: Msg[]
+  onSendCapture: (payload: {
+    markdown: string
+    replyToId: string | undefined
+    mentionType: MentionType | undefined
+    attachments: SendAttachment[] | undefined
+  }) => void
+}) {
+  const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null)
+
+  const handleQuote = (id: string, quotedText: string) => {
+    const message = messages.find((item) => item.id === id)
+    if (!message || message.failed) return
+    setReplyTo({
+      id: message.id,
+      ...(message.authorId ? { authorId: message.authorId } : {}),
+      authorName: message.authorName ?? "",
+      text: messagePreviewText(message),
+      quotedText,
+    })
+  }
+
+  return (
+    <div className="flex h-150 flex-col">
+      <ConversationFooterSlotProvider reserveAccessorySlot>
+        <div className="flex min-h-0 flex-1 flex-col">
+          <MessageList
+            channelId="ch-quote"
+            channel="general"
+            messages={messages}
+            hoverCapable={hoverCapable}
+            active
+            onOpenThread={() => {}}
+            onQuote={handleQuote}
+            onReply={(id) => {
+              const message = messages.find((item) => item.id === id)
+              if (!message) return
+              setReplyTo({
+                id: message.id,
+                authorName: message.authorName ?? "",
+                text: messagePreviewText(message),
+              })
+            }}
+          />
+        </div>
+        <ConversationFooterShell>
+          <Composer
+            channel="general"
+            context="channel"
+            members={[]}
+            sendContract="accepted"
+            replyingTo={replyTo ?? undefined}
+            onCancelReply={() => setReplyTo(null)}
+            onAcceptSend={(markdown, attachments, mentionType) => {
+              onSendCapture({
+                markdown,
+                replyToId: replyTo?.id,
+                mentionType,
+                attachments,
+              })
+              setReplyTo(null)
+              return true
+            }}
+          />
+        </ConversationFooterShell>
+      </ConversationFooterSlotProvider>
+    </div>
+  )
+}
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  })
+  const zeroRect = {
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    width: 0,
+    height: 0,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  } as DOMRect
+  if (typeof Range !== "undefined" && !Range.prototype.getClientRects) {
+    Range.prototype.getClientRects = () => ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} }) as DOMRectList
+  }
+  if (typeof Range !== "undefined" && !Range.prototype.getBoundingClientRect) {
+    Range.prototype.getBoundingClientRect = () => zeroRect
+  }
+  if (typeof Text !== "undefined" && !("getClientRects" in Text.prototype)) {
+    Object.defineProperty(Text.prototype, "getClientRects", {
+      configurable: true,
+      value: () => ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} }),
+    })
+  }
+  if (typeof Text !== "undefined" && !("getBoundingClientRect" in Text.prototype)) {
+    Object.defineProperty(Text.prototype, "getBoundingClientRect", {
+      configurable: true,
+      value: () => zeroRect,
+    })
+  }
+})
+
+afterEach(() => {
+  window.getSelection()?.removeAllRanges()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe("resolveMessageSelectionQuote DOM guards", () => {
+  it("skips cross-message, failed, read-only, and toolbar selections", () => {
+    const container = document.createElement("div")
+    container.innerHTML = `
+      <div data-msg-id="m1">
+        <div data-message-controls=""><button>Reply</button></div>
+        <div data-community-message-body="">Hello world from message one</div>
+      </div>
+      <div data-msg-id="m2">
+        <div data-community-message-body="">Second message content</div>
+      </div>
+      <div data-msg-id="m-ro" data-msg-read-only="true">
+        <div data-community-message-body="">Read only body</div>
+      </div>
+      <div data-msg-id="m-fail" data-msg-failed="true">
+        <div data-community-message-body="">Failed body</div>
+      </div>
+    `
+    document.body.appendChild(container)
+    const map: Record<string, QuotableMessageSnapshot> = {
+      m1: { id: "m1", authorName: "Alli", text: "Hello world from message one" },
+      m2: { id: "m2", authorName: "Gus", text: "Second message content" },
+      "m-ro": { id: "m-ro", authorName: "Alli", text: "Read only body" },
+      "m-fail": { id: "m-fail", authorName: "Gus", text: "Failed body", failed: true },
+    }
+    const resolveMessage = (id: string) => map[id] ?? null
+
+    try {
+      const m1Body = container.querySelector('[data-msg-id="m1"] [data-community-message-body]')!
+      const m2Body = container.querySelector('[data-msg-id="m2"] [data-community-message-body]')!
+      const roBody = container.querySelector('[data-msg-id="m-ro"] [data-community-message-body]')!
+      const failBody = container.querySelector('[data-msg-id="m-fail"] [data-community-message-body]')!
+      const toolbarBtn = container.querySelector('[data-message-controls] button')!
+
+      // Valid single-message selection
+      selectTextRange(firstTextNode(m1Body), 0, firstTextNode(m1Body), 11)
+      expect(resolveMessageSelectionQuote({ selection: window.getSelection(), container, resolveMessage })).toMatchObject({
+        messageId: "m1",
+        authorName: "Alli",
+        quotedText: "Hello world",
+      })
+
+      // Cross-message selection -> null
+      selectTextRange(firstTextNode(m1Body), 0, firstTextNode(m2Body), 6)
+      expect(resolveMessageSelectionQuote({ selection: window.getSelection(), container, resolveMessage })).toBeNull()
+
+      // Read-only message -> null
+      selectTextRange(firstTextNode(roBody), 0, firstTextNode(roBody), 9)
+      expect(resolveMessageSelectionQuote({ selection: window.getSelection(), container, resolveMessage })).toBeNull()
+
+      // Failed message -> null
+      selectTextRange(firstTextNode(failBody), 0, firstTextNode(failBody), 6)
+      expect(resolveMessageSelectionQuote({ selection: window.getSelection(), container, resolveMessage })).toBeNull()
+
+      // Toolbar selection -> null
+      selectTextRange(firstTextNode(toolbarBtn), 0, firstTextNode(toolbarBtn), 5)
+      expect(resolveMessageSelectionQuote({ selection: window.getSelection(), container, resolveMessage })).toBeNull()
+    } finally {
+      container.remove()
+    }
+  })
+})
+
+describe("Message selection quote — desktop floating pill and mobile bottom bar", () => {
+  it("desktop: shows floating Quote pill, dismisses on Escape/scroll/collapse, quotes into replyingTo, and sends blockquote with replyToId without broadcasting quoted @everyone", async () => {
+    const onSendCapture = vi.fn()
+    const view = render(<QuoteConversationHarness hoverCapable onSendCapture={onSendCapture} />)
+    const scroller = view.getByTestId(tid.messageScroller)
+    const m1Body = view.getByTestId(tid.message("m1")).querySelector("[data-community-message-body]")!
+    const m1Nodes = allTextNodes(m1Body)
+    const mentionNode = m1Nodes.find((node) => node.textContent?.includes("@everyone"))!
+    const tailNode = m1Nodes[m1Nodes.length - 1]!
+
+    // Select text containing "@everyone and a sharp detail"
+    const selectPhrase = () => {
+      selectTextRange(mentionNode, 0, tailNode, tailNode.length)
+      document.dispatchEvent(new Event("selectionchange"))
+    }
+    act(() => { selectPhrase() })
+
+    const pill = screen.getByTestId(tid.messageSelectionQuotePill)
+    expect(pill).toBeInTheDocument()
+    expect(screen.queryByTestId(tid.messageSelectionQuoteBar)).toBeNull()
+
+    // Escape dismisses pill
+    act(() => {
+      fireEvent.keyDown(document, { key: "Escape" })
+    })
+    expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
+
+    // Re-trigger and verify scroll dismisses pill
+    act(() => { selectPhrase() })
+    expect(screen.getByTestId(tid.messageSelectionQuotePill)).toBeInTheDocument()
+    act(() => {
+      fireEvent.scroll(scroller)
+    })
+    expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
+
+    // Re-trigger and click Quote
+    act(() => { selectPhrase() })
+    const quoteBtn = screen.getByRole("button", { name: "Quote" })
+    const mouseDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true })
+    quoteBtn.dispatchEvent(mouseDown)
+    expect(mouseDown.defaultPrevented).toBe(true)
+
+    act(() => {
+      fireEvent.click(quoteBtn)
+    })
+    expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
+    const preview = view.container.querySelector('[data-slot="composer-reply-preview"]')!
+    expect(preview).toHaveTextContent("Quoting Alli")
+    expect(preview).toHaveTextContent("@everyone and a sharp detail to quote.")
+
+    // Type reply in composer and send
+    const editable = view.container.querySelector<HTMLElement>('[contenteditable="true"]')!
+    await act(async () => {
+      editable.textContent = "Agreed on this point"
+      fireEvent.input(editable)
+    })
+    const sendButton = await waitFor(() => {
+      const btn = view.getByTestId(tid.composerSend)
+      expect(btn).not.toBeDisabled()
+      return btn
+    })
+    await act(async () => {
+      fireEvent.click(sendButton)
+    })
+
+    await waitFor(() => expect(onSendCapture).toHaveBeenCalledOnce())
+    expect(onSendCapture).toHaveBeenCalledWith({
+      markdown: "> @everyone and a sharp detail to quote.\n\nAgreed on this point",
+      replyToId: "m1",
+      mentionType: undefined,
+      attachments: undefined,
+    })
+  })
+
+  it("mobile: renders bottom-docked Quote bar in footer slot above Composer via selectionchange, supports dismiss and quote-send", async () => {
+    const onSendCapture = vi.fn()
+    const view = render(<QuoteConversationHarness hoverCapable={false} onSendCapture={onSendCapture} />)
+    const m2Body = view.getByTestId(tid.message("m2")).querySelector("[data-community-message-body]")!
+    const textNodes: Text[] = []
+    const walker = document.createTreeWalker(m2Body, NodeFilter.SHOW_TEXT)
+    let current = walker.nextNode()
+    while (current) {
+      textNodes.push(current as Text)
+      current = walker.nextNode()
+    }
+    expect(textNodes.length).toBeGreaterThanOrEqual(2)
+
+    // Select across both lines of message 2
+    act(() => {
+      selectTextRange(textNodes[0]!, 0, textNodes[textNodes.length - 1]!, textNodes[textNodes.length - 1]!.length)
+      document.dispatchEvent(new Event("selectionchange"))
+    })
+
+    const bar = view.getByTestId(tid.messageSelectionQuoteBar)
+    expect(bar).toBeInTheDocument()
+    expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
+    expect(bar.closest('[data-slot="community-selection-quote-slot"]')).not.toBeNull()
+
+    // Dismiss button hides bar
+    act(() => {
+      fireEvent.click(view.getByRole("button", { name: "Dismiss quote selection" }))
+    })
+    expect(view.queryByTestId(tid.messageSelectionQuoteBar)).toBeNull()
+
+    // Re-select and tap Quote
+    act(() => {
+      selectTextRange(textNodes[0]!, 0, textNodes[textNodes.length - 1]!, textNodes[textNodes.length - 1]!.length)
+      document.dispatchEvent(new Event("selectionchange"))
+    })
+    act(() => {
+      fireEvent.click(view.getByRole("button", { name: "Quote" }))
+    })
+    expect(view.queryByTestId(tid.messageSelectionQuoteBar)).toBeNull()
+    expect(view.container.querySelector('[data-slot="composer-reply-preview"]')).toHaveTextContent("Quoting Gus")
+
+    const editable = view.container.querySelector<HTMLElement>('[contenteditable="true"]')!
+    await act(async () => {
+      editable.textContent = "Noted on mobile"
+      fireEvent.input(editable)
+    })
+    const sendButton = await waitFor(() => {
+      const btn = view.getByTestId(tid.composerSend)
+      expect(btn).not.toBeDisabled()
+      return btn
+    })
+    await act(async () => {
+      fireEvent.click(sendButton)
+    })
+
+    await waitFor(() => expect(onSendCapture).toHaveBeenCalledOnce())
+    const sent = onSendCapture.mock.calls[0]![0]
+    expect(sent.replyToId).toBe("m2")
+    expect(sent.markdown).toContain("> ")
+    expect(sent.markdown).toContain("\n\nNoted on mobile")
+  })
+
+  it("suppresses selection quote UI when read-only (no onQuote) or while selectMode is active", () => {
+    const view = render(
+      <div className="flex h-150 flex-col">
+        <ConversationFooterSlotProvider reserveAccessorySlot>
+          <div className="flex min-h-0 flex-1 flex-col">
+            <MessageList
+              channelId="ch-readonly"
+              channel="general"
+              messages={MESSAGES}
+              hoverCapable
+              active
+              onOpenThread={() => {}}
+            />
+          </div>
+          <ConversationFooterShell>
+            <div />
+          </ConversationFooterShell>
+        </ConversationFooterSlotProvider>
+      </div>,
+    )
+    const m1Body = view.getByTestId(tid.message("m1")).querySelector("[data-community-message-body]")!
+    const nodes = allTextNodes(m1Body)
+    act(() => {
+      selectTextRange(nodes[0]!, 0, nodes[0]!, nodes[0]!.length)
+      document.dispatchEvent(new Event("selectionchange"))
+    })
+    expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
+    expect(screen.queryByTestId(tid.messageSelectionQuoteBar)).toBeNull()
+  })
+})

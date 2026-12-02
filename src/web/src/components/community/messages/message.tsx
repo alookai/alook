@@ -209,6 +209,8 @@ function useMessageRowView({
     <div
       data-base-ui-swipe-ignore={interactions.pageSwipe.page ? "y" : ""}
       data-page-swipe-reply-row=""
+      data-msg-read-only={readOnly ? "true" : undefined}
+      data-msg-failed={m.failed ? "true" : undefined}
       ref={contextRowRef}
       tabIndex={interactive && interactions.contextMenuEnabled ? -1 : undefined}
       data-message-context-menu={interactive && interactions.contextMenuEnabled ? "true" : undefined}
@@ -260,7 +262,7 @@ function useMessageRowView({
         slots={{
           actions: <>
             {interactions.toolbarMounted && (
-              <div className={`absolute right-2 z-20 flex items-center gap-1 rounded-lg border border-border/60 bg-card px-2 py-1 shadow-(--e1) transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none ${insetToolbar ? "top-1" : m.grouped ? "bottom-full" : m.replyTo ? "top-5" : "-top-2"} ${interactions.toolbarOpen ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-0.5 opacity-0 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100"}`}>
+              <div data-message-controls="" className={`absolute right-2 z-20 flex items-center gap-1 rounded-lg border border-border/60 bg-card px-2 py-1 shadow-(--e1) transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none ${insetToolbar ? "top-1" : m.grouped ? "bottom-full" : m.replyTo ? "top-5" : "-top-2"} ${interactions.toolbarOpen ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-0.5 opacity-0 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100"}`}>
                 {m.seq != null && m.seq > 0 && (
                   <span className="mr-0.5 select-none font-mono text-xs text-muted-foreground" aria-label={`Message ${m.seq}`}>
                     <span className="opacity-60">#</span>{m.seq}

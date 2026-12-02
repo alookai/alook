@@ -4,6 +4,7 @@ import { Lock } from "@/components/icons/lucide";
 import { EmptyState } from "../empty-state"
 import { useCanonicalMessagesById } from "@/lib/community-db/projections"
 import { messagePreviewText } from "@alook/shared"
+import { normalizeQuotedSelectionText } from "@/lib/community/message-selection-quote"
 
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCallback, useEffect, useMemo, useState } from "react"
@@ -314,6 +315,19 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
         })
       }
     },
+    onQuote: (id: string, quotedText: string) => {
+      const m = messagesRef.current.find((x) => x.id === id)
+      const normalized = normalizeQuotedSelectionText(quotedText)
+      if (m && !m.failed && normalized) {
+        setReplyTo({
+          id: m.id,
+          ...(m.authorId ? { authorId: m.authorId } : {}),
+          authorName: m.authorName ?? "",
+          text: messagePreviewText(m),
+          quotedText: normalized,
+        })
+      }
+    },
     onCopy: (id: string, selectedText?: string) => {
       const m = messagesRef.current.find((x) => x.id === id)
       const content = m ? (selectedText ?? m.content ?? "") : ""
@@ -479,6 +493,7 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
         onToggleReaction: dmBlocked ? undefined : messageActions.onToggleReaction,
         onReact: dmBlocked ? undefined : messageActions.onReact,
         onReply: dmBlocked ? undefined : messageActions.onReply,
+        onQuote: dmBlocked || !sendAllowed ? undefined : messageActions.onQuote,
         onSubmitDecisionCard: sendAllowed ? sendDmDecisionReply : undefined,
         onCopy: messageActions.onCopy,
         onMark: dmBlocked ? undefined : messageActions.onMark,
