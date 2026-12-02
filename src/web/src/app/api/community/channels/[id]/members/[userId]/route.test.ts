@@ -12,7 +12,7 @@ const mockDeleteChannelMemberAndChildParticipants = vi.fn()
 const mockGetPrivateChannelAudienceUserIds = vi.fn()
 const mockBroadcastToUserSafe = vi.fn()
 
-vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
+vi.mock("@/lib/db", () => ({ getPrimaryDb: vi.fn(() => ({})) }))
 
 vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
@@ -85,7 +85,7 @@ describe("DELETE /channels/[id]/members/[userId]", () => {
     vi.clearAllMocks()
     mockResolveChannelAccessContext.mockResolvedValue(managerCtx())
     mockResolveTargetForMember.mockResolvedValue({ kind: "channel", channelId: "c1" })
-    mockDeleteChannelMemberAndChildParticipants.mockResolvedValue({ id: "cm1" })
+    mockDeleteChannelMemberAndChildParticipants.mockResolvedValue({ status: "removed", removed: { id: "cm1" } })
     mockGetPrivateChannelAudienceUserIds.mockResolvedValue(["u1"])
   })
 
@@ -96,6 +96,7 @@ describe("DELETE /channels/[id]/members/[userId]", () => {
       expect.anything(),
       "c1",
       "u2",
+      { requireSurvivingHuman: false },
     )
     expect(mockBroadcastToUserSafe).toHaveBeenCalled()
   })
@@ -115,6 +116,7 @@ describe("DELETE /channels/[id]/members/[userId]", () => {
       expect.anything(),
       "f1",
       "u2",
+      { requireSurvivingHuman: false },
     )
   })
 
@@ -154,6 +156,7 @@ describe("DELETE /channels/[id]/members/[userId]", () => {
       expect.anything(),
       "c1",
       "u1",
+      { requireSurvivingHuman: true },
     )
   })
 
@@ -168,7 +171,33 @@ describe("DELETE /channels/[id]/members/[userId]", () => {
       expect.anything(),
       "c1",
       "u1",
+      { requireSurvivingHuman: true },
     )
+  })
+
+  it("blocks the last remaining human from leaving a private channel (409) without broadcasting", async () => {
+    mockResolveChannelAccessContext.mockResolvedValue(managerCtx("u1"))
+    mockDeleteChannelMemberAndChildParticipants.mockResolvedValue({ status: "last-human" })
+    const res = await DELETE(
+      new NextRequest("http://localhost/api/community/channels/c1/members/u1", { method: "DELETE" }),
+      { params: { id: "c1", userId: "u1" } } as any,
+    )
+    expect(res.status).toBe(409)
+    await expect(res.json()).resolves.toEqual({
+      error: "You are the last human member of this private channel — delete the channel instead",
+    })
+    expect(mockBroadcastToUserSafe).not.toHaveBeenCalled()
+  })
+
+  it("returns 404 when the member row is already absent", async () => {
+    mockResolveChannelAccessContext.mockResolvedValue(managerCtx("u1"))
+    mockDeleteChannelMemberAndChildParticipants.mockResolvedValue({ status: "not-found" })
+    const res = await DELETE(
+      new NextRequest("http://localhost/api/community/channels/c1/members/u1", { method: "DELETE" }),
+      { params: { id: "c1", userId: "u1" } } as any,
+    )
+    expect(res.status).toBe(404)
+    expect(mockBroadcastToUserSafe).not.toHaveBeenCalled()
   })
 
   it("bot creator can self-leave its private channel", async () => {
@@ -189,6 +218,7 @@ describe("DELETE /channels/[id]/members/[userId]", () => {
       expect.anything(),
       "c1",
       "bot1",
+      { requireSurvivingHuman: false },
     )
   })
 
@@ -216,6 +246,7 @@ describe("DELETE /channels/[id]/members/[userId]", () => {
       expect.anything(),
       "c1",
       "bot1",
+      { requireSurvivingHuman: false },
     )
   })
 

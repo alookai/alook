@@ -102,7 +102,7 @@ describe("deleteChannelMemberAndChildParticipants", () => {
       db,
       "c1",
       "u2",
-    )).resolves.toEqual({ id: "cm1" });
+    )).resolves.toEqual({ status: "removed", removed: { id: "cm1" } });
 
     expect(db.batch).toHaveBeenCalledWith([
       handoffStatement,
