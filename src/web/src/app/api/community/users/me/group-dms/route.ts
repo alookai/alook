@@ -4,7 +4,7 @@ import { communityActorPolicy, rejectBot } from "@/lib/middleware/community-acto
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { getPrimaryDb } from "@/lib/db"
 import { MAX_GROUP_DM_MEMBERS, WS_EVENTS, queries } from "@alook/shared"
-import { fanOutToUsers } from "@/lib/community/fanout"
+import { broadcastToUserSafe } from "@/lib/community/fanout"
 import {
   parseGroupDmName,
   postGroupDmSystemMessage,
@@ -51,16 +51,17 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
 
   const addedNames = validation.users.map((u) => u.name).filter(Boolean).join(", ")
   const sysContent = addedNames ? `Created the group and added ${addedNames}` : "Created the group"
-  await postGroupDmSystemMessage(db, {
+  const sysMsg = await postGroupDmSystemMessage(db, {
     channelId: created.id,
     authorId: creatorId,
+    authorKind: ctx.actor.kind,
     content: sysContent,
   })
 
   const allMemberIds = [creatorId, ...uniqueInvitees]
   await Promise.all(
     allMemberIds.map((memberId) =>
-      fanOutToUsers(allMemberIds, {
+      broadcastToUserSafe(memberId, {
         type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
         relation: "access",
         present: true,
@@ -72,14 +73,20 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
   )
 
   const membersWithMeta = await queries.communityGroupDm.listGroupDmMembersWithMeta(db, created.id)
+  const lastMessageAt = sysMsg?.createdAt ?? created.lastMessageAt
   const conversation = serializeGroupDmConversation(
     {
       id: created.id,
-      channel: created,
+      channel: {
+        ...created,
+        lastMessageAt,
+        messageCount: sysMsg ? (created.messageCount ?? 0) + 1 : created.messageCount,
+      },
       memberCount: membersWithMeta.length,
       memberPreviews: membersWithMeta.slice(0, 4),
-      lastMessageAt: created.lastMessageAt,
+      lastMessageAt,
       createdAt: created.createdAt,
+      preview: sysMsg?.content ?? "",
     },
     creatorId,
   )

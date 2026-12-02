@@ -2,7 +2,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest, NextResponse } from "next/server"
 import { communityActorPolicy, rejectBot } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
-import { getDb } from "@/lib/db"
+import { getDb, getPrimaryDb } from "@/lib/db"
 import { queries, WS_EVENTS, isGroupDm, isThread, DM_SERVER, MAX_GROUP_DM_MEMBERS, formatHandle, parseRef, withD1Retry } from "@alook/shared"
 import type { CommunityCliServerMember as ServerMember } from "@alook/shared"
 import { fanOutToUsers } from "@/lib/community/fanout"
@@ -76,7 +76,7 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
   if (!channelId) return writeError("missing channel id", 400)
   const userId = ctx.actor.userId
 
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const access = await requireChannelAccess(db, channelId, userId)
   if (!access.ok) return writeError(access.error, access.status)
 

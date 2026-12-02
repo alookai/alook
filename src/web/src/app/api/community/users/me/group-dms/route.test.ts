@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 import { createMigratedDb } from "../../../../../../../../shared/test/helpers/migrated-db"
-import type { Database } from "@alook/shared"
+import { WS_EVENTS, type Database } from "@alook/shared"
 
 const state = vi.hoisted(() => ({
   db: null as unknown as Database,
@@ -157,14 +157,33 @@ describe("Home temporary group chat (group_dm) full backend lifecycle", () => {
     )
     expect(createdRes.status).toBe(201)
     const { conversation } = (await createdRes.json()) as {
-      conversation: { kind: string; id: string; name: string; creatorId: string; memberCount: number }
+      conversation: {
+        kind: string
+        id: string
+        name: string
+        creatorId: string
+        memberCount: number
+        preview: string
+        activityAt: string
+        channel: { lastMessageAt: string | null; messageCount: number | null }
+      }
     }
     expect(conversation).toMatchObject({
       kind: "group_dm",
       name: "周末 聚餐 🎉",
       creatorId: "u_owner",
       memberCount: 3,
+      preview: "Created the group and added Bob, HelperBot",
     })
+    expect(conversation.channel.lastMessageAt).toBeTruthy()
+    expect(conversation.activityAt).toBe(conversation.channel.lastMessageAt)
+    expect(conversation.channel.messageCount).toBe(1)
+    expect(state.fanOutEvents).toHaveLength(0)
+    const membershipEvents = state.userEvents.filter(
+      (e) => (e.event as { type?: string }).type === WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
+    )
+    expect(membershipEvents).toHaveLength(3)
+    expect(membershipEvents.map((e) => e.userId).sort()).toEqual(["u_bob", "u_bot", "u_owner"])
     expect(conversation.id).toMatch(/^[0-9a-z]{8}$/)
     const groupId = conversation.id
 

@@ -71,7 +71,7 @@ export async function validateGroupDmInvitees(
 }
 
 export function serializeGroupDmConversation(
-  row: Awaited<ReturnType<typeof queries.communityGroupDm.listGroupDMs>>[number],
+  row: Awaited<ReturnType<typeof queries.communityGroupDm.listGroupDMs>>[number] & { preview?: string },
   viewerId: string,
   lastUnreadSeq?: number,
 ): CommunityGroupDmReadItem {
@@ -101,7 +101,7 @@ export function serializeGroupDmConversation(
             : {}),
       }),
     ),
-    preview: "",
+    preview: row.preview ?? "",
     activityAt: row.lastMessageAt ?? row.createdAt,
     unread: lastUnreadSeq !== undefined,
     ...(lastUnreadSeq !== undefined ? { lastUnreadSeq } : {}),
@@ -113,16 +113,19 @@ export async function postGroupDmSystemMessage(
   params: {
     channelId: string
     authorId: string
+    authorKind?: "human" | "bot"
     content: string
   },
-): Promise<void> {
-  await createCommunityMessage({
+): Promise<{ createdAt: string; content: string } | null> {
+  const res = await createCommunityMessage({
     db,
     authorId: params.authorId,
-    authorKind: "human",
+    authorKind: params.authorKind ?? "human",
     target: { kind: "group_dm", channelId: params.channelId },
     type: "system",
     body: { content: params.content },
     source: "web",
   })
+  if (!res.ok) return null
+  return { createdAt: res.row.createdAt, content: params.content }
 }

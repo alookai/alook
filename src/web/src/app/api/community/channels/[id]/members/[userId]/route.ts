@@ -88,6 +88,7 @@ export const DELETE = withAuth(communityActorPolicy({ allowInactiveBot: true }),
       await postGroupDmSystemMessage(db, {
         channelId,
         authorId: ctx.actor.userId,
+        authorKind: ctx.actor.kind,
         content: sysText,
       })
     }
