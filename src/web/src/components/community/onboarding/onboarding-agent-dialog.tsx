@@ -259,7 +259,7 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
               </Popover>
             </div>
           </> : failed || isError || codeExpired || pairExpired || needsConnection ? <div className="space-y-3">
-            <p role="alert" className="text-sm text-destructive">{codeExpired || pairExpired ? "This setup code expired. Refresh to get a new one." : needsConnection ? "Your computer went offline. Refresh to reconnect it." : "Couldn’t prepare the prompt. Try again, or switch to Terminal."}</p>
+            <p role="alert" className="text-sm text-destructive">{codeExpired || pairExpired ? "This setup code expired. Refresh to get a new one." : needsConnection ? "Your computer went offline. Refresh to reconnect it." : "Couldn’t prepare the prompt. Try again, or switch to Manual."}</p>
             <Button type="button" variant="outline" className="h-11" disabled={pending} onClick={() => { if (isError) void refetch(); else void generate() }}><RefreshCw aria-hidden className="size-4" />Try again</Button>
           </div> : <div role="status" aria-label="Preparing setup prompt"><Skeleton className="h-11 w-full" /></div>}
           {copied === "error" ? <p role="alert" className="text-sm text-destructive">Copy failed. Try again, or select the prompt and copy it.</p> : null}

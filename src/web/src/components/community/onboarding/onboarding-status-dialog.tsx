@@ -1,10 +1,9 @@
 "use client"
 
 import Image from "next/image"
-import { CheckCircle2Icon, LoaderCircleIcon, RefreshCwIcon } from "@/components/icons/lucide";
+import { CheckCircle2Icon, LoaderCircleIcon, RefreshCwIcon } from "@/components/icons/lucide"
 
 import { ProfileAvatar } from "@/components/avatar"
-import { ServerIcon } from "@/components/community/server-icon"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -16,8 +15,7 @@ import {
   OnboardingProgress,
 } from "./onboarding-surface"
 import { tid } from "@/lib/community/testids"
-import { avatarInitial } from "@/lib/community/avatar"
-import { useCanonicalCommunityProfile, useCanonicalCommunityServer } from "@/lib/community-db/projections"
+import { useCanonicalCommunityProfile } from "@/lib/community-db/projections"
 import { readCommunityProfile } from "@/lib/community/profile-read"
 import {
   ONBOARDING_INITIALIZATION_LABEL,
@@ -46,8 +44,6 @@ export function OnboardingStatusDialog({
   onExit?: () => void
 }) {
   const currentStepIndex = ONBOARDING_INITIALIZATION_STEPS.indexOf(currentStep)
-  const server = useCanonicalCommunityServer(checkpoint.serverId)
-  const serverName = server?.name ?? checkpoint.requestedServerName ?? "Your server"
   const visibleSteps = ONBOARDING_INITIALIZATION_STEPS.slice(
     0,
     status === "success" ? ONBOARDING_INITIALIZATION_STEPS.length : currentStepIndex + 1,
@@ -65,7 +61,7 @@ export function OnboardingStatusDialog({
           <OnboardingProgress current={totalSteps} total={totalSteps} done={status === "success"} />
           <div className="flex flex-col gap-2">
             <DialogTitle className="flex flex-wrap items-center gap-x-2 text-2xl leading-tight font-semibold tracking-tight">
-              {status === "success" ? <span>Your</span> : <span>Building your</span>}
+              {status === "success" ? <span>Your</span> : <span>Setting up your</span>}
               <span className="inline-flex items-center gap-2 whitespace-nowrap">
                 <Image
                   src="/icon-192.png"
@@ -75,12 +71,12 @@ export function OnboardingStatusDialog({
                   height={20}
                   className="size-5 object-contain"
                 />
-                {status === "success" ? "room" : "bot room"}
+                butler
               </span>
               {status === "success" ? <span>is ready</span> : null}
             </DialogTitle>
             <DialogDescription className="leading-relaxed">
-              {status === "loading" ? "Follow along as your room comes together." : detail}
+              {status === "loading" ? "Follow along as your butler comes online." : detail}
             </DialogDescription>
           </div>
         </DialogHeader>
@@ -126,25 +122,9 @@ export function OnboardingStatusDialog({
                     >
                       {ONBOARDING_INITIALIZATION_LABEL[step]}
                     </p>
-                    {isComplete && step === "creating-bots" && checkpoint.bots?.length ? (
-                      <span className="flex shrink-0 -space-x-1" aria-label="Bots created">
-                        {checkpoint.bots.map((bot) => (
-                          <OnboardingBotAvatar
-                            key={bot.id}
-                            id={bot.id}
-                          />
-                        ))}
-                      </span>
-                    ) : null}
-                    {isComplete && step === "creating-room" && checkpoint.serverId ? (
-                      <span className="shrink-0" aria-label="Server created">
-                        <ServerIcon
-                          id={checkpoint.serverId}
-                          name={serverName}
-                          initial={avatarInitial(serverName)}
-                          size={20}
-                          className="rounded-md"
-                        />
+                    {isComplete && step === "creating-butler" && checkpoint.bot?.id ? (
+                      <span className="flex shrink-0" aria-label="Butler created">
+                        <OnboardingBotAvatar id={checkpoint.bot.id} />
                       </span>
                     ) : null}
                   </div>
@@ -168,7 +148,7 @@ export function OnboardingStatusDialog({
               </Button>
             ) : (
               <Button type="button" className="h-11 sm:h-9" onClick={onContinue}>
-                Enter my room
+                Open chat
               </Button>
             )}
           </DialogFooter>

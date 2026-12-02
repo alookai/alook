@@ -18,28 +18,16 @@ import {
 } from "./initialize-community-onboarding"
 
 const PREVIEW_CHECKPOINT: OnboardingInitializationCheckpoint = {
-  bots: [
-    {
-      key: "lead",
-      id: "preview-bot-a",
-    },
-    {
-      key: "doer",
-      id: "preview-bot-b",
-    },
-    {
-      key: "reviewer",
-      id: "preview-bot-c",
-    },
-  ],
-  serverId: "preview-server",
-  requestedServerName: "Gustavo-work-room",
+  bot: {
+    id: "preview-bot-a",
+    name: "Lin",
+  },
+  dmChannelId: "preview-dm",
+  wakeSent: true,
 }
 
 const PREVIEW_PROFILES = new Map([
   ["preview-bot-a", { id: "preview-bot-a", name: "Lin", avatar: "avatar:beam:preview-bot-a", avatarVersion: 0 }],
-  ["preview-bot-b", { id: "preview-bot-b", name: "Kit", avatar: "avatar:beam:preview-bot-b", avatarVersion: 0 }],
-  ["preview-bot-c", { id: "preview-bot-c", name: "Moss", avatar: "avatar:beam:preview-bot-c", avatarVersion: 0 }],
 ])
 
 export function OnboardingSelectDialogPreview({
@@ -55,7 +43,7 @@ export function OnboardingSelectDialogPreview({
   const [harness, setHarness] = useAtom(useCreateAtom(""))
   const [mode, setMode] = useAtom(useCreateAtom<"harness" | "machine" | "identity" | "status">("harness"))
   const [initializationStep, setInitializationStep] = useAtom(useCreateAtom<OnboardingInitializationStep>(
-    "creating-bots",
+    "creating-butler",
   ))
   const isIdentity = mode === "identity"
 
@@ -84,7 +72,7 @@ export function OnboardingSelectDialogPreview({
         status="loading"
         currentStep={initializationStep}
         checkpoint={PREVIEW_CHECKPOINT}
-        detail="Follow along as your room comes together."
+        detail="Follow along as your butler comes online."
         onRetry={() => undefined}
         onContinue={() => undefined}
       /></CommunityPreviewProfileOwner>

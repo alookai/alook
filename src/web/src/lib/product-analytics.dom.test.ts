@@ -300,7 +300,7 @@ describe.each(["agent", "manual"] as const)("%s onboarding completion", mode => 
     const client = new QueryClient()
     const registry = createCommunityDbRegistry(client, "onboarding-owner")
     const retire = registerCommunityDbRegistry(registry)
-    const pathname = "/c/channels/server/channel"
+    const pathname = "/c/me/dm-butler"
     window.history.replaceState(null, "", pathname)
     try {
       startCommunityOnboarding(registry.runtime)
@@ -309,7 +309,7 @@ describe.each(["agent", "manual"] as const)("%s onboarding completion", mode => 
         advanceCommunityOnboarding(registry.runtime, "harness", "machine", { harness: "codex", setupMode: "agent" })
       } else {
         advanceCommunityOnboarding(registry.runtime, "harness", "initializing")
-        const result = { serverId: "server", publicChannelId: "channel", privateChannelId: "private", leadBotId: "lead", bots: [] }
+        const result = { dmChannelId: "dm-butler", botId: "bot-1", botName: "Mireille" }
         updateCommunityOnboardingInitialization(registry.runtime, current => ({ ...current, result, pendingDestination: pathname }))
       }
 
