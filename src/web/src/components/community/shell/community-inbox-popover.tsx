@@ -1,5 +1,7 @@
 
 import { AlertCircle, ArrowUpRight, Bookmark, Check, Inbox, LoaderCircle, X } from "@/components/icons/lucide";
+import { messagePreviewText, type CommunityChannelResource } from "@alook/shared"
+import { toast } from "sonner"
 import { EntityIcon } from "../entity-icon"
 import { ServerIcon } from "../server-icon"
 import { Tabs, TabsList, TabsTrigger, TabsCount, TabsContent } from "@/components/ui/tabs"
@@ -9,14 +11,28 @@ import { Button } from "@/components/ui/button"
 import { CommunityNavigationLink } from "./community-navigation-link"
 import { InboxInlineReply } from "./inbox-inline-reply"
 import { InboxMessagePreview } from "./inbox-message-preview"
+import { InboxReplyComposer } from "./inbox-reply-composer"
 import { InboxUnreadCardDeck } from "./inbox-unread-card-deck"
 import { InboxUnreadOverflowIcon, useRetainedInboxCount } from "./inbox-unread-indicator"
 import { DecisionCard } from "../messages/decision-card"
+import { MessageOverlayHostProvider } from "../messages/message-overlay-host"
 import type { OpenProfile } from "../social/profile-types"
 import { Avatar } from "../avatar"
 import { EmptyState } from "../empty-state"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
-import type { InboxFriendRequest, InboxTodo, InboxUnreadMessagesInput, Marked, Mention, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
+import type {
+  InboxChannelReplyOptions,
+  InboxFriendRequest,
+  InboxMessageReplyTarget,
+  InboxTodo,
+  InboxUnreadMessagesInput,
+  Marked,
+  Mention,
+  UnreadDm,
+  UnreadServer,
+} from "@/lib/community/models/inbox"
+import type { RenderMsg } from "@/lib/community/models/message"
+import type { MentionContext } from "@/lib/community/mention-extension"
 import { formatMessageTime } from "@/lib/community/format-time"
 import type { ActionableFriendRequest } from "@/hooks/community/use-friend-request-action-state"
 import type { InboxChannelReadAction } from "@/hooks/community/use-inbox-channel-messages"
@@ -376,9 +392,18 @@ function InboxCard({ testId, identity, actions, feedback, footer, animatePreview
   )
 }
 
+function copyInboxMessageText(message: RenderMsg, selectedText?: string) {
+  const content = selectedText ?? message.content ?? ""
+  if (!content) return
+  void navigator.clipboard?.writeText(content)
+  toast("Copied to clipboard")
+}
+
 function UnreadDeckCard({
   channelId,
   name,
+  channelType,
+  mentionContext,
   identityTestId,
   identityHref,
   onOpen,
@@ -389,14 +414,18 @@ function UnreadDeckCard({
   isPreviewOnly,
   renderUnreadMessages,
   onMarkChannelRead,
+  onToggleReaction,
+  onReact,
+  onCopyMessage,
   read,
   replyPlaceholder,
-  replyLabel,
   onReply,
   children,
 }: {
   channelId: string
   name: string
+  channelType?: CommunityChannelResource["type"]
+  mentionContext: MentionContext
   identityTestId: string
   identityHref?: string
   onOpen: () => void
@@ -407,12 +436,21 @@ function UnreadDeckCard({
   isPreviewOnly: boolean
   renderUnreadMessages: (input: InboxUnreadMessagesInput) => ReactNode
   onMarkChannelRead?: (channelId: string, throughSeq: number) => Promise<unknown>
+  onToggleReaction?: (messageId: string, emoji: string) => void
+  onReact?: (messageId: string, emoji: string) => void
+  onCopyMessage?: (message: RenderMsg, selectedText?: string) => void
   read?: InboxChannelReadAction
   replyPlaceholder?: string
-  replyLabel?: string
-  onReply?: (content: string, nonce: string) => Promise<unknown>
+  onReply?: (content: string, nonce: string, options?: InboxChannelReplyOptions) => Promise<unknown>
   children: ReactNode
 }) {
+  const [replyingTo, setReplyingTo] = useState<InboxMessageReplyTarget | null>(null)
+  const handleReplyMessage = useCallback((target: InboxMessageReplyTarget) => {
+    setReplyingTo({ ...target })
+  }, [])
+  const handleCancelReply = useCallback(() => {
+    setReplyingTo(null)
+  }, [])
   const identityProps = {
     "data-testid": identityTestId,
     tabIndex: isActive ? undefined : -1,
@@ -485,7 +523,15 @@ function UnreadDeckCard({
       >
         {!isPreviewOnly && (
           <section aria-label={`Unread messages in ${name}`} className="min-w-0">
-            {renderUnreadMessages({ channelId, throughSeq, mentions })}
+            {renderUnreadMessages({
+              channelId,
+              throughSeq,
+              mentions,
+              onToggleReaction,
+              onReact,
+              onCopyMessage,
+              onReplyMessage: onReply ? handleReplyMessage : undefined,
+            })}
           </section>
         )}
       </div>
@@ -494,13 +540,19 @@ function UnreadDeckCard({
           data-slot="inbox-card-footer"
           className="min-w-0 shrink-0 px-3 pt-1 pb-3"
         >
-          <InboxInlineReply
+          <InboxReplyComposer
+            channel={name}
+            channelType={channelType}
+            context={mentionContext}
             placeholder={replyPlaceholder ?? `Reply in /${name}…`}
-            inputLabel={replyLabel ?? `Reply in /${name}`}
             inputTestId={tid.inboxReplyInput(channelId)}
             sendTestId={tid.inboxReplySend(channelId)}
+            attachTestId={tid.inboxReplyAttach(channelId)}
+            fileInputTestId={tid.inboxReplyFileInput(channelId)}
+            replyingTo={replyingTo}
+            onCancelReply={handleCancelReply}
             disabled={!isActive}
-            onSend={async (content, nonce) => { await onReply(content, nonce) }}
+            onSend={(content, nonce, options) => onReply(content, nonce, options)}
           />
         </div>
       )}
@@ -539,6 +591,9 @@ function UnreadsTab({
   onMarkAllRead,
   hasMessageUnread,
   onReplyChannel,
+  onToggleReactionMessage,
+  onReactMessage,
+  onCopyMessage,
   onSubmitDecisionCard,
   viewerUserId,
   channelReadActions,
@@ -574,7 +629,15 @@ function UnreadsTab({
   onMarkChannelRead?: (channelId: string, throughSeq: number) => Promise<unknown>
   onMarkAllRead?: () => void
   hasMessageUnread?: boolean
-  onReplyChannel?: (channelId: string, content: string, nonce: string) => Promise<unknown>
+  onReplyChannel?: (
+    channelId: string,
+    content: string,
+    nonce: string,
+    options?: InboxChannelReplyOptions,
+  ) => Promise<unknown>
+  onToggleReactionMessage?: (channelId: string, isDm: boolean, messageId: string, emoji: string) => void
+  onReactMessage?: (channelId: string, isDm: boolean, messageId: string, emoji: string) => void
+  onCopyMessage?: (message: RenderMsg, selectedText?: string) => void
   onSubmitDecisionCard?: (channelId: string, messageId: string, content: string, nonce: string) => Promise<{ replyToId: string | null }>
   viewerUserId?: string | null
   channelReadActions?: ReadonlyMap<string, InboxChannelReadAction>
@@ -588,6 +651,7 @@ function UnreadsTab({
   })
   const peersByChannel = useMemo(() => new Map(directory.dms?.map(dm => [dm.id, dm])), [directory.dms])
   const replyTodoHandler = onReplyTodo ?? onSubmitTodo
+  const copyMessageHandler = onCopyMessage ?? copyInboxMessageText
   const mentionsByChannel = useMemo(() => {
     const map = new Map<string, Mention[]>()
     for (const mention of mentions) {
@@ -605,17 +669,33 @@ function UnreadsTab({
     <div data-testid={tid.inboxUnreadMessages(input.channelId)}>
       {input.mentions.length === 0
         ? <p className="py-1.5 text-sm text-muted-foreground">No unread messages</p>
-        : <div data-slot="inbox-card-messages" className={cn("flex min-w-0 flex-col", styles.messagesReveal, !input.continuation && "gap-1")}>
-            {input.mentions.map((mention, index) => <InboxMessagePreview key={mention.id} message={{ ...mention.m, grouped: false }}
-              continuation={input.continuation}
-              first={index === 0}
-              viewerUserId={input.viewerUserId}
-              onSubmitDecisionCard={input.onSubmitDecisionCard
-                ? (messageId, content, nonce) => input.onSubmitDecisionCard!(input.channelId, messageId, content, nonce)
-                : undefined}
-              paddingBottom={input.continuation && index < input.mentions.length - 1 ? MESSAGE_GROUPED_ROW_PADDING_PX : undefined}
-              testId={tid.inboxMention(mention.id)} />)}
-          </div>}
+        : <MessageOverlayHostProvider>
+            <div data-slot="inbox-card-messages" className={cn("flex min-w-0 flex-col", styles.messagesReveal, !input.continuation && "gap-1")}>
+              {input.mentions.map((mention, index) => {
+                const resolvedAuthorName = (mention.m.authorId ? profilesByUserId.get(mention.m.authorId)?.name : undefined)
+                  ?? mention.m.authorName
+                  ?? "Unknown user"
+                return <InboxMessagePreview key={mention.id} message={{ ...mention.m, grouped: false }}
+                  continuation={input.continuation}
+                  first={index === 0}
+                  viewerUserId={input.viewerUserId}
+                  onSubmitDecisionCard={input.onSubmitDecisionCard
+                    ? (messageId, content, nonce) => input.onSubmitDecisionCard!(input.channelId, messageId, content, nonce)
+                    : undefined}
+                  onToggleReaction={input.onToggleReaction ? (emoji) => input.onToggleReaction!(mention.m.id, emoji) : undefined}
+                  onReact={input.onReact ? (emoji) => input.onReact!(mention.m.id, emoji) : undefined}
+                  onCopy={input.onCopyMessage ? (selectedText) => input.onCopyMessage!({ ...mention.m, grouped: false }, selectedText) : undefined}
+                  onReply={input.onReplyMessage ? () => input.onReplyMessage!({
+                    id: mention.m.id,
+                    ...(mention.m.authorId ? { authorId: mention.m.authorId } : {}),
+                    authorName: resolvedAuthorName,
+                    text: messagePreviewText(mention.m),
+                  }) : undefined}
+                  paddingBottom={input.continuation && index < input.mentions.length - 1 ? MESSAGE_GROUPED_ROW_PADDING_PX : undefined}
+                  testId={tid.inboxMention(mention.id)} />
+              })}
+            </div>
+          </MessageOverlayHostProvider>}
     </div>
   ))
   type UnreadRowEntry =
@@ -679,11 +759,17 @@ function UnreadsTab({
       : Promise.resolve(undefined)
   }, [latchActiveSelection, onMarkChannelRead])
 
-  const handleReplyChannel = useCallback((channelId: string, content: string, nonce: string) => {
+  const handleReplyChannel = useCallback((
+    channelId: string,
+    content: string,
+    nonce: string,
+    options?: InboxChannelReplyOptions,
+  ) => {
     latchActiveSelection()
-    return onReplyChannel
-      ? onReplyChannel(channelId, content, nonce)
-      : Promise.resolve(undefined)
+    if (!onReplyChannel) return Promise.resolve(undefined)
+    return options
+      ? onReplyChannel(channelId, content, nonce, options)
+      : onReplyChannel(channelId, content, nonce)
   }, [latchActiveSelection, onReplyChannel])
 
   const nothingUnread = friendRequests.length === 0 && unreadEntries.length === 0
@@ -858,6 +944,8 @@ function UnreadsTab({
         <UnreadDeckCard
           channelId={dm.channelId}
           name={profile.name}
+          channelType="dm"
+          mentionContext="dm"
           throughSeq={dm.lastUnreadSeq}
           unreadCount={dm.unreadCount}
           identityTestId={tid.inboxUnreadDm(dm.channelId)}
@@ -868,10 +956,12 @@ function UnreadsTab({
           isPreviewOnly={meta.isPreviewOnly}
           renderUnreadMessages={input => renderMessages({ ...input, continuation: true, viewerUserId, onSubmitDecisionCard })}
           onMarkChannelRead={onMarkChannelRead ? handleMarkChannelRead : undefined}
+          onToggleReaction={onToggleReactionMessage ? (messageId, emoji) => onToggleReactionMessage(dm.channelId, true, messageId, emoji) : undefined}
+          onReact={onReactMessage ? (messageId, emoji) => onReactMessage(dm.channelId, true, messageId, emoji) : undefined}
+          onCopyMessage={copyMessageHandler}
           read={channelReadActions?.get(dm.channelId)}
           replyPlaceholder={`Reply to ${profile.name}…`}
-          replyLabel={`Reply to ${profile.name}`}
-          onReply={onReplyChannel ? (content, nonce) => handleReplyChannel(dm.channelId, content, nonce) : undefined}
+          onReply={onReplyChannel ? (content, nonce, options) => handleReplyChannel(dm.channelId, content, nonce, options) : undefined}
         >
           <InboxDmCardIdentity name={profile.name} avatar={profile.avatar} userId={dm.otherUserId} discriminator={profile.discriminator} showJumpCue />
         </UnreadDeckCard>
@@ -882,6 +972,8 @@ function UnreadsTab({
         <UnreadDeckCard
           channelId={channel.channelId}
           name={channel.channelName}
+          channelType={channel.type === "forum" ? "forum" : channel.type === "thread" ? "thread" : "text"}
+          mentionContext="channel"
           throughSeq={channel.lastUnreadSeq}
           unreadCount={channel.unreadCount}
           identityTestId={tid.inboxUnreadChannel(channel.channelId)}
@@ -898,10 +990,12 @@ function UnreadsTab({
             ])) : undefined,
           })}
           onMarkChannelRead={onMarkChannelRead ? handleMarkChannelRead : undefined}
+          onToggleReaction={onToggleReactionMessage ? (messageId, emoji) => onToggleReactionMessage(channel.channelId, false, messageId, emoji) : undefined}
+          onReact={onReactMessage ? (messageId, emoji) => onReactMessage(channel.channelId, false, messageId, emoji) : undefined}
+          onCopyMessage={copyMessageHandler}
           read={channelReadActions?.get(channel.channelId)}
           replyPlaceholder={`Reply in /${channel.channelName}…`}
-          replyLabel={`Reply in /${channel.channelName}`}
-          onReply={onReplyChannel && channel.type !== "forum" ? (content, nonce) => handleReplyChannel(channel.channelId, content, nonce) : undefined}
+          onReply={onReplyChannel && channel.type !== "forum" ? (content, nonce, options) => handleReplyChannel(channel.channelId, content, nonce, options) : undefined}
         >
           <InboxServerCardIdentity server={server} name={channel.channelName} kind={channel.type}
             location={channelLocation(directory, channel.channelId)} showJumpCue />
@@ -913,6 +1007,8 @@ function UnreadsTab({
         <UnreadDeckCard
           channelId={child.channelId}
           name={child.channelName}
+          channelType="thread"
+          mentionContext="channel"
           throughSeq={child.lastUnreadSeq}
           unreadCount={child.unreadCount}
           identityTestId={tid.inboxUnreadChild(child.channelId)}
@@ -922,10 +1018,12 @@ function UnreadsTab({
           isPreviewOnly={meta.isPreviewOnly}
           renderUnreadMessages={input => renderMessages({ ...input, viewerUserId, onSubmitDecisionCard })}
           onMarkChannelRead={onMarkChannelRead ? handleMarkChannelRead : undefined}
+          onToggleReaction={onToggleReactionMessage ? (messageId, emoji) => onToggleReactionMessage(child.channelId, false, messageId, emoji) : undefined}
+          onReact={onReactMessage ? (messageId, emoji) => onReactMessage(child.channelId, false, messageId, emoji) : undefined}
+          onCopyMessage={copyMessageHandler}
           read={channelReadActions?.get(child.channelId)}
           replyPlaceholder={`Reply in /${child.channelName}…`}
-          replyLabel={`Reply in /${child.channelName}`}
-          onReply={onReplyChannel ? (content, nonce) => handleReplyChannel(child.channelId, content, nonce) : undefined}
+          onReply={onReplyChannel ? (content, nonce, options) => handleReplyChannel(child.channelId, content, nonce, options) : undefined}
         >
           <InboxServerCardIdentity server={server} name={child.channelName} kind={child.type} location={channel.channelName} showJumpCue />
         </UnreadDeckCard>
@@ -1195,6 +1293,9 @@ export const InboxPopover = memo(function InboxPopover({
   renderUnreadMessages,
   onMarkChannelRead,
   onReplyChannel,
+  onToggleReactionMessage,
+  onReactMessage,
+  onCopyMessage,
   onSubmitDecisionCard,
   channelReadActions,
   surface = "desktop",
@@ -1245,7 +1346,15 @@ export const InboxPopover = memo(function InboxPopover({
   onScrollOffsetChange?: (tab: InboxTab, scrollTop: number) => void
   renderUnreadMessages?: (input: InboxUnreadMessagesInput) => ReactNode
   onMarkChannelRead?: (channelId: string, throughSeq: number) => Promise<unknown>
-  onReplyChannel?: (channelId: string, content: string, nonce: string) => Promise<unknown>
+  onReplyChannel?: (
+    channelId: string,
+    content: string,
+    nonce: string,
+    options?: InboxChannelReplyOptions,
+  ) => Promise<unknown>
+  onToggleReactionMessage?: (channelId: string, isDm: boolean, messageId: string, emoji: string) => void
+  onReactMessage?: (channelId: string, isDm: boolean, messageId: string, emoji: string) => void
+  onCopyMessage?: (message: RenderMsg, selectedText?: string) => void
   onSubmitDecisionCard?: (channelId: string, messageId: string, content: string, nonce: string) => Promise<{ replyToId: string | null }>
   channelReadActions?: ReadonlyMap<string, InboxChannelReadAction>
   surface?: "desktop" | "mobile" | "extension"
@@ -1351,6 +1460,9 @@ export const InboxPopover = memo(function InboxPopover({
           onMarkAllRead={onMarkAllRead}
           hasMessageUnread={hasMessageUnread}
           onReplyChannel={onReplyChannel}
+          onToggleReactionMessage={onToggleReactionMessage}
+          onReactMessage={onReactMessage}
+          onCopyMessage={onCopyMessage}
           onSubmitDecisionCard={onSubmitDecisionCard}
           onOpenTodo={onOpenTodo}
           onSubmitTodo={onSubmitTodo}

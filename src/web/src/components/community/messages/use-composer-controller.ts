@@ -62,7 +62,13 @@ export function useComposerController(
     hideEmoji = false,
     hideAttach = false,
     onDirty,
+    onDraftChange,
     draftKey: requestedDraftKey,
+    inputTestId,
+    sendTestId,
+    attachTestId,
+    fileInputTestId,
+    outerClassName,
   }: ComposerProps,
   ref: ForwardedRef<ComposerHandle>,
 ): ComposerViewProps {
@@ -249,6 +255,7 @@ export function useComposerController(
       if (protocol.get().suppress) return
       fireTyping()
       emitDirtyTransition()
+      onDraftChangeRef.current?.()
       const key = protocol.get().draftKey
       if (key && !isForumThreadBody) {
         scheduleComposerDraftWrite(
@@ -325,9 +332,11 @@ export function useComposerController(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, draftKey])
   const onDirtyRef = useRef(onDirty)
+  const onDraftChangeRef = useRef(onDraftChange)
   useEffect(() => {
     onDirtyRef.current = onDirty
-  }, [onDirty])
+    onDraftChangeRef.current = onDraftChange
+  }, [onDirty, onDraftChange])
   const emitDirtyTransition = () => {
     if (!editor) return
     const next = !editor.isEmpty || pendingFiles.length > 0
@@ -335,8 +344,13 @@ export function useComposerController(
     protocol.setState((state) => ({ ...state, previousHasContent: next }))
     onDirtyRef.current?.(next)
   }
+  const previousPendingCountRef = useRef(pendingFiles.length)
   useEffect(() => {
     emitDirtyTransition()
+    if (previousPendingCountRef.current !== pendingFiles.length) {
+      previousPendingCountRef.current = pendingFiles.length
+      if (!protocol.get().suppress) onDraftChangeRef.current?.()
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingFiles, editor])
 
@@ -452,8 +466,14 @@ export function useComposerController(
     hideAttach,
     hideEmoji,
     showSend: !isForumThreadBody && !hoverCapable,
+    sending: sendInFlight,
     sendDisabled:
       !active || sendInFlight || pendingFiles.some((file) => file.preparationFailed) || (!editorHasContent && pendingFiles.length === 0),
+    inputTestId,
+    sendTestId,
+    attachTestId,
+    fileInputTestId,
+    outerClassName,
     onSend: send,
     onEmojiPick: (emoji) => {
       if (!protocol.get().active) return

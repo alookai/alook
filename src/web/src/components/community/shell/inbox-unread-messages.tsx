@@ -1,6 +1,7 @@
 "use client"
 
-import { useMemo } from "react"
+import { useCallback, useMemo } from "react"
+import { messagePreviewText } from "@alook/shared"
 import { useInboxChannelMessages } from "@/hooks/community/use-inbox-channel-messages"
 import { useCanonicalIdentitiesByUserId, useCanonicalMessagesById, useChannelsByIds } from "@/lib/community-db/projections"
 import { projectForumThread } from "@/lib/community/forum-feed-window"
@@ -12,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ForumPostItem } from "../channels/forum-post-item"
 import { ForumPostListItem } from "../channels/forum-post-list"
 import { ForumPostSkeleton } from "../channels/forum-view"
+import { MessageOverlayHostProvider } from "../messages/message-overlay-host"
 import { InboxMessagePreview } from "./inbox-message-preview"
 import styles from "./community-inbox-popover.module.css"
 
@@ -23,6 +25,10 @@ export function InboxUnreadMessages({
   continuation,
   viewerUserId,
   onSubmitDecisionCard,
+  onToggleReaction,
+  onReact,
+  onCopyMessage,
+  onReplyMessage,
 }: InboxUnreadMessagesInput) {
   const query = useInboxChannelMessages(channelId, throughSeq)
   const mentionById = useMemo(() => new Map(mentions.map(mention => [mention.m.id, mention])), [mentions])
@@ -39,13 +45,19 @@ export function InboxUnreadMessages({
   const profileIds = useMemo(() => {
     const ids = new Set<string>()
     for (const message of messages) {
-      if (!openForumPosts?.has(message.id) || !message.thread) continue
       if (message.authorId) ids.add(message.authorId)
+      for (const reaction of message.reactions ?? []) {
+        for (const userId of reaction.userIds ?? []) ids.add(userId)
+      }
+      if (!openForumPosts?.has(message.id) || !message.thread) continue
       for (const participant of message.thread.participants ?? []) ids.add(participant.id)
     }
     return [...ids]
   }, [messages, openForumPosts])
   const profiles = useCanonicalIdentitiesByUserId(profileIds, profileIds.length > 0)
+  const resolveUserName = useCallback((userId: string) => (
+    profiles.get(userId)?.name ?? "Unknown user"
+  ), [profiles])
   const previewIds = useMemo(() => messages.flatMap(message => {
     if (!openForumPosts?.has(message.id) || !message.thread) return []
     const firstMessageId = channels.get(message.thread.id)?.firstMessageId
@@ -115,35 +127,52 @@ export function InboxUnreadMessages({
         Jump to channel for earlier unread messages
       </div>
     )}
-    {messages.length > 0 && <div data-slot="inbox-card-messages" className={cn("flex min-w-0 flex-col", styles.messagesReveal, !continuation && "gap-1")}>
-      {flattenMessageItems(messages, undefined, false, false, false).map((item, index) => {
-        if (item.kind !== "message") return null
-        const mention = mentionById.get(item.m.id)
-        const openForumPost = openForumPosts?.get(item.m.id)
-        const postChannel = openForumPost && item.m.thread ? channels.get(item.m.thread.id) : undefined
-        if (openForumPost && postChannel?.parentChannelId === channelId && postChannel.parentMessageId === item.m.id) {
-          const first = postChannel.firstMessageId ? previewMessages?.get(postChannel.firstMessageId) : undefined
-          const post = projectForumThread(postChannel, item.m, first, item.m.thread?.participants)
-          return <div key={item.key} className={cn("-mx-1", item.m.id === lastMessageId && "pb-1")}
-            data-testid={mention ? tid.inboxMention(mention.id) : undefined}
-            onClick={event => event.stopPropagation()}>
-            <ForumPostListItem first={index === 0} onActivate={openForumPost}>
-              <ForumPostItem post={post} profilesByUserId={profiles} onOpen={openForumPost} />
-            </ForumPostListItem>
-          </div>
-        }
-        return <InboxMessagePreview key={item.key} message={item.m} continuation={continuation}
-          first={index === 0}
-          testId={mention ? tid.inboxMention(mention.id) : undefined}
-          onOpenThread={openForumPost}
-          viewerUserId={viewerUserId}
-          onSubmitDecisionCard={onSubmitDecisionCard
-            ? (messageId, content, nonce) => onSubmitDecisionCard(channelId, messageId, content, nonce)
-            : undefined}
-          paddingTop={item.paddingTop}
-          paddingBottom={continuation && item.m.id !== lastMessageId ? MESSAGE_GROUPED_ROW_PADDING_PX : item.paddingBottom} />
-      })}
-    </div>}
+    {messages.length > 0 && (
+      <MessageOverlayHostProvider>
+        <div data-slot="inbox-card-messages" className={cn("flex min-w-0 flex-col", styles.messagesReveal, !continuation && "gap-1")}>
+          {flattenMessageItems(messages, undefined, false, false, false).map((item, index) => {
+            if (item.kind !== "message") return null
+            const mention = mentionById.get(item.m.id)
+            const openForumPost = openForumPosts?.get(item.m.id)
+            const postChannel = openForumPost && item.m.thread ? channels.get(item.m.thread.id) : undefined
+            if (openForumPost && postChannel?.parentChannelId === channelId && postChannel.parentMessageId === item.m.id) {
+              const first = postChannel.firstMessageId ? previewMessages?.get(postChannel.firstMessageId) : undefined
+              const post = projectForumThread(postChannel, item.m, first, item.m.thread?.participants)
+              return <div key={item.key} className={cn("-mx-1", item.m.id === lastMessageId && "pb-1")}
+                data-testid={mention ? tid.inboxMention(mention.id) : undefined}
+                onClick={event => event.stopPropagation()}>
+                <ForumPostListItem first={index === 0} onActivate={openForumPost}>
+                  <ForumPostItem post={post} profilesByUserId={profiles} onOpen={openForumPost} />
+                </ForumPostListItem>
+              </div>
+            }
+            const resolvedAuthorName = (item.m.authorId ? profiles.get(item.m.authorId)?.name : undefined)
+              ?? item.m.authorName
+              ?? "Unknown user"
+            return <InboxMessagePreview key={item.key} message={item.m} continuation={continuation}
+              first={index === 0}
+              testId={mention ? tid.inboxMention(mention.id) : undefined}
+              onOpenThread={openForumPost}
+              viewerUserId={viewerUserId}
+              onSubmitDecisionCard={onSubmitDecisionCard
+                ? (messageId, content, nonce) => onSubmitDecisionCard(channelId, messageId, content, nonce)
+                : undefined}
+              onToggleReaction={onToggleReaction ? (emoji) => onToggleReaction(item.m.id, emoji) : undefined}
+              onReact={onReact ? (emoji) => onReact(item.m.id, emoji) : undefined}
+              onCopy={onCopyMessage ? (selectedText) => onCopyMessage(item.m, selectedText) : undefined}
+              onReply={onReplyMessage ? () => onReplyMessage({
+                id: item.m.id,
+                ...(item.m.authorId ? { authorId: item.m.authorId } : {}),
+                authorName: resolvedAuthorName,
+                text: messagePreviewText(item.m),
+              }) : undefined}
+              resolveUserName={resolveUserName}
+              paddingTop={item.paddingTop}
+              paddingBottom={continuation && item.m.id !== lastMessageId ? MESSAGE_GROUPED_ROW_PADDING_PX : item.paddingBottom} />
+          })}
+        </div>
+      </MessageOverlayHostProvider>
+    )}
     {query.empty && messages.length === 0 && <p className="py-1.5 text-sm text-muted-foreground">No unread messages</p>}
   </div>
 }

@@ -32,6 +32,8 @@ const mocks = vi.hoisted(() => ({
   replyChannel: vi.fn().mockResolvedValue({ id: "m_r1", seq: 10 }),
   submitTodo: vi.fn().mockResolvedValue({ replyToId: "q1" }),
   dismissTodo: vi.fn(),
+  toggleReaction: vi.fn(),
+  addReaction: vi.fn(),
   unmark: vi.fn(),
   accept: vi.fn(),
   reject: vi.fn(),
@@ -141,6 +143,8 @@ vi.mock("@/hooks/community/mutations", async () => {
   useReplyInboxChannel: () => ({ mutateAsync: mocks.replyChannel }),
   useSubmitInboxDecisionCard: () => ({ mutateAsync: mocks.submitTodo }),
   useDismissInboxTodo: () => ({ mutate: mocks.dismissTodo }),
+  useToggleReactionApi: () => mocks.toggleReaction,
+  useAddReactionApi: () => mocks.addReaction,
   useUnmarkMessage: () => ({ mutate: mocks.unmark }),
   useAcceptFriendRequest: () => useRequest("accept"),
   useRejectFriendRequest: () => useRequest("reject"),
@@ -713,6 +717,40 @@ describe("useShellInboxController", () => {
       channelId: "c1",
       content: "On it",
       nonce: "nonce-reply-ch",
+    })
+
+    const file = new File(["hello"], "note.txt", { type: "text/plain" })
+    await act(async () => {
+      await hook.current.popoverProps.onReplyChannel?.("c1", "With file", "nonce-reply-file", {
+        replyToId: "m1",
+        mentionType: "user",
+        attachments: [{ file }],
+      })
+    })
+    expect(mocks.replyChannel).toHaveBeenCalledWith({
+      channelId: "c1",
+      content: "With file",
+      nonce: "nonce-reply-file",
+      replyToId: "m1",
+      mentionType: "user",
+      attachments: [{ file }],
+    })
+
+    await act(async () => {
+      hook.current.popoverProps.onToggleReactionMessage?.("c1", false, "m1", "👍")
+      hook.current.popoverProps.onReactMessage?.("dm1", true, "m2", "🎉")
+    })
+    expect(mocks.toggleReaction).toHaveBeenCalledWith({
+      channelId: "c1",
+      messageId: "m1",
+      emoji: "👍",
+      userId: "viewer",
+    })
+    expect(mocks.addReaction).toHaveBeenCalledWith({
+      dmId: "dm1",
+      messageId: "m2",
+      emoji: "🎉",
+      userId: "viewer",
     })
     expect(hook.pushed).toEqual([])
   })

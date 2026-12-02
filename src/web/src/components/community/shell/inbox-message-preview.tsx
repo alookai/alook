@@ -2,6 +2,7 @@
 
 import type { MouseEvent } from "react"
 import { Message } from "../messages/message"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { MESSAGE_GROUPED_ROW_PADDING_PX, MESSAGE_ROW_VERTICAL_PADDING_PX } from "@/lib/community/message-list-items"
 import type { RenderMsg } from "@/lib/community/models/message"
 
@@ -24,6 +25,11 @@ export function InboxMessagePreview({
   onOpenThread,
   viewerUserId,
   onSubmitDecisionCard,
+  onToggleReaction,
+  onReact,
+  onCopy,
+  onReply,
+  resolveUserName,
   paddingTop = MESSAGE_ROW_VERTICAL_PADDING_PX,
   paddingBottom = MESSAGE_ROW_VERTICAL_PADDING_PX,
 }: {
@@ -39,9 +45,16 @@ export function InboxMessagePreview({
     content: string,
     nonce: string,
   ) => Promise<{ replyToId: string | null }>
+  onToggleReaction?: (emoji: string) => void
+  onReact?: (emoji: string) => void
+  onCopy?: (selectedText?: string) => void
+  onReply?: () => void
+  resolveUserName?: (userId: string) => string
   paddingTop?: number
   paddingBottom?: number
 }) {
+  const hoverCapable = useHoverCapable()
+  const hasQuickActions = Boolean(onToggleReaction || onReact || onCopy || onReply)
   const openMessage = onOpen && ((event: MouseEvent<HTMLDivElement>) => {
     if (isInboxPreviewContentClick(event)) onOpen()
   })
@@ -62,7 +75,16 @@ export function InboxMessagePreview({
         viewerUserId={viewerUserId ?? undefined}
         onSubmitDecisionCard={onSubmitDecisionCard}
         allowDecisionCardSubmit={Boolean(onSubmitDecisionCard)}
-        readOnly
+        onToggleReaction={onToggleReaction}
+        onReact={onReact}
+        onCopy={onCopy}
+        onReply={onReply}
+        resolveUserName={resolveUserName}
+        hoverCapable={hoverCapable}
+        readOnly={!hasQuickActions}
+        disableSwipeReply={hasQuickActions}
+        insetToolbar={Boolean(first && hasQuickActions)}
+        showQuickCopy={hasQuickActions}
         avatarSize={32}
       />
     </div>

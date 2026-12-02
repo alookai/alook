@@ -45,6 +45,7 @@ export function useMessageInteractions({
   selectable,
   hoverCapable,
   isBotCreation,
+  disableSwipeReply = false,
   menuHandlers,
   onCopy,
   onReply,
@@ -59,6 +60,7 @@ export function useMessageInteractions({
   selectable?: boolean
   hoverCapable: boolean
   isBotCreation: boolean
+  disableSwipeReply?: boolean
   menuHandlers: Omit<MessageMenuHandlers, "marked">
   onCopy?: (selectedText?: string) => void
   onReply?: () => void
@@ -105,7 +107,7 @@ export function useMessageInteractions({
       ? listToolbarActive
       : Boolean(standaloneOverlay?.localHovered || standaloneOverlay?.localToolbarOpen)
   )
-  const swipePointerEnabled = interactive && touchInputCapable && !selectMode && !isBotCreation
+  const swipePointerEnabled = interactive && touchInputCapable && !selectMode && !isBotCreation && !disableSwipeReply
   const swipeReplyEnabled = swipePointerEnabled && !!onReply
   const reactionOverlayReady = overlayHost ? listToolbarActive : (standaloneOverlay?.activated ?? false)
 

@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 383,
+    "composition": 384,
     "environment": 14,
     "direct": 173,
     "nonvisual": 33
@@ -5366,6 +5366,22 @@
       "kind": "environment",
       "examples": [],
       "reason": "Expanded Inbox cards use the canonical conversation message renderer with stored message and profile data. The current Inbox story mounts an empty shell. Actual unread and saved rows require account-backed Web QA."
+    },
+    {
+      "source": "src/web/src/components/community/shell/inbox-reply-composer.tsx",
+      "application": "Web",
+      "candidates": [
+        "EnsureQueryClient",
+        "InboxReplyComposer"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--community-demo",
+          "region": "Unified chat Composer inside InboxPopover unread deck cards"
+        }
+      ],
+      "reason": "Wraps the canonical chat Composer inside InboxPopover Unreads cards with reply-to header, file attachments, and retry error handling."
     },
     {
       "source": "src/web/src/components/community/shell/inbox-unread-card-deck.tsx",

@@ -5,14 +5,14 @@ import { ComposerSendButton } from "../messages/composer-send-button"
 import { ApiError, isAbortError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
 
-function generateReplyNonce(): string {
+export function generateReplyNonce(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID()
   }
   return `ir-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 }
 
-function formatInlineReplyError(error: unknown): string {
+export function formatInlineReplyError(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 429) return "You're sending messages too quickly — wait a moment and try again."
     if (error.message.trim()) return error.message

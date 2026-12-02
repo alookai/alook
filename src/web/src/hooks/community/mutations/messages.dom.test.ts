@@ -1878,4 +1878,48 @@ describe("useReplyInboxChannel", () => {
     })
     expect(toastMock).not.toHaveBeenCalled()
   })
+
+  it("uploads pending attachments and forwards replyToId and mentionType when replying from Inbox", async () => {
+    const mod = await loadMod()
+    const reply = postedMessage("m_reply_att", 8, "ch_1", {
+      content: "See attached",
+      clientNonce: "nonce-att",
+      replyToId: "m_orig",
+    })
+    apiFetchMock
+      .mockResolvedValueOnce({ id: "att_1", filename: "report.txt", contentType: "text/plain", size: 12 })
+      .mockResolvedValueOnce({ message: reply, profiles: messageProfilesFixture([reply]) })
+
+    const hook = mountHook(() => mod.useReplyInboxChannel())
+    const file = new File(["report data"], "report.txt", { type: "text/plain" })
+    const data = await hook.mutateAsync({
+      channelId: "ch_1",
+      content: "See attached",
+      nonce: "nonce-att",
+      replyToId: "m_orig",
+      mentionType: "user",
+      attachments: [{ file }],
+    })
+
+    expect(data).toEqual({ id: "m_reply_att", seq: 8 })
+    expect(apiFetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/community/channels/ch_1/attachments",
+      expect.objectContaining({ method: "POST", body: expect.any(FormData) }),
+    )
+    expect(apiFetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/community/channels/ch_1/messages",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          content: "See attached",
+          nonce: "nonce-att",
+          replyToId: "m_orig",
+          mentionType: "user",
+          attachments: ["att_1"],
+        }),
+      }),
+    )
+  })
 })

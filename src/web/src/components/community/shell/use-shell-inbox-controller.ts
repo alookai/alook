@@ -4,7 +4,7 @@ import { completeCommunityPublication } from "@/lib/community-db/sync"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { createElement, useCallback, useMemo, useRef, type ComponentProps } from "react"
 import { channelHref } from "@/lib/community/community-route"
-import type { InboxTodo, Marked, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
+import type { InboxChannelReplyOptions, InboxTodo, Marked, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
 import { dmSummaryFromInbox } from "@/lib/community/dm-cache"
 import { useInboxAttention, useInboxMarked } from "@/hooks/community/use-inbox"
 import { InboxUnreadMessages } from "./inbox-unread-messages"
@@ -21,10 +21,12 @@ import {
 import {
   useMarkAllInboxRead,
   useAcceptFriendRequest,
+  useAddReactionApi,
   useRejectFriendRequest,
   useReplyInboxChannel,
   useSubmitInboxDecisionCard,
   useDismissInboxTodo,
+  useToggleReactionApi,
   useUnmarkMessage,
 } from "@/hooks/community/mutations"
 import { useFriendRequestActionState } from "@/hooks/community/use-friend-request-action-state"
@@ -87,6 +89,8 @@ export function useShellInboxController({
   const replyInboxChannel = useReplyInboxChannel(dismissNativeConversation)
   const submitInboxDecisionCard = useSubmitInboxDecisionCard()
   const dismissInboxTodo = useDismissInboxTodo()
+  const toggleReaction = useToggleReactionApi()
+  const addReaction = useAddReactionApi()
   const acceptFriendRequest = useAcceptFriendRequest()
   const rejectFriendRequest = useRejectFriendRequest()
   const inbox = useInboxAutoCollapse({
@@ -317,13 +321,47 @@ export function useShellInboxController({
     })
   ), [submitInboxDecisionCard])
 
-  const replyChannel = useCallback((channelId: string, content: string, nonce: string) => (
+  const replyChannel = useCallback((
+    channelId: string,
+    content: string,
+    nonce: string,
+    options?: InboxChannelReplyOptions,
+  ) => (
     replyInboxChannel.mutateAsync({
       channelId,
       content,
       nonce,
+      ...(options?.replyToId ? { replyToId: options.replyToId } : {}),
+      ...(options?.mentionType ? { mentionType: options.mentionType } : {}),
+      ...(options?.attachments ? { attachments: options.attachments } : {}),
     })
   ), [replyInboxChannel])
+
+  const onToggleReactionMessage = useCallback((
+    channelId: string,
+    isDm: boolean,
+    messageId: string,
+    emoji: string,
+  ) => {
+    toggleReaction(
+      isDm
+        ? { dmId: channelId, messageId, emoji, userId: viewerId }
+        : { channelId, messageId, emoji, userId: viewerId },
+    )
+  }, [toggleReaction, viewerId])
+
+  const onReactMessage = useCallback((
+    channelId: string,
+    isDm: boolean,
+    messageId: string,
+    emoji: string,
+  ) => {
+    addReaction(
+      isDm
+        ? { dmId: channelId, messageId, emoji, userId: viewerId }
+        : { channelId, messageId, emoji, userId: viewerId },
+    )
+  }, [addReaction, viewerId])
 
   const dismissTodo = useCallback((todo: InboxTodo) => {
     dismissInboxTodo.mutate({ messageId: todo.messageId })
@@ -412,6 +450,8 @@ export function useShellInboxController({
     onMarkAllRead,
     onMarkChannelRead,
     onReplyChannel: replyChannel,
+    onToggleReactionMessage,
+    onReactMessage,
     onSubmitDecisionCard: submitUnreadDecisionCard,
     channelReadActions: markChannelRead.actions,
     renderUnreadMessages,
@@ -438,10 +478,12 @@ export function useShellInboxController({
     onMarkAllRead,
     onMarkChannelRead,
     onMarkedTabSelected,
+    onReactMessage,
     onRejectFriendRequest,
     onRetryAttention,
     onRetryFriendRequest,
     onRetryMarked,
+    onToggleReactionMessage,
     onUnmark,
     openDm,
     openFriendRequests,

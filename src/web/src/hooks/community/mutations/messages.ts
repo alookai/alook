@@ -2,7 +2,9 @@
 import { type OriginalView, type SendMessageArgs, type SendMessageResult, type SendDmMessageArgs } from "@/lib/community/message-send-input"
 import { completeCommunityPublication } from "@/lib/community-db/sync"
 
-import { CommunityChannelResourceSchema, type CommunityChannelResource } from "@alook/shared"
+import { CommunityChannelResourceSchema, type CommunityChannelResource, type MentionType } from "@alook/shared"
+import { buildAttachmentUploadFormData, type UploadFileResult } from "@/lib/community/attachment-upload"
+import type { SendAttachment } from "@/lib/community/models/message"
 
 import { captureOnboardingFirstMessage } from "@/lib/product-analytics"
 
@@ -309,6 +311,9 @@ export type ReplyInboxChannelArgs = {
   channelId: string
   content: string
   nonce: string
+  replyToId?: string
+  mentionType?: MentionType
+  attachments?: SendAttachment[]
 }
 
 export function useReplyInboxChannel(dismissConversation?: RequestNativeConversationDismissal) {
@@ -320,14 +325,39 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
     Error,
     { input: ReplyInboxChannelArgs; original: Original }
   >({
-    mutationFn: async ({ input: { channelId, content, nonce }, original }) => {
+    mutationFn: async ({ input: { channelId, content, nonce, replyToId, mentionType, attachments }, original }) => {
       origin.assert(original)
+      let uploadedIds: string[] | undefined
+      if (attachments && attachments.length > 0) {
+        const uploadPath = `/api/community/channels/${encodeURIComponent(channelId)}/attachments`
+        const uploads = await Promise.all(
+          attachments.map((attachment) => (
+            origin.request<UploadFileResult>(original, uploadPath, {
+              method: "POST",
+              body: buildAttachmentUploadFormData({
+                file: attachment.file,
+                thumbnailBlob: attachment.thumbnailBlob,
+                width: attachment.width,
+                height: attachment.height,
+              }),
+            })
+          )),
+        )
+        origin.assert(original)
+        uploadedIds = uploads.map((upload) => upload.id)
+      }
       const result = await origin.request<SendMessageResult>(
         original,
         `/api/community/channels/${encodeURIComponent(channelId)}/messages`,
         {
           method: "POST",
-          body: JSON.stringify({ content, nonce }),
+          body: JSON.stringify({
+            content,
+            nonce,
+            ...(replyToId ? { replyToId } : {}),
+            ...(mentionType ? { mentionType } : {}),
+            ...(uploadedIds ? { attachments: uploadedIds } : {}),
+          }),
         },
       )
       await origin.registry!.collections.messages.preload()

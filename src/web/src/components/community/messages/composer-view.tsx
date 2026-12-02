@@ -57,7 +57,13 @@ export type ComposerViewProps = {
   hideAttach: boolean
   hideEmoji: boolean
   showSend: boolean
+  sending?: boolean
   sendDisabled: boolean
+  inputTestId?: string
+  sendTestId?: string
+  attachTestId?: string
+  fileInputTestId?: string
+  outerClassName?: string
   onSend: () => void
   onUploadFile: () => void
   onEmojiPick: (emoji: string) => void
@@ -88,7 +94,13 @@ export function ComposerView({
   hideAttach,
   hideEmoji,
   showSend,
+  sending = false,
   sendDisabled,
+  inputTestId,
+  sendTestId,
+  attachTestId,
+  fileInputTestId,
+  outerClassName,
   onSend,
   onUploadFile,
   onEmojiPick,
@@ -104,11 +116,12 @@ export function ComposerView({
 
   return (
     <div
-      style={nativeMobile && !isForumThreadBody ? { paddingBottom: "0.25rem" } : undefined}
+      style={nativeMobile && !isForumThreadBody && !outerClassName ? { paddingBottom: "0.25rem" } : undefined}
       className={
-        isForumThreadBody
-          ? "relative"
-          : COMPOSER_OUTER_CLASS
+        outerClassName
+          ?? (isForumThreadBody
+            ? "relative"
+            : COMPOSER_OUTER_CLASS)
       }
       onDragEnter={onDragEnter}
       onDragLeave={onDragLeave}
@@ -201,7 +214,7 @@ export function ComposerView({
           </div>
         )}
         <input
-          data-testid={tid.composerFileInput}
+          data-testid={fileInputTestId ?? tid.composerFileInput}
           ref={fileInputRef}
           type="file"
           multiple
@@ -215,7 +228,7 @@ export function ComposerView({
               ? "px-2"
               : showSend ? "pl-12 pr-16 sm:px-12" : "px-12"
           }`}
-          data-testid={tid.composerInput}
+          data-testid={inputTestId ?? tid.composerInput}
         >
           {editorContent ?? (
             <div className="relative">
@@ -242,7 +255,7 @@ export function ComposerView({
         {!hideAttach && (
           <Button variant="ghost" size="icon"
             type="button"
-            data-testid={tid.composerAttach}
+            data-testid={attachTestId ?? tid.composerAttach}
             className="absolute left-2 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
             aria-label="Add file"
             onPointerDown={(event) => {
@@ -268,8 +281,9 @@ export function ComposerView({
         )}
         {showSend && (
           <ComposerSendButton
-            testId={tid.composerSend}
+            testId={sendTestId ?? tid.composerSend}
             disabled={sendDisabled}
+            sending={sending}
             onClick={onSend}
           />
         )}

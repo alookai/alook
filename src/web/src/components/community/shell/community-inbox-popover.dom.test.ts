@@ -1270,41 +1270,49 @@ describe("InboxPopover inline reply in Unreads", () => {
 
       // Deck order: dm_1 (0) -> ch_text (1) -> ch_thread (2) -> ch_forum (3)
       expect(renderer.getByTestId(tid.inboxReplyInput("dm_1"))).toBeInTheDocument()
+      expect(renderer.getByTestId(tid.inboxReplyAttach("dm_1"))).toBeInTheDocument()
 
       fireEvent.click(renderer.getByTestId(tid.inboxDeckNext))
-      const input = renderer.getByTestId(tid.inboxReplyInput("ch_text")) as HTMLInputElement
-      expect(input.tagName).toBe("INPUT")
-      expect(input.type).toBe("text")
-      expect(input.getAttribute("enterkeyhint")).toBe("send")
-      const sendButton = renderer.getByTestId(tid.inboxReplySend("ch_text")) as HTMLButtonElement
-      expect(sendButton).toHaveClass("community-composer-send")
-      expect(sendButton.getAttribute("data-variant")).toBe("default")
-      expect(sendButton.querySelector('[data-slot="composer-send-fill"]')).toHaveClass("community-composer-send-fill")
-      expect(sendButton.querySelector(".community-composer-send-glyph")).not.toBeNull()
-      expect(sendButton).toBeDisabled()
-      fireEvent.click(input)
+      const composerWrap = renderer.getByTestId(tid.inboxReplyInput("ch_text"))
+      const editable = await waitFor(() => {
+        const el = composerWrap.querySelector<HTMLElement>('[contenteditable="true"]')
+        expect(el).not.toBeNull()
+        return el!
+      })
+      expect(editable.getAttribute("enterkeyhint")).toBe("send")
+      expect(renderer.getByTestId(tid.inboxReplyAttach("ch_text"))).toBeInTheDocument()
+      expect(renderer.queryByTestId(tid.inboxReplySend("ch_text"))).toBeNull()
+      fireEvent.click(editable)
       expect(onOpenChannel).not.toHaveBeenCalled()
       expect(onOpenDm).not.toHaveBeenCalled()
 
-      fireEvent.change(input, { target: { value: "Looks good" } })
-      expect(sendButton).toBeEnabled()
-      fireEvent.keyDown(input, { key: "Enter", isComposing: true })
-      fireEvent.keyDown(input, { key: "Enter", shiftKey: true })
+      // Attach a file and verify it appears in the pending file strip and forwards to onReplyChannel
+      const fileInput = renderer.getByTestId(tid.inboxReplyFileInput("ch_text")) as HTMLInputElement
+      const sampleFile = new File(["hello"], "notes.txt", { type: "text/plain" })
+      fireEvent.change(fileInput, { target: { files: [sampleFile] } })
+      await waitFor(() => {
+        expect(renderer.getByText("notes.txt")).toBeInTheDocument()
+      })
+
+      fireEvent.keyDown(editable, { key: "Enter", isComposing: true })
+      fireEvent.keyDown(editable, { key: "Enter", shiftKey: true })
       expect(onReplyChannel).not.toHaveBeenCalled()
-      fireEvent.keyDown(input, { key: "Enter" })
+      fireEvent.keyDown(editable, { key: "Enter" })
       await waitFor(() => {
         expect(renderer.getByRole("alert")).toHaveTextContent("Temporary outage")
       })
-      expect(input.value).toBe("Looks good")
+      expect(renderer.getByText("notes.txt")).toBeInTheDocument()
       const firstNonce = onReplyChannel.mock.calls[0]?.[2]
       expect(firstNonce).toEqual(expect.any(String))
+      expect(onReplyChannel.mock.calls[0]?.[3]?.attachments?.[0]?.file.name).toBe("notes.txt")
 
-      fireEvent.click(sendButton)
+      fireEvent.keyDown(editable, { key: "Enter" })
       await waitFor(() => {
         expect(onReplyChannel).toHaveBeenCalledTimes(2)
-        expect(input.value).toBe("")
+        expect(renderer.queryByText("notes.txt")).toBeNull()
       })
-      expect(onReplyChannel.mock.calls[1]).toEqual(["ch_text", "Looks good", firstNonce])
+      expect(onReplyChannel.mock.calls[1]?.[0]).toBe("ch_text")
+      expect(onReplyChannel.mock.calls[1]?.[2]).toBe(firstNonce)
 
       fireEvent.click(renderer.getByTestId(tid.inboxDeckNext))
       expect(renderer.getByTestId(tid.inboxReplyInput("ch_thread"))).toBeInTheDocument()
@@ -1387,101 +1395,273 @@ describe("InboxPopover inline reply in Unreads", () => {
   })
 
   it("formats ApiError (429, 403 blocked, generic) and non-Error failures and resets nonce after editing", async () => {
-    const onReplyChannel = vi.fn()
-      .mockRejectedValueOnce(new ApiError("Too many requests", 429))
-      .mockRejectedValueOnce(new ApiError("User is blocked", 403))
-      .mockRejectedValueOnce(new ApiError("Server overloaded", 500))
-      .mockRejectedValueOnce("unexpected")
-      .mockResolvedValueOnce({ id: "m_ok", seq: 5 })
-
-    const renderer = render(React.createElement(InboxPopover, {
-      unreads: [],
-      unreadDms: [{
-        channelId: "dm_err",
-        otherUserId: "u_peer",
-        otherUserName: "Peer",
-        otherUserDiscriminator: "0001",
-        otherUserAvatar: "P",
-        otherUserAvatarVersion: 0,
-        lastMessageAt: "2026-11-23T03:00:00.000Z",
-        lastUnreadSeq: 2,
-        unreadCount: 1,
-      }],
-      mentions: [],
-      marked: [],
-      hasProjectedUnreads: true,
-      hasProjectedMentions: false,
-      onReplyChannel,
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
     }))
+    try {
+      const onReplyChannel = vi.fn()
+        .mockRejectedValueOnce(new ApiError("Too many requests", 429))
+        .mockRejectedValueOnce(new ApiError("User is blocked", 403))
+        .mockRejectedValueOnce(new ApiError("Server overloaded", 500))
+        .mockRejectedValueOnce("unexpected")
+        .mockResolvedValueOnce({ id: "m_ok", seq: 5 })
 
-    const input = renderer.getByTestId(tid.inboxReplyInput("dm_err")) as HTMLInputElement
-    const send = renderer.getByTestId(tid.inboxReplySend("dm_err")) as HTMLButtonElement
+      const renderer = render(React.createElement(InboxPopover, {
+        unreads: [],
+        unreadDms: [{
+          channelId: "dm_err",
+          otherUserId: "u_peer",
+          otherUserName: "Peer",
+          otherUserDiscriminator: "0001",
+          otherUserAvatar: "P",
+          otherUserAvatarVersion: 0,
+          lastMessageAt: "2026-11-23T03:00:00.000Z",
+          lastUnreadSeq: 2,
+          unreadCount: 1,
+        }],
+        mentions: [],
+        marked: [],
+        hasProjectedUnreads: true,
+        hasProjectedMentions: false,
+        onReplyChannel,
+      }))
 
-    fireEvent.change(input, { target: { value: "First draft" } })
-    fireEvent.click(send)
-    await waitFor(() => {
-      expect(renderer.getByRole("alert")).toHaveTextContent("You're sending messages too quickly — wait a moment and try again.")
-    })
-    const firstNonce = onReplyChannel.mock.calls[0]?.[2]
+      const fileInput = renderer.getByTestId(tid.inboxReplyFileInput("dm_err")) as HTMLInputElement
+      const send = renderer.getByTestId(tid.inboxReplySend("dm_err")) as HTMLButtonElement
+      expect(send).toHaveClass("community-composer-send")
+      expect(send).toBeDisabled()
 
-    fireEvent.click(send)
-    await waitFor(() => {
-      expect(renderer.getByRole("alert")).toHaveTextContent("User is blocked")
-    })
-    expect(onReplyChannel.mock.calls[1]?.[2]).toBe(firstNonce)
+      const firstFile = new File(["draft-1"], "first.txt", { type: "text/plain" })
+      fireEvent.change(fileInput, { target: { files: [firstFile] } })
+      await waitFor(() => {
+        expect(send).toBeEnabled()
+      })
 
-    fireEvent.change(input, { target: { value: "Edited draft" } })
-    expect(renderer.queryByRole("alert")).toBeNull()
-    fireEvent.click(send)
-    await waitFor(() => {
-      expect(renderer.getByRole("alert")).toHaveTextContent("Server overloaded")
-    })
-    const secondNonce = onReplyChannel.mock.calls[2]?.[2]
-    expect(secondNonce).not.toBe(firstNonce)
+      fireEvent.click(send)
+      await waitFor(() => {
+        expect(renderer.getByRole("alert")).toHaveTextContent("You're sending messages too quickly — wait a moment and try again.")
+      })
+      const firstNonce = onReplyChannel.mock.calls[0]?.[2]
 
-    fireEvent.click(send)
-    await waitFor(() => {
-      expect(renderer.getByRole("alert")).toHaveTextContent("Could not send reply — try again.")
-    })
+      fireEvent.click(send)
+      await waitFor(() => {
+        expect(renderer.getByRole("alert")).toHaveTextContent("User is blocked")
+      })
+      expect(onReplyChannel.mock.calls[1]?.[2]).toBe(firstNonce)
 
-    fireEvent.click(send)
-    await waitFor(() => {
-      expect(input.value).toBe("")
-    })
+      const secondFile = new File(["draft-2"], "second.txt", { type: "text/plain" })
+      fireEvent.change(fileInput, { target: { files: [secondFile] } })
+      await waitFor(() => {
+        expect(renderer.queryByRole("alert")).toBeNull()
+      })
+      fireEvent.click(send)
+      await waitFor(() => {
+        expect(renderer.getByRole("alert")).toHaveTextContent("Server overloaded")
+      })
+      const secondNonce = onReplyChannel.mock.calls[2]?.[2]
+      expect(secondNonce).not.toBe(firstNonce)
+
+      fireEvent.click(send)
+      await waitFor(() => {
+        expect(renderer.getByRole("alert")).toHaveTextContent("Could not send reply — try again.")
+      })
+
+      fireEvent.click(send)
+      await waitFor(() => {
+        expect(renderer.queryByText("first.txt")).toBeNull()
+        expect(renderer.queryByText("second.txt")).toBeNull()
+      })
+    } finally {
+      window.matchMedia = originalMatchMedia
+    }
   })
 
-  it("pins the inline reply composer in a sticky footer inside the active unread deck card without leaking scroll", () => {
-    const renderer = render(React.createElement(InboxPopover, {
-      unreads: [],
-      unreadDms: [{
-        channelId: "dm_kb",
-        otherUserId: "u_peer",
-        otherUserName: "Peer",
-        otherUserDiscriminator: "0001",
-        otherUserAvatar: "P",
-        otherUserAvatarVersion: 0,
-        lastMessageAt: "2026-11-23T03:00:00.000Z",
-        lastUnreadSeq: 2,
-        unreadCount: 1,
-      }],
-      mentions: [],
-      marked: [],
-      hasProjectedUnreads: true,
-      hasProjectedMentions: false,
-      onReplyChannel: vi.fn().mockResolvedValue({ id: "m_ok", seq: 3 }),
+  it("pins the unified chat composer in a sticky footer inside the active unread deck card without leaking scroll", async () => {
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
     }))
+    try {
+      const renderer = render(React.createElement(InboxPopover, {
+        unreads: [],
+        unreadDms: [{
+          channelId: "dm_kb",
+          otherUserId: "u_peer",
+          otherUserName: "Peer",
+          otherUserDiscriminator: "0001",
+          otherUserAvatar: "P",
+          otherUserAvatarVersion: 0,
+          lastMessageAt: "2026-11-23T03:00:00.000Z",
+          lastUnreadSeq: 2,
+          unreadCount: 1,
+        }],
+        mentions: [],
+        marked: [],
+        hasProjectedUnreads: true,
+        hasProjectedMentions: false,
+        onReplyChannel: vi.fn().mockResolvedValue({ id: "m_ok", seq: 3 }),
+      }))
 
-    const input = renderer.getByTestId(tid.inboxReplyInput("dm_kb")) as HTMLInputElement
-    const footer = input.closest<HTMLElement>('[data-slot="inbox-card-footer"]')!
-    const card = input.closest<HTMLElement>('[data-slot="inbox-deck-card"]')!
-    const preview = card.querySelector<HTMLElement>('[data-slot="inbox-card-preview"]')!
-    expect(footer).not.toBeNull()
-    expect(footer.className).toContain("shrink-0")
-    expect(preview.className).toContain("overflow-y-auto")
-    expect(footer.querySelector('[data-slot="inbox-reply-composer"]')).not.toBeNull()
-    expect(footer.querySelector(`[data-testid="${tid.inboxReplySend("dm_kb")}"]`)).not.toBeNull()
-    input.focus()
-    expect(document.activeElement).toBe(input)
+      const composerInput = renderer.getByTestId(tid.inboxReplyInput("dm_kb"))
+      const editable = await waitFor(() => {
+        const el = composerInput.querySelector<HTMLElement>('[contenteditable="true"]')
+        expect(el).not.toBeNull()
+        return el!
+      })
+      const footer = composerInput.closest<HTMLElement>('[data-slot="inbox-card-footer"]')!
+      const card = composerInput.closest<HTMLElement>('[data-slot="inbox-deck-card"]')!
+      const preview = card.querySelector<HTMLElement>('[data-slot="inbox-card-preview"]')!
+      expect(footer).not.toBeNull()
+      expect(footer.className).toContain("shrink-0")
+      expect(preview.className).toContain("overflow-y-auto")
+      expect(footer.querySelector('[data-slot="inbox-reply-composer"]')).not.toBeNull()
+      expect(footer.querySelector(`[data-testid="${tid.inboxReplySend("dm_kb")}"]`)).not.toBeNull()
+      expect(footer.querySelector(`[data-testid="${tid.inboxReplyAttach("dm_kb")}"]`)).not.toBeNull()
+      editable.focus()
+      expect(document.activeElement).toBe(editable)
+    } finally {
+      window.matchMedia = originalMatchMedia
+    }
+  })
+
+  it("supports message quick actions (reaction, copy, reply) in Unread cards and wires reply header + replyToId into the unified composer", async () => {
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === "(hover: hover) and (pointer: fine)",
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    try {
+      const onReplyChannel = vi.fn().mockResolvedValue({ id: "m_reply", seq: 3 })
+      const onReactMessage = vi.fn()
+      const onToggleReactionMessage = vi.fn()
+      const onCopyMessage = vi.fn()
+
+      const renderer = renderInboxMessages(React.createElement(InboxPopover, {
+        unreads: [{
+          serverId: "s1",
+          serverName: "Alook",
+          channels: [{
+            channelId: "ch_qa",
+            channelName: "gus-uiux",
+            type: "text",
+            lastMessageAt: "2026-11-23T03:00:00.000Z",
+            lastUnreadSeq: 2,
+            unreadCount: 1,
+            mentionCount: 1,
+            hasDirectUnread: true,
+            children: [],
+          }],
+        }],
+        unreadDms: [],
+        mentions: [{
+          id: "mention_qa",
+          server: "Alook",
+          serverId: "s1",
+          channel: "gus-uiux",
+          channelId: "ch_qa",
+          m: {
+            id: "m_qa_1",
+            seq: 2,
+            authorId: "u_gus",
+            authorName: "Gus",
+            createdAt: "2026-11-23T03:00:00.000Z",
+            content: "Please check the card layout",
+            reactions: [{ emoji: "👍", count: 1, me: false, userIds: ["u_gus"] }],
+          },
+        }],
+        marked: [],
+        viewerUserId: "u_evan",
+        hasProjectedUnreads: true,
+        hasProjectedMentions: true,
+        onReplyChannel,
+        onReactMessage,
+        onToggleReactionMessage,
+        onCopyMessage,
+      }))
+
+      const mentionRow = renderer.getByTestId(tid.inboxMention("mention_qa"))
+      const messageRow = mentionRow.querySelector<HTMLElement>("[data-message-context-menu]")!
+      expect(messageRow).not.toBeNull()
+      // Swipe-to-reply is disabled inside Inbox deck cards so horizontal swipes belong to the card deck
+      expect(mentionRow.querySelector("[data-mobile-reply-affordance]")).toBeNull()
+
+      // Existing reaction pill toggles reaction directly
+      fireEvent.click(renderer.getByRole("button", { name: /👍/ }))
+      expect(onToggleReactionMessage).toHaveBeenCalledWith("ch_qa", false, "m_qa_1", "👍")
+
+      // Hover opens floating quick bar with Reaction, Reply, and Copy
+      fireEvent.pointerEnter(messageRow, { pointerType: "mouse" })
+      await waitFor(() => {
+        expect(renderer.getByRole("button", { name: "Copy text" })).toBeInTheDocument()
+      })
+      expect(renderer.getByTestId(tid.reactionAdd("m_qa_1"))).toBeInTheDocument()
+      expect(renderer.getByRole("button", { name: "Reply" })).toBeInTheDocument()
+
+      fireEvent.click(renderer.getByRole("button", { name: "Copy text" }))
+      expect(onCopyMessage).toHaveBeenCalledTimes(1)
+      expect(onCopyMessage.mock.calls[0]?.[0]?.id).toBe("m_qa_1")
+
+      // Clicking Reply populates the Composer reply header and cancels cleanly
+      fireEvent.click(renderer.getByRole("button", { name: "Reply" }))
+      await waitFor(() => {
+        const replyPreview = renderer.container.querySelector('[data-slot="composer-reply-preview"]')
+        expect(replyPreview).not.toBeNull()
+        expect(replyPreview?.textContent).toContain("Replying to Gus")
+        expect(replyPreview?.textContent).toContain("Please check the card layout")
+      })
+
+      // Sending attaches replyToId to onReplyChannel and clears the reply header
+      const fileInput = renderer.getByTestId(tid.inboxReplyFileInput("ch_qa")) as HTMLInputElement
+      fireEvent.change(fileInput, { target: { files: [new File(["spec"], "spec.md", { type: "text/plain" })] } })
+      await waitFor(() => {
+        expect(renderer.getByText("spec.md")).toBeInTheDocument()
+      })
+      const editable = renderer.getByTestId(tid.inboxReplyInput("ch_qa")).querySelector<HTMLElement>('[contenteditable="true"]')!
+      fireEvent.keyDown(editable, { key: "Enter" })
+      await waitFor(() => {
+        expect(onReplyChannel).toHaveBeenCalledTimes(1)
+      })
+      expect(onReplyChannel.mock.calls[0]?.[0]).toBe("ch_qa")
+      expect(onReplyChannel.mock.calls[0]?.[3]).toEqual(expect.objectContaining({
+        replyToId: "m_qa_1",
+      }))
+      expect(onReplyChannel.mock.calls[0]?.[3]?.attachments?.[0]?.file.name).toBe("spec.md")
+      await waitFor(() => {
+        expect(renderer.container.querySelector('[data-slot="composer-reply-preview"]')).toBeNull()
+      })
+
+      // Re-open reply and test Cancel reply button
+      fireEvent.pointerEnter(messageRow, { pointerType: "mouse" })
+      fireEvent.click(renderer.getByRole("button", { name: "Reply" }))
+      await waitFor(() => {
+        expect(renderer.container.querySelector('[data-slot="composer-reply-preview"]')).not.toBeNull()
+      })
+      fireEvent.click(renderer.getByRole("button", { name: "Cancel reply" }))
+      expect(renderer.container.querySelector('[data-slot="composer-reply-preview"]')).toBeNull()
+    } finally {
+      window.matchMedia = originalMatchMedia
+    }
   })
 
   it("disconnects InboxScrollBody ResizeObserver after initial two-frame settle when unfocused", async () => {
