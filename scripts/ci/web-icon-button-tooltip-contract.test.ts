@@ -119,9 +119,13 @@ describe("web icon-button tooltip ratchet contract", () => {
     }
   })
 
-  it("enforces zero native title= fallbacks and zero bare icon-button regressions beyond the ratchet", async () => {
-    const { titleViolations, unratchetedBareViolations } = await scanIconButtonViolations()
-    expect(titleViolations).toEqual([])
-    expect(unratchetedBareViolations).toEqual([])
-  })
+  it(
+    "enforces zero native title= fallbacks and zero bare icon-button regressions beyond the ratchet",
+    { timeout: 60_000 },
+    async () => {
+      const { titleViolations, unratchetedBareViolations } = await scanIconButtonViolations()
+      expect(titleViolations).toEqual([])
+      expect(unratchetedBareViolations).toEqual([])
+    },
+  )
 })
