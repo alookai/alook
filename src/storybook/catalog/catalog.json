@@ -8,9 +8,9 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 384,
+    "composition": 385,
     "environment": 14,
-    "direct": 173,
+    "direct": 174,
     "nonvisual": 33
   },
   "entries": [
@@ -786,6 +786,21 @@
         }
       ],
       "reason": "Server parameter/tracking wrapper delegates visual output to the original InviteAcceptClient, mounted by the invitation stories. The wrapper and SignupTracker are not claimed as mounted or validated."
+    },
+    {
+      "source": "src/web/src/app/(public-community)/p/[token]/loading.tsx",
+      "application": "Web",
+      "candidates": [
+        "PublicSharedPageLoading"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-open-artifact--public-share-loading",
+          "region": "Route-level loading wrapper delegating to PageLoadingOverlay"
+        }
+      ],
+      "reason": "Route-level loading boundary delegates directly to PageLoadingOverlay, mounted by the PublicShareLoading story."
     },
     {
       "source": "src/web/src/app/(public-community)/p/[token]/page.tsx",
@@ -4643,6 +4658,21 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/pages/page-loading-overlay.tsx",
+      "application": "Web",
+      "candidates": [
+        "PageLoadingOverlay"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-open-artifact--public-share-loading",
+          "region": "Branded Alook Page loading overlay with 5-bot orbiting mark"
+        }
+      ],
+      "reason": "The authored story mounts PageLoadingOverlay directly in fullscreen public Page layout."
     },
     {
       "source": "src/web/src/components/community/pages/public-page-viewer.tsx",
@@ -10325,6 +10355,12 @@
       "id": "web-business-open-artifact--public-share-live",
       "title": "Web/Business/Open Artifact",
       "name": "Public Share Live",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--public-share-loading",
+      "title": "Web/Business/Open Artifact",
+      "name": "Public Share Loading",
       "source": "src/storybook/stories/business/open-artifact.stories.tsx"
     },
     {

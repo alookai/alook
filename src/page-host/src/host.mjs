@@ -170,9 +170,9 @@ const ticket = new URLSearchParams(location.hash.slice(1)).get('ticket');
 history.replaceState(null, '', location.pathname);
 fetch('/alook/session', {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({ticket,artifactId:${JSON.stringify(artifactId)}})})
 .then(async response => { if (!response.ok) throw new Error('This Page could not be opened. Return to Alook and try again.'); location.replace('/a/'+${JSON.stringify(artifactId)}); })
-.catch(error => { document.body.textContent=error.message; });`;
+.catch(error => { try { if (window.parent && window.parent !== window) window.parent.postMessage({openArtifact:'bootstrap_error',message:error.message}, '*'); } catch {} document.body.textContent=error.message; });`;
   const connectSrc = preconnect ? `'self' ${preconnect}` : "'self'";
-  const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Alook Page</title>${preconnectTag}${preloadTags}<body>Opening Page…<script nonce="${nonce}">${script}</script>`;
+  const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Alook Page</title>${preconnectTag}${preloadTags}<body><script nonce="${nonce}">${script}</script>`;
   return new Response(html, { headers: { ...privateHeaders, "content-type": "text/html; charset=utf-8", "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}' 'self'; style-src 'self'; connect-src ${connectSrc}; base-uri 'none'; form-action 'none'; frame-ancestors ${origins.join(" ")}` } });
 }
 

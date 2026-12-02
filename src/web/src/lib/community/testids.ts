@@ -305,6 +305,7 @@ export const tid = {
   openArtifactRevoked: "community-open-artifact-revoked",
   openArtifactRetry: "community-open-artifact-retry",
   publicPageFrame: "public-page-frame",
+  publicPageLoading: "public-page-loading",
   publicPageBadge: "public-page-badge",
   publicPageBadgeLink: "public-page-badge-link",
   publicPageBadgeDismiss: "public-page-badge-dismiss",
