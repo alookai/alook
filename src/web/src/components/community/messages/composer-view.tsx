@@ -226,7 +226,7 @@ export function ComposerView({
           className={`chat-composer relative py-3 ${
             isForumThreadBody
               ? "px-2"
-              : showSend ? "pl-12 pr-16 sm:px-12" : "px-12"
+              : showSend ? "pl-12 pr-16 sm:pr-14" : "px-12"
           }`}
           data-testid={inputTestId ?? tid.composerInput}
         >

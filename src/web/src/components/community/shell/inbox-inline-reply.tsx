@@ -104,7 +104,7 @@ export function InboxInlineReply({
             : "ring-border/50 focus-within:bg-background focus-within:ring-2 focus-within:ring-ring/55 dark:focus-within:bg-background/90",
         )}
       >
-        <div className="py-3 pl-4 pr-16 sm:pr-12">
+        <div className="py-3 pl-4 pr-16 sm:pr-14">
           <input
             type="text"
             enterKeyHint="send"
