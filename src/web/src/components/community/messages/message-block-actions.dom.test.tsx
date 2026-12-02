@@ -4,6 +4,7 @@ import type { DiagramPlugin } from "streamdown"
 import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
+import technostalgiaCss from "@/components/brand/technostalgia.module.css?raw"
 import { requestNativeBack } from "@/components/ui/native-back-layer"
 import { MESSAGE_BLOCK_EXPANDED_STORAGE_KEY } from "@/hooks/community/use-message-block-actions"
 import { tid } from "@/lib/community/testids"
@@ -150,6 +151,10 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
     onOpenChange.mockClear()
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" })
     expect(onOpenChange).toHaveBeenCalledWith(false)
+
+    // Exempt from Technostalgia paper-sticker dialog frame and reset as a frameless viewer
+    expect(technostalgiaCss).toContain("[data-message-block-fullscreen],")
+    expect(technostalgiaCss).toContain('.theme [data-slot="dialog-content"][data-message-block-fullscreen],')
   })
 
   it("handles requestNativeBack(document) by returning 'requested' and closing only the fullscreen modal", async () => {
@@ -315,6 +320,7 @@ describe("Per-block unified actions and fullscreen modals", () => {
     fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))
     const modal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="table"]')!
     expect(modal).not.toBeNull()
+    expect(modal.querySelector<HTMLElement>('[data-streamdown="table"]')?.className).not.toContain("bg-background")
     const modalToolbar = modal.querySelector('[role="toolbar"]')!
     expect(Array.from(modalToolbar.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"))).toEqual(["Close"])
   })
@@ -428,6 +434,7 @@ describe("Per-block unified actions and fullscreen modals", () => {
     fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))
     const modal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="mermaid"]')!
     expect(modal).not.toBeNull()
+    expect(modal.querySelector<HTMLElement>('[role="img"]')?.className).not.toContain("bg-background")
     const modalToolbar = modal.querySelector('[role="toolbar"]')!
     expect(Array.from(modalToolbar.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"))).toEqual([
       "Zoom out",

@@ -190,7 +190,7 @@ export function MarkdownTableBlock({
         >
           <table
             data-streamdown="table"
-            className="w-max min-w-full border-collapse rounded-lg bg-background/95 shadow-sm"
+            className="w-max min-w-full border-collapse"
           >
             {children}
           </table>
@@ -389,7 +389,7 @@ function MermaidFullscreenCanvas({
         <div
           role="img"
           aria-label="Mermaid diagram"
-          className="flex max-h-full max-w-full items-center justify-center rounded-xl bg-background/95 p-6 shadow-sm transition-transform duration-100 ease-out motion-reduce:transition-none [&_svg]:max-h-full [&_svg]:max-w-full"
+          className="flex max-h-full max-w-full items-center justify-center transition-transform duration-100 ease-out motion-reduce:transition-none [&_svg]:max-h-full [&_svg]:max-w-full"
           style={{ transform: `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.scale})` }}
           dangerouslySetInnerHTML={markup}
         />
