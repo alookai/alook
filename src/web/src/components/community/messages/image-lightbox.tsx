@@ -57,7 +57,12 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
   const naturalDimensions = dimensions
     ?? validImageDimensions(originalImage?.naturalWidth, originalImage?.naturalHeight)
     ?? validImageDimensions(thumbnailImage?.naturalWidth, thumbnailImage?.naturalHeight)
+  const fittedRatio = naturalDimensions ? naturalDimensions.width / naturalDimensions.height : null
+  const capW = dimensions ? `${dimensions.width}px` : "100cqw"
+  const capH = dimensions ? `${dimensions.height}px` : "100cqh"
   const imageStyle = {
+    width: fittedRatio ? `min(100cqw, ${capW}, calc(min(100cqh, ${capH}) * ${fittedRatio}))` : undefined,
+    height: fittedRatio ? `min(100cqh, ${capH}, calc(min(100cqw, ${capW}) / ${fittedRatio}))` : undefined,
     maxWidth: dimensions?.width,
     maxHeight: dimensions?.height,
     transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
@@ -205,7 +210,7 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
         <div
           ref={stageRef}
           data-alook="image-lightbox-stage"
-          className="absolute inset-0"
+          className="absolute inset-0 overflow-visible @container-size"
           style={{ transformOrigin: "50% 50%", transform: "translateZ(0)" }}
         >
           {image.thumbnailUrl && (

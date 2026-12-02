@@ -12,7 +12,7 @@ describe("ServerRail Home brand mark", () => {
     expect(source).toContain('<TooltipContent side="right" sideOffset={8}>Home</TooltipContent>')
     expect(source).not.toContain('>Direct Messages</TooltipContent>')
     expect(source).toContain("group/alook grid size-10")
-    expect(source).toContain("flex min-h-0 w-14 shrink-0 flex-col items-center overflow-hidden pt-2")
+    expect(source).toContain("relative flex min-h-0 w-14 shrink-0 flex-col items-center overflow-visible pt-3")
     expect(source).not.toContain("hover:scale-110")
     expect(source).not.toContain('src="/alook.svg"')
     expect(source).not.toContain("alook-dark.svg")

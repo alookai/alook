@@ -125,6 +125,44 @@ function trackFlight(element: Element, animation: Animation): Animation {
   return animation
 }
 
+const FALLBACK_CORNER_RADIUS_PX = 10
+
+function animateStageCornerRadius(
+  stage: HTMLElement,
+  sourceRect: FlightRect,
+  targetRect: FlightRect,
+  direction: "open" | "close",
+  duration: number,
+) {
+  const scale = Math.max(
+    0.12,
+    Math.min(1, sourceRect.width / targetRect.width, sourceRect.height / targetRect.height),
+  )
+  const imgs = stage.querySelectorAll("img")
+  for (const img of imgs) {
+    if (typeof img.animate !== "function") continue
+    const computedRadius = typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+      ? Number.parseFloat(window.getComputedStyle(img).borderRadius)
+      : Number.NaN
+    const targetRadius = Number.isFinite(computedRadius) && computedRadius > 0
+      ? computedRadius
+      : FALLBACK_CORNER_RADIUS_PX
+    const compensatedRadius = `${(targetRadius / scale).toFixed(1)}px`
+    const settledRadius = `${targetRadius.toFixed(1)}px`
+    const frames = direction === "open"
+      ? [{ borderRadius: compensatedRadius }, { borderRadius: settledRadius }]
+      : [{ borderRadius: settledRadius }, { borderRadius: compensatedRadius }]
+    trackFlight(
+      img,
+      img.animate(frames, {
+        duration,
+        easing: FLIGHT_EASE,
+        ...(direction === "close" ? { fill: "forwards" as const } : {}),
+      }),
+    )
+  }
+}
+
 export function animateLightboxOpen(
   stage: HTMLElement | null | undefined,
   sourceRect: FlightRect | null | undefined,
@@ -144,6 +182,7 @@ export function animateLightboxOpen(
   const fromTransform = computeFlightTransform(sourceRect, targetRect)
   if (!fromTransform) return null
   const duration = isMobileViewport() ? 400 : 320
+  animateStageCornerRadius(stage, sourceRect, targetRect, "open", duration)
   return trackFlight(
     stage,
     stage.animate(
@@ -176,6 +215,7 @@ export function animateLightboxClose(
     const toTransform = computeFlightTransform(sourceRect, currentRect)
     if (toTransform) {
       const duration = isMobileViewport() ? 320 : 260
+      animateStageCornerRadius(stage, sourceRect, currentRect, "close", duration)
       return trackFlight(
         stage,
         stage.animate(

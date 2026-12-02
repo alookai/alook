@@ -30,7 +30,7 @@ function RailFolderImpl({ folderId, name, open, active, unread, onToggle, folder
   useEffect(() => { if (dragging) setTooltipOpen(false) }, [dragging, setTooltipOpen])
   return (
     <Tooltip open={!dragging && tooltipOpen} onOpenChange={setTooltipOpen}>
-      <TooltipTrigger render={<div ref={rootRef} className="group relative flex h-10 w-full justify-center" />}>
+      <TooltipTrigger render={<div ref={rootRef} data-rail-active-tab-target={active ? "folder" : undefined} className="group relative flex h-10 w-full justify-center" />}>
         {dnd && <RailDndBinding dnd={dnd} entity={{ kind: "folder", id: folderId }} element={rootRef} handle={buttonRef} />}
         <RailIndicator active={active} unread={unread} hidden={dragging || open} testId={tid.serverRailFolderIndicator(folderId)} />
         <button ref={buttonRef} data-testid={tid.serverRailFolder(folderId)} aria-label={name} aria-expanded={open}

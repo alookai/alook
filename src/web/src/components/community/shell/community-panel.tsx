@@ -76,7 +76,7 @@ function CommunityPanelSheet({
   displayed: Exclude<RightPanel, null>
   onClearRetained: () => void
 }) {
-  const { open, onOpenChange, kind, pinned, threads } = props
+  const { open, onOpenChange, pinned, threads } = props
   const authorIds = useMemo(() => {
     if (displayed === "members") return []
     const ids = new Set<string>()
@@ -101,7 +101,7 @@ function CommunityPanelSheet({
           <span className="truncate">{label}</span>
         </span>
       )}
-      desktopWidth={kind === "members" ? 380 : undefined}
+      desktopWidth={displayed === "members" ? 380 : undefined}
       bodyClassName={displayed === "members" ? "h-full p-0 sm:p-0" : "flex flex-col"}
       bodyViewportClassName={displayed === "members" ? "overflow-hidden" : undefined}
     >

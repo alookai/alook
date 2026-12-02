@@ -45,17 +45,41 @@ import {
 } from "@/lib/community/server-rail-model"
 import { RailEndDropTarget, RailFolderGapDropTarget, useServerRailDnd } from "./use-server-rail-dnd"
 import { useServerRailCommit } from "@/hooks/community/mutations"
+import { useServerRailActiveTab, type RailActiveTabGeometry } from "@/hooks/use-server-rail-active-tab"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import type { Server, CommunityFolder } from "@/lib/community/models/navigation"
 import type { View } from "@/components/community/shell/shell-types"
 
+
+function ServerRailActiveTab({ geometry }: { geometry: RailActiveTabGeometry }) {
+  return (
+    <div
+      aria-hidden="true"
+      data-slot="community-server-rail-active-tab"
+      data-animate={geometry.animate ? "true" : undefined}
+      data-flush-top={geometry.flushTop ? "true" : undefined}
+      className="alook-rail-active-tab"
+      style={{
+        height: `${geometry.height}px`,
+        transform: `translate3d(0, ${geometry.top}px, 0)`,
+        opacity: geometry.visible ? 1 : 0,
+      }}
+    >
+      <span className="alook-rail-active-tab-scoop" data-corner="top" />
+      <span className="alook-rail-active-tab-scoop" data-corner="bottom" />
+      <span className="alook-rail-active-tab-top-bridge" />
+    </div>
+  )
+}
 
 function ServerRailFrame({
   home,
   items,
   add,
   bottomInset,
+  navRef,
   scrollRef,
+  activeTab,
   ariaLabel,
   ariaHidden,
   children,
@@ -64,26 +88,30 @@ function ServerRailFrame({
   items: ReactNode
   add?: ReactNode
   bottomInset?: number
+  navRef?: Ref<HTMLElement>
   scrollRef?: Ref<HTMLDivElement>
+  activeTab?: RailActiveTabGeometry | null
   ariaLabel?: string
   ariaHidden?: boolean
   children?: ReactNode
 }) {
   return (
     <nav
+      ref={navRef}
       data-alook="server-rail"
       aria-label={ariaLabel}
       aria-hidden={ariaHidden || undefined}
-      className="flex min-h-0 w-14 shrink-0 flex-col items-center overflow-hidden pt-2"
+      className="relative flex min-h-0 w-14 shrink-0 flex-col items-center overflow-visible pt-3"
     >
-      <div className="flex w-full shrink-0 flex-col items-center gap-2">
+      {activeTab && <ServerRailActiveTab geometry={activeTab} />}
+      <div className="relative z-1 flex w-full shrink-0 flex-col items-center gap-2">
         {home}
         {items && <div className="my-1 w-6 border-t border-border/50" />}
       </div>
 
       <div
         data-slot="community-server-rail-viewport"
-        className="flex min-h-0 w-full flex-1 flex-col items-center"
+        className="relative z-1 flex min-h-0 w-full flex-1 flex-col items-center"
       >
         <div
           ref={scrollRef}
@@ -162,6 +190,7 @@ function ServerRailContent({
   const [preview, setPreview] = useAtom(useCreateAtom<RailInstruction | null>(null))
   const [dragSource, setDragSource] = useAtom(useCreateAtom<RailEntity | null>(null))
   const [createOpen, setCreateOpen] = useAtom(useCreateAtom(false))
+  const navRef = useRef<HTMLElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   useCommunityDndScrolling(scrollRef, "community/server-rail")
   const serverActivationRef = useRef({ onServer, onServerNavigate, onOpenSettings, onOpenInvitePopover })
@@ -339,9 +368,17 @@ function ServerRailContent({
     .map((serverId) => serverById.get(serverId))
     .filter((server): server is Server => !!server)
 
+  const activeTabKey = `${view === "dm" ? "home" : activeId}:${expanded.join(",")}:${servers.length}:${folders.length}`
+  const activeTab = useServerRailActiveTab({
+    navRef,
+    scrollRef,
+    activeKey: activeTabKey,
+    hidden: dragSource !== null,
+  })
+
   const home = (
     <Tooltip>
-      <TooltipTrigger render={<div className="group relative flex w-full justify-center" />}>
+      <TooltipTrigger render={<div data-rail-active-tab-target={view === "dm" ? "home" : undefined} className="group relative flex w-full justify-center" />}>
         <RailIndicator active={view === "dm"} />
         <CommunityNavigationLink
           href={homeHref}
@@ -350,7 +387,7 @@ function ServerRailContent({
           navigationDisabled={dragSource !== null}
           aria-label="Home"
           data-testid={tid.homeButton}
-          className="group/alook grid size-10 shrink-0 place-items-center rounded-[20px] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="group/alook grid size-10 shrink-0 place-items-center rounded-[10px] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         >
           <AnimatedAlookLogo className="size-10" characterOnly={characterOnly} />
         </CommunityNavigationLink>
@@ -425,7 +462,9 @@ function ServerRailContent({
       home={home}
       items={items}
       bottomInset={bottomInset}
+      navRef={navRef}
       scrollRef={scrollRef}
+      activeTab={activeTab}
       add={serverListPending ? undefined : (
         <>
           <RailIcon

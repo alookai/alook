@@ -3823,4 +3823,126 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   [data-slot="sheet-overlay"][data-closed] {
     animation: alook-reduced-fade-out 150ms ease-out both;
   }
+
+  .alook-rail-active-tab,
+  .alook-rail-active-tab-scoop,
+  .alook-rail-active-tab-top-bridge {
+    transition: none !important;
+  }
+}
+
+/* ── Server Rail connected folder-tab indicator ──
+ * Wraps the active Server/Home icon with the sidebar surface color and
+ * continuous shell hairline, curving smoothly into [data-alook="app-surface"]
+ * via concave fillets and gliding smoothly on server switches. */
+[data-community-rail] {
+  position: relative;
+  z-index: 2;
+}
+
+/* Keep active indicator's 32px geometry for layout/a11y contracts while the
+ * connected folder-tab owns the active visual, and prevent old active pills
+ * from flashing black while shrinking back to idle h-0. */
+[data-slot="community-server-rail-indicator"][data-active="true"],
+[data-slot="community-server-rail-indicator"][data-idle="true"] {
+  opacity: 0;
+}
+
+.group:hover [data-slot="community-server-rail-indicator"][data-idle="true"],
+.group:has(:focus-visible) [data-slot="community-server-rail-indicator"][data-idle="true"] {
+  opacity: 1;
+}
+
+.alook-rail-active-tab {
+  position: absolute;
+  top: 0;
+  left: 4px;
+  right: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-color: var(--sidebar);
+  box-shadow: 0 0 0 var(--shell-edge-width, 1px) var(--shell-edge-color, var(--border));
+  border-top-left-radius: 12px;
+  border-bottom-left-radius: 12px;
+  will-change: transform;
+}
+
+.alook-rail-active-tab[data-animate="true"] {
+  transition:
+    transform 280ms cubic-bezier(0.32, 0.72, 0, 1),
+    height 280ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 180ms ease-out;
+}
+
+/* Seam bridge covering [data-alook="app-surface"]'s left hairline along the active tab's inner height */
+.alook-rail-active-tab::after {
+  content: "";
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  right: -2px;
+  width: 2.5px;
+  background-color: var(--sidebar);
+}
+
+.alook-rail-active-tab[data-flush-top="true"]::after {
+  top: 0;
+}
+
+.alook-rail-active-tab-scoop {
+  position: absolute;
+  right: 0;
+  width: 10px;
+  height: 10px;
+  overflow: hidden;
+  transition: opacity 200ms ease-out;
+}
+
+.alook-rail-active-tab-scoop::before {
+  content: "";
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  box-shadow:
+    0 0 0 var(--shell-edge-width, 1px) var(--shell-edge-color, var(--border)),
+    0 0 0 14px var(--sidebar);
+}
+
+.alook-rail-active-tab-scoop[data-corner="top"] {
+  bottom: 100%;
+}
+
+.alook-rail-active-tab-scoop[data-corner="top"]::before {
+  left: -10px;
+  top: -10px;
+}
+
+.alook-rail-active-tab-scoop[data-corner="bottom"] {
+  top: 100%;
+}
+
+.alook-rail-active-tab-scoop[data-corner="bottom"]::before {
+  left: -10px;
+  bottom: -10px;
+}
+
+.alook-rail-active-tab[data-flush-top="true"] .alook-rail-active-tab-scoop[data-corner="top"] {
+  opacity: 0;
+}
+
+.alook-rail-active-tab-top-bridge {
+  position: absolute;
+  top: 0;
+  right: -12px;
+  width: 12px;
+  height: 14px;
+  background-color: var(--sidebar);
+  box-shadow: 0 calc(var(--shell-edge-width, 1px) * -1) 0 0 var(--shell-edge-color, var(--border));
+  opacity: 0;
+  transition: opacity 200ms ease-out;
+}
+
+.alook-rail-active-tab[data-flush-top="true"] .alook-rail-active-tab-top-bridge {
+  opacity: 1;
 }

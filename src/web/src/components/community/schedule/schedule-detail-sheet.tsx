@@ -1,5 +1,6 @@
 "use client"
 
+import { useState } from "react"
 import { Check, TriangleAlertIcon } from "@/components/icons/lucide"
 import { Avatar } from "@/components/community/avatar"
 import { AttachmentCard } from "@/components/community/messages/attachment-card"
@@ -222,11 +223,14 @@ export function ScheduleDetailSheet({
   onAskBot?: (botId: string, prompt?: string) => void
   askingBot?: boolean
 }) {
-  const event = occurrence?.event ?? null
-  const runStatus = occurrence?.runStatus ?? event?.lastExecution?.status ?? null
-  const occurrenceAck = occurrence ? resolveOccurrenceAck(occurrence) : null
-  const scheduleSummary = event && occurrence
-    ? `${formatDateOnly(occurrence.startAt)} · ${formatOccurrenceTime(occurrence)}${event.timeZone ? ` · ${event.timeZone}` : ""}`
+  const [retained, setRetained] = useState<ScheduleOccurrenceItem | null>(null)
+  if (open && occurrence && retained !== occurrence) setRetained(occurrence)
+  const displayed = (open ? occurrence : null) ?? retained
+  const event = displayed?.event ?? null
+  const runStatus = displayed?.runStatus ?? event?.lastExecution?.status ?? null
+  const occurrenceAck = displayed ? resolveOccurrenceAck(displayed) : null
+  const scheduleSummary = event && displayed
+    ? `${formatDateOnly(displayed.startAt)} · ${formatOccurrenceTime(displayed)}${event.timeZone ? ` · ${event.timeZone}` : ""}`
     : undefined
   const canAskBot = Boolean(event && event.creator.kind === "bot" && onAskBot)
   const sourceUnavailable = Boolean(event && !event.sourceMessage.accessible)
@@ -240,6 +244,9 @@ export function ScheduleDetailSheet({
     <CommunitySheet
       open={open}
       onOpenChange={onOpenChange}
+      onOpenChangeComplete={(nextOpen) => {
+        if (!nextOpen) setRetained(null)
+      }}
       desktopWidth={500}
       contentTestId={tid.scheduleDetailSheet}
       title={event?.title ?? "Scheduled task"}
@@ -273,7 +280,7 @@ export function ScheduleDetailSheet({
         </Button>
       ) : undefined}
     >
-      {event && occurrence ? (
+      {event && displayed ? (
         <div className="flex flex-col divide-y divide-border/50">
           <section className="flex flex-col gap-4 px-4 py-4 sm:px-6">
             <div className="flex flex-wrap items-center gap-1.5">
