@@ -2939,6 +2939,78 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
   color: var(--foreground) !important;
 }
 
+/* ── Streamdown scrollable blocks: thin hover-revealed scrollbar matching ScrollArea ── */
+[data-streamdown="table-wrapper"]>div:has([data-streamdown="table"]):not([data-slot="scroll-area-viewport"]),
+[data-streamdown="table-fullscreen"] .flex-1.overflow-auto:not([data-slot="scroll-area-viewport"]) {
+  --streamdown-scrollbar-thumb: color-mix(in oklab, var(--foreground) 20%, transparent);
+  --streamdown-scrollbar-thumb-hover: color-mix(in oklab, var(--foreground) 35%, transparent);
+  --streamdown-scrollbar-thumb-active: color-mix(in oklab, var(--foreground) 45%, transparent);
+}
+
+[data-streamdown="code-block-body"]:not([data-slot="scroll-area-viewport"]) {
+  --streamdown-scrollbar-thumb: color-mix(in oklab, var(--code-block-fg, #e1e4e8) 22%, transparent);
+  --streamdown-scrollbar-thumb-hover: color-mix(in oklab, var(--code-block-fg, #e1e4e8) 38%, transparent);
+  --streamdown-scrollbar-thumb-active: color-mix(in oklab, var(--code-block-fg, #e1e4e8) 50%, transparent);
+}
+
+[data-streamdown="table-wrapper"]>div:has([data-streamdown="table"]):not([data-slot="scroll-area-viewport"])::-webkit-scrollbar,
+[data-streamdown="table-fullscreen"] .flex-1.overflow-auto:not([data-slot="scroll-area-viewport"])::-webkit-scrollbar,
+[data-streamdown="code-block-body"]:not([data-slot="scroll-area-viewport"])::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+[data-streamdown="table-wrapper"]>div:has([data-streamdown="table"]):not([data-slot="scroll-area-viewport"])::-webkit-scrollbar-track,
+[data-streamdown="table-wrapper"]>div:has([data-streamdown="table"]):not([data-slot="scroll-area-viewport"])::-webkit-scrollbar-corner,
+[data-streamdown="table-fullscreen"] .flex-1.overflow-auto:not([data-slot="scroll-area-viewport"])::-webkit-scrollbar-track,
+[data-streamdown="table-fullscreen"] .flex-1.overflow-auto:not([data-slot="scroll-area-viewport"])::-webkit-scrollbar-corner,
+[data-streamdown="code-block-body"]:not([data-slot="scroll-area-viewport"])::-webkit-scrollbar-track,
+[data-streamdown="code-block-body"]:not([data-slot="scroll-area-viewport"])::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+[data-streamdown="table-wrapper"]>div:has([data-streamdown="table"]):not([data-slot="scroll-area-viewport"])::-webkit-scrollbar-thumb,
+[data-streamdown="table-fullscreen"] .flex-1.overflow-auto:not([data-slot="scroll-area-viewport"])::-webkit-scrollbar-thumb,
+[data-streamdown="code-block-body"]:not([data-slot="scroll-area-viewport"])::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+  background-color: transparent;
+}
+
+[data-streamdown="table-wrapper"]>div:has([data-streamdown="table"]):not([data-slot="scroll-area-viewport"]):is(:hover, :focus-within)::-webkit-scrollbar-thumb,
+[data-streamdown="table-fullscreen"] .flex-1.overflow-auto:not([data-slot="scroll-area-viewport"]):is(:hover, :focus-within)::-webkit-scrollbar-thumb,
+[data-streamdown="code-block-body"]:not([data-slot="scroll-area-viewport"]):is(:hover, :focus-within)::-webkit-scrollbar-thumb {
+  background-color: var(--streamdown-scrollbar-thumb);
+}
+
+[data-streamdown="table-wrapper"]>div:has([data-streamdown="table"]):not([data-slot="scroll-area-viewport"])::-webkit-scrollbar-thumb:hover,
+[data-streamdown="table-fullscreen"] .flex-1.overflow-auto:not([data-slot="scroll-area-viewport"])::-webkit-scrollbar-thumb:hover,
+[data-streamdown="code-block-body"]:not([data-slot="scroll-area-viewport"])::-webkit-scrollbar-thumb:hover {
+  background-color: var(--streamdown-scrollbar-thumb-hover);
+}
+
+[data-streamdown="table-wrapper"]>div:has([data-streamdown="table"]):not([data-slot="scroll-area-viewport"])::-webkit-scrollbar-thumb:active,
+[data-streamdown="table-fullscreen"] .flex-1.overflow-auto:not([data-slot="scroll-area-viewport"])::-webkit-scrollbar-thumb:active,
+[data-streamdown="code-block-body"]:not([data-slot="scroll-area-viewport"])::-webkit-scrollbar-thumb:active {
+  background-color: var(--streamdown-scrollbar-thumb-active);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  [data-streamdown="table-wrapper"]>div:has([data-streamdown="table"]):not([data-slot="scroll-area-viewport"]),
+  [data-streamdown="table-fullscreen"] .flex-1.overflow-auto:not([data-slot="scroll-area-viewport"]),
+  [data-streamdown="code-block-body"]:not([data-slot="scroll-area-viewport"]) {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+
+  [data-streamdown="table-wrapper"]>div:has([data-streamdown="table"]):not([data-slot="scroll-area-viewport"]):is(:hover, :focus-within),
+  [data-streamdown="table-fullscreen"] .flex-1.overflow-auto:not([data-slot="scroll-area-viewport"]):is(:hover, :focus-within),
+  [data-streamdown="code-block-body"]:not([data-slot="scroll-area-viewport"]):is(:hover, :focus-within) {
+    scrollbar-color: var(--streamdown-scrollbar-thumb) transparent;
+  }
+}
+
 
 
 

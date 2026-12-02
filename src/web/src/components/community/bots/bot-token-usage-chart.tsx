@@ -16,6 +16,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
@@ -973,7 +974,11 @@ function BotUsageDetailDialog({
 
         <DetailMetricTabs value={metricMode} onChange={setMetricMode} />
 
-        <div className="scrollbar-none flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain">
+        <ScrollArea
+          className="flex min-h-0 flex-1 flex-col"
+          viewportClassName="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
+          contentClassName="flex min-w-0 flex-col gap-4"
+        >
           <InteractiveUsageChart
             days={rollup.aggregatedDays}
             windowDays={windowDays}
@@ -1037,7 +1042,7 @@ function BotUsageDetailDialog({
               </div>
             </div>
           )}
-        </div>
+        </ScrollArea>
       </DialogContent>
     </Dialog>
   )
@@ -1075,7 +1080,11 @@ function AgentUsageDetailDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="scrollbar-none flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain">
+        <ScrollArea
+          className="flex min-h-0 flex-1 flex-col"
+          viewportClassName="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
+          contentClassName="flex min-w-0 flex-col gap-4"
+        >
           <InteractiveUsageChart
             days={agent.days}
             windowDays={windowDays}
@@ -1131,7 +1140,7 @@ function AgentUsageDetailDialog({
               </div>
             </div>
           )}
-        </div>
+        </ScrollArea>
       </DialogContent>
     </Dialog>
   )
@@ -1174,7 +1183,11 @@ function ModelUsageDetailDialog({
           </p>
         </DialogHeader>
 
-        <div className="scrollbar-none flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain">
+        <ScrollArea
+          className="flex min-h-0 flex-1 flex-col"
+          viewportClassName="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
+          contentClassName="flex min-w-0 flex-col gap-4"
+        >
           <InteractiveUsageChart
             days={modelItem.days}
             windowDays={windowDays}
@@ -1228,7 +1241,7 @@ function ModelUsageDetailDialog({
               </div>
             </div>
           )}
-        </div>
+        </ScrollArea>
       </DialogContent>
     </Dialog>
   )
@@ -1269,7 +1282,11 @@ function MachineUsageDetailDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="scrollbar-none flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain">
+        <ScrollArea
+          className="flex min-h-0 flex-1 flex-col"
+          viewportClassName="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
+          contentClassName="flex min-w-0 flex-col gap-4"
+        >
           <InteractiveUsageChart
             days={rollup.days}
             windowDays={windowDays}
@@ -1321,7 +1338,7 @@ function MachineUsageDetailDialog({
               </div>
             </div>
           )}
-        </div>
+        </ScrollArea>
       </DialogContent>
     </Dialog>
   )

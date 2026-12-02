@@ -19,6 +19,7 @@ import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp
 import { Kbd } from "@/components/ui/kbd"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -488,14 +489,14 @@ export function BrandVisual() {
           </div>
           <div className={s.grid2}>
             <Panel label="Calendar">
-              <div className="max-w-full overflow-x-auto">
+              <ScrollArea orientation="horizontal" className="max-w-full">
                 <Calendar
                   mode="single"
                   defaultMonth={SPECIMEN_CALENDAR_DATE}
                   selected={calendarDate}
                   onSelect={setCalendarDate}
                 />
-              </div>
+              </ScrollArea>
             </Panel>
             <Panel label="Schedule status · Decision card · Open Artifact">
               <div className="flex min-w-0 flex-col gap-4">
