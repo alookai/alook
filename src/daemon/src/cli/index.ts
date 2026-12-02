@@ -923,7 +923,7 @@ function buildProgram(stdin: CliInputStream): Command {
     )
     .option(
       "--ask",
-      "send a structured decision card from UTF-8 JSON on --stdin (max 8 KiB; required summary 1-240 chars, questions with recommended: true option, optional mentions and header)",
+      'send a structured decision card from UTF-8 JSON on --stdin (max 8 KiB; required: summary 1-240 chars, questions with recommended: true option; optional: mentions, header), e.g. {"summary":"Pick next step","questions":[{"header":"Priority","question":"Where should we start?","options":[{"label":"Add dev bot","recommended":true},{"label":"Ship now"}]}]}',
     )
     .option(
       "-a, --attachment <id>",

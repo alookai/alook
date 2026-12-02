@@ -30,7 +30,7 @@ export const MANUAL_BUTLER_BIO =
   "Your personal Alook butler — helps coordinate your work, add specialist bots, and set up shared workspaces."
 
 export const MANUAL_BUTLER_WAKE_PROMPT =
-  "I just set you up as my first Alook butler. Look around my recent local work on this machine to gather context (or ask me one quick question if nothing is obvious), then skip any intro chatter and suggest the single highest-leverage way Alook's core strengths (parallel specialist bots running asynchronously, stepping away from the terminal to follow up from browser or phone, recurring schedules, or a shared workspace once multi-bot collaboration helps) can lighten my current work — with a quick 1-click choice to start."
+  "I just set you up as my first Alook butler. Look around my recent local work on this machine to gather context (or ask me one quick question if nothing is obvious), then skip any intro chatter and suggest the single highest-leverage way Alook's core strengths (parallel specialist bots running asynchronously, stepping away from the terminal to follow up from browser or phone, recurring schedules, or a shared workspace once multi-bot collaboration helps) can lighten my current work — with a quick 1-click choice to start. You can propose new specialist bots or a shared server for me to approve if needed."
 
 export type OnboardingBotCreateResponse = {
   bot: {

@@ -43,7 +43,7 @@ export function registerPlatformCommands(program: Command, getApi: () => ServerA
   })
   const bot = platform.command("bot").description("read bots or request owner-approved creation").exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .option("--list", "list your owner's bot summaries")
-    .option("--create <bot-json>", "request one bot (repeat up to 20; required: name, machineId, backendId, reason; optional: description, model, reasoningEffort); sends one DM approval card and creates nothing until owner approves", (value: string, previous: string[]) => [...previous, value], [])
+    .option("--create <bot-json>", 'request one bot (repeat up to 20; required: name, machineId, backendId, reason; optional: description, model, reasoningEffort), e.g. {"name":"Mireille","machineId":"m_123","backendId":"claude","reason":"Dedicated frontend reviewer","description":"Reviews UI PRs"}; sends one DM approval card and creates nothing until owner approves', (value: string, previous: string[]) => [...previous, value], [])
   bot.action(async () => {
     const opts = bot.opts()
     const values: string[] = opts.create
@@ -69,7 +69,7 @@ export function registerPlatformCommands(program: Command, getApi: () => ServerA
     output({ success: await api.platformBot({ action: "create", ...parsed.data }) })
   })
   const server = platform.command("server").description("request owner-approved server setup").exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .option("--setup <server-json>", "request a new server with channels, categories and owned bots (JSON with required: name, reason; optional: description, bots, channels, categories); sends one DM approval card and creates nothing until owner approves")
+    .option("--setup <server-json>", 'request a new server with channels, categories and owned bots (strict JSON; required: name, reason; optional: description, bots ["name#NNNN"], channels [{name,type?:"text"|"forum",topic?,members?}], categories [{name,private?,channels:[...]}]), e.g. {"name":"CastPulse","description":"Product hub","reason":"Separate dev and release work","bots":["Mireille#0042"],"categories":[{"name":"Engineering","private":false,"channels":[{"name":"dev","type":"text","topic":"Daily builds"},{"name":"issues","type":"forum","members":["Mireille#0042"]}]}],"channels":[{"name":"releases","type":"text"}]}; sends one DM approval card and creates nothing until owner approves')
     .option("--stdin", "read the --setup JSON payload from non-TTY stdin")
   server.action(async () => {
     const opts = server.opts()
