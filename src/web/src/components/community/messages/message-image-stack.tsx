@@ -6,6 +6,7 @@ import type React from "react"
 import { toast } from "sonner"
 import { ImageOff } from "@/components/icons/lucide"
 import { RemoteContentImage } from "@/components/remote-image/remote-image"
+import { useMessageImageStackThrow } from "@/hooks/community/use-message-image-stack-throw"
 import type { ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { useFileDownload } from "@/lib/file-download"
@@ -16,6 +17,9 @@ import {
   IMAGE_STACK_MAX_VISIBLE_CARDS,
   IMAGE_STACK_REST_TRANSFORMS,
   clampStackAspectRatio,
+  clampStackDragX,
+  computeDragCardTransform,
+  computeFanCardTransform,
   computeStackFanStepPx,
   getVisibleStackSlots,
   normalizeStackActiveIndex,
@@ -24,14 +28,17 @@ import {
 
 const DEFAULT_DESKTOP_HEIGHT_PX = 160
 const TOUCH_SWIPE_THRESHOLD_PX = 36
-const TOUCH_SWIPE_INTENT_PX = 12
+const TOUCH_SWIPE_INTENT_PX = 8
 const TOUCH_SWIPE_AXIS_RATIO = 1.2
+const THROW_OUT_X_PX = 160
 
-interface TouchSwipeGesture {
+interface DragSwipeGesture {
+  pointerId: number | null
   startX: number
   startY: number
   lastX: number
   lastY: number
+  lockedHorizontal: boolean
 }
 
 function StackCard({
@@ -41,9 +48,17 @@ function StackCard({
   visibleCount,
   overflowCount,
   expanded,
+  highlighted,
+  dimmed,
+  draggingTop,
+  dragX,
+  throwDirection,
+  fadingOutThrow,
   fanStepPx,
   cardWidthCss,
   selectMode,
+  onCardPointerEnter,
+  onCardFocus,
   onOpen,
   onReady,
 }: {
@@ -53,27 +68,73 @@ function StackCard({
   visibleCount: number
   overflowCount: number
   expanded: boolean
+  highlighted: boolean
+  dimmed: boolean
+  draggingTop: boolean
+  dragX: number
+  throwDirection: -1 | 1 | null
+  fadingOutThrow: boolean
   fanStepPx: number
   cardWidthCss: string
   selectMode?: boolean
+  onCardPointerEnter?: (event: React.PointerEvent<HTMLDivElement>) => void
+  onCardFocus?: () => void
   onOpen?: () => void
   onReady?: () => void
 }) {
   const download = useFileDownload(item.attachment)
   const rest = IMAGE_STACK_REST_TRANSFORMS[slot] ?? IMAGE_STACK_REST_TRANSFORMS[IMAGE_STACK_REST_TRANSFORMS.length - 1]
-  const transform = expanded
-    ? `translate3d(${slot * fanStepPx}px, 0px, 0) rotate(0deg)`
-    : `translate3d(${rest.xPx}px, ${rest.yPx}px, 0) rotate(${rest.rotateDeg}deg)`
+
+  let transform: string
+  let zIndex = visibleCount - slot
+
+  if (throwDirection !== null) {
+    transform = `translate3d(${throwDirection * THROW_OUT_X_PX}px, 6px, 0) rotate(${throwDirection * 11}deg) scale(0.94)`
+    zIndex = visibleCount + 2
+  } else if (draggingTop) {
+    transform = computeDragCardTransform(dragX)
+    zIndex = visibleCount + 2
+  } else if (expanded) {
+    transform = computeFanCardTransform({
+      slot,
+      visibleCount,
+      fanStepPx,
+      highlighted,
+    })
+    if (highlighted) {
+      zIndex = visibleCount + 4
+    }
+  } else if (dragX !== 0 && slot > 0) {
+    const progress = Math.min(1, Math.abs(dragX) / 140)
+    const prevRest = IMAGE_STACK_REST_TRANSFORMS[slot - 1] ?? IMAGE_STACK_REST_TRANSFORMS[0]
+    const xPx = Math.round((rest.xPx + (prevRest.xPx - rest.xPx) * progress) * 10) / 10
+    const yPx = Math.round((rest.yPx + (prevRest.yPx - rest.yPx) * progress) * 10) / 10
+    const rotateDeg = Math.round((rest.rotateDeg + (prevRest.rotateDeg - rest.rotateDeg) * progress) * 10) / 10
+    transform = `translate3d(${xPx}px, ${yPx}px, 0) rotate(${rotateDeg}deg)`
+  } else {
+    transform = `translate3d(${rest.xPx}px, ${rest.yPx}px, 0) rotate(${rest.rotateDeg}deg)`
+  }
 
   return (
     <div
       data-stack-card-slot={slot}
       data-stack-card-index={item.index}
-      className="absolute top-0 left-0 h-(--image-stack-height) origin-bottom-left will-change-transform transition-transform duration-200 ease-out motion-reduce:transition-none"
+      data-stack-card-highlighted={highlighted ? "true" : undefined}
+      data-stack-card-throwing={throwDirection !== null ? "true" : undefined}
+      onPointerEnter={onCardPointerEnter}
+      onFocus={onCardFocus}
+      className={cn(
+        "absolute top-0 left-0 h-(--image-stack-height) origin-bottom-left will-change-transform motion-reduce:transition-none",
+        draggingTop
+          ? "transition-none"
+          : "transition-all duration-300 ease-out",
+        fadingOutThrow && "pointer-events-none opacity-0",
+      )}
       style={{
         width: cardWidthCss,
         transform,
-        zIndex: visibleCount - slot,
+        zIndex,
+        filter: dimmed ? "brightness(0.92)" : undefined,
       }}
     >
       <RemoteContentImage
@@ -82,9 +143,15 @@ function StackCard({
         alt={item.attachment.name}
         width={item.attachment.width}
         height={item.attachment.height}
+        draggable={false}
         onActivate={selectMode ? undefined : onOpen}
-        frameClassName="block size-full rounded-lg border border-border bg-card shadow-sm transition-colors hover:border-primary/40"
-        imageClassName="block rounded-lg object-cover"
+        frameClassName={cn(
+          "block size-full rounded-lg border bg-card transition duration-200 ease-out motion-reduce:transition-none",
+          highlighted
+            ? "border-primary/50 shadow-xl ring-1 ring-primary/25"
+            : "border-border shadow-sm hover:border-primary/40",
+        )}
+        imageClassName="block rounded-lg object-cover select-none"
         errorLabel={<ImageOff role="img" aria-label="Image unavailable" className="size-7" />}
         onReady={onReady}
         renderFrame={(frame) => (
@@ -122,42 +189,64 @@ export function MessageImageStack({
   message,
   items,
   selectMode,
+  interactionMode = "auto",
   onPreviewImage,
   onImageLoad,
 }: {
   message: RenderMsg
   items: readonly VisibleImageEntry[]
   selectMode?: boolean
+  interactionMode?: "auto" | "touch"
   onPreviewImage?: (image: ImagePreview) => void
   onImageLoad?: () => void
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const cardMeasureRef = useRef<HTMLDivElement | null>(null)
-  const touchGestureRef = useRef<TouchSwipeGesture | null>(null)
+  const dragGestureRef = useRef<DragSwipeGesture | null>(null)
   const suppressNextClickRef = useRef(false)
 
   const firstItem = items[0]
   const aspectRatio = clampStackAspectRatio(firstItem?.attachment.width, firstItem?.attachment.height)
   const visibleCount = Math.min(items.length, IMAGE_STACK_MAX_VISIBLE_CARDS)
+  const touchOnlyMode = interactionMode === "touch"
 
   const [activeIndex, setActiveIndex] = useState(0)
+  const [hasCycled, setHasCycled] = useState(false)
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
+  const [hoveredSlot, setHoveredSlot] = useState<number | null>(null)
+  const [focusedSlot, setFocusedSlot] = useState<number | null>(null)
+  const [dragX, setDragX] = useState(0)
+  const [dragging, setDragging] = useState(false)
   const [fanStepPx, setFanStepPx] = useState(() =>
     computeStackFanStepPx(0, Math.round(DEFAULT_DESKTOP_HEIGHT_PX * aspectRatio), visibleCount),
   )
+  const { thrownCard, triggerThrow, clearThrow } = useMessageImageStackThrow()
 
   if (!firstItem) return null
 
   const normalizedActiveIndex = normalizeStackActiveIndex(activeIndex, items.length)
   const visibleSlots = getVisibleStackSlots(items, normalizedActiveIndex, IMAGE_STACK_MAX_VISIBLE_CARDS)
-  const expanded = !selectMode && (hovered || focused)
+  const expanded = !selectMode && !touchOnlyMode && !dragging && (hovered || focused)
+  const highlightedSlot = expanded ? (hoveredSlot ?? focusedSlot) : null
   const cardWidthRawCss = `calc(var(--image-stack-height) * ${aspectRatio})`
   const cardWidthCss = `min(100%, ${cardWidthRawCss})`
   const restMaxOffsetPx =
     IMAGE_STACK_REST_TRANSFORMS[Math.max(0, visibleSlots.length - 1)]?.xPx ?? 0
   const deckSpanPx = expanded ? Math.max(0, (visibleSlots.length - 1) * fanStepPx) : restMaxOffsetPx
   const deckWidthCss = deckSpanPx > 0 ? `min(100%, calc(${cardWidthRawCss} + ${deckSpanPx}px))` : cardWidthCss
+  const showingCycleCount = hasCycled || dragging || normalizedActiveIndex > 0
+  const countPillText = showingCycleCount
+    ? `${normalizedActiveIndex + 1} / ${items.length}`
+    : String(items.length)
+  const countPillAriaLabel = showingCycleCount
+    ? `Image ${normalizedActiveIndex + 1} of ${items.length}`
+    : `${items.length} images`
+
+  const thrownExtraItem =
+    thrownCard !== null && !visibleSlots.some((entry) => entry.item.index === thrownCard.itemIndex)
+      ? items.find((entry) => entry.index === thrownCard.itemIndex) ?? null
+      : null
 
   const syncFanStep = () => {
     const containerWidth = containerRef.current?.clientWidth ?? 0
@@ -168,8 +257,76 @@ export function MessageImageStack({
     setFanStepPx(computeStackFanStepPx(containerWidth, cardWidth, visibleSlots.length))
   }
 
+  const beginDrag = (clientX: number, clientY: number, pointerId: number | null) => {
+    clearThrow()
+    suppressNextClickRef.current = false
+    setHovered(false)
+    setHoveredSlot(null)
+    dragGestureRef.current = {
+      pointerId,
+      startX: clientX,
+      startY: clientY,
+      lastX: clientX,
+      lastY: clientY,
+      lockedHorizontal: false,
+    }
+  }
+
+  const updateDrag = (clientX: number, clientY: number): boolean => {
+    const gesture = dragGestureRef.current
+    if (!gesture) return false
+    gesture.lastX = clientX
+    gesture.lastY = clientY
+    const dx = clientX - gesture.startX
+    const dy = clientY - gesture.startY
+    if (!gesture.lockedHorizontal) {
+      if (Math.abs(dx) >= TOUCH_SWIPE_INTENT_PX && Math.abs(dx) > Math.abs(dy) * TOUCH_SWIPE_AXIS_RATIO) {
+        gesture.lockedHorizontal = true
+      } else {
+        return false
+      }
+    }
+    setDragging(true)
+    setDragX(clampStackDragX(dx))
+    return true
+  }
+
+  const finishDrag = (endX: number, endY: number): boolean => {
+    const gesture = dragGestureRef.current
+    dragGestureRef.current = null
+    setDragging(false)
+    setDragX(0)
+    if (!gesture || selectMode) return false
+
+    const dx = endX - gesture.startX
+    const dy = endY - gesture.startY
+    const movedHorizontally = gesture.lockedHorizontal || Math.abs(dx) > Math.abs(dy) * TOUCH_SWIPE_AXIS_RATIO
+    if (Math.abs(dx) >= TOUCH_SWIPE_THRESHOLD_PX && movedHorizontally) {
+      const topItem = visibleSlots[0]?.item
+      const direction: -1 | 1 = dx < 0 ? -1 : 1
+      const delta = dx < 0 ? 1 : -1
+      setActiveIndex((prev) => normalizeStackActiveIndex(prev + delta, items.length))
+      setHasCycled(true)
+      if (topItem) {
+        triggerThrow(topItem.index, direction)
+      }
+      suppressNextClickRef.current = true
+      return true
+    }
+    if (gesture.lockedHorizontal) {
+      suppressNextClickRef.current = true
+    }
+    return false
+  }
+
+  const cancelDrag = () => {
+    dragGestureRef.current = null
+    setDragging(false)
+    setDragX(0)
+  }
+
   const handlePointerEnter = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (selectMode || event.pointerType === "touch") return
+    if (selectMode || touchOnlyMode || event.pointerType === "touch") return
     syncFanStep()
     setHovered(true)
   }
@@ -177,6 +334,7 @@ export function MessageImageStack({
   const handlePointerLeave = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "touch") return
     setHovered(false)
+    setHoveredSlot(null)
   }
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -184,11 +342,52 @@ export function MessageImageStack({
       if (!selectMode) event.stopPropagation()
       return
     }
+    if (touchOnlyMode && !selectMode && event.button === 0) {
+      beginDrag(event.clientX, event.clientY, event.pointerId)
+      try {
+        event.currentTarget.setPointerCapture?.(event.pointerId)
+      } catch {
+        // Synthetic pointer events in tests may not support capture.
+      }
+      return
+    }
     suppressNextClickRef.current = false
   }
 
+  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!touchOnlyMode || event.pointerType === "touch") return
+    const gesture = dragGestureRef.current
+    if (!gesture || gesture.pointerId !== event.pointerId) return
+    if (updateDrag(event.clientX, event.clientY)) {
+      event.stopPropagation()
+    }
+  }
+
+  const handlePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!touchOnlyMode || event.pointerType === "touch") return
+    const gesture = dragGestureRef.current
+    if (!gesture || gesture.pointerId !== event.pointerId) return
+    try {
+      if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId)
+      }
+    } catch {
+      // Ignore release failures on synthetic events.
+    }
+    if (finishDrag(event.clientX, event.clientY)) {
+      event.stopPropagation()
+    }
+  }
+
+  const handlePointerCancel = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!touchOnlyMode || event.pointerType === "touch") return
+    const gesture = dragGestureRef.current
+    if (!gesture || gesture.pointerId !== event.pointerId) return
+    cancelDrag()
+  }
+
   const handleFocus = () => {
-    if (selectMode) return
+    if (selectMode || touchOnlyMode) return
     syncFanStep()
     setFocused(true)
   }
@@ -196,59 +395,43 @@ export function MessageImageStack({
   const handleBlur = (event: React.FocusEvent<HTMLDivElement>) => {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
       setFocused(false)
+      setFocusedSlot(null)
     }
   }
 
   const handleTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
     suppressNextClickRef.current = false
     if (selectMode || event.touches.length !== 1) {
-      touchGestureRef.current = null
+      cancelDrag()
       return
     }
     const touch = event.touches[0]
     if (!touch) return
-    setHovered(false)
-    touchGestureRef.current = {
-      startX: touch.clientX,
-      startY: touch.clientY,
-      lastX: touch.clientX,
-      lastY: touch.clientY,
-    }
+    beginDrag(touch.clientX, touch.clientY, null)
   }
 
   const handleTouchMove = (event: React.TouchEvent<HTMLDivElement>) => {
-    const gesture = touchGestureRef.current
-    if (!gesture || event.touches.length !== 1) return
+    if (event.touches.length !== 1) return
     const touch = event.touches[0]
     if (!touch) return
-    gesture.lastX = touch.clientX
-    gesture.lastY = touch.clientY
-    const dx = touch.clientX - gesture.startX
-    const dy = touch.clientY - gesture.startY
-    if (Math.abs(dx) >= TOUCH_SWIPE_INTENT_PX && Math.abs(dx) > Math.abs(dy) * TOUCH_SWIPE_AXIS_RATIO) {
+    if (updateDrag(touch.clientX, touch.clientY)) {
       event.stopPropagation()
     }
   }
 
   const handleTouchEnd = (event: React.TouchEvent<HTMLDivElement>) => {
-    const gesture = touchGestureRef.current
-    touchGestureRef.current = null
-    if (!gesture || selectMode) return
+    const gesture = dragGestureRef.current
+    if (!gesture) return
     const touch = event.changedTouches[0]
     const endX = touch ? touch.clientX : gesture.lastX
     const endY = touch ? touch.clientY : gesture.lastY
-    const dx = endX - gesture.startX
-    const dy = endY - gesture.startY
-    if (Math.abs(dx) >= TOUCH_SWIPE_THRESHOLD_PX && Math.abs(dx) > Math.abs(dy) * TOUCH_SWIPE_AXIS_RATIO) {
-      const delta = dx < 0 ? 1 : -1
-      setActiveIndex((prev) => normalizeStackActiveIndex(prev + delta, items.length))
-      suppressNextClickRef.current = true
+    if (finishDrag(endX, endY)) {
       event.stopPropagation()
     }
   }
 
   const handleTouchCancel = () => {
-    touchGestureRef.current = null
+    cancelDrag()
   }
 
   const createOpenHandler = (item: VisibleImageEntry) => {
@@ -286,11 +469,21 @@ export function MessageImageStack({
         data-stack-state={expanded ? "expanded" : "stacked"}
         data-stack-active-index={normalizedActiveIndex}
         data-stack-fan-step={fanStepPx}
-        className="relative h-(--image-stack-height) max-w-full touch-pan-y select-none"
+        data-stack-highlighted-slot={highlightedSlot !== null ? highlightedSlot : undefined}
+        data-stack-dragging={dragging ? "true" : undefined}
+        data-stack-drag-x={dragging ? dragX : undefined}
+        data-stack-throwing={thrownCard !== null ? "true" : undefined}
+        className={cn(
+          "relative h-(--image-stack-height) max-w-full touch-pan-y select-none",
+          touchOnlyMode && !selectMode && (dragging ? "cursor-grabbing" : "cursor-grab"),
+        )}
         style={{ width: deckWidthCss }}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
         onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
         onFocus={handleFocus}
         onBlur={handleBlur}
         onTouchStart={handleTouchStart}
@@ -306,22 +499,62 @@ export function MessageImageStack({
           style={{ width: cardWidthCss }}
         />
 
-        {visibleSlots.map(({ item, slot, overflowCount }) => (
+        {visibleSlots.map(({ item, slot, overflowCount }) => {
+          const isHighlighted = highlightedSlot === slot
+          const isDimmed = highlightedSlot !== null && highlightedSlot !== slot
+          const isThrowing = thrownCard?.itemIndex === item.index
+          return (
+            <StackCard
+              key={`${message.id}:${item.index}`}
+              messageId={message.id}
+              item={item}
+              slot={slot}
+              visibleCount={visibleSlots.length}
+              overflowCount={overflowCount}
+              expanded={expanded}
+              highlighted={isHighlighted}
+              dimmed={isDimmed}
+              draggingTop={dragging && slot === 0}
+              dragX={dragX}
+              throwDirection={isThrowing ? thrownCard.direction : null}
+              fadingOutThrow={false}
+              fanStepPx={fanStepPx}
+              cardWidthCss={cardWidthCss}
+              selectMode={selectMode}
+              onCardPointerEnter={(event) => {
+                if (selectMode || touchOnlyMode || event.pointerType === "touch") return
+                setHoveredSlot(slot)
+              }}
+              onCardFocus={() => {
+                if (selectMode || touchOnlyMode) return
+                setFocusedSlot(slot)
+              }}
+              onOpen={createOpenHandler(item)}
+              onReady={onImageLoad}
+            />
+          )
+        })}
+
+        {thrownExtraItem && thrownCard && (
           <StackCard
-            key={`${message.id}:${item.index}`}
+            key={`${message.id}:${thrownExtraItem.index}`}
             messageId={message.id}
-            item={item}
-            slot={slot}
+            item={thrownExtraItem}
+            slot={visibleSlots.length}
             visibleCount={visibleSlots.length}
-            overflowCount={overflowCount}
-            expanded={expanded}
+            overflowCount={0}
+            expanded={false}
+            highlighted={false}
+            dimmed={false}
+            draggingTop={false}
+            dragX={0}
+            throwDirection={thrownCard.direction}
+            fadingOutThrow={true}
             fanStepPx={fanStepPx}
             cardWidthCss={cardWidthCss}
-            selectMode={selectMode}
-            onOpen={createOpenHandler(item)}
-            onReady={onImageLoad}
+            selectMode={true}
           />
-        ))}
+        )}
 
         <div
           className="pointer-events-none absolute top-0 left-0 z-10 h-(--image-stack-height)"
@@ -329,14 +562,14 @@ export function MessageImageStack({
         >
           <span
             data-stack-count-pill
-            aria-label={`${items.length} images`}
+            aria-label={countPillAriaLabel}
             className={cn(
               "absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-xs font-medium text-white tabular-nums shadow-sm transition-opacity duration-150 motion-reduce:transition-none",
               expanded ? "opacity-0" : "opacity-100",
             )}
           >
             <Images aria-hidden className="size-3" />
-            <span>{items.length}</span>
+            <span>{countPillText}</span>
           </span>
         </div>
       </div>

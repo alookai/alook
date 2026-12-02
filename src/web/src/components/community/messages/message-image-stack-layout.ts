@@ -36,6 +36,50 @@ export const IMAGE_STACK_REST_TRANSFORMS: readonly { xPx: number; yPx: number; r
   { xPx: 22, yPx: 5, rotateDeg: 7.5 },
 ]
 
+const IMAGE_STACK_MAX_DRAG_PX = 220
+const IMAGE_STACK_MAX_DRAG_ROTATE_DEG = 14
+const IMAGE_STACK_HIGHLIGHT_LIFT_PX = 10
+const IMAGE_STACK_HIGHLIGHT_SCALE = 1.04
+
+export function computeFanCardTransform({
+  slot,
+  visibleCount,
+  fanStepPx,
+  highlighted,
+}: {
+  slot: number
+  visibleCount: number
+  fanStepPx: number
+  highlighted: boolean
+}): string {
+  const xPx = slot * fanStepPx
+  const center = (visibleCount - 1) / 2
+  const offsetFromCenter = slot - center
+  const arcYPx = Math.round(offsetFromCenter * offsetFromCenter * 2.5)
+  const rawRotate = offsetFromCenter * 2.5
+  const arcRotateDeg = Math.sign(rawRotate) * Math.round(Math.abs(rawRotate) * 10) / 10
+
+  if (highlighted) {
+    return `translate3d(${xPx}px, ${arcYPx - IMAGE_STACK_HIGHLIGHT_LIFT_PX}px, 0) rotate(0deg) scale(${IMAGE_STACK_HIGHLIGHT_SCALE})`
+  }
+  return `translate3d(${xPx}px, ${arcYPx}px, 0) rotate(${arcRotateDeg}deg)`
+}
+
+export function clampStackDragX(rawDx: number): number {
+  if (!Number.isFinite(rawDx)) return 0
+  return Math.max(-IMAGE_STACK_MAX_DRAG_PX, Math.min(IMAGE_STACK_MAX_DRAG_PX, Math.round(rawDx)))
+}
+
+export function computeDragCardTransform(dragX: number): string {
+  const clampedX = clampStackDragX(dragX)
+  const yPx = Math.min(12, Math.round(Math.abs(clampedX) * 0.06))
+  const rotateDeg = Math.max(
+    -IMAGE_STACK_MAX_DRAG_ROTATE_DEG,
+    Math.min(IMAGE_STACK_MAX_DRAG_ROTATE_DEG, Math.round(clampedX * 0.08 * 10) / 10),
+  )
+  return `translate3d(${clampedX}px, ${yPx}px, 0) rotate(${rotateDeg}deg)`
+}
+
 export function groupVisibleAttachments(
   visibleAttachments: readonly VisibleAttachmentEntry[],
 ): AttachmentRenderGroup[] {

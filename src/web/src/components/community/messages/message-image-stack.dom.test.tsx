@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, screen, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import type { Attachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { MessageEmbedList } from "./message-embed-list"
+import { MessageImageStack } from "./message-image-stack"
 
 function makeImage(n: number, width = 800, height = 600): Extract<Attachment, { kind: "image" }> {
   return {
@@ -66,6 +67,8 @@ function renderEmbedList(
 
 describe("MessageImageStack & MessageEmbedList grouping", () => {
   afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
 
@@ -123,7 +126,7 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     expect(overflowBadge?.className).toContain("opacity-0")
   })
 
-  it("fans out via CSS transform on hover and focus-within with width-clamped step, and collapses on leave/blur", () => {
+  it("fans out in a subtle arc, elevates hovered/focused back cards with top zIndex/lift/scale and dims siblings", () => {
     const attachments = Array.from({ length: 5 }, (_, i) => makeImage(i, 800, 600))
     const view = renderEmbedList(attachments, { id: "m-fan", onPreviewImage: vi.fn() })
     const stack = view.getByTestId(tid.messageImageStack("m-fan", 0))
@@ -133,39 +136,60 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     const measureFrame = stack.firstElementChild as HTMLElement
     Object.defineProperty(measureFrame, "offsetWidth", { configurable: true, value: 180 })
 
-    // Hover with mouse fans out and clamps step to floor((420 - 180) / 3) = 80px
+    // Hover with mouse fans out in a subtle arc and clamps step to floor((420 - 180) / 3) = 80px
     fireEvent.pointerEnter(stack, { pointerType: "mouse" })
     expect(stack).toHaveAttribute("data-stack-state", "expanded")
     expect(stack).toHaveAttribute("data-stack-fan-step", "80")
 
     const cards = Array.from(stack.querySelectorAll<HTMLElement>("[data-stack-card-slot]"))
-    expect(cards[0]?.style.transform).toBe("translate3d(0px, 0px, 0) rotate(0deg)")
-    expect(cards[1]?.style.transform).toBe("translate3d(80px, 0px, 0) rotate(0deg)")
-    expect(cards[2]?.style.transform).toBe("translate3d(160px, 0px, 0) rotate(0deg)")
-    expect(cards[3]?.style.transform).toBe("translate3d(240px, 0px, 0) rotate(0deg)")
+    expect(cards[0]?.style.transform).toBe("translate3d(0px, 6px, 0) rotate(-3.8deg)")
+    expect(cards[1]?.style.transform).toBe("translate3d(80px, 1px, 0) rotate(-1.3deg)")
+    expect(cards[2]?.style.transform).toBe("translate3d(160px, 1px, 0) rotate(1.3deg)")
+    expect(cards[3]?.style.transform).toBe("translate3d(240px, 6px, 0) rotate(3.8deg)")
     expect(stack.querySelector<HTMLElement>("[data-stack-overflow-badge]")?.className).toContain("opacity-100")
 
-    // Leaving collapses back to angled stack
+    // Hovering a back card (slot 2) elevates it above siblings with -10px lift, scale(1.04), deeper shadow, and dimmed siblings
+    fireEvent.pointerEnter(cards[2]!, { pointerType: "mouse" })
+    expect(stack).toHaveAttribute("data-stack-highlighted-slot", "2")
+    expect(cards[2]).toHaveAttribute("data-stack-card-highlighted", "true")
+    expect(Number(cards[2]!.style.zIndex)).toBeGreaterThan(Number(cards[0]!.style.zIndex))
+    expect(cards[2]?.style.transform).toBe("translate3d(160px, -9px, 0) rotate(0deg) scale(1.04)")
+    expect(cards[2]?.querySelector<HTMLElement>("[data-remote-image-frame]")?.className).toContain("shadow-xl")
+    expect(cards[0]?.style.filter).toBe("brightness(0.92)")
+    expect(cards[2]?.style.filter).toBe("")
+
+    // Leaving collapses back to angled stack and clears highlight/dimming
     fireEvent.pointerLeave(stack, { pointerType: "mouse" })
     expect(stack).toHaveAttribute("data-stack-state", "stacked")
+    expect(stack).not.toHaveAttribute("data-stack-highlighted-slot")
+    expect(cards[0]?.style.filter).toBe("")
     expect(cards[1]?.style.transform).toContain("rotate(2.5deg)")
 
-    // Keyboard focus-within fans out and moving focus inside keeps it expanded
+    // Keyboard focus-within fans out and elevates the focused back card
     const buttons = stack.querySelectorAll<HTMLButtonElement>("button")
-    fireEvent.focus(buttons[0]!)
+    fireEvent.focus(buttons[3]!)
     expect(stack).toHaveAttribute("data-stack-state", "expanded")
-    fireEvent.blur(buttons[0]!, { relatedTarget: buttons[1]! })
+    expect(stack).toHaveAttribute("data-stack-highlighted-slot", "3")
+    expect(Number(cards[3]!.style.zIndex)).toBeGreaterThan(Number(cards[0]!.style.zIndex))
+    expect(cards[3]?.style.transform).toBe("translate3d(240px, -4px, 0) rotate(0deg) scale(1.04)")
+    expect(cards[0]?.style.filter).toBe("brightness(0.92)")
+    fireEvent.blur(buttons[3]!, { relatedTarget: buttons[1]! })
     expect(stack).toHaveAttribute("data-stack-state", "expanded")
     fireEvent.blur(buttons[1]!, { relatedTarget: document.body })
     expect(stack).toHaveAttribute("data-stack-state", "stacked")
   })
 
-  it("cycles top card on horizontal touch swipe without opening Lightbox, and opens Lightbox gallery at clicked image on tap", () => {
+  it("supports live horizontal drag-follow, spring-back, throw-to-back with activeIndex+1/total pill, and tap-to-Lightbox", () => {
+    vi.useFakeTimers()
+    vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: false }))
     const onPreviewImage = vi.fn()
     const onParentPointerDown = vi.fn()
     const attachments = Array.from({ length: 5 }, (_, i) => makeImage(i))
     const view = renderEmbedList(attachments, { id: "m-touch", onPreviewImage, onParentPointerDown })
     const stack = view.getByTestId(tid.messageImageStack("m-touch", 0))
+    const countPill = () => stack.querySelector<HTMLElement>("[data-stack-count-pill]")!
+
+    expect(countPill().textContent).toBe("5")
 
     // Touch pointerEnter does not trigger desktop hover fan-out
     fireEvent.pointerEnter(stack, { pointerType: "touch" })
@@ -175,25 +199,47 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     fireEvent.pointerDown(stack, { pointerType: "touch" })
     expect(onParentPointerDown).not.toHaveBeenCalled()
 
-    // Swipe left cycles top card 0 -> 1 and suppresses trailing click
+    // Live drag below threshold follows pointer and springs back on release without cycling
+    fireEvent.touchStart(stack, { touches: [{ clientX: 200, clientY: 80 }] })
+    fireEvent.touchMove(stack, { touches: [{ clientX: 176, clientY: 82 }] })
+    expect(stack).toHaveAttribute("data-stack-dragging", "true")
+    expect(stack).toHaveAttribute("data-stack-drag-x", "-24")
+    expect(countPill().textContent).toBe("1 / 5")
+    expect(stack.querySelector<HTMLElement>('[data-stack-card-slot="0"]')?.style.transform).toContain("translate3d(-24px")
+
+    fireEvent.touchEnd(stack, { changedTouches: [{ clientX: 176, clientY: 82 }] })
+    expect(stack).not.toHaveAttribute("data-stack-dragging")
+    expect(stack).toHaveAttribute("data-stack-active-index", "0")
+    expect(stack.querySelector<HTMLElement>('[data-stack-card-slot="0"]')?.style.transform).toBe("translate3d(0px, 0px, 0) rotate(0deg)")
+
+    // Swipe left past threshold throws top card, cycles 0 -> 1, updates pill to 2 / 5, and suppresses trailing click
     fireEvent.touchStart(stack, { touches: [{ clientX: 200, clientY: 80 }] })
     fireEvent.touchMove(stack, { touches: [{ clientX: 120, clientY: 84 }] })
     fireEvent.touchEnd(stack, { changedTouches: [{ clientX: 120, clientY: 84 }] })
     expect(stack).toHaveAttribute("data-stack-active-index", "1")
+    expect(stack).toHaveAttribute("data-stack-throwing", "true")
+    expect(countPill().textContent).toBe("2 / 5")
     expect(stack.querySelector<HTMLElement>('[data-stack-card-slot="0"]')).toHaveAttribute("data-stack-card-index", "1")
+
+    act(() => { vi.advanceTimersByTime(160) })
+    expect(stack).not.toHaveAttribute("data-stack-throwing")
 
     const topImageAfterLeft = view.getByTestId(tid.messageImage("m-touch", 1))
     fireEvent.click(topImageAfterLeft.closest("button")!)
     expect(onPreviewImage).not.toHaveBeenCalled()
 
-    // Swipe right cycles back 1 -> 0 -> 4
+    // Swipe right cycles back 1 -> 0 -> 4 and updates pill to 5 / 5
     fireEvent.touchStart(stack, { touches: [{ clientX: 100, clientY: 80 }] })
     fireEvent.touchEnd(stack, { changedTouches: [{ clientX: 180, clientY: 82 }] })
     expect(stack).toHaveAttribute("data-stack-active-index", "0")
+    expect(countPill().textContent).toBe("1 / 5")
 
     fireEvent.touchStart(stack, { touches: [{ clientX: 100, clientY: 80 }] })
     fireEvent.touchEnd(stack, { changedTouches: [{ clientX: 180, clientY: 82 }] })
     expect(stack).toHaveAttribute("data-stack-active-index", "4")
+    expect(countPill().textContent).toBe("5 / 5")
+
+    act(() => { vi.advanceTimersByTime(160) })
 
     // A fresh tap opens Lightbox at the clicked image with full gallery of all 5 images
     fireEvent.touchStart(stack, { touches: [{ clientX: 120, clientY: 80 }] })
@@ -213,6 +259,37 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
       "m-touch:3",
       "m-touch:4",
     ])
+  })
+
+  it("supports mouse pointer drag cycling in interactionMode='touch' and skips throw animation under reduced motion", () => {
+    vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: true }))
+    const attachments = Array.from({ length: 4 }, (_, i) => makeImage(i))
+    const message = makeMessage("m-touch-mode", attachments)
+    const items = attachments.map((attachment, index) => ({ attachment, index }))
+    const view = renderCommunity(
+      <MessageImageStack
+        message={message}
+        items={items}
+        interactionMode="touch"
+        onPreviewImage={vi.fn()}
+      />,
+    )
+    const stack = view.getByTestId(tid.messageImageStack("m-touch-mode", 0))
+
+    // Hover does not fan out in touch mode
+    fireEvent.pointerEnter(stack, { pointerType: "mouse" })
+    expect(stack).toHaveAttribute("data-stack-state", "stacked")
+
+    // Mouse pointer drag follows and flips card without throwing animation when reduced-motion is enabled
+    fireEvent.pointerDown(stack, { pointerType: "mouse", button: 0, pointerId: 1, clientX: 180, clientY: 60 })
+    fireEvent.pointerMove(stack, { pointerType: "mouse", pointerId: 1, clientX: 110, clientY: 62 })
+    expect(stack).toHaveAttribute("data-stack-dragging", "true")
+    expect(stack).toHaveAttribute("data-stack-drag-x", "-70")
+    fireEvent.pointerUp(stack, { pointerType: "mouse", pointerId: 1, clientX: 110, clientY: 62 })
+    expect(stack).toHaveAttribute("data-stack-active-index", "1")
+    expect(stack).not.toHaveAttribute("data-stack-throwing")
+    expect(stack.querySelector("[data-stack-count-pill]")?.textContent).toBe("2 / 4")
+    vi.unstubAllGlobals()
   })
 
   it("exposes AttachmentContextMenu per card and disables context menu, fan-out, and preview in selectMode", async () => {

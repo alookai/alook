@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest"
 import type { Attachment } from "@/lib/community/models/message"
 import {
   clampStackAspectRatio,
+  clampStackDragX,
+  computeDragCardTransform,
+  computeFanCardTransform,
   computeStackFanStepPx,
   getVisibleStackSlots,
   groupVisibleAttachments,
@@ -127,5 +130,23 @@ describe("getVisibleStackSlots", () => {
     const wrapped = getVisibleStackSlots(sixItems, -1)
     expect(wrapped.map((entry) => entry.item.index)).toEqual([5, 0, 1, 2])
     expect(wrapped[3]?.overflowCount).toBe(2)
+  })
+})
+
+describe("computeFanCardTransform & computeDragCardTransform", () => {
+  it("builds a subtle arc across fanned slots and lifts/scales the highlighted card by -10px and 1.04", () => {
+    const baseSlot2 = computeFanCardTransform({ slot: 2, visibleCount: 4, fanStepPx: 80, highlighted: false })
+    expect(baseSlot2).toBe("translate3d(160px, 1px, 0) rotate(1.3deg)")
+
+    const highlightedSlot2 = computeFanCardTransform({ slot: 2, visibleCount: 4, fanStepPx: 80, highlighted: true })
+    expect(highlightedSlot2).toBe("translate3d(160px, -9px, 0) rotate(0deg) scale(1.04)")
+  })
+
+  it("clamps horizontal drag distance and computes live drag translate3d + rotation", () => {
+    expect(clampStackDragX(-999)).toBe(-220)
+    expect(clampStackDragX(999)).toBe(220)
+    expect(clampStackDragX(Number.NaN)).toBe(0)
+    expect(computeDragCardTransform(-100)).toBe("translate3d(-100px, 6px, 0) rotate(-8deg)")
+    expect(computeDragCardTransform(50)).toBe("translate3d(50px, 3px, 0) rotate(4deg)")
   })
 })

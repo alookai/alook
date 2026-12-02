@@ -51,7 +51,15 @@ const mixedRatioStackImages: readonly StoryImage[] = [
   { kind: "image", name: "Square portrait", url: "/landing/people/alex.webp", width: 480, height: 480 },
   { kind: "image", name: "Wide flow", url: "/landing/values/flows.webp", width: 1280, height: 720 },
 ]
-function ImageStackExample({ id, images }: { id: string; images: readonly StoryImage[] }) {
+function ImageStackExample({
+  id,
+  images,
+  interactionMode = "auto",
+}: {
+  id: string
+  images: readonly StoryImage[]
+  interactionMode?: "auto" | "touch"
+}) {
   const [preview, setPreview] = useState<ImagePreview | null>(null)
   const message: RenderMsg = {
     id,
@@ -62,8 +70,18 @@ function ImageStackExample({ id, images }: { id: string; images: readonly StoryI
     attachments: [...images],
   }
   const items = images.map((attachment, index) => ({ attachment, index }))
-  return <div className="max-w-xl">
-    <MessageImageStack message={message} items={items} onPreviewImage={setPreview} />
+  return <div className={interactionMode === "touch" ? "flex max-w-xs flex-col gap-2" : "max-w-xl"}>
+    {interactionMode === "touch" && (
+      <div className="text-xs text-muted-foreground">
+        Drag the top card left or right to flip through the stack, release early to spring back, or tap to open Lightbox.
+      </div>
+    )}
+    <MessageImageStack
+      message={message}
+      items={items}
+      interactionMode={interactionMode}
+      onPreviewImage={setPreview}
+    />
     <ImageLightbox image={preview} onClose={() => setPreview(null)} />
   </div>
 }
@@ -80,5 +98,6 @@ export const ImageStackThree: Story = { render: () => <ImageStackExample id="sto
 export const ImageStackFour: Story = { render: () => <ImageStackExample id="storybook-image-stack-4" images={stackImages.slice(0, 4)} /> }
 export const ImageStackOverflow: Story = { render: () => <ImageStackExample id="storybook-image-stack-6" images={stackImages} /> }
 export const ImageStackMixedRatios: Story = { render: () => <ImageStackExample id="storybook-image-stack-mixed" images={mixedRatioStackImages} /> }
+export const ImageStackTouchSwipe: Story = { render: () => <ImageStackExample id="storybook-image-stack-touch" images={stackImages} interactionMode="touch" /> }
 export const Download: Story = { render: () => <FileDownloadButton url="/preview/example.txt" filename="example.ts">Download local example</FileDownloadButton> }
 export const InlineContent: Story = { render: () => <div className="flex flex-wrap items-center gap-3"><Spoiler>Hidden until opened</Spoiler><MentionPill onClick={fn()}>Alli</MentionPill><ChannelPill onClick={fn()}>general</ChannelPill><ServerPill onClick={fn()}>Studio</ServerPill><RedactedText text="Contact: [REDACTED]" /></div> }
