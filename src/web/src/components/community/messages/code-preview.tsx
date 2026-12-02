@@ -181,7 +181,7 @@ export function CodePreview({
             </pre>
             <pre
               className={cn(
-                "min-w-0 px-4 text-foreground",
+                "min-w-0 select-text px-4 text-foreground",
                 wrap ? "whitespace-pre-wrap wrap-break-word" : "whitespace-pre",
               )}
             >
@@ -189,13 +189,13 @@ export function CodePreview({
             </pre>
           </div>
         ) : (
-          <div className={cn("min-w-max py-3", wrap && "min-w-0")}>
+          <div className={cn("min-w-max select-text py-3", wrap && "min-w-0")}>
             {lines.map((line, index) => (
               <div key={index} className="grid min-h-6 grid-cols-[3.5rem_minmax(0,1fr)]">
                 <span aria-hidden="true" data-code-preview-line-numbers className="select-none border-r border-border/60 pr-3 text-right text-muted-foreground/60">
                   {index + 1}
                 </span>
-                <code className={cn("block min-w-0 px-4", wrap ? "whitespace-pre-wrap wrap-break-word" : "whitespace-pre")}>
+                <code className={cn("block min-w-0 select-text px-4", wrap ? "whitespace-pre-wrap wrap-break-word" : "whitespace-pre")}>
                   {highlight.kind === "highlighted"
                     ? (line as CodeToken[]).map((token, tokenIndex) => (
                         <span
