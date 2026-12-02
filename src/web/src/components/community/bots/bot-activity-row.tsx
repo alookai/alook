@@ -325,7 +325,7 @@ function TruncatedAuditLog({
         <DialogTitle className="pr-11">Activity details</DialogTitle>
         <ScrollArea
           viewportProps={{ "data-testid": tid.botActivityDetail }}
-          viewportClassName="max-h-[calc(var(--app-overlay-safe-height)-8rem)] whitespace-pre-wrap wrap-break-word font-mono text-xs leading-relaxed"
+          viewportClassName="max-h-[calc(var(--app-overlay-safe-height)-8rem)] select-text whitespace-pre-wrap wrap-break-word font-mono text-xs leading-relaxed"
         >
           {fullText}
         </ScrollArea>
@@ -342,7 +342,7 @@ function TruncatedAuditLog({
         className="max-w-[min(32rem,calc(var(--app-safe-width)-2rem))] overflow-hidden p-0 font-mono text-[12px] leading-relaxed"
       >
         <ScrollArea
-          viewportClassName="max-h-[min(24rem,calc(var(--app-overlay-safe-height)-2rem))] whitespace-pre-wrap wrap-break-word"
+          viewportClassName="max-h-[min(24rem,calc(var(--app-overlay-safe-height)-2rem))] select-text whitespace-pre-wrap wrap-break-word"
           contentClassName="px-3 py-1.5"
         >
           {fullText}

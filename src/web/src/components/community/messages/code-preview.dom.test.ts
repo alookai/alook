@@ -84,6 +84,26 @@ describe("CodePreview", () => {
     expect(token.style.getPropertyValue("--code-token-light")).toBe("#111111")
     expect(token.style.getPropertyValue("--code-token-dark")).toBe("#eeeeee")
     expect(token).toHaveTextContent("const")
+    for (const gutter of renderer!.container.querySelectorAll("[data-code-preview-line-numbers]")) {
+      expect(gutter).toHaveClass("select-none")
+    }
+    for (const codeLine of renderer!.container.querySelectorAll("code")) {
+      expect(codeLine).toHaveClass("select-text")
+    }
+  })
+
+  it("keeps compact plain-text code body selectable while line numbers stay select-none", async () => {
+    const content = Array.from({ length: 2_005 }, (_, index) => `line ${index + 1}`).join("\n")
+    let renderer: ReturnType<typeof render>
+    await act(async () => {
+      renderer = render(React.createElement(CodePreview, { content, language: null }))
+    })
+    await flush()
+
+    const lineNumberGutter = renderer!.container.querySelector("pre[data-code-preview-line-numbers]")
+    const codeBody = renderer!.container.querySelector("pre:not([data-code-preview-line-numbers])")
+    expect(lineNumberGutter).toHaveClass("select-none")
+    expect(codeBody).toHaveClass("select-text")
   })
 
   it("toggles wrapping and copies the exact original source", async () => {

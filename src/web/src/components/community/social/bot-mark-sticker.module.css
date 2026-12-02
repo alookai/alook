@@ -66,7 +66,7 @@
 .entry + .entry { margin-top: 16px; }
 .thoughtTime { display: block; margin-bottom: 4px; padding-inline: 8px; border-radius: 5px; color: var(--note-muted); font-size: 10px; line-height: 16px; }
 .thought { min-width: 0; width: 100%; padding: 4px 8px; font-size: 13px; line-height: 21px; cursor: pointer; user-select: text; }
-.markedBody { min-width: 0; margin-top: 4px; font-size: 12px; line-height: 16px; }
+.markedBody { min-width: 0; margin-top: 4px; font-size: 12px; line-height: 16px; user-select: text; }
 .thought > :global([data-community-message-body]), .markedBody > :global([data-community-message-body]) { min-width: 0; max-width: 100%; color: inherit; font-size: inherit; line-height: inherit; }
 .notebook :global([data-streamdown="table"]) { width: max-content !important; min-width: 100%; max-width: none; table-layout: auto; }
 .footer { display: flex; flex-shrink: 0; min-height: 45px; align-items: center; gap: 8px; margin-top: 0; border-top: 1px solid var(--note-rule); padding-top: 0; font-size: 12px; line-height: 16px; }

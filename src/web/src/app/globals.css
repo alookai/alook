@@ -3480,3 +3480,43 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   width: auto;
   min-width: 0;
 }
+
+@layer base {
+  :where([data-alook="app-shell"]),
+  :where([data-community-shell]),
+  :where(body:has([data-community-shell])) :where(
+    [data-slot="dialog-content"],
+    [data-slot="alert-dialog-content"],
+    [data-slot="sheet-content"],
+    [data-slot="popover-content"],
+    [data-slot="dropdown-menu-content"],
+    [data-slot="dropdown-menu-sub-content"],
+    [data-slot="context-menu-content"],
+    [data-slot="context-menu-sub-content"],
+    [data-slot="select-content"],
+    [data-slot="tooltip-content"],
+    [data-slot="message-notification-content"],
+    [data-alook="onboarding-surface"]
+  ) {
+    user-select: none;
+  }
+
+  :where([data-alook="app-shell"], [data-community-shell]) :where(input, textarea, [contenteditable]:not([contenteditable="false"])),
+  :where(body:has([data-community-shell])) :where(
+    [data-slot="dialog-content"],
+    [data-slot="alert-dialog-content"],
+    [data-slot="sheet-content"],
+    [data-slot="popover-content"],
+    [data-slot="dropdown-menu-content"],
+    [data-slot="dropdown-menu-sub-content"],
+    [data-slot="context-menu-content"],
+    [data-slot="context-menu-sub-content"],
+    [data-slot="select-content"],
+    [data-slot="tooltip-content"],
+    [data-slot="message-notification-content"],
+    [data-alook="onboarding-surface"]
+  ) :where(input, textarea, [contenteditable]:not([contenteditable="false"])) {
+    user-select: text;
+    -webkit-touch-callout: default;
+  }
+}
