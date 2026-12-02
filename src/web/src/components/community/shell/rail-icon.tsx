@@ -6,7 +6,6 @@ export function RailIcon({
   label,
   round,
   accent,
-  muted,
   active,
   onClick,
   href,
@@ -19,7 +18,6 @@ export function RailIcon({
   label: React.ReactNode
   round?: boolean
   accent?: boolean
-  muted?: boolean
   active?: boolean
   onClick?: () => void
   href?: string
@@ -36,9 +34,7 @@ export function RailIcon({
       ? "rounded-2xl bg-primary text-primary-foreground"
       : accent
         ? "border border-dashed border-foreground/15 text-muted-foreground hover:border-foreground/30 hover:text-foreground hover:bg-accent hover:rounded-2xl"
-        : muted
-          ? "bg-secondary text-muted-foreground hover:bg-accent hover:text-foreground hover:rounded-2xl"
-          : "bg-secondary text-foreground hover:bg-accent hover:rounded-2xl",
+        : "bg-secondary text-foreground hover:bg-accent hover:rounded-2xl",
   ].join(" ")
 
   const control = href ? (

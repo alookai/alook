@@ -440,23 +440,16 @@ function ServerRailContent({
             }}
           />
           {showDownload && (
-            <>
-              <div
-                aria-hidden="true"
-                data-slot="community-server-rail-download-divider"
-                className="my-0.5 w-6 border-t border-border/50"
-              />
-              <RailIcon
-                label={<Download className="size-5" />}
-                round
-                muted
-                tooltip="Download App"
-                testId={tid.serverRailDownload}
-                href="/download"
-                target="_blank"
-                rel="noopener noreferrer"
-              />
-            </>
+            <RailIcon
+              label={<Download className="size-5" />}
+              round
+              accent
+              tooltip="Download App"
+              testId={tid.serverRailDownload}
+              href="/download"
+              target="_blank"
+              rel="noopener noreferrer"
+            />
           )}
         </>
       )}
