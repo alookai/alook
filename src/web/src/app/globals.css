@@ -3548,7 +3548,7 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
 @keyframes alook-popup-in {
   from {
     opacity: 0;
-    transform: scale(0.88);
+    transform: scale(0.84);
   }
   to {
     opacity: 1;
@@ -3563,7 +3563,29 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   }
   to {
     opacity: 0;
-    transform: scale(0.94);
+    transform: scale(0.88);
+  }
+}
+
+@keyframes alook-profile-card-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-10px, 6px, 0) scale(0.82);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes alook-profile-card-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(-8px, 4px, 0) scale(0.86);
   }
 }
 
@@ -3583,7 +3605,7 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   }
   to {
     opacity: 0;
-    transform: translate3d(0, 14px, 0) scale(0.84, 0.74);
+    transform: translate3d(0, 18px, 0) scale(0.8, 0.68);
   }
 }
 
@@ -3602,6 +3624,101 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   }
   to {
     opacity: 0;
+  }
+}
+
+@keyframes alook-sheet-in-right {
+  from { transform: translate3d(calc(100% + 1.5rem), 0, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes alook-sheet-out-right {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(calc(100% + 1.5rem), 0, 0); }
+}
+
+@keyframes alook-sheet-in-left {
+  from { transform: translate3d(calc(-100% - 1.5rem), 0, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes alook-sheet-out-left {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(calc(-100% - 1.5rem), 0, 0); }
+}
+
+@keyframes alook-sheet-in-top {
+  from { transform: translate3d(0, calc(-100% - 1.5rem), 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes alook-sheet-out-top {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(0, calc(-100% - 1.5rem), 0); }
+}
+
+@keyframes alook-sheet-in-bottom {
+  from { transform: translate3d(0, calc(100% + 1.5rem), 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes alook-sheet-out-bottom {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(0, calc(100% + 1.5rem), 0); }
+}
+
+@keyframes alook-sheet-overlay-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes alook-sheet-overlay-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/* Desktop Sheet keyframe animations: run reliably even when callers
+ * conditionally mount <Sheet open={true}>; mobile stays owned by
+ * swipe-container.module.css for swipe-to-dismiss gestures. */
+@media (min-width: 640px) {
+  [data-slot="sheet-overlay"][data-open] {
+    animation: alook-sheet-overlay-in 260ms ease-out both;
+  }
+
+  [data-slot="sheet-overlay"][data-closed] {
+    animation: alook-sheet-overlay-out 220ms ease-out both;
+  }
+
+  [data-slot="sheet-content"][data-side="right"][data-open] {
+    animation: alook-sheet-in-right var(--motion-sheet-enter, 380ms) cubic-bezier(0.32, 0.72, 0, 1) both;
+  }
+
+  [data-slot="sheet-content"][data-side="right"][data-closed] {
+    animation: alook-sheet-out-right var(--motion-sheet-exit, 260ms) cubic-bezier(0.32, 0.72, 0, 1) both;
+  }
+
+  [data-slot="sheet-content"][data-side="left"][data-open] {
+    animation: alook-sheet-in-left var(--motion-sheet-enter, 380ms) cubic-bezier(0.32, 0.72, 0, 1) both;
+  }
+
+  [data-slot="sheet-content"][data-side="left"][data-closed] {
+    animation: alook-sheet-out-left var(--motion-sheet-exit, 260ms) cubic-bezier(0.32, 0.72, 0, 1) both;
+  }
+
+  [data-slot="sheet-content"][data-side="top"][data-open] {
+    animation: alook-sheet-in-top var(--motion-sheet-enter, 380ms) cubic-bezier(0.32, 0.72, 0, 1) both;
+  }
+
+  [data-slot="sheet-content"][data-side="top"][data-closed] {
+    animation: alook-sheet-out-top var(--motion-sheet-exit, 260ms) cubic-bezier(0.32, 0.72, 0, 1) both;
+  }
+
+  [data-slot="sheet-content"][data-side="bottom"][data-open] {
+    animation: alook-sheet-in-bottom var(--motion-sheet-enter, 380ms) cubic-bezier(0.32, 0.72, 0, 1) both;
+  }
+
+  [data-slot="sheet-content"][data-side="bottom"][data-closed] {
+    animation: alook-sheet-out-bottom var(--motion-sheet-exit, 260ms) cubic-bezier(0.32, 0.72, 0, 1) both;
   }
 }
 
@@ -3627,12 +3744,20 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   pointer-events: none;
 }
 
-[data-alook-popup-motion]:not([data-alook-userbar-popover])[data-open] {
-  animation: alook-popup-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+[data-alook-popup-motion]:not([data-alook-userbar-popover]):not([data-alook-profile-card-popover])[data-open] {
+  animation: alook-popup-in 240ms cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 
-[data-alook-popup-motion]:not([data-alook-userbar-popover])[data-closed] {
-  animation: alook-popup-out 130ms cubic-bezier(0.4, 0, 1, 1) both;
+[data-alook-popup-motion]:not([data-alook-userbar-popover]):not([data-alook-profile-card-popover])[data-closed] {
+  animation: alook-popup-out 160ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+[data-alook-profile-card-popover][data-open] {
+  animation: alook-profile-card-in 300ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+[data-alook-profile-card-popover][data-closed] {
+  animation: alook-profile-card-out 210ms cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 
 /* Opacity-only menu item stagger: zero vertical displacement guarantees
@@ -3652,7 +3777,7 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
 }
 
 [data-alook-userbar-popover][data-closed] {
-  animation: alook-userbar-morph-out 190ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  animation: alook-userbar-morph-out 220ms cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3674,16 +3799,28 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
     transform: none;
   }
 
-  [data-alook-popup-motion]:not([data-alook-userbar-popover])[data-open] {
+  [data-alook-popup-motion]:not([data-alook-userbar-popover])[data-open],
+  [data-alook-profile-card-popover][data-open] {
     animation: alook-reduced-fade-in 150ms ease-out both;
   }
 
   [data-alook-popup-motion]:not([data-alook-userbar-popover])[data-closed],
+  [data-alook-profile-card-popover][data-closed],
   [data-alook-userbar-popover][data-closed] {
     animation: alook-reduced-fade-out 150ms ease-out both;
   }
 
   [data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"] {
     animation: none;
+  }
+
+  [data-slot="sheet-content"][data-open],
+  [data-slot="sheet-overlay"][data-open] {
+    animation: alook-reduced-fade-in 150ms ease-out both;
+  }
+
+  [data-slot="sheet-content"][data-closed],
+  [data-slot="sheet-overlay"][data-closed] {
+    animation: alook-reduced-fade-out 150ms ease-out both;
   }
 }

@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, type ReactNode, type RefObject } from "react"
+import { usePathname } from "next/navigation"
 import { Popover, PopoverPortal, PopoverPositioner, PopoverPopup } from "@/components/ui/popover"
 import { tid } from "@/lib/community/testids"
 import { useProfileSecondaryPosition } from "@/components/community/social/profile-secondary-position"
@@ -17,24 +18,27 @@ export function UserBarPopover({ open = true, anchor, children, companion, inbox
   onDismiss: () => void
   onEscape: () => void
 }) {
+  const pathname = usePathname()
   const [retained, setRetained] = useState<{
     children: ReactNode
     companion?: ReactNode
     inbox?: boolean
     modeKey?: string
+    pathname: string | null
   } | null>(null)
   const snapshot = open && children
-    ? { children, companion, inbox, modeKey }
+    ? { children, companion, inbox, modeKey, pathname }
     : null
   if (snapshot && (
     retained?.children !== snapshot.children
     || retained?.companion !== snapshot.companion
     || retained?.inbox !== snapshot.inbox
     || retained?.modeKey !== snapshot.modeKey
+    || retained?.pathname !== snapshot.pathname
   )) {
     setRetained(snapshot)
   }
-  const displayed = snapshot ?? retained
+  const displayed = snapshot ?? (retained && retained.pathname === pathname ? retained : null)
 
   const {
     popoverRef,
