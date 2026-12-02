@@ -87,31 +87,37 @@ export function SettingsShell<Value extends string>({
         </Button>
       </header>
 
-      <nav
-        className={SETTINGS_NAV_CLASS}
+      <ScrollAreaRoot
+        render={<nav />}
         style={{ background: "var(--settings-frame, var(--sidebar))" }}
         data-testid={tid.settingsNav}
         data-alook="settings-nav"
+        className="col-start-1 row-start-2 min-h-0 min-w-0 sm:row-span-2 sm:row-start-1"
       >
-        <div className={SETTINGS_NAV_LABEL_CLASS} data-testid={tid.settingsLabel}>{label}</div>
-        <TabsList variant="line" className={SETTINGS_TABS_LIST_CLASS}>
-          {tabs.map(({ value: tabValue, label: tabLabel, icon: Icon }) => (
-            <TabsTrigger
-              key={tabValue}
-              value={tabValue}
-              disabled={disabled}
-              className={SETTINGS_TAB_CLASS}
-              data-testid={tid.settingsTab(tabValue)}
-            >
-              <Icon className="size-4" />
-              <span className="sr-only whitespace-nowrap sm:not-sr-only">{tabLabel}</span>
-            </TabsTrigger>
-          ))}
-        </TabsList>
-        {navFooter ? (
-          <div className={SETTINGS_NAV_FOOTER_CLASS}>{navFooter}</div>
-        ) : null}
-      </nav>
+        <ScrollAreaViewport className="overflow-x-clip sm:overflow-y-auto">
+          <ScrollAreaContent className={SETTINGS_NAV_CLASS}>
+            <div className={SETTINGS_NAV_LABEL_CLASS} data-testid={tid.settingsLabel}>{label}</div>
+            <TabsList variant="line" className={SETTINGS_TABS_LIST_CLASS}>
+              {tabs.map(({ value: tabValue, label: tabLabel, icon: Icon }) => (
+                <TabsTrigger
+                  key={tabValue}
+                  value={tabValue}
+                  disabled={disabled}
+                  className={SETTINGS_TAB_CLASS}
+                  data-testid={tid.settingsTab(tabValue)}
+                >
+                  <Icon className="size-4" />
+                  <span className="sr-only whitespace-nowrap sm:not-sr-only">{tabLabel}</span>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            {navFooter ? (
+              <div className={SETTINGS_NAV_FOOTER_CLASS}>{navFooter}</div>
+            ) : null}
+          </ScrollAreaContent>
+        </ScrollAreaViewport>
+        <ScrollBar />
+      </ScrollAreaRoot>
 
       <ScrollAreaRoot data-alook="settings-content" className="col-start-1 row-start-3 min-h-0 min-w-0 rounded-none bg-background sm:col-start-2 sm:row-start-2 sm:rounded-tl-xl">
         <ScrollAreaViewport

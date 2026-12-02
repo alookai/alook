@@ -2,6 +2,7 @@
 
 import type { CommunityMachineRuntime } from "@alook/shared"
 import { Button } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { ProviderLogo } from "@/components/provider-logo"
 import { useRuntimeModels } from "@/hooks/community/use-runtime-models"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, OnboardingProgress } from "./onboarding-surface"
@@ -39,7 +40,11 @@ export function OnboardingModelDialog({ machineId, runtime, model, onModelChange
   const backendLabel = ONBOARDING_HARNESSES.find((option) => option.value === runtime.id)?.label ?? runtime.id
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onExit?.() }}>
-      <DialogContent showCloseButton={Boolean(onExit)} className="max-h-[calc(var(--app-overlay-safe-height)-2rem)] gap-0 overflow-y-auto border-0 p-0 shadow-(--e2) ring-0 scrollbar-none sm:max-w-md">
+      <DialogContent showCloseButton={Boolean(onExit)} className="flex max-h-[calc(var(--app-overlay-safe-height)-2rem)] flex-col gap-0 overflow-hidden border-0 p-0 shadow-(--e2) ring-0 sm:max-w-md">
+        <ScrollArea
+          className="flex min-h-0 flex-1 flex-col"
+          viewportClassName="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+        >
         <form onSubmit={(event) => { event.preventDefault(); if (!error) onContinue() }}>
           <DialogHeader className="gap-4 px-4 pt-4 pb-4 sm:px-6 sm:pt-6 sm:pb-6">
             <OnboardingProgress current={3} total={4} />
@@ -68,6 +73,7 @@ export function OnboardingModelDialog({ machineId, runtime, model, onModelChange
             <Button type="submit" className="h-11 min-h-11 w-full sm:h-9 sm:min-h-9 sm:w-auto" disabled={Boolean(error)}>Continue</Button>
           </DialogFooter>
         </form>
+        </ScrollArea>
       </DialogContent>
     </Dialog>
   )

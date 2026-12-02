@@ -24,6 +24,7 @@ import { AnimatedAlookLogo } from "./animated-alook-logo"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { useNativeSafeAreaTop } from "@/hooks/use-native-safe-area-top"
 import { tid } from "@/lib/community/testids"
+import { ScrollAreaRoot, ScrollAreaViewport } from "@/components/ui/scroll-area"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { Skeleton } from "@/components/ui/skeleton"
 import { CommunityNavigationLink } from "./community-navigation-link"
@@ -109,17 +110,17 @@ function ServerRailFrame({
         {items && <div className="my-1 w-6 border-t border-border/50" />}
       </div>
 
-      <div
+      <ScrollAreaRoot
         data-slot="community-server-rail-viewport"
         className="relative z-1 flex min-h-0 w-full flex-1 flex-col items-center"
       >
-        <div
+        <ScrollAreaViewport
           ref={scrollRef}
           data-testid={tid.serverRailScroll}
-          className={`min-h-0 w-full shrink overflow-y-auto overflow-x-clip scroll-fade-y scroll-fade-4 ${items ? "pt-2 pb-1 " : ""}thin-scrollbar scrollbar-none`}
+          className={`h-auto min-h-0 w-full shrink overflow-y-auto overflow-x-clip scroll-fade-y scroll-fade-4 ${items ? "pt-2 pb-1 " : ""}thin-scrollbar`}
         >
           {items}
-        </div>
+        </ScrollAreaViewport>
 
         {add && (
           <div
@@ -132,7 +133,7 @@ function ServerRailFrame({
             {add}
           </div>
         )}
-      </div>
+      </ScrollAreaRoot>
       {children}
     </nav>
   )
