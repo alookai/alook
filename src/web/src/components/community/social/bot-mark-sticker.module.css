@@ -1,12 +1,12 @@
 .card {
   --log-paper: #fbf5e8;
-  --log-header: #f2e8d4;
-  --log-ink: #2b2319;
+  --log-header: #f3ead7;
+  --log-ink: #261f17;
   --log-muted: #766855;
-  --log-rule: #d6c8ae;
-  --log-line: rgb(95 139 207 / 11%);
+  --log-rule: #dcd0b8;
+  --log-wash: color-mix(in oklab, var(--log-ink) 5%, transparent);
   --log-accent: #c25e28;
-  --log-grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .35  0 0 0 0 .28  0 0 0 0 .2  0 0 0 .18 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
+  --log-grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .35  0 0 0 0 .28  0 0 0 0 .2  0 0 0 .14 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
 
   position: relative;
   display: flex;
@@ -29,10 +29,10 @@
 :global([data-tn-mode="dark"]) .card {
   --log-paper: #0e0f12;
   --log-header: #14151b;
-  --log-ink: #efe8dc;
-  --log-muted: #928c83;
-  --log-rule: rgb(140 160 220 / 18%);
-  --log-line: rgb(110 135 255 / 10%);
+  --log-ink: #f0eae0;
+  --log-muted: #938e85;
+  --log-rule: rgb(140 160 220 / 16%);
+  --log-wash: rgb(255 255 255 / 5%);
   --log-accent: #ff927a;
   --log-grain: none;
 
@@ -58,37 +58,35 @@
   background-color: var(--log-header);
   background-image: var(--log-grain);
   border-bottom: 1px solid var(--log-rule);
-  box-shadow:
-    0 2px 0 0 var(--log-paper),
-    0 3px 0 0 color-mix(in oklab, var(--log-rule) 65%, transparent);
 }
 
 .paperBody {
   background-color: var(--log-paper);
-  background-image:
-    var(--log-grain),
-    repeating-linear-gradient(
-      to bottom,
-      transparent 0 21px,
-      var(--log-line) 21px 22px
-    );
-  background-size: 180px 180px, 100% 22px;
-  background-position: 0 0, 0 11px;
+  background-image: var(--log-grain);
+  background-size: 180px 180px;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  padding: 2px 12px 6px;
 }
 
 .entry {
-  padding: 10px 14px 10px;
+  min-width: 0;
+  padding: 10px 0;
 }
 
 .entry + .entry {
-  padding-top: 4px;
+  border-top: 1px solid color-mix(in oklab, var(--log-rule) 72%, transparent);
+  padding-top: 12px;
 }
 
 .brandTitle {
   font-family: var(--font-brand, var(--font-caveat), cursive);
-  font-size: 26px;
+  font-size: 25px;
   font-weight: 700;
-  line-height: 0.9;
+  line-height: 0.92;
   letter-spacing: 0.005em;
   color: var(--log-ink);
   transform: rotate(-1deg);
@@ -108,37 +106,14 @@
   font-family: var(--font-mono);
   font-size: 10px;
   line-height: 14px;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
   color: var(--log-muted);
   font-variant-numeric: tabular-nums;
 }
 
-.indexRow {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 3px;
-}
-
-.indexNum {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 600;
-  line-height: 14px;
-  letter-spacing: 0.03em;
-  color: var(--log-accent);
-  font-variant-numeric: tabular-nums;
-}
-
-.indexLeader {
-  flex: 1;
-  min-width: 12px;
-  height: 1px;
-  border-bottom: 1px dotted color-mix(in oklab, var(--log-rule) 90%, transparent);
-}
-
-.indexTime {
-  flex-shrink: 0;
+.noteTime {
+  display: block;
+  margin-bottom: 2px;
   font-family: var(--font-mono);
   font-size: 10px;
   line-height: 14px;
@@ -148,11 +123,16 @@
 
 .markNote {
   min-width: 0;
-  font-family: var(--font-news, var(--font-literata), Georgia, serif);
-  font-size: 13.5px;
-  line-height: 22px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.5;
   color: var(--log-ink);
   user-select: text;
+}
+
+.markNote :global(p) {
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .noteClamped > :global([data-community-message-body]) {
@@ -167,7 +147,6 @@
 }
 
 .emptyNote {
-  font-family: var(--font-news, var(--font-literata), Georgia, serif);
   font-size: 12px;
   line-height: 18px;
   font-style: italic;
@@ -180,13 +159,11 @@
   font-size: 10.5px;
   line-height: 16px;
   color: var(--log-accent);
-  text-decoration: underline;
-  text-decoration-style: dotted;
-  text-underline-offset: 3px;
 }
 
 .toggleNote:hover {
-  text-decoration-style: solid;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .toggleNote:focus-visible {
@@ -196,54 +173,53 @@
 }
 
 .source {
-  display: grid;
-  grid-template-columns: 14px 16px minmax(0, 1fr);
-  column-gap: 6px;
-  align-items: start;
-  margin-top: 7px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--log-wash);
   color: var(--log-muted);
 }
 
-.sourceConnector {
-  pointer-events: none;
-  display: block;
-  width: 14px;
-  height: 16px;
-  color: color-mix(in oklab, var(--log-muted) 62%, transparent);
-}
-
-.sourceAvatar {
+.sourceHead {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-}
-
-.sourceContent {
   min-width: 0;
+  align-items: center;
+  gap: 5px;
 }
 
 .sourceMeta {
   display: flex;
-  min-height: 16px;
+  min-width: 0;
+  flex-shrink: 0;
+  max-width: 48%;
   align-items: center;
   color: var(--log-muted);
 }
 
 .sourceMeta :global([data-message-author-line]) {
   align-items: baseline;
-  line-height: 16px;
+  gap: 4px;
+  line-height: 15px;
   color: var(--log-muted);
 }
 
 .sourceMeta :global([data-message-author-line] > span:first-child) {
+  font-size: 11px;
   font-weight: 500;
   color: color-mix(in oklab, var(--log-ink) 78%, var(--log-muted));
 }
 
+.sourceMeta :global([data-message-author-line] time) {
+  font-size: 10px;
+}
+
 .sourceLocation {
-  margin-top: 1px;
+  margin-left: auto;
+  display: flex;
+  min-width: 0;
+  flex-shrink: 1;
+  align-items: center;
+  gap: 3px;
   font-family: var(--font-mono);
   font-size: 10px;
   line-height: 14px;
@@ -253,9 +229,9 @@
 
 .markedBody {
   min-width: 0;
-  margin-top: 2px;
+  margin-top: 3px;
   font-size: 11.5px;
-  line-height: 17px;
+  line-height: 16.5px;
   color: var(--log-muted);
   user-select: text;
 }
@@ -273,11 +249,11 @@
 
 .markedBody :global(p) {
   font-size: 11.5px;
-  line-height: 17px;
+  line-height: 16.5px;
 }
 
 .markedBody :global(pre) {
-  max-height: 34px;
+  max-height: 33px;
   overflow: hidden;
 }
 
@@ -307,7 +283,6 @@
 }
 
 .stateTitle {
-  font-family: var(--font-news, var(--font-literata), Georgia, serif);
   font-size: 13px;
   line-height: 18px;
   font-weight: 500;
@@ -322,6 +297,6 @@
 }
 
 .statusBar {
-  border-bottom: 1px dashed var(--log-rule);
+  border-bottom: 1px solid var(--log-rule);
   color: var(--log-muted);
 }

@@ -117,7 +117,6 @@ describe("BotMarkSticker", () => {
     const authorLine = rows[0]!.querySelector("[data-message-author-line]")!
     expect(authorLine.querySelector("button")).toBeNull()
     expect(authorLine.querySelector('[title="Gus"]')).toHaveTextContent("Gus")
-    expect(authorLine.querySelector("time")).toHaveAttribute("datetime", "2026-09-04T00:00:00.000Z")
 
     const bodies = rows[0]!.querySelectorAll("[data-community-message-body]")
     expect(bodies).toHaveLength(2)

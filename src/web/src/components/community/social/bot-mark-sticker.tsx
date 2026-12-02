@@ -21,10 +21,6 @@ function isLongNote(note: string): boolean {
   return note.length > LONG_NOTE_CHAR_THRESHOLD || note.split("\n").length > LONG_NOTE_LINE_THRESHOLD
 }
 
-function formatEntryIndex(index: number): string {
-  return String(index + 1).padStart(2, "0")
-}
-
 type BotMarkStickerProps = {
   botId: string
   active: boolean
@@ -136,7 +132,7 @@ export function BotMarkStickerView({
             {isError && marksKnown && (
               <div
                 role="status"
-                className={`${styles.statusBar} flex items-center gap-2 px-3.5 py-2 text-xs`}
+                className={`${styles.statusBar} flex items-center gap-2 px-3 py-2 text-xs`}
               >
                 <span className="min-w-0 flex-1">Could not refresh marked messages</span>
                 {onRetryMarks && (
@@ -170,8 +166,8 @@ export function BotMarkStickerView({
             ) : marks.length === 0 ? (
               <EmptyMarks active={active} />
             ) : (
-              <div>
-                {marks.map((mark, index) => {
+              <div className={styles.list}>
+                {marks.map((mark) => {
                   const locationPrefix = mark.serverId ? mark.server : "DM"
                   const normalizedLocationChannel = mark.channel.trim()
                   const rawLocationChannel = !mark.serverId
@@ -197,20 +193,14 @@ export function BotMarkStickerView({
                     >
                       {/* Primary: bot's living note */}
                       <div data-slot={noteText ? "bot-mark-note" : "bot-mark-note-empty"}>
-                        <div className={styles.indexRow}>
-                          <span className={styles.indexNum} aria-hidden>
-                            {formatEntryIndex(index)}
-                          </span>
-                          <span className={styles.indexLeader} aria-hidden />
-                          {mark.noteUpdatedAt && noteText && (
-                            <time
-                              dateTime={mark.noteUpdatedAt}
-                              className={styles.indexTime}
-                            >
-                              {formatRelativeTime(mark.noteUpdatedAt)}
-                            </time>
-                          )}
-                        </div>
+                        {mark.noteUpdatedAt && noteText && (
+                          <time
+                            dateTime={mark.noteUpdatedAt}
+                            className={styles.noteTime}
+                          >
+                            {formatRelativeTime(mark.noteUpdatedAt)}
+                          </time>
+                        )}
                         {noteText ? (
                           <>
                             <div className={`${styles.markNote} ${hasLongNote && !noteExpanded ? styles.noteClamped : ""}`}>
@@ -233,44 +223,26 @@ export function BotMarkStickerView({
                         )}
                       </div>
 
-                      {/* Subordinate: quiet typographic footnote to the marked message */}
+                      {/* Subordinate: frameless full-width tonal citation */}
                       <div
                         data-slot="bot-mark-source"
                         className={styles.source}
                       >
-                        <svg
-                          aria-hidden="true"
-                          viewBox="0 0 14 16"
-                          className={styles.sourceConnector}
-                        >
-                          <path
-                            d="M 3 0 V 4 Q 3 8 7 8 H 12.5"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="1.5"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
-                        <div className={styles.sourceAvatar}>
+                        <div className={styles.sourceHead}>
                           <Avatar
                             label={mark.m.authorAvatar || mark.m.authorName || "?"}
                             seed={mark.m.authorId}
-                            size={16}
+                            size={14}
                           />
-                        </div>
-                        <div className={styles.sourceContent}>
                           <div className={styles.sourceMeta}>
                             <MessageAuthorLine
                               variant="note"
                               authorName={mark.m.authorName || "Deleted user"}
-                              timestamp={mark.m.createdAt ? formatRelativeTime(mark.m.createdAt) : undefined}
-                              timestampProps={{ dateTime: mark.m.createdAt }}
                             />
                           </div>
                           <div
                             title={location}
-                            className={`${styles.sourceLocation} flex w-fit min-w-0 max-w-full items-center gap-1`}
+                            className={styles.sourceLocation}
                           >
                             <span className={mark.serverId ? "min-w-0 truncate" : "shrink-0"}>
                               {locationPrefix}
@@ -282,9 +254,9 @@ export function BotMarkStickerView({
                               </>
                             )}
                           </div>
-                          <div className={styles.markedBody}>
-                            <MessageBody text={content} />
-                          </div>
+                        </div>
+                        <div className={styles.markedBody}>
+                          <MessageBody text={content} />
                         </div>
                       </div>
                     </article>
@@ -302,15 +274,15 @@ export function BotMarkStickerView({
 
 function MarksLoading() {
   return (
-    <div role="status" aria-label="Loading marked messages">
+    <div role="status" aria-label="Loading marked messages" className={styles.list}>
       <span className="sr-only">Loading marked messages</span>
       {[0, 1].map((index) => (
-        <div key={index} aria-hidden="true" className={`${styles.entry} space-y-2`}>
-          <Skeleton className="h-2.5 w-14 rounded" />
+        <div key={index} aria-hidden="true" className="space-y-2">
+          <Skeleton className="h-2.5 w-12 rounded" />
           <Skeleton className="h-3.5 w-11/12 rounded" />
           <Skeleton className="h-3.5 w-3/4 rounded" />
-          <div className="mt-1.5 space-y-1 pl-3.5">
-            <Skeleton className="h-2.5 w-24 rounded" />
+          <div className={`${styles.source} space-y-1.5`}>
+            <Skeleton className="h-2.5 w-28 rounded" />
             <Skeleton className="h-3 w-5/6 rounded" />
           </div>
         </div>
