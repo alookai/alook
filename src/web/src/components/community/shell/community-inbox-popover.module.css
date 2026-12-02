@@ -239,7 +239,6 @@
 
 .deckCardScroll {
   overscroll-behavior-y: contain;
-  scrollbar-width: thin;
   mask-image: linear-gradient(
     to bottom,
     transparent 0,

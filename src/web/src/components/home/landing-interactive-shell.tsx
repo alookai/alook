@@ -5,6 +5,8 @@ import dynamic from "next/dynamic"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
+import { messagePreviewText } from "@alook/shared"
+import { MessageOverlayHostProvider } from "@/components/community/messages/message-overlay-host"
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
 import { CommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { CommunityShellLayout } from "@/components/community/shell/community-shell-layout"
@@ -147,9 +149,33 @@ function InteractiveShell() {
   const inbox = <InboxPopover surface="extension" unreads={unreadServers} unreadDms={[]} mentions={mentions} marked={marked} hasProjectedUnreads={totalUnread > 0} hasProjectedMentions={mentions.length > 0}
     activeTab={inboxTab} onActiveTabChange={setInboxTab} onOpenChannel={(item, room) => openUnread(item.serverId, room.channelId)}
     onOpenMarked={(item) => openUnread(item.serverId ?? serverId, item.channelId)} onUnmark={(id) => setMarked((items) => items.filter((item) => item.m.id !== id))}
-    renderUnreadMessages={({ channelId }) => <div data-slot="inbox-card-messages" className="flex min-w-0 flex-col gap-1">{(messages[channelId] ?? []).slice(-(unread[channelId] ?? 0)).map((message, index) => <InboxMessagePreview key={message.id} message={{ ...message, grouped: false }} first={index === 0} viewerUserId="demo-gus" />)}</div>}
-    onReplyChannel={async (id, content) => {
-      const replyMsg: Msg = { id: crypto.randomUUID(), type: "chat", authorId: "demo-gus", authorName: "Gus", content: content.trim(), createdAt: new Date().toISOString(), seq: (messages[id]?.length ?? 0) + 1 }
+    renderUnreadMessages={({ channelId, onToggleReaction, onReact, onCopyMessage, onReplyMessage }) => (
+      <MessageOverlayHostProvider>
+        <div data-slot="inbox-card-messages" className="flex min-w-0 flex-col gap-1">
+          {(messages[channelId] ?? []).slice(-(unread[channelId] ?? 0)).map((message, index) => {
+            const authorName = (message.authorId ? DEMO_PROFILES.get(message.authorId)?.name : undefined) ?? message.authorName ?? "Member"
+            return <InboxMessagePreview key={message.id} message={{ ...message, grouped: false }} first={index === 0} viewerUserId="demo-gus"
+              onToggleReaction={onToggleReaction ? (emoji) => onToggleReaction(message.id, emoji) : undefined}
+              onReact={onReact ? (emoji) => onReact(message.id, emoji) : undefined}
+              onCopy={onCopyMessage ? (selectedText) => onCopyMessage({ ...message, grouped: false }, selectedText) : undefined}
+              onReply={onReplyMessage ? () => onReplyMessage({ id: message.id, ...(message.authorId ? { authorId: message.authorId } : {}), authorName, text: messagePreviewText(message) }) : undefined}
+              resolveUserName={(id) => DEMO_PROFILES.get(id)?.name ?? "Member"} />
+          })}
+        </div>
+      </MessageOverlayHostProvider>
+    )}
+    onToggleReactionMessage={(channelId, _isDm, messageId, emoji) => {
+      setMessages((current) => ({ ...current, [channelId]: (current[channelId] ?? []).map((row) => row.id === messageId ? { ...row, reactions: applyMessageReaction(row.reactions, emoji, "demo-gus", !row.reactions?.some((reaction) => reaction.emoji === emoji && reaction.me), "demo-gus") } : row) }))
+    }}
+    onReactMessage={(channelId, _isDm, messageId, emoji) => {
+      setMessages((current) => ({ ...current, [channelId]: (current[channelId] ?? []).map((row) => row.id === messageId ? { ...row, reactions: applyMessageReaction(row.reactions, emoji, "demo-gus", true, "demo-gus") } : row) }))
+    }}
+    onReplyChannel={async (id, content, _nonce, options) => {
+      const target = options?.replyToId ? (messages[id] ?? []).find((row) => row.id === options.replyToId) : undefined
+      const replyMsg: Msg = { id: crypto.randomUUID(), type: "chat", authorId: "demo-gus", authorName: "Gus", content: content.trim(), createdAt: new Date().toISOString(), seq: (messages[id]?.length ?? 0) + 1,
+        attachments: options?.attachments?.map(({ file, width, height }) => { const url = URL.createObjectURL(file); fileUrls.current.push(url); return file.type.startsWith("image/") ? { kind: "image", name: file.name, url, contentType: file.type, sizeBytes: file.size, width, height } : { kind: "file", name: file.name, url, contentType: file.type, sizeBytes: file.size, size: `${Math.ceil(file.size / 1024)} KB` } }),
+        ...(target ? { replyTo: { id: target.id, authorId: target.authorId ?? "demo-alli", authorName: DEMO_PROFILES.get(target.authorId ?? "")?.name ?? "", text: target.content ?? "" } } : {}),
+      }
       setMessages((current) => ({ ...current, [id]: [...(current[id] ?? []), replyMsg] }))
       setUnread((items) => ({ ...items, [id]: 0 }))
     }}

@@ -131,7 +131,7 @@
   },
   "src/components/community/messages/composer-view.tsx": {
     "shadcn/no-arbitrary-values": {
-      "count": 3
+      "count": 2
     }
   },
   "src/components/community/messages/decision-card.tsx": {

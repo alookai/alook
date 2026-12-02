@@ -1,6 +1,6 @@
-import type { MentionKind } from "@alook/shared"
+import type { MentionKind, MentionType } from "@alook/shared"
 import type { EntityKind } from "./navigation"
-import type { Msg } from "./message"
+import type { Msg, RenderMsg, SendAttachment } from "./message"
 
 // ── Mentions / inbox ─────────────────────────────────────────────────────────
 export type Mention = {
@@ -18,6 +18,19 @@ export type Mention = {
   pending?: boolean
 }
 
+export type InboxMessageReplyTarget = {
+  id: string
+  authorId?: string
+  authorName: string
+  text: string
+}
+
+export type InboxChannelReplyOptions = {
+  replyToId?: string
+  mentionType?: MentionType
+  attachments?: SendAttachment[]
+}
+
 export type InboxUnreadMessagesInput = {
   channelId: string
   throughSeq: number
@@ -31,6 +44,10 @@ export type InboxUnreadMessagesInput = {
     content: string,
     nonce: string,
   ) => Promise<{ replyToId: string | null }>
+  onToggleReaction?: (messageId: string, emoji: string) => void
+  onReact?: (messageId: string, emoji: string) => void
+  onCopyMessage?: (message: RenderMsg, selectedText?: string) => void
+  onReplyMessage?: (target: InboxMessageReplyTarget) => void
 }
 
 // A single per-user saved ("marked") message, as returned by

@@ -68,7 +68,13 @@ type ComposerBaseProps = {
   hideEmoji?: boolean
   hideAttach?: boolean
   onDirty?: (hasContent: boolean) => void
+  onDraftChange?: () => void
   draftKey?: string
+  inputTestId?: string
+  sendTestId?: string
+  attachTestId?: string
+  fileInputTestId?: string
+  outerClassName?: string
 }
 
 type ComposerAcceptedSend = {
@@ -84,7 +90,7 @@ type ComposerAcceptedSend = {
 
 type ComposerDeferredSend = {
   sendContract: "deferred"
-  mode: "forumThreadBody"
+  mode?: ComposerMode
   onDeferredSubmit: (
     markdown: string,
     attachments?: SendAttachment[],

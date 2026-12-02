@@ -405,6 +405,8 @@ export const tid = {
   inboxDeckDots: "community-inbox-deck-dots",
   inboxReplyInput: (id: string) => `community-inbox-reply-input-${id}`,
   inboxReplySend: (id: string) => `community-inbox-reply-send-${id}`,
+  inboxReplyAttach: (id: string) => `community-inbox-reply-attach-${id}`,
+  inboxReplyFileInput: (id: string) => `community-inbox-reply-file-input-${id}`,
   inboxFriendRequest: (id: string) => `community-inbox-friend-request-${id}`,
   inboxFriendRequestOpen: (id: string) => `community-inbox-friend-request-open-${id}`,
   inboxFriendRequestAccept: (id: string) => `community-inbox-friend-request-accept-${id}`,

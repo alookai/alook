@@ -3,7 +3,7 @@ import { expectInertBackground } from "./_fixtures/inert-background"
 import { expectPaintedInboxCardSurface, expectSeamlessInboxCard } from "./_fixtures/inbox-divider"
 import type { Page, Request } from "@playwright/test"
 import { expect, test, type CaseActors } from "./_fixtures/case-fixture"
-import { GEOMETRY_EPSILON, composerEditable, gotoAfterUserWsAuth, ignoreNextDevToolsPointerCapture, waitForElementMotion } from "./_fixtures/actions"
+import { GEOMETRY_EPSILON, composerEditable, gotoAfterUserWsAuth, ignoreNextDevToolsPointerCapture, installInputCapability, waitForElementMotion } from "./_fixtures/actions"
 import { installMobileKeyboard } from "./_fixtures/mobile-keyboard"
 import { communityFrameEvents, proxyCommunityWebSockets } from "./_fixtures/community-ws-proxy"
 import { WEB_URL } from "./_setup/paths"
@@ -959,6 +959,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await actors.seed.seedMessage("alice", landingId, `Pin target ${stamp}`)
 
     const bob = await actors.asUser("bob", { viewport: { width: 951, height: 669 } })
+    await installInputCapability(bob.page, false)
     await gotoAfterUserWsAuth(bob.page, `/c/channels/${serverId}/${landingId}`)
     await ignoreNextDevToolsPointerCapture(bob.page)
     await expect(bob.page.getByText(`Pin target ${stamp}`, { exact: true })).toBeVisible()
@@ -995,7 +996,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     expect(before.card.top).toBeGreaterThanOrEqual(10 - GEOMETRY_EPSILON)
     expect(before.card.bottom).toBeLessThanOrEqual(before.userBar.top + GEOMETRY_EPSILON)
 
-    const replyInput = bob.page.getByTestId(tid.inboxReplyInput(unreadId))
+    const replyInput = bob.page.getByTestId(tid.inboxReplyInput(unreadId)).locator('[contenteditable="true"]')
     await expect(replyInput).toBeVisible()
     await replyInput.click()
     await expect(replyInput).toBeFocused()
@@ -1177,6 +1178,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await seedMessage("alice", unreadId, `Legacy inset target ${stamp}`)
 
     const bob = await asUser("bob")
+    await installInputCapability(bob.page, false)
     const keyboard = await installMobileKeyboard(bob.page, {
       mode: "inset",
       width: 390,
@@ -1200,7 +1202,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       await expect(card).toBeVisible()
       await waitForElementMotion(card)
 
-      const replyInput = bob.page.getByTestId(tid.inboxReplyInput(unreadId))
+      const replyInput = bob.page.getByTestId(tid.inboxReplyInput(unreadId)).locator('[contenteditable="true"]')
       await expect(replyInput).toBeVisible()
       await replyInput.click()
       await keyboard.waitForState("open")
@@ -1258,6 +1260,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await seedMessage("alice", unreadId, `Native 52px target ${stamp}`)
 
     const bob = await asUser("bob")
+    await installInputCapability(bob.page, false)
     await bob.page.addInitScript(() => {
       Object.defineProperty(navigator, "userAgent", {
         configurable: true,
@@ -1321,7 +1324,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       await expect(card).toBeVisible()
       await waitForElementMotion(card)
 
-      const replyInput = bob.page.getByTestId(tid.inboxReplyInput(unreadId))
+      const replyInput = bob.page.getByTestId(tid.inboxReplyInput(unreadId)).locator('[contenteditable="true"]')
       await expect(replyInput).toBeVisible()
 
       const legacyBefore = await readGeometry()
