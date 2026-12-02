@@ -14,6 +14,7 @@ const mockGetActiveDoNamesForMachine = sharedMocks.getActiveDoNamesForMachine
 const loggerMocks = {
   child: sharedMocks.loggerChild,
   debug: sharedMocks.loggerDebug,
+  warn: sharedMocks.loggerWarn,
 }
 
 describe("ws-do router", () => {
@@ -100,6 +101,20 @@ describe("ws-do router", () => {
       expect(await res.text()).toBe("userId required")
       expect(doMock.stubFetch).not.toHaveBeenCalled()
     })
+
+    it("returns 503 and logs warn when user WS upgrade DO fetch disconnects", async () => {
+      doMock.stubFetch.mockRejectedValue(new Error("Network connection lost."))
+      const req = new Request("http://localhost/?userId=user-456", {
+        headers: { Upgrade: "websocket", "X-Trace-Id": "trace-user-ws" },
+      })
+
+      const res = await handler.fetch(req, env as any)
+
+      expect(res.status).toBe(503)
+      expect(loggerMocks.warn).toHaveBeenCalledWith("websocket_upgrade_failed", {
+        err: "Error: Network connection lost.",
+      })
+    })
   })
 
   describe("community-machine Bearer auth", () => {
@@ -119,6 +134,24 @@ describe("ws-do router", () => {
       expect(mockHashCredential).toHaveBeenCalledWith("cmk_abc")
       expect(doMock.idFromName).toHaveBeenCalledWith("community-machine:" + "0".repeat(32))
       expect(res.status).toBe(200)
+    })
+
+    it("returns 503 and logs warn without leaking credentials when machine WS upgrade DO fetch disconnects", async () => {
+      mockHashCredential.mockResolvedValue("a".repeat(64))
+      mockDoNameFromHash.mockReturnValue("a".repeat(32))
+      doMock.stubFetch.mockRejectedValue(new Error("Network connection lost."))
+      const req = new Request("http://localhost/", {
+        headers: { Upgrade: "websocket", Authorization: "Bearer cmk_secret_token", "X-Trace-Id": "trace-machine-ws" },
+      })
+
+      const res = await handler.fetch(req, env as any)
+
+      expect(res.status).toBe(503)
+      expect(loggerMocks.warn).toHaveBeenCalledWith("community_machine_websocket_upgrade_failed", {
+        err: "Error: Network connection lost.",
+      })
+      expect(JSON.stringify(loggerMocks.warn.mock.calls)).not.toContain("cmk_secret_token")
+      expect(JSON.stringify(loggerMocks.warn.mock.calls)).not.toContain("a".repeat(32))
     })
 
     it("returns 400 for legacy ?token=cmt_ requests (no 426, no body)", async () => {

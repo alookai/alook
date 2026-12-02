@@ -7,6 +7,7 @@ import {
   type RouterTestContext,
 } from "./test-harness"
 import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
+import { FANOUT_STUB_FETCH_TIMEOUT_MS } from "../stub-fetch"
 
 const sharedMocks = getSharedMocks()
 const mockHashCredential = sharedMocks.hashCredential
@@ -167,6 +168,50 @@ describe("ws-do router", () => {
       })
       const res = await handler.fetch(req, env as any)
       expect(res.status).toBe(503)
+      expect(loggerMocks.warn).toHaveBeenCalledWith(
+        "internal_broadcast_bot_audit_event_failed",
+        expect.objectContaining({
+          ownerUserId: "owner_1",
+          botId: "bot_1",
+          timedOut: false,
+        }),
+      )
+    })
+
+    it("503s and aborts when the audit DO fetch stalls past the fanout timeout", async () => {
+      vi.useFakeTimers()
+      let seenSignal: AbortSignal | undefined
+      doMock.stubFetch.mockImplementation((request: Request) => {
+        seenSignal = request.signal
+        return new Promise<Response>(() => {})
+      })
+      const req = new Request("http://localhost/internal/broadcast-bot-audit-event", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          botId: "bot_1",
+          ownerUserId: "owner_1",
+          id: "evt_stall",
+          kind: "wake_trigger",
+          payload: {},
+          createdAt: "2026-07-23T00:00:00.000Z",
+        }),
+      })
+
+      const resPromise = handler.fetch(req, env as any)
+      await vi.advanceTimersByTimeAsync(FANOUT_STUB_FETCH_TIMEOUT_MS)
+      const res = await resPromise
+
+      expect(res.status).toBe(503)
+      expect(seenSignal?.aborted).toBe(true)
+      expect(loggerMocks.warn).toHaveBeenCalledWith(
+        "internal_broadcast_bot_audit_event_failed",
+        expect.objectContaining({
+          ownerUserId: "owner_1",
+          botId: "bot_1",
+          timedOut: true,
+        }),
+      )
     })
 
     it("accepts kind: 'model_changed' (guards the AUDIT_KINDS allowlist)", async () => {

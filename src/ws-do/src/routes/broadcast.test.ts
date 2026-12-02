@@ -7,6 +7,7 @@ import {
   type RouterTestContext,
 } from "./test-harness"
 import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
+import { FANOUT_STUB_FETCH_TIMEOUT_MS } from "../stub-fetch"
 import {
   BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER,
   COMMUNITY_BROWSER_EVENT_MAX_BYTES,
@@ -606,6 +607,181 @@ describe("ws-do router", () => {
       expect(deliveredBodies).toHaveLength(10)
       expect(deliveredBodies[0]).toMatchObject({ target: "u-0", body: { revision: 1 } })
       expect(deliveredBodies[9]).toMatchObject({ target: "u-9", body: { revision: 10 } })
+    })
+
+    it("returns 503 and logs warn when POST /broadcast/user/:userId encounters a DO disconnect", async () => {
+      doMock.stubFetch.mockRejectedValue(new Error("Network connection lost."))
+      const res = await handler.fetch(new Request("http://localhost/broadcast/user/user-123", {
+        method: "POST",
+        body: JSON.stringify({ type: "runtime.status" }),
+      }), env as any)
+
+      expect(res.status).toBe(503)
+      expect(loggerMocks.warn).toHaveBeenCalledWith("user_broadcast_failed", {
+        err: "Error: Network connection lost.",
+        timedOut: false,
+      })
+    })
+
+    it("returns 503 and aborts when POST /broadcast/user/:userId stalls past the fanout timeout", async () => {
+      vi.useFakeTimers()
+      let seenSignal: AbortSignal | undefined
+      doMock.stubFetch.mockImplementation((request: Request) => {
+        seenSignal = request.signal
+        return new Promise<Response>(() => {})
+      })
+
+      const resPromise = handler.fetch(new Request("http://localhost/broadcast/user/user-123", {
+        method: "POST",
+        body: JSON.stringify({ type: "runtime.status" }),
+      }), env as any)
+      await vi.advanceTimersByTimeAsync(FANOUT_STUB_FETCH_TIMEOUT_MS)
+      const res = await resPromise
+
+      expect(res.status).toBe(503)
+      expect(seenSignal?.aborted).toBe(true)
+      expect(loggerMocks.warn).toHaveBeenCalledWith(
+        "user_broadcast_failed",
+        expect.objectContaining({ timedOut: true }),
+      )
+    })
+
+    it("returns 503 and logs warn when POST /broadcast/community/user/:target disconnects or stalls", async () => {
+      doMock.stubFetch.mockRejectedValueOnce(new Error("Network connection lost."))
+      const disconnectRes = await handler.fetch(new Request(
+        "http://localhost/broadcast/community/user/u:user-1",
+        {
+          headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+          method: "POST",
+          body: JSON.stringify(communityPresenceEvent),
+        },
+      ), env as any)
+
+      expect(disconnectRes.status).toBe(503)
+      expect(loggerMocks.warn).toHaveBeenCalledWith("community_user_broadcast_failed", {
+        err: "Error: Network connection lost.",
+        timedOut: false,
+      })
+
+      vi.useFakeTimers()
+      let seenSignal: AbortSignal | undefined
+      doMock.stubFetch.mockImplementationOnce((request: Request) => {
+        seenSignal = request.signal
+        return new Promise<Response>(() => {})
+      })
+      const stallPromise = handler.fetch(new Request(
+        "http://localhost/broadcast/community/user/u:user-1",
+        {
+          headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+          method: "POST",
+          body: JSON.stringify(communityPresenceEvent),
+        },
+      ), env as any)
+      await vi.advanceTimersByTimeAsync(FANOUT_STUB_FETCH_TIMEOUT_MS)
+      const stallRes = await stallPromise
+
+      expect(stallRes.status).toBe(503)
+      expect(seenSignal?.aborted).toBe(true)
+      expect(loggerMocks.warn).toHaveBeenCalledWith(
+        "community_user_broadcast_failed",
+        expect.objectContaining({ timedOut: true }),
+      )
+    })
+
+    it("bounds stalled targets and isolates disconnects in /broadcast/users", async () => {
+      vi.useFakeTimers()
+      let stalledSignal: AbortSignal | undefined
+      doMock.stubFetch.mockImplementation((request: Request) => {
+        const target = request.headers.get(INTERNAL_USER_TARGET_HEADER)
+        if (target === "stalled") {
+          stalledSignal = request.signal
+          return new Promise<Response>(() => {})
+        }
+        if (target === "disconnected") {
+          return Promise.reject(new Error("Network connection lost."))
+        }
+        return Promise.resolve(Response.json({ sent: 2 }))
+      })
+
+      const resPromise = handler.fetch(makeBulkRequest(JSON.stringify({
+        userIds: ["stalled", "disconnected", "healthy"],
+        message: { type: "event" },
+      })), env as any)
+      await vi.advanceTimersByTimeAsync(FANOUT_STUB_FETCH_TIMEOUT_MS)
+      const res = await resPromise
+
+      expect(res.status).toBe(200)
+      await expect(res.json()).resolves.toEqual({ sent: 2 })
+      expect(stalledSignal?.aborted).toBe(true)
+      expect(loggerMocks.warn).toHaveBeenCalledWith(
+        "bulk user broadcast target failed",
+        expect.objectContaining({ userId: "stalled", failureKind: "throw", timedOut: true }),
+      )
+      expect(loggerMocks.warn).toHaveBeenCalledWith(
+        "bulk user broadcast target failed",
+        expect.objectContaining({ userId: "disconnected", failureKind: "throw", timedOut: false }),
+      )
+    })
+
+    it("bounds stalled targets and isolates disconnects in community bulk broadcasts", async () => {
+      vi.useFakeTimers()
+      const stalledSignals: AbortSignal[] = []
+      doMock.stubFetch.mockImplementation((request: Request) => {
+        const target = request.headers.get(INTERNAL_USER_TARGET_HEADER)
+        if (target === "u-stalled") {
+          stalledSignals.push(request.signal)
+          return new Promise<Response>(() => {})
+        }
+        if (target === "u-disconnect") {
+          return Promise.reject(new Error("Network connection lost."))
+        }
+        return Promise.resolve(Response.json({ sent: 1 }))
+      })
+
+      const usersPromise = handler.fetch(new Request("http://localhost/broadcast/community/users", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+        body: JSON.stringify({
+          userIds: ["u-stalled", "u-disconnect", "u-ok"],
+          message: communityPresenceEvent,
+        }),
+      }), env as any)
+      await vi.advanceTimersByTimeAsync(FANOUT_STUB_FETCH_TIMEOUT_MS)
+      const usersRes = await usersPromise
+
+      expect(usersRes.status).toBe(200)
+      await expect(usersRes.json()).resolves.toEqual({ sent: 1 })
+      expect(stalledSignals[0]?.aborted).toBe(true)
+
+      const encoded = encodeCommunityBrowserEvent({
+        type: "community:read_state.advanced",
+        revision: 1,
+        inboxChanged: true,
+      })
+      if (!encoded.ok) throw new Error(encoded.reason)
+      const deliveriesPromise = handler.fetch(new Request("http://localhost/broadcast/community/deliveries", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+        },
+        body: JSON.stringify({
+          deliveries: [
+            { userId: "u-stalled", event: encoded.envelope },
+            { userId: "u-disconnect", event: encoded.envelope },
+            { userId: "u-ok", event: encoded.envelope },
+          ],
+        }),
+      }), env as any)
+      await vi.advanceTimersByTimeAsync(FANOUT_STUB_FETCH_TIMEOUT_MS)
+      const deliveriesRes = await deliveriesPromise
+
+      expect(deliveriesRes.status).toBe(200)
+      await expect(deliveriesRes.json()).resolves.toEqual({ sent: 1 })
+      expect(stalledSignals[1]?.aborted).toBe(true)
     })
   })
 })

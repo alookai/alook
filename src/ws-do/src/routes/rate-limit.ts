@@ -1,7 +1,11 @@
+import type { Logger } from "@alook/shared"
+import { log as defaultLog } from "../router-context"
+
 export async function handleRateLimit(
   request: Request,
   env: Env,
   url: URL,
+  log: Logger = defaultLog,
 ): Promise<Response | null> {
 
   const automation = url.pathname === "/rate-limit/automation"
@@ -28,11 +32,22 @@ export async function handleRateLimit(
   }
   const doId = env.RATE_LIMIT_DO.idFromName((automation ? "automation:" : "") + name + ":" + key)
   const stub = env.RATE_LIMIT_DO.get(doId)
-  return stub.fetch(
-    new Request(automation ? "http://internal/check-automation" : "http://internal/check", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(automation ? { period, max } : { windowMs, max }),
-    }),
-  )
+  try {
+    return await stub.fetch(
+      new Request(automation ? "http://internal/check-automation" : "http://internal/check", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(automation ? { period, max } : { windowMs, max }),
+      }),
+    )
+  } catch (err) {
+    const traceId = request.headers.get("X-Trace-Id") ?? undefined
+    log.warn("rate_limit_do_fetch_failed", {
+      ...(traceId ? { traceId } : {}),
+      name,
+      automation,
+      err: String(err),
+    })
+    return new Response("rate limiter unavailable", { status: 503 })
+  }
 }

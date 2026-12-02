@@ -14,7 +14,12 @@ export async function handleUpgrade({ request, env, url, traceId, log }: RouterC
     reqLog.info("community machine websocket upgrade")
     const doId = env.WS_DO.idFromName("community-machine:" + doName)
     const stub = env.WS_DO.get(doId)
-    return stub.fetch(request)
+    try {
+      return await stub.fetch(request)
+    } catch (err) {
+      reqLog.warn("community_machine_websocket_upgrade_failed", { err: String(err) })
+      return new Response("websocket upgrade unavailable", { status: 503 })
+    }
   }
 
   const userId = url.searchParams.get("userId")
@@ -25,5 +30,10 @@ export async function handleUpgrade({ request, env, url, traceId, log }: RouterC
 
   const doId = env.WS_DO.idFromName("user:" + userId)
   const stub = env.WS_DO.get(doId)
-  return stub.fetch(request)
+  try {
+    return await stub.fetch(request)
+  } catch (err) {
+    reqLog.warn("websocket_upgrade_failed", { err: String(err) })
+    return new Response("websocket upgrade unavailable", { status: 503 })
+  }
 }
