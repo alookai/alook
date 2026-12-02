@@ -69,6 +69,9 @@ import {
 } from "./daemonSelfSleep.js";
 import { ActiveRuntimeTracker, DailyTokenUsageStore } from "../telemetry/index.js";
 import { createRecentContextPromptAppender } from "./recentContextPrompt.js";
+import { LocalMachineService } from "./localMachineService.js";
+import { LocalSelfUploadCache } from "./localSelfUploadCache.js";
+import type { DaemonLocalServices } from "./localServices.js";
 
 // Cold-start warmup backoff schedule (ms).
 const WARMUP_BACKOFF_MS = [250, 500, 1000, 2000, 4000] as const;
@@ -201,6 +204,8 @@ function resolveInlinedTypingChannels(
 export type DaemonWebSocketFactory = (url: string, headers: Record<string, string>) => unknown;
 
 export interface CreateDaemonOptions {
+  /** Machine id for this daemon; enables `<5ms` self-machine local proxy routes when set. */
+  machineId?: string;
   daemonDir?: string;
   /** Long-lived credential (`cmk_...`) minted by /activate. */
   machineKey: string;
@@ -686,39 +691,68 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     }
   };
 
-  const broker = new CredentialBroker({ upstreamBaseUrl: opts.serverUrl });
-  const proxy = await startCredentialProxy(broker, {
-    beforeForwardRequest: async (agentId, method, pathname) => {
-      if (
-        method === "POST"
-        && (
-          pathname === "/api/community/channels/resolve/messages"
-          || pathname === "/api/community/users/me/inbox/pull"
-        )
-      ) {
-        await waitForInFlightBackgroundAcks(agentId);
-      }
+  const localMachineService = new LocalMachineService({
+    machineId: opts.machineId,
+    runtimeReport: opts.runtimeReport,
+    reportRuntimeModels: (frame) => {
+      channelRef?.reportRuntimeModels?.(frame);
     },
-    onMemoryCommit: ({ agentId, launchId }, input) => {
-      if (!botsById.has(agentId) || !managerRef) throw new Error("commit: unknown or unavailable bot");
-      const resetSession = managerRef.prepareLocalReset(agentId, launchId, () => channelRef?.invalidateAgentWakeCoverage(agentId));
-      const entry = appendMemoryCommit(workdirFor(agentId), input);
-      if (!timeline.recordCommit(agentId, entry.no)) throw new Error(`commit: record ${entry.no} saved, but timeline write failed; session not reset`);
-      return { no: entry.no, reset: entry.reset, ...(entry.reset ? { resetSession: async () => {
-        await resetSession();
-        if (managerRef?.snapshot().agents[agentId]?.status === "idle") router?.markLocallyStopped(agentId);
-      } } : {}) };
-    },
-    onMemoryCommitResetError: (agentId, error) => {
-      const message = error instanceof Error ? error.message : String(error);
-      log.error("memory commit saved but reset failed", { agentId, error: message });
-      emitBotAuditEvent(agentId, { kind: "error", payload: { scope: "reset", code: "commit_reset_failed", message, model: null } }, managerRef?.auditContext(agentId));
-    },
+  });
+  const localSelfUploadCache = new LocalSelfUploadCache();
+  const localServices: DaemonLocalServices = {
+    ...(opts.machineId ? { machineId: opts.machineId } : {}),
+    machine: localMachineService,
     pii: {
       filterWithResult: (botId, text) => localPiiStore.filterWithResult(botId, text),
       filterBatchWithResult: (botId, texts) => localPiiStore.filterBatchWithResult(botId, texts),
       local: (botId, input) => localPiiStore.local(botId, input),
     },
+    im: {
+      sendExternalReply: ({ agentId, externalRef, text, attachments }) =>
+        imConnectorManager.sendExternalReply(agentId, externalRef, text, attachments),
+    },
+    reminders: {
+      arm: (input) =>
+        reminderSchedulerRef?.arm(input) ?? { armed: false, reason: "reminder_scheduler_unavailable" },
+      hasActive: (agentId) => reminderSchedulerRef?.hasAgentReminder(agentId) ?? false,
+    },
+    memory: {
+      commit: ({ agentId, launchId }, input) => {
+        if (!botsById.has(agentId) || !managerRef) throw new Error("commit: unknown or unavailable bot");
+        const resetSession = managerRef.prepareLocalReset(agentId, launchId, () => channelRef?.invalidateAgentWakeCoverage(agentId));
+        const entry = appendMemoryCommit(workdirFor(agentId), input);
+        if (!timeline.recordCommit(agentId, entry.no)) throw new Error(`commit: record ${entry.no} saved, but timeline write failed; session not reset`);
+        return {
+          no: entry.no,
+          reset: entry.reset,
+          ...(entry.reset
+            ? {
+                resetSession: async () => {
+                  await resetSession();
+                  if (managerRef?.snapshot().agents[agentId]?.status === "idle") router?.markLocallyStopped(agentId);
+                },
+              }
+            : {}),
+        };
+      },
+      onResetError: (agentId, error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        log.error("memory commit saved but reset failed", { agentId, error: message });
+        emitBotAuditEvent(
+          agentId,
+          { kind: "error", payload: { scope: "reset", code: "commit_reset_failed", message, model: null } },
+          managerRef?.auditContext(agentId),
+        );
+      },
+    },
+    selfUploads: localSelfUploadCache,
+    waitInFlightAcks: waitForInFlightBackgroundAcks,
+    wakeIngress: (frame) => (channelRef ? channelRef.ingestCommand(frame) : Promise.resolve(false)),
+  };
+
+  const broker = new CredentialBroker({ upstreamBaseUrl: opts.serverUrl });
+  const proxy = await startCredentialProxy(broker, {
+    localServices,
     onInboxPullStart: (agentId) => ({
       owner: managerRef?.timelineTurnOwner(agentId) ?? null,
     }),
@@ -751,11 +785,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onInboxAckObservationError: ({ agentId, reason, contentEncoding }) => {
       log.warn("inbox ack observation failed", { agentId, reason, contentEncoding });
     },
-    onMessageReminderArm: (input) =>
-      reminderSchedulerRef?.arm(input) ?? { armed: false, reason: "reminder_scheduler_unavailable" },
-    hasActiveMessageReminder: (agentId) => reminderSchedulerRef?.hasAgentReminder(agentId) ?? false,
-    onLocalExternalSend: ({ agentId, externalRef, text, attachments }) =>
-      imConnectorManager.sendExternalReply(agentId, externalRef, text, attachments),
     // Bot audit log — Producer B (authoritative for `alook <sub>`). Fires
     // ONLY on `verdict.ok === true`, before the upstream request is written.
     onProxyRequest: (agentId, _method, _pathname, metadata, subcommand, sendTarget) => {
@@ -1571,6 +1600,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     manager,
     channel,
     runtimeReport: opts.runtimeReport,
+    machineService: localServices.machine,
     supportsMachineStop: typeof opts.onStopRequested === "function",
     supportsMachineRefresh: typeof opts.handleRefresh === "function",
     hostname: opts.hostname,

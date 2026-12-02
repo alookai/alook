@@ -1,9 +1,8 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { queries } from "@alook/shared"
+import { projectModelOptions, queries } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeJSON } from "@/lib/middleware/helpers"
-import { projectModelOptions } from "@/lib/community/machine-options.server"
 
 export const GET = withAuth(communityActorPolicy(), async (req, ctx) => {
   const ownerId = ctx.actor.kind === "bot" ? ctx.actor.ownerUserId : ctx.actor.userId

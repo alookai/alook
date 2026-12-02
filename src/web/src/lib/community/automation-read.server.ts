@@ -1,9 +1,8 @@
-import { queries, formatHandle, formatCanonicalRef, parseNameAndTag, DEFAULT_MEMBERS_PAGE_SIZE } from "@alook/shared"
+import { queries, formatHandle, formatCanonicalRef, parseNameAndTag, DEFAULT_MEMBERS_PAGE_SIZE, projectMachineBackends } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import type { NextRequest } from "next/server"
 import { parseMemberCursor } from "./messages"
-import { projectMachineBackends } from "./machine-options.server"
 
 type ReadContext = { env: Env; userId: string; beforeCreate: () => Promise<Response | null> }
 

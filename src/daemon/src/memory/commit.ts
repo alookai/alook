@@ -1,10 +1,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
+import { LOCAL_MEMORY_COMMIT_PATH } from "../credentials/localPaths.js";
 
 export const MEMORY_COMMIT_MAX_BYTES = 10 * 1024;
 export const MEMORY_COMMITS_FILE_MAX_BYTES = 1024 * 1024;
-export const LOCAL_MEMORY_COMMIT_PATH = "/__alook/local/commit";
+export { LOCAL_MEMORY_COMMIT_PATH };
 
 export interface MemoryCommit {
   no: number;
