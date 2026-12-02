@@ -450,9 +450,11 @@ describe("MessageBody — long Markdown and table fullscreen", () => {
     })
 
     const tableWrapper = renderer!.container.querySelector<HTMLElement>('[data-streamdown="table-wrapper"]')!
-    const tableScroll = Array.from(tableWrapper.children).find(
-      (child): child is HTMLElement => child instanceof HTMLElement && Boolean(child.querySelector('[data-streamdown="table"]')),
-    )!
+    const tableScroll =
+      tableWrapper.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+      ?? Array.from(tableWrapper.children).find(
+        (child): child is HTMLElement => child instanceof HTMLElement && Boolean(child.querySelector('[data-streamdown="table"]')),
+      )!
     const tableActions = Array.from(tableWrapper.children).find(
       (child): child is HTMLElement => child instanceof HTMLElement && !child.querySelector('[data-streamdown="table"]'),
     )!

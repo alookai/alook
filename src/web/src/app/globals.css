@@ -2684,7 +2684,7 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
 /* Mermaid download dropdown menu — covered by unified dropdown rule above */
 
 /* Diagram content area */
-[data-streamdown="mermaid-block"]>div:last-child:not([data-streamdown="mermaid"]) {
+[data-streamdown="mermaid-block"]>div:last-child:not([data-streamdown="mermaid"]):not([data-slot="scroll-area"]) {
   margin: 0 !important;
   border: none !important;
   border-radius: var(--radius-md) !important;
@@ -2715,7 +2715,7 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
 }
 
 /* Inner scroll container: strip border, rounded, bg-background */
-[data-streamdown="table-wrapper"]>div:has([data-streamdown="table"]) {
+[data-streamdown="table-wrapper"]>div:has([data-streamdown="table"]):not([data-slot="scroll-area"]) {
   border-width: 0 !important;
   border-radius: 0 !important;
   padding: 0 !important;
@@ -2775,6 +2775,7 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
 /* Table copy/download dropdown — covered by unified dropdown rule above */
 
 /* Message scrollable table and code-block edge fade (vertical, horizontal, and intersected 2-axis masks) */
+[data-community-message-body] [data-streamdown="table-wrapper"] [data-slot="scroll-area-viewport"],
 [data-community-message-body] [data-streamdown="table-wrapper"]>div:has([data-streamdown="table"]),
 [data-community-message-body] [data-streamdown="code-block-body"] {
   --message-scroll-fade-size: min(12%, 1.5rem);

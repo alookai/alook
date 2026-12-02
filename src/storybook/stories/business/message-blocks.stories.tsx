@@ -4,6 +4,7 @@ import { HtmlAttachmentPreview } from "@/components/community/messages/html-atta
 import { ChannelPill, MentionPill, ServerPill } from "@/components/community/messages/inline-marks"
 import { MessageBody } from "@/components/community/messages/message-body"
 import { CommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
+import { ScrollArea } from "@/components/ui/scroll-area"
 
 const shortHtml = {
   id: "storybook-html-short",
@@ -101,9 +102,9 @@ export const HtmlPreview: Story = {
       </div>
       <div className="flex flex-col gap-2">
         <div className="text-xs font-medium text-muted-foreground">Tall HTML preview (Expand + Fullscreen)</div>
-        <div data-slot="scroll-area-viewport" className="h-115 overflow-auto rounded-lg border border-border p-2">
+        <ScrollArea className="h-115 rounded-lg border border-border" contentClassName="p-2">
           <HtmlAttachmentPreview attachment={tallHtml} />
-        </div>
+        </ScrollArea>
       </div>
     </div>
   ),
@@ -153,9 +154,9 @@ export const Mermaid: Story = {
 export const AllBlocks: Story = {
   render: () => (
     <div className="flex flex-col gap-6">
-      <div data-slot="scroll-area-viewport" className="h-110 overflow-auto rounded-lg border border-border p-3">
+      <ScrollArea className="h-110 rounded-lg border border-border" contentClassName="p-3">
         <HtmlAttachmentPreview attachment={tallHtml} />
-      </div>
+      </ScrollArea>
       <MessageBody text={[tableMarkdown, "", codeMarkdown, "", mermaidMarkdown].join("\n")} />
     </div>
   ),

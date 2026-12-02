@@ -192,9 +192,7 @@ describe("Per-block unified actions and fullscreen modals", () => {
 
     const view = renderCommunity(<MessageBodyView plugins={{}} text={tableMd} />)
     const wrapper = view.container.querySelector<HTMLElement>('[data-streamdown="table-wrapper"]')!
-    const scrollBox = Array.from(wrapper.children).find(
-      (child): child is HTMLElement => child instanceof HTMLElement && Boolean(child.querySelector('[data-streamdown="table"]')),
-    )!
+    const scrollBox = wrapper.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!
 
     // One-click copy: no dropdown menu, writes both text/html and text/plain Markdown
     const copyButton = view.getByRole("button", { name: "Copy table" })

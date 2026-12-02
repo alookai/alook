@@ -124,10 +124,13 @@ export function MarkdownTableBlock({
         </MessageBlockActionButton>
       </MessageBlockActionBar>
 
-      <div
-        ref={scrollRef}
-        className="overflow-x-auto overflow-y-auto"
-        style={expanded ? undefined : { maxHeight: "300px" }}
+      <ScrollArea
+        orientation="both"
+        viewportRef={scrollRef}
+        viewportProps={{
+          style: expanded ? undefined : { maxHeight: "300px" },
+        }}
+        contentClassName="w-max min-w-full"
       >
         <table
           ref={tableRef}
@@ -137,7 +140,7 @@ export function MarkdownTableBlock({
         >
           {children}
         </table>
-      </div>
+      </ScrollArea>
 
       <MessageBlockFullscreenModal
         open={fullscreenOpen}
@@ -388,13 +391,12 @@ function MarkdownMermaidBlock({
         </MessageBlockActionButton>
       </MessageBlockActionBar>
 
-      <div
-        ref={viewportRef}
-        data-streamdown="mermaid"
-        className={cn(
-          "w-full overflow-auto p-4",
-          expanded ? "max-h-none" : "max-h-96",
-        )}
+      <ScrollArea
+        orientation="both"
+        viewportRef={viewportRef}
+        viewportProps={{ "data-streamdown": "mermaid" }}
+        viewportClassName={cn("w-full p-4", expanded ? "max-h-none" : "max-h-96")}
+        contentClassName="w-full"
       >
         {loading && !markup && (
           <div role="status" className="flex items-center justify-center py-8 text-sm text-muted-foreground">
@@ -409,9 +411,15 @@ function MarkdownMermaidBlock({
                 Retry
               </Button>
             </div>
-            <pre className="overflow-x-auto rounded bg-muted p-2 font-mono text-xs text-foreground">
-              {chart}
-            </pre>
+            <ScrollArea
+              orientation="horizontal"
+              className="rounded bg-muted"
+              contentClassName="w-max min-w-full p-2"
+            >
+              <pre className="font-mono text-xs text-foreground">
+                {chart}
+              </pre>
+            </ScrollArea>
           </div>
         )}
         {markup && (
@@ -422,7 +430,7 @@ function MarkdownMermaidBlock({
             dangerouslySetInnerHTML={markup}
           />
         )}
-      </div>
+      </ScrollArea>
 
       {svg && (
         <MermaidFullscreenCanvas
