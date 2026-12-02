@@ -1,44 +1,49 @@
 "use client"
 
 import { useState, type ReactNode, type RefObject } from "react"
-import { usePathname } from "next/navigation"
 import { Popover, PopoverPortal, PopoverPositioner, PopoverPopup } from "@/components/ui/popover"
 import { tid } from "@/lib/community/testids"
 import { useProfileSecondaryPosition } from "@/components/community/social/profile-secondary-position"
 import { useUserBarMorph } from "@/hooks/use-user-bar-morph"
 import { USER_BAR_INTERACTIVE_SELECTOR } from "./user-bar-extension-state"
 
-export function UserBarPopover({ open = true, anchor, children, companion, inbox, modeKey, onDismiss, onEscape }: {
+export function UserBarPopover({ open = true, anchor, children, companion, inbox, modeKey, dismissNonce = 0, onDismiss, onEscape }: {
   open?: boolean
   anchor: RefObject<HTMLElement | null>
   children: ReactNode
   companion?: ReactNode
   inbox?: boolean
   modeKey?: string
+  dismissNonce?: number
   onDismiss: () => void
   onEscape: () => void
 }) {
-  const pathname = usePathname()
+  const [localDismissNonce, setLocalDismissNonce] = useState(0)
+  const effectiveDismissNonce = dismissNonce + localDismissNonce
   const [retained, setRetained] = useState<{
     children: ReactNode
     companion?: ReactNode
     inbox?: boolean
     modeKey?: string
-    pathname: string | null
+    dismissNonce: number
   } | null>(null)
   const snapshot = open && children
-    ? { children, companion, inbox, modeKey, pathname }
+    ? { children, companion, inbox, modeKey, dismissNonce: effectiveDismissNonce }
     : null
   if (snapshot && (
     retained?.children !== snapshot.children
     || retained?.companion !== snapshot.companion
     || retained?.inbox !== snapshot.inbox
     || retained?.modeKey !== snapshot.modeKey
-    || retained?.pathname !== snapshot.pathname
+    || retained?.dismissNonce !== snapshot.dismissNonce
   )) {
     setRetained(snapshot)
   }
-  const displayed = snapshot ?? (retained && retained.pathname === pathname ? retained : null)
+  // Only retain DOM for the retract morph on explicit user dismissals
+  // (Escape, outside click, or UserBar toggle). Programmatic closes triggered
+  // by clicking an Inbox channel/DM link unmount immediately so stale Inbox
+  // message rows never overlap the destination channel.
+  const displayed = snapshot ?? (retained && retained.dismissNonce !== effectiveDismissNonce ? retained : null)
 
   const {
     popoverRef,
@@ -72,6 +77,7 @@ export function UserBarPopover({ open = true, anchor, children, companion, inbox
           details.cancel()
           return
         }
+        setLocalDismissNonce((count) => count + 1)
         if (details.reason === "escape-key") onEscape()
         else onDismiss()
       }}

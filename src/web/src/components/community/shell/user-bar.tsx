@@ -6,6 +6,7 @@ import {
   memo,
   useId,
   useRef,
+  useState,
   type RefObject,
   type ReactNode,
 } from "react"
@@ -75,6 +76,7 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
   const updateBadgeRef = useRef<HTMLButtonElement>(null)
   const baseRef = useRef<HTMLDivElement>(null)
   const [pendingExtensionFocus, setPendingExtensionFocus] = useAtom(useCreateAtom<UserBarExtensionKind>("none"))
+  const [popoverDismissNonce, setPopoverDismissNonce] = useState(0)
   const mobile = breakpoint === "mobile"
   const joinedMobileExtension = mobile && (
     inboxOpen
@@ -87,6 +89,7 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
   )
   const dismissOpenSlot = () => {
     setPendingExtensionFocus("none")
+    setPopoverDismissNonce((count) => count + 1)
     if (extension && extension.active !== "none") {
       extension.onDismiss()
       return
@@ -155,6 +158,7 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
             anchor={baseRef}
             inbox={extension.active === "inbox"}
             modeKey={extension.active}
+            dismissNonce={popoverDismissNonce}
             companion={extension.active === "profile" ? extension.profileCompanion : undefined}
             onDismiss={extension.onDismiss}
             onEscape={dismissExtensionWithFocus}
@@ -185,7 +189,10 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
           unreadCountPartial={unreadCountPartial}
           inboxOpen={inboxOpen}
           inboxOpening={inboxOpening}
-          onInboxOpenChange={onInboxOpenChange}
+          onInboxOpenChange={(nextOpen) => {
+            if (!nextOpen) setPopoverDismissNonce((count) => count + 1)
+            onInboxOpenChange?.(nextOpen)
+          }}
           hasOpenExtension={hasOpenExtension}
           dismissOpenSlot={dismissOpenSlot}
           profileTriggerRef={profileTriggerRef}
