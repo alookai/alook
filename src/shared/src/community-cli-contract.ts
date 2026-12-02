@@ -166,6 +166,7 @@ export interface Sender {
  * not under any real server. In a path ref the DM "server" segment is `.dm`.
  */
 export const DM_SERVER = ".dm";
+export const GROUP_SERVER = ".group";
 
 /**
  * A path-style channel/target ref string — the ONE addressing grammar exposed
@@ -204,10 +205,11 @@ export type ChannelRef = string;
 export type Target =
   | { server: ServerId; kind: "channel"; channel: ChannelId | string }
   | { server: typeof DM_SERVER; kind: "dm"; peer: AgentId | UserId | string /** global handle (`name#0042`) on the wire; resolved server-side to a real id */ }
+  | { server: typeof GROUP_SERVER; kind: "group_dm"; groupId: ChannelId }
   | {
-    server: ServerId | typeof DM_SERVER;
+    server: ServerId | typeof DM_SERVER | typeof GROUP_SERVER;
     kind: "thread";
-    /** The parent channel (or DM peer) the thread hangs under. */
+    /** The parent channel (or DM peer / group id) the thread hangs under. */
     parentChannel: ChannelId | string;
     /** Seq of the root message the thread is rooted at. */
     rootSeq: Seq;
@@ -1416,7 +1418,7 @@ export function parseRef(ref: ChannelRef): ParsedRef {
   if (parts.length < 2) throw new Error(`ref needs /<server>/<channel>: ${ref}`);
   if (parts.length > 3) throw new Error(`ref has too many segments: ${ref}`);
   const server = parts[0];
-  if (server !== DM_SERVER && !parseNameAndTag(server)) {
+  if (server !== DM_SERVER && server !== GROUP_SERVER && !parseNameAndTag(server)) {
     throw new Error(`server ref must use a name#discriminator handle: ${ref}`);
   }
   // Trailing "#N" on the last segment pins a message seq.
@@ -1547,7 +1549,7 @@ export function formatRef(p: {
  */
 export type CanonicalRefScope = {
   type: StoredChannelType;
-  /** Server handle (channel arm). Absent/irrelevant for a DM. */
+  /** Server handle (channel arm). Absent/irrelevant for a DM or group DM. */
   serverHandle?: string;
   /** The channel's own stored name — the top-level channel's name. */
   name?: string;
@@ -1557,6 +1559,8 @@ export type CanonicalRefScope = {
   rootSeq?: Seq;
   /** DM peer handle segment (`name#0042`) — for by-peer-identity. */
   peerSegment?: string;
+  /** Group DM short channel id (`[0-9a-z]{8}`) — for by-group-id or group thread by-root-seq. */
+  groupId?: string;
 };
 
 export function formatCanonicalRef(scope: CanonicalRefScope): ChannelRef | null {
@@ -1568,14 +1572,23 @@ export function formatCanonicalRef(scope: CanonicalRefScope): ChannelRef | null 
       return formatRef({ server: scope.serverHandle, channel: scope.name });
     }
     case "by-root-seq": {
-      // Thread: `/server/<parent-channel>/#<rootSeq>`.
-      if (scope.serverHandle === undefined || scope.parentName === undefined || scope.rootSeq === undefined) return null;
+      // Thread: `/server/<parent-channel>/#<rootSeq>` or `/.group/<groupId>/#<rootSeq>`.
+      if (scope.rootSeq === undefined) return null;
+      if (scope.groupId !== undefined) {
+        return formatRef({ server: GROUP_SERVER, channel: scope.groupId, threadRootSeq: scope.rootSeq });
+      }
+      if (scope.serverHandle === undefined || scope.parentName === undefined) return null;
       return formatRef({ server: scope.serverHandle, channel: scope.parentName, threadRootSeq: scope.rootSeq });
     }
     case "by-peer-identity": {
       // DM: `/.dm/<peer#0042>`.
       if (scope.peerSegment === undefined) return null;
       return formatRef({ server: DM_SERVER, channel: scope.peerSegment });
+    }
+    case "by-group-id": {
+      // Group DM: `/.group/<id>`.
+      if (scope.groupId === undefined) return null;
+      return formatRef({ server: GROUP_SERVER, channel: scope.groupId });
     }
     default: {
       // Exhaustiveness: a new AddressingTrait value must add a case above.

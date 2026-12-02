@@ -258,7 +258,7 @@ function isRefTargetCurrentForProof(
 ) {
   const ws = registry.runtime.ws.get()
   if (ws.profileAccountEpoch !== token.accountEpoch) return false
-  if (registry.runtime.ws.actions.isChannelAccessRevoked(target.channel.id, target.server.id, target.channel.parentChannelId ?? undefined)) return false
+  if (registry.runtime.ws.actions.isChannelAccessRevoked(target.channel.id, target.server?.id ?? null, target.channel.parentChannelId ?? undefined)) return false
   const channelGeneration = ws.channelAccessScopes.get(target.channel.id)?.generation ?? 0
   if (channelGeneration !== (token.channelScopes.get(target.channel.id)?.generation ?? 0)) return false
   if (target.channel.parentChannelId) {
@@ -299,21 +299,21 @@ function ingestMessageRefs(
       }
       continue
     }
-    const server = serverById.get(resolved.serverId)
+    const server = resolved.serverId ? serverById.get(resolved.serverId) : null
     const channel = channelById.get(resolved.channelId)
-    if (!server || !channel) continue
+    if (!channel || (resolved.serverId !== null && !server)) continue
     const target: ChannelRefTarget = {
-      server: { id: server.id, name: server.name },
+      server: server ? { id: server.id, name: server.name } : null,
       channel: { id: channel.id, name: channel.name ?? "", parentChannelId: channel.parentChannelId },
     }
     if (!isRefTargetCurrentForProof(registry, proof.token, target)) continue
-    eligibleServers.set(server.id, server)
+    if (server) eligibleServers.set(server.id, server)
     if (channel.parentChannelId) {
       const parent = channelById.get(channel.parentChannelId)
       if (parent) eligibleChannels.set(parent.id, parent)
     }
     eligibleChannels.set(channel.id, channel)
-    pointerUpdates.push({ ref: resolved.ref, serverId: server.id, channelId: channel.id })
+    if (server) pointerUpdates.push({ ref: resolved.ref, serverId: server.id, channelId: channel.id })
     seededResources.push({
       ref: resolved.ref,
       resource: {
@@ -352,11 +352,13 @@ export function publishCommunityChannelRefResolution(
     if (!isRefTargetCurrentForProof(registry, proof.token, target)) return "stale" as const
     notifyManager.batch(() => {
       if (resources) mergeChannelRefEntities(registry, resources)
-      const hasServer = (resources?.servers.some((row) => row.id === target.server.id) ?? false)
+      const hasServer = target.server !== null && (
+        (resources?.servers.some((row) => row.id === target.server!.id) ?? false)
         || readCommunityCollectionRow(registry, "servers", target.server.id) !== undefined
+      )
       const hasChannel = (resources?.channels.some((row) => row.id === target.channel.id) ?? false)
         || readCommunityCollectionRow(registry, "channels", target.channel.id) !== undefined
-      if (hasServer && hasChannel) {
+      if (target.server && hasServer && hasChannel) {
         upsertChannelRefPointers(registry, [{ ref: normalizedRef, serverId: target.server.id, channelId: target.channel.id }])
       }
     })

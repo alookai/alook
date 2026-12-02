@@ -268,20 +268,20 @@ export function readLiveChannelRefTarget(
   target: ChannelRefTarget,
 ): ChannelRefTarget {
   if (!registry || !registry.runtime.lifecycle.get().active) return target
-  const server = readCommunityCollectionRow(registry, "servers", target.server.id)
+  const server = target.server ? readCommunityCollectionRow(registry, "servers", target.server.id) : undefined
   const channel = readCommunityCollectionRow(registry, "channels", target.channel.id)
-  const serverName = server?.name ?? target.server.name
+  const serverName = target.server ? (server?.name ?? target.server.name) : null
   const channelName = channel?.name ?? target.channel.name
   const parentChannelId = channel ? channel.parentChannelId : target.channel.parentChannelId
   if (
-    serverName === target.server.name
+    serverName === (target.server?.name ?? null)
     && channelName === target.channel.name
     && parentChannelId === target.channel.parentChannelId
   ) {
     return target
   }
   return {
-    server: { id: target.server.id, name: serverName },
+    server: target.server ? { id: target.server.id, name: serverName! } : null,
     channel: { id: target.channel.id, name: channelName, parentChannelId },
   }
 }

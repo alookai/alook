@@ -45,6 +45,11 @@ export {
   MAX_SERVER_DESCRIPTION_LENGTH,
   MAX_CHANNEL_NAME_LENGTH,
   MAX_CHANNEL_TOPIC_LENGTH,
+  MAX_GROUP_DM_MEMBERS,
+  MAX_GROUP_DM_NAME_LENGTH,
+  GROUP_DM_ID_LENGTH,
+  GROUP_DM_ID_ALPHABET,
+  GROUP_DM_ID_RE,
   MAX_CATEGORY_NAME_LENGTH,
   MAX_FOLDER_NAME_LENGTH,
   MAX_PROFILE_NAME_LENGTH,
@@ -297,6 +302,7 @@ export {
   MACHINE_STOP_CAPABILITY,
   AgentInterruptRequestSchema,
   DM_SERVER,
+  GROUP_SERVER,
   parseRef,
   formatRef,
   formatCanonicalRef,
@@ -581,6 +587,7 @@ export {
   isForum,
   isThread,
   isDm,
+  isGroupDm,
   isMessageBearingSurface,
   ROLES,
   ASSIGNABLE_ROLES,
@@ -591,6 +598,7 @@ export {
   isStoredChannelType,
   channelVisibility,
   visibilityIsDmParticipant,
+  visibilityIsGroupMember,
   channelCreation,
   messagePropertyCapabilities,
   supportsMessageProperty,
@@ -645,7 +653,18 @@ export * from "./community-friends";
 
 export { CommunityInviteListItemSchema, CommunityInvitesReadSchema, type CommunityInviteListItem, type CommunityInvitesRead } from "./community-invites";
 
-export { CommunityDmReadItemSchema, CommunityDmsReadSchema, parseCommunityDmsRead, type CommunityDmsRead } from "./community-dms";
+export {
+  CommunityDmReadItemSchema,
+  CommunityGroupDmReadItemSchema,
+  CommunityDmConversationItemSchema,
+  CommunityDmsReadSchema,
+  isGroupDmConversationItem,
+  parseCommunityDmsRead,
+  type CommunityDmReadItem,
+  type CommunityGroupDmReadItem,
+  type CommunityDmConversationItem,
+  type CommunityDmsRead,
+} from "./community-dms";
 
 export * from "./community-profile-reads"
 

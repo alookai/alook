@@ -3,19 +3,32 @@ import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
-import { queries, parseCommunityDmsRead, CommunityResourceProfileSchema, CommunityMemberRelationSchema, communityChannelResourceFromStorage } from "@alook/shared"
+import {
+  queries,
+  parseCommunityDmsRead,
+  CommunityResourceProfileSchema,
+  CommunityMemberRelationSchema,
+  communityChannelResourceFromStorage,
+  type CommunityDmConversationItem,
+} from "@alook/shared"
 import { canonicalUserImage } from "@/lib/community/storage"
+import { serializeGroupDmConversation } from "@/lib/community/group-dm"
 
 export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
   const db = getDb(ctx.env.DB)
-  const [rows, unreadRows] = await Promise.all([
+  const [rows, unreadRows, groupRows, unreadGroupRows] = await Promise.all([
     queries.communityDm.listDMs(db, ctx.userId),
     queries.communityInbox.listEligibleUnreadDms(db, ctx.userId),
+    queries.communityGroupDm.listGroupDMs(db, ctx.userId),
+    queries.communityInbox.listEligibleUnreadGroupDms(db, ctx.userId),
   ])
   const unreadByChannelId = new Map(
     unreadRows.map((row) => [row.channelId, row.lastUnreadSeq]),
   )
-  const conversations = rows.map((r) => ({
+  const unreadGroupByChannelId = new Map(
+    unreadGroupRows.map((row) => [row.channelId, row.lastUnreadSeq]),
+  )
+  const dmConversations: CommunityDmConversationItem[] = rows.map((r) => ({
     id: r.id,
     channel: communityChannelResourceFromStorage(r.channel),
     profile: CommunityResourceProfileSchema.parse({
@@ -47,5 +60,11 @@ export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
       ? { lastUnreadSeq: unreadByChannelId.get(r.id) }
       : {}),
   }))
+  const groupConversations: CommunityDmConversationItem[] = groupRows.map((g) =>
+    serializeGroupDmConversation(g, ctx.userId, unreadGroupByChannelId.get(g.id)),
+  )
+  const conversations = [...dmConversations, ...groupConversations].sort(
+    (a, b) => b.activityAt.localeCompare(a.activityAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  )
   return writeJSON(parseCommunityDmsRead({ conversations }, ctx.userId))
 })

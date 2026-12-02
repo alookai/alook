@@ -24,6 +24,7 @@ import {
   type NotificationSettingLookup,
 } from "./notification-eligibility";
 import { dmPeerReadableSql } from "./dm";
+import { listGroupDmChannelIdsForUser } from "./group-dm";
 import {
   accountReadStateRevisionBuilder,
   advanceReadStateRevisionWhenBuilder,
@@ -573,6 +574,73 @@ export async function listEligibleUnreadDms(
     seen.add(row.channelId);
     return true;
   });
+}
+
+export interface EligibleUnreadGroupDmRow {
+  channelId: string;
+  lastMessageAt: string;
+  lastUnreadSeq: number;
+  unreadCount: number;
+}
+
+export async function listEligibleUnreadGroupDms(
+  db: Database,
+  userId: string,
+  opts?: { settings?: NotificationSettingLookup; groupDmChannelIds?: string[] },
+): Promise<EligibleUnreadGroupDmRow[]> {
+  const [groupIds, settings] = await Promise.all([
+    opts?.groupDmChannelIds
+      ? Promise.resolve(opts.groupDmChannelIds)
+      : listGroupDmChannelIdsForUser(db, userId),
+    opts?.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, userId),
+  ]);
+  if (groupIds.length === 0) return [];
+
+  const allGroupIds: string[] = [];
+  const mentionsGroupIds: string[] = [];
+  for (const groupId of new Set(groupIds)) {
+    const level = settings.byChannelId.get(groupId) ?? "all";
+    if (level === "all") allGroupIds.push(groupId);
+    else if (level === "mentions") mentionsGroupIds.push(groupId);
+  }
+  if (allGroupIds.length === 0 && mentionsGroupIds.length === 0) return [];
+
+  const runGroupQuery = (ids: string[], mentionsOnly: boolean) =>
+    db
+      .select({
+        channelId: communityChannel.id,
+        lastMessageAt: sql<string>`MAX(${communityMessage.createdAt})`,
+        lastUnreadSeq: sql<number>`MAX(${communityMessage.seq})`.mapWith(Number),
+        unreadCount: count(),
+      })
+      .from(communityChannel)
+      .leftJoin(
+        communityReadState,
+        and(
+          eq(communityReadState.channelId, communityChannel.id),
+          eq(communityReadState.userId, userId),
+        ),
+      )
+      .crossJoin(communityMessage)
+      .where(
+        and(
+          inArray(communityChannel.id, jsonTextSet(db, ids)),
+          eq(communityMessage.channelId, communityChannel.id),
+          ne(communityMessage.authorId, userId),
+          gt(
+            communityMessage.seq,
+            sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`,
+          ),
+          ...(mentionsOnly ? [hasAttentionSql(userId, communityMessage.id)] : []),
+        ),
+      )
+      .groupBy(communityChannel.id);
+
+  const [allRows, mentionRows] = await Promise.all([
+    allGroupIds.length > 0 ? runGroupQuery(allGroupIds, false) : Promise.resolve([]),
+    mentionsGroupIds.length > 0 ? runGroupQuery(mentionsGroupIds, true) : Promise.resolve([]),
+  ]);
+  return [...allRows, ...mentionRows];
 }
 
 export interface PendingQuestionRow {

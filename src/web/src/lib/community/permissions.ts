@@ -3,6 +3,7 @@ import {
   canManageServer,
   canSeePrivateChannel,
   visibilityIsDmParticipant,
+  visibilityIsGroupMember,
   withD1Retry,
 } from "@alook/shared"
 import type { Database } from "@alook/shared"
@@ -189,6 +190,7 @@ export async function requireDMCommunicationAccess(
 
 export type MessageSurfaceAccess =
   | { surface: "dm"; dm: DMAccess; channel: NonNullable<Awaited<ReturnType<typeof queries.communityChannel.getChannel>>> }
+  | { surface: "group_dm"; channel: NonNullable<Awaited<ReturnType<typeof queries.communityChannel.getChannel>>> }
   | {
       surface: "channel"
       channel: NonNullable<Awaited<ReturnType<typeof queries.communityChannel.getChannelForMember>>>
@@ -255,6 +257,12 @@ async function requireMessageSurfaceAccessWithDmGate(
       return dm
     }
     return ok({ surface: "dm", dm: dm.value, channel })
+  }
+
+  if (visibilityIsGroupMember(channel.type)) {
+    const isMember = await queries.communityChannel.isChannelMember(db, channelId, userId, "access")
+    if (!isMember) return err(404, "not found")
+    return ok({ surface: "group_dm", channel })
   }
 
   // channel / thread / forum: the id is known (probe above), so

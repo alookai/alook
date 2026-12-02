@@ -84,6 +84,28 @@ export async function resolveChannelRefTarget(db: Database, userId: string, ref:
     channel = access.value.channel
     role = access.value.member.role
   }
+  if (destination.isGroup) {
+    const rawChannels = channel.id === parentChannel.id ? [channel] : [parentChannel, channel]
+    let groupDisplayName = parentChannel.name
+    if (!groupDisplayName) {
+      const members = await withD1Retry(
+        () => queries.communityGroupDm.listGroupDmMembersWithMeta(db, parentChannel.id),
+        { route: "community/channel-ref:group-members" },
+      )
+      groupDisplayName = members.slice(0, 3).map((m) => m.name).filter(Boolean).join(", ") || "Group"
+    }
+    const channelName = channel.id === parentChannel.id ? groupDisplayName : (channel.name ?? groupDisplayName)
+    return {
+      target: {
+        server: null,
+        channel: { id: channel.id, name: channelName, parentChannelId: channel.parentChannelId },
+      },
+      resources: {
+        servers: [],
+        channels: rawChannels.map((raw) => communityChannelResourceFromStorage(raw)),
+      },
+    }
+  }
   const serverRow = await withD1Retry(
     () => queries.communityServer.getServer(db, channel.serverId!),
     { route: "community/channel-ref:server" },
@@ -126,10 +148,23 @@ export async function resolveChannelRefTargetsBatch(
     return { servers: [], channels: [], resolvedRefs: [] }
   }
 
-  const userServers = await withD1Retry(
-    () => queries.communityServer.listUserServers(db, viewerId),
-    { route: "community/messages:refs-servers" },
-  )
+  const hasServerDestinations = [...destinations.values()].some((d) => !d.isGroup)
+  const hasGroupDestinations = [...destinations.values()].some((d) => d.isGroup)
+  const [userServers, userGroups] = await Promise.all([
+    hasServerDestinations
+      ? withD1Retry(
+          () => queries.communityServer.listUserServers(db, viewerId),
+          { route: "community/messages:refs-servers" },
+        )
+      : Promise.resolve([]),
+    hasGroupDestinations
+      ? withD1Retry(
+          () => queries.communityGroupDm.listGroupDMs(db, viewerId),
+          { route: "community/messages:refs-groups" },
+        )
+      : Promise.resolve([]),
+  ])
+  const groupById = new Map(userGroups.map((g) => [g.id, g]))
   const serverByHandle = new Map<string, { row: (typeof userServers)[number]; position: number }>()
   for (let position = 0; position < userServers.length; position++) {
     const row = userServers[position]!
@@ -141,6 +176,7 @@ export async function resolveChannelRefTargetsBatch(
   const matchedByServer = new Map<string, { server: (typeof userServers)[number]; position: number }>()
 
   for (const [refKey, destination] of destinations) {
+    if (destination.isGroup) continue
     const match = serverByHandle.get(destination.server)
     if (!match) {
       outcomes.set(refKey, { ref: refKey, status: "missing" })
@@ -180,8 +216,8 @@ export async function resolveChannelRefTargetsBatch(
 
   type PendingThreadRef = {
     refKey: string
-    serverId: string
-    server: (typeof userServers)[number]
+    serverId: string | null
+    server: (typeof userServers)[number] | null
     serverPosition: number
     parentChannel: ParentAccessEntry["channel"]
     threadRootSeq: number
@@ -191,6 +227,40 @@ export async function resolveChannelRefTargetsBatch(
 
   for (const [refKey, destination] of destinations) {
     if (outcomes.has(refKey)) continue
+    if (destination.isGroup) {
+      const group = groupById.get(destination.channel)
+      if (!group) {
+        outcomes.set(refKey, { ref: refKey, status: "missing" })
+        continue
+      }
+      const fallbackName = group.channel.name
+        ?? (group.memberPreviews.slice(0, 3).map((m) => m.name).filter(Boolean).join(", ") || null)
+      const groupChannelForRef = { ...group.channel, name: fallbackName }
+      if (destination.threadRootSeq === undefined) {
+        channelsOut.set(group.id, communityChannelResourceFromStorage(groupChannelForRef))
+        outcomes.set(refKey, { ref: refKey, status: "ready", serverId: null, channelId: group.id })
+        continue
+      }
+      if (destination.threadRootSeq === 0) {
+        outcomes.set(refKey, { ref: refKey, status: "missing" })
+        continue
+      }
+      pendingThreads.push({
+        refKey,
+        serverId: null,
+        server: null,
+        serverPosition: 0,
+        parentChannel: groupChannelForRef as ParentAccessEntry["channel"],
+        threadRootSeq: destination.threadRootSeq,
+      })
+      let seqs = seqsByParentChannelId.get(group.id)
+      if (!seqs) {
+        seqs = new Set()
+        seqsByParentChannelId.set(group.id, seqs)
+      }
+      seqs.add(destination.threadRootSeq)
+      continue
+    }
     const serverMatch = serverByHandle.get(destination.server)!
     const parentEntry = parentByServerAndName.get(`${serverMatch.row.id}\0${destination.channel}`)
     if (!parentEntry) {
@@ -283,7 +353,9 @@ export async function resolveChannelRefTargetsBatch(
         outcomes.set(item.refKey, { ref: item.refKey, status: "missing" })
         continue
       }
-      serversOut.set(item.serverId, serverResourceFromRow(item.server, item.serverPosition))
+      if (item.serverId && item.server) {
+        serversOut.set(item.serverId, serverResourceFromRow(item.server, item.serverPosition))
+      }
       channelsOut.set(item.parentChannel.id, communityChannelResourceFromStorage(item.parentChannel))
       channelsOut.set(thread.id, communityChannelResourceFromStorage(thread))
       outcomes.set(item.refKey, { ref: item.refKey, status: "ready", serverId: item.serverId, channelId: thread.id })

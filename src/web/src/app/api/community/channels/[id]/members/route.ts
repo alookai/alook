@@ -1,13 +1,14 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { NextRequest } from "next/server"
+import { NextRequest, NextResponse } from "next/server"
 import { communityActorPolicy, rejectBot } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
-import { queries, WS_EVENTS, isThread, DM_SERVER, formatHandle, parseRef, withD1Retry } from "@alook/shared"
+import { queries, WS_EVENTS, isGroupDm, isThread, DM_SERVER, MAX_GROUP_DM_MEMBERS, formatHandle, parseRef, withD1Retry } from "@alook/shared"
 import type { CommunityCliServerMember as ServerMember } from "@alook/shared"
 import { fanOutToUsers } from "@/lib/community/fanout"
 import { requireChannelAccess } from "@/lib/community/permissions"
 import { resolveTargetForMember } from "@/lib/community/resolve-ref"
+import { postGroupDmSystemMessage, validateGroupDmInvitees } from "@/lib/community/group-dm"
 
 import { fetchOnlineUserIds, toMemberStatus } from "@/lib/community/member-presence"
 import { parseBoundedInt } from "@/lib/community/messages"
@@ -80,6 +81,74 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
   if (!access.ok) return writeError(access.error, access.status)
 
   const channel = access.value.channel
+
+  if (isGroupDm(channel.type)) {
+    let body: { userId?: unknown; userIds?: unknown }
+    try {
+      body = await req.json()
+    } catch {
+      return writeError("invalid request body", 400)
+    }
+    const rawIds: string[] = Array.isArray(body.userIds)
+      ? body.userIds.filter((x): x is string => typeof x === "string")
+      : typeof body.userId === "string"
+        ? [body.userId]
+        : []
+    if (rawIds.length === 0) {
+      return writeError("userId or userIds is required", 400)
+    }
+    const validation = await validateGroupDmInvitees(db, userId, rawIds)
+    if (!validation.ok) return writeError(validation.error, validation.status)
+
+    const validatedIds = validation.users.map((u) => u.id)
+    const addRes = await queries.communityGroupDm.addGroupDmMembers(db, {
+      channelId,
+      inviterId: userId,
+      userIds: validatedIds,
+    })
+
+    if (addRes.addedUserIds.length > 0) {
+      const userById = new Map(validation.users.map((u) => [u.id, u]))
+      const addedNames = addRes.addedUserIds
+        .map((id) => userById.get(id)?.name)
+        .filter((name): name is string => Boolean(name))
+        .join(", ")
+      await postGroupDmSystemMessage(db, {
+        channelId,
+        authorId: userId,
+        content: addedNames ? `Added ${addedNames} to the group` : "Added members to the group",
+      })
+      const recipients = await queries.communityGroupDm.listGroupDmAccessMemberIds(db, channelId)
+      const allRecipients = [...new Set([...recipients, ...addRes.addedUserIds])]
+      await Promise.all(
+        addRes.addedUserIds.map((addedId) =>
+          fanOutToUsers(allRecipients, {
+            type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
+            relation: "access",
+            present: true,
+            serverId: null,
+            channelId,
+            userId: addedId,
+          }),
+        ),
+      )
+    }
+
+    if (addRes.fullUserIds.length > 0) {
+      return NextResponse.json(
+        {
+          error: "group_full",
+          maxMembers: MAX_GROUP_DM_MEMBERS,
+          addedUserIds: addRes.addedUserIds,
+          fullUserIds: addRes.fullUserIds,
+        },
+        { status: 409 },
+      )
+    }
+
+    return writeJSON({ ok: true, addedUserIds: addRes.addedUserIds, memberCount: addRes.memberCount }, 201)
+  }
+
   // Threads are the NOTIFY dimension — they inherit their parent channel/
   // forum's access roster and store their own set in the participant table.
   // You add PARTICIPANTS to them (via the participants route), not access
@@ -178,10 +247,33 @@ async function handleBotChannelMember(
 
   const { channel, isPrivate } = access.value
 
+  if (isGroupDm(channel.type)) {
+    const groupMembers = await queries.communityGroupDm.listGroupDmMembersWithMeta(db, channelId)
+    const onlineSet = await fetchOnlineUserIds(env, groupMembers.map((m) => m.userId), `group:${channelId}`)
+    const members: ServerMember[] = groupMembers.map((m) => ({
+      handle: formatHandle(m.name ?? "", m.discriminator ?? "0000"),
+      role: m.userId === channel.creatorId ? "owner" : "member",
+      online: onlineSet.has(m.userId),
+      status: { emoji: null, text: "" },
+    }))
+    return writeJSON({ visibility: "private", members, hasMore: false })
+  }
+
   // Thread: the NOTIFY dimension — roster is the participant set, always private
   // on the wire regardless of the parent's public/private state.
   if (isThread(channel.type)) {
     const userIds = await queries.communityThread.listThreadParticipantUserIds(db, channelId)
+    if (!channel.serverId) {
+      const users = await queries.user.getUsersByIds(db, userIds)
+      const onlineSet = await fetchOnlineUserIds(env, users.map((u) => u.id), `group-thread:${channelId}`)
+      const members: ServerMember[] = users.map((u) => ({
+        handle: formatHandle(u.name ?? "", u.discriminator ?? "0000"),
+        role: "member",
+        online: onlineSet.has(u.id),
+        status: { emoji: null, text: "" },
+      }))
+      return writeJSON({ visibility: "private", members, hasMore: false })
+    }
     const members = await hydrateBotMembers(db, env, channel.serverId, userIds)
     return writeJSON({ visibility: "private", members, hasMore: false })
   }

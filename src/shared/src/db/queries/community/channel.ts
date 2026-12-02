@@ -13,7 +13,7 @@ import {
 import type { Database } from "../../index";
 import { nanoid } from "nanoid";
 import { PARTICIPANT_SOURCE, type ParticipantSource } from "../../../constants/community";
-import { visibilityIsDmParticipant, ROLES } from "../../../utils/community-roles"
+import { visibilityIsDmParticipant, visibilityIsGroupMember, ROLES } from "../../../utils/community-roles"
 import { formatHandle } from "../../../lib/discriminator";
 import { user } from "../../schema";
 import { chunk, D1_MAX_IN_PARAMS, maxInParams, maxRowsPerInsert } from "../_chunk";
@@ -58,11 +58,22 @@ export function channelReadableSql(
 ) {
   return sql<boolean>`(
     case
-      when ${channel.type} = 'dm' then exists(
+      when ${channel.type} in ('dm', 'group_dm') then exists(
         select 1 from ${communityChannelMember}
         where ${communityChannelMember.channelId} = ${channel.id}
           and ${communityChannelMember.userId} = ${userId}
           and ${communityChannelMember.relation} = 'access'
+      )
+      when ${channel.serverId} is null and ${channel.parentChannelId} is not null then exists(
+        select 1 from community_channel as readable_anchor
+        where readable_anchor.id = ${channel.parentChannelId}
+          and readable_anchor.type = 'group_dm'
+          and exists(
+            select 1 from ${communityChannelMember}
+            where ${communityChannelMember.channelId} = readable_anchor.id
+              and ${communityChannelMember.userId} = ${userId}
+              and ${communityChannelMember.relation} = 'access'
+          )
       )
       else exists(
         select 1 from ${communityServerMember}
@@ -164,7 +175,7 @@ export async function filterChannelReadableUserIds(
 export async function createChannel(
   db: Database,
   data: {
-    serverId: string;
+    serverId: string | null;
     categoryId?: string | null;
     name: string;
     type?: string;
@@ -249,7 +260,7 @@ export async function updateChannel(
   db: Database,
   channelId: string,
   data: {
-    name?: string;
+    name?: string | null;
     topic?: string;
     categoryId?: string | null;
     archived?: number;
@@ -706,12 +717,16 @@ export async function isChannelPrivate(db: Database, channelId: string): Promise
   const anchorChannel = db
     .select({
       id: communityChannel.id,
+      type: communityChannel.type,
       categoryId: communityChannel.categoryId,
     })
     .from(communityChannel)
     .as("privacy_anchor");
   const rows = await db
-    .select({ private: communityCategory.private })
+    .select({
+      anchorType: anchorChannel.type,
+      private: communityCategory.private,
+    })
     .from(communityChannel)
     .leftJoin(
       anchorChannel,
@@ -720,7 +735,7 @@ export async function isChannelPrivate(db: Database, channelId: string): Promise
     .leftJoin(communityCategory, eq(communityCategory.id, anchorChannel.categoryId))
     .where(eq(communityChannel.id, channelId))
     .limit(1);
-  return (rows[0]?.private ?? 0) === 1;
+  return rows[0]?.anchorType === "group_dm" || (rows[0]?.private ?? 0) === 1;
 }
 
 export async function createChannelMember(
@@ -1528,6 +1543,39 @@ export async function resolveChannelAccessContext(
       isPrivate: true,
       isChannelMember: true,
       isCreator: false,
+    };
+  }
+
+  if (visibilityIsGroupMember(channel.type)) {
+    const isMember = await isChannelMember(db, channel.id, userId, "access");
+    if (!isMember) return null;
+    return {
+      channel,
+      anchor: channel,
+      role: "member",
+      isPrivate: true,
+      isChannelMember: true,
+      isCreator: channel.creatorId === userId,
+    };
+  }
+
+  if (channel.serverId === null && channel.parentChannelId !== null) {
+    const anchorRows = await db
+      .select(CHANNEL_COLUMNS)
+      .from(communityChannel)
+      .where(eq(communityChannel.id, anchorId))
+      .limit(1);
+    const anchor = anchorRows[0];
+    if (!anchor || anchor.type !== "group_dm") return null;
+    const isMember = await isChannelMember(db, anchor.id, userId, "access");
+    if (!isMember) return null;
+    return {
+      channel,
+      anchor,
+      role: "member",
+      isPrivate: true,
+      isChannelMember: true,
+      isCreator: anchor.creatorId === userId,
     };
   }
 

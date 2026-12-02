@@ -1,7 +1,7 @@
 import { readForumSidebarWindowResult } from "@/lib/community/forum-sidebar-window"
 import { ZodError } from "zod"
 import type { DM, CommunityProfilePatch } from "@/lib/community/models/people"
-import { parseCommunityDmsRead, CommunityResourceBundleSchema, type CommunityResourceBundle, serverRailTopOrder, FORUM_ARCHIVE_TAG, CommunityChannelResourceSchema, CommunityResourceProfileSchema, CommunityMemberRelationSchema, type CommunityChannelResource, type CommunityMemberRelation, type CommunityResourceProfile, type CommunityMessageResource, type ServerRailProjection, type CommunityDmsRead as DmsResponse } from "@alook/shared"
+import { isGroupDmConversationItem, parseCommunityDmsRead, CommunityResourceBundleSchema, type CommunityResourceBundle, serverRailTopOrder, FORUM_ARCHIVE_TAG, CommunityChannelResourceSchema, CommunityResourceProfileSchema, CommunityMemberRelationSchema, type CommunityChannelResource, type CommunityMemberRelation, type CommunityResourceProfile, type CommunityMessageResource, type ServerRailProjection, type CommunityDmsRead as DmsResponse } from "@alook/shared"
 import { ServerDirectorySnapshotSchema, recordServerDirectoryWindow, type ServerDirectorySnapshot } from "@/lib/community/server-directory-window"
 import { isOwnerServerDeleteScopeEvictionBlocked } from "@/lib/community/eject-server"
 import { notifyManager, type QueryClient } from "@tanstack/react-query"
@@ -105,13 +105,23 @@ export function ingestDms(
   response = parseCommunityDmsRead(response, viewerId)
   const currentDmIds = new Set(
     collectionRows(registry, "channels")
-      .filter((row) => row.type === "dm")
+      .filter((row) => row.type === "dm" || row.type === "group_dm")
       .map((row) => row.id),
   )
   const channels: ChannelRow[] = []
   const memberships: ChannelMembershipRow[] = []
   const profilePatches: CommunityProfilePatch[] = []
   for (const dm of response.conversations) {
+    if (isGroupDmConversationItem(dm)) {
+      const channel = CommunityChannelResourceSchema.parse(dm.channel)
+      channels.push(canonicalChannelRow({ ...channel, preview: dm.preview }, registry.collections.channels.get(dm.id)))
+      for (const profile of dm.memberPreviews) {
+        const parsedProfile = CommunityResourceProfileSchema.parse(profile)
+        profilePatches.push(communityUserProfilePatch(parsedProfile.id, parsedProfile))
+      }
+      memberships.push(canonicalChannelMembershipRow(dm.id, viewerId, "access", { source: "explicit" }))
+      continue
+    }
     const channel = CommunityChannelResourceSchema.parse(dm.channel)
     const profile = CommunityResourceProfileSchema.parse(dm.profile)
     if (channel.id !== dm.id || channel.type !== "dm" || profile.id !== dm.userId
@@ -129,7 +139,7 @@ export function ingestDms(
   notifyManager.batch(() => {
     if (mode === "authoritative") {
       for (const channelId of removedDmIds) purgeCommunityChannel(registry, channelId)
-      replaceRows(registry, "channels", channels, (row) => row.type === "dm")
+      replaceRows(registry, "channels", channels, (row) => row.type === "dm" || row.type === "group_dm")
       replaceRows(
         registry,
         "channelMemberships",

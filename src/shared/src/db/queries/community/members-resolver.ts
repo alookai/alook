@@ -73,6 +73,7 @@ export async function resolveChannelNotificationRecipientUserIds(
     case "participant-set":
       return runQuery("thread-participants", () => listThreadParticipantUserIds(db, channelId));
     case "dm-pair":
+    case "group-roster":
       return runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
     case "server-or-roster":
       return runQuery(
@@ -94,10 +95,15 @@ export async function resolveChannelContentRecipientUserIds(
 ): Promise<string[]> {
   if (preloadedChannel && preloadedChannel.id === channelId) {
     if (!isStoredChannelType(preloadedChannel.type)) return [];
-    if (preloadedChannel.type === "dm") {
+    if (preloadedChannel.type === "dm" || preloadedChannel.type === "group_dm") {
       return runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
     }
-    if (!preloadedChannel.serverId) return [];
+    if (!preloadedChannel.serverId) {
+      if (preloadedChannel.parentChannelId) {
+        return runQuery("dm-members", () => listChannelMemberUserIds(db, preloadedChannel.parentChannelId!));
+      }
+      return [];
+    }
 
     let isPrivate = false;
     let anchorId = preloadedChannel.id;
@@ -130,10 +136,15 @@ export async function resolveChannelContentRecipientUserIds(
 
   const scope = await runQuery("channel-type", () => getChannelScopeDescriptor(db, channelId));
   if (!scope || !isStoredChannelType(scope.type)) return [];
-  if (scope.type === "dm") {
+  if (scope.type === "dm" || scope.type === "group_dm") {
     return runQuery("dm-members", () => listChannelMemberUserIds(db, channelId));
   }
-  if (!scope.serverId) return [];
+  if (!scope.serverId) {
+    if (scope.parentChannelId) {
+      return runQuery("dm-members", () => listChannelMemberUserIds(db, scope.parentChannelId!));
+    }
+    return [];
+  }
   if (!scope.isPrivate) {
     return runQuery("scope-members", () => listMemberUserIds(db, scope.serverId!));
   }

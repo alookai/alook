@@ -7,6 +7,7 @@ import {
   queries,
   canManageServer,
   isForum,
+  isGroupDm,
   isThread,
   isUniqueConstraintError,
   MAX_CHANNEL_NAME_LENGTH,
@@ -17,6 +18,7 @@ import {
 import { broadcastDeliveriesSafe, fanOutToChannel, fanOutToServerMembers, fanOutToUsers } from "@/lib/community/fanout"
 import { requireChannelAccess, requireMessageSurfaceAccess } from "@/lib/community/permissions"
 import { writeCommunityChannelRead } from "@/lib/community/read-contract"
+import { parseGroupDmName, postGroupDmSystemMessage } from "@/lib/community/group-dm"
 
 export const GET = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const channelId = ctx.params?.id
@@ -32,7 +34,7 @@ export const GET = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const communicable = readable && (auth.value.surface !== "dm"
     || await queries.communityFriendship.areFriends(db, ctx.userId, auth.value.dm.otherUserId))
   return writeCommunityChannelRead(channelId, channel, { canRead: readable, canSend: communicable,
-    canCreateDiscussion: readable && !channel.parentChannelId && (channel.type === "text" || channel.type === "forum") })
+    canCreateDiscussion: readable && !channel.parentChannelId && (channel.type === "text" || channel.type === "forum" || channel.type === "group_dm") })
 })
 
 export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
@@ -45,6 +47,36 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
   const channel = access.value.channel
   const isAdmin = canManageServer(access.value.member.role)
   if (!access.value.canManage) return writeError("forbidden", 403)
+
+  if (isGroupDm(channel.type)) {
+    let body: { name?: unknown }
+    try {
+      body = await req.json()
+    } catch {
+      return writeError("invalid request body", 400)
+    }
+    if (body.name === undefined) return writeError("no changes provided", 400)
+    const parsedName = parseGroupDmName(body.name)
+    if (!parsedName.ok) return writeError(parsedName.error, parsedName.status)
+
+    const updated = await queries.communityChannel.updateChannel(db, channelId, { name: parsedName.value })
+    if (!updated) return writeError("channel not found", 404)
+
+    await postGroupDmSystemMessage(db, {
+      channelId,
+      authorId: ctx.userId,
+      content: parsedName.value ? `Renamed the group to "${parsedName.value}"` : "Cleared the group name",
+    })
+
+    const memberIds = await queries.communityGroupDm.listGroupDmAccessMemberIds(db, channelId)
+    await fanOutToUsers(memberIds, {
+      type: WS_EVENTS.CHANNEL_UPDATE,
+      serverId: null,
+      channelId,
+      changes: { name: parsedName.value },
+    })
+    return writeJSON(updated)
+  }
 
   let body: { name?: string; topic?: string; categoryId?: string | null }
   try {
@@ -164,6 +196,32 @@ export const DELETE = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) =
   // remaining channel route is manager-only; never widen ordinary thread
   // creators into whole-thread deletion authority.
   if (!access.value.canManage) return writeError("forbidden", 403)
+
+  if (isGroupDm(channel.type)) {
+    const audience = await queries.communityGroupDm.listGroupDmAccessMemberIds(db, channelId)
+    const result = await queries.communityDeleteMedia.deleteChannelWithMedia(db, {
+      channelId,
+      serverId: null,
+    })
+    if (!result.deleted) return writeError("channel not found", 404)
+
+    await broadcastDeliveriesSafe(result.readStateRevisions.map((revision) => ({
+      userId: revision.userId,
+      event: {
+        type: WS_EVENTS.READ_STATE_ADVANCED,
+        revision: revision.revision,
+        inboxChanged: true,
+      },
+    })))
+
+    await fanOutToUsers(audience, {
+      type: WS_EVENTS.CHANNEL_DELETE,
+      serverId: null,
+      channelId,
+      parentChannelId: null,
+    })
+    return new Response(null, { status: 204 })
+  }
 
   // Resolve the private-channel audience BEFORE deleting (the member rows
   // cascade away with the channel row), so the delete event still reaches

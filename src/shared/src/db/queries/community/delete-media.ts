@@ -1,5 +1,5 @@
 import { advanceReadStateRevisionsForUsersBuilder, humanUserExistsCondition } from "./read-state-revision";
-import { and, eq, exists, inArray, or, notExists, notInArray, sql } from "drizzle-orm"
+import { and, eq, exists, inArray, isNull, or, notExists, notInArray, sql } from "drizzle-orm"
 import {
   communityChannel,
   communityMention,
@@ -24,22 +24,32 @@ export type DeleteServerWithMediaResult = DeleteCommunityMediaResult & {
 
 export async function deleteChannelWithMedia(
   db: Database,
-  input: { channelId: string; serverId: string },
+  input: { channelId: string; serverId: string | null },
 ): Promise<DeleteCommunityMediaResult> {
   return deleteChannelWithMediaAttempt(db, input, 0)
 }
 
 async function deleteChannelWithMediaAttempt(
   db: Database,
-  input: { channelId: string; serverId: string },
+  input: { channelId: string; serverId: string | null },
   attempt: number,
 ): Promise<DeleteCommunityMediaResult> {
+  const rootScopePredicate = input.serverId === null
+    ? and(isNull(communityChannel.serverId), eq(communityChannel.type, "group_dm"))!
+    : eq(communityChannel.serverId, input.serverId)
+  const scopedServerPredicate = input.serverId === null
+    ? isNull(communityChannel.serverId)
+    : eq(communityChannel.serverId, input.serverId)
+  const scopedServerSql = input.serverId === null
+    ? sql`scoped_channel.server_id IS NULL`
+    : sql`scoped_channel.server_id = ${input.serverId}`
+
   const rootQuery = db
     .select({ id: communityChannel.id })
     .from(communityChannel)
     .where(and(
       eq(communityChannel.id, input.channelId),
-      eq(communityChannel.serverId, input.serverId),
+      rootScopePredicate,
     ))
     .limit(1)
   const rootStillExists = exists(rootQuery)
@@ -47,7 +57,7 @@ async function deleteChannelWithMediaAttempt(
     .select({ id: communityChannel.id })
     .from(communityChannel)
     .where(and(
-      eq(communityChannel.serverId, input.serverId),
+      scopedServerPredicate,
       or(
         eq(communityChannel.id, input.channelId),
         eq(communityChannel.parentChannelId, input.channelId),
@@ -85,7 +95,7 @@ async function deleteChannelWithMediaAttempt(
       WHERE current_state.user_id = ${userIdSql}
         AND current_state.channel_id IN (
           SELECT scoped_channel.id FROM ${communityChannel} AS scoped_channel
-          WHERE scoped_channel.server_id = ${input.serverId}
+          WHERE ${scopedServerSql}
             AND (
               scoped_channel.id = ${input.channelId}
               OR scoped_channel.parent_channel_id = ${input.channelId}
@@ -99,7 +109,7 @@ async function deleteChannelWithMediaAttempt(
       WHERE current_mention.user_id = ${userIdSql}
         AND mentioned_message.channel_id IN (
           SELECT scoped_channel.id FROM ${communityChannel} AS scoped_channel
-          WHERE scoped_channel.server_id = ${input.serverId}
+          WHERE ${scopedServerSql}
             AND (
               scoped_channel.id = ${input.channelId}
               OR scoped_channel.parent_channel_id = ${input.channelId}
@@ -116,7 +126,7 @@ async function deleteChannelWithMediaAttempt(
     .delete(communityChannel)
     .where(and(
       eq(communityChannel.id, input.channelId),
-      eq(communityChannel.serverId, input.serverId),
+      rootScopePredicate,
       impactedHumansStable,
     ))
     .returning({ id: communityChannel.id })

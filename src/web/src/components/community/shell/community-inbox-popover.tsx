@@ -802,7 +802,7 @@ function UnreadsTab({
       const authorName = authorProfile?.name ?? todo.m.authorName ?? ""
       const timestamp = todo.m.createdAt ? formatMessageTime(todo.m.createdAt) : ""
       const open = onOpenTodo ? () => onOpenTodo(todo) : undefined
-      const channelKind = channel?.type === "dm" ? undefined : channel?.type
+      const channelKind = channel?.type === "dm" || channel?.type === "group_dm" ? undefined : channel?.type
       return (
         <article
           data-testid={tid.inboxTodoCard(todo.messageId)}
@@ -1214,7 +1214,7 @@ function MarkedTab({ marked, loading, error, retrying, onRetry, onOpenMarked, on
       <InboxCard testId={tid.inboxMarkedCard(mk.id)}
         identity={<button type="button" className={cn(identityActionClassName, expandedIdentityActionClassName)} onClick={open}>
           {mk.serverId
-            ? <InboxServerCardIdentity name={name} kind={channel?.type === "dm" ? undefined : channel?.type}
+            ? <InboxServerCardIdentity name={name} kind={channel?.type === "dm" || channel?.type === "group_dm" ? undefined : channel?.type}
                 location={channelLocation(directory, mk.channelId, mk.parentChannelId)}
                 server={{ serverId: mk.serverId, serverName: server?.name ?? mk.server, serverIcon: server?.icon }}
                 showJumpCue={Boolean(open)} />

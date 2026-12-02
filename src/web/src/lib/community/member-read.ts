@@ -28,18 +28,27 @@ export async function readCommunityMembers(
     ? { limit: limit + 1, ...(pagination.cursor ? { cursor: pagination.cursor } : {}) }
     : undefined
 
-  let rawRelations = relation === "notify"
+  const isGroupSurface = access.value.surface === "group_dm"
+  const isAccessRosterSurface = access.value.surface === "dm" || isGroupSurface
+  let rawRelations: Array<{ userId: string; source: string; addedBy?: string | null; addedAt?: string }> = relation === "notify"
     ? (pageOpts
         ? await queries.communityThread.listThreadParticipants(db, channelId, pageOpts)
         : await queries.communityThread.listThreadParticipants(db, channelId)
       ).map((row) => ({ userId: row.userId, source: row.source }))
-    : access.value.surface === "dm"
-      ? (await queries.communityChannel.listChannelMemberUserIds(db, channelId)).map((id) => ({ userId: id, source: "explicit" }))
-      : pageOpts
-        ? await queries.communityMembersResolver.resolveScopeMembers(db, channelId, pageOpts)
-        : await queries.communityMembersResolver.resolveScopeMembers(db, channelId)
+    : isGroupSurface
+      ? (await queries.communityGroupDm.listGroupDmMembersWithMeta(db, channelId)).map((row) => ({
+          userId: row.userId,
+          source: row.source ?? "explicit",
+          addedBy: row.addedBy,
+          addedAt: row.addedAt,
+        }))
+      : access.value.surface === "dm"
+        ? (await queries.communityChannel.listChannelMemberUserIds(db, channelId)).map((id) => ({ userId: id, source: "explicit" }))
+        : pageOpts
+          ? await queries.communityMembersResolver.resolveScopeMembers(db, channelId, pageOpts)
+          : await queries.communityMembersResolver.resolveScopeMembers(db, channelId)
 
-  if (access.value.surface === "dm" && pagination?.cursor) {
+  if (isAccessRosterSurface && pagination?.cursor) {
     const cursor = pagination.cursor
     rawRelations = [...rawRelations].sort((a, b) => a.userId.localeCompare(b.userId)).filter((row) => row.userId > cursor)
   }
@@ -50,15 +59,35 @@ export async function readCommunityMembers(
 
   const ids = relations.map((row) => row.userId)
   const [users, serverMembers] = await Promise.all([
-    queries.user.getUsersByIds(db, ids), channel.serverId
-      ? queries.communityMember.getMembersByUserIds(db, channel.serverId, ids) : Promise.resolve([]),
+    isGroupSurface
+      ? queries.user.getUsersByIdsInternal(db, ids)
+      : queries.user.getUsersByIds(db, ids),
+    channel.serverId
+      ? queries.communityMember.getMembersByUserIds(db, channel.serverId, ids)
+      : Promise.resolve([]),
   ])
   const memberByUser = new Map(serverMembers.map((row) => [row.userId, row]))
-  const profiles = users.map((row) => resourceProfile({ id: row.id, name: CommunityResourceProfileSchema.shape.name.parse(row.name), discriminator: row.discriminator,
-    avatar: canonicalUserImage(row.id, row.image, row.avatarVersion), avatarVersion: row.avatarVersion,
-    ...(memberByUser.has(row.id) ? {
-      statusEmoji: memberByUser.get(row.id)!.statusEmoji, statusText: memberByUser.get(row.id)!.statusText,
-    } : {}) }))
+  const profiles = users.map((row) => {
+    const internal = "isBot" in row ? (row as { isBot?: boolean; ownerUserId?: string | null }) : null
+    return resourceProfile({
+      id: row.id,
+      name: CommunityResourceProfileSchema.shape.name.parse(row.name),
+      discriminator: row.discriminator,
+      avatar: canonicalUserImage(row.id, row.image, row.avatarVersion),
+      avatarVersion: row.avatarVersion,
+      ...(internal?.isBot === true
+        ? {
+            kind: "bot" as const,
+            ...(internal.ownerUserId === userId ? { ownerUserId: userId, ownedByViewer: true } : {}),
+          }
+        : internal?.isBot === false
+          ? { kind: "human" as const }
+          : {}),
+      ...(memberByUser.has(row.id) ? {
+        statusEmoji: memberByUser.get(row.id)!.statusEmoji, statusText: memberByUser.get(row.id)!.statusText,
+      } : {}),
+    })
+  })
   const available = new Set(profiles.map((profile) => profile.id))
   return writeCommunityContractJSON(communityReadSchemas(contract).members.parse({
     contractVersion: contract,
@@ -72,6 +101,8 @@ export async function readCommunityMembers(
       isCreator: row.userId === channel.creatorId,
       role: memberByUser.get(row.userId)?.role ?? null,
       memberId: memberByUser.get(row.userId)?.id ?? null,
+      ...(row.addedBy !== undefined ? { addedBy: row.addedBy } : {}),
+      ...(row.addedAt !== undefined ? { addedAt: row.addedAt } : {}),
     })),
     profiles,
     ...(pagination || hasMore ? { page: { hasMore, nextCursor } } : {}),

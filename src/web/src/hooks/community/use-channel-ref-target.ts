@@ -61,8 +61,8 @@ function channelRefTargetsEqual(a: ChannelRefTarget | null, b: ChannelRefTarget 
   if (a === b) return true
   if (!a || !b) return false
   return (
-    a.server.id === b.server.id
-    && a.server.name === b.server.name
+    (a.server?.id ?? null) === (b.server?.id ?? null)
+    && (a.server?.name ?? null) === (b.server?.name ?? null)
     && a.channel.id === b.channel.id
     && a.channel.name === b.channel.name
     && (a.channel.parentChannelId ?? null) === (b.channel.parentChannelId ?? null)
@@ -212,7 +212,7 @@ export function useChannelRefTarget(ref: string) {
     try {
       assertReferenceResource(client, runtime.ws.get(), query.data)
       const target = readLiveChannelRefTarget(registry, query.data.target)
-      if (runtime.ws.actions.isChannelAccessRevoked(target.channel.id, target.server.id, target.channel.parentChannelId ?? undefined)) return null
+      if (runtime.ws.actions.isChannelAccessRevoked(target.channel.id, target.server?.id ?? null, target.channel.parentChannelId ?? undefined)) return null
       return target
     } catch {
       return null
@@ -222,7 +222,7 @@ export function useChannelRefTarget(ref: string) {
   const verifiedTarget = currentTarget()
   const queryRevoked = !!liveQueryTarget && runtime.ws.actions.isChannelAccessRevoked(
     liveQueryTarget.channel.id,
-    liveQueryTarget.server.id,
+    liveQueryTarget.server?.id ?? null,
     liveQueryTarget.channel.parentChannelId ?? undefined,
   )
   const revoked = queryRevoked || dbLookup.status === "revoked"
