@@ -49,7 +49,7 @@ function HtmlPreviewFullscreenFrame({
   const frameReadyToReveal = status === "ready" && themeApplied
 
   return (
-    <div className="relative size-full min-h-0 flex-1 overflow-hidden bg-background">
+    <div className="relative size-full min-h-0 flex-1 overflow-hidden bg-transparent">
       {status === "loading" && (
         <div role="status" aria-label="Loading preview" className="pointer-events-none absolute inset-0 flex items-center justify-center text-muted-foreground">
           <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />
@@ -163,14 +163,14 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
       onPointerEnter={handleRootPointerEnter}
       onPointerMove={handleRootPointerMove}
       onPointerLeave={handleRootPointerLeave}
-      className="group/block relative m-0 block w-full min-w-0 max-w-full overflow-hidden rounded-none border-0 bg-transparent p-0 text-foreground"
+      className="group/block relative m-0 block w-full min-w-0 max-w-full overflow-clip rounded-none border-0 bg-transparent p-0 text-foreground"
       style={!mounted ? { height: renderedHeight } : undefined}
     >
       {status === "ready" && (
         <MessageBlockActionBar
           ariaLabel="HTML preview actions"
           visible={hovering || fullscreenOpen}
-          className={showOverlayScrollbar ? "right-3.5 z-30" : "z-30"}
+          className={showOverlayScrollbar ? "pr-3.5 z-30" : "z-30"}
         >
           {(canExpand || expanded) && (
             <MessageBlockActionButton

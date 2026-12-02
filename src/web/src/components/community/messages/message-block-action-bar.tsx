@@ -18,19 +18,26 @@ export function MessageBlockActionBar({
 }) {
   return (
     <div
-      role="toolbar"
-      aria-label={ariaLabel}
-      data-slot="message-block-action-bar"
-      data-streamdown={dataStreamdown}
+      data-slot="message-block-action-bar-sticky"
       className={cn(
-        "absolute top-1.5 right-1.5 z-20 flex items-center gap-0.5 rounded-lg border border-border bg-popover/90 p-0.5 text-popover-foreground shadow-sm backdrop-blur-xs transition-opacity duration-150 ease-out motion-reduce:transition-none",
-        visible
-          ? "pointer-events-auto opacity-100"
-          : "pointer-events-auto opacity-100 [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0 group-hover/block:pointer-events-auto group-hover/block:opacity-100 group-focus-within/block:pointer-events-auto group-focus-within/block:opacity-100",
+        "pointer-events-none sticky top-1.5 z-20 flex h-0 w-full items-start justify-end overflow-visible pr-1.5",
         className,
       )}
     >
-      {children}
+      <div
+        role="toolbar"
+        aria-label={ariaLabel}
+        data-slot="message-block-action-bar"
+        data-streamdown={dataStreamdown}
+        className={cn(
+          "flex items-center gap-0.5 rounded-lg border border-border bg-popover/90 p-0.5 text-popover-foreground shadow-sm backdrop-blur-xs transition-opacity duration-150 ease-out motion-reduce:transition-none",
+          visible
+            ? "pointer-events-auto opacity-100"
+            : "pointer-events-auto opacity-100 [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0 group-hover/block:pointer-events-auto group-hover/block:opacity-100 group-focus-within/block:pointer-events-auto group-focus-within/block:opacity-100",
+        )}
+      >
+        {children}
+      </div>
     </div>
   )
 }

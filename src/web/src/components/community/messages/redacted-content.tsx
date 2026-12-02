@@ -130,10 +130,22 @@ function RedactedCodeBlock({
         onOpenChange={setFullscreenOpen}
         title={language ? `${language} code` : "Code block"}
         blockKind="code"
-        contentClassName="bg-(--code-block-bg,#24292e) text-(--code-block-fg,#e1e4e8)"
       >
-        <ScrollArea orientation="both" className="size-full min-h-0 flex-1" contentClassName="p-4 pr-14">
-          <pre className="font-mono text-sm"><code>{content}</code></pre>
+        <ScrollArea
+          orientation="both"
+          className="size-full min-h-0 flex-1"
+          viewportProps={{
+            onClick: (event) => {
+              if (!(event.target instanceof Element && event.target.closest("pre"))) {
+                setFullscreenOpen(false)
+              }
+            },
+          }}
+          contentClassName="p-6 pt-14"
+        >
+          <pre className="w-max min-w-full rounded-lg bg-(--code-block-bg,#24292e) p-4 font-mono text-sm text-(--code-block-fg,#e1e4e8) shadow-sm">
+            <code>{content}</code>
+          </pre>
         </ScrollArea>
       </MessageBlockFullscreenModal>
     </div>

@@ -176,8 +176,22 @@ export function MarkdownTableBlock({
         blockKind="table"
         data-streamdown="table-fullscreen"
       >
-        <ScrollArea orientation="both" className="size-full min-h-0 flex-1" contentClassName="p-6 pt-14">
-          <table data-streamdown="table" className="w-max min-w-full border-collapse">
+        <ScrollArea
+          orientation="both"
+          className="size-full min-h-0 flex-1"
+          viewportProps={{
+            onClick: (event) => {
+              if (!(event.target instanceof Element && event.target.closest('[data-streamdown="table"]'))) {
+                setFullscreenOpen(false)
+              }
+            },
+          }}
+          contentClassName="p-6 pt-14"
+        >
+          <table
+            data-streamdown="table"
+            className="w-max min-w-full border-collapse rounded-lg bg-background/95 shadow-sm"
+          >
             {children}
           </table>
         </ScrollArea>
@@ -266,17 +280,29 @@ function MarkdownCodeBlock({
         onOpenChange={setFullscreenOpen}
         title={language ? `${language} code` : "Code block"}
         blockKind="code"
-        contentClassName="bg-(--code-block-bg,#24292e) text-(--code-block-fg,#e1e4e8)"
       >
-        <ScrollArea orientation="both" className="size-full min-h-0 flex-1" contentClassName="p-4 pr-14">
-          <CodeBlock
-            className={className}
-            code={code}
-            language={language}
-            isIncomplete={false}
-            lineNumbers={lineNumbers}
-            startLine={startLine}
-          />
+        <ScrollArea
+          orientation="both"
+          className="size-full min-h-0 flex-1"
+          viewportProps={{
+            onClick: (event) => {
+              if (!(event.target instanceof Element && event.target.closest('[data-streamdown="code-block"]'))) {
+                setFullscreenOpen(false)
+              }
+            },
+          }}
+          contentClassName="p-6 pt-14"
+        >
+          <div className="overflow-hidden rounded-lg bg-(--code-block-bg,#24292e) text-(--code-block-fg,#e1e4e8) shadow-sm">
+            <CodeBlock
+              className={className}
+              code={code}
+              language={language}
+              isIncomplete={false}
+              lineNumbers={lineNumbers}
+              startLine={startLine}
+            />
+          </div>
         </ScrollArea>
       </MessageBlockFullscreenModal>
     </div>
@@ -292,7 +318,7 @@ function MermaidFullscreenCanvas({
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
-  const { view, isDefault, canZoomIn, canZoomOut, zoomIn, zoomOut, reset, handlers } = useDiagramZoom()
+  const { view, isDefault, canZoomIn, canZoomOut, zoomIn, zoomOut, reset, consumeDragSuppression, handlers } = useDiagramZoom()
   const markup = useMemo(() => ({ __html: svg }), [svg])
 
   return (
@@ -351,12 +377,19 @@ function MermaidFullscreenCanvas({
         data-zoom-scale={view.scale}
         className="relative flex size-full min-h-0 flex-1 cursor-grab items-center justify-center overflow-hidden p-6 select-none active:cursor-grabbing"
         style={{ touchAction: "none" }}
+        onClick={(event) => {
+          if (consumeDragSuppression()) return
+          if (event.target === event.currentTarget) {
+            reset()
+            onOpenChange(false)
+          }
+        }}
         {...handlers}
       >
         <div
           role="img"
           aria-label="Mermaid diagram"
-          className="flex max-h-full max-w-full items-center justify-center transition-transform duration-100 ease-out motion-reduce:transition-none [&_svg]:max-h-full [&_svg]:max-w-full"
+          className="flex max-h-full max-w-full items-center justify-center rounded-xl bg-background/95 p-6 shadow-sm transition-transform duration-100 ease-out motion-reduce:transition-none [&_svg]:max-h-full [&_svg]:max-w-full"
           style={{ transform: `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.scale})` }}
           dangerouslySetInnerHTML={markup}
         />
@@ -386,7 +419,7 @@ function MarkdownMermaidBlock({
     <div
       data-streamdown="mermaid-block"
       data-expanded={expanded ? "true" : undefined}
-      className="group/block relative my-2 flex w-full flex-col overflow-hidden rounded-md border border-border bg-background"
+      className="group/block relative my-2 flex w-full flex-col overflow-clip rounded-md border border-border bg-background"
     >
       <div className="pointer-events-none absolute top-1.5 left-2.5 z-5 font-mono text-xs text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/block:opacity-50 motion-reduce:transition-none">
         mermaid

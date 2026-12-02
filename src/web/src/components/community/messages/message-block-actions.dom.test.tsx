@@ -61,7 +61,7 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
     vi.unstubAllGlobals()
   })
 
-  it("renders a unified hover/focus-within/touch pill with composable button slots", () => {
+  it("renders a sticky zero-height hover/focus-within/touch pill with composable button slots", () => {
     const onClick = vi.fn()
     const view = renderCommunity(
       <div className="group/block relative">
@@ -72,6 +72,17 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
         </MessageBlockActionBar>
       </div>,
     )
+
+    const stickyHost = view.container.querySelector<HTMLElement>('[data-slot="message-block-action-bar-sticky"]')!
+    expect(stickyHost).not.toBeNull()
+    expect(stickyHost.className).toContain("sticky")
+    expect(stickyHost.className).toContain("top-1.5")
+    expect(stickyHost.className).toContain("h-0")
+    expect(stickyHost.className).toContain("w-full")
+    expect(stickyHost.className).toContain("justify-end")
+    expect(stickyHost.className).toContain("overflow-visible")
+    expect(stickyHost.className).toContain("pr-1.5")
+    expect(stickyHost.className).toContain("pointer-events-none")
 
     const bar = view.getByRole("toolbar", { name: "Custom actions" })
     expect(bar.className).toContain("[@media(hover:hover)]:opacity-0")
@@ -84,7 +95,7 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
     expect(onClick).toHaveBeenCalledTimes(1)
   })
 
-  it("renders MessageBlockFullscreenModal edge-to-edge with floating top-right Close and dismisses on Close or Escape, not canvas clicks", () => {
+  it("renders MessageBlockFullscreenModal transparent edge-to-edge with floating top-right Close and dismisses on backdrop click, Close, or Escape", () => {
     const onOpenChange = vi.fn()
     renderCommunity(
       <MessageBlockFullscreenModal
@@ -105,7 +116,9 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
     expect(modal.className).toContain("max-w-none")
     expect(modal.className).toContain("rounded-none")
     expect(modal.className).toContain("border-0")
+    expect(modal.className).toContain("bg-transparent")
     expect(modal.className).toContain("p-0")
+    expect(modal.className).not.toContain("bg-background")
     expect(modal.className).not.toContain("rounded-xl")
     expect(modal.className).not.toContain("max-w-5xl")
 
@@ -120,11 +133,16 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
     expect(toolbar.className).toContain("right-3")
     expect(toolbar.className).toContain("z-30")
 
-    // Clicking inside the canvas does not close
+    // Clicking inside the canvas content does not close
     fireEvent.click(screen.getByTestId("canvas-body"))
     expect(onOpenChange).not.toHaveBeenCalled()
 
+    // Clicking transparent backdrop outside content closes
+    fireEvent.click(canvas)
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+
     // Clicking Close closes
+    onOpenChange.mockClear()
     fireEvent.click(screen.getByRole("button", { name: "Close" }))
     expect(onOpenChange).toHaveBeenCalledWith(false)
 
@@ -212,10 +230,18 @@ describe("Per-block unified actions and fullscreen modals", () => {
     fireEvent.click(collapseButton)
     expect(frame.style.height).toBe("300px")
 
-    // Fullscreen modal contains minimal Close toolbar only
+    const previewRoot = view.getByTestId(tid.htmlPreview("html-1"))
+    expect(previewRoot.className).toContain("overflow-clip")
+    expect(previewRoot.className).not.toContain("overflow-hidden")
+
+    // Fullscreen modal contains minimal Close toolbar only and transparent frame container
     fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))
     const modal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="html"]')!
     expect(modal).not.toBeNull()
+    expect(modal.className).toContain("bg-transparent")
+    const fullscreenIframe = modal.querySelector("iframe")!
+    expect(fullscreenIframe.parentElement?.className).toContain("bg-transparent")
+    expect(fullscreenIframe.parentElement?.className).not.toContain("bg-background")
     const modalToolbar = modal.querySelector('[role="toolbar"]')!
     expect(Array.from(modalToolbar.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"))).toEqual(["Close"])
 
@@ -393,6 +419,10 @@ describe("Per-block unified actions and fullscreen modals", () => {
     fireEvent.click(expandDiagramButton)
     expect(mermaidViewport.className).toContain("max-h-none")
     expect(view.getByRole("button", { name: "Collapse diagram" }).querySelector("svg.lucide-chevrons-down-up")).not.toBeNull()
+
+    const mermaidBlock = view.container.querySelector<HTMLElement>('[data-streamdown="mermaid-block"]')!
+    expect(mermaidBlock.className).toContain("overflow-clip")
+    expect(mermaidBlock.className).not.toContain("overflow-hidden")
 
     // Fullscreen modal includes Mermaid zoom bar + Close
     fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))

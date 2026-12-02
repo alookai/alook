@@ -127,7 +127,9 @@ describe("HTML attachment frame", () => {
     expect(toolbar.querySelectorAll("button")).toHaveLength(1)
     expect(view.getByRole("button", { name: "View fullscreen" })).toBeInTheDocument()
     expect(view.queryByRole("button", { name: "Expand preview" })).toBeNull()
-    expect([...preview.children]).toEqual([toolbar, frame])
+    const stickyBar = toolbar.parentElement!
+    expect(stickyBar).toHaveAttribute("data-slot", "message-block-action-bar-sticky")
+    expect([...preview.children]).toEqual([stickyBar, frame])
   })
   it("leaves native Back to the normal page route with an inline preview", () => {
     const originalUrl = window.location.href

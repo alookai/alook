@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, type ReactNode } from "react"
+import { useState, type MouseEvent, type ReactNode } from "react"
 import { XIcon } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
@@ -37,6 +37,12 @@ export function MessageBlockFullscreenModal({
   }
   const closing = !open && mounted
 
+  const handleBackdropClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget) {
+      onOpenChange(false)
+    }
+  }
+
   return (
     <Dialog
       open={open}
@@ -53,7 +59,7 @@ export function MessageBlockFullscreenModal({
           data-message-block-fullscreen={blockKind}
           data-streamdown={dataStreamdown}
           className={cn(
-            "inset-0 flex h-dvh max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-background p-0 text-foreground shadow-none ring-0 sm:max-w-none",
+            "inset-0 flex h-dvh max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 bg-transparent p-0 text-foreground shadow-none ring-0 sm:max-w-none",
             contentClassName,
           )}
           showCloseButton={false}
@@ -61,6 +67,7 @@ export function MessageBlockFullscreenModal({
           <div
             data-message-block-fullscreen-canvas
             className="relative flex size-full min-h-0 flex-col overflow-hidden"
+            onClick={handleBackdropClick}
           >
             <div
               role="toolbar"

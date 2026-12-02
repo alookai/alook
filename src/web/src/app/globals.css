@@ -2530,7 +2530,7 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
 /* ── Streamdown block actions: unified styling (matches MessageActionsToolbar) ── */
 [data-streamdown="code-block-actions"]:not([data-slot="message-block-action-bar"]),
 [data-streamdown="mermaid-block-actions"]:not([data-slot="message-block-action-bar"]),
-[data-streamdown="table-wrapper"]>div:first-child:not(:has([data-streamdown="table"])):not([data-slot="message-block-action-bar"]) {
+[data-streamdown="table-wrapper"]>div:first-child:not(:has([data-streamdown="table"])):not([data-slot="message-block-action-bar"]):not([data-slot="message-block-action-bar-sticky"]) {
   opacity: 0;
   pointer-events: none;
   transition: opacity 150ms ease;
@@ -2545,7 +2545,7 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
 
 [data-streamdown="code-block-actions"]:not([data-slot="message-block-action-bar"]) button,
 [data-streamdown="mermaid-block-actions"]:not([data-slot="message-block-action-bar"]) button,
-[data-streamdown="table-wrapper"]>div:first-child:not(:has([data-streamdown="table"])):not([data-slot="message-block-action-bar"]) button {
+[data-streamdown="table-wrapper"]>div:first-child:not(:has([data-streamdown="table"])):not([data-slot="message-block-action-bar"]):not([data-slot="message-block-action-bar-sticky"]) button {
   width: 1.5rem !important;
   height: 1.5rem !important;
   padding: 0 !important;
@@ -2560,14 +2560,14 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
 
 [data-streamdown="code-block-actions"]:not([data-slot="message-block-action-bar"]) button:not(:disabled):is(:hover, :focus-visible),
 [data-streamdown="mermaid-block-actions"]:not([data-slot="message-block-action-bar"]) button:not(:disabled):is(:hover, :focus-visible),
-[data-streamdown="table-wrapper"]>div:first-child:not(:has([data-streamdown="table"])):not([data-slot="message-block-action-bar"]) button:not(:disabled):is(:hover, :focus-visible) {
+[data-streamdown="table-wrapper"]>div:first-child:not(:has([data-streamdown="table"])):not([data-slot="message-block-action-bar"]):not([data-slot="message-block-action-bar-sticky"]) button:not(:disabled):is(:hover, :focus-visible) {
   background: var(--muted) !important;
   color: var(--foreground) !important;
 }
 
 [data-streamdown="code-block-actions"]:not([data-slot="message-block-action-bar"]) button svg,
 [data-streamdown="mermaid-block-actions"]:not([data-slot="message-block-action-bar"]) button svg,
-[data-streamdown="table-wrapper"]>div:first-child:not(:has([data-streamdown="table"])):not([data-slot="message-block-action-bar"]) button svg {
+[data-streamdown="table-wrapper"]>div:first-child:not(:has([data-streamdown="table"])):not([data-slot="message-block-action-bar"]):not([data-slot="message-block-action-bar-sticky"]) button svg {
   width: 0.875rem !important;
   height: 0.875rem !important;
 }
@@ -2660,7 +2660,7 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
 }
 
 /* Actions wrapper: absolute top-right, invisible and non-interactive by default */
-[data-streamdown="mermaid-block"]>div:has([data-streamdown="mermaid-block-actions"]) {
+[data-streamdown="mermaid-block"]>div:has([data-streamdown="mermaid-block-actions"]):not([data-slot="message-block-action-bar-sticky"]) {
   position: absolute !important;
   top: 0.375rem;
   right: 0.375rem;
@@ -2671,7 +2671,7 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
 }
 
 /* On hover of the ENTIRE mermaid block: make actions interactive */
-[data-streamdown="mermaid-block"]:is(:hover, :focus-within)>div:has([data-streamdown="mermaid-block-actions"]) {
+[data-streamdown="mermaid-block"]:is(:hover, :focus-within)>div:has([data-streamdown="mermaid-block-actions"]):not([data-slot="message-block-action-bar-sticky"]) {
   pointer-events: auto;
 }
 
@@ -2759,7 +2759,7 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
 }
 
 /* Table actions: position + hover reveal */
-[data-streamdown="table-wrapper"]>div:first-child:not(:has([data-streamdown="table"])):not([data-slot="message-block-action-bar"]) {
+[data-streamdown="table-wrapper"]>div:first-child:not(:has([data-streamdown="table"])):not([data-slot="message-block-action-bar"]):not([data-slot="message-block-action-bar-sticky"]) {
   position: absolute !important;
   top: 0.375rem;
   right: 0.375rem;
@@ -2767,7 +2767,7 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
   margin: 0 !important;
 }
 
-[data-streamdown="table-wrapper"]:is(:hover, :focus-within)>div:first-child:not(:has([data-streamdown="table"])):not([data-slot="message-block-action-bar"]) {
+[data-streamdown="table-wrapper"]:is(:hover, :focus-within)>div:first-child:not(:has([data-streamdown="table"])):not([data-slot="message-block-action-bar"]):not([data-slot="message-block-action-bar-sticky"]) {
   opacity: 1;
   pointer-events: auto;
 }

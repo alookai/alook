@@ -361,7 +361,8 @@ function clampZoom(scale: number): number {
 
 export function useDiagramZoom() {
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 })
-  const dragRef = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number } | null>(null)
+  const dragRef = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number; moved: boolean } | null>(null)
+  const suppressClickRef = useRef(false)
 
   const zoomIn = useCallback(() => {
     setView((prev) => ({ ...prev, scale: clampZoom(prev.scale + DIAGRAM_ZOOM_STEP) }))
@@ -383,17 +384,14 @@ export function useDiagramZoom() {
 
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
+    suppressClickRef.current = false
     dragRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
       originX: view.x,
       originY: view.y,
-    }
-    try {
-      event.currentTarget.setPointerCapture?.(event.pointerId)
-    } catch {
-      // Synthetic pointer events in tests may not support capture.
+      moved: false,
     }
   }, [view.x, view.y])
 
@@ -402,13 +400,26 @@ export function useDiagramZoom() {
     if (!drag || drag.pointerId !== event.pointerId) return
     const dx = event.clientX - drag.startX
     const dy = event.clientY - drag.startY
-    setView((prev) => ({ ...prev, x: drag.originX + dx, y: drag.originY + dy }))
+    if (!drag.moved && Math.hypot(dx, dy) >= 4) {
+      drag.moved = true
+      try {
+        event.currentTarget.setPointerCapture?.(event.pointerId)
+      } catch {
+        // Synthetic pointer events in tests may not support capture.
+      }
+    }
+    if (drag.moved) {
+      setView((prev) => ({ ...prev, x: drag.originX + dx, y: drag.originY + dy }))
+    }
   }, [])
 
   const endDrag = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current
     if (!drag || drag.pointerId !== event.pointerId) return
     dragRef.current = null
+    if (drag.moved) {
+      suppressClickRef.current = true
+    }
     try {
       if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId)
@@ -416,6 +427,12 @@ export function useDiagramZoom() {
     } catch {
       // Ignore release failures on synthetic events.
     }
+  }, [])
+
+  const consumeDragSuppression = useCallback(() => {
+    if (!suppressClickRef.current) return false
+    suppressClickRef.current = false
+    return true
   }, [])
 
   const onKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -444,6 +461,7 @@ export function useDiagramZoom() {
     zoomIn,
     zoomOut,
     reset,
+    consumeDragSuppression,
     handlers: {
       onWheel,
       onPointerDown,
