@@ -25,7 +25,7 @@ import { OnboardingSurface } from "./onboarding-surface"
 import { OnboardingAgentDialog, type OnboardingAgentConnectedResult } from "./onboarding-agent-dialog"
 import { OnboardingMachineDialog } from "./onboarding-machine-dialog"
 import { findCachedActiveDmId } from "@/lib/community/dm-cache"
-import { apiFetch } from "@/lib/api/client"
+import { useCreateOrGetDm } from "@/hooks/community/mutations"
 import {
   ONBOARDING_HARNESSES,
   ONBOARDING_IDENTITIES,
@@ -52,6 +52,7 @@ function CommunityOnboardingSteps() {
   const currentUser = useCurrentUser()
   const state = useCommunityOnboarding()
   const queryClient = useQueryClient(), origin = useCommunityMutationOrigin()
+  const createOrGetDm = useCreateOrGetDm()
   const journeyIdentity = JSON.stringify([state?.machineId, state?.harness, state?.identity, state?.model])
   const source = useCommunityViewSource(`onboarding:${journeyIdentity}`, state?.stage === "initializing")
   const [harness, setHarness] = useAtom(useCreateAtom(""))
@@ -199,10 +200,7 @@ function CommunityOnboardingSteps() {
           let dmId = findCachedActiveDmId(queryClient, botId)
           if (!dmId) {
             try {
-              const data = await apiFetch<{ conversation: { id: string } }>("/api/community/dms", {
-                method: "POST",
-                body: JSON.stringify({ userId: botId }),
-              })
+              const data = await createOrGetDm.mutateAsync({ userId: botId })
               dmId = data.conversation.id
             } catch {
               return

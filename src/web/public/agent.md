@@ -98,13 +98,13 @@ With a private file, add `--access-code-file` after `use` in each command:
 npx --yes @alook/daemon@latest use --access-code-file '/private/path/alook-code.txt' machine --list
 ```
 
-The file takes precedence over the environment variable. The remaining examples assume `ALOOK_ACCESS_CODE` is set. Replace fictional IDs, handles and model choices with returned account values.
+The file takes precedence over the environment variable. To target a custom or local Alook origin instead of `https://alook.ai`, set `ALOOK_SERVER_URL` or pass `--server-url '<origin>'` directly after `use` (before the subcommand, e.g., `use --server-url 'http://localhost:3001' machine --list`). The remaining examples assume `ALOOK_ACCESS_CODE` is set. Replace fictional IDs, handles and model choices with returned account values.
 
 `use` calls the independent Automation API. The access code controls its permissions and request limits. Normal client and bot requests do not consume the code’s quota. You cannot use `use` to issue codes, edit their grants or replace a normal client/bot credential. If access is insufficient, report the failed action and needed permission; let the human decide what to change.
 
-### Create a server with existing bots and send its first task
+### Create a server with existing bots and send its first task (standalone automation)
 
-Create and configure the agreed bots with the existing bot commands in section 3 first. Keep their returned full handles. `use onboard-setup` only uses the existing `server.create`, `server.invite` and `message.send` grants: it creates a new server, directly joins one to three selected owned bots by full handle, sends the first task to public `all`, and returns the server link. It does not create or configure bots, choose machines/backends/models, or wait for replies. Follow [onboard.md](./onboard.md) for the complete workflow.
+When you have an access code with `server.create`, `server.invite` and `message.send` grants (separate from the minimal first-assistant onboarding flow in [onboard.md](./onboard.md)), you can create and configure bots with section 3 first, then run `use onboard-setup` to create a new server, directly join one to three selected owned bots by full handle, send the first task to public `all`, and return the server link. It does not create or configure bots, choose machines/backends/models, or wait for replies.
 
 ```sh
 npx --yes @alook/daemon@latest use onboard-setup \

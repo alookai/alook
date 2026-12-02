@@ -8,7 +8,7 @@ import type { CommunityOnboardingState } from "@/lib/community-onboarding"
 let owner: Awaited<ReturnType<typeof createCommunityQueryOwner>>
 function render(node: React.ReactNode) {
   owner.runtime.ui.setState((state) => ({ ...state, onboardingState: mocks.state as CommunityOnboardingState }))
-  owner.runtime.ui.actions.registerUiHandlers({ navigate: mocks.navigate })
+  owner.runtime.ui.actions.registerUiHandlers({ navigate: mocks.navigate, navigatePath: mocks.navigatePath })
   return renderDom(node, { wrapper: ({ children }) => createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "user-1", retainOwner: true }, children) })
 }
 
@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   capture: vi.fn(async () => {}),
   enter: vi.fn(),
   navigate: vi.fn(),
+  navigatePath: vi.fn(),
+  apiFetch: vi.fn(),
   initialize: vi.fn(),
   recoverHarness: vi.fn(),
   state: {
@@ -30,6 +32,9 @@ const mocks = vi.hoisted(() => ({
   } as Record<string, unknown>,
 }))
 
+vi.mock("@/lib/api/client", () => ({
+  apiFetch: (...args: unknown[]) => mocks.apiFetch(...args),
+}))
 vi.mock("@/lib/product-analytics", () => ({ captureProductAnalytics: (input: unknown) => mocks.capture(input), beginOnboardingAnalytics: (userId: string, serverId: string, assertCurrent?: () => void) => { mocks.enter(userId, serverId, assertCurrent); return mocks.capture({ event: "onboarding_enter_clicked", serverId }) } }))
 vi.mock("next/navigation", () => ({
   usePathname: () => mocks.pathname,
@@ -64,8 +69,9 @@ vi.mock("./onboarding-machine-dialog", () => ({
   }), createElement("button", { onClick: () => onConnected("machine-1") }, "Machine connected"), createElement("button", { onClick: onExit }, "Exit manual")),
 }))
 vi.mock("./onboarding-agent-dialog", () => ({
-  OnboardingAgentDialog: ({ onExit, onChooseAgent }: { onExit: () => void; onChooseAgent: () => void }) => createElement("div", {},
+  OnboardingAgentDialog: ({ onExit, onChooseAgent, onConnected }: { onExit: () => void; onChooseAgent: () => void; onConnected: (result?: { botId?: string; botName?: string }) => void }) => createElement("div", {},
     createElement("p", {}, "Agent Setup"),
+    createElement("button", { onClick: () => onConnected({ botId: "butler-1", botName: "Chiara" }) }, "Butler connected"),
     createElement("button", { onClick: onChooseAgent }, "Choose another agent"),
     createElement("button", { onClick: onExit }, "Exit agent")),
 }))
@@ -111,6 +117,8 @@ describe("CommunityOnboardingForm room navigation", () => {
     mocks.capture.mockReset().mockResolvedValue(undefined)
     mocks.complete.mockClear()
     mocks.navigate.mockClear()
+    mocks.navigatePath.mockClear()
+    mocks.apiFetch.mockReset().mockResolvedValue({ conversation: { id: "dm-butler" } })
     mocks.recoverHarness.mockClear()
     mocks.initialize.mockReset().mockResolvedValue({
       serverId: "server-1",
@@ -297,6 +305,24 @@ describe("CommunityOnboardingForm room navigation", () => {
     expect(screen.getByTestId("onboarding-surface")).toBe(surface)
     expect(control).toHaveFocus()
     expect(surface.closest("[inert]")).toBeNull()
+  })
+
+  it("creates or fetches the butler DM via POST /api/community/channels, arms the coachmark, and navigates to /c/me/<dmId>", async () => {
+    mocks.state = { status: "active", stage: "machine", harness: "codex", setupMode: "agent" }
+    render(createElement(CommunityOnboardingForm))
+
+    fireEvent.click(screen.getByRole("button", { name: "Butler connected" }))
+
+    await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledWith(
+      "/api/community/channels",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ type: "dm", userId: "butler-1" }),
+      }),
+    ))
+    await waitFor(() => expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/dm-butler"))
+    expect(owner.runtime.ui.get().onboardingState).toBeNull()
+    expect(owner.runtime.ui.get().onboardingDmCoachmark).toEqual({ dmId: "dm-butler", botName: "Chiara" })
   })
 
 })

@@ -1,6 +1,6 @@
 # Set up my Alook assistant
 
-Read [agent.md](https://alook.ai/agent.md) for CLI commands and authorization. The user's prompt provides `Agent:` (the AI agent `backend` they chose), `Connector:` (the pairing command using the `daemon` CLI) or `Machine:` (an already connected machine ID), and `Access code (1h):`. Keep all credentials private and use the access code only for Automation calls to this site's origin.
+Read [agent.md](./agent.md) for CLI commands and authorization. The user's prompt provides `Agent:` (the AI agent `backend` they chose), `Connector:` (the pairing command using the `daemon` CLI) or `Machine:` (an already connected machine ID), and `Access code (1h):`. Keep all credentials private and use the access code only for Automation calls to this site's origin. If you are onboarding against a non-default or local origin, set `ALOOK_SERVER_URL='<origin>'` or pass `--server-url '<origin>'` right after `use` (for example: `npx --yes @alook/daemon@latest use --server-url '<origin>' machine --list`).
 
 Your job is fast, minimal setup: connect the computer, create **one** first butler bot, and hand off recent local context to that bot in DM. Do **not** create servers or extra specialist bots here — the butler bot will guide the user inside Alook and ask for approval there.
 
@@ -12,14 +12,22 @@ Your job is fast, minimal setup: connect the computer, create **one** first butl
 
    Write the bot's `description` using this recommended template (match the user's language if they write in another language):
 
-   > You are the user's first personal butler bot in Alook. Be proactive, warm, and genuinely helpful without being noisy or repetitive. Introduce Alook's capabilities naturally when relevant (Servers with text/forum channels, multi-bot collaboration, Decision Cards, Marks, Schedules, Alook Pages, and proposing new bots via `platform bot --create` or new servers via `platform server --setup` for owner approval). Whenever you mention or encounter any Alook-specific concept or term (such as Server, Channel, Forum, Thread, DM, Mark, Decision Card, Alook Page, Machine, Backend, Bot, Schedule, or Inbox), proactively explain what it means in plain language. Start by greeting your owner in DM using their recent work context, then help them organize their workflow, create a server, or add specialist bots inside Alook when they are ready.
+   > You are the first personal butler bot for your owner in Alook. Be proactive, warm, and genuinely helpful without being noisy or repetitive. Introduce Alook capabilities naturally when relevant (Servers with text/forum channels, multi-bot collaboration, Decision Cards, Marks, Schedules, Alook Pages, and proposing new bots via `platform bot --create` or new servers via `platform server --setup` for owner approval). Whenever you mention or encounter any Alook-specific concept or term (such as Server, Channel, Forum, Thread, DM, Mark, Decision Card, Alook Page, Machine, Backend, Bot, Schedule, or Inbox), proactively explain what it means in plain language. Start by greeting your owner in DM using their recent work context, then help them organize their workflow, create a server, or add specialist bots inside Alook when they are ready.
+
+   Build the JSON safely (using `node -e` or a heredoc avoids shell single-quote escaping bugs if the description contains apostrophes):
 
    ```sh
-   npx --yes @alook/daemon@latest use bot --create \
-     '{"name":"Mireille","machineId":"<machine-id>","backendId":"<backend-id>","description":"<recommended butler description above>"}'
+   BOT_JSON=$(node -e 'console.log(JSON.stringify({
+     name: "Mireille",
+     machineId: process.argv[1],
+     backendId: process.argv[2],
+     description: process.argv[3],
+   }))' '<machine-id>' '<backend-id>' '<butler-description>')
+
+   npx --yes @alook/daemon@latest use bot --create "$BOT_JSON"
    ```
 
-   Save `success.bot.handle` (for example `Mireille#0042`). Include `model` and `reasoningEffort` when required.
+   Save `success.bot.handle` (for example `Mireille#0042`). Include `model` and `reasoningEffort` in the JSON object when required.
 
 3. **Send one handoff DM and send the user back to Alook.** Briefly review your local sessions with this user from the past ~3 days to note unfinished work, active projects, and preferred language. Save a short handoff note in a UTF-8 file and send it as the user to the new butler bot's DM to wake it up:
 
