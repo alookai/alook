@@ -307,7 +307,7 @@ describe("CommunityOnboardingForm room navigation", () => {
     expect(surface.closest("[inert]")).toBeNull()
   })
 
-  it("creates or fetches the butler DM via POST /api/community/channels, arms the coachmark, and navigates to /c/me/<dmId>", async () => {
+  it("creates or fetches the butler DM via POST /api/community/channels and navigates to /c/me/<dmId>", async () => {
     mocks.state = { status: "active", stage: "machine", harness: "codex", setupMode: "agent" }
     render(createElement(CommunityOnboardingForm))
 
@@ -322,7 +322,6 @@ describe("CommunityOnboardingForm room navigation", () => {
     ))
     await waitFor(() => expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/dm-butler"))
     expect(owner.runtime.ui.get().onboardingState).toBeNull()
-    expect(owner.runtime.ui.get().onboardingDmCoachmark).toEqual({ dmId: "dm-butler", botName: "Chiara" })
   })
 
 })

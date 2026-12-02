@@ -66,7 +66,6 @@ import { commitCommunityChannelRoute } from "@/lib/community/last-community-rout
 import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
 import { ConversationResolutionErrorFrame } from "./conversation-resolution-error-frame"
 import { useDmSeqContext } from "./use-dm-seq-context"
-import { OnboardingDmCoachmark } from "@/components/community/onboarding/onboarding-dm-coachmark"
 
 const ignoreDmThread = () => {}
 
@@ -397,9 +396,6 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
       },
     })
     if (!receipt.accepted) return false
-    if (communityRuntime.ui.get().onboardingDmCoachmark?.dmId === dmId) {
-      communityRuntime.ui.actions.setOnboardingDmCoachmark(null)
-    }
     if (hasMoreNewerMessages) jumpToPresent()
     setLocalSubmitVersion((version) => version + 1)
 
@@ -549,24 +545,21 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
           draftKey={`dm/${dmId}`}
         />
       )}
-      dialogs={<>
-        {historyAllowed && <MessageContextSheet
-          open={contextSheetSeq !== null || contextSheetId !== null}
-          onOpenChange={(v) => { if (!v) { setContextSheetSeq(null); setContextSheetId(null) } }}
-          channelId={dmId}
-          targetSeq={contextSheetSeq}
-          targetMessageId={contextSheetId ?? undefined}
-          type="dm"
-          onOpenProfile={openProfile}
-          resolveUserName={resolveUserName}
-          onReply={dmBlocked ? undefined : (target) => {
-            setReplyTo(target)
-            setContextSheetSeq(null)
-            setContextSheetId(null)
-          }}
-        />}
-        <OnboardingDmCoachmark dmId={dmId} />
-      </>}
+      dialogs={historyAllowed && <MessageContextSheet
+        open={contextSheetSeq !== null || contextSheetId !== null}
+        onOpenChange={(v) => { if (!v) { setContextSheetSeq(null); setContextSheetId(null) } }}
+        channelId={dmId}
+        targetSeq={contextSheetSeq}
+        targetMessageId={contextSheetId ?? undefined}
+        type="dm"
+        onOpenProfile={openProfile}
+        resolveUserName={resolveUserName}
+        onReply={dmBlocked ? undefined : (target) => {
+          setReplyTo(target)
+          setContextSheetSeq(null)
+          setContextSheetId(null)
+        }}
+      />}
     />
   )
 }

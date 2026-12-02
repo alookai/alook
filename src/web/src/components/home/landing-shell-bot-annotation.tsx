@@ -1,9 +1,10 @@
 "use client"
 
-import { HAND_DRAWN_RING_PATH } from "@/components/ui/hand-drawn-annotation"
 import { useLandingShellBotAnnotation } from "@/hooks/home/use-landing-shell-bot-annotation"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
 import styles from "./landing-interactive-shell.module.css"
+
+const RING_PATH = "M 35 6 C 18 2, 4 14, 5 29 C 6 44, 19 52, 33 50 C 47 48, 53 35, 51 22 C 49 11, 39 5, 25 8"
 
 export function LandingShellBotAnnotation({
   scrollRoot,
@@ -43,7 +44,7 @@ export function LandingShellBotAnnotation({
     <div className={styles.botAnnotation} data-testid="landing-shell-bot-annotation" data-state={state} data-compact={compact || undefined} aria-hidden="true">
       <svg className={styles.botAnnotationSvg} viewBox={`0 0 ${shellW} ${shellH}`} width={shellW} height={shellH} fill="none">
         <g transform={`translate(${tx.toFixed(1)} ${ty.toFixed(1)}) scale(${rx.toFixed(3)} ${ry.toFixed(3)})`}>
-          <path className={styles.botAnnotationCircle} pathLength={1} d={HAND_DRAWN_RING_PATH} />
+          <path className={styles.botAnnotationCircle} pathLength={1} d={RING_PATH} />
         </g>
         <path className={styles.botAnnotationArrow} pathLength={1} d={arrowD} />
         <path className={styles.botAnnotationArrowHead} pathLength={1} d={headD} />

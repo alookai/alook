@@ -195,7 +195,6 @@ function CommunityOnboardingSteps() {
         void queryClient.invalidateQueries({ queryKey: communityKeys.dms(), exact: true })
         if (!result?.botId) return
         const botId = result.botId
-        const botName = result.botName?.trim() || "your assistant"
         const openButlerDm = async () => {
           let dmId = findCachedActiveDmId(queryClient, botId)
           if (!dmId) {
@@ -207,7 +206,6 @@ function CommunityOnboardingSteps() {
             }
           }
           if (!dmId || !communityRuntime.lifecycle.get().active) return
-          communityRuntime.ui.actions.setOnboardingDmCoachmark({ dmId, botName })
           communityRuntime.ui.get().uiHandlers.navigatePath?.(`/c/me/${dmId}`)
         }
         void openButlerDm()

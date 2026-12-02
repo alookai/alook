@@ -9,7 +9,6 @@ export const tid = {
   serverSetupApprove: "community-server-setup-approve",
   serverSetupDecline: "community-server-setup-decline",
   serverSetupOpen: "community-server-setup-open",
-  onboardingDmCoachmark: "community-onboarding-dm-coachmark",
   botErrorCard: "community-bot-error-card",
   botErrorCardOpen: "community-bot-error-card-open",
   botErrorCardCopy: "community-bot-error-card-copy",

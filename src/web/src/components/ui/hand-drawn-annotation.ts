@@ -1,2 +1,0 @@
-export const HAND_DRAWN_RING_PATH =
-  "M 35 6 C 18 2, 4 14, 5 29 C 6 44, 19 52, 33 50 C 47 48, 53 35, 51 22 C 49 11, 39 5, 25 8"

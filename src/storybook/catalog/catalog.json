@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 386,
+    "composition": 385,
     "environment": 14,
     "direct": 173,
     "nonvisual": 33
@@ -4533,21 +4533,6 @@
       "application": "Web",
       "candidates": [
         "OnboardingAgentDialog"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-product-compositions--onboarding-machines-and-billing",
-          "region": "Setup surface/preview flow, Machine and model steps, Room setup status, How your agent works and No machines yet; launch the matching real preview"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/onboarding/onboarding-dm-coachmark.tsx",
-      "application": "Web",
-      "candidates": [
-        "OnboardingDmCoachmark"
       ],
       "kind": "composition",
       "examples": [

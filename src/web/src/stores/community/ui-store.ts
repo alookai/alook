@@ -78,14 +78,8 @@ function samePendingReply(left: PendingReply | null, right: PendingReply | null)
 
 type Timer = ReturnType<typeof setTimeout>
 
-type OnboardingDmCoachmarkState = {
-  dmId: string
-  botName: string
-}
-
 type CommunityStoreState = {
   onboardingState: CommunityOnboardingState | null
-  onboardingDmCoachmark: OnboardingDmCoachmarkState | null
   // Navigation pointers
   currentServerId: string | null
   currentChannelId: string | null
@@ -128,7 +122,6 @@ type CommunityStoreState = {
   releaseSecondaryChannel: (owner: symbol) => void
   unsubscribe: () => void
   setAcceptedMachinePairing: (receipt: { tokenId: string; machineId: string } | null) => void
-  setOnboardingDmCoachmark: (coachmark: OnboardingDmCoachmarkState | null) => void
   setPendingReply: (reply: PendingReply | null) => void
   registerUiHandlers: (handlers: CommunityUiHandlers) => void
   reset: () => void
@@ -140,7 +133,6 @@ const initialState = (): Pick<
   CommunityStoreState,
   | "currentServerId"
   | "onboardingState"
-  | "onboardingDmCoachmark"
   | "currentChannelId"
   | "typingByScope"
   | "typingTimers"
@@ -152,7 +144,6 @@ const initialState = (): Pick<
   | "uiHandlers"
 > => ({
   onboardingState: null,
-  onboardingDmCoachmark: null,
   currentServerId: null,
   currentChannelId: null,
   typingByScope: new Map(),
@@ -166,7 +157,7 @@ const initialState = (): Pick<
 })
 
 export function createCommunityStore() {
-  return createStore<ReturnType<typeof initialState>, Pick<CommunityStoreState, "setCurrentServerId" | "setCurrentChannelId" | "subscribe" | "claimSecondaryChannel" | "releaseSecondaryChannel" | "unsubscribe" | "setAcceptedMachinePairing" | "setOnboardingDmCoachmark" | "setPendingReply" | "registerUiHandlers" | "reset">>(initialState(), ({ setState, get }) => ({
+  return createStore<ReturnType<typeof initialState>, Pick<CommunityStoreState, "setCurrentServerId" | "setCurrentChannelId" | "subscribe" | "claimSecondaryChannel" | "releaseSecondaryChannel" | "unsubscribe" | "setAcceptedMachinePairing" | "setPendingReply" | "registerUiHandlers" | "reset">>(initialState(), ({ setState, get }) => ({
 
   setCurrentServerId: (id) => {
     if (get().currentServerId === id) return
@@ -231,12 +222,6 @@ export function createCommunityStore() {
     const current = get().acceptedMachinePairing
     if (current?.tokenId === receipt?.tokenId && current?.machineId === receipt?.machineId) return
     setState((state) => ({ ...state, acceptedMachinePairing: receipt }))
-  },
-
-  setOnboardingDmCoachmark: (coachmark) => {
-    const current = get().onboardingDmCoachmark
-    if (current?.dmId === coachmark?.dmId && current?.botName === coachmark?.botName) return
-    setState((state) => ({ ...state, onboardingDmCoachmark: coachmark }))
   },
 
   setPendingReply: (reply) => {
