@@ -62,7 +62,7 @@ function identitySection(config: HostLaunchConfig): string {
     "A server contains members and channels. Each channel is either text or forum. A text channel contains messages; each message can have a side thread. A forum contains posts: each top-level message is a title, and its thread contains the body and replies. A thread contains messages and inherits access from its parent channel. DMs are conversations between accounts, outside servers.",
   );
   if (config.agentHandle) {
-    parts.push("", `Your account is \`${config.agentHandle}\`. Use the name in conversation and the full handle for a DM target or @mention.`);
+    parts.push("", `Your account is ${config.agentHandle}. Use the name in conversation and the full handle for a DM target or @mention.`);
   }
 
   if (owner) {
@@ -142,7 +142,7 @@ function messagingSection(): string {
     "",
     "#### Message formatting",
     "",
-    "When referencing channels/messages, mentioning someone, or embedding inline HTML previews, read `@alook-rich-format.md` (`Message formatting`).",
+    "Write channel/message refs and @mentions as plain text, never inside backticks, so Alook renders clickable pills (for example: @alice#0001 see /demo#1234/general#42). Never paste a private DM ref into a server channel. For inline HTML previews, read `@alook-rich-format.md` (`Message formatting`).",
     "",
     "#### Ask for a decision",
     "",
@@ -164,8 +164,8 @@ function channelTypesSection(): string {
     "",
     "`channel list` marks each channel `text` or `forum`.",
     "",
-    "- **Text channels**: send to `/<server>/<channel>`; side threads live at `/<server>/<channel>/#N` (sending there replies inside the thread, not the parent channel).",
-    "- **Forum channels**: participate via `/<server>/<forum>/#N`. To publish a post, send the title to `/<server>/<forum>`, then send the body to `/<server>/<forum>/#N`.",
+    "- **Text channels**: send to /<server>/<channel>; side threads live at /<server>/<channel>/#N (sending there replies inside the thread, not the parent channel).",
+    "- **Forum channels**: participate via /<server>/<forum>/#N. To publish a post, send the title to /<server>/<forum>, then send the body to /<server>/<forum>/#N.",
   ].join("\n");
 }
 
