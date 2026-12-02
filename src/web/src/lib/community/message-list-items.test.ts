@@ -43,11 +43,72 @@ describe("flattenMessageItems", () => {
     expect(rows.map(item => item.m.grouped)).toEqual([true, false])
     expect(rows).toMatchObject([{ paddingTop: 8, paddingBottom: 8 }, { paddingTop: 8, paddingBottom: 8 }])
   })
-  it.each(["2026-01-01T10:07:00.000Z", "2026-01-01T09:59:00.000Z"])("does not join an exact7-minute or reverse-time boundary: %s", (createdAt) => {
-    const rows = flattenMessageItems([msg({ id: "m1" }), msg({ id: "m2", createdAt })], undefined)
+  it.each(["2026-01-01T10:07:00.000Z", "2026-01-01T09:59:00.000Z"])("does not join an exact7-minute or reverse-time boundary for confirmed messages: %s", (createdAt) => {
+    const rows = flattenMessageItems([msg({ id: "m1", seq: 1 }), msg({ id: "m2", seq: 2, createdAt })], undefined)
       .filter(item => item.kind === "message")
     expect(rows.map(item => item.m.grouped)).toEqual([false, false])
     expect(rows).toMatchObject([{ paddingTop: 8, paddingBottom: 8 }, { paddingTop: 8, paddingBottom: 8 }])
+  })
+
+  it("clamps negative elapsed time to 0 for unsequenced optimistic rows without affecting confirmed rows", () => {
+    const optimisticRows = flattenMessageItems([
+      msg({ id: "m1", seq: 1, createdAt: "2026-01-01T10:00:02.000Z" }),
+      msg({ id: "temp_2", createdAt: "2026-01-01T10:00:01.000Z" }),
+      msg({ id: "temp_3", createdAt: "2026-01-01T10:00:01.500Z" }),
+    ], undefined).filter(item => item.kind === "message")
+    expect(optimisticRows.map(item => item.m.grouped)).toEqual([false, true, true])
+    expect(optimisticRows).toMatchObject([
+      { paddingTop: 8, paddingBottom: 4 },
+      { paddingTop: 4, paddingBottom: 4 },
+      { paddingTop: 4, paddingBottom: 8 },
+    ])
+
+    // Optimistic rows that are legitimately >= 7 minutes ahead still break grouping.
+    const lateOptimisticRows = flattenMessageItems([
+      msg({ id: "m1", seq: 1, createdAt: "2026-01-01T10:00:00.000Z" }),
+      msg({ id: "temp_late", createdAt: "2026-01-01T10:07:00.000Z" }),
+    ], undefined).filter(item => item.kind === "message")
+    expect(lateOptimisticRows.map(item => item.m.grouped)).toEqual([false, false])
+
+    // Confirmed reverse-time rows stay ungrouped.
+    const confirmedRows = flattenMessageItems([
+      msg({ id: "m1", seq: 1, createdAt: "2026-01-01T10:00:02.000Z" }),
+      msg({ id: "m2", seq: 2, createdAt: "2026-01-01T10:00:01.000Z" }),
+    ], undefined).filter(item => item.kind === "message")
+    expect(confirmedRows.map(item => item.m.grouped)).toEqual([false, false])
+  })
+
+  it("skips backward midnight date dividers for unsequenced optimistic rows and inherits prevDate", () => {
+    const day2Confirmed = new Date(2026, 0, 2, 0, 0, 0, 200).toISOString()
+    const day1Optimistic1 = new Date(2026, 0, 1, 23, 59, 59, 800).toISOString()
+    const day1Optimistic2 = new Date(2026, 0, 1, 23, 59, 59, 900).toISOString()
+    const day2Later = new Date(2026, 0, 2, 0, 0, 1, 0).toISOString()
+
+    const sameAuthorItems = flattenMessageItems([
+      msg({ id: "m1", seq: 1, createdAt: day2Confirmed }),
+      msg({ id: "temp_2", createdAt: day1Optimistic1 }),
+      msg({ id: "temp_3", createdAt: day1Optimistic2 }),
+      msg({ id: "temp_4", createdAt: day2Later }),
+    ], undefined)
+    expect(sameAuthorItems.filter(item => item.kind === "divider").map(item => item.messageId)).toEqual(["m1"])
+    expect(sameAuthorItems.filter(item => item.kind === "message").map(item => item.m.grouped)).toEqual([false, true, true, true])
+
+    // Different author optimistic row across backward midnight still skips the backward divider without grouping.
+    const diffAuthorItems = flattenMessageItems([
+      msg({ id: "m1", seq: 1, authorId: "alice", createdAt: day2Confirmed }),
+      msg({ id: "temp_2", authorId: "bob", authorName: "Bob", createdAt: day1Optimistic1 }),
+      msg({ id: "temp_3", authorId: "bob", authorName: "Bob", createdAt: day2Later }),
+    ], undefined)
+    expect(diffAuthorItems.filter(item => item.kind === "divider").map(item => item.messageId)).toEqual(["m1"])
+    expect(diffAuthorItems.filter(item => item.kind === "message").map(item => item.m.grouped)).toEqual([false, false, true])
+
+    // Confirmed backward midnight still emits the repeated day divider.
+    const confirmedItems = flattenMessageItems([
+      msg({ id: "m1", seq: 1, createdAt: day2Confirmed }),
+      msg({ id: "m2", seq: 2, createdAt: day1Optimistic1 }),
+    ], undefined)
+    expect(confirmedItems.filter(item => item.kind === "divider").map(item => item.messageId)).toEqual(["m1", "m2"])
+    expect(confirmedItems.filter(item => item.kind === "message").map(item => item.m.grouped)).toEqual([false, false])
   })
   it("gives the leading content, date and message independent stable rows", () => {
     const items = flattenMessageItems([msg({ id: "m1" })], undefined)
@@ -236,11 +297,12 @@ describe("flattenMessageItems", () => {
 
   it("keeps repeated calendar-day boundaries distinct and excludes both loading edges from message counts", () => {
     const items = flattenMessageItems([
-      msg({ id: "m1", createdAt: "2026-01-01T12:00:00.000Z" }),
-      msg({ id: "m2", createdAt: "2026-01-02T12:00:00.000Z" }),
-      msg({ id: "m3", createdAt: "2026-01-01T12:01:00.000Z" }),
+      msg({ id: "m1", seq: 1, createdAt: "2026-01-01T12:00:00.000Z" }),
+      msg({ id: "m2", seq: 2, createdAt: "2026-01-02T12:00:00.000Z" }),
+      msg({ id: "m3", seq: 3, createdAt: "2026-01-01T12:01:00.000Z" }),
     ], "m2", true, true)
     expect(new Set(items.map(item => item.key)).size).toBe(items.length)
+    expect(items.filter(item => item.kind === "divider").map(item => item.messageId)).toEqual(["m1", "m2", "m3"])
     expect(items.at(-1)?.kind).toBe("trailing")
     expect(computeBelowCount(items, 0)).toBe(3)
     expect(computeBelowCount(items, items.length - 2)).toBe(0)
