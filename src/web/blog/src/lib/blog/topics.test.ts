@@ -46,14 +46,14 @@ describe("blogTopics", () => {
     expect(registrySlugs).toEqual(publishedSlugs);
   });
 
-  it("covers all 41 published slugs exactly once", () => {
+  it("covers all 40 published slugs exactly once", () => {
     const orderedSlugs = blogTopics.map((topic) =>
       topic.entries.map((entry) => entry.slug)
     );
     const slugs = orderedSlugs.flat();
 
-    expect(slugs).toHaveLength(41);
-    expect(new Set(slugs).size).toBe(41);
+    expect(slugs).toHaveLength(40);
+    expect(new Set(slugs).size).toBe(40);
     expect(orderedSlugs).toEqual([
       [
         "ai-agent-vs-chatbot",
@@ -65,7 +65,7 @@ describe("blogTopics", () => {
         "ai-agent-orchestration",
         "ai-agent-collaboration-platforms",
         "multi-agent-workflow-patterns",
-        "run-ai-agent-team-that-stays-on-track",
+
         "paperclip-alternatives",
       ],
       [
@@ -149,8 +149,7 @@ describe("blogTopics", () => {
         "Choose an agent collaboration platform by application, workflow, and workspace needs",
       "multi-agent-workflow-patterns":
         "Pick a workflow pattern for my multi-agent setup",
-      "run-ai-agent-team-that-stays-on-track":
-        "Keep a running agent team from drifting",
+
       "paperclip-alternatives":
         "Choose a Paperclip alternative for direct agent work, coding review, reusable research, or shared team conversations",
       "claude-code-subagents-vs-independent-agents":
@@ -215,7 +214,7 @@ describe("topic discovery", () => {
       "how-to-delegate-tasks-to-ai-agents",
       "ai-agent-collaboration-platforms",
       "multi-agent-workflow-patterns",
-      "run-ai-agent-team-that-stays-on-track",
+
       "paperclip-alternatives",
     ]);
   });

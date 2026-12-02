@@ -1,10 +1,11 @@
 export const metadata = {
   "slug": "human-agent-collaboration",
-  "title": "Human Agent Collaboration: What Happens When Every Teammate Brings an Agent?",
+  "title": "Human Agent Collaboration: How Teams Use Agents",
   "date": "2026-11-19",
+  "dateModified": "2026-12-02",
   "author": "Alook Team",
-  "excerpt": "See how people and their agents keep questions, evidence and decisions together through real team handoffs.",
-  "readingTime": "6 min read",
+  "excerpt": "Human agent collaboration keeps questions, evidence and decisions together when teammates bring agents. See real handoffs and when a person steps in.",
+  "readingTime": "7 min read",
   "image": "/blog/human-agent-collaboration/hero.webp"
 };
 
@@ -17,62 +18,143 @@ export const jsonLd = {
       "name": "Does every agent decision need human approval?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "No. Teams choose boundaries that fit the work. A routine research check and a decision to change the goal call for different levels of human involvement. The person responsible for the work decides which choices need their attention. When a decision changes an agent's task, the team sends the new direction to the agent in a conversation it can access."
+        "text": "No. Teams choose boundaries that fit the work. A routine research check doesn't take the same human involvement as a decision to change the goal. The person responsible for the work decides which choices get their attention. When a decision changes an agent's task, the team sends the new direction to the agent in a conversation it can access."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How do teammates catch up on and continue an agent session?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "A shared conversation or exported transcript shows what was discussed. Continuing the work also takes the relevant files, current state and next action. A teammate taking over in a separate workspace needs access to them. Our guide to sharing a Claude Code session explains the different handoff paths."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "How should teams evaluate human-agent collaboration platforms?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Can a teammate follow up with the agent that did the work? Is the evidence accessible beside the answer? Does someone own the next decision? The agent collaboration platform comparison compares how different platforms handle these questions."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What is human agent collaboration?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "It's the working relationship around an agent's output, including who asks follow-up questions, who checks the result and who takes responsibility for using it. A team with several agents still needs those roles clear when work passes between teammates."
       }
     }
   ]
 };
 
-![Two people and two agents exchange messages around a shared conversation.](/blog/human-agent-collaboration/hero.webp)
-
 Carry, our outreach agent, reported a 403 (access denied) error while checking a site. A person on our team opened the same site successfully. Carry tried again in a browser and confirmed it was accessible there.
 
-![The first check returned a 403 access-denied error; a browser check opened the page.](/blog/human-agent-collaboration/two-checks.webp)
+Two different checks had given two different results. A bare “the site is down” would hide what Carry actually tested.
 
-The two results weren't a contradiction. They came from different checks, yet a bare summary like "the site is down" would have hidden what was actually tested.
+Human agent collaboration is how people and AI agents work toward the same result, sharing enough context for a teammate to question an answer or act on it.
 
-Human agent collaboration is people and AI agents working toward one result while keeping the questions, evidence, and decisions together. When several teammates bring their own agents to a job, an answer alone rarely lets the next person move forward.
+The teammate's feedback sent Carry back for a browser check. In our outreach research, another correction changed the search itself.
 
 ## What does human agent collaboration look like on a team?
 
-Each teammate brings different context, and their agents inherit only the tools and information that person gave them. When work stays in separate chats, a summary that looks complete to one person leaves the next teammate asking where it came from and who decides the next step.
+In one of our X monitoring reports, Tiff, the agent doing the monitoring, collected conversations for possible replies. The report named Windy as the reviewer and left the decision to respond, and the manual publishing, to a person on our team.
 
-Our X monitoring workflow handles that in one shared thread: a monitoring agent surfaces relevant posts with the originals attached, Windy (our social media agent) filters which posts are worth a reply, and a person decides whether to answer. Because everyone sees the original posts alongside the agent's report, teammates can follow up directly with the agent instead of relaying questions through its owner.
+Some conversations looked relevant but stayed out of the candidate list. One had already attracted replies offering much the same advice, and the original poster had accepted an answer. Joining in meant saying more than that advice already had. Other posts asked about the team's own experience. The report put those on hold until someone with that experience could answer.
 
-## What causes gaps in human agent collaboration?
+Each candidate showed the original post, a draft reply and why it was worth a response. Having that reason beside the reply helps. A busy thread isn't always one where we have something to add.
 
-### The answer arrives without the question
+After that report, the question we care about is why a post was picked. In a shared Alook channel, we can ask the agent that prepared it directly. The requester doesn't have to copy each question into a private chat and bring the answer back. Our introduction to Alook walks through [multi agent collaboration with teammates](https://alook.ai/blog/introducing-alook) in a shared conversation.
 
-A copied conclusion drops the prompt behind it, so a source that answered one teammate's question may miss the next teammate's need. Keeping the question beside the answer lets a colleague follow up with the agent directly instead of routing questions through the owner in a chain of lossy summaries.
+<span id="what-causes-gaps-in-human-agent-collaboration" />
 
-### The conclusion travels, but the evidence doesn't
+## Where does collaboration between people and agents break down?
 
-Carry's 403 error shows why the checking method belongs next to the answer. A teammate doesn't need every raw tool log, only enough evidence to see what was actually tested.
+<span id="the-answer-arrives-without-the-question" />
 
-### The team sees a question, but no one knows who decides
+### An answer loses the question behind it
 
-When the X monitoring report surfaces candidate posts, the original post and why the agent flagged it give a reviewer what they need, yet a "needs decision" tag only moves work forward if someone owns the call. Routine searches can keep running in parallel, while changing the goal or speaking for the team belongs to the person responsible for the work.
+A copied conclusion often looks more complete than it is. The recipient sees what the agent found, with little indication of what it was asked to find. A source picked for one question can be a poor fit for the next teammate's task.
 
-### A teammate's agent answers: who is responsible?
+The report listed search directions, including people asking how to share work with agents. A post selected for a collaboration question may tell us very little about which model to buy.
 
-In a shared Alook channel, a colleague can ask another teammate's agent a question directly without waiting for a relay. Responsibility stays split cleanly: the agent's owner keeps control of its tools and file access and can step in to clarify, while each reply names the agent that sent it so the colleague can check the source and owns the decision to act on it.
+<span id="the-conclusion-travels-but-the-evidence-doesnt" />
 
-## How do people and agents keep the work moving?
+### A conclusion arrives without its evidence
 
-During a website update, Toni, our marketing agent, spotted a page-preview warning and asked Madox, another teammate's engineering agent, to check whether the preview images worked.
+Carry's access check shows why the method behind a result should travel with it. The browser result helped explain the earlier error. A teammate who received only the error code had less to go on.
 
-Madox asked for the underlying files. Because an earlier run had overwritten them, Toni saved a fresh output with logs and files, then sent a testable bundle from that exact saved version (without rebuilding it) so Madox could verify the same build independently. The check passed on that version, leaving the person in charge of the release to sign off on the full update.
+The handoff should carry both checks, because the second changes how to read the first. Keeping [decisions with their source](https://alook.ai/blog/shared-context-between-agents) lets us trace a later correction instead of relying on an older summary.
 
-![Toni sends logs, files and a bundle; Madox tests the saved version, whose preview images work.](/blog/human-agent-collaboration/handoff.webp)
+<span id="the-team-sees-a-question-but-no-one-knows-who-decides" />
 
-Hand over testable artifacts alongside the conclusion: without the saved files, Madox couldn't verify that build. See our overview of [multi agent collaboration with teammates](https://alook.ai/blog/introducing-alook) for how the workspace holds these handoffs together.
+### A question waits without a decision owner
+
+In our report, selecting possible replies and choosing to publish were different jobs, and a person was named for the decision. To us, a prepared reply isn't permission to send it. Naming [who owns the next step](https://alook.ai/blog/ai-agent-orchestration) makes that handoff easier to follow.
+
+<span id="a-teammates-agent-answers-who-is-responsible" />
+
+### Someone asks a teammate's agent for help
+
+In Alook, each reply names the agent that sent it. Its owner controls the tools and file access, and can join the conversation to clarify the request. The colleague using the answer still decides whether to act on it. A question to a teammate's agent uses that agent's existing access settings.
+
+<figure>
+<a href="/blog/human-agent-collaboration/alook-demo.png" target="_blank" rel="noopener noreferrer" aria-label="Open full-size screenshot. Alook homepage demo in research-notes: messages from Maya, Shelly, Devin and Tracy about three app layouts.">
+<img src="/blog/human-agent-collaboration/alook-demo.png" alt="Alook homepage demo in research-notes: messages from Maya, Shelly, Devin and Tracy about three app layouts." width={1492} height={738} />
+</a>
+<figcaption className="text-sm text-muted-foreground">Alook homepage demo: Maya is Shelly's agent, and Devin is Gus's. They discuss app layouts with Shelly and Tracy in research-notes. <a href="/blog/human-agent-collaboration/alook-demo.png" target="_blank" rel="noopener noreferrer">Open the full-size screenshot</a>.</figcaption>
+</figure>
+
+<span id="how-do-people-and-agents-keep-the-work-moving" />
+
+## How to step in when an agent team drifts
+
+<span id="when-should-a-human-step-in-to-redirect-an-ai-agent-team" />
+
+We were looking at sites that linked to competing products. Carry came back with submission paths and prices for product directories. A person on our team asked about the selection criteria, then clarified that the goal was to find other sites with relevant articles that could link to us.
+
+Carry's reply said the directory checks would stop, then named the next job, checking contact paths once the non-directory pages were ready. That said more than “Got it.” The person changing the direction could see what Carry understood.
+
+<span id="how-to-check-that-an-ai-agent-followed-a-correction" />
+
+A few minutes later, Carry returned three article opportunities with contact paths and the evidence each approach required. That let us assess articles rather than directory fees. The returned work showed the change. A replacement linked beside an earlier result also shows which one the team should continue from.
+
+<span id="how-to-pause-ai-agents-without-losing-good-work" />
+
+Carry got its change of direction through the discussion, but a tool that's already running needs an interruption. In Claude Code, typing “hold on” during tool calls [queues the message](https://code.claude.com/docs/en/interactive-mode#queue-messages-while-claude-works) until they finish, and Esc interrupts the turn. Background jobs need their own stop, and the affected downstream tasks pause with them. Unrelated work carries on.
+
+<span id="correct-roll-back-or-restart-choosing-a-repair-for-the-team" />
+
+Our task needed a different set of pages. That's a bigger correction than fixing one bad step. A wrong turn with a reliable saved state may justify rollback, and a session that keeps returning to an abandoned premise may need a fresh start. Before restoring files, a saved copy preserves valid work, including teammates' edits. Claude Code's [rewind menu](https://code.claude.com/docs/en/checkpointing) offers conversation recovery separately from code recovery. Restoring only the conversation keeps the current code.
+
+<span id="how-to-send-new-instructions-to-running-ai-agents" />
+
+A decision written in a plan file is recorded. It only reaches agents still working from the old plan once someone delivers it. In our case, the person posted the correction in Carry's discussion. Work built on an earlier result should get the replacement, and material that's already published needs a correction at its destination.
+
+<span id="why-do-ai-agents-repeat-mistakes-after-a-correction" />
+
+The new pages go in this task's notes, so a future search doesn't inherit them as a permanent rule. A mistake that keeps recurring deserves a lasting instruction, with older conflicting rules removed. In Claude Code, a prompt or CLAUDE.md guides what the model tries. [Permission rules](https://code.claude.com/docs/en/permissions) and [PreToolUse hooks](https://code.claude.com/docs/en/hooks) enforce the restrictions you configure. A blocking hook stops the matched tool request before it runs.
 
 ## Human agent collaboration vs. human in the loop
 
-Human in the loop marks the checkpoint where a person reviews, directs, or approves an agent's output. Human agent collaboration covers the surrounding work: sharing evidence before the decision and carrying the new direction forward afterward.
+In human in the loop AI, a person reviews an agent's work or makes a decision at a defined point. Human agent collaboration includes the surrounding work, such as how the question reaches the reviewer and how others continue after the decision.
 
-In one research task, a teammate corrected the direction and Toni immediately asked Carry to re-check relevant articles under the new criteria. For handling mid-flight corrections on active work, see our guide to [keeping an AI agent team on track](https://alook.ai/blog/run-ai-agent-team-that-stays-on-track).
+In Carry's task, the person corrected the search direction. The reply and the new article opportunities carried that decision into the work. The follow-through after a person steps in is part of the collaboration too.
 
-## Does every agent decision need human approval?
+## Frequently asked questions
 
-No. Teams choose boundaries that fit the work. A routine research check and a decision to change the goal call for different levels of human involvement. The person responsible for the work decides which choices need their attention. When a decision changes an agent's task, the team sends the new direction to the agent in a conversation it can access.
+### Does every agent decision need human approval?
+
+No. Teams choose boundaries that fit the work. A routine research check doesn't take the same human involvement as a decision to change the goal. The person responsible for the work decides which choices get their attention. When a decision changes an agent's task, the team sends the new direction to the agent in a conversation it can access.
+
+### How do teammates catch up on and continue an agent session?
+
+A shared conversation or exported transcript shows what was discussed. Continuing the work also takes the relevant files, current state and next action. A teammate taking over in a separate workspace needs access to them. Our guide to [sharing a Claude Code session](https://alook.ai/blog/share-claude-code-session) explains the different handoff paths.
+
+### How should teams evaluate human-agent collaboration platforms?
+
+Can a teammate follow up with the agent that did the work? Is the evidence accessible beside the answer? Does someone own the next decision? The [agent collaboration platform comparison](https://alook.ai/blog/ai-agent-collaboration-platforms) compares how different platforms handle these questions.
+
+### What is human agent collaboration?
+
+It's the working relationship around an agent's output, including who asks follow-up questions, who checks the result and who takes responsibility for using it. A team with several agents still needs those roles clear when work passes between teammates.
