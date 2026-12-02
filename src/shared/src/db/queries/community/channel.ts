@@ -804,12 +804,12 @@ export function buildCreatorHandoffStatement(
     INNER JOIN ${communityServerMember} AS handoff_server_member
       ON handoff_server_member.server_id = ${communityChannel.serverId}
       AND handoff_server_member.user_id = handoff_member.user_id
-    INNER JOIN ${user} AS handoff_user
-      ON handoff_user.id = handoff_member.user_id
-      AND handoff_user.isBot = 0
-      AND handoff_user.deletedAt IS NULL
+    CROSS JOIN ${user} AS handoff_user
     WHERE handoff_member.channel_id = ${communityChannel.id}
       AND handoff_member.relation = ${relation}
+      AND handoff_user.id = handoff_member.user_id
+      AND handoff_user.isBot = 0
+      AND handoff_user.deletedAt IS NULL
       AND ${notRemoved(sql.raw("handoff_member.user_id"))}
     ORDER BY handoff_member.added_at ASC, handoff_member.id ASC
     LIMIT 1
@@ -817,11 +817,11 @@ export function buildCreatorHandoffStatement(
   const serverMemberSuccessor = sql<string>`(
     SELECT handoff_server_member.user_id
     FROM ${communityServerMember} AS handoff_server_member
-    INNER JOIN ${user} AS handoff_user
-      ON handoff_user.id = handoff_server_member.user_id
+    CROSS JOIN ${user} AS handoff_user
+    WHERE handoff_server_member.server_id = ${communityChannel.serverId}
+      AND handoff_user.id = handoff_server_member.user_id
       AND handoff_user.isBot = 0
       AND handoff_user.deletedAt IS NULL
-    WHERE handoff_server_member.server_id = ${communityChannel.serverId}
       AND ${notRemoved(sql.raw("handoff_server_member.user_id"))}
     ORDER BY handoff_server_member.joined_at ASC, handoff_server_member.id ASC
     LIMIT 1
@@ -829,12 +829,12 @@ export function buildCreatorHandoffStatement(
   const managerFallback = sql<string>`(
     SELECT handoff_manager.user_id
     FROM ${communityServerMember} AS handoff_manager
-    INNER JOIN ${user} AS handoff_user
-      ON handoff_user.id = handoff_manager.user_id
-      AND handoff_user.isBot = 0
-      AND handoff_user.deletedAt IS NULL
+    CROSS JOIN ${user} AS handoff_user
     WHERE handoff_manager.server_id = ${communityChannel.serverId}
       AND handoff_manager.role IN ('owner', 'admin')
+      AND handoff_user.id = handoff_manager.user_id
+      AND handoff_user.isBot = 0
+      AND handoff_user.deletedAt IS NULL
       AND ${notRemoved(sql.raw("handoff_manager.user_id"))}
     ORDER BY handoff_manager.joined_at ASC, handoff_manager.id ASC
     LIMIT 1
