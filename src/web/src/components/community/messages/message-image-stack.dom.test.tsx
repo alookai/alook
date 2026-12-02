@@ -263,6 +263,7 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
 
   it("supports mouse pointer drag cycling in interactionMode='touch' and skips throw animation under reduced motion", () => {
     vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: true }))
+    const onPreviewImage = vi.fn()
     const attachments = Array.from({ length: 4 }, (_, i) => makeImage(i))
     const message = makeMessage("m-touch-mode", attachments)
     const items = attachments.map((attachment, index) => ({ attachment, index }))
@@ -271,21 +272,32 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
         message={message}
         items={items}
         interactionMode="touch"
-        onPreviewImage={vi.fn()}
+        onPreviewImage={onPreviewImage}
       />,
     )
     const stack = view.getByTestId(tid.messageImageStack("m-touch-mode", 0))
+    const setPointerCapture = vi.fn()
+    Object.defineProperty(stack, "setPointerCapture", { configurable: true, value: setPointerCapture })
 
     // Hover does not fan out in touch mode
     fireEvent.pointerEnter(stack, { pointerType: "mouse" })
     expect(stack).toHaveAttribute("data-stack-state", "stacked")
 
-    // Mouse pointer drag follows and flips card without throwing animation when reduced-motion is enabled
-    fireEvent.pointerDown(stack, { pointerType: "mouse", button: 0, pointerId: 1, clientX: 180, clientY: 60 })
-    fireEvent.pointerMove(stack, { pointerType: "mouse", pointerId: 1, clientX: 110, clientY: 62 })
+    // Plain click does not call setPointerCapture on pointerdown and opens Lightbox
+    fireEvent.pointerDown(stack, { pointerType: "mouse", button: 0, pointerId: 1, clientX: 100, clientY: 60 })
+    expect(setPointerCapture).not.toHaveBeenCalled()
+    fireEvent.pointerUp(stack, { pointerType: "mouse", pointerId: 1, clientX: 101, clientY: 60 })
+    fireEvent.click(view.getByTestId(tid.messageImage("m-touch-mode", 0)).closest("button")!)
+    expect(onPreviewImage).toHaveBeenCalledTimes(1)
+
+    // Mouse pointer drag captures only once horizontal intent locks, then flips without throwing under reduced motion
+    fireEvent.pointerDown(stack, { pointerType: "mouse", button: 0, pointerId: 2, clientX: 180, clientY: 60 })
+    expect(setPointerCapture).not.toHaveBeenCalled()
+    fireEvent.pointerMove(stack, { pointerType: "mouse", pointerId: 2, clientX: 110, clientY: 62 })
+    expect(setPointerCapture).toHaveBeenCalledExactlyOnceWith(2)
     expect(stack).toHaveAttribute("data-stack-dragging", "true")
     expect(stack).toHaveAttribute("data-stack-drag-x", "-70")
-    fireEvent.pointerUp(stack, { pointerType: "mouse", pointerId: 1, clientX: 110, clientY: 62 })
+    fireEvent.pointerUp(stack, { pointerType: "mouse", pointerId: 2, clientX: 110, clientY: 62 })
     expect(stack).toHaveAttribute("data-stack-active-index", "1")
     expect(stack).not.toHaveAttribute("data-stack-throwing")
     expect(stack.querySelector("[data-stack-count-pill]")?.textContent).toBe("2 / 4")

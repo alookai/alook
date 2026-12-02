@@ -344,11 +344,6 @@ export function MessageImageStack({
     }
     if (touchOnlyMode && !selectMode && event.button === 0) {
       beginDrag(event.clientX, event.clientY, event.pointerId)
-      try {
-        event.currentTarget.setPointerCapture?.(event.pointerId)
-      } catch {
-        // Synthetic pointer events in tests may not support capture.
-      }
       return
     }
     suppressNextClickRef.current = false
@@ -358,7 +353,15 @@ export function MessageImageStack({
     if (!touchOnlyMode || event.pointerType === "touch") return
     const gesture = dragGestureRef.current
     if (!gesture || gesture.pointerId !== event.pointerId) return
+    const wasLocked = gesture.lockedHorizontal
     if (updateDrag(event.clientX, event.clientY)) {
+      if (!wasLocked) {
+        try {
+          event.currentTarget.setPointerCapture?.(event.pointerId)
+        } catch {
+          // Synthetic pointer events in tests may not support capture.
+        }
+      }
       event.stopPropagation()
     }
   }
