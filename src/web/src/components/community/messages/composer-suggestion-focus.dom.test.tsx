@@ -611,6 +611,51 @@ describe("composer suggestion focus with installed TipTap", () => {
     expect(editor.getText()).toBe(`${trigger}missing`)
   })
 
+  it.each([
+    ["@", "loading", "`@Ada#0001 @everyone`"],
+    ["@", "empty", "`@Ada#0001 @everyone`"],
+    ["/", "loading", "/missing"],
+    ["/", "empty", "/missing"],
+  ] as const)("Enter dismisses %s popup and sends literal text when items are empty (%s)", async (trigger, phase, literal) => {
+    const probeRef: Probe = { current: null }
+    const onAcceptSend = vi.fn(() => true)
+    const search = vi.fn()
+    const isLoading = phase === "loading"
+    render(
+      <Harness
+        {...props}
+        probeRef={probeRef}
+        members={[]}
+        channelRefCandidates={[]}
+        onAcceptSend={onAcceptSend}
+        mentionCandidates={{
+          loading: isLoading,
+          failed: false,
+          search,
+          searchQuery: isLoading ? "" : "everyone`",
+          searchStatus: isLoading ? "loading" : "empty",
+        }}
+        channelRefCandidateSource={{ loading: isLoading, failed: false }}
+      />,
+    )
+    const editor = await editorOf(probeRef)
+    await type(editor, literal)
+    await waitFor(() => {
+      const popup = trigger === "@" ? probeRef.current!.mentionPopup : probeRef.current!.channelRefPopup
+      expect(popup.command).toBeTypeOf("function")
+      expect(popup.items).toEqual([])
+    })
+    if (trigger === "@") {
+      expect(probeRef.current!.mentionPresentation.status).toBe(phase)
+    } else {
+      expect(probeRef.current!.channelRefPresentation?.status).toBe(phase)
+    }
+    await act(async () => { fireEvent.keyDown(editor.view.dom, { key: "Enter" }) })
+    expect(onAcceptSend).toHaveBeenCalledExactlyOnceWith(literal, undefined, undefined)
+    expect(probeRef.current!.mentionPopup.command).toBeNull()
+    expect(probeRef.current!.channelRefPopup.command).toBeNull()
+  })
+
   it("ends old scope before rebinding search, preserves draft and allows a new DM slash", async () => {
     const probeRef: Probe = { current: null }
     const oldSearch = vi.fn(), nextSearch = vi.fn()
@@ -1007,33 +1052,33 @@ describe("composer suggestion focus with installed TipTap", () => {
     view.unmount()
   })
 
-  it("blocks Enter send while mention/channel suggestion popup is loading or empty and prevents Escape from bubbling to modals", async () => {
+  it("prevents Escape from bubbling to parent modals when dismissing a loading/empty suggestion popup", async () => {
     const probeRef: Probe = { current: null }
     const accept = vi.fn(() => true)
     const search = vi.fn()
+    const onParentKeyDown = vi.fn()
     const view = render(
-      <Harness
-        {...props}
-        probeRef={probeRef}
-        members={[]}
-        channelRefCandidates={[]}
-        mentionCandidates={{ loading: true, failed: false, search, searchQuery: "", searchStatus: "loading" }}
-        channelRefCandidateSource={{ loading: false, failed: false }}
-        onAcceptSend={accept}
-      />,
+      <div onKeyDown={onParentKeyDown}>
+        <Harness
+          {...props}
+          probeRef={probeRef}
+          members={[]}
+          channelRefCandidates={[]}
+          mentionCandidates={{ loading: true, failed: false, search, searchQuery: "", searchStatus: "loading" }}
+          channelRefCandidateSource={{ loading: false, failed: false }}
+          onAcceptSend={accept}
+        />
+      </div>,
     )
     const editor = await editorOf(probeRef)
     await type(editor, "@al")
     await waitFor(() => expect(probeRef.current!.mentionPopup.command).toBeTypeOf("function"))
 
-    const enterEvent = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
-    await act(async () => { editor.view.dom.dispatchEvent(enterEvent) })
-    expect(enterEvent.defaultPrevented).toBe(true)
-    expect(accept).not.toHaveBeenCalled()
-
     const escEvent = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
     await act(async () => { editor.view.dom.dispatchEvent(escEvent) })
     expect(escEvent.defaultPrevented).toBe(true)
+    expect(onParentKeyDown).not.toHaveBeenCalled()
+    expect(accept).not.toHaveBeenCalled()
     expect(probeRef.current!.mentionPopup.command).toBeNull()
     view.unmount()
   })

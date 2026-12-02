@@ -269,9 +269,13 @@ export function useComposerController(
       handleKeyDown: (view, event) =>
         handleComposerEditorKeyDown(view, event, {
           hoverCapable: latestRef.current.hoverCapable,
-          channelRefOpen: suggestions.channelRefPopupRef.current.command !== null,
+          channelRefOpen:
+            suggestions.channelRefPopupRef.current.command !== null
+            && suggestions.channelRefPopupRef.current.items.length > 0,
           isForumThreadBody: latestRef.current.isForumThreadBody,
-          mentionOpen: suggestions.mentionPopupRef.current.command !== null,
+          mentionOpen:
+            suggestions.mentionPopupRef.current.command !== null
+            && suggestions.mentionPopupRef.current.items.length > 0,
           send: () => sendRef.current(),
         }),
       handleDOMEvents: {

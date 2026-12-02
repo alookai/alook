@@ -146,8 +146,7 @@ export function createSuggestionBridge<
         }
         if (cur.items.length === 0) {
           if (event.key === "Enter") {
-            event.preventDefault()
-            return true
+            dismiss()
           }
           return false
         }

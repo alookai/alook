@@ -491,11 +491,12 @@ describe("useComposerController", () => {
     expect(blocked).not.toHaveBeenCalled()
     expect(accept).not.toHaveBeenCalled()
 
-    // Active suggestion session with 0 items (loading/empty) still blocks Enter send.
+    // Active suggestion session with 0 items allows Enter send (e.g. literal `@everyone`).
     mentionPopupRef.current = { items: [], command: vi.fn() }
     await enter()
-    expect(accept).not.toHaveBeenCalled()
+    expect(accept).toHaveBeenCalledOnce()
 
+    accept.mockClear()
     mentionPopupRef.current = { items: [], command: null }
     await enter()
     expect(accept).toHaveBeenCalledOnce()

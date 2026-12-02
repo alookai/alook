@@ -428,13 +428,17 @@ describe("buildCommunityChannelRefExtension — keyboard callback", () => {
     const empty = build([], { items: [], selectedIndex: 0, command: vi.fn(), getRect: null })
     const emptyKeyDown = getKeyDownCallback(empty.ext)
     const emptyEnter = { key: "Enter", preventDefault: vi.fn(), stopPropagation: vi.fn(), isComposing: false } as unknown as KeyboardEvent
-    expect(emptyKeyDown({ event: emptyEnter })).toBe(true)
-    expect(emptyEnter.preventDefault).toHaveBeenCalledOnce()
+    expect(emptyKeyDown({ event: emptyEnter })).toBe(false)
+    expect(emptyEnter.preventDefault).not.toHaveBeenCalled()
+    expect(empty.setPopup).toHaveBeenCalledWith(EMPTY_CHANNEL_REF_STATE)
+
+    const emptyForEsc = build([], { items: [], selectedIndex: 0, command: vi.fn(), getRect: null })
+    const emptyEscKeyDown = getKeyDownCallback(emptyForEsc.ext)
     const emptyEsc = { key: "Escape", preventDefault: vi.fn(), stopPropagation: vi.fn(), isComposing: false } as unknown as KeyboardEvent
-    expect(emptyKeyDown({ event: emptyEsc })).toBe(true)
+    expect(emptyEscKeyDown({ event: emptyEsc })).toBe(true)
     expect(emptyEsc.preventDefault).toHaveBeenCalledOnce()
     expect(emptyEsc.stopPropagation).toHaveBeenCalledOnce()
-    expect(empty.setPopup).toHaveBeenCalledWith(EMPTY_CHANNEL_REF_STATE)
+    expect(emptyForEsc.setPopup).toHaveBeenCalledWith(EMPTY_CHANNEL_REF_STATE)
   })
 
   it("IME composition bails (returns false) even with the popup open", () => {

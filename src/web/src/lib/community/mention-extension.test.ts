@@ -654,8 +654,18 @@ describe("buildCommunityMentionExtension — suggestion.render callbacks", () =>
       getRect: null,
     })
     const emptyEnter = keyboardEvent("Enter")
-    expect(harness.callbacks.onKeyDown({ event: emptyEnter })).toBe(true)
-    expect(emptyEnter.preventDefault).toHaveBeenCalledOnce()
+    expect(harness.callbacks.onKeyDown({ event: emptyEnter })).toBe(false)
+    expect(emptyEnter.preventDefault).not.toHaveBeenCalled()
+    expect(harness.search).toHaveBeenLastCalledWith("")
+    expect(harness.popup()).toEqual(EMPTY_MENTION_STATE)
+
+    harness.setPopup({
+      items: [],
+      query: "missing",
+      selectedIndex: 0,
+      command: vi.fn(),
+      getRect: null,
+    })
     const emptyEscape = keyboardEvent("Escape")
     expect(harness.callbacks.onKeyDown({ event: emptyEscape })).toBe(true)
     expect(emptyEscape.preventDefault).toHaveBeenCalledOnce()
