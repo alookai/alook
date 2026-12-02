@@ -48,6 +48,7 @@ describe("community notification target query", () => {
         created_at TEXT NOT NULL
       );
       CREATE TABLE community_bot_creation_request (id TEXT PRIMARY KEY, message_id TEXT);
+      CREATE TABLE community_server_setup_request (id TEXT PRIMARY KEY, message_id TEXT, spec TEXT);
       CREATE TABLE community_message_attachment (message_id TEXT, attachment_id TEXT, position INTEGER);
       INSERT INTO user (id, name) VALUES
         ('author-1', 'Alice'),

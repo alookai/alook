@@ -74,3 +74,39 @@ describe("platform feedback transport", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
+
+describe("platform server setup transport", () => {
+  const spec = {
+    name: "Growth Lab",
+    description: "Weekly experiments",
+    reason: "Organize product experiments by channel",
+    bots: ["Thiago#0003"],
+    categories: [{ name: "Workspace", private: false, channels: [{ name: "ideas", type: "text" }] }],
+  };
+
+  it("posts validated --setup and --stdin payloads through the proxy without caller identity", async () => {
+    const fetchImpl = vi.fn(async () => Response.json({ kind: "server_setup_request", status: "pending", requestId: "req" }));
+    const result = await run(["platform", "server", "--setup", JSON.stringify(spec)], fetchImpl);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://proxy/api/community/servers/setup-requests");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toMatchObject({ requestId: expect.any(String), ...spec });
+    expect(result.output).toHaveBeenCalledWith({ success: { kind: "server_setup_request", status: "pending", requestId: "req" } });
+
+    fetchImpl.mockClear();
+    await run(["platform", "server", "--stdin"], fetchImpl, JSON.stringify(spec));
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("rejects missing reason, invalid JSON, owner injection and conflicting flags before transport", async () => {
+    const fetchImpl = vi.fn();
+    const help = await run(["platform", "server"], fetchImpl);
+    expect(help.output.mock.calls[0][0].success.usage).toContain("--setup");
+    await expect(run(["platform", "server", "--setup", JSON.stringify(spec), "--stdin"], fetchImpl, JSON.stringify(spec))).rejects.toMatchObject({ code: "INVALID_ACTION" });
+    await expect(run(["platform", "server", "--setup", "{"], fetchImpl)).rejects.toMatchObject({ code: "INVALID_PROPOSAL" });
+    await expect(run(["platform", "server", "--setup", JSON.stringify({ ...spec, reason: "  " })], fetchImpl)).rejects.toMatchObject({ code: "REASON_REQUIRED", platformDetails: { field: "reason" } });
+    await expect(run(["platform", "server", "--setup", JSON.stringify({ ...spec, ownerId: "stranger" })], fetchImpl)).rejects.toMatchObject({ code: "INVALID_PROPOSAL" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});

@@ -68,4 +68,31 @@ export function registerPlatformCommands(program: Command, getApi: () => ServerA
     if (Buffer.byteLength(JSON.stringify(parsed.data), "utf8") > BOT_CREATION_BODY_MAX_BYTES) throw failure("Creation request is too large", "REQUEST_TOO_LARGE")
     output({ success: await api.platformBot({ action: "create", ...parsed.data }) })
   })
+  const server = platform.command("server").description("request owner-approved server setup").exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
+    .option("--setup <server-json>", "request a new server with channels, categories and owned bots (JSON with required: name, reason; optional: description, bots, channels, categories); sends one DM approval card and creates nothing until owner approves")
+    .option("--stdin", "read the --setup JSON payload from non-TTY stdin")
+  server.action(async () => {
+    const opts = server.opts()
+    const hasInline = typeof opts.setup === "string"
+    const hasStdin = opts.stdin === true
+    if (!hasInline && !hasStdin) { output({ success: { usage: server.helpInformation() } }); return }
+    if (hasInline && hasStdin) throw failure("Pass either --setup <json> or --stdin, not both", "INVALID_ACTION")
+    const api = getApi()
+    if (!api.platformServer) throw failure("Platform server commands are unavailable", "UPGRADE_REQUIRED")
+    const { ServerSetupSubmitSchema, SERVER_SETUP_BODY_MAX_BYTES } = await import("@alook/shared")
+    const rawText = hasStdin ? await readFeedbackInput?.() : opts.setup
+    if (typeof rawText !== "string" || !rawText.trim()) throw failure("Provide a server setup JSON payload", "INVALID_PROPOSAL")
+    if (Buffer.byteLength(rawText, "utf8") > SERVER_SETUP_BODY_MAX_BYTES) throw failure("Server setup request is too large", "REQUEST_TOO_LARGE")
+    let rawJson: unknown
+    try { rawJson = JSON.parse(rawText) as unknown } catch { throw failure("Invalid server setup JSON", "INVALID_PROPOSAL") }
+    if (!rawJson || typeof rawJson !== "object" || Array.isArray(rawJson)) throw failure("Server setup payload must be a JSON object", "INVALID_PROPOSAL")
+    const parsed = ServerSetupSubmitSchema.safeParse({ requestId: randomUUID(), ...(rawJson as Record<string, unknown>) })
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0]!
+      const field = issue.path.at(-1)
+      throw failure(issue.message, field === "reason" && issue.code === "too_small" ? "REASON_REQUIRED" : "INVALID_PROPOSAL", { field })
+    }
+    if (Buffer.byteLength(JSON.stringify(parsed.data), "utf8") > SERVER_SETUP_BODY_MAX_BYTES) throw failure("Server setup request is too large", "REQUEST_TOO_LARGE")
+    output({ success: await api.platformServer({ action: "setup", ...parsed.data }) })
+  })
 }

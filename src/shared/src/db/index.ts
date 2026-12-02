@@ -6,6 +6,7 @@ import * as billingSchema from "./billing-schema";
 import * as productPlanSchema from "./product-plan-schema";
 import * as communityFunnelAnalyticsSchema from "./community-funnel-analytics-schema";
 import * as botCreationSchema from "./bot-creation-schema";
+import * as serverSetupSchema from "./server-setup-schema";
 import * as automationSchema from "./automation-schema";
 import * as feedbackSchema from "./feedback-schema";
 import * as pageSchema from "./page-schema";
@@ -13,7 +14,7 @@ import * as communityScheduleSchema from "./community-schedule-schema";
 import * as communityBotPrivateInboxSchema from "./community-bot-private-inbox-schema";
 import * as communityBotWebhookSchema from "./community-bot-webhook-schema";
 
-const allSchema = { ...schema, ...communitySchema, ...communityMachineSchema, ...productPlanSchema, ...billingSchema, ...communityFunnelAnalyticsSchema, ...botCreationSchema, ...automationSchema, ...feedbackSchema, ...pageSchema, ...communityScheduleSchema, ...communityBotPrivateInboxSchema, ...communityBotWebhookSchema };
+const allSchema = { ...schema, ...communitySchema, ...communityMachineSchema, ...productPlanSchema, ...billingSchema, ...communityFunnelAnalyticsSchema, ...botCreationSchema, ...serverSetupSchema, ...automationSchema, ...feedbackSchema, ...pageSchema, ...communityScheduleSchema, ...communityBotPrivateInboxSchema, ...communityBotWebhookSchema };
 
 export function createDb(d1: AnyD1Database) {
   return drizzle(d1, { schema: allSchema });

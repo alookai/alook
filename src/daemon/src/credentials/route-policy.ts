@@ -28,6 +28,7 @@ export function resolveProxyCapability(method: string, pathname: string): string
   if (pathname.startsWith("/api/community/machines")) return "read";
   if (pathname === "/api/community/bots" && method === "GET") return "read";
   if (pathname === "/api/community/bots/creation-requests" && method === "POST") return "send";
+  if (pathname === "/api/community/servers/setup-requests" && method === "POST") return "send";
   if (SCHEDULE_EVENTS_PROXY_PATH_RE.test(pathname)) {
     return method === "GET" ? "read" : "send";
   }

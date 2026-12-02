@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 384,
+    "composition": 386,
     "environment": 14,
     "direct": 173,
     "nonvisual": 33
@@ -4544,6 +4544,21 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/onboarding/onboarding-dm-coachmark.tsx",
+      "application": "Web",
+      "candidates": [
+        "OnboardingDmCoachmark"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--onboarding-machines-and-billing",
+          "region": "Setup surface/preview flow, Machine and model steps, Room setup status, How your agent works and No machines yet; launch the matching real preview"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/community/onboarding/onboarding-machine-dialog.tsx",
       "application": "Web",
       "candidates": [
@@ -5966,6 +5981,22 @@
         {
           "story": "web-business-shell-details--running-bots",
           "region": "Original running-bots card view with local rows"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/social/server-setup-request-card.tsx",
+      "application": "Web",
+      "candidates": [
+        "MemberAvatarChip",
+        "ServerSetupRequestCard"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--friends-profiles-and-approvals",
+          "region": "Matching Friends, Status editor, Invite, Approval, Creation request or Bot log/audit specimen; profile cards also open in the real homepage community demo"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."

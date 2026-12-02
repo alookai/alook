@@ -5,6 +5,7 @@ import type {
   BotFeedbackInput,
   PlatformBotRequest,
   PlatformMachineRequest,
+  PlatformServerRequest,
   ScheduleCreateRequest,
   ScheduleEvent,
   ScheduleListResponse,
@@ -681,6 +682,11 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     return platformCall("/bots/creation-requests", "POST", { requestId: req.requestId, bots: req.bots });
   }
 
+  async function callPlatformServer(req: PlatformServerRequest): Promise<Record<string, unknown>> {
+    const { action: _action, ...payload } = req;
+    return platformCall("/servers/setup-requests", "POST", payload);
+  }
+
   async function callScheduleList(req: {
     from?: string;
     to?: string;
@@ -735,6 +741,7 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     platformFeedback: (req: BotFeedbackInput) => platformCall("/platform/feedback", "POST", req),
     platformMachine: callPlatformMachine,
     platformBot: callPlatformBot,
+    platformServer: callPlatformServer,
     scheduleList: callScheduleList,
     scheduleCreate: callScheduleCreate,
     scheduleUpdate: callScheduleUpdate,

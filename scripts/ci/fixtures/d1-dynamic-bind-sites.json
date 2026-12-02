@@ -525,6 +525,15 @@
     "key": "src/shared/src/db/queries/community/server-rail.ts:normalizeFolderItemPositionsStatement:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/server-setup.ts:decideServerSetupRequest:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/server-setup.ts:hydrateServerSetupRequestsForDmMessages:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/server-setup.ts:submitServerSetupRequest:values:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/server.ts:getServersByIds:inArray:1"
   },
   {

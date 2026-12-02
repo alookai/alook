@@ -22,8 +22,10 @@ import { Dialog as SetupDialog } from "@base-ui/react/dialog"
 import { AppEdgeFade, appBackdropClassName } from "@/components/ui/app-edge-fade"
 import { StepSlide } from "@/components/ui/step-slide"
 import { OnboardingSurface } from "./onboarding-surface"
-import { OnboardingAgentDialog } from "./onboarding-agent-dialog"
+import { OnboardingAgentDialog, type OnboardingAgentConnectedResult } from "./onboarding-agent-dialog"
 import { OnboardingMachineDialog } from "./onboarding-machine-dialog"
+import { findCachedActiveDmId } from "@/lib/community/dm-cache"
+import { apiFetch } from "@/lib/api/client"
 import {
   ONBOARDING_HARNESSES,
   ONBOARDING_IDENTITIES,
@@ -186,7 +188,32 @@ function CommunityOnboardingSteps() {
     return <OnboardingAgentDialog
       harness={state.harness ?? ""}
       harnessLabel={harnessLabel(state.harness)}
-      onConnected={() => finishCommunityOnboardingAgentSetup(communityRuntime)}
+      onConnected={(result?: OnboardingAgentConnectedResult) => {
+        finishCommunityOnboardingAgentSetup(communityRuntime)
+        void queryClient.invalidateQueries({ queryKey: communityKeys.bots(), exact: true })
+        void queryClient.invalidateQueries({ queryKey: communityKeys.dms(), exact: true })
+        if (!result?.botId) return
+        const botId = result.botId
+        const botName = result.botName?.trim() || "your assistant"
+        const openButlerDm = async () => {
+          let dmId = findCachedActiveDmId(queryClient, botId)
+          if (!dmId) {
+            try {
+              const data = await apiFetch<{ conversation: { id: string } }>("/api/community/dms", {
+                method: "POST",
+                body: JSON.stringify({ userId: botId }),
+              })
+              dmId = data.conversation.id
+            } catch {
+              return
+            }
+          }
+          if (!dmId || !communityRuntime.lifecycle.get().active) return
+          communityRuntime.ui.actions.setOnboardingDmCoachmark({ dmId, botName })
+          communityRuntime.ui.get().uiHandlers.navigatePath?.(`/c/me/${dmId}`)
+        }
+        void openButlerDm()
+      }}
       onChooseAgent={() => { setHarness(""); recoverCommunityOnboardingHarness(communityRuntime) }}
       onExit={() => skipCommunityOnboarding(communityRuntime)}
     />
