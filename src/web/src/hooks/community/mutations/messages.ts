@@ -15,7 +15,7 @@ import { useCallback } from "react"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
 import { ApiError, isAbortError } from "@/lib/errors"
@@ -89,6 +89,57 @@ function postedMessageForIntent(message: PostedMessage, nonce: string, channelId
   return projectPostedMessage(message, nonce, channelId)
 }
 
+const scopedSendTails = new WeakMap<QueryClient, Map<string, Promise<void>>>()
+
+function runScopedSendFifo<T>(
+  queryClient: QueryClient,
+  scopeId: string,
+  signal: AbortSignal | undefined,
+  task: () => Promise<T>,
+): Promise<T> {
+  let tails = scopedSendTails.get(queryClient)
+  if (!tails) {
+    tails = new Map()
+    scopedSendTails.set(queryClient, tails)
+  }
+  const previous = tails.get(scopeId)
+  let release!: () => void
+  const current = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  tails.set(scopeId, current)
+  const finish = () => {
+    release()
+    if (tails.get(scopeId) === current) tails.delete(scopeId)
+  }
+  const run = async () => {
+    let previousSettled = !previous
+    try {
+      if (previous) {
+        if (signal) {
+          if (signal.aborted) throw new DOMException("Aborted", "AbortError")
+          await new Promise<void>((resolve, reject) => {
+            const onAbort = () => reject(new DOMException("Aborted", "AbortError"))
+            signal.addEventListener("abort", onAbort, { once: true })
+            void previous.then(() => {
+              signal.removeEventListener("abort", onAbort)
+              resolve()
+            })
+          })
+        } else {
+          await previous
+        }
+        previousSettled = true
+      }
+      return await task()
+    } finally {
+      if (previousSettled) finish()
+      else void previous!.finally(finish)
+    }
+  }
+  return run()
+}
+
 function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(_kind: MessageScope["kind"]) {
   const origin = useCommunityMutationOrigin()
   const queryClient = useQueryClient()
@@ -98,20 +149,24 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
       const { content, replyToId, replyTo, attachments, nonce, original: token, assertActive, assertCommand } = args
       origin.assert(token); (assertCommand ?? assertActive)?.()
       const scope = sendMessageScope(args)
-      const result = await origin.request<SendMessageResult>(token, `/api/community/channels/${scope.id}/messages`, {
-        method: "POST", signal: assertCommand ? undefined : assertActive?.signal, assertActive: assertCommand ?? assertActive,
-        body: JSON.stringify({ content, replyToId: replyTo?.id ?? replyToId,
-          mentionType: "serverId" in args ? args.mentionType : undefined,
-          attachments: attachments?.map((attachment) => attachment.id), nonce }),
+      const signal = assertCommand ? undefined : assertActive?.signal
+      return runScopedSendFifo(queryClient, scope.id, signal, async () => {
+        origin.assert(token); (assertCommand ?? assertActive)?.()
+        const result = await origin.request<SendMessageResult>(token, `/api/community/channels/${scope.id}/messages`, {
+          method: "POST", signal, assertActive: assertCommand ?? assertActive,
+          body: JSON.stringify({ content, replyToId: replyTo?.id ?? replyToId,
+            mentionType: "serverId" in args ? args.mentionType : undefined,
+            attachments: attachments?.map((attachment) => attachment.id), nonce }),
+        })
+        await origin.registry!.collections.messages.preload()
+        origin.assert(token); (assertCommand ?? assertActive)?.()
+        const message = postedMessageForIntent(result.message, nonce ?? "", scope.id)
+        await publishCommunityMessages(queryClient, { channelId: scope.id, profiles: result.profiles,
+          messages: [message], relatedMessages: result.relatedMessages,
+          proof: { token, ...(scope.kind === "channel" && !assertCommand ? { signal: assertActive?.signal } : {}) } })
+        appendContiguousTailMessageToWindow(queryClient, scope.id, message)
+        return result
       })
-      await origin.registry!.collections.messages.preload()
-      origin.assert(token); (assertCommand ?? assertActive)?.()
-      const message = postedMessageForIntent(result.message, nonce ?? "", scope.id)
-      await publishCommunityMessages(queryClient, { channelId: scope.id, profiles: result.profiles,
-        messages: [message], relatedMessages: result.relatedMessages,
-        proof: { token, ...(scope.kind === "channel" && !assertCommand ? { signal: assertActive?.signal } : {}) } })
-      appendContiguousTailMessageToWindow(queryClient, scope.id, message)
-      return result
     },
     onError: (error, args) => {
       try { origin.assert(args.original); args.assertCommand?.() } catch { return }

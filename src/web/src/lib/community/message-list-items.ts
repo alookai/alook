@@ -202,6 +202,7 @@ export function flattenMessageItems(
   }
 
   let prevChat: Msg | null = null
+  let prevChatEffectiveMs = NaN
   let prevDate = ""
   let emittedPrivateSincePrevChat = false
   let seenFirstMessage = false
@@ -271,10 +272,19 @@ export function flattenMessageItems(
     flushPrivateEventRun(items, privateEventRun, expandedPrivateEventGroups)
 
     const curDate = dateKey(m.createdAt)
-    const showDateDivider = !!(curDate && curDate !== prevDate)
+    const isOptimistic = m.seq === undefined
+    const prevMs = isOptimistic
+      ? prevChatEffectiveMs
+      : parseTimestamp(prevChat?.createdAt)
+    const rawElapsed = Number.isFinite(prevMs) && Number.isFinite(msgMs)
+      ? msgMs - prevMs
+      : NaN
+    const isBackwardOptimistic = isOptimistic && Number.isFinite(rawElapsed) && rawElapsed < 0
+    const effectiveDate = isBackwardOptimistic && prevDate ? prevDate : curDate
+    const showDateDivider = !!(effectiveDate && effectiveDate !== prevDate)
     const isNewDivider = m.id === newDividerBefore
     const isPendingWindowFirst = !seenFirstMessage && hasMoreOlder && m.type === "chat" && !m.replyTo && !isNewDivider && !emittedPrivateSincePrevChat
-    const elapsed = prevChat?.createdAt && m.createdAt ? new Date(m.createdAt).getTime() - new Date(prevChat.createdAt).getTime() : NaN
+    const elapsed = isBackwardOptimistic ? 0 : rawElapsed
     const joinsPrevious = !!(prevChat && !emittedPrivateSincePrevChat && prevChat.type === "chat" && m.type === "chat"
       && !prevChat.replyTo && !m.replyTo && !showDateDivider && !isNewDivider && m.authorId && prevChat.authorId === m.authorId
       && elapsed >= 0 && elapsed < MESSAGE_GROUP_WINDOW_MS)
@@ -300,7 +310,8 @@ export function flattenMessageItems(
     })
     seenFirstMessage = true
     prevChat = m
-    if (curDate) prevDate = curDate
+    prevChatEffectiveMs = isBackwardOptimistic ? prevChatEffectiveMs : msgMs
+    if (effectiveDate) prevDate = effectiveDate
     emittedPrivateSincePrevChat = false
   }
 

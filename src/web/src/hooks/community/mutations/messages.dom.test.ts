@@ -1923,3 +1923,257 @@ describe("useReplyInboxChannel", () => {
     )
   })
 })
+
+describe("useSendScopedMessage — per-scope FIFO serialization", () => {
+  it("serializes same-channel and same-DM sends in FIFO order", async () => {
+    const mod = await loadMod()
+    const resolvers: Array<{ url: string; content: string; resolve: (value: unknown) => void }> = []
+    apiFetchMock.mockImplementation((url: string, init?: RequestInit) => new Promise((resolve) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { content?: string }
+      resolvers.push({ url, content: body.content ?? "", resolve })
+    }))
+
+    const sendChannel = mountHook(() => mod.useSendMessage())
+    const sendDm = mountHook(() => mod.useSendDmMessage())
+
+    let ch1!: Promise<unknown>
+    let ch2!: Promise<unknown>
+    let dm1!: Promise<unknown>
+    let dm2!: Promise<unknown>
+    act(() => {
+      ch1 = sendChannel.mutateAsync({
+        serverId: "s1",
+        channelId: "ch_fifo",
+        content: "first-ch",
+        nonce: "n_ch_1",
+        author: { id: "u_me", name: "me", avatar: "M" },
+      })
+      ch2 = sendChannel.mutateAsync({
+        serverId: "s1",
+        channelId: "ch_fifo",
+        content: "second-ch",
+        nonce: "n_ch_2",
+        author: { id: "u_me", name: "me", avatar: "M" },
+      })
+      dm1 = sendDm.mutateAsync({ dmId: "dm_fifo", content: "first-dm", nonce: "n_dm_1" })
+      dm2 = sendDm.mutateAsync({ dmId: "dm_fifo", content: "second-dm", nonce: "n_dm_2" })
+    })
+
+    // First send for each scope starts immediately; second send for each scope waits.
+    await waitFor(() => expect(resolvers).toHaveLength(2))
+    expect(resolvers.map((r) => [r.url, r.content])).toEqual([
+      ["/api/community/channels/ch_fifo/messages", "first-ch"],
+      ["/api/community/channels/dm_fifo/messages", "first-dm"],
+    ])
+
+    const mCh1 = postedMessage("srv_ch_1", 1, "ch_fifo", { content: "first-ch", clientNonce: "n_ch_1" })
+    const mCh2 = postedMessage("srv_ch_2", 2, "ch_fifo", { content: "second-ch", clientNonce: "n_ch_2" })
+    const mDm1 = postedMessage("srv_dm_1", 1, "dm_fifo", { content: "first-dm", clientNonce: "n_dm_1" })
+    const mDm2 = postedMessage("srv_dm_2", 2, "dm_fifo", { content: "second-dm", clientNonce: "n_dm_2" })
+
+    await act(async () => {
+      resolvers[0]!.resolve({ message: mCh1, profiles: messageProfilesFixture([mCh1]) })
+      await ch1
+    })
+    await waitFor(() => expect(resolvers).toHaveLength(3))
+    expect(resolvers[2]).toMatchObject({ url: "/api/community/channels/ch_fifo/messages", content: "second-ch" })
+
+    await act(async () => {
+      resolvers[1]!.resolve({ message: mDm1, profiles: messageProfilesFixture([mDm1]) })
+      await dm1
+    })
+    await waitFor(() => expect(resolvers).toHaveLength(4))
+    expect(resolvers[3]).toMatchObject({ url: "/api/community/channels/dm_fifo/messages", content: "second-dm" })
+
+    await act(async () => {
+      resolvers[2]!.resolve({ message: mCh2, profiles: messageProfilesFixture([mCh2]) })
+      resolvers[3]!.resolve({ message: mDm2, profiles: messageProfilesFixture([mDm2]) })
+      await Promise.all([ch2, dm2])
+    })
+    expect(apiFetchMock).toHaveBeenCalledTimes(4)
+  })
+
+  it("releases queued sends when an earlier send fails or aborts, and keeps later sends waiting if a middle send aborts", async () => {
+    const mod = await loadMod()
+    const { ApiError } = await import("@/lib/errors")
+    const pending: Array<{ content: string; resolve: (value: unknown) => void; reject: (err: unknown) => void }> = []
+    apiFetchMock.mockImplementation((_url: string, init?: RequestInit) => new Promise((resolve, reject) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { content?: string }
+      pending.push({ content: body.content ?? "", resolve, reject })
+    }))
+
+    const sendChannel = mountHook(() => mod.useSendMessage())
+
+    // 1. M1 fails with 500 -> M2 still dispatches and succeeds.
+    let err1!: Promise<unknown>
+    let ok2!: Promise<unknown>
+    act(() => {
+      err1 = sendChannel.mutateAsync({
+        serverId: "s1",
+        channelId: "ch_err",
+        content: "m1-fail",
+        nonce: "n_err_1",
+        author: { id: "u_me", name: "me", avatar: "M" },
+      }).catch((e) => e)
+      ok2 = sendChannel.mutateAsync({
+        serverId: "s1",
+        channelId: "ch_err",
+        content: "m2-ok",
+        nonce: "n_err_2",
+        author: { id: "u_me", name: "me", avatar: "M" },
+      })
+    })
+    await waitFor(() => expect(pending).toHaveLength(1))
+    expect(pending[0]?.content).toBe("m1-fail")
+
+    await act(async () => {
+      pending[0]!.reject(new ApiError("boom", 500))
+      const result1 = await err1
+      expect(result1).toBeInstanceOf(ApiError)
+    })
+    await waitFor(() => expect(pending).toHaveLength(2))
+    expect(pending[1]?.content).toBe("m2-ok")
+
+    const m2Confirmed = postedMessage("srv_err_2", 2, "ch_err", { content: "m2-ok", clientNonce: "n_err_2" })
+    await act(async () => {
+      pending[1]!.resolve({ message: m2Confirmed, profiles: messageProfilesFixture([m2Confirmed]) })
+      await ok2
+    })
+
+    // 2. M1 in-flight, M2 aborts while queued, M3 waits until M1 aborts then succeeds.
+    pending.length = 0
+    const ctrl1 = new AbortController()
+    const ctrl2 = new AbortController()
+    const assert1 = Object.assign(() => {
+      if (ctrl1.signal.aborted) throw new DOMException("Aborted", "AbortError")
+    }, { signal: ctrl1.signal })
+    const assert2 = Object.assign(() => {
+      if (ctrl2.signal.aborted) throw new DOMException("Aborted", "AbortError")
+    }, { signal: ctrl2.signal })
+
+    let aborted1!: Promise<unknown>
+    let aborted2!: Promise<unknown>
+    let ok3!: Promise<unknown>
+    act(() => {
+      aborted1 = sendChannel.mutateAsync({
+        serverId: "s1",
+        channelId: "ch_abort",
+        content: "m1-abort",
+        nonce: "n_ab_1",
+        assertActive: assert1,
+        author: { id: "u_me", name: "me", avatar: "M" },
+      }).catch((e) => e)
+      aborted2 = sendChannel.mutateAsync({
+        serverId: "s1",
+        channelId: "ch_abort",
+        content: "m2-queued-abort",
+        nonce: "n_ab_2",
+        assertActive: assert2,
+        author: { id: "u_me", name: "me", avatar: "M" },
+      }).catch((e) => e)
+      ok3 = sendChannel.mutateAsync({
+        serverId: "s1",
+        channelId: "ch_abort",
+        content: "m3-after-abort",
+        nonce: "n_ab_3",
+        author: { id: "u_me", name: "me", avatar: "M" },
+      })
+    })
+
+    await waitFor(() => expect(pending).toHaveLength(1))
+    expect(pending[0]?.content).toBe("m1-abort")
+
+    // Aborting queued M2 rejects M2 immediately without firing its POST, while M3 still waits for M1.
+    await act(async () => {
+      ctrl2.abort()
+      const res2 = await aborted2
+      expect((res2 as Error).name).toBe("AbortError")
+    })
+    expect(pending).toHaveLength(1)
+
+    // Aborting in-flight M1 releases M3.
+    await act(async () => {
+      ctrl1.abort()
+      pending[0]!.reject(new DOMException("Aborted", "AbortError"))
+      const res1 = await aborted1
+      expect((res1 as Error).name).toBe("AbortError")
+    })
+    await waitFor(() => expect(pending).toHaveLength(2))
+    expect(pending[1]?.content).toBe("m3-after-abort")
+
+    const m3Confirmed = postedMessage("srv_ab_3", 3, "ch_abort", { content: "m3-after-abort", clientNonce: "n_ab_3" })
+    await act(async () => {
+      pending[1]!.resolve({ message: m3Confirmed, profiles: messageProfilesFixture([m3Confirmed]) })
+      await ok3
+    })
+  })
+
+  it("allows concurrent sends across different scopes and isolates queues per QueryClient", async () => {
+    const mod = await loadMod()
+    const inFlight: Array<{ url: string; content: string; resolve: (value: unknown) => void }> = []
+    apiFetchMock.mockImplementation((url: string, init?: RequestInit) => new Promise((resolve) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { content?: string }
+      inFlight.push({ url, content: body.content ?? "", resolve })
+    }))
+
+    const sendChannel = mountHook(() => mod.useSendMessage())
+
+    // Mount a second independent QueryClient + CommunityDbRegistry targeting the same channel ID.
+    const otherQc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    const otherRegistry = createCommunityDbRegistry(otherQc, "u_me")
+    await otherRegistry.preload()
+    try {
+      const OtherOwner = ({ children }: PropsWithChildren) =>
+        createElement(QueryClientProvider, { client: otherQc }, createElement(CommunityDbProvider, { registry: otherRegistry }, children))
+      const otherSend = renderHook(() => mod.useSendMessage(), { wrapper: OtherOwner }).result.current
+
+      let p1!: Promise<unknown>
+      let p2!: Promise<unknown>
+      let pOtherQc!: Promise<unknown>
+      act(() => {
+        p1 = sendChannel.mutateAsync({
+          serverId: "s1",
+          channelId: "ch_shared",
+          content: "qc1-ch1",
+          nonce: "n_iso_1",
+          author: { id: "u_me", name: "me", avatar: "M" },
+        })
+        p2 = sendChannel.mutateAsync({
+          serverId: "s1",
+          channelId: "ch_other",
+          content: "qc1-ch2",
+          nonce: "n_iso_2",
+          author: { id: "u_me", name: "me", avatar: "M" },
+        })
+        pOtherQc = otherSend.mutateAsync({
+          serverId: "s1",
+          channelId: "ch_shared",
+          content: "qc2-ch1",
+          nonce: "n_iso_3",
+          author: { id: "u_me", name: "me", avatar: "M" },
+        })
+      })
+
+      await waitFor(() => expect(inFlight).toHaveLength(3))
+      expect(inFlight.map((r) => [r.url, r.content])).toEqual([
+        ["/api/community/channels/ch_shared/messages", "qc1-ch1"],
+        ["/api/community/channels/ch_other/messages", "qc1-ch2"],
+        ["/api/community/channels/ch_shared/messages", "qc2-ch1"],
+      ])
+
+      const m1 = postedMessage("srv_iso_1", 1, "ch_shared", { content: "qc1-ch1", clientNonce: "n_iso_1" })
+      const m2 = postedMessage("srv_iso_2", 1, "ch_other", { content: "qc1-ch2", clientNonce: "n_iso_2" })
+      const m3 = postedMessage("srv_iso_3", 1, "ch_shared", { content: "qc2-ch1", clientNonce: "n_iso_3" })
+      await act(async () => {
+        inFlight[0]!.resolve({ message: m1, profiles: messageProfilesFixture([m1]) })
+        inFlight[1]!.resolve({ message: m2, profiles: messageProfilesFixture([m2]) })
+        inFlight[2]!.resolve({ message: m3, profiles: messageProfilesFixture([m3]) })
+        await Promise.all([p1, p2, pOtherQc])
+      })
+    } finally {
+      await otherQc.cancelQueries()
+      await otherRegistry.cleanup()
+      otherQc.clear()
+    }
+  })
+})
