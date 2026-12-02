@@ -1,7 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextResponse, type NextRequest } from "next/server"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
-import { getDb } from "@/lib/db"
+import { getDb, getPrimaryDb } from "@/lib/db"
 import {
   queries, parseCommunityServerMembersRead,
   formatHandle,
@@ -9,8 +9,9 @@ import {
   DEFAULT_MEMBERS_PAGE_SIZE,
   MAX_MEMBERS_PAGE_SIZE,
 } from "@alook/shared"
-import { communityActorPolicy } from "@/lib/middleware/community-actor"
+import { communityActorPolicy, rejectBot } from "@/lib/middleware/community-actor"
 import { requireChannelAccess, requireServerMember } from "@/lib/community/permissions"
+import { addOwnedBotToServer } from "@/lib/community/server-bot-join.server"
 import { parseBoundedInt, parseMemberCursor, buildMemberPaginatedResponse } from "@/lib/community/messages"
 import { encodeMemberSearchCursor, parseMemberSearchCursor } from "@/lib/community/member-search-cursor"
 import { mapMemberForApi } from "@/lib/community/member-payload"
@@ -28,6 +29,49 @@ export const GET = withAuth(communityActorPolicy(), async (req: NextRequest, ctx
     return handleBotList(req, ctx.env, db, ctx.actor.userId)
   }
   return handleHumanList(req, db, ctx.actor.userId, ctx.params?.id)
+})
+
+export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ctx) => {
+  const rejected = rejectBot(ctx.actor)
+  if (rejected) return rejected
+
+  const serverId = ctx.params?.id
+  if (!serverId) return writeError("missing server id", 400)
+
+  let body: unknown
+  try {
+    body = await req.json()
+  } catch {
+    return writeError("invalid request body", 400)
+  }
+  if (!body || typeof body !== "object") {
+    return writeError("invalid request body", 400)
+  }
+
+  const rawUserId = (body as { userId?: unknown }).userId
+  const targetUserId = typeof rawUserId === "string" ? rawUserId.trim() : ""
+  if (!targetUserId) return writeError("userId is required", 400)
+
+  const db = getPrimaryDb(ctx.env.DB)
+  const auth = await requireServerMember(db, serverId, ctx.actor.userId)
+  if (!auth.ok) return writeError(auth.error, auth.status)
+
+  const result = await addOwnedBotToServer(db, {
+    serverId,
+    botId: targetUserId,
+    ownerUserId: ctx.actor.userId,
+  })
+  if (!result.ok) return writeError(result.error, result.status)
+
+  return writeJSON(
+    {
+      member: result.member,
+      serverId: result.serverId,
+      online: result.online,
+      alreadyMember: result.alreadyMember,
+    },
+    result.alreadyMember ? 200 : 201,
+  )
 })
 
 async function handleBotList(

@@ -112,7 +112,7 @@ export function listFriends(db: Database, ownerId: string) {
 export async function getFriendByHandle(db: Database, ownerId: string, handle: string) {
   const parsed = parseNameAndTag(handle)
   if (!parsed) return null
-  const [row] = await db.select({ id: user.id, name: user.name, discriminator: user.discriminator }).from(user)
+  const [row] = await db.select({ id: user.id, name: user.name, discriminator: user.discriminator, isBot: user.isBot, ownerUserId: user.ownerUserId }).from(user)
     .where(and(friendScope(db, ownerId), eq(user.name, parsed.name), eq(user.discriminator, parsed.discriminator)))
   return row ?? null
 }

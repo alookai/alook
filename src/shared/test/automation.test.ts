@@ -245,8 +245,9 @@ describe("Automation access codes", () => {
     for (const handle of ["", "peer", "peer#123", "peer#abcd", " #0001"]) {
       expect(await queries.getFriendByHandle(db, "author", handle)).toBeNull()
     }
-    expect(await queries.getFriendByHandle(db, "author", "peer#0001")).toMatchObject({ id: "peer" })
-    expect(await queries.getFriendByHandle(db, "author", "Helper#0001")).toMatchObject({ id: "ownbot" })
+    expect(await queries.getFriendByHandle(db, "author", "peer#0001")).toMatchObject({ id: "peer", isBot: false, ownerUserId: null })
+    expect(await queries.getFriendByHandle(db, "author", "Helper#0001")).toMatchObject({ id: "ownbot", isBot: true, ownerUserId: "author" })
+    expect(await queries.getFriendByHandle(db, "author", "Other bot#0001")).toMatchObject({ id: "otherbot", isBot: true, ownerUserId: "peer" })
   })
 })
 

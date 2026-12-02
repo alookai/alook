@@ -5,22 +5,16 @@ import {
   AGENT_EVENT_PROMPT_MAX_LENGTH,
   CommunityServerOnboardRequestSchema,
   formatHandle,
-  isUniqueConstraintError,
   makeRuntimeConfig,
   queries,
   resolveModelConfig,
-  ROLES,
   WS_EVENTS,
 } from "@alook/shared"
-import type { CommunityMemberJoin } from "@alook/shared"
 
 import { pushBotEventToMachine } from "@/lib/community/bot-push"
-import {
-  broadcastToUserSafe,
-  fanOutToServerMembers,
-} from "@/lib/community/fanout"
+import { broadcastToUserSafe } from "@/lib/community/fanout"
 import { createCommunityMessage } from "@/lib/community/message-handler"
-import { canonicalUserImage } from "@/lib/community/storage"
+import { ensureBotServerMember } from "@/lib/community/server-bot-join.server"
 import { getDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { parseBody, writeError, writeJSON } from "@/lib/middleware/helpers"
@@ -106,36 +100,13 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   )
 
   for (const { bot } of eventBots) {
-    let member = await queries.communityMember.getMember(db, serverId, bot.id)
-    if (!member) {
-      try {
-        member = await queries.communityMember.addMember(db, {
-          serverId,
-          userId: bot.id,
-          role: ROLES.MEMBER,
-        })
-      } catch (error) {
-        if (!isUniqueConstraintError(error)) throw error
-        member = await queries.communityMember.getMember(db, serverId, bot.id)
-        if (!member) throw error
-      }
-      const joinEvent: CommunityMemberJoin = {
-        type: WS_EVENTS.MEMBER_JOIN,
-        serverId,
-        online: onlineBotUserIds.has(bot.id),
-        member: {
-          id: member.id,
-          userId: bot.id,
-          name: bot.name,
-          discriminator: bot.discriminator,
-          avatar: canonicalUserImage(bot.id, bot.image, bot.avatarVersion),
-          avatarVersion: bot.avatarVersion,
-          role: member.role ?? ROLES.MEMBER,
-          joinedAt: member.joinedAt,
-        },
-      }
-      void fanOutToServerMembers(serverId, joinEvent)
-    }
+    if (await queries.communityMember.getMember(db, serverId, bot.id)) continue
+    await ensureBotServerMember(db, {
+      serverId,
+      bot,
+      online: onlineBotUserIds.has(bot.id),
+      broadcastOnRace: true,
+    })
   }
 
   const teammateHandles = eventBots
