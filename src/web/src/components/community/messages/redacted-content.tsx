@@ -4,7 +4,8 @@ import { useRef, useState, type ReactNode } from "react"
 import type { Element, ElementContent, Root } from "hast"
 import type { Plugin } from "unified"
 import { CodeBlockContainer, CodeBlockHeader } from "streamdown"
-import { Check, ChevronDown, ChevronUpIcon, Copy, Maximize2 } from "@/components/icons/lucide"
+import { ChevronsDownUp, ChevronsUpDown } from "lucide-react"
+import { Check, Copy, Maximize2 } from "@/components/icons/lucide"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { hashBlockContent, useBlockVerticalOverflow, useCopyFeedback, usePersistedBlockExpanded } from "@/hooks/community/use-message-block-actions"
 import { MessageBlockActionBar, MessageBlockActionButton } from "./message-block-action-bar"
@@ -102,7 +103,7 @@ function RedactedCodeBlock({
             pressed={expanded}
             onClick={() => setExpanded((prev) => !prev)}
           >
-            {expanded ? <ChevronUpIcon /> : <ChevronDown />}
+            {expanded ? <ChevronsDownUp /> : <ChevronsUpDown />}
           </MessageBlockActionButton>
         )}
         <MessageBlockActionButton
@@ -129,9 +130,9 @@ function RedactedCodeBlock({
         onOpenChange={setFullscreenOpen}
         title={language ? `${language} code` : "Code block"}
         blockKind="code"
-        contentClassName="border-white/10 bg-(--code-block-bg,#24292e) text-(--code-block-fg,#e1e4e8)"
+        contentClassName="bg-(--code-block-bg,#24292e) text-(--code-block-fg,#e1e4e8)"
       >
-        <ScrollArea orientation="both" className="min-h-0 flex-1" contentClassName="p-4">
+        <ScrollArea orientation="both" className="size-full min-h-0 flex-1" contentClassName="p-4 pr-14">
           <pre className="font-mono text-sm"><code>{content}</code></pre>
         </ScrollArea>
       </MessageBlockFullscreenModal>

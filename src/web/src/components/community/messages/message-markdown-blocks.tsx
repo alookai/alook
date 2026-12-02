@@ -20,10 +20,9 @@ import {
   type ExtraProps,
   type StreamdownProps,
 } from "streamdown"
+import { ChevronsDownUp, ChevronsUpDown } from "lucide-react"
 import {
   Check,
-  ChevronDown,
-  ChevronUpIcon,
   Copy,
   Maximize2,
   MinusIcon,
@@ -141,7 +140,7 @@ export function MarkdownTableBlock({
             pressed={expanded}
             onClick={() => setExpanded((prev) => !prev)}
           >
-            {expanded ? <ChevronUpIcon /> : <ChevronDown />}
+            {expanded ? <ChevronsDownUp /> : <ChevronsUpDown />}
           </MessageBlockActionButton>
         )}
         <MessageBlockActionButton
@@ -177,7 +176,7 @@ export function MarkdownTableBlock({
         blockKind="table"
         data-streamdown="table-fullscreen"
       >
-        <ScrollArea orientation="both" className="min-h-0 flex-1" contentClassName="p-4">
+        <ScrollArea orientation="both" className="size-full min-h-0 flex-1" contentClassName="p-6 pt-14">
           <table data-streamdown="table" className="w-max min-w-full border-collapse">
             {children}
           </table>
@@ -241,7 +240,7 @@ function MarkdownCodeBlock({
             pressed={expanded}
             onClick={() => setExpanded((prev) => !prev)}
           >
-            {expanded ? <ChevronUpIcon /> : <ChevronDown />}
+            {expanded ? <ChevronsDownUp /> : <ChevronsUpDown />}
           </MessageBlockActionButton>
         )}
         <MessageBlockActionButton
@@ -267,9 +266,9 @@ function MarkdownCodeBlock({
         onOpenChange={setFullscreenOpen}
         title={language ? `${language} code` : "Code block"}
         blockKind="code"
-        contentClassName="border-white/10 bg-(--code-block-bg,#24292e) text-(--code-block-fg,#e1e4e8)"
+        contentClassName="bg-(--code-block-bg,#24292e) text-(--code-block-fg,#e1e4e8)"
       >
-        <ScrollArea orientation="both" className="min-h-0 flex-1" contentClassName="p-2">
+        <ScrollArea orientation="both" className="size-full min-h-0 flex-1" contentClassName="p-4 pr-14">
           <CodeBlock
             className={className}
             code={code}
@@ -307,13 +306,12 @@ function MermaidFullscreenCanvas({
       blockKind="mermaid"
       toolbarLabel="Diagram controls"
       data-streamdown="mermaid-fullscreen"
-      contentClassName="h-[82vh] max-w-6xl bg-background"
       toolbarControls={
         <>
           <Button
             variant="ghost"
             size="icon"
-            className="size-11 sm:size-9"
+            className="size-10 sm:size-8"
             aria-label="Zoom out"
             title="Zoom out"
             disabled={!canZoomOut}
@@ -324,7 +322,7 @@ function MermaidFullscreenCanvas({
           <Button
             variant="ghost"
             size="icon"
-            className="size-11 sm:size-9"
+            className="size-10 sm:size-8"
             aria-label="Reset zoom"
             title="Reset zoom"
             disabled={isDefault}
@@ -335,7 +333,7 @@ function MermaidFullscreenCanvas({
           <Button
             variant="ghost"
             size="icon"
-            className="size-11 sm:size-9"
+            className="size-10 sm:size-8"
             aria-label="Zoom in"
             title="Zoom in"
             disabled={!canZoomIn}
@@ -358,7 +356,7 @@ function MermaidFullscreenCanvas({
         <div
           role="img"
           aria-label="Mermaid diagram"
-          className="flex max-h-full max-w-full items-center justify-center transition-transform duration-100 ease-out motion-reduce:transition-none [&_svg]:max-h-[72vh] [&_svg]:max-w-full"
+          className="flex max-h-full max-w-full items-center justify-center transition-transform duration-100 ease-out motion-reduce:transition-none [&_svg]:max-h-full [&_svg]:max-w-full"
           style={{ transform: `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.scale})` }}
           dangerouslySetInnerHTML={markup}
         />
@@ -411,7 +409,7 @@ function MarkdownMermaidBlock({
             pressed={expanded}
             onClick={() => setExpanded((prev) => !prev)}
           >
-            {expanded ? <ChevronUpIcon /> : <ChevronDown />}
+            {expanded ? <ChevronsDownUp /> : <ChevronsUpDown />}
           </MessageBlockActionButton>
         )}
         <MessageBlockActionButton

@@ -84,7 +84,7 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
     expect(onClick).toHaveBeenCalledTimes(1)
   })
 
-  it("dismisses MessageBlockFullscreenModal on Close button, backdrop click, and Escape, but not canvas clicks", () => {
+  it("renders MessageBlockFullscreenModal edge-to-edge with floating top-right Close and dismisses on Close or Escape, not canvas clicks", () => {
     const onOpenChange = vi.fn()
     renderCommunity(
       <MessageBlockFullscreenModal
@@ -97,20 +97,34 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
       </MessageBlockFullscreenModal>,
     )
 
-    const modal = document.querySelector('[data-message-block-fullscreen="code"]')!
+    const modal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="code"]')!
     expect(modal).not.toBeNull()
+    expect(modal.className).toContain("inset-0")
+    expect(modal.className).toContain("h-dvh")
+    expect(modal.className).toContain("w-screen")
+    expect(modal.className).toContain("max-w-none")
+    expect(modal.className).toContain("rounded-none")
+    expect(modal.className).toContain("border-0")
+    expect(modal.className).toContain("p-0")
+    expect(modal.className).not.toContain("rounded-xl")
+    expect(modal.className).not.toContain("max-w-5xl")
+
+    const canvas = modal.querySelector<HTMLElement>("[data-message-block-fullscreen-canvas]")!
+    expect(canvas.className).toContain("size-full")
+    expect(canvas.className).not.toContain("rounded-xl")
+    expect(canvas.className).not.toContain("shadow-2xl")
+
+    const toolbar = modal.querySelector<HTMLElement>('[role="toolbar"]')!
+    expect(toolbar.className).toContain("absolute")
+    expect(toolbar.className).toContain("top-3")
+    expect(toolbar.className).toContain("right-3")
+    expect(toolbar.className).toContain("z-30")
 
     // Clicking inside the canvas does not close
     fireEvent.click(screen.getByTestId("canvas-body"))
     expect(onOpenChange).not.toHaveBeenCalled()
 
-    // Clicking the backdrop stage outside the canvas closes
-    const stage = document.querySelector<HTMLElement>("[data-message-block-fullscreen-stage]")!
-    fireEvent.click(stage)
-    expect(onOpenChange).toHaveBeenCalledWith(false)
-
     // Clicking Close closes
-    onOpenChange.mockClear()
     fireEvent.click(screen.getByRole("button", { name: "Close" }))
     expect(onOpenChange).toHaveBeenCalledWith(false)
 
@@ -187,12 +201,15 @@ describe("Per-block unified actions and fullscreen modals", () => {
     dispatchFrameMessage(frame, { type: "alook-html-scroll", scrollTop: 0, scrollHeight: 900, clientHeight: 300 })
     expect(frame.style.height).toBe("300px")
     const expandButton = view.getByRole("button", { name: "Expand preview" })
+    expect(expandButton.querySelector("svg.lucide-chevrons-up-down")).not.toBeNull()
     fireEvent.click(expandButton)
     expect(frame.style.height).toBe("900px")
-    expect(view.getByRole("button", { name: "Collapse preview" })).toHaveAttribute("aria-pressed", "true")
+    const collapseButton = view.getByRole("button", { name: "Collapse preview" })
+    expect(collapseButton).toHaveAttribute("aria-pressed", "true")
+    expect(collapseButton.querySelector("svg.lucide-chevrons-down-up")).not.toBeNull()
 
     // Collapse restores capped height
-    fireEvent.click(view.getByRole("button", { name: "Collapse preview" }))
+    fireEvent.click(collapseButton)
     expect(frame.style.height).toBe("300px")
 
     // Fullscreen modal contains minimal Close toolbar only
@@ -260,10 +277,13 @@ describe("Per-block unified actions and fullscreen modals", () => {
     })
     act(() => { triggerResizeObservers() })
     const expandButton = view.getByRole("button", { name: "Expand table" })
+    expect(expandButton.querySelector("svg.lucide-chevrons-up-down")).not.toBeNull()
     expect(scrollBox.style.maxHeight).toBe("300px")
     fireEvent.click(expandButton)
     expect(scrollBox.style.maxHeight).toBe("")
-    expect(view.getByRole("button", { name: "Collapse table" })).toBeInTheDocument()
+    const collapseTableButton = view.getByRole("button", { name: "Collapse table" })
+    expect(collapseTableButton).toBeInTheDocument()
+    expect(collapseTableButton.querySelector("svg.lucide-chevrons-down-up")).not.toBeNull()
 
     // Fullscreen modal has minimal Close only (no copy/download buttons inside modal)
     fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))
@@ -311,8 +331,10 @@ describe("Per-block unified actions and fullscreen modals", () => {
     })
     act(() => { triggerResizeObservers() })
     const expandButton = view.getByRole("button", { name: "Expand code" })
+    expect(expandButton.querySelector("svg.lucide-chevrons-up-down")).not.toBeNull()
     fireEvent.click(expandButton)
     expect(codeBodies[0]!.closest('[data-expanded="true"]')).not.toBeNull()
+    expect(view.getByRole("button", { name: "Collapse code" }).querySelector("svg.lucide-chevrons-down-up")).not.toBeNull()
 
     // Open fullscreen on RedactedCode (2nd block) and verify redacted badge is preserved with Close-only toolbar
     const fullscreenButtons = view.getAllByRole("button", { name: "View fullscreen" })
@@ -366,8 +388,11 @@ describe("Per-block unified actions and fullscreen modals", () => {
       scrollHeight: { configurable: true, value: 720 },
     })
     act(() => { triggerResizeObservers() })
-    fireEvent.click(view.getByRole("button", { name: "Expand diagram" }))
+    const expandDiagramButton = view.getByRole("button", { name: "Expand diagram" })
+    expect(expandDiagramButton.querySelector("svg.lucide-chevrons-up-down")).not.toBeNull()
+    fireEvent.click(expandDiagramButton)
     expect(mermaidViewport.className).toContain("max-h-none")
+    expect(view.getByRole("button", { name: "Collapse diagram" }).querySelector("svg.lucide-chevrons-down-up")).not.toBeNull()
 
     // Fullscreen modal includes Mermaid zoom bar + Close
     fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))

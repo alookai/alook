@@ -3,7 +3,8 @@
 import { useQuery } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
 import { useMemo, useRef, useState } from "react"
-import { ChevronDown, ChevronUpIcon, LoaderCircle, Maximize2 } from "@/components/icons/lucide";
+import { ChevronsDownUp, ChevronsUpDown } from "lucide-react"
+import { LoaderCircle, Maximize2 } from "@/components/icons/lucide";
 import { useTheme } from "next-themes"
 import { Button } from "@/components/ui/button"
 import { collectHtmlPreviewFonts, loadHtmlPreviewFonts } from "@/lib/community/html-preview-fonts"
@@ -177,7 +178,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
               pressed={expanded}
               onClick={() => setExpanded((prev) => !prev)}
             >
-              {expanded ? <ChevronUpIcon /> : <ChevronDown />}
+              {expanded ? <ChevronsDownUp /> : <ChevronsUpDown />}
             </MessageBlockActionButton>
           )}
           <MessageBlockActionButton
@@ -253,7 +254,6 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
         onOpenChange={setFullscreenOpen}
         title={attachment.name}
         blockKind="html"
-        contentClassName="h-[82vh] max-w-6xl"
       >
         <HtmlPreviewFullscreenFrame
           name={attachment.name}
