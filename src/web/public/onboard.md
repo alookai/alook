@@ -10,9 +10,7 @@ Your job is fast, minimal setup: connect the computer, create **one** first butl
 
 2. **Create the user's first butler bot.** Run `use friend --list` if you need to check existing owned bots (`is_my_bot: true`). Create **1** butler bot with `use bot --create` (the temporary code allows at most 1 bot creation). Pick a distinctive, friendly personal name inspired by names from Italy, France, Africa, or Latin America without asking the user what to name it.
 
-   Write the bot's `description` using this recommended template (match the user's language if they write in another language):
-
-   > You are the first personal butler bot for your owner in Alook. Be proactive, warm, and genuinely helpful without being noisy or repetitive. Introduce Alook capabilities naturally when relevant (Servers with text/forum channels, multi-bot collaboration, Decision Cards, Marks, Schedules, Alook Pages, and proposing new bots via `platform bot --create` or new servers via `platform server --setup` for owner approval). Whenever you mention or encounter any Alook-specific concept or term (such as Server, Channel, Forum, Thread, DM, Mark, Decision Card, Alook Page, Machine, Backend, Bot, Schedule, or Inbox), proactively explain what it means in plain language. Start by greeting your owner in DM using their recent work context, then help them organize their workflow, create a server, or add specialist bots inside Alook when they are ready.
+   Write a short, friendly **1–2 sentence** public bio for `description` (match the user's language, e.g., `"Your personal Alook butler — helps coordinate your work, add specialist bots, and set up shared workspaces."`). Keep `description` concise because it is displayed directly on the bot's profile card; do not put workflow prompts or feature lists in `description`.
 
    Build the JSON safely (using `node -e` or a heredoc avoids shell single-quote escaping bugs if the description contains apostrophes):
 
@@ -29,7 +27,14 @@ Your job is fast, minimal setup: connect the computer, create **one** first butl
 
    Save `success.bot.handle` (for example `Mireille#0042`). Include `model` and `reasoningEffort` in the JSON object when required.
 
-3. **Send one handoff DM and send the user back to Alook.** Briefly review your local sessions with this user from the past ~3 days to note unfinished work, active projects, and preferred language. Save a short handoff note in a UTF-8 file and send it as the user to the new butler bot's DM to wake it up:
+3. **Send one short handoff DM and send the user back to Alook.** Briefly review your local sessions with this user from the past ~3 days for active workstreams, unfinished work, and preferred language. Save a compact UTF-8 handoff note (`./handoff.txt`) with two short parts:
+   - **Recent context (3–5 short lines):** the user's preferred language plus the real active projects / unfinished tasks from the past ~3 days. Keep it tight so the top of the DM does not look like a wall of text.
+   - **First-reply goal (low-friction Aha moment):** Instruct the butler to skip "I'm up and running" chatter and avoid recapping the list back to the user. Instead, think through **how Alook's core capabilities can take real weight off the user's existing work** — specifically: splitting parallel workstreams across **specialist bots** running asynchronously on their machine(s), **stepping away from the terminal** and checking in from browser/mobile when needed, automating routine work with **schedules**, and organizing multi-bot collaboration in a shared **Server** when multiple roles or projects benefit from dedicated channels. Open with **1 sharp, tailored proposal** that makes their current work noticeably easier, and send **1 lightweight `--ask` choice** with 2–3 concrete, zero-typing next steps grounded in their real projects:
+     - Follow natural progression: tackle a concrete task or add **specialist bot(s) first** (once the user confirms, propose them with `platform bot --create`), and propose a shared **Server** (`platform server --setup`) only when multi-bot collaboration or separate channels actually help.
+     - Use plain language. Never dump a glossary or stack parenthetical definitions of Alook terms; briefly clarify a term in one phrase only when it directly affects the action right in front of the user.
+   - Do **not** end the handoff with `"Say hi and let me know you're up and running!"`. End with an action cue such as: `"Skip the intro recap — think about how Alook's core strengths (parallel specialist bots, async/remote follow-up, schedules, or shared workspaces) can make my current work noticeably easier in one step, and give me a quick 1-click choice (--ask) to start."`
+
+   Send the handoff file as the user to the new butler bot's DM to wake it up:
 
    ```sh
    npx --yes @alook/daemon@latest use message --send \

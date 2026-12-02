@@ -299,7 +299,12 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
               (not `mt-4`) so the gap reads unambiguously as a group boundary
               (a step past DESIGN.md's 16px between-groups token) rather than
               just tighter line spacing off the bio above it. */}
-          <p className="mt-2 text-[15px] text-muted-foreground">{about || "No bio yet."}</p>
+          <p
+            title={about || undefined}
+            className="mt-2 line-clamp-4 wrap-break-word text-[15px] text-muted-foreground"
+          >
+            {about || "No bio yet."}
+          </p>
           {(botIdentity || data.contextLabel || mutual > 0) && (
             <div className="mt-6 flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
               {botIdentity && (

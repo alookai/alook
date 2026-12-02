@@ -550,3 +550,12 @@ describe("resolveCardStatus — WS overlay wins over row seed", () => {
     expect(out).toEqual({ emoji: null, text: "AFK" })
   })
 })
+
+describe("ProfileCard bio truncation", () => {
+  it("clamps long bot/user bios to 4 lines with full-text title tooltip", () => {
+    const longBio = "Line one of a very long butler description. ".repeat(12).trim()
+    const html = renderProfile({ userId: undefined, about: longBio })
+    expect(html).toContain("line-clamp-4")
+    expect(html).toContain(`title="${longBio}"`)
+  })
+})
