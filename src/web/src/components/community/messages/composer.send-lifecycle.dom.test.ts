@@ -48,10 +48,12 @@ vi.mock("@/hooks/use-hover-capable", () => ({
   useHoverCapable: () => true,
 }))
 
-vi.mock("./composer-ordered-list", () => ({
+vi.mock("./composer-schema", () => ({
   composerDocumentExtensions: (...args: unknown[]) =>
     mocks.composerDocumentExtensions(...args),
-  preserveComposerPlainTextPaste: (...args: unknown[]) =>
+  hasSendableContent: () => true,
+  isVisuallyBareEmpty: () => false,
+  normalizeComposerPaste: (...args: unknown[]) =>
     mocks.preservePlainTextPaste(...args),
   serializeComposerDocument: (...args: unknown[]) =>
     mocks.serializeDocument(...args),
@@ -359,6 +361,7 @@ describe("Composer committed send lifecycle", () => {
     })
     renderer.rerender(React.createElement(Composer, props("server/two")))
     renderer.rerender(React.createElement(Composer, props("server/one")))
+    clearContent.mockClear()
     await act(async () => {
       releasePreparation()
       await preparation

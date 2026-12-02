@@ -373,8 +373,8 @@ const ChannelRefRow = memo(function ChannelRefRow({
       ].join(" ")}
       onMouseDown={(event) => {
         event.preventDefault()
-        onSelect(item)
       }}
+      onClick={() => onSelect(item)}
     >
       <span data-suggestion-icon className="inline-flex shrink-0">
         <ChannelIcon className="size-3.5 text-muted-foreground" />
@@ -422,8 +422,8 @@ export const MentionRow = memo(function MentionRow({
         ].join(" ")}
         onMouseDown={(event) => {
           event.preventDefault()
-          onSelect(item)
         }}
+        onClick={() => onSelect(item)}
       >
         {item.kind === "member" ? (
           <span data-suggestion-icon className="shrink-0">

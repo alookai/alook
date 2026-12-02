@@ -66,9 +66,10 @@ export function createComposerAttachmentInputHandlers(
   attachments: AttachmentInputOwner,
   focusAfterDrop: () => void,
   beforeFilePicker?: (input: HTMLInputElement) => void,
+  canDropFiles: () => boolean = () => true,
 ): AttachmentViewHandlers {
   const guardDrag = (handler: ComposerViewProps["onDrop"]): ComposerViewProps["onDrop"] => (event) => {
-    if (!isActive()) {
+    if (!isActive() || !canDropFiles()) {
       event.preventDefault()
       event.stopPropagation()
       return

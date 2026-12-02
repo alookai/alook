@@ -16,7 +16,15 @@ export function normalizeConsecutiveTerminalHardBreak(
   view: EditorView,
   event: KeyboardEvent,
 ): boolean {
-  if (event.key !== "Enter" || !event.shiftKey || event.isComposing) {
+  if (
+    event.key !== "Enter"
+    || !event.shiftKey
+    || event.isComposing
+    || view.composing
+    || event.metaKey
+    || event.ctrlKey
+    || event.altKey
+  ) {
     return false
   }
 

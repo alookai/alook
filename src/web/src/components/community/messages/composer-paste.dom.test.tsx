@@ -35,4 +35,57 @@ describe("Compose native editor paste admission", () => {
     expect(editor.getHTML()).toBe("<p>Ordinary HTML</p>")
     view.unmount()
   })
+
+  it("blocks file paste, long-paste-to-markdown attachment, and drag-and-drop when hideAttach is true", async () => {
+    let current!: ReturnType<typeof useComposerController>
+    function Capture() {
+      current = useComposerController({
+        channel: "general",
+        context: "channel",
+        members: [],
+        hideAttach: true,
+        hideEmoji: true,
+        sendContract: "accepted",
+        onAcceptSend: () => false,
+      }, null)
+      return <EditorContent editor={current.editor} />
+    }
+    const view = renderCommunity(<Capture />)
+    await waitFor(() => expect(current.editor?.view.dom).toBeDefined())
+    const editor = current.editor!
+
+    const file = new File(["secret"], "blocked.png", { type: "image/png" })
+    await act(async () => {
+      fireEvent.paste(editor.view.dom, {
+        clipboardData: { items: [{ kind: "file", getAsFile: () => file }], getData: () => "" },
+      })
+    })
+    expect(current.pendingFiles).toEqual([])
+    expect(editor.isEmpty).toBe(true)
+
+    const longText = "a".repeat(1_005)
+    await act(async () => {
+      fireEvent.paste(editor.view.dom, {
+        clipboardData: { items: [], getData: (type: string) => (type === "text/plain" ? longText : "") },
+      })
+    })
+    expect(current.pendingFiles).toEqual([])
+    expect(editor.getText()).toBe(longText)
+
+    const dropEvent = {
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+      dataTransfer: { files: [file], types: ["Files"] },
+    }
+    await act(async () => {
+      current.onDragEnter(dropEvent as never)
+      current.onDragOver(dropEvent as never)
+      current.onDrop(dropEvent as never)
+    })
+    expect(dropEvent.preventDefault).toHaveBeenCalledTimes(3)
+    expect(dropEvent.stopPropagation).toHaveBeenCalledTimes(3)
+    expect(current.dragging).toBe(false)
+    expect(current.pendingFiles).toEqual([])
+    view.unmount()
+  })
 })

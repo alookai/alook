@@ -31,6 +31,7 @@ type ComposerSuggestionsOptions = {
   editorRef: { current: Editor | null }
   canSuggest: (editor: Editor) => boolean
   scope: string
+  isComposing?: boolean
   members: Member[]
   context: MentionContext
   mentionCandidates?: MentionCandidateSource
@@ -82,6 +83,7 @@ export function useComposerSuggestions({
   editorRef,
   canSuggest,
   scope,
+  isComposing = false,
   members,
   context,
   mentionCandidates,
@@ -197,24 +199,35 @@ export function useComposerSuggestions({
     publishMention(EMPTY_MENTION_STATE)
     publishChannelRef(EMPTY_CHANNEL_REF_STATE)
     if (!exit || !editor || editor.isDestroyed) return
-    exitSuggestion(editor.view, mentionExtension.options.suggestion.pluginKey)
-    exitSuggestion(editor.view, channelRefExtension.options.suggestion.pluginKey)
+    const exitIfActive = (pluginKey: unknown) => {
+      if (
+        pluginKey
+        && typeof (pluginKey as { getState?: unknown }).getState === "function"
+        && editor.view?.state
+        && (pluginKey as { getState: (state: unknown) => { active?: boolean } | undefined })
+          .getState(editor.view.state)?.active
+      ) {
+        exitSuggestion(editor.view, pluginKey as Parameters<typeof exitSuggestion>[1])
+      }
+    }
+    exitIfActive(mentionExtension.options.suggestion.pluginKey)
+    exitIfActive(channelRefExtension.options.suggestion.pluginKey)
   }, [editorRef, mentionExtension, channelRefExtension, publishMention, publishChannelRef])
 
-  const composingEditor = useRef<Editor | null>(null)
+  const isComposingRef = useRef(isComposing)
   const retiredBackEditor = useRef<Editor | null>(null)
   const popupOpen = Boolean(mentionPopup.command || channelRefPopup.command)
   const readBackEditor = useCallback(() => {
     const editor = editorRef.current
     if (!editor || retiredBackEditor.current === editor || editor.isDestroyed || !eligible(editor) || !editor.view.hasFocus()) return null
     return popupOpen || mentionPopupRef.current.command || channelRefPopupRef.current.command
-      || composingEditor.current === editor || editor.view.composing ? editor : null
+      || isComposingRef.current || editor.view.composing ? editor : null
   }, [editorRef, eligible, popupOpen])
   const backElement = useCallback(() => readBackEditor()?.view.dom ?? null, [readBackEditor])
   const requestBack = useCallback(() => {
     const editor = readBackEditor()
     if (!editor) return "none"
-    if (composingEditor.current === editor || editor.view.composing) return "blocked"
+    if (isComposingRef.current || editor.view.composing) return "blocked"
     resetPopups(editor)
     return "requested"
   }, [readBackEditor, resetPopups])
@@ -223,12 +236,15 @@ export function useComposerSuggestions({
   const bindEditor = useCallback((next: Editor | null) => {
     setBoundEditor(next)
   }, [setBoundEditor])
+  useLayoutEffect(() => {
+    isComposingRef.current = isComposing
+    refreshBackOwner()
+  }, [isComposing, scope, refreshBackOwner])
   useEffect(() => {
     const editor = boundEditor ?? editorRef.current
     refreshBackOwner()
     if (!editor || editor.isDestroyed) return
     const retire = () => {
-      if (composingEditor.current === editor) composingEditor.current = null
       refreshBackOwner()
     }
     const destroy = () => {
@@ -242,32 +258,6 @@ export function useComposerSuggestions({
       editor.off("blur", retire)
     }
   }, [boundEditor, editorRef, refreshBackOwner])
-  useLayoutEffect(() => {
-    composingEditor.current = null
-    refreshBackOwner()
-  }, [scope, refreshBackOwner])
-  useEffect(() => {
-    const start = (event: CompositionEvent) => {
-      const editor = editorRef.current
-      if (!editor || editor.isDestroyed || event.target !== editor.view.dom) return
-      composingEditor.current = editor
-      refreshBackOwner()
-    }
-    const end = (event: Event) => {
-      const editor = composingEditor.current
-      if (!editor || editor.isDestroyed || event.target !== editor.view.dom) return
-      composingEditor.current = null
-      refreshBackOwner()
-    }
-    document.addEventListener("compositionstart", start)
-    document.addEventListener("compositionend", end)
-    document.addEventListener("focusout", end)
-    return () => {
-      document.removeEventListener("compositionstart", start)
-      document.removeEventListener("compositionend", end)
-      document.removeEventListener("focusout", end)
-    }
-  }, [editorRef, refreshBackOwner])
   useLayoutEffect(() => { resetPopups() }, [scope, resetPopups])
   useLayoutEffect(() => {
     contextRef.current = context
@@ -283,11 +273,7 @@ export function useComposerSuggestions({
     if (!remoteSearchReady) {
       try { mentionCandidates?.search?.(query) } catch (error) { if (!isAbortError(error)) throw error }
     }
-    const items = rankMentionItems(
-      remoteSearchReady ? members : [],
-      context,
-      query,
-    )
+    const items = rankMentionItems(members, context, query)
     if (mentionItemsEqual(current.items, items)) return
     publishMention({
       ...current,
@@ -302,12 +288,18 @@ export function useComposerSuggestions({
       return { status: mentionPopup.items.length > 0 ? "ready" : "empty" }
     }
     const query = mentionPopup.query
-    if (query && mentionCandidates.search) {
-      if (mentionCandidates.searchQuery !== query) return { status: "loading" }
+    if (query && mentionCandidates.search && mentionCandidates.searchQuery !== query) {
+      return {
+        status: mentionPopup.items.length > 0
+          ? (mentionCandidates.hasMore === false ? "ready" : "loading-more")
+          : "loading",
+      }
     }
     const searchStatus = query && mentionCandidates.search ? mentionCandidates.searchStatus : undefined
     if (mentionCandidates.failed || searchStatus === "error") return { status: "error" }
-    if (mentionCandidates.loading || searchStatus === "loading" || searchStatus === "idle") return { status: "loading" }
+    if (mentionCandidates.loading || searchStatus === "loading" || searchStatus === "idle") {
+      return { status: mentionPopup.items.length > 0 && searchStatus === "loading" ? "loading-more" : "loading" }
+    }
     if (mentionCandidates.loadingMore || searchStatus === "loading-more") {
       return { status: "loading-more" }
     }

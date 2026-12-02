@@ -13,6 +13,9 @@ function event(overrides: Partial<KeyboardEvent> = {}): KeyboardEvent {
   return {
     key: "Enter",
     shiftKey: false,
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
     isComposing: false,
     preventDefault: vi.fn(),
     ...overrides,
@@ -26,12 +29,11 @@ function options(overrides: Record<string, unknown> = {}) {
     isForumThreadBody: false,
     mentionOpen: false,
     send: vi.fn(),
-    liftEmptyBlock: vi.fn(() => false),
-    splitListItem: vi.fn(() => false),
-    undoInputRule: vi.fn(() => false),
     ...overrides,
   }
 }
+
+const idleView = { composing: false } as never
 
 describe("handleComposerEditorKeyDown", () => {
   beforeEach(() => {
@@ -39,124 +41,98 @@ describe("handleComposerEditorKeyDown", () => {
     mocks.normalize.mockReturnValue(false)
   })
 
-  it("keeps hover Enter as send before list keymaps", () => {
+  it("sends on unmodified Enter when hover-capable", () => {
     const key = event()
     const opts = options()
-    expect(handleComposerEditorKeyDown({} as never, key, opts)).toBe(true)
+    expect(handleComposerEditorKeyDown(idleView, key, opts)).toBe(true)
     expect(key.preventDefault).toHaveBeenCalledOnce()
     expect(opts.send).toHaveBeenCalledOnce()
-    expect(opts.splitListItem).not.toHaveBeenCalled()
   })
 
-  it("routes unshifted Mod-z through official input-rule undo before history", () => {
-    const key = event({ key: "z", metaKey: true })
-    const opts = options({ undoInputRule: vi.fn(() => true) })
-    expect(handleComposerEditorKeyDown({} as never, key, opts)).toBe(true)
-    expect(opts.undoInputRule).toHaveBeenCalledOnce()
-    expect(key.preventDefault).toHaveBeenCalledOnce()
-    expect(mocks.normalize).not.toHaveBeenCalled()
-  })
+  it.each(["metaKey", "ctrlKey", "altKey"] as const)(
+    "never submits on %s+Enter in chat or forum mode",
+    (modifier) => {
+      const chatKey = event({ [modifier]: true })
+      const chatOpts = options()
+      expect(handleComposerEditorKeyDown(idleView, chatKey, chatOpts)).toBe(false)
+      expect(chatKey.preventDefault).not.toHaveBeenCalled()
+      expect(chatOpts.send).not.toHaveBeenCalled()
 
-  it("leaves Mod-z to normal editor history when no input rule can be undone", () => {
-    const key = event({ key: "z", ctrlKey: true })
-    const opts = options()
-    expect(handleComposerEditorKeyDown({} as never, key, opts)).toBe(false)
-    expect(opts.undoInputRule).toHaveBeenCalledOnce()
-    expect(key.preventDefault).not.toHaveBeenCalled()
-  })
+      const forumKey = event({ shiftKey: true, [modifier]: true })
+      const forumOpts = options({ isForumThreadBody: true })
+      expect(handleComposerEditorKeyDown(idleView, forumKey, forumOpts)).toBe(false)
+      expect(forumKey.preventDefault).not.toHaveBeenCalled()
+      expect(forumOpts.send).not.toHaveBeenCalled()
+    },
+  )
 
-  it("delegates hover Shift+Enter to official splitListItem", () => {
+  it("delegates Shift+Enter directly to consecutive hard-break normalization", () => {
     const key = event({ shiftKey: true })
-    const opts = options({ splitListItem: vi.fn(() => true) })
-    expect(handleComposerEditorKeyDown({} as never, key, opts)).toBe(true)
-    expect(opts.splitListItem).toHaveBeenCalledOnce()
-    expect(opts.liftEmptyBlock).not.toHaveBeenCalled()
-    expect(key.preventDefault).toHaveBeenCalledOnce()
-    expect(mocks.normalize).not.toHaveBeenCalled()
-  })
-
-  it("uses official liftEmptyBlock after splitListItem declines an empty top-level item", () => {
-    const key = event({ shiftKey: true })
-    const opts = options({ liftEmptyBlock: vi.fn(() => true) })
-    expect(handleComposerEditorKeyDown({} as never, key, opts)).toBe(true)
-    expect(opts.splitListItem).toHaveBeenCalledOnce()
-    expect(opts.liftEmptyBlock).toHaveBeenCalledOnce()
-    expect(opts.splitListItem.mock.invocationCallOrder[0]).toBeLessThan(
-      opts.liftEmptyBlock.mock.invocationCallOrder[0],
-    )
-    expect(key.preventDefault).toHaveBeenCalledOnce()
-    expect(mocks.normalize).not.toHaveBeenCalled()
-  })
-
-  it("falls through to the existing hard-break path when both official commands decline", () => {
-    const key = event({ shiftKey: true })
-    const view = { identity: "view" }
+    const view = { composing: false, identity: "view" }
     const opts = options()
     mocks.normalize.mockReturnValue(true)
     expect(handleComposerEditorKeyDown(view as never, key, opts)).toBe(true)
-    expect(opts.splitListItem).toHaveBeenCalledOnce()
-    expect(opts.liftEmptyBlock).toHaveBeenCalledOnce()
     expect(mocks.normalize).toHaveBeenCalledWith(view, key)
+    expect(opts.send).not.toHaveBeenCalled()
   })
 
-  it("leaves coarse Enter for Tiptap ListItem and never calls the desktop adapter", () => {
+  it("leaves coarse Enter as a newline without sending", () => {
     const key = event()
     const opts = options({ hoverCapable: false })
-    expect(handleComposerEditorKeyDown({} as never, key, opts)).toBe(false)
+    expect(handleComposerEditorKeyDown(idleView, key, opts)).toBe(false)
     expect(opts.send).not.toHaveBeenCalled()
-    expect(opts.splitListItem).not.toHaveBeenCalled()
-    expect(opts.liftEmptyBlock).not.toHaveBeenCalled()
   })
 
   it.each([
     { mentionOpen: true },
     { channelRefOpen: true },
   ])("keeps suggestion ownership for %o", (override) => {
-    const key = event({ shiftKey: true })
+    const enterKey = event()
+    const shiftEnterKey = event({ shiftKey: true })
     const opts = options(override)
-    expect(handleComposerEditorKeyDown({} as never, key, opts)).toBe(false)
-    expect(opts.splitListItem).not.toHaveBeenCalled()
-    expect(opts.liftEmptyBlock).not.toHaveBeenCalled()
+    expect(handleComposerEditorKeyDown(idleView, enterKey, opts)).toBe(false)
+    expect(handleComposerEditorKeyDown(idleView, shiftEnterKey, opts)).toBe(false)
+    expect(opts.send).not.toHaveBeenCalled()
     expect(mocks.normalize).not.toHaveBeenCalled()
   })
 
-  it("does not send or split during IME composition", () => {
-    const key = event({ shiftKey: true, isComposing: true })
+  it("blocks send and hard-break normalization during IME composition via event.isComposing or view.composing", () => {
     const opts = options()
-    expect(handleComposerEditorKeyDown({} as never, key, opts)).toBe(false)
+    expect(handleComposerEditorKeyDown(idleView, event({ isComposing: true }), opts)).toBe(false)
+    expect(handleComposerEditorKeyDown({ composing: true } as never, event(), opts)).toBe(false)
+    expect(handleComposerEditorKeyDown({ composing: true } as never, event({ shiftKey: true }), opts)).toBe(false)
     expect(opts.send).not.toHaveBeenCalled()
-    expect(opts.splitListItem).not.toHaveBeenCalled()
-    expect(opts.liftEmptyBlock).not.toHaveBeenCalled()
     expect(mocks.normalize).not.toHaveBeenCalled()
   })
 
   it("keeps forum Shift+Enter submit and forum Enter newline unchanged", () => {
     const opts = options({ isForumThreadBody: true })
     const submit = event({ shiftKey: true })
-    expect(handleComposerEditorKeyDown({} as never, submit, opts)).toBe(true)
+    expect(handleComposerEditorKeyDown(idleView, submit, opts)).toBe(true)
     expect(opts.send).toHaveBeenCalledOnce()
-    expect(opts.splitListItem).not.toHaveBeenCalled()
 
     const newline = event()
-    expect(handleComposerEditorKeyDown({} as never, newline, opts)).toBe(false)
+    expect(handleComposerEditorKeyDown(idleView, newline, opts)).toBe(false)
   })
 })
 
 describe("createComposerDomKeyDownGuard", () => {
-  const idleView = { composing: false } as never
-
-  it.each(["Enter", "Tab"])("suppresses one immediate post-compositionend %s on Safari then allows the next", (key) => {
+  it.each(["Enter", "Tab"])("suppresses one immediate post-compositionend %s on Safari with preventDefault then allows the next", (key) => {
     let clock = 1_000
     const guard = createComposerDomKeyDownGuard({ now: () => clock, isSafari: () => true })
     guard.onCompositionStart()
     expect(guard.onKeyDown(idleView, event({ key, isComposing: true }))).toBe(false)
     guard.onCompositionEnd()
     clock += 40
-    expect(guard.onKeyDown(idleView, event({ key }))).toBe(true)
-    expect(guard.onKeyDown(idleView, event({ key }))).toBe(false)
+    const suppressed = event({ key })
+    expect(guard.onKeyDown(idleView, suppressed)).toBe(true)
+    expect(suppressed.preventDefault).toHaveBeenCalledOnce()
+    const next = event({ key })
+    expect(guard.onKeyDown(idleView, next)).toBe(false)
+    expect(next.preventDefault).not.toHaveBeenCalled()
   })
 
-  it.each(["Enter", "Tab"])("does not swallow post-compositionend %s within 500ms on non-Safari browsers", (key) => {
+  it.each(["Enter", "Tab"])("does not swallow post-compositionend %s within 100ms on non-Safari browsers", (key) => {
     let clock = 1_000
     const guard = createComposerDomKeyDownGuard({ now: () => clock, isSafari: () => false })
     guard.onCompositionStart()
@@ -165,12 +141,14 @@ describe("createComposerDomKeyDownGuard", () => {
     expect(guard.onKeyDown(idleView, event({ key }))).toBe(false)
   })
 
-  it("allows Enter once the 500ms post-compositionend window expires on Safari", () => {
+  it("allows Enter once the 100ms post-compositionend window expires on Safari", () => {
     let clock = 1_000
     const guard = createComposerDomKeyDownGuard({ now: () => clock, isSafari: () => true })
     guard.onCompositionEnd()
-    clock += 501
-    expect(guard.onKeyDown(idleView, event({ key: "Enter" }))).toBe(false)
+    clock += 101
+    const allowed = event({ key: "Enter" })
+    expect(guard.onKeyDown(idleView, allowed)).toBe(false)
+    expect(allowed.preventDefault).not.toHaveBeenCalled()
   })
 
   it("consumes the post-compositionend window on any non-confirm key without suppressing it", () => {

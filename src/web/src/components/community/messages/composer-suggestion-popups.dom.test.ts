@@ -260,7 +260,11 @@ describe("Composer suggestion popups", () => {
     const virtual = renderer.container.querySelectorAll("button")[0]!
     expect(virtual.title).toBe("@everyone")
     expect(virtual.textContent).toContain("Notify everyone")
-    fireEvent.mouseDown(selected)
+    const mouseDownEvent = new MouseEvent("mousedown", { bubbles: true, cancelable: true })
+    selected.dispatchEvent(mouseDownEvent)
+    expect(mouseDownEvent.defaultPrevented).toBe(true)
+    expect(command).not.toHaveBeenCalled()
+    fireEvent.click(selected)
     expect(command).toHaveBeenCalledWith({ id: "member-1", label: "Ada#0001" })
   })
 
@@ -364,7 +368,11 @@ describe("Composer suggestion popups", () => {
     expect(first.title).toBe("One / general")
     expect(first.querySelector("[data-suggestion-icon]")).not.toBeNull()
     expect(first.querySelector("[data-suggestion-label]")?.textContent).toContain("general")
-    fireEvent.mouseDown(first)
+    const mouseDownEvent = new MouseEvent("mousedown", { bubbles: true, cancelable: true })
+    first.dispatchEvent(mouseDownEvent)
+    expect(mouseDownEvent.defaultPrevented).toBe(true)
+    expect(command).not.toHaveBeenCalled()
+    fireEvent.click(first)
     expect(command).toHaveBeenCalledWith({
       id: "channel-1",
       label: "general",

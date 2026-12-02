@@ -1,25 +1,40 @@
 const IDENTIFIER_CHAR = /[\p{L}\p{N}_-]/u
 
+type CaretBoundaryNode = {
+  isAtom?: boolean
+  isText?: boolean
+  type?: { name?: string }
+}
+
 type CaretInsertionState = {
-  selection: { from: number; to: number }
+  selection: {
+    from: number
+    to: number
+    $from?: { nodeBefore?: CaretBoundaryNode | null }
+    $to?: { nodeAfter?: CaretBoundaryNode | null }
+  }
   doc: {
     content: { size: number }
     textBetween: (from: number, to: number, blockSeparator?: string, leafText?: string) => string
   }
 }
 
+function isInlineAtomChip(node: CaretBoundaryNode | null | undefined): boolean {
+  return Boolean(node?.isAtom && !node.isText && node.type?.name !== "hardBreak")
+}
+
 function caretBoundarySpacing(state: CaretInsertionState): {
   leading: boolean
   trailing: boolean
 } {
-  const { from, to } = state.selection
+  const { from, to, $from, $to } = state.selection
   const beforeText = state.doc.textBetween(Math.max(0, from - 2), from, "\n", "\n")
   const afterText = state.doc.textBetween(to, Math.min(state.doc.content.size, to + 2), "\n", "\n")
   const before = Array.from(beforeText).at(-1)
   const after = Array.from(afterText)[0]
   return {
-    leading: !!before && IDENTIFIER_CHAR.test(before),
-    trailing: after === undefined || IDENTIFIER_CHAR.test(after),
+    leading: isInlineAtomChip($from?.nodeBefore) || (!!before && IDENTIFIER_CHAR.test(before)),
+    trailing: after === undefined || isInlineAtomChip($to?.nodeAfter) || IDENTIFIER_CHAR.test(after),
   }
 }
 

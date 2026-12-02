@@ -22,17 +22,30 @@ export function useComposerReplyMention({
   const authorProfile = useCanonicalCommunityIdentity(needsReplyLookup ? replyingTo?.authorId : null)
   const hasCanonicalProfile = useCanonicalProfileLookup()
   const previousReplyingToRef = useRef<ComposerReplyTarget | undefined>(undefined)
+  const focusedReplyingToRef = useRef<ComposerReplyTarget | undefined>(undefined)
+  const pendingDocRef = useRef<unknown>(undefined)
   useEffect(() => {
     if (!replyingTo) {
       previousReplyingToRef.current = undefined
+      focusedReplyingToRef.current = undefined
+      pendingDocRef.current = undefined
       return
     }
     if (!active) return
     if (previousReplyingToRef.current === replyingTo || !editor || isForumThreadBody) return
+    const alreadyFocusedForReply = focusedReplyingToRef.current === replyingTo
+    const userStartedTyping =
+      alreadyFocusedForReply &&
+      pendingDocRef.current !== undefined &&
+      editor.state.doc !== pendingDocRef.current
     if (channelType !== "dm") {
       const authorId = replyingTo.authorId
       if (authorId && (!authorProfile?.name || !authorProfile.discriminator)) {
-        suppressSuggestions(() => editor.commands.focus("end"))
+        if (!alreadyFocusedForReply) {
+          focusedReplyingToRef.current = replyingTo
+          pendingDocRef.current = editor.state.doc
+          suppressSuggestions(() => editor.commands.focus("end"))
+        }
         return
       }
       if (authorId && authorProfile?.name && authorProfile.discriminator) {
@@ -44,6 +57,10 @@ export function useComposerReplyMention({
       }
     }
     previousReplyingToRef.current = replyingTo
-    suppressSuggestions(() => editor.commands.focus("end"))
+    focusedReplyingToRef.current = replyingTo
+    pendingDocRef.current = undefined
+    if (!userStartedTyping || !editor.isFocused) {
+      suppressSuggestions(() => editor.commands.focus("end"))
+    }
   }, [active, replyingTo, authorProfile, hasCanonicalProfile, members, editor, channelType, isForumThreadBody, suppressSuggestions])
 }

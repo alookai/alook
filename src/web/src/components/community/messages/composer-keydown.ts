@@ -8,45 +8,32 @@ type ComposerKeyDownOptions = {
   isForumThreadBody: boolean
   mentionOpen: boolean
   send: () => void
-  liftEmptyBlock: () => boolean
-  splitListItem: () => boolean
-  undoInputRule: () => boolean
 }
 
-function undoComposerInputRuleForKeyDown(
+function submitComposerForKeyDown(
+  view: EditorView,
   event: KeyboardEvent,
   options: ComposerKeyDownOptions,
 ): boolean {
   if (
-    options.isForumThreadBody
+    options.mentionOpen
+    || options.channelRefOpen
     || event.isComposing
+    || view.composing
+    || event.metaKey
+    || event.ctrlKey
     || event.altKey
-    || event.shiftKey
-    || (!event.ctrlKey && !event.metaKey)
-    || event.key.toLowerCase() !== "z"
-    || !options.undoInputRule()
   ) {
     return false
   }
-
-  event.preventDefault()
-  return true
-}
-
-function submitComposerForKeyDown(
-  event: KeyboardEvent,
-  options: ComposerKeyDownOptions,
-): boolean {
-  if (options.mentionOpen || options.channelRefOpen) return false
   if (options.isForumThreadBody) {
-    if (event.key !== "Enter" || !event.shiftKey || event.isComposing) {
+    if (event.key !== "Enter" || !event.shiftKey) {
       return false
     }
   } else if (
-    event.key !== "Enter" ||
-    event.shiftKey ||
-    event.isComposing ||
-    !options.hoverCapable
+    event.key !== "Enter"
+    || event.shiftKey
+    || !options.hoverCapable
   ) {
     return false
   }
@@ -56,7 +43,7 @@ function submitComposerForKeyDown(
   return true
 }
 
-const IME_POST_COMPOSITION_GUARD_MS = 500
+const IME_POST_COMPOSITION_GUARD_MS = 100
 
 function isAppleWebKitVendor(): boolean {
   return typeof navigator !== "undefined" && /Apple Computer/.test(navigator.vendor)
@@ -162,6 +149,7 @@ export function createComposerDomKeyDownGuard({
         const withinWindow = now() <= pendingConfirmUntil
         pendingConfirmUntil = 0
         if (withinWindow && (event.key === "Enter" || event.key === "Tab")) {
+          event.preventDefault()
           return true
         }
       }
@@ -183,28 +171,15 @@ export function handleComposerEditorKeyDown(
   event: KeyboardEvent,
   options: ComposerKeyDownOptions,
 ): boolean {
-  syncNativeDeletionSelection(view, event)
-  if (undoComposerInputRuleForKeyDown(event, options)) return true
-  const submitted = submitComposerForKeyDown(event, options)
+  const submitted = submitComposerForKeyDown(view, event, options)
   if (
     submitted
     || options.mentionOpen
     || options.channelRefOpen
     || event.isComposing
+    || view.composing
   ) {
     return submitted
-  }
-  if (
-    !options.isForumThreadBody
-    && options.hoverCapable
-    && event.key === "Enter"
-    && event.shiftKey
-  ) {
-    const handled = options.splitListItem() || options.liftEmptyBlock()
-    if (handled) {
-      event.preventDefault()
-      return true
-    }
   }
   return normalizeConsecutiveTerminalHardBreak(view, event)
 }

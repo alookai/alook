@@ -2315,8 +2315,7 @@
   outline: none;
 }
 
-.chat-composer .tiptap p,
-.chat-composer .tiptap li {
+.chat-composer .tiptap p {
   font-size: 1rem;
   font-weight: 400;
   margin: 0;
@@ -2340,6 +2339,7 @@
   top: 0;
   left: 0;
   right: 0;
+  font-size: 1rem;
   line-height: 24px;
   /* matches .chat-input-line-height / .tiptap */
   color: var(--muted-foreground);
@@ -2359,36 +2359,6 @@
 .chat-placeholder-overlay[data-visible="false"] {
   opacity: 0;
   visibility: hidden;
-}
-
-.chat-placeholder-overlay>span {
-  display: inline-block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.chat-placeholder-fade {
-  transition: opacity 200ms ease;
-}
-
-@media (prefers-reduced-motion: reduce) {
-
-  /* Belt-and-braces: even if JS leaves the fade class on, kill the animation. */
-  .chat-placeholder-fade {
-    transition: none;
-  }
-}
-
-.chat-composer .tiptap ul,
-.chat-composer .tiptap ol {
-  margin: 0;
-  padding-left: 1.5em;
-}
-
-.chat-composer .tiptap li {
-  margin: 0;
 }
 
 /* ── Blog: Editorial body text ── */

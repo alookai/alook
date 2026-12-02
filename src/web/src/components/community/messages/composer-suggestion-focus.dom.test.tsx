@@ -150,7 +150,7 @@ describe("composer suggestion focus with installed TipTap", () => {
       if (takeover === "imperative original path") {
         await act(async () => { handle.current!.openFilePicker(); input.dispatchEvent(new Event("cancel")) })
         expect(click).toHaveBeenCalledOnce()
-        expect(post.mock.calls.filter(([command]) => typeof command !== "string" && command.command === "capturePicker")).toHaveLength(0)
+        expect(post.mock.calls.filter(([command]) => typeof command !== "string" && command.command === "capturePicker")).toHaveLength(1)
         view.rerender(node(false))
         await act(async () => { handle.current!.openFilePicker(); probeRef.current!.onUploadFile() })
         expect(click).toHaveBeenCalledOnce()
@@ -518,7 +518,11 @@ describe("composer suggestion focus with installed TipTap", () => {
       expect(screen.getByTestId(rowId)).toBeVisible()
     }
 
-    await act(async () => { fireEvent.mouseDown(screen.getByTestId(rowId)) })
+    await act(async () => {
+      const option = screen.getByTestId(rowId)
+      fireEvent.mouseDown(option)
+      fireEvent.click(option)
+    })
     const nodeType = trigger === "@" ? "mention" : "channelRef"
     expect(editor.getJSON().content?.[0].content?.filter((node) => node.type === nodeType)).toEqual([
       expect.objectContaining({ attrs: expect.objectContaining({ id: trigger === "@" ? ada.userId : general.id }) }),
@@ -551,7 +555,13 @@ describe("composer suggestion focus with installed TipTap", () => {
     const editor = await editorOf(probeRef)
     await type(editor, "@a")
     const row = await screen.findByTestId("community-mention-option-member-ada")
-    await act(async () => { fireEvent.mouseDown(row) })
+    await act(async () => {
+      const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true })
+      row.dispatchEvent(down)
+      expect(down.defaultPrevented).toBe(true)
+      expect(probeRef.current!.mentionPopup.command).toBeTypeOf("function")
+      fireEvent.click(row)
+    })
     expect(editor.isFocused).toBe(true)
     expect(editor.getJSON().content?.[0].content?.filter((node) => node.type === "mention")).toEqual([
       expect.objectContaining({ attrs: expect.objectContaining({ id: ada.userId, label: "Ada#0001" }) }),
@@ -972,5 +982,127 @@ describe("composer suggestion focus with installed TipTap", () => {
     expect(probeRef.current!.mentionPopup.command).toBeNull()
     expect(probeRef.current!.channelRefPopup.command).toBeNull()
     renderer.unmount()
+  })
+
+  it.each(["@", "/"])("keeps the exact same mounted %s popup DOM node across keystrokes without unmount/remount", async (trigger) => {
+    const probeRef: Probe = { current: null }
+    const view = render(<Harness {...props} probeRef={probeRef} />)
+    const editor = await editorOf(probeRef)
+    const popupTestId = trigger === "@" ? "community-mention-popup" : "community-channel-ref-popup"
+    await type(editor, trigger === "@" ? "@a" : "/g")
+    const firstPopupNode = await screen.findByTestId(popupTestId)
+    const firstGetRect = trigger === "@"
+      ? probeRef.current!.mentionPopup.getRect
+      : probeRef.current!.channelRefPopup.getRect
+    expect(firstGetRect).toBeTypeOf("function")
+
+    for (const ch of trigger === "@" ? ["d", "a"] : ["e", "n"]) {
+      await type(editor, ch)
+      expect(screen.getByTestId(popupTestId)).toBe(firstPopupNode)
+      const currentGetRect = trigger === "@"
+        ? probeRef.current!.mentionPopup.getRect
+        : probeRef.current!.channelRefPopup.getRect
+      expect(currentGetRect).toBe(firstGetRect)
+    }
+    view.unmount()
+  })
+
+  it("blocks Enter send while mention/channel suggestion popup is loading or empty and prevents Escape from bubbling to modals", async () => {
+    const probeRef: Probe = { current: null }
+    const accept = vi.fn(() => true)
+    const search = vi.fn()
+    const view = render(
+      <Harness
+        {...props}
+        probeRef={probeRef}
+        members={[]}
+        channelRefCandidates={[]}
+        mentionCandidates={{ loading: true, failed: false, search, searchQuery: "", searchStatus: "loading" }}
+        channelRefCandidateSource={{ loading: false, failed: false }}
+        onAcceptSend={accept}
+      />,
+    )
+    const editor = await editorOf(probeRef)
+    await type(editor, "@al")
+    await waitFor(() => expect(probeRef.current!.mentionPopup.command).toBeTypeOf("function"))
+
+    const enterEvent = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+    await act(async () => { editor.view.dom.dispatchEvent(enterEvent) })
+    expect(enterEvent.defaultPrevented).toBe(true)
+    expect(accept).not.toHaveBeenCalled()
+
+    const escEvent = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
+    await act(async () => { editor.view.dom.dispatchEvent(escEvent) })
+    expect(escEvent.defaultPrevented).toBe(true)
+    expect(probeRef.current!.mentionPopup.command).toBeNull()
+    view.unmount()
+  })
+
+  it("clears stale editor content when draftKey switches to an empty scope and suppresses typing on resetAfterSubmit", async () => {
+    const probeRef: Probe = { current: null }
+    const handle = createRef<ComposerHandle>()
+    const onTyping = vi.fn()
+    const view = render(<Harness {...props} probeRef={probeRef} handle={handle} draftKey="scope-a" onTyping={onTyping} />)
+    const editor = await editorOf(probeRef)
+    await type(editor, "draft in A")
+    expect(editor.getText()).toBe("draft in A")
+    expect(onTyping).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      view.rerender(<Harness {...props} probeRef={probeRef} handle={handle} channel="other" draftKey="scope-b-empty" onTyping={onTyping} />)
+    })
+    expect(editor.getText()).toBe("")
+    expect(probeRef.current!.showPlaceholder).toBe(true)
+    expect(probeRef.current!.sendDisabled).toBe(true)
+
+    await type(editor, "draft in B")
+    onTyping.mockClear()
+    await act(async () => { handle.current!.resetAfterSubmit() })
+    expect(editor.getText()).toBe("")
+    expect(onTyping).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it("keeps placeholder hidden on 1., blank lines, and whitespace while keeping sendDisabled true on non-sendable docs", async () => {
+    const probeRef: Probe = { current: null }
+    const accept = vi.fn(() => true)
+    const view = render(<Harness {...props} probeRef={probeRef} onAcceptSend={accept} />)
+    const editor = await editorOf(probeRef)
+    expect(probeRef.current!.showPlaceholder).toBe(true)
+    expect(probeRef.current!.sendDisabled).toBe(true)
+
+    // Literal "1. " stays plain text, hides placeholder, enables send.
+    await type(editor, "1. ")
+    expect(editor.getText()).toBe("1. ")
+    expect(probeRef.current!.showPlaceholder).toBe(false)
+    expect(probeRef.current!.sendDisabled).toBe(false)
+
+    // Whitespace-only hides placeholder, disables send, never calls onAcceptSend("").
+    await act(async () => {
+      editor.commands.setContent({
+        type: "doc",
+        content: [{ type: "paragraph", content: [{ type: "text", text: "   " }] }],
+      })
+    })
+    expect(probeRef.current!.showPlaceholder).toBe(false)
+    expect(probeRef.current!.sendDisabled).toBe(true)
+    await act(async () => { probeRef.current!.onSend(); await Promise.resolve() })
+    expect(accept).not.toHaveBeenCalled()
+
+    // Single Shift+Enter (<p><br></p>) hides placeholder, disables send, never calls onAcceptSend("").
+    await act(async () => { editor.commands.setContent({ type: "doc", content: [{ type: "paragraph", content: [{ type: "hardBreak" }] }] }) })
+    expect(probeRef.current!.showPlaceholder).toBe(false)
+    expect(probeRef.current!.sendDisabled).toBe(true)
+    await act(async () => { probeRef.current!.onSend(); await Promise.resolve() })
+    expect(accept).not.toHaveBeenCalled()
+
+    // Double Shift+Enter / blank paragraphs (<p></p><p></p>) hides placeholder, disables send.
+    await act(async () => { editor.commands.setContent({ type: "doc", content: [{ type: "paragraph" }, { type: "paragraph" }] }) })
+    expect(probeRef.current!.showPlaceholder).toBe(false)
+    expect(probeRef.current!.sendDisabled).toBe(true)
+    await act(async () => { probeRef.current!.onSend(); await Promise.resolve() })
+    expect(accept).not.toHaveBeenCalled()
+
+    view.unmount()
   })
 })

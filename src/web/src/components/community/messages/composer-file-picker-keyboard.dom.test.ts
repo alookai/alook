@@ -2,7 +2,7 @@ import { Editor } from "@tiptap/react"
 import { Component, createElement, createRef } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, render } from "@/test/react-dom-harness"
-import { composerDocumentExtensions } from "./composer-ordered-list"
+import { composerDocumentExtensions } from "./composer-schema"
 import { createComposerFilePickerKeyboard, COMPOSER_PICKER_RETURN_EVENT } from "./composer-file-picker-keyboard"
 import { createComposerAttachmentInputHandlers } from "./composer-file-utils"
 
@@ -48,7 +48,7 @@ class EditorFixture extends Component<{
   componentDidMount() {
     const element = this.host.current, input = this.fileInput.current, outside = this.outsideButton.current
     if (!element || !input || !outside) throw new Error("Picker fixture must be mounted")
-    const editor = new Editor({ element, extensions: composerDocumentExtensions(false), content: "<p>alpha beta gamma</p>",
+    const editor = new Editor({ element, extensions: composerDocumentExtensions(), content: "<p>alpha beta gamma</p>",
       editorProps: { handleScrollToSelection: () => true } })
     this.editor = editor
     editor.commands.setTextSelection({ from: 6, to: 10 })
