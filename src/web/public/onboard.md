@@ -1,6 +1,6 @@
 # Set up my Alook assistant
 
-Read [agent.md](./agent.md) for CLI commands and authorization. The user's prompt provides `Agent:` (the AI agent `backend` they chose), `Connector:` (the pairing command using the `daemon` CLI) or `Machine:` (an already connected machine ID), and `Access code (1h):`. Keep all credentials private and use the access code only for Automation calls to this site's origin. If you are onboarding against a non-default or local origin, set `ALOOK_SERVER_URL='<origin>'` or pass `--server-url '<origin>'` right after `use` (for example: `npx --yes @alook/daemon@latest use --server-url '<origin>' machine --list`).
+Read [agent.md](https://alook.ai/agent.md) for CLI commands and authorization. The user's prompt provides `Agent:` (the AI agent `backend` they chose), `Connector:` (the pairing command using the `daemon` CLI) or `Machine:` (an already connected machine ID), and `Access code (1h):`. Keep all credentials private and use the access code only for Automation calls to this site's origin. If you are onboarding against a non-default or local origin, set `ALOOK_SERVER_URL='<origin>'` or pass `--server-url '<origin>'` right after `use` (for example: `npx --yes @alook/daemon@latest use --server-url '<origin>' machine --list`).
 
 Your job is fast, minimal setup: connect the computer, create **one** first butler bot, and hand off recent local context to that bot in DM. Do **not** create servers or extra specialist bots here — the butler bot will guide the user inside Alook and ask for approval there.
 
