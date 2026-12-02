@@ -3577,17 +3577,19 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
 @keyframes alook-suggestion-unfold {
   from {
     opacity: 0;
-    transform: translate3d(0, 6px, 0) scale(0.97);
+    translate: 0 6px;
+    scale: 0.97;
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    translate: 0 0;
+    scale: 1;
   }
 }
 
 .alook-suggestion-popup {
   transform-origin: bottom left;
-  animation: alook-suggestion-unfold 160ms var(--motion-ease-continuity) both;
+  animation: alook-suggestion-unfold 160ms var(--motion-ease-continuity) backwards;
 }
 
 .alook-companion-dock {
@@ -3657,15 +3659,15 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
 
 /* Mobile mini-bar expansion depth coupling & list-to-detail sidebar parallax */
 @media (max-width: 639px) {
-  [data-slot="community-shell-body"] {
+  [data-slot="community-shell-body"] > [data-slot="community-app-surface"] {
     transition:
       transform var(--motion-duration-panel) var(--motion-ease-continuity),
       filter var(--motion-duration-panel) var(--motion-ease-continuity);
   }
 
-  [data-slot="community-shell-root"]:has([data-slot="user-bar-swipe"][data-open]) > [data-slot="community-shell-body"] {
-    transform: scale(0.96);
-    filter: brightness(0.76);
+  [data-slot="community-shell-root"]:has([data-slot="user-bar-swipe"][data-open]) > [data-slot="community-shell-body"] > [data-slot="community-app-surface"] {
+    transform: scale(0.97);
+    filter: brightness(0.82);
   }
 
   [data-slot="community-sidebar-panel-content"] {
@@ -3714,7 +3716,7 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
     transition: opacity var(--motion-duration-reduced) ease-out;
   }
 
-  [data-slot="community-shell-root"]:has([data-slot="user-bar-swipe"][data-open]) > [data-slot="community-shell-body"] {
+  [data-slot="community-shell-root"]:has([data-slot="user-bar-swipe"][data-open]) > [data-slot="community-shell-body"] > [data-slot="community-app-surface"] {
     transform: none;
     transition: filter var(--motion-duration-reduced) ease-out;
   }

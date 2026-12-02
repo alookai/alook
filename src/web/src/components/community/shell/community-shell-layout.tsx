@@ -27,7 +27,7 @@ import {
 } from "@/components/ui/resizable"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import type { CommunitySurface } from "@/lib/community/community-route"
-import { CONTINUITY_EASE, REDUCED_FADE_MS } from "@/lib/motion/continuity"
+import { CONTINUITY_EASE } from "@/lib/motion/continuity"
 import { cn } from "@/lib/utils"
 import {
   COMMUNITY_RAIL_WIDTH,
@@ -149,7 +149,7 @@ export function CommunityShellLayout({
       const transform = getComputedStyle(element).transform
       animationRef.current?.cancel()
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      const duration = reduced ? REDUCED_FADE_MS : 300
+      const duration = reduced ? 100 : 240
       const animation = element.animate(reduced
         ? [{ opacity: 1 }, { opacity: 0 }]
         : [{ transform }, { transform: "translate3d(100vw, 0, 0)" }], {
@@ -188,7 +188,7 @@ export function CommunityShellLayout({
     const element = mainContentRef.current
     if (!element?.animate) return
     const preference = window.matchMedia("(prefers-reduced-motion: reduce)")
-    const duration = preference.matches ? REDUCED_FADE_MS : 360
+    const duration = preference.matches ? 100 : 280
     const animation = element.animate(preference.matches
       ? [{ opacity: 0 }, { opacity: 1 }]
       : [{ transform: "translate3d(100vw, 0, 0)" }, { transform: "translate3d(0, 0, 0)" }], {
