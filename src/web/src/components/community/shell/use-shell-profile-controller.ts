@@ -9,7 +9,8 @@ import { useCommunityRuntime } from "@/stores/community/runtime"
 import { useCallback, useLayoutEffect, useMemo, useRef, type ComponentProps } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { findCachedActiveDmId } from "@/lib/community/dm-cache"
-import { useCanonicalCommunityProfile } from "@/lib/community-db/projections"
+import { resolveCommunityModulePlan } from "@/lib/community/community-route"
+import { useCanonicalCommunityProfile, useChannelRosterRows } from "@/lib/community-db/projections"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { usePathname, useSearchParams } from "next/navigation"
 import { readBillingReturn } from "@/hooks/community/use-billing"
@@ -141,6 +142,14 @@ export function useShellProfileController({
     retry: false,
     queryFn: ({ signal, client }) => searchCommunityUsers(lookupHandle, client, { signal }),
   })
+  const routePlan = resolveCommunityModulePlan(pathname)
+  const activeDmId = view === "dm" && routePlan.main.kind === "dm" ? routePlan.main.dmId : ""
+  const activeDmAccess = useChannelRosterRows(activeDmId, "access")
+  const activeDmPeerUserId = useMemo(() => {
+    if (!activeDmId) return null
+    const peers = [...new Set(activeDmAccess.filter((row) => row.userId !== currentUser.id).map((row) => row.userId))]
+    return peers.length === 1 ? peers[0] : null
+  }, [activeDmAccess, activeDmId, currentUser.id])
   const profileUserId = profileTarget?.data.userId ?? (lookupHandle ? lookup.data?.ids[0] : undefined)
   const isCurrentLookup = () => {
     if (!lookupHandle) return true
@@ -148,6 +157,7 @@ export function useShellProfileController({
     return state?.status === "success" && !state.isInvalidated && state.data === lookup.data && state.data?.observed === true
   }
   const canMessage = !!profileUserId && profileUserId !== currentUser.id
+    && activeDmPeerUserId !== profileUserId
     && isCurrentLookup()
     && friendsQuery.data !== undefined
     && !blocked.some((user) => user.userId === profileUserId)
