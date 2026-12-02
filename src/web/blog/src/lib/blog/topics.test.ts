@@ -46,14 +46,14 @@ describe("blogTopics", () => {
     expect(registrySlugs).toEqual(publishedSlugs);
   });
 
-  it("covers all 40 published slugs exactly once", () => {
+  it("covers all 41 published slugs exactly once", () => {
     const orderedSlugs = blogTopics.map((topic) =>
       topic.entries.map((entry) => entry.slug)
     );
     const slugs = orderedSlugs.flat();
 
-    expect(slugs).toHaveLength(40);
-    expect(new Set(slugs).size).toBe(40);
+    expect(slugs).toHaveLength(41);
+    expect(new Set(slugs).size).toBe(41);
     expect(orderedSlugs).toEqual([
       [
         "ai-agent-vs-chatbot",
@@ -71,6 +71,7 @@ describe("blogTopics", () => {
       [
         "claude-agent-teams",
         "vercel-board",
+        "multiplayer-ai",
         "claude-code-slack-integration",
         "vibe-coding-technical-debt",
         "cursor-agent-teams",
@@ -125,6 +126,7 @@ describe("blogTopics", () => {
     ).toEqual({
       "claude-agent-teams": "Find stalled Claude teammates and review a team’s work",
       "vercel-board": "Understand how teams use Vercel Board for agent tasks and conversations",
+      "multiplayer-ai": "Choose how coding teammates share AI work through projects, channels, or existing agents",
       "claude-code-slack-integration": "Connect Claude Code and Slack using Claude Tag or Slack MCP",
       "vibe-coding-technical-debt": "Cut vibe coding technical debt with stability-phase AGENTS.md rules and engineering guardrails",
       "cursor-agent-teams": "Choose Cursor subagents, independent agents, or Projects for a task",
