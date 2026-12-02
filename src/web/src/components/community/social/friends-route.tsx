@@ -1,8 +1,12 @@
 "use client"
 
+import { useContext, useRef } from "react"
+import { QueryClientContext } from "@tanstack/react-query"
 import { ConversationResolutionErrorFrame } from "@/components/community/channels/conversation-resolution-error-frame"
 import { FriendsPage } from "@/components/community/social/friends-page"
 import { useCommunityModuleLocation } from "@/contexts/community/module-route"
+import { CommunityRouteContext } from "@/contexts/community/route-frame"
+import { findCachedActiveDmId } from "@/lib/community/dm-cache"
 import { useFriends } from "@/hooks/community/use-friends"
 import { useUiHandlers } from "@/stores/community"
 import {
@@ -20,6 +24,9 @@ import { toastApiError } from "@/lib/api/client"
 
 export default function MeFriendsPage() {
   const { router, searchParams } = useCommunityModuleLocation()
+  const queryClient = useContext(QueryClientContext)
+  const navigation = useContext(CommunityRouteContext)?.navigation
+  const dmOpenSeqRef = useRef(0)
   const activeTab = searchParams.get("tab") === "new" ? "new" : "all"
   const { friends, pending, blocked, isDisplayReady, isInitialError, isFetching, refetch } = useFriends({ enabled: false })
   const uiHandlers = useUiHandlers()
@@ -115,11 +122,21 @@ export default function MeFriendsPage() {
         )
       }
       onDm={async (userId) => {
+        const requestId = ++dmOpenSeqRef.current
         uiHandlers.cancelPendingNavigation?.()
+        const intentCurrent = navigation?.captureIntent() ?? (() => true)
+        const isCurrent = () => dmOpenSeqRef.current === requestId && intentCurrent()
+        const cachedDmId = queryClient ? findCachedActiveDmId(queryClient, userId) : null
+        if (cachedDmId) {
+          uiHandlers.navigatePath?.(`/c/me/${cachedDmId}`)
+          return
+        }
         try {
           const data = await createOrGetDm.mutateAsync({ userId })
+          if (!isCurrent()) return
           if (data.conversation.id) uiHandlers.navigatePath?.(`/c/me/${data.conversation.id}`)
         } catch (e) {
+          if (!isCurrent()) return
           toastApiError(e, "Failed to open DM")
         }
       }}

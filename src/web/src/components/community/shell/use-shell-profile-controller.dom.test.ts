@@ -3,6 +3,10 @@ import { act, waitFor } from "@/test/react-dom-harness"
 import { render as rtlRender } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
+import { channelResourceFixture } from "@/test/community-resource-fixtures"
+import { canonicalChannelMembershipRow, canonicalChannelRow } from "@/lib/community-db/schema"
+import { writeCommunityCollectionRows } from "@/lib/community-db/write"
+import { communityKeys } from "@/lib/query-keys"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useShellProfileController } from "./use-shell-profile-controller"
 
@@ -557,6 +561,63 @@ describe("useShellProfileController", () => {
     mocks.acceptDm.mockReturnValue({ accepted: true, committed: never })
     await act(async () => hook.current.profileMessage("remote", "hello"))
     expect(hook.pushed).toEqual(["/c/me/dm1"])
+  })
+
+  it("opens and sends via cached active DM with zero POSTs, falls back on hidden DM, and ignores stale miss navigation", async () => {
+    const hook = await renderController()
+    await act(async () => {
+      await writeCommunityCollectionRows(
+        hook.registry,
+        "channels",
+        [
+          canonicalChannelRow(channelResourceFixture({ id: "dm-cached", type: "dm", serverId: null, name: null })),
+          canonicalChannelRow(channelResourceFixture({ id: "dm-hidden", type: "dm", serverId: null, name: null })),
+        ],
+        (row) => row.id,
+      )
+      await writeCommunityCollectionRows(
+        hook.registry,
+        "channelMemberships",
+        [
+          canonicalChannelMembershipRow("dm-cached", "self", "access", { source: "added" }),
+          canonicalChannelMembershipRow("dm-cached", "remote", "access", { source: "added" }),
+          canonicalChannelMembershipRow("dm-hidden", "self", "access", { source: "added" }),
+          canonicalChannelMembershipRow("dm-hidden", "hidden-peer", "access", { source: "added" }),
+        ],
+        (row) => row.id,
+      )
+      hook.queryClient.setQueryData(communityKeys.dms(), { ids: ["dm-cached"] })
+    })
+
+    // Cache hit without text -> instant push, 0 POST calls.
+    await act(async () => hook.current.profileMessage("remote", ""))
+    expect(mocks.createDm).not.toHaveBeenCalled()
+    expect(hook.pushed).toEqual(["/c/me/dm-cached"])
+
+    // Cache hit with text -> sends message and pushes with 0 POST /channels calls.
+    hook.pushed.length = 0
+    mocks.acceptDm.mockReturnValue({ accepted: true, committed: Promise.resolve() })
+    await act(async () => hook.current.profileMessage("remote", "hi cached"))
+    expect(mocks.createDm).not.toHaveBeenCalled()
+    expect(mocks.acceptDm).toHaveBeenCalledWith(expect.objectContaining({ dmId: "dm-cached", content: "hi cached" }))
+    expect(hook.pushed).toEqual(["/c/me/dm-cached"])
+
+    // Hidden DM misses cache -> falls back to POST; newer hit supersedes stale miss.
+    hook.pushed.length = 0
+    const pendingHidden = deferred<{ conversation: { id: string } }>()
+    mocks.createDm.mockReturnValueOnce(pendingHidden.promise)
+    let staleAttempt!: Promise<void>
+    act(() => { staleAttempt = hook.current.profileMessage("hidden-peer", "") })
+    expect(mocks.createDm).toHaveBeenCalledExactlyOnceWith({ userId: "hidden-peer", assertActive: expect.any(Function) })
+
+    await act(async () => hook.current.profileMessage("remote", ""))
+    expect(hook.pushed).toEqual(["/c/me/dm-cached"])
+
+    await act(async () => {
+      pendingHidden.resolve({ conversation: { id: "dm-hidden" } })
+      await staleAttempt
+    })
+    expect(hook.pushed).toEqual(["/c/me/dm-cached"])
   })
 
   it("seeds canonical mutation responses through the captured request snapshot", async () => {

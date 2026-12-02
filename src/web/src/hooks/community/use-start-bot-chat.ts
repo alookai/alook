@@ -1,6 +1,7 @@
 "use client"
 
 import { useContext, useRef } from "react"
+import { QueryClientContext } from "@tanstack/react-query"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
@@ -8,11 +9,13 @@ import { useCommunityRouter } from "@/contexts/community/module-route"
 import { useCreateOrGetDm } from "@/hooks/community/mutations"
 import { useDmMessageSender } from "@/hooks/community/use-dm-message-sender"
 import type { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
+import { findCachedActiveDmId } from "@/lib/community/dm-cache"
 import { useUiHandlers } from "@/stores/community"
 import { toastApiError } from "@/lib/api/client"
 
 export function useStartBotChat(source: ReturnType<typeof useCommunityViewSource>) {
   const currentUser = useCurrentUser()
+  const queryClient = useContext(QueryClientContext)
   const createOrGetDm = useCreateOrGetDm()
   const { accept } = useDmMessageSender()
   const router = useCommunityRouter()
@@ -30,18 +33,19 @@ export function useStartBotChat(source: ReturnType<typeof useCommunityViewSource
       assert()
       uiHandlers.cancelPendingNavigation?.()
       const intentCurrent = navigation?.captureIntent() ?? (() => true)
-      const data = await createOrGetDm.mutateAsync({ userId: botId, assertActive: assert })
+      const dmId = (queryClient ? findCachedActiveDmId(queryClient, botId) : null)
+        ?? (await createOrGetDm.mutateAsync({ userId: botId, assertActive: assert })).conversation.id
       assert()
       if (!intentCurrent()) throw new DOMException("Retired bot chat navigation", "AbortError")
       const receipt = accept({
-        dmId: data.conversation.id,
+        dmId,
         content,
         author: { id: currentUser.id, name: currentUser.name, avatar: currentUser.avatar },
         assertActive: assert,
       })
       if (!receipt.accepted) throw new Error("Failed to send message")
       onAccepted?.()
-      router.push(`/c/me/${data.conversation.id}`)
+      router.push(`/c/me/${dmId}`)
       await receipt.committed
     } catch (error) {
       toastApiError(error, errorMessage, assert)
