@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const moduleUrl = process.argv[2];
 if (!moduleUrl) throw new Error("Pass the installed daemon module URL");
 const { createAgentDriverSdk } = await import(moduleUrl);
-const sqliteModule = createRequire(moduleUrl).resolve("better-sqlite3");
 const root = realpathSync(mkdtempSync(join(tmpdir(), "alook-packed-agy-")));
 const gemini = join(root, "gemini");
 mkdirSync(gemini);
@@ -19,11 +17,11 @@ const native = String.raw`
 const fs = require("node:fs");
 const path = require("node:path");
 const readline = require("node:readline");
-const Database = require(${JSON.stringify(sqliteModule)});
+const { DatabaseSync } = require("node:sqlite");
 const home = process.argv[process.argv.indexOf("--gemini-dir") + 1];
 const directory = path.join(home, "antigravity-cli", "conversations");
 fs.mkdirSync(directory, { recursive: true });
-const db = new Database(path.join(directory, "native-pack.db"));
+const db = new DatabaseSync(path.join(directory, "native-pack.db"));
 db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS executor_metadata(idx INTEGER PRIMARY KEY,data BLOB); CREATE TABLE IF NOT EXISTS steps(idx INTEGER PRIMARY KEY,has_subtrajectory INTEGER)");
 fs.appendFileSync(${JSON.stringify(pids)}, process.pid + "\n");
 const pending = [];

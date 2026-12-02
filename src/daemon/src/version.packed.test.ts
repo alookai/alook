@@ -78,10 +78,11 @@ describe("packed daemon version", () => {
     expect(activationBody).toEqual(expect.objectContaining({ daemonVersion: packageVersion }));
     expect(packageVersion.length).toBeGreaterThan(0);
 
-    const cliDir = join(root, "package", "dist", "cli");
-    const cliEntry = join(cliDir, "index.js");
-    const cliFiles = readdirSync(cliDir).filter((name) => name.endsWith(".js"));
-    expect(cliFiles.length).toBeGreaterThan(1);
+    const distDir = join(root, "package", "dist");
+    const cliEntry = join(distDir, "cli", "index.js");
+    const distFiles = readdirSync(distDir, { recursive: true })
+      .filter((name): name is string => typeof name === "string" && name.endsWith(".js"));
+    expect(distFiles.length).toBeGreaterThan(2);
     expect(statSync(cliEntry).size).toBeLessThan(512 * 1024);
 
     const helpRun = await execFileAsync(process.execPath, [cliEntry, "--help"], {

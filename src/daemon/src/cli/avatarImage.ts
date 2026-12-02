@@ -4,6 +4,7 @@ import {
   MAX_ICON_SOURCE_FILE_SIZE_BYTES,
   MAX_SERVER_ICON_SIZE_BYTES,
 } from "@alook/shared/constants/community";
+import { decodeRasterImage, encodeRasterWebp, resizeRasterImage } from "./rasterImage.js";
 
 const CLI_AVATAR_WEBP_QUALITY = 80;
 
@@ -46,19 +47,16 @@ export async function prepareCliAvatarUpload(
     );
   }
 
-  let encoded: Buffer;
+  let encoded: Uint8Array;
   try {
-    const { default: sharp } = await import("sharp");
-    encoded = await sharp(bytes, { failOn: "error" })
-      .rotate()
-      .resize({
-        width: ICON_CROP_OUTPUT_SIZE,
-        height: ICON_CROP_OUTPUT_SIZE,
-        fit: "inside",
-        withoutEnlargement: true,
-      })
-      .webp({ quality: CLI_AVATAR_WEBP_QUALITY })
-      .toBuffer();
+    const { image } = await decodeRasterImage(bytes, { autoRotate: true });
+    const resized = await resizeRasterImage(image, {
+      width: ICON_CROP_OUTPUT_SIZE,
+      height: ICON_CROP_OUTPUT_SIZE,
+      fit: "inside",
+      withoutEnlargement: true,
+    });
+    encoded = await encodeRasterWebp(resized, CLI_AVATAR_WEBP_QUALITY);
   } catch (err) {
     throw new Error(`setting profile: invalid avatar image: ${(err as Error).message}`);
   }

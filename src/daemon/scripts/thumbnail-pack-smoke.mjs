@@ -5,6 +5,7 @@ import http from "node:http"
 import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 
 const tarball = path.resolve(process.argv[2] ?? "")
 assert(fs.existsSync(tarball), `tarball not found: ${tarball}`)
@@ -13,14 +14,29 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), "alook-daemon-thumbnail-smoke
 try {
   execFileSync("npm", ["install", "--ignore-scripts=false", tarball], { cwd: temp, stdio: "inherit" })
   const installedPackage = JSON.parse(fs.readFileSync(path.join(temp, "node_modules/@alook/daemon/package.json"), "utf8"))
-  assert(installedPackage.dependencies?.sharp, "packed daemon must declare sharp as a runtime dependency")
+  assert(!installedPackage.dependencies?.sharp, "packed daemon must not depend on sharp")
+  assert(!installedPackage.optionalDependencies?.["better-sqlite3"], "packed daemon must not declare better-sqlite3")
+  assert(installedPackage.dependencies?.["@jsquash/png"], "packed daemon must declare @jsquash/png")
+  assert(installedPackage.dependencies?.["@jsquash/jpeg"], "packed daemon must declare @jsquash/jpeg")
+  assert(installedPackage.dependencies?.["@jsquash/resize"], "packed daemon must declare @jsquash/resize")
 
   const png = path.join(temp, "valid.png")
   const requireFromDaemon = createRequire(path.join(temp, "node_modules/@alook/daemon/package.json"))
-  const sharp = requireFromDaemon("sharp")
-  await sharp({
-    create: { width: 1200, height: 800, channels: 3, background: "#336699" },
-  }).png().toFile(png)
+  if (typeof globalThis.ImageData === "undefined") {
+    globalThis.ImageData = class {
+      constructor(data, width, height) { this.data = data; this.width = width; this.height = height }
+    }
+  }
+  const pngEncode = await import(pathToFileURL(requireFromDaemon.resolve("@jsquash/png/encode.js")).href)
+  await pngEncode.init(await WebAssembly.compile(fs.readFileSync(requireFromDaemon.resolve("@jsquash/png/codec/pkg/squoosh_png_bg.wasm"))))
+  const pixels = new Uint8ClampedArray(1200 * 800 * 4)
+  for (let i = 0; i < pixels.length; i += 4) {
+    pixels[i] = 0x33
+    pixels[i + 1] = 0x66
+    pixels[i + 2] = 0x99
+    pixels[i + 3] = 0xff
+  }
+  fs.writeFileSync(png, new Uint8Array(await pngEncode.default({ data: pixels, width: 1200, height: 800 })))
   const originalSize = fs.statSync(png).size
   const token = path.join(temp, "voucher")
   fs.writeFileSync(token, "crk_smoke", { mode: 0o600 })
@@ -75,8 +91,10 @@ try {
   assert(thumbnail.length <= 256 * 1024)
   assert.deepEqual([...thumbnail.subarray(0, 2)], [0xff, 0xd8])
   assert.deepEqual([...thumbnail.subarray(-2)], [0xff, 0xd9])
-  const thumbnailMetadata = await sharp(thumbnail).metadata()
-  assert(Math.max(thumbnailMetadata.width ?? 0, thumbnailMetadata.height ?? 0) <= 720)
+  const jpegDecode = await import(pathToFileURL(requireFromDaemon.resolve("@jsquash/jpeg/decode.js")).href)
+  await jpegDecode.init(await WebAssembly.compile(fs.readFileSync(requireFromDaemon.resolve("@jsquash/jpeg/codec/dec/mozjpeg_dec.wasm"))))
+  const decodedThumbnail = await jpegDecode.default(thumbnail.buffer.slice(thumbnail.byteOffset, thumbnail.byteOffset + thumbnail.byteLength))
+  assert(Math.max(decodedThumbnail.width ?? 0, decodedThumbnail.height ?? 0) <= 720)
   process.stdout.write("daemon thumbnail pack smoke passed\n")
 } finally {
   fs.rmSync(temp, { recursive: true, force: true })
