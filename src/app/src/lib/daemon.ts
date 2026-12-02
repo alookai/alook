@@ -18,7 +18,7 @@ export interface DaemonProcessResult {
 }
 
 function daemonEntry(): string {
-  return join(__dirname, "daemon", "index.js");
+  return join(__dirname, "daemon", "cli", "index.js");
 }
 
 function errorEnvelope(output: string): string | null {

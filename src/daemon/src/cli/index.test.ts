@@ -1783,12 +1783,14 @@ describe("message attachment upload", () => {
     const fs = await import("node:fs")
     const os = await import("node:os")
     const path = await import("node:path")
-    const { default: sharp } = await import("sharp")
+    const { encodeRasterPng } = await import("./rasterImage.js")
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-thumbnail-upload-"))
     const file = path.join(dir, "source.png")
-    fs.writeFileSync(file, await sharp({
-      create: { width: 640, height: 480, channels: 3, background: "#336699" },
-    }).png().toBuffer())
+    const pixels = new Uint8ClampedArray(640 * 480 * 4)
+    for (let i = 0; i < pixels.length; i += 4) {
+      pixels[i] = 0x33; pixels[i + 1] = 0x66; pixels[i + 2] = 0x99; pixels[i + 3] = 0xff
+    }
+    fs.writeFileSync(file, await encodeRasterPng({ width: 640, height: 480, data: pixels }))
     const uploadSpy = vi.fn(async (req: Parameters<ServerApi["attachmentUpload"]>[0]) => ({
       id: "att_image",
       filename: req.file.filename,
@@ -1813,12 +1815,26 @@ describe("message attachment upload", () => {
     const fs = await import("node:fs")
     const os = await import("node:os")
     const path = await import("node:path")
-    const { default: sharp } = await import("sharp")
+    const { encodeRasterJpeg, encodeRasterWebp } = await import("./rasterImage.js")
+    const { GifWriter } = await import("omggif")
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-raster-matrix-"))
     const file = path.join(dir, `source.${extension}`)
-    let pipeline = sharp({ create: { width: 721, height: 24, channels: 3, background: "#123456" } })
-    pipeline = extension === "jpg" ? pipeline.jpeg() : extension === "webp" ? pipeline.webp() : pipeline.gif()
-    fs.writeFileSync(file, await pipeline.toBuffer())
+    const pixels = new Uint8ClampedArray(721 * 24 * 4)
+    for (let i = 0; i < pixels.length; i += 4) {
+      pixels[i] = 0x12; pixels[i + 1] = 0x34; pixels[i + 2] = 0x56; pixels[i + 3] = 0xff
+    }
+    let bytes: Uint8Array
+    if (extension === "jpg") {
+      bytes = await encodeRasterJpeg({ width: 721, height: 24, data: pixels }, 80)
+    } else if (extension === "webp") {
+      bytes = await encodeRasterWebp({ width: 721, height: 24, data: pixels }, 80)
+    } else {
+      const buf = new Uint8Array(721 * 24 * 2 + 1024)
+      const writer = new GifWriter(buf, 721, 24, { palette: [0x123456, 0xffffff] })
+      writer.addFrame(0, 0, 721, 24, new Uint8Array(721 * 24))
+      bytes = buf.subarray(0, writer.end())
+    }
+    fs.writeFileSync(file, bytes)
     const uploadSpy = vi.fn(async () => ({
       id: "att", filename: `source.${extension}`, contentType: "image/test", size: 1, hasThumbnail: true,
     }))
@@ -1839,12 +1855,13 @@ describe("message attachment upload", () => {
     const os = await import("node:os")
     const path = await import("node:path")
     const { randomBytes } = await import("node:crypto")
-    const { default: sharp } = await import("sharp")
+    const { encodeRasterPng } = await import("./rasterImage.js")
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-byte-thumbnail-"))
     const file = path.join(dir, "source.png")
-    const source = await sharp(randomBytes(640 * 480 * 3), {
-      raw: { width: 640, height: 480, channels: 3 },
-    }).png({ compressionLevel: 0 }).toBuffer()
+    const noise = randomBytes(640 * 480 * 4)
+    const pixels = new Uint8ClampedArray(noise.buffer, noise.byteOffset, noise.byteLength)
+    for (let i = 3; i < pixels.length; i += 4) pixels[i] = 0xff
+    const source = await encodeRasterPng({ width: 640, height: 480, data: pixels })
     expect(source.byteLength).toBeGreaterThan(256 * 1024)
     fs.writeFileSync(file, source)
     const uploadSpy = vi.fn(async (req: Parameters<ServerApi["attachmentUpload"]>[0]) => ({
@@ -2162,12 +2179,16 @@ describe("setting profile", () => {
     const fs = await import("fs");
     const os = await import("os");
     const path = await import("path");
-    const { default: sharp } = await import("sharp");
+    const { encodeRasterWebp } = await import("./rasterImage.js");
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "profile-"));
     const file = path.join(dir, "avatar.webp");
+    const pixels = new Uint8ClampedArray(64 * 64 * 4);
+    for (let i = 0; i < pixels.length; i += 4) {
+      pixels[i] = 0x12; pixels[i + 1] = 0x34; pixels[i + 2] = 0x56; pixels[i + 3] = 0xff;
+    }
     fs.writeFileSync(
       file,
-      await sharp({ create: { width: 64, height: 64, channels: 3, background: "#123456" } }).webp().toBuffer(),
+      await encodeRasterWebp({ width: 64, height: 64, data: pixels }, 80),
     );
     const updateProfile = vi.fn(async () => ({
       updated: ["avatar" as const],
@@ -2191,12 +2212,16 @@ describe("setting profile", () => {
     const fs = await import("fs");
     const os = await import("os");
     const path = await import("path");
-    const { default: sharp } = await import("sharp");
+    const { encodeRasterPng, readRasterMetadata } = await import("./rasterImage.js");
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "profile-"));
     const file = path.join(dir, "avatar.png");
+    const pixels = new Uint8ClampedArray(512 * 512 * 4);
+    for (let i = 0; i < pixels.length; i += 4) {
+      pixels[i] = 0x65; pixels[i + 1] = 0x43; pixels[i + 2] = 0x21; pixels[i + 3] = 0xff;
+    }
     fs.writeFileSync(
       file,
-      await sharp({ create: { width: 512, height: 512, channels: 3, background: "#654321" } }).png().toBuffer(),
+      await encodeRasterPng({ width: 512, height: 512, data: pixels }),
     );
     const updateProfile = vi.fn(async () => ({
       updated: ["avatar" as const, "bio" as const],
@@ -2218,7 +2243,7 @@ describe("setting profile", () => {
       avatar: expect.objectContaining({ filename: "avatar.webp", contentType: "image/webp" }),
     });
     const uploaded = updateProfile.mock.calls[0]![0].avatar.data as Uint8Array;
-    const meta = await sharp(uploaded).metadata();
+    const meta = await readRasterMetadata(uploaded);
     expect(meta.width).toBe(256);
     expect(meta.height).toBe(256);
   });
