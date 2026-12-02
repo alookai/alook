@@ -3,6 +3,7 @@
 import { memo, useCallback } from "react"
 import { ForumPostCount } from "./forum-post-count"
 import { CommunityNavigationLink } from "../shell/community-navigation-link"
+import { useCommunityPreviewNavigation } from "../shell/community-preview-navigation"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { BellOff, Loader2, Pencil, Trash2, Users } from "@/components/icons/lucide";
@@ -14,6 +15,8 @@ import { DropLine } from "../drop-line"
 import { tid } from "@/lib/community/testids"
 import type { Channel } from "@/lib/community/models/navigation"
 import { selectUnreadPresentation } from "@/hooks/community/unread-presentation"
+import { prefetchStaleForumFeed } from "@/hooks/community/use-forum-feed"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { ChannelUnreadIndicator } from "./channel-unread-indicator"
 import { useDndContextMenu } from "../use-dnd-context-menu"
 
@@ -76,11 +79,21 @@ export const SortableChannel = memo(function SortableChannel({
     suppressClick,
     resumeClick,
   } = useChannelDndRow(ch.id, "channel")
+  const preview = useCommunityPreviewNavigation()
+  const registry = useOptionalCommunityDbRegistry()
   const isMuted = muted ?? ch.muted === true
   const style = { opacity: isDragging ? 0.3 : 1, zIndex: isDragging ? 10 : undefined }
   const showLine = isOver && !isDragging && placement !== "append"
   const activate = useCallback(() => { if (!suppressClick()) onClick(ch.id) }, [ch.id, onClick, suppressClick])
   const activateMenu = menuActivated ? undefined : () => setMenuActivated(true)
+  const prefetchForum = useCallback(() => {
+    if (preview || active || ch.type !== "forum" || ch.pending || !registry) return
+    prefetchStaleForumFeed(registry.queryClient, ch.id)
+  }, [active, ch.id, ch.pending, ch.type, preview, registry])
+  const handleHoverOrFocus = useCallback(() => {
+    if (!menuActivated) setMenuActivated(true)
+    prefetchForum()
+  }, [menuActivated, prefetchForum, setMenuActivated])
   const unread = selectUnreadPresentation({
     accountUnread: ch.unread,
     active,
@@ -100,10 +113,10 @@ export const SortableChannel = memo(function SortableChannel({
     "data-channel-tree-row": ch.id,
     "aria-roledescription": canReorder ? "draggable" : undefined,
     role: "button", tabIndex: 0,
-    onPointerEnter: activateMenu,
+    onPointerEnter: handleHoverOrFocus,
     onPointerDownCapture: (event: React.PointerEvent<HTMLElement>) => { activateMenu?.(); resumeClick(event) },
     onTouchStartCapture: (event: React.TouchEvent<HTMLElement>) => { activateMenu?.(); resumeClick(event) },
-    onFocusCapture: activateMenu,
+    onFocusCapture: handleHoverOrFocus,
     onContextMenuCapture: activateMenu,
     onKeyDownCapture: (event: React.KeyboardEvent<HTMLElement>) => {
       activateMenu?.()

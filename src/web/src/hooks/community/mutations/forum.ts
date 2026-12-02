@@ -1,5 +1,6 @@
 "use client"
 import { refreshForumPostCounts } from "../use-forum-post-counts"
+import { beginOptimisticForumTagCommand, type OptimisticForumTagHandle } from "../forum-optimistic-state"
 import { completeCommunityPublication } from "@/lib/community-db/sync"
 
 import type { CommunityMessagePosted } from "@alook/shared"
@@ -110,7 +111,13 @@ export type UpdatePostTagsArgs = {
 
 export function useUpdatePostTags() {
   const origin = useCommunityMutationOrigin(), queryClient = useQueryClient(), source = useCommunityViewSource("forum-tag-command")
-  type Intent = UpdatePostTagsArgs & { original: ReturnType<typeof origin.begin>["token"]; view: ReturnType<typeof source.capture>; resources: Query[] }
+  type Intent = UpdatePostTagsArgs & {
+    original: ReturnType<typeof origin.begin>["token"]
+    view: ReturnType<typeof source.capture>
+    resources: Query[]
+    optimistic?: OptimisticForumTagHandle | null
+    cleanupOptimistic?: () => void
+  }
   const currentCommand = useCallback((args: Intent) => {
     const mutations = queryClient.getMutationCache().findAll({ mutationKey: ["community", "forum-tag-command"], exact: true })
     const original = mutations.find((mutation) => mutation.state.variables === args)
@@ -123,41 +130,82 @@ export function useUpdatePostTags() {
   }, [queryClient])
   const native = useMutation<{ tags: string[] }, Error, Intent>({
     mutationKey: ["community", "forum-tag-command"], gcTime: 0,
+    onMutate: (args) => {
+      const registry = origin.registry
+      if (!registry) return
+      const signal = args.assertActive?.signal ? AbortSignal.any([args.view.signal, args.assertActive.signal]) : args.view.signal
+      const tags = [...new Set(args.tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean))]
+      const existingThread = registry.collections.channels.get(args.threadId)
+      const optimistic = existingThread && existingThread.parentMessageId !== args.openerMessageId
+        ? null
+        : beginOptimisticForumTagCommand(queryClient, {
+            serverId: args.serverId,
+            forumChannelId: args.forumChannelId,
+            threadId: args.threadId,
+            openerMessageId: args.openerMessageId,
+            currentTags: existingThread?.tags ?? args.previousTags,
+            nextTags: tags,
+          })
+      const onAbort = () => { optimistic?.rollback() }
+      signal.addEventListener("abort", onAbort, { once: true })
+      args.optimistic = optimistic
+      args.cleanupOptimistic = () => { signal.removeEventListener("abort", onAbort) }
+    },
     mutationFn: async (args) => {
       const registry = origin.registry!, assert = () => { origin.assert(args.original); args.view(); args.assertActive?.() }
       const signal = args.assertActive?.signal ? AbortSignal.any([args.view.signal, args.assertActive.signal]) : args.view.signal
-      assert()
-      await registry.ready
-      assert()
-      await registry.collections.channels.preload()
-      assert()
-      const resources = new Set(args.resources)
-      await queryClient.cancelQueries({ queryKey: communityKeys.forumFeeds(args.forumChannelId), predicate: (query) => resources.has(query) })
-      assert()
-      const token = beginCommunityCommandRevision(queryClient, args.original)
-      const previousArchived = (registry.collections.channels.get(args.threadId)?.tags ?? args.previousTags).includes(FORUM_ARCHIVE_TAG)
-      const tags = [...new Set(args.tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean))]
-      let result = { tags }
-      const persist = async () => {
-        result = await origin.request<{ tags: string[] }>(token, `/api/community/messages/${args.openerMessageId}/tags`, { method: "PUT", signal, assertActive: assert, body: JSON.stringify({ tags }) })
+      const optimistic = args.optimistic ?? null
+      try {
         assert()
-        result = { tags: [...new Set(result.tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean))] }
-        refreshForumPostCounts(queryClient, args.serverId)
-        const child = registry.collections.channels.get(args.threadId)
-        if (currentCommand(args) && child?.serverId === args.serverId && child.parentChannelId === args.forumChannelId && child.parentMessageId === args.openerMessageId
-          && await completeCommunityPublication(queryClient, () => publishCommunityForumTags(queryClient, args.threadId, result.tags, { token, signal })) && previousArchived !== result.tags.includes(FORUM_ARCHIVE_TAG)) {
-          await reconcileForumSidebarArchiveTag(queryClient, args.serverId, args.threadId, result.tags.includes(FORUM_ARCHIVE_TAG))
+        const tags = [...new Set(args.tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean))]
+        await registry.ready
+        assert()
+        await registry.collections.channels.preload()
+        assert()
+        const loadedThread = registry.collections.channels.get(args.threadId)
+        if (loadedThread && loadedThread.parentMessageId !== args.openerMessageId) optimistic?.rollback()
+        const resources = new Set(args.resources)
+        await queryClient.cancelQueries({ queryKey: communityKeys.forumFeeds(args.forumChannelId), predicate: (query) => resources.has(query) })
+        assert()
+        const token = beginCommunityCommandRevision(queryClient, args.original)
+        const previousArchived = (loadedThread?.tags ?? args.previousTags).includes(FORUM_ARCHIVE_TAG)
+        let result = { tags }
+        const persist = async () => {
+          result = await origin.request<{ tags: string[] }>(token, `/api/community/messages/${args.openerMessageId}/tags`, { method: "PUT", signal, assertActive: assert, body: JSON.stringify({ tags }) })
           assert()
+          result = { tags: [...new Set(result.tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean))] }
+          const child = registry.collections.channels.get(args.threadId)
+          const matchesTarget = currentCommand(args) && child?.serverId === args.serverId && child.parentChannelId === args.forumChannelId && child.parentMessageId === args.openerMessageId
+          const tagsQuery = queryClient.getQueryCache().find({ queryKey: communityKeys.forumTags(args.forumChannelId), exact: true })
+          if (matchesTarget) {
+            optimistic?.settle(result.tags, {
+              reconcileForumTags: !!tagsQuery && resources.has(tagsQuery),
+              reconcilePostCounts: true,
+            })
+          } else {
+            optimistic?.rollback()
+          }
+          refreshForumPostCounts(queryClient, args.serverId)
+          if (matchesTarget
+            && await completeCommunityPublication(queryClient, () => publishCommunityForumTags(queryClient, args.threadId, result.tags, { token, signal })) && previousArchived !== result.tags.includes(FORUM_ARCHIVE_TAG)) {
+            await reconcileForumSidebarArchiveTag(queryClient, args.serverId, args.threadId, result.tags.includes(FORUM_ARCHIVE_TAG))
+            assert()
+          }
         }
+        const transaction = registry.dbClient.createTransaction({ autoCommit: false, mutationFn: persist })
+        transaction.mutate(() => { const thread = registry.collections.channels.get(args.threadId); if (thread?.parentMessageId === args.openerMessageId) registry.collections.channels.update(args.threadId, (row) => { row.tags = tags }) })
+        try { if (transaction.mutations.length) await transaction.commit(); else await persist() } catch (error) { assert(); throw error }
+        assert()
+        await queryClient.cancelQueries({ queryKey: communityKeys.forumTags(args.forumChannelId), exact: true, predicate: (query) => resources.has(query) })
+        assert()
+        for (const query of args.resources) if (queryClient.getQueryCache().find({ queryKey: query.queryKey, exact: true }) === query) void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false }).catch(() => undefined)
+        return result
+      } catch (error) {
+        optimistic?.rollback()
+        throw error
+      } finally {
+        args.cleanupOptimistic?.()
       }
-      const transaction = registry.dbClient.createTransaction({ autoCommit: false, mutationFn: persist })
-      transaction.mutate(() => { const thread = registry.collections.channels.get(args.threadId); if (thread?.parentMessageId === args.openerMessageId) registry.collections.channels.update(args.threadId, (row) => { row.tags = tags }) })
-      try { if (transaction.mutations.length) await transaction.commit(); else await persist() } catch (error) { assert(); throw error }
-      assert()
-      await queryClient.cancelQueries({ queryKey: communityKeys.forumTags(args.forumChannelId), exact: true, predicate: (query) => resources.has(query) })
-      assert()
-      for (const query of args.resources) if (queryClient.getQueryCache().find({ queryKey: query.queryKey, exact: true }) === query) void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false }).catch(() => undefined)
-      return result
     },
   })
   const capture = useCallback((input: UpdatePostTagsArgs): Intent => { input.assertActive?.(); const view = source.capture(); view(); return { ...input, view, original: origin.begin().token, resources: [communityKeys.channelMessages(input.forumChannelId), communityKeys.forumFeeds(input.forumChannelId), communityKeys.threads(input.forumChannelId), communityKeys.forumTags(input.forumChannelId)].flatMap((queryKey) => queryClient.getQueryCache().findAll({ queryKey })) } }, [origin, queryClient, source])

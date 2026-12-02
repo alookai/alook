@@ -27,6 +27,7 @@ import { type CommunityThreadsRead, type CommunityChannelResource, type Communit
 import type { ChannelRow } from "@/lib/community-db/schema"
 import { forumTagsReadSchema, type ForumTagsSnapshot } from "@/lib/community/page-list-persistence"
 import { useCommunityOnlineAccount } from "./community-origin"
+import { mergeOptimisticForumTags, useOptimisticForumAddedTags } from "./forum-optimistic-state"
 
 export type ThreadsResponse = {
   threads: Array<Pick<CommunityChannelResource, "id"> & { openerMessageId?: CommunityMessageResource["id"] }>
@@ -100,15 +101,22 @@ export const forumTagsQueryFn = (channelId: string, queryClient: QueryClient) =>
     return { ...data, observed: true }
   }
 
-export function useForumTags(channelId: string | null, enabled: boolean) {
+export function useForumTags(channelId: string | null, enabled: boolean): UseQueryResult<ForumTagsSnapshot> {
   const presented = useConversationPresentation()
   const online = useCommunityOnlineAccount()
   const queryClient = useQueryClient()
-  return useQuery({
+  const query = useQuery({
     queryKey: communityKeys.forumTags(channelId ?? "__none__"),
     queryFn: channelId ? forumTagsQueryFn(channelId, queryClient) : () => Promise.reject(new Error("disabled")),
     enabled: !!channelId && enabled && presented && online,
   })
+  const optimisticAddedTags = useOptimisticForumAddedTags(null, channelId)
+  const data = useMemo<ForumTagsSnapshot | undefined>(() => {
+    if (!query.data || optimisticAddedTags.length === 0) return query.data
+    const merged = mergeOptimisticForumTags(query.data.tags, optimisticAddedTags)
+    return merged === query.data.tags ? query.data : { ...query.data, tags: merged }
+  }, [query.data, optimisticAddedTags])
+  return data === query.data ? query : ({ ...query, data } as UseQueryResult<ForumTagsSnapshot>)
 }
 
 export type PinsResponse = { pins: Array<Pick<CommunityMessageResource, "id">>; resources: import("@alook/shared").CommunityResourceBundle }
