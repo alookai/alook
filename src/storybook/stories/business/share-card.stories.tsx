@@ -4,13 +4,7 @@ import { AccountFixtures } from "../../preview/business-fixtures"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { MessageShareDialog } from "@/components/community/messages/message-share-dialog"
-import {
-  DEFAULT_SHARE_CARD_WIDTH_PRESET,
-  SHARE_CARD_WIDTH_PRESETS,
-  ShareCard,
-  shareCardWidthPx,
-  type ShareCardWidthPreset,
-} from "@/components/community/messages/share-card"
+import { SHARE_CARD_WIDTH, ShareCard } from "@/components/community/messages/share-card"
 import { useSharePreviewScale } from "@/hooks/community/use-share-preview-scale"
 import { useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
 import { applyHighlightToRange, clearHighlights, hasHighlights } from "@/lib/community/highlight-range"
@@ -42,7 +36,7 @@ const SCENARIOS: Record<ScenarioId, { label: string; messages: readonly RenderMs
         authorId: "demo-alli",
         authorName: "Alli",
         content:
-          "Fixed-width share presets lock the exported card to `420px`, `560px`, or `680px` so mobile and desktop exports wrap identically.",
+          "Fixed-width share cards lock the exported card to `560px` so mobile and desktop exports wrap identically.",
         createdAt: "2026-12-03T06:00:00.000Z",
         grouped: false,
         reactions: [
@@ -68,7 +62,7 @@ const SCENARIOS: Record<ScenarioId, { label: string; messages: readonly RenderMs
           text: "Can we make share images consistent across phones and desktop?",
         },
         content:
-          "Yes! Try switching between **Narrow (420)**, **Standard (560)**, and **Wide (680)** above, or shrinking the viewport to Mobile:\n- Typography and padding stay locked to the chosen width\n- Drag any phrase to highlight it — switching presets keeps your highlight",
+          "Yes! Try shrinking the viewport to Mobile or Compact above:\n- Typography and padding stay locked to the fixed `560px` width\n- Drag any phrase to highlight it inside the scaled preview",
         createdAt: "2026-12-03T06:02:00.000Z",
         grouped: false,
       },
@@ -118,15 +112,12 @@ const SCENARIOS: Record<ScenarioId, { label: string; messages: readonly RenderMs
 const PROFILE_IDS = ["demo-alli", "demo-shelly", "demo-gus"]
 
 function ShareCardWorkbench({
-  initialPreset = DEFAULT_SHARE_CARD_WIDTH_PRESET,
   initialViewport = "desktop",
   initialScenario = "thread",
 }: {
-  initialPreset?: ShareCardWidthPreset
   initialViewport?: ViewportOption["id"]
   initialScenario?: ScenarioId
 }) {
-  const [preset, setPreset] = useState<ShareCardWidthPreset>(initialPreset)
   const [viewportId, setViewportId] = useState<ViewportOption["id"]>(initialViewport)
   const [scenarioId, setScenarioId] = useState<ScenarioId>(initialScenario)
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -137,9 +128,8 @@ function ShareCardWorkbench({
 
   const profilesByUserId = useCanonicalProfilesByUserId(PROFILE_IDS)
   const scenario = SCENARIOS[scenarioId]
-  const cardWidth = shareCardWidthPx(preset)
   const viewportWidth = VIEWPORT_OPTIONS.find((item) => item.id === viewportId)?.width ?? 720
-  const previewScale = useSharePreviewScale(stageNode, cardNode, cardWidth)
+  const previewScale = useSharePreviewScale(stageNode, cardNode, SHARE_CARD_WIDTH)
   const scalePercent = Math.round(previewScale.scale * 100)
 
   const setPreviewStage = useCallback((node: HTMLDivElement | null) => {
@@ -181,24 +171,6 @@ function ShareCardWorkbench({
     <div className="mx-auto flex max-w-4xl flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          <Tabs
-            value={preset}
-            onValueChange={(next) => {
-              if (next === "narrow" || next === "standard" || next === "wide") {
-                setPreset(next)
-              }
-            }}
-          >
-            <TabsList aria-label="Card width">
-              {SHARE_CARD_WIDTH_PRESETS.map((option) => (
-                <TabsTrigger key={option.id} value={option.id} className="gap-1.5 text-xs">
-                  <span>{option.label}</span>
-                  <span className="tabular-nums opacity-70">{option.width}</span>
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
-
           <Tabs
             value={viewportId}
             onValueChange={(next) => {
@@ -255,7 +227,7 @@ function ShareCardWorkbench({
         <div className="mb-3 flex items-center justify-between text-xs text-muted-foreground">
           <span>Drag text inside the card to highlight</span>
           <span className="tabular-nums">
-            Stage {viewportWidth}px · Card {cardWidth}px ({scalePercent}%)
+            Stage {viewportWidth}px ({scalePercent}%)
           </span>
         </div>
 
@@ -270,17 +242,16 @@ function ShareCardWorkbench({
             <div
               style={previewScale.scale < 1
                 ? {
-                    width: `${cardWidth}px`,
+                    width: `${SHARE_CARD_WIDTH}px`,
                     transform: `scale(${previewScale.scale})`,
                     transformOrigin: "top left",
                   }
-                : { width: `${cardWidth}px` }}
+                : { width: `${SHARE_CARD_WIDTH}px` }}
             >
               <ShareCard
                 messages={[...scenario.messages]}
                 profilesByUserId={profilesByUserId}
                 mode="ready"
-                width={cardWidth}
                 resolvedAssets={readyAssets}
                 cardRef={setCardNode}
               />
@@ -314,7 +285,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Interactive ShareCard fixed-width preset workbench (`420px` Narrow, `560px` Standard, `680px` Wide) with proportional viewport scaling, drag-to-highlight preservation across preset changes, and the live MessageShareDialog backed by modern-screenshot.",
+          "Interactive fixed-width (`560px`) ShareCard workbench with proportional viewport scaling, drag-to-highlight, and the live MessageShareDialog backed by modern-screenshot.",
       },
     },
   },
@@ -323,9 +294,8 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const InteractivePresets: Story = {
+export const DesktopPreview: Story = {
   args: {
-    initialPreset: "standard",
     initialViewport: "desktop",
     initialScenario: "thread",
   },
@@ -333,15 +303,13 @@ export const InteractivePresets: Story = {
 
 export const MobileScaledPreview: Story = {
   args: {
-    initialPreset: "standard",
     initialViewport: "mobile",
     initialScenario: "thread",
   },
 }
 
-export const WideRichCard: Story = {
+export const RichMediaCard: Story = {
   args: {
-    initialPreset: "wide",
     initialViewport: "tablet",
     initialScenario: "rich",
   },

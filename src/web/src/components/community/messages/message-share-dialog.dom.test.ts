@@ -898,17 +898,15 @@ describe("MessageShareDialog exports", () => {
     expect(toast.success).not.toHaveBeenCalled()
   })
 
-  it("defaults ShareCard to Standard 560px with zero sm: breakpoints and switches Narrow/Wide presets via Tabs", async () => {
+  it("locks ShareCard to fixed 560px with zero sm: breakpoints, no width switcher, and no muted ScrollArea backdrop", async () => {
     const renderer = await renderReady()
     const card = renderer.container.querySelector<HTMLElement>("[data-share-card]")!
-    const tabList = renderer.container.querySelector<HTMLElement>('[role="tablist"][aria-label="Card width"]')
-    const narrowBtn = renderer.container.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageShareWidth("narrow")}"]`)!
-    const standardBtn = renderer.container.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageShareWidth("standard")}"]`)!
-    const wideBtn = renderer.container.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageShareWidth("wide")}"]`)!
+    const scrollArea = renderer.container.querySelector<HTMLElement>('[data-slot="scroll-area"]')!
 
-    expect(tabList).not.toBeNull()
-    expect(standardBtn.getAttribute("role")).toBe("tab")
-    expect(standardBtn.getAttribute("aria-selected")).toBe("true")
+    expect(renderer.container.querySelector('[role="tablist"]')).toBeNull()
+    expect(renderer.container.querySelector('[role="radiogroup"]')).toBeNull()
+    expect(renderer.container.querySelector("[data-share-preview-meta]")).toBeNull()
+    expect(scrollArea.className).not.toContain("bg-muted")
     expect(card.dataset.shareCardWidth).toBe("560")
     expect(card.style.width).toBe("560px")
     expect(card.style.minWidth).toBe("560px")
@@ -920,19 +918,9 @@ describe("MessageShareDialog exports", () => {
       const className = typeof element.className === "string" ? element.className : ""
       expect(className).not.toMatch(/\bsm:/)
     }
-
-    act(() => narrowBtn.click())
-    expect(narrowBtn.getAttribute("aria-selected")).toBe("true")
-    expect(card.dataset.shareCardWidth).toBe("420")
-    expect(card.style.width).toBe("420px")
-
-    act(() => wideBtn.click())
-    expect(wideBtn.getAttribute("aria-selected")).toBe("true")
-    expect(card.dataset.shareCardWidth).toBe("680")
-    expect(card.style.width).toBe("680px")
   })
 
-  it("scales preview proportionally in narrow stages while preserving highlights and exporting unscaled width", async () => {
+  it("scales preview proportionally in narrow stages while supporting highlights and exporting unscaled 560px width", async () => {
     let observerCallback: ResizeObserverCallback | null = null
     class MockResizeObserver {
       constructor(callback: ResizeObserverCallback) {
@@ -961,12 +949,10 @@ describe("MessageShareDialog exports", () => {
 
     const frame = renderer.container.querySelector<HTMLElement>("[data-share-preview-frame]")!
     const transform = renderer.container.querySelector<HTMLElement>("[data-share-preview-transform]")!
-    const meta = renderer.container.querySelector<HTMLElement>("[data-share-preview-meta]")!
     expect(Number(frame.dataset.sharePreviewScale)).toBeCloseTo(340 / 560, 3)
     expect(frame.style.width).toBe("340px")
     expect(frame.style.height).toBe(`${Math.ceil(200 * (340 / 560))}px`)
     expect(transform.style.transform).toContain("scale(")
-    expect(meta.textContent).toBe(`560px · ${Math.round((340 / 560) * 100)}%`)
 
     // Highlight text inside the proportionally scaled card.
     const range = document.createRange()
@@ -984,23 +970,12 @@ describe("MessageShareDialog exports", () => {
     expect(body.querySelectorAll("mark[data-hl]")).toHaveLength(1)
     expect(body.querySelector("mark[data-hl]")?.textContent).toBe("Highlight")
 
-    // Export at Standard (560px), then switch to Wide (680px) and verify highlight persists & export re-captures at 680px.
     await act(async () => buttonWithText(renderer.container, "Copy image").click())
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Image copied to clipboard"))
+    expect(write).toHaveBeenCalledTimes(1)
     expect(sessionMocks.capture).toHaveBeenCalledTimes(1)
     expect((sessionMocks.capture.mock.calls[0]![0] as HTMLElement).dataset.shareCardWidth).toBe("560")
-
-    const wideBtn = renderer.container.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageShareWidth("wide")}"]`)!
-    act(() => wideBtn.click())
-    expect(card.dataset.shareCardWidth).toBe("680")
-    expect(body.querySelectorAll("mark[data-hl]")).toHaveLength(1)
-    expect(body.querySelector("mark[data-hl]")?.textContent).toBe("Highlight")
-
-    await act(async () => buttonWithText(renderer.container, "Copy image").click())
-    await waitFor(() => expect(write).toHaveBeenCalledTimes(2))
-    expect(sessionMocks.capture).toHaveBeenCalledTimes(2)
-    expect((sessionMocks.capture.mock.calls[1]![0] as HTMLElement).dataset.shareCardWidth).toBe("680")
-    expect(domToBlob).toHaveBeenCalledTimes(2)
+    expect(domToBlob).toHaveBeenCalledTimes(1)
   })
 })
 

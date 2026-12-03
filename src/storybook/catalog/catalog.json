@@ -4185,8 +4185,8 @@
       "kind": "composition",
       "examples": [
         {
-          "story": "web-business-share-card--interactive-presets",
-          "region": "Open share dialog from the interactive ShareCard presets workbench; clipboard/save outcome is not implied"
+          "story": "web-business-share-card--desktop-preview",
+          "region": "Open share dialog from the fixed-width ShareCard workbench; clipboard/save outcome is not implied"
         },
         {
           "story": "web-business-message-tools--share-card",
@@ -4421,12 +4421,12 @@
       "kind": "direct",
       "examples": [
         {
-          "story": "web-business-share-card--interactive-presets",
-          "region": "Fixed-width ShareCard presets (420/560/680px), proportional preview scaling, and highlight preservation"
+          "story": "web-business-share-card--desktop-preview",
+          "region": "Fixed 560px ShareCard layout, proportional preview scaling, and drag-to-highlight"
         },
         {
           "story": "web-business-share-card--mobile-scaled-preview",
-          "region": "Proportionally scaled ShareCard inside a 360px mobile stage"
+          "region": "Proportionally scaled 560px ShareCard inside a 360px mobile stage"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -4440,8 +4440,8 @@
       "kind": "composition",
       "examples": [
         {
-          "story": "web-business-share-card--interactive-presets",
-          "region": "Adaptive die-cut SVG sticker frame tracking ShareCard fixed-width presets"
+          "story": "web-business-share-card--desktop-preview",
+          "region": "Adaptive die-cut SVG sticker frame tracking the fixed 560px ShareCard"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -10646,9 +10646,9 @@
       "source": "src/storybook/stories/business/schedule.stories.tsx"
     },
     {
-      "id": "web-business-share-card--interactive-presets",
+      "id": "web-business-share-card--desktop-preview",
       "title": "Web/Business/Share card",
-      "name": "Interactive Presets",
+      "name": "Desktop Preview",
       "source": "src/storybook/stories/business/share-card.stories.tsx"
     },
     {
@@ -10658,9 +10658,9 @@
       "source": "src/storybook/stories/business/share-card.stories.tsx"
     },
     {
-      "id": "web-business-share-card--wide-rich-card",
+      "id": "web-business-share-card--rich-media-card",
       "title": "Web/Business/Share card",
-      "name": "Wide Rich Card",
+      "name": "Rich Media Card",
       "source": "src/storybook/stories/business/share-card.stories.tsx"
     },
     {
