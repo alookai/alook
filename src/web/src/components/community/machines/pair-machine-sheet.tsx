@@ -5,7 +5,7 @@ import { useCreateAtom } from "@tanstack/react-store";
 import { useQuery, useMutation } from "@tanstack/react-query"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from "react"
 import { toast } from "sonner"
 import { CircleHelp, Copy, Loader2, RefreshCw, TerminalIcon } from "@/components/icons/lucide";
 import { isDesktop, isTauri, tauriInvoke } from "@ameyateams/shared"
@@ -18,6 +18,7 @@ import { tid } from "@/lib/community/testids"
 import { isLocalServiceEnvironment, WS_DO_PORT_DEFAULT } from "@/lib/utils"
 import { websocketUrl } from "@/lib/websocket-url"
 import { MachinePairMessageDiagram } from "./machine-pair-message-diagram"
+import { PairedMachineIdentity } from "./machine-identity"
 
 // The published daemon defaults to alook.ai, so every command pins the daemon to
 // the serving origin; local development points the control channel at local ws-do.
@@ -66,6 +67,7 @@ export function PairMachineSheet({
   connectedHostname,
   mode = { kind: "pair" },
   onLimitReached,
+  identity,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -74,6 +76,7 @@ export function PairMachineSheet({
   connectedHostname: string | null
   mode?: PairMachineSheetMode
   onLimitReached?: () => void
+  identity?: ComponentProps<typeof PairedMachineIdentity> | null
 }) {
   const isReconnect = mode.kind === "reconnect"
   const origin = useCommunityMutationOrigin()
@@ -231,6 +234,7 @@ export function PairMachineSheet({
             onConnectDesktop={connectDesktop}
             connectedHostname={connectedHostname}
           />
+          {identity && !isReconnect ? <PairedMachineIdentity key={identity.machine.id} {...identity} /> : null}
     </CommunitySheet>
   )
 }

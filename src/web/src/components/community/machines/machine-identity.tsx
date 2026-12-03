@@ -75,6 +75,66 @@ export function MachineIdentityFields({ idPrefix, draft, onChange, hostname, wor
   )
 }
 
+export function findPairingDuplicate(machine: MachineSummary, machines: readonly MachineSummary[]): MachineSummary | null {
+  if (!machine.workingDirectory) return null
+  return machines.find((other) => other.id !== machine.id
+    && other.workingDirectory === machine.workingDirectory
+    && other.hostname === machine.hostname) ?? null
+}
+
+export function PairedMachineIdentity({ machine, duplicate, saving, onSave, onDeleteDuplicate }: {
+  machine: MachineSummary
+  duplicate: MachineSummary | null
+  saving: boolean
+  onSave: (machine: MachineSummary, patch: CommunityMachineIdentityPatch) => Promise<boolean>
+  onDeleteDuplicate: (machine: MachineSummary) => void
+}) {
+  const [draft, setDraft] = useState<MachineIdentityDraft>(() => machineIdentityDraft(machine))
+  const [savedDraft, setSavedDraft] = useState<MachineIdentityDraft | null>(null)
+  const [duplicateDismissed, setDuplicateDismissed] = useState(false)
+  const valid = isMachineIdentityDraftValid(draft)
+  const unchanged = savedDraft !== null && savedDraft.nickname === draft.nickname && savedDraft.description === draft.description
+  return (
+    <section className="flex flex-col gap-4" aria-labelledby="paired-machine-identity-heading">
+      <h3 id="paired-machine-identity-heading" className="font-heading text-sm font-medium leading-tight tracking-[-0.015em] text-foreground">
+        Name this machine
+      </h3>
+      {duplicate && !duplicateDismissed ? (
+        <div data-testid={tid.machineDuplicateNotice} role="status" className="flex flex-col gap-2 rounded-md border border-warning/30 bg-warning-tint p-4 text-sm text-foreground">
+          <p>
+            <span className="font-medium">{machineName(duplicate)}</span> was also paired from this folder on {machine.hostname || "this computer"}.
+            Keep both, or delete the older entry. To keep a machine’s bots, use Reconnect on it instead of pairing again.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" variant="outline" onClick={() => setDuplicateDismissed(true)}>Keep both</Button>
+            <Button type="button" size="sm" variant="destructive" onClick={() => onDeleteDuplicate(duplicate)}>Delete older entry</Button>
+          </div>
+        </div>
+      ) : null}
+      <form
+        className="flex flex-col gap-4"
+        onSubmit={async (event) => {
+          event.preventDefault()
+          if (!valid || saving) return
+          const submitted = draft
+          if (await onSave(machine, machineIdentityPatch(submitted))) setSavedDraft(submitted)
+        }}
+      >
+        <MachineIdentityFields
+          idPrefix="paired-machine"
+          draft={draft}
+          onChange={setDraft}
+          hostname={machine.hostname}
+          workingDirectory={machine.workingDirectory}
+        />
+        <Button type="submit" variant="secondary" className="self-end" disabled={!valid || saving || unchanged}>
+          {saving ? "Saving…" : unchanged ? "Saved" : "Save name"}
+        </Button>
+      </form>
+    </section>
+  )
+}
+
 export function MachineRenameDialog({ machine, saving, onOpenChange, onSave }: {
   machine: MachineSummary | null
   saving: boolean

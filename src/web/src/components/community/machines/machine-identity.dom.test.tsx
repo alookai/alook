@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
 import type { MachineSummary } from "@/hooks/community/use-machines"
-import { MachineRenameDialog } from "./machine-identity"
+import { findPairingDuplicate, MachineRenameDialog, PairedMachineIdentity } from "./machine-identity"
 
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false }))
 
@@ -42,5 +42,34 @@ describe("MachineRenameDialog", () => {
     expect(save).toBeDisabled()
     fireEvent.click(save)
     expect(onSave).not.toHaveBeenCalled()
+  })
+})
+
+describe("pairing duplicates", () => {
+  const older: MachineSummary = { ...machine, id: "m0", nickname: "billing-api (old)", status: "offline" }
+
+  it("matches another machine paired from the same folder on the same host only", () => {
+    expect(findPairingDuplicate(machine, [machine, older])).toBe(older)
+    expect(findPairingDuplicate(machine, [machine, { ...older, hostname: "OTHER-LAPTOP" }])).toBeNull()
+    expect(findPairingDuplicate(machine, [machine, { ...older, workingDirectory: "/home/me/payments" }])).toBeNull()
+    expect(findPairingDuplicate({ ...machine, workingDirectory: null }, [machine, { ...older, workingDirectory: null }])).toBeNull()
+  })
+
+  it("names the new machine and offers to keep both or delete the older entry", async () => {
+    const onSave = vi.fn(async () => true)
+    const onDeleteDuplicate = vi.fn()
+    render(<PairedMachineIdentity machine={machine} duplicate={older} saving={false} onSave={onSave} onDeleteDuplicate={onDeleteDuplicate} />)
+
+    expect(screen.getByLabelText("Nickname")).toHaveValue("billing-api")
+    expect(screen.getByTestId("machine-duplicate-notice")).toHaveTextContent("billing-api (old) was also paired from this folder on MOHANKUMAR")
+    fireEvent.click(screen.getByRole("button", { name: "Delete older entry" }))
+    expect(onDeleteDuplicate).toHaveBeenCalledWith(older)
+    fireEvent.click(screen.getByRole("button", { name: "Keep both" }))
+    expect(screen.queryByTestId("machine-duplicate-notice")).toBeNull()
+
+    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Billing bots" } })
+    fireEvent.click(screen.getByRole("button", { name: "Save name" }))
+    expect(onSave).toHaveBeenCalledWith(machine, { nickname: "billing-api", description: "Billing bots" })
+    expect(await screen.findByRole("button", { name: "Saved" })).toBeDisabled()
   })
 })

@@ -37,7 +37,7 @@ import { getAppMode } from "@/lib/utils"
 import { machineName } from "@/lib/community/machine-name"
 import { MachineCard, MachineCardFrame } from "./machine-card"
 import { MachineRefreshDialog } from "./machine-refresh-dialog"
-import { MachineRenameDialog } from "./machine-identity"
+import { findPairingDuplicate, MachineRenameDialog } from "./machine-identity"
 import { PairMachineSheet, type PairMachineSheetMode } from "./pair-machine-sheet"
 import { ConnectTile } from "@/components/community/onboarding-tiles/connect-tile"
 import { replaceMachines } from "@/lib/community/machines"
@@ -279,11 +279,24 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
       assert()
       setRenameMachineId(null)
       toast.success(`${machineName(saved)} saved`)
+      return true
     } catch (error) {
-      try { assert() } catch { return }
+      try { assert() } catch { return false }
       if (!(error instanceof DOMException && error.name === "AbortError")) toast.error(getErrorMessage(error, "Couldn't save the machine name — try again"))
+      return false
     }
   }
+
+  const connectedMachine = connectedHostname && acceptedPairing && pairMode.kind === "pair"
+    ? machines.find((machine) => machine.id === acceptedPairing.machineId) ?? null
+    : null
+  const pairIdentity = connectedMachine ? {
+    machine: connectedMachine,
+    duplicate: findPairingDuplicate(connectedMachine, machines),
+    saving: machineIdentity.isPending,
+    onSave: saveMachineIdentity,
+    onDeleteDuplicate: (machine: MachineSummary) => setDeleteMachineId(machine.id),
+  } : null
 
   useEffect(() => {
     setGuideAvatarSeed(`alook-guide-${crypto.randomUUID()}`)
@@ -491,6 +504,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
           setPendingTokenId={handleSetPendingTokenId}
           connectedHostname={connectedHostname}
           mode={pairMode}
+          identity={pairIdentity}
         />
       </div>
     )
@@ -550,6 +564,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         setPendingTokenId={handleSetPendingTokenId}
         connectedHostname={connectedHostname}
         mode={pairMode}
+        identity={pairIdentity}
       />
       <MachineRefreshDialog
         machine={confirmRefresh}
