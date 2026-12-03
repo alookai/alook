@@ -40,13 +40,16 @@ test.describe("home temporary group chat", () => {
     await expect(alice.page.getByTestId(tid.channelRefPill(groupId))).toBeVisible({ timeout: 15_000 })
     await expect(alice.page.getByTestId(tid.channelRefPill(groupId))).toContainText("Sprint Sync")
 
-    // 2. Bob opens the group and invites his own friend Carol (not Alice's friend).
+    // 2. Bob opens the group and invites his own friend Carol via the reused Members drawer + AddMembersDialog.
     await bob.page.goto(`/c/me/${groupId}`)
     await expect(bob.page.getByTestId(tid.groupDmHeaderTitle)).toHaveText("Sprint Sync", { timeout: 20_000 })
-    await bob.page.getByTestId(tid.groupDmHeaderInvite).click()
-    await expect(bob.page.getByTestId(tid.groupDmInviteDialog)).toBeVisible()
-    await bob.page.getByTestId(tid.groupDmInviteCandidate(userId("carol"))).click()
-    await bob.page.getByTestId(tid.groupDmInviteSubmit).click()
+    await bob.page.getByRole("button", { name: "Member list" }).click()
+    await bob.page.getByRole("button", { name: "Add members" }).click()
+    const inviteDialog = bob.page.getByRole("dialog")
+    await expect(inviteDialog).toBeVisible()
+    await inviteDialog.locator("[data-slot='people-picker-row']").filter({ hasText: userName("carol") }).getByRole("button", { name: "Add" }).click()
+    await bob.page.keyboard.press("Escape")
+    await bob.page.keyboard.press("Escape")
     await expect(bob.page.getByTestId(tid.groupDmHeaderCount)).toHaveText("3 / 32", { timeout: 15_000 })
 
     // Carol sees the group and opens it.

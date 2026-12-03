@@ -34,7 +34,14 @@ describe("flattenMessageItems", () => {
     const rows = flattenMessageItems([msg({ id: "m1" }), msg({ id: "m2", ...boundary }), msg({ id: "m3" })], undefined)
       .filter(item => item.kind === "message")
     expect(rows.map(item => item.m.grouped)).toEqual([false, false, false])
-    expect(rows).toMatchObject(Array.from({ length: 3 }, () => ({ paddingTop: 8, paddingBottom: 8 })))
+    const middlePadding = "type" in boundary && boundary.type === "system"
+      ? { paddingTop: 4, paddingBottom: 4 }
+      : { paddingTop: 8, paddingBottom: 8 }
+    expect(rows).toMatchObject([
+      { paddingTop: 8, paddingBottom: 8 },
+      middlePadding,
+      { paddingTop: 8, paddingBottom: 8 },
+    ])
   })
 
   it("breaks grouping at New while preserving the pending-window avatar rule without an unknown spacing link", () => {
@@ -559,5 +566,34 @@ describe("stabilizeFirstRowGrouping", () => {
     expect(privateRows[1]?.event.repeatCount).toBeUndefined()
     expect(privateRows[2]?.event).toMatchObject({ id: "next-day" })
     expect(privateRows[2]?.event.repeatCount).toBeUndefined()
+  })
+
+  it("uses compact event-stream spacing and folds 4+ consecutive system messages while respecting newDividerBefore", () => {
+    const systemBurst = [
+      msg({ id: "sys-1", type: "system", authorName: "gus", content: "Created the group", createdAt: "2026-01-01T10:01:00.000Z" }),
+      msg({ id: "sys-2", type: "system", authorName: "gus", content: "Added Alice to the group", createdAt: "2026-01-01T10:02:00.000Z" }),
+      msg({ id: "sys-3", type: "system", authorName: "gus", content: "Added Bob to the group", createdAt: "2026-01-01T10:03:00.000Z" }),
+      msg({ id: "sys-4", type: "system", authorName: "gus", content: 'Renamed the group to "Crew"', createdAt: "2026-01-01T10:04:00.000Z" }),
+      msg({ id: "chat-1", type: "chat", authorId: "u1", authorName: "gus", content: "hello", createdAt: "2026-01-01T10:05:00.000Z" }),
+    ]
+
+    const collapsed = flattenMessageItems(systemBurst, undefined, false)
+    const fold = collapsed.find((item) => item.kind === "private_event_fold")
+    expect(fold).toMatchObject({ groupId: "sys:sys-1", count: 2, expanded: false })
+    expect(collapsed.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["sys-3", "sys-4", "chat-1"])
+
+    const expanded = flattenMessageItems(systemBurst, undefined, false, false, true, undefined, new Set(["sys:sys-1"]))
+    expect(expanded.find((item) => item.kind === "private_event_fold")).toMatchObject({ groupId: "sys:sys-1", count: 2, expanded: true })
+    const expandedMessages = expanded.filter((item) => item.kind === "message")
+    expect(expandedMessages.map((item) => item.m.id)).toEqual(["sys-1", "sys-2", "sys-3", "sys-4", "chat-1"])
+    expect(expandedMessages[0]).toMatchObject({ paddingTop: 2, paddingBottom: 2 })
+    expect(expandedMessages[1]).toMatchObject({ paddingTop: 2, paddingBottom: 2 })
+    expect(expandedMessages[3]).toMatchObject({ paddingTop: 2, paddingBottom: 4 })
+
+    // A NewDivider in the middle breaks the burst so unread system events stay visible.
+    const withNewDivider = flattenMessageItems(systemBurst, "sys-3", false)
+    expect(withNewDivider.some((item) => item.kind === "private_event_fold")).toBe(false)
+    expect(withNewDivider.some((item) => item.kind === "divider" && item.newDivider && item.messageId === "sys-3")).toBe(true)
+    expect(withNewDivider.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["sys-1", "sys-2", "sys-3", "sys-4", "chat-1"])
   })
 })

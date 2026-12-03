@@ -498,7 +498,6 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
       header={isGroupDm ? (
         <GroupDmHeader
           group={group}
-          historyAllowed={historyAllowed}
           notifLevel={(notifications.channel[dmId] ?? notifLevelDisplay("all")) as NotifLevel}
           onSetNotifLevel={(level) => setNotification.mutate({ channelId: dmId, level }, {
             onError: (error) => toastApiError(error, "Failed to update notification level"),
@@ -614,6 +613,7 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
           {isGroupDm && group.inviteOpen && (
             <GroupDmInviteDialog
               channelId={dmId}
+              groupName={group.displayName}
               open={group.inviteOpen}
               onOpenChange={group.setInviteOpen}
               existingMemberIds={group.existingMemberIds}

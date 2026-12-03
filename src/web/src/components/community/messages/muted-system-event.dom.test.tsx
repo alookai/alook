@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
 import { MutedSystemEventFoldRow, MutedSystemEventRow } from "./muted-system-event"
-import type { PrivateEventItem } from "@/lib/community/private-events"
+import { mutedSystemEventFromMessage, type PrivateEventItem } from "@/lib/community/private-events"
 
 beforeAll(() => {
   Object.defineProperty(window, "matchMedia", {
@@ -117,5 +117,58 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
 
     const expandedButton = screen.getByRole("button", { name: "Hide 3 earlier events" })
     expect(expandedButton.getAttribute("aria-expanded")).toBe("true")
+  })
+
+  it("maps group chat system messages onto MutedSystemEventRow with avatar gutter and deduplicated actor", () => {
+    const created = mutedSystemEventFromMessage({
+      id: "sys-1",
+      authorName: "gus",
+      content: "Created the group and added Gener, Claudette",
+      createdAt: "2026-12-03T19:03:00.000Z",
+    })
+    expect(created).toMatchObject({
+      id: "sys-1",
+      eventKind: "system",
+      source: "gus",
+      summary: "Created the group and added Gener, Claudette",
+      systemIcon: "users",
+    })
+
+    const left = mutedSystemEventFromMessage({
+      id: "sys-2",
+      authorName: "Nova",
+      content: "Nova left the group",
+      createdAt: "2026-12-03T19:05:00.000Z",
+    })
+    expect(left).toMatchObject({
+      id: "sys-2",
+      eventKind: "system",
+      source: "Nova",
+      summary: "left the group",
+      systemIcon: "user-minus",
+    })
+
+    const renamed = mutedSystemEventFromMessage({
+      id: "sys-3",
+      authorName: "gus",
+      content: 'Renamed the group to "Launch Crew"',
+      createdAt: "2026-12-03T19:06:00.000Z",
+    })
+    expect(renamed.systemIcon).toBe("pencil")
+
+    const { container } = render(
+      <>
+        <MutedSystemEventRow event={created} />
+        <MutedSystemEventRow event={left} />
+      </>,
+    )
+    const rows = container.querySelectorAll('[data-private-system-event="system"]')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]?.querySelector(".w-10")).not.toBeNull()
+    expect(rows[0]?.textContent).toContain("gus")
+    expect(rows[0]?.textContent).toContain("Created the group and added Gener, Claudette")
+    expect(rows[1]?.textContent).toContain("Nova")
+    expect(rows[1]?.textContent).not.toContain("Nova Nova")
+    expect(rows[1]?.textContent).toContain("left the group")
   })
 })

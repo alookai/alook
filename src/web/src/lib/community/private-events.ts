@@ -1,7 +1,9 @@
 import { BOT_WEBHOOK_PROVIDER_META, type BotWebhookProvider } from "@alook/shared"
 import type { AuditEvent } from "@/lib/community/models/audit"
+import type { Msg } from "@/lib/community/models/message"
 
 export type PrivateEventKind = "schedule" | "webhook" | "im" | "system"
+export type SystemEventIconKind = "thread" | "users" | "user-plus" | "user-minus" | "pencil"
 
 export type PrivateEventItem = {
   id: string
@@ -9,6 +11,7 @@ export type PrivateEventItem = {
   source: string
   summary: string
   provider?: string
+  systemIcon?: SystemEventIconKind
   createdAt: string
   repeatCount?: number
 }
@@ -81,4 +84,36 @@ export function privateEventFromAuditEvent(event: AuditEvent): PrivateEventItem 
   }
 
   return null
+}
+
+function classifySystemEventIcon(
+  content: string,
+  systemKind?: Msg["systemKind"],
+): SystemEventIconKind {
+  if (systemKind === "thread") return "thread"
+  if (/^(Renamed|Cleared) the group/i.test(content)) return "pencil"
+  if (/^Removed | left the group/i.test(content)) return "user-minus"
+  if (/^Created the group/i.test(content)) return "users"
+  return "user-plus"
+}
+
+export function mutedSystemEventFromMessage(
+  m: Pick<Msg, "id" | "content" | "authorName" | "createdAt" | "systemKind">,
+): PrivateEventItem {
+  const rawContent = cleanText(m.content, 240)
+  const rawActor = cleanText(m.authorName, 60)
+  const actor = rawActor && rawActor.toLowerCase() !== "unknown" ? rawActor : ""
+  const source = actor
+  let summary = rawContent
+  if (actor && rawContent.toLowerCase().startsWith(`${actor.toLowerCase()} `)) {
+    summary = rawContent.slice(actor.length).trim()
+  }
+  return {
+    id: m.id,
+    eventKind: "system",
+    source,
+    summary,
+    systemIcon: classifySystemEventIcon(rawContent, m.systemKind),
+    createdAt: m.createdAt ?? "",
+  }
 }

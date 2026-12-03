@@ -1,11 +1,9 @@
 "use client"
 
-import { UserPlus } from "@/components/icons/lucide"
 import { MAX_GROUP_DM_MEMBERS, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { GroupDmAvatar } from "@/components/community/group-dm-avatar"
 import { CommunityPanel } from "@/components/community/shell/community-panel"
-import { IconButton } from "@/components/ui/icon-button"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import { tid } from "@/lib/community/testids"
 import type { GroupDmViewController } from "./use-group-dm-view"
@@ -14,13 +12,11 @@ const ignoreGroupDmThread = () => {}
 
 export function GroupDmHeader({
   group,
-  historyAllowed,
   notifLevel,
   onSetNotifLevel,
   onBack,
 }: {
   group: GroupDmViewController
-  historyAllowed: boolean
   notifLevel: NotifLevel
   onSetNotifLevel: (level: NotifLevel) => void
   onBack: () => void
@@ -52,20 +48,6 @@ export function GroupDmHeader({
       renameValue={group.rawName ?? ""}
       renameTitle="Rename Group"
       onRename={group.onRename}
-      extraActions={historyAllowed ? (
-        <IconButton
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          data-testid={tid.groupDmHeaderInvite}
-          tooltip={group.isFull ? `Group is full (${MAX_GROUP_DM_MEMBERS} / ${MAX_GROUP_DM_MEMBERS})` : "Invite members"}
-          disabled={group.isFull}
-          className="text-muted-foreground hover:text-foreground"
-          onClick={() => group.setInviteOpen(true)}
-        >
-          <UserPlus className="size-4" />
-        </IconButton>
-      ) : undefined}
       onLeave={group.onLeave}
       leaveDescription={group.isCreator
         ? "Ownership will automatically transfer to the earliest active human member. You'll lose access until invited back."
@@ -110,12 +92,13 @@ export function GroupDmSidePanel({
       open={group.rightPanel !== null}
       onOpenChange={(open) => { if (!open) group.setRightPanel(null) }}
       kind={group.rightPanel}
-      members={group.composerMembers}
+      members={group.panelMembers}
       memberScopeId={`group-dm:${dmId}`}
       membersLoading={group.membersLoading}
       membersKnown={group.membersKnown}
       membersFailed={group.membersFailed}
       onRetryMembers={group.refetchMembers}
+      onSearchMembers={group.setMemberSearchQuery}
       onAddMember={historyAllowed && !group.isFull ? () => group.setInviteOpen(true) : undefined}
       manageContext={{
         viewerUserId,
