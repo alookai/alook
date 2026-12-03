@@ -2,7 +2,7 @@
 use serde::Serialize;
 use tauri::plugin::TauriPlugin;
 #[cfg(desktop)]
-use tauri::WebviewWindow;
+use tauri::{Manager, WebviewWindow};
 
 fn runtime_platform() -> &'static str {
     #[cfg(target_os = "macos")]
@@ -63,6 +63,8 @@ pub struct GeometrySnapshot {
     pub viewport_width: f64,
     pub viewport_height: f64,
     pub caption: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f64>,
 }
 
 #[cfg(all(desktop, any(test, not(target_os = "macos"))))]
@@ -95,11 +97,17 @@ pub async fn native_geometry_snapshot(window: WebviewWindow) -> Result<GeometryS
         return Err("untrusted_geometry_caller".into());
     }
     let (sender, receiver) = tokio::sync::oneshot::channel();
+    let zoom = crate::zoom::current_scale(window.app_handle());
     let target = window.clone();
     #[cfg(target_os = "macos")]
     window
         .with_webview(move |platform| {
-            let result = crate::macos_window::measure_geometry(&target, platform.inner());
+            let result = crate::macos_window::measure_geometry(&target, platform.inner()).map(
+                |mut snapshot| {
+                    snapshot.zoom = Some(zoom);
+                    snapshot
+                },
+            );
             let _ = sender.send(result);
         })
         .map_err(|_| "geometry_view_unavailable")?;
@@ -121,6 +129,7 @@ pub async fn native_geometry_snapshot(window: WebviewWindow) -> Result<GeometryS
                         viewport_width,
                         viewport_height,
                         caption: false,
+                        zoom: Some(zoom),
                     })
                 });
             let _ = sender.send(result);
@@ -175,6 +184,7 @@ const factorySource = process.argv[1];
 
 function createEnv({ desktop, responses }) {
   const styles = new Map();
+  let setPropertyCalls = 0;
   const dataset = {};
   const listeners = new Map();
   const timers = [];
@@ -184,7 +194,10 @@ function createEnv({ desktop, responses }) {
   const docElement = {
     dataset,
     style: {
-      setProperty: (k, v) => styles.set(k, v),
+      setProperty: (k, v) => {
+        setPropertyCalls += 1;
+        styles.set(k, v);
+      },
       removeProperty: (k) => styles.delete(k),
     },
   };
@@ -236,24 +249,41 @@ function createEnv({ desktop, responses }) {
   win.top = win;
 
   vm.runInNewContext(`(${factorySource})(${desktop})`, win);
-  return { win, styles, dataset, timers };
+  return { win, styles, dataset, timers, getSetPropertyCalls: () => setPropertyCalls };
 }
 
 (async () => {
-  const valid = { top: 38, right: 0, bottom: 0, left: 0, viewportWidth: 1000, viewportHeight: 700, caption: true };
+  const valid = { top: 38, right: 0, bottom: 0, left: 0, viewportWidth: 1000, viewportHeight: 700, caption: true, zoom: 1 };
+  const resized = { top: 38, right: 0, bottom: 0, left: 0, viewportWidth: 1400, viewportHeight: 700, caption: true, zoom: 1 };
+  const zoomed = { top: 38, right: 0, bottom: 0, left: 0, viewportWidth: 1400, viewportHeight: 700, caption: true, zoom: 1.25 };
   const desktopEnv = createEnv({
     desktop: true,
-    responses: [valid, new Error('minimized 0x0'), valid],
+    responses: [valid, resized, zoomed, new Error('minimized 0x0'), zoomed],
   });
+  let desktopNotifications = 0;
+  desktopEnv.win.__alookNativeGeometry.subscribe(() => { desktopNotifications += 1; });
   await new Promise(r => setImmediate(r));
   assert.equal(desktopEnv.dataset.alookNativeGeometry, 'ready');
-  assert.equal(desktopEnv.styles.get('--app-safe-area-top'), '3.8vw');
+  assert.equal(desktopEnv.styles.get('--app-safe-area-top'), '38px');
   assert.equal(desktopEnv.dataset.alookNativeCaption, 'true');
+
+  const writesAfterReady = desktopEnv.getSetPropertyCalls();
+  const notificationsAfterReady = desktopNotifications;
+  desktopEnv.win.dispatchEvent(new desktopEnv.win.Event('resize'));
+  await new Promise(r => setImmediate(r));
+  assert.equal(desktopEnv.styles.get('--app-safe-area-top'), '38px');
+  assert.equal(desktopEnv.getSetPropertyCalls(), writesAfterReady);
+  assert.equal(desktopNotifications, notificationsAfterReady);
+
+  desktopEnv.win.dispatchEvent(new desktopEnv.win.Event('alook:geometry-change'));
+  await new Promise(r => setImmediate(r));
+  assert.equal(desktopEnv.styles.get('--app-safe-area-top'), '30.4px');
+  assert.equal(desktopNotifications, notificationsAfterReady + 1);
 
   desktopEnv.win.dispatchEvent(new desktopEnv.win.Event('resize'));
   await new Promise(r => setImmediate(r));
   assert.equal(desktopEnv.dataset.alookNativeGeometry, 'error');
-  assert.equal(desktopEnv.styles.get('--app-safe-area-top'), '3.8vw');
+  assert.equal(desktopEnv.styles.get('--app-safe-area-top'), '30.4px');
   assert.equal(desktopEnv.dataset.alookNativeCaption, 'true');
   assert.equal(desktopEnv.win.__alookNativeGeometry.getSnapshot().insets.top, 38);
 
@@ -275,6 +305,7 @@ function createEnv({ desktop, responses }) {
   mobileRetry.fn();
   await new Promise(r => setImmediate(r));
   assert.equal(mobileEnv.dataset.alookNativeGeometry, 'ready');
+  assert.equal(mobileEnv.styles.get('--app-safe-area-top'), `${44 / 390 * 100}vw`);
   assert.equal(mobileEnv.win.__alookNativeGeometry.getSnapshot().insets.bottom, 34);
 })();
 "#,

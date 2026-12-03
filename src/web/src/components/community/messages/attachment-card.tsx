@@ -1,11 +1,12 @@
 "use client"
 
+import { Suspense, lazy } from "react"
 import type { LucideIcon } from "lucide-react"
 import { FileAudio, FileCode2, FileVideo } from "lucide-react";
 import { Archive, CircleCheck, Download, Eye, File, FileImage, FileSpreadsheet, FileText, LoaderCircle, Presentation, RefreshCw } from "@/components/icons/lucide";
 import type { FileAttachment } from "@/lib/community/models/message"
+import { attachmentImageFrameStyle } from "./attachment-layout"
 import { MediaAttachmentBlock } from "./media-attachment-block"
-import { VideoAttachmentBlock } from "./video-attachment-block"
 import { AttachmentContextMenu } from "./attachment-context-menu"
 import { tid } from "@/lib/community/testids"
 import {
@@ -31,6 +32,25 @@ const CATEGORY_ICONS: Record<AttachmentCategory, LucideIcon> = {
   unknown: File,
 }
 
+const LazyVideoAttachmentBlock = lazy(() =>
+  import("./video-attachment-block").then((module) => ({
+    default: module.VideoAttachmentBlock,
+  })),
+)
+
+function VideoAttachmentFallback({ attachment }: { attachment: FileAttachment }) {
+  return (
+    <article
+      data-testid={tid.mediaBlock(attachment.name)}
+      data-media-kind="video"
+      className="alook-video-attachment block max-w-full overflow-hidden rounded-lg border border-border bg-muted/40 [--attachment-image-max-height:200px] sm:[--attachment-image-max-height:240px]"
+      style={attachmentImageFrameStyle(undefined, undefined)}
+    >
+      <span className="sr-only" role="status">Loading media…</span>
+    </article>
+  )
+}
+
 export function AttachmentCard({
   attachment,
   onPreview,
@@ -42,7 +62,11 @@ export function AttachmentCard({
 }) {
   const presentation = resolveAttachmentPresentation(attachment.name, attachment.contentType)
   if (presentation.category === "video") {
-    return <VideoAttachmentBlock attachment={attachment} contextMenuDisabled={contextMenuDisabled} />
+    return (
+      <Suspense fallback={<VideoAttachmentFallback attachment={attachment} />}>
+        <LazyVideoAttachmentBlock attachment={attachment} contextMenuDisabled={contextMenuDisabled} />
+      </Suspense>
+    )
   }
   if (presentation.category === "audio") {
     return (

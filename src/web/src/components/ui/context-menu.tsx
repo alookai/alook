@@ -188,6 +188,15 @@ function ContextMenuTrigger({
   )
 }
 
+function ContextMenuSafeAreaPositioner(
+  props: ContextMenuPrimitive.Positioner.Props,
+) {
+  const safeBoundary = useSafeAreaBoundary()
+  return (
+    <ContextMenuPrimitive.Positioner collisionBoundary={safeBoundary} {...props} />
+  )
+}
+
 function ContextMenuContent({
   className,
   children,
@@ -203,10 +212,9 @@ function ContextMenuContent({
     "align" | "alignOffset" | "side" | "sideOffset"
   >) {
   const renderPopup = useNativeBackPopupRender<ContextMenuPrimitive.Popup.State>(render)
-  const safeBoundary = useSafeAreaBoundary()
   return (
     <ContextMenuPrimitive.Portal>
-      <ContextMenuPrimitive.Positioner collisionBoundary={safeBoundary}
+      <ContextMenuSafeAreaPositioner
         className="isolate z-50 outline-none"
         align={align}
         alignOffset={alignOffset}
@@ -227,7 +235,7 @@ function ContextMenuContent({
             <ScrollBar />
           </ScrollAreaRoot>
         </ContextMenuPrimitive.Popup>
-      </ContextMenuPrimitive.Positioner>
+      </ContextMenuSafeAreaPositioner>
     </ContextMenuPrimitive.Portal>
   )
 }

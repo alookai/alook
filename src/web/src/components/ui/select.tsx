@@ -63,6 +63,13 @@ function SelectTrigger({
   )
 }
 
+function SelectSafeAreaPositioner(props: SelectPrimitive.Positioner.Props) {
+  const safeBoundary = useSafeAreaBoundary()
+  return (
+    <SelectPrimitive.Positioner collisionBoundary={safeBoundary} {...props} />
+  )
+}
+
 function SelectContent({
   className,
   children,
@@ -80,10 +87,9 @@ function SelectContent({
     "align" | "alignOffset" | "side" | "sideOffset" | "alignItemWithTrigger"
   >) {
   const renderPopup = useNativeBackPopupRender<SelectPrimitive.Popup.State>(render)
-  const safeBoundary = useSafeAreaBoundary()
   return (
     <SelectPrimitive.Portal container={portalContainer}>
-      <SelectPrimitive.Positioner collisionBoundary={safeBoundary}
+      <SelectSafeAreaPositioner
         side={side}
         sideOffset={sideOffset}
         align={align}
@@ -110,7 +116,7 @@ function SelectContent({
           </ScrollAreaRoot>
           <SelectScrollDownButton />
         </SelectPrimitive.Popup>
-      </SelectPrimitive.Positioner>
+      </SelectSafeAreaPositioner>
     </SelectPrimitive.Portal>
   )
 }

@@ -65,7 +65,7 @@ export function useProfileSecondaryPosition(
   x: number,
   y: number,
 ) {
-  const boundary = useSafeAreaBoundary()
+  const boundary = useSafeAreaBoundary(Boolean(enabled && previewId))
   const popoverRef = useRef<HTMLDivElement | null>(null)
   const cardRef = useRef<HTMLDivElement | null>(null)
   const previewRef = useRef<HTMLDivElement | null>(null)

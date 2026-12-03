@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import React from "react"
-import { act, fireEvent } from "@/test/react-dom-harness"
+import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 
 const useMessageMock = vi.fn()
@@ -367,7 +367,9 @@ describe("ThreadOpener image attachment layout", () => {
     try {
       expect(renderer!.getByTestId("community-media-block-clip.webm"))
         .toHaveAttribute("data-media-kind", "video")
-      expect(renderer!.container.querySelectorAll("video")).toHaveLength(1)
+      await waitFor(() => {
+        expect(renderer!.container.querySelectorAll("video")).toHaveLength(1)
+      })
       const player = renderer!.container.querySelector("video")!
       expect(player).toHaveAttribute("src", media.url)
       expect(player.autoplay).toBe(false)

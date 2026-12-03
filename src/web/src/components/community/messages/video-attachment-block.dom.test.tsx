@@ -57,7 +57,7 @@ function setup() {
   return { screen, video }
 }
 
-function setupMessage() {
+async function setupMessage() {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} })
   vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} unobserve() {} })
   const onReply = vi.fn()
@@ -65,6 +65,7 @@ function setupMessage() {
     content: "Video controls in a message", createdAt: new Date(0).toISOString(), grouped: false, attachments: [attachment] }}
     hoverCapable={false} onReply={onReply} onCopy={vi.fn()} onOpenThread={vi.fn()} />)
   mounted.push(screen)
+  await waitFor(() => expect(screen.container.querySelector("video")).not.toBeNull())
   return { screen, video: screen.container.querySelector("video")!, onReply }
 }
 
@@ -234,7 +235,7 @@ describe("video attachment", () => {
     fallbackMenus()
     const fetch = vi.fn().mockRejectedValue(new Error("offline"))
     vi.stubGlobal("fetch", fetch)
-    const { screen, video } = setupMessage()
+    const { screen, video } = await setupMessage()
     metadata(video)
     fireEvent.seeked(video)
     await touchTap(screen.getByRole("button", { name: "Play video clip.mp4" }))
@@ -261,7 +262,7 @@ describe("video attachment", () => {
 
   it("does not start message reply swiping from a video menu item", async () => {
     fallbackMenus()
-    const { screen, video, onReply } = setupMessage()
+    const { screen, video, onReply } = await setupMessage()
     metadata(video)
     await touchTap(screen.getByRole("button", { name: "Play video clip.mp4" }))
     await touchTap(screen.getByRole("button", { name: "More" }))
