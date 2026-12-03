@@ -222,16 +222,15 @@ function ContentImageAttempt({
       className={cn("relative overflow-hidden bg-muted/30", frameClassName)}
       style={frameStyle}
     >
-      {onActivate && status !== "error" ? (
+      {media}
+      {onActivate && status !== "error" && (
         <button
           type="button"
           aria-label={activateLabel ?? `Open ${alt}`}
           onClick={onActivate}
-          className="absolute inset-0 z-1 block size-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        >
-          {media}
-        </button>
-      ) : media}
+          className="absolute inset-0 z-1 block size-full cursor-pointer bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        />
+      )}
       {status === "error" && (
         <div
           role="status"

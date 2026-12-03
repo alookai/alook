@@ -2,6 +2,7 @@
 
 import { memo, useCallback } from "react"
 import { Message } from "./message"
+import { MessageBlockActionsContext } from "./message-block-action-bar"
 import type { FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 
@@ -93,38 +94,40 @@ function MessageRowImpl(props: MessageRowProps) {
   // and these ternaries are stable too (they only flip when the source appears
   // /disappears, which is rare), so the memo still bails on normal re-renders.
   return (
-    <Message
-      m={m}
-      bodyKey={bodyKey}
-      viewerUserId={viewerUserId}
-      onSubmitDecisionCard={onSubmitDecisionCard}
-      liveRespondedUserIds={liveRespondedUserIds}
-      hoverCapable={hoverCapable}
-      pinned={pinned}
-      highlighted={highlighted}
-      onOpenThread={onOpenThread}
-      onOpenProfile={onOpenProfile}
-      onJumpReply={onJumpToId && replyToId ? onJumpReply : undefined}
-      onToggleReaction={onToggleReactionId ? onToggleReaction : undefined}
-      onReact={onReactId ? onReact : undefined}
-      onReply={onReplyId ? onReply : undefined}
-      onMentionAuthor={mentionText && onInsertMentionText ? onMentionAuthor : undefined}
-      onPin={onPinId ? onPin : undefined}
-      onMark={onMarkId ? onMark : undefined}
-      onCreateThread={onCreateThreadId ? onCreateThread : undefined}
-      onCopy={onCopyId ? onCopy : undefined}
-      onRetry={onRetryId ? onRetry : undefined}
-      onDismiss={onDismissId ? onDismiss : undefined}
-      onPreviewImage={onPreviewImage}
-      onPreviewAttachment={onPreviewAttachment}
-      resolveUserName={resolveUserName}
-      onImageLoad={onImageLoad}
-      selectMode={selectMode}
-      selected={selected}
-      onToggleSelect={onToggleSelectId ? onToggleSelect : undefined}
-      onEnterSelect={onEnterSelectId ? onEnterSelect : undefined}
-      onShareSingle={onShareSingleId ? onShareSingle : undefined}
-    />
+    <MessageBlockActionsContext value={true}>
+      <Message
+        m={m}
+        bodyKey={bodyKey}
+        viewerUserId={viewerUserId}
+        onSubmitDecisionCard={onSubmitDecisionCard}
+        liveRespondedUserIds={liveRespondedUserIds}
+        hoverCapable={hoverCapable}
+        pinned={pinned}
+        highlighted={highlighted}
+        onOpenThread={onOpenThread}
+        onOpenProfile={onOpenProfile}
+        onJumpReply={onJumpToId && replyToId ? onJumpReply : undefined}
+        onToggleReaction={onToggleReactionId ? onToggleReaction : undefined}
+        onReact={onReactId ? onReact : undefined}
+        onReply={onReplyId ? onReply : undefined}
+        onMentionAuthor={mentionText && onInsertMentionText ? onMentionAuthor : undefined}
+        onPin={onPinId ? onPin : undefined}
+        onMark={onMarkId ? onMark : undefined}
+        onCreateThread={onCreateThreadId ? onCreateThread : undefined}
+        onCopy={onCopyId ? onCopy : undefined}
+        onRetry={onRetryId ? onRetry : undefined}
+        onDismiss={onDismissId ? onDismiss : undefined}
+        onPreviewImage={onPreviewImage}
+        onPreviewAttachment={onPreviewAttachment}
+        resolveUserName={resolveUserName}
+        onImageLoad={onImageLoad}
+        selectMode={selectMode}
+        selected={selected}
+        onToggleSelect={onToggleSelectId ? onToggleSelect : undefined}
+        onEnterSelect={onEnterSelectId ? onEnterSelect : undefined}
+        onShareSingle={onShareSingleId ? onShareSingle : undefined}
+      />
+    </MessageBlockActionsContext>
   )
 }
 

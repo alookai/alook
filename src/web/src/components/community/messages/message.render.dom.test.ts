@@ -1076,7 +1076,7 @@ describe("Message image attachment layout", () => {
     const image = view.getByRole("img", { name: "photo.png", exact: true })
     expect(image).toHaveAttribute("src", "/thumbnail")
     expect(image).toHaveAttribute("loading", "lazy")
-    fireEvent.click(image)
+    fireEvent.click(view.getByRole("button", { name: "Open photo.png" }))
     expect(onPreviewImage).toHaveBeenCalledOnce()
     expect(onPreviewImage).toHaveBeenCalledWith({ key: "m1:0", originalUrl: "/original", thumbnailUrl: "/thumbnail", name: "photo.png", width: 640, height: 480, images: [{ key: "m1:0", originalUrl: "/original", thumbnailUrl: "/thumbnail", name: "photo.png", width: 640, height: 480 }] })
   })

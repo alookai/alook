@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { AccountFixtures } from "../../preview/business-fixtures"
+import { CommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { MessageShareDialog } from "@/components/community/messages/message-share-dialog"
@@ -8,9 +9,43 @@ import { SHARE_CARD_WIDTH, ShareCard } from "@/components/community/messages/sha
 import { useSharePreviewScale } from "@/hooks/community/use-share-preview-scale"
 import { useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
 import { applyHighlightToRange, clearHighlights, hasHighlights } from "@/lib/community/highlight-range"
-import type { RenderMsg } from "@/lib/community/models/message"
+import type { Attachment, RenderMsg } from "@/lib/community/models/message"
 
-type ScenarioId = "single" | "thread" | "rich"
+type ScenarioId = "single" | "thread" | "rich" | "images2" | "images3" | "images4" | "images6" | "richBlocks"
+
+type StoryImageAttachment = Extract<Attachment, { kind: "image" }>
+
+const GALLERY_IMAGES: readonly StoryImageAttachment[] = [
+  { kind: "image", name: "continuity.webp", url: "/landing/posters/continuity.webp", thumbnailUrl: "/landing/posters/continuity.webp", contentType: "image/webp", width: 1200, height: 900 },
+  { kind: "image", name: "identity.webp", url: "/landing/posters/identity.webp", thumbnailUrl: "/landing/posters/identity.webp", contentType: "image/webp", width: 1200, height: 900 },
+  { kind: "image", name: "machine.webp", url: "/landing/posters/machine.webp", thumbnailUrl: "/landing/posters/machine.webp", contentType: "image/webp", width: 1200, height: 900 },
+  { kind: "image", name: "mobile.webp", url: "/landing/posters/mobile.webp", thumbnailUrl: "/landing/posters/mobile.webp", contentType: "image/webp", width: 1200, height: 900 },
+  { kind: "image", name: "profile.webp", url: "/landing/posters/profile.webp", thumbnailUrl: "/landing/posters/profile.webp", contentType: "image/webp", width: 1200, height: 900 },
+  { kind: "image", name: "server.webp", url: "/landing/posters/server.webp", thumbnailUrl: "/landing/posters/server.webp", contentType: "image/webp", width: 1200, height: 900 },
+]
+
+const RICH_BLOCKS_MARKDOWN = [
+  "Full release summary on [Alook](https://alook.ai) with default-expanded blocks:",
+  "",
+  "| Surface | Budget | Wrapping | Notes |",
+  "| --- | --- | --- | --- |",
+  "| Single image | Full resolution | Single column | Crisp for screenshots and text |",
+  "| Multi-image grid | Thumbnail reuse | 2-col max 4 tiles | Avoids redundant fetches and overlays overflow count |",
+  "| Tables and code | Unclipped height | Locked 560px width | Wraps cleanly inside the share card frame |",
+  "",
+  "```ts",
+  "export function computeShareScale(stageWidth: number, cardWidth = 560): number {",
+  "  return stageWidth < cardWidth ? stageWidth / cardWidth : 1",
+  "}",
+  "```",
+  "",
+  "```mermaid",
+  "flowchart LR",
+  "  A[Select messages] --> B[Resolve assets]",
+  "  B --> C[Freeze 560px card]",
+  "  C --> D[Export PNG]",
+  "```",
+].join("\n")
 
 type ViewportOption = Readonly<{
   id: "desktop" | "tablet" | "mobile" | "compact"
@@ -107,6 +142,85 @@ const SCENARIOS: Record<ScenarioId, { label: string; messages: readonly RenderMs
       },
     ],
   },
+  images2: {
+    label: "2 Images",
+    messages: [
+      {
+        id: "story-share-images-2",
+        type: "chat",
+        seq: 1,
+        authorId: "demo-alli",
+        authorName: "Alli",
+        content: "Two images render side by side in a balanced 2-column row.",
+        createdAt: "2026-12-03T06:06:00.000Z",
+        grouped: false,
+        attachments: [...GALLERY_IMAGES.slice(0, 2)],
+      },
+    ],
+  },
+  images3: {
+    label: "3 Images",
+    messages: [
+      {
+        id: "story-share-images-3",
+        type: "chat",
+        seq: 1,
+        authorId: "demo-shelly",
+        authorName: "Shelly",
+        content: "Three images lead with a wide 16:9 hero tile above two 4:3 tiles.",
+        createdAt: "2026-12-03T06:07:00.000Z",
+        grouped: false,
+        attachments: [...GALLERY_IMAGES.slice(0, 3)],
+      },
+    ],
+  },
+  images4: {
+    label: "4 Images",
+    messages: [
+      {
+        id: "story-share-images-4",
+        type: "chat",
+        seq: 1,
+        authorId: "demo-gus",
+        authorName: "Gus",
+        content: "Four images arrange into a 2x2 grid.",
+        createdAt: "2026-12-03T06:08:00.000Z",
+        grouped: false,
+        attachments: [...GALLERY_IMAGES.slice(0, 4)],
+      },
+    ],
+  },
+  images6: {
+    label: "6 Images (+2)",
+    messages: [
+      {
+        id: "story-share-images-6",
+        type: "chat",
+        seq: 1,
+        authorId: "demo-alli",
+        authorName: "Alli",
+        content: "Six images cap at four tiles and overlay the remaining count on tile four.",
+        createdAt: "2026-12-03T06:09:00.000Z",
+        grouped: false,
+        attachments: [...GALLERY_IMAGES],
+      },
+    ],
+  },
+  richBlocks: {
+    label: "Rich Blocks",
+    messages: [
+      {
+        id: "story-share-rich-blocks-1",
+        type: "chat",
+        seq: 1,
+        authorId: "demo-gus",
+        authorName: "Gus",
+        content: RICH_BLOCKS_MARKDOWN,
+        createdAt: "2026-12-03T06:10:00.000Z",
+        grouped: false,
+      },
+    ],
+  },
 }
 
 const PROFILE_IDS = ["demo-alli", "demo-shelly", "demo-gus"]
@@ -140,6 +254,10 @@ function ShareCardWorkbench({
   const readyAssets = useMemo(() => {
     const map = new Map<string, string | null>()
     map.set("content:/icon-512.png", "/icon-512.png")
+    for (const image of GALLERY_IMAGES) {
+      map.set(`content:${image.url}`, image.url)
+      if (image.thumbnailUrl) map.set(`content:${image.thumbnailUrl}`, image.thumbnailUrl)
+    }
     return map
   }, [])
 
@@ -192,8 +310,8 @@ function ShareCardWorkbench({
           <Tabs
             value={scenarioId}
             onValueChange={(next) => {
-              if (next === "single" || next === "thread" || next === "rich") {
-                setScenarioId(next)
+              if (next in SCENARIOS) {
+                setScenarioId(next as ScenarioId)
                 setHighlighted(false)
               }
             }}
@@ -276,7 +394,9 @@ const meta = {
   decorators: [
     (Story) => (
       <AccountFixtures>
-        <Story />
+        <CommunityPreviewNavigation value={false}>
+          <Story />
+        </CommunityPreviewNavigation>
       </AccountFixtures>
     ),
   ],
@@ -312,5 +432,40 @@ export const RichMediaCard: Story = {
   args: {
     initialViewport: "tablet",
     initialScenario: "rich",
+  },
+}
+
+export const MultiImageTwo: Story = {
+  args: {
+    initialViewport: "desktop",
+    initialScenario: "images2",
+  },
+}
+
+export const MultiImageThree: Story = {
+  args: {
+    initialViewport: "desktop",
+    initialScenario: "images3",
+  },
+}
+
+export const MultiImageFour: Story = {
+  args: {
+    initialViewport: "desktop",
+    initialScenario: "images4",
+  },
+}
+
+export const MultiImageOverflowSix: Story = {
+  args: {
+    initialViewport: "desktop",
+    initialScenario: "images6",
+  },
+}
+
+export const RichBlocksCard: Story = {
+  args: {
+    initialViewport: "desktop",
+    initialScenario: "richBlocks",
   },
 }

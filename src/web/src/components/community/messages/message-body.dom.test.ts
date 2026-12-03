@@ -8,10 +8,15 @@ import { resolve } from "node:path"
 import { extractTableDataFromElement } from "streamdown"
 import fullMessagePlugins from "./message-body-full"
 import { isPlainTextMessageBody, MessageBody as RealMessageBody } from "./message-body"
+import { MessageBlockActionsContext } from "./message-block-action-bar"
 import { MessageBodyView } from "./message-body-view"
 
 function MessageBody(props: Omit<React.ComponentProps<typeof MessageBodyView>, "plugins">) {
-  return React.createElement(MessageBodyView, { ...props, plugins: fullMessagePlugins })
+  return React.createElement(
+    MessageBlockActionsContext,
+    { value: true },
+    React.createElement(MessageBodyView, { ...props, plugins: fullMessagePlugins }),
+  )
 }
 
 describe("MessageBody — plain URL rendering", () => {

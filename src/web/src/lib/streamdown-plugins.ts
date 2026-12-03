@@ -134,6 +134,25 @@ const instance: MermaidInstance = {
   },
 };
 
+export async function renderMermaidForShare(id: string, source: string) {
+  engine ??= import("@streamdown/mermaid")
+    .then(({ createMermaidPlugin }) => createMermaidPlugin(options))
+    .catch((error: unknown) => {
+      engine = undefined
+      throw error
+    })
+  const plugin = await engine
+  const renderer = plugin.getMermaid()
+  renderer.initialize(
+    readLiveMermaidConfig({
+      htmlLabels: false,
+    }),
+  )
+  appliedRevision = -1
+  appliedLiveSignature = ""
+  return renderer.render(id, source)
+}
+
 export const mermaid: DiagramPlugin = {
   name: "mermaid",
   type: "diagram",

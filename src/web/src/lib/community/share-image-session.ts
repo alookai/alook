@@ -7,24 +7,31 @@ import {
 import { renderFaceSvg } from "@/lib/avatar/face"
 import { syncShareStickerFrame } from "./share-sticker-frame"
 
-const SHARE_IMAGE_ASSET_TIMEOUT_MS = 5_000
+const SHARE_IMAGE_ASSET_TIMEOUT_MS = 15_000
 const SHARE_IMAGE_RENDER_TIMEOUT_MS = 15_000
-const SHARE_IMAGE_MAX_ASSET_BYTES = 10 * 1024 * 1024
-const SHARE_IMAGE_MAX_SESSION_ASSET_BYTES = 10 * 1024 * 1024
-const SHARE_IMAGE_MAX_DECODED_DIMENSION = 8_192
-const SHARE_IMAGE_MAX_DECODED_PIXELS = 16 * 1024 * 1024
-const SHARE_IMAGE_MAX_SESSION_DECODED_PIXELS = 16 * 1024 * 1024
+const SHARE_IMAGE_MAX_ASSET_BYTES = 25 * 1024 * 1024
+const SHARE_IMAGE_MAX_SESSION_ASSET_BYTES = 100 * 1024 * 1024
+const SHARE_IMAGE_MAX_PEAK_DECODE_DIMENSION = 16_384
+const SHARE_IMAGE_MAX_PEAK_DECODE_PIXELS = 64 * 1024 * 1024
+const SHARE_IMAGE_MAX_SESSION_OUTPUT_PIXELS = 16 * 1024 * 1024
 const SHARE_IMAGE_MAX_STATIC_DIMENSION = 4_096
 const SHARE_IMAGE_MAX_STATIC_PIXELS = 4 * 1024 * 1024
 const SHARE_IMAGE_MAX_STATIC_ASSET_BYTES = 10 * 1024 * 1024
-const SHARE_IMAGE_MAX_SESSION_STATIC_BYTES = 10 * 1024 * 1024
+const SHARE_IMAGE_MAX_SESSION_STATIC_BYTES = 25 * 1024 * 1024
 const SHARE_IMAGE_PIXEL_RATIO = 2
+const SHARE_IMAGE_JPEG_QUALITY = 0.92
+const SHARE_IMAGE_LOSSY_MIN_PIXELS = 16_384
+const SHARE_IMAGE_STEP_DOWN_SCALES = [2, 1.5, 1] as const
+const STATIC_IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"])
+const PENDING_SOURCE_SELECTOR = '[data-slot="skeleton"], [data-share-pending="true"]'
 
 const THEME_PROPERTIES = [
   "--background",
   "--foreground",
   "--card",
   "--card-foreground",
+  "--popover",
+  "--popover-foreground",
   "--primary",
   "--primary-foreground",
   "--secondary",
@@ -33,11 +40,24 @@ const THEME_PROPERTIES = [
   "--muted-foreground",
   "--accent",
   "--accent-foreground",
+  "--destructive",
+  "--destructive-foreground",
+  "--warning",
+  "--link",
   "--border",
   "--ring",
   "--font-sans",
+  "--font-mono",
   "--font-caveat",
   "--font-brand",
+  "--code-block-bg",
+  "--code-block-fg",
+  "--code-block-border",
+  "--diagram-surface",
+  "--diagram-bg",
+  "--diagram-border",
+  "--diagram-text",
+  "--diagram-line",
   "--radius",
   "--e1",
   "--e2",
@@ -101,7 +121,7 @@ type ShareImageStaticizer = (
   signal: AbortSignal,
   budget: ShareImageAssetBudget,
 ) => Promise<Blob>
-type ShareImageStaticizeQueue = (run: () => Promise<Blob>) => Promise<Blob>
+type ShareImageStaticizeQueue = <T>(run: () => Promise<T>) => Promise<T>
 
 type PrepareShareImageSessionOptions = {
   fetchAsset?: ShareImageFetch
@@ -116,6 +136,9 @@ type PrepareShareImageSessionOptions = {
 type CaptureShareImageOptions = {
   timeoutMs?: number
   signal?: AbortSignal
+  maxBytes?: number
+  scales?: readonly number[]
+  waitForPaint?: () => Promise<void>
 }
 
 type ShareImageAssetBudget = {
@@ -125,7 +148,7 @@ type ShareImageAssetBudget = {
   staticBytes: number
 }
 
-class ShareImageSessionBudgetError extends Error {
+export class ShareImageSessionBudgetError extends Error {
   constructor(readonly limit: string) {
     super(`Share image assets exceed the ${limit} limit`)
     this.name = "ShareImageSessionBudgetError"
@@ -182,15 +205,14 @@ async function withDeadline<T>(
   }
 }
 
-async function waitForSource(
+async function waitForPendingElements(
   node: HTMLElement,
   signal: AbortSignal,
-  waitForPaint: () => Promise<void>,
 ): Promise<void> {
-  while (node.querySelector('[data-slot="skeleton"]')) {
+  while (node.querySelector(PENDING_SOURCE_SELECTOR)) {
     await new Promise<void>((resolve, reject) => {
       const observer = new MutationObserver(() => {
-        if (node.querySelector('[data-slot="skeleton"]')) return
+        if (node.querySelector(PENDING_SOURCE_SELECTOR)) return
         observer.disconnect()
         signal.removeEventListener("abort", abort)
         resolve()
@@ -199,15 +221,28 @@ async function waitForSource(
         observer.disconnect()
         reject(abortError())
       }
-      observer.observe(node, { childList: true, subtree: true })
+      observer.observe(node, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["data-share-pending", "data-slot"],
+      })
       signal.addEventListener("abort", abort, { once: true })
-      if (!node.querySelector('[data-slot="skeleton"]')) {
+      if (!node.querySelector(PENDING_SOURCE_SELECTOR)) {
         observer.disconnect()
         signal.removeEventListener("abort", abort)
         resolve()
       }
     })
   }
+}
+
+async function waitForSource(
+  node: HTMLElement,
+  signal: AbortSignal,
+  waitForPaint: () => Promise<void>,
+): Promise<void> {
+  await waitForPendingElements(node, signal)
   await waitForPaint()
   throwIfAborted(signal)
   await waitForPaint()
@@ -222,6 +257,10 @@ function imageKind(image: HTMLImageElement): "identity" | "content" {
     || image.getAttribute("data-remote-image-kind") === "identity"
     ? "identity"
     : "content"
+}
+
+function isOptionalMarkdownImage(image: HTMLImageElement): boolean {
+  return imageKind(image) === "content" && image.getAttribute("data-streamdown") === "image"
 }
 
 function assetRequest(image: HTMLImageElement): { cacheKey: string; url: string; credentials: RequestCredentials } {
@@ -251,14 +290,20 @@ function consumeAssetBytes(budget: ShareImageAssetBudget, byteLength: number): v
   budget.usedBytes += byteLength
 }
 
-function consumeDecodedPixels(budget: ShareImageAssetBudget, width: number, height: number): void {
+function assertPeakDecodeLimits(width: number, height: number): void {
   const pixels = width * height
   if (
-    width > SHARE_IMAGE_MAX_DECODED_DIMENSION
-    || height > SHARE_IMAGE_MAX_DECODED_DIMENSION
-    || pixels > SHARE_IMAGE_MAX_DECODED_PIXELS
-    || pixels > SHARE_IMAGE_MAX_SESSION_DECODED_PIXELS - budget.decodedPixels
+    width > SHARE_IMAGE_MAX_PEAK_DECODE_DIMENSION
+    || height > SHARE_IMAGE_MAX_PEAK_DECODE_DIMENSION
+    || pixels > SHARE_IMAGE_MAX_PEAK_DECODE_PIXELS
   ) {
+    throw new ShareImageSessionBudgetError("decoded pixel")
+  }
+}
+
+function consumeOutputPixels(budget: ShareImageAssetBudget, width: number, height: number): void {
+  const pixels = width * height
+  if (pixels > SHARE_IMAGE_MAX_SESSION_OUTPUT_PIXELS - budget.decodedPixels) {
     throw new ShareImageSessionBudgetError("decoded pixel")
   }
   budget.decodedPixels += pixels
@@ -269,7 +314,7 @@ function consumeStaticBytes(budget: ShareImageAssetBudget, byteLength: number): 
     byteLength > SHARE_IMAGE_MAX_STATIC_ASSET_BYTES
     || byteLength > SHARE_IMAGE_MAX_SESSION_STATIC_BYTES - budget.staticBytes
   ) {
-    throw new ShareImageSessionBudgetError("static PNG byte")
+    throw new ShareImageSessionBudgetError("static image byte")
   }
   budget.staticBytes += byteLength
 }
@@ -324,6 +369,7 @@ async function extractFontEmbedCSS(card: HTMLElement): Promise<string> {
   const context = await createContext(card, {
     autoDestruct: false,
     fetch: { bypassingCache: false },
+    filter: (node) => !(node instanceof Element && node.tagName === "IMG"),
   })
   try {
     await domToForeignObjectSvg(context)
@@ -339,13 +385,13 @@ function assetTarget(image: HTMLImageElement): ShareImageAssetTarget {
   if (imageKind(image) === "content" && deferredSource) {
     // A deferred prepare-mode `<img>` (no `src` yet, using `data-share-image-src`)
     // lays out as its broken-image/alt-text box when width/height metadata are omitted,
-    // which would shrink the staticized PNG to a tiny thumbnail. Derive the target from
-    // CSS max-height and the containing card width instead.
+    // which would shrink the staticized image to a tiny thumbnail. Derive the target from
+    // CSS max-height and the containing message column (or card) width instead.
     const style = getComputedStyle(image)
     const maxHeight = parseCssPx(style.maxHeight)
     const containerWidth = Math.max(
       parseCssPx(style.maxWidth),
-      image.closest<HTMLElement>("[data-share-card-source], [data-share-card]")?.getBoundingClientRect().width ?? 0,
+      image.closest<HTMLElement>("[data-share-content-column], [data-share-body-id], [data-share-card-source], [data-share-card]")?.getBoundingClientRect().width ?? 0,
     )
     const widthCss = Math.max(rect.width, containerWidth)
     const heightCss = Math.max(rect.height, maxHeight)
@@ -393,7 +439,24 @@ function staticImageSize(
   }
 }
 
-function canvasToPng(canvas: HTMLCanvasElement, signal: AbortSignal): Promise<Blob> {
+function canvasHasTransparency(
+  context: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+): boolean {
+  if (typeof context.getImageData !== "function") return true
+  const { data } = context.getImageData(0, 0, width, height)
+  for (let index = 3; index < data.length; index += 4) {
+    if (data[index]! < 255) return true
+  }
+  return false
+}
+
+function canvasToStaticBlob(
+  canvas: HTMLCanvasElement,
+  signal: AbortSignal,
+  preferJpeg: boolean,
+): Promise<Blob> {
   throwIfAborted(signal)
   return new Promise((resolve, reject) => {
     let settled = false
@@ -402,13 +465,17 @@ function canvasToPng(canvas: HTMLCanvasElement, signal: AbortSignal): Promise<Bl
       settled = true
       signal.removeEventListener("abort", abort)
       if (error) reject(error)
-      else if (!blob || blob.size === 0) reject(new Error("Static PNG encoder returned no image"))
+      else if (!blob || blob.size === 0) reject(new Error("Static image encoder returned no image"))
       else resolve(blob)
     }
     const abort = () => finish(undefined, abortError())
     signal.addEventListener("abort", abort, { once: true })
     try {
-      canvas.toBlob((blob) => finish(blob), "image/png")
+      if (preferJpeg) {
+        canvas.toBlob((blob) => finish(blob), "image/jpeg", SHARE_IMAGE_JPEG_QUALITY)
+      } else {
+        canvas.toBlob((blob) => finish(blob), "image/png")
+      }
     } catch (error) {
       finish(undefined, error)
     }
@@ -420,13 +487,14 @@ async function staticizeImage(
   target: ShareImageAssetTarget,
   signal: AbortSignal,
   budget: ShareImageAssetBudget,
+  options: { sourceMimeType?: string; allowLossy?: boolean } = {},
 ): Promise<Blob> {
   throwIfAborted(signal)
   const loaded = image instanceof HTMLImageElement
   const width = loaded ? image.naturalWidth : image.width
   const height = loaded ? image.naturalHeight : image.height
   if (width <= 0 || height <= 0) throw new Error("Decoded image has no pixels")
-  if (!loaded) consumeDecodedPixels(budget, width, height)
+  if (!loaded) assertPeakDecodeLimits(width, height)
   const size = staticImageSize(width, height, target)
   const canvas = document.createElement("canvas")
   canvas.width = size.width
@@ -435,8 +503,17 @@ async function staticizeImage(
     const context = canvas.getContext("2d")
     if (!context) throw new Error("Static image canvas is unavailable")
     context.drawImage(image, 0, 0, size.width, size.height)
-    const blob = await canvasToPng(canvas, signal)
-    if (loaded) consumeDecodedPixels(budget, size.width, size.height)
+    const preferJpeg = Boolean(
+      options.allowLossy && (
+        options.sourceMimeType === "image/jpeg"
+        || (
+          size.width * size.height >= SHARE_IMAGE_LOSSY_MIN_PIXELS
+          && !canvasHasTransparency(context, size.width, size.height)
+        )
+      ),
+    )
+    const blob = await canvasToStaticBlob(canvas, signal, preferJpeg)
+    consumeOutputPixels(budget, size.width, size.height)
     return blob
   } finally {
     canvas.width = 0
@@ -467,7 +544,10 @@ async function staticizeImageBlob(
   }
   const bitmap = await createImageBitmap(blob)
   try {
-    return await staticizeImage(bitmap, target, signal, budget)
+    return await staticizeImage(bitmap, target, signal, budget, {
+      sourceMimeType: blob.type,
+      allowLossy: blob.type !== "image/gif",
+    })
   } finally {
     bitmap.close()
   }
@@ -592,17 +672,45 @@ function decodeDataUrl(dataUrl: string, signal: AbortSignal): Promise<void> {
 }
 
 async function encodeStaticImage(blob: Blob, signal: AbortSignal, budget: ShareImageAssetBudget): Promise<string> {
-  if (blob.type !== "image/png") throw new Error("Static image encoder returned a non-PNG image")
+  if (!STATIC_IMAGE_MIME_TYPES.has(blob.type)) {
+    throw new Error("Static image encoder returned an unsupported image type")
+  }
   consumeStaticBytes(budget, blob.size)
   const dataUrl = await blobToDataUrl(blob, signal)
   await decodeDataUrl(dataUrl, signal)
   return dataUrl
 }
 
+function findReusableLoadedImage(
+  image: HTMLImageElement,
+  cacheKey: string,
+  target: ShareImageAssetTarget,
+  loadedImages: Map<string, HTMLImageElement>,
+): { key: string; element: HTMLImageElement } | null {
+  const exact = loadedImages.get(cacheKey)
+  if (exact) return { key: cacheKey, element: exact }
+  const thumbnailSource = image.getAttribute("data-share-image-thumbnail-src")
+  if (!thumbnailSource) return null
+  try {
+    const thumbnailKey = new URL(thumbnailSource, window.location.href).href
+    const loadedThumb = loadedImages.get(thumbnailKey)
+    if (!loadedThumb) return null
+    const coversWidth = target.width <= 0 || loadedThumb.naturalWidth >= target.width
+    const coversHeight = target.height <= 0 || loadedThumb.naturalHeight >= target.height
+    if (coversWidth && coversHeight) {
+      return { key: thumbnailKey, element: loadedThumb }
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
 async function resolveImage(
   image: HTMLImageElement,
   fetchAsset: ShareImageFetch,
-  signal: AbortSignal,
+  sessionSignal: AbortSignal,
+  timeoutMs: number,
   assetCache: Map<string, Promise<string>>,
   assetTargets: Map<string, ShareImageAssetTarget>,
   budget: ShareImageAssetBudget,
@@ -611,53 +719,108 @@ async function resolveImage(
   loadedImages: Map<string, HTMLImageElement>,
 ): Promise<string | null> {
   const kind = imageKind(image)
+  const optionalMarkdown = isOptionalMarkdownImage(image)
   try {
     const source = imageSource(image)
     if (!source) throw new Error("Image source is missing")
     const cacheKey = new URL(source, window.location.href).href
     const target = assetTargets.get(cacheKey) ?? assetTarget(image)
-    const loaded = loadedImages.get(cacheKey)
-    if (loaded) {
-      const pixelKey = `pixels:${cacheKey}`
+    const reusable = findReusableLoadedImage(image, cacheKey, target, loadedImages)
+    if (reusable) {
+      const pixelKey = `pixels:${reusable.key}`
       let pixels = assetCache.get(pixelKey)
       if (!pixels) {
-        pixels = enqueueStaticize(() => staticizeImage(loaded, target, signal, budget))
-          .then((blob) => encodeStaticImage(blob, signal, budget))
+        pixels = enqueueStaticize(() => withDeadline("assets", timeoutMs, sessionSignal, async (staticSignal) => {
+          const blob = await staticizeImage(reusable.element, target, staticSignal, budget, {
+            allowLossy: kind === "content",
+          })
+          return encodeStaticImage(blob, staticSignal, budget)
+        }))
         assetCache.set(pixelKey, pixels)
       }
       try {
         return await pixels
       } catch (error) {
-        if (!(error instanceof DOMException && error.name === "SecurityError")) throw error
+        const cause = error instanceof ShareImageSessionError ? error.cause : error
+        if (!(cause instanceof DOMException && cause.name === "SecurityError")) throw error
       }
     }
     const request = assetRequest(image)
     const cached = assetCache.get(request.cacheKey)
     if (cached) return await cached
     const pending = (async () => {
-      let blob: Blob
-      if (request.url.startsWith("data:")) {
-        consumeAssetBytes(budget, dataUrlByteLength(request.url))
-        blob = await dataUrlBlob(request.url, signal)
-      } else {
+      const blob = await withDeadline("assets", timeoutMs, sessionSignal, async (fetchSignal) => {
+        if (request.url.startsWith("data:")) {
+          consumeAssetBytes(budget, dataUrlByteLength(request.url))
+          return dataUrlBlob(request.url, fetchSignal)
+        }
         const response = await fetchAsset(request.url, {
           credentials: request.credentials,
           redirect: "error",
-          signal,
+          signal: fetchSignal,
         })
-        blob = await readImageResponse(response, signal, budget)
-      }
-      const staticBlob = await enqueueStaticize(() => staticizeAsset(blob, target, signal, budget))
-      return encodeStaticImage(staticBlob, signal, budget)
+        return readImageResponse(response, fetchSignal, budget)
+      })
+      return enqueueStaticize(() => withDeadline("assets", timeoutMs, sessionSignal, async (staticSignal) => {
+        const staticBlob = await staticizeAsset(blob, target, staticSignal, budget)
+        return encodeStaticImage(staticBlob, staticSignal, budget)
+      }))
     })()
     assetCache.set(request.cacheKey, pending)
     return await pending
   } catch (error) {
-    if (signal.aborted) throw abortError()
-    if (error instanceof ShareImageSessionBudgetError) throw error
+    if (sessionSignal.aborted) throw abortError()
+    const cause = error instanceof ShareImageSessionError ? error.cause : error
+    if (cause instanceof ShareImageSessionBudgetError) {
+      if (error instanceof ShareImageSessionError) throw error
+      throw new ShareImageSessionError("assets", false, cause)
+    }
     if (kind === "identity") return null
-    throw error
+    if (optionalMarkdown) return null
+    if (error instanceof ShareImageSessionError) throw error
+    throw new ShareImageSessionError("assets", false, error)
   }
+}
+
+function markdownImageFallbackLabel(image: HTMLImageElement): string {
+  const alt = image.getAttribute("alt")?.trim()
+  if (alt) return alt
+  const raw = imageSource(image)
+  if (raw) {
+    try {
+      const parsed = new URL(raw, window.location.href)
+      if (parsed.hostname) return parsed.hostname
+    } catch {
+      // fall through
+    }
+  }
+  return "External image"
+}
+
+function replaceMarkdownImageWithFallback(image: HTMLImageElement): void {
+  const doc = image.ownerDocument
+  const chip = doc.createElement("span")
+  chip.dataset.shareImageFallback = "unavailable"
+  chip.textContent = `[Image: ${markdownImageFallbackLabel(image)}]`
+  chip.style.cssText = [
+    "display:inline-flex",
+    "align-items:center",
+    "gap:6px",
+    "max-width:100%",
+    "padding:4px 10px",
+    "border-radius:8px",
+    "border:1px solid var(--border)",
+    "background:var(--muted)",
+    "color:var(--muted-foreground)",
+    "font-size:12px",
+    "line-height:1.4",
+  ].join(";")
+  const wrapper = image.closest<HTMLElement>('[data-streamdown="image-wrapper"]')
+  if (wrapper) {
+    wrapper.replaceWith(chip)
+    return
+  }
+  image.replaceWith(chip)
 }
 
 function replaceIdentityWithFallback(image: HTMLImageElement): void {
@@ -703,22 +866,53 @@ function installImageBytes(image: HTMLImageElement, dataUrl: string): void {
   for (const status of frame.querySelectorAll(':scope > [role="status"]')) status.remove()
 }
 
+function unclipScrollContainer(element: HTMLElement, important = false): void {
+  if (important) {
+    element.style.setProperty("max-height", "none", "important")
+    element.style.setProperty("overflow", "visible", "important")
+  } else {
+    element.style.maxHeight = "none"
+    element.style.overflow = "visible"
+  }
+  element.style.maskImage = "none"
+  element.style.setProperty("-webkit-mask-image", "none")
+}
+
 function freezeTree(root: HTMLElement): { width: number; height: number; backgroundColor: string } {
+  for (const hiddenControl of root.querySelectorAll<HTMLElement>(
+    '[data-slot="message-block-action-bar-sticky"], [data-slot="scroll-area-scrollbar"]',
+  )) {
+    hiddenControl.remove()
+  }
+  for (const codeBody of root.querySelectorAll<HTMLElement>('[data-streamdown="code-block-body"]')) {
+    unclipScrollContainer(codeBody, true)
+  }
+  for (const mermaidViewport of root.querySelectorAll<HTMLElement>('[data-streamdown="mermaid"]')) {
+    unclipScrollContainer(mermaidViewport)
+  }
   const tables = [...root.querySelectorAll<HTMLTableElement>("table")]
   for (const table of tables) {
     const body = table.closest<HTMLElement>("[data-share-body-id]")
     const maxCellWidth = (body ?? root).clientWidth
     table.style.tableLayout = "auto"
+    table.style.width = "100%"
+    table.style.maxWidth = "100%"
     if (body) {
       body.style.maxHeight = "none"
       body.style.webkitLineClamp = "unset"
       body.style.display = "block"
       body.style.overflow = "visible"
     }
-    const viewport = table.parentElement
-    if (viewport) {
-      viewport.style.maxHeight = "none"
-      viewport.style.overflow = "visible"
+    let ancestor: HTMLElement | null = table.parentElement
+    while (ancestor && ancestor !== root) {
+      unclipScrollContainer(ancestor)
+      if (ancestor.dataset.slot === "scroll-area-content") {
+        ancestor.style.minWidth = "0"
+        ancestor.style.width = "100%"
+        ancestor.style.maxWidth = "100%"
+      }
+      if (ancestor === body) break
+      ancestor = ancestor.parentElement
     }
     for (const cell of table.querySelectorAll<HTMLElement>("th, td")) {
       if (cell.firstElementChild instanceof HTMLElement && cell.firstElementChild.hasAttribute("data-share-table-cell")) {
@@ -726,21 +920,9 @@ function freezeTree(root: HTMLElement): { width: number; height: number; backgro
       }
       const content = document.createElement("div")
       content.setAttribute("data-share-table-cell", "")
-      content.style.cssText = `width:max-content;max-width:${maxCellWidth}px;white-space:normal;overflow-wrap:anywhere;word-break:normal`
+      content.style.cssText = `min-width:0;max-width:${maxCellWidth}px;white-space:normal;overflow-wrap:anywhere;word-break:normal`
       while (cell.firstChild) content.appendChild(cell.firstChild)
       cell.appendChild(content)
-    }
-  }
-  const extraWidth = Math.max(0, ...tables.map((table) => (
-    table.getBoundingClientRect().right - (table.closest<HTMLElement>("[data-share-body-id]") ?? table.parentElement)!.getBoundingClientRect().right
-  )))
-  if (extraWidth > 0) {
-    const currentWidth = Math.max(root.offsetWidth, parseDeclaredCardWidth(root), root.getBoundingClientRect().width)
-    const widenedWidth = Math.ceil(currentWidth + extraWidth)
-    root.style.width = `${widenedWidth}px`
-    root.style.maxWidth = "none"
-    if (root.hasAttribute("data-share-card-width")) {
-      root.dataset.shareCardWidth = String(widenedWidth)
     }
   }
   const initialRect = root.getBoundingClientRect()
@@ -764,8 +946,11 @@ function freezeTree(root: HTMLElement): { width: number; height: number; backgro
     element.style.setProperty("caret-color", "transparent")
   }
 
+  const explicitAttrWidth = Number.parseFloat(root.dataset.shareCardWidth ?? "")
   const finalRect = root.getBoundingClientRect()
-  const finalWidth = Math.ceil(Math.max(root.offsetWidth, root.scrollWidth, finalRect.width, parseDeclaredCardWidth(root)))
+  const finalWidth = Number.isFinite(explicitAttrWidth) && explicitAttrWidth > 0
+    ? Math.ceil(explicitAttrWidth)
+    : Math.ceil(Math.max(root.offsetWidth, finalRect.width, parseDeclaredCardWidth(root)))
   const finalHeight = Math.ceil(Math.max(root.offsetHeight, root.scrollHeight, finalRect.height))
   root.style.width = `${finalWidth}px`
   root.style.height = `${finalHeight}px`
@@ -893,7 +1078,7 @@ export async function prepareShareImageSession(
       staticBytes: 0,
     }
     let staticizeTail = Promise.resolve()
-    const enqueueStaticize: ShareImageStaticizeQueue = (run) => {
+    const enqueueStaticize: ShareImageStaticizeQueue = <T>(run: () => Promise<T>) => {
       const result = staticizeTail.then(run, run)
       staticizeTail = result.then(() => undefined, () => undefined)
       return result
@@ -917,25 +1102,18 @@ export async function prepareShareImageSession(
     let resolved: Array<string | null>
     try {
       throwIfAborted(options.signal)
-      resolved = await Promise.all(images.map(async (image) => {
-        try {
-          return await withDeadline("assets", timeoutMs, assetController.signal, (signal) => resolveImage(
-            image,
-            options.fetchAsset ?? fetch,
-            signal,
-            assetCache,
-            assetTargets,
-            budget,
-            options.staticizeAsset ?? staticizeImageBlob,
-            enqueueStaticize,
-            loadedImages,
-          ))
-        } catch (error) {
-          if (imageKind(image) === "identity"
-            && error instanceof ShareImageSessionError && error.timedOut) return null
-          throw error
-        }
-      }))
+      resolved = await Promise.all(images.map((image) => resolveImage(
+        image,
+        options.fetchAsset ?? fetch,
+        assetController.signal,
+        timeoutMs,
+        assetCache,
+        assetTargets,
+        budget,
+        options.staticizeAsset ?? staticizeImageBlob,
+        enqueueStaticize,
+        loadedImages,
+      )))
     } finally {
       options.signal?.removeEventListener("abort", abortAssets)
       abortAssets()
@@ -956,7 +1134,8 @@ export async function prepareShareImageSession(
         }
       }
       if (dataUrl) installImageBytes(image, dataUrl)
-      else replaceIdentityWithFallback(image)
+      else if (kind === "identity") replaceIdentityWithFallback(image)
+      else replaceMarkdownImageWithFallback(image)
     }
     if ([...card.querySelectorAll<HTMLImageElement>("img")].some((image) => (
       !imageSource(image).startsWith("data:")
@@ -998,6 +1177,7 @@ export async function capturePreparedShareImage(
 ): Promise<Blob> {
   const timeoutMs = options.timeoutMs ?? SHARE_IMAGE_RENDER_TIMEOUT_MS
   return withDeadline("rasterize", timeoutMs, options.signal, async (signal) => {
+    await waitForPendingElements(source, signal)
     if ([...source.querySelectorAll<HTMLImageElement>("img")].some((image) => (
       !imageSource(image).startsWith("data:")
     ))) {
@@ -1011,26 +1191,46 @@ export async function capturePreparedShareImage(
       const frozen = freezeTree(card)
       throwIfAborted(signal)
       const isSticker = card.hasAttribute("data-share-sticker")
-      const rasterizeOptions: ModernScreenshotOptions = {
+      const isWebKit = /AppleWebKit/.test(navigator.userAgent)
+        && !/Chrome|Chromium|Android|Edg\/|OPR\//.test(navigator.userAgent)
+      const backgroundColor = isSticker
+        ? null
+        : getComputedStyle(card).getPropertyValue("--card").trim() || null
+      const scales = options.scales && options.scales.length > 0
+        ? options.scales
+        : options.maxBytes !== undefined
+          ? SHARE_IMAGE_STEP_DOWN_SCALES
+          : [SHARE_IMAGE_PIXEL_RATIO]
+      const buildOptions = (scale: number): ModernScreenshotOptions => ({
         width: frozen.width,
         height: frozen.height,
-        scale: SHARE_IMAGE_PIXEL_RATIO,
-        backgroundColor: isSticker
-          ? null
-          : getComputedStyle(card).getPropertyValue("--card").trim() || null,
+        scale,
+        backgroundColor,
         font: { cssText: fontEmbedCSS },
         fetch: { bypassingCache: false },
         timeout: timeoutMs,
-      }
-      if (/AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Android|Edg\/|OPR\//.test(navigator.userAgent)) {
-        const warmup = await rasterize(card, rasterizeOptions)
+        ...(isWebKit ? { features: { fixSvgXmlDecode: false } } : {}),
+      })
+      let warmed = false
+      let lastBlob: Blob | null = null
+      for (const scale of scales) {
+        const rasterizeOptions = buildOptions(scale)
+        if (isWebKit && !warmed) {
+          const warmup = await rasterize(card, rasterizeOptions)
+          throwIfAborted(signal)
+          if (!warmup) throw new Error("Rasterizer returned no warmup image")
+          warmed = true
+        }
+        const blob = await rasterize(card, rasterizeOptions)
         throwIfAborted(signal)
-        if (!warmup) throw new Error("Rasterizer returned no warmup image")
+        if (!blob) throw new Error("Rasterizer returned no image")
+        lastBlob = blob
+        if (options.maxBytes === undefined || blob.size <= options.maxBytes) {
+          return blob
+        }
       }
-      const blob = await rasterize(card, rasterizeOptions)
-      throwIfAborted(signal)
-      if (!blob) throw new Error("Rasterizer returned no image")
-      return blob
+      if (!lastBlob) throw new Error("Rasterizer returned no image")
+      return lastBlob
     } finally {
       signal.removeEventListener("abort", removeHost)
       removeHost()
