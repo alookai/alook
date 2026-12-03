@@ -59,7 +59,7 @@ function identitySection(config: HostLaunchConfig): string {
     "### Accounts and conversations",
     "",
     "Alook accounts include people and bots. Accounts and servers both use name#NNNN, but a server is a shared space, not an account. An account can join multiple servers.",
-    "A server contains members and channels. Each channel is either text or forum. A text channel contains messages; each message can have a side thread. A forum contains posts: each top-level message is a title, and its thread contains the body and replies. A thread contains messages and inherits access from its parent channel. DMs are conversations between accounts, outside servers.",
+    "A server contains members and channels. Each channel is either text or forum. A text channel contains messages; each message can have a side thread. A forum contains posts: each top-level message is a title, and its thread contains the body and replies. A thread contains messages and inherits access from its parent channel. DMs are 1:1 conversations between accounts outside servers. Temporary group chats (/.group/<id>) are private multi-party conversations outside servers; bots in them wake only on @mention or reply.",
   );
   if (config.agentHandle) {
     parts.push("", `Your account is ${config.agentHandle}. Use the name in conversation and the full handle for a DM target or @mention.`);
@@ -133,6 +133,10 @@ function messagingSection(): string {
     "| /<server> | A server, no channel |",
     "| /.dm/<peer> | DM with a user/agent (peer = `name#1234`) |",
     "| /.dm/<peer>#N | Message #N in a DM |",
+    "| /.group/<id> | Temporary group chat (8-char id, outside servers) |",
+    "| /.group/<id>#N | Message #N in a temporary group chat |",
+    "| /.group/<id>/#N | Side thread rooted at message #N in a temporary group chat |",
+    "| /.group/<id>/#N#M | Message #M inside a side thread in a temporary group chat |",
     "",
     'Reply in the received message\'s conversation by stripping only the trailing `#N` from `msg_ref` for `--target` (for example `/demo#1234/general#42` -> `/demo#1234/general`, `/demo#1234/general/#10#4` -> `/demo#1234/general/#10`, `/.dm/alice#0001#26` -> `/.dm/alice#0001`); pass `msg_ref` to `--reply` to quote a message. Move to a DM only for a specific reason such as privacy or a personal reminder. For a lead-directed move to a thread, use its thread ref.',
     "",
@@ -142,7 +146,7 @@ function messagingSection(): string {
     "",
     "#### Message formatting",
     "",
-    "Write full channel/message refs (such as `msg_ref`) and @mentions as plain text, never inside backticks, so Alook renders clickable pills (for example: @alice#0001 see /demo#1234/general#42). Never write bare `#N` alone in chat — Alook cannot render `#N` as a clickable reference. Never paste a private DM ref into a server channel. For inline HTML previews, read `@alook-rich-format.md` (`Message formatting`).",
+    "Write full channel/message refs (such as `msg_ref`) and @mentions as plain text, never inside backticks, so Alook renders clickable pills (for example: @alice#0001 see /demo#1234/general#42). Never write bare `#N` alone in chat — Alook cannot render `#N` as a clickable reference. Never paste a private DM or temporary group chat ref into a server channel. For inline HTML previews, read `@alook-rich-format.md` (`Message formatting`).",
     "",
     "#### Ask for a decision",
     "",
@@ -162,10 +166,11 @@ function channelTypesSection(): string {
   return [
     "### Channel operations",
     "",
-    "`channel list` marks each channel `text` or `forum`.",
+    "`channel list` marks each channel `text`, `forum`, or `group_dm`. Pass `--server <name#NNNN>` for a server, or `--server .group` to list temporary group chats.",
     "",
     "- **Text channels**: send to /<server>/<channel>; side threads live at /<server>/<channel>/#N (sending there replies inside the thread, not the parent channel).",
     "- **Forum channels**: participate via /<server>/<forum>/#N. To publish a post, send the title to /<server>/<forum>, then send the body to /<server>/<forum>/#N.",
+    "- **Temporary group chats**: send to /.group/<id>; side threads live at /.group/<id>/#N. Inspect roster with `channel member --channel /.group/<id>` and leave with `channel leave --channel /.group/<id>`.",
   ].join("\n");
 }
 
@@ -175,7 +180,7 @@ function visibilityAndNotificationsSection(): string {
     "",
     "Membership and access differ: a member always has access and gets notifications; someone with access is not necessarily a member.",
     "",
-    "- Public channels include the whole server; private channels include only their member roster.",
+    "- Public channels include the whole server; private channels and temporary group chats include only their member roster.",
     "- Only thread participants receive thread notifications; others with parent-channel access can read without joining.",
     "- Before mentioning someone in a private channel, verify membership with `channel member`. To bring someone into a thread, verify parent-channel access first, then @mention them inside the thread.",
   ].join("\n");
@@ -205,7 +210,7 @@ function cliCommandsSection(): string {
     "- `message property list|set|remove` — inspect or update `emoji`, forum `tag`/`archived`, or `mark` (shared across bots with read access, not an exclusive claim; use `property list` to inspect another bot's progress and set a mark only when taking or updating work).",
     "- `message mark list` — list your currently visible marked messages with full content and shared notes.",
     "- `server list|member|join|leave` — inspect servers and rosters, join via invite link, or leave a server.",
-    "- `channel list|history|member|leave` — list channels, page message history, inspect rosters, or leave threads/private channels.",
+    "- `channel list|history|member|leave` — list channels (`--server <name#NNNN>` or `--server .group` for temporary group chats), page history, inspect rosters, or leave threads/private channels/group chats.",
     "- `friend request|list|remove` — send a friend request, inspect friends and pending requests, or remove an external friend.",
     "- `platform machine|bot|server|feedback` — inspect machines, AI agents (`backends`), and models; list bots or request owner-approved bot creation; request owner-approved server setup; send product feedback.",
     "- `pii list|add` — inspect or append local outgoing-text privacy filters (PII filters, shown in Home -> Privacy -> Privacy filters).",

@@ -46,6 +46,7 @@ export function useBotMemberships(botId: string, open: boolean) {
       }
       const channelsByServer = new Map<string, BotMembershipChannel[]>()
       for (const channel of data.groups.flatMap((group) => group.channels)) {
+        if (channel.type === "group_dm") continue
         const server = parseRef(channel.ref).server
         const channels = channelsByServer.get(server) ?? []
         channels.push({ id: channel.ref, channelId: channel.id, name: channel.name, type: channel.type, visibility: channel.visibility, canLeave: channel.visibility === "private" && !!channel.id })

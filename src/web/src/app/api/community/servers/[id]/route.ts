@@ -11,6 +11,7 @@ import {
   MAX_SERVER_DESCRIPTION_LENGTH,
   WS_EVENTS,
   slugify,
+  isReservedServerName,
 } from "@alook/shared"
 import { broadcastDeliveriesSafe, fanOutToServerMembers, fanOutToUsers } from "@/lib/community/fanout"
 import { requireServerAdmin } from "@/lib/community/permissions"
@@ -44,6 +45,9 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
     const normalized = slugify(trimmed)
     if (!normalized) {
       return writeError("name is required", 400)
+    }
+    if (isReservedServerName(normalized)) {
+      return writeError(`server name "${normalized}" is reserved`, 400)
     }
     changes.name = normalized
   }

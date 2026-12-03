@@ -168,6 +168,13 @@ export interface Sender {
 export const DM_SERVER = ".dm";
 export const GROUP_SERVER = ".group";
 
+/** Pseudo-server segments reserved by the path-ref grammar (never valid server names). */
+export const RESERVED_SERVER_NAMES: ReadonlySet<string> = new Set([DM_SERVER, GROUP_SERVER]);
+
+export function isReservedServerName(name: string): boolean {
+  return RESERVED_SERVER_NAMES.has(name.trim().toLowerCase());
+}
+
 /**
  * A path-style channel/target ref string — the ONE addressing grammar exposed
  * to the agent. Plain and direct:
@@ -578,8 +585,9 @@ export interface ListChannelsRequest {
 export interface ChannelListItem {
   ref: ChannelRef;
   name: string;
-  type: ChannelType;
+  type: ChannelType | "group_dm";
   visibility: "public" | "private";
+  memberCount?: number;
 }
 
 /**

@@ -34,13 +34,18 @@ describe("CLI prompt ref examples — tokenizer contract", () => {
       ["/<server>", { type: "serverRef", value: "/Alook#1234" }],
       ["/.dm/<peer>", { type: "channelRef", value: "/.dm/alice#0042" }],
       ["/.dm/<peer>#N", { type: "channelRef", value: "/.dm/alice#0042#37" }],
+      ["/.group/<id>", { type: "channelRef", value: "/.group/ab12cd34" }],
+      ["/.group/<id>#N", { type: "channelRef", value: "/.group/ab12cd34#37" }],
+      ["/.group/<id>/#N", { type: "channelRef", value: "/.group/ab12cd34/#37" }],
+      ["/.group/<id>/#N#M", { type: "channelRef", value: "/.group/ab12cd34/#37#9" }],
     ])
 
-    expect(syntaxes).toHaveLength(7)
+    expect(syntaxes).toHaveLength(11)
     expect([...syntaxes].sort()).toEqual([...expected.keys()].sort())
     for (const syntax of syntaxes) {
       const example = syntax.replaceAll("<server>", "Alook#1234")
         .replaceAll("<channel>", "general").replaceAll("<peer>", "alice#0042")
+        .replaceAll("<id>", "ab12cd34")
         .replaceAll("#N", "#37").replaceAll("#M", "#9")
       const children = paragraphChildren(parse(example))
       expect(children, syntax).toHaveLength(1)

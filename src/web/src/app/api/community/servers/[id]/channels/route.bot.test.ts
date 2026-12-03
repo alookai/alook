@@ -26,6 +26,7 @@ const mockListUserServers = vi.fn()
 const mockResolveServerByNameForMember = vi.fn()
 const mockListChannelsForMember = vi.fn()
 const mockListCategoriesByServer = vi.fn()
+const mockListGroupDMs = vi.fn()
 
 vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
@@ -42,6 +43,7 @@ vi.mock("@alook/shared", async () => {
       },
       communityChannel: { listChannelsForMember: (...a: unknown[]) => mockListChannelsForMember(...a) },
       communityCategory: { listCategoriesByServer: (...a: unknown[]) => mockListCategoriesByServer(...a) },
+      communityGroupDm: { listGroupDMs: (...a: unknown[]) => mockListGroupDMs(...a) },
     },
   }
 })
@@ -68,6 +70,7 @@ describe("GET /api/community/servers/[id]/channels — bot arm (folds listChanne
     mockGetUserInternal.mockResolvedValue({ isBot: true, deletedAt: null })
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", runtime: "claude", isActive: true })
     mockListCategoriesByServer.mockResolvedValue([])
+    mockListGroupDMs.mockResolvedValue([])
   })
 
   it("401 without Authorization", async () => {
@@ -164,5 +167,27 @@ describe("GET /api/community/servers/[id]/channels — bot arm (folds listChanne
     const res = await GET(req("studio#0042", { Authorization: "Bearer crk_abc" }), ctx as never)
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ groups: [] })
+  })
+
+  it("--server .group lists temporary group chats without raw ids", async () => {
+    mockListGroupDMs.mockResolvedValue([
+      {
+        id: "ab12cd34",
+        channel: { id: "ab12cd34", name: "Launch Crew", type: "group_dm" },
+        memberCount: 3,
+        memberPreviews: [{ name: "Alice" }, { name: "Bob" }, { name: "Bot" }],
+      },
+    ])
+    const res = await GET(req(".group", { Authorization: "Bearer crk_abc" }), ctx as never)
+    expect(res.status).toBe(200)
+    expect(mockResolveServerByNameForMember).not.toHaveBeenCalled()
+    expect(await res.json()).toEqual({
+      groups: [
+        {
+          category: null,
+          channels: [{ ref: "/.group/ab12cd34", name: "Launch Crew", type: "group_dm", visibility: "private", memberCount: 3 }],
+        },
+      ],
+    })
   })
 })

@@ -379,7 +379,19 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
       method: "GET",
       headers: { authorization: `Bearer ${config.voucher}` },
     });
-    return parseJsonResponse<{ groups: ChannelGroup[] }>(res, "listChannels");
+    const body = await parseJsonResponse<{ groups?: ChannelGroup[] }>(res, "listChannels");
+    return {
+      groups: (body.groups ?? []).map((group) => ({
+        category: group.category,
+        channels: group.channels.map(({ ref, name, type, visibility, memberCount }) => ({
+          ref,
+          name,
+          type,
+          visibility,
+          ...(memberCount !== undefined ? { memberCount } : {}),
+        })),
+      })),
+    };
   }
 
   async function callListFriends(): Promise<{

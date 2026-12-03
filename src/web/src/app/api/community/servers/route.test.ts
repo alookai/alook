@@ -183,6 +183,16 @@ describe("POST /api/community/servers", () => {
     expect(fanOut).not.toHaveBeenCalled()
   })
 
+  it.each([".group", ".GROUP", " .group ", "/.group#", ".dm", ".DM"])(
+    "returns 400 (and never calls createServer) for reserved server name %s",
+    async (reserved) => {
+      const res = await POST(postReq({ name: reserved }))
+      expect(res.status).toBe(400)
+      expect(createServer).not.toHaveBeenCalled()
+      expect(fanOut).not.toHaveBeenCalled()
+    },
+  )
+
   it("returns 201 { server } and does not leak ownerMember to the response body", async () => {
     const server = { id: "srv_x", name: "S", ownerId: "u1" }
     createServer.mockResolvedValue({

@@ -311,6 +311,8 @@ export {
   AgentInterruptRequestSchema,
   DM_SERVER,
   GROUP_SERVER,
+  RESERVED_SERVER_NAMES,
+  isReservedServerName,
   parseRef,
   formatRef,
   formatCanonicalRef,

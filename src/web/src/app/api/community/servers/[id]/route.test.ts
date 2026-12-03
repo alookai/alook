@@ -130,6 +130,15 @@ describe("PATCH /api/community/servers/[id]", () => {
     expect(mockUpdateServer).not.toHaveBeenCalled()
   })
 
+  it.each([".group", ".GROUP", "/.group#", ".dm", ".DM"])(
+    "returns 400 (and never calls updateServer) when renaming to reserved server name %s",
+    async (reserved) => {
+      const res = await PATCH(patchReq({ name: reserved }), ctx)
+      expect(res.status).toBe(400)
+      expect(mockUpdateServer).not.toHaveBeenCalled()
+    },
+  )
+
   it("returns 403 when the caller is not an admin/owner", async () => {
     mockGetMember.mockResolvedValue({ id: "mem_1", userId: "u1", role: "member" })
 
