@@ -28,6 +28,7 @@ export function ChannelRefPill({ children }: { children?: React.ReactNode }) {
   return (
     <ChannelPill
       state="ready"
+      icon={target.server ? "channel" : "group"}
       serverPrefix={target.server && target.server.id !== currentServerId ? target.server.name : undefined}
       onClick={() => {
         const current = resolution.currentTarget()

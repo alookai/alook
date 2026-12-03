@@ -63,6 +63,7 @@ export function handleChannelMembershipChange(event: CommunityChannelMembershipC
   setCanonicalCommunityChannelMember(queryClient, event.channelId, event.userId, event.relation, event.present, { event: true })
   if (event.relation === "access" || isViewer) {
     if (event.serverId) invalidateServerDetail(projection, event.serverId)
+    else projection.invalidate("group-dm:membership-change", { queryKey: communityKeys.dms(), exact: true })
     invalidateChannelRefDirectory(projection, { serverId: event.serverId, channelId: event.channelId })
   }
   projection.fence("channel-roster", { queryKey: communityKeys.channelMembers(event.channelId, event.relation) })

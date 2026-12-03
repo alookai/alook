@@ -114,9 +114,14 @@ export function ingestDms(
   for (const dm of response.conversations) {
     if (isGroupDmConversationItem(dm)) {
       const channel = CommunityChannelResourceSchema.parse(dm.channel)
-      channels.push(canonicalChannelRow({ ...channel, preview: dm.preview }, registry.collections.channels.get(dm.id)))
-      for (const profile of dm.memberPreviews) {
-        const parsedProfile = CommunityResourceProfileSchema.parse(profile)
+      const parsedPreviews = dm.memberPreviews.map((profile) => CommunityResourceProfileSchema.parse(profile))
+      channels.push(canonicalChannelRow({
+        ...channel,
+        preview: dm.preview,
+        memberCount: dm.memberCount,
+        memberPreviewIds: parsedPreviews.map((profile) => profile.id),
+      }, registry.collections.channels.get(dm.id)))
+      for (const parsedProfile of parsedPreviews) {
         profilePatches.push(communityUserProfilePatch(parsedProfile.id, parsedProfile))
       }
       memberships.push(canonicalChannelMembershipRow(dm.id, viewerId, "access", { source: "explicit" }))
@@ -173,8 +178,37 @@ export function publishCommunityDmSummary(
   if (!registry) return "no-registry" as const
   return withCanonicalWriteContext(queryClient, { kind: "event" }, () => {
     const previous = registry.collections.channels.get(dm.id)
-    if (!previous || previous.type !== "dm") return "missing-resource" as const
+    if (!previous || (previous.type !== "dm" && previous.type !== "group_dm")) return "missing-resource" as const
     upsertRows(registry, "channels", [canonicalChannelRow({ ...previous, preview: dm.preview })])
+    return "published" as const
+  })
+}
+
+export function publishCommunityGroupDmCreated(
+  queryClient: QueryClient,
+  conversation: import("@alook/shared").CommunityGroupDmReadItem,
+) {
+  const registry = getCommunityDbRegistry(queryClient)
+  const viewerId = registry?.accountId
+  if (!registry || !viewerId) return "no-registry" as const
+  const channel = CommunityChannelResourceSchema.parse(conversation.channel)
+  const previews = conversation.memberPreviews.map((profile) => CommunityResourceProfileSchema.parse(profile))
+  return withCanonicalWriteContext(queryClient, { kind: "event" }, () => {
+    notifyManager.batch(() => {
+      upsertRows(registry, "channels", [canonicalChannelRow({
+        ...channel,
+        preview: conversation.preview,
+        memberCount: conversation.memberCount,
+        memberPreviewIds: previews.map((profile) => profile.id),
+      }, registry.collections.channels.get(conversation.id))])
+      upsertRows(registry, "channelMemberships", [
+        canonicalChannelMembershipRow(conversation.id, viewerId, "access", { source: "explicit" }),
+      ])
+      void writeCanonicalProfilePatches(
+        registry,
+        previews.map((profile) => communityUserProfilePatch(profile.id, profile)),
+      )
+    })
     return "published" as const
   })
 }
@@ -277,7 +311,24 @@ export function publishCommunityChannelMembersSnapshot(queryClient: QueryClient,
     if (relations.some(member => member.channelId !== channelId || member.relation !== relation)) throw new Error("Member resource scope mismatch")
     if (serverId) void publishCommunityMembersSnapshot(queryClient, serverId, relations.flatMap((member) => member.role === null || member.memberId === null ? [] : [{ ...member, id: member.memberId, role: member.role }]), proof)
     ingestResourceProfiles(registry, fullProfiles, proof)
-    replaceRows(registry, "channelMemberships", relations.map((member) => canonicalChannelMembershipRow(channelId, member.userId, relation, { source: member.source })), (row) => row.channelId === channelId && row.relation === relation)
+    replaceRows(
+      registry,
+      "channelMemberships",
+      relations.map((member) => canonicalChannelMembershipRow(channelId, member.userId, relation, {
+        source: member.source,
+        ...(member.addedBy !== undefined ? { addedBy: member.addedBy } : {}),
+        ...(member.addedAt !== undefined ? { addedAt: member.addedAt } : {}),
+      })),
+      (row) => row.channelId === channelId && row.relation === relation,
+    )
+    const existingChannel = registry.collections.channels.get(channelId)
+    if (existingChannel?.type === "group_dm" && relation === "access") {
+      upsertRows(registry, "channels", [canonicalChannelRow({
+        ...existingChannel,
+        memberCount: relations.length,
+        memberPreviewIds: relations.slice(0, 4).map((member) => member.userId),
+      }, existingChannel)])
+    }
     pruneCanonicalTypingMembership(registry, { channelId, relation })
   })
 }

@@ -3,7 +3,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import type React from "react"
-import { Link2Off, CircleAlert, LoaderCircle, LockKeyhole } from "@/components/icons/lucide";
+import { Link2Off, CircleAlert, LoaderCircle, LockKeyhole, Users } from "@/components/icons/lucide";
 import styles from "./inline-marks.module.css"
 import { ChannelIcon } from "../channels/channel-icon"
 
@@ -62,6 +62,7 @@ export function ChannelPill({
   serverPrefix,
   muted,
   showIcon = true,
+  icon = "channel",
   seqSuffix,
   testId,
   state,
@@ -72,6 +73,7 @@ export function ChannelPill({
   serverPrefix?: string
   muted?: boolean
   showIcon?: boolean
+  icon?: "channel" | "group"
   testId?: string
   state?: "loading" | "ready" | "missing" | "forbidden" | "error"
   statusLabel?: string
@@ -87,7 +89,9 @@ export function ChannelPill({
   ].join(" ")
   const content = (
     <>
-      {showIcon && <ChannelIcon className="shrink-0 text-xs" />}
+      {showIcon && (icon === "group"
+        ? <Users aria-hidden data-pill-icon="group" className="size-3.5 shrink-0" />
+        : <ChannelIcon className="shrink-0 text-xs" />)}
       {StatusIcon && <StatusIcon aria-hidden data-ref-status={state} className={`size-3 shrink-0${state === "loading" ? " animate-spin motion-reduce:animate-none" : ""}`} />}
       {serverPrefix && (
         <span className={`${styles.prefix} shrink-0 text-muted-foreground transition-colors group-hover/pill:text-primary`}>{serverPrefix} /</span>

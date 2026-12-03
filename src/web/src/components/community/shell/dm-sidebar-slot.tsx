@@ -5,6 +5,7 @@ import { dmHref, normalizeCommunityHref, resolveCommunityModulePlan } from "@/li
 import { Activity, useCallback, useMemo, useState } from "react"
 import { useCommunityRouteFrame } from "./community-route-context"
 import { DmSidebar } from "@/components/community/channels/dm-sidebar"
+import { CreateGroupDmDialog } from "@/components/community/channels/create-group-dm-dialog"
 import { useDms } from "@/hooks/community/use-dms"
 import { useFriends, useFriendsPresence } from "@/hooks/community/use-friends"
 import { useInboxUnreads } from "@/hooks/community/use-inbox"
@@ -80,29 +81,41 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
     [blocked],
   )
 
+  const [createGroupOpen, setCreateGroupOpen] = useState(false)
   const retryDms = useCallback(() => { void refetch({ cancelRefetch: false }) }, [refetch])
+  const openCreateGroup = useCallback(() => setCreateGroupOpen(true), [])
 
   const sidebar = useCallback(() => (
-    <DmSidebar
-      dms={dms}
-      activeDm={currentChannelId}
-      blockedUserIds={blockedUserIds}
-      loading={dmsLoading}
-      loadError={initialError ? { retrying: isFetching, onRetry: retryDms } : undefined}
-      onPickDm={enterDm}
-      onShowFriends={onShowFriends}
-      friendRequestCount={friendRequestCount}
-      onShowMachines={onShowMachines}
-      onShowBots={onShowBots}
-      onShowPrivacy={onShowPrivacy}
-      onShowSchedule={onShowSchedule}
-      privacyActive={privacyActive}
-      scheduleActive={scheduleActive}
-      friendsActive={friendsActive}
-      machinesActive={machinesActive}
-      botsActive={botsActive}
-    />
-  ), [dms, currentChannelId, dmsLoading, initialError, isFetching, retryDms, blockedUserIds, enterDm, onShowFriends, friendRequestCount, onShowMachines, onShowBots, onShowPrivacy, onShowSchedule, privacyActive, scheduleActive, friendsActive, machinesActive, botsActive])
+    <>
+      <DmSidebar
+        dms={dms}
+        activeDm={currentChannelId}
+        blockedUserIds={blockedUserIds}
+        loading={dmsLoading}
+        loadError={initialError ? { retrying: isFetching, onRetry: retryDms } : undefined}
+        onPickDm={enterDm}
+        onCreateGroupDm={openCreateGroup}
+        onShowFriends={onShowFriends}
+        friendRequestCount={friendRequestCount}
+        onShowMachines={onShowMachines}
+        onShowBots={onShowBots}
+        onShowPrivacy={onShowPrivacy}
+        onShowSchedule={onShowSchedule}
+        privacyActive={privacyActive}
+        scheduleActive={scheduleActive}
+        friendsActive={friendsActive}
+        machinesActive={machinesActive}
+        botsActive={botsActive}
+      />
+      {createGroupOpen && (
+        <CreateGroupDmDialog
+          open
+          onOpenChange={setCreateGroupOpen}
+          onCreated={(conversation) => enterDm(conversation.id)}
+        />
+      )}
+    </>
+  ), [dms, currentChannelId, dmsLoading, initialError, isFetching, retryDms, blockedUserIds, enterDm, openCreateGroup, createGroupOpen, onShowFriends, friendRequestCount, onShowMachines, onShowBots, onShowPrivacy, onShowSchedule, privacyActive, scheduleActive, friendsActive, machinesActive, botsActive])
 
   return sidebar()
 }

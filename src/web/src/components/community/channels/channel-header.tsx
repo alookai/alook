@@ -3,7 +3,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useRef, type ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
-import { Bell, BellOff, Pin, Users, MessagesSquare, ChevronLeft, Check, Pencil, MoreHorizontal, RotateCcw, LogOut } from "@/components/icons/lucide";
+import { Bell, BellOff, Pin, Users, MessagesSquare, ChevronLeft, Check, Pencil, MoreHorizontal, RotateCcw, LogOut, Trash2 } from "@/components/icons/lucide";
 import { NOTIF_LEVELS, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
@@ -87,7 +87,9 @@ export type ChannelNotifLevel = typeof USE_SERVER_DEFAULT | NotifLevel
 export function ChannelHeader({
   channel, rightPanel, onToggle, notifLevel, onSetNotifLevel,
   kind = "text", server, mobileBack, mobileBackDisplay = "viewport", onBack, tools,
-  onRename, onLeave, showLeave, endActions, compactActions, titleState = "ready", onRetryTitle, retryingTitle,
+  onRename, onLeave, showLeave, onDissolve, leaveDescription, leaveDisabledReason,
+  leadingIcon, badge, extraActions, allowFreeformRename, renameValue, renameTitle, noServerDefaultNotif,
+  endActions, compactActions, titleState = "ready", onRetryTitle, retryingTitle,
 }: {
   channel: string
   titleState?: MessageHeaderTitleState
@@ -101,6 +103,16 @@ export function ChannelHeader({
   onRename?: (name: string) => void | Promise<void>
   onLeave?: () => void | Promise<void>
   showLeave?: boolean
+  onDissolve?: () => void | Promise<void>
+  leaveDescription?: string
+  leaveDisabledReason?: string
+  leadingIcon?: ReactNode
+  badge?: ReactNode
+  extraActions?: ReactNode
+  allowFreeformRename?: boolean
+  renameValue?: string
+  renameTitle?: string
+  noServerDefaultNotif?: boolean
   server?: { id: string; name: string; icon: string | null }
   mobileBack?: () => void
   mobileBackDisplay?: "viewport" | "always"
@@ -132,11 +144,14 @@ export function ChannelHeader({
   const identity = (
     <>
       {server && <ServerCrumb id={server.id} name={server.name} icon={server.icon} className="ml-1" />}
-      <div data-channel-header-icon className={`grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground ${mobileBack ? (mobileBackDisplay === "viewport" ? "sm:ml-1" : "") : server ? "" : "ml-1"}`}>
-        <EntityIcon kind={kind} className="size-4" />
-      </div>
-      {titleState === "ready" ? <span className="min-w-0 truncate text-base font-semibold" title={channel}>{channel}</span>
+      {leadingIcon ?? (
+        <div data-channel-header-icon className={`grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground ${mobileBack ? (mobileBackDisplay === "viewport" ? "sm:ml-1" : "") : server ? "" : "ml-1"}`}>
+          <EntityIcon kind={kind} className="size-4" />
+        </div>
+      )}
+      {titleState === "ready" ? <span data-testid={leadingIcon ? tid.groupDmHeaderTitle : undefined} className="min-w-0 truncate text-base font-semibold" title={channel}>{channel}</span>
         : <MessageHeaderTitlePlaceholder state={titleState} />}
+      {badge}
       {titleState === "unavailable" && onRetryTitle && <Button variant="ghost" size="icon-sm"
         className="size-11 sm:size-7" aria-label="Retry title" disabled={retryingTitle} onClick={onRetryTitle}>
         <RotateCcw className="size-4" />
@@ -144,8 +159,10 @@ export function ChannelHeader({
       {onRename && titleState === "ready" && (
         <span data-channel-header-full className="contents">
           <HeaderRename
-            label={channel}
+            label={renameValue ?? channel}
             onRename={onRename}
+            freeform={allowFreeformRename}
+            dialogTitle={renameTitle}
             className={mobileBack ? "hidden sm:inline-flex" : undefined}
           />
         </span>
@@ -156,9 +173,14 @@ export function ChannelHeader({
     <>
       {!compactActions && (
         <span data-channel-header-full className="contents">
+          {extraActions}
           {tools?.members !== false && tool("members", Users, "Member list")}
           <span className="mx-1 h-5 w-px bg-border/60" aria-hidden />
-          <ChannelNotifDropdown level={notifLevel ?? USE_SERVER_DEFAULT} onSetLevel={onSetNotifLevel} />
+          <ChannelNotifDropdown
+            level={notifLevel ?? (noServerDefaultNotif ? "All Messages" : USE_SERVER_DEFAULT)}
+            onSetLevel={onSetNotifLevel}
+            includeServerDefault={!noServerDefaultNotif}
+          />
           <ChannelOverflowMenu
             channel={channel}
             kind={kind}
@@ -168,6 +190,9 @@ export function ChannelHeader({
             showPinned={tools?.pinned !== false}
             onLeave={onLeave}
             showLeave={showLeave}
+            onDissolve={onDissolve}
+            leaveDescription={leaveDescription}
+            leaveDisabledReason={leaveDisabledReason}
           />
         </span>
       )}
@@ -184,7 +209,7 @@ export function ChannelHeader({
 }
 
 function ChannelOverflowMenu({
-  channel, kind, rightPanel, onToggle, showThreads, showPinned, onLeave, showLeave,
+  channel, kind, rightPanel, onToggle, showThreads, showPinned, onLeave, showLeave, onDissolve, leaveDescription, leaveDisabledReason,
 }: {
   channel: string
   kind: EntityKind
@@ -194,23 +219,29 @@ function ChannelOverflowMenu({
   showPinned: boolean
   onLeave?: () => void | Promise<void>
   showLeave?: boolean
+  onDissolve?: () => void | Promise<void>
+  leaveDescription?: string
+  leaveDisabledReason?: string
 }) {
-  const [confirmTarget, setConfirmTarget] = useAtom(useCreateAtom<string | null>(null))
+  const [confirmTarget, setConfirmTarget] = useAtom(useCreateAtom<{ channel: string; mode: "leave" | "dissolve" } | null>(null))
   const [leaving, setLeaving] = useAtom(useCreateAtom(false))
   const leavingRef = useRef(false)
   const active = useConversationActivity()
-  const confirmOpen = active && confirmTarget === channel
+  const confirmOpen = active && confirmTarget?.channel === channel
+  const confirmMode = confirmTarget?.mode ?? "leave"
   const hasLeaveAction = Boolean(onLeave) || Boolean(showLeave)
-  const showMenu = showThreads || showPinned || hasLeaveAction
+  const hasDissolveAction = Boolean(onDissolve)
+  const showMenu = showThreads || showPinned || hasLeaveAction || hasDissolveAction || Boolean(leaveDisabledReason)
   const activeInside = (rightPanel === "threads" && showThreads) || (rightPanel === "pinned" && showPinned)
   useEffect(() => { setConfirmTarget(null) }, [active, channel, setConfirmTarget])
 
-  const confirmLeave = async () => {
-    if (!active || !onLeave || leavingRef.current) return
+  const confirmAction = async () => {
+    const fn = confirmMode === "dissolve" ? onDissolve : onLeave
+    if (!active || !fn || leavingRef.current) return
     leavingRef.current = true
     setLeaving(true)
     try {
-      await onLeave()
+      await fn()
       setConfirmTarget(null)
     } catch {
       // Caller surfaces toastApiError; keep dialog open so user can retry or cancel.
@@ -235,7 +266,7 @@ function ChannelOverflowMenu({
         >
           <MoreHorizontal className="size-4" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuContent align="end" className="w-56">
           {showThreads && (
             <DropdownMenuItem onClick={() => onToggle("threads")}>
               <MessagesSquare className="size-4" />
@@ -250,14 +281,28 @@ function ChannelOverflowMenu({
               {rightPanel === "pinned" && <Check className="size-4 shrink-0 text-primary" />}
             </DropdownMenuItem>
           )}
-          {hasLeaveAction && (showThreads || showPinned) && <DropdownMenuSeparator />}
-          {hasLeaveAction && (
+          {(hasLeaveAction || hasDissolveAction || leaveDisabledReason) && (showThreads || showPinned) && <DropdownMenuSeparator />}
+          {hasLeaveAction && !leaveDisabledReason && (
             <DropdownMenuItem
               variant="destructive"
-              onClick={() => setConfirmTarget(channel)}
+              data-testid={tid.groupDmLeave}
+              onClick={() => setConfirmTarget({ channel, mode: "leave" })}
             >
               <LogOut className="size-4" />
               <span className="flex-1">Leave</span>
+            </DropdownMenuItem>
+          )}
+          {leaveDisabledReason && (
+            <div className="px-2 py-1.5 text-xs text-muted-foreground">{leaveDisabledReason}</div>
+          )}
+          {hasDissolveAction && (
+            <DropdownMenuItem
+              variant="destructive"
+              data-testid={tid.groupDmDissolve}
+              onClick={() => setConfirmTarget({ channel, mode: "dissolve" })}
+            >
+              <Trash2 className="size-4" />
+              <span className="flex-1">Dissolve group</span>
             </DropdownMenuItem>
           )}
         </DropdownMenuContent>
@@ -266,16 +311,20 @@ function ChannelOverflowMenu({
         <ConfirmDialog
           open
           onOpenChange={(open) => { if (!open && !leaving) setConfirmTarget(null) }}
-          title={`Leave /${channel}?`}
-          description={kind === "thread"
-            ? "You'll stop receiving notifications for new replies."
-            : "You'll lose access until you're added back."}
-          confirmLabel="Leave"
-          loadingLabel="Leaving…"
+          title={confirmMode === "dissolve" ? `Dissolve ${channel}?` : `Leave /${channel}?`}
+          description={
+            confirmMode === "dissolve"
+              ? "This permanently deletes the group chat, all messages, and attachments for every member. This action cannot be undone."
+              : leaveDescription ?? (kind === "thread"
+                ? "You'll stop receiving notifications for new replies."
+                : "You'll lose access until you're added back.")
+          }
+          confirmLabel={confirmMode === "dissolve" ? "Dissolve Group" : "Leave"}
+          loadingLabel={confirmMode === "dissolve" ? "Dissolving…" : "Leaving…"}
           loading={leaving}
-          confirmDisabled={!onLeave}
+          confirmDisabled={confirmMode === "dissolve" ? !onDissolve : !onLeave}
           confirmVariant="destructive"
-          onConfirm={() => { void confirmLeave() }}
+          onConfirm={() => { void confirmAction() }}
         />
       )}
     </>
@@ -304,11 +353,16 @@ const CHANNEL_NOTIF_OPTIONS: { value: ChannelNotifLevel; label: string }[] = [
 
 const MUTED_LEVEL: NotifLevel = NOTIF_LEVELS.find((l) => l.value === "nothing")!.display
 
-function ChannelNotifDropdown({ level, onSetLevel }: {
+function ChannelNotifDropdown({ level, onSetLevel, includeServerDefault = true }: {
   level: ChannelNotifLevel
   onSetLevel?: (l: ChannelNotifLevel) => void
+  includeServerDefault?: boolean
 }) {
   const isMuted = level === MUTED_LEVEL
+  const options = includeServerDefault
+    ? CHANNEL_NOTIF_OPTIONS
+    : CHANNEL_NOTIF_OPTIONS.filter((option) => option.value !== USE_SERVER_DEFAULT)
+  const unmuteTarget: ChannelNotifLevel = includeServerDefault ? USE_SERVER_DEFAULT : "All Messages"
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -317,12 +371,12 @@ function ChannelNotifDropdown({ level, onSetLevel }: {
         {isMuted ? <BellOff className="size-4" /> : <Bell className="size-4" />}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-60">
-        <DropdownMenuItem onClick={() => onSetLevel?.(isMuted ? USE_SERVER_DEFAULT : MUTED_LEVEL)}>
+        <DropdownMenuItem onClick={() => onSetLevel?.(isMuted ? unmuteTarget : MUTED_LEVEL)}>
           {isMuted ? <Bell className="size-4" /> : <BellOff className="size-4" />}
           {isMuted ? "Unmute channel" : "Mute channel"}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        {CHANNEL_NOTIF_OPTIONS.map((n) => (
+        {options.map((n) => (
           <DropdownMenuItem key={n.value} onClick={() => onSetLevel?.(n.value)}>
             <span className="min-w-0 flex-1 text-sm">{n.label}</span>
             {level === n.value && <Check className="size-4 shrink-0 text-primary" />}
@@ -333,9 +387,11 @@ function ChannelNotifDropdown({ level, onSetLevel }: {
   )
 }
 
-function HeaderRename({ label, onRename, className = "" }: {
+function HeaderRename({ label, onRename, freeform = false, dialogTitle, className = "" }: {
   label: string
   onRename: (name: string) => void | Promise<void>
+  freeform?: boolean
+  dialogTitle?: string
   className?: string
 }) {
   const [open, setOpen] = useAtom(useCreateAtom(false))
@@ -350,7 +406,7 @@ function HeaderRename({ label, onRename, className = "" }: {
   }, [label, open, setDraft])
   const draftPreview = previewSlug(draft)
   const trimmedDraft = draft.trim()
-  const validDraft = Boolean(draftPreview.slug)
+  const validDraft = freeform ? trimmedDraft.length <= 64 : Boolean(draftPreview.slug)
   const dirty = trimmedDraft !== label
   const save = async () => {
     if (savingRef.current) return
@@ -370,19 +426,19 @@ function HeaderRename({ label, onRename, className = "" }: {
   }
   return (
     <>
-      <Button variant="ghost" size="icon-sm" onClick={() => { setDraft(label); setOpen(true) }} className={`text-muted-foreground hover:text-foreground ${className}`} aria-label="Rename">
+      <Button variant="ghost" size="icon-sm" data-testid={freeform ? tid.groupDmHeaderRename : undefined} onClick={() => { setDraft(label); setOpen(true) }} className={`text-muted-foreground hover:text-foreground ${className}`} aria-label="Rename">
         <Pencil className="size-3.5" />
       </Button>
       {open && (
         <CreateDialogShell
           open
           onClose={() => { if (!saving) setOpen(false) }}
-          title="Rename Thread"
+          title={dialogTitle ?? "Rename Thread"}
           mutedTitle={false}
           footer={(
             <>
               <Button variant="ghost" size="sm" onClick={() => setOpen(false)} disabled={saving}>Cancel</Button>
-              <Button size="sm" onClick={() => void save()} disabled={!validDraft || !dirty || saving}>Save</Button>
+              <Button size="sm" data-testid={freeform ? tid.groupDmRenameSubmit : undefined} onClick={() => void save()} disabled={!validDraft || !dirty || saving}>Save</Button>
             </>
           )}
         >
@@ -390,15 +446,17 @@ function HeaderRename({ label, onRename, className = "" }: {
             <label className="block">
               <div className="mb-2 text-xs font-semibold text-muted-foreground">Name</div>
               <Input
+                data-testid={freeform ? tid.groupDmRenameInput : undefined}
                 value={draft}
+                maxLength={freeform ? 64 : undefined}
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(event) => onEnterSubmit(() => { void save() })(event)}
-                placeholder="thread-name"
-                aria-label="Thread name"
+                placeholder={freeform ? "Group name (optional)" : "thread-name"}
+                aria-label={freeform ? "Group name" : "Thread name"}
                 className="h-10"
                 autoFocus
               />
-              <SlugHint {...draftPreview} />
+              {!freeform && <SlugHint {...draftPreview} />}
             </label>
           </div>
         </CreateDialogShell>

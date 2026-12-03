@@ -27,6 +27,9 @@ export type ChannelMember = CommunityUserCore & Pick<CommunityMemberRelation, "u
   role: CommunityRole | null
   status: Presence
   source: NonNullable<ChannelMembershipRow["source"]>
+  kind?: "human" | "bot"
+  addedBy?: string | null
+  addedAt?: string
 }
 
 type AddableMember = Pick<ChannelMember, "userId" | "avatar" | "avatarVersion"> & { [Field in "name" | "discriminator"]: ChannelMember[Field] | null }
@@ -48,7 +51,7 @@ function channelMembersOptions(client: QueryClient, channelId: string, serverId?
       const auxiliaryReadEpoch = await registry.captureAuxiliaryReadEpoch()
       assert()
       const channel = registry.collections.channels.get(channelId)
-      const scopeId = serverId ?? channel?.serverId ?? (channel?.type === "dm" ? null : undefined)
+      const scopeId = serverId ?? channel?.serverId ?? (channel?.type === "dm" || channel?.type === "group_dm" ? null : undefined)
       if (scopeId === undefined) throw new DOMException("Missing channel roster scope", "AbortError")
       const dimension = relation ?? "access"
       const response = await apiFetch<CommunityMembersRead>("/api/community/channels/" + encodeURIComponent(channelId) + "/members?relation=" + dimension, communityRequestOptions(client, token, signal, assert))
@@ -117,8 +120,26 @@ export function useChannelMembers(channelId: string, enabled = true, serverId?: 
       const member = membershipByUserId.get(participant.userId)
       if (query.data?.serverId !== null && !member?.memberId) return []
       if (!profileProjection.resourceProfiles.has(participant.userId)) return []
-      const profile = readCommunityProfile(profiles.get(participant.userId), participant.userId)
-      return [{ id: member?.memberId ?? participant.userId, userId: participant.userId, name: member?.nickname ?? profile.name, discriminator: profile.discriminator, avatar: profile.avatar, avatarVersion: profile.avatarVersion, role: member ? member.role as CommunityRole : null, sub: "", status: profile.presence, statusEmoji: profile.statusEmoji ?? null, statusText: profile.statusText ?? "", source: participant.source, isCreator: creatorSet.has(participant.userId) }]
+      const rawProfile = profiles.get(participant.userId)
+      const profile = readCommunityProfile(rawProfile, participant.userId)
+      return [{
+        id: member?.memberId ?? participant.userId,
+        userId: participant.userId,
+        name: member?.nickname ?? profile.name,
+        discriminator: profile.discriminator,
+        avatar: profile.avatar,
+        avatarVersion: profile.avatarVersion,
+        role: member ? member.role as CommunityRole : null,
+        sub: "",
+        status: profile.presence,
+        statusEmoji: profile.statusEmoji ?? null,
+        statusText: profile.statusText ?? "",
+        source: participant.source,
+        isCreator: creatorSet.has(participant.userId),
+        ...(rawProfile?.kind ? { kind: rawProfile.kind } : {}),
+        ...(participant.addedBy !== undefined ? { addedBy: participant.addedBy } : {}),
+        ...(participant.addedAt !== undefined ? { addedAt: participant.addedAt } : {}),
+      }]
     })
   }, [profiles, profileProjection.resourceProfiles, membershipByUserId, roster, query.data?.serverId, query.data?.creatorIds])
   const projections = useMemo(

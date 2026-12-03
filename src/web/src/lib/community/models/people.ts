@@ -19,7 +19,7 @@ export type CommunityUserCore = {
   [Field in "name" | "discriminator" | "avatar" | "avatarVersion"]: NonNullable<CommunityResourceProfile[Field]>
 }
 
-export type Member = CommunityUserCore & Pick<CommunityProfile, "statusEmoji" | "statusText"> & Pick<CommunityMemberRelation, "userId"> & Partial<Pick<CommunityMemberRelation, "isCreator">> & {
+export type Member = CommunityUserCore & Pick<CommunityProfile, "statusEmoji" | "statusText" | "kind"> & Pick<CommunityMemberRelation, "userId"> & Partial<Pick<CommunityMemberRelation, "isCreator">> & {
   id: string
   status: Presence
   sub: string
@@ -47,12 +47,35 @@ export type BlockedUser = Pick<CommunityUserCore, "name" | "avatar" | "avatarVer
   userId?: CommunityProfile["id"]
 }
 
+export type GroupDmMemberPreview = Pick<CommunityUserCore, "name" | "avatar" | "avatarVersion"> & {
+  id: string
+  kind?: "human" | "bot"
+}
+
+export function formatGroupDmDisplayName(
+  name: string | null | undefined,
+  memberPreviews: readonly Pick<GroupDmMemberPreview, "name">[],
+): string {
+  const trimmed = name?.trim()
+  if (trimmed) return trimmed
+  const fallback = memberPreviews
+    .map((member) => member.name.trim())
+    .filter(Boolean)
+    .slice(0, 3)
+    .join(", ")
+  return fallback || "Group Chat"
+}
+
 // DM summary shown in the DM sidebar. Actual conversation history is loaded
 // into `ctx.messages` once the user opens the DM — DM summaries don't carry
 // inline messages.
 export type DM = CommunityUserCore & {
-  id: CommunityChannelIdentity["id"] // DM conversation nanoid — NOT the peer's user id (that's `userId`)
-  userId: CommunityProfile["id"]
+  id: CommunityChannelIdentity["id"] // DM conversation nanoid or 8-char group_dm id
+  userId: CommunityProfile["id"] // Peer user id for 1:1 DM (empty string for group_dm)
+  kind?: "dm" | "group_dm"
+  creatorId?: string | null
+  memberCount?: number
+  memberPreviews?: GroupDmMemberPreview[]
   status: Presence
   preview: string
   /** Server-authoritative `lastMessageAt ?? createdAt`, used only for list order. */

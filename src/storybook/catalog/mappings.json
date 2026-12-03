@@ -6060,5 +6060,25 @@
       }
     ],
     "reason": "The story mounts the zoom component with an image; runtime interaction and focus still require browser checks."
+  },
+  "src/web/src/components/community/group-dm-avatar.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-group-dm--collage-avatars",
+        "region": "GroupDmAvatar 0/1/2/4-member 2x2 collage sizes"
+      }
+    ],
+    "reason": "The authored story mounts GroupDmAvatar directly across empty, single, pair, and 2x2 collage sizes."
+  },
+  "src/web/src/components/community/channels/create-group-dm-dialog.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-business-group-dm--interactive-dialogs",
+        "region": "CreateGroupDmDialog and GroupDmInviteDialog interactive triggers"
+      }
+    ],
+    "reason": "The authored story mounts CreateGroupDmDialog and GroupDmInviteDialog inside AccountFixtures."
   }
 }

@@ -56,6 +56,7 @@ export {
   ingestServerDetail,
   ingestDms,
   publishCommunityDmSummary,
+  publishCommunityGroupDmCreated,
   publishCommunityServerRailCommit,
   publishCommunityResourceBundle,
   publishCommunityMembersSnapshot,
