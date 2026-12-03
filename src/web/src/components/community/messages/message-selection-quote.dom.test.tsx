@@ -7,6 +7,7 @@ import type { Msg, ReplyTarget, SendAttachment } from "@/lib/community/models/me
 import { tid } from "@/lib/community/testids"
 import {
   resolveMessageSelectionQuote,
+  SELECTION_QUOTE_ATTR,
   type QuotableMessageSnapshot,
 } from "@/lib/community/message-selection-quote"
 import { ConversationFooterShell, ConversationFooterSlotProvider } from "./conversation-footer-shell"
@@ -268,7 +269,7 @@ describe("resolveMessageSelectionQuote DOM guards", () => {
   })
 })
 
-describe("Message selection quote — desktop floating pill and mobile bottom bar", () => {
+describe("Message selection quote — desktop floating pill and mobile centered capsule", () => {
   it("desktop: shows floating Quote pill, dismisses on Escape/scroll/collapse, quotes into replyingTo, and sends blockquote with replyToId without broadcasting quoted @everyone", async () => {
     const onSendCapture = vi.fn()
     const view = render(<QuoteConversationHarness hoverCapable onSendCapture={onSendCapture} />)
@@ -342,7 +343,7 @@ describe("Message selection quote — desktop floating pill and mobile bottom ba
     })
   })
 
-  it("mobile: renders bottom-docked Quote bar in footer slot above Composer via selectionchange, supports dismiss and quote-send", async () => {
+  it("mobile: renders compact centered Quote capsule in footer slot above Composer via selectionchange, hides on collapsed selection, and supports quote-send", async () => {
     const onSendCapture = vi.fn()
     const view = render(<QuoteConversationHarness hoverCapable={false} onSendCapture={onSendCapture} />)
     const m2Body = view.getByTestId(tid.message("m2")).querySelector("[data-community-message-body]")!
@@ -363,12 +364,24 @@ describe("Message selection quote — desktop floating pill and mobile bottom ba
 
     const bar = view.getByTestId(tid.messageSelectionQuoteBar)
     expect(bar).toBeInTheDocument()
+    expect(bar).toHaveAttribute(SELECTION_QUOTE_ATTR, "bar")
     expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
     expect(bar.closest('[data-slot="community-selection-quote-slot"]')).not.toBeNull()
+    expect(bar).toHaveTextContent("Quote")
+    expect(bar).not.toHaveTextContent("Gus")
+    expect(bar).not.toHaveTextContent("Second message line one")
+    expect(bar.querySelectorAll("button")).toHaveLength(1)
+    expect(view.queryByRole("button", { name: /dismiss/i })).toBeNull()
 
-    // Dismiss button hides bar
+    const quoteBtn = view.getByRole("button", { name: "Quote" })
+    const mouseDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true })
+    quoteBtn.dispatchEvent(mouseDown)
+    expect(mouseDown.defaultPrevented).toBe(true)
+
+    // Collapsing selection hides the capsule
     act(() => {
-      fireEvent.click(view.getByRole("button", { name: "Dismiss quote selection" }))
+      window.getSelection()?.removeAllRanges()
+      document.dispatchEvent(new Event("selectionchange"))
     })
     expect(view.queryByTestId(tid.messageSelectionQuoteBar)).toBeNull()
 

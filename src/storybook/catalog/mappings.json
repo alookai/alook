@@ -5787,7 +5787,7 @@
       },
       {
         "story": "web-business-message-selection-quote--mobile-bottom-docked-quote",
-        "region": "Mobile bottom-docked Quote bar rendered in the footer slot above Composer"
+        "region": "Mobile centered Quote capsule pill rendered in the footer slot above Composer"
       }
     ],
     "reason": "Both interactive stories mount real MessageList, Message, ConversationFooterShell, and Composer instances wired to DesktopSelectionQuotePill and MobileSelectionQuoteBar. Selection and send interactions execute locally without server writes."

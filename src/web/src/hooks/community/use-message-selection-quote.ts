@@ -133,15 +133,6 @@ export function useMessageSelectionQuote({
     }
   }, [containerRef, enabled, hoverCapableRef, quoteAtom, syncSelection])
 
-  const dismissSelectionQuote = useCallback(() => {
-    setSelectionQuote(null)
-    try {
-      window.getSelection()?.removeAllRanges()
-    } catch {
-      // Ignore selection clear errors in detached frames.
-    }
-  }, [setSelectionQuote])
-
   const quoteSelection = useCallback(() => {
     const current = quoteAtom.get()
     if (!current || !enabledRef.current) return
@@ -156,7 +147,6 @@ export function useMessageSelectionQuote({
 
   return {
     selectionQuote: enabled ? selectionQuote : null,
-    dismissSelectionQuote,
     quoteSelection,
   }
 }

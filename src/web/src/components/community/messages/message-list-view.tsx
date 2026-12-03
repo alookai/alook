@@ -17,7 +17,6 @@ const MessageShareDialog = dynamic(() => import("./message-share-dialog").then((
 type SelectionQuoteViewState = {
   selectionQuote: ResolvedMessageSelectionQuote | null
   quoteSelection: () => void
-  dismissSelectionQuote: () => void
 }
 
 export function renderMessageListView(
@@ -35,11 +34,7 @@ export function renderMessageListView(
   const isEmpty = (props.messages.length === 0 && !(props.privateEvents?.length)) || controller.items.length === 0
   const activeQuote = !controller.selectMode ? selectionQuoteState?.selectionQuote ?? null : null
   const mobileQuoteBar = activeQuote && !props.hoverCapable && selectionQuoteState ? (
-    <MobileSelectionQuoteBar
-      quote={activeQuote}
-      onQuote={selectionQuoteState.quoteSelection}
-      onDismiss={selectionQuoteState.dismissSelectionQuote}
-    />
+    <MobileSelectionQuoteBar onQuote={selectionQuoteState.quoteSelection} />
   ) : null
   return (
     <div
