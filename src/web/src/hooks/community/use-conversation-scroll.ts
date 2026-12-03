@@ -114,6 +114,7 @@ type UiSnapshot = {
   mode: ScrollState["mode"]
   pendingReadReady: boolean
   positionedTarget: string | null
+  olderFillRetired: boolean
 }
 
 function createScrollEngine(
@@ -181,6 +182,11 @@ function createScrollEngine(
   const setPaginationDirection = (direction: "older" | "newer" | null) => {
     uiStore.setState((cur) => (cur.paginationDirection === direction ? cur : { ...cur, paginationDirection: direction }))
   }
+  const setOlderFillRetired = (next: boolean) => {
+    if (olderFillRetired === next) return
+    olderFillRetired = next
+    uiStore.setState((cur) => (cur.olderFillRetired === next ? cur : { ...cur, olderFillRetired: next }))
+  }
   const bumpRequestRevision = () => uiStore.setState((cur) => ({ ...cur, requestRevision: cur.requestRevision + 1 }))
   const setOutcomeOnce = (outcome: PositionOutcome) => {
     if (positionOutcome !== "pending") return
@@ -240,7 +246,7 @@ function createScrollEngine(
     if (automatic) automaticReadingEpoch = epoch
     const last = lastReportedReading
     if (last && last.entry === props.positionEntry && last.scope === props.positionScope && last.window === props.messageWindow && last.messageId === anchor.anchorId) return
-    if (!automatic) olderFillRetired = false
+    if (!automatic) setOlderFillRetired(false)
     lastReportedReading = { entry: props.positionEntry, scope: props.positionScope, window: props.messageWindow, messageId: anchor.anchorId }
     props.onReadingMessage(anchor.anchorId)
   }
@@ -619,7 +625,7 @@ function createScrollEngine(
     updateNewDividerVisibility,
     requestPresentPosition,
     resetForEntry(firstKey: string | null, tailKey: string | undefined) {
-      olderFillRetired = false; pagination = null; setPaginationDirection(null); clearSmoothSnapTimer(); cancelScrollBookkeeping()
+      setOlderFillRetired(false); pagination = null; setPaginationDirection(null); clearSmoothSnapTimer(); cancelScrollBookkeeping()
       jumpPassCount = 0
       finishNewOp("cancelled"); presentOp = null; hiddenResumeFollowing = null; manualOriginEpoch = null
       presentOriginEpoch = null; targetIntent = null; positionedTarget = null; lastReportedReading = null
@@ -760,7 +766,7 @@ function createScrollEngine(
       if (page.receipt) {
         const res = page.receipt.result
         if (!res) return
-        if (page.fillingViewport && res.status === "retired") olderFillRetired = true
+        if (page.fillingViewport && res.status === "retired") setOlderFillRetired(true)
         const ws = res.status === "success" ? res.windowState?.(props.messageWindow) : undefined
         if (res.status !== "success" || res.window === page.receipt.before || ws === "retired") { finishPage(); return }
         const rowsChanged = props.messageRows !== page.beforeRows
@@ -1158,6 +1164,7 @@ export function useConversationScroll(input: ConversationScrollInput) {
     const uiStore = createStore<UiSnapshot>({
       committedEntry: positionEntry, positionOutcome: "pending", readReady: false, resumeValidated: true,
       paginationDirection: null, stateRevision: 0, requestRevision: 0, mode: "following", pendingReadReady: false, positionedTarget: null,
+      olderFillRetired: false,
     })
     const scrollIndicatorStore = createStore<ScrollIndicatorState>({ belowCount: 0, newDividerVisibility: "pending", readingTail: true })
     const initial: ResolvedProps = {
@@ -1212,7 +1219,13 @@ export function useConversationScroll(input: ConversationScrollInput) {
   const requestPresentPosition = useCallback((request?: MessageRequest | void, userInitiated = true) => engine.requestPresentPosition(request, userInitiated), [engine])
   const requestNewPosition = useCallback((id: string, load?: () => MessageRequest) => engine.requestNewPosition(id, load), [engine])
   const jumpTo = useCallback((messageId: string, behavior?: ScrollBehavior) => engine.jumpTo(messageId, behavior), [engine])
-  const captureOlderPageAnchor = useCallback((fillingViewport?: boolean) => engine.capturePageAnchor("older", fillingViewport), [engine])
+  const olderFillRetired = ui.olderFillRetired
+  const captureOlderPageAnchor = useCallback(
+    (fillingViewport?: boolean) => (
+      !fillingViewport && olderFillRetired ? false as const : engine.capturePageAnchor("older", fillingViewport)
+    ),
+    [engine, olderFillRetired],
+  )
   const captureNewerPageAnchor = useCallback(() => engine.capturePageAnchor("newer"), [engine])
 
   const awaitingTarget = !!scrollToMessageId && ui.positionedTarget !== scrollToMessageId

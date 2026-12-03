@@ -491,13 +491,13 @@ describe("MessageList virtualized scroll integration", () => {
 
     expect(onLoadOlder).not.toHaveBeenCalled()
 
-    // Real user upward scroll clears retired suppression and allows loading older history.
+    // Real user upward scroll clears retired suppression and retriggers useNeighborhoodPageTrigger automatically.
     act(() => {
-      root.scrollTop = Math.max(0, root.scrollTop - 200)
+      root.scrollTop = 0
       root.dispatchEvent(new Event("scroll"))
     })
     runFrames()
-    expect(scrollState.current!.captureOlderPageAnchor(false)).not.toBe(false)
+    expect(onLoadOlder).toHaveBeenCalledTimes(1)
     view.unmount()
   })
 
