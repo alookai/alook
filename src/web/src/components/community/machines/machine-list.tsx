@@ -11,7 +11,7 @@ import { ChevronLeft } from "@/components/icons/lucide";
 import { useQueryClient, useQuery, useMutation } from "@tanstack/react-query"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import type { AlookMode } from "@ameyateams/shared"
+import type { AlookMode, CommunityMachineIdentityPatch, CommunityMachineSummary } from "@ameyateams/shared"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import {
   isPresenceOnline,
@@ -37,6 +37,7 @@ import { getAppMode } from "@/lib/utils"
 import { machineName } from "@/lib/community/machine-name"
 import { MachineCard, MachineCardFrame } from "./machine-card"
 import { MachineRefreshDialog } from "./machine-refresh-dialog"
+import { MachineRenameDialog } from "./machine-identity"
 import { PairMachineSheet, type PairMachineSheetMode } from "./pair-machine-sheet"
 import { ConnectTile } from "@/components/community/onboarding-tiles/connect-tile"
 import { replaceMachines } from "@/lib/community/machines"
@@ -225,6 +226,8 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   const [deleteMachineId, setDeleteMachineId] = useAtom(useCreateAtom<string | null>(null))
   const [updateMachineId, setUpdateMachineId] = useAtom(useCreateAtom<string | null>(null))
   const [refreshMachineId, setRefreshMachineId] = useAtom(useCreateAtom<string | null>(null))
+  const [renameMachineId, setRenameMachineId] = useAtom(useCreateAtom<string | null>(null))
+  const confirmRename = machines.find((machine) => machine.id === renameMachineId) ?? null
   const pendingCommandsAtom = useCreateAtom(new Map<string, "stop" | "refresh">())
   const [pendingCommands, setPendingCommands] = useAtom(pendingCommandsAtom)
   const confirmRefresh = machines.find((machine) => machine.id === refreshMachineId) ?? null
@@ -254,6 +257,33 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
       origin.assert(token)
     },
   })
+
+  const machineIdentity = useMutation({ mutationKey: ["community", "machine-identity"],
+    mutationFn: async ({ id, patch, token, assert }: { id: string; patch: CommunityMachineIdentityPatch; token: ReturnType<typeof origin.begin>["token"]; assert: ReturnType<typeof source.capture> }) => {
+      origin.assert(token)
+      const original = captureMachinesPublication(queryClient)
+      const { machine } = await origin.request<{ machine: CommunityMachineSummary }>(token, `/api/community/machines/${id}`, { method: "PATCH", body: JSON.stringify(patch), assertActive: assert })
+      origin.assert(token)
+      await publishMachines(queryClient, original, (current) => current
+        ? replaceMachines(current, current.machines.map((row) => row.id === id ? { ...row, nickname: machine.nickname, description: machine.description } : row))
+        : current)
+      return machine
+    },
+  })
+
+  const saveMachineIdentity = async (machine: MachineSummary, patch: CommunityMachineIdentityPatch) => {
+    const assert = source.capture(), token = origin.begin().token
+    assert()
+    try {
+      const saved = await machineIdentity.mutateAsync({ id: machine.id, patch, token, assert })
+      assert()
+      setRenameMachineId(null)
+      toast.success(`${machineName(saved)} saved`)
+    } catch (error) {
+      try { assert() } catch { return }
+      if (!(error instanceof DOMException && error.name === "AbortError")) toast.error(getErrorMessage(error, "Couldn't save the machine name — try again"))
+    }
+  }
 
   useEffect(() => {
     setGuideAvatarSeed(`alook-guide-${crypto.randomUUID()}`)
@@ -498,6 +528,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
             machine={m}
             onDelete={() => setConfirmDelete(m)}
             onReconnect={() => openReconnect(m)}
+            onRename={() => setRenameMachineId(m.id)}
             onStop={isPresenceOnline(m.status) ? () => void dispatchMachineCommand(m, "stop") : undefined}
             stopping={pendingCommands.get(m.id) === "stop"}
             onRefresh={isPresenceOnline(m.status) ? () => setRefreshMachineId(m.id) : undefined}
@@ -528,6 +559,12 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
           void dispatchMachineCommand(machine, "refresh")
         }}
       />
+      <MachineRenameDialog
+        machine={confirmRename}
+        saving={machineIdentity.isPending}
+        onOpenChange={(open) => !open && setRenameMachineId(null)}
+        onSave={(machine, patch) => void saveMachineIdentity(machine, patch)}
+      />
       <MachineUpdateDialog
         machine={confirmUpdate}
         onOpenChange={(open) => !open && setConfirmUpdate(null)}
@@ -541,8 +578,8 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
           <AlertDialogHeader>
             <AlertDialogTitle>
               {botsToDelete.length > 0
-                ? `Can't delete ${confirmDelete?.hostname || "machine"}`
-                : `Delete ${confirmDelete?.hostname || "machine"}?`}
+                ? `Can't delete ${confirmDelete ? machineName(confirmDelete) : "machine"}`
+                : `Delete ${confirmDelete ? machineName(confirmDelete) : "machine"}?`}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {botsToDelete.length > 0 ? (

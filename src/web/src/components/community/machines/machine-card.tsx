@@ -18,6 +18,7 @@ import { timeAgo } from "@/lib/time"
 import { machineName } from "@/lib/community/machine-name"
 import { tid } from "@/lib/community/testids"
 import { MachineRuntimes } from "./machine-runtimes"
+import { PairedFrom } from "./machine-identity"
 
 export function MachineCardFrame({ children }: { children: ReactNode }) {
   return <Card data-shell="jewel-case" className="flex flex-col gap-3 p-4">{children}</Card>
@@ -27,6 +28,7 @@ export function MachineCard({
   machine,
   onDelete,
   onReconnect,
+  onRename,
   onUpdate,
   onStop,
   stopping = false,
@@ -36,6 +38,7 @@ export function MachineCard({
   machine: MachineSummary
   onDelete: () => void
   onReconnect: () => void
+  onRename?: () => void
   onUpdate?: () => void
   onStop?: () => void
   stopping?: boolean
@@ -43,6 +46,7 @@ export function MachineCard({
   refreshing?: boolean
 }) {
   const isOnline = isPresenceOnline(machine.status)
+  const showHostname = Boolean(machine.hostname) && machineName(machine) !== machine.hostname
   const lastSeenLabel = useMemo(
     () => machine.lastSeenAt === undefined ? "Last seen unknown" : machine.lastSeenAt ? `Last seen · ${timeAgo(machine.lastSeenAt)}` : "Never seen",
     [machine.lastSeenAt]
@@ -62,7 +66,7 @@ export function MachineCard({
               <PresenceStatus online={isOnline} known={machine.status !== undefined} label={machine.status === undefined ? "Status unknown" : isOnline ? "Online" : "Offline"} />
             </div>
             <span className="truncate text-xs text-muted-foreground">
-              {[machine.platform, machine.arch].filter(Boolean).join(" · ")}
+              {[showHostname ? machine.hostname : "", machine.platform, machine.arch].filter(Boolean).join(" · ")}
               {machine.daemonVersion ? ` · v${machine.daemonVersion}` : ""}
               {(machine.platform || machine.arch || machine.daemonVersion) ? " · " : ""}
               <Tooltip>
@@ -74,6 +78,10 @@ export function MachineCard({
                 </TooltipContent>
               </Tooltip>
             </span>
+            {machine.workingDirectory ? <PairedFrom path={machine.workingDirectory} /> : null}
+            {machine.description ? (
+              <p className="truncate text-sm text-muted-foreground" title={machine.description}>{machine.description}</p>
+            ) : null}
             <MachineRuntimes runtimes={machine.availableRuntimes} />
             {machine.lastRuntimeError && (
               <div className="mt-2 rounded-md border border-destructive/20 bg-destructive/5 p-2 text-xs text-destructive">
@@ -124,6 +132,11 @@ export function MachineCard({
             {isOnline && onStop && (
               <DropdownMenuItem data-testid={tid.machineStop(machine.id)} onClick={onStop} disabled={stopping || refreshing}>
                 {stopping ? "Sending stop…" : "Stop"}
+              </DropdownMenuItem>
+            )}
+            {onRename && (
+              <DropdownMenuItem data-testid={tid.machineRename(machine.id)} onClick={onRename}>
+                Rename…
               </DropdownMenuItem>
             )}
             <DropdownMenuItem onClick={onReconnect} disabled={refreshing}>
