@@ -147,14 +147,17 @@ describe("use-conversation-scroll-geometry", () => {
     expect(computeTargetScrollTop(root, "present", null, "end", 0)).toEqual({
       top: 700,
       targetEl: null,
+      estimated: false,
     })
     expect(computeTargetScrollTop(root, "message", "m2", "start", 0)).toEqual({
       top: 350,
       targetEl: body,
+      estimated: false,
     })
     expect(computeTargetScrollTop(root, "message", "m2", "center", 40)).toEqual({
       top: 250,
       targetEl: body,
+      estimated: false,
     })
   })
 

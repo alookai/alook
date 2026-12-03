@@ -83,6 +83,12 @@ export function useMessageOverlayToolbarOpen(host: MessageOverlayHost | null, me
   ))
 }
 
+export function useMessageOverlayPinnedMessageId(host: MessageOverlayHost | null): string | null {
+  return useSelector(host ? host.store : noopStore, (state) => (
+    host !== null ? state.pinnedMessageId : null
+  ))
+}
+
 export function MessageDropdownItemsWithMark({
   messageId,
   touch = false,

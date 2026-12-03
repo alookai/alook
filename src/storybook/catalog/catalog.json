@@ -4008,7 +4008,8 @@
       "application": "Web",
       "candidates": [
         "MessageList",
-        "MessageListOwner"
+        "MessageListOwner",
+        "VirtualizedMessageRows"
       ],
       "kind": "composition",
       "examples": [

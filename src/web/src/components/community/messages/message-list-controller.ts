@@ -4,7 +4,7 @@ import { createStore, useAtom, useCreateAtom, useSelector } from "@tanstack/reac
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { RenderMsg } from "@/lib/community/models/message"
 import { flattenMessageItems, stabilizeFirstRowGrouping, type FirstMessageGrouping } from "@/lib/community/message-list-items"
-import { useConversationScroll, type NewDividerVisibility } from "@/hooks/community/use-conversation-scroll"
+import { useConversationScroll, type NewDividerVisibility, type VirtualizerScrollBridge } from "@/hooks/community/use-conversation-scroll"
 import { useNeighborhoodPageTrigger } from "@/hooks/community/use-neighborhood-page-trigger"
 import { useInitialPositionTransition } from "./initial-position-transition"
 import type { ResolvedMessageListProps } from "./message-list-types"
@@ -107,7 +107,7 @@ export function useMessageListController({
   onScrollRoot,
   onScrollTargetConsumed,
   onUserTakeover,
-}: ResolvedMessageListProps, capsuleHeight = 0) {
+}: ResolvedMessageListProps, capsuleHeight = 0, virtualizerBridge?: VirtualizerScrollBridge) {
   const [jumpRevision, setJumpRevision] = useAtom(useCreateAtom(0))
   const [jumped, setJumped] = useAtom(useCreateAtom<string | null>(null))
   const resolvedChannelId = channelId ?? positionScope?.proof.channelId ?? null
@@ -288,10 +288,12 @@ export function useMessageListController({
     viewportInsetEnd: capsuleHeight,
     newBoundaryOwner: lookback.owner,
     onNewBoundaryReached: consumeReachedNew,
+    virtualizerBridge,
   })
   const {
     scrollRef,
     scrollIndicatorStore,
+    scrollBridgeControl,
     scrollToBottom,
     requestPresentPosition,
     jumpTo: jumpToIndex,
@@ -604,6 +606,7 @@ export function useMessageListController({
   }, [exitSelect, setShareOpen])
 
   return {
+    scopeKey,
     items,
     isLoading,
     initialPosition,
@@ -620,6 +623,7 @@ export function useMessageListController({
     togglePrivateEventGroup,
     scrollRef,
     scrollIndicatorStore,
+    scrollBridgeControl,
     tailPaddingEnd,
     readPositionReady,
     paginationEnabled: paginationEnabled && !paginationRequestPending,
