@@ -77,18 +77,84 @@ export function useProfileSecondaryPosition(
       setMeasuredPosition(null)
       return
     }
+    const activeMeasurementKey = measurementKey
 
+    let active = true
     let frame = 0
-    const update = () => {
+    const observedMotionElements = new Set<HTMLElement>()
+    const observedAnimations = new WeakSet<Animation>()
+    const animationCleanups: Array<() => void> = []
+
+    const attachMotionListeners = (element: HTMLElement | null) => {
+      if (!element || observedMotionElements.has(element)) return
+      observedMotionElements.add(element)
+      element.addEventListener("animationend", update)
+      element.addEventListener("animationcancel", update)
+      element.addEventListener("transitionend", update)
+      element.addEventListener("transitioncancel", update)
+    }
+
+    const observeAnimations = (element: HTMLElement | null) => {
+      if (!element || typeof element.getAnimations !== "function") return
+      for (const animation of element.getAnimations()) {
+        if (observedAnimations.has(animation)) continue
+        observedAnimations.add(animation)
+        let settled = false
+        const onDone = () => {
+          if (!active || settled) return
+          settled = true
+          update()
+        }
+        if (typeof animation.addEventListener === "function") {
+          animation.addEventListener("finish", onDone, { once: true })
+          animation.addEventListener("cancel", onDone, { once: true })
+          animationCleanups.push(() => {
+            animation.removeEventListener?.("finish", onDone)
+            animation.removeEventListener?.("cancel", onDone)
+          })
+        }
+        if (typeof animation.finished?.then === "function") {
+          void animation.finished.then(onDone, onDone)
+        }
+      }
+    }
+
+    function update() {
+      if (!active) return
       const cardElement = cardRef.current
       const previewElement = previewRef.current
+      const popoverElement = popoverRef.current
+      attachMotionListeners(popoverElement)
+      attachMotionListeners(cardElement)
+      observeAnimations(cardElement)
+      observeAnimations(popoverElement)
       if (!cardElement || !previewElement) return
-      const transformedCard = cardElement.getBoundingClientRect()
+
+      const popoverRect = popoverElement?.getBoundingClientRect()
+      const hasPopoverLayout = Boolean(
+        popoverElement && popoverRect && (
+          popoverRect.width > 0
+          || popoverRect.height > 0
+          || popoverRect.left !== 0
+          || popoverRect.top !== 0
+          || popoverElement.offsetWidth > 0
+          || popoverElement.offsetHeight > 0
+        ),
+      )
+      const fallbackCardRect = hasPopoverLayout ? null : cardElement.getBoundingClientRect()
+      const cardOffsetLeft = hasPopoverLayout ? cardElement.offsetLeft : 0
+      const cardOffsetTop = hasPopoverLayout ? cardElement.offsetTop : 0
+      const cardLeft = hasPopoverLayout && popoverRect
+        ? popoverRect.left + cardOffsetLeft
+        : fallbackCardRect!.left
+      const cardTop = hasPopoverLayout && popoverRect
+        ? popoverRect.top + cardOffsetTop
+        : fallbackCardRect!.top
       const card = {
-        top: transformedCard.top,
-        right: transformedCard.left + cardElement.offsetWidth,
-        bottom: transformedCard.top + cardElement.offsetHeight,
-        left: transformedCard.left,
+        top: cardTop,
+        right: cardLeft + cardElement.offsetWidth,
+        bottom: cardTop + cardElement.offsetHeight,
+        left: cardLeft,
         width: cardElement.offsetWidth,
         height: cardElement.offsetHeight,
       }
@@ -121,12 +187,12 @@ export function useProfileSecondaryPosition(
         viewportLeft + viewportWidth - margin - preview.width - card.left,
       )
       const next: MeasuredAuditPreviewPosition = placement === "right"
-        ? { measurementKey, placement, left: card.width + gap, top: verticalOffset, height: card.height }
+        ? { measurementKey: activeMeasurementKey, placement, left: cardOffsetLeft + card.width + gap, top: cardOffsetTop + verticalOffset, height: card.height }
         : placement === "left"
-          ? { measurementKey, placement, left: -preview.width - gap, top: verticalOffset, height: card.height }
+          ? { measurementKey: activeMeasurementKey, placement, left: cardOffsetLeft - preview.width - gap, top: cardOffsetTop + verticalOffset, height: card.height }
           : placement === "top"
-            ? { measurementKey, placement, left: horizontalOffset, top: -preview.height - gap, height: card.height }
-            : { measurementKey, placement, left: horizontalOffset, top: card.height + gap, height: card.height }
+            ? { measurementKey: activeMeasurementKey, placement, left: cardOffsetLeft + horizontalOffset, top: cardOffsetTop - preview.height - gap, height: card.height }
+            : { measurementKey: activeMeasurementKey, placement, left: cardOffsetLeft + horizontalOffset, top: cardOffsetTop + card.height + gap, height: card.height }
 
       setMeasuredPosition((current) => current?.measurementKey === next.measurementKey
         && current.placement === next.placement
@@ -141,18 +207,23 @@ export function useProfileSecondaryPosition(
     frame = requestAnimationFrame(update)
     window.addEventListener("resize", update)
     window.addEventListener("scroll", update, true)
-    const popoverElement = popoverRef.current
-    popoverElement?.addEventListener("animationend", update)
-    popoverElement?.addEventListener("animationcancel", update)
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update)
     if (cardRef.current) observer?.observe(cardRef.current)
     if (previewRef.current) observer?.observe(previewRef.current)
     return () => {
+      active = false
       cancelAnimationFrame(frame)
       window.removeEventListener("resize", update)
       window.removeEventListener("scroll", update, true)
-      popoverElement?.removeEventListener("animationend", update)
-      popoverElement?.removeEventListener("animationcancel", update)
+      for (const element of observedMotionElements) {
+        element.removeEventListener("animationend", update)
+        element.removeEventListener("animationcancel", update)
+        element.removeEventListener("transitionend", update)
+        element.removeEventListener("transitioncancel", update)
+      }
+      observedMotionElements.clear()
+      for (const cleanup of animationCleanups) cleanup()
+      animationCleanups.length = 0
       observer?.disconnect()
     }
   }, [boundary, measurementKey, setMeasuredPosition])
