@@ -8,13 +8,20 @@ vi.mock("@/hooks/community/use-bot-memberships", () => ({
   useBotMemberships: () => ({
     pending: false,
     confirmed: true,
-    data: { servers: [{
-      id: "owned", name: "Owned server", handle: "Owned#1234", icon: null, canLeave: false,
-      channels: [
-        { id: "/Owned#1234/public", channelId: "public", name: "public", type: "text", visibility: "public", canLeave: false },
-        { id: "/Owned#1234/private", channelId: "private", name: "private", type: "text", visibility: "private", canLeave: true },
+    data: {
+      servers: [{
+        id: "owned", name: "Owned server", handle: "Owned#1234", icon: null, canLeave: false,
+        channels: [
+          { id: "/Owned#1234/public", channelId: "public", name: "public", type: "text", visibility: "public", canLeave: false },
+          { id: "/Owned#1234/private", channelId: "private", name: "private", type: "text", visibility: "private", canLeave: true },
+        ],
+      }],
+      groupDms: [
+        { id: "/.group/ab12cd34", channelId: "ab12cd34", name: "Launch Crew", memberCount: 3, canLeave: true },
       ],
-    }] },
+    },
+    capture: () => () => {},
+    leave: vi.fn(),
   }),
 }))
 vi.mock("../shell/community-sheet", () => ({
@@ -74,5 +81,16 @@ describe("bot membership owner restrictions", () => {
     expect(privateExit.disabled).toBe(false)
     expect(result.getByTestId(tid.botMembershipsChannel("/Owned#1234/private")).querySelector('[aria-label="Private channel"]')).not.toBeNull()
     expect(result.getByTestId(tid.botMembershipsChannel("/Owned#1234/public")).querySelector('[aria-label="Private channel"]')).toBeNull()
+
+    const groupSection = result.getByTestId(tid.botMembershipsGroupDms)
+    expect(groupSection).toHaveTextContent("Group chats")
+    expect(groupSection).toHaveTextContent("Launch Crew")
+    expect(groupSection).toHaveTextContent("3")
+    const groupLeave = result.getByTestId(tid.botMembershipsLeave("/.group/ab12cd34")) as HTMLButtonElement
+    expect(groupLeave.disabled).toBe(false)
+    fireEvent.click(groupLeave)
+    await waitFor(() => {
+      expect(result.getByTestId(tid.botMembershipsConfirm)).toHaveTextContent("Leave group chat")
+    })
   })
 })

@@ -143,6 +143,7 @@ export const tid = {
   botMembershipsMenu: (id: string) => `bot-memberships-menu-${id}`,
   botMembershipsSheet: "bot-memberships-sheet",
   botMembershipsServer: (id: string) => `bot-memberships-server-${id}`,
+  botMembershipsGroupDms: "bot-memberships-group-dms",
   botMembershipsChannel: (id: string) => `bot-memberships-channel-${id}`,
   botMembershipsLeave: (id: string) => `bot-memberships-leave-${id}`,
   botMembershipsConfirm: "bot-memberships-confirm",
