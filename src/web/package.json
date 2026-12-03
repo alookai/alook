@@ -36,6 +36,7 @@
     "seed:stress": "tsx scripts/seed-stress.ts",
     "perf:switch": "tsx scripts/perf-report.ts --clear && playwright test --config playwright.perf.config.ts && tsx scripts/perf-report.ts",
     "perf:ui": "tsx scripts/benchmark-ui-perf.ts",
+    "perf:ui:ci": "tsx scripts/run-ui-perf-ci.ts",
     "typecheck": "tsc --noEmit",
     "test:blog": "vitest run --config blog/vitest.workspace.config.mts",
     "test:auth": "vitest run --config auth/vitest.config.mts",

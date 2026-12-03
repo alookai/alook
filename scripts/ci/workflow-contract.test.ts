@@ -452,8 +452,21 @@ describe("E2E UI workflow", () => {
     expect(shard.indexOf("e2e-build-artifact.mjs verify"))
       .toBeLessThan(shard.indexOf("playwright test"))
 
-    expect(gate).toContain("needs: [scope, ui-e2e-build, e2e-ui, resizable-panels-compat, merge-reports]")
+    expect(gate).toContain("needs: [scope, ui-e2e-build, e2e-ui, resizable-panels-compat, ui-perf-budget, merge-reports]")
     expect(gate).toContain('{"name":"ui-e2e-build"')
+  })
+
+  it("enforces production UI performance structural ratchet budgets on UI changes", () => {
+    const perfJob = ciJob("ui-perf-budget")
+    const gate = ciJob("ui-e2e-gate")
+
+    expect(perfJob).toContain("needs.scope.outputs.run_ui_e2e == 'true'")
+    expect(perfJob).toContain("needs: [scope, ui-e2e-build]")
+    expect(perfJob).toContain("e2e-build-artifact.mjs verify")
+    expect(perfJob).toContain('ALOOK_E2E_PREBUILT: "1"')
+    expect(perfJob).toContain("pnpm --filter @alook/web perf:ui:ci")
+    expect(perfJob).not.toContain("opennextjs-cloudflare build")
+    expect(gate).toContain('{"name":"ui-perf-budget"')
   })
 
   it("gates isolated resizable-panels upgrades on responsive shell journeys", () => {
@@ -593,7 +606,7 @@ describe("CI workflow graph", () => {
     for (const job of [
       "auth-build", "blog-build", "static-checks", "test-linux", ...windowsTestJobs,
       "app-packed-artifact",
-      "e2e", "desktop-rust", "desktop-apple", "desktop-android", "ui-e2e-build", "e2e-ui", "resizable-panels-compat", "merge-reports",
+      "e2e", "desktop-rust", "desktop-apple", "desktop-android", "ui-e2e-build", "e2e-ui", "resizable-panels-compat", "ui-perf-budget", "merge-reports",
       "ci-gate", "ui-e2e-gate",
     ]) {
       const definition = ciJob(job)

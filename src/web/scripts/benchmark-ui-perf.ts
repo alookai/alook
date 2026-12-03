@@ -20,6 +20,7 @@ import { chromium, webkit, type CDPSession, type Page } from "@playwright/test"
 import {
   compareReports,
   evaluateStructuralBudgets,
+  formatSummaryMarkdown,
   summarize,
   type CssomHealthSnapshot,
   type EngineReport,
@@ -57,6 +58,7 @@ interface CliArgs {
   dmMsgs: number
   threadMsgs: number
   out: string | null
+  summaryOut: string | null
   checkBudgets: boolean
   budgetsPath: string
   compare: [string, string] | null
@@ -74,6 +76,7 @@ function parseArgs(argv: string[]): CliArgs {
     dmMsgs: 50,
     threadMsgs: 15,
     out: null,
+    summaryOut: null,
     checkBudgets: false,
     budgetsPath: DEFAULT_BUDGETS_PATH,
     compare: null,
@@ -89,6 +92,7 @@ function parseArgs(argv: string[]): CliArgs {
     else if (a === "--channel-msgs") args.channelMsgs = Math.max(20, Number(argv[++i]))
     else if (a === "--dm-msgs") args.dmMsgs = Math.max(15, Number(argv[++i]))
     else if (a === "--out") args.out = argv[++i]
+    else if (a === "--summary-out") args.summaryOut = argv[++i]
     else if (a === "--check-budgets") {
       args.checkBudgets = true
       if (argv[i + 1] && !argv[i + 1].startsWith("--")) {
@@ -1215,6 +1219,13 @@ async function main() {
     console.error(`[bench] Wrote report to ${args.out}`)
   } else {
     console.log(json)
+  }
+
+  if (args.summaryOut) {
+    const md = formatSummaryMarkdown(report, budgetsFile)
+    fs.mkdirSync(path.dirname(path.resolve(args.summaryOut)), { recursive: true })
+    fs.appendFileSync(args.summaryOut, `${md}\n`)
+    console.error(`[bench] Appended Markdown summary to ${args.summaryOut}`)
   }
 
   if (args.checkBudgets) {

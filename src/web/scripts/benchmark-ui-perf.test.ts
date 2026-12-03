@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest"
 import {
   compareReports,
   evaluateStructuralBudgets,
+  formatSummaryMarkdown,
   summarize,
   type EngineReport,
   type UiPerfBudgetsFile,
@@ -176,5 +177,28 @@ describe("benchmark-ui-perf-report", () => {
     expect(flagged).toContain("Window Resize (`estFPS` p50)")
     expect(flagged).toContain("Window Resize (`Sidebar bounce` max)")
     expect(flagged).toContain("CSSOM Active `:has()` Rules")
+  })
+
+  it("formats single-run Markdown summary with pass and fail ratchet details", () => {
+    const filePath = path.resolve(import.meta.dirname, "ui-perf-budgets.json")
+    const budgets = JSON.parse(fs.readFileSync(filePath, "utf8")) as UiPerfBudgetsFile
+    const goodMd = formatSummaryMarkdown(makeReport("ci-pass"), budgets)
+    expect(goodMd).toContain("Structural Ratchet Gate**: ✅ PASS")
+    expect(goodMd).toContain("Warm Channel Switch (`toPaint` p50)")
+
+    const badMd = formatSummaryMarkdown(
+      makeReport("ci-fail", {
+        cssom_health: {
+          totalCssRules: 7000,
+          hasRuleCount: 250,
+          containerRuleCount: 13,
+          domNodesOnChannel: 2800,
+          renderedMessageRows: 60,
+        },
+      }),
+      budgets,
+    )
+    expect(badMd).toContain("❌ FAIL (1 violation(s))")
+    expect(badMd).toContain("`cssom_health.hasRuleCount`")
   })
 })

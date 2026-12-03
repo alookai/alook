@@ -285,3 +285,42 @@ export function compareReports(
 
   return { markdown: lines.join("\n"), regressions }
 }
+
+export function formatSummaryMarkdown(
+  report: UiPerfReport,
+  budgetsFile: UiPerfBudgetsFile,
+): string {
+  const check = evaluateStructuralBudgets(report, budgetsFile.structural)
+  const lines: string[] = [
+    `## Alook UI Performance Benchmark — \`${report.label}\``,
+    "",
+    `- **Structural Ratchet Gate**: ${check.passed ? "✅ PASS" : `❌ FAIL (${check.violations.length} violation(s))`}`,
+    `- **Config**: \`runs=${report.runs}\`, \`cpuThrottle=${report.cpuThrottle}x\`, \`${report.host.cpu}\` (${report.host.cores} cores, Node ${report.host.node})`,
+    "",
+  ]
+
+  if (!check.passed) {
+    lines.push("### ❌ Structural Budget Violations", "")
+    lines.push("| Engine | Metric | Actual | Limit |")
+    lines.push("|---|---|---:|---:|")
+    for (const v of check.violations) {
+      lines.push(`| ${v.engine} | \`${v.metric}\` | **${v.actual} ${v.unit}** | ${v.limit} ${v.unit} |`)
+    }
+    lines.push("")
+  }
+
+  for (const [eng, data] of Object.entries(report.engines ?? {})) {
+    lines.push(`### Engine: ${eng} (${data.browserVersion})`, "")
+    lines.push("| Metric | Value |")
+    lines.push("|---|---:|")
+    for (const row of getCompareRows()) {
+      const val = row.extract(data)
+      if (val === undefined) continue
+      const badge = budgetBadge(val, row.budgetKey, budgetsFile.timing)
+      lines.push(`| ${row.label} | ${`${badge} ${val}${row.unit}`.trim()} |`)
+    }
+    lines.push("")
+  }
+
+  return lines.join("\n")
+}
