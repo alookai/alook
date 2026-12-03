@@ -178,7 +178,7 @@ describe("useMessageListController", () => {
     samples.length = 0
     act(() => latest.onEnterSelectId("m1"))
     expect(samples.length).toBeGreaterThan(0)
-    expect(samples.every(sample => sample.selected && sample.footerSelected && sample.capsule === 0)).toBe(true)
+    expect(samples.every(sample => sample.selected && sample.footerSelected && sample.capsule === 40)).toBe(true)
     act(() => latest.setShareOpen(true))
     samples.length = 0
     act(() => latest.closeShare())

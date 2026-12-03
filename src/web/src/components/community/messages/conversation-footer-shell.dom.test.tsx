@@ -50,7 +50,7 @@ describe("ConversationFooterShell", () => {
     expect(slot!.capsuleHeight).toBe(40)
     expect(document.activeElement).toBe(draft)
     fireEvent.click(view.getByRole("button"))
-    expect(slot!.capsuleHeight).toBe(0)
+    expect(slot!.capsuleHeight).toBe(40)
     expect(footer).toHaveAttribute("data-selection-active", "true")
     expect(footer.style.marginTop).toBe("")
     fireEvent.click(view.getByRole("button"))
@@ -172,7 +172,7 @@ describe("ConversationFooterShell", () => {
     expect(accessory.parentElement).toBe(footer)
   })
 
-  it("replaces the mounted composer with an explicit in-flow selection slot", () => {
+  it("keeps the mounted composer in flow as an invisible height reserve while overlaying the selection slot", () => {
     function SelectionToggle() {
       const footer = useConversationFooterSlot()!
       return (
@@ -202,13 +202,16 @@ describe("ConversationFooterShell", () => {
 
     expect(footer).toHaveAttribute("data-selection-active", "true")
     expect(editor).toBeInTheDocument()
-    expect(editor.parentElement).toHaveClass("invisible", "h-0", "overflow-hidden")
+    expect(editor.parentElement).toHaveClass("invisible")
+    expect(editor.parentElement).not.toHaveClass("h-0", "overflow-hidden")
+    expect(editor.parentElement).toHaveAttribute("aria-hidden", "true")
+    expect(editor.parentElement).toHaveAttribute("inert")
     expect(accessory).toHaveClass("hidden")
     expect(accessory).not.toHaveTextContent("typing")
-    expect(footer.querySelector('[data-slot="community-selection-footer-slot"]'))
-      .toBeVisible()
-    expect(footer.querySelector('[data-slot="community-selection-footer-slot"]'))
-      .not.toHaveClass("absolute", "inset-0", "hidden")
+    const selectionSlot = footer.querySelector('[data-slot="community-selection-footer-slot"]')!
+    expect(selectionSlot).toBeVisible()
+    expect(selectionSlot).toHaveClass("absolute", "inset-0")
+    expect(selectionSlot).not.toHaveClass("hidden")
   })
 
   it("keeps split-surface targets independent and retires both handles when a Footer leaves", () => {
@@ -271,7 +274,7 @@ describe("ConversationFooterShell", () => {
     expect(initialCapsuleHeights).toEqual([40])
     expect(latestSlot!.capsuleHeight).toBe(40)
     act(() => latestSlot!.setSelectionActive(true))
-    expect(latestSlot!.capsuleHeight).toBe(0)
+    expect(latestSlot!.capsuleHeight).toBe(40)
     view.rerender(
       <ConversationPresentationContext value={false}>
         <ConversationFooterSlotProvider reserveAccessorySlot>

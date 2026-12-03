@@ -491,13 +491,13 @@ export function expectContinuousResizeAnchorPreserved(
 export function expectComposerOverlayGeometry(geometry: MessageViewportGeometry, label: string): void {
   expect(geometry.contentPaddingBottom, `${label}: outer tail padding removed`).toBe(0)
   expect(geometry.composerRect, `${label}: scoped composer`).not.toBeNull()
-  const capsuleHeight = geometry.selectionActive ? 0 : 40
-  expect(geometry.composerOcclusion, `${label}: capsule-only reservation`).toBe(capsuleHeight)
+  expect(geometry.composerOcclusion, `${label}: capsule-only reservation`).toBe(40)
   expect(Math.abs(geometry.scrollerRect.bottom - geometry.composerRect!.top), `${label}: scroller ends above input body`).toBeLessThanOrEqual(1)
   expect(geometry.composerGutterReachesScroller, `${label}: input body stays outside message hit area`).toBe(false)
   expect(geometry.accessoryRect, `${label}: accessory slot`).not.toBeNull()
-  expect(geometry.accessoryRect!.height, `${label}: single capsule height`).toBe(capsuleHeight)
-  if (capsuleHeight > 0) {
+  const accessoryHeight = geometry.selectionActive ? 0 : 40
+  expect(geometry.accessoryRect!.height, `${label}: single capsule height`).toBe(accessoryHeight)
+  if (accessoryHeight > 0) {
     expect(Math.abs(geometry.accessoryRect!.bottom - geometry.composerRect!.top), `${label}: capsule ends at input body`).toBeLessThanOrEqual(1)
   }
   if (geometry.railRect) {

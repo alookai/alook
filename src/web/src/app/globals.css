@@ -4087,7 +4087,9 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   width: 12px;
   height: 14px;
   background-color: var(--sidebar);
-  box-shadow: 0 calc(var(--shell-edge-width, 1px) * -1) 0 0 var(--shell-edge-color, var(--border));
+  box-shadow:
+    0 calc(var(--shell-edge-width, 1px) * -1) 0 0 var(--shell-edge-color, var(--border)),
+    0 calc(var(--shell-edge-width, 1px) * -1) 0 0 var(--app-frame);
   opacity: 0;
   transition: opacity 200ms ease-out;
 }
