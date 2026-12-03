@@ -172,12 +172,19 @@ export interface MachineMetadataInput {
   metadata?: string | null;
   /** Agent CLIs detected on the host. Pass `undefined` to leave unchanged. */
   availableRuntimes?: CommunityMachineRuntime[];
+  /** Daemon cwd at activation. Only the activate (rotate) path writes it. */
+  workingDirectory?: string;
+  /** Pairing-time suggestion; applied only while the row has no nickname. */
+  nickname?: string;
 }
 
 export interface MachineRow {
   id: string;
   userId: string;
   displayName: string;
+  nickname: string | null;
+  description: string | null;
+  workingDirectory: string | null;
   hostname: string;
   platform: string;
   arch: string;
@@ -613,6 +620,9 @@ export function toSummary(row: MachineRow): CommunityMachineSummary {
     id: row.id,
     hostname: row.hostname,
     displayName: row.displayName,
+    nickname: row.nickname ?? null,
+    description: row.description ?? null,
+    workingDirectory: row.workingDirectory ?? null,
     platform: row.platform,
     arch: row.arch,
     osRelease: row.osRelease,

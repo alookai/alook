@@ -170,6 +170,9 @@ export const communityMachine = sqliteTable(
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     displayName: text("display_name").notNull().default(""),
+    nickname: text("nickname"),
+    description: text("description"),
+    workingDirectory: text("working_directory"),
     hostname: text("hostname").notNull().default(""),
     platform: text("platform").notNull().default(""),
     arch: text("arch").notNull().default(""),

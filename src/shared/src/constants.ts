@@ -1,6 +1,9 @@
 export const COMMUNITY_MACHINE_HEARTBEAT_MS = 30_000;
 export const COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS = 3 * COMMUNITY_MACHINE_HEARTBEAT_MS;
 export const COMMUNITY_MACHINE_PAIR_TOKEN_TTL_MS = 15 * 60_000;
+export const COMMUNITY_MACHINE_NICKNAME_MAX = 40;
+export const COMMUNITY_MACHINE_DESCRIPTION_MAX = 200;
+export const COMMUNITY_MACHINE_WORKING_DIRECTORY_MAX = 500;
 // Transport/schema safety ceiling for one community bot collection in a
 // request. This is NOT the owner's product-plan limit; business capacity is
 // resolved from the generic `bots.max` entitlement.
