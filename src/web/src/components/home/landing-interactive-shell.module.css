@@ -8,26 +8,26 @@
 .messageSurface :global([data-page-swipe-reply-row]) { padding-block: 4px; margin-block: -4px; }
 
 .previewRoot { display: contents; }
-:global(html):has(.previewRoot) { font-size: 14px; }
-:global(html):has(.previewRoot) :global(.text-\[15px\]) { font-size: 0.9375rem; }
-:global(html):has(.previewRoot) :global(.text-\[13px\]) { font-size: 0.8125rem; }
+:global(html[data-preview-root]) { font-size: 14px; }
+:global(html[data-preview-root]) :global(.text-\[15px\]) { font-size: 0.9375rem; }
+:global(html[data-preview-root]) :global(.text-\[13px\]) { font-size: 0.8125rem; }
 
 @media (max-width: 639px) {
-  :global(html):has(.previewRoot) :global([data-slot="sheet-content"][data-side="bottom"]) { max-height: calc(100dvh - 12px); overflow-y: auto; }
-  :global(html):has(.previewRoot) :global([aria-label="Bot log"] footer) { display: none; }
-  :global(html):has(.previewRoot) :global([aria-label="Bot log"] div:has(> time)) { min-height: 16px; }
-  :global(html):has(.previewRoot) :global([aria-label="Bot log"] > div:has(> footer)) { padding-bottom: 16px; }
-  :global(html):has(.previewRoot) :global([aria-label="Bot log"]) { height: clamp(160px, 40dvh, 300px); flex-shrink: 0; }
+  :global(html[data-preview-root]) :global([data-slot="sheet-content"][data-side="bottom"]) { max-height: calc(100dvh - 12px); overflow-y: auto; }
+  :global(html[data-preview-root]) :global([aria-label="Bot log"] footer) { display: none; }
+  :global(html[data-preview-root]) :global([aria-label="Bot log"] div:has(> time)) { min-height: 16px; }
+  :global(html[data-preview-root]) :global([aria-label="Bot log"] > div:has(> footer)) { padding-bottom: 16px; }
+  :global(html[data-preview-root]) :global([aria-label="Bot log"]) { height: clamp(160px, 40dvh, 300px); flex-shrink: 0; }
 }
 
-:global(html):has(.previewRoot) :global([data-community-rail] > nav) { width: 56px; }
-:global(html):has(.previewRoot) :global([data-testid="community-user-bar"] [aria-label^="Open profile"] > span) { width: 28px; height: 28px; }
+:global(html[data-preview-root]) :global([data-community-rail] > nav) { width: 56px; }
+:global(html[data-preview-root]) :global([data-testid="community-user-bar"] [aria-label^="Open profile"] > span) { width: 28px; height: 28px; }
 @media (min-width: 640px) {
-  :global(html):has(.previewRoot) :global([data-testid="community-user-bar"] button[aria-label="Inbox"]),
-  :global(html):has(.previewRoot) :global([data-testid="community-user-bar"] button[aria-label="User settings"]) { width: 28px; height: 28px; }
+  :global(html[data-preview-root]) :global([data-testid="community-user-bar"] button[aria-label="Inbox"]),
+  :global(html[data-preview-root]) :global([data-testid="community-user-bar"] button[aria-label="User settings"]) { width: 28px; height: 28px; }
 }
-:global(html):has(.previewRoot) :global([data-slot="inbox-unread-indicator"] svg),
-:global(html):has(.previewRoot) :global([data-testid="community-user-bar"] button[aria-label="User settings"] > svg) { width: 16px; height: 16px; }
+:global(html[data-preview-root]) :global([data-slot="inbox-unread-indicator"] svg),
+:global(html[data-preview-root]) :global([data-testid="community-user-bar"] button[aria-label="User settings"] > svg) { width: 16px; height: 16px; }
 
 .workspace { display: block; width: 100%; height: 100%; border: 0; }
 
@@ -55,11 +55,11 @@
   .skeletonUserTarget { width: 44px; height: 44px; }
 }
 
-:global(html):has(.previewRoot) :global(.chat-input-line-height),
-:global(html):has(.previewRoot) :global(.chat-composer .tiptap),
-:global(html):has(.previewRoot) :global(.chat-composer .tiptap p),
-:global(html):has(.previewRoot) :global(.chat-composer .tiptap li),
-:global(html):has(.previewRoot) :global(.chat-placeholder-overlay) { line-height: 1.5rem; }
+:global(html[data-preview-root]) :global(.chat-input-line-height),
+:global(html[data-preview-root]) :global(.chat-composer .tiptap),
+:global(html[data-preview-root]) :global(.chat-composer .tiptap p),
+:global(html[data-preview-root]) :global(.chat-composer .tiptap li),
+:global(html[data-preview-root]) :global(.chat-placeholder-overlay) { line-height: 1.5rem; }
 
 .demoHeading { scroll-margin-top: 88px; max-width: 1080px; margin: 32px auto 48px; color: var(--landing-text); font-family: var(--font-crt); font-size: clamp(3rem, 4.6vw, 5rem); font-weight: 400; letter-spacing: -0.025em; line-height: 0.98; text-wrap: balance; }
 @media (max-width: 639px) { .demoHeading { margin: 24px 12px 32px; font-size: 2.75rem; } }

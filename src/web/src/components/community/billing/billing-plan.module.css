@@ -1,5 +1,4 @@
 .content {
-  container: billing / inline-size;
   display: flex;
   flex-direction: column;
   gap: 2rem;
@@ -7,12 +6,8 @@
 
 .offers {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
   gap: 2rem;
-}
-
-@container billing (min-width: 28rem) {
-  .offers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 .currentName {

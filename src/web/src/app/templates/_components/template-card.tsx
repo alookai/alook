@@ -18,7 +18,7 @@ export function TemplateCard({
   return (
     <Link
       href={`/templates/${template.id}`}
-      className="group relative flex flex-col rounded-xl bg-card p-4 transition-all duration-200 hover:bg-accent/40 border border-transparent hover:border-border"
+      className="group relative flex flex-col rounded-xl bg-card p-4 transition-colors duration-200 hover:bg-accent/40 border border-transparent hover:border-border"
     >
       {/* Icon */}
       <span className="flex size-10 items-center justify-center rounded-lg bg-muted/60 text-xl">

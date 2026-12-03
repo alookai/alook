@@ -6,7 +6,7 @@ export function RailServerIcon({ server, active }: { server: Server; active?: bo
   return <>
     <ServerIcon data-rail-drag-preview id={server.id} name={server.name} initial={server.initial} icon={server.icon} fluid
       className={[
-        "pointer-events-none relative grid size-10 place-items-center overflow-hidden font-brand text-xl font-bold transition-all duration-150",
+        "pointer-events-none relative grid size-10 place-items-center overflow-hidden font-brand text-xl font-bold transition-[color,background-color,border-radius,transform] duration-150",
         active ? "cursor-default rounded-xl" : "cursor-pointer rounded-[18px] group-hover/server:rounded-xl",
         server.icon
           ? active ? "bg-primary text-primary-foreground" : "bg-card group-hover/server:bg-primary group-hover/server:text-primary-foreground"

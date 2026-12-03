@@ -1,15 +1,15 @@
 #!/usr/bin/env tsx
 /**
- * CI entry point for the Alook UI Performance Budget Gate.
+ * CI entry point for the Alook UI Performance Structural & Engine Check.
  *
  * Boots the exact prebuilt production OpenNext stack via the shared E2E service
- * lifecycle (`ALOOK_E2E_PREBUILT=1`), runs the 12-scenario production benchmark
- * with `--check-budgets`, writes the Markdown table to `GITHUB_STEP_SUMMARY`,
- * and guarantees clean teardown.
+ * lifecycle (`ALOOK_E2E_PREBUILT=1`), runs `scripts/ui-perf-check/run.mjs --runtime`,
+ * appends `.ci/ui-perf-check/report.md` to `GITHUB_STEP_SUMMARY`, and guarantees
+ * clean teardown.
  */
 
 import { spawnSync } from "node:child_process"
-import { mkdirSync, rmSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs"
 import path from "node:path"
 import { AUTH_DIR, SERVICE_STATE_PATH, WEB_URL } from "../src/test/e2e-ui/_setup/paths"
 import { createLifecycleState, writeLifecycleState } from "../src/test/e2e-ui/_setup/service-lifecycle"
@@ -25,36 +25,33 @@ async function main() {
     prepareServices()
     await startServices()
 
-    const sha = (process.env.GITHUB_SHA ?? "local").slice(0, 9)
-    const runs = process.env.UI_PERF_RUNS ?? "3"
-    const outPath = process.env.UI_PERF_OUT ?? path.resolve(import.meta.dirname, "../../../.ci/ui-perf-report.json")
+    const repoRoot = path.resolve(import.meta.dirname, "../../..")
+    const outDir = process.env.UI_PERF_OUT_DIR ?? path.resolve(repoRoot, ".ci/ui-perf-check")
     const summaryPath = process.env.GITHUB_STEP_SUMMARY
 
-    const args = [
-      "scripts/benchmark-ui-perf.ts",
-      "--url",
-      WEB_URL,
-      "--label",
-      `ci@${sha}`,
-      "--engines",
-      "chromium",
-      "--runs",
-      runs,
-      "--out",
-      outPath,
-      "--check-budgets",
-    ]
-    if (summaryPath) {
-      args.push("--summary-out", summaryPath)
-    }
-
-    const res = spawnSync("pnpm", ["exec", "tsx", ...args], {
-      cwd: path.resolve(import.meta.dirname, ".."),
-      stdio: "inherit",
-      env: process.env,
-    })
+    const res = spawnSync(
+      process.execPath,
+      [
+        path.resolve(repoRoot, "scripts/ui-perf-check/run.mjs"),
+        "--runtime",
+        "--web-url",
+        WEB_URL,
+        "--out-dir",
+        outDir,
+      ],
+      {
+        cwd: repoRoot,
+        stdio: "inherit",
+        env: process.env,
+      },
+    )
     if (res.error) throw res.error
     exitCode = res.status ?? 1
+
+    const reportMdPath = path.resolve(outDir, "report.md")
+    if (summaryPath && existsSync(reportMdPath)) {
+      appendFileSync(summaryPath, `\n${readFileSync(reportMdPath, "utf8")}\n`)
+    }
   } finally {
     await stopServicesAndRestore()
   }

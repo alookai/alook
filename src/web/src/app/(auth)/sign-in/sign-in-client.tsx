@@ -638,7 +638,7 @@ function ProductGallery() {
               aria-pressed={i === active}
             >
               <span
-                className="h-1.5 rounded-full transition-all duration-300"
+                className="h-1.5 rounded-full transition duration-300"
                 style={{
                   width: i === active ? 16 : 6,
                   backgroundColor: i === active

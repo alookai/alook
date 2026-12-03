@@ -2537,10 +2537,10 @@
  * Beige computer plastic + CD blue on cream grid paper (ref-01/02/05); dark is
  * the pure-black night scene (ref-06). Bold sans headlines with a Caveat accent,
  * no pixel font, no all caps. The typewriter art is untouched (#2289). */
-:global(html):has(.theme :global(.landing)) {
+:global(html[data-landing-page]) {
   background-color: var(--app-edge-fade-color, var(--app-startup-background, #faf6ee));
 }
-:global(body):has(:global(.landing)) {
+:global(body[data-landing-page]) {
   background-color: var(--tn-paper) !important;
 }
 .theme :global(.landing)[class] {

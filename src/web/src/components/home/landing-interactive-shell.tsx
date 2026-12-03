@@ -28,6 +28,7 @@ import type { OpenProfile, Profile } from "@/components/community/social/profile
 import { MemberList } from "@/components/community/members/member-list"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { useLandingAnnotationDismiss } from "@/hooks/home/use-landing-annotation-dismiss"
+import { useDocumentAttribute } from "@/hooks/use-document-attribute"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import type { Msg, SendAttachment } from "@/lib/community/models/message"
 import { applyMessageReaction } from "@/lib/community/models/message"
@@ -44,6 +45,7 @@ const WorkspaceHome = dynamic(() => import("./landing-workspace-home").then((mod
 })
 
 export default function LandingInteractiveShell() {
+  useDocumentAttribute("data-preview-root", "true")
   useEffect(() => {
     window.parent.postMessage({ type: "alook-demo-ready" }, window.location.origin)
   }, [])

@@ -5,15 +5,8 @@
  * illustration stickers).
  */
 
-:global(html):has(.page),
-:global(body):has(.page) {
-  background: var(--surface-base, var(--background));
-}
-
-:global(html):has(.page[data-color-mode="dark"]),
-:global(body):has(.page[data-color-mode="dark"]),
-:global(html):has(.page[data-tn-mode="dark"]),
-:global(body):has(.page[data-tn-mode="dark"]) {
+:global(html[data-tn-page-mode]),
+:global(body[data-tn-page-mode]) {
   background: var(--surface-base, var(--background));
 }
 

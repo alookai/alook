@@ -1,0 +1,46 @@
+# UI Performance Structural & Engine Check
+
+`scripts/ui-perf-check/` is a first-principles UI performance checker modeled on [`scripts/db-query-check/`](../db-query-check/README.md). Instead of fitting arbitrary post-hoc count or millisecond thresholds to the current branch, it enforces hardware-independent browser rendering engine complexity, CSSOM, and pipeline invariants with exact source or stack-frame attribution.
+
+## Usage
+
+```sh
+# Static AST + CSS scan across 100% of src/web/src (runs in < 2s)
+pnpm check:ui-perf
+
+# Full static + live Chrome CDP Trace + scaling + leak probe against a local production build
+pnpm check:ui-perf --runtime --web-url http://localhost:3160
+
+# CI entry point (boots prebuilt production OpenNext stack via ALOOK_E2E_PREBUILT=1)
+pnpm --filter @alook/web perf:ui:ci
+```
+
+The runner first executes its own synthetic self-tests (`*.test.mjs`) to prove every rule still catches injected defects, then runs static and optional runtime analysis and writes `.ci/ui-perf-check/report.json` and `.ci/ui-perf-check/report.md`.
+
+## What it checks
+
+### 1. Static CSS & TypeScript AST analysis (`100%` of production files under `src/web/src`, blocking errors)
+- **`css-root-has-selector`**: `:has()` anchored on `html`, `body`, `:root`, `*`, `[data-community-shell]`, `[data-community-startup-frame]`, or bare top-level `:has(`.
+- **`css-broad-group-has-selector`**: unscoped `.group:has(...)` selectors.
+- **`css-multi-has-exclusion`**: chained `:not(:has(...), :has(...))` exclusion lists.
+- **`css-hot-list-has-selector`**: descendant `:has()` inside hot virtualized message rows (`[data-message-list-content]`, `[data-index]`, `[data-community-message-body]`, `[data-streamdown=...]`).
+- **`css-transition-all` / `ts-transition-all-class`**: `transition: all`, implicit-`all` CSS shorthands, and Tailwind `transition-all` utilities that animate every layout and paint property instead of explicit GPU-composited `transform`/`opacity`/`colors`.
+- **`ts-global-subtree-mutation-observer` / `ts-root-style-mutation-observer` / `ts-sync-style-read-in-root-observer`**: global `MutationObserver` on `document`, `document.body`, or `document.documentElement` with `subtree: true` or `style` attribute watching, or synchronous `getComputedStyle()` directly inside a root observer callback (`ThemeColorSync` regression class). Uses the TypeScript AST so comments, tests, and raw iframe HTML string templates do not false-positive.
+
+### 2. Runtime Chrome CDP Engine Proof (`--runtime`)
+- **Blocking hardware-independent invariants (errors)**:
+  - **`runtime-cssom-root-has` / `runtime-cssom-leaked-container-query`**: inspects live `document.styleSheets` on `/c` for compiled root `:has()` rules and unrelated-route `@container` queries.
+  - **`runtime-unbounded-list-scaling`**: compares mounted DOM nodes and message rows between a viewport-filling channel (`N₁ = 25`) and a larger channel (`N₂ = 50`) to prove `O(1)` viewport-bounded virtualization vs `O(N)` linear DOM growth without any hardcoded DOM count limit.
+  - **`runtime-navigation-dom-leak` / `runtime-navigation-listener-leak`**: runs `K = 4` identical navigation/toggle cycles after warmup with `HeapProfiler.collectGarbage` + CDP `Performance.getMetrics` (`Nodes`, `JSEventListeners`) and flags strictly monotonic unbounded growth.
+  - **`runtime-resize-sidebar-bounce` / `runtime-resize-shell-drift` / `runtime-layout-shift`**: enforces `≤ 1px` sidebar bounce and shell top drift across desktop width resizes, plus `CLS ≤ 0.01` with offending DOM node attribution.
+  - **`runtime-style-recalc-blast-radius` / `runtime-layout-blast-radius` / `runtime-forced-synchronous-layout`**: checks Blink `UpdateLayoutTree.args.elementCount` and `Layout.args.beginData.dirtyObjects` during zero-mount `O(1)` local interactions (`message_hover_sweep`, `message_click`, `composer_typing`) to catch full-document style/layout invalidation storms and JS-forced full-tree reflows (the UI equivalent of a SQL full-table `SCAN`).
+- **Wall-clock diagnostic telemetry (warnings + report table, never flaky across runner CPUs)**:
+  - **`runtime-loaf-forced-layout-stall` (`> 50ms` W3C Long Task forced layout)** and **`runtime-loaf-inp-breach` (`> 200ms` Google Web Vitals INP)**: attributed to exact script `invoker`, `sourceFunctionName`, `sourceURL`, and `forcedStyleAndLayoutDuration`.
+  - **Top Forced Synchronous Layout Call Sites**: deduplicated Blink `UpdateLayoutTree`/`Layout` JS call stacks (excluding Playwright `<inline>` harness frames) printed in `report.md`.
+
+## Outcomes & Limits
+
+- `failed`: one or more error hazards or runtime page errors were detected.
+- `observed-surfaces-passed-with-coverage-gaps`: zero error hazards on observed files/surfaces, but some declared surfaces were not exercised (listed explicitly under `uncoveredSurfaces`).
+- `passed`: zero error hazards and 100% of declared surfaces exercised.
+- Runtime traces cover Chromium Blink; WebKit/Safari engine differences are not certified by this check.

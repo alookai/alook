@@ -48,7 +48,8 @@
     "prepare": "simple-git-hooks",
     "check": "node scripts/ci/check-local.mjs",
     "check:full": "node scripts/ci/check-local.mjs --full",
-    "check:db-queries": "node scripts/db-query-check/run.mjs"
+    "check:db-queries": "node scripts/db-query-check/run.mjs",
+    "check:ui-perf": "node scripts/ui-perf-check/run.mjs"
   },
   "simple-git-hooks": {
     "pre-commit": "pnpm check"
