@@ -80,3 +80,31 @@ export async function buildServerChannelGroups(
   }
   return serverGroups
 }
+
+/**
+ * Group-DM counterpart to `buildServerChannelGroups`: lists temporary group
+ * chats (`type = 'group_dm'`, `serverId IS NULL`) visible to `memberUserId`
+ * using the exact same `ChannelGroup[]` / `ChannelListItem` wire shape so both
+ * `GET servers/channels` (all channels + Bot `Servers & channels` sheet) and
+ * `GET servers/resolve/channels?server=.group` share one projection.
+ */
+export async function buildGroupDmChannelGroups(
+  db: ReturnType<typeof getDb>,
+  memberUserId: string,
+  includeResourceIds = false,
+): Promise<ChannelGroup[]> {
+  const groupDms = await queries.communityGroupDm.listGroupDMs(db, memberUserId)
+  if (groupDms.length === 0) return []
+  const channels: ChannelListItem[] = groupDms.map((g) => {
+    const fallbackName = g.memberPreviews.map((m) => m.name).filter(Boolean).join(", ") || g.id
+    return {
+      ...(includeResourceIds ? { id: g.id } : {}),
+      ref: formatCanonicalRef({ type: "group_dm", groupId: g.id })!,
+      name: g.channel.name?.trim() || fallbackName,
+      type: "group_dm",
+      visibility: "private",
+      memberCount: g.memberCount,
+    }
+  })
+  return [{ category: null, channels }]
+}

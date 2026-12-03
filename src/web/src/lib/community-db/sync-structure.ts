@@ -1,7 +1,7 @@
 import { readForumSidebarWindowResult } from "@/lib/community/forum-sidebar-window"
 import { ZodError } from "zod"
 import type { DM, CommunityProfilePatch } from "@/lib/community/models/people"
-import { parseCommunityDmsRead, CommunityResourceBundleSchema, type CommunityResourceBundle, serverRailTopOrder, FORUM_ARCHIVE_TAG, CommunityChannelResourceSchema, CommunityResourceProfileSchema, CommunityMemberRelationSchema, type CommunityChannelResource, type CommunityMemberRelation, type CommunityResourceProfile, type CommunityMessageResource, type ServerRailProjection, type CommunityDmsRead as DmsResponse } from "@alook/shared"
+import { isGroupDmConversationItem, parseCommunityDmsRead, CommunityResourceBundleSchema, type CommunityResourceBundle, serverRailTopOrder, FORUM_ARCHIVE_TAG, CommunityChannelResourceSchema, CommunityResourceProfileSchema, CommunityMemberRelationSchema, type CommunityChannelResource, type CommunityMemberRelation, type CommunityResourceProfile, type CommunityMessageResource, type ServerRailProjection, type CommunityDmsRead as DmsResponse } from "@alook/shared"
 import { ServerDirectorySnapshotSchema, recordServerDirectoryWindow, type ServerDirectorySnapshot } from "@/lib/community/server-directory-window"
 import { isOwnerServerDeleteScopeEvictionBlocked } from "@/lib/community/eject-server"
 import { notifyManager, type QueryClient } from "@tanstack/react-query"
@@ -105,43 +105,76 @@ export function ingestDms(
   response = parseCommunityDmsRead(response, viewerId)
   const currentDmIds = new Set(
     collectionRows(registry, "channels")
+      .filter((row) => row.type === "dm" || row.type === "group_dm")
+      .map((row) => row.id),
+  )
+  const currentDirectDmIds = new Set(
+    collectionRows(registry, "channels")
       .filter((row) => row.type === "dm")
       .map((row) => row.id),
   )
   const channels: ChannelRow[] = []
-  const memberships: ChannelMembershipRow[] = []
+  const directDmIds = new Set<string>()
+  const dmMemberships: ChannelMembershipRow[] = []
+  const groupViewerMemberships: ChannelMembershipRow[] = []
   const profilePatches: CommunityProfilePatch[] = []
   for (const dm of response.conversations) {
+    if (isGroupDmConversationItem(dm)) {
+      const channel = CommunityChannelResourceSchema.parse(dm.channel)
+      const parsedPreviews = dm.memberPreviews.map((profile) => CommunityResourceProfileSchema.parse(profile))
+      channels.push(canonicalChannelRow({
+        ...channel,
+        preview: dm.preview,
+        memberCount: dm.memberCount,
+        memberPreviewIds: parsedPreviews.map((profile) => profile.id),
+      }, registry.collections.channels.get(dm.id)))
+      for (const parsedProfile of parsedPreviews) {
+        profilePatches.push(communityUserProfilePatch(parsedProfile.id, parsedProfile))
+      }
+      const existingViewerMembership = registry.collections.channelMemberships.get(
+        channelMembershipKey(dm.id, viewerId, "access"),
+      )
+      groupViewerMemberships.push(canonicalChannelMembershipRow(dm.id, viewerId, "access", {
+        source: existingViewerMembership?.source ?? "explicit",
+        ...(existingViewerMembership?.addedBy !== undefined ? { addedBy: existingViewerMembership.addedBy } : {}),
+        ...(existingViewerMembership?.addedAt !== undefined ? { addedAt: existingViewerMembership.addedAt } : {}),
+      }))
+      continue
+    }
     const channel = CommunityChannelResourceSchema.parse(dm.channel)
     const profile = CommunityResourceProfileSchema.parse(dm.profile)
     if (channel.id !== dm.id || channel.type !== "dm" || profile.id !== dm.userId
       || dm.memberships.length !== 2 || !dm.memberships.every(row => row.channelId === dm.id && row.relation === "access")
       || !dm.memberships.some(row => row.userId === viewerId) || !dm.memberships.some(row => row.userId === dm.userId)) throw new Error("DM resource scope mismatch")
+    directDmIds.add(dm.id)
     channels.push(canonicalChannelRow({ ...channel, preview: dm.preview }, registry.collections.channels.get(dm.id)))
-    memberships.push(...dm.memberships.map(row => canonicalChannelMembershipRow(row.channelId, row.userId, row.relation, {
+    dmMemberships.push(...dm.memberships.map(row => canonicalChannelMembershipRow(row.channelId, row.userId, row.relation, {
       source: row.source,
     })))
     profilePatches.push(communityUserProfilePatch(profile.id, profile))
   }
   const dmIds = new Set(channels.map((row) => row.id))
-  const authoritativeDmIds = new Set([...currentDmIds, ...dmIds])
+  const authoritativeDirectDmIds = new Set([...currentDirectDmIds, ...directDmIds])
   const removedDmIds = [...currentDmIds].filter((channelId) => !dmIds.has(channelId))
   notifyManager.batch(() => {
     if (mode === "authoritative") {
       for (const channelId of removedDmIds) purgeCommunityChannel(registry, channelId)
-      replaceRows(registry, "channels", channels, (row) => row.type === "dm")
+      replaceRows(registry, "channels", channels, (row) => row.type === "dm" || row.type === "group_dm")
       replaceRows(
         registry,
         "channelMemberships",
-        memberships,
-        (row) => row.relation === "access" && authoritativeDmIds.has(row.channelId),
+        dmMemberships,
+        (row) => row.relation === "access" && authoritativeDirectDmIds.has(row.channelId),
       )
+      if (groupViewerMemberships.length > 0) {
+        upsertRows(registry, "channelMemberships", groupViewerMemberships)
+      }
     } else {
       upsertRows(registry, "channels", channels)
       upsertRows(
         registry,
         "channelMemberships",
-        memberships,
+        [...dmMemberships, ...groupViewerMemberships],
       )
     }
     void writeCanonicalProfilePatches(registry, profilePatches)
@@ -163,8 +196,37 @@ export function publishCommunityDmSummary(
   if (!registry) return "no-registry" as const
   return withCanonicalWriteContext(queryClient, { kind: "event" }, () => {
     const previous = registry.collections.channels.get(dm.id)
-    if (!previous || previous.type !== "dm") return "missing-resource" as const
+    if (!previous || (previous.type !== "dm" && previous.type !== "group_dm")) return "missing-resource" as const
     upsertRows(registry, "channels", [canonicalChannelRow({ ...previous, preview: dm.preview })])
+    return "published" as const
+  })
+}
+
+export function publishCommunityGroupDmCreated(
+  queryClient: QueryClient,
+  conversation: import("@alook/shared").CommunityGroupDmReadItem,
+) {
+  const registry = getCommunityDbRegistry(queryClient)
+  const viewerId = registry?.accountId
+  if (!registry || !viewerId) return "no-registry" as const
+  const channel = CommunityChannelResourceSchema.parse(conversation.channel)
+  const previews = conversation.memberPreviews.map((profile) => CommunityResourceProfileSchema.parse(profile))
+  return withCanonicalWriteContext(queryClient, { kind: "event" }, () => {
+    notifyManager.batch(() => {
+      upsertRows(registry, "channels", [canonicalChannelRow({
+        ...channel,
+        preview: conversation.preview,
+        memberCount: conversation.memberCount,
+        memberPreviewIds: previews.map((profile) => profile.id),
+      }, registry.collections.channels.get(conversation.id))], ["id"])
+      upsertRows(registry, "channelMemberships", [
+        canonicalChannelMembershipRow(conversation.id, viewerId, "access", { source: "explicit" }),
+      ])
+      void writeCanonicalProfilePatches(
+        registry,
+        previews.map((profile) => communityUserProfilePatch(profile.id, profile)),
+      )
+    })
     return "published" as const
   })
 }
@@ -267,7 +329,24 @@ export function publishCommunityChannelMembersSnapshot(queryClient: QueryClient,
     if (relations.some(member => member.channelId !== channelId || member.relation !== relation)) throw new Error("Member resource scope mismatch")
     if (serverId) void publishCommunityMembersSnapshot(queryClient, serverId, relations.flatMap((member) => member.role === null || member.memberId === null ? [] : [{ ...member, id: member.memberId, role: member.role }]), proof)
     ingestResourceProfiles(registry, fullProfiles, proof)
-    replaceRows(registry, "channelMemberships", relations.map((member) => canonicalChannelMembershipRow(channelId, member.userId, relation, { source: member.source })), (row) => row.channelId === channelId && row.relation === relation)
+    replaceRows(
+      registry,
+      "channelMemberships",
+      relations.map((member) => canonicalChannelMembershipRow(channelId, member.userId, relation, {
+        source: member.source,
+        ...(member.addedBy !== undefined ? { addedBy: member.addedBy } : {}),
+        ...(member.addedAt !== undefined ? { addedAt: member.addedAt } : {}),
+      })),
+      (row) => row.channelId === channelId && row.relation === relation,
+    )
+    const existingChannel = registry.collections.channels.get(channelId)
+    if (existingChannel?.type === "group_dm" && relation === "access") {
+      upsertRows(registry, "channels", [canonicalChannelRow({
+        ...existingChannel,
+        memberCount: relations.length,
+        memberPreviewIds: relations.slice(0, 4).map((member) => member.userId),
+      }, existingChannel)])
+    }
     pruneCanonicalTypingMembership(registry, { channelId, relation })
   })
 }
@@ -385,6 +464,7 @@ export function patchCanonicalCommunityChannel(
   queryClient: QueryClient,
   channelId: string,
   patch: (row: ChannelRow) => ChannelRow,
+  eventFields?: readonly string[],
 ) {
   const registry = getCommunityDbRegistry(queryClient)
   if (!registry) return false
@@ -393,7 +473,7 @@ export function patchCanonicalCommunityChannel(
     "channels",
     patch,
     (row) => row.id === channelId,
-    undefined, undefined, [channelId],
+    undefined, eventFields, [channelId],
   ))
 }
 

@@ -12,8 +12,9 @@ import { ApiError } from "@/lib/errors"
 import type { Query } from "@tanstack/react-query"
 
 type BotMembershipChannel = { id: string; channelId?: string; name: string; type: "text" | "forum"; visibility: "public" | "private"; canLeave?: boolean }
+type BotMembershipGroupDm = { id: string; channelId?: string; name: string; memberCount?: number; canLeave?: boolean }
 type BotMembershipServer = { id: string; name: string; handle: string; icon: string | null; canLeave?: boolean; channels: BotMembershipChannel[] }
-export type BotMembershipTarget = { kind: "channel" | "server"; id: string; ref: string; name: string; serverName?: string; publicChannelName?: string; resourceId?: string }
+export type BotMembershipTarget = { kind: "channel" | "server" | "group_dm"; id: string; ref: string; name: string; serverName?: string; publicChannelName?: string; resourceId?: string }
 type Memberships = { groups: Array<Omit<CommunityCliChannelGroup, "channels"> & { channels: Array<CommunityCliChannelGroup["channels"][number] & { id?: string }> }>; servers: Omit<BotMembershipServer, "channels">[] }
 
 export function useBotMemberships(botId: string, open: boolean) {
@@ -23,7 +24,7 @@ export function useBotMemberships(botId: string, open: boolean) {
   const queryKey = communityKeys.botMemberships(botId)
   const mutationKey = [...queryKey, "leave"]
   const pending = useIsMutating({ mutationKey }) > 0
-  type Data = BotReadProof & { servers: BotMembershipServer[] }
+  type Data = BotReadProof & { servers: BotMembershipServer[]; groupDms: BotMembershipGroupDm[] }
   type LeaveIntent = { target: BotMembershipTarget; confirmation: Query; view: ReturnType<typeof source.capture> }
   const query = useQuery<Data>({
     queryKey,
@@ -45,13 +46,24 @@ export function useBotMemberships(botId: string, open: boolean) {
         throw error
       }
       const channelsByServer = new Map<string, BotMembershipChannel[]>()
+      const groupDms: BotMembershipGroupDm[] = []
       for (const channel of data.groups.flatMap((group) => group.channels)) {
+        if (channel.type === "group_dm") {
+          groupDms.push({
+            id: channel.ref,
+            channelId: channel.id,
+            name: channel.name,
+            memberCount: channel.memberCount,
+            canLeave: !!channel.id,
+          })
+          continue
+        }
         const server = parseRef(channel.ref).server
         const channels = channelsByServer.get(server) ?? []
         channels.push({ id: channel.ref, channelId: channel.id, name: channel.name, type: channel.type, visibility: channel.visibility, canLeave: channel.visibility === "private" && !!channel.id })
         channelsByServer.set(server, channels)
       }
-      return { servers: data.servers.map((server) => ({ ...server, channels: channelsByServer.get(server.handle) ?? [] })), ...read.proof }
+      return { servers: data.servers.map((server) => ({ ...server, channels: channelsByServer.get(server.handle) ?? [] })), groupDms, ...read.proof }
     },
   })
   const mutation = useMutation({
@@ -73,6 +85,9 @@ export function useBotMemberships(botId: string, open: boolean) {
         ? [{ kind: "bot-server", botId, id: target.id }]
         : [{ kind: "bot-channel", botId, id: target.resourceId! }], confirmation).catch(error => console.error("Bot membership retirement failed", error))
       void client.invalidateQueries({ queryKey }).catch(() => undefined)
+      if (target.kind === "group_dm") {
+        void client.invalidateQueries({ queryKey: communityKeys.dms(), exact: true }).catch(() => undefined)
+      }
     },
   })
   const leave = async (target: BotMembershipTarget) => {
@@ -81,8 +96,11 @@ export function useBotMemberships(botId: string, open: boolean) {
     assert()
     const confirmation = captureBotDirectoryCommand(client, queryKey)
     const data = confirmation.state.data as Data
-    const allowed = target.kind === "server" ? data.servers.some(server => server.id === target.id && server.handle === target.ref && server.canLeave === true)
-      : data.servers.some(server => server.channels.some(channel => channel.id === target.id && channel.id === target.ref && !!channel.channelId && channel.channelId === target.resourceId && channel.visibility === "private" && channel.canLeave === true))
+    const allowed = target.kind === "server"
+      ? data.servers.some(server => server.id === target.id && server.handle === target.ref && server.canLeave === true)
+      : target.kind === "group_dm"
+        ? (data.groupDms ?? []).some(group => group.id === target.id && group.id === target.ref && !!group.channelId && group.channelId === target.resourceId && group.canLeave === true)
+        : data.servers.some(server => server.channels.some(channel => channel.id === target.id && channel.id === target.ref && !!channel.channelId && channel.channelId === target.resourceId && channel.visibility === "private" && channel.canLeave === true))
     if (!allowed) throw new DOMException("Membership target is not confirmed", "AbortError")
     await mutation.mutateAsync({ target, confirmation, view: assert })
     assert()

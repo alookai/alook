@@ -149,7 +149,7 @@ async function loadCommittedMessageCore(
   const contentUserIds = unique(contentCandidates)
   const contentSet = new Set(contentUserIds)
   const joinedParticipantUserIds = [...new Set(structural.joinedParticipantUserIds ?? [])]
-  if (joinedParticipantUserIds.some((id) => !channel.serverId || !contentSet.has(id))) {
+  if (joinedParticipantUserIds.some((id) => (!channel.serverId && !channel.parentChannelId) || !contentSet.has(id))) {
     void replyTargetPromise.catch(() => {})
     throw new Error("committed participant outcome is outside message scope")
   }

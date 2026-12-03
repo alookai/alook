@@ -8,9 +8,9 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 390,
+    "composition": 391,
     "environment": 14,
-    "direct": 176,
+    "direct": 178,
     "nonvisual": 33
   },
   "entries": [
@@ -2691,6 +2691,24 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/channels/create-group-dm-dialog.tsx",
+      "application": "Web",
+      "candidates": [
+        "CreateGroupDmDialog",
+        "GroupDmInviteDialog",
+        "GroupDmMemberPickerDialog",
+        "Icon"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-group-dm--interactive-dialogs",
+          "region": "CreateGroupDmDialog and GroupDmInviteDialog interactive triggers"
+        }
+      ],
+      "reason": "The authored story mounts CreateGroupDmDialog and GroupDmInviteDialog inside AccountFixtures."
+    },
+    {
       "source": "src/web/src/components/community/channels/dm-header.tsx",
       "application": "Web",
       "candidates": [
@@ -2903,6 +2921,23 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/channels/group-dm-chrome.tsx",
+      "application": "Web",
+      "candidates": [
+        "GroupDmHeader",
+        "GroupDmHero",
+        "GroupDmSidePanel"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-group-dm--sidebar-header-and-pill",
+          "region": "Group DM ChannelHeader, hero, and side panel composition"
+        }
+      ],
+      "reason": "Composes ChannelHeader, GroupDmAvatar, and CommunityPanel around useGroupDmView for temporary group chats; its header and avatar visuals render in the Group DM story."
     },
     {
       "source": "src/web/src/components/community/channels/message-header.tsx",
@@ -3149,6 +3184,21 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/group-dm-avatar.tsx",
+      "application": "Web",
+      "candidates": [
+        "GroupDmAvatar"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-group-dm--collage-avatars",
+          "region": "GroupDmAvatar 0/1/2/4-member 2x2 collage sizes"
+        }
+      ],
+      "reason": "The authored story mounts GroupDmAvatar directly across empty, single, pair, and 2x2 collage sizes."
     },
     {
       "source": "src/web/src/components/community/image-crop-dialog.tsx",
@@ -10318,6 +10368,24 @@
       "title": "Web/Business/Email card",
       "name": "Long Subject",
       "source": "src/storybook/stories/business/email-card.stories.tsx"
+    },
+    {
+      "id": "web-business-group-dm--collage-avatars",
+      "title": "Web/Business/Group DM",
+      "name": "Collage Avatars",
+      "source": "src/storybook/stories/business/group-dm.stories.tsx"
+    },
+    {
+      "id": "web-business-group-dm--sidebar-header-and-pill",
+      "title": "Web/Business/Group DM",
+      "name": "Sidebar Header And Pill",
+      "source": "src/storybook/stories/business/group-dm.stories.tsx"
+    },
+    {
+      "id": "web-business-group-dm--interactive-dialogs",
+      "title": "Web/Business/Group DM",
+      "name": "Interactive Dialogs",
+      "source": "src/storybook/stories/business/group-dm.stories.tsx"
     },
     {
       "id": "web-business-home-pet--idle",

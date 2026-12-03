@@ -195,7 +195,7 @@ export function directoryWindowComplete(window: DirectoryWindow, rows: Rows, vie
     const channel = channels.get(channelId)
     const parent = channel?.parentChannelId ? channels.get(channel.parentChannelId) : undefined
     return !!channel && !channel.pending && !retired.has(channelId) && channel.serverId === serverId
-      && (serverId === null ? channel.type === "dm" : serverAvailable(serverId))
+      && (serverId === null ? (channel.type === "dm" || channel.type === "group_dm") : serverAvailable(serverId))
       && channelMembers.has(`${channelId}:${viewer}:access`)
       && (!channel.parentChannelId || !!parent && !parent.pending && parent.serverId === serverId && !retired.has(parent.id)
         && channelMembers.has(`${parent.id}:${viewer}:access`))

@@ -118,6 +118,14 @@ export async function resolveMessageTarget(
     })
   }
 
+  if (access.value.surface === "group_dm") {
+    return ok({
+      target: { kind: "group_dm", channelId },
+      isDm: false,
+      access: access.value,
+    })
+  }
+
   const channel = access.value.channel
   const bearing = requireMessageBearingSurface(channel.type)
   if (!bearing.ok) return err(bearing.status, bearing.error)

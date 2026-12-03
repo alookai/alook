@@ -21,7 +21,7 @@ export function restoreConversationDisplayWindows(registry: CommunityDbRegistry,
         const newest = messages.at(-1)
         const restored = { ...page, ...messageWindowPage({ messages }), hasMoreNewer: true,
           ...(newest ? { newerCursor: page.newerCursor ?? `${newest.createdAt}|${newest.id}` } : {}) }
-        if (channel.type === "dm") return restored
+        if (channel.type === "dm" || channel.type === "group_dm") return restored
         const oldest = messages[0]
         return { ...restored, hasMoreOlder: true,
           ...(oldest ? { olderCursor: page.olderCursor ?? `${oldest.createdAt}|${oldest.id}` } : {}) }

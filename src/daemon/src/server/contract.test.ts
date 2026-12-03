@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseRef, formatRef, parseSeq, formatSeq, DM_SERVER } from "./contract";
+import { parseRef, formatRef, parseSeq, formatSeq, DM_SERVER, GROUP_SERVER } from "./contract";
 
 describe("parseSeq / formatSeq", () => {
   it("parses with and without a leading #", () => {
@@ -102,6 +102,17 @@ describe("parseRef", () => {
       channel: "gusye#1231",
       threadRootSeq: 5,
       seq: 42,
+    });
+  });
+  it("parses group DM refs (/.group/<id>, #N, /#N, /#N#M)", () => {
+    expect(parseRef("/.group/k7m3p9x2")).toEqual({ server: GROUP_SERVER, channel: "k7m3p9x2" });
+    expect(parseRef("/.group/k7m3p9x2#42")).toEqual({ server: GROUP_SERVER, channel: "k7m3p9x2", seq: 42 });
+    expect(parseRef("/.group/k7m3p9x2/#42")).toEqual({ server: GROUP_SERVER, channel: "k7m3p9x2", threadRootSeq: 42 });
+    expect(parseRef("/.group/k7m3p9x2/#42#5")).toEqual({
+      server: GROUP_SERVER,
+      channel: "k7m3p9x2",
+      threadRootSeq: 42,
+      seq: 5,
     });
   });
 });

@@ -558,7 +558,7 @@ function parseMessageTarget(command: string, target: string): { channel: string;
   if (parsed.seq === undefined) {
     const err = new CliError(`${command} needs a ref with a seq (e.g. ${target}#42)`);
     (err as { hint?: string }).hint =
-      "pass --target /<server>/<channel>#N, /<server>/<channel>/#N#M for thread reply, or /.dm/<peer>#N";
+      "pass --target /<server>/<channel>#N, /<server>/<channel>/#N#M for thread reply, /.dm/<peer>#N, or /.group/<id>#N";
     throw err;
   }
 
@@ -934,8 +934,8 @@ function buildProgram(stdin: CliInputStream): Command {
 
   message
     .command("send")
-    .description("send a message to a channel, DM, thread, or external IM reply ref")
-    .option("--target <ref>", "destination (path-style ref, e.g. /demo-workspace#1234/general)")
+    .description("send a message to a channel, DM, temporary group chat, thread, or external IM reply ref")
+    .option("--target <ref>", "destination (path-style ref, e.g. /demo-workspace#1234/general, /.dm/alice#0001, or /.group/<id>)")
     .option(
       "--external-ref <ref>",
       "external IM reply ref from an inbound IM JSON line (mutually exclusive with --target; read inbound attachments via message attachment download or local path for WeChat)",
@@ -1229,8 +1229,8 @@ function buildProgram(stdin: CliInputStream): Command {
 
   channel
     .command("list")
-    .description("list top-level channels visible to this agent in one server, grouped by category and marked public/private and text/forum")
-    .option("--server <handle>", "server name#discriminator handle (from `server list`)")
+    .description("list top-level channels visible to this agent in one server (or pass --server .group for temporary group chats)")
+    .option("--server <handle>", "server name#discriminator handle (from `server list`) or `.group` for temporary group chats")
     .exitOverride()
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
@@ -1242,8 +1242,8 @@ function buildProgram(stdin: CliInputStream): Command {
 
   channel
     .command("history")
-    .description("fetch a page of messages from a channel, thread, or DM")
-    .option("--channel <ref>", "channel/thread/DM ref (path-style)")
+    .description("fetch a page of messages from a channel, thread, DM, or group chat")
+    .option("--channel <ref>", "channel/thread/DM/group ref (path-style)")
     .option("--before <seq>", "messages before this seq")
     .option("--after <seq>", "messages after this seq")
     .option("--around <seq>", "messages around this seq")
@@ -1259,8 +1259,8 @@ function buildProgram(stdin: CliInputStream): Command {
 
   channel
     .command("member")
-    .description("fetch the followed members of a channel or thread; public channels return a hint pointing at `alook server member`")
-    .option("--channel <ref>", "channel/thread ref (path-style)")
+    .description("fetch the followed members of a channel, temporary group chat (/.group/<id>), or thread; public channels return a hint pointing at `alook server member`")
+    .option("--channel <ref>", "channel/thread/group ref (path-style)")
     .exitOverride()
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
@@ -1272,8 +1272,8 @@ function buildProgram(stdin: CliInputStream): Command {
 
   channel
     .command("leave")
-    .description("leave a thread or private channel/forum (public channels require leaving the server; DMs cannot be left)")
-    .option("--channel <ref>", "channel/thread ref (path-style)")
+    .description("leave a thread, temporary group chat, or private channel/forum (public channels require leaving the server; 1:1 DMs cannot be left)")
+    .option("--channel <ref>", "channel/thread/group ref (path-style)")
     .exitOverride()
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {

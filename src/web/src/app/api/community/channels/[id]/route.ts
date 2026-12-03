@@ -7,6 +7,7 @@ import {
   queries,
   canManageServer,
   isForum,
+  isGroupDm,
   isThread,
   isUniqueConstraintError,
   MAX_CHANNEL_NAME_LENGTH,
@@ -17,6 +18,7 @@ import {
 import { broadcastDeliveriesSafe, fanOutToChannel, fanOutToServerMembers, fanOutToUsers } from "@/lib/community/fanout"
 import { requireChannelAccess, requireMessageSurfaceAccess } from "@/lib/community/permissions"
 import { writeCommunityChannelRead } from "@/lib/community/read-contract"
+import { parseGroupDmName, postGroupDmSystemMessage } from "@/lib/community/group-dm"
 
 export const GET = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const channelId = ctx.params?.id
@@ -32,7 +34,7 @@ export const GET = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const communicable = readable && (auth.value.surface !== "dm"
     || await queries.communityFriendship.areFriends(db, ctx.userId, auth.value.dm.otherUserId))
   return writeCommunityChannelRead(channelId, channel, { canRead: readable, canSend: communicable,
-    canCreateDiscussion: readable && !channel.parentChannelId && (channel.type === "text" || channel.type === "forum") })
+    canCreateDiscussion: readable && !channel.parentChannelId && (channel.type === "text" || channel.type === "forum" || channel.type === "group_dm") })
 })
 
 export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
@@ -46,34 +48,41 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
   const isAdmin = canManageServer(access.value.member.role)
   if (!access.value.canManage) return writeError("forbidden", 403)
 
-  let body: { name?: string; topic?: string; categoryId?: string | null }
+  const isGroup = isGroupDm(channel.type)
+  let body: { name?: unknown; topic?: string; categoryId?: string | null }
   try {
     body = await req.json()
   } catch {
     return writeError("invalid request body", 400)
   }
 
-  const changes: { name?: string; topic?: string; categoryId?: string | null } = {}
+  const changes: { name?: string | null; topic?: string; categoryId?: string | null } = {}
   if (body.name !== undefined) {
-    if (typeof body.name !== "string") return writeError("name must be a string", 400)
-    const trimmed = body.name.trim()
-    if (!trimmed || trimmed.length > MAX_CHANNEL_NAME_LENGTH) {
-      return writeError(`name must be 1-${MAX_CHANNEL_NAME_LENGTH} characters`, 400)
+    if (isGroup) {
+      const parsedName = parseGroupDmName(body.name)
+      if (!parsedName.ok) return writeError(parsedName.error, parsedName.status)
+      changes.name = parsedName.value
+    } else {
+      if (typeof body.name !== "string") return writeError("name must be a string", 400)
+      const trimmed = body.name.trim()
+      if (!trimmed || trimmed.length > MAX_CHANNEL_NAME_LENGTH) {
+        return writeError(`name must be 1-${MAX_CHANNEL_NAME_LENGTH} characters`, 400)
+      }
+      const normalized = slugify(trimmed)
+      if (!normalized) {
+        return writeError("name is required", 400)
+      }
+      changes.name = normalized
     }
-    const normalized = slugify(trimmed)
-    if (!normalized) {
-      return writeError("name is required", 400)
-    }
-    changes.name = normalized
   }
-  if (body.topic !== undefined) {
+  if (!isGroup && body.topic !== undefined) {
     if (typeof body.topic !== "string") return writeError("topic must be a string", 400)
     if (body.topic.length > MAX_CHANNEL_TOPIC_LENGTH) {
       return writeError(`topic must be ≤ ${MAX_CHANNEL_TOPIC_LENGTH} characters`, 400)
     }
     changes.topic = body.topic
   }
-  if (body.categoryId !== undefined) {
+  if (!isGroup && body.categoryId !== undefined) {
     // Moving a channel between categories is admin-only AND may not cross a
     // public↔private boundary (that would silently widen/tighten visibility
     // without member reconciliation).
@@ -110,6 +119,14 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
   }
   if (!updated) return writeError("channel not found", 404)
 
+  if (isGroup && changes.name !== undefined) {
+    await postGroupDmSystemMessage(db, {
+      channelId,
+      authorId: ctx.userId,
+      content: changes.name ? `Renamed the group to "${changes.name}"` : "Cleared the group name",
+    })
+  }
+
   let broadcastChanges = changes
   if (isThread(channel.type) && channel.parentChannelId) {
     if (changes.name !== undefined) {
@@ -134,7 +151,7 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
       channelId,
       changes: broadcastChanges,
     })
-  } else {
+  } else if (channel.serverId) {
     await fanOutToServerMembers(channel.serverId, {
       type: WS_EVENTS.CHANNEL_UPDATE,
       serverId: channel.serverId,
@@ -196,7 +213,7 @@ export const DELETE = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) =
   } as const
   if (audience) {
     await fanOutToUsers(audience, event)
-  } else {
+  } else if (channel.serverId) {
     await fanOutToServerMembers(channel.serverId, event)
   }
 

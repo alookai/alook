@@ -37,7 +37,7 @@ export const CommunityCategoryResourceSchema = z.strictObject({
 
 export const CommunityChannelResourceSchema = z.strictObject({
   id,
-  type: z.enum(["text", "forum", "thread", "dm"]),
+  type: z.enum(["text", "forum", "thread", "dm", "group_dm"]),
   serverId: nullableId,
   categoryId: nullableId,
   name: z.string().nullable(),
@@ -180,6 +180,8 @@ export const CommunityMemberRelationSchema = CommunityChannelMembershipResourceS
   isCreator: z.boolean(),
   role: z.string().nullable(),
   memberId: nullableId,
+  addedBy: nullableId.optional(),
+  addedAt: z.string().optional(),
 })
 
 
@@ -228,7 +230,7 @@ export const CommunityResolvedChannelRefSchema = z.discriminatedUnion("status", 
   z.strictObject({
     ref: z.string().min(1),
     status: z.literal("ready"),
-    serverId: id,
+    serverId: nullableId,
     channelId: id,
   }),
   z.strictObject({
@@ -254,7 +256,10 @@ export const CommunityMessageRefsSchema = z.strictObject({
     return
   }
   for (const channel of refs.channels) {
-    if (channel.serverId === null || !serverIds.has(channel.serverId)) {
+    const isGroupScoped = channel.type === "group_dm"
+      || (channel.type === "thread" && channel.serverId === null && channel.parentChannelId !== null
+        && channelById.get(channel.parentChannelId)?.type === "group_dm")
+    if (!isGroupScoped && (channel.serverId === null || !serverIds.has(channel.serverId))) {
       ctx.addIssue({ code: "custom", path: ["channels"], message: "Ref channel server missing" })
     }
     if (channel.parentChannelId !== null && !channelById.has(channel.parentChannelId)) {
@@ -264,7 +269,10 @@ export const CommunityMessageRefsSchema = z.strictObject({
   for (const resolved of refs.resolvedRefs) {
     if (resolved.status !== "ready") continue
     const channel = channelById.get(resolved.channelId)
-    if (!serverIds.has(resolved.serverId) || !channel || channel.serverId !== resolved.serverId) {
+    const serverMatches = resolved.serverId === null
+      ? channel?.serverId === null
+      : serverIds.has(resolved.serverId) && channel?.serverId === resolved.serverId
+    if (!channel || !serverMatches) {
       ctx.addIssue({ code: "custom", path: ["resolvedRefs"], message: "Resolved ref target missing from resources" })
     }
   }
@@ -274,7 +282,7 @@ export const CommunityChannelReadSchema = z.strictObject({ ...envelope, channel:
 export const CommunityMessagesReadSchema = CommunityMessageResourcesSchema.safeExtend({ ...envelope, page: CommunityPageSchema,
   relatedMessages: z.array(CommunityMessageResourceSchema).optional(),
   refs: CommunityMessageRefsSchema.optional(),
-  surfaceReceipt: z.strictObject({ channelId: id, surfaceKind: z.enum(["channel", "forum", "thread", "dm"]) }) }).superRefine(validateRelatedMessageGraph)
+  surfaceReceipt: z.strictObject({ channelId: id, surfaceKind: z.enum(["channel", "forum", "thread", "dm", "group_dm"]) }) }).superRefine(validateRelatedMessageGraph)
 export const CommunityConversationEntryReadSchema = CommunityMessagesReadSchema.safeExtend({
   viewerId: id,
   peer: CommunityResourceProfileSchema.nullable(),
@@ -317,7 +325,7 @@ export const CommunityConversationEntryReadSchema = CommunityMessagesReadSchema.
   }
   if ((entry.channel.type === "dm") !== (entry.peer !== null) || entry.peer?.id === entry.viewerId) ctx.addIssue({ code: "custom", path: ["peer"], message: "Conversation entry peer mismatch" })
   if (entry.opener && (entry.channel.type !== "thread" || entry.opener.id !== entry.channel.parentMessageId || entry.opener.channelId !== entry.channel.parentChannelId)) ctx.addIssue({ code: "custom", path: ["opener"], message: "Conversation entry opener scope mismatch" })
-  if (entry.parent && (entry.channel.type !== "thread" || entry.parent.id !== entry.channel.parentChannelId || entry.parent.serverId !== entry.channel.serverId || entry.parent.type !== "text" && entry.parent.type !== "forum")) ctx.addIssue({ code: "custom", path: ["parent"], message: "Conversation entry parent scope mismatch" })
+  if (entry.parent && (entry.channel.type !== "thread" || entry.parent.id !== entry.channel.parentChannelId || entry.parent.serverId !== entry.channel.serverId || entry.parent.type !== "text" && entry.parent.type !== "forum" && entry.parent.type !== "group_dm")) ctx.addIssue({ code: "custom", path: ["parent"], message: "Conversation entry parent scope mismatch" })
   if (entry.forumFeed && (entry.channel.type !== "forum" || entry.forumFeed.channelId !== entry.channelId || entry.forumFeed.channel.id !== entry.channelId
     || entry.forumFeed.channel.serverId !== entry.channel.serverId || entry.forumFeed.threads.some(thread => thread.parentChannelId !== entry.channelId || thread.serverId !== entry.channel.serverId))) ctx.addIssue({ code: "custom", path: ["forumFeed"], message: "Conversation entry forum scope mismatch" })
   if (entry.forumFeed) {

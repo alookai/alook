@@ -15,7 +15,7 @@ async function authorize(ctx: AuthContext & { params?: Record<string, string> })
   if (!bot) return { ok: false as const, response: writeError("bot not found", 404) }
   const access = await requireMessageSurfaceAccess(db, channelId, bot.id)
   if (!access.ok) return { ok: false as const, response: writeError(access.error, access.status) }
-  return { ok: true as const, db, botId: bot.id, channelId, serverId: access.value.surface === "dm" ? null : access.value.channel.serverId }
+  return { ok: true as const, db, botId: bot.id, channelId, serverId: access.value.surface === "dm" || access.value.surface === "group_dm" ? null : access.value.channel.serverId }
 }
 
 export const GET = withAuth(humanAuthPolicy, async (_req, ctx) => {

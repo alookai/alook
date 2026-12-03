@@ -40,6 +40,41 @@ describe("owned bot memberships", () => {
     expect(view.result.current.data?.servers[1]).toMatchObject({ canLeave: false, channels: [] })
   })
 
+  it("maps temporary group_dm entries into groupDms and removes the bot via /.group/<id> self-leave", async () => {
+    apiFetch.mockImplementation((_path: string, options: RequestInit = {}) => options.method === "DELETE"
+      ? Promise.resolve(undefined)
+      : Promise.resolve({
+          servers: [],
+          groups: [
+            {
+              category: null,
+              channels: [
+                { id: "ab12cd34", ref: "/.group/ab12cd34", name: "Launch Crew", type: "group_dm", visibility: "private", memberCount: 3 },
+              ],
+            },
+          ],
+        }))
+    const view = setup()
+    await waitFor(() => expect(view.result.current.confirmed).toBe(true))
+    expect(view.result.current.data?.servers).toEqual([])
+    expect(view.result.current.data?.groupDms).toEqual([
+      { id: "/.group/ab12cd34", channelId: "ab12cd34", name: "Launch Crew", memberCount: 3, canLeave: true },
+    ])
+    await act(async () => {
+      expect(await view.result.current.leave({
+        kind: "group_dm",
+        id: "/.group/ab12cd34",
+        ref: "/.group/ab12cd34",
+        resourceId: "ab12cd34",
+        name: "Launch Crew",
+      })).toBe(true)
+    })
+    expect(apiFetch).toHaveBeenCalledWith(
+      "/api/community/channels/resolve/members/self?ref=%2F.group%2Fab12cd34",
+      expect.objectContaining({ method: "DELETE", headers: { "X-Alook-Bot-Id": "bot_1" } }),
+    )
+  })
+
   it("preserves membership data when leave fails and allows a retry", async () => {
     apiFetch.mockImplementation((_path: string, options: RequestInit = {}) => options.method === "DELETE" ? Promise.reject(new Error("try again")) : Promise.resolve(memberships))
     const view = setup()

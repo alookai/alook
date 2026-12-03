@@ -78,8 +78,12 @@ export async function prepareBotDecisionCard(
       parsedMentions.push({ raw: rawMention, ...parsed })
     }
 
+    const isGroupScoped = target.kind === "group_dm" || (target.kind === "thread" && target.serverId === null)
+    const groupAnchorId = target.kind === "thread" ? target.parentChannelId : target.channelId
     const candidates = await withD1Retry(
-      () => queries.communityMember.findServerMembersByHandles(db, target.serverId, parsedMentions),
+      () => isGroupScoped
+        ? queries.communityGroupDm.findGroupDmMembersByHandles(db, groupAnchorId, parsedMentions)
+        : queries.communityMember.findServerMembersByHandles(db, target.serverId!, parsedMentions),
       { route: "decision-card:find-members-by-handles" },
     )
     const visibleUserIds = await withD1Retry(

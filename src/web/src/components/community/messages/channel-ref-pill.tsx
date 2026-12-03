@@ -28,10 +28,13 @@ export function ChannelRefPill({ children }: { children?: React.ReactNode }) {
   return (
     <ChannelPill
       state="ready"
-      serverPrefix={target.server.id !== currentServerId ? target.server.name : undefined}
+      icon={target.server ? "channel" : "group"}
+      serverPrefix={target.server && target.server.id !== currentServerId ? target.server.name : undefined}
       onClick={() => {
         const current = resolution.currentTarget()
-        if (current) ui.navigate(current.server.id, current.channel.id)
+        if (!current) return
+        if (current.server) ui.navigate(current.server.id, current.channel.id)
+        else ui.navigatePath(`/c/me/${current.channel.id}`)
       }}
       seqSuffix={messageSeq}
       testId={tid.channelRefPill(target.channel.id)}

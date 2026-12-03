@@ -18,6 +18,8 @@ export const channelLocalSchema = z.strictObject({
   preview: z.string().optional(),
   firstMessageId: z.string().min(1).nullable().optional(),
   participantCount: z.number().int().nonnegative().optional(),
+  memberCount: z.number().int().nonnegative().optional(),
+  memberPreviewIds: z.array(z.string().min(1)).max(4).optional(),
 })
 
 export const channelSchema = CommunityChannelResourceSchema.extend(channelLocalSchema.shape)
@@ -26,7 +28,11 @@ export const serverMembershipSchema = CommunityServerMembershipResourceSchema.ex
   id: z.string().min(1), nickname: optionalNullableString, joinedAt: z.string().optional(), viewer: z.boolean(),
 })
 
-export const channelMembershipSchema = CommunityChannelMembershipResourceSchema.extend({ id: z.string().min(1) })
+export const channelMembershipSchema = CommunityChannelMembershipResourceSchema.extend({
+  id: z.string().min(1),
+  addedBy: z.string().min(1).nullable().optional(),
+  addedAt: z.string().optional(),
+})
 
 export const profileSchema = CommunityResourceProfileSchema.extend({ presence: z.enum(["online", "offline"]).optional() })
 export const messageSchema = CommunityMessageResourceSchema

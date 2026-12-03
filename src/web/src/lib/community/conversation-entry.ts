@@ -70,7 +70,8 @@ export function assessConversationScope(client: QueryClient, target: Conversatio
   if (!channel) return { reason: "metadata_missing" as const }
   if (channel.pending) return { reason: "metadata_incomplete" as const }
   if (channel.archived) return { reason: "archived" as const }
-  if (channel.serverId !== target.serverId || (target.serverId === null ? channel.type !== "dm" : channel.type === "dm")) return { reason: "scope_mismatch" as const }
+  const isDirectType = channel.type === "dm" || channel.type === "group_dm"
+  if (channel.serverId !== target.serverId || (target.serverId === null ? !isDirectType : isDirectType)) return { reason: "scope_mismatch" as const }
   const parent = channel.parentChannelId
     ? registry.collections.channels.get(channel.parentChannelId) : undefined
   if (channel.type !== "thread" && channel.parentChannelId) return { reason: "scope_mismatch" as const }
@@ -110,8 +111,9 @@ function publishConversationEntryResult(
   assertCommunityLiveSnapshotTokenCurrent(client, proof.token, proof.signal)
   const entry = CommunityConversationEntryReadSchema.parse(value)
   const channel = entry.channel
+  const isDirectType = channel.type === "dm" || channel.type === "group_dm"
   if (entry.viewerId !== proof.token.viewerId || proof.token.channelId !== target.channelId || entry.channelId !== target.channelId || channel.serverId !== target.serverId
-    || (target.serverId === null ? channel.type !== "dm" : channel.type === "dm")
+    || (target.serverId === null ? !isDirectType : isDirectType)
     || target.anchorMessageId && (entry.selection.reason !== "explicit_anchor" || entry.selection.anchorMessageId !== target.anchorMessageId)
     || !target.anchorMessageId && target.preferTail !== false && (entry.selection.reason !== "tail" || entry.selection.anchorMessageId !== null)
     || target.newAfterSeq != null && entry.newBoundary.afterSeq !== target.newAfterSeq) throw new Error("Conversation entry target mismatch")

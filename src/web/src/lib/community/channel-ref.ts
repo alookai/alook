@@ -1,4 +1,4 @@
-import { DM_SERVER, formatRef, parseNameAndTag, parseRef, type CommunityChannelResource, type CommunityServerResource } from "@alook/shared"
+import { DM_SERVER, GROUP_SERVER, GROUP_DM_ID_RE, formatRef, parseNameAndTag, parseRef, type CommunityChannelResource, type CommunityServerResource } from "@alook/shared"
 import type { CommunityWsStoreState } from "@/stores/community/ws-store"
 
 export type ChannelRefResources = {
@@ -7,7 +7,7 @@ export type ChannelRefResources = {
 }
 
 export type ChannelRefTarget = {
-  server: { id: string; name: string }
+  server: { id: string; name: string } | null
   channel: { id: string; name: string; parentChannelId: string | null }
 }
 
@@ -19,11 +19,15 @@ export function channelRefAccessQualification(state: ChannelRefAccessState, targ
   if (target) {
     const scope = (id: string, parentId: string | null) => {
       const value = state.channelAccessScopes.get(id)
-      return [id, value?.generation ?? 0, value?.revoked ?? false, value?.serverId ?? target.server.id, value?.parentChannelId ?? parentId]
+      return [id, value?.generation ?? 0, value?.revoked ?? false, value?.serverId ?? target.server?.id ?? null, value?.parentChannelId ?? parentId]
     }
-    return JSON.stringify([state.profileAccountEpoch, state.serverAccessGenerations.get(target.server.id) ?? 0,
-      state.revokedServerIds.has(target.server.id), scope(target.channel.id, target.channel.parentChannelId),
-      target.channel.parentChannelId ? scope(target.channel.parentChannelId, null) : null])
+    return JSON.stringify([
+      state.profileAccountEpoch,
+      target.server ? state.serverAccessGenerations.get(target.server.id) ?? 0 : 0,
+      target.server ? state.revokedServerIds.has(target.server.id) : false,
+      scope(target.channel.id, target.channel.parentChannelId),
+      target.channel.parentChannelId ? scope(target.channel.parentChannelId, null) : null,
+    ])
   }
   let scopes = referenceScopes.get(state.channelAccessScopes)
   if (scopes === undefined) {
@@ -42,14 +46,27 @@ export function channelRefAccessQualification(state: ChannelRefAccessState, targ
 export function channelRefTargetAffected(target: ChannelRefTarget | undefined, scope?: { serverId?: string | null; channelId?: string }) {
   return !scope || !target || (scope.channelId
     ? target.channel.id === scope.channelId || target.channel.parentChannelId === scope.channelId
-    : target.server.id === scope.serverId)
+    : target.server !== null && target.server.id === scope.serverId)
 }
 
 export function parseChannelRefDestination(ref: string) {
   try {
     const parsed = parseRef(ref)
+    if (parsed.server === DM_SERVER) return null
+    if (parsed.server === GROUP_SERVER) {
+      if (!GROUP_DM_ID_RE.test(parsed.channel)) return null
+      return {
+        ref: formatRef({ ...parsed, seq: undefined }),
+        server: GROUP_SERVER,
+        serverName: "",
+        channel: parsed.channel,
+        threadRootSeq: parsed.threadRootSeq,
+        messageSeq: parsed.seq,
+        isGroup: true as const,
+      }
+    }
     const handle = parseNameAndTag(parsed.server)
-    if (parsed.server === DM_SERVER || !handle) return null
+    if (!handle) return null
     const server = `${asciiNoCase(handle.name)}#${handle.discriminator}`
     return {
       ref: formatRef({ ...parsed, server, seq: undefined }),
@@ -58,6 +75,7 @@ export function parseChannelRefDestination(ref: string) {
       channel: parsed.channel,
       threadRootSeq: parsed.threadRootSeq,
       messageSeq: parsed.seq,
+      isGroup: false as const,
     }
   } catch {
     return null

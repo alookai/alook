@@ -95,6 +95,7 @@ export {
   CONTROL_HEARTBEAT_CAPABILITY,
   MACHINE_STOP_CAPABILITY,
   DM_SERVER,
+  GROUP_SERVER,
   parseRef,
   formatRef,
   parseSeq,

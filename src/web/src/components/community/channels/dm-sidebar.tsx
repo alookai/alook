@@ -6,9 +6,11 @@ import { dmHref } from "@/lib/community/community-route"
 import { memo, useCallback, useRef } from "react"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { type LucideIcon } from "lucide-react";
-import { Users, Ban, Monitor, Bot, Shield, CalendarDays, MessagesSquare } from "@/components/icons/lucide";
+import { Users, Ban, Monitor, Bot, Shield, CalendarDays, MessagesSquare, Plus } from "@/components/icons/lucide";
 import { ConversationResolutionErrorFrame } from "./conversation-resolution-error-frame"
 import { Avatar } from "../avatar"
+import { GroupDmAvatar } from "../group-dm-avatar"
+import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Separator } from "@/components/ui/separator"
 import { ScrollArea, ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
@@ -35,12 +37,14 @@ const DmSidebarRow = memo(function DmSidebarRow({
   isBlocked: boolean
   onPickDm: (id: string) => void
 }) {
+  const isGroup = dm.kind === "group_dm"
   const unread = selectUnreadPresentation({
     accountUnread: dm.unread === true,
     active,
-    muted: isBlocked,
+    muted: !isGroup && isBlocked,
   })
   const handleActivate = useCallback(() => onPickDm(dm.id), [dm.id, onPickDm])
+  const previewText = dm.preview || ""
   return (
     <CommunityNavigationLink
       data-testid={tid.dmRow(dm.id)}
@@ -52,19 +56,30 @@ const DmSidebarRow = memo(function DmSidebarRow({
         active ? "bg-sidebar-accent text-foreground" : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
       ].join(" ")}
     >
-      <Avatar label={dm.avatar} seed={dm.userId} size={32} presence={isBlocked ? undefined : dm.status} ringColor="var(--sidebar)" />
+      {isGroup ? (
+        <GroupDmAvatar members={dm.memberPreviews ?? []} size={32} />
+      ) : (
+        <Avatar label={dm.avatar} seed={dm.userId} size={32} presence={isBlocked ? undefined : dm.status} ringColor="var(--sidebar)" />
+      )}
       <div className="min-w-0 flex-1 text-left">
-        <div className="truncate text-sm leading-tight text-foreground">{dm.name}</div>
-        <div className="truncate text-xs leading-tight text-muted-foreground">{dm.preview}</div>
+        <div className="flex items-center gap-1.5">
+          <span className="min-w-0 truncate text-sm leading-tight text-foreground">{dm.name}</span>
+          {isGroup && dm.memberCount != null && (
+            <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-xs leading-none font-medium tabular-nums text-muted-foreground">
+              {dm.memberCount}
+            </span>
+          )}
+        </div>
+        <div className="truncate text-xs leading-tight text-muted-foreground">{previewText}</div>
       </div>
-      {isBlocked && <Ban className="size-4 shrink-0 text-destructive" />}
+      {!isGroup && isBlocked && <Ban className="size-4 shrink-0 text-destructive" />}
       {unread.showDot && <span className="size-2 shrink-0 rounded-full bg-primary" />}
     </CommunityNavigationLink>
   )
 })
 
 export const DmSidebar = memo(function DmSidebar({
-  dms, activeDm, blockedUserIds, loading, onPickDm, onShowFriends, onShowMachines, onShowBots, onShowPrivacy, onShowSchedule,
+  dms, activeDm, blockedUserIds, loading, onPickDm, onCreateGroupDm, onShowFriends, onShowMachines, onShowBots, onShowPrivacy, onShowSchedule,
   friendsActive, machinesActive, botsActive, privacyActive, scheduleActive,
   friendRequestCount = 0,
   loadError,
@@ -75,6 +90,7 @@ export const DmSidebar = memo(function DmSidebar({
   loading?: boolean
   loadError?: { retrying: boolean; onRetry: () => void }
   onPickDm: (id: string) => void
+  onCreateGroupDm?: () => void
   onShowFriends: () => void
   onShowMachines?: () => void
   onShowBots?: () => void
@@ -151,6 +167,22 @@ export const DmSidebar = memo(function DmSidebar({
           ))}
         </div>
         <Separator className="my-2" />
+        {onCreateGroupDm && (
+          <div className="flex items-center justify-between px-2 pb-1">
+            <span className="text-xs font-medium tracking-wide text-muted-foreground">Direct Messages</span>
+            <IconButton
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              data-testid={tid.groupDmCreateOpen}
+              tooltip="New group chat"
+              className="size-8 text-muted-foreground hover:text-foreground sm:size-6"
+              onClick={onCreateGroupDm}
+            >
+              <Plus className="size-4" />
+            </IconButton>
+          </div>
+        )}
       </div>
       <ScrollAreaRoot className="flex min-h-0 flex-1 flex-col">
         <ScrollAreaViewport ref={viewportRef} data-slot="dm-sidebar-list" className="flex min-h-0 flex-1 flex-col overflow-x-clip overflow-y-auto scroll-fade-y scroll-fade-4 px-2 pb-4">
@@ -177,7 +209,7 @@ export const DmSidebar = memo(function DmSidebar({
                       <DmSidebarRow
                         dm={d}
                         active={d.id === activeDm}
-                        isBlocked={blockedUserIds?.has(d.userId) ?? false}
+                        isBlocked={d.kind !== "group_dm" && (blockedUserIds?.has(d.userId) ?? false)}
                         onPickDm={onPickDm}
                       />
                     </div>

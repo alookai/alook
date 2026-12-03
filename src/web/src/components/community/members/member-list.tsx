@@ -374,8 +374,14 @@ function MemberRow({
         avatarSeed={mem.userId}
         presence={mem.status}
         dim={isPresenceOffline(mem.status)}
-        secondary={hasStatus(mem.statusEmoji, mem.statusText) ? `${mem.statusEmoji} ${mem.statusText}` : undefined}
+        secondary={hasStatus(mem.statusEmoji, mem.statusText) ? `${mem.statusEmoji} ${mem.statusText}` : (mem.sub || undefined)}
       />
+      {mem.isCreator && (
+        <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">Owner</span>
+      )}
+      {mem.kind === "bot" && (
+        <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">Bot</span>
+      )}
     </button>
   )
 
@@ -396,7 +402,7 @@ function MemberRow({
       manageContext.actionable !== false &&
       manageContext.viewerIsCreator &&
       !mem.isCreator &&
-      (mem.source === undefined || mem.source === "explicit")
+      (mem.source === undefined || mem.source === "explicit" || mem.source === "added")
     if (!canLeave && !canRemove) return button
     return (
       <ContextMenu>

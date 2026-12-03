@@ -5,9 +5,9 @@ import { readCommunityResourceBundle } from "@/lib/community/attention-resources
 import { NextResponse, NextRequest } from "next/server"
 import { supportsSidebarThreads } from "@/lib/community/forum-sidebar"
 import { getDb } from "@/lib/db"
-import { compareAsciiSqliteBinary, parseNameAndTag, queries } from "@alook/shared"
+import { compareAsciiSqliteBinary, GROUP_SERVER, parseNameAndTag, queries } from "@alook/shared"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
-import { buildServerChannelGroups } from "@/lib/community/list-channels"
+import { buildGroupDmChannelGroups, buildServerChannelGroups } from "@/lib/community/list-channels"
 import { requireServerMember } from "@/lib/community/permissions"
 import { readCommunityServerChannelRows } from "@/lib/community/server-directory.server"
 
@@ -115,6 +115,10 @@ export const GET = withAuth(communityActorPolicy(), async (req: NextRequest, ctx
   const serverRef = new URL(req.url).searchParams.get("server")
   if (!serverRef) {
     return NextResponse.json({ error: "missing server query param" }, { status: 400 })
+  }
+  if (serverRef === GROUP_SERVER) {
+    const groups = await buildGroupDmChannelGroups(db, botUserId)
+    return NextResponse.json({ groups })
   }
   if (!parseNameAndTag(serverRef)) {
     return NextResponse.json({ error: "invalid server handle, expected name#0042" }, { status: 400 })

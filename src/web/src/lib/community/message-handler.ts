@@ -32,9 +32,10 @@ export type MessageTarget =
     kind: "thread"
     channelId: string
     parentChannelId: string
-    serverId: string
+    serverId: string | null
   }
   | { kind: "dm"; channelId: string; otherUserId: string }
+  | { kind: "group_dm"; channelId: string }
   // A top-level `forum`-type channel (parentChannelId is null — it's still
   // the addressed channel itself, not a child under it; peer to "channel",
   // not to "thread" which carries a parent). Split out from the generic
@@ -348,27 +349,39 @@ export async function createCommunityMessage(params: {
         mentionedHandles.length > 0
         || mentionType === "everyone"
         || replyTargets.size > 0
+      const isGroupScoped = target.kind === "group_dm" || (target.kind === "thread" && target.serverId === null)
+      const groupAnchorId = target.kind === "thread" ? target.parentChannelId : target.channelId
       const [audienceIds, matchedMembers] = await Promise.all([
         needsPrivacyScope
-          ? withD1Retry(
-              () => queries.communityChannel.isChannelPrivate(db, target.channelId),
-              { route: "message-handler:is-private" },
-            ).then(async (isPrivate) =>
-              isPrivate
-                ? new Set(
-                    await withD1Retry(
-                      () => queries.communityChannel.getPrivateChannelAudienceUserIds(db, target.channelId),
-                      { route: "message-handler:private-audience" },
-                    ),
-                  )
-                : null,
-            )
+          ? isGroupScoped
+            ? withD1Retry(
+                () => queries.communityChannel.getPrivateChannelAudienceUserIds(db, groupAnchorId),
+                { route: "message-handler:group-dm-audience" },
+              ).then((ids) => new Set(ids))
+            : withD1Retry(
+                () => queries.communityChannel.isChannelPrivate(db, target.channelId),
+                { route: "message-handler:is-private" },
+              ).then(async (isPrivate) =>
+                isPrivate
+                  ? new Set(
+                      await withD1Retry(
+                        () => queries.communityChannel.getPrivateChannelAudienceUserIds(db, target.channelId),
+                        { route: "message-handler:private-audience" },
+                      ),
+                    )
+                  : null,
+              )
           : Promise.resolve(null),
         mentionedHandles.length > 0
-          ? withD1Retry(
-              () => queries.communityMember.findServerMembersByHandles(db, target.serverId, mentionedHandles),
-              { route: "message-handler:find-members-by-handles" },
-            )
+          ? isGroupScoped
+            ? withD1Retry(
+                () => queries.communityGroupDm.findGroupDmMembersByHandles(db, groupAnchorId, mentionedHandles),
+                { route: "message-handler:find-group-members-by-handles" },
+              )
+            : withD1Retry(
+                () => queries.communityMember.findServerMembersByHandles(db, target.serverId!, mentionedHandles),
+                { route: "message-handler:find-members-by-handles" },
+              )
           : Promise.resolve([]),
       ])
       for (const member of matchedMembers) {
@@ -378,12 +391,15 @@ export async function createCommunityMessage(params: {
         explicitMentionTargets.add(member.userId)
       }
       if (mentionType === "everyone") {
+        const serverId = target.kind === "group_dm" ? null : target.serverId
         const userIds = audienceIds
           ? [...audienceIds]
-          : await withD1Retry(
-              () => queries.communityMember.listMemberUserIds(db, target.serverId),
-              { route: "message-handler:list-member-ids" },
-            )
+          : !serverId
+            ? []
+            : await withD1Retry(
+                () => queries.communityMember.listMemberUserIds(db, serverId),
+                { route: "message-handler:list-member-ids" },
+              )
         for (const uid of userIds) {
           if (uid !== authorId) mentionTargets.add(uid)
         }
@@ -447,7 +463,7 @@ export async function createCommunityMessage(params: {
     && (source === "cli" || source === "daemon-http")
   const messageId = qualifiesForFirstAgentReply || extraStatementsForMessage ? nanoid() : undefined
   const messageStatements = messageId ? extraStatementsForMessage?.(messageId) ?? [] : []
-  const conversationType = target.kind === "dm"
+  const conversationType = target.kind === "dm" || target.kind === "group_dm"
     ? "dm"
     : target.kind === "thread" || target.kind === "forum"
       ? "thread"
@@ -495,7 +511,10 @@ export async function createCommunityMessage(params: {
     forumThread: params.forumThread,
     ...(isPreservedQuestionReply
       ? {
-          preserveReadStateWhenOtherUnread: isDmTarget(target) ? {} : { serverId: target.serverId },
+          preserveReadStateWhenOtherUnread:
+            target.kind === "dm" || target.kind === "group_dm" || !target.serverId
+              ? {}
+              : { serverId: target.serverId },
           markReplyMentionRead: true,
         }
       : {}),

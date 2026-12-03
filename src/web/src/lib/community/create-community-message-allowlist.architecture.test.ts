@@ -27,6 +27,8 @@ const ALLOWLIST = [
   // migration (step 5) to open a message with its own auto-created thread.
   "src/lib/community/create-channels.ts",
   "src/lib/community/automation-invite.server.ts",
+  // Group DM lifecycle system messages (created, invited, renamed, left/kicked/handoff).
+  "src/lib/community/group-dm.ts",
 ].sort()
 
 function walk(dir: string, acc: string[] = []): string[] {

@@ -763,7 +763,7 @@ test.describe("bot memberships", () => {
     expect((await history.json() as {messages:Array<{id:string}>}).messages.some(m=>m.id===release.messageId)).toBe(true)
     await page.getByTestId(tid.botMembershipsLeave(studio.id)).click()
     await confirm.click()
-    await expect(sheet.getByText(`${first.name} hasn't joined any servers.`,{exact:true})).toBeVisible()
+    await expect(sheet.getByText(`${first.name} hasn't joined any servers or group chats.`,{exact:true})).toBeVisible()
     const emptyMemberships = await call("/api/community/servers/channels","GET",undefined,actorHeader)
     expect(emptyMemberships.status).toBe(200)
     expect(await emptyMemberships.json()).toMatchObject({servers:[],groups:[]})

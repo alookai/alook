@@ -40,17 +40,16 @@ export async function authorizeReaction(
   const reactable = requireReactableSurface(channelType)
   if (!reactable.ok) return reactable
 
-  if (access.value.surface === "dm") {
+  if (access.value.surface === "dm" || access.value.surface === "group_dm" || !access.value.channel.serverId) {
     return {
       ok: true,
       channelId: message.channelId,
-      isDm: true,
+      isDm: access.value.surface === "dm",
       scope: { kind: "dm", channelId: message.channelId },
     }
   }
 
   const serverId = access.value.channel.serverId
-  if (!serverId) return { ok: false, status: 404, error: "channel not found" }
   return {
     ok: true,
     channelId: message.channelId,

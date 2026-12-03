@@ -13,7 +13,7 @@ export type ChannelType = "text" | "forum"
 // to `thread` before this union narrows; the fold is zero-schema-difference
 // by construction (see create-channels.ts's createMessageWithThread doc for
 // the full shape).
-export type StoredChannelType = "text" | "forum" | "thread" | "dm"
+export type StoredChannelType = "text" | "forum" | "thread" | "dm" | "group_dm"
 
 export const ROLES = {
   OWNER: "owner",
@@ -62,6 +62,10 @@ export function isDm(t: string | null | undefined): boolean {
   return t === "dm"
 }
 
+export function isGroupDm(t: string | null | undefined): boolean {
+  return t === "group_dm"
+}
+
 // Every stored type is message-bearing — a channel/forum/thread/DM can all
 // receive a send. This IS isStoredChannelType(t); kept as its own named
 // predicate so send/react/pin call sites read as "is this surface legitimate
@@ -78,11 +82,11 @@ export function isMessageBearingSurface(t: string | null | undefined): boolean {
 // DM visibility uses relation='access' with no server walk or parent inheritance.
 // Access-miss status belongs to the caller's surface; visibility only selects the resolver.
 // get-or-create returns one existing winner; reject-on-collision creates no row and returns 409.
-export type AddressingTrait = "by-server-name" | "by-root-seq" | "by-peer-identity"
+export type AddressingTrait = "by-server-name" | "by-root-seq" | "by-peer-identity" | "by-group-id"
 
-export type VisibilityTrait = "own-roster" | "inherit-parent" | "dm-participant"
+export type VisibilityTrait = "own-roster" | "inherit-parent" | "dm-participant" | "group-member"
 
-export type ReachTrait = "server-or-roster" | "participant-set" | "dm-pair"
+export type ReachTrait = "server-or-roster" | "participant-set" | "dm-pair" | "group-roster"
 
 export type CreationTrait = "get-or-create" | "reject-on-collision"
 export type MessagePropertyType = "tag" | "emoji" | "mark"
@@ -100,6 +104,7 @@ export const CHANNEL_TRAITS: Record<StoredChannelType, ChannelTraits> = {
   forum: { addressing: "by-server-name", visibility: "own-roster", reach: "server-or-roster", creation: "reject-on-collision", messageProperties: ["tag", "mark"] },
   thread: { addressing: "by-root-seq", visibility: "inherit-parent", reach: "participant-set", creation: "get-or-create", messageProperties: ["emoji", "mark"] },
   dm: { addressing: "by-peer-identity", visibility: "dm-participant", reach: "dm-pair", creation: "get-or-create", messageProperties: ["emoji", "mark"] },
+  group_dm: { addressing: "by-group-id", visibility: "group-member", reach: "group-roster", creation: "reject-on-collision", messageProperties: ["emoji", "mark"] },
 }
 
 export function messagePropertyCapabilities(t: StoredChannelType): readonly MessagePropertyType[] {
@@ -122,7 +127,7 @@ export function reachIsParticipantSet(t: string | null | undefined): boolean {
 }
 
 export function isStoredChannelType(t: string | null | undefined): t is StoredChannelType {
-  return t === "text" || t === "forum" || t === "thread" || t === "dm"
+  return t === "text" || t === "forum" || t === "thread" || t === "dm" || t === "group_dm"
 }
 
 export function channelVisibility(t: StoredChannelType): VisibilityTrait {
@@ -131,6 +136,10 @@ export function channelVisibility(t: StoredChannelType): VisibilityTrait {
 
 export function visibilityIsDmParticipant(t: string | null | undefined): boolean {
   return isStoredChannelType(t) && channelVisibility(t) === "dm-participant"
+}
+
+export function visibilityIsGroupMember(t: string | null | undefined): boolean {
+  return isStoredChannelType(t) && channelVisibility(t) === "group-member"
 }
 
 export function channelCreation(t: StoredChannelType): CreationTrait {

@@ -57,7 +57,7 @@ export async function readCommunityConversationEntry(db: Database, input: Conver
     readState: read.readState, readStateRevision: read.revision, newBoundary: read.newBoundary, selection: read.selection,
     ...("forumFeed" in read ? { forumFeed: read.forumFeed } : {}),
     access: { channelId, canRead: true, canSend,
-      canCreateDiscussion: !channel.parentChannelId && (channel.type === "text" || channel.type === "forum") },
+      canCreateDiscussion: !channel.parentChannelId && (channel.type === "text" || channel.type === "forum" || channel.type === "group_dm") },
   }) }
 }
 

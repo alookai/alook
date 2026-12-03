@@ -1468,6 +1468,46 @@ describe("channel list", () => {
     expect(listChannelsSpy).not.toHaveBeenCalled();
   });
 
+  it("--server .group passes through to list temporary group chats only", async () => {
+    const listChannelsSpy = vi.fn(async () => ({
+      groups: [
+        {
+          category: null,
+          channels: [
+            { ref: "/.group/ab12cd34", name: "Launch Crew", type: "group_dm" as const, visibility: "private" as const, memberCount: 3 },
+          ],
+        },
+      ],
+    }));
+    setApiForTesting(stubApi({ listChannels: listChannelsSpy }));
+    await main(["channel", "list", "--server", ".group"]);
+    expect(listChannelsSpy).toHaveBeenCalledWith(expect.objectContaining({ server: ".group" }));
+  });
+
+  it("supports /.group/<id> across message send, channel history, channel member, channel leave, and message property", async () => {
+    const sendSpy = vi.fn(async () => ({ sent: "/.group/ab12cd34#1", channel: "/.group/ab12cd34", seq: 1 }));
+    const readSpy = vi.fn(async () => ({ items: [], hasMore: false, latestSeq: 1 }));
+    const memberSpy = vi.fn(async () => ({ visibility: "private" as const, members: [], hasMore: false }));
+    const leaveSpy = vi.fn(async () => ({ left: "/.group/ab12cd34", scope: "channel" as const }));
+    const propSpy = vi.fn(async () => ({ type: "mark" as const, value: true, changed: true }));
+    setApiForTesting(stubApi({ send: sendSpy, read: readSpy, channelMember: memberSpy, leaveChannel: leaveSpy, messagePropertySet: propSpy }));
+
+    await mainWithStdin(["message", "send", "--target", "/.group/ab12cd34", "--stdin", "--remind-after", "0"], "hello");
+    expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({ channel: "/.group/ab12cd34" }));
+
+    await main(["channel", "history", "--channel", "/.group/ab12cd34"]);
+    expect(readSpy).toHaveBeenCalledWith(expect.objectContaining({ channel: "/.group/ab12cd34" }));
+
+    await main(["channel", "member", "--channel", "/.group/ab12cd34"]);
+    expect(memberSpy).toHaveBeenCalledWith(expect.objectContaining({ channel: "/.group/ab12cd34" }));
+
+    await main(["channel", "leave", "--channel", "/.group/ab12cd34"]);
+    expect(leaveSpy).toHaveBeenCalledWith(expect.objectContaining({ channel: "/.group/ab12cd34" }));
+
+    await main(["message", "property", "set", "--target", "/.group/ab12cd34#1", "--json", '{"type":"mark","value":true}']);
+    expect(propSpy).toHaveBeenCalledWith(expect.objectContaining({ channel: "/.group/ab12cd34", seq: 1 }));
+  });
+
   it("empty channel list → {success:{groups:[]}}, not an error", async () => {
     setApiForTesting(stubApi({ listChannels: async () => ({ groups: [] }) }));
     await main(["channel", "list", "--server", "srv_1"]);

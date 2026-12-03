@@ -14,11 +14,12 @@ import {
 } from "./community-roles"
 
 describe("isMessageBearingSurface", () => {
-  it("is true for all 4 stored types — text/forum/thread/dm", () => {
+  it("is true for all 5 stored types — text/forum/thread/dm/group_dm", () => {
     expect(isMessageBearingSurface("text")).toBe(true)
     expect(isMessageBearingSurface("forum")).toBe(true)
     expect(isMessageBearingSurface("thread")).toBe(true)
     expect(isMessageBearingSurface("dm")).toBe(true)
+    expect(isMessageBearingSurface("group_dm")).toBe(true)
   })
 
   it("is false for null/undefined/unknown — equivalent to isStoredChannelType(t), so anything outside the closed 4-value set is denied", () => {
@@ -49,6 +50,7 @@ describe("CHANNEL_TRAITS (B0 trait model)", () => {
       forum: { addressing: "by-server-name", visibility: "own-roster", reach: "server-or-roster", creation: "reject-on-collision", messageProperties: ["tag", "mark"] },
       thread: { addressing: "by-root-seq", visibility: "inherit-parent", reach: "participant-set", creation: "get-or-create", messageProperties: ["emoji", "mark"] },
       dm: { addressing: "by-peer-identity", visibility: "dm-participant", reach: "dm-pair", creation: "get-or-create", messageProperties: ["emoji", "mark"] },
+      group_dm: { addressing: "by-group-id", visibility: "group-member", reach: "group-roster", creation: "reject-on-collision", messageProperties: ["emoji", "mark"] },
     })
   })
 
@@ -62,7 +64,7 @@ describe("CHANNEL_TRAITS (B0 trait model)", () => {
   })
 
   it("covers every stored channel type (no type left un-traited)", () => {
-    const types: StoredChannelType[] = ["text", "forum", "thread", "dm"]
+    const types: StoredChannelType[] = ["text", "forum", "thread", "dm", "group_dm"]
     for (const t of types) expect(CHANNEL_TRAITS[t]).toBeDefined()
     expect(Object.keys(CHANNEL_TRAITS).sort()).toEqual([...types].sort())
   })
@@ -85,7 +87,7 @@ describe("message property capability axis", () => {
   })
 
   it("exposes mark on every stored message surface", () => {
-    for (const type of ["text", "forum", "thread", "dm"] as const) {
+    for (const type of ["text", "forum", "thread", "dm", "group_dm"] as const) {
       expect(messagePropertyCapabilities(type)).toContain("mark")
       expect(supportsMessageProperty(type, "mark")).toBe(true)
     }
@@ -100,6 +102,7 @@ describe("reach axis helpers", () => {
     expect(channelReach("forum")).toBe("server-or-roster")
     expect(channelReach("thread")).toBe("participant-set")
     expect(channelReach("dm")).toBe("dm-pair")
+    expect(channelReach("group_dm")).toBe("group-roster")
   })
 
   it("reachIsParticipantSet is true for exactly thread (the enroll ⟷ read shared predicate)", () => {

@@ -25,6 +25,7 @@ const mockGetBotBinding = vi.fn()
 const mockListUserServers = vi.fn()
 const mockListChannelsForMember = vi.fn()
 const mockListCategoriesByServer = vi.fn()
+const mockListGroupDMs = vi.fn()
 
 vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
@@ -38,6 +39,7 @@ vi.mock("@alook/shared", async () => {
       communityServer: { listUserServers: (...a: unknown[]) => mockListUserServers(...a) },
       communityChannel: { listChannelsForMember: (...a: unknown[]) => mockListChannelsForMember(...a) },
       communityCategory: { listCategoriesByServer: (...a: unknown[]) => mockListCategoriesByServer(...a) },
+      communityGroupDm: { listGroupDMs: (...a: unknown[]) => mockListGroupDMs(...a) },
     },
   }
 })
@@ -61,6 +63,7 @@ describe("GET /api/community/servers/channels — bot arm (folds listChannels al
     mockGetUserInternal.mockResolvedValue({ isBot: true, deletedAt: null })
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", runtime: "claude", isActive: true })
     mockListCategoriesByServer.mockResolvedValue([])
+    mockListGroupDMs.mockResolvedValue([])
   })
 
   it("401 without Authorization (falls to human arm, no session)", async () => {
@@ -108,5 +111,65 @@ describe("GET /api/community/servers/channels — bot arm (folds listChannels al
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ groups: [], servers: [] })
     expect(mockListChannelsForMember).not.toHaveBeenCalled()
+  })
+
+  it("includes temporary group chats (group_dm) alongside server channels with id, ref, display fallback, and memberCount", async () => {
+    mockListUserServers.mockResolvedValue([{ id: "srv_1", name: "studio", discriminator: "0042", role: "member", icon: null }])
+    mockListChannelsForMember.mockResolvedValue([{ id: "ch_1", serverId: "srv_1", name: "general", type: "text", categoryId: null }])
+    mockListGroupDMs.mockResolvedValue([
+      {
+        id: "ab12cd34",
+        channel: { id: "ab12cd34", name: "Launch Crew", type: "group_dm" },
+        memberCount: 3,
+        memberPreviews: [{ name: "Alice" }, { name: "Bob" }, { name: "Bot" }],
+      },
+      {
+        id: "ef56gh78",
+        channel: { id: "ef56gh78", name: null, type: "group_dm" },
+        memberCount: 2,
+        memberPreviews: [{ name: "Alice" }, { name: "Bot" }],
+      },
+    ])
+    const res = await GET(req({ Authorization: "Bearer crk_abc" }))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      groups: [
+        {
+          category: null,
+          channels: [{ id: "ch_1", ref: "/studio#0042/general", name: "general", type: "text", visibility: "public" }],
+        },
+        {
+          category: null,
+          channels: [
+            { id: "ab12cd34", ref: "/.group/ab12cd34", name: "Launch Crew", type: "group_dm", visibility: "private", memberCount: 3 },
+            { id: "ef56gh78", ref: "/.group/ef56gh78", name: "Alice, Bot", type: "group_dm", visibility: "private", memberCount: 2 },
+          ],
+        },
+      ],
+      servers: [{ id: "srv_1", name: "studio", handle: "studio#0042", icon: null, canLeave: true }],
+    })
+  })
+
+  it("bot in zero servers but in a temporary group chat still returns the group_dm group", async () => {
+    mockListUserServers.mockResolvedValue([])
+    mockListGroupDMs.mockResolvedValue([
+      {
+        id: "ab12cd34",
+        channel: { id: "ab12cd34", name: "Solo Group", type: "group_dm" },
+        memberCount: 2,
+        memberPreviews: [{ name: "Alice" }, { name: "Bot" }],
+      },
+    ])
+    const res = await GET(req({ Authorization: "Bearer crk_abc" }))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      groups: [
+        {
+          category: null,
+          channels: [{ id: "ab12cd34", ref: "/.group/ab12cd34", name: "Solo Group", type: "group_dm", visibility: "private", memberCount: 2 }],
+        },
+      ],
+      servers: [],
+    })
   })
 })

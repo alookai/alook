@@ -185,7 +185,7 @@ async function resolveScopeRefs(
     resolveDmPeers(),
     chunkedIn(parentChannelIds, (ids) =>
       db
-        .select({ id: communityChannel.id, name: communityChannel.name })
+        .select({ id: communityChannel.id, name: communityChannel.name, type: communityChannel.type })
         .from(communityChannel)
         .where(inArray(communityChannel.id, ids))
     ),
@@ -231,6 +231,7 @@ async function resolveScopeRefs(
       parentName: parent?.name,
       rootSeq,
       peerSegment,
+      groupId: storedType === "group_dm" ? ch.id : parent?.type === "group_dm" ? parent.id : undefined,
     });
     // Scope identity is required for delivery. A fabricated sentinel would look
     // like a route to downstream tokenizers while leaking an internal id, and a
@@ -435,10 +436,14 @@ export async function resolveUnreadNoticeChannel(
     return formatCanonicalRef({ type: "dm", peerSegment: formatHandle(peer.name, peer.discriminator) });
   }
 
+  if (storedType === "group_dm") {
+    return formatCanonicalRef({ type: "group_dm", groupId: ch.id });
+  }
+
   if (ch.parentChannelId && ch.parentMessageId) {
     const [parentRows, rootRows, prefetchedServerHandle] = await Promise.all([
       db
-        .select({ name: communityChannel.name, serverId: communityChannel.serverId })
+        .select({ id: communityChannel.id, type: communityChannel.type, name: communityChannel.name, serverId: communityChannel.serverId })
         .from(communityChannel)
         .where(eq(communityChannel.id, ch.parentChannelId))
         .limit(1),
@@ -451,7 +456,11 @@ export async function resolveUnreadNoticeChannel(
     ]);
     const parent = parentRows[0];
     const root = rootRows[0];
-    if (!parent || !root || !parent.serverId) return null;
+    if (!parent || !root) return null;
+    if (parent.type === "group_dm") {
+      return formatCanonicalRef({ type: "thread", groupId: parent.id, rootSeq: root.seq });
+    }
+    if (!parent.serverId) return null;
     const serverHandle = parent.serverId === ch.serverId
       ? prefetchedServerHandle
       : await getServerHandle(db, parent.serverId);
@@ -513,11 +522,11 @@ export async function listAccessVisibleChannelIdsForUser(
   db: Database,
   userId: string
 ): Promise<string[]> {
-  const [serverChannelIds, dmChannelIds] = await Promise.all([
+  const [serverChannelIds, dmAndGroupChannelIds] = await Promise.all([
     listVisibleChannelIdsForUser(db, userId),
-    listDmChannelIdsForUser(db, userId),
+    listDmChannelIdsForUser(db, userId, { includeGroupDms: true }),
   ]);
-  return [...new Set([...serverChannelIds, ...dmChannelIds])];
+  return [...new Set([...serverChannelIds, ...dmAndGroupChannelIds])];
 }
 
 type AgentChannelsByPolicy = {

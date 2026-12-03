@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server"
-import { queries, MAX_SERVER_NAME_LENGTH, MAX_SERVER_DESCRIPTION_LENGTH, ROLES, WS_EVENTS, slugify } from "@alook/shared"
+import { queries, MAX_SERVER_NAME_LENGTH, MAX_SERVER_DESCRIPTION_LENGTH, ROLES, WS_EVENTS, slugify, isReservedServerName } from "@alook/shared"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
 import { fanOutToServerMembers } from "@/lib/community/fanout"
@@ -26,6 +26,9 @@ export async function createServerForUser(req: NextRequest, ctx: ResourceCreatio
   const name = slugify(trimmed)
   if (!name) {
     return writeError("name is required", 400)
+  }
+  if (isReservedServerName(name)) {
+    return writeError(`server name "${name}" is reserved`, 400)
   }
 
   let description: string | undefined

@@ -16,6 +16,9 @@ import { DmHeader, DmHeaderSkeleton } from "@/components/community/channels/dm-h
 import { DmLoadingFrame } from "@/components/community/channels/dm-loading-frame"
 import { DmRouteErrorFrame } from "@/components/community/channels/dm-route-error-frame"
 import { DmHero } from "@/components/community/channels/dm-hero"
+import { GroupDmHeader, GroupDmHero, GroupDmSidePanel } from "@/components/community/channels/group-dm-chrome"
+import { useGroupDmView } from "@/components/community/channels/use-group-dm-view"
+import { GroupDmInviteDialog } from "@/components/community/channels/create-group-dm-dialog"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import { MessageContextSheet } from "@/components/community/messages/message-context-sheet"
@@ -60,7 +63,7 @@ import { useNotificationSettings } from "@/hooks/community/use-notification-sett
 import { useSetChannelNotif } from "@/hooks/community/mutations"
 import { toastApiError } from "@/lib/api/client"
 import {
-  useCanonicalCommunityProfile, useChannelRosterRows,
+  useCanonicalCommunityProfile, useChannelRosterRows, useRouteChannelProjection,
 } from "@/lib/community-db/projections"
 import { useNativeSystemNotificationConversationDismissal } from "@/hooks/community/use-native-system-notifications"
 import { commitCommunityChannelRoute } from "@/lib/community/last-community-route"
@@ -86,12 +89,13 @@ function resolveDmLoadingOwnership({
   }
 }
 
-export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCommitted?: boolean }) {
+export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: string; routeCommitted?: boolean; onExitGroupDm?: () => void }) {
   const communityRuntime = useCommunityRuntime()
   const sendView = useCommunityViewSource(`dm-send:${dmId}`)
   const bp = useBreakpoint()
   const currentUser = useCurrentUser()
   const metadata = useChannelMetadata(null, dmId)
+  const routeChannel = useRouteChannelProjection(dmId)
   const uiHandlers = useUiHandlers()
   const notifications = useNotificationSettings(false)
   const setNotification = useSetChannelNotif()
@@ -102,22 +106,45 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
   const dmsLoading = dmsQuery.isLoading
   const { friends, blocked } = useFriends({ enabled: false })
   const access = useChannelRosterRows(dmId, "access")
-  const peers = [...new Set(access.filter(row => row.userId !== currentUser.id).map(row => row.userId))]
   const directoryDm = dms.find(candidate => candidate.id === dmId)
-  const peerId = peers.length === 1 ? peers[0] : peers.length === 0 ? directoryDm?.userId ?? null : null
+  const isGroupDm = routeChannel?.type === "group_dm"
+    || metadata.data?.type === "group_dm"
+    || directoryDm?.kind === "group_dm"
+  const peers = [...new Set(access.filter(row => row.userId !== currentUser.id).map(row => row.userId))]
+  const peerId = isGroupDm ? null : (peers.length === 1 ? peers[0] : peers.length === 0 ? directoryDm?.userId ?? null : null)
   const peerProfile = useCanonicalCommunityProfile(peerId)
   const dm = useMemo(() => {
-    if (!peerId) return null
+    if (isGroupDm || !peerId) return null
     const known = dms.find(candidate => candidate.id === dmId && candidate.userId === peerId)
     if (known) return known
     const profile = readCommunityProfile(peerProfile ? { ...peerProfile, name: peerProfile.name ?? "Direct message" } : { id: peerId, name: "Direct message" }, peerId)
     return { ...profile, id: dmId, userId: peerId, status: profile.presence, preview: "" }
-  }, [dms, dmId, peerId, peerProfile])
-  const displayName = dm?.name ?? "Direct message"
-  const titleState = directoryDm?.userId === peerId || peerProfile?.name != null ? "ready"
-    : dmsQuery.isError || dmsQuery.isSuccess ? "unavailable" : "pending"
-  const dmBlocked = !!peerId && blocked.some((b) => (b.userId ?? b.id) === peerId)
-  const readDenied = metadata.denied || metadata.denialCode === "blocked"
+  }, [dms, dmId, isGroupDm, peerId, peerProfile])
+
+  const readDenied = metadata.denied || (!isGroupDm && metadata.denialCode === "blocked")
+  const group = useGroupDmView({
+    dmId,
+    isGroupDm,
+    readDenied,
+    currentUserId: currentUser.id,
+    routeChannelName: routeChannel?.name,
+    routeChannelCreatorId: routeChannel?.creatorId,
+    routeChannelMemberCount: routeChannel?.memberCount,
+    metadataName: metadata.data?.name,
+    metadataCreatorId: metadata.data?.creatorId,
+    directoryDm,
+    onExitGroupDm,
+    navigatePath: uiHandlers.navigatePath,
+  })
+
+  const displayName = isGroupDm
+    ? group.displayName
+    : (dm?.name ?? "Direct message")
+  const titleState = isGroupDm
+    ? "ready"
+    : directoryDm?.userId === peerId || peerProfile?.name != null ? "ready"
+      : dmsQuery.isError || dmsQuery.isSuccess ? "unavailable" : "pending"
+  const dmBlocked = !isGroupDm && !!peerId && blocked.some((b) => (b.userId ?? b.id) === peerId)
   const historyAllowed = !dmBlocked && metadata.canRead
 
   const dmFeed = useDmMessages(dmId, {
@@ -145,7 +172,7 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
     retryingInitialLoad,
   } = dmFeed
   const conversationActive = useConversationActivity()
-  const sendAllowed = historyAllowed && !!peerId && !navigationBlocked
+  const sendAllowed = historyAllowed && (isGroupDm || !!peerId) && !navigationBlocked
   const messages = useMemo(() => historyAllowed ? fetchedMessages : [], [fetchedMessages, historyAllowed])
   const ownedBotId = historyAllowed
     && peerId
@@ -287,14 +314,15 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
   // is most often the viewer) never fall through to "Unknown member". Shared
   // by both `typingUsers` and the `resolveUserName` prop so the two paths
   // can't drift.
+  const resolveGroupMemberName = group.resolveMemberName
   const resolveUserName = useMemo(() => {
     const fromFriends = makeUserNameResolver(friends)
     return (userId: string) => {
       if (userId === currentUser.id) return currentUser.name
       if (dm && userId === dm.userId) return dm.name
-      return fromFriends(userId)
+      return resolveGroupMemberName(userId) ?? fromFriends(userId)
     }
-  }, [friends, currentUser.id, currentUser.name, dm])
+  }, [friends, resolveGroupMemberName, currentUser.id, currentUser.name, dm])
 
   const messagesRef = useLatestRef(messages)
   const sendAllowedRef = useLatestRef(sendAllowed)
@@ -423,7 +451,7 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
   }, [communityRuntime, dmId, sendAllowedRef])
 
   const loadingOwnership = resolveDmLoadingOwnership({
-    hasDm: !!dm,
+    hasDm: isGroupDm ? Boolean(directoryDm || routeChannel) : !!dm,
     dmsLoading,
     messagesLoading,
   })
@@ -438,11 +466,11 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
   }, routeCommitted && routeReady)
 
   const hasDisplayableCache = historyAllowed && (messages.length > 0 || initialDisplayReady)
-  if (!dm && !hasDisplayableCache && !metadata.revoked && !metadata.denied && !dmBlocked && navigationBlocked && !initialLoadError && metadata.status !== "retryable-error") {
+  if (!dm && !hasDisplayableCache && !metadata.revoked && !metadata.denied && !dmBlocked && navigationBlocked && !initialLoadError && metadata.status !== "retryable-error" && !isGroupDm) {
     return <DmLoadingFrame reserveBackSlot />
   }
 
-  if (!readDenied) {
+  if (!readDenied && !isGroupDm) {
     if (!historyAllowed && loadingOwnership.fullFramePending) {
       return <DmLoadingFrame reserveBackSlot />
     }
@@ -467,7 +495,17 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
     <ConversationSurface
       channelId={dmId}
       subtype="dm"
-      header={dm ? <DmHeader
+      header={isGroupDm ? (
+        <GroupDmHeader
+          group={group}
+          historyAllowed={historyAllowed}
+          notifLevel={(notifications.channel[dmId] ?? notifLevelDisplay("all")) as NotifLevel}
+          onSetNotifLevel={(level) => setNotification.mutate({ channelId: dmId, level }, {
+            onError: (error) => toastApiError(error, "Failed to update notification level"),
+          })}
+          onBack={goBack}
+        />
+      ) : dm ? <DmHeader
         dm={dm}
         titleState={titleState}
         onBack={goBack}
@@ -510,7 +548,9 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
         localSubmitVersion,
         unreadCount,
         typingScope,
-        hero: dm ? <DmHero dm={dm} onOpenProfile={openProfile} /> : <>
+        hero: isGroupDm ? (
+          <GroupDmHero group={group} />
+        ) : dm ? <DmHero dm={dm} onOpenProfile={openProfile} /> : <>
           <Skeleton className="mb-3 size-16 rounded-full" />
           <Skeleton className="h-8 w-48 rounded" />
           <Skeleton className="mt-1 h-5 w-72 max-w-full rounded" />
@@ -547,8 +587,8 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
           sendContract="accepted"
           channel={displayName}
           channelType={metadata.data?.type}
-          context="dm"
-          members={[]}
+          context={isGroupDm ? "channel" : "dm"}
+          members={group.composerMembers}
           channelRefCandidates={channelRefCandidates}
           channelRefCandidateSource={channelRefCandidateSource}
           onChannelRefIntent={handleChannelRefIntent}
@@ -560,21 +600,43 @@ export function DmView({ dmId, routeCommitted = true }: { dmId: string; routeCom
           draftKey={`dm/${dmId}`}
         />
       )}
-      dialogs={historyAllowed && <MessageContextSheet
-        open={contextSheetSeq !== null || contextSheetId !== null}
-        onOpenChange={(v) => { if (!v) { setContextSheetSeq(null); setContextSheetId(null) } }}
-        channelId={dmId}
-        targetSeq={contextSheetSeq}
-        targetMessageId={contextSheetId ?? undefined}
-        type="dm"
-        onOpenProfile={openProfile}
-        resolveUserName={resolveUserName}
-        onReply={dmBlocked ? undefined : (target) => {
-          setReplyTo(target)
-          setContextSheetSeq(null)
-          setContextSheetId(null)
-        }}
-      />}
+      sidePanel={isGroupDm ? (
+        <GroupDmSidePanel
+          dmId={dmId}
+          viewerUserId={currentUser.id}
+          historyAllowed={historyAllowed}
+          group={group}
+          onOpenProfile={openProfile}
+        />
+      ) : undefined}
+      dialogs={(
+        <>
+          {isGroupDm && group.inviteOpen && (
+            <GroupDmInviteDialog
+              channelId={dmId}
+              open={group.inviteOpen}
+              onOpenChange={group.setInviteOpen}
+              existingMemberIds={group.existingMemberIds}
+              currentMemberCount={group.memberCount}
+            />
+          )}
+          {historyAllowed && <MessageContextSheet
+            open={contextSheetSeq !== null || contextSheetId !== null}
+            onOpenChange={(v) => { if (!v) { setContextSheetSeq(null); setContextSheetId(null) } }}
+            channelId={dmId}
+            targetSeq={contextSheetSeq}
+            targetMessageId={contextSheetId ?? undefined}
+            type="dm"
+            onOpenProfile={openProfile}
+            resolveUserName={resolveUserName}
+            onReply={dmBlocked ? undefined : (target) => {
+              setReplyTo(target)
+              setContextSheetSeq(null)
+              setContextSheetId(null)
+            }}
+          />}
+        </>
+      )}
     />
   )
 }

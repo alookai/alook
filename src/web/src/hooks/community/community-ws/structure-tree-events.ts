@@ -168,7 +168,7 @@ export function handleChannelEvent(
     const child = channels.find((row) => row.id === event.channelId && row.serverId === event.serverId && row.parentChannelId === event.parentChannelId)
     const parent = channels.find((row) => row.id === event.parentChannelId && row.serverId === event.serverId && row.type === "forum")
     const openerMessageId = event.parentMessageId ?? (parent ? child?.parentMessageId : undefined)
-    if (event.parentChannelId && openerMessageId) {
+    if (event.parentChannelId && openerMessageId && event.serverId) {
       projectForumPostUnitEviction(projection, queryClient, {
         serverId: event.serverId,
         forumChannelId: event.parentChannelId,
@@ -191,8 +191,12 @@ export function handleChannelEvent(
       invalidateThreads(projection, event.parentChannelId)
     }
   }
-  refreshForumPostCounts(queryClient, event.serverId)
-  invalidateServerDetail(projection, event.serverId)
+  if (event.serverId) {
+    refreshForumPostCounts(queryClient, event.serverId)
+    invalidateServerDetail(projection, event.serverId)
+  } else {
+    projection.invalidate("group-dm:channel-event", { queryKey: communityKeys.dms(), exact: true })
+  }
 }
 
 type CategoryEvent =

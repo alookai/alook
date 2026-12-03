@@ -416,18 +416,41 @@ describe("createProxyServerApi — listChannels (retargeted to servers/{id}/chan
     expect(seen[0].init?.method).toBe("GET");
   });
 
-  it("all servers (server omitted): GETs the servers/channels collection, no query", async () => {
+  it("all servers (server omitted): GETs the servers/channels collection, no query, and strips internal ids and servers metadata", async () => {
     const seen: Array<{ url: string; init?: RequestInit }> = [];
     const fetchImpl: FetchLike = vi.fn(async (url: string, init?: RequestInit) => {
       seen.push({ url, init });
-      return jsonBody(JSON.stringify({ groups: [] }), { status: 200 });
+      return jsonBody(
+        JSON.stringify({
+          groups: [
+            {
+              category: null,
+              channels: [
+                { id: "ab12cd34", ref: "/.group/ab12cd34", name: "Launch Crew", type: "group_dm", visibility: "private", memberCount: 3 },
+              ],
+            },
+          ],
+          servers: [{ id: "srv_1", name: "studio", handle: "studio#0042", icon: null, canLeave: true }],
+        }),
+        { status: 200 },
+      );
     });
     const api = createProxyServerApi({ ...cfg, fetchImpl: fetchImpl as typeof fetch });
-    await api.listChannels({ agentId: "a1" });
+    const result = await api.listChannels({ agentId: "a1" });
     const u = new URL(seen[0].url);
     expect(u.pathname).toBe("/api/community/servers/channels");
     expect(u.searchParams.get("server")).toBe(null);
     expect(seen[0].init?.method).toBe("GET");
+    expect(result).toEqual({
+      groups: [
+        {
+          category: null,
+          channels: [
+            { ref: "/.group/ab12cd34", name: "Launch Crew", type: "group_dm", visibility: "private", memberCount: 3 },
+          ],
+        },
+      ],
+    });
   });
 });
 

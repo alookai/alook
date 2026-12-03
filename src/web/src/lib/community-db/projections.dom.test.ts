@@ -27,7 +27,17 @@ import {
   useServerRailProjection,
   useServerTreeProjection,
 } from "./projections"
-import { ingestMessages, ingestServerDetail, ingestServers, restoreCommunityCollections } from "./sync"
+import {
+  captureCommunityLiveSnapshotToken,
+  ingestMessages,
+  ingestServerDetail,
+  ingestServers,
+  projectCommunityWsEventToDb,
+  publishCommunityGroupDmCreated,
+  publishCommunityLiveSnapshot,
+  restoreCommunityCollections,
+  setCanonicalCommunityChannelMember,
+} from "./sync"
 import { PERSIST_BUSTER, readCommunityRestoredCollections } from "@/lib/query-persister"
 import { canonicalChannelMembershipRow, canonicalChannelRow, profileSchema, serverMembershipKey, serverMembershipSchema, type AttentionScopeRow, type ChannelRow } from "./schema"
 import { writeCommunityProfilePatches } from "@/lib/community/profile-seed"
@@ -936,6 +946,142 @@ describe("community DB projections", () => {
       subscribeSpy.mockRestore()
       aliceView.unmount()
       bobView.unmount()
+      await registry.cleanup()
+      client.clear()
+    }
+  })
+
+  it("keeps group_dm sidebar memberCount authoritative across creation fences, mid-flight messages, and partial channelMemberships", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const registry = createCommunityDbRegistry(client, "viewer")
+    await registry.preload()
+    const profile = (id: string, name: string, discriminator: string, kind: "human" | "bot" = "human") => ({
+      id,
+      name,
+      discriminator,
+      avatar: null,
+      avatarVersion: 0,
+      kind,
+      ownerUserId: kind === "bot" ? "viewer" : null,
+      statusEmoji: null,
+      statusText: null,
+      aboutMe: "",
+      bannerColor: null,
+    })
+    const makeGroupDmItem = (memberCount: number, previewProfiles: ReturnType<typeof profile>[], lastMessageAt: string) => ({
+      id: "grp-1",
+      kind: "group_dm" as const,
+      channel: {
+        id: "grp-1",
+        serverId: null,
+        categoryId: null,
+        parentChannelId: null,
+        parentMessageId: null,
+        name: "Sprint Sync",
+        type: "group_dm" as const,
+        position: 0,
+        topic: "",
+        archived: false,
+        creatorId: "viewer",
+        createdAt: "2026-12-03T10:00:00.000Z",
+        lastMessageAt,
+        messageCount: 0,
+      },
+      name: "Sprint Sync",
+      creatorId: "viewer",
+      memberCount,
+      memberPreviews: previewProfiles,
+      preview: "",
+      activityAt: lastMessageAt,
+      unread: false,
+    })
+    const pViewer = profile("viewer", "Gus", "0001")
+    const pAlice = profile("alice", "Alice", "0002")
+    const pBob = profile("bob", "Bob", "0003")
+    const pNova = profile("nova", "Nova", "0004", "bot")
+    const pOrion = profile("orion", "Orion", "0005", "bot")
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
+    const view = renderHook(() => useDmProjection({ includePresence: false }), { wrapper })
+    try {
+      // 1. Capture an older /dms snapshot token BEFORE group creation
+      const preCreateToken = captureCommunityLiveSnapshotToken(client)
+      act(() => {
+        publishCommunityGroupDmCreated(client, makeGroupDmItem(3, [pViewer, pAlice, pBob], "2026-12-03T10:00:00.000Z"))
+      })
+      await waitFor(() => expect(view.result.current?.[0]).toMatchObject({ id: "grp-1", memberCount: 3 }))
+
+      // 2. Older in-flight /dms snapshot (missing grp-1) must NOT delete grp-1
+      await act(async () => {
+        await publishCommunityLiveSnapshot(client, {
+          snapshot: { kind: "dms", data: { conversations: [] } },
+          proof: { kind: "structural", token: preCreateToken, signal: undefined },
+        })
+      })
+      expect(view.result.current?.[0]).toMatchObject({ id: "grp-1", memberCount: 3 })
+
+      // 3. Invite bots to 5/32 while a system message WS event bumps lastMessageAt mid-flight
+      const inviteDmsToken = captureCommunityLiveSnapshotToken(client)
+      act(() => {
+        projectCommunityWsEventToDb(client, {
+          type: "community:message.create",
+          channelId: "grp-1",
+          message: {
+            id: "msg-sys-1",
+            channelId: "grp-1",
+            type: "system",
+            authorId: "viewer",
+            authorName: "Gus",
+            authorAvatarVersion: 0,
+            content: "Added Nova, Orion to the group",
+            replyToId: null,
+            clientNonce: null,
+            attachments: [],
+            reactions: [],
+            createdAt: "2026-12-03T10:05:00.000Z",
+            seq: 2,
+          },
+          profiles: [pViewer],
+        })
+      })
+      await act(async () => {
+        await publishCommunityLiveSnapshot(client, {
+          snapshot: {
+            kind: "dms",
+            data: {
+              conversations: [
+                makeGroupDmItem(5, [pViewer, pAlice, pBob, pNova], "2026-12-03T10:04:00.000Z"),
+              ],
+            },
+          },
+          proof: { kind: "structural", token: inviteDmsToken, signal: undefined },
+        })
+      })
+      await waitFor(() => expect(view.result.current?.[0]).toMatchObject({ id: "grp-1", memberCount: 5 }))
+      expect(registry.collections.channels.get("grp-1")?.lastMessageAt).toBe("2026-12-03T10:05:00.000Z")
+
+      // 4. Simulate partial channelMemberships (viewer + Orion = 2 rows, never opened roster) when Nova leaves and /dms reports 4
+      act(() => {
+        setCanonicalCommunityChannelMember(client, "grp-1", "orion", "access", true, { event: true })
+        setCanonicalCommunityChannelMember(client, "grp-1", "nova", "access", false, { event: true })
+      })
+      const postLeaveToken = captureCommunityLiveSnapshotToken(client)
+      await act(async () => {
+        await publishCommunityLiveSnapshot(client, {
+          snapshot: {
+            kind: "dms",
+            data: {
+              conversations: [
+                makeGroupDmItem(4, [pViewer, pAlice, pBob, pOrion], "2026-12-03T10:06:00.000Z"),
+              ],
+            },
+          },
+          proof: { kind: "structural", token: postLeaveToken, signal: undefined },
+        })
+      })
+      await waitFor(() => expect(view.result.current?.[0]).toMatchObject({ id: "grp-1", memberCount: 4 }))
+    } finally {
+      view.unmount()
       await registry.cleanup()
       client.clear()
     }

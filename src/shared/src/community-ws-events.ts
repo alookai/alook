@@ -115,13 +115,13 @@ const communityChannelCreateSchema = z.strictObject({
 }).refine(event => event.channel.serverId === event.serverId)
 
 const communityChannelUpdateSchema = z.strictObject({
-  type: z.literal("community:channel.update"), serverId: string, channelId: string,
-  changes: CommunityChannelResourceSchema.pick({ name: true, topic: true, categoryId: true, type: true }).partial().extend({ type: channelTypeSchema.optional() }),
+  type: z.literal("community:channel.update"), serverId: nullableString, channelId: string,
+  changes: CommunityChannelResourceSchema.pick({ name: true, topic: true, categoryId: true, creatorId: true, type: true }).partial().extend({ type: channelTypeSchema.optional() }),
 })
 
 const communityChannelDeleteSchema = z.strictObject({
   type: z.literal("community:channel.delete"),
-  serverId: string,
+  serverId: nullableString,
   channelId: string,
   parentChannelId: nullableString.optional(),
   parentMessageId: string.optional(),

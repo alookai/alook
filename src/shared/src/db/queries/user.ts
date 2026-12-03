@@ -209,6 +209,19 @@ export async function getUsersByIds(
   return rows.flat();
 }
 
+export async function getUsersByIdsInternal(
+  db: Database,
+  ids: string[]
+): Promise<InternalUser[]> {
+  if (ids.length === 0) return [];
+  const rows = await Promise.all(
+    chunk([...new Set(ids)], maxInParams(0)).map((part) =>
+      db.select(internalUserColumns).from(user).where(inArray(user.id, part))
+    )
+  );
+  return rows.flat() as InternalUser[];
+}
+
 /** Self/internal — Better-Auth adapter path. */
 export async function getUserByEmail(
   db: Database,

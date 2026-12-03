@@ -56,7 +56,7 @@ function dismissAdvancedNativeConversations(
     if (isDesktop()) {
       const channel = registry?.collections.channels.get(row.channelId)
       if (!channel) continue
-      const target = channel.type === "dm"
+      const target = channel.type === "dm" || channel.type === "group_dm"
         ? { kind: "dm" as const, channelId: row.channelId }
         : channel.serverId
         ? { kind: "server" as const, serverId: channel.serverId, channelId: row.channelId }

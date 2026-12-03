@@ -8,6 +8,8 @@ vi.mock("@opennextjs/cloudflare", () => ({
 
 const mockListDMs = vi.fn()
 const mockListEligibleUnreadDms = vi.fn()
+const mockListGroupDMs = vi.fn()
+const mockListEligibleUnreadGroupDms = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
@@ -19,8 +21,12 @@ vi.mock("@alook/shared", async () => {
       communityDm: {
         listDMs: (...a: unknown[]) => mockListDMs(...a),
       },
+      communityGroupDm: {
+        listGroupDMs: (...a: unknown[]) => mockListGroupDMs(...a),
+      },
       communityInbox: {
         listEligibleUnreadDms: (...a: unknown[]) => mockListEligibleUnreadDms(...a),
+        listEligibleUnreadGroupDms: (...a: unknown[]) => mockListEligibleUnreadGroupDms(...a),
       },
       communityFriendship: {
         isBlocked: vi.fn(),
@@ -61,6 +67,8 @@ describe("GET /api/community/users/me/dms — name projection", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockListEligibleUnreadDms.mockResolvedValue([])
+    mockListGroupDMs.mockResolvedValue([])
+    mockListEligibleUnreadGroupDms.mockResolvedValue([])
   })
 
   it("returns the counterpart's user.name verbatim (no email fallback)", async () => {
@@ -167,5 +175,55 @@ describe("GET /api/community/users/me/dms — name projection", () => {
     expect(byId.get("d_other_bot")).not.toHaveProperty("ownedByViewer")
     expect(byId.get("d_human")).toMatchObject({ kind: "human" })
     expect(byId.get("d_human")).not.toHaveProperty("ownerUserId")
+  })
+
+  it("merges 1:1 DMs and group_dm conversations sorted by activityAt DESC with group unread state", async () => {
+    mockListDMs.mockResolvedValue([
+      {
+        id: "d_older",
+        channel: channelResourceFixture({ id: "d_older", type: "dm", serverId: null, createdAt: "2026-06-30T00:00:00.000Z", name: null }),
+        selfSource: "added", peerSource: "added",
+        otherUserId: "u2", otherUserName: "Alice", otherUserEmail: "alice@example.com",
+        otherUserImage: null, otherUserAvatarVersion: 0, otherUserDiscriminator: "0001",
+        lastMessageAt: "2026-06-30T01:00:00.000Z", createdAt: "2026-06-30T00:00:00.000Z",
+      },
+    ])
+    mockListGroupDMs.mockResolvedValue([
+      {
+        id: "k7m3p9x2",
+        channel: channelResourceFixture({
+          id: "k7m3p9x2",
+          type: "group_dm",
+          serverId: null,
+          creatorId: "u1",
+          name: "周末计划",
+          lastMessageAt: "2026-06-30T05:00:00.000Z",
+          createdAt: "2026-06-30T00:00:00.000Z",
+        }),
+        memberCount: 3,
+        memberPreviews: [
+          { userId: "u1", name: "Me", discriminator: "0000", image: null, avatarVersion: 0, isBot: false, ownerUserId: null },
+          { userId: "u2", name: "Alice", discriminator: "0001", image: null, avatarVersion: 0, isBot: false, ownerUserId: null },
+          { userId: "bot1", name: "Helper", discriminator: "9001", image: null, avatarVersion: 0, isBot: true, ownerUserId: "u1" },
+        ],
+        lastMessageAt: "2026-06-30T05:00:00.000Z",
+        createdAt: "2026-06-30T00:00:00.000Z",
+      },
+    ])
+    mockListEligibleUnreadGroupDms.mockResolvedValue([{ channelId: "k7m3p9x2", lastUnreadSeq: 7 }])
+
+    const res = await GET(getReq(), {} as any)
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { conversations: Array<Record<string, unknown>> }
+    expect(body.conversations.map((c) => c.id)).toEqual(["k7m3p9x2", "d_older"])
+    expect(body.conversations[0]).toMatchObject({
+      kind: "group_dm",
+      id: "k7m3p9x2",
+      name: "周末计划",
+      creatorId: "u1",
+      memberCount: 3,
+      unread: true,
+      lastUnreadSeq: 7,
+    })
   })
 })

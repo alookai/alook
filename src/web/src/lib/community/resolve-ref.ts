@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { queries, parseRef, DM_SERVER, parseNameAndTag, withD1Retry } from "@alook/shared"
+import { queries, parseRef, DM_SERVER, GROUP_SERVER, GROUP_DM_ID_RE, isGroupDm, parseNameAndTag, withD1Retry } from "@alook/shared"
 import type { Database } from "@alook/shared"
 import { guardDmOpen } from "./dm-guard"
 import { createThreadForUser } from "./create-channels"
@@ -84,6 +84,59 @@ export async function resolveTargetForMember(
     if (!guard.ok) return { error: guard.status, message: guard.error }
     const dm = await queries.communityDm.createOrGetDM(db, { userId1: userId, userId2: peerId })
     return { kind: "dm", channelId: dm.id, otherUserId: peerId }
+  }
+
+  if (parsed.server === GROUP_SERVER) {
+    if (!GROUP_DM_ID_RE.test(parsed.channel)) {
+      return { error: 400, message: "invalid group ref, expected /.group/<8-char-id>" }
+    }
+    const group = await withD1Retry(
+      () => queries.communityChannel.getChannel(db, parsed.channel),
+      { route: "community/resolve-ref:group-dm" },
+    )
+    if (!group || !isGroupDm(group.type)) return { error: 404, message: "group not found" }
+    const isMember = await withD1Retry(
+      () => queries.communityChannel.isChannelMember(db, group.id, userId, "access"),
+      { route: "community/resolve-ref:group-member" },
+    )
+    if (!isMember) return { error: 404, message: "group not found" }
+
+    if (parsed.threadRootSeq === undefined) {
+      return { kind: "channel", channelId: group.id }
+    }
+
+    const rootMessage = await withD1Retry(
+      () => queries.communityMessage.getMessageByChannelAndSeq(
+        db,
+        { channelId: group.id },
+        parsed.threadRootSeq!,
+      ),
+      { route: "community/resolve-ref:group-root-message" },
+    )
+    if (!rootMessage || parsed.threadRootSeq === 0) {
+      return { error: 404, message: `no message with seq #${parsed.threadRootSeq} in this channel` }
+    }
+
+    const existingThread = await withD1Retry(
+      () => queries.communityChannel.getThreadChannelByParentMessage(db, group.id, rootMessage.id),
+      { route: "community/resolve-ref:group-thread" },
+    )
+    if (existingThread) return { kind: "channel", channelId: existingThread.id }
+    if (!opts?.createThreadIfMissing) {
+      return { error: 404, message: "thread not found" }
+    }
+
+    const threadResult = await createThreadForUser(db, {
+      messageId: rootMessage.id,
+      actorUserId: userId,
+    })
+    if (!threadResult.ok) {
+      const status = threadResult.status === 400 || threadResult.status === 403
+        ? threadResult.status
+        : 404
+      return { error: status, message: threadResult.error }
+    }
+    return { kind: "channel", channelId: threadResult.value.id }
   }
 
   const servers = await withD1Retry(

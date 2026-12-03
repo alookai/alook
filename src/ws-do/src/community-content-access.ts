@@ -55,7 +55,7 @@ export const communityContentAccessKinds = {
   "community:schedule.changed": "control",
 } as const satisfies Record<CommunityWsEvent["type"], AccessKind>
 
-type Scope = { id: string; serverId?: string; parentChannelId?: string }
+type Scope = { id: string; serverId?: string | null; parentChannelId?: string }
 
 export async function canDeliverCommunityContent(
   db: Database,

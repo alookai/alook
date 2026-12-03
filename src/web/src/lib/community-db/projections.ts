@@ -16,9 +16,8 @@ import { serverRailTopOrder, sortServerRailRows, notifLevelDisplay } from "@aloo
 import { projectForumSidebarStructure, applyForumSidebarAttention, projectCommunityAttention, supportsSidebarThreads } from "@/lib/community/forum-sidebar"
 import { avatarInitial } from "@/lib/community/avatar"
 import { readCommunityProfile } from "@/lib/community/profile-read"
-import type { DM } from "@/lib/community/models/people"
+import { formatGroupDmDisplayName, type CommunityProfile, type DM, type GroupDmMemberPreview } from "@/lib/community/models/people"
 import { sortDmsByActivity } from "@/lib/community/dm-order"
-import type { CommunityProfile } from "@/lib/community/models/people"
 import type { Category, CommunityFolder, Server } from "@/lib/community/models/navigation"
 import type { Msg } from "@/lib/community/models/message"
 import { presentCanonicalMessage } from "@/lib/community/message-wire"
@@ -342,7 +341,7 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
   const includePresence = options?.includePresence ?? true
   const registry = useOptionalCommunityDbRegistry()
   const previewProfiles = useCommunityPreviewProfiles()
-  const channels = useChannelRows(undefined, "dm")
+  const channels = useCollectionRows("channels", ({ row }) => inArray(row.type, ["dm", "group_dm"]))
   const channelIds = useMemo(() => (channels ?? []).map((channel) => channel.id), [channels])
   const channelMemberships = useChannelMembershipRows(channelIds)
   const peerUserIds = useMemo(() => {
@@ -354,8 +353,21 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
         result.push(membership.userId)
       }
     }
+    for (const channel of channels ?? []) {
+      if (channel.type !== "group_dm") continue
+      if (registry?.accountId && !seen.has(registry.accountId)) {
+        seen.add(registry.accountId)
+        result.push(registry.accountId)
+      }
+      for (const previewId of channel.memberPreviewIds ?? []) {
+        if (!seen.has(previewId)) {
+          seen.add(previewId)
+          result.push(previewId)
+        }
+      }
+    }
     return result
-  }, [channelMemberships, registry?.accountId])
+  }, [channelMemberships, channels, registry?.accountId])
   const stablePeerUserIds = useStableIds(peerUserIds) ?? []
   const profiles = useCollectionQuery("profiles", ({ row }) => inArray(row.id, [...stablePeerUserIds])).data
   const livePresence = useSelector(
@@ -374,8 +386,16 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
     const viewerId = registry?.accountId
     if (!viewerId || !channels || !channelMemberships || (!profiles && !previewProfiles)) return undefined
     const peerByChannelId = new Map<string, string>()
+    const accessUsersByChannelId = new Map<string, string[]>()
     for (const membership of channelMemberships) {
-      if (membership.relation === "access" && membership.userId !== viewerId && !peerByChannelId.has(membership.channelId)) {
+      if (membership.relation !== "access") continue
+      let list = accessUsersByChannelId.get(membership.channelId)
+      if (!list) {
+        list = []
+        accessUsersByChannelId.set(membership.channelId, list)
+      }
+      list.push(membership.userId)
+      if (membership.userId !== viewerId && !peerByChannelId.has(membership.channelId)) {
         peerByChannelId.set(membership.channelId, membership.userId)
       }
     }
@@ -396,18 +416,55 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
       }
     }
     return sortDmsByActivity(channels
-      .filter((channel) => channel.type === "dm")
+      .filter((channel) => channel.type === "dm" || channel.type === "group_dm")
       .flatMap((channel): DM[] => {
+        const scope = attentionByChannelId.get(channel.id)
+        if (channel.type === "group_dm") {
+          const accessUsers = accessUsersByChannelId.get(channel.id) ?? []
+          const previewIds = channel.memberPreviewIds && channel.memberPreviewIds.length > 0
+            ? channel.memberPreviewIds
+            : accessUsers.slice(0, 4)
+          const memberPreviews: GroupDmMemberPreview[] = previewIds.map((userId) => {
+            const raw = profileById.get(userId)
+            const profile = readCommunityProfile(raw, userId)
+            return {
+              id: userId,
+              name: profile.name,
+              avatar: profile.avatar,
+              avatarVersion: profile.avatarVersion,
+              ...(raw?.kind ? { kind: raw.kind } : {}),
+            }
+          })
+          const displayName = formatGroupDmDisplayName(channel.name, memberPreviews)
+          const memberCount = channel.memberCount ?? Math.max(accessUsers.length, memberPreviews.length)
+          return [{
+            id: channel.id,
+            userId: "",
+            kind: "group_dm",
+            name: displayName,
+            discriminator: "",
+            avatar: avatarInitial(displayName),
+            avatarVersion: 0,
+            creatorId: channel.creatorId ?? null,
+            memberCount,
+            memberPreviews,
+            status: "offline",
+            preview: channel.preview ?? "",
+            ...(channel.lastMessageAt ?? channel.createdAt ? { activityAt: channel.lastMessageAt ?? channel.createdAt } : {}),
+            unread: scope?.ordinaryUnread ?? false,
+            ...(scope ? { lastUnreadSeq: scope.lastUnreadSeq } : {}),
+          }]
+        }
         const peerUserId = peerByChannelId.get(channel.id)
         if (!peerUserId) return []
         const rawProfile = profileById.get(peerUserId)
         if (!rawProfile) return []
         const profile = readCommunityProfile(rawProfile, peerUserId)
-        const scope = attentionByChannelId.get(channel.id)
         return [{
           ...profile,
           id: channel.id,
           userId: peerUserId,
+          kind: "dm",
           status: profile.presence,
           preview: channel.preview ?? "",
           ...(channel.lastMessageAt ? { activityAt: channel.lastMessageAt } : {}),

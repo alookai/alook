@@ -11,7 +11,7 @@ import {
 } from "@tanstack/react-query"
 import { communityUserProfilePatch } from "@/lib/community/profile-seed"
 import { communityKeys } from "@/lib/query-keys"
-import { parseCommunityDmsRead } from "@alook/shared"
+import { isGroupDmConversationItem, parseCommunityDmsRead } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
 import type { DM } from "@/lib/community/models/people"
 import { useMemo } from "react"
@@ -33,7 +33,11 @@ const loadDms = (context: QueryFunctionContext, token: ReturnType<typeof capture
       if (!registry?.accountId) throw new DOMException("Missing DM viewer", "AbortError")
       return parseCommunityDmsRead(data, registry.accountId)
     },
-    data => data.conversations.map(dm => communityUserProfilePatch(dm.profile.id, dm.profile)),
+    data => data.conversations.flatMap(item =>
+      isGroupDmConversationItem(item)
+        ? item.memberPreviews.map(profile => communityUserProfilePatch(profile.id, profile))
+        : [communityUserProfilePatch(item.profile.id, item.profile)],
+    ),
     registry,
     context.signal,
     token,
