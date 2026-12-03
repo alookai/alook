@@ -1560,12 +1560,7 @@ export async function resolveChannelAccessContext(
   }
 
   if (channel.serverId === null && channel.parentChannelId !== null) {
-    const anchorRows = await db
-      .select(CHANNEL_COLUMNS)
-      .from(communityChannel)
-      .where(eq(communityChannel.id, anchorId))
-      .limit(1);
-    const anchor = anchorRows[0];
+    const anchor = await getChannel(db, anchorId);
     if (!anchor || anchor.type !== "group_dm") return null;
     const isMember = await isChannelMember(db, anchor.id, userId, "access");
     if (!isMember) return null;

@@ -284,6 +284,12 @@ describe("group_dm D1 queries & ref syntax", () => {
 
     expect(await getChannelForMember(db, thread.id, "u_bob")).not.toBeNull();
     expect(await getChannelForMember(db, thread.id, "u_outsider")).toBeNull();
+    expect(await resolveChannelAccessContext(db, thread.id, "u_bob")).toMatchObject({
+      isPrivate: true,
+      isChannelMember: true,
+      isCreator: false,
+    });
+    expect(await resolveChannelAccessContext(db, thread.id, "u_outsider")).toBeNull();
     expect((await resolveChannelContentRecipientUserIds(db, thread.id)).sort()).toEqual(["u_bob", "u_bot", "u_owner"]);
 
     // Unread group DMs for Bob (default all -> sees rootMsg)

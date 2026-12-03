@@ -15,6 +15,7 @@ import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
 import { isUniqueConstraintError } from "../../../utils/db-errors";
 import type { Database } from "../../index";
 import { jsonTextSet } from "../_json-set";
+import { chunk, maxRowsPerInsert } from "../_chunk";
 import { listChannelMemberUserIds } from "./channel";
 
 export function generateGroupDmId(): string {
@@ -70,20 +71,21 @@ export async function createGroupDM(
       })
       .returning();
 
-    const insertMembers = db.insert(communityChannelMember).values(
-      allMemberIds.map((userId) => ({
-        id: nanoid(),
-        channelId: id,
-        userId,
-        relation: "access",
-        source: PARTICIPANT_SOURCE.ADDED,
-        addedBy: data.creatorId,
-        addedAt: now,
-      })),
+    const memberRows = allMemberIds.map((userId) => ({
+      id: nanoid(),
+      channelId: id,
+      userId,
+      relation: "access",
+      source: PARTICIPANT_SOURCE.ADDED,
+      addedBy: data.creatorId,
+      addedAt: now,
+    }));
+    const insertMemberBatches = chunk(memberRows, maxRowsPerInsert(7)).map((batch) =>
+      db.insert(communityChannelMember).values(batch),
     );
 
     try {
-      const [inserted] = await db.batch([insertChannel, insertMembers] as any);
+      const [inserted] = await db.batch([insertChannel, ...insertMemberBatches] as any);
       if (Array.isArray(inserted) && inserted[0]) {
         return inserted[0] as typeof communityChannel.$inferSelect;
       }

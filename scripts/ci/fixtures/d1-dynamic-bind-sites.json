@@ -318,6 +318,9 @@
     "key": "src/shared/src/db/queries/community/dm.ts:dmChannelQuery:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/dm.ts:listDmChannelIdsForUser:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/dm.ts:listOtherDmAccessMembers:inArray:1"
   },
   {
@@ -366,6 +369,12 @@
     "key": "src/shared/src/db/queries/community/friendship.ts:sendRequest:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/group-dm.ts:listGroupDMs:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/inbox.ts:homeUnreadMessageConditions:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/inbox.ts:listDismissedQuestionMessageIdsForUser:inArray:1"
   },
   {
@@ -385,9 +394,6 @@
   },
   {
     "key": "src/shared/src/db/queries/community/inbox.ts:runAggregation:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/inbox.ts:runDmQuery:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/machine-session-epoch.ts:transitionLiveLease:inArray:1"
@@ -577,5 +583,8 @@
   },
   {
     "key": "src/shared/src/db/queries/user.ts:getUsersByIds:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/user.ts:getUsersByIdsInternal:inArray:1"
   }
 ]
