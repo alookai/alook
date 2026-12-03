@@ -96,7 +96,7 @@ export function PairedMachineIdentity({ machine, duplicate, saving, onSave, onDe
   const unchanged = savedDraft !== null && savedDraft.nickname === draft.nickname && savedDraft.description === draft.description
   return (
     <section className="flex flex-col gap-4" aria-labelledby="paired-machine-identity-heading">
-      <h3 id="paired-machine-identity-heading" className="font-heading text-sm font-medium leading-tight tracking-[-0.015em] text-foreground">
+      <h3 id="paired-machine-identity-heading" className="font-heading text-sm font-medium leading-tight text-foreground">
         Name this machine
       </h3>
       {duplicate && !duplicateDismissed ? (

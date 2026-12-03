@@ -38,9 +38,7 @@ export function CharacterCounter({ id, length, max, className }: { id?: string; 
 }
 
 export function useOverLimitReport(over: boolean, onOverLimitChange?: (over: boolean) => void) {
-  const report = React.useRef(onOverLimitChange)
-  report.current = onOverLimitChange
   React.useEffect(() => {
-    report.current?.(over)
-  }, [over])
+    onOverLimitChange?.(over)
+  }, [over, onOverLimitChange])
 }

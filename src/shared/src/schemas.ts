@@ -346,7 +346,7 @@ export const CommunityMachineIdentityPatchSchema = z.strictObject({
     .nullable()
     .optional(),
 }).refine((body) => body.nickname !== undefined || body.description !== undefined, {
-  message: "nickname or description is required",
+  error: "nickname or description is required",
 });
 export type CommunityMachineIdentityPatch = z.infer<typeof CommunityMachineIdentityPatchSchema>;
 
