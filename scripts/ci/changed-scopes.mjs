@@ -181,6 +181,7 @@ function checkTasks(items, manifest) {
     if (task.name === "build") return owner.build || owner.app_artifact
     if (task.name.startsWith("typecheck") || task.name.startsWith("lint")) return owner.static
     if (task.name === "knip") return owner.knip
+    if (task.name === "test" || task.name.startsWith("test:")) return Boolean(owner.unit_root)
     return true
   }).sort((left, right) => left.fullName.localeCompare(right.fullName))
 }
@@ -420,6 +421,7 @@ function emptyJobs() {
     resizable_panels_compat: false,
     rust: false,
     static_checks: false,
+    storybook_audit: false,
     test_linux: false,
     test_windows: false,
     ui_e2e: false,
@@ -613,6 +615,8 @@ export function buildExecutionPlan(inputChanges, options = {}) {
   jobs.auth_build = authBuild
   jobs.blog_build = blogBuild
   jobs.static_checks = suites.static.length > 0
+  jobs.storybook_audit = !mainSmoke && !docsOnly && !benchmarkOnly && !authPathsOnly
+    && (full || affectedNames.includes("@alook/storybook") || direct.includes("@alook/storybook"))
   jobs.test_linux = suites.unit.length > 0 || suites.linux.length > 0 || suites.smoke.length > 0 || suites.ci_contracts.length > 0
   jobs.db_query_check = full || paths.some(isDbQueryCheckPath)
   jobs.test_windows = suites.windows.length > 0
@@ -703,7 +707,7 @@ export function validateExecutionPlan(plan, options = {}) {
       ? sorted(sourcePlan.change_class === "blog" ? manifest.ui.contracts.blog : manifest.ui.contracts.smoke) : []
     if (JSON.stringify(plan.ui.specs) !== JSON.stringify(expectedUi)
       || sourcePlan.full || stablePlanJson(plan.packages) !== stablePlanJson(sourcePlan.packages)
-      || !plan.jobs.test_linux || plan.jobs.static_checks || plan.jobs.test_windows
+      || !plan.jobs.test_linux || plan.jobs.static_checks || plan.jobs.storybook_audit || plan.jobs.test_windows
       || plan.jobs.e2e || plan.jobs.resizable_panels_compat
       || plan.jobs.ui_e2e !== (expectedUi.length > 0) || plan.jobs.merge_reports !== (expectedUi.length > 0)) {
       throw new Error("main smoke jobs must execute the complete selected behavior checks")
@@ -777,6 +781,7 @@ export function projectPlan(plan) {
     worker_build_image: resolvePlaywrightImage(),
     run_code_checks: String(plan.jobs.static_checks || plan.jobs.test_linux),
     run_static_checks: String(plan.jobs.static_checks),
+    run_storybook_audit: String(plan.jobs.storybook_audit),
     run_linux: String(plan.jobs.test_linux),
     run_db_query_check: String(plan.jobs.db_query_check),
     run_windows: String(plan.jobs.test_windows),

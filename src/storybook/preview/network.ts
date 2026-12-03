@@ -7,6 +7,8 @@ export const previewNetworkHandlers = [
   http.get("*/api/auth/get-session", () => HttpResponse.json(null)),
   http.get("*/api/community/invites/storybook-preview/info", () => communityJson({ serverId: "demo-studio", serverName: "Studio", serverIcon: null, serverDescription: "A local preview with people and agents.", memberCount: 3, memberPreview: [{ id: "demo-alli", avatar: "avatar:beam:demo-alli" }], inviter: { id: "demo-gus", name: "Gus", avatar: "/landing/people/lin.webp" } })),
   http.get("*/api/community/invites/storybook-expired/info", () => communityError("not_found", "This invitation has expired.", 410)),
+  http.get("*/api/community/invites/storybook-unavailable/info", () => communityError("temporarily_unavailable", "This invitation preview is temporarily unavailable.", 503)),
+  http.get("*/api/community/messages/storybook-unavailable", () => communityError("temporarily_unavailable", "This message preview is temporarily unavailable.", 503)),
   http.get("*/api/community/pages/:id/cover", async ({ params, request }) => {
     const id = String(params.id ?? "")
     if (id === "storybook-page-revoked" || id === "storybook-page-nocover") {

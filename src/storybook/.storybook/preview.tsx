@@ -1,13 +1,33 @@
-import type { Preview } from "@storybook/nextjs-vite"
+import type { Preview, ReactRenderer } from "@storybook/nextjs-vite"
+import type { StoryContext } from "storybook/internal/types"
 import { mswLoader } from "msw-storybook-addon/csf3"
 import { previewNetworkHandlers, startPreviewNetwork } from "../preview/network"
 import { MINIMAL_VIEWPORTS } from "storybook/viewport"
 import { installDocumentAppearance, installStoryDocumentAppearance, WorkbenchFrame } from "../preview/workbench-frame"
 import "../preview/styles.css"
 
+type StoryAuditRuntimeHooks = {
+  beforeEach?: (context: StoryContext<ReactRenderer>) => void | (() => void)
+  afterEach?: (context: StoryContext<ReactRenderer>) => void | Promise<void>
+}
+
+function getAuditHooks(): StoryAuditRuntimeHooks | undefined {
+  return (globalThis as { __alookStoryAuditHooks?: StoryAuditRuntimeHooks }).__alookStoryAuditHooks
+}
+
 const preview: Preview = {
   beforeAll: installDocumentAppearance,
-  beforeEach: (context) => installStoryDocumentAppearance(context.title),
+  beforeEach: (context) => {
+    const cleanupAppearance = installStoryDocumentAppearance(context.title)
+    const cleanupAudit = getAuditHooks()?.beforeEach?.(context)
+    return () => {
+      cleanupAudit?.()
+      cleanupAppearance?.()
+    }
+  },
+  afterEach: async (context) => {
+    await getAuditHooks()?.afterEach?.(context)
+  },
   loaders: [mswLoader(startPreviewNetwork)],
   globalTypes: {
     theme: { description: "Product theme", toolbar: { title: "Theme", icon: "circlehollow", items: ["light", "dark"], dynamicTitle: true } },

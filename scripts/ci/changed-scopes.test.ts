@@ -546,6 +546,7 @@ describe("canonical execution plan", () => {
     expect(result.ui.specs).toEqual([])
     expect(result.jobs.auth_build).toBe(true)
     expect(result.jobs.blog_build).toBe(false)
+    expect(result.jobs.storybook_audit).toBe(false)
     expect(result.jobs.app_packed_artifact).toBe(false)
     expect(result.artifacts.worker_zones).toEqual([])
   })
@@ -568,6 +569,7 @@ describe("canonical execution plan", () => {
     expect(result.jobs.app_packed_artifact).toBe(false)
     expect(result.jobs.blog_build).toBe(false)
     expect(result.jobs.auth_build).toBe(false)
+    expect(result.jobs.storybook_audit).toBe(true)
   })
 
   it("selects the active app package without retired CLI suites", () => {

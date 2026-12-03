@@ -21,6 +21,8 @@ export const readHandlers = [
     return url.searchParams.get("type") === "thread" ? communityJson(fixtureSidebar(url.searchParams.get("retainId"))) : communityJson({ channels: fixtureTopChannels() })
   }),
   http.get(`*/api/community/servers/${fixtureServerId}/channels/admin`, () => communityJson({ channels: fixtureChannels.filter((channel) => channel.type === "text" || channel.type === "forum").map((channel) => ({ id: channel.id, name: channel.name, type: channel.type, category: { id: fixtureCategory.id, name: fixtureCategory.name, private: false }, creator: { name: "Gus", handle: "Gus#0000" }, createdAt: channel.createdAt })) })),
+  http.get(`*/api/community/servers/${fixtureServerId}/forum-counts`, () => communityJson({ serverId: fixtureServerId, counts: { "storybook-forum": 1 } })),
+  http.get("*/api/community/bots/:botId/audit-log", () => communityJson({ events: [], nextCursor: null })),
   ...["", "/search"].map((suffix) => http.get(`*/api/community/servers/${fixtureServerId}/members${suffix}`, ({ request }) => {
     const query = new URL(request.url).searchParams.get("q")?.toLowerCase() ?? ""
     const members = fixtureProfiles.filter((profile) => !query || profile.name.toLowerCase().includes(query)).slice(0, 10).map((profile) => ({ id: `storybook-member-${profile.id}`, userId: profile.id, name: profile.name, discriminator: profile.discriminator, avatar: profile.avatar, avatarVersion: profile.avatarVersion, statusEmoji: null, statusText: null, role: profile.id === fixtureViewer ? "owner" : "member", status: "online", sub: profile.aboutMe ?? "", ...(profile.kind === "bot" ? { isBot: true, ownerUserId: fixtureViewer } : {}) }))

@@ -67,6 +67,7 @@ jobs:
       worker_build_image: ${{ steps.scope.outputs.worker_build_image }}
       run_code_checks: ${{ steps.scope.outputs.run_code_checks }}
       run_static_checks: ${{ steps.scope.outputs.run_static_checks }}
+      run_storybook_audit: ${{ steps.scope.outputs.run_storybook_audit }}
       run_linux: ${{ steps.scope.outputs.run_linux }}
       run_db_query_check: ${{ steps.scope.outputs.run_db_query_check }}
       run_windows_agent_driver: >-
@@ -1212,6 +1213,51 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  storybook-audit:
+    name: Storybook Browser Audit
+    needs: scope
+    if: needs.scope.outputs.run_storybook_audit == 'true'
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ needs.scope.outputs.worker_build_image }}
+      options: --init --ipc=host --user 1001
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Download execution plan
+        if: needs.scope.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.scope.outputs.plan_artifact_name }}
+          path: .ci
+      - name: Validate execution plan
+        if: needs.scope.result == 'success'
+        env:
+          CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
+          CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+          CI_PROJECTION_NAME: run_storybook_audit
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).run_storybook_audit }}
+        run: node scripts/ci/validate-execution-plan.mjs
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "22.23.4"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Run Storybook Chromium 5-dimension audit
+        run: pnpm --filter @alook/storybook test
+      - name: Upload Storybook audit report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: storybook-audit-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: src/storybook/.audit-report/
+          if-no-files-found: warn
+          retention-days: 14
+
   ci-gate:
     name: CI Gate
     if: ${{ !cancelled() }}
@@ -1220,6 +1266,7 @@ jobs:
       - auth-build
       - blog-build
       - static-checks
+      - storybook-audit
       - test-linux
       - db-query-check
       - test-windows-agent-driver
@@ -1239,6 +1286,7 @@ jobs:
           {"name":"auth-build","expected":${{ needs.scope.outputs.run_auth_build == 'true' }},"result":"${{ needs.auth-build.result }}"},
           {"name":"blog-build","expected":${{ needs.scope.outputs.run_blog_build == 'true' }},"result":"${{ needs.blog-build.result }}"},
           {"name":"static-checks","expected":${{ needs.scope.outputs.run_static_checks == 'true' }},"result":"${{ needs.static-checks.result }}"},
+          {"name":"storybook-audit","expected":${{ needs.scope.outputs.run_storybook_audit == 'true' }},"result":"${{ needs.storybook-audit.result }}"},
           {"name":"test-linux","expected":${{ needs.scope.outputs.run_linux == 'true' }},"result":"${{ needs.test-linux.result }}"},
           {"name":"db-query-check","expected":${{ needs.scope.outputs.run_db_query_check != 'false' }},"result":"${{ needs.db-query-check.result }}"},
           {"name":"test-windows-agent-driver","expected":${{ needs.scope.outputs.run_windows_agent_driver == 'true' }},"result":"${{ needs.test-windows-agent-driver.result }}"},
