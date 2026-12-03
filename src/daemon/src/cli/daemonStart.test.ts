@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
-import { daemonStatus } from "./daemonStart";
+import { daemonStatus, pairingIdentity } from "./daemonStart";
 import { credentialFilePathByMachineId, savedDaemonMachineIds } from "./daemonState";
 
 describe("daemonStart — credentialFilePath by machineId", () => {
@@ -170,5 +170,26 @@ describe("daemonStatus — reads snapshot + always flags freshness (batch E2)", 
     expect(r.found).toBe(true);
     expect(r.ambiguous).toBeUndefined();
     expect(r.agents[0]?.agentId).toBe("a1");
+  });
+});
+
+describe("pairingIdentity", () => {
+  const home = path.resolve(os.tmpdir(), "pairing-home");
+
+  it("reports the pairing folder and suggests its name as nickname", () => {
+    const cwd = path.join(home, "projects", "billing-api");
+    expect(pairingIdentity(cwd, home)).toEqual({ workingDirectory: path.resolve(cwd), nickname: "billing-api" });
+  });
+
+  it("does not suggest the home or root folder name", () => {
+    expect(pairingIdentity(home, home)).toEqual({ workingDirectory: home });
+    const root = path.parse(home).root;
+    expect(pairingIdentity(root, home)).toEqual({ workingDirectory: root });
+  });
+
+  it("caps the suggested nickname and omits oversize directories", () => {
+    const longName = "x".repeat(60);
+    expect(pairingIdentity(path.join(home, longName), home).nickname).toBe("x".repeat(40));
+    expect(pairingIdentity(path.join(home, "y".repeat(600)), home)).toEqual({});
   });
 });

@@ -306,6 +306,22 @@ export interface DaemonReconnectDeps {
   resume?: typeof daemonResume;
 }
 
+export interface PairingIdentity {
+  workingDirectory?: string;
+  nickname?: string;
+}
+
+const PAIRING_WORKING_DIRECTORY_MAX = 500;
+const PAIRING_NICKNAME_MAX = 40;
+
+export function pairingIdentity(cwd: string, home: string = os.homedir()): PairingIdentity {
+  if (!cwd || cwd.length > PAIRING_WORKING_DIRECTORY_MAX) return {};
+  const resolved = path.resolve(cwd);
+  const nickname = path.basename(resolved).trim().slice(0, PAIRING_NICKNAME_MAX);
+  const isGeneric = !nickname || resolved === path.parse(resolved).root || resolved === path.resolve(home);
+  return isGeneric ? { workingDirectory: resolved } : { workingDirectory: resolved, nickname };
+}
+
 /**
  * Exchange a pending `cmt_` pairing token for a long-lived `cmk_` credential
  * via POST /api/community/daemon/activate. On success returns the credential
@@ -322,6 +338,7 @@ async function activatePairingToken(
   daemonVersion: string,
   runtimeReport: RuntimeInfo[],
   expectedMachineId?: string,
+  identity: PairingIdentity = pairingIdentity(process.cwd()),
 ): Promise<{ credential: string; machineId: string }> {
   let res: Response;
   let json: unknown;
@@ -347,6 +364,7 @@ async function activatePairingToken(
         daemonVersion,
         runtimeReport,
         ...(expectedMachineId ? { expectedMachineId } : {}),
+        ...identity,
       }),
       signal: controller.signal,
     });
