@@ -80,7 +80,9 @@ describe("createTimelineRecorder exact turn ownership", () => {
     const rows = readRecentEntries(dir, { now: NOW() });
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ session_id: "sess-1", provider: "claude" });
-    expect(rows[0].messages.map((message) => message.content.text)).toEqual(["hello"]);
+    expect(rows[0].messages[0]).toMatchObject({ msg_ref: "/srv/general#1", content: { text: "hello" } });
+    expect("seq" in rows[0].messages[0]!).toBe(false);
+    expect("channel" in rows[0].messages[0]!).toBe(false);
     expect(rows[0].agent_responses).toEqual([
       "response-2", "response-3", "response-4", "response-5", "response-6",
     ]);

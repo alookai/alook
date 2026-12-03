@@ -23,8 +23,8 @@ export type { BotUsageDay, BotTokenUsage, BotSummary, BotPlanSummary, BotsResour
 type OriginalBotView = (() => void) & { signal: AbortSignal }
 type BotViewInput = { assertActive?: OriginalBotView }
 
-export function useBots(): UseQueryResult<BotsResourceResponse> & { bots: BotSummary[]; profilesPending: boolean } {
-  const query = useQuery(botsOptions())
+export function useBots(options?: { refetchInterval?: number | false; enabled?: boolean }): UseQueryResult<BotsResourceResponse> & { bots: BotSummary[]; profilesPending: boolean } {
+  const query = useQuery({ ...botsOptions(), ...options })
   const profiles = useCanonicalProfilesByUserId(query.data?.bots.map((bot) => bot.id) ?? [])
   const bots = useMemo(() => (query.data?.bots ?? []).map((bot) => {
     const profile = readCommunityProfile(profiles.get(bot.id), bot.id)

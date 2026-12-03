@@ -32,8 +32,9 @@ const loadReactionDetails = async (queryClient: QueryClient, messageId: string, 
   assert()
   const message = registry.collections.messages.get(messageId)
   const channel = message ? registry.collections.channels.get(message.channelId) : undefined
-  if (!message || !channel || channel.type !== "dm" && !channel.serverId) throw new Error("Missing reaction request scope")
-  const scope: CommunityReactionDetailsRead["scope"] = channel.type === "dm" ? { kind: "dm", channelId: channel.id } : { kind: "server", channelId: channel.id, serverId: channel.serverId! }
+  const isDirectType = channel?.type === "dm" || channel?.type === "group_dm"
+  if (!message || !channel || !isDirectType && !channel.serverId) throw new Error("Missing reaction request scope")
+  const scope: CommunityReactionDetailsRead["scope"] = isDirectType ? { kind: "dm", channelId: channel.id } : { kind: "server", channelId: channel.id, serverId: channel.serverId! }
   const auxiliaryReadEpoch = await registry.captureAuxiliaryReadEpoch()
   assert()
   try {

@@ -1,0 +1,647 @@
+import { useState } from "react"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import type { DiagramPlugin } from "streamdown"
+import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
+import { renderCommunity } from "@/test/community-owner-harness"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { TooltipProvider } from "@/components/ui/tooltip"
+import technostalgiaCss from "@/components/brand/technostalgia.module.css?raw"
+import { requestNativeBack } from "@/components/ui/native-back-layer"
+import { MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, usePersistedBlockExpanded } from "@/hooks/community/use-message-block-actions"
+import { tid } from "@/lib/community/testids"
+import { HtmlAttachmentPreview } from "./html-attachment-preview"
+import { ChannelPill, MentionPill, ServerPill } from "./inline-marks"
+import { MessageBlockActionBar, MessageBlockActionButton } from "./message-block-action-bar"
+import { MessageBlockFullscreenModal } from "./message-block-fullscreen-modal"
+import { MessageBodyView } from "./message-body-view"
+
+const htmlAttachment = {
+  id: "html-1",
+  name: "report.html",
+  contentType: "text/html",
+  kind: "file" as const,
+  url: "/api/community/channels/c1/attachments/html-1",
+  size: "1 KB",
+}
+
+function dispatchFrameMessage(frame: HTMLIFrameElement, data: unknown) {
+  fireEvent(window, new MessageEvent("message", { data, source: frame.contentWindow, origin: "null" }))
+}
+
+function triggerResizeObservers() {
+  for (const callback of resizeCallbacks) {
+    callback([], {} as ResizeObserver)
+  }
+}
+
+const resizeCallbacks = new Set<ResizeObserverCallback>()
+
+function installControlledResizeObserver() {
+  resizeCallbacks.clear()
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      private cb: ResizeObserverCallback
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = cb
+        resizeCallbacks.add(cb)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {
+        resizeCallbacks.delete(this.cb)
+      }
+    },
+  )
+}
+
+describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () => {
+  afterEach(() => {
+    window.localStorage.removeItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)
+    resizeCallbacks.clear()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it("renders a sticky zero-height hover/focus-within/touch pill with composable button slots", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("hover: hover"),
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    const onClick = vi.fn()
+    const view = renderCommunity(
+      <TooltipProvider delay={0}>
+        <div className="group/block relative">
+          <MessageBlockActionBar ariaLabel="Custom actions">
+            <MessageBlockActionButton label="Copy item" onClick={onClick}>
+              <span>C</span>
+            </MessageBlockActionButton>
+          </MessageBlockActionBar>
+        </div>
+      </TooltipProvider>,
+    )
+
+    const stickyHost = view.container.querySelector<HTMLElement>('[data-slot="message-block-action-bar-sticky"]')!
+    expect(stickyHost).not.toBeNull()
+    expect(stickyHost.className).toContain("sticky")
+    expect(stickyHost.className).toContain("top-1.5")
+    expect(stickyHost.className).toContain("h-0")
+    expect(stickyHost.className).toContain("w-full")
+    expect(stickyHost.className).toContain("justify-end")
+    expect(stickyHost.className).toContain("overflow-visible")
+    expect(stickyHost.className).toContain("pr-1.5")
+    expect(stickyHost.className).toContain("pointer-events-none")
+
+    const bar = view.getByRole("toolbar", { name: "Custom actions" })
+    expect(bar.className).toContain("[@media(hover:hover)]:opacity-0")
+    expect(bar.className).toContain("[@media(hover:hover)]:backdrop-blur-none")
+    expect(bar.className).toContain("group-hover/block:opacity-100")
+    expect(bar.className).toContain("group-hover/block:backdrop-blur-xs")
+    expect(bar.className).toContain("group-focus-within/block:opacity-100")
+    expect(bar.className).toContain("group-focus-within/block:backdrop-blur-xs")
+    expect(bar.className).toContain("motion-reduce:transition-none")
+
+    // Resting button mounts zero tooltip portals; tooltip mounts lazily on hover and unmounts on leave
+    expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull()
+    const button = view.getByRole("button", { name: "Copy item" })
+    fireEvent.pointerEnter(button, { pointerType: "mouse" })
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).toBe("Copy item")
+    })
+    fireEvent.pointerLeave(button, { pointerType: "mouse" })
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull()
+    })
+
+    fireEvent.click(button)
+    expect(onClick).toHaveBeenCalledTimes(1)
+  })
+
+  it("renders MessageBlockFullscreenModal opaque by default (theme viewport color, no black tint) and supports translucent ImageLightbox-style backdrop", () => {
+    const onOpenChange = vi.fn()
+    const opaqueView = renderCommunity(
+      <MessageBlockFullscreenModal
+        open={true}
+        onOpenChange={onOpenChange}
+        title="Code preview"
+        blockKind="code"
+      >
+        <div data-testid="canvas-body">Inside canvas</div>
+      </MessageBlockFullscreenModal>,
+    )
+
+    const modal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="code"]')!
+    expect(modal).not.toBeNull()
+    expect(modal).toHaveAttribute("data-message-block-backdrop", "opaque")
+    expect(modal.className).toContain("inset-0")
+    expect(modal.className).toContain("h-dvh")
+    expect(modal.className).toContain("w-screen")
+    expect(modal.className).toContain("max-w-none")
+    expect(modal.className).toContain("rounded-none")
+    expect(modal.className).toContain("border-0")
+    expect(modal.className).toContain("p-0")
+    expect(modal.className).not.toContain("rounded-xl")
+    expect(modal.className).not.toContain("max-w-5xl")
+
+    const opaqueOverlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!
+    expect(opaqueOverlay).not.toBeNull()
+    expect(opaqueOverlay.className).toContain("bg-(--app-edge-fade-color,var(--app-bg))")
+    expect(opaqueOverlay.className).not.toContain("bg-black/10")
+
+    const canvas = modal.querySelector<HTMLElement>("[data-message-block-fullscreen-canvas]")!
+    expect(canvas.className).toContain("size-full")
+    expect(canvas.className).toContain("bg-(--app-edge-fade-color,var(--app-bg))")
+    expect(canvas.className).not.toContain("rounded-xl")
+    expect(canvas.className).not.toContain("shadow-2xl")
+
+    const toolbar = modal.querySelector<HTMLElement>('[role="toolbar"]')!
+    expect(toolbar.className).toContain("absolute")
+    expect(toolbar.className).toContain("top-3")
+    expect(toolbar.className).toContain("right-3")
+    expect(toolbar.className).toContain("z-30")
+
+    // Clicking inside the canvas content does not close
+    fireEvent.click(screen.getByTestId("canvas-body"))
+    expect(onOpenChange).not.toHaveBeenCalled()
+
+    // Clicking backdrop outside content closes
+    fireEvent.click(canvas)
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+
+    // Clicking Close closes
+    onOpenChange.mockClear()
+    fireEvent.click(screen.getByRole("button", { name: "Close" }))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+
+    // Escape closes
+    onOpenChange.mockClear()
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+
+    // Exempt from Technostalgia paper-sticker dialog frame and reset as a frameless viewer
+    expect(technostalgiaCss).toContain("[data-message-block-fullscreen],")
+    expect(technostalgiaCss).toContain('.theme [data-slot="dialog-content"][data-message-block-fullscreen],')
+
+    opaqueView.unmount()
+
+    // Explicit translucent mode preserves the frosted ImageLightbox-style backdrop
+    renderCommunity(
+      <MessageBlockFullscreenModal
+        open={true}
+        onOpenChange={onOpenChange}
+        title="Translucent preview"
+        blockKind="mermaid"
+        backdrop="translucent"
+      >
+        <div>Translucent body</div>
+      </MessageBlockFullscreenModal>,
+    )
+    const translucentModal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="mermaid"]')!
+    expect(translucentModal).toHaveAttribute("data-message-block-backdrop", "translucent")
+    const translucentOverlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!
+    expect(translucentOverlay.className).toContain("bg-black/10")
+    expect(translucentOverlay.className).toContain("backdrop-blur-xs")
+    expect(translucentOverlay.className).not.toContain("bg-(--app-edge-fade-color,var(--app-bg))")
+    const translucentCanvas = translucentModal.querySelector<HTMLElement>("[data-message-block-fullscreen-canvas]")!
+    expect(translucentCanvas.className).toContain("bg-transparent")
+    expect(translucentCanvas.className).not.toContain("bg-(--app-edge-fade-color,var(--app-bg))")
+  })
+
+  it("handles requestNativeBack(document) by returning 'requested' and closing only the fullscreen modal", async () => {
+    const onParentOpenChange = vi.fn()
+    function ModalWithParentLayer() {
+      const [open, setOpen] = useState(true)
+      return (
+        <Dialog open={true} onOpenChange={onParentOpenChange}>
+          <DialogContent aria-label="Parent sheet" showCloseButton={false}>
+            <div data-testid="parent-surface">Parent</div>
+            <MessageBlockFullscreenModal
+              open={open}
+              onOpenChange={setOpen}
+              title="Table preview"
+              blockKind="table"
+            >
+              <div>Modal body</div>
+            </MessageBlockFullscreenModal>
+          </DialogContent>
+        </Dialog>
+      )
+    }
+
+    renderCommunity(<ModalWithParentLayer />)
+    expect(document.querySelector('[data-message-block-fullscreen="table"]')).not.toBeNull()
+
+    let result: string | undefined
+    act(() => {
+      result = requestNativeBack(document)
+    })
+    expect(result).toBe("requested")
+    expect(onParentOpenChange).not.toHaveBeenCalled()
+    await waitFor(() => expect(document.querySelector('[data-message-block-fullscreen="table"]')).toBeNull())
+    expect(screen.getByTestId("parent-surface")).toBeInTheDocument()
+  })
+})
+
+describe("Per-block unified actions and fullscreen modals", () => {
+  afterEach(() => {
+    window.localStorage.removeItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)
+    resizeCallbacks.clear()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it("HTML Preview exposes overflow-only Expand and Fullscreen modal with minimal Close", () => {
+    const view = renderCommunity(
+      <div data-slot="scroll-area-viewport" data-testid="html-viewport">
+        <HtmlAttachmentPreview attachment={htmlAttachment} />
+      </div>,
+    )
+    const viewport = view.getByTestId("html-viewport")
+    Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 600 })
+    fireEvent(window, new Event("resize"))
+
+    const frame = view.getByTestId(tid.htmlPreviewFrame("html-1")) as HTMLIFrameElement
+    dispatchFrameMessage(frame, { type: "alook-html-height", height: 200 })
+    dispatchFrameMessage(frame, { type: "alook-html-ready" })
+
+    // Short HTML preview: Fullscreen only, no Expand, no Copy
+    expect(view.queryByRole("button", { name: "Expand preview" })).toBeNull()
+    expect(view.queryByRole("button", { name: /copy/i })).toBeNull()
+    expect(view.getByRole("button", { name: "View fullscreen" })).toBeInTheDocument()
+
+    // Overflowing HTML preview: Expand appears and expands inline height
+    dispatchFrameMessage(frame, { type: "alook-html-height", height: 900 })
+    dispatchFrameMessage(frame, { type: "alook-html-scroll", scrollTop: 0, scrollHeight: 900, clientHeight: 300 })
+    expect(frame.style.height).toBe("300px")
+    const expandButton = view.getByRole("button", { name: "Expand preview" })
+    expect(expandButton.querySelector("svg.lucide-chevrons-up-down")).not.toBeNull()
+    fireEvent.click(expandButton)
+    expect(frame.style.height).toBe("900px")
+    const collapseButton = view.getByRole("button", { name: "Collapse preview" })
+    expect(collapseButton).toHaveAttribute("aria-pressed", "true")
+    expect(collapseButton.querySelector("svg.lucide-chevrons-down-up")).not.toBeNull()
+
+    // Collapse restores capped height
+    fireEvent.click(collapseButton)
+    expect(frame.style.height).toBe("300px")
+
+    const previewRoot = view.getByTestId(tid.htmlPreview("html-1"))
+    expect(previewRoot.className).toContain("overflow-clip")
+    expect(previewRoot.className).not.toContain("overflow-hidden")
+
+    // Fullscreen modal contains minimal Close toolbar only and transparent frame container
+    fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))
+    const modal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="html"]')!
+    expect(modal).not.toBeNull()
+    expect(modal.className).toContain("bg-transparent")
+    const fullscreenIframe = modal.querySelector("iframe")!
+    expect(fullscreenIframe.parentElement?.className).toContain("bg-transparent")
+    expect(fullscreenIframe.parentElement?.className).not.toContain("bg-background")
+    const modalToolbar = modal.querySelector('[role="toolbar"]')!
+    expect(Array.from(modalToolbar.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"))).toEqual(["Close"])
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }))
+    expect(document.querySelector('[data-message-block-fullscreen="html"]')).toBeNull()
+  })
+
+  it("Markdown Table uses one-click HTML+Markdown copy with check feedback, overflow-only Expand, and minimal Fullscreen modal", async () => {
+    installControlledResizeObserver()
+    const clipboardWrite = vi.fn().mockResolvedValue(undefined)
+    const writtenItems: Array<Record<string, Blob>> = []
+    class MockClipboardItem {
+      data: Record<string, Blob>
+      constructor(data: Record<string, Blob>) {
+        this.data = data
+        writtenItems.push(data)
+      }
+    }
+    vi.stubGlobal("ClipboardItem", MockClipboardItem)
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { write: clipboardWrite, writeText: vi.fn() },
+    })
+
+    const tableMd = [
+      "| Feature | Owner |",
+      "| --- | --- |",
+      "| Scroll | Web |",
+      "| Blocks | UI |",
+    ].join("\n")
+
+    const view = renderCommunity(<MessageBodyView plugins={{}} text={tableMd} />)
+    const wrapper = view.container.querySelector<HTMLElement>('[data-streamdown="table-wrapper"]')!
+    const scrollBox = wrapper.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!
+
+    // One-click copy: no dropdown menu, writes both text/html and text/plain Markdown
+    const copyButton = view.getByRole("button", { name: "Copy table" })
+    fireEvent.click(copyButton)
+
+    await waitFor(() => {
+      expect(clipboardWrite).toHaveBeenCalledTimes(1)
+      expect(view.getByRole("button", { name: "Copied" })).toBeInTheDocument()
+    })
+    expect(writtenItems).toHaveLength(1)
+    const htmlPayload = await writtenItems[0]!["text/html"]!.text()
+    const markdownPayload = await writtenItems[0]!["text/plain"]!.text()
+    expect(htmlPayload).toContain("<table")
+    expect(htmlPayload).toContain("Scroll")
+    expect(markdownPayload).toContain("| Feature | Owner |")
+    expect(markdownPayload).toContain("| Scroll | Web |")
+
+    // Expand hidden when not overflowing
+    expect(view.queryByRole("button", { name: "Expand table" })).toBeNull()
+
+    // Simulate vertical overflow -> Expand appears and removes 300px cap
+    Object.defineProperties(scrollBox, {
+      clientHeight: { configurable: true, value: 300 },
+      scrollHeight: { configurable: true, value: 640 },
+    })
+    act(() => { triggerResizeObservers() })
+    const expandButton = view.getByRole("button", { name: "Expand table" })
+    expect(expandButton.querySelector("svg.lucide-chevrons-up-down")).not.toBeNull()
+    expect(scrollBox.style.maxHeight).toBe("300px")
+    fireEvent.click(expandButton)
+    expect(scrollBox.style.maxHeight).toBe("")
+    const collapseTableButton = view.getByRole("button", { name: "Collapse table" })
+    expect(collapseTableButton).toBeInTheDocument()
+    expect(collapseTableButton.querySelector("svg.lucide-chevrons-down-up")).not.toBeNull()
+
+    // Fullscreen modal has minimal Close only (no copy/download buttons inside modal)
+    fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))
+    const modal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="table"]')!
+    expect(modal).not.toBeNull()
+    expect(modal.querySelector<HTMLElement>('[data-streamdown="table"]')?.className).not.toContain("bg-background")
+    const modalToolbar = modal.querySelector('[role="toolbar"]')!
+    expect(Array.from(modalToolbar.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"))).toEqual(["Close"])
+  })
+
+  it("Code blocks and RedactedCode provide Copy, overflow-only Expand, and minimal Fullscreen modal", async () => {
+    installControlledResizeObserver()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    })
+
+    const markdown = [
+      "```ts",
+      "const greeting = 'hello'",
+      "```",
+      "",
+      "```sh",
+      "export TOKEN=[REDACTED_API_KEY]",
+      "```",
+    ].join("\n")
+
+    const view = renderCommunity(<MessageBodyView plugins={{}} text={markdown} />)
+
+    const copyButtons = view.getAllByRole("button", { name: "Copy code" })
+    expect(copyButtons).toHaveLength(2)
+    fireEvent.click(copyButtons[0]!)
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith("const greeting = 'hello'\n")
+      expect(view.getByRole("button", { name: "Copied" })).toBeInTheDocument()
+    })
+
+    // Simulate overflow on the first code block body
+    const codeBodies = Array.from(view.container.querySelectorAll<HTMLElement>('[data-streamdown="code-block-body"]'))
+    expect(codeBodies).toHaveLength(2)
+    expect(view.queryByRole("button", { name: "Expand code" })).toBeNull()
+    Object.defineProperties(codeBodies[0]!, {
+      clientHeight: { configurable: true, value: 448 },
+      scrollHeight: { configurable: true, value: 920 },
+    })
+    act(() => { triggerResizeObservers() })
+    const expandButton = view.getByRole("button", { name: "Expand code" })
+    expect(expandButton.querySelector("svg.lucide-chevrons-up-down")).not.toBeNull()
+    fireEvent.click(expandButton)
+    expect(codeBodies[0]!.closest('[data-expanded="true"]')).not.toBeNull()
+    expect(view.getByRole("button", { name: "Collapse code" }).querySelector("svg.lucide-chevrons-down-up")).not.toBeNull()
+
+    // Open fullscreen on RedactedCode (2nd block) and verify redacted badge is preserved with Close-only toolbar
+    const fullscreenButtons = view.getAllByRole("button", { name: "View fullscreen" })
+    fireEvent.click(fullscreenButtons[1]!)
+    const modal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="code"]')!
+    expect(modal).not.toBeNull()
+    expect(modal.querySelector("[data-redacted]")).not.toBeNull()
+    const modalToolbar = modal.querySelector('[role="toolbar"]')!
+    expect(Array.from(modalToolbar.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"))).toEqual(["Close"])
+  })
+
+  it("Mermaid blocks provide Copy, overflow-only Expand, and Fullscreen modal with zoom bar and Close", async () => {
+    installControlledResizeObserver()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    })
+
+    const mockMermaidPlugin: DiagramPlugin = {
+      name: "mermaid",
+      type: "diagram",
+      language: "mermaid",
+      getMermaid: () => ({
+        initialize: () => {},
+        render: async () => ({
+          svg: '<svg viewBox="0 0 200 100"><g class="node"><rect width="80" height="40" /></g></svg>',
+        }),
+      }),
+    }
+
+    const chart = "flowchart LR\n  A --> B"
+    const view = renderCommunity(
+      <MessageBodyView plugins={{ mermaid: mockMermaidPlugin }} text={`\`\`\`mermaid\n${chart}\n\`\`\``} />,
+    )
+
+    await waitFor(() => expect(view.container.querySelector('[data-streamdown="mermaid"] svg')).not.toBeNull())
+
+    // Copy raw Mermaid source
+    fireEvent.click(view.getByRole("button", { name: "Copy diagram source" }))
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(`${chart}\n`)
+      expect(view.getByRole("button", { name: "Copied" })).toBeInTheDocument()
+    })
+
+    // Overflow triggers Expand
+    const mermaidViewport = view.container.querySelector<HTMLElement>('[data-streamdown="mermaid"]')!
+    expect(view.queryByRole("button", { name: "Expand diagram" })).toBeNull()
+    Object.defineProperties(mermaidViewport, {
+      clientHeight: { configurable: true, value: 384 },
+      scrollHeight: { configurable: true, value: 720 },
+    })
+    act(() => { triggerResizeObservers() })
+    const expandDiagramButton = view.getByRole("button", { name: "Expand diagram" })
+    expect(expandDiagramButton.querySelector("svg.lucide-chevrons-up-down")).not.toBeNull()
+    fireEvent.click(expandDiagramButton)
+    expect(mermaidViewport.className).toContain("max-h-none")
+    expect(view.getByRole("button", { name: "Collapse diagram" }).querySelector("svg.lucide-chevrons-down-up")).not.toBeNull()
+
+    const mermaidBlock = view.container.querySelector<HTMLElement>('[data-streamdown="mermaid-block"]')!
+    expect(mermaidBlock.className).toContain("overflow-clip")
+    expect(mermaidBlock.className).not.toContain("overflow-hidden")
+
+    // Fullscreen modal includes Mermaid zoom bar + Close
+    fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))
+    const modal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="mermaid"]')!
+    expect(modal).not.toBeNull()
+    expect(modal.querySelector<HTMLElement>('[role="img"]')?.className).not.toContain("bg-background")
+    const modalToolbar = modal.querySelector('[role="toolbar"]')!
+    expect(Array.from(modalToolbar.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Zoom out",
+      "Reset zoom",
+      "Zoom in",
+      "Close",
+    ])
+
+    const canvas = modal.querySelector<HTMLElement>("[data-zoom-scale]")!
+    expect(canvas).toHaveAttribute("data-zoom-scale", "1")
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }))
+    expect(canvas).toHaveAttribute("data-zoom-scale", "1.25")
+    fireEvent.click(screen.getByRole("button", { name: "Zoom out" }))
+    expect(canvas).toHaveAttribute("data-zoom-scale", "1")
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }))
+    fireEvent.click(screen.getByRole("button", { name: "Reset zoom" }))
+    expect(canvas).toHaveAttribute("data-zoom-scale", "1")
+  })
+
+  it("persists expanded state across unmount/remount, deletes on collapse, and enforces the 200-entry LRU cap", () => {
+    installControlledResizeObserver()
+    const seed = Array.from({ length: 200 }, (_, i) => `seed:code:o${i}`)
+    window.localStorage.setItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, JSON.stringify(seed))
+
+    const tableMd = "| A | B |\n| --- | --- |\n| 1 | 2 |"
+    const first = renderCommunity(<MessageBodyView messageId="msg-42" plugins={{}} text={tableMd} />)
+    const scrollBox = first.container.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!
+    Object.defineProperties(scrollBox, {
+      clientHeight: { configurable: true, value: 300 },
+      scrollHeight: { configurable: true, value: 640 },
+    })
+    act(() => { triggerResizeObservers() })
+
+    fireEvent.click(first.getByRole("button", { name: "Expand table" }))
+    const storedAfterExpand = JSON.parse(window.localStorage.getItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY) ?? "[]") as string[]
+    expect(storedAfterExpand).toHaveLength(200)
+    expect(storedAfterExpand[0]).toBe("seed:code:o1")
+    expect(storedAfterExpand.at(-1)).toMatch(/^msg-42:table:/)
+
+    // Unmount and remount -> expanded state is restored immediately
+    first.unmount()
+    const remounted = renderCommunity(<MessageBodyView messageId="msg-42" plugins={{}} text={tableMd} />)
+    expect(remounted.container.querySelector('[data-streamdown="table-wrapper"]')).toHaveAttribute("data-expanded", "true")
+    expect(remounted.getByRole("button", { name: "Collapse table" })).toBeInTheDocument()
+
+    // Collapsing deletes the key from localStorage
+    fireEvent.click(remounted.getByRole("button", { name: "Collapse table" }))
+    const storedAfterCollapse = JSON.parse(window.localStorage.getItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY) ?? "[]") as string[]
+    expect(storedAfterCollapse.some((key) => key.startsWith("msg-42:table:"))).toBe(false)
+    remounted.unmount()
+
+    // HTML Preview persists under html:${attachment.id}
+    const htmlFirst = renderCommunity(
+      <div data-slot="scroll-area-viewport" data-testid="html-vp-persist">
+        <HtmlAttachmentPreview attachment={htmlAttachment} />
+      </div>,
+    )
+    Object.defineProperty(htmlFirst.getByTestId("html-vp-persist"), "clientHeight", { configurable: true, value: 600 })
+    fireEvent(window, new Event("resize"))
+    const frame1 = htmlFirst.getByTestId(tid.htmlPreviewFrame("html-1")) as HTMLIFrameElement
+    dispatchFrameMessage(frame1, { type: "alook-html-height", height: 900 })
+    dispatchFrameMessage(frame1, { type: "alook-html-ready" })
+    fireEvent.click(htmlFirst.getByRole("button", { name: "Expand preview" }))
+    expect(JSON.parse(window.localStorage.getItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY) ?? "[]")).toContain("html:html-1")
+    htmlFirst.unmount()
+
+    const htmlSecond = renderCommunity(<HtmlAttachmentPreview attachment={htmlAttachment} />)
+    expect(htmlSecond.getByTestId(tid.htmlPreview("html-1"))).toHaveAttribute("data-expanded", "true")
+  })
+})
+
+describe("Inline mention/channel/server pills inside narrow fixed-layout table cells", () => {
+  it("clamps MentionPill, ChannelPill (including serverPrefix), and ServerPill to container width", () => {
+    const view = renderCommunity(
+      <table className="w-64 table-fixed">
+        <tbody>
+          <tr>
+            <td className="w-20">
+              <MentionPill>@VeryLongMentionHandleName</MentionPill>
+            </td>
+            <td className="w-20">
+              <ChannelPill serverPrefix="VeryLongServerWorkspace">engineering-release</ChannelPill>
+            </td>
+            <td className="w-20">
+              <ServerPill>VeryLongServerWorkspaceName</ServerPill>
+            </td>
+          </tr>
+        </tbody>
+      </table>,
+    )
+
+    const mention = view.getByText("@VeryLongMentionHandleName")
+    expect(mention.className).toContain("max-w-[min(100%,12rem)]")
+    expect(mention.className).toContain("truncate")
+
+    const channelName = view.getByText("engineering-release")
+    const channelPill = channelName.parentElement!
+    expect(channelPill.className).toContain("max-w-[min(100%,16rem)]")
+    expect(channelPill.className).toContain("min-w-0")
+    expect(channelPill.className).toContain("overflow-hidden")
+
+    const serverPrefix = view.getByText("VeryLongServerWorkspace /")
+    expect(serverPrefix.className).toContain("min-w-0")
+    expect(serverPrefix.className).toContain("truncate")
+    expect(serverPrefix.className).not.toContain("shrink-0")
+
+    const serverName = view.getByText("VeryLongServerWorkspaceName")
+    const serverPill = serverName.parentElement!
+    expect(serverPill.className).toContain("max-w-[min(100%,16rem)]")
+    expect(serverPill.className).toContain("min-w-0")
+    expect(serverPill.className).toContain("overflow-hidden")
+  })
+
+  it("caches localStorage once across usePersistedBlockExpanded reads and refreshes on storage events", () => {
+    window.localStorage.setItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, JSON.stringify(["block-a"]))
+    const getItemSpy = vi.spyOn(Storage.prototype, "getItem")
+
+    function Probe({ id }: { id: string }) {
+      const [expanded] = usePersistedBlockExpanded(id)
+      return <span data-testid={`probe-${id}`}>{expanded ? "open" : "closed"}</span>
+    }
+
+    const view = renderCommunity(
+      <>
+        <Probe id="block-a" />
+        <Probe id="block-b" />
+        <Probe id="block-c" />
+      </>,
+    )
+
+    expect(view.getByTestId("probe-block-a").textContent).toBe("open")
+    expect(view.getByTestId("probe-block-b").textContent).toBe("closed")
+    expect(getItemSpy).toHaveBeenCalledTimes(1)
+
+    // Rerendering does not re-read localStorage.
+    view.rerender(
+      <>
+        <Probe id="block-a" />
+        <Probe id="block-b" />
+        <Probe id="block-c" />
+      </>,
+    )
+    expect(getItemSpy).toHaveBeenCalledTimes(1)
+
+    // Cross-tab storage event refreshes the cached set.
+    window.localStorage.setItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, JSON.stringify(["block-b"]))
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: MESSAGE_BLOCK_EXPANDED_STORAGE_KEY }))
+    })
+    expect(view.getByTestId("probe-block-a").textContent).toBe("closed")
+    expect(view.getByTestId("probe-block-b").textContent).toBe("open")
+    expect(getItemSpy).toHaveBeenCalledTimes(2)
+  })
+})

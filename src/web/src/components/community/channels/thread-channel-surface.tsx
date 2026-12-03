@@ -245,6 +245,7 @@ export function ThreadChannelSurface({
             pinnedIds: controller.pinnedIds,
             onOpenThread: ignoreNestedThread,
             ...controller.threadActions,
+            onQuote: inputActive ? controller.threadActions.onQuote : undefined,
             onSubmitDecisionCard: controller.sendDecisionReply,
             onPin: canManagePins ? controller.threadActions.onPin : undefined,
             onOpenProfile,

@@ -192,7 +192,7 @@ export function useMarkInboxChannelRead(dismissConversation?: RequestNativeConve
       const channel = registry.collections.channels.get(channelId)
       const remaining = registry.collections.attentionScopes.get(channelId)
       if (channel && Math.max(remaining?.lastUnreadSeq ?? 0, remaining?.lastAttentionSeq ?? 0) <= receipt.targetSeq) {
-        if (channel.type === "dm") dismissConversation?.(accountId, { kind: "dm", channelId })
+        if (channel.type === "dm" || channel.type === "group_dm") dismissConversation?.(accountId, { kind: "dm", channelId })
         else if (channel.serverId) dismissConversation?.(accountId, { kind: "server", serverId: channel.serverId, channelId })
       }
       return receipt

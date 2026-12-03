@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useRef } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useMutation } from "@tanstack/react-query"
-import { AUTOMATION_PERMISSION_LIMITS, AUTOMATION_READ_PERMISSIONS, AUTOMATION_WRITE_PERMISSIONS, isPresenceOnline, type AutomationAccessCodeCreateResponse } from "@alook/shared"
-import { CircleHelp, Copy, Loader2, RefreshCw } from "@/components/icons/lucide";
+import { AUTOMATION_PERMISSION_LIMITS, isPresenceOnline, type AutomationAccessCodeCreateResponse, type AutomationPermissionPolicy } from "@alook/shared"
+import { Check, CircleHelp, Copy, Loader2, RefreshCw } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { PromptCopyPreview } from "@/components/ui/prompt-copy-preview"
@@ -12,6 +12,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, OnboardingProgress } from "./onboarding-surface"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ProviderLogo } from "@/components/provider-logo"
+import { useBots } from "@/hooks/community/use-bots"
 import { useMachines } from "@/hooks/community/use-machines"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
@@ -20,20 +21,39 @@ import { buildPairCommand } from "../machines/pair-machine-sheet"
 
 type Pair = { tokenId: string; expiresAt: string; machineId?: string }
 type Setup = { signal?: AbortSignal; pair?: Pair; code?: AutomationAccessCodeCreateResponse }
-function buildOnboardingAgentPrompt(input: { baseUrl: string; command?: string; machineId?: string; secret: string }) {
+
+export type OnboardingAgentConnectedResult = {
+  botId?: string
+  botName?: string
+}
+
+const ONBOARDING_AGENT_PERMISSIONS: readonly AutomationPermissionPolicy[] = [
+  { permission: "bot.create", limit: 1, period: "hour" },
+  { permission: "message.send", limit: AUTOMATION_PERMISSION_LIMITS.hour, period: "hour" },
+  { permission: "machine.read", limit: AUTOMATION_PERMISSION_LIMITS.hour, period: "hour" },
+  { permission: "friend.read", limit: AUTOMATION_PERMISSION_LIMITS.hour, period: "hour" },
+]
+
+function buildOnboardingAgentPrompt(input: { baseUrl: string; harness: string; command?: string; machineId?: string; secret: string }) {
   return [
-    `Follow ${input.baseUrl}/onboard.md to set up my Alook team.`,
+    `Follow ${input.baseUrl}/onboard.md to set up my Alook assistant.`,
+    `Agent: ${input.harness}`,
     input.command ? `Connector: ${input.command}` : `Machine: ${input.machineId}`,
     `Access code (1h): ${input.secret}`,
   ].join("\n")
 }
 
 export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, onExit, onConnected }: {
-  harness: string; harnessLabel: string; onChooseAgent: () => void; onExit: () => void; onConnected: () => void
+  harness: string
+  harnessLabel: string
+  onChooseAgent: () => void
+  onExit: () => void
+  onConnected: (result?: OnboardingAgentConnectedResult) => void
 }) {
   const origin = useCommunityMutationOrigin()
   const source = useCommunityViewSource(`onboarding-agent:${harness}`)
   const { machines, isSuccess, isError, refetch } = useMachines({ refetchInterval: 2000 })
+  const { bots } = useBots({ refetchInterval: 2000 })
   const machine = machines.find((item) => isPresenceOnline(item.status) && item.availableRuntimes?.some((runtime) => runtime.id === harness && runtime.status !== "unhealthy"))
   const reconnectMachine = machines.find((item) => !isPresenceOnline(item.status) && item.availableRuntimes?.some((runtime) => runtime.id === harness))
   const [storedSetup, setSetup] = useAtom(useCreateAtom<Setup>({}))
@@ -41,6 +61,7 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
   const [now, setNow] = useAtom(useCreateAtom(0))
   const [copied, setCopied] = useAtom(useCreateAtom<"idle" | "copied" | "error">("idle"))
   const [copiedSignal, setCopiedSignal] = useAtom(useCreateAtom<AbortSignal | null>(null))
+  const [baselineBotIds, setBaselineBotIds] = useAtom(useCreateAtom<ReadonlySet<string> | null>(null))
   const waiting = copied === "copied" && copiedSignal === source.signal
   const waitingStatus = useRef<HTMLDivElement>(null)
   useEffect(() => { if (waiting) waitingStatus.current?.focus() }, [waiting])
@@ -59,7 +80,12 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
       if (!setup.code?.accessCode.expiresAt || Date.parse(setup.code.accessCode.expiresAt) <= Date.now()) {
         const code = await origin.request<AutomationAccessCodeCreateResponse>(token, "/api/community/automation/access-codes", {
           method: "POST", signal: assert.signal, assertActive: assert,
-          body: JSON.stringify({ name: "onboard", purpose: "onboarding", expiresIn: "1h", permissions: [...AUTOMATION_WRITE_PERMISSIONS, ...AUTOMATION_READ_PERMISSIONS].map((permission) => ({ permission, limit: permission === "bot.create" ? 3 : AUTOMATION_PERMISSION_LIMITS.hour, period: "hour" })) }),
+          body: JSON.stringify({
+            name: "onboard",
+            purpose: "onboarding",
+            expiresIn: "1h",
+            permissions: ONBOARDING_AGENT_PERMISSIONS,
+          }),
         })
         assert()
         setSetup((current) => ({ ...(current.signal === assert.signal ? current : {}), signal: assert.signal, code }))
@@ -67,6 +93,7 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
       assert()
       setNow(Date.now())
       setCopied("idle")
+      setBaselineBotIds(null)
     },
   })
   const mutate = mutation.mutateAsync
@@ -96,18 +123,23 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
   const current = mutation.variables?.assert.signal === source.signal
   const pending = current && mutation.isPending
   const failed = current && mutation.isError && !(mutation.error instanceof DOMException && mutation.error.name === "AbortError")
+  const createdButlerBot = waiting && baselineBotIds
+    ? bots.find((bot) => !baselineBotIds.has(bot.id))
+    : undefined
+
   useEffect(() => {
-    if (!waiting || !machine) return
+    if (!waiting || !machine || !createdButlerBot) return
     source.retire()
     setSetup({})
-    onConnected()
-  }, [waiting, machine, source, setSetup, onConnected])
+    onConnected({ botId: createdButlerBot.id, botName: createdButlerBot.name })
+  }, [waiting, machine, createdButlerBot, source, setSetup, onConnected])
+
   const needsConnection = Boolean(isSuccess && setup.code && !machine && !setup.pair && !pending)
   const codeExpired = Boolean(setup.code && Date.parse(setup.code.accessCode.expiresAt ?? "") <= now)
   const pairExpired = Boolean(!machine && setup.pair && Date.parse(setup.pair.expiresAt) <= now)
   const ready = Boolean(setup.code && (machine || setup.pair) && !codeExpired && !pairExpired && !pending)
   const prompt = ready && setup.code ? buildOnboardingAgentPrompt({
-    baseUrl: location.origin, secret: setup.code.secret,
+    baseUrl: location.origin, harness, secret: setup.code.secret,
     ...(machine ? { machineId: machine.id } : { command: buildPairCommand(setup.pair!.tokenId, setup.pair!.machineId) }),
   }) : ""
   const exit = () => { source.retire(); setSetup({}); onExit() }
@@ -120,41 +152,77 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
       if (Date.parse(setup.code!.accessCode.expiresAt!) <= Date.now() || (!machine && Date.parse(setup.pair!.expiresAt) <= Date.now())) { setNow(Date.now()); return }
       await navigator.clipboard.writeText(prompt)
       assert()
+      setBaselineBotIds((prev) => prev ?? new Set(bots.map((bot) => bot.id)))
       setCopiedSignal(assert.signal)
       setCopied("copied")
     } catch { try { assert(); setCopied("error") } catch {} }
-  }, [prompt, source, setup.code, setup.pair, machine, setNow, setCopiedSignal, setCopied])
+  }, [prompt, source, setup.code, setup.pair, machine, bots, setNow, setBaselineBotIds, setCopiedSignal, setCopied])
   const handleManualCopy = useCallback(() => {
     if (!prompt || !setup.code) return
     if (Date.parse(setup.code.accessCode.expiresAt ?? "") <= Date.now() || (!machine && Date.parse(setup.pair?.expiresAt ?? "") <= Date.now())) {
       setNow(Date.now())
       return
     }
+    setBaselineBotIds((prev) => prev ?? new Set(bots.map((bot) => bot.id)))
     setCopiedSignal(source.signal)
     setCopied("copied")
-  }, [prompt, setup.code, setup.pair, machine, source.signal, setNow, setCopiedSignal, setCopied])
+  }, [prompt, setup.code, setup.pair, machine, bots, source.signal, setNow, setBaselineBotIds, setCopiedSignal, setCopied])
+
+  const enterNow = () => {
+    source.retire()
+    setSetup({})
+    const fallbackBot = createdButlerBot ?? bots[0]
+    onConnected(fallbackBot ? { botId: fallbackBot.id, botName: fallbackBot.name } : undefined)
+  }
+
   return <Dialog open onOpenChange={(open) => { if (!open) exit() }}>
     <DialogContent data-testid="onboarding-agent-dialog" className="border-0 p-6 shadow-none ring-0 sm:max-w-xl">
       <div className="min-w-0 space-y-6 p-4 sm:p-6">
         <OnboardingProgress current={2} total={2} />
         <DialogHeader className="gap-3 text-left">
           <ProviderLogo provider={harness} className="size-8" />
-          <DialogTitle className="text-2xl font-semibold tracking-tight">{waiting ? "Waiting for your computer to connect" : `Set up with ${harnessLabel}`}</DialogTitle>
-          <DialogDescription>{waiting ? `Paste the copied prompt into ${harnessLabel}. We’ll take you right in once your computer connects.` : `Copy and paste this into ${harnessLabel}. It only lets your local agent send and receive Alook messages, and asks before creating your first room.`}</DialogDescription>
+          <DialogTitle className="text-2xl font-semibold tracking-tight">
+            {waiting
+              ? machine ? "Creating your first assistant" : "Waiting for your computer to connect"
+              : `Set up with ${harnessLabel}`}
+          </DialogTitle>
+          <DialogDescription>
+            {waiting
+              ? machine
+                ? `Your computer is online. We’ll open your chat automatically as soon as ${harnessLabel} finishes creating your assistant.`
+                : `Paste the copied prompt into ${harnessLabel}. We’ll take you straight into your assistant chat once setup finishes.`
+              : `Copy and paste this into ${harnessLabel}. It connects your computer, creates your first assistant, and hands off recent context.`}
+          </DialogDescription>
         </DialogHeader>
         <p className="rounded-lg bg-muted/40 px-3.5 py-2.5 text-sm leading-relaxed text-muted-foreground sm:hidden">
           On your phone? Open <span className="font-medium text-foreground">alook.ai</span> on the computer where {harnessLabel} is installed to connect it — you can still explore Alook here.
         </p>
-        {waiting && !codeExpired && !pairExpired ? <div ref={waitingStatus} tabIndex={-1} data-testid="onboarding-agent-waiting" role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/40 px-3.5 py-3 text-sm text-muted-foreground outline-none">
-          <span className="flex items-center gap-2.5"><Loader2 aria-hidden className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />Waiting for your computer to connect…</span>
-          <Button type="button" variant="ghost" size="sm" className="h-9 text-foreground" onClick={handleCopy}><Copy aria-hidden className="size-3.5" />Copy again</Button>
+        {waiting && !codeExpired && !pairExpired ? <div ref={waitingStatus} tabIndex={-1} data-testid="onboarding-agent-waiting" role="status" className="flex flex-col gap-3 rounded-lg bg-muted/40 px-3.5 py-3 text-sm text-muted-foreground outline-none">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="flex items-center gap-2.5 text-foreground">
+              {machine
+                ? <Check aria-hidden className="size-4 shrink-0 text-approval-pass" />
+                : <Loader2 aria-hidden className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />}
+              {machine ? "Computer connected" : "Waiting for your computer to connect…"}
+            </span>
+            <Button type="button" variant="ghost" size="sm" className="h-9 text-foreground" onClick={handleCopy}><Copy aria-hidden className="size-3.5" />Copy again</Button>
+          </div>
+          {machine && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/50 pt-2.5">
+              <span className="flex items-center gap-2.5">
+                <Loader2 aria-hidden className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />
+                Waiting for your first assistant…
+              </span>
+              <Button type="button" variant="outline" size="sm" className="h-9" onClick={enterNow}>Open Alook now</Button>
+            </div>
+          )}
         </div> : <div className="space-y-3">
           {ready ? <>
             <PromptCopyPreview value={prompt} label={`Prompt for ${harnessLabel}`} testId="onboarding-agent-prompt" onCopy={handleCopy} onManualCopy={handleManualCopy} />
             <ol className="space-y-1.5 text-xs leading-relaxed text-muted-foreground">
               <li><span className="font-medium text-foreground">1.</span> Copy the prompt above.</li>
               <li><span className="font-medium text-foreground">2.</span> Paste it into {harnessLabel} on your computer.</li>
-              <li><span className="font-medium text-foreground">3.</span> Open the Alook link {harnessLabel} gives you once setup finishes.</li>
+              <li><span className="font-medium text-foreground">3.</span> Come back here — Alook will open your assistant chat automatically.</li>
             </ol>
             <div className="flex items-center">
               <Popover>
@@ -191,7 +259,7 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
               </Popover>
             </div>
           </> : failed || isError || codeExpired || pairExpired || needsConnection ? <div className="space-y-3">
-            <p role="alert" className="text-sm text-destructive">{codeExpired || pairExpired ? "This setup code expired. Refresh to get a new one." : needsConnection ? "Your computer went offline. Refresh to reconnect it." : "Couldn’t prepare the prompt. Try again, or switch to Terminal."}</p>
+            <p role="alert" className="text-sm text-destructive">{codeExpired || pairExpired ? "This setup code expired. Refresh to get a new one." : needsConnection ? "Your computer went offline. Refresh to reconnect it." : "Couldn’t prepare the prompt. Try again, or switch to Manual."}</p>
             <Button type="button" variant="outline" className="h-11" disabled={pending} onClick={() => { if (isError) void refetch(); else void generate() }}><RefreshCw aria-hidden className="size-4" />Try again</Button>
           </div> : <div role="status" aria-label="Preparing setup prompt"><Skeleton className="h-11 w-full" /></div>}
           {copied === "error" ? <p role="alert" className="text-sm text-destructive">Copy failed. Try again, or select the prompt and copy it.</p> : null}

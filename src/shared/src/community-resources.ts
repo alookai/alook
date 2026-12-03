@@ -5,6 +5,8 @@ import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "./community-contract"
 import { FriendApprovalPayloadSchema } from "./community-friend-approval"
 import { PARTICIPANT_SOURCE } from "./constants/community"
 import { BotCreationPayloadSchema } from "./community-bot-creation"
+import { ServerSetupPayloadSchema } from "./community-server-setup"
+import { LocalWakesArraySchema } from "./community-cli-contract"
 
 const id = z.string().min(1)
 const nullableId = id.nullable()
@@ -118,6 +120,7 @@ export const CommunityMessageResourceSchema = z.strictObject({
   thread: messageThreadSchema.optional(),
   approval: FriendApprovalPayloadSchema.optional(),
   botCreation: BotCreationPayloadSchema.optional(),
+  serverSetup: ServerSetupPayloadSchema.optional(),
 })
 
 const CommunityMessagePositionSchema = CommunityMessageResourceSchema.pick({
@@ -346,7 +349,7 @@ export const CommunityMessageReadSchema = z.strictObject({ ...envelope,
   if (read.message.channelId !== read.channelId) ctx.addIssue({ code: "custom", path: ["message", "channelId"], message: "Message resource scope mismatch" })
   validateRelatedMessageGraph({ messages: [read.message], relatedMessages: read.relatedMessages, profiles: read.profiles }, ctx)
 })
-export const CommunityMessagePostedSchema = CommunityMessageReadSchema.safeExtend({ deduped: z.boolean(), threadId: id.optional() })
+export const CommunityMessagePostedSchema = CommunityMessageReadSchema.safeExtend({ deduped: z.boolean(), threadId: id.optional(), localWakes: LocalWakesArraySchema.optional() })
 export const CommunityMembersReadSchema = z.strictObject({
   ...envelope,
   relation: z.enum(["access", "notify"]),

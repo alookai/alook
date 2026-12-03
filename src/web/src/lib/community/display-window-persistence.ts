@@ -92,7 +92,7 @@ export function displayWindowComplete(window: DisplayWindow, rows: Rows, viewer:
   if (!channel || channel.pending || retired.has(channel.id)
     || !rows.messages?.some(row => row.id === window.messageId && row.channelId === channel.id)
     || !rows.channelMemberships?.some(row => row.channelId === channel.id && row.userId === viewer && row.relation === "access")) return false
-  if (scope.kind === "dm" ? channel.type !== "dm" : channel.serverId !== scope.serverId
+  if (scope.kind === "dm" ? (channel.type !== "dm" && channel.type !== "group_dm") : channel.serverId !== scope.serverId
     || !rows.servers?.some(row => row.id === scope.serverId)
     || !rows.serverMemberships?.some(row => row.serverId === scope.serverId && row.userId === viewer && row.viewer)) return false
   if (channel.parentChannelId && (!rows.channels?.some(row => row.id === channel.parentChannelId && !row.pending && row.serverId === channel.serverId && !retired.has(row.id))

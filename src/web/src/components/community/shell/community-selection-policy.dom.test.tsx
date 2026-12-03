@@ -460,26 +460,14 @@ describe("Community /c/* text-selection policy", () => {
             showStop={false}
             stopPending={false}
             onStop={vi.fn()}
-            activity={{
-              events: [{
-                id: "ev_1",
-                kind: "text",
-                payload: { text: "Thought body", truncated: false },
-                sessionId: null,
-                launchId: null,
-                createdAt: "2026-12-01T10:00:00.000Z",
-              }],
-              isLoading: false,
-              isError: false,
-              isNotFound: false,
-              hasData: true,
-            }}
             marks={[{
               id: "mark_1",
               server: "Alook",
               serverId: "s_1",
               channel: "general",
               channelId: "c_1",
+              note: "Working note body",
+              noteUpdatedAt: "2026-12-01T10:05:00.000Z",
               m: {
                 id: "m_1",
                 type: "chat",
@@ -528,17 +516,12 @@ describe("Community /c/* text-selection policy", () => {
     expect(resolveInheritedProperty(versionFooter, "user-select", combinedRules)).toBe("none")
     expect(resolveInheritedProperty(buildId, "user-select", combinedRules)).toBe("text")
 
-    const thoughtRow = view.getByTestId(tid.botAuditPreviewRow("ev_1"))
-    const thoughtBody = thoughtRow.querySelector("[data-community-message-body]")
-    expect(resolveInheritedProperty(thoughtBody, "user-select", combinedRules)).toBe("text")
-    expect(resolveInheritedProperty(thoughtBody?.parentElement ?? null, "user-select", combinedRules)).toBe("text")
-
-    act(() => {
-      fireEvent.click(view.getByRole("tab", { name: "Marked messages" }))
-    })
     const markRow = view.getByTestId(tid.botMarkStickerRow("mark_1"))
-    const markBody = markRow.querySelector("[data-community-message-body]")
-    expect(resolveInheritedProperty(markBody, "user-select", combinedRules)).toBe("text")
-    expect(resolveInheritedProperty(markBody?.parentElement ?? null, "user-select", combinedRules)).toBe("text")
+    const markBodies = markRow.querySelectorAll("[data-community-message-body]")
+    expect(markBodies).toHaveLength(2)
+    for (const body of markBodies) {
+      expect(resolveInheritedProperty(body, "user-select", combinedRules)).toBe("text")
+      expect(resolveInheritedProperty(body.parentElement, "user-select", combinedRules)).toBe("text")
+    }
   })
 })

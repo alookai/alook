@@ -1,3 +1,9 @@
+import {
+  LOCAL_MEMORY_COMMIT_PATH,
+  LOCAL_MESSAGE_REMINDER_PATH,
+  LOCAL_PII_PATH,
+} from "./localPaths.js";
+
 export const communityProxyRoutes = {
   channelMessages: (channelId: string) => `/api/community/channels/${channelId}/messages`,
   externalSend: "/api/community/messages/external-send",
@@ -10,135 +16,647 @@ export const communityProxyRoutes = {
   marks: "/api/community/users/me/marks",
 } as const;
 
-const SCHEDULE_EVENTS_PROXY_PATH_RE = /^\/api\/community\/schedule\/events(?:\/[^/]+)?$/;
+export const DEFAULT_UPSTREAM_TIMEOUT_MS = 20_000;
+export const MODEL_DISCOVERY_WAIT_TIMEOUT_MS = 55_000;
 
-function isCanonicalCommunityProxyPath(pathname: string): boolean {
-  return pathname === "/api/community/platform/feedback"
-    || SCHEDULE_EVENTS_PROXY_PATH_RE.test(pathname)
-    || /^\/api\/community\/(channels|messages|servers|invites|friends|users|bots|machines|pages)(\/|$)/.test(pathname);
+export type LocalHandlerId =
+  | "memoryCommit"
+  | "piiLocal"
+  | "messageReminder"
+  | "localExternalSend"
+  | "machineInfo"
+  | "machineModels"
+  | "machineDiscoverModels";
+
+export type PreForwardHook = "waitInFlightAcks";
+export type RequestTransform = "piiSend" | "piiExternalSend";
+export type ResponseTransform = "clearZeroReminder" | "annotatePii" | "ingestLocalWakes";
+export type ResponseObserver = "inboxPull" | "inboxAck" | "selfUploadCache";
+
+export interface LocalityPredicateContext {
+  method: string;
+  pathname: string;
+  url: URL;
+  params: Readonly<Record<string, string>>;
+  machineId?: string;
+  externalRef?: string;
+  hasLocalMachineService?: boolean;
 }
 
-export function resolveProxyCapability(method: string, pathname: string): string | undefined {
-  if (/^\/api\/community\/pages\/[^/]+\/cover$/.test(pathname) && method === "PUT") return "attach";
-  if (pathname === "/api/community/pages" && method === "GET") return "read";
-  if (/^\/api\/community\/pages\/[^/]+$/.test(pathname) && method === "DELETE") return "send";
-  if (pathname === "/api/community/pages" && method === "POST") return "attach";
-  if (/^\/api\/community\/pages\/[^/]+\/operations$/.test(pathname) && method === "POST") return "send";
-  if (pathname === "/api/community/platform/feedback" && method === "POST") return "send";
-  if (pathname.startsWith("/api/community/machines")) return "read";
-  if (pathname === "/api/community/bots" && method === "GET") return "read";
-  if (pathname === "/api/community/bots/creation-requests" && method === "POST") return "send";
-  if (SCHEDULE_EVENTS_PROXY_PATH_RE.test(pathname)) {
-    return method === "GET" ? "read" : "send";
-  }
-  if (
-    ((method === "GET" || method === "PATCH") && pathname === communityProxyRoutes.profile)
-    || (method === "POST" && pathname === communityProxyRoutes.avatar)
-  ) return "profile";
-  if (pathname.includes("/attachment")) return "attach";
-  if (/\/friends(\/|$|\?)/.test(pathname)) return "friend";
+export type RouteLocality =
+  | { kind: "denied"; status: 403 | 404 | 410; code: string; error: string }
+  | { kind: "local_only"; handler: LocalHandlerId }
+  | {
+      kind: "local_first";
+      shouldHandleLocally: (ctx: LocalityPredicateContext) => boolean;
+      handler: LocalHandlerId;
+      cloudTimeoutMs?: (url: URL) => number;
+    }
+  | { kind: "cloud_only"; timeoutMs?: (url: URL) => number };
 
-  const isMessagesDoor = /\/channels\/[^/]+\/messages(\/|$|\?)/.test(pathname)
-  if (isMessagesDoor) return method === "GET" ? "read" : "send";
-  if (method === "POST" && pathname === communityProxyRoutes.externalSend) return "send";
-  if (/\/messages\/[^/]+\/properties(\/|$|\?)/.test(pathname)) {
-    return method === "GET" ? "read" : "send";
-  }
-  if (/\/messages\/[^/]+\/reactions\//.test(pathname)) return "send";
-  if (method === "GET" && /\/users\/me\/marks(\/|$|\?)/.test(pathname)) return "read";
-  if (method === "GET" && /\/messages\/[^/]+(\?|$)/.test(pathname)) return "read";
-
-  if (pathname.includes("/history") || pathname.includes("/search") || pathname.includes("/inbox"))
-    return "read";
-  if (pathname.includes("/server") || pathname.includes("/channel")) return "server";
-  return undefined;
+export interface ProxyRouteSpec {
+  id: string;
+  methods: readonly string[] | "*";
+  pattern: RegExp;
+  params?: (match: RegExpExecArray) => Record<string, string>;
+  /**
+   * When set, raw request URL must match exactly (rejects query strings).
+   * `mismatchStatus` controls whether a query-string mismatch returns 404 or 405.
+   */
+  exactUrl?: { path: string; queryMismatchStatus: 404 | 405; methodMismatchStatus: 405 };
+  capability?: string | ((method: string) => string | undefined);
+  auditOperation?: string | null | ((method: string) => string | null);
+  propertyAuditQuery?: boolean;
+  locality: RouteLocality;
+  preForward?: readonly PreForwardHook[];
+  requestTransform?: RequestTransform;
+  responseTransform?: readonly ResponseTransform[];
+  responseObserver?: ResponseObserver;
 }
 
-export function resolveProxyAuditOperation(pathname: string, method?: string): string | null {
+export interface MatchedProxyRoute {
+  spec: ProxyRouteSpec;
+  params: Record<string, string>;
+  capability: string | undefined;
+  auditOperation: string | null;
+  propertyMetadata?: { propertyType: "emoji" | "tag" | "mark" };
+  methodMismatchStatus?: 405;
+  queryMismatchStatus?: 404 | 405;
+}
 
-  const canonical = pathname.split("?")[0] ?? pathname;
-  if (/^\/api\/community\/messages\/[^/]+\/properties$/.test(canonical)) {
-    if (method === "GET") return "messagePropertyList";
-    if (method === "PUT") return "messagePropertySet";
-    if (method === "DELETE") return "messagePropertyRemove";
-    return null;
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
   }
-  if (/^\/api\/community\/messages\/[^/]+\/reactions\//.test(canonical)) return "reactAdd";
-  if (method === "GET" && /^\/api\/community\/users\/me\/marks$/.test(canonical)) return "markList";
-  if (/^\/api\/community\/channels\/[^/]+\/messages\/seq\//.test(canonical)) return "resolve";
-  if (/^\/api\/community\/channels\/[^/]+\/messages(\/|$)/.test(canonical)) {
-    return method === "GET" ? "read" : "send";
+}
+
+function isSelfMachine(ctx: LocalityPredicateContext): boolean {
+  return Boolean(ctx.hasLocalMachineService && ctx.machineId && ctx.params.id === ctx.machineId);
+}
+
+export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
+  // ── Local-only daemon routes (`/__alook/local/*`) ──────────────────────
+  {
+    id: "local.memoryCommit",
+    methods: ["POST"],
+    pattern: new RegExp(`^${escapeRegExp(LOCAL_MEMORY_COMMIT_PATH)}$`),
+    exactUrl: { path: LOCAL_MEMORY_COMMIT_PATH, queryMismatchStatus: 405, methodMismatchStatus: 405 },
+    capability: "send",
+    auditOperation: null,
+    locality: { kind: "local_only", handler: "memoryCommit" },
+  },
+  {
+    id: "local.pii",
+    methods: ["GET", "POST"],
+    pattern: new RegExp(`^${escapeRegExp(LOCAL_PII_PATH)}$`),
+    capability: (method) => (method === "GET" ? "read" : "send"),
+    auditOperation: null,
+    locality: { kind: "local_only", handler: "piiLocal" },
+  },
+  {
+    id: "local.messageReminder",
+    methods: ["PUT"],
+    pattern: new RegExp(`^${escapeRegExp(LOCAL_MESSAGE_REMINDER_PATH)}$`),
+    exactUrl: { path: LOCAL_MESSAGE_REMINDER_PATH, queryMismatchStatus: 404, methodMismatchStatus: 405 },
+    capability: "send",
+    auditOperation: null,
+    locality: { kind: "local_only", handler: "messageReminder" },
+  },
+  {
+    id: "local.deniedFallback",
+    methods: "*",
+    pattern: /^\/__alook\/local(?:\/|$)/,
+    auditOperation: null,
+    locality: { kind: "denied", status: 404, code: "not_found", error: "unknown local route" },
+  },
+
+  // ── Explicitly denied `/api/community/*` routes ────────────────────────
+  {
+    id: "denied.nap",
+    methods: "*",
+    pattern: /^\/api\/community\/bots\/me\/nap(?:\/|$)/,
+    auditOperation: null,
+    locality: {
+      kind: "denied",
+      status: 410,
+      code: "command_removed",
+      error: "nap was removed; use local commit to record a memory review",
+    },
+  },
+  {
+    id: "denied.botPii",
+    methods: "*",
+    pattern: /^\/api\/community\/bots\/[^/]+\/pii\/?$/,
+    auditOperation: null,
+    locality: {
+      kind: "denied",
+      status: 403,
+      code: "forbidden",
+      error: "PII management requires a human owner session",
+    },
+  },
+
+  // ── Machines: self-machine `local_first`, owner list `cloud_only`, rest 403
+  {
+    id: "machines.list",
+    methods: ["GET"],
+    pattern: /^\/api\/community\/machines$/,
+    capability: "read",
+    auditOperation: null,
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "machines.info",
+    methods: ["GET"],
+    pattern: /^\/api\/community\/machines\/([^/]+)$/,
+    params: (match) => ({ id: decodeSegment(match[1]!) }),
+    capability: "read",
+    auditOperation: null,
+    locality: {
+      kind: "local_first",
+      shouldHandleLocally: isSelfMachine,
+      handler: "machineInfo",
+    },
+  },
+  {
+    id: "machines.models",
+    methods: ["GET"],
+    pattern: /^\/api\/community\/machines\/([^/]+)\/models$/,
+    params: (match) => ({ id: decodeSegment(match[1]!) }),
+    capability: "read",
+    auditOperation: null,
+    locality: {
+      kind: "local_first",
+      shouldHandleLocally: isSelfMachine,
+      handler: "machineModels",
+    },
+  },
+  {
+    id: "machines.discoverModels",
+    methods: ["POST"],
+    pattern: /^\/api\/community\/machines\/([^/]+)\/discover-models$/,
+    params: (match) => ({ id: decodeSegment(match[1]!) }),
+    capability: "read",
+    auditOperation: null,
+    locality: {
+      kind: "local_first",
+      shouldHandleLocally: isSelfMachine,
+      handler: "machineDiscoverModels",
+      cloudTimeoutMs: (url) => (url.searchParams.get("wait") === "1" ? MODEL_DISCOVERY_WAIT_TIMEOUT_MS : DEFAULT_UPSTREAM_TIMEOUT_MS),
+    },
+  },
+  {
+    id: "machines.denied",
+    methods: "*",
+    pattern: /^\/api\/community\/machines(?:\/|$)/,
+    capability: "read",
+    auditOperation: null,
+    locality: {
+      kind: "denied",
+      status: 403,
+      code: "forbidden",
+      error: "Machine management is not available to bots",
+    },
+  },
+
+  // ── External IM send (`local_first` for `ext_wx_*`, `cloud_only` otherwise)
+  {
+    id: "messages.externalSend",
+    methods: ["POST"],
+    pattern: /^\/api\/community\/messages\/external-send$/,
+    capability: "send",
+    auditOperation: "send",
+    requestTransform: "piiExternalSend",
+    responseTransform: ["annotatePii"],
+    locality: {
+      kind: "local_first",
+      shouldHandleLocally: (ctx) => Boolean(ctx.externalRef?.startsWith("ext_wx_")),
+      handler: "localExternalSend",
+    },
+  },
+
+  // ── Channel messages & attachments (strictly `cloud_only`) ─────────────
+  {
+    id: "channels.messages.seq",
+    methods: ["GET"],
+    pattern: /^\/api\/community\/channels\/([^/]+)\/messages\/seq\/[^/]+$/,
+    capability: "read",
+    auditOperation: "resolve",
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "channels.messages.send",
+    methods: ["POST"],
+    pattern: /^\/api\/community\/channels\/([^/]+)\/messages\/?$/,
+    params: (match) => ({ channelId: decodeSegment(match[1]!) }),
+    capability: "send",
+    auditOperation: "send",
+    preForward: ["waitInFlightAcks"],
+    requestTransform: "piiSend",
+    responseTransform: ["clearZeroReminder", "annotatePii", "ingestLocalWakes"],
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "channels.messages.read",
+    methods: ["GET"],
+    pattern: /^\/api\/community\/channels\/([^/]+)\/messages\/?$/,
+    capability: "read",
+    auditOperation: "read",
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "channels.attachments.download",
+    methods: ["GET", "POST"],
+    pattern: /^\/api\/community\/channels\/([^/]+)\/attachments\/([^/]+)\/?$/,
+    params: (match) => ({ channelId: decodeSegment(match[1]!), attachmentId: decodeSegment(match[2]!) }),
+    capability: "attach",
+    auditOperation: "attachmentDownload",
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "channels.attachments.upload",
+    methods: ["POST"],
+    pattern: /^\/api\/community\/channels\/([^/]+)\/attachments\/?$/,
+    params: (match) => ({ channelId: decodeSegment(match[1]!) }),
+    capability: "attach",
+    auditOperation: "attachmentUpload",
+    responseObserver: "selfUploadCache",
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "channels.members",
+    methods: ["GET", "DELETE"],
+    pattern: /^\/api\/community\/channels\/[^/]+\/members(?:\/self)?$/,
+    capability: "server",
+    auditOperation: (method) => (method === "GET" ? "channelMember" : null),
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "channels.participants.self",
+    methods: ["DELETE"],
+    pattern: /^\/api\/community\/channels\/[^/]+\/participants\/self$/,
+    capability: "server",
+    auditOperation: null,
+    locality: { kind: "cloud_only" },
+  },
+
+  // ── Messages (properties, reactions, hydrate) ──────────────────────────
+  {
+    id: "messages.properties",
+    methods: ["GET", "PUT", "DELETE"],
+    pattern: /^\/api\/community\/messages\/[^/]+\/properties$/,
+    capability: (method) => (method === "GET" ? "read" : "send"),
+    auditOperation: (method) => (
+      method === "GET" ? "messagePropertyList"
+        : method === "PUT" ? "messagePropertySet"
+        : method === "DELETE" ? "messagePropertyRemove"
+        : null
+    ),
+    propertyAuditQuery: true,
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "messages.reactions",
+    methods: ["PUT", "DELETE"],
+    pattern: /^\/api\/community\/messages\/[^/]+\/reactions\/[^/]+$/,
+    capability: "send",
+    auditOperation: "reactAdd",
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "messages.resolve",
+    methods: ["GET"],
+    pattern: /^\/api\/community\/messages\/[^/]+$/,
+    capability: "read",
+    auditOperation: "resolve",
+    locality: { kind: "cloud_only" },
+  },
+
+  // ── Users (inbox, marks, profile, avatar) ──────────────────────────────
+  {
+    id: "users.inbox.pull",
+    methods: ["POST"],
+    pattern: /^\/api\/community\/users\/me\/inbox\/pull$/,
+    capability: "read",
+    auditOperation: "inboxPull",
+    preForward: ["waitInFlightAcks"],
+    responseObserver: "inboxPull",
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "users.inbox.ack",
+    methods: ["POST"],
+    pattern: /^\/api\/community\/users\/me\/inbox\/ack$/,
+    capability: "read",
+    auditOperation: null,
+    responseObserver: "inboxAck",
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "users.inbox.snapshot",
+    methods: ["GET", "POST"],
+    pattern: /^\/api\/community\/users\/me\/inbox\/snapshot$/,
+    capability: "read",
+    auditOperation: "inboxSnapshot",
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "users.marks",
+    methods: ["GET"],
+    pattern: /^\/api\/community\/users\/me\/marks$/,
+    capability: "read",
+    auditOperation: "markList",
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "users.profile",
+    methods: ["GET", "PATCH"],
+    pattern: /^\/api\/community\/users\/me\/profile$/,
+    capability: "profile",
+    auditOperation: (method) => (method === "PATCH" ? "profileBioUpdate" : null),
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "users.avatar",
+    methods: ["POST"],
+    pattern: /^\/api\/community\/users\/me\/avatar$/,
+    capability: "profile",
+    auditOperation: "profileAvatarUpdate",
+    locality: { kind: "cloud_only" },
+  },
+
+  // ── Servers & invites ──────────────────────────────────────────────────
+  {
+    id: "servers.channels.all",
+    methods: ["GET"],
+    pattern: /^\/api\/community\/servers\/channels$/,
+    capability: "server",
+    auditOperation: "listChannels",
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "servers.channels.one",
+    methods: ["GET"],
+    pattern: /^\/api\/community\/servers\/[^/]+\/channels$/,
+    capability: "server",
+    auditOperation: "listChannels",
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "servers.members",
+    methods: ["GET"],
+    pattern: /^\/api\/community\/servers\/[^/]+\/members$/,
+    capability: "server",
+    auditOperation: "listMembers",
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "servers.leave",
+    methods: ["POST"],
+    pattern: /^\/api\/community\/servers\/[^/]+\/leave$/,
+    capability: "server",
+    auditOperation: null,
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "servers.list",
+    methods: ["GET", "POST"],
+    pattern: /^\/api\/community\/servers$/,
+    capability: "server",
+    auditOperation: null,
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "invites.join",
+    methods: ["POST"],
+    pattern: /^\/api\/community\/invites\/[^/]+\/join$/,
+    capability: "server",
+    auditOperation: null,
+    locality: { kind: "cloud_only" },
+  },
+
+  // ── Friends ────────────────────────────────────────────────────────────
+  {
+    id: "friends.list",
+    methods: ["GET"],
+    pattern: /^\/api\/community\/friends\/(accepted|pending)$/,
+    capability: "friend",
+    auditOperation: "listFriends",
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "friends.blocked",
+    methods: ["GET"],
+    pattern: /^\/api\/community\/friends\/blocked$/,
+    capability: "friend",
+    auditOperation: null,
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "friends.request",
+    methods: ["POST"],
+    pattern: /^\/api\/community\/friends\/request$/,
+    capability: "friend",
+    auditOperation: "friendRequest",
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "friends.remove",
+    methods: ["DELETE"],
+    pattern: /^\/api\/community\/friends\/[^/]+$/,
+    capability: "friend",
+    auditOperation: "friendRemove",
+    locality: { kind: "cloud_only" },
+  },
+
+  // ── Bots, platform feedback, schedule, pages ───────────────────────────
+  {
+    id: "bots.list",
+    methods: ["GET"],
+    pattern: /^\/api\/community\/bots$/,
+    capability: "read",
+    auditOperation: null,
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "bots.creationRequests",
+    methods: ["POST"],
+    pattern: /^\/api\/community\/bots\/creation-requests$/,
+    capability: "send",
+    auditOperation: null,
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "servers.setupRequests",
+    methods: ["POST"],
+    pattern: /^\/api\/community\/servers\/setup-requests$/,
+    capability: "send",
+    auditOperation: null,
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "platform.feedback",
+    methods: ["POST"],
+    pattern: /^\/api\/community\/platform\/feedback$/,
+    capability: "send",
+    auditOperation: null,
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "schedule.events.collection",
+    methods: ["GET", "POST"],
+    pattern: /^\/api\/community\/schedule\/events$/,
+    capability: (method) => (method === "GET" ? "read" : "send"),
+    auditOperation: (method) => (method === "GET" ? "scheduleList" : method === "POST" ? "scheduleCreate" : null),
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "schedule.events.item",
+    methods: ["GET", "PATCH", "DELETE"],
+    pattern: /^\/api\/community\/schedule\/events\/[^/]+$/,
+    capability: (method) => (method === "GET" ? "read" : "send"),
+    auditOperation: (method) => (
+      method === "GET" ? "scheduleGet"
+        : method === "PATCH" ? "scheduleUpdate"
+        : method === "DELETE" ? "scheduleDelete"
+        : null
+    ),
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "pages.cover",
+    methods: ["PUT"],
+    pattern: /^\/api\/community\/pages\/[^/]+\/cover$/,
+    capability: "attach",
+    auditOperation: null,
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "pages.operations",
+    methods: ["POST"],
+    pattern: /^\/api\/community\/pages\/[^/]+\/operations$/,
+    capability: "send",
+    auditOperation: null,
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "pages.delete",
+    methods: ["DELETE"],
+    pattern: /^\/api\/community\/pages\/[^/]+$/,
+    capability: "send",
+    auditOperation: null,
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "pages.collection",
+    methods: ["GET", "POST"],
+    pattern: /^\/api\/community\/pages$/,
+    capability: (method) => (method === "GET" ? "read" : "attach"),
+    auditOperation: null,
+    locality: { kind: "cloud_only" },
+  },
+
+  // ── Fail-closed `/api` fallback ────────────────────────────────────────
+  {
+    id: "api.deniedFallback",
+    methods: "*",
+    pattern: /^\/api(?:\/|$)/,
+    auditOperation: null,
+    locality: { kind: "denied", status: 404, code: "not_found", error: "unknown API route" },
+  },
+];
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function stripQuery(pathname: string): string {
+  return pathname.split("?")[0] ?? pathname;
+}
+
+function resolveCapabilityField(spec: ProxyRouteSpec, method: string): string | undefined {
+  return typeof spec.capability === "function" ? spec.capability(method) : spec.capability;
+}
+
+function resolveAuditField(spec: ProxyRouteSpec, method: string): string | null {
+  if (spec.auditOperation === undefined || spec.auditOperation === null) return null;
+  return typeof spec.auditOperation === "function" ? spec.auditOperation(method) : spec.auditOperation;
+}
+
+function extractPropertyMetadata(
+  spec: ProxyRouteSpec,
+  method: string,
+  requestUrl: string,
+): { propertyType: "emoji" | "tag" | "mark" } | undefined {
+  if (!spec.propertyAuditQuery || (method !== "PUT" && method !== "DELETE")) return undefined;
+  const type = new URL(requestUrl, "http://placeholder").searchParams.get("type");
+  return type === "emoji" || type === "tag" || type === "mark" ? { propertyType: type } : undefined;
+}
+
+export function matchProxyRoute(
+  method: string,
+  pathname: string,
+  requestUrl = pathname,
+): MatchedProxyRoute | null {
+  const canonicalPath = stripQuery(pathname);
+  for (const spec of PROXY_ROUTE_TABLE) {
+    const match = spec.pattern.exec(canonicalPath);
+    if (!match) continue;
+    if (spec.exactUrl) {
+      if (requestUrl !== spec.exactUrl.path) {
+        return {
+          spec,
+          params: {},
+          capability: resolveCapabilityField(spec, method),
+          auditOperation: null,
+          queryMismatchStatus: spec.exactUrl.queryMismatchStatus,
+        };
+      }
+      if (spec.methods !== "*" && !spec.methods.includes(method)) {
+        return {
+          spec,
+          params: {},
+          capability: resolveCapabilityField(spec, method),
+          auditOperation: null,
+          methodMismatchStatus: spec.exactUrl.methodMismatchStatus,
+        };
+      }
+    } else if (spec.methods !== "*" && !spec.methods.includes(method)) {
+      continue;
+    }
+    const propertyMetadata = extractPropertyMetadata(spec, method, requestUrl);
+    return {
+      spec,
+      params: spec.params ? spec.params(match) : {},
+      capability: resolveCapabilityField(spec, method),
+      auditOperation: resolveAuditField(spec, method),
+      ...(propertyMetadata ? { propertyMetadata } : {}),
+    };
   }
-  if (method === "POST" && canonical === communityProxyRoutes.externalSend) return "send";
-  if (/^\/api\/community\/channels\/[^/]+\/members(\/|$)/.test(canonical)) return "channelMember";
-
-  if (/^\/api\/community\/channels\/[^/]+\/attachments\/[^/]+/.test(canonical)) return "attachmentDownload";
-  if (/^\/api\/community\/channels\/[^/]+\/attachments(\/|$)/.test(canonical)) return "attachmentUpload";
-
-  if (/^\/api\/community\/messages\/[^/]+$/.test(canonical)) return "resolve";
-
-  if (/^\/api\/community\/servers\/[^/]+\/members(\/|$)/.test(canonical)) return "listMembers";
-  if (/^\/api\/community\/servers\/[^/]+\/channels(\/|$)/.test(canonical)) return "listChannels";
-  if (/^\/api\/community\/servers\/channels(\/|$)/.test(canonical)) return "listChannels";
-
-  if (/^\/api\/community\/friends\/(accepted|pending)(\/|$|\?)/.test(canonical)) return "listFriends";
-
-  if (/^\/api\/community\/friends\/request(\/|$|\?)/.test(canonical)) return "friendRequest";
-  if (method === "DELETE" && /^\/api\/community\/friends\/[^/]+(\/|$|\?)/.test(canonical)) return "friendRemove";
-
-  if (/^\/api\/community\/users\/me\/inbox\/pull(\/|$|\?)/.test(canonical)) return "inboxPull";
-  if (/^\/api\/community\/users\/me\/inbox\/snapshot(\/|$|\?)/.test(canonical)) return "inboxSnapshot";
-  if (/^\/api\/community\/users\/me\/inbox\/ack(\/|$|\?)/.test(canonical)) return null; // ack writes no audit row here (re-homed to daemon reborn-ready signal)
-
-  // A combined `setting profile` invocation is deliberately two canonical
-  // mutations (avatar first, then bio). Keep them distinct in the authoritative
-  // proxy audit so partial completion is visible instead of collapsing both
-  // writes into one ambiguous shell-level event.
-  if (method === "PATCH" && canonical === communityProxyRoutes.profile) return "profileBioUpdate";
-  if (method === "POST" && canonical === communityProxyRoutes.avatar) return "profileAvatarUpdate";
-
-  if (/^\/api\/community\/bots\/me\/nap(\/|$|\?)/.test(canonical)) return "nap";
-  if (/^\/api\/community\/schedule\/events$/.test(canonical)) {
-    if (method === "GET") return "scheduleList";
-    if (method === "POST") return "scheduleCreate";
-    return null;
-  }
-  if (/^\/api\/community\/schedule\/events\/[^/]+$/.test(canonical)) {
-    if (method === "GET") return "scheduleGet";
-    if (method === "PATCH") return "scheduleUpdate";
-    if (method === "DELETE") return "scheduleDelete";
-    return null;
-  }
-
   return null;
 }
 
-function propertyAuditMetadata(
-  method: string,
-  pathname: string,
-  requestUrl: string,
-): { propertyType: "emoji" | "tag" | "mark" } | undefined {
-  if (
-    (method !== "PUT" && method !== "DELETE")
-    || !/^\/api\/community\/messages\/[^/]+\/properties$/.test(pathname)
-  ) return undefined;
-  const type = new URL(requestUrl, "http://placeholder").searchParams.get("type");
-  return type === "emoji" || type === "tag" || type === "mark"
-    ? { propertyType: type }
-    : undefined;
+export function resolveProxyCapability(method: string, pathname: string): string | undefined {
+  const matched = matchProxyRoute(method, pathname, pathname);
+  if (!matched || matched.methodMismatchStatus || matched.queryMismatchStatus) return undefined;
+  if (matched.spec.locality.kind === "denied" && matched.spec.capability === undefined) return undefined;
+  return matched.capability;
+}
+
+export function resolveProxyAuditOperation(pathname: string, method?: string): string | null {
+  const matched = matchProxyRoute(method ?? "GET", pathname, pathname);
+  if (!matched || matched.methodMismatchStatus || matched.queryMismatchStatus) return null;
+  return matched.auditOperation;
 }
 
 export function resolveProxyRoute(pathname: string, method?: string, requestUrl = pathname) {
+  const matched = matchProxyRoute(method ?? "GET", pathname, requestUrl);
   return {
-    canonicalCommunityDoor: isCanonicalCommunityProxyPath(pathname),
-    capability: resolveProxyCapability(method ?? "", pathname),
-    auditOperation: resolveProxyAuditOperation(pathname, method),
-    propertyMetadata: propertyAuditMetadata(method ?? "", pathname, requestUrl),
-    filterPiiSend: method === "POST" && /^\/api\/community\/channels\/[^/]+\/messages\/?$/.test(pathname),
-    externalSend: method === "POST" && pathname === communityProxyRoutes.externalSend,
-    inboxObservation: method !== "POST" ? null
-      : pathname === communityProxyRoutes.inboxPull ? "pull"
-      : pathname === communityProxyRoutes.inboxAck ? "ack" : null,
-    modelDiscovery: method === "POST" && /^\/api\/community\/machines\/[^/]+\/discover-models$/.test(pathname),
+    matched,
+    capability: matched && !matched.methodMismatchStatus && !matched.queryMismatchStatus ? matched.capability : undefined,
+    auditOperation: matched && !matched.methodMismatchStatus && !matched.queryMismatchStatus ? matched.auditOperation : null,
+    propertyMetadata: matched?.propertyMetadata,
   };
 }

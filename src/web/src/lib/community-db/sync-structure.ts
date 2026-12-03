@@ -108,8 +108,15 @@ export function ingestDms(
       .filter((row) => row.type === "dm" || row.type === "group_dm")
       .map((row) => row.id),
   )
+  const currentDirectDmIds = new Set(
+    collectionRows(registry, "channels")
+      .filter((row) => row.type === "dm")
+      .map((row) => row.id),
+  )
   const channels: ChannelRow[] = []
-  const memberships: ChannelMembershipRow[] = []
+  const directDmIds = new Set<string>()
+  const dmMemberships: ChannelMembershipRow[] = []
+  const groupViewerMemberships: ChannelMembershipRow[] = []
   const profilePatches: CommunityProfilePatch[] = []
   for (const dm of response.conversations) {
     if (isGroupDmConversationItem(dm)) {
@@ -124,7 +131,14 @@ export function ingestDms(
       for (const parsedProfile of parsedPreviews) {
         profilePatches.push(communityUserProfilePatch(parsedProfile.id, parsedProfile))
       }
-      memberships.push(canonicalChannelMembershipRow(dm.id, viewerId, "access", { source: "explicit" }))
+      const existingViewerMembership = registry.collections.channelMemberships.get(
+        channelMembershipKey(dm.id, viewerId, "access"),
+      )
+      groupViewerMemberships.push(canonicalChannelMembershipRow(dm.id, viewerId, "access", {
+        source: existingViewerMembership?.source ?? "explicit",
+        ...(existingViewerMembership?.addedBy !== undefined ? { addedBy: existingViewerMembership.addedBy } : {}),
+        ...(existingViewerMembership?.addedAt !== undefined ? { addedAt: existingViewerMembership.addedAt } : {}),
+      }))
       continue
     }
     const channel = CommunityChannelResourceSchema.parse(dm.channel)
@@ -132,14 +146,15 @@ export function ingestDms(
     if (channel.id !== dm.id || channel.type !== "dm" || profile.id !== dm.userId
       || dm.memberships.length !== 2 || !dm.memberships.every(row => row.channelId === dm.id && row.relation === "access")
       || !dm.memberships.some(row => row.userId === viewerId) || !dm.memberships.some(row => row.userId === dm.userId)) throw new Error("DM resource scope mismatch")
+    directDmIds.add(dm.id)
     channels.push(canonicalChannelRow({ ...channel, preview: dm.preview }, registry.collections.channels.get(dm.id)))
-    memberships.push(...dm.memberships.map(row => canonicalChannelMembershipRow(row.channelId, row.userId, row.relation, {
+    dmMemberships.push(...dm.memberships.map(row => canonicalChannelMembershipRow(row.channelId, row.userId, row.relation, {
       source: row.source,
     })))
     profilePatches.push(communityUserProfilePatch(profile.id, profile))
   }
   const dmIds = new Set(channels.map((row) => row.id))
-  const authoritativeDmIds = new Set([...currentDmIds, ...dmIds])
+  const authoritativeDirectDmIds = new Set([...currentDirectDmIds, ...directDmIds])
   const removedDmIds = [...currentDmIds].filter((channelId) => !dmIds.has(channelId))
   notifyManager.batch(() => {
     if (mode === "authoritative") {
@@ -148,15 +163,18 @@ export function ingestDms(
       replaceRows(
         registry,
         "channelMemberships",
-        memberships,
-        (row) => row.relation === "access" && authoritativeDmIds.has(row.channelId),
+        dmMemberships,
+        (row) => row.relation === "access" && authoritativeDirectDmIds.has(row.channelId),
       )
+      if (groupViewerMemberships.length > 0) {
+        upsertRows(registry, "channelMemberships", groupViewerMemberships)
+      }
     } else {
       upsertRows(registry, "channels", channels)
       upsertRows(
         registry,
         "channelMemberships",
-        memberships,
+        [...dmMemberships, ...groupViewerMemberships],
       )
     }
     void writeCanonicalProfilePatches(registry, profilePatches)

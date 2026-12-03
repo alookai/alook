@@ -1,3 +1,4 @@
+import { communityKeys } from "@/lib/query-keys"
 import { invalidateBotSurfaces } from "@/hooks/community/use-bots"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { getCommunityRuntime } from "@/stores/community/runtime"
@@ -166,6 +167,9 @@ export function handleMessageUpdated(
 ) {
   void writeCommunityProfilePatches(approvalProfilePatches(event.approval), getCommunityDbRegistry(context.queryClient), { event: true, resourceSeed: true })
   if (event.botCreation?.status === "approved") invalidateBotSurfaces(context.queryClient)
+  if (event.serverSetup?.status === "approved") {
+    void context.queryClient.invalidateQueries({ queryKey: communityKeys.servers(), exact: true }).catch(() => undefined)
+  }
 
   if (event.approval && (event.approval.status !== "pending" || event.approval.waitingOn !== "you")) {
     invalidateFriends(context.projection)

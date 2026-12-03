@@ -174,18 +174,8 @@ describe("DEFAULT_CAPABILITY_RESOLVER", () => {
     expect(DEFAULT_CAPABILITY_RESOLVER("PUT", "/api/community/messages/m1/reactions/x")).toBe("send");
   });
 
-  it("does not map deleted flat write verbs; inboxPull still matches the generic /inbox read family", () => {
-    // /api/inboxPull's flat ROUTE is deleted, but the resolver's generic
-    // `/inbox` substring rule (unrelated to the specific flat-verb rules)
-    // still fires on this path shape — the daemon proxy only rejects the
-    // capability, it never routes the request, so this mapping is harmless
-    // even with the route gone.
-    expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/inboxPull")).toBe("read");
-    // The flat send/reactAdd/read/resolve/channelMember/friendRequest/listFriends
-    // routes are DELETED — their bare `/api/<verb>` paths no longer carry a
-    // capability rule (they only reached upstream via the flat routes, which
-    // are gone). `/api/send` still matches nothing else, so it's undefined
-    // now, not `send`.
+  it("does not map deleted flat verbs in the declarative route table", () => {
+    expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/inboxPull")).toBeUndefined();
     expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/send")).toBeUndefined();
     expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/reactAdd")).toBeUndefined();
     expect(DEFAULT_CAPABILITY_RESOLVER("POST", "/api/friendRequest")).toBeUndefined();
@@ -1056,13 +1046,20 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
       "/api/community/users/me/inbox/snapshot",
       { "accept-encoding": "gzip, deflate" },
     );
-    const getResponse = await fetch(`${proxy.url}/api/community/users/me/inbox/pull`, {
+    const readResponse = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
       headers: {
         authorization: `Bearer ${reg.voucher}`,
         "accept-encoding": "deflate",
       },
     });
-    await getResponse.arrayBuffer();
+    await readResponse.arrayBuffer();
+    const wrongMethodPull = await fetch(`${proxy.url}/api/community/users/me/inbox/pull`, {
+      headers: {
+        authorization: `Bearer ${reg.voucher}`,
+        "accept-encoding": "deflate",
+      },
+    });
+    expect(wrongMethodPull.status).toBe(404);
 
     expect(upstream.seen.map((request) => request.acceptEncoding)).toEqual(["gzip, deflate", "deflate"]);
     expect(onInboxPullResponse).not.toHaveBeenCalled();

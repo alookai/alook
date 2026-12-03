@@ -470,7 +470,7 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
           const channel = registry.collections.channels.get(channelId)
           const remaining = registry.collections.attentionScopes.get(channelId)
           if (channel && Math.max(remaining?.lastUnreadSeq ?? 0, remaining?.lastAttentionSeq ?? 0) <= data.seq) {
-            if (channel.type === "dm") dismissConversation(registry.accountId, { kind: "dm", channelId })
+            if (channel.type === "dm" || channel.type === "group_dm") dismissConversation(registry.accountId, { kind: "dm", channelId })
             else if (channel.serverId) dismissConversation(registry.accountId, { kind: "server", serverId: channel.serverId, channelId })
           }
         }

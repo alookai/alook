@@ -79,7 +79,7 @@ describe("community onboarding journey", () => {
     advanceCommunityOnboarding(runtime(), "harness", "machine", { harness: "codex", setupMode: "agent" });
     switchCommunityOnboardingSetup(runtime(), "manual");
     expect(readCommunityOnboardingState(runtime())).toMatchObject({ stage: "machine", setupMode: "manual" });
-    advanceCommunityOnboarding(runtime(), "machine", "identity", { machineId: "machine-1", model: "model-1" });
+    advanceCommunityOnboarding(runtime(), "machine", "model", { machineId: "machine-1", model: "model-1" });
     switchCommunityOnboardingSetup(runtime(), "agent");
     expect(readCommunityOnboardingState(runtime())).toMatchObject({ stage: "machine", setupMode: "agent", machineId: "machine-1", model: "model-1" });
     advanceCommunityOnboarding(runtime(), "machine", "initializing");
@@ -146,12 +146,11 @@ describe("community onboarding journey", () => {
   it("completes only after initialization finishes", () => {
     startCommunityOnboarding(runtime());
     advanceCommunityOnboarding(runtime(), "harness", "machine");
-    advanceCommunityOnboarding(runtime(), "machine", "identity");
-    advanceCommunityOnboarding(runtime(), "identity", "initializing");
-    const result = { serverId: "server", publicChannelId: "channel", privateChannelId: "private", leadBotId: "lead", bots: [] };
-    updateCommunityOnboardingInitialization(runtime(), current => ({ ...current, result, pendingDestination: "/c/channels/server/channel" }));
-    completeCommunityOnboarding(runtime(), "/c/channels/server/channel");
-    completeCommunityOnboarding(runtime(), "/c/channels/server/channel");
+    advanceCommunityOnboarding(runtime(), "machine", "initializing");
+    const result = { dmChannelId: "dm-butler", botId: "bot-1", botName: "Mireille" };
+    updateCommunityOnboardingInitialization(runtime(), current => ({ ...current, result, pendingDestination: "/c/me/dm-butler" }));
+    completeCommunityOnboarding(runtime(), "/c/me/dm-butler");
+    completeCommunityOnboarding(runtime(), "/c/me/dm-butler");
     expect(readCommunityOnboardingState(runtime())).toBeNull();
     expect(analytics.product).toHaveBeenCalledOnce();
     expect(analytics.product).toHaveBeenCalledWith({ event: "community_onboarding_completed" }, expect.any(Function));
@@ -162,14 +161,14 @@ describe("community onboarding journey", () => {
   it("does not clear or emit for a pending initialization or an uncommitted destination", () => {
     startCommunityOnboarding(runtime());
     advanceCommunityOnboarding(runtime(), "harness", "initializing");
-    completeCommunityOnboarding(runtime(), "/c/channels/server/channel");
+    completeCommunityOnboarding(runtime(), "/c/me/dm-butler");
     expect(readCommunityOnboardingState(runtime())?.stage).toBe("initializing");
-    const result = { serverId: "server", publicChannelId: "channel", privateChannelId: "private", leadBotId: "lead", bots: [] };
-    updateCommunityOnboardingInitialization(runtime(), current => ({ ...current, result, pendingDestination: "/c/channels/server/channel" }));
+    const result = { dmChannelId: "dm-butler", botId: "bot-1", botName: "Mireille" };
+    updateCommunityOnboardingInitialization(runtime(), current => ({ ...current, result, pendingDestination: "/c/me/dm-butler" }));
     completeCommunityOnboarding(runtime(), "/c/me");
     expect(readCommunityOnboardingState(runtime())?.stage).toBe("initializing");
     skipCommunityOnboarding(runtime());
-    completeCommunityOnboarding(runtime(), "/c/channels/server/channel");
+    completeCommunityOnboarding(runtime(), "/c/me/dm-butler");
     expect(analytics.product).not.toHaveBeenCalled();
   });
 

@@ -13,6 +13,7 @@ import { useFileDownload } from "@/lib/file-download"
 import { cn } from "@/lib/utils"
 import { AttachmentContextMenu } from "./attachment-context-menu"
 import { withImageGallery } from "./image-preview-gallery"
+import { useMessageOverlayHost } from "./message-overlay-host"
 import {
   IMAGE_STACK_MAX_VISIBLE_CARDS,
   IMAGE_STACK_REST_TRANSFORMS,
@@ -124,10 +125,11 @@ function StackCard({
       onPointerEnter={onCardPointerEnter}
       onFocus={onCardFocus}
       className={cn(
-        "absolute top-0 left-0 h-(--image-stack-height) origin-bottom-left will-change-transform motion-reduce:transition-none",
+        "absolute top-0 left-0 h-(--image-stack-height) origin-bottom-left motion-reduce:transition-none",
+        (draggingTop || expanded || throwDirection !== null) && "will-change-transform",
         draggingTop
           ? "transition-none"
-          : "transition-all duration-300 ease-out",
+          : "message-image-stack-card-transition duration-300 ease-out",
         fadingOutThrow && "pointer-events-none opacity-0",
       )}
       style={{
@@ -200,10 +202,16 @@ export function MessageImageStack({
   onPreviewImage?: (image: ImagePreview) => void
   onImageLoad?: () => void
 }) {
+  const overlayHost = useMessageOverlayHost()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const cardMeasureRef = useRef<HTMLDivElement | null>(null)
   const dragGestureRef = useRef<DragSwipeGesture | null>(null)
   const suppressNextClickRef = useRef(false)
+
+  const isScrollHoverSuppressed = () => (
+    Boolean(overlayHost?.isScrolling())
+    || Boolean(containerRef.current?.closest('[data-message-rows][data-scrolling="true"]'))
+  )
 
   const firstItem = items[0]
   const aspectRatio = clampStackAspectRatio(firstItem?.attachment.width, firstItem?.attachment.height)
@@ -327,6 +335,7 @@ export function MessageImageStack({
 
   const handlePointerEnter = (event: React.PointerEvent<HTMLDivElement>) => {
     if (selectMode || touchOnlyMode || event.pointerType === "touch") return
+    if (isScrollHoverSuppressed()) return
     syncFanStep()
     setHovered(true)
   }
@@ -350,7 +359,20 @@ export function MessageImageStack({
   }
 
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!touchOnlyMode || event.pointerType === "touch") return
+    if (event.pointerType === "touch") return
+    if (!touchOnlyMode) {
+      if (selectMode || isScrollHoverSuppressed()) return
+      if (!hovered) {
+        syncFanStep()
+        setHovered(true)
+        const card = event.target instanceof Element
+          ? event.target.closest<HTMLElement>("[data-stack-card-slot]")
+          : null
+        const slot = card ? Number(card.dataset.stackCardSlot) : Number.NaN
+        if (Number.isInteger(slot)) setHoveredSlot(slot)
+      }
+      return
+    }
     const gesture = dragGestureRef.current
     if (!gesture || gesture.pointerId !== event.pointerId) return
     const wasLocked = gesture.lockedHorizontal
@@ -526,6 +548,7 @@ export function MessageImageStack({
               selectMode={selectMode}
               onCardPointerEnter={(event) => {
                 if (selectMode || touchOnlyMode || event.pointerType === "touch") return
+                if (isScrollHoverSuppressed()) return
                 setHoveredSlot(slot)
               }}
               onCardFocus={() => {

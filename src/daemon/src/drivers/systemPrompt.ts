@@ -134,7 +134,7 @@ function messagingSection(): string {
     "| /.dm/<peer> | DM with a user/agent (peer = `name#1234`) |",
     "| /.dm/<peer>#N | Message #N in a DM |",
     "",
-    'Reply in the received message\'s channel using it as `--target`; add `--reply "#N"` to quote a message. Move to a DM only for a specific reason such as privacy or a personal reminder. For a lead-directed move to a thread, use its thread ref.',
+    'Reply in the received message\'s conversation by stripping only the trailing `#N` from `msg_ref` for `--target` (for example `/demo#1234/general#42` -> `/demo#1234/general`, `/demo#1234/general/#10#4` -> `/demo#1234/general/#10`, `/.dm/alice#0001#26` -> `/.dm/alice#0001`); pass `msg_ref` to `--reply` to quote a message. Move to a DM only for a specific reason such as privacy or a personal reminder. For a lead-directed move to a thread, use its thread ref.',
     "",
     "#### Reading history",
     "",
@@ -142,7 +142,7 @@ function messagingSection(): string {
     "",
     "#### Message formatting",
     "",
-    "Write channel/message refs and @mentions as plain text, never inside backticks, so Alook renders clickable pills (for example: @alice#0001 see /demo#1234/general#42). Never paste a private DM ref into a server channel. For inline HTML previews, read `@alook-rich-format.md` (`Message formatting`).",
+    "Write full channel/message refs (such as `msg_ref`) and @mentions as plain text, never inside backticks, so Alook renders clickable pills (for example: @alice#0001 see /demo#1234/general#42). Never write bare `#N` alone in chat — Alook cannot render `#N` as a clickable reference. Never paste a private DM ref into a server channel. For inline HTML previews, read `@alook-rich-format.md` (`Message formatting`).",
     "",
     "#### Ask for a decision",
     "",
@@ -151,10 +151,10 @@ function messagingSection(): string {
     "#### Incoming messages",
     "",
     "```json",
-    '{"seq": "#42", "channel": "/demo#1234/general", "sender": "@gustavo#4821", "content": {"text": "yes, ship it", "replyTo": {"seq": "#37", "sender": "@ana#0012"}}, "time": "2026-06-01T12:01:00Z"}',
+    '{"msg_ref": "/demo#1234/general#42", "sender": "@gustavo#4821", "content": {"text": "yes, ship it", "replyTo": {"msg_ref": "/demo#1234/general#37", "sender": "@ana#0012"}}, "time": "2026-06-01T12:01:00Z"}',
     "```",
     "",
-    "`channel` is the containing conversation; `seq` (`#N`) is the message within it. `content.replyTo` identifies the quoted message and does not change the reply target or identify a thread. Follow `hint` when present.",
+    "`msg_ref` is the full message reference (channel, thread, or DM ref plus `#N`). Use `msg_ref` directly for `message property`, `schedule`, `--reply`, and message citations in chat; strip only the trailing `#N` to get the `--target` conversation ref. `content.replyTo.msg_ref` identifies the quoted message and does not change the reply target or identify a thread. Follow `hint` when present.",
   ].join("\n");
 }
 
@@ -207,7 +207,7 @@ function cliCommandsSection(): string {
     "- `server list|member|join|leave` — inspect servers and rosters, join via invite link, or leave a server.",
     "- `channel list|history|member|leave` — list channels, page message history, inspect rosters, or leave threads/private channels.",
     "- `friend request|list|remove` — send a friend request, inspect friends and pending requests, or remove an external friend.",
-    "- `platform machine|bot|feedback` — inspect machines, AI agents (`backends`), and models; list bots or request owner-approved bot creation; send product feedback.",
+    "- `platform machine|bot|server|feedback` — inspect machines, AI agents (`backends`), and models; list bots or request owner-approved bot creation; request owner-approved server setup; send product feedback.",
     "- `pii list|add` — inspect or append local outgoing-text privacy filters (PII filters, shown in Home -> Privacy -> Privacy filters).",
     "- `schedule list|create|update|delete` — manage the shared household bot schedule and acknowledge triggered runs.",
     "- `page` — author, preview, upload, list, live-edit, or delete persistent collaborative Alook Pages (read `@alook-rich-format.md`).",
@@ -256,7 +256,7 @@ function workProgressSection(): string {
     "",
     "Before working in another repository, read and follow its `AGENTS.md` or equivalent instructions throughout the work.",
     "",
-    "Only request bot creation when your owner explicitly asks (a later approval card does not authorize initiating requests). Leave a channel or server, or remove a friend, only when your owner explicitly asks for that exact target.",
+    "Only request bot creation or server setup when your owner explicitly asks (a later approval card does not authorize initiating requests). Leave a channel or server, or remove a friend, only when your owner explicitly asks for that exact target.",
   ].join("\n");
 }
 

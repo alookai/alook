@@ -14,7 +14,7 @@ import { ChannelDndScope, ChannelDropContainer, useChannelDragActive } from "./c
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from "@/components/ui/context-menu"
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
-import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollArea, ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { SortableCategory } from "./sortable-category"
@@ -465,16 +465,15 @@ function ChannelSidebarContent({
             )}
           </DropdownMenu>
           {serverId && (
-            <>
-              <Button variant="ghost" size="icon"
+            <div className="ml-auto shrink-0">
+              <IconButton variant="ghost" size="icon"
                 onClick={() => onInvitePopoverOpenChange?.(true)}
                 disabled={!onInvitePopoverOpenChange}
-                className="ml-auto grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground sm:size-7 enabled:hover:bg-accent enabled:hover:text-foreground disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                aria-label="Invite to server"
-                title="Invite to server"
+                className="grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground sm:size-7 enabled:hover:bg-accent enabled:hover:text-foreground disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                tooltip="Invite to server"
               >
                 <UserPlus className="size-4" />
-              </Button>
+              </IconButton>
               {onInvitePopoverOpenChange && (
                 <InviteDialog
                   open={!!invitePopoverOpen}
@@ -483,7 +482,7 @@ function ChannelSidebarContent({
                   serverName={serverName}
                 />
               )}
-            </>
+            </div>
           )}
         </header>
       )}

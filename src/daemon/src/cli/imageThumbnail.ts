@@ -2,6 +2,7 @@ import {
   MAX_ATTACHMENT_THUMBNAIL_EDGE_PX,
   MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES,
 } from "@alook/shared/constants/community";
+import { decodeRasterImage, encodeRasterJpeg, resizeRasterImage } from "./rasterImage.js";
 
 const RASTER_CONTENT_TYPES = new Set([
   "image/png",
@@ -27,10 +28,8 @@ export async function prepareCommunityImageUpload(
 
   let required = bytes.byteLength > MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES;
   try {
-    const { default: sharp } = await import("sharp");
-    const metadata = await sharp(bytes, { failOn: "error" }).metadata();
-    const width = metadata.width;
-    const height = metadata.height;
+    const { image } = await decodeRasterImage(bytes);
+    const { width, height } = image;
     if (!width || !height) {
       if (required) throw new Error("missing image dimensions");
       return {};
@@ -50,16 +49,14 @@ export async function prepareCommunityImageUpload(
       const scale = DIMENSION_SCALE ** attempt;
       const targetWidth = Math.max(1, Math.round(fittedWidth * scale));
       const targetHeight = Math.max(1, Math.round(fittedHeight * scale));
+      const resized = await resizeRasterImage(image, {
+        width: targetWidth,
+        height: targetHeight,
+        fit: "inside",
+        withoutEnlargement: true,
+      });
       for (const quality of QUALITIES) {
-        const jpeg = await sharp(bytes, { failOn: "error" })
-          .resize({
-            width: targetWidth,
-            height: targetHeight,
-            fit: "inside",
-            withoutEnlargement: true,
-          })
-          .jpeg({ quality })
-          .toBuffer();
+        const jpeg = await encodeRasterJpeg(resized, quality);
         if (jpeg.byteLength <= MAX_ATTACHMENT_THUMBNAIL_SIZE_BYTES) {
           return { thumbnail: new Uint8Array(jpeg), width, height };
         }

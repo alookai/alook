@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
+import { presentCanonicalMessage } from "@/lib/community/message-wire"
+import { messageResourceFixture } from "@/test/community-resource-fixtures"
 import { fireEvent, render } from "@/test/react-dom-harness"
 import { MessageReplyPreview } from "./message-reply-preview"
 
@@ -46,5 +48,25 @@ describe("shared message reply preview", () => {
   it("does not reserve a quote when the relation is absent", () => {
     const view = render(<MessageReplyPreview reply={undefined} authorName="Peer" />)
     expect(view.container).toBeEmptyDOMElement()
+  })
+
+  it("reserves the 20px skeleton row when presentCanonicalMessage emits a replyToId-only placeholder", () => {
+    const target = messageResourceFixture({ id: "target", channelId: "c1", authorId: "u2", authorName: "Peer", content: "Original body" })
+    const related = messageResourceFixture({ id: "m2", channelId: "c1", replyToId: target.id })
+    const loadingMsg = presentCanonicalMessage(related)
+    const view = render(<MessageReplyPreview reply={loadingMsg.replyTo} authorName={loadingMsg.replyTo?.authorName ?? ""} />)
+    const button = view.getByRole("button", { name: "Show original message" })
+    expect(getComputedStyle(button).height).toBe("20px")
+    expect(button).toHaveAttribute("aria-busy", "true")
+    expect(view.getByRole("status", { name: "Loading quoted message" })).toBeVisible()
+    expect(view.container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(2)
+
+    const resolvedMsg = presentCanonicalMessage(related, target)
+    view.rerender(<MessageReplyPreview reply={resolvedMsg.replyTo} authorName={resolvedMsg.replyTo?.authorName ?? ""} />)
+    expect(view.getByRole("button", { name: "Show original message" })).toBe(button)
+    expect(getComputedStyle(button).height).toBe("20px")
+    expect(view.queryByRole("status")).toBeNull()
+    expect(view.getByText("@Peer")).toBeVisible()
+    expect(view.getByText("Original body")).toBeVisible()
   })
 })

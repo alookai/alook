@@ -1,7 +1,7 @@
 import staticContractInput0 from "../../../app/globals.css?raw"
 import { describe, it, expect, vi } from "vitest"
 import React from "react"
-import { act, fireEvent } from "@/test/react-dom-harness"
+import { act, fireEvent, screen } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { resolve } from "node:path"
 
@@ -102,7 +102,9 @@ describe("MessageBody — remote image geometry", () => {
       naturalHeight: { configurable: true, value: 450 },
     })
     await act(async () => fireEvent.load(image))
-    expect(renderer!.getByTitle("Download image").tagName).toBe("BUTTON")
+    const downloadButton = renderer!.getByRole("button", { name: "Download image" })
+    expect(downloadButton.tagName).toBe("BUTTON")
+    expect(downloadButton).not.toHaveAttribute("title")
   })
 
   it("caps community Markdown images at 300px without distorting their ratio", () => {
@@ -414,7 +416,7 @@ describe("MessageBody — long Markdown and table fullscreen", () => {
     act(() => {
       fireEvent.click(renderer!.getByRole("button", { name: "View fullscreen", exact: true }))
     })
-    const fullscreen = document.querySelector('[data-streamdown="table-fullscreen"]')
+    const fullscreen = document.querySelector('[data-message-block-fullscreen="table"]')
     expect(fullscreen).not.toBeNull()
     const fullscreenTable = fullscreen!.querySelector('[data-streamdown="table"]')
     expect(fullscreenTable).not.toBeNull()
@@ -422,9 +424,9 @@ describe("MessageBody — long Markdown and table fullscreen", () => {
     expect(fullscreenTable!.textContent).toContain("LAST_TABLE")
 
     act(() => {
-      fireEvent.click(renderer!.getByRole("button", { name: "Exit fullscreen", exact: true }))
+      fireEvent.click(screen.getByRole("button", { name: "Close", exact: true }))
     })
-    expect(document.querySelector('[data-streamdown="table-fullscreen"]')).toBeNull()
+    expect(document.querySelector('[data-message-block-fullscreen="table"]')).toBeNull()
     expect(renderer!.container.querySelector('[data-streamdown="table"]')).not.toBeNull()
   })
 
@@ -450,9 +452,11 @@ describe("MessageBody — long Markdown and table fullscreen", () => {
     })
 
     const tableWrapper = renderer!.container.querySelector<HTMLElement>('[data-streamdown="table-wrapper"]')!
-    const tableScroll = Array.from(tableWrapper.children).find(
-      (child): child is HTMLElement => child instanceof HTMLElement && Boolean(child.querySelector('[data-streamdown="table"]')),
-    )!
+    const tableScroll =
+      tableWrapper.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+      ?? Array.from(tableWrapper.children).find(
+        (child): child is HTMLElement => child instanceof HTMLElement && Boolean(child.querySelector('[data-streamdown="table"]')),
+      )!
     const tableActions = Array.from(tableWrapper.children).find(
       (child): child is HTMLElement => child instanceof HTMLElement && !child.querySelector('[data-streamdown="table"]'),
     )!

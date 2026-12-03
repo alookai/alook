@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from "vitest"
 import { Command } from "commander"
+import {
+  BotCreationSubmitSchema,
+  CommunityBotCreateRequestSchema,
+  ServerSetupSubmitSchema,
+  parseDecisionCardCliInput,
+} from "@alook/shared"
 import { registerPlatformCommands } from "./platform"
+import { registerUseCommands } from "./use"
 import { createProxyServerApi } from "./proxyServerApi"
 
 async function run(args: string[], fetchImpl = vi.fn(async () => Response.json({ machines: [] })), text?: string) {
@@ -72,5 +79,105 @@ describe("platform feedback transport", () => {
     await expect(run(["platform", "feedback", "--stdin"], fetchImpl, " \n")).rejects.toMatchObject({ code: "INVALID_FEEDBACK" });
     await expect(run(["platform", "feedback"], fetchImpl)).rejects.toThrow("required option");
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe("platform server setup transport", () => {
+  const spec = {
+    name: "Growth Lab",
+    description: "Weekly experiments",
+    reason: "Organize product experiments by channel",
+    bots: ["Thiago#0003"],
+    categories: [{ name: "Workspace", private: false, channels: [{ name: "ideas", type: "text" }] }],
+  };
+
+  it("posts validated --setup and --stdin payloads through the proxy without caller identity", async () => {
+    const fetchImpl = vi.fn(async () => Response.json({ kind: "server_setup_request", status: "pending", requestId: "req" }));
+    const result = await run(["platform", "server", "--setup", JSON.stringify(spec)], fetchImpl);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://proxy/api/community/servers/setup-requests");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toMatchObject({ requestId: expect.any(String), ...spec });
+    expect(result.output).toHaveBeenCalledWith({ success: { kind: "server_setup_request", status: "pending", requestId: "req" } });
+
+    fetchImpl.mockClear();
+    await run(["platform", "server", "--stdin"], fetchImpl, JSON.stringify(spec));
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("rejects missing reason, invalid JSON, owner injection and conflicting flags before transport", async () => {
+    const fetchImpl = vi.fn();
+    const help = await run(["platform", "server"], fetchImpl);
+    expect(help.output.mock.calls[0][0].success.usage).toContain("--setup");
+    await expect(run(["platform", "server", "--setup", JSON.stringify(spec), "--stdin"], fetchImpl, JSON.stringify(spec))).rejects.toMatchObject({ code: "INVALID_ACTION" });
+    await expect(run(["platform", "server", "--setup", "{"], fetchImpl)).rejects.toMatchObject({ code: "INVALID_PROPOSAL" });
+    await expect(run(["platform", "server", "--setup", JSON.stringify({ ...spec, reason: "  " })], fetchImpl)).rejects.toMatchObject({ code: "REASON_REQUIRED", platformDetails: { field: "reason" } });
+    await expect(run(["platform", "server", "--setup", JSON.stringify({ ...spec, ownerId: "stranger" })], fetchImpl)).rejects.toMatchObject({ code: "INVALID_PROPOSAL" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("embeds schema-valid JSON examples in -h help for platform and use JSON commands", () => {
+    const program = new Command("alook").exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} });
+    registerPlatformCommands(program, () => createProxyServerApi({ proxyUrl: "http://proxy", voucher: "vch_private", fetchImpl: vi.fn() }), vi.fn());
+    registerUseCommands(program, vi.fn());
+
+    const extractJsonExample = (helpText: string, flag: string): unknown => {
+      const normalized = helpText.replace(/\s+/g, " ");
+      const start = normalized.indexOf(flag);
+      expect(start).toBeGreaterThanOrEqual(0);
+      const afterEg = normalized.indexOf("e.g. ", start);
+      expect(afterEg).toBeGreaterThan(start);
+      const openBrace = normalized.indexOf("{", afterEg);
+      expect(openBrace).toBeGreaterThan(afterEg);
+      let depth = 0;
+      let end = -1;
+      for (let i = openBrace; i < normalized.length; i += 1) {
+        if (normalized[i] === "{") depth += 1;
+        else if (normalized[i] === "}") {
+          depth -= 1;
+          if (depth === 0) {
+            end = i + 1;
+            break;
+          }
+        }
+      }
+      expect(end).toBeGreaterThan(openBrace);
+      return JSON.parse(normalized.slice(openBrace, end));
+    };
+
+    const platform = program.commands.find((cmd) => cmd.name() === "platform")!;
+    const platformBotHelp = platform.commands.find((cmd) => cmd.name() === "bot")!.helpInformation();
+    const platformServerHelp = platform.commands.find((cmd) => cmd.name() === "server")!.helpInformation();
+    const use = program.commands.find((cmd) => cmd.name() === "use")!;
+    const useBotHelp = use.commands.find((cmd) => cmd.name() === "bot")!.helpInformation();
+    const useServerHelp = use.commands.find((cmd) => cmd.name() === "server")!.helpInformation();
+
+    const botProposal = extractJsonExample(platformBotHelp, "--create");
+    expect(BotCreationSubmitSchema.safeParse({ requestId: "req-1", bots: [botProposal] }).success).toBe(true);
+
+    const serverProposal = extractJsonExample(platformServerHelp, "--setup") as Record<string, unknown>;
+    expect(ServerSetupSubmitSchema.safeParse({ requestId: "req-1", ...serverProposal }).success).toBe(true);
+
+    const useBotExample = extractJsonExample(useBotHelp, "--create") as Record<string, unknown>;
+    expect(CommunityBotCreateRequestSchema.safeParse({
+      name: useBotExample.name,
+      machineId: useBotExample.machineId,
+      runtime: useBotExample.backendId,
+      description: useBotExample.description,
+    }).success).toBe(true);
+
+    const useServerCreateExample = extractJsonExample(useServerHelp, "--create");
+    expect(useServerCreateExample).toEqual({ name: "CastPulse", description: "Product hub" });
+
+    const useServerInviteExample = extractJsonExample(useServerHelp, "--invite") as { server?: string; friend?: string };
+    expect(useServerInviteExample.server).toMatch(/^.+#\d{4}$/);
+    expect(useServerInviteExample.friend).toMatch(/^.+#\d{4}$/);
+
+    // Sanity-check the message send --ask inline JSON example shape too.
+    expect(parseDecisionCardCliInput({
+      summary: "Pick next step",
+      questions: [{ header: "Priority", question: "Where should we start?", options: [{ label: "Add dev bot", recommended: true }, { label: "Ship now" }] }],
+    }).success).toBe(true);
   });
 });

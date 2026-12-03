@@ -15,8 +15,7 @@ import * as fs from "node:fs";
 import { createHash, randomBytes, type Hash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { acquireLock, releaseLock, lockPathFor } from "./filelock.js";
-import type { ContextTimelineEntry, SystemEntryType } from "./types.js";
-import type { Message } from "../server/contract.js";
+import type { ContextTimelineEntry, SystemEntryType, TimelineMessage } from "./types.js";
 import { localISOString } from "../util/localTime.js";
 
 export { localISOString };
@@ -1077,8 +1076,8 @@ export async function sweepTimelineHistory(
 }
 
 export interface NewEntryFields {
-  /** The messages the agent saw this turn (verbatim inbox-pull payload). */
-  messages: Message[];
+  /** The messages the agent saw this turn (verbatim agent-facing payload). */
+  messages: TimelineMessage[];
   sessionId?: string | null;
   provider?: string | null;
 }

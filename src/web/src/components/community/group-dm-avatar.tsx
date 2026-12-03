@@ -16,7 +16,7 @@ export function GroupDmAvatar({
 }) {
   const tiles = members.slice(0, 4)
   const radiusClass = size === 24 ? "rounded-md" : size === 56 ? "rounded-2xl" : "rounded-lg"
-  const paddingClass = size === 56 ? "p-1 gap-1" : "p-0.5 gap-0.5"
+  const paddingClass = size === 56 ? "p-1 gap-1" : size === 24 ? "p-0.5 gap-px" : "p-0.5 gap-0.5"
   const tileSize = size === 24 ? 9 : size === 56 ? 22 : 13
 
   if (tiles.length === 0) {
@@ -61,7 +61,11 @@ export function GroupDmAvatar({
       style={{ width: size, height: size }}
     >
       {tiles.map((member) => (
-        <span key={member.id} className="flex items-center justify-center">
+        <span
+          key={member.id}
+          className="flex shrink-0 items-center justify-center overflow-hidden rounded-full leading-none"
+          style={{ width: tileSize, height: tileSize }}
+        >
           <Avatar label={member.avatar} seed={member.id} size={tileSize} />
         </span>
       ))}

@@ -601,15 +601,175 @@ export function useCanonicalIdentitiesByUserId(userIds?: readonly string[], enab
   return useCanonicalIdentitiesProjection(userIds, enabled).data
 }
 
+function profilesShallowEqual(
+  a: CommunityResourceProfile | undefined,
+  b: CommunityResourceProfile | undefined,
+): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  const keysA = Object.keys(a) as (keyof CommunityResourceProfile)[]
+  const keysB = Object.keys(b) as (keyof CommunityResourceProfile)[]
+  if (keysA.length !== keysB.length) return false
+  for (let i = 0; i < keysA.length; i += 1) {
+    const key = keysA[i]!
+    if (a[key] !== b[key]) return false
+  }
+  return true
+}
+
+class ProfileSubscriptionHub {
+  private readonly listenersByUserId = new Map<string, Set<() => void>>()
+  private readonly snapshotsByUserId = new Map<string, CommunityResourceProfile | undefined>()
+  private totalListeners = 0
+  private unsubscribeCollection: (() => void) | null = null
+  private unsubscribeQueryCache: (() => void) | null = null
+  private lastWarmArray: readonly CommunityResourceProfile[] | undefined
+  private lastWarmById = new Map<string, CommunityResourceProfile>()
+
+  constructor(private readonly registry: CommunityDbRegistry) {}
+
+  private readWarmProfile(userId: string): CommunityResourceProfile | undefined {
+    const rows = this.registry.queryClient.getQueryData<CommunityResourceProfile[]>(
+      communityKeys.communityDbCollection(this.registry.scopeId, "profiles"),
+    )
+    if (!rows) {
+      if (this.lastWarmArray !== undefined) {
+        this.lastWarmArray = undefined
+        this.lastWarmById = new Map()
+      }
+      return undefined
+    }
+    if (rows !== this.lastWarmArray) {
+      this.lastWarmArray = rows
+      const next = new Map<string, CommunityResourceProfile>()
+      for (let i = 0; i < rows.length; i += 1) {
+        const row = rows[i]
+        if (row) next.set(row.id, row)
+      }
+      this.lastWarmById = next
+    }
+    return this.lastWarmById.get(userId)
+  }
+
+  private readCurrentProfile(userId: string): CommunityResourceProfile | undefined {
+    return this.registry.collections.profiles.get(userId) ?? this.readWarmProfile(userId)
+  }
+
+  private reconcileSnapshot(userId: string): { changed: boolean; value: CommunityResourceProfile | undefined } {
+    const next = this.readCurrentProfile(userId)
+    const hasPrev = this.snapshotsByUserId.has(userId)
+    const prev = this.snapshotsByUserId.get(userId)
+    if (hasPrev && profilesShallowEqual(prev, next)) {
+      return { changed: false, value: prev }
+    }
+    this.snapshotsByUserId.set(userId, next)
+    return { changed: hasPrev, value: next }
+  }
+
+  private notifyUserId(userId: string) {
+    const bucket = this.listenersByUserId.get(userId)
+    if (!bucket || bucket.size === 0) return
+    const { changed } = this.reconcileSnapshot(userId)
+    if (!changed) return
+    for (const listener of bucket) listener()
+  }
+
+  private attach() {
+    if (this.unsubscribeCollection !== null) return
+    const collectionSub = this.registry.collections.profiles.subscribeChanges(
+      (batch) => {
+        const affected = new Set<string>()
+        for (const change of batch) {
+          const id = typeof change.key === "string" ? change.key : change.value?.id
+          if (id) affected.add(id)
+        }
+        for (const id of affected) this.notifyUserId(id)
+      },
+      { includeInitialState: false },
+    )
+    this.unsubscribeCollection = () => collectionSub.unsubscribe()
+    this.unsubscribeQueryCache = this.registry.queryClient.getQueryCache().subscribe((event) => {
+      const key = event.query.queryKey
+      if (
+        key.length === 4
+        && key[0] === "community"
+        && key[1] === "db"
+        && key[2] === this.registry.scopeId
+        && key[3] === "profiles"
+      ) {
+        for (const userId of this.listenersByUserId.keys()) {
+          this.notifyUserId(userId)
+        }
+      }
+    })
+  }
+
+  private detach() {
+    this.unsubscribeCollection?.()
+    this.unsubscribeCollection = null
+    this.unsubscribeQueryCache?.()
+    this.unsubscribeQueryCache = null
+    this.snapshotsByUserId.clear()
+    this.lastWarmArray = undefined
+    this.lastWarmById = new Map()
+  }
+
+  subscribe(userId: string, listener: () => void): () => void {
+    let bucket = this.listenersByUserId.get(userId)
+    if (!bucket) {
+      bucket = new Set()
+      this.listenersByUserId.set(userId, bucket)
+    }
+    bucket.add(listener)
+    this.totalListeners += 1
+    if (this.totalListeners === 1) this.attach()
+    this.reconcileSnapshot(userId)
+    return () => {
+      const currentBucket = this.listenersByUserId.get(userId)
+      if (!currentBucket || !currentBucket.delete(listener)) return
+      if (currentBucket.size === 0) {
+        this.listenersByUserId.delete(userId)
+        this.snapshotsByUserId.delete(userId)
+      }
+      this.totalListeners -= 1
+      if (this.totalListeners === 0) this.detach()
+    }
+  }
+
+  getSnapshot(userId: string): CommunityResourceProfile | undefined {
+    return this.reconcileSnapshot(userId).value
+  }
+}
+
+const profileSubscriptionHubs = new WeakMap<CommunityDbRegistry, ProfileSubscriptionHub>()
+const noopSubscribe = () => () => {}
+const getServerUndefinedProfile = (): CommunityResourceProfile | undefined => undefined
+
+function getProfileSubscriptionHub(registry: CommunityDbRegistry): ProfileSubscriptionHub {
+  let hub = profileSubscriptionHubs.get(registry)
+  if (!hub) {
+    hub = new ProfileSubscriptionHub(registry)
+    profileSubscriptionHubs.set(registry, hub)
+  }
+  return hub
+}
+
 export function useCanonicalCommunityIdentity(userId: string | null | undefined): CommunityProfile | undefined {
   const preview = useCommunityPreviewProfiles()
-  const { data } = useCollectionQuery("profiles", ({ row }) => eq(row.id, userId ?? ""), !!userId)
-  const profile = data?.[0]
-  return useMemo(() => {
-    if (!userId) return undefined
-    if (preview) return preview.get(userId)
-    return profile
-  }, [userId, preview, profile])
+  const registry = useOptionalCommunityDbRegistry()
+  const hub = registry && !preview ? getProfileSubscriptionHub(registry) : null
+  const subscribe = useCallback(
+    (listener: () => void) => (hub && userId ? hub.subscribe(userId, listener) : noopSubscribe()),
+    [hub, userId],
+  )
+  const getSnapshot = useCallback(
+    () => (hub && userId ? hub.getSnapshot(userId) : undefined),
+    [hub, userId],
+  )
+  const profile = useSyncExternalStore(subscribe, getSnapshot, getServerUndefinedProfile)
+  if (!userId) return undefined
+  if (preview) return preview.get(userId)
+  return profile
 }
 
 export function useCanonicalProfileLookup(): (userId: string) => boolean {

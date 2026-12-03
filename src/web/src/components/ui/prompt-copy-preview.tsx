@@ -1,7 +1,7 @@
 "use client"
 
 import { Check, Copy } from "@/components/icons/lucide";
-import { Button } from "./button"
+import { IconButton } from "./icon-button"
 
 export function PromptCopyPreview({ value, label, onCopy, onManualCopy, copied = false, testId }: {
   value: string
@@ -31,6 +31,6 @@ export function PromptCopyPreview({ value, label, onCopy, onManualCopy, copied =
         selection?.addRange(range)
       }
     }}>{displayed}</p>
-    <Button type="button" variant="ghost" size="icon" aria-label="Copy prompt" title={copied ? "Prompt copied" : "Copy prompt"} className="absolute top-2 right-2 size-11" onClick={onCopy}>{copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />}</Button>
+    <IconButton type="button" variant="ghost" size="icon" tooltip={copied ? "Prompt copied" : "Copy prompt"} aria-label="Copy prompt" className="absolute top-2 right-2 size-11" onClick={onCopy}>{copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />}</IconButton>
   </div>
 }

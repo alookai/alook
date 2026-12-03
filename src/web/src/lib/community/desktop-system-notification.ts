@@ -90,6 +90,7 @@ export function buildDesktopSystemNotificationCandidate(
     attachments: create.message.attachments,
     approval: create.message.approval,
     botCreation: create.message.botCreation,
+    serverSetup: create.message.serverSetup,
     systemKind: create.message.systemKind,
     embeds: create.message.embeds,
     serverName: conversation?.serverName,

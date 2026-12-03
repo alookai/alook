@@ -27,6 +27,7 @@ export type MessageActions = {
   onToggleReaction: (id: string, emoji: string) => void
   onReact: (id: string, emoji: string) => void
   onReply: (id: string) => void
+  onQuote: (id: string, quotedText: string) => void
   onPin: (id: string) => void
   onMark: (id: string) => void
   onCreateThread: (id: string) => Promise<void>

@@ -225,6 +225,7 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
         onClose={onDirtyChange ? onClose : () => standaloneCloseGuard.requestClose()}
         disabled={deletionOpen}
       navFooter={
+        // eslint-disable-next-line alook/require-icon-button-tooltip -- visible text label on desktop (sm:not-sr-only); mobile touch-only icon
         <Button variant="ghost" className={SETTINGS_LOGOUT_CLASS} size="sm" onClick={onLogout} aria-label="Log out" disabled={deletionOpen}>
           <LogOut className="size-4" /> <span className="sr-only sm:not-sr-only">Log Out</span>
         </Button>

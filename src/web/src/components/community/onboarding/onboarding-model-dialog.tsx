@@ -52,7 +52,7 @@ export function OnboardingModelDialog({ machineId, runtime, model, onModelChange
               <span>Choose a model for your</span>
               <span className="inline-flex items-center gap-2 whitespace-nowrap"><ProviderLogo provider={runtime.id} className="size-5" />{backendLabel}</span>
             </DialogTitle>
-            <DialogDescription>Your team’s bots will use this model. You can change it for each bot later.</DialogDescription>
+            <DialogDescription>Your butler will use this model. You can change it later.</DialogDescription>
           </DialogHeader>
           <div className="px-4 pb-4 sm:px-6 sm:pb-6">
             {machineId ? (

@@ -281,6 +281,7 @@ export type {
   UpdateProfileRequest as CommunityCliUpdateProfileRequest,
   UpdateProfileResult as CommunityCliUpdateProfileResult,
   UnreadNotice,
+  AgentWakeCommand,
   AgentInterruptRequest,
   HostCommand,
   HostReadyRuntime,
@@ -300,6 +301,13 @@ export {
   MAX_MARK_NOTE_BYTES,
   CONTROL_HEARTBEAT_CAPABILITY,
   MACHINE_STOP_CAPABILITY,
+  LOCAL_MACHINE_ID_HEADER,
+  MAX_LOCAL_WAKE_FRAMES,
+  MAX_LOCAL_BRIDGE_WAKE_FRAMES,
+  MAX_LOCAL_BRIDGE_BODY_BYTES,
+  UnreadNoticeSchema,
+  AgentWakeCommandSchema,
+  LocalWakesArraySchema,
   AgentInterruptRequestSchema,
   DM_SERVER,
   GROUP_SERVER,
@@ -542,6 +550,8 @@ export * as schema from "./db/schema";
 export * as queries from "./db/queries-index";
 export { BotCreationError, resolveBotCreationConfiguration, BotCreationProposalSchema, BotCreationSubmitSchema, BotCreationPayloadSchema, BotCreationDecisionSchema, BOT_CREATION_MAX_ITEMS, BOT_CREATION_BODY_MAX_BYTES } from "./community-bot-creation";
 export type { BotCreationProposal, BotCreationSubmit, BotCreationItem, BotCreationPayload } from "./community-bot-creation";
+export { ServerSetupError, ServerSetupChannelInputSchema, ServerSetupCategoryInputSchema, ServerSetupProposalSchema, ServerSetupSubmitSchema, ServerSetupMemberPreviewSchema, ServerSetupCreatedChannelSchema, ServerSetupCreatedResultSchema, ServerSetupPayloadSchema, ServerSetupDecisionSchema, SERVER_SETUP_MAX_CATEGORIES, SERVER_SETUP_MAX_CHANNELS, SERVER_SETUP_MAX_MEMBERS, SERVER_SETUP_BODY_MAX_BYTES, SERVER_SETUP_REASON_MAX } from "./community-server-setup";
+export type { ServerSetupChannelInput, ServerSetupCategoryInput, ServerSetupProposal, ServerSetupSubmit, ServerSetupMemberPreview, ServerSetupStoredSpec, ServerSetupCreatedChannel, ServerSetupCreatedResult, ServerSetupPayload } from "./community-server-setup";
 export { communityServer, communityServerInvite, communityFriendship, communityServerMember, communityServerRail, communityServerFolder, communityServerFolderItem, communityBotActivityEvent, communityPushDevice } from "./db/community-schema";
 
 export { Logger, createLogger } from "./logger"
@@ -636,7 +646,7 @@ export * from "./runtime-models-contract";
 export { readBoundedJsonRequest } from "./http-json";
 export { channelReorderRequestSchema, type ChannelReorderRequest, type ChannelCategoryMove } from "./community-channel-order";
 
-export type { PlatformMachineRequest, PlatformBotRequest } from "./community-platform";
+export type { PlatformMachineRequest, PlatformBotRequest, PlatformServerRequest } from "./community-platform";
 
 export * from "./pii-contract";
 export * from "./im-contract";
@@ -648,6 +658,11 @@ export * from "./community-presence";
 export * from "./community-forum-sidebar";
 
 export * from "./community-machine-resources"
+export {
+  visibleRuntimes,
+  projectMachineBackends,
+  projectModelOptions,
+} from "./community-machine-options";
 
 export * from "./community-friends";
 

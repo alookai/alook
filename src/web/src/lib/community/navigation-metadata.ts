@@ -15,7 +15,7 @@ function cachedNavigationTarget(queryClient: QueryClient, href: string) {
   const serverId = main.kind === "dm" ? null : main.serverId
   const channel = registry.collections.channels.get(channelId)
   if (!channel || channel.pending || channel.archived || (channel.serverId ?? null) !== serverId
-    || (main.kind === "dm") !== (channel.type === "dm")
+    || (main.kind === "dm") !== (channel.type === "dm" || channel.type === "group_dm")
     || !registry.collections.channelMemberships.has(channelMembershipKey(channelId, registry.accountId, "access"))
     || registry.runtime.ws.actions.isChannelAccessRevoked(channelId, serverId)) return
   return { channelId, serverId }
@@ -26,9 +26,10 @@ export function cachedConversationNavigationHref(queryClient: QueryClient, viewe
   if (registry?.accountId !== viewerUserId || registry.sessionViewer() !== viewerUserId) return
   const channel = registry.collections.channels.get(channelId)
   if (!channel) return
-  const href = channel.type === "dm" && channel.serverId === null
+  const isDirectType = channel.type === "dm" || channel.type === "group_dm"
+  const href = isDirectType && channel.serverId === null
     ? systemNotificationHref({ kind: "dm", channelId })
-    : channel.type !== "dm" && channel.serverId
+    : !isDirectType && channel.serverId
       ? systemNotificationHref({ kind: "server", channelId, serverId: channel.serverId })
       : undefined
   return href && cachedNavigationTarget(queryClient, href) ? href : undefined

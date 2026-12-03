@@ -1,6 +1,6 @@
 {
   "name": "@alook/daemon",
-  "version": "0.1.80",
+  "version": "0.1.81",
   "description": "Alook agent daemon — host-side runtime backend, process manager, credential proxy, and control plane.",
   "license": "Apache-2.0",
   "homepage": "https://github.com/alookai/alook#readme",
@@ -37,7 +37,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "node -e \"import('node:fs').then((fs)=>fs.rmSync('dist/cli',{recursive:true,force:true}))\" && bun build src/index.ts --outdir dist --target node --format esm --external better-sqlite3 --external commander --external ws --external sharp --external quickjs-emscripten && bun build src/cli/index.ts --outdir dist/cli --target node --format esm --splitting --external better-sqlite3 --external commander --external ws --external sharp --external quickjs-emscripten && node scripts/prepare-dist.mjs",
+    "build": "node -e \"import('node:fs').then((fs)=>fs.rmSync('dist',{recursive:true,force:true}))\" && bun build src/index.ts src/cli/index.ts --outdir dist --root src --target node --format esm --splitting --minify --external commander --external ws --external quickjs-emscripten-core --external @jitl/quickjs-wasmfile-release-sync --external @jsquash/png --external @jsquash/jpeg --external @jsquash/webp --external @jsquash/resize --external omggif && node scripts/prepare-dist.mjs",
     "prepack": "node ../../scripts/ci/run-turbo.mjs run @alook/daemon#build",
     "typecheck": "tsc --noEmit",
     "test": "pnpm test:unit && pnpm test:packed",
@@ -49,10 +49,14 @@
     "daemon": "tsx scripts/daemon.ts"
   },
   "dependencies": {
+    "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
+    "@jsquash/jpeg": "^1.6.0",
+    "@jsquash/png": "^3.1.1",
+    "@jsquash/resize": "^2.1.1",
+    "@jsquash/webp": "^1.5.0",
     "commander": "^15.1.0",
-    "quickjs-emscripten": "^0.32.0",
-    "sharp": "^0.35.5",
-    "sucrase": "^3.35.1",
+    "omggif": "^1.0.10",
+    "quickjs-emscripten-core": "^0.32.0",
     "ws": "^8.23.1"
   },
   "devDependencies": {
@@ -61,13 +65,11 @@
     "@types/node": "^20.0.0",
     "@types/ws": "^8.18.2",
     "eslint": "^9.39.5",
+    "sucrase": "^3.35.1",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.74.0",
     "vitest": "5.1.2",
     "zod": "^4.6.7"
-  },
-  "optionalDependencies": {
-    "better-sqlite3": "12.11.1"
   }
 }

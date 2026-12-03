@@ -340,7 +340,9 @@ export async function runPreparedDaemon(
       ownerToken: prepared.ownerToken,
     }, { logger: log });
     daemon = await createDaemon({
+      machineId: prepared.machineId,
       daemonDir: prepared.daemonDir,
+      daemonDataDir: prepared.baseDir,
       machineKey: prepared.machineKey,
       serverUrl: prepared.serverUrl,
       serverWsUrl: prepared.wsUrl,

@@ -328,5 +328,9 @@ export function flattenMessageItems(
 }
 
 export function computeBelowCount(items: FlatItem[], lastVisibleIndex: number): number {
-  return items.slice(Math.max(0, lastVisibleIndex + 1)).filter((item) => item.kind === "message").length
+  let count = 0
+  for (let i = Math.max(0, lastVisibleIndex + 1); i < items.length; i += 1) {
+    if (items[i]!.kind === "message") count += 1
+  }
+  return count
 }

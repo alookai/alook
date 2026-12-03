@@ -1,6 +1,6 @@
 "use client"
 
-import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import type React from "react"
@@ -103,28 +103,30 @@ export const SortableCategory = memo(function SortableCategory({
       {isPrivate ? <MessageSquareLock className="pointer-events-none size-3 shrink-0" aria-hidden="true" /> : <MessagesSquare className="pointer-events-none size-3 shrink-0" aria-hidden="true" />}
       <span className="pointer-events-none flex-1 truncate text-left">{name}</span>
       {onSettings && (
-      <Button variant="ghost" size="icon"
+      <IconButton variant="ghost" size="icon"
         onPointerDown={(e) => e.stopPropagation()}
         onTouchStart={(e) => e.stopPropagation()}
         onDragStart={(e) => { e.preventDefault(); e.stopPropagation() }}
         onClick={(e) => { e.stopPropagation(); onSettings(catDndId) }}
         className="hidden size-4 place-items-center rounded hover:bg-accent sm:grid sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+        tooltip="Category settings"
         aria-label={`Category settings for ${name}`}
       >
         <Settings className="size-3" />
-      </Button>
+      </IconButton>
       )}
       {onAddChannel && (
-      <Button variant="ghost" size="icon"
+      <IconButton variant="ghost" size="icon"
         onPointerDown={(e) => e.stopPropagation()}
         onTouchStart={(e) => e.stopPropagation()}
         onDragStart={(e) => { e.preventDefault(); e.stopPropagation() }}
         onClick={(e) => { e.stopPropagation(); onAddChannel(catDndId) }}
         className="hidden size-4 place-items-center rounded hover:bg-accent sm:grid sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+        tooltip="Create channel"
         aria-label={`Create channel in ${name}`}
       >
         <Plus className="size-3" />
-      </Button>
+      </IconButton>
       )}
       {hasChannels && <ChevronDown className={`pointer-events-none size-3 shrink-0 transition-transform ${open ? "" : "-rotate-90"}`} />}
     </>

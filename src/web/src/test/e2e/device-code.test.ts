@@ -52,7 +52,9 @@ describe("retired CLI connection", () => {
     expect(response.status).toBe(200)
     const guide = await response.text()
     expect(guide).toContain("[agent.md](https://alook.ai/agent.md)")
-    expect(guide).toContain("use server --members")
+    expect(guide).toContain("use bot --create")
+    expect(guide).toContain("use message --send")
+    expect(guide).toContain("platform server --setup")
     expect(guide).not.toContain("/api/auth/device")
   })
 

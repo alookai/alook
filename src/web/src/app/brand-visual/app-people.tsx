@@ -105,20 +105,14 @@ const AUDIT: AuditEvent[] = ([
   ["text", { text: "The friends page reads well. The New badge needs more room next to the tab label." }, 36],
   ["cli_invocation", { subcommand: "messageSend" }, 35],
 ] as const).map(([kind, payload, minutesAgo], i) => ({ id: `pa-${String(i).padStart(2, "0")}`, kind, payload, sessionId: "s-1", launchId: "l-1", createdAt: iso(minutesAgo) }) as AuditEvent)
-const THOUGHTS: AuditEvent[] = [
-  "Gus wants the **People** section on the board. Start with the friends page and the DM sidebar.",
-  "The sidebar selection slides between shortcuts. Check it in dark mode too.",
-  "Approval cards: four states. The chip text is small; check contrast on the card surface.",
-  "Posted the review to #design-review with screenshots attached.",
-].map((text, i) => ({ id: `th-${i}`, kind: "text", payload: { text, truncated: false, chars: text.length }, sessionId: "s-1", launchId: "l-1", createdAt: iso(50 - i * 12) }) as AuditEvent)
 const markMsg = (id: string, author: string, content: string, minutesAgo: number) => ({
   id, type: "chat", authorId: author, authorName: profile(author).name, authorAvatar: profile(author).avatar ?? "", content, createdAt: iso(minutesAgo),
 }) as Marked["m"]
 const MARKS: Marked[] = [
-  { id: "mk-1", server: "Alook", serverId: "demo-studio", channel: "design-review", channelId: "demo-design-review", m: markMsg("mm-1", "demo-gus", "Can you put the real people UI on the board?", 60) },
-  { id: "mk-2", server: "", serverId: null, channel: "Gus", channelId: "demo-dm-gus", m: markMsg("mm-2", "demo-gus", "Also check the invite card in dark mode.", 30) },
-  { id: "mk-3", server: "Alook", serverId: "demo-studio", channel: "web-bugs", channelId: "demo-web-bugs", m: markMsg("mm-3", "demo-shelly", "Profile sheet covers the composer on small phones.", 12) },
-  { id: "mk-4", server: "Alook", serverId: "demo-studio", channel: "release-room", channelId: "demo-release-room", m: markMsg("mm-4", "demo-cecilia", "Release notes draft is ready.", 5) },
+  { id: "mk-1", server: "Alook", serverId: "demo-studio", channel: "design-review", channelId: "demo-design-review", note: "Added friends, DM sidebar, and approval cards to the People board; reviewing contrast on dark surfaces next.", markedAt: iso(55), noteUpdatedAt: iso(4), m: markMsg("mm-1", "demo-gus", "Can you put the real people UI on the board?", 60) },
+  { id: "mk-2", server: "", serverId: null, channel: "Gus", channelId: "demo-dm-gus", note: "Verified dark mode card hairline and button contrast — ready for review.", markedAt: iso(28), noteUpdatedAt: iso(9), m: markMsg("mm-2", "demo-gus", "Also check the invite card in dark mode.", 30) },
+  { id: "mk-3", server: "Alook", serverId: "demo-studio", channel: "web-bugs", channelId: "demo-web-bugs", note: null, markedAt: iso(11), noteUpdatedAt: iso(11), m: markMsg("mm-3", "demo-shelly", "Profile sheet covers the composer on small phones.", 12) },
+  { id: "mk-4", server: "Alook", serverId: "demo-studio", channel: "release-room", channelId: "demo-release-room", note: "Double-checking changelog bullets against merged PRs.", markedAt: iso(4), noteUpdatedAt: iso(2), m: markMsg("mm-4", "demo-cecilia", "Release notes draft is ready.", 5) },
 ]
 const DMS = DEMO_DMS.map((d, i) => ({ ...d, preview: ["On it", "Pushed the fix", "Two edge cases left", "", "", "See you Sunday", "Lunch?", ""][i] ?? "", unread: i === 1 || i === 5 }))
 
@@ -472,13 +466,13 @@ function BotLogSpecimens() {
   const [stopPending, setStopPending] = useState(false)
   return (
     <>
-      <Specimen label="Bot log sticker" note="Thoughts and Marks tabs"><Pad style={stickerHost}>
+      <Specimen label="Bot log card" note="Marked messages and live notes"><Pad style={stickerHost}>
         <BotMarkStickerView active showStop stopPending={stopPending} onStop={() => { setStopPending(true); setTimeout(() => setStopPending(false), 1500) }}
-          onOpenActivity={() => {}} activity={{ events: THOUGHTS, isLoading: false, isError: false, isNotFound: false }} marks={MARKS} isLoading={false} isError={false} />
+          marks={MARKS} isLoading={false} isError={false} />
       </Pad></Specimen>
-      <Specimen label="Bot log sticker, empty" note="At rest, nothing marked"><Pad style={stickerHost}>
+      <Specimen label="Bot log card, empty" note="At rest, nothing marked"><Pad style={stickerHost}>
         <BotMarkStickerView active={false} showStop={false} stopPending={false} onStop={() => {}}
-          activity={{ events: [], isLoading: false, isError: false, isNotFound: false }} marks={[]} isLoading={false} isError={false} />
+          marks={[]} isLoading={false} isError={false} />
       </Pad></Specimen>
       <Specimen label="Bot audit preview" note="Running and at rest"><Pad>
         <div style={stack}>

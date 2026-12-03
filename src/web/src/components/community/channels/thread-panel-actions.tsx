@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
 import { Maximize2, X } from "@/components/icons/lucide";
-import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { tid } from "@/lib/community/testids"
 
 export function ThreadPanelActionsFrame({ children }: { children: ReactNode }) {
@@ -16,7 +16,7 @@ export function ThreadPanelActions({
 }) {
   return (
     <ThreadPanelActionsFrame>
-      <Button
+      <IconButton
         type="button"
         variant="ghost"
         size="icon-sm"
@@ -24,22 +24,21 @@ export function ThreadPanelActions({
         onClick={onFullscreen}
         className="text-muted-foreground hover:text-foreground"
         aria-label="Open thread full screen"
-        title="Open full screen"
+        tooltip="Open full screen"
       >
         <Maximize2 className="size-4" />
-      </Button>
-      <Button
+      </IconButton>
+      <IconButton
         type="button"
         variant="ghost"
         size="icon-sm"
         data-testid={tid.threadSplitClose}
         onClick={onClose}
         className="text-muted-foreground hover:text-foreground"
-        aria-label="Close thread"
-        title="Close thread"
+        tooltip="Close thread"
       >
         <X className="size-4" />
-      </Button>
+      </IconButton>
     </ThreadPanelActionsFrame>
   )
 }

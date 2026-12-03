@@ -11,6 +11,9 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { IconButton } from "@/components/ui/icon-button"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { MemoryTile } from "./memory-tile"
 import { WorkspaceTile } from "./workspace-tile"
 import { NapTile } from "./nap-tile"
@@ -49,9 +52,13 @@ export function AgentHelpGallery({
   onOpenChange: (open: boolean) => void
 }) {
   const [i, setI] = useAtom(useCreateAtom(0))
+  const hoverCapable = useHoverCapable()
   const slide = SLIDES[i]
   const Tile = slide.tile
   const go = (dir: 1 | -1) => setI((n) => (n + dir + SLIDES.length) % SLIDES.length)
+  const closeButton = (
+    <Button variant="ghost" size="icon-sm" aria-label="Close" className="-mr-1 shrink-0 text-muted-foreground hover:text-foreground" />
+  )
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -67,13 +74,18 @@ export function AgentHelpGallery({
               Three things worth knowing about the bots you own.
             </DialogDescription>
           </div>
-          <DialogClose
-            render={
-              <Button variant="ghost" size="icon-sm" aria-label="Close" className="-mr-1 shrink-0 text-muted-foreground hover:text-foreground" />
-            }
-          >
-            <X className="size-4" />
-          </DialogClose>
+          {hoverCapable ? (
+            <Tooltip>
+              <DialogClose render={<TooltipTrigger render={closeButton} />}>
+                <X className="size-4" />
+              </DialogClose>
+              <TooltipContent>Close</TooltipContent>
+            </Tooltip>
+          ) : (
+            <DialogClose render={closeButton}>
+              <X className="size-4" />
+            </DialogClose>
+          )}
         </header>
 
         <div className="flex flex-col gap-3 px-5 pb-5">
@@ -95,9 +107,9 @@ export function AgentHelpGallery({
 
           {/* stepper: prev · dots · next */}
           <div className="mt-1 flex items-center justify-between">
-            <Button variant="ghost" size="icon-sm" aria-label="Previous" onClick={() => go(-1)} className="text-muted-foreground hover:text-foreground">
+            <IconButton variant="ghost" size="icon-sm" tooltip="Previous" onClick={() => go(-1)} className="text-muted-foreground hover:text-foreground">
               <ChevronLeft className="size-5" />
-            </Button>
+            </IconButton>
             <div className="flex items-center gap-1.5">
               {SLIDES.map((s, n) => (
                 <button
@@ -113,9 +125,9 @@ export function AgentHelpGallery({
                 />
               ))}
             </div>
-            <Button variant="ghost" size="icon-sm" aria-label="Next" onClick={() => go(1)} className="text-muted-foreground hover:text-foreground">
+            <IconButton variant="ghost" size="icon-sm" tooltip="Next" onClick={() => go(1)} className="text-muted-foreground hover:text-foreground">
               <ChevronRight className="size-5" />
-            </Button>
+            </IconButton>
           </div>
         </div>
       </DialogContent>

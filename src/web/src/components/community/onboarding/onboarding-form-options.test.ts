@@ -26,7 +26,7 @@ describe("onboarding form options", () => {
       { value: "cursor-sdk", label: "Cursor SDK", provider: "cursor-sdk", advanced: true },
       { value: "pi-durable", label: "Pi Durable", provider: "pi-durable", advanced: true },
     ])
-    expect(ONBOARDING_HARNESSES.every((item) => Boolean(item.description?.trim()))).toBe(true)
+    expect(ONBOARDING_HARNESSES.every((item) => !("description" in item))).toBe(true)
   })
 
   it("offers exactly the four preset user identities", () => {

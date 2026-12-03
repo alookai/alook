@@ -1,5 +1,5 @@
 import type { Cursor, InboxPullResponse, Message } from "../server/contract.js";
-import { toLocalISO } from "../util/localTime.js";
+import { formatAgentMessage } from "../util/agentMessage.js";
 
 export const MAX_INLINE_UNREAD_MESSAGES = 20;
 export const MAX_INLINE_UNREAD_BYTES = 32 * 1024;
@@ -73,11 +73,7 @@ export function formatInlinedUnreadWakePrompt(
 
   for (const message of pull.messages) {
     if (inlinedMessages.length >= maxMessages) break;
-    const localized: Message = {
-      ...message,
-      time: toLocalISO(message.time),
-    };
-    const serialized = JSON.stringify(localized);
+    const serialized = JSON.stringify(formatAgentMessage(message));
     const lineBytes = Buffer.byteLength(serialized, "utf8") + (lines.length > 0 ? 1 : 0);
     if (totalBytes + lineBytes > maxBytes) break;
     totalBytes += lineBytes;

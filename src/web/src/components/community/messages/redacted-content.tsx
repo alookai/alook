@@ -1,8 +1,16 @@
-import type { ReactNode } from "react"
+"use client"
+
+import { useRef, useState, type ReactNode } from "react"
 import type { Element, ElementContent, Root } from "hast"
 import type { Plugin } from "unified"
-import { CodeBlockContainer, CodeBlockCopyButton, CodeBlockHeader } from "streamdown"
+import { CodeBlockContainer, CodeBlockHeader } from "streamdown"
+import { ChevronsDownUp, ChevronsUpDown } from "lucide-react"
+import { Check, Copy, Maximize2 } from "@/components/icons/lucide"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { hashBlockContent, useBlockVerticalOverflow, useCopyFeedback, usePersistedBlockExpanded } from "@/hooks/community/use-message-block-actions"
+import { MessageBlockActionBar, MessageBlockActionButton } from "./message-block-action-bar"
+import { MessageBlockFullscreenModal } from "./message-block-fullscreen-modal"
+import { useMessageMarkdownId } from "./message-markdown-blocks"
 
 import { REDACTED, parts, RedactedBadge } from "./redacted-text"
 export { RedactedBadge } from "./redacted-text"
@@ -49,6 +57,101 @@ export const redactedContentPlugin: Plugin<[], Root> = () => (tree) => {
   visit(tree)
 }
 
+function RedactedCodeBlock({
+  text,
+  language,
+  content,
+}: {
+  text: string
+  language: string
+  content: ReactNode
+}) {
+  const messageId = useMessageMarkdownId()
+  const wrapperRef = useRef<HTMLDivElement | null>(null)
+  const storageKey = messageId ? `${messageId}:code:h${hashBlockContent(`${language}\0${text}`)}` : null
+  const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey)
+  const [fullscreenOpen, setFullscreenOpen] = useState(false)
+  const { copied, copyText } = useCopyFeedback()
+  const hasOverflow = useBlockVerticalOverflow(
+    wrapperRef,
+    expanded,
+    '[data-streamdown="code-block-body"]',
+    `${language}\0${text}`,
+  )
+
+  return (
+    <div
+      ref={wrapperRef}
+      data-expanded={expanded ? "true" : undefined}
+      className="group/block relative"
+    >
+      <MessageBlockActionBar
+        ariaLabel="Code block actions"
+        data-streamdown="code-block-actions"
+        visible={copied}
+      >
+        <MessageBlockActionButton
+          label={copied ? "Copied" : "Copy code"}
+          data-streamdown="code-block-copy-button"
+          onClick={() => void copyText(text)}
+        >
+          {copied ? <Check /> : <Copy />}
+        </MessageBlockActionButton>
+        {(hasOverflow || expanded) && (
+          <MessageBlockActionButton
+            label={expanded ? "Collapse code" : "Expand code"}
+            pressed={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+          >
+            {expanded ? <ChevronsDownUp /> : <ChevronsUpDown />}
+          </MessageBlockActionButton>
+        )}
+        <MessageBlockActionButton
+          label="View fullscreen"
+          onClick={() => setFullscreenOpen(true)}
+        >
+          <Maximize2 />
+        </MessageBlockActionButton>
+      </MessageBlockActionBar>
+
+      <CodeBlockContainer language={language}>
+        <CodeBlockHeader language={language} />
+        <ScrollArea
+          orientation="both"
+          viewportProps={{ "data-streamdown": "code-block-body" }}
+          contentClassName="w-max min-w-full"
+        >
+          <pre><code>{content}</code></pre>
+        </ScrollArea>
+      </CodeBlockContainer>
+
+      <MessageBlockFullscreenModal
+        open={fullscreenOpen}
+        onOpenChange={setFullscreenOpen}
+        title={language ? `${language} code` : "Code block"}
+        blockKind="code"
+      >
+        <ScrollArea
+          orientation="both"
+          className="size-full min-h-0 flex-1"
+          viewportProps={{
+            onClick: (event) => {
+              if (!(event.target instanceof Element && event.target.closest("pre"))) {
+                setFullscreenOpen(false)
+              }
+            },
+          }}
+          contentClassName="p-6 pt-14"
+        >
+          <pre className="w-max min-w-full rounded-lg bg-(--code-block-bg,#24292e) p-4 font-mono text-sm text-(--code-block-fg,#e1e4e8) shadow-sm">
+            <code>{content}</code>
+          </pre>
+        </ScrollArea>
+      </MessageBlockFullscreenModal>
+    </div>
+  )
+}
+
 export function RedactedCode({ children, ...props }: Record<string, unknown> & { children?: ReactNode }) {
   const text = String(children ?? "")
   const content = parts(text).map((value, index) => index % 2 ? <RedactedBadge key={index}>{value}</RedactedBadge> : value)
@@ -56,21 +159,5 @@ export function RedactedCode({ children, ...props }: Record<string, unknown> & {
     return <code data-streamdown="inline-code" className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">{content}</code>
   }
   const language = String(props["data-language"] ?? "")
-  return (
-    <CodeBlockContainer language={language}>
-      <CodeBlockHeader language={language} />
-      <div className="pointer-events-none absolute right-2 top-2 z-10 flex items-center">
-        <div data-streamdown="code-block-actions" className="pointer-events-auto flex items-center gap-2">
-          <CodeBlockCopyButton code={text} />
-        </div>
-      </div>
-      <ScrollArea
-        orientation="both"
-        viewportProps={{ "data-streamdown": "code-block-body" }}
-        contentClassName="w-max min-w-full"
-      >
-        <pre><code>{content}</code></pre>
-      </ScrollArea>
-    </CodeBlockContainer>
-  )
+  return <RedactedCodeBlock text={text} language={language} content={content} />
 }

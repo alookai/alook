@@ -9,6 +9,7 @@ import { ExternalLink, RefreshCw } from "@/components/icons/lucide";
 import type { BillingSummary } from "@alook/shared"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { BillingController } from "@/hooks/community/use-billing"
 import { PlanBotDots } from "@/components/pricing/plan-bot-dots"
@@ -66,9 +67,9 @@ export function BillingContent({ billing }: { billing: BillingController }) {
             <span className="mt-1 rounded-md bg-muted px-2 py-1 text-xs font-medium leading-none text-muted-foreground">Current</span>
           </div>}
         </div>
-        <Button variant="ghost" size="icon-sm" className="size-11 shrink-0 text-muted-foreground sm:size-8" onClick={billing.refresh} disabled={billing.isFetching} aria-label="Refresh status" data-testid={tid.billingRefresh}>
+        <IconButton variant="ghost" size="icon-sm" className="size-11 shrink-0 text-muted-foreground sm:size-8" onClick={billing.refresh} disabled={billing.isFetching} tooltip="Refresh status" data-testid={tid.billingRefresh}>
           <RefreshCw className={`size-4 ${billing.isFetching ? "animate-spin motion-reduce:animate-none" : ""}`} />
-        </Button>
+        </IconButton>
       </div>
       {summary && <>
         {(summary.isFounder || currentOffer || subscription) && <div className="mt-3 flex flex-wrap items-center justify-between gap-3">

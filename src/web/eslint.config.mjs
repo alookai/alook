@@ -12,6 +12,10 @@ const viewEffectRatchet = JSON.parse(
   readFileSync(resolve(repoRoot, "scripts/ci/fixtures/web-view-effect-ratchet.json"), "utf8"),
 );
 const guardedEffectNames = new Set(["useEffect", "useLayoutEffect"]);
+const ICON_BUTTON_SIZES = new Set(["icon", "icon-xs", "icon-sm", "icon-lg"]);
+const TOOLTIP_TRIGGER_TAGS = new Set(["TooltipTrigger", "TooltipPrimitive.Trigger"]);
+const NON_ICON_COMPONENT_NAMES = new Set(["ServerIcon", "Avatar", "AgentAvatar", "OfficialServerBadge"]);
+const ICON_IMPORT_SOURCE_RE = /^(?:lucide-react|@\/components\/icons\/lucide)$|(?:^|\/)icons\/|(?:-icon)$/;
 const viewEffectGuardFiles = viewEffectRatchet.guardedRoots.map(
   (root) => `${root.replace(/^src\/web\//, "")}/**/*.{ts,tsx}`,
 );
@@ -244,6 +248,288 @@ function extractClassBranches(node, independentBranches) {
   }
 }
 
+function unwrapTsExpression(node) {
+  let current = node;
+  while (
+    current &&
+    (current.type === "TSAsExpression" ||
+      current.type === "TSTypeAssertion" ||
+      current.type === "TSSatisfiesExpression" ||
+      current.type === "TSNonNullExpression" ||
+      current.type === "ParenthesizedExpression")
+  ) {
+    current = current.expression;
+  }
+  return current;
+}
+
+function getJsxAttribute(openingElement, name) {
+  for (const attr of openingElement.attributes) {
+    if (attr.type === "JSXAttribute" && attr.name.type === "JSXIdentifier" && attr.name.name === name) {
+      return attr;
+    }
+  }
+  return null;
+}
+
+function hasJsxSpreadAttribute(openingElement) {
+  return openingElement.attributes.some((attr) => attr.type === "JSXSpreadAttribute");
+}
+
+function hasEffectiveTitleAttribute(openingElement) {
+  const attr = getJsxAttribute(openingElement, "title");
+  if (!attr || !attr.value) return false;
+  if (attr.value.type === "Literal") {
+    return typeof attr.value.value === "string" && attr.value.value.length > 0;
+  }
+  if (attr.value.type === "JSXExpressionContainer") {
+    const expr = unwrapTsExpression(attr.value.expression);
+    if (!expr) return false;
+    if (expr.type === "Identifier" && expr.name === "undefined") return false;
+    if (expr.type === "Literal" && (expr.value === null || expr.value === undefined || expr.value === "")) return false;
+    return true;
+  }
+  return true;
+}
+
+function hasIconButtonSizeAttribute(openingElement) {
+  const attr = getJsxAttribute(openingElement, "size");
+  if (!attr || !attr.value) return false;
+  if (attr.value.type === "Literal" && typeof attr.value.value === "string") {
+    return ICON_BUTTON_SIZES.has(attr.value.value);
+  }
+  if (attr.value.type === "JSXExpressionContainer") {
+    const checkExpr = (node) => {
+      const expr = unwrapTsExpression(node);
+      if (!expr) return false;
+      if (expr.type === "Literal" && typeof expr.value === "string") {
+        return ICON_BUTTON_SIZES.has(expr.value);
+      }
+      if (expr.type === "ConditionalExpression") {
+        return checkExpr(expr.consequent) || checkExpr(expr.alternate);
+      }
+      if (expr.type === "LogicalExpression") {
+        return checkExpr(expr.left) || checkExpr(expr.right);
+      }
+      return false;
+    };
+    return checkExpr(attr.value.expression);
+  }
+  return false;
+}
+
+function hasClassTokenInAllBranches(openingElement, tokenName) {
+  const classAttr = getJsxAttribute(openingElement, "className");
+  if (!classAttr || !classAttr.value) return false;
+  const expr =
+    classAttr.value.type === "Literal"
+      ? classAttr.value
+      : classAttr.value.type === "JSXExpressionContainer"
+        ? classAttr.value.expression
+        : null;
+  if (!expr) return false;
+  const independent = [];
+  const branches = [...extractClassBranches(expr, independent), ...independent];
+  return branches.length > 0 && branches.every((branch) => branch.tokens.includes(tokenName));
+}
+
+function hasSmHiddenSelfOrAncestor(jsxElement) {
+  let current = jsxElement;
+  while (current) {
+    if (
+      current.type === "JSXElement" &&
+      hasClassTokenInAllBranches(current.openingElement, "sm:hidden")
+    ) {
+      return true;
+    }
+    current = current.parent;
+  }
+  return false;
+}
+
+function isSrOnlyElement(jsxElement) {
+  return hasClassTokenInAllBranches(jsxElement.openingElement, "sr-only");
+}
+
+function isIconComponentName(tagName, iconImportNames) {
+  if (!tagName) return false;
+  if (tagName === "svg") return true;
+  if (NON_ICON_COMPONENT_NAMES.has(tagName)) return false;
+  if (iconImportNames.has(tagName)) return true;
+  if (/^(?:[A-Z].*)?Icon$/.test(tagName)) return true;
+  return false;
+}
+
+function analyzeJsxExpressionForIconOnly(exprNode, iconImportNames, state) {
+  const expr = unwrapTsExpression(exprNode);
+  if (!expr || expr.type === "JSXEmptyExpression") return;
+  if (expr.type === "Literal") {
+    if (expr.value === null || expr.value === false || expr.value === true || expr.value === "") return;
+    state.hasVisibleText = true;
+    return;
+  }
+  if (expr.type === "Identifier" && expr.name === "undefined") return;
+  if (expr.type === "TemplateLiteral") {
+    state.hasVisibleText = true;
+    return;
+  }
+  if (expr.type === "JSXElement") {
+    analyzeJsxChildElement(expr, iconImportNames, state);
+    return;
+  }
+  if (expr.type === "JSXFragment") {
+    for (const child of expr.children) {
+      analyzeJsxChild(child, iconImportNames, state);
+    }
+    return;
+  }
+  if (expr.type === "ConditionalExpression") {
+    analyzeJsxExpressionForIconOnly(expr.consequent, iconImportNames, state);
+    analyzeJsxExpressionForIconOnly(expr.alternate, iconImportNames, state);
+    return;
+  }
+  if (expr.type === "LogicalExpression") {
+    if (expr.operator === "&&") {
+      analyzeJsxExpressionForIconOnly(expr.right, iconImportNames, state);
+    } else {
+      analyzeJsxExpressionForIconOnly(expr.left, iconImportNames, state);
+      analyzeJsxExpressionForIconOnly(expr.right, iconImportNames, state);
+    }
+    return;
+  }
+  state.hasOpaqueExpression = true;
+}
+
+function analyzeJsxChildElement(jsxElement, iconImportNames, state) {
+  if (isSrOnlyElement(jsxElement)) return;
+  const tagName = getJsxTagName(jsxElement.openingElement.name);
+  if (isIconComponentName(tagName, iconImportNames)) {
+    state.hasIcon = true;
+    return;
+  }
+  state.hasNonIconElement = true;
+}
+
+function analyzeJsxChild(child, iconImportNames, state) {
+  if (!child) return;
+  if (child.type === "JSXText") {
+    if (child.value.trim().length > 0) state.hasVisibleText = true;
+    return;
+  }
+  if (child.type === "JSXElement") {
+    analyzeJsxChildElement(child, iconImportNames, state);
+    return;
+  }
+  if (child.type === "JSXFragment") {
+    for (const nested of child.children) {
+      analyzeJsxChild(nested, iconImportNames, state);
+    }
+    return;
+  }
+  if (child.type === "JSXExpressionContainer") {
+    analyzeJsxExpressionForIconOnly(child.expression, iconImportNames, state);
+  }
+}
+
+function getParentRenderOwnerJsxElement(jsxElement) {
+  let current = jsxElement.parent;
+  while (current) {
+    if (
+      current.type === "JSXExpressionContainer" ||
+      current.type === "ConditionalExpression" ||
+      current.type === "LogicalExpression" ||
+      current.type === "ParenthesizedExpression" ||
+      current.type === "TSAsExpression" ||
+      current.type === "TSSatisfiesExpression"
+    ) {
+      current = current.parent;
+      continue;
+    }
+    if (
+      current.type === "JSXAttribute" &&
+      current.name.type === "JSXIdentifier" &&
+      current.name.name === "render" &&
+      current.parent &&
+      current.parent.type === "JSXOpeningElement" &&
+      current.parent.parent &&
+      current.parent.parent.type === "JSXElement"
+    ) {
+      return current.parent.parent;
+    }
+    return null;
+  }
+  return null;
+}
+
+function collectIdentifiersFromExpression(node, targetSet) {
+  const expr = unwrapTsExpression(node);
+  if (!expr) return;
+  if (expr.type === "Identifier") {
+    targetSet.add(expr.name);
+    return;
+  }
+  if (expr.type === "ConditionalExpression") {
+    collectIdentifiersFromExpression(expr.consequent, targetSet);
+    collectIdentifiersFromExpression(expr.alternate, targetSet);
+    return;
+  }
+  if (expr.type === "LogicalExpression") {
+    if (expr.operator === "&&") {
+      collectIdentifiersFromExpression(expr.right, targetSet);
+    } else {
+      collectIdentifiersFromExpression(expr.left, targetSet);
+      collectIdentifiersFromExpression(expr.right, targetSet);
+    }
+    return;
+  }
+  if (expr.type === "JSXElement") {
+    const renderAttr = getJsxAttribute(expr.openingElement, "render");
+    if (renderAttr && renderAttr.value && renderAttr.value.type === "JSXExpressionContainer") {
+      collectIdentifiersFromExpression(renderAttr.value.expression, targetSet);
+    }
+    for (const child of expr.children) {
+      if (child.type === "JSXExpressionContainer") {
+        collectIdentifiersFromExpression(child.expression, targetSet);
+      }
+    }
+  }
+}
+
+function isCoveredByTooltipTrigger(jsxElement, tooltipWrappedIdentifiers) {
+  let current = jsxElement.parent;
+  while (current) {
+    if (current.type === "JSXElement") {
+      const tagName = getJsxTagName(current.openingElement.name);
+      if (TOOLTIP_TRIGGER_TAGS.has(tagName)) return true;
+    } else if (current.type === "JSXOpeningElement") {
+      const tagName = getJsxTagName(current.name);
+      if (TOOLTIP_TRIGGER_TAGS.has(tagName)) return true;
+    } else if (
+      current.type === "VariableDeclarator" &&
+      current.id.type === "Identifier" &&
+      tooltipWrappedIdentifiers.has(current.id.name)
+    ) {
+      return true;
+    } else if (
+      current.type === "ArrowFunctionExpression" ||
+      current.type === "FunctionExpression" ||
+      current.type === "FunctionDeclaration"
+    ) {
+      const parent = current.parent;
+      const isRenderPropCallback =
+        parent &&
+        parent.type === "JSXExpressionContainer" &&
+        parent.parent &&
+        parent.parent.type === "JSXAttribute" &&
+        parent.parent.name.type === "JSXIdentifier" &&
+        parent.parent.name.name === "render";
+      if (!isRenderPropCallback) return false;
+    }
+    current = current.parent;
+  }
+  return false;
+}
+
 const alookPlugin = {
   rules: {
     "no-view-raw-effect": {
@@ -348,6 +634,105 @@ const alookPlugin = {
             const initCallee = getCalleeIdentifierName(node.init);
             if (initCallee && CLASS_HELPER_NAMES.has(initCallee)) return;
             checkExpression(node.init);
+          },
+        };
+      },
+    },
+    "require-icon-button-tooltip": {
+      meta: {
+        type: "problem",
+        schema: [],
+      },
+      create(context) {
+        const iconImportNames = new Set();
+        const tooltipWrappedIdentifiers = new Set();
+        const candidateButtons = [];
+
+        return {
+          ImportDeclaration(node) {
+            const source = node.source && typeof node.source.value === "string" ? node.source.value : "";
+            if (!ICON_IMPORT_SOURCE_RE.test(source) || /(?:^|\/)server-icon$/.test(source)) return;
+            for (const spec of node.specifiers) {
+              if (spec.local && spec.local.type === "Identifier" && !NON_ICON_COMPONENT_NAMES.has(spec.local.name)) {
+                iconImportNames.add(spec.local.name);
+              }
+            }
+          },
+          JSXElement(node) {
+            const tagName = getJsxTagName(node.openingElement.name);
+            if (TOOLTIP_TRIGGER_TAGS.has(tagName)) {
+              const renderAttr = getJsxAttribute(node.openingElement, "render");
+              if (renderAttr && renderAttr.value && renderAttr.value.type === "JSXExpressionContainer") {
+                collectIdentifiersFromExpression(renderAttr.value.expression, tooltipWrappedIdentifiers);
+              }
+              for (const child of node.children) {
+                if (child.type === "JSXExpressionContainer") {
+                  collectIdentifiersFromExpression(child.expression, tooltipWrappedIdentifiers);
+                }
+              }
+            }
+            if (tagName === "IconButton" || tagName === "Button" || tagName === "button") {
+              candidateButtons.push({ node, tagName });
+            }
+          },
+          "Program:exit"() {
+            for (const { node, tagName } of candidateButtons) {
+              const opening = node.openingElement;
+
+              if (tagName === "IconButton") {
+                if (hasEffectiveTitleAttribute(opening)) {
+                  context.report({
+                    node: getJsxAttribute(opening, "title") ?? opening,
+                    message:
+                      'Do not pass native `title=` on `<IconButton>`. Use the `tooltip` prop so users never see duplicate tooltips.',
+                  });
+                }
+                continue;
+              }
+
+              const isButtonWithIconSize = tagName === "Button" && hasIconButtonSizeAttribute(opening);
+              const parentRenderOwner = node.children.length === 0 ? getParentRenderOwnerJsxElement(node) : null;
+              const effectiveChildren = node.children.length > 0 ? node.children : (parentRenderOwner?.children ?? []);
+
+              const childState = {
+                hasIcon: false,
+                hasVisibleText: false,
+                hasNonIconElement: false,
+                hasOpaqueExpression: false,
+              };
+              for (const child of effectiveChildren) {
+                analyzeJsxChild(child, iconImportNames, childState);
+              }
+
+              const isIconOnly = isButtonWithIconSize
+                ? !childState.hasVisibleText &&
+                  !childState.hasNonIconElement &&
+                  !(effectiveChildren.length === 0 && hasJsxSpreadAttribute(opening) && !parentRenderOwner)
+                : childState.hasIcon &&
+                  !childState.hasVisibleText &&
+                  !childState.hasNonIconElement &&
+                  !childState.hasOpaqueExpression;
+
+              if (!isIconOnly) continue;
+
+              if (hasEffectiveTitleAttribute(opening)) {
+                context.report({
+                  node: getJsxAttribute(opening, "title") ?? opening,
+                  message:
+                    'Do not use native `title=` on icon-only buttons. Use `<IconButton tooltip="...">` (or `<Tooltip>` + `<TooltipTrigger>` for composite Base UI triggers) without `title=`.',
+                });
+                continue;
+              }
+
+              if (hasSmHiddenSelfOrAncestor(node)) continue;
+              if (isCoveredByTooltipTrigger(node, tooltipWrappedIdentifiers)) continue;
+
+              context.report({
+                node: opening,
+                message:
+                  'Icon-only button must provide an accessible tooltip. Use `<IconButton tooltip="...">` for standalone buttons or wrap composite Base UI triggers with `<Tooltip>` + `<TooltipTrigger>`.',
+              });
+            }
           },
         };
       },
@@ -522,6 +907,21 @@ const eslintConfig = defineConfig([
     plugins: { alook: alookPlugin },
     rules: {
       "alook/no-raw-overflow-scroll": "error",
+    },
+  },
+  {
+    files: ["src/**/*.{tsx,jsx}"],
+    ignores: [
+      "**/*.test.*",
+      "**/*.spec.*",
+      "**/*.stories.*",
+      "src/test/**",
+      "**/test-runtime/**",
+      "src/components/ui/icon-button.tsx",
+    ],
+    plugins: { alook: alookPlugin },
+    rules: {
+      "alook/require-icon-button-tooltip": "error",
     },
   },
 ]);

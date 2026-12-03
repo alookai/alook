@@ -1,20 +1,35 @@
 "use client"
 
 import { Button } from "@/components/ui/button"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { toast } from "sonner"
-import type { ComponentProps } from "react"
+import type { ComponentProps, ReactNode } from "react"
 import { fileDownloadStatusText, useFileDownload } from "@/lib/file-download"
 
-export function FileDownloadButton({ url, filename, children, onClick, ...props }: Omit<ComponentProps<"button">, "type"> & { url: string; filename: string }) {
+export function FileDownloadButton({
+  url,
+  filename,
+  children,
+  onClick,
+  tooltip,
+  ...props
+}: Omit<ComponentProps<"button">, "type"> & {
+  url: string
+  filename: string
+  tooltip?: ReactNode
+}) {
   const download = useFileDownload({ url, name: filename })
+  const hoverCapable = useHoverCapable()
   const message = fileDownloadStatusText(download.state)
   const busy = download.state.status === "downloading"
-  return (
+  const tooltipLabel = message || tooltip
+  const button = (
     <Button variant="ghost" size="sm"
       {...props}
       type="button"
-      aria-label={busy ? `Cancel download ${filename}` : props["aria-label"] ?? `Download ${filename}`}
-      title={message ?? props.title}
+      aria-label={busy ? `Cancel download ${filename}` : props["aria-label"] ?? (typeof tooltip === "string" ? tooltip : `Download ${filename}`)}
+      title={tooltip ? undefined : (message ?? props.title)}
       onClick={event => {
         onClick?.(event)
         if (event.defaultPrevented) return
@@ -29,5 +44,14 @@ export function FileDownloadButton({ url, filename, children, onClick, ...props 
       {children}
       <span role="status" className="sr-only">{message}</span>
     </Button>
+  )
+
+  if (!tooltip || !hoverCapable || !tooltipLabel) return button
+
+  return (
+    <Tooltip>
+      <TooltipTrigger render={button} />
+      <TooltipContent>{tooltipLabel}</TooltipContent>
+    </Tooltip>
   )
 }

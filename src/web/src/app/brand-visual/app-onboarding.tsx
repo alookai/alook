@@ -79,8 +79,9 @@ function seedMachines(client: QueryClient, machines: MachineSummary[], capacity?
 const BOARD_USER = { id: "demo-gus", email: "gus@example.com", name: DEMO_PROFILES.get("demo-gus")?.name ?? "Gus", avatar: DEMO_PROFILES.get("demo-gus")?.avatar ?? "" }
 
 const CHECKPOINT: OnboardingInitializationCheckpoint = {
-  bots: [{ key: "lead", id: "demo-alli" }, { key: "doer", id: "demo-cecilia" }, { key: "reviewer", id: "demo-claudette" }],
-  requestedServerName: "Gus-work-room",
+  bot: { id: "demo-alli", name: "Alli" },
+  dmChannelId: "demo-dm-alli",
+  wakeSent: true,
 }
 
 const OFFERS: BillingSummary["offers"] = [
@@ -154,20 +155,18 @@ function BoardOnboardingForm() {
 
 function OnboardingShellLaunchers() {
   const runtime = useCommunityRuntime()
-  const open = (stage: "harness" | "model" | "identity") => {
+  const open = (stage: "harness" | "model") => {
     skipCommunityOnboarding(runtime)
     startCommunityOnboarding(runtime)
     if (stage === "harness") return
-    const harness = stage === "model" ? "opencode" : "claude"
-    advanceCommunityOnboarding(runtime, "harness", "machine", { harness, setupMode: "manual" })
-    advanceCommunityOnboarding(runtime, "machine", stage, { machineId: ONLINE_MAC.id, model: null })
+    advanceCommunityOnboarding(runtime, "harness", "machine", { harness: "opencode", setupMode: "manual" })
+    advanceCommunityOnboarding(runtime, "machine", "model", { machineId: ONLINE_MAC.id, model: null })
   }
   return (
     <>
       <div style={row}>
         <Button onClick={() => open("harness")}>Harness</Button>
         <Button variant="outline" onClick={() => open("model")}>Model</Button>
-        <Button variant="outline" onClick={() => open("identity")}>About you</Button>
       </div>
       <BoardOnboardingForm />
     </>
@@ -207,9 +206,9 @@ function StatusDialogLaunchers() {
       {status ? (
         <OnboardingStatusDialog
           status={status}
-          currentStep={status === "loading" ? "inviting-bots" : status === "error" ? "creating-room" : "preparing-welcome"}
+          currentStep={status === "loading" ? "opening-dm" : status === "error" ? "creating-butler" : "waking-butler"}
           checkpoint={CHECKPOINT}
-          detail={status === "error" ? "We couldn’t finish setting up your room." : status === "success" ? "3 bots are in your room and ready to work." : "Follow along as your room comes together."}
+          detail={status === "error" ? "We couldn’t finish setting up your butler." : status === "success" ? "Alli is ready in your private chat." : "Follow along as your butler comes online."}
           onRetry={noop}
           onContinue={() => setStatus(null)}
           onExit={() => setStatus(null)}

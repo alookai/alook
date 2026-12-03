@@ -140,12 +140,20 @@ async function normalizeCoverBytes(pngBytes: Uint8Array, width: number, height: 
     if (!contentType) throw new Error("Captured Page preview is not a valid raster image");
     return { data: pngBytes, contentType };
   }
-  const { default: sharp } = await import("sharp");
+  const { decodeRasterImage, encodeRasterWebp, resizeRasterImage } = await import("./rasterImage.js");
+  const { image } = await decodeRasterImage(pngBytes);
   for (const attempt of [
-    () => sharp(pngBytes).webp({ quality: 86 }).toBuffer(),
-    () => sharp(pngBytes).resize(Math.min(width, 960), Math.min(height, 600), { fit: "cover" }).webp({ quality: 76 }).toBuffer(),
+    () => encodeRasterWebp(image, 86),
+    async () => encodeRasterWebp(
+      await resizeRasterImage(image, {
+        width: Math.min(width, 960),
+        height: Math.min(height, 600),
+        fit: "cover",
+      }),
+      76,
+    ),
   ]) {
-    const out = new Uint8Array(await attempt());
+    const out = await attempt();
     const contentType = pageCoverContentType(out);
     if (contentType && out.byteLength <= PAGE_COVER_MAX_BYTES) return { data: out, contentType };
   }
@@ -398,7 +406,20 @@ async function captureUrlWithCdp(
 
     const shot = await cdp.send<{ data?: string }>("Page.captureScreenshot", { format: "png" }, Math.max(3_000, deadline - Date.now()));
     if (!shot.data) throw new Error("Headless browser returned an empty screenshot");
-    return new Uint8Array(Buffer.from(shot.data, "base64"));
+    const pngBytes = new Uint8Array(Buffer.from(shot.data, "base64"));
+    if (pngBytes.byteLength <= PAGE_COVER_MAX_BYTES) {
+      return pngBytes;
+    }
+    const webpShot = await cdp.send<{ data?: string }>(
+      "Page.captureScreenshot",
+      { format: "webp", quality: 86 },
+      Math.max(3_000, deadline - Date.now()),
+    );
+    if (webpShot.data) {
+      const webpBytes = new Uint8Array(Buffer.from(webpShot.data, "base64"));
+      if (webpBytes.byteLength <= PAGE_COVER_MAX_BYTES) return webpBytes;
+    }
+    return pngBytes;
   } finally {
     cdp?.close();
     await terminateProcessTree(child);

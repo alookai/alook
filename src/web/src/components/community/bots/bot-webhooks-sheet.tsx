@@ -43,6 +43,7 @@ import { toast } from "sonner"
 import { AgentAvatar } from "@/components/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { ConfirmDialog, UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -916,16 +917,16 @@ function WeChatQrPanel({
     <section className="space-y-6" data-testid={tid.botImQrPanel}>
       <div className="space-y-2">
         <div className="flex items-center gap-1.5">
-          <Button
+          <IconButton
             type="button"
             variant="ghost"
             size="icon-sm"
-            aria-label="Back to Triggers"
+            tooltip="Back to Triggers"
             className="-ml-1.5 size-11 text-muted-foreground hover:text-foreground sm:size-7"
             onClick={onBack}
           >
             <ChevronLeft className="size-4" aria-hidden />
-          </Button>
+          </IconButton>
           <WebhookProviderIcon provider="wechat" className="size-5 shrink-0" />
           <h3 className="text-base font-medium">{webhook.name}</h3>
         </div>
@@ -1297,18 +1298,18 @@ function TriggerForm({
       <div className="space-y-2">
         <div className="flex items-center gap-1.5">
           {!webhook && onChangeProvider ? (
-            <Button
+            <IconButton
               type="button"
               variant="ghost"
               size="icon-sm"
               data-testid={tid.botWebhookChangeProvider}
-              aria-label="Choose another source"
+              tooltip="Choose another source"
               className="-ml-1.5 size-11 text-muted-foreground hover:text-foreground sm:size-7"
               onClick={requestChangeProvider}
               disabled={pending}
             >
               <ChevronLeft className="size-4" aria-hidden />
-            </Button>
+            </IconButton>
           ) : null}
           <WebhookProviderIcon provider={provider} className="size-5 shrink-0" />
           <h3 className="text-base font-medium">
@@ -1833,12 +1834,12 @@ function TriggerHistoryPanel({
         <span className="text-xs font-medium text-muted-foreground">
           {isIm ? "Recent messages" : "Recent triggers"}
         </span>
-        <Button
+        <IconButton
           type="button"
           variant="ghost"
           size="icon-sm"
           className="size-8 text-muted-foreground hover:text-foreground"
-          aria-label="Refresh history"
+          tooltip="Refresh history"
           disabled={deliveriesQuery.isFetching}
           onClick={() => { void deliveriesQuery.refetch() }}
         >
@@ -1846,7 +1847,7 @@ function TriggerHistoryPanel({
             aria-hidden
             className={`size-3.5 ${deliveriesQuery.isFetching ? "animate-spin motion-reduce:animate-none" : ""}`}
           />
-        </Button>
+        </IconButton>
       </div>
       {deliveriesQuery.isPending && !deliveriesQuery.data ? (
         <div className="space-y-2" aria-label="Loading trigger history" role="status">
@@ -2524,12 +2525,13 @@ function BotWebhooksSheetContent({
                               </Button>
 
                               <div className="ml-auto flex shrink-0 items-center gap-0.5">
-                                <Button
+                                <IconButton
                                   type="button"
                                   variant="ghost"
                                   size="icon-sm"
                                   className="size-11 text-muted-foreground hover:text-foreground sm:size-7"
                                   data-testid={tid.botWebhookEdit(webhook.id)}
+                                  tooltip="Edit"
                                   aria-label={`Edit ${webhook.name}`}
                                   onClick={() => {
                                     setActionError(null)
@@ -2537,13 +2539,14 @@ function BotWebhooksSheetContent({
                                   }}
                                 >
                                   <Pencil className="size-3.5" aria-hidden />
-                                </Button>
+                                </IconButton>
                                 {isWeChat && !needsQr ? (
-                                  <Button
+                                  <IconButton
                                     type="button"
                                     variant="ghost"
                                     size="icon-sm"
                                     className="size-11 text-muted-foreground hover:text-foreground sm:size-7"
+                                    tooltip="Re-scan QR"
                                     aria-label={`Re-scan QR for ${webhook.name}`}
                                     onClick={() => {
                                       setActionError(null)
@@ -2551,14 +2554,15 @@ function BotWebhooksSheetContent({
                                     }}
                                   >
                                     <Smartphone className="size-3.5" aria-hidden />
-                                  </Button>
+                                  </IconButton>
                                 ) : canRotateLink ? (
-                                  <Button
+                                  <IconButton
                                     type="button"
                                     variant="ghost"
                                     size="icon-sm"
                                     className="size-11 text-muted-foreground hover:text-foreground sm:size-7"
                                     data-testid={tid.botWebhookRotate(webhook.id)}
+                                    tooltip="Reset link"
                                     aria-label={`Reset link for ${webhook.name}`}
                                     onClick={() => {
                                       setActionError(null)
@@ -2566,14 +2570,15 @@ function BotWebhooksSheetContent({
                                     }}
                                   >
                                     <RotateCcw className="size-3.5" aria-hidden />
-                                  </Button>
+                                  </IconButton>
                                 ) : null}
-                                <Button
+                                <IconButton
                                   type="button"
                                   variant="ghost"
                                   size="icon-sm"
                                   className="size-11 text-muted-foreground hover:text-destructive sm:size-7"
                                   data-testid={tid.botWebhookDelete(webhook.id)}
+                                  tooltip="Delete"
                                   aria-label={`Delete ${webhook.name}`}
                                   onClick={() => {
                                     setActionError(null)
@@ -2581,7 +2586,7 @@ function BotWebhooksSheetContent({
                                   }}
                                 >
                                   <Trash2 className="size-3.5" aria-hidden />
-                                </Button>
+                                </IconButton>
                               </div>
                             </div>
 

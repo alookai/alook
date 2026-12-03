@@ -1,17 +1,17 @@
 import { readFileSync, statSync } from "node:fs";
 import { basename, extname } from "node:path";
 import type { Command } from "commander";
-import { LOCAL_PII_PATH } from "../pii/constants.js";
+import { LOCAL_PII_PATH } from "../credentials/localPaths.js";
+import { proxyAuthHeaders, resolveProxyEnv } from "./proxyEnv.js";
 
 export function registerPiiCommands(program: Command, output: (value: { success: unknown }) => void) {
   const pii = program.command("pii").description("local outgoing message text filters (attachments and AI model calls are outside this pipeline; owner manages enable/delete in Privacy; filter errors block sending)").exitOverride();
   const request = async (input?: { action: "add"; name: string; description: string; source: string }) => {
-    const url = process.env.ALOOK_PROXY_URL;
-    const tokenFile = process.env.ALOOK_PROXY_TOKEN_FILE;
-    if (!url || !tokenFile) throw new Error("PII requires the running bot's local daemon proxy");
-    const response = await fetch(`${url.replace(/\/+$/, "")}${LOCAL_PII_PATH}`, {
+    const proxyEnv = resolveProxyEnv();
+    if (!proxyEnv) throw new Error("PII requires the running bot's local daemon proxy");
+    const response = await fetch(`${proxyEnv.baseUrl}${LOCAL_PII_PATH}`, {
       method: input ? "POST" : "GET",
-      headers: { authorization: `Bearer ${readFileSync(tokenFile, "utf8").trim()}`, "content-type": "application/json" },
+      headers: proxyAuthHeaders(proxyEnv.voucher, { "content-type": "application/json" }),
       ...(input ? { body: JSON.stringify(input) } : {}),
       signal: AbortSignal.timeout(5_000),
     });

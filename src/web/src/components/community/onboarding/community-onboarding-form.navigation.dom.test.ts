@@ -8,7 +8,7 @@ import type { CommunityOnboardingState } from "@/lib/community-onboarding"
 let owner: Awaited<ReturnType<typeof createCommunityQueryOwner>>
 function render(node: React.ReactNode) {
   owner.runtime.ui.setState((state) => ({ ...state, onboardingState: mocks.state as CommunityOnboardingState }))
-  owner.runtime.ui.actions.registerUiHandlers({ navigate: mocks.navigate })
+  owner.runtime.ui.actions.registerUiHandlers({ navigate: mocks.navigate, navigatePath: mocks.navigatePath })
   return renderDom(node, { wrapper: ({ children }) => createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "user-1", retainOwner: true }, children) })
 }
 
@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   capture: vi.fn(async () => {}),
   enter: vi.fn(),
   navigate: vi.fn(),
+  navigatePath: vi.fn(),
+  apiFetch: vi.fn(),
   initialize: vi.fn(),
   recoverHarness: vi.fn(),
   state: {
@@ -30,6 +32,9 @@ const mocks = vi.hoisted(() => ({
   } as Record<string, unknown>,
 }))
 
+vi.mock("@/lib/api/client", () => ({
+  apiFetch: (...args: unknown[]) => mocks.apiFetch(...args),
+}))
 vi.mock("@/lib/product-analytics", () => ({ captureProductAnalytics: (input: unknown) => mocks.capture(input), beginOnboardingAnalytics: (userId: string, serverId: string, assertCurrent?: () => void) => { mocks.enter(userId, serverId, assertCurrent); return mocks.capture({ event: "onboarding_enter_clicked", serverId }) } }))
 vi.mock("next/navigation", () => ({
   usePathname: () => mocks.pathname,
@@ -64,8 +69,9 @@ vi.mock("./onboarding-machine-dialog", () => ({
   }), createElement("button", { onClick: () => onConnected("machine-1") }, "Machine connected"), createElement("button", { onClick: onExit }, "Exit manual")),
 }))
 vi.mock("./onboarding-agent-dialog", () => ({
-  OnboardingAgentDialog: ({ onExit, onChooseAgent }: { onExit: () => void; onChooseAgent: () => void }) => createElement("div", {},
+  OnboardingAgentDialog: ({ onExit, onChooseAgent, onConnected }: { onExit: () => void; onChooseAgent: () => void; onConnected: (result?: { botId?: string; botName?: string }) => void }) => createElement("div", {},
     createElement("p", {}, "Agent Setup"),
+    createElement("button", { onClick: () => onConnected({ botId: "butler-1", botName: "Chiara" }) }, "Butler connected"),
     createElement("button", { onClick: onChooseAgent }, "Choose another agent"),
     createElement("button", { onClick: onExit }, "Exit agent")),
 }))
@@ -105,22 +111,18 @@ describe("CommunityOnboardingForm room navigation", () => {
       stage: "initializing",
       machineId: "machine-1",
       harness: "codex",
-      identity: "work",
     }
     mocks.enter.mockReset()
     mocks.capture.mockReset().mockResolvedValue(undefined)
     mocks.complete.mockClear()
     mocks.navigate.mockClear()
+    mocks.navigatePath.mockClear()
+    mocks.apiFetch.mockReset().mockResolvedValue({ conversation: { id: "dm-butler" } })
     mocks.recoverHarness.mockClear()
     mocks.initialize.mockReset().mockResolvedValue({
-      serverId: "server-1",
-      publicChannelId: "channel-1",
-      privateChannelId: "channel-2",
-      leadBotId: "bot-1",
-      bots: [
-        { key: "lead", id: "bot-1", name: "Nora" },
-        { key: "doer", id: "bot-2", name: "June" },
-      ],
+      dmChannelId: "dm-butler",
+      botId: "bot-1",
+      botName: "Mireille",
     })
   })
 
@@ -152,14 +154,14 @@ describe("CommunityOnboardingForm room navigation", () => {
     expect(mocks.initialize).not.toHaveBeenCalled()
   })
 
-  it("defaults to Agent Setup and supports Terminal and exit without creating a team", async () => {
+  it("defaults to Agent Setup and supports Manual and exit without creating a butler", async () => {
     mocks.state = { status: "active", stage: "harness" }
     render(createElement(CommunityOnboardingForm))
     expect(screen.getByText("Set up your first bot")).toBeInTheDocument()
     fireEvent.click(screen.getByTestId("select-harness"))
     expect(screen.getByText("Agent Setup")).toBeInTheDocument()
     expect(mocks.initialize).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Manual" }))
     expect(screen.getByRole("button", { name: "Machine connected" })).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "Exit manual" }))
     expect(owner.runtime.ui.get().onboardingState).toBeNull()
@@ -177,7 +179,7 @@ describe("CommunityOnboardingForm room navigation", () => {
     expect(mocks.initialize).not.toHaveBeenCalled()
   })
 
-  it.each(["machine", "model", "identity"])("keeps outer mode controls available from manual %s", (stage) => {
+  it.each(["machine", "model"])("keeps outer mode controls available from manual %s", (stage) => {
     mocks.state = { status: "active", stage, harness: "opencode", setupMode: "manual", machineId: "machine-1" }
     render(createElement(CommunityOnboardingForm))
     const agent = screen.getByTestId("onboarding-mode-agent")
@@ -192,22 +194,21 @@ describe("CommunityOnboardingForm room navigation", () => {
     expect(mocks.initialize).not.toHaveBeenCalled()
   })
 
-  it("completes only after the shell commits the public-channel pathname", async () => {
+  it("auto-navigates to the butler DM and completes once the shell commits the DM pathname", async () => {
     const rendered = render(createElement(CommunityOnboardingForm))
 
     await waitFor(() => expect(screen.getByTestId("onboarding-status-dialog"))
       .toHaveAttribute("data-status", "success"))
     expect(mocks.initialize).toHaveBeenCalledWith(expect.objectContaining({
-      userName: "Ada",
-      userDiscriminator: undefined,
+      machineId: "machine-1",
+      runtime: "codex",
     }))
 
-    fireEvent.click(screen.getByTestId("onboarding-status-dialog"))
-    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith("server-1", "channel-1"))
-    expect(mocks.capture).toHaveBeenCalledWith({ event: "onboarding_enter_clicked", serverId: "server-1" })
+    await waitFor(() => expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/dm-butler"))
+    expect(mocks.capture).toHaveBeenCalledWith({ event: "onboarding_enter_clicked", serverId: "dm-butler" })
     expect(mocks.complete).not.toHaveBeenCalled()
 
-    mocks.pathname = "/c/channels/server-1/channel-1"
+    mocks.pathname = "/c/me/dm-butler"
     rendered.rerender(createElement(CommunityOnboardingForm))
     expect(mocks.complete).toHaveBeenCalledTimes(1)
     expect(mocks.capture).toHaveBeenCalledWith({ event: "community_onboarding_completed" })
@@ -220,13 +221,12 @@ describe("CommunityOnboardingForm room navigation", () => {
     expect(() => guard()).toThrow()
   })
 
-  it("counts Enter even when the shell cannot navigate to the room", async () => {
+  it("counts Enter even when the shell cannot navigate to the butler DM", async () => {
     render(createElement(CommunityOnboardingForm))
+    owner.runtime.ui.setState(state => ({ ...state, uiHandlers: { ...state.uiHandlers, navigatePath: undefined } }))
     await waitFor(() => expect(screen.getByTestId("onboarding-status-dialog")).toHaveAttribute("data-status", "success"))
-    owner.runtime.ui.setState(state => ({ ...state, uiHandlers: { ...state.uiHandlers, navigate: undefined } }))
-    fireEvent.click(screen.getByTestId("onboarding-status-dialog"))
-    await waitFor(() => expect(mocks.capture).toHaveBeenCalledWith({ event: "onboarding_enter_clicked", serverId: "server-1" }))
-    expect(mocks.navigate).not.toHaveBeenCalled()
+    await waitFor(() => expect(mocks.capture).toHaveBeenCalledWith({ event: "onboarding_enter_clicked", serverId: "dm-butler" }))
+    expect(mocks.navigatePath).not.toHaveBeenCalled()
     expect(mocks.complete).not.toHaveBeenCalled()
   })
 
@@ -248,7 +248,7 @@ describe("CommunityOnboardingForm room navigation", () => {
     expect(screen.getByTestId("select-harness")).toHaveAttribute("data-value", "")
   })
 
-  it.each(["opencode", "pi-durable", "cursor-sdk"])("blocks %s setup until a model is chosen and passes it to initialization", async (harness) => {
+  it.each(["opencode", "pi-durable", "cursor-sdk"])("blocks %s setup until a model is chosen and passes it directly to butler initialization", async (harness) => {
     mocks.state = { status: "active", stage: "model", machineId: "machine-1", harness }
     render(createElement(CommunityOnboardingForm))
     expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled()
@@ -256,16 +256,14 @@ describe("CommunityOnboardingForm room navigation", () => {
     expect(mocks.initialize).not.toHaveBeenCalled()
     fireEvent.change(screen.getByRole("textbox", { name: "Model" }), { target: { value: "custom/model" } })
     fireEvent.click(screen.getByRole("button", { name: "Continue" }))
-    expect(mocks.initialize).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole("button", { name: "Finish setup" }))
     await waitFor(() => expect(mocks.initialize).toHaveBeenCalledWith(expect.objectContaining({ runtime: harness, model: "custom/model" })))
   })
 
-  it.each(["codex", "opencode", "antigravity", "agy", "qoder", "copilot", "cursor-sdk", "pi-durable"])("routes a connected %s machine through only its required steps", (harness) => {
+  it.each(["codex", "opencode", "antigravity", "agy", "qoder", "copilot", "cursor-sdk", "pi-durable"])("routes a connected %s machine directly to model or butler initialization without asking identity", (harness) => {
     mocks.state = { status: "active", stage: "machine", harness }
     render(createElement(CommunityOnboardingForm))
     fireEvent.click(screen.getByRole("button", { name: "Machine connected" }))
-    expect(owner.runtime.ui.get().onboardingState?.stage).toBe(["opencode", "pi-durable", "cursor-sdk"].includes(harness) ? "model" : "identity")
+    expect(owner.runtime.ui.get().onboardingState?.stage).toBe(["opencode", "pi-durable", "cursor-sdk"].includes(harness) ? "model" : "initializing")
     expect(screen.queryByRole("textbox", { name: "Model" }) !== null).toBe(["opencode", "pi-durable", "cursor-sdk"].includes(harness))
   })
 
@@ -297,6 +295,23 @@ describe("CommunityOnboardingForm room navigation", () => {
     expect(screen.getByTestId("onboarding-surface")).toBe(surface)
     expect(control).toHaveFocus()
     expect(surface.closest("[inert]")).toBeNull()
+  })
+
+  it("creates or fetches the butler DM via POST /api/community/channels and navigates to /c/me/<dmId>", async () => {
+    mocks.state = { status: "active", stage: "machine", harness: "codex", setupMode: "agent" }
+    render(createElement(CommunityOnboardingForm))
+
+    fireEvent.click(screen.getByRole("button", { name: "Butler connected" }))
+
+    await waitFor(() => expect(mocks.apiFetch).toHaveBeenCalledWith(
+      "/api/community/channels",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ type: "dm", userId: "butler-1" }),
+      }),
+    ))
+    await waitFor(() => expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/dm-butler"))
+    expect(owner.runtime.ui.get().onboardingState).toBeNull()
   })
 
 })

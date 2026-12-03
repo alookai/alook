@@ -1,5 +1,9 @@
-import type { Options as HtmlToImageOptions } from "html-to-image/lib/types"
-import { getFontEmbedCSS } from "html-to-image"
+import {
+  createContext,
+  destroyContext,
+  domToForeignObjectSvg,
+  type Options as ModernScreenshotOptions,
+} from "modern-screenshot"
 import { renderFaceSvg } from "@/lib/avatar/face"
 import { syncShareStickerFrame } from "./share-sticker-frame"
 
@@ -85,10 +89,10 @@ export type PreparedShareImageSession = Readonly<{
 }>
 
 type ShareImageFetch = typeof fetch
-type ShareImageFontEmbedder = typeof getFontEmbedCSS
+type ShareImageFontEmbedder = (node: HTMLElement) => Promise<string>
 type ShareImageRasterizer = (
   node: HTMLElement,
-  options?: HtmlToImageOptions,
+  options?: ModernScreenshotOptions,
 ) => Promise<Blob | null>
 type ShareImageAssetTarget = { width: number; height: number }
 type ShareImageStaticizer = (
@@ -308,6 +312,25 @@ function dataUrlByteLength(dataUrl: string): number {
 function parseCssPx(value: string): number {
   const parsed = Number.parseFloat(value)
   return value.endsWith("px") && Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+}
+
+function parseDeclaredCardWidth(source: HTMLElement): number {
+  const attrWidth = Number.parseFloat(source.dataset.shareCardWidth ?? "")
+  if (Number.isFinite(attrWidth) && attrWidth > 0) return attrWidth
+  return parseCssPx(source.style.width)
+}
+
+async function extractFontEmbedCSS(card: HTMLElement): Promise<string> {
+  const context = await createContext(card, {
+    autoDestruct: false,
+    fetch: { bypassingCache: false },
+  })
+  try {
+    await domToForeignObjectSvg(context)
+    return [...context.fontCssTexts.values()].join("\n")
+  } finally {
+    destroyContext(context)
+  }
 }
 
 function assetTarget(image: HTMLImageElement): ShareImageAssetTarget {
@@ -712,9 +735,13 @@ function freezeTree(root: HTMLElement): { width: number; height: number; backgro
     table.getBoundingClientRect().right - (table.closest<HTMLElement>("[data-share-body-id]") ?? table.parentElement)!.getBoundingClientRect().right
   )))
   if (extraWidth > 0) {
-    const currentWidth = Math.max(root.offsetWidth, root.getBoundingClientRect().width)
-    root.style.width = `${Math.ceil(currentWidth + extraWidth)}px`
+    const currentWidth = Math.max(root.offsetWidth, parseDeclaredCardWidth(root), root.getBoundingClientRect().width)
+    const widenedWidth = Math.ceil(currentWidth + extraWidth)
+    root.style.width = `${widenedWidth}px`
     root.style.maxWidth = "none"
+    if (root.hasAttribute("data-share-card-width")) {
+      root.dataset.shareCardWidth = String(widenedWidth)
+    }
   }
   const initialRect = root.getBoundingClientRect()
   if (initialRect.width <= 0 || initialRect.height <= 0) throw new Error("Share card has no layout")
@@ -738,7 +765,7 @@ function freezeTree(root: HTMLElement): { width: number; height: number; backgro
   }
 
   const finalRect = root.getBoundingClientRect()
-  const finalWidth = Math.ceil(Math.max(root.offsetWidth, root.scrollWidth, finalRect.width))
+  const finalWidth = Math.ceil(Math.max(root.offsetWidth, root.scrollWidth, finalRect.width, parseDeclaredCardWidth(root)))
   const finalHeight = Math.ceil(Math.max(root.offsetHeight, root.scrollHeight, finalRect.height))
   root.style.width = `${finalWidth}px`
   root.style.height = `${finalHeight}px`
@@ -761,7 +788,9 @@ function freezeTree(root: HTMLElement): { width: number; height: number; backgro
 }
 
 function mountDetached(source: HTMLElement): { host: HTMLDivElement; card: HTMLElement } {
-  const measuredWidth = source.offsetWidth || source.getBoundingClientRect().width
+  const measuredWidth = source.offsetWidth
+    || parseDeclaredCardWidth(source)
+    || source.getBoundingClientRect().width
   const host = document.createElement("div")
   host.dataset.shareDetachedTree = "true"
   host.setAttribute("aria-hidden", "true")
@@ -780,13 +809,47 @@ function mountDetached(source: HTMLElement): { host: HTMLDivElement; card: HTMLE
   return { host, card }
 }
 
+const GENERIC_FONT_FAMILIES = new Set([
+  "serif",
+  "sans-serif",
+  "monospace",
+  "cursive",
+  "fantasy",
+  "system-ui",
+  "ui-serif",
+  "ui-sans-serif",
+  "ui-monospace",
+  "ui-rounded",
+  "emoji",
+  "math",
+  "fangsong",
+  "depends on user agent",
+])
+
+function primaryFontFamilyFromCss(fontFamily: string): string {
+  const trimmed = fontFamily.trim()
+  if (!trimmed || /^var\(/i.test(trimmed)) return ""
+  const match = trimmed.match(/^(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^,]+))/)
+  if (!match) return ""
+  const raw = match[1] ?? match[2] ?? match[3] ?? ""
+  const family = raw.replace(/\\(.)/g, "$1").trim()
+  if (!family || GENERIC_FONT_FAMILIES.has(family.toLowerCase())) return ""
+  return family
+}
+
+function resolvePrimaryBrandFontFamily(brand: HTMLElement): string {
+  return primaryFontFamilyFromCss(getComputedStyle(brand).fontFamily)
+    || brand.dataset.shareBrandFont?.trim()
+    || ""
+}
+
 async function loadAndEmbedFonts(
   card: HTMLElement,
   getFontCSS: ShareImageFontEmbedder,
   signal: AbortSignal,
 ): Promise<string> {
   const brand = card.querySelector<HTMLElement>("[data-share-brand]")
-  const primaryFontFamily = brand?.dataset.shareBrandFont?.trim()
+  const primaryFontFamily = brand ? resolvePrimaryBrandFontFamily(brand) : ""
   if (!brand || !primaryFontFamily) throw new Error("Share-card brand font is missing")
   const loadedFaces = await document.fonts.load(
     `700 14px ${JSON.stringify(primaryFontFamily)}`,
@@ -902,7 +965,7 @@ export async function prepareShareImageSession(
     }
 
     const fontEmbedCSS = await withDeadline("fonts", timeoutMs, options.signal, (signal) => (
-      loadAndEmbedFonts(card, options.getFontCSS ?? getFontEmbedCSS, signal)
+      loadAndEmbedFonts(card, options.getFontCSS ?? extractFontEmbedCSS, signal)
     ))
     const frozen = await withDeadline("freeze", timeoutMs, options.signal, async (signal) => {
       await waitForPaint()
@@ -948,16 +1011,16 @@ export async function capturePreparedShareImage(
       const frozen = freezeTree(card)
       throwIfAborted(signal)
       const isSticker = card.hasAttribute("data-share-sticker")
-      const rasterizeOptions: HtmlToImageOptions = {
+      const rasterizeOptions: ModernScreenshotOptions = {
         width: frozen.width,
         height: frozen.height,
-        pixelRatio: SHARE_IMAGE_PIXEL_RATIO,
+        scale: SHARE_IMAGE_PIXEL_RATIO,
         backgroundColor: isSticker
-          ? undefined
-          : getComputedStyle(card).getPropertyValue("--card").trim() || undefined,
-        fontEmbedCSS,
-        includeQueryParams: true,
-        cacheBust: false,
+          ? null
+          : getComputedStyle(card).getPropertyValue("--card").trim() || null,
+        font: { cssText: fontEmbedCSS },
+        fetch: { bypassingCache: false },
+        timeout: timeoutMs,
       }
       if (/AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Android|Edg\/|OPR\//.test(navigator.userAgent)) {
         const warmup = await rasterize(card, rasterizeOptions)

@@ -4,7 +4,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect } from "react";
 import { useTheme } from "next-themes";
 import { Sun, Moon } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
 
 /** The one light/dark switch: an icon key (public pages, landing hero and nav). */
 export function ThemeToggle({ className }: { className?: string }) {
@@ -19,17 +19,24 @@ export function ThemeToggle({ className }: { className?: string }) {
 
   if (!mounted) {
     return (
-      <Button variant="ghost" size="icon" className={className} disabled aria-label="Toggle theme">
+      <IconButton variant="ghost" size="icon" className={className} disabled tooltip="Toggle theme">
         <Sun className="size-4" />
-      </Button>
+      </IconButton>
     );
   }
 
   const Icon = resolvedTheme === "dark" ? Moon : Sun;
 
   return (
-    <Button variant="ghost" size="icon" className={className} onClick={toggle} aria-label={resolvedTheme === "dark" ? "Switch to light theme" : "Switch to dark theme"} title={resolvedTheme === "dark" ? "Light theme" : "Dark theme"}>
+    <IconButton
+      variant="ghost"
+      size="icon"
+      className={className}
+      onClick={toggle}
+      aria-label={resolvedTheme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+      tooltip={resolvedTheme === "dark" ? "Light theme" : "Dark theme"}
+    >
       <Icon className="size-4" />
-    </Button>
+    </IconButton>
   );
 }

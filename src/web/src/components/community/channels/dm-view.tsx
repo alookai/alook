@@ -4,6 +4,7 @@ import { Lock, UserPlus } from "@/components/icons/lucide";
 import { EmptyState } from "../empty-state"
 import { useCanonicalMessagesById } from "@/lib/community-db/projections"
 import { MAX_GROUP_DM_MEMBERS, USE_SERVER_DEFAULT, messagePreviewText } from "@alook/shared"
+import { normalizeQuotedSelectionText } from "@/lib/community/message-selection-quote"
 
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCallback, useEffect, useMemo, useState } from "react"
@@ -30,6 +31,7 @@ import { ME_ROOT } from "@/lib/community/last-me-location"
 import { formatGroupDmDisplayName, type GroupDmMemberPreview, type Member } from "@/lib/community/models/people"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { MessageContextSheet } from "@/components/community/messages/message-context-sheet"
 import { Composer, ComposerSkeleton, type SendAttachment } from "@/components/community/messages/composer"
 import { ConversationSurface } from "./conversation-surface"
@@ -398,6 +400,19 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
         })
       }
     },
+    onQuote: (id: string, quotedText: string) => {
+      const m = messagesRef.current.find((x) => x.id === id)
+      const normalized = normalizeQuotedSelectionText(quotedText)
+      if (m && !m.failed && normalized) {
+        setReplyTo({
+          id: m.id,
+          ...(m.authorId ? { authorId: m.authorId } : {}),
+          authorName: m.authorName ?? "",
+          text: messagePreviewText(m),
+          quotedText: normalized,
+        })
+      }
+    },
     onCopy: (id: string, selectedText?: string) => {
       const m = messagesRef.current.find((x) => x.id === id)
       const content = m ? (selectedText ?? m.content ?? "") : ""
@@ -574,19 +589,18 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
             }
           } : undefined}
           extraActions={historyAllowed ? (
-            <Button
+            <IconButton
               type="button"
               variant="ghost"
               size="icon-sm"
               data-testid={tid.groupDmHeaderInvite}
-              aria-label={groupFull ? `Group is full (${MAX_GROUP_DM_MEMBERS} / ${MAX_GROUP_DM_MEMBERS})` : "Invite members"}
-              title={groupFull ? `Group is full (${MAX_GROUP_DM_MEMBERS} / ${MAX_GROUP_DM_MEMBERS})` : "Invite members"}
+              tooltip={groupFull ? `Group is full (${MAX_GROUP_DM_MEMBERS} / ${MAX_GROUP_DM_MEMBERS})` : "Invite members"}
               disabled={groupFull}
               className="text-muted-foreground hover:text-foreground"
               onClick={() => setGroupInviteOpen(true)}
             >
               <UserPlus className="size-4" />
-            </Button>
+            </IconButton>
           ) : undefined}
           onLeave={!isLastHumanGroupCreator ? async () => {
             try {
@@ -643,6 +657,7 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
         onToggleReaction: dmBlocked ? undefined : messageActions.onToggleReaction,
         onReact: dmBlocked ? undefined : messageActions.onReact,
         onReply: dmBlocked ? undefined : messageActions.onReply,
+        onQuote: dmBlocked || !sendAllowed ? undefined : messageActions.onQuote,
         onSubmitDecisionCard: sendAllowed ? sendDmDecisionReply : undefined,
         onCopy: messageActions.onCopy,
         onMark: dmBlocked ? undefined : messageActions.onMark,

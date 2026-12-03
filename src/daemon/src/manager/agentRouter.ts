@@ -4,10 +4,9 @@ import type { HostCommand, HostControlChannel, HostReady, HostReadyRuntime, Unre
 import { IM_CONNECTOR_CAPABILITY, MACHINE_REFRESH_CAPABILITY, PII_CAPABILITY, type ProviderQuotaSnapshot } from "@alook/shared";
 import { CONTROL_HEARTBEAT_CAPABILITY, MACHINE_STOP_CAPABILITY, RUNTIME_MODEL_DISCOVERY_CAPABILITY } from "../server/contract.js";
 import { getDriver, type AgentBackend } from "../drivers/index.js";
+import { LocalMachineService } from "../daemon/localMachineService.js";
 import type { AgentProcessManager } from "./managerRuntime.js";
 import { createLogger, type Logger } from "../logger.js";
-
-type ModelDiscovery = Awaited<ReturnType<AgentBackend["discoverModels"]>> | null;
 
 const DEFINITIVE_EXECUTABLE_FAILURES = new Set(["ENOENT", "EACCES", "ENOEXEC", "EPERM"]);
 
@@ -63,6 +62,7 @@ export interface AgentRouterOpts {
   channel: HostControlChannel;
 
   runtimeReport: HostReadyRuntime[];
+  machineService?: LocalMachineService;
   discoverModels?: (runtimeId: string) => ReturnType<AgentBackend["discoverModels"]>;
   supportsMachineStop?: boolean;
   supportsMachineRefresh?: boolean;
@@ -131,8 +131,7 @@ export class AgentRouter {
   // until its coverage is model-seen. Each admission is a new driver command.
   private nextWakeAdmissionOrdinal = 1;
 
-  private readonly runtimes = new Map<string, HostReadyRuntime>();
-  private readonly modelDiscoveries = new Map<string, Promise<ModelDiscovery>>();
+  private readonly machine: LocalMachineService;
 
   private pendingResend = false;
   private readonly scheduleResend: (fn: () => void) => void;
@@ -141,16 +140,10 @@ export class AgentRouter {
   constructor(private readonly opts: AgentRouterOpts) {
     this.log = opts.logger ?? createLogger({ header: "@alook/daemon:router" });
     this.scheduleResend = opts.scheduleReadyResend ?? queueMicrotask.bind(globalThis);
-    for (const r of opts.runtimeReport) {
-      this.runtimes.set(r.id, {
-        id: r.id,
-        version: r.version,
-        status: r.status ?? "healthy",
-        lastError: r.lastError,
-        lastErrorAt: r.lastErrorAt,
-        reasoning: r.reasoning,
-      });
-    }
+    this.machine = opts.machineService ?? new LocalMachineService({
+      runtimeReport: opts.runtimeReport,
+      discoverModels: opts.discoverModels ?? ((runtimeId) => getDriver(runtimeId).discoverModels()),
+    });
   }
 
   async start(): Promise<void> {
@@ -170,7 +163,7 @@ export class AgentRouter {
       ? this.opts.timeZone()
       : this.opts.timeZone;
     return {
-      runtimeReport: [...this.runtimes.values()],
+      runtimeReport: this.machine.listRuntimes(),
       capabilities: [
         ...(this.opts.supportsMachineRefresh ? [MACHINE_REFRESH_CAPABILITY] : []),
         ...(this.opts.channel.reportPiiResult ? [PII_CAPABILITY] : []),
@@ -191,15 +184,11 @@ export class AgentRouter {
   }
 
   healthyRuntimeIds(): string[] {
-    const out: string[] = [];
-    for (const r of this.runtimes.values()) {
-      if (r.status === "healthy") out.push(r.id);
-    }
-    return out;
+    return this.machine.healthyRuntimeIds();
   }
 
   isRuntimeHealthy(id: string): boolean {
-    return this.runtimes.get(id)?.status === "healthy";
+    return this.machine.isRuntimeHealthy(id);
   }
 
   /**
@@ -223,28 +212,13 @@ export class AgentRouter {
    * synthesize a phantom entry on the wire.
    */
   markRuntimeUnhealthy(id: string, reason: string): void {
-    const existing = this.runtimes.get(id);
-    if (!existing) return;
-    const nowIso = new Date().toISOString();
-    if (existing.status === "unhealthy" && existing.lastError === reason) return;
-    this.runtimes.set(id, {
-      ...existing,
-      status: "unhealthy",
-      lastError: reason,
-      lastErrorAt: nowIso,
-    });
+    if (!this.machine.markRuntimeUnhealthy(id, reason)) return;
     this.log.warn("runtime marked unhealthy", { runtimeId: id, reason });
     this.scheduleReadyFrameResend();
   }
 
   markRuntimeHealthy(id: string): void {
-    const existing = this.runtimes.get(id);
-    if (!existing) return;
-    if (existing.status === "healthy" && !existing.lastError && !existing.lastErrorAt) return;
-    const healthy = { ...existing, status: "healthy" as const };
-    delete healthy.lastError;
-    delete healthy.lastErrorAt;
-    this.runtimes.set(id, healthy);
+    if (!this.machine.markRuntimeHealthy(id)) return;
     this.log.info("runtime marked healthy again", { runtimeId: id });
     this.scheduleReadyFrameResend();
   }
@@ -371,29 +345,6 @@ export class AgentRouter {
     return pending;
   }
 
-  private discoverRuntimeModels(runtimeId: string): Promise<ModelDiscovery> {
-    const active = this.modelDiscoveries.get(runtimeId);
-    if (active) return active;
-    const pending = this.runModelDiscovery(runtimeId).finally(() => this.modelDiscoveries.delete(runtimeId));
-    this.modelDiscoveries.set(runtimeId, pending);
-    return pending;
-  }
-
-  private async runModelDiscovery(runtimeId: string): Promise<ModelDiscovery> {
-    let deadline: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<null>((resolve) => {
-      deadline = setTimeout(() => resolve(null), 40_000);
-    });
-    const probe = await Promise.race([
-      Promise.resolve().then(() => this.opts.discoverModels?.(runtimeId) ?? getDriver(runtimeId).discoverModels()),
-      timeout,
-    ]).finally(() => clearTimeout(deadline));
-    if (probe?.status === "healthy") {
-      this.runtimes.set(runtimeId, { ...this.runtimes.get(runtimeId)!, reasoning: probe.reasoning });
-    }
-    return probe;
-  }
-
   private async onCommand(cmd: HostCommand): Promise<void> {
     switch (cmd.type) {
       case "runtime:discover_models": {
@@ -401,18 +352,19 @@ export class AgentRouter {
         if (!reply) return;
         const identity = { type: "runtime_models" as const, requestId: cmd.requestId, runtimeId: cmd.runtimeId };
         try {
-          const current = this.runtimes.get(cmd.runtimeId);
-          if (!current) throw new UnknownRuntimeError(cmd.runtimeId, [...this.runtimes.keys()]);
-          const probe = await this.discoverRuntimeModels(cmd.runtimeId);
-          if (!probe) {
+          const outcome = await this.machine.discoverRuntimeModels(cmd.runtimeId, { refresh: true });
+          if (outcome.status === "not_found") {
+            throw new UnknownRuntimeError(cmd.runtimeId, this.machine.listRuntimeIds());
+          }
+          if (outcome.status === "timeout") {
             reply.call(this.opts.channel, { ...identity, result: { status: "error", code: "model_discovery_timeout", message: "Model discovery timed out; retry the request" } });
             return;
           }
-          if (probe.status !== "healthy") {
-            reply.call(this.opts.channel, { ...identity, result: { status: "error", code: probe.error.code, message: probe.error.message } });
+          if (outcome.status === "error") {
+            reply.call(this.opts.channel, { ...identity, result: { status: "error", code: outcome.code, message: outcome.message } });
             return;
           }
-          reply.call(this.opts.channel, { ...identity, result: { status: "complete", runtimeReport: [...this.runtimes.values()] } });
+          reply.call(this.opts.channel, { ...identity, result: { status: "complete", runtimeReport: outcome.runtimeReport } });
         } catch {
           reply.call(this.opts.channel, { ...identity, result: { status: "error", code: "model_discovery_failed", message: "Could not discover models for this runtime" } });
         }

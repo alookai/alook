@@ -1,0 +1,227 @@
+import type * as http from "node:http";
+import { AgentWakeCommandSchema, MAX_LOCAL_BRIDGE_WAKE_FRAMES } from "@alook/shared";
+import type { LocalWakeIngressResult } from "../daemon/localServices.js";
+import { LOCAL_REMINDER_CLEARED_HEADER } from "./localPaths.js";
+
+export const DEFAULT_JSON_PIPELINE_MAX_BYTES = 64 * 1024;
+
+export interface JsonResponseTransformContext {
+  statusCode: number;
+  headers: http.OutgoingHttpHeaders;
+  body: Record<string, unknown>;
+  bodyModified: boolean;
+}
+
+export type JsonResponseTransform = (
+  ctx: JsonResponseTransformContext,
+) => void | Promise<void>;
+
+export interface JsonResponsePipelineOptions {
+  maxBufferBytes?: number;
+  transforms: readonly JsonResponseTransform[];
+  headerTransforms?: readonly ((headers: http.OutgoingHttpHeaders, statusCode: number) => void)[];
+}
+
+function isIdentityEncoding(headerValue: string | string[] | undefined): boolean {
+  const normalized = (Array.isArray(headerValue) ? headerValue.join(",") : headerValue ?? "").trim().toLowerCase();
+  return !normalized || normalized === "identity";
+}
+
+export function pipeJsonResponse(
+  upstreamRes: http.IncomingMessage,
+  downstreamRes: http.ServerResponse,
+  options: JsonResponsePipelineOptions,
+): void {
+  const statusCode = upstreamRes.statusCode ?? 502;
+  const isSuccess = statusCode >= 200 && statusCode < 300;
+  const baseHeaders: http.OutgoingHttpHeaders = { ...upstreamRes.headers };
+  if (isSuccess && options.headerTransforms?.length) {
+    for (const applyHeader of options.headerTransforms) {
+      try {
+        applyHeader(baseHeaders, statusCode);
+      } catch {
+        // Header transform is best-effort.
+      }
+    }
+  }
+
+  if (!isSuccess || options.transforms.length === 0 || !isIdentityEncoding(upstreamRes.headers["content-encoding"])) {
+    downstreamRes.writeHead(statusCode, baseHeaders);
+    upstreamRes.pipe(downstreamRes);
+    return;
+  }
+
+  const maxBytes = options.maxBufferBytes ?? DEFAULT_JSON_PIPELINE_MAX_BYTES;
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  let streaming = false;
+
+  const writeChunk = (chunk: Buffer) => {
+    if (!downstreamRes.write(chunk)) {
+      upstreamRes.pause();
+      downstreamRes.once("drain", () => upstreamRes.resume());
+    }
+  };
+
+  upstreamRes.on("data", (chunk: Buffer) => {
+    if (streaming) {
+      writeChunk(chunk);
+      return;
+    }
+    const copy = Buffer.from(chunk);
+    chunks.push(copy);
+    totalBytes += copy.byteLength;
+    if (totalBytes > maxBytes) {
+      streaming = true;
+      downstreamRes.writeHead(statusCode, baseHeaders);
+      for (const buffered of chunks) writeChunk(buffered);
+      chunks.length = 0;
+    }
+  });
+
+  upstreamRes.on("end", () => {
+    void (async () => {
+      if (streaming) {
+        downstreamRes.end();
+        return;
+      }
+      const rawBody = Buffer.concat(chunks);
+      let output = rawBody;
+      const outHeaders: http.OutgoingHttpHeaders = { ...baseHeaders };
+
+      try {
+        const parsed: unknown = JSON.parse(rawBody.toString("utf8"));
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const ctx: JsonResponseTransformContext = {
+            statusCode,
+            headers: outHeaders,
+            body: parsed as Record<string, unknown>,
+            bodyModified: false,
+          };
+          for (const transform of options.transforms) {
+            try {
+              await transform(ctx);
+            } catch {
+              // Keep subsequent transforms and response forwarding resilient.
+            }
+          }
+          if (ctx.bodyModified) {
+            output = Buffer.from(JSON.stringify(ctx.body));
+          }
+        }
+      } catch {
+        // Non-JSON or malformed response passes through unmodified.
+      }
+
+      if (output !== rawBody) {
+        delete outHeaders["transfer-encoding"];
+        delete outHeaders.etag;
+        outHeaders["content-length"] = String(output.byteLength);
+      }
+      if (!downstreamRes.destroyed && !downstreamRes.writableEnded) {
+        downstreamRes.writeHead(statusCode, outHeaders);
+        downstreamRes.end(output);
+      }
+    })();
+  });
+}
+
+export function createClearZeroReminderTransform(args: {
+  agentId: string;
+  isCanonicalChannelScope: (channel: string) => boolean;
+  clearReminder: (input: {
+    agentId: string;
+    channel: string;
+    sentSeq: number;
+    remindAfterMs: 0;
+  }) => unknown | Promise<unknown>;
+}): JsonResponseTransform {
+  return async (ctx) => {
+    if (
+      ctx.body.state !== "sent"
+      || !ctx.body.message
+      || typeof ctx.body.message !== "object"
+      || Array.isArray(ctx.body.message)
+    ) {
+      return;
+    }
+    const message = ctx.body.message as { channel?: unknown; seq?: unknown };
+    if (typeof message.channel !== "string" || typeof message.seq !== "string") return;
+    const seqText = message.seq.replace(/^#/, "");
+    const sentSeq = Number(seqText);
+    if (
+      !/^\d+$/.test(seqText)
+      || !Number.isSafeInteger(sentSeq)
+      || sentSeq < 1
+      || !args.isCanonicalChannelScope(message.channel)
+    ) {
+      return;
+    }
+    await args.clearReminder({
+      agentId: args.agentId,
+      channel: message.channel,
+      sentSeq,
+      remindAfterMs: 0,
+    });
+    ctx.headers[LOCAL_REMINDER_CLEARED_HEADER] = "1";
+  };
+}
+
+export function createAnnotatePiiTransform(
+  triggeredFilters: readonly { id: string; name: string }[],
+): JsonResponseTransform {
+  return (ctx) => {
+    if (triggeredFilters.length === 0 || ctx.body.state !== "sent") return;
+    const message = ctx.body.message;
+    const isCommunitySend = Boolean(
+      message
+      && typeof message === "object"
+      && !Array.isArray(message)
+      && typeof (message as { channel?: unknown }).channel === "string"
+      && typeof (message as { seq?: unknown }).seq === "string",
+    );
+    const isExternalSend = typeof ctx.body.externalRef === "string";
+    if (!isCommunitySend && !isExternalSend) return;
+    ctx.body = { ...ctx.body, pii: { triggeredFilters: [...triggeredFilters] } };
+    ctx.bodyModified = true;
+  };
+}
+
+export function createIngestLocalWakesTransform(args: {
+  wakeIngress: (frame: unknown) => Promise<LocalWakeIngressResult>;
+  recordLocalWakeError?: () => void;
+}): JsonResponseTransform {
+  return (ctx) => {
+    if (!("localWakes" in ctx.body)) return;
+    const rawWakes = ctx.body.localWakes;
+    const rest: Record<string, unknown> = { ...ctx.body };
+    delete rest.localWakes;
+    ctx.body = rest;
+    ctx.bodyModified = true;
+
+    void (async () => {
+      if (!Array.isArray(rawWakes)) {
+        args.recordLocalWakeError?.();
+        return;
+      }
+      const frames = rawWakes.slice(0, MAX_LOCAL_BRIDGE_WAKE_FRAMES);
+      for (const frame of frames) {
+        if (
+          !frame
+          || typeof frame !== "object"
+          || Array.isArray(frame)
+          || (frame as { type?: unknown }).type !== "agent:wake"
+          || !AgentWakeCommandSchema.safeParse(frame).success
+        ) {
+          args.recordLocalWakeError?.();
+          continue;
+        }
+        try {
+          await args.wakeIngress(frame);
+        } catch {
+          args.recordLocalWakeError?.();
+        }
+      }
+    })();
+  };
+}

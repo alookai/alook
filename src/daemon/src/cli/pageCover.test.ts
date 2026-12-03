@@ -22,11 +22,15 @@ it("rejects unsupported, oversized and symbolic image files", async () => {
  } finally { await rm(dir, { recursive: true, force: true }); }
 });
 it("accepts actual JPEG and WebP covers without filename-based type trust", async () => {
- const { default: sharp } = await import("sharp");
+ const { encodeRasterJpeg, encodeRasterWebp } = await import("./rasterImage.js");
  const dir = await mkdtemp(join(tmpdir(), "page-cover-"));
+ const white = { width: 2, height: 2, data: new Uint8ClampedArray(2 * 2 * 4).fill(255) };
  try {
-  for (const format of ["jpeg", "webp"] as const) {
-   const data = await sharp({ create: { width: 2, height: 2, channels: 3, background: "white" } })[format]().toBuffer();
+  for (const [format, encode] of [
+   ["jpeg", () => encodeRasterJpeg(white, 80)],
+   ["webp", () => encodeRasterWebp(white, 80)],
+  ] as const) {
+   const data = await encode();
    const file = join(dir, "image.bin"); await writeFile(file, data);
    expect((await preparePageCover(file)).contentType).toBe(`image/${format}`);
   }

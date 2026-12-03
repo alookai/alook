@@ -2024,4 +2024,35 @@ describe("useConversationScroll", () => {
       h.view.unmount()
     }
   })
+
+  it("coalesces burst scroll bookkeeping into one rAF and skips anchor capture on detached wheel events", () => {
+    const onReadingMessage = vi.fn()
+    const h = mount({ onReadingMessage })
+    try {
+      h.move(200)
+      onReadingMessage.mockClear()
+
+      // Burst of scroll events within a single frame coalesces bookkeeping to 1 rAF flush.
+      act(() => {
+        h.root.scrollTop = 180
+        h.root.dispatchEvent(new Event("scroll"))
+        h.root.scrollTop = 150
+        h.root.dispatchEvent(new Event("scroll"))
+        h.root.scrollTop = 120
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      expect(onReadingMessage).not.toHaveBeenCalled()
+      runFrames()
+      expect(onReadingMessage).toHaveBeenCalledTimes(1)
+
+      // Detached upward wheel skips synchronous captureVisibleAnchor DOM reads.
+      const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      rectSpy.mockClear()
+      fireEvent.wheel(h.root, { deltaY: -24 })
+      fireEvent.wheel(h.root, { deltaY: -24 })
+      expect(rectSpy).not.toHaveBeenCalled()
+    } finally {
+      h.view.unmount()
+    }
+  })
 })

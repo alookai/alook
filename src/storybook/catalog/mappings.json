@@ -139,6 +139,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/ui/icon-button.tsx": {
+    "kind": "direct",
+    "examples": [
+      {
+        "story": "web-foundations-iconbutton--default",
+        "region": "Variant, size, disabled explanation and hover-gated tooltip controls"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/components/ui/input-otp.tsx": {
     "kind": "direct",
     "examples": [
@@ -1670,6 +1680,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/social/server-setup-request-card.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-product-compositions--friends-profiles-and-approvals",
+        "region": "Matching Friends, Status editor, Invite, Approval, Creation request or Bot log/audit specimen; profile cards also open in the real homepage community demo"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/components/community/social/bot-mark-sticker.tsx": {
     "kind": "composition",
     "examples": [
@@ -2458,6 +2478,44 @@
     ],
     "reason": "MessageOverlayHostProvider is mounted inside MessageList to coordinate hover actions and a single shared menu portal across message rows. Runtime pointer, focus and keyboard flows require separate runtime evidence."
   },
+  "src/web/src/components/community/messages/message-block-action-bar.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-embedded-message-blocks--all-blocks",
+        "region": "Unified top-right hover, focus-within, and touch action bar shared by HTML Preview, Table, Code, and Mermaid blocks."
+      }
+    ],
+    "reason": "The story mounts all four embedded message blocks with the unified action bar; clipboard and touch interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/messages/message-block-fullscreen-modal.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-embedded-message-blocks--all-blocks",
+        "region": "Lightbox-style fullscreen overlay with centered canvas, minimal Close, ESC/backdrop dismiss, and Mermaid zoom controls."
+      }
+    ],
+    "reason": "The story mounts the fullscreen modal through each embedded block's Fullscreen action; keyboard and zoom interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/messages/message-markdown-blocks.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-embedded-message-blocks--table",
+        "region": "Markdown table with one-click HTML+Markdown copy, overflow Expand, and fullscreen modal."
+      },
+      {
+        "story": "web-business-embedded-message-blocks--code",
+        "region": "Fenced code block with Copy, overflow Expand, and fullscreen modal."
+      },
+      {
+        "story": "web-business-embedded-message-blocks--mermaid",
+        "region": "Mermaid diagram with Copy, overflow Expand, and fullscreen modal with zoom bar."
+      }
+    ],
+    "reason": "The stories mount the custom Streamdown Table, Code, and Mermaid block wrappers inside MessageBody; clipboard and fullscreen zoom interactions require separate runtime evidence."
+  },
   "src/web/src/components/community/messages/message-markdown.tsx": {
     "kind": "composition",
     "examples": [
@@ -2543,6 +2601,10 @@
   "src/web/src/components/community/messages/message-share-dialog.tsx": {
     "kind": "composition",
     "examples": [
+      {
+        "story": "web-business-share-card--desktop-preview",
+        "region": "Open share dialog from the fixed-width ShareCard workbench; clipboard/save outcome is not implied"
+      },
       {
         "story": "web-business-message-tools--share-card",
         "region": "Open actual share card; clipboard/save outcome is not implied"
@@ -2631,11 +2693,15 @@
     "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
   },
   "src/web/src/components/community/messages/share-card.tsx": {
-    "kind": "composition",
+    "kind": "direct",
     "examples": [
       {
-        "story": "web-business-message-tools--share-card",
-        "region": "Live ShareCard mounted inside MessageShareDialog; clipboard/save outcome is not implied"
+        "story": "web-business-share-card--desktop-preview",
+        "region": "Fixed 560px ShareCard layout, proportional preview scaling, and drag-to-highlight"
+      },
+      {
+        "story": "web-business-share-card--mobile-scaled-preview",
+        "region": "Proportionally scaled 560px ShareCard inside a 360px mobile stage"
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -2644,8 +2710,8 @@
     "kind": "composition",
     "examples": [
       {
-        "story": "web-business-message-tools--share-card",
-        "region": "Adaptive die-cut SVG sticker frame mounted inside ShareCard; clipboard/save outcome is not implied"
+        "story": "web-business-share-card--desktop-preview",
+        "region": "Adaptive die-cut SVG sticker frame tracking the fixed 560px ShareCard"
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -5729,6 +5795,20 @@
       }
     ],
     "reason": "The story mounts the original Message component with a referenced-message reply fixture. Pending/deleted branches, jump behavior and backend acceptance require separate runtime evidence."
+  },
+  "src/web/src/components/community/messages/message-selection-quote-overlay.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-message-selection-quote--desktop-floating-quote",
+        "region": "Desktop floating Quote pill portaled above single-message text selection"
+      },
+      {
+        "story": "web-business-message-selection-quote--mobile-floating-quote",
+        "region": "Mobile floating Quote pill portaled above single-message text selection"
+      }
+    ],
+    "reason": "Both interactive stories mount real MessageList, Message, ConversationFooterShell, and Composer instances wired to SelectionQuotePill. Selection and send interactions execute locally without server writes."
   },
   "src/web/src/components/community/messages/renderers/message-cell-layout.tsx": {
     "kind": "composition",

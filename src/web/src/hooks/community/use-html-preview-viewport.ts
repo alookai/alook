@@ -217,10 +217,12 @@ export function useHtmlPreviewViewport({
   rootRef,
   frameRef,
   naturalHeight,
+  expanded = false,
 }: {
   rootRef: RefObject<HTMLDivElement | null>
   frameRef: RefObject<HTMLIFrameElement | null>
   naturalHeight: number
+  expanded?: boolean
 }) {
   const [viewportHeight, setViewportHeight] = useState<number>(() =>
     typeof window !== "undefined" && window.innerHeight > 0 ? Math.round(window.innerHeight) : 0,
@@ -294,16 +296,25 @@ export function useHtmlPreviewViewport({
   }, [armScrollIdleHide])
 
   const maxHeight = computeMaxHeight(viewportHeight)
-  const renderedHeight = Math.max(MIN_HTML_PREVIEW_HEIGHT, Math.min(maxHeight, naturalHeight))
   const effectiveScrollHeight = scrollMetrics && scrollMetrics.scrollHeight > 0
     ? scrollMetrics.scrollHeight
     : naturalHeight
+  const expandedHeight = Math.max(
+    MIN_HTML_PREVIEW_HEIGHT,
+    Math.min(MAX_HTML_PREVIEW_HEIGHT, Math.max(naturalHeight, effectiveScrollHeight)),
+  )
+  const renderedHeight = expanded
+    ? expandedHeight
+    : Math.max(MIN_HTML_PREVIEW_HEIGHT, Math.min(maxHeight, naturalHeight))
   const effectiveClientHeight = scrollMetrics && scrollMetrics.clientHeight > 0
     ? scrollMetrics.clientHeight
     : renderedHeight
   const maxScrollTop = Math.max(0, effectiveScrollHeight - effectiveClientHeight)
   const scrollTop = scrollMetrics ? Math.max(0, Math.min(maxScrollTop, scrollMetrics.scrollTop)) : 0
   const canScroll = maxScrollTop > OVERFLOW_EPSILON_PX
+  const canExpand = canScroll
+    || naturalHeight > maxHeight + OVERFLOW_EPSILON_PX
+    || effectiveScrollHeight > maxHeight + OVERFLOW_EPSILON_PX
   const canScrollUp = canScroll && scrollTop > OVERFLOW_EPSILON_PX
   const canScrollDown = canScroll && scrollTop < maxScrollTop - OVERFLOW_EPSILON_PX
   const scrollFade: HtmlPreviewScrollFade =
@@ -418,6 +429,8 @@ export function useHtmlPreviewViewport({
     container,
     renderedHeight,
     canScroll,
+    canExpand,
+    hovering,
     scrollFade,
     maskImage,
     dragging,

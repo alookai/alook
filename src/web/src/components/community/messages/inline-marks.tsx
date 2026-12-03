@@ -36,7 +36,7 @@ export function MentionPill({
 }) {
   const title = label ?? (typeof children === "string" ? children : undefined)
   const className = [
-    "inline-block max-w-[12rem] truncate align-bottom rounded-[4px] px-1 font-medium",
+    "inline-block max-w-[min(100%,12rem)] truncate align-bottom rounded-[4px] px-1 font-medium",
     everyone ? `${styles.broadcast} bg-primary/15 text-primary` : `${styles.reference} bg-accent text-foreground`,
     onClick ? "cursor-pointer transition-colors hover:bg-primary/15 hover:text-primary" : "",
   ].join(" ")
@@ -83,7 +83,7 @@ export function ChannelPill({
   const isMsgRef = seqSuffix !== undefined
   const StatusIcon = state === "loading" ? LoaderCircle : state === "missing" ? Link2Off : state === "forbidden" ? LockKeyhole : state === "error" ? CircleAlert : null
   const className = [
-    `${styles.reference} inline-flex max-w-[16rem] items-center gap-1 rounded-lg bg-accent px-1 align-bottom font-medium text-foreground`,
+    `${styles.reference} inline-flex max-w-[min(100%,16rem)] min-w-0 items-center gap-1 overflow-hidden rounded-lg bg-accent px-1 align-bottom font-medium text-foreground`,
     muted ? "opacity-60" : "",
     onClick ? "group/pill cursor-pointer transition-colors hover:bg-primary/15 hover:text-primary" : "",
   ].join(" ")
@@ -94,7 +94,7 @@ export function ChannelPill({
         : <ChannelIcon className="shrink-0 text-xs" />)}
       {StatusIcon && <StatusIcon aria-hidden data-ref-status={state} className={`size-3 shrink-0${state === "loading" ? " animate-spin motion-reduce:animate-none" : ""}`} />}
       {serverPrefix && (
-        <span className={`${styles.prefix} shrink-0 text-muted-foreground transition-colors group-hover/pill:text-primary`}>{serverPrefix} /</span>
+        <span className={`${styles.prefix} min-w-0 shrink truncate text-muted-foreground transition-colors group-hover/pill:text-primary`}>{serverPrefix} /</span>
       )}
       <span className="min-w-0 truncate">{children}</span>
       {isMsgRef && <span className="shrink-0 font-semibold">#{seqSuffix}</span>}
@@ -125,7 +125,7 @@ export function ServerPill({
 }) {
   const title = typeof children === "string" ? children : undefined
   const className = [
-    `${styles.reference} inline-flex max-w-[16rem] items-center gap-1 rounded-lg bg-accent px-1 align-bottom font-medium text-foreground`,
+    `${styles.reference} inline-flex max-w-[min(100%,16rem)] min-w-0 items-center gap-1 overflow-hidden rounded-lg bg-accent px-1 align-bottom font-medium text-foreground`,
     muted ? "opacity-60" : "",
     onClick ? "group/pill cursor-pointer transition-colors hover:bg-primary/15 hover:text-primary" : "",
   ].join(" ")

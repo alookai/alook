@@ -1,6 +1,6 @@
 
 import { attachDecisionCardResponders, attachDecisionCardViewerDismissed, BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, communityMessageProfileIds, DECISION_CARD_MESSAGE_TYPE, queries, type CommunityContract, type Database, type MentionType, type CommunityMessageResource, type CommunityMessageAttachment } from "@alook/shared"
-import type { BotCreationPayload, FriendApprovalPayload } from "@alook/shared"
+import type { BotCreationPayload, FriendApprovalPayload, ServerSetupPayload } from "@alook/shared"
 
 import { readCommunityResourceProfiles, type CommunityResourceProfileReader } from "./resource-profiles.server"
 import { canonicalUserImage } from "@/lib/community/storage"
@@ -67,6 +67,7 @@ export type ApiMessageContext = {
   /** Optional: only the DM messages route hydrates friend-approval cards. */
   approvalByMessageId?: Map<string, FriendApprovalPayload>
   botCreationByMessageId?: Map<string, BotCreationPayload>
+  serverSetupByMessageId?: Map<string, ServerSetupPayload>
   respondedUserIdsByMessageId?: ReadonlyMap<string, readonly string[]>
   dismissedQuestionMessageIds?: ReadonlySet<string>
 }
@@ -126,11 +127,12 @@ export async function loadApiMessageContext(db: Database, userId: string, ids: s
   const relatedIds = related.map(reply => reply.id)
   const cardRows = [...new Map([...(options.rootMessages ?? []), ...related].map(row => [row.id, row])).values()]
   const questionCardIds = cardRows.filter(row => row.type === DECISION_CARD_MESSAGE_TYPE).map(row => row.id)
-  const [replyAttachments, replyReactionsByMessage, approvalByMessageId, botCreationByMessageId, respondedUserIdsByMessageId, dismissedQuestionMessageIds] = await Promise.all([
+  const [replyAttachments, replyReactionsByMessage, approvalByMessageId, botCreationByMessageId, serverSetupByMessageId, respondedUserIdsByMessageId, dismissedQuestionMessageIds] = await Promise.all([
     relatedIds.length ? queries.communityAttachment.listByMessageIds(db, relatedIds) : Promise.resolve([]),
     relatedIds.length ? loadReactionsByMessage(db, relatedIds, userId) : Promise.resolve<Record<string, UiReaction[] | undefined>>({}),
     cardRows.some(row => row.friendshipId) ? queries.communityFriendship.hydrateApprovalsForDmMessages(db, cardRows.filter(row => row.friendshipId).map(row => row.id), userId) : Promise.resolve(new Map<string, FriendApprovalPayload>()),
     cardRows.some(row => row.type === "bot_creation_request") ? queries.communityBotCreation.hydrateCreationRequestsForDmMessages(db, cardRows.filter(row => row.type === "bot_creation_request").map(row => row.id), userId) : Promise.resolve(new Map<string, BotCreationPayload>()),
+    cardRows.some(row => row.type === "server_setup_request") ? queries.communityServerSetup.hydrateServerSetupRequestsForDmMessages(db, cardRows.filter(row => row.type === "server_setup_request").map(row => row.id), userId) : Promise.resolve(new Map<string, ServerSetupPayload>()),
     questionCardIds.length > 0 ? hydrateDecisionCardRespondersByChannel(db, cardRows) : Promise.resolve(new Map<string, string[]>()),
     questionCardIds.length > 0 ? queries.communityInbox.listDismissedQuestionMessageIdsForUser(db, userId, questionCardIds) : Promise.resolve(undefined),
   ])
@@ -138,7 +140,7 @@ export async function loadApiMessageContext(db: Database, userId: string, ids: s
   const reactionsByMessage: Record<string, UiReaction[] | undefined> = { ...rootReactionsByMessage, ...replyReactionsByMessage }
   return (channelId: string): ApiMessageContext => {
     const replyMap = new Map(replies.filter(reply => reply.channelId === channelId).map(reply => [reply.id, reply]))
-    const context: ApiMessageContext = { viewerId: userId, attachmentsByMessage, reactionsByMessage, replyMap, approvalByMessageId, botCreationByMessageId, respondedUserIdsByMessageId, dismissedQuestionMessageIds }
+    const context: ApiMessageContext = { viewerId: userId, attachmentsByMessage, reactionsByMessage, replyMap, approvalByMessageId, botCreationByMessageId, serverSetupByMessageId, respondedUserIdsByMessageId, dismissedQuestionMessageIds }
     context.relatedMessages = [...replyMap.values()].filter(reply => !ids.includes(reply.id)).map(reply => {
       const resource = mapMessageForApi(reply, context, BUSINESS_SCHEMA_VERSION, channelId)
       delete resource.replyTo
@@ -197,6 +199,7 @@ function mapMessageResource(row: MessageRow, ctx: Omit<ApiMessageContext, "viewe
     reactions: ctx.reactionsByMessage[row.id], thread: ctx.threadByMessageId?.get(row.id),
     approval: ctx.approvalByMessageId?.get(row.id),
     botCreation: ctx.botCreationByMessageId?.get(row.id),
+    serverSetup: ctx.serverSetupByMessageId?.get(row.id),
   })
 }
 
@@ -210,6 +213,7 @@ export type WsMessageContext = {
   resourceAttachments: CommunityMessageAttachment[]
   clientNonce?: string
   botCreation?: BotCreationPayload
+  serverSetup?: ServerSetupPayload
 }
 
 export function mapMessageForWs(row: MessageRow, ctx: WsMessageContext, contract: number = BUSINESS_SCHEMA_VERSION, channelId?: string) {
@@ -217,6 +221,7 @@ export function mapMessageForWs(row: MessageRow, ctx: WsMessageContext, contract
   return mapMessageResource(row, {
     replyMap: ctx.replyMap, attachmentsByMessage: { [row.id]: ctx.resourceAttachments }, reactionsByMessage: {},
     botCreationByMessageId: ctx.botCreation ? new Map([[row.id, ctx.botCreation]]) : undefined,
+    serverSetupByMessageId: ctx.serverSetup ? new Map([[row.id, ctx.serverSetup]]) : undefined,
   }, channelId, ctx.clientNonce ?? row.clientNonce ?? null)
 }
 

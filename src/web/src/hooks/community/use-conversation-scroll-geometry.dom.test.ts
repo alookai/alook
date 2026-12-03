@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest"
-import type { FlatItem } from "@/lib/community/message-list-items"
+import { describe, expect, it, vi } from "vitest"
+import { computeBelowCount, type FlatItem } from "@/lib/community/message-list-items"
 import {
   captureVisibleAnchor,
   clampScrollTop,
@@ -8,6 +8,7 @@ import {
   computeTargetScrollTop,
   distanceFromEnd,
   isInteractiveScrollTarget,
+  messageContentBounds,
 } from "./use-conversation-scroll-geometry"
 
 function makeMessageItem(id: string, seq: number): FlatItem {
@@ -207,5 +208,39 @@ describe("use-conversation-scroll-geometry", () => {
       dataState: "ready",
       viewportInsetEnd: 0,
     })).toBe("below")
+  })
+
+  it("computes messageContentBounds from a single rect read without getComputedStyle and counts messages below without slicing", () => {
+    const el = document.createElement("div")
+    const rectSpy = vi.fn(() => ({
+      top: 40,
+      bottom: 120,
+      left: 0,
+      right: 300,
+      width: 300,
+      height: 80,
+      x: 0,
+      y: 40,
+      toJSON: () => ({}),
+    }) as DOMRect)
+    Object.defineProperty(el, "getBoundingClientRect", { configurable: true, value: rectSpy })
+    const styleSpy = vi.spyOn(window, "getComputedStyle")
+
+    expect(messageContentBounds(el)).toEqual({ top: 40, bottom: 120, height: 80 })
+    expect(rectSpy).toHaveBeenCalledTimes(1)
+    expect(styleSpy).not.toHaveBeenCalled()
+    styleSpy.mockRestore()
+
+    const items: FlatItem[] = [
+      makeMessageItem("m1", 1),
+      { kind: "divider", key: "div:1", messageId: "m2", dateLabel: "Today" },
+      makeMessageItem("m2", 2),
+      makeMessageItem("m3", 3),
+      { kind: "trailing", key: "rail:trailing" },
+    ]
+    expect(computeBelowCount(items, -1)).toBe(3)
+    expect(computeBelowCount(items, 0)).toBe(2)
+    expect(computeBelowCount(items, 2)).toBe(1)
+    expect(computeBelowCount(items, 3)).toBe(0)
   })
 })

@@ -10,7 +10,7 @@ import { Users, Ban, Monitor, Bot, Shield, CalendarDays, MessagesSquare, Plus } 
 import { ConversationResolutionErrorFrame } from "./conversation-resolution-error-frame"
 import { Avatar } from "../avatar"
 import { GroupDmAvatar } from "../group-dm-avatar"
-import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollArea, ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { tid } from "@/lib/community/testids"
@@ -43,7 +43,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
     muted: !isGroup && isBlocked,
   })
   const handleActivate = useCallback(() => onPickDm(dm.id), [dm.id, onPickDm])
-  const previewText = dm.preview || (isGroup && dm.memberCount ? `${dm.memberCount} members` : "")
+  const previewText = dm.preview || ""
   return (
     <CommunityNavigationLink
       data-testid={tid.dmRow(dm.id)}
@@ -169,18 +169,17 @@ export const DmSidebar = memo(function DmSidebar({
         {onCreateGroupDm && (
           <div className="flex items-center justify-between px-2 pb-1">
             <span className="text-xs font-medium tracking-wide text-muted-foreground">Direct Messages</span>
-            <Button
+            <IconButton
               type="button"
               variant="ghost"
               size="icon-xs"
               data-testid={tid.groupDmCreateOpen}
-              aria-label="New group chat"
-              title="New group chat"
+              tooltip="New group chat"
               className="size-8 text-muted-foreground hover:text-foreground sm:size-6"
               onClick={onCreateGroupDm}
             >
               <Plus className="size-4" />
-            </Button>
+            </IconButton>
           </div>
         )}
       </div>

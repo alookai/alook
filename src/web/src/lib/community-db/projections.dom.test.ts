@@ -12,6 +12,7 @@ import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview
 import { createCommunityDbRegistry } from "./collections"
 import {
   CommunityDbProvider,
+  useCanonicalCommunityIdentity,
   useCanonicalCommunityProfile,
   useCanonicalMessagesById,
   useCanonicalProfilesByUserId,
@@ -29,6 +30,7 @@ import {
 import { ingestMessages, ingestServerDetail, ingestServers, restoreCommunityCollections } from "./sync"
 import { PERSIST_BUSTER, readCommunityRestoredCollections } from "@/lib/query-persister"
 import { canonicalChannelMembershipRow, canonicalChannelRow, profileSchema, serverMembershipKey, serverMembershipSchema, type AttentionScopeRow, type ChannelRow } from "./schema"
+import { writeCommunityProfilePatches } from "@/lib/community/profile-seed"
 import { writeCommunityCollectionRows } from "./write"
 
 describe("community DB projections", () => {
@@ -886,5 +888,56 @@ describe("community DB projections", () => {
       await registry.cleanup()
     }
     expect(fullChannelArrayFilterCalls).toBeLessThan(10)
+  })
+
+  it("dispatches useCanonicalCommunityIdentity updates only to affected userId listeners with warm-cache fallback", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const registry = createCommunityDbRegistry(client, "viewer")
+    const warmAlice = profileSchema.parse({ id: "alice", name: "Alice Warm", discriminator: "0001", avatar: null, avatarVersion: 1 })
+    const warmBob = profileSchema.parse({ id: "bob", name: "Bob Warm", discriminator: "0002", avatar: null, avatarVersion: 1 })
+    client.setQueryData(communityKeys.communityDbCollection(registry.scopeId, "profiles"), [warmAlice, warmBob])
+
+    const subscribeSpy = vi.spyOn(registry.collections.profiles, "subscribeChanges")
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      React.createElement(QueryClientProvider, { client }, React.createElement(CommunityDbProvider, { registry }, children))
+
+    let aliceRenders = 0
+    let bobRenders = 0
+    const aliceView = renderHook(() => {
+      aliceRenders += 1
+      return useCanonicalCommunityIdentity("alice")
+    }, { wrapper })
+    const bobView = renderHook(() => {
+      bobRenders += 1
+      return useCanonicalCommunityIdentity("bob")
+    }, { wrapper })
+
+    try {
+      expect(subscribeSpy).toHaveBeenCalledTimes(1)
+      expect(aliceView.result.current?.name).toBe("Alice Warm")
+      expect(bobView.result.current?.name).toBe("Bob Warm")
+
+      await registry.preload()
+      const bobSnapshotBefore = bobView.result.current
+      const bobRendersBefore = bobRenders
+
+      await act(async () => {
+        await writeCommunityProfilePatches(
+          [{ id: "alice", identityAbout: { name: "Alice Updated" } }],
+          registry,
+        )
+      })
+
+      expect(aliceView.result.current?.name).toBe("Alice Updated")
+      expect(aliceRenders).toBeGreaterThan(1)
+      expect(bobView.result.current).toBe(bobSnapshotBefore)
+      expect(bobRenders).toBe(bobRendersBefore)
+    } finally {
+      subscribeSpy.mockRestore()
+      aliceView.unmount()
+      bobView.unmount()
+      await registry.cleanup()
+      client.clear()
+    }
   })
 })

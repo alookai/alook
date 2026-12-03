@@ -5,7 +5,7 @@ import { useRef, type MouseEvent } from "react"
 import { flushSync } from "react-dom"
 import { FileAudio, FileVideo } from "lucide-react";
 import { CircleCheck, Download, LoaderCircle, Pause, Play, RefreshCw, Square } from "@/components/icons/lucide";
-import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { tid } from "@/lib/community/testids"
 import type { FileAttachment } from "@/lib/community/models/message"
 import { AttachmentContextMenu } from "./attachment-context-menu"
@@ -214,13 +214,14 @@ export function MediaAttachmentBlock({
           )}
         </div>
         {status !== "error" && (
-          <Button
+          <IconButton
             data-testid={tid.mediaPlay(attachment.name)}
             type="button"
             variant="ghost"
             size="icon-sm"
             className="size-11 text-muted-foreground hover:text-foreground focus-visible:text-foreground sm:size-8"
             onClick={togglePlayback}
+            tooltip={audioLoading ? "Loading" : isPlaying ? "Pause" : "Play"}
             aria-label={audioLoading ? `Loading ${attachment.name}` : playbackLabel}
             aria-busy={audioLoading}
             disabled={audioLoading}
@@ -233,22 +234,23 @@ export function MediaAttachmentBlock({
                 </span>
               </>
             ) : isPlaying ? <Pause className="size-4" /> : <Play className="size-4" />}
-          </Button>
+          </IconButton>
         )}
         {mediaKind === "audio" && status === "error" && (
-          <Button
+          <IconButton
             data-testid={tid.mediaRetry(attachment.name)}
             type="button"
             variant="ghost"
             size="icon-sm"
             className="size-11 text-muted-foreground hover:text-foreground focus-visible:text-foreground sm:size-8"
             onClick={retryPlayer}
+            tooltip="Retry"
             aria-label={`Retry ${attachment.name}`}
           >
             <RefreshCw className="size-4" />
-          </Button>
+          </IconButton>
         )}
-        <Button
+        <IconButton
           data-testid={tid.mediaCollapse(attachment.name)}
           type="button"
           variant="ghost"
@@ -256,17 +258,23 @@ export function MediaAttachmentBlock({
           className="size-11 text-muted-foreground hover:text-foreground focus-visible:text-foreground sm:size-8"
           onClick={stopPlayer}
           disabled={!canStop}
+          tooltip="Stop"
           aria-label={`Stop playback ${attachment.name}`}
         >
           <Square className="size-4" />
-        </Button>
-        <Button
+        </IconButton>
+        <IconButton
           data-testid={tid.mediaDownload(attachment.name)}
           type="button"
           variant="ghost"
           size="icon-sm"
           className="size-11 text-muted-foreground hover:text-foreground focus-visible:text-foreground sm:size-8"
           onClick={handleDownload}
+          tooltip={attachmentDownload.state.status === "downloading"
+            ? "Cancel download"
+            : attachmentDownload.state.status === "error"
+              ? "Retry download"
+              : "Download"}
           aria-label={`${attachmentDownload.state.status === "downloading"
             ? "Cancel download"
             : attachmentDownload.state.status === "error"
@@ -275,7 +283,7 @@ export function MediaAttachmentBlock({
           aria-busy={attachmentDownload.state.status === "downloading"}
         >
           <DownloadIcon className={`size-4 ${attachmentDownload.state.status === "downloading" ? "animate-spin motion-reduce:animate-none" : ""}`} />
-        </Button>
+        </IconButton>
       </div>
 
       {mediaKind === "audio" && mounted && status !== "error" && (

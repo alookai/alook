@@ -1,6 +1,7 @@
 "use client"
 import { observeVisibilitySentinel } from "@/lib/observe-visibility-sentinel"
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { createStore, useSelector } from "@tanstack/react-store"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
@@ -281,15 +282,14 @@ export function MemberList({
               </div>
             )}
             {onAddMember && (
-              <Button variant="ghost" size="icon"
+              <IconButton variant="ghost" size="icon"
                 type="button"
                 onClick={onAddMember}
                 className="grid size-9 shrink-0 place-items-center rounded-md border border-border text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                aria-label="Add members"
-                title="Add members"
+                tooltip="Add members"
               >
                 <UserPlus className="size-4" />
-              </Button>
+              </IconButton>
             )}
           </div>
         )}

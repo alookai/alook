@@ -22,6 +22,7 @@ import {
   scheduleComposerDraftWrite,
 } from "@/lib/community/composer-draft"
 import { detectMentionType } from "@/lib/community/mention-extension"
+import { composeQuotedMessageMarkdown } from "@/lib/community/message-selection-quote"
 import { buildPasteDom } from "@/lib/community/paste-plain-text"
 import {
   clipboardFiles,
@@ -143,6 +144,7 @@ export function useComposerController(
     sendContract,
     onAcceptSend,
     onDeferredSubmit,
+    replyingTo,
   })
   useLayoutEffect(() => {
     latestRef.current = {
@@ -162,6 +164,7 @@ export function useComposerController(
       sendContract,
       onAcceptSend,
       onDeferredSubmit,
+      replyingTo,
     }
   }, [
     addPendingFiles,
@@ -177,6 +180,7 @@ export function useComposerController(
     onTyping,
     pendingFiles,
     readPendingFiles,
+    replyingTo,
     resolvedPlaceholder,
     sendContract,
     transferPendingFiles,
@@ -497,8 +501,12 @@ export function useComposerController(
         if (!isCurrent()) return
         const sendable = hasSendableContent(targetEditor.state.doc)
         if (!sendable && preparedFiles.length === 0) return
-        const markdown = sendable ? serializeComposerDocument(targetEditor).trim() : ""
-        const mentionType = detectMentionType(markdown)
+        const rawMarkdown = sendable ? serializeComposerDocument(targetEditor).trim() : ""
+        const markdown = composeQuotedMessageMarkdown(
+          rawMarkdown,
+          latestRef.current.replyingTo?.quotedText,
+        )
+        const mentionType = detectMentionType(rawMarkdown)
         const payload = pendingFilesToSendAttachments([...preparedFiles])
         const {
           sendContract: contract,
