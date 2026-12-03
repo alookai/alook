@@ -1,11 +1,11 @@
 export const metadata = {
   slug: "claude-code-and-codex-same-team",
-  title: "How to Bring Claude Code and Codex Together",
+  title: "How to Use Claude Code and Codex Together",
   seoTitle: "How to Use Claude Code and Codex Together",
   date: "2026-07-22",
-  dateModified: "2026-11-26",
+  dateModified: "2026-12-03",
   author: "Alook Team",
-  excerpt: "Claude Code and Codex can work together. Here's how to choose between the official plugin, the CLI and a shared channel now that the old Codex MCP server is gone.",
+  excerpt: "Connect Claude Code to Codex with OpenAI's plugin for reviews and delegated tasks. Follow setup steps and keep parallel edits in separate checkouts.",
   readingTime: "11 min read",
   image: "/blog/claude-code-and-codex-same-team/hero.webp",
   agentSummary: "Use Claude Code and Codex together through plugin calls or team handoffs. Covers the removed Codex MCP server, alternatives, review, and edit isolation."
@@ -22,6 +22,14 @@ export const jsonLd = [
         "acceptedAnswer": {
           "@type": "Answer",
           "text": "Give each agent a scoped role and isolate concurrent edits. Use Git for code changes, and send an explicit handoff when work moves from one agent to the other. A person keeps final merge and release approval."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How do I connect Claude Code to Codex?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "In Claude Code, add the marketplace with /plugin marketplace add openai/codex-plugin-cc, then install it with /plugin install codex@openai-codex. Run /reload-plugins followed by /codex:setup to check the local Codex installation and sign-in. You'll need Node.js 18.18 or later and a ChatGPT account or OpenAI API key."
         }
       },
       {
@@ -103,7 +111,7 @@ export const jsonLd = [
       {
         "@type": "ListItem",
         "position": 2,
-        "name": "How to Bring Claude Code and Codex Together",
+        "name": "How to Use Claude Code and Codex Together",
         "item": "https://alook.ai/blog/claude-code-and-codex-same-team"
       }
     ]
@@ -114,7 +122,7 @@ export const jsonLd = [
 
 **Yes, Claude Code and OpenAI Codex CLI can work together on the same project.** One agent makes a change and the other reviews it, and a person approves the final merge or release. If both agents edit at once, each gets a separate working copy, and the handoff spells out what the reviewing agent should do next.
 
-A [manual handoff](#what-to-include-in-a-claude-code-and-codex-handoff) is enough for an occasional task, and the [official plugin](#use-the-official-codex-plugin-for-claude-code) brings a Codex review into Claude Code. Teammates who exchange work regularly can keep the discussion in one place with a [shared channel](#bring-claude-code-codex-and-humans-together).
+To connect Claude Code to Codex, use the [official plugin](#use-the-official-codex-plugin-for-claude-code) for reviews or delegated tasks. A [manual handoff](#what-to-include-in-a-claude-code-and-codex-handoff) is enough for an occasional task. Teammates who exchange work regularly can keep the discussion in one place with a [shared channel](#bring-claude-code-codex-and-humans-together).
 
 Some older tutorials have Claude Code start `codex mcp-server`, but OpenAI has removed that command, so any integration built on it needs a replacement. If you run one of those setups, see the [Codex MCP alternatives](#what-happened-to-the-old-codex-mcp-setup).
 
@@ -184,7 +192,7 @@ Pick a setup based on who takes part and how often work changes hands. The four 
 - **What it handles:** Teammates work directly with each other's bots, with persistent identities and saved context
 - **Main limitation:** Bots need their connected computers online; setup may be unnecessary for one-off work
 
-[Claude Code subagents](https://docs.anthropic.com/en/docs/claude-code/sub-agents) each run in their own context window and report back to a main Claude Code session. The [Codex app](https://openai.com/index/introducing-the-codex-app/) runs several agents in parallel, in separate threads with isolated repo copies. Neither one shares its private session history with the other product.
+[Claude Code subagents](https://code.claude.com/docs/en/sub-agents) each run in their own context window and report back to a main Claude Code session. The [Codex app](https://openai.com/index/introducing-the-codex-app/) runs several agents in parallel, in separate threads with isolated repo copies. Neither one shares its private session history with the other product.
 
 ### Use the official Codex plugin for Claude Code
 
@@ -243,7 +251,7 @@ For a single review inside Claude Code, we'd start with the official plugin abov
 
 For scripts or custom shell workflows, `codex exec` runs Codex non-interactively and `codex review` runs a review, and your script handles the output. On 0.164.0, `codex exec --help` lists `--model` and `--sandbox`, while `codex review --help` doesn't list `--model` but does offer configuration overrides.
 
-For a workflow that expects MCP tool calls, a third-party bridge such as [claude-codex-bridge](https://github.com/Dunqing/claude-codex-bridge) is a third approach. Its README says `npx claude-codex-bridge setup` registers both directions and installs a skill and an agent. We read its source on November 26, 2026 but haven't run the bridge: the Codex server starts `codex exec`, including `exec resume` for subsequent turns, instead of `codex mcp-server`, and the latest commit at that date was February 11, 2026. We'd choose it when an existing workflow needs MCP calls and the team is ready to maintain the bridge as the CLIs change.
+For a workflow that expects MCP tool calls, a third-party bridge such as `claude-codex-bridge` is a third approach. Its README says `npx claude-codex-bridge setup` registers both directions and installs a skill and an agent. We read its source on November 26, 2026 but haven't run the bridge: the Codex server starts `codex exec`, including `exec resume` for subsequent turns, instead of `codex mcp-server`, and the latest commit at that date was February 11, 2026. We'd choose it when an existing workflow needs MCP calls and the team is ready to maintain the bridge as the CLIs change.
 
 For an integration that needs authentication, conversation history, approvals or streamed events, OpenAI points to the Codex app server. It speaks JSON-RPC rather than MCP, so existing MCP clients need changes. OpenAI marks the command experimental and unsupported for production workloads.
 
@@ -289,6 +297,10 @@ The [Codex and Claude Code tutorial](/tutorials/codex-and-claude-code) shows how
 ### How do you use Claude Code and Codex together?
 
 Give each agent a scoped role and isolate concurrent edits. Use Git for code changes, and send an explicit handoff when work moves from one agent to the other. A person keeps final merge and release approval.
+
+### How do I connect Claude Code to Codex?
+
+In Claude Code, add the marketplace with `/plugin marketplace add openai/codex-plugin-cc`, then install it with `/plugin install codex@openai-codex`. Run `/reload-plugins` followed by `/codex:setup` to check the local Codex installation and sign-in. You'll need Node.js 18.18 or later and a ChatGPT account or OpenAI API key.
 
 ### Can Claude Code and Codex work on the same repository?
 
