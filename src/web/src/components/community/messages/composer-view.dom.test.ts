@@ -4,7 +4,7 @@ import type { Editor } from "@tiptap/react"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render, setupUser } from "@/test/react-dom-harness"
+import { act, fireEvent, render, setupUser, waitFor } from "@/test/react-dom-harness"
 
 const mocks = vi.hoisted(() => ({
   mentionProps: vi.fn(),
@@ -470,7 +470,7 @@ describe("ComposerView", () => {
     expect(view.container.querySelector('[data-slot="composer-placeholder"]')).toBeNull()
   })
 
-  it("keeps popup, reply, icon-only pending, drag, editor, and control order", async () => {
+  it("keeps popup, reply, pending attachment, drag, editor, and control order", async () => {
     const removePendingFile = vi.fn()
     const onCancelReply = vi.fn()
     const onFileSelect = vi.fn()
@@ -535,9 +535,12 @@ describe("ComposerView", () => {
     expect(renderedText).toContain("photo.png")
     expect(renderedText).toContain("notes.txt")
     expect(renderedText).toContain("Drop files here")
-    expect(renderer.container.querySelectorAll("[data-image-icon]")).toHaveLength(1)
+    expect(renderer.container.querySelectorAll("[data-image-icon]")).toHaveLength(0)
     expect(renderer.container.querySelectorAll("[data-file-icon]")).toHaveLength(1)
-    expect(renderer.container.querySelectorAll("img")).toHaveLength(0)
+    const thumbs = renderer.container.querySelectorAll<HTMLImageElement>('img[data-slot="composer-pending-thumbnail"]')
+    expect(thumbs).toHaveLength(1)
+    expect(thumbs[0]).toHaveAttribute("src", "blob:image")
+    expect(thumbs[0]).toHaveClass("size-5", "rounded-xs", "object-cover", "shrink-0")
 
     const hostRoot = renderer.container.firstElementChild!
     fireEvent.dragEnter(hostRoot)
@@ -716,5 +719,104 @@ describe("ComposerView", () => {
     expect(view.queryByTestId(tid.composerAttach)).toBeNull()
     expect(view.container.querySelector("[data-emoji-picker]")).toBeNull()
     expect(view.getByRole("textbox", { name: "Draft" })).toHaveTextContent(longDraft)
+  })
+
+  it("renders rounded image thumbnails with icon fallbacks for preparing, null, error, and non-image chips", () => {
+    const readyImage = new File(["img"], "ready.png", { type: "image/png" })
+    const preparingImage = new File(["img"], "loading.png", { type: "image/png" })
+    const missingThumbImage = new File(["img"], "missing.png", { type: "image/png" })
+    const docFile = new File(["pdf"], "notes.pdf", { type: "application/pdf" })
+
+    const view = render(createElement(ComposerView, baseProps({
+      pendingFiles: [
+        { draftId: "d1", file: readyImage, thumbnailUrl: "blob:ready", thumbnailBlob: null, width: 800, height: 600 },
+        { draftId: "d2", file: preparingImage, thumbnailUrl: "blob:loading", thumbnailBlob: null, preparing: true },
+        { draftId: "d3", file: missingThumbImage, thumbnailUrl: null, thumbnailBlob: null },
+        { draftId: "d4", file: docFile, thumbnailUrl: null, thumbnailBlob: null },
+      ],
+    })))
+
+    const thumbs = view.container.querySelectorAll<HTMLImageElement>('img[data-slot="composer-pending-thumbnail"]')
+    expect(thumbs).toHaveLength(1)
+    expect(thumbs[0]).toHaveAttribute("src", "blob:ready")
+    expect(thumbs[0]).toHaveClass("size-5", "rounded-xs", "object-cover", "shrink-0")
+    expect(view.container.querySelectorAll("[data-image-icon]")).toHaveLength(2)
+    expect(view.container.querySelectorAll("[data-file-icon]")).toHaveLength(1)
+
+    // Failing thumbnail falls back cleanly to ImageIcon
+    fireEvent.error(thumbs[0]!)
+    expect(view.container.querySelectorAll('img[data-slot="composer-pending-thumbnail"]')).toHaveLength(0)
+    expect(view.container.querySelectorAll("[data-image-icon]")).toHaveLength(3)
+    expect(view.container.querySelectorAll("[data-file-icon]")).toHaveLength(1)
+  })
+
+  it("opens a fixed 192px square object-contain hover preview popover on desktop hoverCapable only", async () => {
+    const matchMediaDescriptor = Object.getOwnPropertyDescriptor(window, "matchMedia")
+    const stubHover = (hoverCapable: boolean) => {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        value: vi.fn((query: string) => ({
+          matches: query.includes("hover: hover") ? hoverCapable : false,
+          media: query,
+          onchange: null,
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        })),
+      })
+    }
+
+    const image = new File(["img"], "poster.webp", { type: "image/webp" })
+    const docFile = new File(["pdf"], "spec.pdf", { type: "application/pdf" })
+    const pendingFiles: PendingFile[] = [
+      { draftId: "img-1", file: image, thumbnailUrl: "blob:poster", thumbnailBlob: null, width: 1200, height: 900 },
+      { draftId: "doc-1", file: docFile, thumbnailUrl: null, thumbnailBlob: null },
+    ]
+
+    try {
+      // Desktop (hoverCapable = true): image chip gets PopoverTrigger and opens size-48 object-contain preview on hover
+      stubHover(true)
+      const removePendingFile = vi.fn()
+      const desktopView = render(createElement(ComposerView, baseProps({
+        pendingFiles,
+        removePendingFile,
+      })))
+      const triggers = desktopView.container.querySelectorAll<HTMLElement>('[data-slot="popover-trigger"]')
+      expect(triggers).toHaveLength(1)
+      expect(triggers[0]!.textContent).toContain("poster.webp")
+
+      const user = setupUser()
+      await user.hover(triggers[0]!)
+
+      await waitFor(() => {
+        const popup = document.querySelector<HTMLElement>('[data-slot="composer-image-preview-popover"]')
+        expect(popup).not.toBeNull()
+        const frame = popup!.firstElementChild as HTMLElement
+        expect(frame).toHaveClass("size-48", "bg-muted/40")
+        const previewImg = frame.querySelector<HTMLImageElement>("img")!
+        expect(previewImg).toHaveAttribute("src", "blob:poster")
+        expect(previewImg).toHaveAttribute("alt", "poster.webp")
+        expect(previewImg).toHaveClass("object-contain")
+      })
+
+      // Clicking Remove still removes the chip cleanly
+      const removeButtons = desktopView.getAllByRole("button", { name: "Remove file" })
+      fireEvent.click(removeButtons[0]!)
+      expect(removePendingFile).toHaveBeenCalledExactlyOnceWith(0)
+      desktopView.unmount()
+
+      // Touch / non-hover device (hoverCapable = false): thumbnail stays visible, no hover popover trigger
+      stubHover(false)
+      const touchView = render(createElement(ComposerView, baseProps({ pendingFiles })))
+      expect(touchView.container.querySelectorAll('img[data-slot="composer-pending-thumbnail"]')).toHaveLength(1)
+      expect(touchView.container.querySelectorAll('[data-slot="popover-trigger"]')).toHaveLength(0)
+      expect(document.querySelector('[data-slot="composer-image-preview-popover"]')).toBeNull()
+      touchView.unmount()
+    } finally {
+      if (matchMediaDescriptor) Object.defineProperty(window, "matchMedia", matchMediaDescriptor)
+      else Reflect.deleteProperty(window, "matchMedia")
+    }
   })
 })
