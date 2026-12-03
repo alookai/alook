@@ -1,0 +1,159 @@
+import { afterEach, describe, expect, it } from "vitest"
+import type { FlatItem } from "@/lib/community/message-list-items"
+import {
+  clearMessageListHeightCache,
+  estimateFlatItemSize,
+  getCachedItemSize,
+  HEIGHT_CACHE_WIDTH_BUCKET_PX,
+  MAX_HEIGHT_CACHE_ENTRIES_PER_SCOPE,
+  MAX_HEIGHT_CACHE_SCOPES,
+  normalizeViewportWidthBucket,
+  recordMeasuredItemSize,
+  resolveItemSize,
+} from "./message-list-height-cache"
+
+function makeChatItem(
+  id: string,
+  overrides: Partial<Extract<FlatItem, { kind: "message" }>["m"]> = {},
+  itemOverrides: Partial<Omit<Extract<FlatItem, { kind: "message" }>, "kind" | "m">> = {},
+): Extract<FlatItem, { kind: "message" }> {
+  return {
+    kind: "message",
+    key: itemOverrides.key ?? `msg:id:${id}`,
+    paddingTop: itemOverrides.paddingTop,
+    paddingBottom: itemOverrides.paddingBottom,
+    m: {
+      id,
+      type: "chat",
+      authorId: "u1",
+      authorName: "Alice",
+      content: "Hello world",
+      grouped: false,
+      ...overrides,
+    },
+  }
+}
+
+afterEach(() => {
+  clearMessageListHeightCache()
+})
+
+describe("message-list-height-cache", () => {
+  it("evicts least-recently-used scopes beyond MAX_HEIGHT_CACHE_SCOPES", () => {
+    for (let i = 0; i < MAX_HEIGHT_CACHE_SCOPES; i += 1) {
+      recordMeasuredItemSize(`scope-${i}`, "msg:1", 80 + i, 640)
+    }
+    // Touch scope-0 so scope-1 becomes the least-recently-used scope.
+    expect(getCachedItemSize("scope-0", "msg:1", 640)).toBe(80)
+
+    recordMeasuredItemSize("scope-overflow", "msg:1", 120, 640)
+
+    expect(getCachedItemSize("scope-0", "msg:1", 640)).toBe(80)
+    expect(getCachedItemSize("scope-1", "msg:1", 640)).toBeUndefined()
+    expect(getCachedItemSize("scope-overflow", "msg:1", 640)).toBe(120)
+  })
+
+  it("evicts least-recently-used entries within a scope beyond MAX_HEIGHT_CACHE_ENTRIES_PER_SCOPE", () => {
+    for (let i = 0; i < MAX_HEIGHT_CACHE_ENTRIES_PER_SCOPE; i += 1) {
+      recordMeasuredItemSize("chan-1", `msg:${i}`, 60, 640)
+    }
+    // Promote msg:0 so msg:1 becomes oldest.
+    expect(getCachedItemSize("chan-1", "msg:0", 640)).toBe(60)
+
+    recordMeasuredItemSize("chan-1", "msg:extra", 95, 640)
+
+    expect(getCachedItemSize("chan-1", "msg:0", 640)).toBe(60)
+    expect(getCachedItemSize("chan-1", "msg:1", 640)).toBeUndefined()
+    expect(getCachedItemSize("chan-1", "msg:extra", 640)).toBe(95)
+  })
+
+  it("invalidates cached heights when viewport width crosses a 16px width bucket", () => {
+    expect(HEIGHT_CACHE_WIDTH_BUCKET_PX).toBe(16)
+    expect(normalizeViewportWidthBucket(640)).toBe(640)
+    expect(normalizeViewportWidthBucket(655)).toBe(640)
+    expect(normalizeViewportWidthBucket(656)).toBe(656)
+
+    recordMeasuredItemSize("chan-1", "msg:1", 132.4, 642)
+    expect(getCachedItemSize("chan-1", "msg:1", 654)).toBe(133)
+
+    // Crossing the 16px bucket invalidates the scope's cached entries.
+    expect(getCachedItemSize("chan-1", "msg:1", 656)).toBeUndefined()
+    expect(getCachedItemSize("chan-1", "msg:1", 642)).toBeUndefined()
+
+    // Non-positive or non-finite measurements are ignored.
+    recordMeasuredItemSize("chan-1", "msg:bad-zero", 0, 656)
+    recordMeasuredItemSize("chan-1", "msg:bad-nan", Number.NaN, 656)
+    expect(getCachedItemSize("chan-1", "msg:bad-zero", 656)).toBeUndefined()
+    expect(getCachedItemSize("chan-1", "msg:bad-nan", 656)).toBeUndefined()
+  })
+
+  it("estimates heights across all FlatItem kinds and rich message features", () => {
+    expect(estimateFlatItemSize({ kind: "leading", key: "rail:leading", hidden: true })).toBe(0)
+    expect(estimateFlatItemSize({ kind: "leading", key: "rail:leading" })).toBeGreaterThan(0)
+    expect(estimateFlatItemSize({ kind: "trailing", key: "rail:trailing" })).toBe(56)
+    expect(estimateFlatItemSize({ kind: "divider", key: "new:1", messageId: "m1", newDivider: true })).toBe(24)
+    expect(estimateFlatItemSize({ kind: "divider", key: "date:1", messageId: "m1", dateLabel: "Today" })).toBe(32)
+    expect(estimateFlatItemSize({
+      kind: "private_event_fold",
+      key: "fold:1",
+      groupId: "g1",
+      count: 3,
+      expanded: false,
+      paddingTop: 4,
+      paddingBottom: 2,
+    })).toBe(34)
+    expect(estimateFlatItemSize({
+      kind: "private_event",
+      key: "pe:1",
+      event: { id: "pe1", eventKind: "system", source: "local", summary: "Joined", createdAt: "2026-01-01T00:00:00Z" },
+      paddingTop: 2,
+      paddingBottom: 2,
+    })).toBe(32)
+
+    const systemMsg = makeChatItem("sys", { type: "system", content: "User joined" })
+    const groupedShort = makeChatItem("g1", { grouped: true, content: "Hi" }, { paddingTop: 4, paddingBottom: 4 })
+    const ungroupedShort = makeChatItem("u1", { grouped: false, content: "Hi" }, { paddingTop: 8, paddingBottom: 8 })
+    expect(estimateFlatItemSize(systemMsg)).toBeGreaterThan(0)
+    expect(estimateFlatItemSize(ungroupedShort)).toBeGreaterThan(estimateFlatItemSize(groupedShort))
+
+    const longText = makeChatItem("long", { content: "word ".repeat(120) })
+    expect(estimateFlatItemSize(longText, 320)).toBeGreaterThan(estimateFlatItemSize(longText, 900))
+
+    const codeBlock = makeChatItem("code", { content: "Intro\n```ts\nconst a = 1\nconst b = 2\nconst c = 3\n```" })
+    expect(estimateFlatItemSize(codeBlock)).toBeGreaterThan(estimateFlatItemSize(ungroupedShort))
+
+    const singleImage = makeChatItem("img1", {
+      attachments: [{ kind: "image", name: "a.png", url: "https://example.com/a.png", width: 800, height: 600 }],
+    })
+    const imageStack = makeChatItem("img2", {
+      attachments: [
+        { kind: "image", name: "a.png", url: "https://example.com/a.png" },
+        { kind: "image", name: "b.png", url: "https://example.com/b.png" },
+      ],
+    })
+    const rich = makeChatItem("rich", {
+      replyTo: { id: "r1", authorName: "Bob", text: "Original" },
+      attachments: [{ kind: "file", name: "spec.pdf", url: "https://example.com/spec.pdf", size: "1 MB" }],
+      embeds: [{ title: "Embed", image: { url: "https://example.com/e.png" } }],
+      pages: [{ id: "p1", title: "Page" } as never],
+      decisionCard: { question: "Pick one", options: [] } as never,
+      botError: { message: "Boom" } as never,
+      reactions: [{ emoji: "👍", count: 1, me: true, userIds: ["u1"] }],
+      thread: { id: "t1", name: "Thread", messageCount: 2, lastMessageAt: "2026-01-01T00:00:00Z" },
+    })
+
+    expect(estimateFlatItemSize(singleImage)).toBeGreaterThan(estimateFlatItemSize(ungroupedShort))
+    expect(estimateFlatItemSize(imageStack)).toBeGreaterThan(estimateFlatItemSize(ungroupedShort))
+    expect(estimateFlatItemSize(rich)).toBeGreaterThan(estimateFlatItemSize(imageStack))
+  })
+
+  it("prefers cached measurements in resolveItemSize and falls back to estimateFlatItemSize on miss", () => {
+    const item = makeChatItem("m1", { content: "Short" })
+    const estimated = estimateFlatItemSize(item, 640)
+    expect(resolveItemSize("chan-resolve", item, 640)).toBe(estimated)
+
+    recordMeasuredItemSize("chan-resolve", item.key, 184, 640)
+    expect(resolveItemSize("chan-resolve", item, 640)).toBe(184)
+    expect(resolveItemSize("chan-resolve", item, 800)).toBe(estimateFlatItemSize(item, 800))
+  })
+})

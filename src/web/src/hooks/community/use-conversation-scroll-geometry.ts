@@ -1,5 +1,5 @@
 import type { createStore } from "@tanstack/react-store"
-import { computeBelowCount, type FlatItem } from "@/lib/community/message-list-items"
+import { computeBelowCount, MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem } from "@/lib/community/message-list-items"
 import { CONVERSATION_TAIL_SPACE_PX } from "@/lib/community/conversation-layout"
 import {
   MESSAGE_ID_SELECTOR,
@@ -21,6 +21,23 @@ export type ScrollIndicatorState = { belowCount: number; newDividerVisibility: N
 export type ScrollIndicatorStore = ReturnType<typeof createStore<ScrollIndicatorState>>
 export type ReadingAnchor = { anchorId: string; anchorKey: string | null; viewportOffset: number; firstMessageKey: string | null }
 export type ReconcileTrigger = "layout-append" | "layout-prepend" | "viewport-resize" | "footer-resize" | "content-resize" | "keyboard-settle" | "resume" | "jump"
+
+export type VirtualizerItemBounds = {
+  start: number
+  end: number
+  size: number
+}
+
+export type VirtualizerScrollBridge = {
+  getTotalSize: () => number
+  getListTopOffset: () => number
+  getItemBounds: (index: number) => VirtualizerItemBounds | null
+  findLastIndexAbove: (contentOffset: number) => number
+  findFirstMessageAtOrBelow: (contentOffset: number) => number | null
+  estimatePrefixHeight: (items: readonly FlatItem[], count: number) => number
+  syncScrollOffset: (offset: number) => void
+  setTransientPinKeys: (keys: readonly string[]) => void
+}
 
 export type ScrollState =
   | { mode: "following"; tailOffsetPx: number }
@@ -85,8 +102,17 @@ export function messageContentBounds(element: HTMLElement | null) {
   return { top: rect.top, bottom: rect.bottom, height: rect.height }
 }
 
-export function computeLoadedBelowCount(items: FlatItem[], root: HTMLDivElement | null, viewportInsetEnd: number): number {
+export function computeLoadedBelowCount(
+  items: FlatItem[],
+  root: HTMLDivElement | null,
+  viewportInsetEnd: number,
+  bridge?: VirtualizerScrollBridge,
+): number {
   if (!root || root.clientHeight <= 0 || items.length === 0 || distanceFromEnd(root) <= CONVERSATION_TAIL_SPACE_PX) return 0
+  if (bridge) {
+    const visibleBottomInList = root.scrollTop + root.clientHeight - viewportInsetEnd - bridge.getListTopOffset() - 0.5
+    return computeBelowCount(items, bridge.findLastIndexAbove(visibleBottomInList))
+  }
   const cutoff = root.getBoundingClientRect().bottom - viewportInsetEnd - 0.5
   const rowsEl = findMessageRowsContainer(root)
   if (rowsEl && rowsEl.children.length > 0) {
@@ -116,7 +142,12 @@ export function computeLoadedBelowCount(items: FlatItem[], root: HTMLDivElement 
   return computeBelowCount(items, lastVisible)
 }
 
-export function captureVisibleAnchor(root: HTMLDivElement | null, items: FlatItem[], viewportInsetEnd: number): ReadingAnchor | null {
+export function captureVisibleAnchor(
+  root: HTMLDivElement | null,
+  items: FlatItem[],
+  viewportInsetEnd: number,
+  bridge?: VirtualizerScrollBridge,
+): ReadingAnchor | null {
   if (!root || root.clientHeight <= 0) return null
   const viewport = root.getBoundingClientRect()
   const bottomLimit = viewport.bottom - viewportInsetEnd - 1
@@ -127,10 +158,26 @@ export function captureVisibleAnchor(root: HTMLDivElement | null, items: FlatIte
       : findMessageIndex(items, id)
     return { anchorId: id, anchorKey: idx !== null ? items[idx].key : null, viewportOffset: top - viewport.top, firstMessageKey }
   }
+  const fallbackFromBridge = (): ReadingAnchor | null => {
+    if (!bridge) return null
+    const listTopOffset = bridge.getListTopOffset()
+    const idx = bridge.findFirstMessageAtOrBelow(root.scrollTop - listTopOffset)
+    if (idx === null) return null
+    const item = items[idx]
+    const bounds = bridge.getItemBounds(idx)
+    if (!item || item.kind !== "message" || !bounds) return null
+    const padTop = item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX
+    return {
+      anchorId: item.m.id,
+      anchorKey: item.key,
+      viewportOffset: (listTopOffset + bounds.start + padTop) - root.scrollTop,
+      firstMessageKey,
+    }
+  }
   const rowsEl = findMessageRowsContainer(root)
   if (rowsEl && rowsEl.children.length > 0) {
     const range = findIndexedRowRange(rowsEl.children)
-    if (!range) return null
+    if (!range) return fallbackFromBridge()
     let fallback: ReadingAnchor | null = null
     for (let i = Math.max(range.firstIdx, findFirstIndexedRowBelow(rowsEl.children, range.firstIdx, range.lastIdx, viewport.top) - 2); i <= range.lastIdx; i++) {
       const wrapper = rowsEl.children[i] as HTMLElement
@@ -140,10 +187,10 @@ export function captureVisibleAnchor(root: HTMLDivElement | null, items: FlatIte
       if (!id || !bounds) continue
       const entry = makeEntry(id, bounds.top, Number(wrapper.dataset.index))
       if (bounds.bottom > viewport.top + 1 && bounds.top < bottomLimit) return entry
-      if (!fallback && bounds.bottom > viewport.top) fallback = entry
+      if (!fallback && bounds.bottom > viewport.top && bounds.top < viewport.bottom) fallback = entry
       if (bounds.top >= bottomLimit) break
     }
-    return fallback
+    return fallback ?? fallbackFromBridge()
   }
   let fallback: ReadingAnchor | null = null
   for (const body of root.querySelectorAll<HTMLElement>(MESSAGE_ID_SELECTOR)) {
@@ -152,9 +199,9 @@ export function captureVisibleAnchor(root: HTMLDivElement | null, items: FlatIte
     if (!id || !bounds) continue
     const entry = makeEntry(id, bounds.top)
     if (bounds.bottom > viewport.top + 1 && bounds.top < bottomLimit) return entry
-    if (!fallback && bounds.bottom > viewport.top) fallback = entry
+    if (!fallback && bounds.bottom > viewport.top && bounds.top < viewport.bottom) fallback = entry
   }
-  return fallback
+  return fallback ?? fallbackFromBridge()
 }
 
 export function computeTargetScrollTop(
@@ -163,23 +210,43 @@ export function computeTargetScrollTop(
   targetId: string | null,
   align: "center" | "start" | "end",
   viewportInsetEnd: number,
-): { top: number; targetEl: HTMLElement | null } | null {
-  if (kind === "present" || kind === "initial" || align === "end") return { top: Math.max(0, root.scrollHeight - root.clientHeight), targetEl: null }
-  if (!targetId) return null
+  items?: FlatItem[],
+  bridge?: VirtualizerScrollBridge,
+): { top: number; targetEl: HTMLElement | null; estimated: boolean } | null {
+  if (kind === "present" || kind === "initial" || align === "end") {
+    return { top: Math.max(0, root.scrollHeight - root.clientHeight), targetEl: null, estimated: false }
+  }
+  if (!targetId || root.clientHeight <= 0) return null
   const body = queryMessageBodyById(root, targetId)
   const targetEl = kind === "new" ? (queryNewDivider(root, targetId) ?? body) : body
-  if (!targetEl || root.clientHeight <= 0) return null
-  const rect = targetEl.getBoundingClientRect()
-  if (rect.height <= 0) return null
-  const absTop = root.scrollTop + (rect.top - root.getBoundingClientRect().top)
-  if (align === "start") return { top: clampScrollTop(root, absTop), targetEl }
-  const usable = Math.max(1, root.clientHeight - viewportInsetEnd)
-  return { top: clampScrollTop(root, absTop - (usable - rect.height) / 2), targetEl }
+  if (targetEl) {
+    const rect = targetEl.getBoundingClientRect()
+    if (rect.height > 0) {
+      const absTop = root.scrollTop + (rect.top - root.getBoundingClientRect().top)
+      if (align === "start") return { top: clampScrollTop(root, absTop), targetEl, estimated: false }
+      const usable = Math.max(1, root.clientHeight - viewportInsetEnd)
+      return { top: clampScrollTop(root, absTop - (usable - rect.height) / 2), targetEl, estimated: false }
+    }
+  }
+  if (bridge && items) {
+    const idx = kind === "new" ? findMountScrollTargetIndex(items, targetId) : findMessageIndex(items, targetId)
+    if (idx !== null) {
+      const bounds = bridge.getItemBounds(idx)
+      if (bounds && bounds.size > 0) {
+        const absTop = bridge.getListTopOffset() + bounds.start
+        if (align === "start") return { top: clampScrollTop(root, absTop), targetEl: null, estimated: true }
+        const usable = Math.max(1, root.clientHeight - viewportInsetEnd)
+        return { top: clampScrollTop(root, absTop - (usable - bounds.size) / 2), targetEl: null, estimated: true }
+      }
+    }
+  }
+  return null
 }
 
 export function computeNewDividerVisibility(
   root: HTMLDivElement | null,
   ctx: { items: FlatItem[]; newDividerBefore?: string; newDividerSeq?: number; visible: boolean; dataState: MessagePositionState; viewportInsetEnd: number },
+  bridge?: VirtualizerScrollBridge,
 ): NewDividerVisibility {
   const id = ctx.newDividerBefore
   if (!root || !id || !ctx.visible || ctx.dataState === "pending" || ctx.dataState === "error" || root.clientHeight <= 0 || root.clientWidth <= 0) return "pending"
@@ -192,12 +259,26 @@ export function computeNewDividerVisibility(
     if (rect.top >= viewport.bottom - ctx.viewportInsetEnd) return "below"
     return rect.right > viewport.left && rect.left < viewport.right ? "visible" : "pending"
   }
-  if (findMountScrollTargetIndex(ctx.items, id) !== null) {
+  const targetIdx = findMountScrollTargetIndex(ctx.items, id)
+  if (targetIdx !== null) {
     const rect = queryMessageBodyById(root, id)?.getBoundingClientRect()
-    if (!rect) return "pending"
-    if (rect.bottom <= viewport.top) return "above"
-    if (rect.top >= viewport.bottom - ctx.viewportInsetEnd) return "below"
-    return "visible"
+    if (rect) {
+      if (rect.bottom <= viewport.top) return "above"
+      if (rect.top >= viewport.bottom - ctx.viewportInsetEnd) return "below"
+      return "visible"
+    }
+    if (bridge) {
+      const bounds = bridge.getItemBounds(targetIdx)
+      if (bounds) {
+        const listTopOffset = bridge.getListTopOffset()
+        const topInRoot = listTopOffset + bounds.start - root.scrollTop
+        const bottomInRoot = listTopOffset + bounds.end - root.scrollTop
+        if (bottomInRoot <= 0) return "above"
+        if (topInRoot >= root.clientHeight - ctx.viewportInsetEnd) return "below"
+        return "pending"
+      }
+    }
+    return "pending"
   }
   if (ctx.newDividerSeq !== undefined) {
     let minSeq = Infinity

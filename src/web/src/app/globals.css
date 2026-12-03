@@ -3368,8 +3368,7 @@ body {
   margin-block: 0 !important;
 }
 
-/* Virtual message rows and offscreen share-card captures must measure code content, not Streamdown's offscreen placeholder. */
-[data-message-list-content] [data-streamdown="code-block"],
+/* Offscreen share-card captures must measure code content, not Streamdown's offscreen placeholder. */
 [data-share-card] [data-streamdown="code-block"],
 [data-share-card-source] [data-streamdown="code-block"],
 [data-share-detached-tree] [data-streamdown="code-block"] {
@@ -3410,6 +3409,10 @@ body {
 @layer components {
   .message-image-stack-card-transition {
     transition-property: transform, opacity;
+  }
+
+  .message-virtual-row {
+    contain: layout style;
   }
 }
 

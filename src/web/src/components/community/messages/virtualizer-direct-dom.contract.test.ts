@@ -1,4 +1,5 @@
 import conversationScrollSource from "../../../hooks/community/use-conversation-scroll.ts?raw"
+import messageListVirtualizerSource from "../../../hooks/community/use-message-list-virtualizer.ts?raw"
 import reactOptionsSource from "../../../hooks/community/virtualizer-react-options.ts?raw"
 import contractText0 from "../channels/forum-post-list.tsx?raw"
 import contractText1 from "../members/member-list.tsx?raw"
@@ -29,14 +30,24 @@ const readComponent = (path: string) => {
 describe("community virtualizer direct DOM contract", () => {
   const virtualRows = readComponent("virtual-cursor-list.tsx")
 
-  it("renders MessageList with a native bottom-anchored flex scroller and no VirtualRows loop", () => {
+  it("renders MessageList with a direct-DOM bottom-anchored virtualizer and sole scroll-engine ownership", () => {
     const messageList = readComponent("message-list.tsx")
 
     expect(messageList).not.toContain("<VirtualRows")
     expect(messageList).not.toContain("reactLayout")
     expect(messageList).toContain("data-message-rows")
-    expect(messageList).toContain("mt-auto flex w-full flex-col")
+    expect(messageList).toContain("ref={bindContainer}")
+    expect(messageList).toContain("virtualizer.containerRef(node)")
+    expect(messageList).toContain("ref={virtualizer.measureElement}")
+    expect(messageList).toContain('className="mt-auto w-full"')
+    expect(messageList).toContain('style={{ position: "relative" }}')
+    expect(messageList).not.toContain("virtualizer.getTotalSize()")
+    expect(messageList).not.toContain("virtualRow.start")
+    expect(messageListVirtualizerSource).toContain("...COMMUNITY_VIRTUALIZER_REACT_OPTIONS")
+    expect(messageListVirtualizerSource).toContain('anchorTo: "start"')
+    expect(messageListVirtualizerSource).toContain("followOnAppend: false")
     expect(messageListViewSource).not.toContain("justify-end")
+    expect(messageListViewSource).toContain("scroll-fade-b")
     expect(conversationScrollSource).not.toContain("useVirtualizer")
     expect(conversationScrollSource).toContain('"following"')
     expect(conversationScrollSource).toContain('"detached"')

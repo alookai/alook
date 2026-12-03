@@ -5,15 +5,30 @@ import type { ImagePreview } from "@/lib/community/models/message"
 import { withImageGallery } from "./image-preview-gallery"
 import { isConversationAccessError } from "@/lib/community/conversation-read"
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { useMessageListController } from "./message-list-controller"
+import { useMessageListController, type MessageListController } from "./message-list-controller"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useMessageSelectionQuote } from "@/hooks/community/use-message-selection-quote"
+import { firstMessageKeyOf } from "@/hooks/community/use-conversation-scroll-geometry"
+import {
+  createVirtualizerBridgeProxy,
+  useMessageListVirtualizer,
+  type VirtualizerBridgeProxy,
+} from "@/hooks/community/use-message-list-virtualizer"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
 import { useConversationFooterSlot } from "./conversation-footer-shell"
 import type { MessageListProps, ResolvedMessageListProps } from "./message-list-types"
+import {
+  normalizeViewportWidthBucket,
+  recordMeasuredItemSize,
+  resolveItemSize,
+} from "./message-list-height-cache"
 import { renderMessageListRow } from "./message-list-row"
 import { renderMessageListView } from "./message-list-view"
-import { MessageOverlayHostProvider } from "./message-overlay-host"
+import {
+  MessageOverlayHostProvider,
+  useMessageOverlayHost,
+  useMessageOverlayPinnedMessageId,
+} from "./message-overlay-host"
 import { MessageUpdateMotionContext, useMessageArrivalMotion } from "./message-update-motion"
 import { ConversationPresentationContext, useConversationActivity } from "@/contexts/view-activity"
 
@@ -54,6 +69,76 @@ function useImageGalleryPreview(messages: MessageListProps["messages"], onPrevie
     const current = previewContext.current
     current.onPreviewImage?.(withImageGallery(image, current.messages))
   }, [])
+}
+
+const MESSAGE_LIST_HEIGHT_CACHE = {
+  normalizeViewportWidthBucket,
+  recordMeasuredItemSize,
+  resolveItemSize,
+}
+
+function VirtualizedMessageRows({
+  controller,
+  resolvedProps,
+  bridgeProxy,
+  activeSelectionMessageId,
+  selectionQuoteMessageId,
+  transientPinKey,
+}: {
+  controller: MessageListController
+  resolvedProps: ResolvedMessageListProps
+  bridgeProxy: VirtualizerBridgeProxy
+  activeSelectionMessageId: string | null
+  selectionQuoteMessageId: string | null
+  transientPinKey: string | null
+}) {
+  const overlayHost = useMessageOverlayHost()
+  const overlayPinnedMessageId = useMessageOverlayPinnedMessageId(overlayHost)
+  const pinnedMessageIds = useMemo(
+    () => [activeSelectionMessageId, selectionQuoteMessageId, overlayPinnedMessageId],
+    [activeSelectionMessageId, overlayPinnedMessageId, selectionQuoteMessageId],
+  )
+  const getScrollElement = useCallback(() => controller.scrollRef.current, [controller.scrollRef])
+  const virtualizer = useMessageListVirtualizer({
+    getScrollElement,
+    items: controller.items,
+    scopeKey: controller.scopeKey,
+    tailPaddingEnd: controller.tailPaddingEnd,
+    heightCache: MESSAGE_LIST_HEIGHT_CACHE,
+    scrollBridgeControl: controller.scrollBridgeControl,
+    bridgeProxy,
+    pinnedMessageIds,
+    transientPinKey,
+  })
+
+  const bindContainer = useCallback((node: HTMLDivElement | null) => {
+    virtualizer.containerRef(node)
+  }, [virtualizer])
+  const rows = virtualizer.getVirtualItems()
+
+  return (
+    <div
+      data-message-rows
+      ref={bindContainer}
+      className="mt-auto w-full"
+      style={{ position: "relative" }}
+    >
+      {rows.map((virtualRow) => {
+        const item = controller.items[virtualRow.index]
+        if (!item) return null
+        return (
+          <div
+            key={virtualRow.key}
+            data-index={virtualRow.index}
+            ref={virtualizer.measureElement}
+            className="message-virtual-row absolute top-0 left-0 w-full"
+          >
+            {renderMessageListRow(item, resolvedProps, controller)}
+          </div>
+        )
+      })}
+    </div>
+  )
 }
 
 function MessageListOwner({ variant, initialScrollReady, ...props }: MessageListProps & {
@@ -99,7 +184,8 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
   }
   const footerSlot = useConversationFooterSlot()
   const capsuleHeight = footerSlot?.capsuleHeight ?? 0
-  const controller = useMessageListController(resolvedProps, capsuleHeight)
+  const [virtualizerBridgeProxy] = useState(createVirtualizerBridgeProxy)
+  const controller = useMessageListController(resolvedProps, capsuleHeight, virtualizerBridgeProxy)
   const resolveUserName = props.resolveUserName
   const resolveQuotableMessage = useCallback((messageId: string) => {
     const message = visibleMessages.find((item) => item.id === messageId)
@@ -131,29 +217,21 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
     tailAttached: !props.hasMoreNewer && !props.isFetchingNewer && !props.presentPending,
     viewerId: props.viewerUserId ?? props.positionScope?.proof.viewerId,
   })
+  const prependPinKey = controller.scrollBridgeControl?.getPrependPinKey(
+    resolvedProps.positioningActive !== false,
+    firstMessageKeyOf(controller.items),
+  ) ?? null
   return renderMessageListView(resolvedProps, controller, () => (
     <MessageUpdateMotionContext.Provider value={motionActive}>
       <MessageOverlayHostProvider scrollRef={controller.scrollRef}>
-        <div
-          data-message-rows
-          className="mt-auto flex w-full flex-col"
-        >
-          {controller.items.map((item, index) => (
-            <div
-              key={item.key}
-              data-index={index}
-              className="w-full"
-            >
-              {renderMessageListRow(item, resolvedProps, controller)}
-            </div>
-          ))}
-          <div
-            aria-hidden="true"
-            data-message-list-tail
-            className="shrink-0"
-            style={{ height: controller.tailPaddingEnd }}
-          />
-        </div>
+        <VirtualizedMessageRows
+          controller={controller}
+          resolvedProps={resolvedProps}
+          bridgeProxy={virtualizerBridgeProxy}
+          activeSelectionMessageId={selectionQuoteState.activeSelectionMessageId}
+          selectionQuoteMessageId={selectionQuoteState.selectionQuote?.messageId ?? null}
+          transientPinKey={prependPinKey}
+        />
       </MessageOverlayHostProvider>
     </MessageUpdateMotionContext.Provider>
   ), footerSlot?.target ?? null, footerSlot?.accessoryTarget ?? null, capsuleHeight, selectionQuoteState)

@@ -1,0 +1,404 @@
+import React from "react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { act, fireEvent, render } from "@/test/react-dom-harness"
+import {
+  bodyTop,
+  installMessageScrollFixture,
+  resize,
+  restoreMessageScrollFixture,
+  runFrames,
+  scrollFixture,
+} from "@/test/message-scroll-fixture"
+import { tid } from "@/lib/community/testids"
+import type { Msg } from "@/lib/community/models/message"
+import { clearMessageListHeightCache } from "@/components/community/messages/message-list-height-cache"
+import { MessageList } from "@/components/community/messages/message-list"
+
+const scrollState = vi.hoisted(() => ({
+  current: null as ReturnType<typeof import("./use-conversation-scroll").useConversationScroll> | null,
+}))
+
+vi.mock("./use-conversation-scroll", async (importOriginal) => {
+  const original = await importOriginal<typeof import("./use-conversation-scroll")>()
+  return {
+    ...original,
+    useConversationScroll: (input: Parameters<typeof original.useConversationScroll>[0]) => {
+      const result = original.useConversationScroll(input)
+      scrollState.current = result
+      return result
+    },
+  }
+})
+vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => "desktop" }))
+vi.mock("@/components/community/messages/message-row", () => ({
+  MessageRow: ({ m }: { m: Msg }) => React.createElement("div", { "data-mock-row": m.id }, m.content ?? m.id),
+}))
+vi.mock("@/components/ui/number-ticker", () => ({
+  NumberTicker: ({ value }: { value: number }) => React.createElement("span", null, value),
+}))
+
+function makeMessage(index: number, overrides: Partial<Msg> = {}): Msg {
+  return {
+    id: `m${index}`,
+    seq: index + 1,
+    type: "chat",
+    authorId: index % 3 === 0 ? "alice" : "bob",
+    authorName: index % 3 === 0 ? "Alice" : "Bob",
+    content: `Message body ${index}`,
+    createdAt: new Date(1_700_000_000_000 + index * 1000).toISOString(),
+    ...overrides,
+  }
+}
+
+function makeMessages(count: number, startIndex = 0): Msg[] {
+  return Array.from({ length: count }, (_, offset) => makeMessage(startIndex + offset))
+}
+
+function mountedIndices(root: HTMLElement): number[] {
+  const rowsEl = root.querySelector<HTMLElement>("[data-message-rows]")!
+  return Array.from(rowsEl.children)
+    .map((child) => Number((child as HTMLElement).dataset.index))
+    .filter(Number.isInteger)
+}
+
+function firstVisibleMessageId(root: HTMLElement): string {
+  const viewport = root.getBoundingClientRect()
+  const el = Array.from(root.querySelectorAll<HTMLElement>("[data-msg-id]")).find((node) => {
+    const rect = node.getBoundingClientRect()
+    return rect.bottom > viewport.top + 1 && rect.top < viewport.bottom - 1
+  })
+  if (!el?.dataset.msgId) throw new Error("Expected at least one visible mounted message")
+  return el.dataset.msgId
+}
+
+beforeEach(() => {
+  clearMessageListHeightCache()
+  scrollState.current = null
+  installMessageScrollFixture()
+})
+
+afterEach(() => {
+  restoreMessageScrollFixture()
+  clearMessageListHeightCache()
+})
+
+describe("MessageList virtualized scroll integration", () => {
+  it("windows 250 messages in the DOM with sorted ascending indices and no tail spacer div", () => {
+    const messages = makeMessages(250)
+    const view = render(React.createElement(MessageList, {
+      channelId: "chan-window",
+      channel: "general",
+      messages,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      onOpenThread: vi.fn(),
+    }))
+    resize()
+
+    const root = view.getByTestId(tid.messageScroller)
+    const rowsEl = root.querySelector<HTMLElement>("[data-message-rows]")!
+    expect(rowsEl.style.position).toBe("relative")
+    expect(rowsEl).toHaveClass("mt-auto")
+    expect(root.querySelector("[data-message-list-tail]")).toBeNull()
+
+    const tailIndices = mountedIndices(root)
+    expect(tailIndices.length).toBeGreaterThan(0)
+    expect(tailIndices.length).toBeLessThan(40)
+    expect(tailIndices).toEqual([...tailIndices].sort((a, b) => a - b))
+    expect(root.querySelector('[data-msg-id="m249"]')).not.toBeNull()
+    expect(root.querySelector('[data-msg-id="m0"]')).toBeNull()
+
+    // Scroll to the middle and confirm the mounted window moves while staying bounded and sorted.
+    const midTop = Math.floor((root.scrollHeight - root.clientHeight) / 2)
+    fireEvent.wheel(root, { deltaY: -400 })
+    act(() => root.scrollTo({ top: midTop }))
+    runFrames()
+
+    const midIndices = mountedIndices(root)
+    expect(midIndices.length).toBeGreaterThan(0)
+    expect(midIndices.length).toBeLessThan(40)
+    expect(midIndices).toEqual([...midIndices].sort((a, b) => a - b))
+    expect(scrollState.current!.belowCount).toBeGreaterThan(50)
+    expect(scrollState.current!.belowCount).toBeLessThan(200)
+    view.unmount()
+  })
+
+  it("bottom-aligns short virtualized lists via mt-auto", () => {
+    const view = render(React.createElement(MessageList, {
+      channelId: "chan-short",
+      channel: "general",
+      messages: makeMessages(2),
+      positionDataState: "ready",
+      initialScrollReady: true,
+      onOpenThread: vi.fn(),
+    }))
+    resize()
+
+    const root = view.getByTestId(tid.messageScroller)
+    const rowsEl = root.querySelector<HTMLElement>("[data-message-rows]")!
+    expect(root.scrollTop).toBe(0)
+    expect(root.scrollHeight).toBe(root.clientHeight)
+    expect(rowsEl).toHaveClass("mt-auto")
+    expect(rowsEl.getBoundingClientRect().top).toBeGreaterThan(0)
+    expect(scrollState.current!.followingTail).toBe(true)
+    expect(scrollState.current!.readPositionReady).toBe(true)
+    view.unmount()
+  })
+
+  it("preserves exact reading anchor across a 30-item prepend in a 250-item list", () => {
+    let messages = makeMessages(250, 30)
+    const renderList = () => React.createElement(MessageList, {
+      channelId: "chan-prepend",
+      channel: "general",
+      messages,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      hasMore: true,
+      onOpenThread: vi.fn(),
+    })
+    const view = render(renderList())
+    resize()
+
+    const root = view.getByTestId(tid.messageScroller)
+    const detachedTop = Math.floor((root.scrollHeight - root.clientHeight) * 0.45)
+    fireEvent.wheel(root, { deltaY: -400 })
+    act(() => root.scrollTo({ top: detachedTop }))
+    runFrames()
+
+    expect(scrollState.current!.followingTail).toBe(false)
+    const anchorId = firstVisibleMessageId(root)
+    const beforeTop = bodyTop(root, anchorId)
+
+    messages = [...makeMessages(30, 0), ...messages]
+    view.rerender(renderList())
+    resize()
+
+    expect(root.querySelector(`[data-msg-id="${anchorId}"]`)).not.toBeNull()
+    expect(Math.abs(bodyTop(root, anchorId) - beforeTop)).toBeLessThanOrEqual(1)
+    expect(scrollState.current!.followingTail).toBe(false)
+    view.unmount()
+  })
+
+  it("never shifts scrollTop when a tall item spanning viewport top grows, but adjusts strictly-above growth via fence", () => {
+    scrollFixture.bodyHeights.set("m120", 420)
+    const onUserTakeover = vi.fn()
+    const messages = makeMessages(250)
+    const view = render(React.createElement(MessageList, {
+      channelId: "chan-span",
+      channel: "general",
+      messages,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      onUserTakeover,
+      onOpenThread: vi.fn(),
+    }))
+    resize()
+
+    const root = view.getByTestId(tid.messageScroller)
+    // Jump directly to m120, then scroll down slightly so m120 spans the viewport top edge.
+    act(() => scrollState.current!.jumpTo("m120", "auto"))
+    resize()
+    const m120TopInContent = root.scrollTop + bodyTop(root, "m120") - root.getBoundingClientRect().top
+    fireEvent.wheel(root, { deltaY: -40 })
+    act(() => root.scrollTo({ top: m120TopInContent + 120 }))
+    runFrames()
+
+    const m120Rect = root.querySelector<HTMLElement>('[data-msg-id="m120"]')!.getBoundingClientRect()
+    expect(m120Rect.top).toBeLessThan(0)
+    expect(m120Rect.bottom).toBeGreaterThan(0)
+
+    const scrollTopBeforeSpanGrowth = root.scrollTop
+    onUserTakeover.mockClear()
+
+    // Grow m120 (spanning viewport top): scrollTop must NOT shift.
+    scrollFixture.bodyHeights.set("m120", 620)
+    resize()
+    expect(Math.abs(root.scrollTop - scrollTopBeforeSpanGrowth)).toBeLessThanOrEqual(1)
+
+    // Grow m118 (strictly above viewport): scrollTop adjusts via fence and keeps m120's top stable without false takeover.
+    const m120TopBeforeAboveGrowth = bodyTop(root, "m120")
+    const scrollTopBeforeAboveGrowth = root.scrollTop
+    expect(root.querySelector('[data-msg-id="m118"]')).not.toBeNull()
+    scrollFixture.bodyHeights.set("m118", 240)
+    resize()
+
+    expect(root.scrollTop).toBeGreaterThan(scrollTopBeforeAboveGrowth + 100)
+    expect(Math.abs(bodyTop(root, "m120") - m120TopBeforeAboveGrowth)).toBeLessThanOrEqual(1)
+    expect(onUserTakeover).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it("converges a 2-phase offscreen jump and fires onScrollTargetConsumed only after the target mounts", () => {
+    const messages = makeMessages(250)
+    // Vary heights so estimated offset differs from actual mounted coordinates.
+    for (let i = 0; i < 40; i += 1) {
+      scrollFixture.bodyHeights.set(`m${i}`, 180)
+    }
+    const onScrollTargetConsumed = vi.fn()
+    let targetId: string | null = null
+    const renderList = () => React.createElement(MessageList, {
+      channelId: "chan-jump",
+      channel: "general",
+      messages,
+      scrollToMessageId: targetId,
+      onScrollTargetConsumed,
+      positionDataState: "ready",
+      targetPositionDataState: "ready",
+      initialScrollReady: true,
+      onOpenThread: vi.fn(),
+    })
+
+    const view = render(renderList())
+    resize()
+    const root = view.getByTestId(tid.messageScroller)
+    expect(root.querySelector('[data-msg-id="m20"]')).toBeNull()
+
+    targetId = "m20"
+    view.rerender(renderList())
+    // Before rAF convergence, target callback must not have fired prematurely.
+    expect(onScrollTargetConsumed).not.toHaveBeenCalled()
+
+    resize()
+
+    expect(onScrollTargetConsumed).toHaveBeenCalledWith("m20")
+    const targetEl = root.querySelector<HTMLElement>('[data-msg-id="m20"]')
+    expect(targetEl).not.toBeNull()
+    const targetRect = targetEl!.getBoundingClientRect()
+    const viewport = root.getBoundingClientRect()
+    expect(targetRect.bottom).toBeGreaterThan(viewport.top)
+    expect(targetRect.top).toBeLessThan(viewport.bottom)
+    view.unmount()
+  })
+
+  it("reports offscreen New divider as above or below without falsely firing visible", () => {
+    const messages = makeMessages(250)
+    const entry = {}
+    const viewAbove = render(React.createElement(MessageList, {
+      channelId: "chan-new-above",
+      channel: "general",
+      messages,
+      positionEntry: entry,
+      newDividerBefore: "m20",
+      positionDataState: "ready",
+      initialScrollReady: true,
+      onOpenThread: vi.fn(),
+    }))
+    resize()
+
+    const rootAbove = viewAbove.getByTestId(tid.messageScroller)
+    expect(rootAbove.querySelector('[data-msg-id="m20"]')).toBeNull()
+    expect(scrollState.current!.newDividerVisibility).toBe("above")
+    viewAbove.unmount()
+
+    const viewBelow = render(React.createElement(MessageList, {
+      channelId: "chan-new-below",
+      channel: "general",
+      messages,
+      positionEntry: {},
+      newDividerBefore: "m230",
+      initialPositionMessageId: "m5",
+      positionDataState: "ready",
+      initialScrollReady: true,
+      onOpenThread: vi.fn(),
+    }))
+    resize()
+
+    const rootBelow = viewBelow.getByTestId(tid.messageScroller)
+    expect(rootBelow.querySelector('[data-msg-id="m230"]')).toBeNull()
+    expect(scrollState.current!.newDividerVisibility).toBe("below")
+    viewBelow.unmount()
+  })
+
+  it("preserves DOM identity and scroll position during optimistic temp-ID reconciliation", () => {
+    const base = makeMessages(60)
+    const optimistic: Msg = {
+      id: "temp-1",
+      type: "chat",
+      authorId: "me",
+      authorName: "Me",
+      content: "Optimistic message",
+      clientNonce: "nonce-1",
+      createdAt: new Date(1_700_000_999_000).toISOString(),
+    }
+    let messages = [...base, optimistic]
+    const renderList = () => React.createElement(MessageList, {
+      channelId: "chan-opt",
+      channel: "general",
+      viewerUserId: "me",
+      messages,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      onOpenThread: vi.fn(),
+    })
+
+    const view = render(renderList())
+    resize()
+    const root = view.getByTestId(tid.messageScroller)
+    const beforeWrapper = root.querySelector<HTMLElement>('[data-msg-id="temp-1"]')!.closest("[data-index]")!
+    const beforeScrollTop = root.scrollTop
+
+    messages = [
+      ...base,
+      { ...optimistic, id: "srv-61", seq: 61 },
+    ]
+    view.rerender(renderList())
+    resize()
+
+    const afterBody = root.querySelector<HTMLElement>('[data-msg-id="srv-61"]')
+    expect(afterBody).not.toBeNull()
+    expect(afterBody!.closest("[data-index]")).toBe(beforeWrapper)
+    expect(Math.abs(root.scrollTop - beforeScrollTop)).toBeLessThanOrEqual(1)
+    view.unmount()
+  })
+
+  it("keeps a message row pinned in rangeExtractor during active text selection when scrolled offscreen", () => {
+    const messages = makeMessages(250)
+    const view = render(React.createElement(MessageList, {
+      channelId: "chan-select-pin",
+      channel: "general",
+      messages,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      onQuote: vi.fn(),
+      onOpenThread: vi.fn(),
+    }))
+    resize()
+
+    const root = view.getByTestId(tid.messageScroller)
+    const targetBody = root.querySelector<HTMLElement>('[data-msg-id="m248"]')!
+    const textNode = targetBody.querySelector('[data-mock-row="m248"]')!.firstChild!
+    expect(textNode).not.toBeNull()
+
+    // Begin selection on m248.
+    fireEvent.pointerDown(targetBody)
+    const range = document.createRange()
+    range.setStart(textNode, 0)
+    range.setEnd(textNode, 7)
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+    act(() => {
+      document.dispatchEvent(new Event("selectionchange"))
+    })
+    fireEvent.pointerUp(window)
+
+    // Scroll all the way to the top so m248 is ~240 rows away from the viewport.
+    fireEvent.wheel(root, { deltaY: -1000 })
+    act(() => root.scrollTo({ top: 0 }))
+    runFrames()
+
+    expect(root.querySelector('[data-msg-id="m0"]')).not.toBeNull()
+    expect(root.querySelector('[data-msg-id="m248"]')).not.toBeNull()
+    const indices = mountedIndices(root)
+    expect(indices).toEqual([...indices].sort((a, b) => a - b))
+
+    // Clear selection: m248 should unmount from the top viewport window.
+    act(() => {
+      selection.removeAllRanges()
+      document.dispatchEvent(new Event("selectionchange"))
+    })
+    runFrames()
+    expect(root.querySelector('[data-msg-id="m248"]')).toBeNull()
+    view.unmount()
+  })
+})
