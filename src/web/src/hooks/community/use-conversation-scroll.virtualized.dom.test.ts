@@ -401,4 +401,144 @@ describe("MessageList virtualized scroll integration", () => {
     expect(root.querySelector('[data-msg-id="m248"]')).toBeNull()
     view.unmount()
   })
+
+  it("preserves exact 40px tailOffsetPx when viewport grows and newly exposed overscan rows resize", () => {
+    const messages = makeMessages(80)
+    const view = render(React.createElement(MessageList, {
+      channelId: "chan-tail-40",
+      channel: "general",
+      messages,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      onOpenThread: vi.fn(),
+    }))
+    resize()
+
+    const root = view.getByTestId(tid.messageScroller)
+    // Rest exactly 40px above the tail (inside the 40px tail band, still following).
+    const maxBefore = root.scrollHeight - root.clientHeight
+    act(() => {
+      root.scrollTop = maxBefore - 40
+      root.dispatchEvent(new Event("scroll"))
+    })
+    runFrames()
+    expect(scrollState.current!.followingTail).toBe(true)
+    expect(root.scrollHeight - root.clientHeight - root.scrollTop).toBe(40)
+
+    // Simulate composer clearing (viewport grows) followed by a content-resize from newly measured rows.
+    scrollFixture.height = 620
+    resize()
+    scrollFixture.bodyHeights.set("m68", 160)
+    resize()
+
+    expect(scrollState.current!.followingTail).toBe(true)
+    expect(Math.abs((root.scrollHeight - root.clientHeight - root.scrollTop) - 40)).toBeLessThanOrEqual(1)
+    view.unmount()
+  })
+
+  it("keeps retired older viewport-fill suppression intact across duplicate fenced and zero-delta scroll events", async () => {
+    let resolveFill!: (result: { status: "retired" }) => void
+    const fillCompleted = new Promise<{ status: "retired" }>((resolve) => {
+      resolveFill = resolve
+    })
+    let messages = makeMessages(3, 50)
+    let messageWindow = { id: "cached-3" }
+    const onLoadOlder = vi.fn()
+    const onReadingMessage = vi.fn()
+    const onFillHistory = vi.fn(() => ({
+      accepted: true as const,
+      completed: fillCompleted,
+    }))
+
+    const renderList = () => React.createElement(MessageList, {
+      channelId: "chan-retired-fill",
+      channel: "general",
+      messages,
+      messageWindow,
+      messageNeighborhood: { page: messageWindow, older: true, newer: false },
+      positionDataState: "ready",
+      initialScrollReady: true,
+      hasMore: true,
+      onFillHistory,
+      onLoadOlder,
+      onReadingMessage,
+      onOpenThread: vi.fn(),
+    })
+
+    const view = render(renderList())
+    resize()
+    expect(onFillHistory).toHaveBeenCalledTimes(1)
+    expect(onLoadOlder).not.toHaveBeenCalled()
+
+    // Entry replaces the 3 cached messages with 50 messages and retires the filling older request.
+    messages = makeMessages(50, 3)
+    messageWindow = { id: "entry-50" }
+    await act(async () => {
+      resolveFill({ status: "retired" })
+      await fillCompleted
+    })
+    view.rerender(renderList())
+    resize()
+    runFrames()
+
+    const root = view.getByTestId(tid.messageScroller)
+    // Simulate duplicate programmatic / clamp scroll events at the bottom (delta = 0).
+    act(() => {
+      root.dispatchEvent(new Event("scroll"))
+      root.dispatchEvent(new Event("scroll"))
+    })
+    runFrames()
+
+    expect(onLoadOlder).not.toHaveBeenCalled()
+
+    // Real user upward scroll clears retired suppression and allows loading older history.
+    act(() => {
+      root.scrollTop = Math.max(0, root.scrollTop - 200)
+      root.dispatchEvent(new Event("scroll"))
+    })
+    runFrames()
+    expect(scrollState.current!.captureOlderPageAnchor(false)).not.toBe(false)
+    view.unmount()
+  })
+
+  it("preserves anchor offset below a leading spinner when prepended rows above it measure shorter than estimated", () => {
+    let messages = makeMessages(50, 50)
+    // Prepended rows immediately above m50 measure shorter (28px) than our 52px grouped estimate.
+    for (let i = 40; i < 50; i += 1) {
+      scrollFixture.bodyHeights.set(`m${i}`, 20)
+    }
+    let fetchingOlder = true
+    const renderList = () => React.createElement(MessageList, {
+      channelId: "chan-prepend-short",
+      channel: "general",
+      messages,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      hasMore: true,
+      isFetchingOlder: fetchingOlder,
+      onOpenThread: vi.fn(),
+    })
+
+    const view = render(renderList())
+    resize()
+    const root = view.getByTestId(tid.messageScroller)
+
+    // Scroll to the top edge so m50 sits below the leading loading spinner (viewportOffset > 0).
+    fireEvent.wheel(root, { deltaY: -1000 })
+    act(() => root.scrollTo({ top: 0 }))
+    resize()
+
+    const beforeOffset = bodyTop(root, "m50") - root.getBoundingClientRect().top
+    expect(beforeOffset).toBeGreaterThan(40)
+
+    // Prepend 50 older messages and clear isFetchingOlder.
+    messages = [...makeMessages(50, 0), ...messages]
+    fetchingOlder = false
+    view.rerender(renderList())
+    resize()
+
+    const afterOffset = bodyTop(root, "m50") - root.getBoundingClientRect().top
+    expect(Math.abs(afterOffset - beforeOffset)).toBeLessThanOrEqual(1)
+    view.unmount()
+  })
 })

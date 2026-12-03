@@ -422,7 +422,7 @@ function createScrollEngine(
 
     if (state.mode === "following") {
       if (props.hasMoreNewer && props.dataState === "ready" && initialSettled) { snapshotGeometry(root); syncIndicators(false); return true }
-      if (trigger === "footer-resize" || trigger === "viewport-resize" || trigger === "keyboard-settle") {
+      if (trigger === "footer-resize" || trigger === "viewport-resize" || trigger === "keyboard-settle" || trigger === "content-resize") {
         writeScrollTop(clampScrollTop(root, maxScroll - state.tailOffsetPx), false)
       } else {
         state.tailOffsetPx = 0
@@ -599,7 +599,8 @@ function createScrollEngine(
       if (prevFirstKey !== null && currentFirstKey !== null && prevFirstKey !== currentFirstKey) return false
       const listTopOffset = props.virtualizerBridge?.getListTopOffset() ?? 0
       const viewportTopInList = root.scrollTop - listTopOffset
-      return item.end <= viewportTopInList + 0.5
+      const anchorCutoff = viewportTopInList + Math.max(0, state.anchor?.viewportOffset ?? 0)
+      return item.end <= anchorCutoff + 0.5
     },
     getPrependPinKey(visible, currentFirstKey) {
       if (!visible || state.mode !== "detached" || !state.anchor) return null
@@ -874,8 +875,10 @@ function createScrollEngine(
         const fence = writeFence
         let isOwn = false
         if (fence) {
-          if (!fence.smooth) { isOwn = Math.abs(root.scrollTop - fence.top) <= PROGRAMMATIC_FENCE_TOLERANCE_PX; writeFence = null }
-          else {
+          if (!fence.smooth) {
+            isOwn = Math.abs(root.scrollTop - fence.top) <= PROGRAMMATIC_FENCE_TOLERANCE_PX
+            if (!isOwn) writeFence = null
+          } else {
             const landed = Math.abs(root.scrollTop - fence.top) <= 1
             const inFlight = !landed && ((fence.top >= prevTop && delta >= -0.5 && root.scrollTop <= fence.top + 1) || (fence.top <= prevTop && delta <= 0.5 && root.scrollTop >= fence.top - 1))
             if (landed) { isOwn = true; writeFence = null; if (state.mode === "jumping") reconcileScroll("jump", { allowNotify: true }) }
@@ -903,6 +906,7 @@ function createScrollEngine(
             else if (delta > 0) pt.draggedDown = true
           }
         }
+        const moved = Math.abs(delta) > 0.5
         let needsAnchor = false
         if (state.mode === "following") {
           if (root.scrollHeight > root.clientHeight + 1 && dist > CONVERSATION_TAIL_SPACE_PX && root.scrollTop < prevTop) detach(true, "user")
@@ -914,16 +918,16 @@ function createScrollEngine(
             if (cur.anchor && delta !== 0) {
               cur.anchor = { ...cur.anchor, viewportOffset: cur.anchor.viewportOffset - delta }
             }
-            needsAnchor = true
+            if (moved) needsAnchor = true
           }
-        } else if (Math.abs(delta) > 0.5 && !shChanged && (!!fence || initialSettled)) {
+        } else if (moved && !shChanged && (!!fence || initialSettled)) {
           detach(true, "user")
           if (delta > 0) tryReattach(true, false)
           if (getState().mode === "detached") needsAnchor = true
         } else {
           reconcileScroll("jump", { allowNotify: true })
         }
-        snapshotGeometry(root); scheduleScrollBookkeeping(needsAnchor, true)
+        snapshotGeometry(root); scheduleScrollBookkeeping(needsAnchor, moved)
       }
 
       const onScrollEnd = () => {
