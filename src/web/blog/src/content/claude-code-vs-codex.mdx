@@ -225,7 +225,7 @@ Before moving an established project, test the integrations you rely on daily. H
 
 ### AGENTS.md vs CLAUDE.md: Which Instructions Load?
 
-In repos that already define agent rules, Codex loads [AGENTS.md project instructions](https://learn.chatgpt.com/docs/agent-configuration/agents-md), letting files closer to the working directory override parent directories. Under [Claude Code's default rules](https://code.claude.com/docs/en/memory#when-claude-code-reads-agents-md), any `CLAUDE.md`, `.claude/CLAUDE.md`, or `CLAUDE.local.md` in the working directory or above takes precedence over `AGENTS.md`. When none of those Claude files exist, Claude Code v2.1.277 or later reads `AGENTS.md` directly unless its bundled `AGENTS.md` reader has been disabled.
+In repos that already define agent rules, Codex loads [AGENTS.md project instructions](https://learn.chatgpt.com/docs/agent-configuration/agents-md), letting files closer to the working directory override parent directories. Under [Claude Code's default rules](https://code.claude.com/docs/en/memory#when-claude-code-reads-agents-md), any `CLAUDE.md`, `.claude/CLAUDE.md`, or `CLAUDE.local.md` in the working directory or above takes precedence over `AGENTS.md`. When none of those Claude files exist, Claude Code v2.1.281 or later reads `AGENTS.md` directly unless its bundled `AGENTS.md` reader has been disabled.
 
 On current Claude Code versions, run `/memory` to verify what actually loaded. If an existing `CLAUDE.md` shadows `AGENTS.md`, import `@AGENTS.md` inside that `CLAUDE.md` or update Project instructions to load both. Dropping an instruction file into the repo doesn't prove both agents read it.
 
