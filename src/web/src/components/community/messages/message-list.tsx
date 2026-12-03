@@ -156,5 +156,5 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
         </div>
       </MessageOverlayHostProvider>
     </MessageUpdateMotionContext.Provider>
-  ), footerSlot?.target ?? null, footerSlot?.accessoryTarget ?? null, capsuleHeight, footerSlot?.quoteTarget ?? null, selectionQuoteState)
+  ), footerSlot?.target ?? null, footerSlot?.accessoryTarget ?? null, capsuleHeight, selectionQuoteState)
 }

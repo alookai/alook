@@ -91,14 +91,12 @@ export function useMessageSelectionQuote({
     }
 
     const handleScroll = () => {
-      if (!hoverCapableRef.current) return
       if (quoteAtom.get() !== null) {
         quoteAtom.set(null)
       }
     }
 
     const handleResize = () => {
-      if (!hoverCapableRef.current) return
       if (quoteAtom.get() !== null) {
         quoteAtom.set(null)
       }

@@ -6,7 +6,7 @@ import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from
 import { tid } from "@/lib/community/testids"
 import { renderMessageListHero } from "./message-list-row"
 import { ComposerAccessoryRail, MessageSelectionFooter } from "./composer-accessory-rail"
-import { DesktopSelectionQuotePill, MobileSelectionQuoteBar } from "./message-selection-quote-overlay"
+import { SelectionQuotePill } from "./message-selection-quote-overlay"
 import type { ResolvedMessageSelectionQuote } from "@/lib/community/message-selection-quote"
 import dynamic from "next/dynamic"
 import type { MessageListController } from "./message-list-controller"
@@ -26,28 +26,23 @@ export function renderMessageListView(
   footerSlot: HTMLDivElement | null = null,
   accessoryFooterSlot: HTMLDivElement | null = null,
   capsuleHeight = 0,
-  quoteFooterSlot: HTMLDivElement | null = null,
   selectionQuoteState?: SelectionQuoteViewState,
 ) {
   const showError = props.messages.length === 0 && !!props.initialLoadError
   const showSkeleton = controller.initialPosition.showSkeleton && !showError
   const isEmpty = (props.messages.length === 0 && !(props.privateEvents?.length)) || controller.items.length === 0
   const activeQuote = !controller.selectMode ? selectionQuoteState?.selectionQuote ?? null : null
-  const mobileQuoteBar = activeQuote && !props.hoverCapable && selectionQuoteState ? (
-    <MobileSelectionQuoteBar onQuote={selectionQuoteState.quoteSelection} />
-  ) : null
   return (
     <div
       data-message-list-skeleton={showSkeleton ? "" : undefined}
       className="relative flex min-h-0 flex-1 flex-col"
     >
-      {activeQuote && props.hoverCapable && selectionQuoteState && (
-        <DesktopSelectionQuotePill
+      {activeQuote && selectionQuoteState && (
+        <SelectionQuotePill
           quote={activeQuote}
           onQuote={selectionQuoteState.quoteSelection}
         />
       )}
-      {mobileQuoteBar && quoteFooterSlot && createPortal(mobileQuoteBar, quoteFooterSlot)}
       {controller.selectMode && footerSlot && createPortal(
         <MessageSelectionFooter
           selectedCount={controller.selectedIds.size}
@@ -130,7 +125,6 @@ export function renderMessageListView(
         </ScrollAreaViewport>
         <ScrollBar orientation="vertical" />
       </ScrollAreaRoot>
-      {mobileQuoteBar && !quoteFooterSlot && mobileQuoteBar}
     </div>
   )
 }

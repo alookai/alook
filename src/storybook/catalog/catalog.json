@@ -4163,8 +4163,7 @@
       "source": "src/web/src/components/community/messages/message-selection-quote-overlay.tsx",
       "application": "Web",
       "candidates": [
-        "DesktopSelectionQuotePill",
-        "MobileSelectionQuoteBar"
+        "SelectionQuotePill"
       ],
       "kind": "composition",
       "examples": [
@@ -4173,11 +4172,11 @@
           "region": "Desktop floating Quote pill portaled above single-message text selection"
         },
         {
-          "story": "web-business-message-selection-quote--mobile-bottom-docked-quote",
-          "region": "Mobile centered Quote capsule pill rendered in the footer slot above Composer"
+          "story": "web-business-message-selection-quote--mobile-floating-quote",
+          "region": "Mobile floating Quote pill portaled above single-message text selection"
         }
       ],
-      "reason": "Both interactive stories mount real MessageList, Message, ConversationFooterShell, and Composer instances wired to DesktopSelectionQuotePill and MobileSelectionQuoteBar. Selection and send interactions execute locally without server writes."
+      "reason": "Both interactive stories mount real MessageList, Message, ConversationFooterShell, and Composer instances wired to SelectionQuotePill. Selection and send interactions execute locally without server writes."
     },
     {
       "source": "src/web/src/components/community/messages/message-share-dialog.tsx",
@@ -10464,9 +10463,9 @@
       "source": "src/storybook/stories/business/message-selection-quote.stories.tsx"
     },
     {
-      "id": "web-business-message-selection-quote--mobile-bottom-docked-quote",
+      "id": "web-business-message-selection-quote--mobile-floating-quote",
       "title": "Web/Business/Message selection quote",
-      "name": "Mobile Bottom Docked Quote",
+      "name": "Mobile Floating Quote",
       "source": "src/storybook/stories/business/message-selection-quote.stories.tsx"
     },
     {

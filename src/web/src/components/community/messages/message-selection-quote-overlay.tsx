@@ -19,7 +19,7 @@ function preventSelectionCollapse(event: PointerEvent<HTMLButtonElement> | Mouse
   event.preventDefault()
 }
 
-export function DesktopSelectionQuotePill({
+export function SelectionQuotePill({
   quote,
   boundaryRect,
   onQuote,
@@ -66,34 +66,5 @@ export function DesktopSelectionQuotePill({
       </Button>
     </div>,
     document.body,
-  )
-}
-
-export function MobileSelectionQuoteBar({
-  onQuote,
-}: {
-  onQuote: () => void
-}) {
-  return (
-    <div
-      data-testid={tid.messageSelectionQuoteBar}
-      {...{ [SELECTION_QUOTE_ATTR]: "bar" }}
-      role="region"
-      aria-label="Quote selected message text"
-      className="pointer-events-none mx-auto mb-2 w-fit"
-    >
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="pointer-events-auto h-9 gap-1.5 rounded-full px-3.5 text-xs font-medium shadow-(--e2)"
-        onPointerDown={preventSelectionCollapse}
-        onMouseDown={preventSelectionCollapse}
-        onClick={onQuote}
-      >
-        <Reply aria-hidden="true" className="size-3.5" />
-        <span>Quote</span>
-      </Button>
-    </div>
   )
 }
