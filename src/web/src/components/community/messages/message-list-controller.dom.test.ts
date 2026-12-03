@@ -1246,6 +1246,48 @@ describe("useMessageListController", () => {
     act(() => latest.jumpTo("be-2"))
     expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["be-1", "be-2", "be-3"])
     expect(mocks.jumpToIndex).toHaveBeenCalledWith("be-2", expect.any(String))
+
+    // Prepending an older error to the expanded group keeps it expanded instead of silently re-collapsing.
+    const withPrepended = [makeBotErr("be-0", 0, "2026-01-01T09:55:00.000Z"), ...errMessages]
+    act(() => {
+      view.rerender(React.createElement(Probe, {
+        value: props({ channelId: "dm-bot-fold", messages: withPrepended }),
+      }))
+    })
+    expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["be-0", "be-1", "be-2", "be-3"])
+
+    // Toggling hide with memberIds cleanly collapses even after prepend + jump expansion.
+    const expandedFold = latest.items.find((item) => item.kind === "bot_error_fold")
+    expect(expandedFold?.kind).toBe("bot_error_fold")
+    act(() => latest.toggleBotErrorGroup(expandedFold!.groupId, expandedFold!.kind === "bot_error_fold" ? expandedFold.memberIds : undefined))
+    expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["be-3"])
     view.unmount()
+
+    // scrollToMessageId targeting a folded error persists expansion after onScrollTargetConsumed clears scrollToMessageId.
+    const consumed = vi.fn()
+    const scrollView = rtlRender(React.createElement(Probe, {
+      value: props({
+        channelId: "dm-bot-scroll-target",
+        messages: errMessages,
+        scrollToMessageId: "be-2",
+        onScrollTargetConsumed: consumed,
+      }),
+    }))
+    expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["be-1", "be-2", "be-3"])
+    expect(consumed).toHaveBeenCalledWith("be-2")
+
+    // Clearing scrollToMessageId after consumption must NOT snap the card back inside a collapsed pill.
+    act(() => {
+      scrollView.rerender(React.createElement(Probe, {
+        value: props({
+          channelId: "dm-bot-scroll-target",
+          messages: errMessages,
+          scrollToMessageId: null,
+          onScrollTargetConsumed: consumed,
+        }),
+      }))
+    })
+    expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["be-1", "be-2", "be-3"])
+    scrollView.unmount()
   })
 })

@@ -108,6 +108,7 @@ describe("message-list-height-cache", () => {
       groupId: "e1",
       count: 4,
       expanded: false,
+      memberIds: ["e1", "e2", "e3", "e4", "e5"],
       hiddenMessageIds: ["e1", "e2", "e3", "e4"],
       paddingTop: 8,
       paddingBottom: 2,

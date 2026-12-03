@@ -73,6 +73,7 @@ export type FlatItem = {
   count: number
   expanded: boolean
   collapseAll?: boolean
+  memberIds: readonly string[]
   hiddenMessageIds: readonly string[]
   dateRangeLabel?: string
   paddingTop?: number
@@ -332,8 +333,9 @@ export function flattenMessageItems(
     const first = botErrorRun[0]!
     const latest = botErrorRun[botErrorRun.length - 1]!
     const foldedMessages = collapseAll ? botErrorRun.slice() : botErrorRun.slice(0, -1)
+    const memberIds = botErrorRun.map((msg) => msg.id)
     const groupId = first.id
-    const expanded = Boolean(expandedBotErrorGroups?.has(groupId))
+    const expanded = botErrorRun.some((msg) => Boolean(expandedBotErrorGroups?.has(msg.id)))
     const hiddenMessageIds = foldedMessages.map((msg) => msg.id)
     const firstDate = dateKey(first.createdAt)
     const latestDate = dateKey(latest.createdAt)
@@ -370,6 +372,7 @@ export function flattenMessageItems(
         count: foldedMessages.length,
         expanded: true,
         ...(collapseAll ? { collapseAll: true } : {}),
+        memberIds,
         hiddenMessageIds,
         ...(dateRangeLabel ? { dateRangeLabel } : {}),
         paddingTop: MESSAGE_ROW_VERTICAL_PADDING_PX,
@@ -405,6 +408,7 @@ export function flattenMessageItems(
         count: foldedMessages.length,
         expanded: false,
         collapseAll: true,
+        memberIds,
         hiddenMessageIds,
         ...(dateRangeLabel ? { dateRangeLabel } : {}),
         paddingTop: MESSAGE_ROW_VERTICAL_PADDING_PX,
@@ -438,22 +442,26 @@ export function flattenMessageItems(
       prevDate = latestDate
     }
 
+    const latestShowsDateDivider = !!(latestDate && latestDate !== prevDate)
     items.push({
       kind: "bot_error_fold",
       key: `bot-error-fold:${groupId}`,
       groupId,
       count: foldedMessages.length,
       expanded: false,
+      memberIds,
       hiddenMessageIds,
       ...(dateRangeLabel ? { dateRangeLabel } : {}),
       paddingTop: MESSAGE_ROW_VERTICAL_PADDING_PX,
-      paddingBottom: BOT_ERROR_FOLD_BOTTOM_PADDING_PX,
+      paddingBottom: latestShowsDateDivider
+        ? MESSAGE_ROW_VERTICAL_PADDING_PX
+        : BOT_ERROR_FOLD_BOTTOM_PADDING_PX,
     })
     prevChat = null
     emitMessage(latest, {
       forceUngrouped: true,
       skipNewDivider: true,
-      paddingTopOverride: MESSAGE_GROUPED_ROW_PADDING_PX,
+      ...(latestShowsDateDivider ? {} : { paddingTopOverride: MESSAGE_GROUPED_ROW_PADDING_PX }),
     })
     botErrorRun.length = 0
   }

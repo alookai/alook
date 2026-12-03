@@ -645,8 +645,31 @@ describe("stabilizeFirstRowGrouping", () => {
     expect(collapsed.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["chat-0", "e4"])
     const latestRow = collapsed.find((item) => item.kind === "message" && item.m.id === "e4")
     expect(latestRow?.kind === "message" && latestRow.m.grouped).toBe(false)
+    // Cross-day collapsed fold keeps standard 8px spacing around the intervening DateDivider.
+    expect(fold?.kind === "bot_error_fold" && fold.paddingBottom).toBe(8)
+    expect(latestRow?.kind === "message" && latestRow.paddingTop).toBe(8)
     const chat0Idx = collapsed.findIndex((item) => item.kind === "message" && item.m.id === "chat-0")
     expect(computeBelowCount(collapsed, chat0Idx)).toBe(4)
+
+    // Prepending an older error into an already-expanded run preserves expanded state via memberIds matching.
+    const prependedExpanded = flattenMessageItems(
+      [errMsg("e0", "2026-01-01T09:55:00.000Z"), ...crossDayMessages.slice(1)],
+      undefined,
+      false,
+      false,
+      true,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      new Set(["e1"]),
+    )
+    expect(prependedExpanded.find((item) => item.kind === "bot_error_fold")).toMatchObject({
+      groupId: "e0",
+      expanded: true,
+      memberIds: ["e0", "e1", "e2", "e3", "e4"],
+    })
+    expect(prependedExpanded.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["e0", "e1", "e2", "e3", "e4"])
 
     // Expanding restores every earlier message and keeps total below count identical (4).
     const expanded = flattenMessageItems(crossDayMessages, undefined, false, false, true, undefined, undefined, undefined, false, new Set(["e1"]))

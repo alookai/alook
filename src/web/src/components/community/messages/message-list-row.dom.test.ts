@@ -281,6 +281,7 @@ describe("renderMessageListRow", () => {
         groupId: "e1",
         count: 3,
         expanded: false,
+        memberIds: ["e1", "e2", "e3", "e4"],
         hiddenMessageIds: ["e1", "e2", "e3"],
         dateRangeLabel: "Dec 2",
       },
@@ -292,6 +293,6 @@ describe("renderMessageListRow", () => {
     expect(button).toHaveTextContent("3 earlier errors")
     expect(button).toHaveTextContent("Dec 2")
     button.click()
-    expect(toggleBotErrorGroup).toHaveBeenCalledExactlyOnceWith("e1")
+    expect(toggleBotErrorGroup).toHaveBeenCalledExactlyOnceWith("e1", ["e1", "e2", "e3", "e4"])
   })
 })

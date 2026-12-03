@@ -83,7 +83,7 @@ export function renderMessageListRow(
           expanded={item.expanded}
           collapseAll={item.collapseAll}
           dateRangeLabel={item.dateRangeLabel}
-          onToggle={() => controller.toggleBotErrorGroup(item.groupId)}
+          onToggle={() => controller.toggleBotErrorGroup(item.groupId, item.memberIds)}
         />
       </div>
     )
