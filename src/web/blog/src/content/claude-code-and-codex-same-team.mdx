@@ -126,7 +126,7 @@ To connect Claude Code to Codex, use the [official plugin](#use-the-official-cod
 
 Some older tutorials have Claude Code start `codex mcp-server`, but OpenAI has removed that command, so any integration built on it needs a replacement. If you run one of those setups, see the [Codex MCP alternatives](#what-happened-to-the-old-codex-mcp-setup).
 
-You don't have to write code to use this workflow, though someone still needs to look after tests and merges. Parallel edits are covered in the [Git worktrees section](#git-worktrees-and-separate-checkouts-for-parallel-edits).
+You don't have to write code to use this workflow, though someone still needs to look after tests and merges.
 
 <a id="claude-code-and-codex-workflow-six-steps"></a>
 
@@ -166,7 +166,7 @@ Shared project instructions hold standing rules, not the latest review comments.
 
 ## Four ways to use Claude Code and Codex together
 
-Pick a setup based on who takes part and how often work changes hands. The four below describe how people and agents coordinate, while the [MCP section](#what-happened-to-the-old-codex-mcp-setup) compares ways for Claude Code to call Codex. If your work spans both tools, you can use whichever of those ways fits.
+Pick a setup based on who takes part and how often work changes hands. The four below describe how people and agents coordinate. The MCP section compares ways for Claude Code to call Codex.
 
 **One small or experimental task**
 
@@ -192,7 +192,7 @@ Pick a setup based on who takes part and how often work changes hands. The four 
 - **What it handles:** Teammates work directly with each other's bots, with persistent identities and saved context
 - **Main limitation:** Bots need their connected computers online; setup may be unnecessary for one-off work
 
-[Claude Code subagents](https://code.claude.com/docs/en/sub-agents) each run in their own context window and report back to a main Claude Code session. The [Codex app](https://openai.com/index/introducing-the-codex-app/) runs several agents in parallel, in separate threads with isolated repo copies. Neither one shares its private session history with the other product.
+[Claude Code subagents](https://code.claude.com/docs/en/sub-agents) each run in their own context window and report back to a main Claude Code session. The [Codex app](https://openai.com/index/introducing-the-codex-app/) runs several agents in parallel, in separate threads with isolated repo copies. Neither one shares its private session history with the other product. Our [Claude agent teams guide](/blog/claude-agent-teams) covers stalled teammates and reviewing their results when the work stays inside Claude Code.
 
 ### Use the official Codex plugin for Claude Code
 
@@ -262,8 +262,6 @@ For an integration that needs authentication, conversation history, approvals or
 | Connect a workflow that needs MCP tools | A third-party bridge | You own its setup and version compatibility |
 | Let people and separate bots work in a visible conversation | A shared channel such as Alook | Bots participate in chat; their connected computers must stay online |
 
-Teammates and separate bots who share one visible conversation are covered in [Bring Claude Code, Codex, and Humans Together](#bring-claude-code-codex-and-humans-together).
-
 ## When one coding agent is enough
 
 You probably don't need a cross-tool workflow when:
@@ -276,11 +274,11 @@ You probably don't need a cross-tool workflow when:
 
 Start with a single agent or a quick manual note. We'd bring in a shared workflow once you catch yourself relaying updates by hand or re-explaining decisions.
 
-Still picking your first coding agent? Our [Claude Code vs Codex comparison](/blog/claude-code-vs-codex) walks through patch review, permissions, and plan allowances. For an editor-centered workflow, see [Cursor vs Claude Code](/blog/cursor-vs-claude-code).
+Still picking your first coding agent? Our [Claude Code vs Codex comparison](/blog/claude-code-vs-codex) walks through patch review, permissions, and plan allowances. For another CLI option, see our [OpenCode vs Claude Code comparison](/blog/opencode-vs-claude-code).
 
 ## Keep recurring Claude Code and Codex work on track
 
-Having both apps open doesn't coordinate them. When work passes back and forth, someone has to say what's finished and whose turn it is. For a wider business example, see how a [one-person company can organize an AI agent team](/blog/personal-ai-company) around a shared task.
+Having both apps open doesn't coordinate them. When work passes back and forth, someone has to say what's finished and whose turn it is.
 
 **When a handoff note and the repo disagree, trust the current checkout and test results.** Git history shows committed code, but the working tree may hold newer uncommitted work. Use the handoff note for decisions, open questions, and next steps, then check the project files before continuing.
 
