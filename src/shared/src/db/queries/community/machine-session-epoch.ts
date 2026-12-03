@@ -325,6 +325,8 @@ async function rotateMachineSessionEpoch(
       osRelease: command.metadata.osRelease ?? prior.osRelease,
       daemonVersion: command.metadata.daemonVersion ?? prior.daemonVersion,
       timeZone: command.metadata.timeZone ?? prior.timeZone,
+      workingDirectory: command.metadata.workingDirectory ?? prior.workingDirectory,
+      nickname: prior.nickname ?? command.metadata.nickname ?? null,
       metadata: command.metadata.metadata !== undefined ? command.metadata.metadata : prior.metadata,
       availableRuntimes: command.metadata.availableRuntimes !== undefined
         ? command.metadata.availableRuntimes
@@ -419,6 +421,8 @@ async function insertOfflineMachine(
       osRelease: metadata.osRelease ?? "",
       daemonVersion: metadata.daemonVersion ?? "",
       timeZone: metadata.timeZone ?? null,
+      workingDirectory: metadata.workingDirectory ?? null,
+      nickname: metadata.nickname ?? null,
       metadata: metadata.metadata ?? null,
       availableRuntimes: metadata.availableRuntimes ?? [],
       status: "offline",

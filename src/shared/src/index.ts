@@ -121,6 +121,8 @@ export {
   CommunityDaemonReadySchema,
   CommunityPairTokenResponseSchema,
   CommunityDaemonActivateRequestSchema,
+  CommunityMachineIdentityPatchSchema,
+  type CommunityMachineIdentityPatch,
   CommunityDaemonActivateResponseSchema,
   CommunityDaemonActivateErrorResponseSchema,
   CommunityDaemonEnrollAgentRequestSchema,

@@ -68,6 +68,7 @@ describe("machine session epoch SQL transaction", () => {
     sqlite.exec(readFileSync(new URL("../../../web/migrations/0099_billing_founder.sql", import.meta.url), "utf8"));
     sqlite.exec(readFileSync(new URL("../../../web/migrations/0101_machine_plan_limits.sql", import.meta.url), "utf8"));
     sqlite.exec(readFileSync(new URL("../../../web/migrations/0103_community_funnel_analytics_event.sql", import.meta.url), "utf8"));
+    sqlite.exec(readFileSync(new URL("../../../web/migrations/0131_community_machine_identity.sql", import.meta.url), "utf8"));
     db = drizzle(sqlite);
     // Match D1's all-or-nothing batch contract using real generated SQL.
     (db as any).batch = (statements: Array<{ toSQL: () => { sql: string; params: unknown[] } }>) =>
@@ -135,6 +136,27 @@ describe("machine session epoch SQL transaction", () => {
     const stored = sqlite.prepare("SELECT display_name AS displayName, hostname, platform, arch, os_release AS osRelease, daemon_version AS daemonVersion, available_runtimes AS availableRuntimes FROM community_machine WHERE id = ?").get("cm_machine") as Record<string, string>;
     expect(stored).toMatchObject({ displayName: "My laptop", hostname: "old-host", platform: "darwin", arch: "arm64", osRelease: "23", daemonVersion: "0.1.0" });
     expect(JSON.parse(stored.availableRuntimes!)).toEqual(availableRuntimes);
+  });
+
+  it("records the pairing folder on reconnect without replacing a chosen nickname", async () => {
+    const reconnect = (tokenId: string, metadata: { workingDirectory?: string; nickname?: string }) => {
+      sqlite.prepare("INSERT INTO community_machine_token (id, user_id, machine_id, status, expires_at, created_at) VALUES (?, 'u_1', 'cm_machine', 'pending', '9999-01-01', '2026-08-18')").run(tokenId);
+      return transitionMachineSessionEpoch(db as never, { type: "rotate", tokenId, expectedMachineId: "cm_machine", metadata: { hostname: "new-host", ...metadata } });
+    };
+    const identity = () => sqlite.prepare("SELECT nickname, working_directory AS workingDirectory FROM community_machine WHERE id = 'cm_machine'").get();
+
+    await rotate();
+    expect(identity()).toEqual({ nickname: null, workingDirectory: null });
+
+    await reconnect("cmt_folder", { workingDirectory: "/home/me/billing-api", nickname: "billing-api" });
+    expect(identity()).toEqual({ nickname: "billing-api", workingDirectory: "/home/me/billing-api" });
+
+    sqlite.prepare("UPDATE community_machine SET nickname = 'Billing box' WHERE id = 'cm_machine'").run();
+    await reconnect("cmt_moved", { workingDirectory: "/home/me/payments", nickname: "payments" });
+    expect(identity()).toEqual({ nickname: "Billing box", workingDirectory: "/home/me/payments" });
+
+    await reconnect("cmt_legacy", {});
+    expect(identity()).toEqual({ nickname: "Billing box", workingDirectory: "/home/me/payments" });
   });
 
   it("commits credential, runner, and offline projection together and fences the old epoch", async () => {

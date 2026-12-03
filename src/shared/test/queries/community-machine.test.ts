@@ -98,6 +98,23 @@ describe("machine queries on migrated SQLite", () => {
     await expect(q.deleteMachineForUser(db, "owner", "neighbor")).resolves.toBeNull();
     await expect(q.getMachineByIdForUser(db, "other", "foreign")).resolves.toMatchObject({ id: "foreign" });
   });
+
+  it("stores the pairing folder and nickname suggestion on a first pairing", async () => {
+    const { db, sqlite } = database;
+    sqlite.prepare("UPDATE product_plan_entitlement SET value_json = ? WHERE plan_id = ? AND entitlement_key = ?").run("5", "free", "machines.max");
+    await db.insert(communityMachineToken).values({ id: "cmt_first", userId: "owner", expiresAt: "9999-01-01" }).run();
+    (db as any).batch ??= async (statements: Promise<unknown>[]) => Promise.all(statements);
+    const result = await rotateEpoch(db, "cmt_first", { hostname: "MOHANKUMAR", workingDirectory: "/home/me/billing-api", nickname: "billing-api" });
+    if (result.type !== "rotated") throw new Error("pairing not rotated");
+    const machine = await q.getMachineByIdForUser(db, "owner", result.machineId);
+    expect(q.toSummary(machine!)).toMatchObject({
+      hostname: "MOHANKUMAR",
+      displayName: "MOHANKUMAR",
+      nickname: "billing-api",
+      description: null,
+      workingDirectory: "/home/me/billing-api",
+    });
+  });
 });
 
 async function readyEpoch(db: any, userId: string, machineId: string, metadata: q.MachineMetadataInput, credentialHash: string) {

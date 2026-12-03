@@ -331,8 +331,24 @@ export const CommunityDaemonActivateRequestSchema = z.object({
   osRelease: z.string().optional(),
   daemonVersion: z.string().optional(),
   runtimeReport: CommunityMachineRuntimeListSchema.optional(),
+  workingDirectory: z.string().trim().min(1).max(COMMUNITY_MACHINE_WORKING_DIRECTORY_MAX).optional().catch(undefined),
+  nickname: z.string().trim().min(1).max(COMMUNITY_MACHINE_NICKNAME_MAX).optional().catch(undefined),
 });
 export type CommunityDaemonActivateRequest = z.infer<typeof CommunityDaemonActivateRequestSchema>;
+
+export const CommunityMachineIdentityPatchSchema = z.strictObject({
+  nickname: z.string().trim().min(1).max(COMMUNITY_MACHINE_NICKNAME_MAX).nullable().optional(),
+  description: z
+    .string()
+    .trim()
+    .max(COMMUNITY_MACHINE_DESCRIPTION_MAX)
+    .transform((value) => value || null)
+    .nullable()
+    .optional(),
+}).refine((body) => body.nickname !== undefined || body.description !== undefined, {
+  message: "nickname or description is required",
+});
+export type CommunityMachineIdentityPatch = z.infer<typeof CommunityMachineIdentityPatchSchema>;
 
 export const CommunityDaemonActivateResponseSchema = z.object({
   credential: z.string(),
@@ -365,6 +381,9 @@ import {
   COMMUNITY_BOT_NAME_MAX,
   COMMUNITY_BOT_DESCRIPTION_MAX,
   COMMUNITY_BOT_IMAGE_URL_MAX,
+  COMMUNITY_MACHINE_NICKNAME_MAX,
+  COMMUNITY_MACHINE_DESCRIPTION_MAX,
+  COMMUNITY_MACHINE_WORKING_DIRECTORY_MAX,
 } from "./constants";
 import { validateCommunityName } from "./lib/community-name";
 
