@@ -6,7 +6,7 @@ import type React from "react"
 import { toast } from "sonner"
 import { ImageOff } from "@/components/icons/lucide"
 import { RemoteContentImage } from "@/components/remote-image/remote-image"
-import { useMessageImageStackThrow } from "@/hooks/community/use-message-image-stack-throw"
+import { useMessageImageStackThrow, type StackThrowPhase } from "@/hooks/community/use-message-image-stack-throw"
 import type { ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { useFileDownload } from "@/lib/file-download"
@@ -54,7 +54,7 @@ function StackCard({
   draggingTop,
   dragX,
   throwDirection,
-  fadingOutThrow,
+  throwPhase,
   fanStepPx,
   cardWidthCss,
   selectMode,
@@ -74,7 +74,7 @@ function StackCard({
   draggingTop: boolean
   dragX: number
   throwDirection: -1 | 1 | null
-  fadingOutThrow: boolean
+  throwPhase: StackThrowPhase | null
   fanStepPx: number
   cardWidthCss: string
   selectMode?: boolean
@@ -85,13 +85,17 @@ function StackCard({
 }) {
   const download = useFileDownload(item.attachment)
   const rest = IMAGE_STACK_REST_TRANSFORMS[slot] ?? IMAGE_STACK_REST_TRANSFORMS[IMAGE_STACK_REST_TRANSFORMS.length - 1]
+  const isThrowingOut = throwPhase === "throw" && throwDirection !== null
+  const isSettlingHidden = throwPhase === "settle"
 
   let transform: string
   let zIndex = visibleCount - slot
 
-  if (throwDirection !== null) {
+  if (isThrowingOut) {
     transform = `translate3d(${throwDirection * THROW_OUT_X_PX}px, 6px, 0) rotate(${throwDirection * 11}deg) scale(0.94)`
     zIndex = visibleCount + 2
+  } else if (isSettlingHidden) {
+    transform = `translate3d(${rest.xPx}px, ${rest.yPx}px, 0) rotate(${rest.rotateDeg}deg)`
   } else if (draggingTop) {
     transform = computeDragCardTransform(dragX)
     zIndex = visibleCount + 2
@@ -121,16 +125,18 @@ function StackCard({
       data-stack-card-slot={slot}
       data-stack-card-index={item.index}
       data-stack-card-highlighted={highlighted ? "true" : undefined}
-      data-stack-card-throwing={throwDirection !== null ? "true" : undefined}
+      data-stack-card-throwing={isThrowingOut ? "true" : isSettlingHidden ? "settle" : undefined}
       onPointerEnter={onCardPointerEnter}
       onFocus={onCardFocus}
       className={cn(
         "absolute top-0 left-0 h-(--image-stack-height) origin-bottom-left motion-reduce:transition-none",
-        (draggingTop || expanded || throwDirection !== null) && "will-change-transform",
-        draggingTop
+        (draggingTop || expanded || isThrowingOut) && "will-change-transform",
+        draggingTop || isSettlingHidden
           ? "transition-none"
-          : "message-image-stack-card-transition duration-300 ease-out",
-        fadingOutThrow && "pointer-events-none opacity-0",
+          : isThrowingOut
+            ? "message-image-stack-card-transition duration-150 ease-out"
+            : "message-image-stack-card-transition duration-300 ease-out",
+        (isThrowingOut || isSettlingHidden) && "pointer-events-none opacity-0",
       )}
       style={{
         width: cardWidthCss,
@@ -252,7 +258,7 @@ export function MessageImageStack({
     : `${items.length} images`
 
   const thrownExtraItem =
-    thrownCard !== null && !visibleSlots.some((entry) => entry.item.index === thrownCard.itemIndex)
+    thrownCard?.phase === "throw" && !visibleSlots.some((entry) => entry.item.index === thrownCard.itemIndex)
       ? items.find((entry) => entry.index === thrownCard.itemIndex) ?? null
       : null
 
@@ -312,11 +318,11 @@ export function MessageImageStack({
     if (Math.abs(dx) >= TOUCH_SWIPE_THRESHOLD_PX && movedHorizontally) {
       const topItem = visibleSlots[0]?.item
       const direction: -1 | 1 = dx < 0 ? -1 : 1
-      const delta = dx < 0 ? 1 : -1
+      const delta = 1
       setActiveIndex((prev) => normalizeStackActiveIndex(prev + delta, items.length))
       setHasCycled(true)
       if (topItem) {
-        triggerThrow(topItem.index, direction)
+        triggerThrow(topItem.index, direction, items.length <= IMAGE_STACK_MAX_VISIBLE_CARDS)
       }
       suppressNextClickRef.current = true
       return true
@@ -542,7 +548,7 @@ export function MessageImageStack({
               draggingTop={dragging && slot === 0}
               dragX={dragX}
               throwDirection={isThrowing ? thrownCard.direction : null}
-              fadingOutThrow={false}
+              throwPhase={isThrowing ? thrownCard.phase : null}
               fanStepPx={fanStepPx}
               cardWidthCss={cardWidthCss}
               selectMode={selectMode}
@@ -575,7 +581,7 @@ export function MessageImageStack({
             draggingTop={false}
             dragX={0}
             throwDirection={thrownCard.direction}
-            fadingOutThrow={true}
+            throwPhase={thrownCard.phase}
             fanStepPx={fanStepPx}
             cardWidthCss={cardWidthCss}
             selectMode={true}

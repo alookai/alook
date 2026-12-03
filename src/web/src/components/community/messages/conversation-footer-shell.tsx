@@ -36,7 +36,7 @@ export function ConversationFooterSlotProvider({
   const selection = useCreateAtom(false)
   const [selectionActive, setSelectionActive] = useAtom(selection)
   const presented = useConversationPresentation()
-  const capsuleHeight = (reserveAccessorySlot || accessoryTarget) && presented && !selectionActive ? CONVERSATION_TAIL_SPACE_PX : 0
+  const capsuleHeight = (reserveAccessorySlot || accessoryTarget) && presented ? CONVERSATION_TAIL_SPACE_PX : 0
   const value = useMemo(() => ({
     target,
     setTarget,
@@ -104,7 +104,7 @@ export function ConversationFooterShell({
       <div
         aria-hidden={selectionActive || undefined}
         inert={selectionActive || undefined}
-        className={selectionActive ? "invisible h-0 overflow-hidden" : undefined}
+        className={selectionActive ? "invisible" : undefined}
       >
         {children}
       </div>
@@ -112,7 +112,7 @@ export function ConversationFooterShell({
         ref={bindFooterTarget}
         data-slot={SELECTION_FOOTER_SLOT}
         className={selectionActive
-          ? "relative h-15"
+          ? "absolute inset-0"
           : "hidden"}
       />
     </div>
