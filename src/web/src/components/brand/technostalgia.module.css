@@ -535,20 +535,20 @@
 }
 
 .theme :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]):not(
-  :has([data-testid="community-settings-shell"]),
-  :has([data-testid="community-image-lightbox"]),
+  [data-alook="settings-dialog"],
+  [data-alook="lightbox-dialog"],
+  [data-alook="stage-dialog"],
   [data-message-block-fullscreen],
   :global(.alook-video-mask),
-  :has([data-share-session-state]),
   [class~="w-180"],
   [class~="rounded-b-none"]
 ),
 .theme:is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]):not(
-  :has([data-testid="community-settings-shell"]),
-  :has([data-testid="community-image-lightbox"]),
+  [data-alook="settings-dialog"],
+  [data-alook="lightbox-dialog"],
+  [data-alook="stage-dialog"],
   [data-message-block-fullscreen],
   :global(.alook-video-mask),
-  :has([data-share-session-state]),
   [class~="w-180"],
   [class~="rounded-b-none"]
 ) {
@@ -563,38 +563,38 @@
 }
 
 .theme :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]):not(
-  :has([data-testid="community-settings-shell"]),
-  :has([data-testid="community-image-lightbox"]),
+  [data-alook="settings-dialog"],
+  [data-alook="lightbox-dialog"],
+  [data-alook="stage-dialog"],
   [data-message-block-fullscreen],
   :global(.alook-video-mask),
-  :has([data-share-session-state]),
   [class~="w-180"],
   [class~="rounded-b-none"]
 )::after,
 .theme:is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]):not(
-  :has([data-testid="community-settings-shell"]),
-  :has([data-testid="community-image-lightbox"]),
+  [data-alook="settings-dialog"],
+  [data-alook="lightbox-dialog"],
+  [data-alook="stage-dialog"],
   [data-message-block-fullscreen],
   :global(.alook-video-mask),
-  :has([data-share-session-state]),
   [class~="w-180"],
   [class~="rounded-b-none"]
 )::after,
 .theme :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]):not(
-  :has([data-testid="community-settings-shell"]),
-  :has([data-testid="community-image-lightbox"]),
+  [data-alook="settings-dialog"],
+  [data-alook="lightbox-dialog"],
+  [data-alook="stage-dialog"],
   [data-message-block-fullscreen],
   :global(.alook-video-mask),
-  :has([data-share-session-state]),
   [class~="w-180"],
   [class~="rounded-b-none"]
 )::before,
 .theme:is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]):not(
-  :has([data-testid="community-settings-shell"]),
-  :has([data-testid="community-image-lightbox"]),
+  [data-alook="settings-dialog"],
+  [data-alook="lightbox-dialog"],
+  [data-alook="stage-dialog"],
   [data-message-block-fullscreen],
   :global(.alook-video-mask),
-  :has([data-share-session-state]),
   [class~="w-180"],
   [class~="rounded-b-none"]
 )::before {
@@ -604,20 +604,20 @@
 }
 
 .theme :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]):not(
-  :has([data-testid="community-settings-shell"]),
-  :has([data-testid="community-image-lightbox"]),
+  [data-alook="settings-dialog"],
+  [data-alook="lightbox-dialog"],
+  [data-alook="stage-dialog"],
   [data-message-block-fullscreen],
   :global(.alook-video-mask),
-  :has([data-share-session-state]),
   [class~="w-180"],
   [class~="rounded-b-none"]
 )::after,
 .theme:is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]):not(
-  :has([data-testid="community-settings-shell"]),
-  :has([data-testid="community-image-lightbox"]),
+  [data-alook="settings-dialog"],
+  [data-alook="lightbox-dialog"],
+  [data-alook="stage-dialog"],
   [data-message-block-fullscreen],
   :global(.alook-video-mask),
-  :has([data-share-session-state]),
   [class~="w-180"],
   [class~="rounded-b-none"]
 )::after {
@@ -628,20 +628,20 @@
 }
 
 .theme :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]):not(
-  :has([data-testid="community-settings-shell"]),
-  :has([data-testid="community-image-lightbox"]),
+  [data-alook="settings-dialog"],
+  [data-alook="lightbox-dialog"],
+  [data-alook="stage-dialog"],
   [data-message-block-fullscreen],
   :global(.alook-video-mask),
-  :has([data-share-session-state]),
   [class~="w-180"],
   [class~="rounded-b-none"]
 )::before,
 .theme:is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]):not(
-  :has([data-testid="community-settings-shell"]),
-  :has([data-testid="community-image-lightbox"]),
+  [data-alook="settings-dialog"],
+  [data-alook="lightbox-dialog"],
+  [data-alook="stage-dialog"],
   [data-message-block-fullscreen],
   :global(.alook-video-mask),
-  :has([data-share-session-state]),
   [class~="w-180"],
   [class~="rounded-b-none"]
 )::before {
@@ -653,20 +653,20 @@
 
 @supports (-webkit-mask-box-image-source: none) or (mask-border-source: none) {
   .theme :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]):not(
-    :has([data-testid="community-settings-shell"]),
-    :has([data-testid="community-image-lightbox"]),
+    [data-alook="settings-dialog"],
+    [data-alook="lightbox-dialog"],
+    [data-alook="stage-dialog"],
     [data-message-block-fullscreen],
     :global(.alook-video-mask),
-    :has([data-share-session-state]),
     [class~="w-180"],
     [class~="rounded-b-none"]
   )::after,
   .theme:is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]):not(
-    :has([data-testid="community-settings-shell"]),
-    :has([data-testid="community-image-lightbox"]),
+    [data-alook="settings-dialog"],
+    [data-alook="lightbox-dialog"],
+    [data-alook="stage-dialog"],
     [data-message-block-fullscreen],
     :global(.alook-video-mask),
-    :has([data-share-session-state]),
     [class~="w-180"],
     [class~="rounded-b-none"]
   )::after {
@@ -682,20 +682,20 @@
   }
 
   .theme :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]):not(
-    :has([data-testid="community-settings-shell"]),
-    :has([data-testid="community-image-lightbox"]),
+    [data-alook="settings-dialog"],
+    [data-alook="lightbox-dialog"],
+    [data-alook="stage-dialog"],
     [data-message-block-fullscreen],
     :global(.alook-video-mask),
-    :has([data-share-session-state]),
     [class~="w-180"],
     [class~="rounded-b-none"]
   )::before,
   .theme:is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]):not(
-    :has([data-testid="community-settings-shell"]),
-    :has([data-testid="community-image-lightbox"]),
+    [data-alook="settings-dialog"],
+    [data-alook="lightbox-dialog"],
+    [data-alook="stage-dialog"],
     [data-message-block-fullscreen],
     :global(.alook-video-mask),
-    :has([data-share-session-state]),
     [class~="w-180"],
     [class~="rounded-b-none"]
   )::before {
@@ -712,8 +712,8 @@
   }
 }
 /* Image, video, and message block viewers use a frameless stage; their controls own the frame. */
-.theme :is([data-slot="dialog-content"]):has([data-testid="community-image-lightbox"]),
-.theme:is([data-slot="dialog-content"]):has([data-testid="community-image-lightbox"]),
+.theme [data-slot="dialog-content"][data-alook="lightbox-dialog"],
+.theme:is([data-slot="dialog-content"])[data-alook="lightbox-dialog"],
 .theme [data-slot="dialog-content"][data-message-block-fullscreen],
 .theme:is([data-slot="dialog-content"])[data-message-block-fullscreen],
 .theme [data-slot="dialog-content"]:global(.alook-video-mask),
@@ -726,8 +726,8 @@
 }
 /* Settings (user and server) and the 720px message-share export stage own
  * their internal header/stage/footer layout: no outer dialog padding or gap. */
-.theme :is([data-slot="dialog-content"]):is(:has([data-testid="community-settings-shell"]), [class~="w-180"]),
-.theme:is([data-slot="dialog-content"]):is(:has([data-testid="community-settings-shell"]), [class~="w-180"]) {
+.theme [data-slot="dialog-content"]:is([data-alook="settings-dialog"], [data-alook="stage-dialog"], [class~="w-180"]),
+.theme:is([data-slot="dialog-content"]):is([data-alook="settings-dialog"], [data-alook="stage-dialog"], [class~="w-180"]) {
   padding: 0;
   gap: 0;
   overflow: hidden;
@@ -877,13 +877,13 @@
   background: var(--tn-paper);
 }
 
-:global(html):has(.page[data-tn-mode="light"]),
-:global(body):has(.page[data-tn-mode="light"]) {
+:global(html)[data-tn-page-mode="light"],
+:global(body)[data-tn-page-mode="light"] {
   background: #faf6ee;
 }
 
-:global(html):has(.page[data-tn-mode="dark"]),
-:global(body):has(.page[data-tn-mode="dark"]) {
+:global(html)[data-tn-page-mode="dark"],
+:global(body)[data-tn-page-mode="dark"] {
   background: #000;
 }
 
@@ -3184,7 +3184,7 @@
 /* App functional colors need text/icon contrast on their actual surfaces.
  * The route marker also scopes portal content through body inheritance;
  * marketing materials keep their accepted palette. */
-:global(body).theme:has([data-community-shell]) {
+:global(html[data-community-shell-active]) :global(body).theme {
   background-color: var(--app-edge-fade-color, var(--app-frame));
   --primary: var(--link);
   --primary-foreground: var(--tn-paper-raised);
@@ -3193,12 +3193,12 @@
   --destructive: #973f32;
 }
 
-:global(body).theme:has([data-community-startup-frame]) {
+:global(html[data-community-startup-active]) :global(body).theme {
   background-color: var(--app-edge-fade-color, var(--app-startup-background));
 }
 
-:global(.dark) :global(body).theme:has([data-community-shell]),
-:global(body).theme[data-tn-mode="dark"]:has([data-community-shell]) {
+:global(html.dark[data-community-shell-active]) :global(body).theme,
+:global(html[data-community-shell-active]) :global(body).theme[data-tn-mode="dark"] {
   --primary: var(--tn-blue);
   --primary-foreground: #0d0d0d;
   --status-online: #22c55e;
@@ -3206,59 +3206,59 @@
   --destructive: var(--tn-rose);
 }
 
-:global(body).theme:has([data-community-shell]) :is([data-testid^="community-category-header-"], h3[class~="mb-2"][class~="px-1"][class~="text-xs"]) {
+:global(html[data-community-shell-active]) :global(body).theme :is([data-testid^="community-category-header-"], h3[class~="mb-2"][class~="px-1"][class~="text-xs"]) {
   color: var(--primary) !important;
 }
 
-:global(body).theme:has([data-community-shell]) :is(input, textarea)::placeholder,
-:global(body).theme:has([data-community-shell]) :is(input, textarea):focus::placeholder {
+:global(html[data-community-shell-active]) :global(body).theme :is(input, textarea)::placeholder,
+:global(html[data-community-shell-active]) :global(body).theme :is(input, textarea):focus::placeholder {
   color: var(--muted-foreground) !important;
   opacity: 1;
 }
 
-:global(body).theme:has([data-community-shell]) :global(.tiptap) p[class~="is-editor-empty"]:first-child::before,
-:global(body).theme:has([data-community-shell]) :global(.chat-placeholder-overlay):not([data-visible="false"]) {
+:global(html[data-community-shell-active]) :global(body).theme :global(.tiptap) p[class~="is-editor-empty"]:first-child::before,
+:global(html[data-community-shell-active]) :global(body).theme :global(.chat-placeholder-overlay):not([data-visible="false"]) {
   color: var(--muted-foreground);
   opacity: 1;
 }
 
-:global(body).theme:has([data-community-shell]) [data-testid^="community-channel-row-"] [class~="opacity-70"] {
+:global(html[data-community-shell-active]) :global(body).theme [data-testid^="community-channel-row-"] [class~="opacity-70"] {
   opacity: 0.85;
 }
 
 
-:global(body).theme:has([data-community-shell]) :is(button, a):is([class~="text-destructive"], [data-variant="destructive"]) {
+:global(html[data-community-shell-active]) :global(body).theme :is(button, a):is([class~="text-destructive"], [data-variant="destructive"]) {
   color: var(--destructive) !important;
 }
 
 /* White labels must remain readable through the primary key's reflection. */
-:global(html:not(.dark)) :global(body).theme:not([data-tn-mode="dark"]):has([data-community-shell]) :is(button, a)[data-variant="default"] {
+:global(html[data-community-shell-active]:not(.dark)) :global(body).theme:not([data-tn-mode="dark"]) :is(button, a)[data-variant="default"] {
   --tn-blue-side: #1d365d;
   background:
     linear-gradient(rgb(255 255 255 / 8%), transparent 45%),
     linear-gradient(#284d80, #254776 55%, #203f6b);
 }
 
-:global(html:not(.dark)) :global(body).theme:not([data-tn-mode="dark"]):has([data-community-shell]) :is(button, a)[data-variant="default"]::before {
+:global(html[data-community-shell-active]:not(.dark)) :global(body).theme:not([data-tn-mode="dark"]) :is(button, a)[data-variant="default"]::before {
   background: linear-gradient(rgb(255 255 255 / 12%), rgb(255 255 255 / 2%));
 }
 
 /* Muted channels remain available navigation, with a quiet but legible label. */
-:global(body).theme:has([data-community-shell]) :is([data-testid^="community-channel-row-"], [data-testid^="community-forum-sidebar-thread-"])[class~="text-muted-foreground/50"] {
+:global(html[data-community-shell-active]) :global(body).theme :is([data-testid^="community-channel-row-"], [data-testid^="community-forum-sidebar-thread-"])[class~="text-muted-foreground/50"] {
   color: color-mix(in srgb, var(--muted-foreground) 94%, transparent);
 }
 
-:global(body).theme:has([data-community-shell]) :is([data-testid^="community-channel-row-"], [data-testid^="community-forum-sidebar-thread-"])[class~="text-muted-foreground/50"]:is(:hover, :focus-visible) {
+:global(html[data-community-shell-active]) :global(body).theme :is([data-testid^="community-channel-row-"], [data-testid^="community-forum-sidebar-thread-"])[class~="text-muted-foreground/50"]:is(:hover, :focus-visible) {
   color: var(--muted-foreground);
 }
 
-:global(body).theme:has([data-community-shell]) [data-code-preview-line-numbers] {
+:global(html[data-community-shell-active]) :global(body).theme [data-code-preview-line-numbers] {
   color: var(--muted-foreground);
 }
 
 /* Keep the dark primary label clear of the internal light, as well as its base. */
-:global(.dark) :global(body).theme:has([data-community-shell]) :is(button, a)[data-variant="default"],
-:global(body).theme[data-tn-mode="dark"]:has([data-community-shell]) :is(button, a)[data-variant="default"] {
+:global(html.dark[data-community-shell-active]) :global(body).theme :is(button, a)[data-variant="default"],
+:global(html[data-community-shell-active]) :global(body).theme[data-tn-mode="dark"] :is(button, a)[data-variant="default"] {
   --tn-neon-inner: 18%;
   --tn-key-reflection: rgb(131 160 255 / 6%);
   background:
@@ -3268,60 +3268,60 @@
 
 /* Match community-shell primary contrast on the layered send-button fill too,
  * while keeping the outer button shell transparent in both light & dark modes. */
-:global(html:not(.dark)) :global(body).theme:not([data-tn-mode="dark"]):has([data-community-shell]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"] {
+:global(html[data-community-shell-active]:not(.dark)) :global(body).theme:not([data-tn-mode="dark"]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"] {
   background:
     linear-gradient(rgb(255 255 255 / 8%), transparent 45%),
     linear-gradient(#284d80, #254776 55%, #203f6b);
 }
-:global(html:not(.dark)) :global(body).theme:not([data-tn-mode="dark"]):has([data-community-shell]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"]::before {
+:global(html[data-community-shell-active]:not(.dark)) :global(body).theme:not([data-tn-mode="dark"]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"]::before {
   background: linear-gradient(rgb(255 255 255 / 12%), rgb(255 255 255 / 2%));
 }
-:global(.dark) :global(body).theme:has([data-community-shell]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"],
-:global(body).theme[data-tn-mode="dark"]:has([data-community-shell]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"] {
+:global(html.dark[data-community-shell-active]) :global(body).theme button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"],
+:global(html[data-community-shell-active]) :global(body).theme[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"] {
   --tn-neon-inner: 18%;
   --tn-key-reflection: rgb(131 160 255 / 6%);
   background:
     radial-gradient(ellipse at 50% 50%, rgb(129 159 255 / 8%), transparent 80%),
     linear-gradient(#263ba2, #324ac0 50%, #263994);
 }
-:global(.dark) :global(body).theme:has([data-community-shell]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"]::before,
-:global(body).theme[data-tn-mode="dark"]:has([data-community-shell]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"]::before {
+:global(html.dark[data-community-shell-active]) :global(body).theme button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"]::before,
+:global(html[data-community-shell-active]) :global(body).theme[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"]::before {
   background: linear-gradient(var(--tn-key-reflection, rgb(255 255 255 / 16%)), transparent);
 }
 
-:global(body).theme:has([data-community-shell]) :is([data-testid^="community-forum-tag-chip-"], [data-testid^="community-forum-tag-dialog-chip-"]):not(:disabled):not([aria-disabled="true"]) {
+:global(html[data-community-shell-active]) :global(body).theme :is([data-testid^="community-forum-tag-chip-"], [data-testid^="community-forum-tag-dialog-chip-"]):not(:disabled):not([aria-disabled="true"]) {
   opacity: 1;
 }
 
-:global(body).theme:has([data-community-shell]) :is([data-testid^="community-forum-tag-chip-"], [data-testid^="community-forum-tag-dialog-chip-"])[class~="ring-current/20"] {
+:global(html[data-community-shell-active]) :global(body).theme :is([data-testid^="community-forum-tag-chip-"], [data-testid^="community-forum-tag-dialog-chip-"])[class~="ring-current/20"] {
   --tw-ring-color: currentColor;
 }
 
 /* Compose the filter's selection/focus ring with its paper lift. */
-:global(body).theme:has([data-community-shell]) :is([data-testid^="community-forum-tag-chip-"], [data-testid="community-forum-tag-all"]) {
+:global(html[data-community-shell-active]) :global(body).theme :is([data-testid^="community-forum-tag-chip-"], [data-testid="community-forum-tag-all"]) {
   box-shadow: var(--tw-inset-ring-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tn-paper-lift) !important;
 }
 
 /* These metadata fields remain necessary reading, rather than decoration. */
-:global(body).theme:has([data-community-shell]) :is([data-testid="bot-activity-row"], [data-testid="community-bot-audit-preview"]) [class~="text-muted-foreground/70"],
-:global(body).theme:has([data-community-shell]) [data-testid="bot-card-model"][class~="text-muted-foreground/70"],
-:global(body).theme:has([data-community-shell]) [data-slot="inbox-mention-context"],
-:global(body).theme:has([data-community-shell]) [data-slot="empty-state"] [class~="text-muted-foreground/80"] {
+:global(html[data-community-shell-active]) :global(body).theme :is([data-testid="bot-activity-row"], [data-testid="community-bot-audit-preview"]) [class~="text-muted-foreground/70"],
+:global(html[data-community-shell-active]) :global(body).theme [data-testid="bot-card-model"][class~="text-muted-foreground/70"],
+:global(html[data-community-shell-active]) :global(body).theme [data-slot="inbox-mention-context"],
+:global(html[data-community-shell-active]) :global(body).theme [data-slot="empty-state"] [class~="text-muted-foreground/80"] {
   color: var(--muted-foreground);
 }
 
-:global(body).theme:has([data-community-shell]) [data-testid="community-bot-audit-preview"] [class~="text-primary/70"] {
+:global(html[data-community-shell-active]) :global(body).theme [data-testid="community-bot-audit-preview"] [class~="text-primary/70"] {
   color: var(--primary);
 }
 
-:global(body).theme:has([data-community-shell]) [aria-label="Randomize name"]:not(:hover) {
+:global(html[data-community-shell-active]) :global(body).theme [aria-label="Randomize name"]:not(:hover) {
   color: var(--muted-foreground);
 }
 
-:global(body).theme:has([data-community-shell]) [data-testid="community-settings-channels"] [class~="text-muted-foreground/80"]:not(:hover) {
+:global(html[data-community-shell-active]) :global(body).theme [data-testid="community-settings-channels"] [class~="text-muted-foreground/80"]:not(:hover) {
   color: var(--muted-foreground);
 }
 
-:global(body).theme:has([data-community-shell]) [data-testid="community-settings-channels"] [class~="opacity-70"] {
+:global(html[data-community-shell-active]) :global(body).theme [data-testid="community-settings-channels"] [class~="opacity-70"] {
   opacity: 0.85;
 }

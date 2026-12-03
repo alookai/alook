@@ -1,8 +1,12 @@
+import { createElement, useRef } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { render } from "@/test/react-dom-harness"
+import { useLightboxFlight } from "@/hooks/use-lightbox-flight"
 import {
   FLIGHT_EASE,
   animateLightboxClose,
   animateLightboxOpen,
+  animateLightboxSlide,
   computeFlightTransform,
   hideLightboxSource,
   restoreLightboxSource,
@@ -98,5 +102,87 @@ describe("lightbox shared-element flight", () => {
 
     restoreLightboxSource("m1:0")
     expect(thumb.style.opacity).toBe("")
+  })
+
+  it("slides horizontally for gallery prev/next and degrades cleanly under prefers-reduced-motion", () => {
+    mockMatchMedia({ "(prefers-reduced-motion: reduce)": false })
+    const animate = vi.fn(() => ({ cancel: vi.fn(), addEventListener: vi.fn() }) as unknown as Animation)
+    const stage = document.createElement("div")
+    stage.animate = animate
+
+    animateLightboxSlide(stage, 1)
+    expect(animate.mock.calls[0]).toEqual([
+      [
+        { opacity: 0, transform: "translate3d(28px, 0, 0)" },
+        { opacity: 1, transform: "translate3d(0, 0, 0)" },
+      ],
+      { duration: 220, easing: FLIGHT_EASE },
+    ])
+
+    animateLightboxSlide(stage, -1)
+    expect(animate.mock.calls[1]).toEqual([
+      [
+        { opacity: 0, transform: "translate3d(-28px, 0, 0)" },
+        { opacity: 1, transform: "translate3d(0, 0, 0)" },
+      ],
+      { duration: 220, easing: FLIGHT_EASE },
+    ])
+
+    mockMatchMedia({ "(prefers-reduced-motion: reduce)": true })
+    animateLightboxSlide(stage, 1)
+    expect(animate.mock.calls[2]).toEqual([
+      [{ opacity: 0 }, { opacity: 1 }],
+      { duration: 150, easing: "ease-out" },
+    ])
+  })
+
+  it("keeps the open flight running when naturalDimensions arrive after initial render", () => {
+    mockMatchMedia({ "(max-width: 639px)": false, "(prefers-reduced-motion: reduce)": false })
+    const cancel = vi.fn()
+    const animate = vi.fn(() => ({ cancel, addEventListener: vi.fn() }) as unknown as Animation)
+
+    function Harness({ dims }: { dims?: { width: number; height: number } }) {
+      const stageRef = useRef<HTMLDivElement>(null)
+      const frameRef = useRef<HTMLDivElement>(null)
+      useLightboxFlight({
+        stageRef,
+        frameRef,
+        sourceKey: "m1:0",
+        originRect: { left: 100, top: 400, width: 200, height: 150 },
+        naturalDimensions: dims,
+        maxDimensions: dims,
+        hasVisual: true,
+        view: { scale: 1, x: 0, y: 0 },
+      })
+      return createElement(
+        "div",
+        {
+          ref: (el: HTMLDivElement | null) => {
+            frameRef.current = el
+            if (el) {
+              el.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1200, height: 800, right: 1200, bottom: 800, x: 0, y: 0, toJSON: () => ({}) } as DOMRect)
+            }
+          },
+        },
+        createElement("div", {
+          ref: (el: HTMLDivElement | null) => {
+            stageRef.current = el
+            if (el) el.animate = animate
+          },
+        }),
+      )
+    }
+
+    const view = render(createElement(Harness, { dims: undefined }))
+    expect(animate).toHaveBeenCalledTimes(1)
+    expect(cancel).not.toHaveBeenCalled()
+
+    // Late full-res dimensions arriving mid-flight must NOT cancel the open animation
+    view.rerender(createElement(Harness, { dims: { width: 1600, height: 1200 } }))
+    expect(animate).toHaveBeenCalledTimes(1)
+    expect(cancel).not.toHaveBeenCalled()
+
+    view.unmount()
+    expect(cancel).toHaveBeenCalledTimes(1)
   })
 })

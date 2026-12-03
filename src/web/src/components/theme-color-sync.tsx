@@ -94,6 +94,7 @@ export function ThemeColorSync() {
     syncThemeColorToVisibleBackground();
     scheduleSync();
     window.addEventListener(THEME_PACK_CHANGE_EVENT, scheduleSync);
+    window.addEventListener("alook:theme-surface-change", scheduleSync);
 
     const observer = new MutationObserver(() => {
       scheduleSync();
@@ -106,17 +107,17 @@ export function ThemeColorSync() {
     });
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["class", "style", "data-alook-theme", "data-color-mode", "data-tn-mode"],
+      attributeFilter: ["class", "data-alook-theme", "data-color-mode", "data-tn-mode", "data-community-startup-active"],
     });
     observer.observe(document.body, {
-      childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["class", "data-community-mobile-surface", "data-community-startup-frame"],
+      attributeFilter: ["data-community-mobile-surface", "data-community-startup-frame"],
     });
 
     return () => {
       window.removeEventListener(THEME_PACK_CHANGE_EVENT, scheduleSync);
+      window.removeEventListener("alook:theme-surface-change", scheduleSync);
       observer.disconnect();
       if (frame !== null) window.cancelAnimationFrame(frame);
     };

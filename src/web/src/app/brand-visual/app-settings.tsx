@@ -84,7 +84,7 @@ function ServerSettingsDemo({ onClose }: { onClose: () => void }) {
 function SettingsDialog({ open, onOpenChange, title, children }: { open: boolean; onOpenChange: (o: boolean) => void; title: string; children: ReactNode }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={SETTINGS_DIALOG_CLASS} showCloseButton={false}>
+      <DialogContent data-alook="settings-dialog" className={SETTINGS_DIALOG_CLASS} showCloseButton={false}>
         <DialogTitle className="sr-only">{title}</DialogTitle>
         {children}
       </DialogContent>

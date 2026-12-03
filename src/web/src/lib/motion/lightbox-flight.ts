@@ -239,3 +239,30 @@ export function animateLightboxClose(
     ),
   )
 }
+
+export function animateLightboxSlide(
+  stage: HTMLElement | null | undefined,
+  direction: 1 | -1,
+): Animation | null {
+  if (!stage || typeof stage.animate !== "function") return null
+  if (isReducedMotion()) {
+    return trackFlight(
+      stage,
+      stage.animate([{ opacity: 0 }, { opacity: 1 }], {
+        duration: REDUCED_FADE_MS,
+        easing: "ease-out",
+      }),
+    )
+  }
+  const offsetPx = direction * 28
+  return trackFlight(
+    stage,
+    stage.animate(
+      [
+        { opacity: 0, transform: `translate3d(${offsetPx}px, 0, 0)` },
+        { opacity: 1, transform: "translate3d(0, 0, 0)" },
+      ],
+      { duration: 220, easing: FLIGHT_EASE },
+    ),
+  )
+}

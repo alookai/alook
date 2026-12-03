@@ -1,8 +1,9 @@
 "use client"
 
 import { MobilePage } from "./mobile-page"
-import { useCallback, useMemo, type RefObject } from "react"
+import { useCallback, useMemo, useRef, type RefObject } from "react"
 import type { MobileEntryMotion } from "@/contexts/community/mobile-page-motion"
+import { useSurfaceContinuityMotion } from "@/hooks/use-surface-continuity-motion"
 import { DmRoute } from "@/components/community/channels/dm-route"
 import { ChannelSidebarSkeleton } from "@/components/community/channels/channel-sidebar"
 import { DmSidebarSkeleton } from "@/components/community/channels/dm-sidebar"
@@ -71,6 +72,32 @@ export function ShellFrameView({
   const contentHref = checkpoint.main.kind === "keep" ? checkpoint.targetHref : checkpoint.main.href
   const modulePlan = resolveCommunityModulePlan(contentHref)
   const targetSidebar = modulePlan.sidebar
+  const sidebarMotionRef = useRef<HTMLDivElement>(null)
+  const mainMotionRef = useRef<HTMLDivElement>(null)
+  const sidebarSurfaceKey = targetSidebar.kind === "server"
+    ? `server:${targetSidebar.serverId}`
+    : "home"
+  const sidebarRailOrderIndex = targetSidebar.kind === "server"
+    ? (rail.railProps.servers?.findIndex((server) => server.id === targetSidebar.serverId) ?? -1)
+    : -1
+  const mainSurfaceKey = checkpoint.targetHref.split("?")[0] ?? checkpoint.targetHref
+  useSurfaceContinuityMotion({
+    ref: sidebarMotionRef,
+    surfaceKey: sidebarSurfaceKey,
+    orderIndex: sidebarRailOrderIndex,
+    offsetPx: 6,
+    durationMs: 180,
+    startOpacity: 0.78,
+    enabled: breakpoint !== "unknown" && checkpoint.sidebar.kind === "keep",
+  })
+  useSurfaceContinuityMotion({
+    ref: mainMotionRef,
+    surfaceKey: mainSurfaceKey,
+    offsetPx: 4,
+    durationMs: 160,
+    startOpacity: 0.84,
+    enabled: breakpoint === "desktop" && checkpoint.main.kind !== "target-skeleton",
+  })
   const { runningBots } = useRunningOwnedBots()
   const inboxActive = userBarExtension.active === "inbox"
   const inboxElement = useMemo(() => (
@@ -171,6 +198,7 @@ export function ShellFrameView({
       preserveHiddenMobileModules
       sidebar={<>
         <div
+          ref={sidebarMotionRef}
           hidden={checkpoint.sidebar.kind !== "keep"}
           inert={checkpoint.sidebar.kind !== "keep"}
           aria-hidden={checkpoint.sidebar.kind !== "keep" || undefined}
@@ -185,7 +213,13 @@ export function ShellFrameView({
           ? <ChannelSidebarSkeleton targetServerId={checkpoint.sidebar.serverId} />
           : checkpoint.sidebar.kind === "me-skeleton" ? <DmSidebarSkeleton /> : null}
       </>}
-      main={meDetail ? <MobilePage key={checkpoint.targetHref.split("?")[0]} parentPath="/c/me">{main}</MobilePage> : main}
+      main={meDetail
+        ? <MobilePage key={checkpoint.targetHref.split("?")[0]} parentPath="/c/me">{main}</MobilePage>
+        : (
+          <div ref={mainMotionRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {main}
+          </div>
+        )}
       userBar={(
         <UserBar
           breakpoint={breakpoint}

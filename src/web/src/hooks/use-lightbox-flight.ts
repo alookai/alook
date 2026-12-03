@@ -8,6 +8,7 @@ import {
 import {
   animateLightboxClose,
   animateLightboxOpen,
+  animateLightboxSlide,
   captureFlightRect,
   findLightboxSourceRect,
   hideLightboxSource,
@@ -16,6 +17,7 @@ import {
 } from "@/lib/motion/lightbox-flight"
 
 export type LightboxCloseRunner = () => Promise<void> | false
+export type LightboxTransitionKind = "open" | "slide-next" | "slide-prev"
 
 export function useLightboxFlight({
   stageRef,
@@ -26,6 +28,7 @@ export function useLightboxFlight({
   maxDimensions,
   hasVisual,
   view,
+  transitionKind = "open",
   registerCloseRunner,
 }: {
   stageRef: RefObject<HTMLDivElement | null>
@@ -36,9 +39,11 @@ export function useLightboxFlight({
   maxDimensions: ImageDimensions | undefined
   hasVisual: boolean
   view: { scale: number; x: number; y: number }
+  transitionKind?: LightboxTransitionKind
   registerCloseRunner?: (runner: LightboxCloseRunner | null) => void
 }) {
   const hasFlownOpenRef = useRef(false)
+  const entryAnimationRef = useRef<Animation | null>(null)
   const hiddenKeyRef = useRef<string | undefined>(undefined)
   const closingRef = useRef(false)
 
@@ -58,12 +63,23 @@ export function useLightboxFlight({
     }
   }, [sourceKey])
 
-  // Open flight: lift image off the thumbnail's exact painted rect into center
+  // Open flight (or horizontal gallery slide on Prev/Next):
+  // Keep the running entry animation in a ref rather than cancelling it from
+  // this effect's cleanup so late dimension updates when the original image
+  // finishes loading never cut the open flight short mid-air.
   useLayoutEffect(() => {
     if (hasFlownOpenRef.current || !hasVisual) return
     const stage = stageRef.current
     const frame = frameRef.current
     if (!stage || !frame) return
+    if (transitionKind === "slide-next" || transitionKind === "slide-prev") {
+      hasFlownOpenRef.current = true
+      entryAnimationRef.current = animateLightboxSlide(
+        stage,
+        transitionKind === "slide-next" ? 1 : -1,
+      )
+      return
+    }
     const sourceRect = originRect ?? findLightboxSourceRect(sourceKey)
     if (!sourceRect) {
       hasFlownOpenRef.current = true
@@ -80,14 +96,13 @@ export function useLightboxFlight({
     })
     if (!targetRect) return
     hasFlownOpenRef.current = true
-    const animation = animateLightboxOpen(stage, sourceRect, targetRect)
-    return () => {
-      animation?.cancel()
-    }
-  }, [frameRef, hasVisual, maxDimensions, naturalDimensions, originRect, sourceKey, stageRef])
+    entryAnimationRef.current = animateLightboxOpen(stage, sourceRect, targetRect)
+  }, [frameRef, hasVisual, maxDimensions, naturalDimensions, originRect, sourceKey, stageRef, transitionKind])
 
   // Close flight: fly the image cleanly back to its live thumbnail rect before unmounting
   const runCloseFlight = useCallback<LightboxCloseRunner>(() => {
+    entryAnimationRef.current?.cancel()
+    entryAnimationRef.current = null
     const stage = stageRef.current
     const frame = frameRef.current
     if (!stage || typeof stage.animate !== "function") {
@@ -148,6 +163,8 @@ export function useLightboxFlight({
 
   // Safety cleanup on full unmount
   useEffect(() => () => {
+    entryAnimationRef.current?.cancel()
+    entryAnimationRef.current = null
     closingRef.current = false
     if (hiddenKeyRef.current) {
       restoreLightboxSource(hiddenKeyRef.current)
