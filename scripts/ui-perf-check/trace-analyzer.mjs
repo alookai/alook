@@ -1,0 +1,528 @@
+/**
+ * Pure, deterministic analyzer for Chrome CDP `devtools.timeline` traces,
+ * Long Animation Frame (LoAF) entries, LayoutShift entries, asymptotic O(1)/O(N)
+ * scaling probes, repeated-cycle leak probes, and resize geometry stability.
+ *
+ * Zero machine-fitted magic thresholds: every hazard maps to an engine-level
+ * complexity law (O(1) vs O(N)), browser rendering pipeline violation (forced
+ * synchronous layout), or universal standard (0px geometry bounce, Google Web
+ * Vitals 16.67ms frame / 200ms INP boundary).
+ */
+
+export const LOCAL_O1_SCENARIOS = new Set([
+  'message_hover_sweep',
+  'composer_typing',
+  'message_click',
+])
+
+export const ZERO_FULL_LAYOUT_SCENARIOS = new Set([
+  'message_hover_sweep',
+  'composer_typing',
+])
+
+function round2(n) {
+  return Math.round(n * 100) / 100
+}
+
+function isHarnessStack(stack) {
+  if (!Array.isArray(stack) || stack.length === 0) return false
+  const top = stack[0]
+  const url = top?.url || ''
+  const fn = top?.functionName || ''
+  // Playwright injected script / evaluate harness frames have empty URL and internal names
+  if (!url && /^(?:expectHitTarget|computeBox|computeElementStyleVisibilityVisible|isElementVisible|check|eval|listener|raf)$/.test(fn)) {
+    return true
+  }
+  return stack.every(f => !f?.url)
+}
+
+function formatStackFrame(frame) {
+  if (!frame) return '<unknown>'
+  const fn = frame.functionName || '<anonymous>'
+  const rawUrl = frame.url || '<inline>'
+  const shortUrl = rawUrl.replace(/^https?:\/\/[^/]+/, '')
+  const line = typeof frame.lineNumber === 'number' ? frame.lineNumber + 1 : '?'
+  const col = typeof frame.columnNumber === 'number' ? frame.columnNumber + 1 : '?'
+  return `${fn} @ ${shortUrl}:${line}:${col}`
+}
+
+/**
+ * Analyze raw Chrome trace events captured during one interactive scenario window.
+ */
+export function analyzeScenarioTrace({
+  scenario,
+  traceEvents = [],
+  totalDomNodes = 0,
+  loafEntries = [],
+  layoutShifts = [],
+}) {
+  const forcedReflowGroups = new Map()
+  const styleBlastEvents = []
+  const layoutBlastEvents = []
+
+  let recalcCount = 0
+  let recalcTotalMs = 0
+  let recalcMaxElements = 0
+  let layoutCount = 0
+  let layoutTotalMs = 0
+  let layoutMaxDirtyObjects = 0
+  let layoutMaxTotalObjects = 0
+
+  for (const ev of traceEvents) {
+    if (!ev || ev.ph !== 'X') continue
+    const durMs = typeof ev.dur === 'number' ? ev.dur / 1000 : 0
+
+    if (ev.name === 'UpdateLayoutTree') {
+      const elementCount = Number(ev.args?.elementCount ?? 0)
+      const stack = Array.isArray(ev.args?.beginData?.stackTrace) ? ev.args.beginData.stackTrace : []
+      recalcCount += 1
+      recalcTotalMs += durMs
+      if (elementCount > recalcMaxElements) recalcMaxElements = elementCount
+
+      if (stack.length > 0 && !isHarnessStack(stack) && (durMs >= 1.0 || elementCount >= 20)) {
+        const top = formatStackFrame(stack[0])
+        const key = `UpdateLayoutTree::${top}`
+        const isLocalBlast =
+          LOCAL_O1_SCENARIOS.has(scenario) &&
+          totalDomNodes > 0 &&
+          elementCount >= 200 &&
+          elementCount / totalDomNodes >= 0.25
+        const existing = forcedReflowGroups.get(key)
+        if (existing) {
+          existing.count += 1
+          existing.totalMs = round2(existing.totalMs + durMs)
+          existing.maxMs = round2(Math.max(existing.maxMs, durMs))
+          existing.maxElements = Math.max(existing.maxElements, elementCount)
+          existing.isLocalBlast = existing.isLocalBlast || isLocalBlast
+        } else {
+          forcedReflowGroups.set(key, {
+            eventName: 'UpdateLayoutTree',
+            topFrame: top,
+            stack: stack.slice(0, 4).map(formatStackFrame),
+            count: 1,
+            totalMs: round2(durMs),
+            maxMs: round2(durMs),
+            maxElements: elementCount,
+            isLocalBlast,
+          })
+        }
+      }
+
+      if (
+        LOCAL_O1_SCENARIOS.has(scenario) &&
+        totalDomNodes > 0 &&
+        elementCount >= 200 &&
+        elementCount / totalDomNodes >= 0.25
+      ) {
+        styleBlastEvents.push({
+          elementCount,
+          totalDomNodes,
+          ratio: round2(elementCount / totalDomNodes),
+          durationMs: round2(durMs),
+          forcedBy: stack.length > 0 ? formatStackFrame(stack[0]) : null,
+        })
+      }
+    } else if (ev.name === 'Layout') {
+      const dirtyObjects = Number(ev.args?.beginData?.dirtyObjects ?? 0)
+      const totalObjects = Number(ev.args?.beginData?.totalObjects ?? 0)
+      const stack = Array.isArray(ev.args?.beginData?.stackTrace) ? ev.args.beginData.stackTrace : []
+      layoutCount += 1
+      layoutTotalMs += durMs
+      if (dirtyObjects > layoutMaxDirtyObjects) layoutMaxDirtyObjects = dirtyObjects
+      if (totalObjects > layoutMaxTotalObjects) layoutMaxTotalObjects = totalObjects
+
+      if (stack.length > 0 && !isHarnessStack(stack) && (durMs >= 1.0 || dirtyObjects >= 10)) {
+        const top = formatStackFrame(stack[0])
+        const key = `Layout::${top}`
+        const isLocalBlast =
+          ZERO_FULL_LAYOUT_SCENARIOS.has(scenario) &&
+          totalObjects > 0 &&
+          dirtyObjects >= 100 &&
+          dirtyObjects / totalObjects >= 0.25
+        const existing = forcedReflowGroups.get(key)
+        if (existing) {
+          existing.count += 1
+          existing.totalMs = round2(existing.totalMs + durMs)
+          existing.maxMs = round2(Math.max(existing.maxMs, durMs))
+          existing.maxDirtyObjects = Math.max(existing.maxDirtyObjects ?? 0, dirtyObjects)
+          existing.isLocalBlast = existing.isLocalBlast || isLocalBlast
+        } else {
+          forcedReflowGroups.set(key, {
+            eventName: 'Layout',
+            topFrame: top,
+            stack: stack.slice(0, 4).map(formatStackFrame),
+            count: 1,
+            totalMs: round2(durMs),
+            maxMs: round2(durMs),
+            maxDirtyObjects: dirtyObjects,
+            isLocalBlast,
+          })
+        }
+      }
+
+      if (
+        ZERO_FULL_LAYOUT_SCENARIOS.has(scenario) &&
+        totalObjects > 0 &&
+        dirtyObjects >= 100 &&
+        dirtyObjects / totalObjects >= 0.25
+      ) {
+        layoutBlastEvents.push({
+          dirtyObjects,
+          totalObjects,
+          ratio: round2(dirtyObjects / totalObjects),
+          durationMs: round2(durMs),
+          forcedBy: stack.length > 0 ? formatStackFrame(stack[0]) : null,
+        })
+      }
+    }
+  }
+
+  const hazards = []
+
+  // 1. Forced Synchronous Layout / Forced Style Recalc
+  // Hardware-independent blocking invariant: a JS stack forces full-tree style recalc
+  // (>= 25% DOM & >= 200 els) or full-tree layout (>= 25% objects & >= 100 objs)
+  // during a local O(1) interaction. All other forced reflow sites are preserved as
+  // structured telemetry in `forcedReflowDiagnostics`.
+  const forcedReflowDiagnostics = [...forcedReflowGroups.values()]
+    .sort((a, b) => b.totalMs - a.totalMs)
+    .map(g => ({
+      scenario,
+      eventName: g.eventName,
+      count: g.count,
+      totalMs: g.totalMs,
+      maxMs: g.maxMs,
+      maxElements: g.maxElements ?? null,
+      maxDirtyObjects: g.maxDirtyObjects ?? null,
+      topFrame: g.topFrame,
+      stack: g.stack,
+    }))
+
+  for (const group of forcedReflowGroups.values()) {
+    if (!group.isLocalBlast) continue
+    hazards.push({
+      ruleId: 'runtime-forced-synchronous-layout',
+      category: 'forced-reflow',
+      severity: 'error',
+      scenario,
+      eventName: group.eventName,
+      count: group.count,
+      totalMs: group.totalMs,
+      maxMs: group.maxMs,
+      maxElements: group.maxElements ?? null,
+      maxDirtyObjects: group.maxDirtyObjects ?? null,
+      topFrame: group.topFrame,
+      stack: group.stack,
+      reason: `JavaScript forced full-tree synchronous ${group.eventName} ${group.count}x (max ${group.maxElements ?? group.maxDirtyObjects} nodes, max ${group.maxMs}ms, total ${group.totalMs}ms) during O(1) interaction "${scenario}" from ${group.topFrame}.`,
+    })
+  }
+
+  // 2. O(1) Local Interaction Style Recalc Blast Radius (UI Full Table Scan)
+  if (styleBlastEvents.length > 0) {
+    const worst = styleBlastEvents.reduce((a, b) => (b.elementCount > a.elementCount ? b : a))
+    hazards.push({
+      ruleId: 'runtime-style-recalc-blast-radius',
+      category: 'cssom-invalidation',
+      severity: 'error',
+      scenario,
+      occurrences: styleBlastEvents.length,
+      worstElementCount: worst.elementCount,
+      totalDomNodes: worst.totalDomNodes,
+      ratio: worst.ratio,
+      forcedBy: worst.forcedBy,
+      reason: `Local O(1) interaction "${scenario}" invalidated styles on ${worst.elementCount}/${worst.totalDomNodes} DOM nodes (${Math.round(worst.ratio * 100)}%) — full-document style recalc storm.`,
+    })
+  }
+
+  // 3. O(1) Local Interaction Layout Blast Radius
+  if (layoutBlastEvents.length > 0) {
+    const worst = layoutBlastEvents.reduce((a, b) => (b.dirtyObjects > a.dirtyObjects ? b : a))
+    hazards.push({
+      ruleId: 'runtime-layout-blast-radius',
+      category: 'layout-thrashing',
+      severity: 'error',
+      scenario,
+      occurrences: layoutBlastEvents.length,
+      worstDirtyObjects: worst.dirtyObjects,
+      totalObjects: worst.totalObjects,
+      ratio: worst.ratio,
+      forcedBy: worst.forcedBy,
+      reason: `Local O(1) interaction "${scenario}" dirtied ${worst.dirtyObjects}/${worst.totalObjects} layout objects (${Math.round(worst.ratio * 100)}%) — full-tree reflow on hover/typing.`,
+    })
+  }
+
+  // 4. Long Animation Frame (LoAF) Attribution
+  const attributedLoafs = []
+  for (const entry of loafEntries) {
+    const duration = round2(Number(entry.duration ?? 0))
+    const blockingDuration = round2(Number(entry.blockingDuration ?? 0))
+    const scripts = Array.isArray(entry.scripts)
+      ? entry.scripts.map(s => ({
+          invoker: s.invoker || '<unknown>',
+          invokerType: s.invokerType || '<unknown>',
+          sourceURL: (s.sourceURL || '<inline>').replace(/^https?:\/\/[^/]+/, ''),
+          sourceFunctionName: s.sourceFunctionName || '<anonymous>',
+          duration: round2(Number(s.duration ?? 0)),
+          forcedStyleAndLayoutDuration: round2(Number(s.forcedStyleAndLayoutDuration ?? 0)),
+        }))
+      : []
+    const totalForcedLayoutMs = round2(
+      scripts.reduce((sum, s) => sum + s.forcedStyleAndLayoutDuration, 0),
+    )
+    const topScript = scripts.length
+      ? scripts.reduce((a, b) => (b.duration > a.duration ? b : a))
+      : null
+
+    attributedLoafs.push({
+      duration,
+      blockingDuration,
+      totalForcedLayoutMs,
+      topScript,
+      scripts: scripts.slice(0, 5),
+    })
+
+    if (totalForcedLayoutMs > 50) {
+      hazards.push({
+        ruleId: 'runtime-loaf-forced-layout-stall',
+        category: 'forced-reflow',
+        severity: 'warning',
+        scenario,
+        frameDurationMs: duration,
+        forcedStyleAndLayoutMs: totalForcedLayoutMs,
+        topScript,
+        reason: `Long Animation Frame (${duration}ms) spent ${totalForcedLayoutMs}ms (> 50ms W3C Long Task boundary) in forced style+layout during "${scenario}" (${topScript ? `${topScript.sourceFunctionName} @ ${topScript.sourceURL}` : 'unknown script'}).`,
+      })
+    }
+
+    if (duration > 200) {
+      hazards.push({
+        ruleId: 'runtime-loaf-inp-breach',
+        category: 'main-thread-blocking',
+        severity: 'warning',
+        scenario,
+        frameDurationMs: duration,
+        blockingDurationMs: blockingDuration,
+        forcedStyleAndLayoutMs: totalForcedLayoutMs,
+        topScript,
+        reason: `Animation frame took ${duration}ms (> 200ms Google Web Vitals INP threshold) during "${scenario}" (${topScript ? `${topScript.invoker} -> ${topScript.sourceFunctionName} @ ${topScript.sourceURL}` : 'unattributed'}).`,
+      })
+    }
+  }
+
+  // 5. Unexpected Layout Shifts (CLS)
+  const unexpectedShifts = layoutShifts.filter(s => !s.hadRecentInput && Number(s.value ?? 0) > 0)
+  const clsScore = round2(unexpectedShifts.reduce((sum, s) => sum + Number(s.value ?? 0), 0))
+  if (clsScore > 0.01) {
+    const shiftedNodes = [
+      ...new Set(unexpectedShifts.flatMap(s => (Array.isArray(s.sources) ? s.sources : []))),
+    ].slice(0, 6)
+    hazards.push({
+      ruleId: 'runtime-layout-shift',
+      category: 'layout-stability',
+      severity: 'error',
+      scenario,
+      clsScore,
+      shiftCount: unexpectedShifts.length,
+      shiftedNodes,
+      reason: `Unexpected layout shift (CLS=${clsScore} across ${unexpectedShifts.length} shifts) during "${scenario}" on nodes: ${shiftedNodes.join(', ') || '<unknown>'}.`,
+    })
+  }
+
+  return {
+    scenario,
+    metrics: {
+      totalDomNodes,
+      recalcCount,
+      recalcTotalMs: round2(recalcTotalMs),
+      recalcMaxElements,
+      layoutCount,
+      layoutTotalMs: round2(layoutTotalMs),
+      layoutMaxDirtyObjects,
+      layoutMaxTotalObjects,
+      forcedReflowSites: forcedReflowGroups.size,
+      loafCount: attributedLoafs.length,
+      maxLoafMs: attributedLoafs.length ? Math.max(...attributedLoafs.map(l => l.duration)) : 0,
+      clsScore,
+    },
+    loafs: attributedLoafs,
+    forcedReflowDiagnostics,
+    hazards,
+  }
+}
+
+/**
+ * Algorithmic O(1) vs O(N) list DOM scaling analysis.
+ * Virtualized lists have ΔDOM / Δitems ≈ 0 regardless of total message count.
+ */
+export function analyzeListScaling({
+  surface,
+  smallItems,
+  smallDomNodes,
+  smallMountedRows = null,
+  largeItems,
+  largeDomNodes,
+  largeMountedRows = null,
+}) {
+  const deltaItems = largeItems - smallItems
+  const deltaDom = largeDomNodes - smallDomNodes
+  const nodesPerExtraItem = deltaItems > 0 ? round2(deltaDom / deltaItems) : 0
+  const deltaMountedRows =
+    smallMountedRows !== null && largeMountedRows !== null
+      ? largeMountedRows - smallMountedRows
+      : null
+  const rowsPerExtraItem =
+    deltaMountedRows !== null && deltaItems > 0 ? round2(deltaMountedRows / deltaItems) : null
+  const hazards = []
+
+  const rowRatioUnbounded = rowsPerExtraItem !== null && rowsPerExtraItem > 0.5
+  const domRatioUnbounded = rowsPerExtraItem === null && nodesPerExtraItem > 3.0
+
+  if (deltaItems >= 20 && (rowRatioUnbounded || domRatioUnbounded || nodesPerExtraItem > 10.0)) {
+    hazards.push({
+      ruleId: 'runtime-unbounded-list-scaling',
+      category: 'dom-complexity',
+      severity: 'error',
+      surface,
+      smallItems,
+      smallDomNodes,
+      smallMountedRows,
+      largeItems,
+      largeDomNodes,
+      largeMountedRows,
+      nodesPerExtraItem,
+      rowsPerExtraItem,
+      reason: `Surface "${surface}" scales linearly O(N): +${deltaDom} DOM nodes (${nodesPerExtraItem} nodes/item)${deltaMountedRows !== null ? ` and +${deltaMountedRows} mounted rows (${rowsPerExtraItem} rows/item)` : ''} for +${deltaItems} extra items.`,
+    })
+  }
+
+  return {
+    surface,
+    smallItems,
+    smallDomNodes,
+    smallMountedRows,
+    largeItems,
+    largeDomNodes,
+    largeMountedRows,
+    deltaItems,
+    deltaDom,
+    nodesPerExtraItem,
+    rowsPerExtraItem,
+    complexity: hazards.length > 0 ? 'O(N) unbounded' : 'O(1) bounded',
+    hazards,
+  }
+}
+
+/**
+ * Repeated navigation cycle resource/listener leak check.
+ * Flags strictly monotonic unbounded growth across K >= 4 identical cycles.
+ */
+export function analyzeNavigationLeak({ cycleName, samples }) {
+  // samples: Array<{ cycle: number, nodes: number, listeners: number }>
+  const hazards = []
+  if (!Array.isArray(samples) || samples.length < 4) {
+    return { cycleName, samples: samples ?? [], nodeDelta: 0, listenerDelta: 0, hazards }
+  }
+
+  const first = samples[0]
+  const last = samples[samples.length - 1]
+  const nodeDelta = last.nodes - first.nodes
+  const listenerDelta = last.listeners - first.listeners
+
+  let nodesStrictlyIncreasing = true
+  let listenersStrictlyIncreasing = true
+  for (let i = 1; i < samples.length; i++) {
+    if (samples[i].nodes <= samples[i - 1].nodes) nodesStrictlyIncreasing = false
+    if (samples[i].listeners <= samples[i - 1].listeners) listenersStrictlyIncreasing = false
+  }
+
+  if (nodesStrictlyIncreasing && nodeDelta >= 40) {
+    hazards.push({
+      ruleId: 'runtime-navigation-dom-leak',
+      category: 'memory-leak',
+      severity: 'error',
+      cycleName,
+      cycles: samples.length,
+      startNodes: first.nodes,
+      endNodes: last.nodes,
+      nodeDelta,
+      reason: `Repeated "${cycleName}" cycles (${samples.length}x) leaked DOM nodes monotonically on every cycle (${first.nodes} -> ${last.nodes}, +${nodeDelta} nodes).`,
+    })
+  }
+
+  if (listenersStrictlyIncreasing && listenerDelta >= 15) {
+    hazards.push({
+      ruleId: 'runtime-navigation-listener-leak',
+      category: 'memory-leak',
+      severity: 'error',
+      cycleName,
+      cycles: samples.length,
+      startListeners: first.listeners,
+      endListeners: last.listeners,
+      listenerDelta,
+      reason: `Repeated "${cycleName}" cycles (${samples.length}x) leaked JS event listeners monotonically on every cycle (${first.listeners} -> ${last.listeners}, +${listenerDelta} listeners).`,
+    })
+  }
+
+  return { cycleName, samples, nodeDelta, listenerDelta, hazards }
+}
+
+/**
+ * Resize geometry stability invariant (0px bounce & 0px shell top drift).
+ */
+export function analyzeResizeGeometry({ sidebarBounceMaxPx = 0, shellTopDriftPx = 0, userBarDesyncMaxPx = 0 }) {
+  const hazards = []
+  if (sidebarBounceMaxPx > 1) {
+    hazards.push({
+      ruleId: 'runtime-resize-sidebar-bounce',
+      category: 'layout-stability',
+      severity: 'error',
+      sidebarBounceMaxPx: round2(sidebarBounceMaxPx),
+      reason: `Window width resize caused ${round2(sidebarBounceMaxPx)}px sidebar width bounce (invariant: ≤ 1px).`,
+    })
+  }
+  if (shellTopDriftPx > 1) {
+    hazards.push({
+      ruleId: 'runtime-resize-shell-drift',
+      category: 'layout-stability',
+      severity: 'error',
+      shellTopDriftPx: round2(shellTopDriftPx),
+      reason: `Window width resize caused ${round2(shellTopDriftPx)}px shell top drift (invariant: ≤ 1px).`,
+    })
+  }
+  return {
+    sidebarBounceMaxPx: round2(sidebarBounceMaxPx),
+    shellTopDriftPx: round2(shellTopDriftPx),
+    userBarDesyncMaxPx: round2(userBarDesyncMaxPx),
+    hazards,
+  }
+}
+
+/**
+ * Inspect live CSSOM @container rules loaded on `/c` to detect leaked unrelated-route
+ * container queries (e.g., eager video/media/landing stylesheets imported into `/c`).
+ */
+export function analyzeLiveCssom({ route, rootHasRules = [], leakedContainerRules = [] }) {
+  const hazards = []
+  for (const selector of rootHasRules) {
+    hazards.push({
+      ruleId: 'runtime-cssom-root-has',
+      category: 'cssom-invalidation',
+      severity: 'error',
+      route,
+      selector,
+      reason: `Live compiled CSSOM on "${route}" contains root-anchored :has() selector: ${selector}`,
+    })
+  }
+  for (const rule of leakedContainerRules) {
+    hazards.push({
+      ruleId: 'runtime-cssom-leaked-container-query',
+      category: 'cssom-bloat',
+      severity: 'error',
+      route,
+      containerName: rule.name,
+      condition: rule.condition,
+      reason: `Live compiled CSSOM on "${route}" loads unrelated @container rule (${rule.condition}) whose container "${rule.name}" does not exist on this route.`,
+    })
+  }
+  return { route, rootHasCount: rootHasRules.length, leakedContainerCount: leakedContainerRules.length, hazards }
+}

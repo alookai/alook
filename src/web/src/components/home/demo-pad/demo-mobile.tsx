@@ -31,7 +31,7 @@ export function DemoMobile({ state, config, className }: { state: DashboardState
               <div
                 key={a.name}
                 className={cn(
-                  "shrink-0 size-4 rounded-full overflow-hidden transition-all",
+                  "shrink-0 size-4 rounded-full overflow-hidden transition",
                   isActive && "shadow-[inset_0_0_0_1.5px_hsl(var(--primary))]",
                 )}
               >

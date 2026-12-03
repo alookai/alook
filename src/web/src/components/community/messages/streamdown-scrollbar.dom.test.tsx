@@ -11,7 +11,7 @@ import { MessageBlockActionsContext } from "./message-block-action-bar"
 import { MessageBodyView } from "./message-body-view"
 
 const TABLE_SCROLL_SELECTOR =
-  '[data-streamdown="table-wrapper"]>div:has([data-streamdown="table"]):not([data-slot="scroll-area-viewport"])'
+  '[data-streamdown="table-wrapper"]>div:last-child:not([data-slot="scroll-area-viewport"])'
 const TABLE_FULLSCREEN_SCROLL_SELECTOR =
   '[data-streamdown="table-fullscreen"] .flex-1.overflow-auto:not([data-slot="scroll-area-viewport"])'
 const CODE_BODY_SCROLL_SELECTOR =
@@ -33,7 +33,7 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
 
   it("compiles matching thin-scrollbar rules for table-wrapper, table-fullscreen, and code-block-body", () => {
     expect(compiledCss).toContain("--streamdown-scrollbar-thumb")
-    expect(compiledCss).toContain('[data-streamdown="table-wrapper"] > div:has([data-streamdown="table"]):not([data-slot="scroll-area-viewport"])')
+    expect(compiledCss).toContain('[data-streamdown="table-wrapper"] > div:last-child:not([data-slot="scroll-area-viewport"])')
     expect(compiledCss).toContain('[data-streamdown="table-fullscreen"] .flex-1.overflow-auto:not([data-slot="scroll-area-viewport"])')
     expect(compiledCss).toContain('[data-streamdown="code-block-body"]:not([data-slot="scroll-area-viewport"])')
     expect(compiledCss).toContain("::-webkit-scrollbar")

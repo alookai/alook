@@ -28,7 +28,7 @@ export function RailIcon({
   onboardingTarget?: string
 }) {
   const controlClassName = [
-    "grid size-10 shrink-0 place-items-center transition-all duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+    "grid size-10 shrink-0 place-items-center transition-[color,background-color,border-radius,box-shadow,transform] duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
     round ? "rounded-[20px]" : "rounded-xl",
     active
       ? "rounded-2xl bg-primary text-primary-foreground"

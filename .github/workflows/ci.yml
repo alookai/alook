@@ -1149,6 +1149,79 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  ui-perf-budget:
+    name: UI Performance Budget
+    needs: [scope, ui-e2e-build]
+    if: needs.scope.outputs.run_ui_e2e == 'true'
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ fromJSON(needs.scope.outputs.e2e_matrix).include[0].image }}
+      options: --init --ipc=host --user 1001
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 15
+    env:
+      NEXT_PUBLIC_WS_DO_PORT: "3000"
+      WORKER_ZONES: ${{ needs.scope.outputs.worker_zones }}
+      BETTER_AUTH_SECRET: ci-e2e-ui-secret
+      BETTER_AUTH_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Download execution plan
+        if: needs.scope.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.scope.outputs.plan_artifact_name }}
+          path: .ci
+      - name: Validate execution plan
+        if: needs.scope.result == 'success'
+        env:
+          CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
+          CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+          CI_PROJECTION_NAME: e2e_matrix
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).e2e_matrix }}
+        run: node scripts/ci/validate-execution-plan.mjs
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: "22.23.4"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/ci/write-ui-fixture-env.mjs
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.ui-e2e-build.outputs.artifact_name }}
+          path: .ci/ui-e2e-build
+      - name: Verify exact-head build artifact
+        run: |
+          zones=$(node -e 'console.log(JSON.parse(process.env.WORKER_ZONES).join(","))')
+          node scripts/ci/e2e-build-artifact.mjs verify \
+            --directory .ci/ui-e2e-build \
+            --run-id "${{ github.run_id }}" \
+            --attempt "${{ needs.ui-e2e-build.outputs.artifact_attempt }}" \
+            --head-sha "${{ github.sha }}" --zones "$zones"
+      - name: Run production UI performance budget gate
+        id: ui-perf
+        env:
+          ALOOK_E2E_PREBUILT: "1"
+          ALOOK_E2E_ZONES: '["web"]'
+        run: pnpm --filter @alook/web perf:ui:ci
+      - name: Restore browser services
+        if: ${{ always() && contains(fromJSON('["success","failure","cancelled"]'), steps.ui-perf.outcome) }}
+        run: pnpm --filter @alook/web exec tsx -e 'import teardown from "./src/test/e2e-ui/_setup/global-teardown.ts"; teardown().catch(error => { console.error(error); process.exitCode = 1 })'
+      - name: Upload UI performance report
+        if: ${{ always() && contains(fromJSON('["success","failure"]'), steps.ui-perf.outcome) }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ui-perf-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .ci/ui-perf-check/
+            src/web/e2e-service-logs/
+          if-no-files-found: ignore
+          retention-days: 14
+
   merge-reports:
     name: Merge Playwright Reports
     needs: [scope, e2e-ui]
@@ -1317,7 +1390,7 @@ jobs:
   ui-e2e-gate:
     name: UI E2E Gate
     if: ${{ !cancelled() }}
-    needs: [scope, ui-e2e-build, e2e-ui, resizable-panels-compat, merge-reports]
+    needs: [scope, ui-e2e-build, e2e-ui, resizable-panels-compat, ui-perf-budget, merge-reports]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -1327,6 +1400,7 @@ jobs:
           {"name":"ui-e2e-build","expected":${{ needs.scope.outputs.run_worker_build == 'true' }},"result":"${{ needs.ui-e2e-build.result }}"},
           {"name":"e2e-ui","expected":${{ needs.scope.outputs.run_ui_e2e == 'true' }},"result":"${{ needs.e2e-ui.result }}"},
           {"name":"resizable-panels-compat","expected":${{ needs.scope.outputs.run_resizable_panels_compat == 'true' }},"result":"${{ needs.resizable-panels-compat.result }}"},
+          {"name":"ui-perf-budget","expected":${{ needs.scope.outputs.run_ui_e2e == 'true' }},"result":"${{ needs.ui-perf-budget.result }}"},
           {"name":"merge-reports","expected":${{ needs.scope.outputs.run_ui_e2e == 'true' }},"result":"${{ needs.merge-reports.result }}"}
         ]
     steps:

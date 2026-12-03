@@ -63,7 +63,7 @@ export function DemoDashboard({ state, config, className }: { state: DashboardSt
               <div
                 key={a.name}
                 className={cn(
-                  "size-8 rounded-xl overflow-hidden ring-2 transition-all duration-300",
+                  "size-8 rounded-xl overflow-hidden ring-2 transition duration-300",
                   isActive
                     ? "ring-primary/50 shadow-md shadow-primary/20 scale-105"
                     : "ring-transparent hover:ring-border/60",

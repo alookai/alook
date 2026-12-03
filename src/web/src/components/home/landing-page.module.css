@@ -1,5 +1,5 @@
-:global(html):has(.page),
-:global(body):has(.page) {
+:global(html[data-landing-page]),
+:global(body[data-landing-page]) {
   background-color: #f4f9e9;
 }
 
@@ -842,7 +842,7 @@
   background: var(--landing-bg);
   font-family: var(--font-mono);
   font-size: 0.62rem;
-  transition: 160ms ease-out;
+  transition: color 160ms ease-out, background-color 160ms ease-out, border-color 160ms ease-out, opacity 160ms ease-out;
 }
 
 .timelineSteps button > p {

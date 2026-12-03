@@ -207,7 +207,7 @@ function TokenMixShareBar({
           <div
             key={segment.key}
             className={cn(
-              "h-full min-w-1 transition-all duration-200 ease-out motion-reduce:transition-none first:rounded-l-full last:rounded-r-full",
+              "h-full min-w-1 transition-colors duration-200 ease-out motion-reduce:transition-none first:rounded-l-full last:rounded-r-full",
               segment.barClass,
             )}
             style={{ flex: `${segment.value} 1 0` }}
@@ -836,14 +836,14 @@ function InteractiveUsageChart({
                       isActiveMode ? (
                         <span
                           className={cn(
-                            "animate-token-bar-rise w-full rounded-t-xs transition-all duration-200 ease-out motion-reduce:transition-none",
+                            "animate-token-bar-rise w-full rounded-t-xs transition-colors duration-200 ease-out motion-reduce:transition-none",
                             isSelected ? "bg-primary" : "bg-primary/80 group-hover:bg-primary",
                           )}
                           style={{ height: `${hPct}%`, animationDelay: `${Math.min(index * 4, 80)}ms` }}
                         />
                       ) : (
                         <span
-                          className="animate-token-bar-rise flex w-full flex-col justify-end overflow-hidden rounded-t-xs transition-all duration-200 ease-out motion-reduce:transition-none"
+                          className="animate-token-bar-rise flex w-full flex-col justify-end overflow-hidden rounded-t-xs transition-colors duration-200 ease-out motion-reduce:transition-none"
                           style={{ height: `${hPct}%`, animationDelay: `${Math.min(index * 4, 80)}ms` }}
                         >
                           {cachePct > 0 && (

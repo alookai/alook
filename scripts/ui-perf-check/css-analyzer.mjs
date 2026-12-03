@@ -1,0 +1,494 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { relative, resolve } from 'node:path'
+
+export const cssRoots = ['src/web/src']
+
+export function isProductionCssFile(relPath) {
+  return !/(?:^|\/)(?:node_modules|dist|\.next|\.open-next|test|tests|__tests__|test-runtime|test-integration|e2e|e2e-ui|__mocks__|fixtures|stories)(?:\/|$)|\.(?:test|spec|stories)\.css$/i.test(relPath)
+}
+
+export function discoverCssFiles(root, roots = cssRoots) {
+  const results = []
+  function walk(dir) {
+    if (!existsSync(dir)) return
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = resolve(dir, entry.name)
+      const rel = relative(root, full).replaceAll('\\', '/')
+      if (!isProductionCssFile(rel)) continue
+      if (entry.isDirectory()) walk(full)
+      else if (entry.name.endsWith('.css')) results.push(full)
+    }
+  }
+  for (const r of roots) walk(resolve(root, r))
+  return [...new Set(results)].sort()
+}
+
+/**
+ * Strip CSS block comments while preserving newline counts so line numbers stay exact.
+ */
+function stripCommentsPreservingLines(css) {
+  let out = ''
+  let i = 0
+  let quote = null
+  while (i < css.length) {
+    const ch = css[i]
+    const next = css[i + 1]
+    if (quote) {
+      out += ch
+      if (ch === '\\' && next !== undefined) {
+        out += next
+        i += 2
+        continue
+      }
+      if (ch === quote) quote = null
+      i += 1
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      out += ch
+      i += 1
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      out += '  '
+      i += 2
+      while (i < css.length && !(css[i] === '*' && css[i + 1] === '/')) {
+        out += css[i] === '\n' ? '\n' : ' '
+        i += 1
+      }
+      if (i < css.length) {
+        out += '  '
+        i += 2
+      }
+      continue
+    }
+    out += ch
+    i += 1
+  }
+  return out
+}
+
+function lineNumberAt(text, offset) {
+  let line = 1
+  for (let i = 0; i < offset && i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) line += 1
+  }
+  return line
+}
+
+function splitTopLevel(str, delimiter) {
+  const parts = []
+  let depthParen = 0
+  let depthBracket = 0
+  let quote = null
+  let start = 0
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i]
+    if (quote) {
+      if (ch === '\\') { i += 1; continue }
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === '"' || ch === "'") { quote = ch; continue }
+    if (ch === '(') depthParen += 1
+    else if (ch === ')') depthParen = Math.max(0, depthParen - 1)
+    else if (ch === '[') depthBracket += 1
+    else if (ch === ']') depthBracket = Math.max(0, depthBracket - 1)
+    else if (ch === delimiter && depthParen === 0 && depthBracket === 0) {
+      parts.push({ text: str.slice(start, i), offset: start })
+      start = i + 1
+    }
+  }
+  parts.push({ text: str.slice(start), offset: start })
+  return parts
+}
+
+/**
+ * Lightweight, comment/string-safe CSS parser that extracts style rules, @container rules,
+ * and declarations with exact 1-based line numbers.
+ */
+export function parseCss(source) {
+  const clean = stripCommentsPreservingLines(source)
+  const rules = []
+  const containerQueries = []
+  const containerDeclarations = []
+
+  function parseBlock(startIdx, endIdx, atContext) {
+    let i = startIdx
+    let quote = null
+    let depthParen = 0
+    let depthBracket = 0
+    let stmtStart = startIdx
+
+    while (i < endIdx) {
+      const ch = clean[i]
+      if (quote) {
+        if (ch === '\\') { i += 2; continue }
+        if (ch === quote) quote = null
+        i += 1
+        continue
+      }
+      if (ch === '"' || ch === "'") { quote = ch; i += 1; continue }
+      if (ch === '(') { depthParen += 1; i += 1; continue }
+      if (ch === ')') { depthParen = Math.max(0, depthParen - 1); i += 1; continue }
+      if (ch === '[') { depthBracket += 1; i += 1; continue }
+      if (ch === ']') { depthBracket = Math.max(0, depthBracket - 1); i += 1; continue }
+
+      if (ch === ';' && depthParen === 0 && depthBracket === 0) {
+        // Standalone declaration or at-rule statement (@import, @charset, etc.)
+        stmtStart = i + 1
+        i += 1
+        continue
+      }
+
+      if (ch === '{' && depthParen === 0 && depthBracket === 0) {
+        const preludeRaw = clean.slice(stmtStart, i)
+        const preludeTrim = preludeRaw.trim()
+        const preludeLeadingWs = preludeRaw.length - preludeRaw.trimStart().length
+        const preludeOffset = stmtStart + preludeLeadingWs
+        const line = lineNumberAt(clean, preludeOffset)
+
+        // Find matching '}'
+        let braceDepth = 1
+        let j = i + 1
+        let q2 = null
+        while (j < endIdx && braceDepth > 0) {
+          const c2 = clean[j]
+          if (q2) {
+            if (c2 === '\\') { j += 2; continue }
+            if (c2 === q2) q2 = null
+            j += 1
+            continue
+          }
+          if (c2 === '"' || c2 === "'") { q2 = c2; j += 1; continue }
+          if (c2 === '{') braceDepth += 1
+          else if (c2 === '}') braceDepth -= 1
+          j += 1
+        }
+        const bodyStart = i + 1
+        const bodyEnd = j - 1
+
+        if (preludeTrim.startsWith('@')) {
+          const atNameMatch = preludeTrim.match(/^@([a-zA-Z-]+)/)
+          const atName = atNameMatch ? atNameMatch[1].toLowerCase() : ''
+          if (atName === 'container') {
+            const condition = preludeTrim.slice('@container'.length).trim()
+            const nameMatch = condition.match(/^([a-zA-Z_-][a-zA-Z0-9_-]*)\s*\(/)
+            containerQueries.push({
+              line,
+              prelude: preludeTrim,
+              name: nameMatch ? nameMatch[1] : null,
+              condition,
+              atContext: [...atContext],
+            })
+          }
+          if (!['keyframes', '-webkit-keyframes', 'font-face', 'property', 'page'].includes(atName)) {
+            parseBlock(bodyStart, bodyEnd, [...atContext, preludeTrim])
+          }
+        } else if (preludeTrim) {
+          const bodyText = clean.slice(bodyStart, bodyEnd)
+          const hasNestedBlock = hasTopLevelBrace(bodyText)
+          const selectors = splitTopLevel(preludeTrim, ',')
+            .map(part => {
+              const trimmed = part.text.trim()
+              const leading = part.text.length - part.text.trimStart().length
+              return {
+                selector: trimmed.replace(/\s+/g, ' '),
+                line: lineNumberAt(clean, preludeOffset + part.offset + leading),
+              }
+            })
+            .filter(s => s.selector.length > 0)
+
+          const declarations = parseDeclarations(bodyText, bodyStart, clean)
+          for (const decl of declarations) {
+            if (decl.property === 'container-type' || decl.property === 'container') {
+              if (!/\bnormal\b/i.test(decl.value)) {
+                containerDeclarations.push({
+                  line: decl.line,
+                  property: decl.property,
+                  value: decl.value,
+                  selectors: selectors.map(s => s.selector),
+                  atContext: [...atContext],
+                })
+              }
+            }
+          }
+
+          rules.push({
+            line,
+            selectors,
+            declarations,
+            atContext: [...atContext],
+          })
+
+          if (hasNestedBlock) {
+            parseBlock(bodyStart, bodyEnd, [...atContext, preludeTrim])
+          }
+        }
+
+        i = j
+        stmtStart = j
+        continue
+      }
+
+      i += 1
+    }
+  }
+
+  parseBlock(0, clean.length, [])
+  return { rules, containerQueries, containerDeclarations }
+}
+
+function hasTopLevelBrace(text) {
+  let quote = null
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (quote) {
+      if (ch === '\\') { i += 1; continue }
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === '"' || ch === "'") { quote = ch; continue }
+    if (ch === '{') return true
+  }
+  return false
+}
+
+function parseDeclarations(bodyText, bodyStartOffset, fullClean) {
+  const decls = []
+  let i = 0
+  let quote = null
+  let depthParen = 0
+  let depthBracket = 0
+  let depthBrace = 0
+  let declStart = 0
+
+  function emitDecl(raw, startIdx) {
+    const trimmed = raw.trim()
+    if (!trimmed || trimmed.startsWith('@')) return
+    const colonIdx = trimmed.indexOf(':')
+    if (colonIdx <= 0) return
+    const prop = trimmed.slice(0, colonIdx).trim().toLowerCase()
+    if (!/^[a-z-][a-z0-9-]*$/i.test(prop) && !prop.startsWith('--')) return
+    const value = trimmed.slice(colonIdx + 1).trim().replace(/\s+/g, ' ')
+    const leadingWs = raw.length - raw.trimStart().length
+    decls.push({
+      property: prop,
+      value,
+      line: lineNumberAt(fullClean, bodyStartOffset + startIdx + leadingWs),
+    })
+  }
+
+  while (i < bodyText.length) {
+    const ch = bodyText[i]
+    if (quote) {
+      if (ch === '\\') { i += 2; continue }
+      if (ch === quote) quote = null
+      i += 1
+      continue
+    }
+    if (ch === '"' || ch === "'") { quote = ch; i += 1; continue }
+    if (ch === '(') depthParen += 1
+    else if (ch === ')') depthParen = Math.max(0, depthParen - 1)
+    else if (ch === '[') depthBracket += 1
+    else if (ch === ']') depthBracket = Math.max(0, depthBracket - 1)
+    else if (ch === '{') {
+      depthBrace += 1
+    } else if (ch === '}') {
+      depthBrace = Math.max(0, depthBrace - 1)
+      if (depthBrace === 0) declStart = i + 1
+    } else if (ch === ';' && depthParen === 0 && depthBracket === 0 && depthBrace === 0) {
+      emitDecl(bodyText.slice(declStart, i), declStart)
+      declStart = i + 1
+    }
+    i += 1
+  }
+  if (depthBrace === 0 && declStart < bodyText.length) {
+    emitDecl(bodyText.slice(declStart), declStart)
+  }
+  return decls
+}
+
+const BROAD_TRANSITION_ALL_PROPS = new Set(['all'])
+
+const ROOT_HAS_RE = /(?:^|[\s>+~,(])(?::global\(\s*(?:html|body|:root|\*)\s*\)|html|body|:root|\*|\[data-community-shell[^\]]*\]|\[data-community-startup-frame[^\]]*\])(?:\[[^\]]*\]|\.[a-zA-Z0-9_-]+|:[a-zA-Z-]+(?:\([^)]*\))?)*:has\(/i
+const BROAD_GROUP_HAS_RE = /(?:^|[\s>+~,(])\.group(?::[a-zA-Z-]+(?:\([^)]*\))?)*:has\(/i
+const HOT_LIST_HAS_RE = /(?:\[data-message-list-content\]|\[data-index\]|\[data-community-message-body\]|\[data-streamdown=)/i
+
+function isUniversalLeadingHas(selector) {
+  // Check whether any top-level `:has(` (NOT nested inside `:not(...)` / `:is(...)` / `:where(...)`)
+  // has no compound subject (i.e. starts the selector or immediately follows a combinator).
+  let depth = 0
+  let quote = null
+  for (let i = 0; i < selector.length; i++) {
+    const ch = selector[i]
+    if (quote) {
+      if (ch === '\\') { i += 1; continue }
+      if (ch === quote) quote = null
+      continue
+    }
+    if (ch === '"' || ch === "'") { quote = ch; continue }
+    if (ch === '(') { depth += 1; continue }
+    if (ch === ')') { depth = Math.max(0, depth - 1); continue }
+    if (depth === 0 && selector.slice(i, i + 5).toLowerCase() === ':has(') {
+      const prev = i === 0 ? '' : selector[i - 1]
+      if (prev === '' || /[\s>+~]/.test(prev)) return true
+    }
+  }
+  return false
+}
+
+function countHasOccurrences(selector) {
+  const matches = selector.match(/:has\(/gi)
+  return matches ? matches.length : 0
+}
+
+function extractTransitionProperties(property, value) {
+  if (/^none$/i.test(value) || /^initial$/i.test(value) || /^unset$/i.test(value) || /^inherit$/i.test(value)) {
+    return []
+  }
+  if (property === 'transition-property') {
+    return value.split(',').map(p => p.trim().toLowerCase()).filter(Boolean)
+  }
+  // Shorthand `transition`: first non-time/non-easing token in each comma-separated item, or implicit 'all' if omitted
+  const items = splitTopLevel(value, ',').map(p => p.text.trim()).filter(Boolean)
+  const props = []
+  for (const item of items) {
+    const tokens = item.split(/\s+/).filter(Boolean)
+    let foundProp = null
+    for (const tok of tokens) {
+      if (/^[0-9.]+m?s$/i.test(tok)) continue
+      if (/^(?:ease|ease-in|ease-out|ease-in-out|linear|step-start|step-end|normal|allow-discrete)$/i.test(tok)) continue
+      if (/^(?:cubic-bezier|steps|linear)\(/i.test(tok)) continue
+      if (/^var\(/i.test(tok)) { foundProp = tok; break }
+      foundProp = tok.toLowerCase()
+      break
+    }
+    if (foundProp && foundProp !== 'none') props.push(foundProp)
+    else if (!foundProp && tokens.length > 0) props.push('all')
+  }
+  return props
+}
+
+export function analyzeCssContent(filePath, content) {
+  const parsed = parseCss(content)
+  const hazards = []
+  const hasSelectors = []
+
+  for (const rule of parsed.rules) {
+    const inReducedMotion = rule.atContext.some(ctx => /prefers-reduced-motion\s*:\s*reduce/i.test(ctx))
+
+    for (const sel of rule.selectors) {
+      const hasCount = countHasOccurrences(sel.selector)
+      if (hasCount > 0) {
+        hasSelectors.push({ file: filePath, line: sel.line, selector: sel.selector, hasCount })
+
+        if (ROOT_HAS_RE.test(sel.selector) || isUniversalLeadingHas(sel.selector)) {
+          hazards.push({
+            ruleId: 'css-root-has-selector',
+            category: 'cssom-invalidation',
+            severity: 'error',
+            file: filePath,
+            line: sel.line,
+            selector: sel.selector,
+            reason: 'Root/document/shell-anchored :has() forces subtree-wide Blink style invalidation on descendant mutations.',
+          })
+        } else if (BROAD_GROUP_HAS_RE.test(sel.selector)) {
+          hazards.push({
+            ruleId: 'css-broad-group-has-selector',
+            category: 'cssom-invalidation',
+            severity: 'error',
+            file: filePath,
+            line: sel.line,
+            selector: sel.selector,
+            reason: 'Unscoped .group:has() forces global style invalidation across every Tailwind .group container.',
+          })
+        } else if (hasCount >= 2 && /:not\(\s*[^)]*:has\(/i.test(sel.selector)) {
+          hazards.push({
+            ruleId: 'css-multi-has-exclusion',
+            category: 'cssom-invalidation',
+            severity: 'error',
+            file: filePath,
+            line: sel.line,
+            selector: sel.selector,
+            reason: 'Multi-branch :not(:has(...)) selector multiplies style invalidation work on every subtree change.',
+          })
+        } else if (HOT_LIST_HAS_RE.test(sel.selector)) {
+          hazards.push({
+            ruleId: 'css-hot-list-has-selector',
+            category: 'cssom-invalidation',
+            severity: 'error',
+            file: filePath,
+            line: sel.line,
+            selector: sel.selector,
+            reason: 'Descendant :has() inside hot virtualized message rows forces repeated style invalidation on row mount/hover/scroll.',
+          })
+        }
+      }
+    }
+
+    if (!inReducedMotion) {
+      for (const decl of rule.declarations) {
+        if (decl.property === 'transition' || decl.property === 'transition-property') {
+          const props = extractTransitionProperties(decl.property, decl.value)
+          const offending = props.filter(p => BROAD_TRANSITION_ALL_PROPS.has(p))
+          if (offending.length > 0) {
+            hazards.push({
+              ruleId: 'css-transition-all',
+              category: 'compositor-pipeline',
+              severity: 'error',
+              file: filePath,
+              line: decl.line,
+              selector: rule.selectors.map(s => s.selector).join(', '),
+              declaration: `${decl.property}: ${decl.value}`,
+              offendingProperties: [...new Set(offending)],
+              reason: `Broad "transition: all" (or implicit-all shorthand) animates layout geometry on unrelated reflows/resizes; specify explicit properties instead.`,
+            })
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    file: filePath,
+    ruleCount: parsed.rules.length,
+    hasSelectors,
+    containerQueries: parsed.containerQueries.map(q => ({ file: filePath, ...q })),
+    containerDeclarations: parsed.containerDeclarations.map(d => ({ file: filePath, ...d })),
+    hazards,
+  }
+}
+
+export function analyzeCssTree(root, override) {
+  const files = override
+    ? Object.keys(override).filter(f => f.endsWith('.css')).sort()
+    : discoverCssFiles(root).map(f => relative(root, f).replaceAll('\\', '/'))
+
+  const hazards = []
+  const hasSelectors = []
+  const containerQueries = []
+  const containerDeclarations = []
+  let totalRules = 0
+
+  for (const relPath of files) {
+    const content = override ? override[relPath] : readFileSync(resolve(root, relPath), 'utf8')
+    const result = analyzeCssContent(relPath, content)
+    totalRules += result.ruleCount
+    hazards.push(...result.hazards)
+    hasSelectors.push(...result.hasSelectors)
+    containerQueries.push(...result.containerQueries)
+    containerDeclarations.push(...result.containerDeclarations)
+  }
+
+  return {
+    filesScanned: files.length,
+    files,
+    totalRules,
+    hasSelectors,
+    containerQueries,
+    containerDeclarations,
+    hazards,
+  }
+}

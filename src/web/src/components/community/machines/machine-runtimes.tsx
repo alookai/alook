@@ -32,7 +32,7 @@ function UnhealthyRuntimesDisclosure({
         data-slot="machine-runtimes-unavailable-toggle"
         aria-expanded={expanded}
         onClick={() => setExpanded((open) => !open)}
-        className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium text-muted-foreground/80 transition-all duration-150 hover:bg-muted/70 hover:text-foreground active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+        className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium text-muted-foreground/80 transition duration-150 hover:bg-muted/70 hover:text-foreground active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
       >
         {expanded ? "Hide unavailable" : `+${runtimes.length} unavailable`}
       </button>

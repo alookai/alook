@@ -142,7 +142,7 @@ export function QuickstartSection() {
       <div className="relative mx-auto mt-8 flex justify-center">
         <a
           href="/sign-in"
-          className="inline-flex items-center gap-2 px-7 py-3 text-sm transition-all duration-200 hover:opacity-80"
+          className="inline-flex items-center gap-2 px-7 py-3 text-sm transition-opacity duration-200 hover:opacity-80"
           style={{
             fontFamily: "var(--font-mono)",
             color: "var(--landing-crt-bg)",

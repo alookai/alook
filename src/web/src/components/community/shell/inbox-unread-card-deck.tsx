@@ -619,7 +619,7 @@ export function InboxUnreadCardDeck<T>({
             onPointerUp={finishScrub}
             onPointerCancel={finishScrub}
             onClickCapture={onScrubClickCapture}
-            className="inline-flex touch-none items-center gap-1.5 rounded-full bg-foreground/6 px-2.5 py-1.5 transition-all duration-150 motion-reduce:transition-none data-[scrubbing=true]:scale-105 data-[scrubbing=true]:bg-foreground/12 dark:bg-white/8 dark:data-[scrubbing=true]:bg-white/14"
+            className="inline-flex touch-none items-center gap-1.5 rounded-full bg-foreground/6 px-2.5 py-1.5 transition duration-150 motion-reduce:transition-none data-[scrubbing=true]:scale-105 data-[scrubbing=true]:bg-foreground/12 dark:bg-white/8 dark:data-[scrubbing=true]:bg-white/14"
           >
             {items.slice(dotWindow.start, dotWindow.end).map((item, offset) => {
               const index = dotWindow.start + offset
@@ -640,7 +640,7 @@ export function InboxUnreadCardDeck<T>({
                     else onActiveIndexChange(index)
                   }}
                   className={cn(
-                    "cursor-pointer rounded-full transition-all duration-200 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "cursor-pointer rounded-full transition duration-200 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     active
                       ? "size-1.5 scale-110 bg-foreground/85 dark:bg-white/90"
                       : edgeClipped

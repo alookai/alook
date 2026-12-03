@@ -14,6 +14,7 @@ import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useEffect, useRef } from "react";
+import { useDocumentAttribute } from "@/hooks/use-document-attribute";
 import { GithubOutboundLink } from "@/components/github-outbound-link";
 import {
   MARKETING_SITE_LINK_CLASS_NAME,
@@ -50,6 +51,7 @@ export function MarketingNav({
   ariaLabel?: string;
   currentPath?: string;
 }) {
+  useDocumentAttribute("data-landing-page", "true", { includeBody: true });
   const [revealed, setRevealed] = useAtom(useCreateAtom(false));
   const prefetch = revealAfterHero && !revealed ? false : undefined;
   const navRef = useRef<HTMLElement>(null);
