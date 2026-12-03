@@ -425,19 +425,150 @@
 }
 
 .eventBlock {
+  z-index: var(--schedule-block-z, 20);
   transition:
     background-color 140ms ease-out,
     border-color 140ms ease-out,
     box-shadow 140ms ease-out;
 }
 
-.eventBlock:hover {
-  box-shadow: 0 3px 10px -4px rgb(31 26 21 / 14%);
+.eventBlockScheduled {
+  border-color: color-mix(in oklab, var(--primary) 30%, var(--border));
+  background: color-mix(in oklab, var(--primary) 11%, var(--background));
+}
+
+.eventBlockScheduled:hover {
+  background: color-mix(in oklab, var(--primary) 17%, var(--background));
+}
+
+.eventBlockSettled {
+  border-color: color-mix(in oklab, var(--border) 92%, transparent);
+  background: color-mix(in oklab, var(--muted) 78%, var(--background));
+}
+
+.eventBlockSettled:hover {
+  background: var(--muted);
+}
+
+.eventBlockAttention {
+  border-color: color-mix(in oklab, var(--warning) 40%, var(--border));
+  background: color-mix(in oklab, var(--warning) 13%, var(--background));
+}
+
+.eventBlockAttention:hover {
+  background: color-mix(in oklab, var(--warning) 20%, var(--background));
+}
+
+:global(.dark) .eventBlockScheduled,
+:global([data-color-mode="dark"]) .eventBlockScheduled {
+  border-color: color-mix(in oklab, var(--primary) 42%, var(--border));
+  background: color-mix(in oklab, var(--primary) 22%, var(--background));
+}
+
+:global(.dark) .eventBlockScheduled:hover,
+:global([data-color-mode="dark"]) .eventBlockScheduled:hover {
+  background: color-mix(in oklab, var(--primary) 30%, var(--background));
+}
+
+:global(.dark) .eventBlockSettled,
+:global([data-color-mode="dark"]) .eventBlockSettled {
+  border-color: color-mix(in oklab, white 14%, var(--border));
+  background: color-mix(in oklab, var(--card) 86%, white 8%);
+}
+
+:global(.dark) .eventBlockSettled:hover,
+:global([data-color-mode="dark"]) .eventBlockSettled:hover {
+  background: color-mix(in oklab, var(--card) 80%, white 13%);
+}
+
+:global(.dark) .eventBlockAttention,
+:global([data-color-mode="dark"]) .eventBlockAttention {
+  border-color: color-mix(in oklab, var(--warning) 44%, var(--border));
+  background: color-mix(in oklab, var(--warning) 20%, var(--background));
+}
+
+:global(.dark) .eventBlockAttention:hover,
+:global([data-color-mode="dark"]) .eventBlockAttention:hover {
+  background: color-mix(in oklab, var(--warning) 28%, var(--background));
+}
+
+.eventBlockLayered {
+  box-shadow: 0 0 0 1.5px var(--background);
+}
+
+.eventBlockCascaded {
+  box-shadow:
+    0 0 0 1.5px var(--background),
+    0 2px 7px -2px rgb(31 26 21 / 16%);
+}
+
+:global(.dark) .eventBlockCascaded,
+:global([data-color-mode="dark"]) .eventBlockCascaded {
+  box-shadow:
+    0 0 0 1.5px var(--background),
+    0 3px 10px -2px rgb(0 0 0 / 55%);
+}
+
+.eventBlockSelected {
+  z-index: 35;
+}
+
+.eventBlock:hover,
+.eventBlock:focus-visible {
+  z-index: 40;
+  box-shadow:
+    0 0 0 1.5px var(--background),
+    0 4px 12px -4px rgb(31 26 21 / 20%);
 }
 
 :global(.dark) .eventBlock:hover,
-:global([data-color-mode="dark"]) .eventBlock:hover {
-  box-shadow: 0 4px 12px -4px rgb(0 0 0 / 50%);
+:global([data-color-mode="dark"]) .eventBlock:hover,
+:global(.dark) .eventBlock:focus-visible,
+:global([data-color-mode="dark"]) .eventBlock:focus-visible {
+  box-shadow:
+    0 0 0 1.5px var(--background),
+    0 5px 14px -4px rgb(0 0 0 / 60%);
+}
+
+.overflowRail {
+  z-index: var(--schedule-block-z, 20);
+  border-color: color-mix(in oklab, var(--border) 95%, transparent);
+  background: color-mix(in oklab, var(--card) 94%, var(--muted));
+  box-shadow: 0 0 0 1.5px var(--background);
+  transition:
+    background-color 140ms ease-out,
+    border-color 140ms ease-out,
+    box-shadow 140ms ease-out;
+}
+
+.overflowRail:hover,
+.overflowRail:focus-visible,
+.overflowRail[data-open="true"] {
+  z-index: 40;
+  border-color: color-mix(in oklab, var(--primary) 42%, var(--border));
+  background: color-mix(in oklab, var(--primary) 10%, var(--card));
+  box-shadow:
+    0 0 0 1.5px var(--background),
+    0 3px 10px -4px rgb(31 26 21 / 18%);
+}
+
+:global(.dark) .overflowRail,
+:global([data-color-mode="dark"]) .overflowRail {
+  border-color: color-mix(in oklab, white 16%, var(--border));
+  background: color-mix(in oklab, var(--card) 84%, white 10%);
+}
+
+:global(.dark) .overflowRail:hover,
+:global([data-color-mode="dark"]) .overflowRail:hover,
+:global(.dark) .overflowRail:focus-visible,
+:global([data-color-mode="dark"]) .overflowRail:focus-visible,
+:global(.dark) .overflowRail[data-open="true"],
+:global([data-color-mode="dark"]) .overflowRail[data-open="true"] {
+  border-color: color-mix(in oklab, var(--primary) 50%, var(--border));
+  background: color-mix(in oklab, var(--primary) 20%, var(--card));
+  box-shadow:
+    0 0 0 1.5px var(--background),
+    0 4px 12px -4px rgb(0 0 0 / 60%);
 }
 
 .ledgerRow {
@@ -446,6 +577,14 @@
 
 .botDot {
   background-color: oklch(var(--forum-tag-text-l, 0.46) var(--forum-tag-text-c, 0.13) var(--schedule-bot-hue, 250));
+}
+
+.microText {
+  font-size: 10px;
+}
+
+.compactText {
+  font-size: 11px;
 }
 
 @media (prefers-reduced-motion: reduce) {

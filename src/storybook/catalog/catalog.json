@@ -4958,6 +4958,7 @@
       "application": "Web",
       "candidates": [
         "MobileDayPane",
+        "ScheduleOverflowRail",
         "ScheduleWeekView"
       ],
       "kind": "composition",
@@ -10628,6 +10629,12 @@
       "id": "web-business-schedule--week-view",
       "title": "Web/Business/Schedule",
       "name": "Week View",
+      "source": "src/storybook/stories/business/schedule.stories.tsx"
+    },
+    {
+      "id": "web-business-schedule--overlapping-week",
+      "title": "Web/Business/Schedule",
+      "name": "Overlapping Week",
       "source": "src/storybook/stories/business/schedule.stories.tsx"
     },
     {
