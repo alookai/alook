@@ -218,6 +218,7 @@ pub fn measure_geometry(
             viewport_width: width,
             viewport_height: height,
             caption: caption_visible(fullscreen),
+            zoom: None,
         })
     }
 }

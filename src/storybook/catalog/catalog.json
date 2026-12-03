@@ -3417,7 +3417,9 @@
         "ActionIcon",
         "AttachmentCard",
         "FileAttachmentCard",
-        "Icon"
+        "Icon",
+        "LazyVideoAttachmentBlock",
+        "VideoAttachmentFallback"
       ],
       "kind": "composition",
       "examples": [
@@ -9334,6 +9336,7 @@
         "ContextMenuPortal",
         "ContextMenuRadioGroup",
         "ContextMenuRadioItem",
+        "ContextMenuSafeAreaPositioner",
         "ContextMenuSeparator",
         "ContextMenuShortcut",
         "ContextMenuSub",
@@ -9388,6 +9391,7 @@
         "DropdownMenuPortal",
         "DropdownMenuRadioGroup",
         "DropdownMenuRadioItem",
+        "DropdownMenuSafeAreaPositioner",
         "DropdownMenuSeparator",
         "DropdownMenuShortcut",
         "DropdownMenuSub",
@@ -9545,6 +9549,7 @@
         "PopoverPopup",
         "PopoverPortal",
         "PopoverPositioner",
+        "PopoverSafeAreaPositioner",
         "PopoverTitle",
         "PopoverTrigger"
       ],
@@ -9633,6 +9638,7 @@
         "SelectGroup",
         "SelectItem",
         "SelectLabel",
+        "SelectSafeAreaPositioner",
         "SelectScrollDownButton",
         "SelectScrollUpButton",
         "SelectSeparator",
@@ -9861,6 +9867,7 @@
         "Tooltip",
         "TooltipContent",
         "TooltipProvider",
+        "TooltipSafeAreaPositioner",
         "TooltipTrigger"
       ],
       "kind": "direct",

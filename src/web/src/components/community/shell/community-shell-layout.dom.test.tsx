@@ -1,6 +1,6 @@
 import { createElement, useLayoutEffect, type ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, render } from "@/test/react-dom-harness"
+import { act, fireEvent, render } from "@/test/react-dom-harness"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import { CommunityShellLayout } from "./community-shell-layout"
 import { COMMUNITY_LAYOUT_PREPAINT_ATTRIBUTE } from "./shell-frame-geometry"
@@ -178,6 +178,45 @@ describe("CommunityShellLayout desktop sidebar restore", () => {
     expect(executedFrames).toBeLessThanOrEqual(5)
     expect(rafQueue.length).toBe(0)
     expect(document.documentElement.hasAttribute(COMMUNITY_LAYOUT_PREPAINT_ATTRIBUTE)).toBe(false)
+
+    view.unmount()
+  })
+
+  it("locks desktop sidebar pixel width at rest and unlocks only while dragging the resize handle", async () => {
+    const view = render(createElement(CommunityShellLayout, {
+      breakpoint: "desktop",
+      surface: "detail",
+      rail: createElement("div", null, "rail"),
+      sidebar: createElement("div", null, "sidebar"),
+      main: createElement("div", null, "main"),
+      userBar: createElement("div", null, "userbar"),
+    }))
+
+    const shellBody = view.container.querySelector<HTMLElement>('[data-slot="community-shell-body"]')!
+    const handle = view.container.querySelector<HTMLElement>('[data-slot="resizable-handle"]')!
+    const userBar = view.container.querySelector<HTMLElement>('[data-slot="community-user-bar-overlay"]')!
+
+    expect(shellBody.getAttribute("data-community-sidebar-locked")).toBe("true")
+    expect(shellBody.hasAttribute("data-community-sidebar-resizing")).toBe(false)
+    expect(shellBody.style.getPropertyValue("--community-desktop-sidebar-width")).toBe("359.7px")
+
+    await act(async () => {
+      fireEvent.pointerDown(handle)
+    })
+    expect(shellBody.getAttribute("data-community-sidebar-resizing")).toBe("true")
+
+    layoutMocks.clampedSidebarWidth = 260
+    await act(async () => {
+      layoutMocks.onResizeCapture?.({ inPixels: 260, asPercentage: 22 })
+    })
+    expect(shellBody.style.getPropertyValue("--community-desktop-sidebar-width")).toBe("260px")
+    expect(userBar.style.getPropertyValue("--community-desktop-user-bar-width")).toBe("318px")
+
+    await act(async () => {
+      window.dispatchEvent(new Event("pointerup"))
+    })
+    expect(shellBody.hasAttribute("data-community-sidebar-resizing")).toBe(false)
+    expect(shellBody.getAttribute("data-community-sidebar-locked")).toBe("true")
 
     view.unmount()
   })

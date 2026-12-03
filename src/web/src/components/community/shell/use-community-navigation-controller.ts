@@ -3,9 +3,11 @@
 import { prepareNavigationMetadata } from "@/lib/community/navigation-metadata"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react"
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef } from "react"
 import { flushSync } from "react-dom"
 import { usePathname, useSearchParams } from "next/navigation"
+import { CommunityApplicationNavigation } from "@/contexts/community/application-navigation"
+import { isCommunityApplicationPath } from "@/lib/community/application-route"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import {
@@ -31,6 +33,7 @@ export function useCommunityNavigationController(
   committedFrame: CommunityCommittedFrame,
 ): CommunityNavigationController {
   const router = useRouter()
+  const applicationNavigation = useContext(CommunityApplicationNavigation)
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const search = searchParams.toString()
@@ -138,6 +141,18 @@ export function useCommunityNavigationController(
     }
   }, [cancelPendingNavigation])
 
+  const usesInAppHistory = useCallback((href: string) => {
+    if (!applicationNavigation || typeof window === "undefined" || !window.location?.href) {
+      return false
+    }
+    try {
+      const url = new URL(href, window.location.href)
+      return url.origin === window.location.origin && isCommunityApplicationPath(url.pathname)
+    } catch {
+      return false
+    }
+  }, [applicationNavigation])
+
   const push = useCallback((...args: Parameters<typeof router.push>) => {
     const [href] = args
     if (captureEntryIntent(href)) { settledIntentRef.current = null; return }
@@ -146,15 +161,14 @@ export function useCommunityNavigationController(
     const isCurrent = captureIntent({ pendingCommitHref: href })
     pendingBaselineRevisionRef.current = committedFrame.revision
     pendingBaselineLeafRef.current = committedFrame.leafKey
-    // Publish the target checkpoint before Next starts the RSC transition.
-    // Otherwise React can leave this event-batched behind a suspended push and
-    // the committed conversation remains visible while the target is pending.
-    flushSync(() => {
+    const publishPending = () => {
       setNavigationPending(true)
       setPendingHref(href)
-    })
+    }
+    if (usesInAppHistory(href)) publishPending()
+    else flushSync(publishPending)
     submitNavigation(() => router.push(...args), isCurrent)
-  }, [captureEntryIntent, captureIntent, committedFrame.leafKey, committedFrame.revision, queryClient, router, setNavigationPending, setPendingHref, submitNavigation])
+  }, [captureEntryIntent, captureIntent, committedFrame.leafKey, committedFrame.revision, queryClient, router, setNavigationPending, setPendingHref, submitNavigation, usesInAppHistory])
 
   const pushImmediate = useCallback((href: string, prepare?: () => void) => {
     if (captureEntryIntent(href)) { settledIntentRef.current = null; prepare?.(); return }
@@ -164,14 +178,14 @@ export function useCommunityNavigationController(
     const isCurrent = captureIntent({ pendingCommitHref: href })
     pendingBaselineRevisionRef.current = committedFrame.revision
     pendingBaselineLeafRef.current = committedFrame.leafKey
-    // Inbox promises a target checkpoint on the next paint. Publish it before
-    // Next starts the RSC transition instead of leaving it in the event batch.
-    flushSync(() => {
+    const publishPending = () => {
       setNavigationPending(true)
       setPendingHref(href)
-    })
+    }
+    if (usesInAppHistory(href)) publishPending()
+    else flushSync(publishPending)
     submitNavigation(() => router.push(href), isCurrent)
-  }, [captureEntryIntent, captureIntent, committedFrame.leafKey, committedFrame.revision, queryClient, router, setNavigationPending, setPendingHref, submitNavigation])
+  }, [captureEntryIntent, captureIntent, committedFrame.leafKey, committedFrame.revision, queryClient, router, setNavigationPending, setPendingHref, submitNavigation, usesInAppHistory])
 
   const replace = useCallback((href: string, options?: { resume?: boolean }) => {
     if (captureEntryIntent(href, options?.resume)) { settledIntentRef.current = null; return }

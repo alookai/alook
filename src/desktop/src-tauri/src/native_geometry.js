@@ -33,25 +33,55 @@ desktop => {
       && edges.every(key => Number.isFinite(value[key]) && value[key] >= 0 && Number.isFinite(value[key] / value.viewportWidth * 100))
       && value.left + value.right <= value.viewportWidth
       && value.top + value.bottom <= value.viewportHeight
+      && (value.zoom === undefined || (Number.isFinite(value.zoom) && value.zoom > 0))
       && (value.windowHeight === undefined && value.windowBottom === undefined
         || Number.isFinite(value.windowHeight) && value.windowHeight >= value.viewportHeight
           && Number.isFinite(value.windowBottom) && value.windowBottom >= 0 && value.windowBottom <= value.windowHeight
           && Number.isFinite(value.windowHeight / value.viewportWidth * 100))
+    let projectedRoot = null
+    let projectedProps = new Map()
+    let projectedDataset = new Map()
+    const syncProp = (root, name, value) => {
+      if (projectedProps.get(name) === value) return
+      if (value === null) {
+        root.style.removeProperty(name)
+        projectedProps.set(name, null)
+      } else {
+        root.style.setProperty(name, value)
+        projectedProps.set(name, value)
+      }
+    }
+    const syncData = (root, key, value) => {
+      if (projectedDataset.get(key) === value) return
+      if (value === undefined) {
+        delete root.dataset[key]
+        projectedDataset.set(key, undefined)
+      } else {
+        root.dataset[key] = value
+        projectedDataset.set(key, value)
+      }
+    }
     const project = () => {
       const root = document.documentElement
       if (!root) return
-      root.dataset.alookNativeGeometry = state.status
-      for (const edge of edges) {
-        if (state.insets) root.style.setProperty('--app-safe-area-' + edge, `${state.insets[edge] / state.insets.viewportWidth * 100}vw`)
-        else root.style.removeProperty('--app-safe-area-' + edge)
+      if (root !== projectedRoot) {
+        projectedRoot = root
+        projectedProps = new Map()
+        projectedDataset = new Map()
       }
-      root.dataset.alookNativeCaption = String(state.insets?.caption === true)
+      syncData(root, 'alookNativeGeometry', state.status)
+      const desktopScale = desktop && Number.isFinite(state.insets?.zoom) && state.insets.zoom > 0 ? state.insets.zoom : 1
+      for (const edge of edges) {
+        const nextValue = state.insets
+          ? (desktop ? `${state.insets[edge] / desktopScale}px` : `${state.insets[edge] / state.insets.viewportWidth * 100}vw`)
+          : null
+        syncProp(root, '--app-safe-area-' + edge, nextValue)
+      }
+      syncData(root, 'alookNativeCaption', String(state.insets?.caption === true))
       const hasWindow = state.insets?.windowHeight !== undefined
-      if (hasWindow) root.dataset.alookNativeResize = 'true'
-      else delete root.dataset.alookNativeResize
+      syncData(root, 'alookNativeResize', hasWindow ? 'true' : undefined)
       for (const [field, property] of [['windowHeight', '--app-native-window-height'], ['windowBottom', '--app-native-window-safe-bottom']]) {
-        if (hasWindow) root.style.setProperty(property, `${state.insets[field] / state.insets.viewportWidth * 100}vw`)
-        else root.style.removeProperty(property)
+        syncProp(root, property, hasWindow ? `${state.insets[field] / state.insets.viewportWidth * 100}vw` : null)
       }
     }
     const publish = (status, insets = null) => {
@@ -69,8 +99,10 @@ desktop => {
       clearRetry()
       retryIndex = 0
       const keys = [...edges, 'viewportWidth', 'viewportHeight', 'caption']
+      if (value.zoom !== undefined) keys.push('zoom')
       if (value.windowHeight !== undefined) keys.push('windowHeight', 'windowBottom')
-      if (state.status === 'ready' && keys.every(key => state.insets[key] === value[key])
+      const compareKeys = desktop ? [...edges, 'caption', 'zoom'] : keys
+      if (state.status === 'ready' && compareKeys.every(key => state.insets[key] === value[key])
         && (state.insets.windowHeight === undefined) === (value.windowHeight === undefined)) return
       const insets = Object.freeze(Object.fromEntries(keys.map(key => [key, value[key]])))
       publish('ready', insets)

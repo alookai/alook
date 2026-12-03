@@ -117,7 +117,12 @@ function getSnapshot(): DOMRect | undefined {
 }
 
 const getServerSnapshot = (): DOMRect | undefined => undefined
+const noopSubscribe = () => () => {}
 
-export function useSafeAreaBoundary(): DOMRect | undefined {
-  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
+export function useSafeAreaBoundary(enabled = true): DOMRect | undefined {
+  return useSyncExternalStore(
+    enabled ? subscribe : noopSubscribe,
+    enabled ? getSnapshot : getServerSnapshot,
+    getServerSnapshot,
+  )
 }
