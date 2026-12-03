@@ -47,7 +47,7 @@ export type {
 } from "./im-contract";
 import type { BotFeedbackInput } from "./community-feedback";
 import type { DecisionCardAgentPayload, DecisionCardInput } from "./community-decision-card";
-import type { PlatformMachineRequest, PlatformBotRequest } from "./community-platform";
+import type { PlatformMachineRequest, PlatformBotRequest, PlatformServerRequest } from "./community-platform";
 import type {
   ScheduleCreateRequest,
   ScheduleEvent,
@@ -725,6 +725,7 @@ export interface ServerApi {
   platformMachine?(req: PlatformMachineRequest): Promise<Record<string, unknown>>;
   platformFeedback?(req: BotFeedbackInput): Promise<Record<string, unknown>>;
   platformBot?(req: PlatformBotRequest): Promise<Record<string, unknown>>;
+  platformServer?(req: PlatformServerRequest): Promise<Record<string, unknown>>;
   scheduleList?(req: { from?: string; to?: string; creatorHandle?: string }): Promise<ScheduleListResponse>;
   scheduleCreate?(req: ScheduleCreateRequest): Promise<{ event: ScheduleEvent }>;
   scheduleUpdate?(req: { id: string; patch: ScheduleUpdateRequest }): Promise<{ event: ScheduleEvent }>;

@@ -8,11 +8,12 @@ import {
 } from "../../community-schema";
 import { user } from "../../schema";
 import { communityBotCreationRequest } from "../../bot-creation-schema";
+import { communityServerSetupRequest } from "../../server-setup-schema";
 import { parseRawEmbedsArray } from "../../../community-decision-card";
 import type { MessagePreviewInput } from "../../../lib/message-preview";
 import type { Database } from "../../index";
 
-export interface PushNotificationTarget extends Pick<MessagePreviewInput, "attachments" | "approval" | "botCreation" | "systemKind" | "embeds"> {
+export interface PushNotificationTarget extends Pick<MessagePreviewInput, "attachments" | "approval" | "botCreation" | "serverSetup" | "systemKind" | "embeds"> {
   messageId: string;
   channelId: string;
   authorName: string;
@@ -39,6 +40,8 @@ export async function getPushNotificationTarget(
       content: communityMessage.content,
       type: communityMessage.type,
       requestId: communityBotCreationRequest.id,
+      serverSetupRequestId: communityServerSetupRequest.id,
+      serverSetupSpec: communityServerSetupRequest.spec,
       friendshipId: communityMessage.friendshipId,
       embeds: communityMessage.embeds,
       channelType: communityChannel.type,
@@ -62,6 +65,7 @@ export async function getPushNotificationTarget(
       eq(communityServer.id, communityChannel.serverId),
     )
     .leftJoin(communityBotCreationRequest, eq(communityBotCreationRequest.messageId, communityMessage.id))
+    .leftJoin(communityServerSetupRequest, eq(communityServerSetupRequest.messageId, communityMessage.id))
     .where(eq(communityMessage.id, messageId))
     .limit(1);
   const message = rows[0];
@@ -95,6 +99,7 @@ export async function getPushNotificationTarget(
     attachments,
     ...(message.friendshipId ? { approval: { friendshipId: message.friendshipId } } : {}),
     ...(message.requestId ? { botCreation: { requestId: message.requestId } } : {}),
+    ...(message.serverSetupRequestId ? { serverSetup: { requestId: message.serverSetupRequestId, name: message.serverSetupSpec?.name ?? "" } } : {}),
     ...(message.type === "thread_created" ? { systemKind: "thread" as const } : {}),
     ...(parsedEmbeds ? { embeds: parsedEmbeds } : {}),
   };

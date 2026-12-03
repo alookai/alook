@@ -121,10 +121,10 @@ export function registerUseCommands(program: Command, output: (value: { success:
     })
   for (const kind of ["bot", "server", "machine", "friend"] as const) {
     const command = use.command(kind).description(`Automation ${kind} operations`).exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    if (kind === "bot" || kind === "server") command.option("--create <json>", kind === "bot" ? "bot JSON: name, machineId, backendId, optional description/model/reasoningEffort" : "server JSON: name, optional description")
+    if (kind === "bot" || kind === "server") command.option("--create <json>", kind === "bot" ? 'bot JSON (required: name, machineId, backendId; optional: description, model, reasoningEffort), e.g. {"name":"Mireille","machineId":"m_123","backendId":"claude","description":"Personal butler"}' : 'server JSON (required: name; optional: description), e.g. {"name":"CastPulse","description":"Product hub"}')
     if (kind !== "bot") command.option("--list", `list minimal ${kind} identities`)
     if (kind === "machine") command.option("--list-models", "fetch fresh backend models and reasoning efforts").option("--refresh", "bypass the five-minute model cache").option("--id <machine-id>", "target machine ID for --list-models").option("--backend <backend-id>", "target backend ID for --list-models")
-    if (kind === "server") command.option("--invite <json>", "invite JSON: server and friend full handles").option("--members <server>", "list joined members by full server handle").option("--cursor <cursor>", "next page cursor for --members")
+    if (kind === "server") command.option("--invite <json>", 'invite JSON (full handles), e.g. {"server":"CastPulse#1234","friend":"Mireille#0042"}').option("--members <server>", "list joined members by full server handle").option("--cursor <cursor>", "next page cursor for --members")
     command.action(async () => {
       const options = command.opts<{ create?: string; list?: boolean; invite?: string; listModels?: boolean; id?: string; backend?: string; refresh?: boolean; members?: string; cursor?: string }>()
       if ([options.create !== undefined, options.list === true, options.invite !== undefined, options.listModels === true, options.members !== undefined].filter(Boolean).length !== 1) throw new Error("Choose exactly one action: --create, --list, --invite, --list-models, or --members")

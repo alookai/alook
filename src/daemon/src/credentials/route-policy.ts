@@ -489,6 +489,14 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     locality: { kind: "cloud_only" },
   },
   {
+    id: "servers.setupRequests",
+    methods: ["POST"],
+    pattern: /^\/api\/community\/servers\/setup-requests$/,
+    capability: "send",
+    auditOperation: null,
+    locality: { kind: "cloud_only" },
+  },
+  {
     id: "platform.feedback",
     methods: ["POST"],
     pattern: /^\/api\/community\/platform\/feedback$/,

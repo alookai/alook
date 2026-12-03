@@ -5,6 +5,7 @@ import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "./community-contract"
 import { FriendApprovalPayloadSchema } from "./community-friend-approval"
 import { PARTICIPANT_SOURCE } from "./constants/community"
 import { BotCreationPayloadSchema } from "./community-bot-creation"
+import { ServerSetupPayloadSchema } from "./community-server-setup"
 import { LocalWakesArraySchema } from "./community-cli-contract"
 
 const id = z.string().min(1)
@@ -119,6 +120,7 @@ export const CommunityMessageResourceSchema = z.strictObject({
   thread: messageThreadSchema.optional(),
   approval: FriendApprovalPayloadSchema.optional(),
   botCreation: BotCreationPayloadSchema.optional(),
+  serverSetup: ServerSetupPayloadSchema.optional(),
 })
 
 const CommunityMessagePositionSchema = CommunityMessageResourceSchema.pick({

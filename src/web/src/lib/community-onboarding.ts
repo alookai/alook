@@ -73,12 +73,12 @@ export function advanceCommunityOnboarding(
 export function updateCommunityOnboardingInitialization(runtime: CommunityRuntime, update: (current: OnboardingInitializationProtocol) => OnboardingInitializationProtocol) {
   const current = readCommunityOnboardingState(runtime);
   if (current?.stage !== "initializing") throw new DOMException("Retired onboarding initialization", "AbortError");
-  return publish(runtime, { ...current, initialization: update(current.initialization ?? { checkpoint: {}, step: "creating-bots", result: null, pendingDestination: null }) });
+  return publish(runtime, { ...current, initialization: update(current.initialization ?? { checkpoint: {}, step: "creating-butler", result: null, pendingDestination: null }) });
 }
 
 export function switchCommunityOnboardingSetup(runtime: CommunityRuntime, setupMode: "agent" | "manual") {
   const current = readCommunityOnboardingState(runtime);
-  if (!current?.harness || !["machine", "model", "identity"].includes(current.stage)) return current;
+  if (!current?.harness || !["machine", "model"].includes(current.stage)) return current;
   return publish(runtime, { ...current, stage: "machine", setupMode });
 }
 
@@ -111,7 +111,7 @@ export function completeCommunityOnboarding(runtime: CommunityRuntime, pathname?
   }
   const protocol = currentState.initialization;
   const result = protocol?.result;
-  if (!result || protocol.pendingDestination !== `/c/channels/${result.serverId}/${result.publicChannelId}` || pathname !== protocol.pendingDestination) return currentState;
+  if (!result || protocol.pendingDestination !== `/c/me/${result.dmChannelId}` || pathname !== protocol.pendingDestination) return currentState;
   const assertCurrent = captureAnalyticsOwner(runtime.lifecycle);
   publish(runtime, null);
   trackCommunityOnboardingStageCompleted("initializing", assertCurrent);

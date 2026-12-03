@@ -1,0 +1,224 @@
+"use client"
+
+import { ArrowUpRight, Check, X } from "@/components/icons/lucide"
+import type { ServerSetupMemberPreview, ServerSetupPayload } from "@alook/shared"
+import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+import { ScrollArea as OverlayScrollArea } from "@/components/ui/scroll-area"
+import { ProfileAvatar } from "@/components/avatar"
+import { ServerIcon } from "@/components/community/server-icon"
+import { useServerSetupDecision } from "@/hooks/community/mutations/server-setup"
+import { useCanonicalCommunityProfile } from "@/lib/community-db/projections"
+import { avatarInitial } from "@/lib/community/avatar"
+import { isAbortError } from "@/lib/errors"
+import { tid } from "@/lib/community/testids"
+import { useUiHandlers } from "@/stores/community"
+import type { OpenProfile } from "./profile-types"
+
+const MAX_VISIBLE_AVATARS = 6
+
+function MemberAvatarChip({
+  member,
+  onOpenProfile,
+}: {
+  member: ServerSetupMemberPreview
+  onOpenProfile?: OpenProfile
+}) {
+  const canonical = useCanonicalCommunityProfile(member.userId)
+  const name = canonical?.name ?? member.name
+  const discriminator = canonical?.discriminator ?? member.discriminator
+  const avatar = canonical ? canonical.avatar : member.image
+  const handle = `${name}#${discriminator}`
+
+  const avatarEl = (
+    <ProfileAvatar label={name} seed={member.userId} src={avatar} size={24} />
+  )
+
+  if (onOpenProfile) {
+    return (
+      <button
+        type="button"
+        title={handle}
+        aria-label={handle}
+        onClick={(event) => onOpenProfile(name, event, discriminator, member.userId)}
+        className="relative rounded-full ring-2 ring-card transition-transform hover:z-10 hover:scale-105 focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      >
+        {avatarEl}
+      </button>
+    )
+  }
+
+  return (
+    <span title={handle} aria-label={handle} className="relative rounded-full ring-2 ring-card">
+      {avatarEl}
+    </span>
+  )
+}
+
+export function ServerSetupRequestCard({
+  request,
+  messageId,
+  viewerUserId,
+  onOpenProfile,
+}: {
+  request: ServerSetupPayload
+  messageId: string
+  viewerUserId?: string
+  onOpenProfile?: OpenProfile
+}) {
+  const decide = useServerSetupDecision()
+  const uiHandlers = useUiHandlers()
+  const pending = request.status === "pending"
+  const actionable = pending && viewerUserId === request.ownerUserId
+  const error = actionable && !isAbortError(decide.error) ? decide.error : null
+  const seed = request.createdServer?.id ?? request.requestId
+  const visibleMembers = request.members.slice(0, MAX_VISIBLE_AVATARS)
+  const overflowCount = Math.max(0, request.members.length - MAX_VISIBLE_AVATARS)
+
+  const submit = (decision: "approve" | "decline") => {
+    if (decide.isPending) return
+    decide.mutate({ requestId: request.requestId, messageId, decision })
+  }
+
+  return (
+    <section
+      className="flex w-full max-w-100 min-w-0 flex-col gap-2"
+      aria-label="Server setup request"
+      data-testid={tid.serverSetupRequestCard}
+      data-request-status={request.status}
+    >
+      <article
+        className="relative flex w-full min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-3.5"
+        aria-label={request.name}
+      >
+        <div className="flex items-start gap-3">
+          <ServerIcon
+            id={seed}
+            name={request.name}
+            initial={avatarInitial(request.name)}
+            icon={null}
+            size={44}
+            className="shrink-0 rounded-xl"
+          />
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-muted-foreground">
+                {pending ? "New server proposal" : "Server"}
+              </span>
+              {!pending && (
+                <Badge
+                  variant="secondary"
+                  className={request.status === "approved" ? "gap-1 text-approval-pass" : "gap-1 text-destructive"}
+                >
+                  {request.status === "approved"
+                    ? <Check aria-hidden className="size-3" />
+                    : <X aria-hidden className="size-3" />}
+                  {request.status === "approved" ? "Approved" : "Declined"}
+                </Badge>
+              )}
+            </div>
+            <p
+              title={request.createdServer ? request.createdServer.handle : request.name}
+              className="flex min-w-0 items-baseline text-base font-semibold leading-snug tracking-tight text-foreground"
+            >
+              <span className="min-w-0 truncate">{request.name}</span>
+              {request.createdServer && (
+                <span className="ml-1.5 shrink-0 text-xs font-normal tracking-wide text-muted-foreground">
+                  #{request.createdServer.discriminator}
+                </span>
+              )}
+            </p>
+            {request.description && (
+              <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                {request.description}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <OverlayScrollArea
+          className="flex min-h-0 flex-col"
+          viewportProps={{ tabIndex: 0, "aria-label": `${request.name} reason` }}
+          viewportClassName="max-h-24 overscroll-y-contain rounded-sm pr-1 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <p className="wrap-anywhere whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
+            {request.reason}
+          </p>
+        </OverlayScrollArea>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <div
+              role="group"
+              aria-label="Invited members"
+              className="flex items-center -space-x-1.5"
+            >
+              {visibleMembers.map((member) => (
+                <MemberAvatarChip key={member.userId} member={member} onOpenProfile={onOpenProfile} />
+              ))}
+              {overflowCount > 0 && (
+                <span
+                  className="relative grid size-6 place-items-center rounded-full bg-secondary text-xs font-semibold text-secondary-foreground ring-2 ring-card"
+                  title={`${overflowCount} more`}
+                >
+                  +{overflowCount}
+                </span>
+              )}
+            </div>
+            <span className="text-xs text-muted-foreground">
+              {request.members.length} {request.members.length === 1 ? "member" : "members"}
+            </span>
+          </div>
+
+          {request.status === "approved" && request.createdServer && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-9 gap-1.5"
+              data-testid={tid.serverSetupOpen}
+              onClick={() => uiHandlers.navigate?.(request.createdServer!.id, request.createdServer!.defaultChannelId)}
+            >
+              Open server
+              <ArrowUpRight aria-hidden className="size-3.5" />
+            </Button>
+          )}
+        </div>
+      </article>
+
+      {actionable ? (
+        <div className="flex flex-col gap-2">
+          {error && (
+            <p role="alert" className="wrap-anywhere text-sm text-destructive">
+              {error.message}
+            </p>
+          )}
+          <div className="flex justify-start gap-2" aria-busy={decide.isPending}>
+            <Button
+              size="sm"
+              className="h-11 sm:h-9"
+              disabled={decide.isPending}
+              data-testid={tid.serverSetupApprove}
+              onClick={() => submit("approve")}
+            >
+              {decide.isPending && decide.variables?.decision === "approve" ? "Creating…" : "Create server"}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-11 sm:h-9"
+              disabled={decide.isPending}
+              data-testid={tid.serverSetupDecline}
+              onClick={() => submit("decline")}
+            >
+              {decide.isPending && decide.variables?.decision === "decline" ? "Declining…" : "Decline"}
+            </Button>
+          </div>
+        </div>
+      ) : !pending ? null : (
+        <p role="status" className="text-xs font-medium text-muted-foreground">
+          Waiting for your owner’s decision
+        </p>
+      )}
+    </section>
+  )
+}

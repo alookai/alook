@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 389,
+    "composition": 390,
     "environment": 14,
     "direct": 176,
     "nonvisual": 33
@@ -6119,6 +6119,22 @@
         {
           "story": "web-business-shell-details--running-bots",
           "region": "Original running-bots card view with local rows"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/social/server-setup-request-card.tsx",
+      "application": "Web",
+      "candidates": [
+        "MemberAvatarChip",
+        "ServerSetupRequestCard"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--friends-profiles-and-approvals",
+          "region": "Matching Friends, Status editor, Invite, Approval, Creation request or Bot log/audit specimen; profile cards also open in the real homepage community demo"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."

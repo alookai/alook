@@ -21,6 +21,7 @@ export type MessagePreviewInput = Partial<Pick<CommunityMessageResource,
   attachments?: readonly HtmlPreviewAttachment[]
   approval?: Pick<NonNullable<CommunityMessageResource["approval"]>, "friendshipId">
   botCreation?: Pick<NonNullable<CommunityMessageResource["botCreation"]>, "requestId">
+  serverSetup?: Pick<NonNullable<CommunityMessageResource["serverSetup"]>, "requestId" | "name">
   decisionCard?: DecisionCardEmbed
   botError?: BotErrorEmbed
 }
@@ -319,6 +320,7 @@ function attachmentText(attachment: HtmlPreviewAttachment): string {
 export function messagePreviewText(message: MessagePreviewInput): string {
   if (message.approval) return "Friend request"
   if (message.botCreation) return "Bot creation request"
+  if (message.serverSetup) return message.serverSetup.name ? `Server setup request: ${message.serverSetup.name}` : "Server setup request"
   const decisionCard = message.decisionCard ?? extractDecisionCardFromEmbeds(message.embeds).card
   if (decisionCard) {
     return formatDecisionCardSummary(decisionCard).replace(REDACTED, "[redacted]").replace(/\s+/gu, " ").trim()

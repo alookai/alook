@@ -1,25 +1,36 @@
 import type { ApiRequestOptions } from "@/lib/api/client"
-import type { OnboardingInitializedBot, OnboardingInitializationStep, OnboardingInitializationCheckpoint, OnboardingInitializationResult } from "@/lib/community/models/onboarding"
-export type { OnboardingInitializationStep, OnboardingInitializationCheckpoint, OnboardingInitializationResult } from "@/lib/community/models/onboarding"
+import type {
+  OnboardingInitializedBot,
+  OnboardingInitializationCheckpoint,
+  OnboardingInitializationResult,
+  OnboardingInitializationStep,
+} from "@/lib/community/models/onboarding"
+export type {
+  OnboardingInitializationCheckpoint,
+  OnboardingInitializationResult,
+  OnboardingInitializationStep,
+} from "@/lib/community/models/onboarding"
 import { randomBeamAvatar } from "@/lib/avatar/seed-url"
 import { randomBotName } from "@/lib/community/bot-random-name"
-import { formatHandle, MAX_SERVER_NAME_LENGTH, requiresExplicitModel, slugify } from "@alook/shared"
-
-import { resolveStarterPack, starterPackWakePrompt, type StarterPackBotIdentity } from "./starter-packs"
+import { requiresExplicitModel } from "@alook/shared"
 
 export const ONBOARDING_INITIALIZATION_STEPS = [
-  "creating-bots",
-  "creating-room",
-  "inviting-bots",
-  "preparing-welcome",
+  "creating-butler",
+  "opening-dm",
+  "waking-butler",
 ] as const satisfies readonly OnboardingInitializationStep[]
 
 export const ONBOARDING_INITIALIZATION_LABEL: Record<OnboardingInitializationStep, string> = {
-  "creating-bots": "Creating your bots",
-  "creating-room": "Creating your room",
-  "inviting-bots": "Inviting your bots",
-  "preparing-welcome": "Preparing your first conversation",
+  "creating-butler": "Creating your butler",
+  "opening-dm": "Opening your private chat",
+  "waking-butler": "Waking your butler",
 }
+
+export const MANUAL_BUTLER_BIO =
+  "Your personal Alook butler — helps coordinate your work, add specialist bots, and set up shared workspaces."
+
+export const MANUAL_BUTLER_WAKE_PROMPT =
+  "I just set you up as my first Alook butler. Look around my recent local work on this machine to gather context (or ask me one quick question if nothing is obvious), then skip any intro chatter and suggest the single highest-leverage way Alook's core strengths (parallel specialist bots running asynchronously, stepping away from the terminal to follow up from browser or phone, recurring schedules, or a shared workspace once multi-bot collaboration helps) can lighten my current work — with a quick 1-click choice to start. You can propose new specialist bots or a shared server for me to approve if needed."
 
 export type OnboardingBotCreateResponse = {
   bot: {
@@ -30,39 +41,17 @@ export type OnboardingBotCreateResponse = {
     avatarVersion: number
   }
 }
-type ServerCreateResponse = { server: { id: string; name?: string } }
-type ChannelRow = { id: string; name: string; type: string; categoryId: string | null }
 
-const ROOM_NAMES: Record<string, string> = {
-  office: "work-room",
-  developer: "dev-room",
-  founder: "founder-room",
-  home: "home-room",
-  operations: "operations-room",
-  custom: "team-room",
-}
-
-export function onboardingRoomName(userName: string, role: string) {
-  const roomName = ROOM_NAMES[role] ?? ROOM_NAMES.custom
-  const userSlug = slugify(userName)
-  if (!userSlug) return roomName
-
-  const maxPrefixLength = MAX_SERVER_NAME_LENGTH - roomName.length - 1
-  const userPrefix = userSlug.slice(0, maxPrefixLength).replace(/-+$/g, "")
-  return userPrefix ? `${userPrefix}-${roomName}` : roomName
-}
-
-function ownerHandle(userName: string, discriminator?: string) {
-  return discriminator ? `@${formatHandle(userName, discriminator)}` : userName
+type DmCreateResponse = {
+  conversation: {
+    id: string
+  }
 }
 
 export async function initializeCommunityOnboarding({
   machineId,
   runtime,
   model,
-  identity,
-  userName,
-  userDiscriminator,
   checkpoint = {},
   onCheckpoint,
   onProgress,
@@ -71,17 +60,12 @@ export async function initializeCommunityOnboarding({
   machineId: string
   runtime: string
   model?: string | null
-  identity: string
-  userName: string
-  userDiscriminator?: string
   checkpoint?: OnboardingInitializationCheckpoint
   onCheckpoint?: (checkpoint: OnboardingInitializationCheckpoint) => void
   onProgress?: (step: OnboardingInitializationStep) => void
   services: {
     request: <T>(path: string, options?: ApiRequestOptions) => Promise<T>
-    readChannels: (serverId: string) => Promise<ChannelRow[]>
     publishBot: (bot: OnboardingBotCreateResponse["bot"], requested: { name: string; image: string }) => void | Promise<void>
-    resolveBot: (id: string) => { name: string; discriminator?: string } | undefined
     assert: () => void
   }
 }): Promise<OnboardingInitializationResult> {
@@ -93,19 +77,16 @@ export async function initializeCommunityOnboarding({
     progress = { ...progress, ...next }
     onCheckpoint?.(progress)
   }
-  const pack = resolveStarterPack(identity)
 
-  onProgress?.("creating-bots")
-  const createdByKey = new Map((progress.bots ?? []).map((bot) => [bot.key, bot]))
-  for (const template of pack.bots) {
-    if (createdByKey.has(template.key)) continue
-    const name = template.name ?? randomBotName()
+  onProgress?.("creating-butler")
+  if (!progress.bot?.id) {
+    const name = randomBotName()
     const image = randomBeamAvatar()
     const created = await services.request<OnboardingBotCreateResponse>("/api/community/bots", {
       method: "POST",
       body: JSON.stringify({
         name,
-        description: template.publicBio,
+        description: MANUAL_BUTLER_BIO,
         machineId,
         runtime,
         ...(model ? { model } : {}),
@@ -116,135 +97,46 @@ export async function initializeCommunityOnboarding({
     if (!created.bot.id) throw new Error("Setup progress could not be restored")
     await services.publishBot(created.bot, { name, image })
     const bot: OnboardingInitializedBot = {
-      key: template.key,
       id: created.bot.id,
+      name: created.bot.name ?? name,
+      discriminator: created.bot.discriminator,
     }
-    createdByKey.set(template.key, bot)
-    save({ bots: [...createdByKey.values()] })
+    save({ bot })
   }
 
-  const createdBots = pack.bots.map((template) => createdByKey.get(template.key))
-  if (createdBots.some((bot) => !bot?.id)) throw new Error("Setup progress could not be restored")
-  const bots = createdBots as OnboardingInitializedBot[]
+  const bot = progress.bot
+  if (!bot?.id) throw new Error("Setup progress could not be restored")
 
-  onProgress?.("creating-room")
-  if (!progress.serverId) {
-    const serverName = onboardingRoomName(userName, identity)
-    const createdServer = await services.request<ServerCreateResponse>("/api/community/servers", {
+  onProgress?.("opening-dm")
+  if (!progress.dmChannelId) {
+    const createdDm = await services.request<DmCreateResponse>("/api/community/channels", {
       method: "POST",
-      body: JSON.stringify({ name: serverName }),
+      body: JSON.stringify({ type: "dm", userId: bot.id }),
     })
-    save({
-      serverId: createdServer.server.id,
-      requestedServerName: serverName,
-    })
-  }
-
-  const { serverId } = progress
-  if (!serverId) throw new Error("Setup progress could not be restored")
-
-  onProgress?.("inviting-bots")
-  if (!progress.publicChannelId || !progress.privateChannelId || !progress.tasksChannelId) {
-    const channels = await services.readChannels(serverId)
     services.assert()
-    const publicChannel = channels.find((channel) => channel.name === "all")
-    const privateChannel = channels.find((channel) => channel.name === "room")
-    if (!publicChannel || !privateChannel) {
-      throw new Error("The new room is missing its default channels")
-    }
-    save({ publicChannelId: publicChannel.id, privateChannelId: privateChannel.id })
-    if (!publicChannel.id || !privateChannel.id) throw new Error("Default channels could not be restored")
-    if (!progress.tasksChannelId) {
-      let tasksChannel = channels.find((channel) => channel.name.toLowerCase() === "tasks")
-      if (tasksChannel && (tasksChannel.type !== "forum" || tasksChannel.categoryId !== publicChannel.categoryId)) {
-        throw new Error("The tasks channel must be a public forum beside all")
-      }
-      if (!tasksChannel) {
-        const created = await services.request<{ channel: ChannelRow }>("/api/community/channels", {
-          method: "POST",
-          body: JSON.stringify({ serverId, name: "tasks", type: "forum", categoryId: publicChannel.categoryId }),
-        })
-        services.assert()
-        tasksChannel = created.channel
-      }
-      if (!tasksChannel?.id) throw new Error("The tasks forum could not be restored")
-      await services.request(`/api/community/servers/${serverId}/channels/reorder`, {
-        method: "PATCH",
-        body: JSON.stringify({ channelIds: [
-          publicChannel.id,
-          tasksChannel.id,
-          ...channels.filter((channel) => channel.id !== publicChannel.id && channel.id !== tasksChannel.id).map((channel) => channel.id),
-        ] }),
-      })
-      save({ tasksChannelId: tasksChannel.id })
-    }
+    if (!createdDm.conversation?.id) throw new Error("Could not open chat with your butler")
+    save({ dmChannelId: createdDm.conversation.id })
   }
 
-  const { publicChannelId, privateChannelId } = progress
-  if (!publicChannelId || !privateChannelId) throw new Error("Default channels could not be restored")
+  const { dmChannelId } = progress
+  if (!dmChannelId) throw new Error("Could not open chat with your butler")
 
-  const team: StarterPackBotIdentity[] = bots.map((created) => {
-    const template = pack.bots.find((candidate) => candidate.key === created.key)!
-    const profile = services.resolveBot(created.id)
-    if (!profile?.name) throw new Error("Bot identity could not be restored")
-    return { ...template, ...created, ...profile }
-  })
-  const lead = team.find((bot) => bot.key === "lead")!
-  const onboardingBots = team.map((bot) => ({
-    id: bot.id,
-    wakePrompt: starterPackWakePrompt({
-      pack,
-      bot,
-      team,
-      ownerHandle: ownerHandle(userName, userDiscriminator),
-    }),
-  }))
-
-  onProgress?.("preparing-welcome")
-  const onboardedBotIds = new Set(
-    progress.onboardedBotIds
-      ?? (progress.botsOnboarded ? team.map((bot) => bot.id) : []),
-  )
-  for (const bot of team) {
-    if (onboardedBotIds.has(bot.id)) continue
-    await services.request(`/api/community/servers/${serverId}/onboard`, {
+  onProgress?.("waking-butler")
+  if (!progress.wakeSent) {
+    await services.request(`/api/community/channels/${dmChannelId}/messages`, {
       method: "POST",
       body: JSON.stringify({
-        bots: onboardingBots,
-        leadBotId: lead.id,
-        action: { type: "wake", botId: bot.id },
+        content: MANUAL_BUTLER_WAKE_PROMPT,
+        nonce: `onboard-butler-wake:${bot.id}`,
       }),
     })
-    onboardedBotIds.add(bot.id)
-    save({ onboardedBotIds: [...onboardedBotIds] })
-  }
-
-  if (!progress.botsOnboarded) {
-    await services.request(`/api/community/servers/${serverId}/onboard`, {
-      method: "POST",
-      body: JSON.stringify({
-        bots: onboardingBots,
-        leadBotId: lead.id,
-        action: { type: "finalize" },
-      }),
-    })
-    save({ botsOnboarded: true })
-  }
-
-  if (!progress.leadAddedToPrivate) {
-    await services.request(`/api/community/channels/${privateChannelId}/members`, {
-      method: "POST",
-      body: JSON.stringify({ userId: lead.id }),
-    })
-    save({ leadAddedToPrivate: true })
+    save({ wakeSent: true })
   }
 
   services.assert()
   return {
-    serverId,
-    publicChannelId,
-    privateChannelId,
-    leadBotId: lead.id,
-    bots,
+    dmChannelId,
+    botId: bot.id,
+    botName: bot.name ?? "Your butler",
   }
 }

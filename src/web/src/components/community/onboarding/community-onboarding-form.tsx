@@ -1,32 +1,42 @@
 "use client"
-import { useAtom, useCreateAtom } from "@tanstack/react-store";
+import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 
-
 import { useCallback, useEffect } from "react"
-import { QueryObserver, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import { serverProjectedQueryFn } from "@/hooks/community/use-servers"
 import { writeCommunityProfilePatches } from "@/lib/community/profile-seed"
 import { communityKeys } from "@/lib/query-keys"
 import { usePathname } from "next/navigation"
 
-import { finishCommunityOnboardingAgentSetup, switchCommunityOnboardingHarness, switchCommunityOnboardingSetup, advanceCommunityOnboarding, completeCommunityOnboarding, recoverCommunityOnboardingHarness, skipCommunityOnboarding, useCommunityOnboarding, readCommunityOnboardingState, updateCommunityOnboardingInitialization } from "@/lib/community-onboarding"
+import {
+  advanceCommunityOnboarding,
+  completeCommunityOnboarding,
+  finishCommunityOnboardingAgentSetup,
+  readCommunityOnboardingState,
+  recoverCommunityOnboardingHarness,
+  skipCommunityOnboarding,
+  switchCommunityOnboardingHarness,
+  switchCommunityOnboardingSetup,
+  updateCommunityOnboardingInitialization,
+  useCommunityOnboarding,
+} from "@/lib/community-onboarding"
 
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { X } from "@/components/icons/lucide";
+import { X } from "@/components/icons/lucide"
 import { Dialog as SetupDialog } from "@base-ui/react/dialog"
 import { AppEdgeFade, appBackdropClassName } from "@/components/ui/app-edge-fade"
 import { StepSlide } from "@/components/ui/step-slide"
 import { OnboardingSurface } from "./onboarding-surface"
-import { OnboardingAgentDialog } from "./onboarding-agent-dialog"
+import { OnboardingAgentDialog, type OnboardingAgentConnectedResult } from "./onboarding-agent-dialog"
 import { OnboardingMachineDialog } from "./onboarding-machine-dialog"
+import { findCachedActiveDmId } from "@/lib/community/dm-cache"
+import { useCreateOrGetDm } from "@/hooks/community/mutations"
 import {
   ONBOARDING_HARNESSES,
-  ONBOARDING_IDENTITIES,
   supportsAgentSetup,
 } from "./onboarding-form-options"
 import { beginOnboardingAnalytics } from "@/lib/product-analytics"
@@ -49,18 +59,30 @@ function CommunityOnboardingSteps() {
   const pathname = usePathname()
   const currentUser = useCurrentUser()
   const state = useCommunityOnboarding()
-  const queryClient = useQueryClient(), origin = useCommunityMutationOrigin()
-  const journeyIdentity = JSON.stringify([state?.machineId, state?.harness, state?.identity, state?.model])
+  const queryClient = useQueryClient()
+  const origin = useCommunityMutationOrigin()
+  const createOrGetDm = useCreateOrGetDm()
+  const journeyIdentity = JSON.stringify([state?.machineId, state?.harness, state?.model])
   const source = useCommunityViewSource(`onboarding:${journeyIdentity}`, state?.stage === "initializing")
   const [harness, setHarness] = useAtom(useCreateAtom(""))
-  const [identity, setIdentity] = useAtom(useCreateAtom(""))
-  const [customIdentity, setCustomIdentity] = useAtom(useCreateAtom(""))
   const [model, setModel] = useAtom(useCreateAtom<string | null>(null))
   const requiredModel = requiresExplicitModel(state?.harness)
   const totalSteps = requiredModel ? 4 : 3
   const { machines } = useMachines({ enabled: state?.stage === "model" })
   const selectedRuntime = machines.find((machine) => machine.id === state?.machineId)?.availableRuntimes?.find((runtime) => runtime.id === state?.harness)
   useEffect(() => { setModel(null) }, [state?.machineId, state?.harness, setModel])
+  const openInitializedButlerDm = useCallback((result: { dmChannelId: string }) => {
+    const destination = `/c/me/${result.dmChannelId}`
+    const assert = source.capture()
+    assert()
+    beginOnboardingAnalytics(currentUser.id, result.dmChannelId, captureAnalyticsOwner(communityRuntime.lifecycle))
+    if (!communityRuntime.lifecycle.get().active) return
+    try { assert() } catch { return }
+    const navigatePath = communityRuntime.ui.get().uiHandlers.navigatePath
+    if (!navigatePath) return
+    updateCommunityOnboardingInitialization(communityRuntime, (current) => ({ ...current, pendingDestination: destination }))
+    navigatePath(destination)
+  }, [communityRuntime, currentUser.id, source])
   const commandKey = ["community", "onboarding-initialization", journeyIdentity] as const
   const pending = useMutationState({ filters: { mutationKey: commandKey, status: "pending" }, select: (mutation) => mutation.mutationId })
   const initialization = useMutation({
@@ -68,7 +90,7 @@ function CommunityOnboardingSteps() {
     scope: { id: JSON.stringify(commandKey) },
     mutationFn: async ({ token, profileSnapshot, assert, input }: ReturnType<typeof origin.begin> & {
       assert: ReturnType<typeof source.capture>
-      input: { machineId: string; runtime: string; model?: string | null; identity: string; userName: string; userDiscriminator?: string }
+      input: { machineId: string; runtime: string; model?: string | null }
     }) => {
       assert()
       const original = readCommunityOnboardingState(communityRuntime)
@@ -88,40 +110,25 @@ function CommunityOnboardingSteps() {
               avatar: { avatar: bot.image ?? requested.image, avatarVersion: bot.avatarVersion },
             }], origin.registry, { snapshot: profileSnapshot })
           },
-          resolveBot: (id) => {
-            const profile = origin.registry?.collections.profiles.get(id)
-            return profile?.name === undefined ? undefined : { name: profile.name, discriminator: profile.discriminator ?? undefined }
-          },
-          readChannels: async (serverId) => {
-            assert()
-            await queryClient.invalidateQueries({ queryKey: communityKeys.servers(), exact: true })
-            assert()
-            const options = { queryKey: communityKeys.server(serverId), queryFn: ({ signal }: { signal: AbortSignal }) => serverProjectedQueryFn(queryClient, serverId, signal)(), staleTime: 0 }
-            const observer = new QueryObserver(queryClient, { ...options, enabled: false })
-            const unsubscribe = observer.subscribe(() => undefined)
-            assert.signal.addEventListener("abort", unsubscribe, { once: true })
-            try {
-              assert()
-              await queryClient.query({ ...options, select: undefined })
-              assert()
-              return [...origin.registry!.collections.channels.values()].filter((channel) => channel.serverId === serverId && !channel.parentChannelId).map(({ id, name, type, categoryId }) => ({ id, name: name ?? "", type, categoryId: categoryId ?? null }))
-            } finally { assert.signal.removeEventListener("abort", unsubscribe); unsubscribe() }
-          },
         },
       })
       assert()
       updateCommunityOnboardingInitialization(communityRuntime, (current) => ({ ...current, result }))
-      await queryClient.invalidateQueries({ queryKey: communityKeys.bots(), exact: true })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: communityKeys.bots(), exact: true }),
+        queryClient.invalidateQueries({ queryKey: communityKeys.dms(), exact: true }),
+      ])
       origin.assert(token)
+      openInitializedButlerDm(result)
       return result
     },
   })
   const protocol = state?.initialization
   const initializationCheckpoint = protocol?.checkpoint ?? {}
-  const initializationStep = protocol?.step ?? "creating-bots"
+  const initializationStep = protocol?.step ?? "creating-butler"
   const initializationResult = protocol?.result ?? null
   const currentError = initialization.variables?.assert.signal === source.signal ? initialization.error : null
-  const initializationError = currentError instanceof Error ? currentError.message : "We couldn’t finish setting up your room."
+  const initializationError = currentError instanceof Error ? currentError.message : "We couldn’t finish setting up your butler."
   const initializationStatus = initializationResult ? "success" : pending.length ? "loading" : currentError && !(currentError instanceof DOMException && currentError.name === "AbortError") ? "error" : "idle"
   useEffect(() => {
     const pendingDestination = protocol?.pendingDestination
@@ -135,8 +142,7 @@ function CommunityOnboardingSteps() {
       pending.length ||
       state?.stage !== "initializing" ||
       !state.machineId ||
-      !state.harness ||
-      !state.identity
+      !state.harness
     ) return
 
     const assert = source.tryCapture()
@@ -146,10 +152,10 @@ function CommunityOnboardingSteps() {
       assert()
       await mutateInitialization({
         ...original, assert,
-        input: { machineId: state.machineId, runtime: state.harness, model: state.model, identity: state.identity, userName: currentUser.name, userDiscriminator: currentUser.discriminator },
+        input: { machineId: state.machineId, runtime: state.harness, model: state.model },
       })
     } catch {}
-  }, [pending.length, state, origin, source, mutateInitialization, currentUser.name, currentUser.discriminator])
+  }, [pending.length, state, origin, source, mutateInitialization])
 
   useEffect(() => {
     if (state?.stage === "initializing" && initializationStatus === "idle") {
@@ -186,7 +192,27 @@ function CommunityOnboardingSteps() {
     return <OnboardingAgentDialog
       harness={state.harness ?? ""}
       harnessLabel={harnessLabel(state.harness)}
-      onConnected={() => finishCommunityOnboardingAgentSetup(communityRuntime)}
+      onConnected={(result?: OnboardingAgentConnectedResult) => {
+        finishCommunityOnboardingAgentSetup(communityRuntime)
+        void queryClient.invalidateQueries({ queryKey: communityKeys.bots(), exact: true })
+        void queryClient.invalidateQueries({ queryKey: communityKeys.dms(), exact: true })
+        if (!result?.botId) return
+        const botId = result.botId
+        const openButlerDm = async () => {
+          let dmId = findCachedActiveDmId(queryClient, botId)
+          if (!dmId) {
+            try {
+              const data = await createOrGetDm.mutateAsync({ userId: botId })
+              dmId = data.conversation.id
+            } catch {
+              return
+            }
+          }
+          if (!dmId || !communityRuntime.lifecycle.get().active) return
+          communityRuntime.ui.get().uiHandlers.navigatePath?.(`/c/me/${dmId}`)
+        }
+        void openButlerDm()
+      }}
       onChooseAgent={() => { setHarness(""); recoverCommunityOnboardingHarness(communityRuntime) }}
       onExit={() => skipCommunityOnboarding(communityRuntime)}
     />
@@ -201,7 +227,7 @@ function CommunityOnboardingSteps() {
         totalSteps={totalSteps}
         onExit={() => skipCommunityOnboarding(communityRuntime)}
         onConnected={(machineId) => {
-          advanceCommunityOnboarding(communityRuntime, "machine", requiredModel ? "model" : "identity", { machineId, model: null })
+          advanceCommunityOnboarding(communityRuntime, "machine", requiredModel ? "model" : "initializing", { machineId, model: null })
         }}
         onChooseAnotherHarness={() => {
           setHarness("")
@@ -219,36 +245,14 @@ function CommunityOnboardingSteps() {
   }
 
   if (state.stage === "model") {
-    return <OnboardingModelDialog machineId={state.machineId} onExit={() => skipCommunityOnboarding(communityRuntime)} runtime={selectedRuntime ?? { id: state.harness! }} model={model} onModelChange={setModel} onContinue={() => advanceCommunityOnboarding(communityRuntime, "model", "identity", { model })} />
-  }
-
-  if (state.stage === "identity") {
     return (
-      <OnboardingSelectDialog
-        open
-        onOpenChange={(open) => { if (!open) skipCommunityOnboarding(communityRuntime) }}
-        step={{ current: totalSteps, total: totalSteps }}
-        dismissible
-        title="Which best describes you?"
-        description="We’ll shape the room around your work."
-        options={[...ONBOARDING_IDENTITIES]}
-        value={identity}
-        onValueChange={setIdentity}
-        customOption={{
-          value: "custom",
-          label: "Something else",
-          placeholder: "Your role",
-        }}
-        customValue={customIdentity}
-        onCustomValueChange={setCustomIdentity}
-        submitLabel="Finish setup"
-        onSubmit={(value) => {
-          advanceCommunityOnboarding(communityRuntime, "identity", "initializing", {
-            identity: value,
-          })
-        }}
-        testId={tid.onboardingIdentityDialog}
-        optionTestId={tid.onboardingIdentityOption}
+      <OnboardingModelDialog
+        machineId={state.machineId}
+        onExit={() => skipCommunityOnboarding(communityRuntime)}
+        runtime={selectedRuntime ?? { id: state.harness! }}
+        model={model}
+        onModelChange={setModel}
+        onContinue={() => advanceCommunityOnboarding(communityRuntime, "model", "initializing", { model })}
       />
     )
   }
@@ -265,23 +269,11 @@ function CommunityOnboardingSteps() {
           initializationStatus === "error"
             ? initializationError
             : initializationStatus === "success"
-              ? `${initializationResult?.bots.length ?? 0} bots are in your room and ready to work.`
-              : "Follow along as your room comes together."
+              ? `${initializationResult?.botName ?? "Your butler"} is ready in your private chat.`
+              : "Follow along as your butler comes online."
         }
         onRetry={() => void runInitialization()}
-        onContinue={async () => {
-          if (!initializationResult) return
-          const destination = `/c/channels/${initializationResult.serverId}/${initializationResult.publicChannelId}`
-          const assert = source.capture()
-          assert()
-          beginOnboardingAnalytics(currentUser.id, initializationResult.serverId, captureAnalyticsOwner(communityRuntime.lifecycle))
-          if (!communityRuntime.lifecycle.get().active) return
-          try { assert() } catch { return }
-          const navigate = communityRuntime.ui.get().uiHandlers.navigate
-          if (!navigate) return
-          updateCommunityOnboardingInitialization(communityRuntime, (current) => ({ ...current, pendingDestination: destination }))
-          navigate(initializationResult.serverId, initializationResult.publicChannelId)
-        }}
+        onContinue={() => { if (initializationResult) openInitializedButlerDm(initializationResult) }}
       />
     )
   }
@@ -296,7 +288,7 @@ export function CommunityOnboardingForm() {
   const selected = Boolean(state.harness)
   const agentSetup = supportsAgentSetup(state.harness)
   const mode = state.setupMode === "agent" && agentSetup ? "agent" : "manual"
-  const switching = selected && ["machine", "model", "identity"].includes(state.stage)
+  const switching = selected && ["machine", "model"].includes(state.stage)
   return <SetupDialog.Root open onOpenChange={(_open, details) => details.cancel()}>
     <SetupDialog.Portal>
     <SetupDialog.Backdrop data-slot="onboarding-backdrop" className={`fixed inset-0 z-50 ${appBackdropClassName}`}><AppEdgeFade /></SetupDialog.Backdrop>
@@ -309,13 +301,13 @@ export function CommunityOnboardingForm() {
           if (switching && (value === "manual" || (value === "agent" && agentSetup)) && mode !== value) switchCommunityOnboardingSetup(runtime, value)
         }}>
           <TabsList aria-label="Setup method" className="scrollbar-none">
-            {(["agent", "manual"] as const).map((value) => <TabsTrigger key={value} value={value} data-testid={`onboarding-mode-${value}`} disabled={!switching || (value === "agent" && !agentSetup)}>{value === "agent" ? "With agent" : "Terminal"}</TabsTrigger>)}
+            {(["agent", "manual"] as const).map((value) => <TabsTrigger key={value} value={value} data-testid={`onboarding-mode-${value}`} disabled={!switching || (value === "agent" && !agentSetup)}>{value === "agent" ? "With agent" : "Manual"}</TabsTrigger>)}
           </TabsList>
         </Tabs> : <span className="text-sm text-muted-foreground">Set up your first bot</span>}
         <IconButton type="button" variant="ghost" size="icon" tooltip="Exit setup" className="size-11 text-foreground" onClick={() => skipCommunityOnboarding(runtime)}><X aria-hidden className="size-4" /></IconButton>
       </header>
       <ScrollArea className="flex min-h-0 flex-1 flex-col" viewportClassName="min-h-0 flex-1">
-        <StepSlide testId="onboarding-step-transition" step={`${state.stage}-${mode}`} order={["harness", "machine", "model", "identity", "initializing"].indexOf(state.stage) * 2 + (mode === "manual" ? 1 : 0)}>
+        <StepSlide testId="onboarding-step-transition" step={`${state.stage}-${mode}`} order={["harness", "machine", "model", "initializing"].indexOf(state.stage) * 2 + (mode === "manual" ? 1 : 0)}>
           <CommunityOnboardingSteps />
         </StepSlide>
       </ScrollArea>

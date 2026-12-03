@@ -277,10 +277,15 @@ async function hydrateBrowserMessage(
     ? queries.communityBotCreation.hydrateCreationRequestsForDmMessages(db, [message.id], message.authorId)
         .then((map) => map.get(message.id))
     : Promise.resolve(undefined)
+  const serverSetupRequestPromise = channel.type === "dm" && message.type === "server_setup_request"
+    ? queries.communityServerSetup.hydrateServerSetupRequestsForDmMessages(db, [message.id], message.authorId)
+        .then((map) => map.get(message.id))
+    : Promise.resolve(undefined)
 
-  const [replyTarget, creationRequest, operationId] = await Promise.all([
+  const [replyTarget, creationRequest, serverSetupRequest, operationId] = await Promise.all([
     replyTargetPromise,
     creationRequestPromise,
+    serverSetupRequestPromise,
     deriveCommunityDeliveryOperationId(message.id),
   ])
 
@@ -301,6 +306,7 @@ async function hydrateBrowserMessage(
     message: mapMessageForWs(message, {
       replyMap,
       botCreation: creationRequest,
+      serverSetup: serverSetupRequest,
       clientNonce: clientNonce ?? undefined,
       resourceAttachments: groupAttachments(attachments)[message.id] ?? [],
     }, contract, message.channelId),

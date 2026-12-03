@@ -14,6 +14,7 @@ import { MessageAuthorLine } from "./message-author-line"
 import { messageExternalLinkTargetFromEventTarget } from "./message-external-link"
 import { BotApprovalCard } from "../social/bot-approval-card"
 import { BotCreationRequestCard } from "../social/bot-creation-request-card"
+import { ServerSetupRequestCard } from "../social/server-setup-request-card"
 import { BotErrorCard } from "./bot-error-card"
 import { DecisionCard } from "./decision-card"
 import { EmojiPickerPopover } from "./emoji-picker"
@@ -237,7 +238,7 @@ function useMessageRowView({
     ? (replyAuthorProfile?.name ?? "Deleted user")
     : (m.replyTo?.authorName ?? "Deleted user")
   const visibleContent = m.content ?? ""
-  const htmlPreviews = selectHtmlPreviews(m.approval || m.botCreation || m.decisionCard || m.botError ? "" : visibleContent, m.attachments)
+  const htmlPreviews = selectHtmlPreviews(m.approval || m.botCreation || m.serverSetup || m.decisionCard || m.botError ? "" : visibleContent, m.attachments)
   const reactionGroup = useMessageReactionMotion(m.reactions)
 
   const visibleAttachments = m.attachments?.map((attachment, index) => ({ attachment, index }))
@@ -274,7 +275,7 @@ function useMessageRowView({
     selectMode,
     selectable,
     hoverCapable,
-    isBotCreation: Boolean(m.botCreation),
+    isBotCreation: Boolean(m.botCreation || m.serverSetup),
     disableSwipeReply,
     menuHandlers,
     onCopy,
@@ -445,6 +446,8 @@ function useMessageRowView({
           content: <>
             {m.botCreation ? (
               <BotCreationRequestCard key={m.botCreation.requestId} request={m.botCreation} messageId={m.id} viewerUserId={readOnly ? undefined : viewerUserId} onOpenProfile={onOpenProfile} />
+            ) : m.serverSetup ? (
+              <ServerSetupRequestCard key={m.serverSetup.requestId} request={m.serverSetup} messageId={m.id} viewerUserId={readOnly ? undefined : viewerUserId} onOpenProfile={onOpenProfile} />
             ) : m.approval ? (
               <BotApprovalCard approval={m.approval} readOnly={readOnly} />
             ) : m.decisionCard ? (

@@ -230,6 +230,13 @@ export function OnboardingSelectDialog({
                         orientation="horizontal"
                         className="items-center gap-3 has-[>[data-slot=field-content]]:items-center"
                       >
+                        <RadioGroupItem
+                          id={itemId}
+                          value={option.value}
+                          disabled={option.disabled || locked}
+                          aria-invalid={invalid || undefined}
+                          className="shrink-0"
+                        />
                         <span
                           aria-hidden
                           className="grid size-5 shrink-0 place-items-center text-foreground"
@@ -250,13 +257,6 @@ export function OnboardingSelectDialog({
                             <FieldDescription className="text-xs">{option.description}</FieldDescription>
                           ) : null}
                         </FieldContent>
-                        <RadioGroupItem
-                          id={itemId}
-                          value={option.value}
-                          disabled={option.disabled || locked}
-                          aria-invalid={invalid || undefined}
-                          className="shrink-0"
-                        />
                       </Field>
                     </FieldLabel>
                   )
@@ -304,6 +304,13 @@ export function OnboardingSelectDialog({
                                 orientation="horizontal"
                                 className="items-center gap-3 has-[>[data-slot=field-content]]:items-center"
                               >
+                                <RadioGroupItem
+                                  id={itemId}
+                                  value={option.value}
+                                  disabled={option.disabled || locked}
+                                  aria-invalid={invalid || undefined}
+                                  className="shrink-0"
+                                />
                                 <span
                                   aria-hidden
                                   className="grid size-5 shrink-0 place-items-center text-foreground"
@@ -324,13 +331,6 @@ export function OnboardingSelectDialog({
                                     <FieldDescription className="text-xs">{option.description}</FieldDescription>
                                   ) : null}
                                 </FieldContent>
-                                <RadioGroupItem
-                                  id={itemId}
-                                  value={option.value}
-                                  disabled={option.disabled || locked}
-                                  aria-invalid={invalid || undefined}
-                                  className="shrink-0"
-                                />
                               </Field>
                             </FieldLabel>
                           )
