@@ -1,8 +1,9 @@
 "use client"
 
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react"
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode, type RefObject } from "react"
 import { createStore, useSelector, type Store } from "@tanstack/react-store"
 import { useMessageMarked } from "@/hooks/community/use-inbox"
+import { useScrollHoverSuppression } from "@/hooks/community/use-scroll-hover-suppression"
 import { DropdownMenu, DropdownMenuContent } from "@/components/ui/dropdown-menu"
 import {
   MessageContextItems,
@@ -34,6 +35,8 @@ type MessageOverlayState = {
   hoveredId: string | null
   toolbarOpenId: string | null
   activeMenu: ActiveMessageOverlayMenu | null
+  scrolling: boolean
+  pinnedMessageId: string | null
 }
 
 export type MessageOverlayHost = {
@@ -41,8 +44,18 @@ export type MessageOverlayHost = {
   setHovered: (messageId: string) => void
   clearHovered: (messageId: string) => void
   setToolbarOpen: (messageId: string, open: boolean) => void
+  setScrolling: (scrolling: boolean) => void
+  isScrolling: () => boolean
+  getPinnedMessageId: () => string | null
   openMenu: (menu: ActiveMessageOverlayMenu) => void
   closeMenu: () => void
+}
+
+function resolvePinnedMessageId(
+  toolbarOpenId: string | null,
+  activeMenu: ActiveMessageOverlayMenu | null,
+): string | null {
+  return activeMenu?.messageId ?? toolbarOpenId ?? null
 }
 
 const MessageOverlayHostContext = createContext<MessageOverlayHost | null>(null)
@@ -50,6 +63,8 @@ const noopStore = createStore<MessageOverlayState>({
   hoveredId: null,
   toolbarOpenId: null,
   activeMenu: null,
+  scrolling: false,
+  pinnedMessageId: null,
 })
 
 export function useMessageOverlayHost(): MessageOverlayHost | null {
@@ -141,15 +156,27 @@ function SharedMessageMenuPortal({ store, closeMenu }: {
   )
 }
 
-export function MessageOverlayHostProvider({ children }: { children: ReactNode }) {
+export function MessageOverlayHostProvider({
+  scrollRef,
+  children,
+}: {
+  scrollRef?: RefObject<HTMLDivElement | null>
+  children: ReactNode
+}) {
   const [store] = useState(() => createStore<MessageOverlayState>({
     hoveredId: null,
     toolbarOpenId: null,
     activeMenu: null,
+    scrolling: false,
+    pinnedMessageId: null,
   }))
 
   const setHovered = useCallback((messageId: string) => {
-    store.setState((current) => (current.hoveredId === messageId ? current : { ...current, hoveredId: messageId }))
+    store.setState((current) => (
+      current.scrolling || current.hoveredId === messageId
+        ? current
+        : { ...current, hoveredId: messageId }
+    ))
   }, [store])
 
   const clearHovered = useCallback((messageId: string) => {
@@ -159,26 +186,63 @@ export function MessageOverlayHostProvider({ children }: { children: ReactNode }
   const setToolbarOpen = useCallback((messageId: string, open: boolean) => {
     store.setState((current) => {
       const next = open ? messageId : (current.toolbarOpenId === messageId ? null : current.toolbarOpenId)
-      return current.toolbarOpenId === next ? current : { ...current, toolbarOpenId: next }
+      if (current.toolbarOpenId === next) return current
+      return {
+        ...current,
+        toolbarOpenId: next,
+        pinnedMessageId: resolvePinnedMessageId(next, current.activeMenu),
+      }
     })
   }, [store])
 
+  const setScrolling = useCallback((scrolling: boolean) => {
+    store.setState((current) => {
+      if (scrolling) {
+        const hasOpenOverlay = current.toolbarOpenId !== null || current.activeMenu !== null
+        const nextHoveredId = hasOpenOverlay ? current.hoveredId : null
+        if (current.scrolling && current.hoveredId === nextHoveredId) return current
+        return { ...current, scrolling: true, hoveredId: nextHoveredId }
+      }
+      return current.scrolling ? { ...current, scrolling: false } : current
+    })
+  }, [store])
+
+  const isScrolling = useCallback(() => store.state.scrolling, [store])
+  const getPinnedMessageId = useCallback(() => store.state.pinnedMessageId, [store])
+
   const openMenu = useCallback((menu: ActiveMessageOverlayMenu) => {
-    store.setState((current) => ({ ...current, activeMenu: menu }))
+    store.setState((current) => ({
+      ...current,
+      activeMenu: menu,
+      pinnedMessageId: resolvePinnedMessageId(current.toolbarOpenId, menu),
+    }))
   }, [store])
 
   const closeMenu = useCallback(() => {
-    store.setState((current) => (current.activeMenu === null ? current : { ...current, activeMenu: null }))
+    store.setState((current) => (
+      current.activeMenu === null
+        ? current
+        : {
+            ...current,
+            activeMenu: null,
+            pinnedMessageId: resolvePinnedMessageId(current.toolbarOpenId, null),
+          }
+    ))
   }, [store])
+
+  useScrollHoverSuppression(scrollRef, setScrolling)
 
   const host = useMemo<MessageOverlayHost>(() => ({
     store,
     setHovered,
     clearHovered,
     setToolbarOpen,
+    setScrolling,
+    isScrolling,
+    getPinnedMessageId,
     openMenu,
     closeMenu,
-  }), [clearHovered, closeMenu, openMenu, setHovered, setToolbarOpen, store])
+  }), [clearHovered, closeMenu, getPinnedMessageId, isScrolling, openMenu, setHovered, setScrolling, setToolbarOpen, store])
 
   return (
     <MessageOverlayHostContext.Provider value={host}>

@@ -19,15 +19,14 @@ export const MESSAGE_BLOCK_EXPANDED_STORAGE_KEY = "alook:message-block-expanded:
 const MESSAGE_BLOCK_EXPANDED_LRU_CAP = 200
 
 const expandedStoreListeners = new Set<() => void>()
-let cachedRawExpanded: string | null | undefined = undefined
+let expandedCacheInitialized = false
+let cachedExpandedKeys: string[] = []
 let cachedExpandedSet = new Set<string>()
 let storageEventSubscribed = false
 
-function readExpandedKeysFromStorage(): string[] {
-  if (typeof window === "undefined") return []
+function parseExpandedKeys(raw: string | null): string[] {
+  if (!raw) return []
   try {
-    const raw = window.localStorage.getItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)
-    if (!raw) return []
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
     const unique: string[] = []
@@ -46,17 +45,23 @@ function readExpandedKeysFromStorage(): string[] {
   }
 }
 
-function getExpandedSetSnapshot(): Set<string> {
-  if (typeof window === "undefined") return cachedExpandedSet
+function hydrateExpandedCache() {
+  if (typeof window === "undefined") return
   try {
     const raw = window.localStorage.getItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)
-    if (raw === cachedRawExpanded) return cachedExpandedSet
-    cachedRawExpanded = raw
-    cachedExpandedSet = new Set(readExpandedKeysFromStorage())
-    return cachedExpandedSet
+    cachedExpandedKeys = parseExpandedKeys(raw)
+    cachedExpandedSet = new Set(cachedExpandedKeys)
   } catch {
-    return cachedExpandedSet
+    cachedExpandedKeys = []
+    cachedExpandedSet = new Set()
   }
+  expandedCacheInitialized = true
+}
+
+function getExpandedSetSnapshot(): Set<string> {
+  if (typeof window === "undefined") return cachedExpandedSet
+  if (!expandedCacheInitialized) hydrateExpandedCache()
+  return cachedExpandedSet
 }
 
 function notifyExpandedListeners() {
@@ -67,7 +72,7 @@ function notifyExpandedListeners() {
 
 function handleWindowStorageEvent(event: StorageEvent) {
   if (event.key !== null && event.key !== MESSAGE_BLOCK_EXPANDED_STORAGE_KEY) return
-  cachedRawExpanded = undefined
+  hydrateExpandedCache()
   notifyExpandedListeners()
 }
 
@@ -82,6 +87,9 @@ function subscribeExpandedStore(listener: () => void): () => void {
     if (typeof window !== "undefined" && storageEventSubscribed && expandedStoreListeners.size === 0) {
       window.removeEventListener("storage", handleWindowStorageEvent)
       storageEventSubscribed = false
+      expandedCacheInitialized = false
+      cachedExpandedKeys = []
+      cachedExpandedSet = new Set()
     }
   }
 }
@@ -89,7 +97,8 @@ function subscribeExpandedStore(listener: () => void): () => void {
 function writePersistedExpandedState(key: string, nextExpanded: boolean) {
   if (typeof window === "undefined") return
   try {
-    const current = readExpandedKeysFromStorage().filter((entry) => entry !== key)
+    if (!expandedCacheInitialized) hydrateExpandedCache()
+    const current = cachedExpandedKeys.filter((entry) => entry !== key)
     if (nextExpanded) {
       current.push(key)
       if (current.length > MESSAGE_BLOCK_EXPANDED_LRU_CAP) {
@@ -98,14 +107,15 @@ function writePersistedExpandedState(key: string, nextExpanded: boolean) {
     }
     if (current.length === 0) {
       window.localStorage.removeItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)
-      cachedRawExpanded = null
+      cachedExpandedKeys = []
       cachedExpandedSet = new Set()
     } else {
       const serialized = JSON.stringify(current)
       window.localStorage.setItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, serialized)
-      cachedRawExpanded = serialized
+      cachedExpandedKeys = current
       cachedExpandedSet = new Set(current)
     }
+    expandedCacheInitialized = true
     notifyExpandedListeners()
   } catch {
     // Ignore storage quota or restricted-mode errors.

@@ -707,3 +707,20 @@ it("retries an icon-only attachment failure without explanatory text", async () 
   expect(retried).toHaveAttribute("data-remote-image-state", "ready")
   expect(view.queryByRole("status")).toBeNull()
 })
+
+it("defaults decoding to async on RemoteContentImage and RemoteIdentityImage", () => {
+  const contentView = renderCommunity(React.createElement(RemoteContentImage, {
+    src: "/photo.png",
+    alt: "Photo",
+  }))
+  expect(contentImage(contentView.container)).toHaveAttribute("decoding", "async")
+  contentView.unmount()
+
+  const identityView = renderCommunity(React.createElement(RemoteIdentityImage, {
+    src: "/avatar.png",
+    alt: "Avatar",
+  }))
+  const identityImg = identityView.container.querySelector("img")!
+  expect(identityImg).toHaveAttribute("decoding", "async")
+  identityView.unmount()
+})

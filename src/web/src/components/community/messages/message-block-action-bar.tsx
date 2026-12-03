@@ -1,7 +1,7 @@
 "use client"
 
-import type { MouseEventHandler, ReactNode } from "react"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useRef, useState, type MouseEventHandler, type ReactNode } from "react"
+import { Tooltip, TooltipContent } from "@/components/ui/tooltip"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { cn } from "@/lib/utils"
 
@@ -32,10 +32,10 @@ export function MessageBlockActionBar({
         data-slot="message-block-action-bar"
         data-streamdown={dataStreamdown}
         className={cn(
-          "flex items-center gap-0.5 rounded-lg border border-border bg-popover/90 p-0.5 text-popover-foreground shadow-sm backdrop-blur-xs transition-opacity duration-150 ease-out motion-reduce:transition-none",
+          "flex items-center gap-0.5 rounded-lg border border-border bg-popover/90 p-0.5 text-popover-foreground shadow-sm transition-opacity duration-150 ease-out motion-reduce:transition-none",
           visible
-            ? "pointer-events-auto opacity-100"
-            : "pointer-events-auto opacity-100 [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0 group-hover/block:pointer-events-auto group-hover/block:opacity-100 group-focus-within/block:pointer-events-auto group-focus-within/block:opacity-100",
+            ? "pointer-events-auto opacity-100 backdrop-blur-xs"
+            : "pointer-events-auto opacity-100 backdrop-blur-xs [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:backdrop-blur-none group-hover/block:pointer-events-auto group-hover/block:opacity-100 group-hover/block:backdrop-blur-xs group-focus-within/block:pointer-events-auto group-focus-within/block:opacity-100 group-focus-within/block:backdrop-blur-xs",
         )}
       >
         {children}
@@ -62,8 +62,31 @@ export function MessageBlockActionButton({
   children: ReactNode
 }) {
   const hoverCapable = useHoverCapable()
+  const wrapperRef = useRef<HTMLSpanElement | null>(null)
+  const buttonRef = useRef<HTMLButtonElement | null>(null)
+  const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null)
+
+  const tooltipActive = hoverCapable && label.length > 0
+
+  const showTooltip = () => {
+    if (!tooltipActive) return
+    const nextAnchor = disabled ? wrapperRef.current : buttonRef.current
+    if (nextAnchor) setAnchorEl(nextAnchor)
+  }
+
+  const hideTooltip = () => {
+    setAnchorEl(null)
+  }
+
+  const tooltipPortal = tooltipActive && anchorEl !== null ? (
+    <Tooltip open>
+      <TooltipContent anchor={anchorEl}>{label}</TooltipContent>
+    </Tooltip>
+  ) : null
+
   const button = (
     <button
+      ref={buttonRef}
       type="button"
       data-slot="message-block-action-button"
       data-streamdown={dataStreamdown}
@@ -71,6 +94,17 @@ export function MessageBlockActionButton({
       aria-pressed={pressed}
       disabled={disabled}
       onClick={onClick}
+      onPointerEnter={disabled ? undefined : (event) => {
+        if (event.pointerType === "touch") return
+        showTooltip()
+      }}
+      onPointerLeave={disabled ? undefined : hideTooltip}
+      onPointerDown={disabled ? undefined : hideTooltip}
+      onFocus={disabled ? undefined : showTooltip}
+      onBlur={disabled ? undefined : hideTooltip}
+      onKeyDown={disabled ? undefined : (event) => {
+        if (event.key === "Escape") hideTooltip()
+      }}
       className={cn(
         "inline-flex size-7 cursor-pointer items-center justify-center rounded-md bg-transparent text-muted-foreground transition-colors duration-150 ease-out hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40 motion-reduce:transition-none [&_svg]:size-3.5",
         className,
@@ -84,27 +118,35 @@ export function MessageBlockActionButton({
 
   if (disabled) {
     return (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <span
-              data-slot="icon-button-disabled-trigger"
-              className="inline-flex shrink-0"
-              tabIndex={0}
-            />
-          }
+      <>
+        <span
+          ref={wrapperRef}
+          data-slot="icon-button-disabled-trigger"
+          className="inline-flex shrink-0"
+          tabIndex={0}
+          onPointerEnter={(event) => {
+            if (event.pointerType === "touch") return
+            showTooltip()
+          }}
+          onPointerLeave={hideTooltip}
+          onPointerDown={hideTooltip}
+          onFocus={showTooltip}
+          onBlur={hideTooltip}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") hideTooltip()
+          }}
         >
           {button}
-        </TooltipTrigger>
-        <TooltipContent>{label}</TooltipContent>
-      </Tooltip>
+        </span>
+        {tooltipPortal}
+      </>
     )
   }
 
   return (
-    <Tooltip>
-      <TooltipTrigger render={button} />
-      <TooltipContent>{label}</TooltipContent>
-    </Tooltip>
+    <>
+      {button}
+      {tooltipPortal}
+    </>
   )
 }

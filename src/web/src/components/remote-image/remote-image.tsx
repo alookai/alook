@@ -69,6 +69,7 @@ function IdentityImageAttempt({
         data-share-byte-backed="true"
         src={sourceProps.src}
         alt={alt}
+        decoding="async"
         className={cn(
           "absolute inset-0 size-full object-cover opacity-100 transition-none",
           className,
@@ -104,6 +105,7 @@ function IdentityImageAttempt({
         data-remote-image-state={status}
         {...sourceProps}
         alt={alt}
+        decoding="async"
         className={cn(
           "absolute inset-0 size-full object-cover transition-none",
           visible ? "opacity-100" : "opacity-0",
@@ -154,6 +156,7 @@ function ContentImageAttempt({
   imageClassName,
   imageStyle,
   loading = "lazy",
+  decoding = "async",
   loadingLabel,
   errorLabel = "Image failed to load",
   retryLabel = "Retry",
@@ -198,6 +201,7 @@ function ContentImageAttempt({
         {...sourceProps}
         alt={alt}
         loading={loading}
+        decoding={decoding}
         className={cn(
           "absolute inset-0 size-full",
           status === "ready" ? "opacity-100" : "opacity-0",

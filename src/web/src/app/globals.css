@@ -3323,6 +3323,20 @@ body {
   content-visibility: visible !important;
 }
 
+[data-message-rows][data-scrolling="true"] [data-page-swipe-reply-row] {
+  transition-property: none !important;
+}
+
+[data-message-rows][data-scrolling="true"] [data-page-swipe-reply-row]:not([data-msg-active-bg="true"]):hover {
+  background-color: transparent;
+}
+
+@layer components {
+  .message-image-stack-card-transition {
+    transition-property: transform, opacity;
+  }
+}
+
 .app-safe-viewport {
   top: var(--app-safe-area-top);
   right: var(--app-safe-area-right);

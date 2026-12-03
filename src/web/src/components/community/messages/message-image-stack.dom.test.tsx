@@ -325,4 +325,40 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     expect(selectStack).toHaveAttribute("data-stack-state", "stacked")
     expect(selectStack.querySelectorAll("button")).toHaveLength(0)
   })
+
+  it("suppresses hover fan-out while scrolling, fans out on deliberate pointermove after settle, and scopes will-change-transform", () => {
+    const attachments = Array.from({ length: 3 }, (_, i) => makeImage(i))
+    const message = makeMessage("m-scroll-stack", attachments)
+    const visibleAttachments = attachments.map((attachment, index) => ({ attachment, index }))
+    const view = renderCommunity(
+      <div data-message-rows="" data-scrolling="true">
+        <MessageImageStack
+          message={message}
+          items={visibleAttachments}
+        />
+      </div>,
+    )
+
+    const rowsEl = view.container.querySelector<HTMLElement>("[data-message-rows]")!
+    const stack = view.getByTestId(tid.messageImageStack("m-scroll-stack", 0))
+    const cards = Array.from(stack.querySelectorAll<HTMLElement>("[data-stack-card-slot]"))
+
+    // Resting cards omit will-change-transform and scope transitions to transform/opacity
+    expect(cards.every((card) => !card.className.includes("will-change-transform"))).toBe(true)
+    expect(cards.every((card) => card.className.includes("message-image-stack-card-transition"))).toBe(true)
+    expect(cards.every((card) => !card.className.includes("transition-all"))).toBe(true)
+
+    // PointerEnter while scrolling is suppressed
+    fireEvent.pointerEnter(stack, { pointerType: "mouse" })
+    fireEvent.pointerEnter(cards[1]!, { pointerType: "mouse" })
+    expect(stack).toHaveAttribute("data-stack-state", "stacked")
+    expect(stack).not.toHaveAttribute("data-stack-highlighted-slot")
+
+    // Once scrolling settles, deliberate pointerMove fans out and promotes will-change-transform
+    delete rowsEl.dataset.scrolling
+    fireEvent.pointerMove(cards[1]!, { pointerType: "mouse", clientX: 60, clientY: 60 })
+    expect(stack).toHaveAttribute("data-stack-state", "expanded")
+    expect(stack).toHaveAttribute("data-stack-highlighted-slot", "1")
+    expect(cards.every((card) => card.className.includes("will-change-transform"))).toBe(true)
+  })
 })

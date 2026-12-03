@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest"
-import { fireEvent, screen, waitFor } from "@/test/react-dom-harness"
+import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import type { Msg } from "@/lib/community/models/message"
 import { MessageList } from "./message-list"
@@ -98,6 +98,66 @@ describe("MessageList shared overlay host", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Reply" }))
     expect(onReply).toHaveBeenCalledWith("m0")
 
+    view.unmount()
+  })
+
+  it("suppresses hover toolbar during active scroll, restores after 120ms settle, and keeps menus pinned and clickable", async () => {
+    vi.useFakeTimers()
+    const onCopy = vi.fn()
+    const view = renderCommunity(
+      <MessageList
+        channel="general"
+        messages={makeMessages(10)}
+        onOpenThread={() => {}}
+        onCopy={onCopy}
+      />,
+    )
+
+    const scroller = view.getByTestId(tid.messageScroller)
+    const rowsEl = view.container.querySelector<HTMLElement>("[data-message-rows]")!
+    const row0 = view.getByTestId(tid.message("m0")).querySelector<HTMLElement>("[data-page-swipe-reply-row]")!
+    const row1 = view.getByTestId(tid.message("m1")).querySelector<HTMLElement>("[data-page-swipe-reply-row]")!
+
+    // Idle hover mounts toolbar
+    fireEvent.pointerEnter(row0, { pointerType: "mouse" })
+    expect(view.queryAllByRole("button", { name: "More actions" })).toHaveLength(1)
+
+    // Scroll starts: data-scrolling="true" set, idle hover cleared immediately, new hover ignored
+    act(() => {
+      scroller.dispatchEvent(new Event("scroll"))
+    })
+    expect(rowsEl.dataset.scrolling).toBe("true")
+    expect(scroller.style.pointerEvents).not.toBe("none")
+    expect(rowsEl.style.pointerEvents).not.toBe("none")
+    expect(view.queryAllByRole("button", { name: "More actions" })).toHaveLength(0)
+
+    fireEvent.pointerEnter(row1, { pointerType: "mouse" })
+    expect(view.queryAllByRole("button", { name: "More actions" })).toHaveLength(0)
+
+    // Advancing 100ms stays suppressed; after 120ms idle settle hover resumes
+    act(() => {
+      vi.advanceTimersByTime(100)
+    })
+    expect(rowsEl.dataset.scrolling).toBe("true")
+    act(() => {
+      vi.advanceTimersByTime(25)
+    })
+    expect(rowsEl.dataset.scrolling).toBeUndefined()
+
+    fireEvent.pointerEnter(row1, { pointerType: "mouse" })
+    expect(view.queryAllByRole("button", { name: "More actions" })).toHaveLength(1)
+
+    // Open context menu stays open across scroll and remains clickable
+    fireEvent.contextMenu(row1, { button: 2, clientX: 120, clientY: 160 })
+    act(() => {
+      scroller.dispatchEvent(new Event("scroll"))
+    })
+    expect(rowsEl.dataset.scrolling).toBe("true")
+    expect(screen.getByRole("menu")).toHaveAttribute("data-open", "")
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy Text" }))
+    expect(onCopy).toHaveBeenCalledWith("m1", undefined)
+
+    vi.useRealTimers()
     view.unmount()
   })
 })
