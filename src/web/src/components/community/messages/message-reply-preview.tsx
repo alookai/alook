@@ -4,14 +4,24 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { Msg } from "@/lib/community/models/message"
 
-export function MessageReplyPreview({ reply, authorName, onJump }: {
+export function MessageReplyPreview({ reply, authorName, onJump, avatarSize = 40, hideAvatar = false }: {
   reply: Msg["replyTo"]
   authorName: string
   onJump?: () => void
+  avatarSize?: number
+  hideAvatar?: boolean
 }) {
   if (!reply) return null
   const loading = !reply.deleted && reply.loading === true
-  return <div className="grid grid-cols-[40px_minmax(0,1fr)] gap-2">
+  const gridClass = hideAvatar
+    ? "grid grid-cols-[minmax(0,1fr)]"
+    : avatarSize === 32
+      ? "grid grid-cols-[32px_minmax(0,1fr)] gap-2"
+      : "grid grid-cols-[40px_minmax(0,1fr)] gap-2"
+  const gridStyle = !hideAvatar && avatarSize !== 40 && avatarSize !== 32
+    ? { gridTemplateColumns: `${avatarSize}px minmax(0, 1fr)` }
+    : undefined
+  return <div className={gridClass} style={gridStyle}>
     <Button
       variant="link"
       size="sm"
@@ -19,7 +29,7 @@ export function MessageReplyPreview({ reply, authorName, onJump }: {
       aria-busy={loading || undefined}
       onClick={onJump}
       style={{ height: 20 }}
-      className="col-start-2 flex h-auto min-w-0 items-center justify-start gap-2 whitespace-nowrap p-0 text-left text-[13px] leading-5 font-normal text-muted-foreground hover:text-foreground hover:no-underline"
+      className={`${hideAvatar ? "col-start-1" : "col-start-2"} flex h-auto min-w-0 items-center justify-start gap-2 whitespace-nowrap p-0 text-left text-[13px] leading-5 font-normal text-muted-foreground hover:text-foreground hover:no-underline`}
     >
       <div className="h-2 w-4 shrink-0 rounded-tl-md border-l-2 border-t-2 border-border" />
       {reply.deleted ? <span className="truncate italic text-muted-foreground">Original message was deleted</span> : loading ? (

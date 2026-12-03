@@ -69,4 +69,16 @@ describe("shared message reply preview", () => {
     expect(view.getByText("@Peer")).toBeVisible()
     expect(view.getByText("Original body")).toBeVisible()
   })
+
+  it("removes the avatar gutter when hideAvatar is true and matches 32px compact avatars", () => {
+    const reply = { id: "target", authorName: "Peer", text: "Quoted DM message" }
+    const view = render(<MessageReplyPreview reply={reply} authorName="Peer" hideAvatar avatarSize={32} />)
+    expect((view.container.firstElementChild as HTMLElement).className).toContain("grid-cols-[minmax(0,1fr)]")
+    expect((view.container.firstElementChild as HTMLElement).className).not.toContain("40px")
+    expect(view.getByRole("button", { name: "Show original message" }).className).toContain("col-start-1")
+
+    view.rerender(<MessageReplyPreview reply={reply} authorName="Peer" avatarSize={32} />)
+    expect((view.container.firstElementChild as HTMLElement).className).toContain("grid-cols-[32px_minmax(0,1fr)]")
+    expect(view.getByRole("button", { name: "Show original message" }).className).toContain("col-start-2")
+  })
 })

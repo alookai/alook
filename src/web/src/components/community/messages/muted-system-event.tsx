@@ -84,11 +84,13 @@ export function MutedSystemEventRow({
       data-private-system-event={event.eventKind}
       className="flex h-5 min-w-0 cursor-default select-text items-center gap-2 text-xs text-muted-foreground"
     >
-      <span
-        aria-hidden
-        className={gutterClassName(avatarSize)}
-        style={gutterStyle(avatarSize)}
-      />
+      {avatarSize > 0 ? (
+        <span
+          aria-hidden
+          className={gutterClassName(avatarSize)}
+          style={gutterStyle(avatarSize)}
+        />
+      ) : null}
       <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
         <PrivateEventIcon eventKind={event.eventKind} provider={event.provider} systemIcon={event.systemIcon} />
         {showSource ? (
@@ -139,11 +141,13 @@ export function MutedSystemEventFoldRow({
       data-private-system-event-fold={expanded ? "expanded" : "collapsed"}
       className="flex h-5 min-w-0 items-center gap-2 text-xs text-muted-foreground"
     >
-      <span
-        aria-hidden
-        className={gutterClassName(avatarSize)}
-        style={gutterStyle(avatarSize)}
-      />
+      {avatarSize > 0 ? (
+        <span
+          aria-hidden
+          className={gutterClassName(avatarSize)}
+          style={gutterStyle(avatarSize)}
+        />
+      ) : null}
       <button
         type="button"
         onClick={onToggle}

@@ -8,7 +8,7 @@ import { UserBarExtensionSlot } from "@/components/community/shell/user-bar-exte
 import { UserBar } from "@/components/community/shell/user-bar"
 import { InboxPopover, type InboxTab } from "@/components/community/shell/community-inbox-popover"
 import { InboxMessagePreview } from "@/components/community/shell/inbox-message-preview"
-import type { InboxTodo, UnreadServer } from "@/lib/community/models/inbox"
+import type { InboxTodo, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
 import type { RenderMsg } from "@/lib/community/models/message"
 import { ComposerPreview } from "@/components/community/messages/composer-preview"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
@@ -146,7 +146,48 @@ const SAMPLE_UNREADS: UnreadServer[] = [
   },
 ]
 
+const SAMPLE_UNREAD_DMS: UnreadDm[] = [
+  {
+    channelId: "dm-alli",
+    otherUserId: "demo-alli",
+    otherUserName: "Alli",
+    otherUserDiscriminator: "6011",
+    otherUserAvatar: "A",
+    otherUserAvatarVersion: 0,
+    unreadCount: 2,
+    lastUnreadSeq: 12,
+    lastMessageAt: "2026-11-24T05:12:00.000Z",
+  },
+]
+
 const SAMPLE_UNREAD_MESSAGES: Record<string, RenderMsg[]> = {
+  "dm-alli": [
+    {
+      id: "sb-dm-1",
+      type: "chat",
+      seq: 11,
+      authorId: "demo-alli",
+      authorName: "Alli",
+      createdAt: "2026-11-24T05:11:00.000Z",
+      content: "Removed the hardcoded 40px reply gutter when avatars are hidden.",
+      grouped: false,
+      replyTo: {
+        id: "sb-dm-0",
+        authorName: "gus",
+        text: "Check whether reply previews align flush inside Inbox DM cards.",
+      },
+    },
+    {
+      id: "sb-dm-2",
+      type: "chat",
+      seq: 12,
+      authorId: "demo-alli",
+      authorName: "Alli",
+      createdAt: "2026-11-24T05:12:00.000Z",
+      content: "Also matched 32px compact channel avatars so both DM and channel cards line up.",
+      grouped: true,
+    },
+  ],
   "ch-gus-uiux": [
     {
       id: "sb-uiux-1",
@@ -209,17 +250,23 @@ function InteractiveTodoInbox({ surface, includeUnreads = true }: { surface: "de
         activeTab={tab}
         onActiveTabChange={setTab}
         unreads={includeUnreads ? SAMPLE_UNREADS : []}
-        unreadDms={[]}
+        unreadDms={includeUnreads ? SAMPLE_UNREAD_DMS : []}
         mentions={[]}
         todos={todos}
         marked={[]}
         viewerUserId="viewer-1"
         hasProjectedUnreads={includeUnreads}
         hasProjectedMentions={false}
-        renderUnreadMessages={({ channelId }) => (
+        renderUnreadMessages={({ channelId, continuation }) => (
           <div data-slot="inbox-card-messages" className="flex min-w-0 flex-col gap-1">
             {(SAMPLE_UNREAD_MESSAGES[channelId] ?? []).map((message, index) => (
-              <InboxMessagePreview key={message.id} message={message} first={index === 0} viewerUserId="viewer-1" />
+              <InboxMessagePreview
+                key={message.id}
+                message={message}
+                continuation={continuation}
+                first={index === 0}
+                viewerUserId="viewer-1"
+              />
             ))}
           </div>
         )}

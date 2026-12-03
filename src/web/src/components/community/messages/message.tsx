@@ -389,7 +389,7 @@ function useMessageRowView({
               />
             ) : null
           ),
-          reply: <MessageReplyPreview reply={m.replyTo} authorName={replyAuthorName} onJump={onJumpReply} />,
+          reply: <MessageReplyPreview reply={m.replyTo} authorName={replyAuthorName} onJump={onJumpReply} avatarSize={avatarSize} hideAvatar={hideAvatar} />,
           avatar: <>
             {hideAvatar ? null : m.grouped ? (
               <div className={avatarSize === 32 ? "w-8 shrink-0" : "w-10 shrink-0"} style={avatarSize !== 40 && avatarSize !== 32 ? { width: avatarSize } : undefined} />
@@ -647,7 +647,7 @@ function MessageImpl(props: MessageProps) {
   const overlayHost = useMessageOverlayHost()
 
   if (props.m.type === "system") {
-    return <MutedSystemEventRow event={mutedSystemEventFromMessage(props.m)} avatarSize={props.avatarSize} />
+    return <MutedSystemEventRow event={mutedSystemEventFromMessage(props.m)} avatarSize={props.hideAvatar ? 0 : props.avatarSize} />
   }
 
   if (overlayHost) {
