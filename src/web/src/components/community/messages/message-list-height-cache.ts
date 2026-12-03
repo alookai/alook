@@ -145,7 +145,7 @@ export function estimateFlatItemSize(
   if (item.kind === "leading") return item.hidden ? 0 : 120
   if (item.kind === "trailing") return 56
   if (item.kind === "divider") return item.dateLabel ? 32 : 24
-  if (item.kind === "private_event" || item.kind === "private_event_fold") {
+  if (item.kind === "private_event" || item.kind === "private_event_fold" || item.kind === "bot_error_fold") {
     const padTop = item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX
     const padBottom = item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX
     return 28 + padTop + padBottom

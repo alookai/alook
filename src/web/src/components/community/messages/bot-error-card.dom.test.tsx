@@ -5,7 +5,7 @@ import { buildBotErrorEmbed, formatBotErrorFallbackContent, formatBotErrorFixPro
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { tid } from "@/lib/community/testids"
-import { BotErrorCard } from "./bot-error-card"
+import { BotErrorCard, BotErrorFoldRow, formatBotErrorTitle } from "./bot-error-card"
 import { Message } from "./message"
 
 const navMocks = vi.hoisted(() => ({
@@ -50,6 +50,7 @@ describe("BotErrorCard", () => {
     expect(screen.getByTestId(tid.botErrorCardCopy).getAttribute("aria-label")).toBe("Copy fix prompt")
     expect(screen.getByTestId(tid.botErrorCardCopy).getAttribute("title")).toBeNull()
 
+    expect(screen.getByText("Provider overloaded")).toBeTruthy()
     expect(screen.getByText("provider_overloaded")).toBeTruthy()
     expect(screen.getByText("Model overloaded (529): upstream provider temporarily unavailable.")).toBeTruthy()
     expect(screen.getByText("runtime")).toBeTruthy()
@@ -198,5 +199,74 @@ describe("BotErrorCard", () => {
       fireEvent.click(screen.getByTestId(tid.botErrorCardOpen))
     })
     expect(navMocks.navigatePath).toHaveBeenCalledExactlyOnceWith("/c/me/bots?audit=bot_dm")
+  })
+
+  it("formats known, vendor-prefixed, fallback, and blank error codes into human titles", () => {
+    expect(formatBotErrorTitle("agy.prompt_failed")).toBe("Prompt failed")
+    expect(formatBotErrorTitle("codex.usage_limit_exceeded")).toBe("Usage limit exceeded")
+    expect(formatBotErrorTitle("custom.network_flap-retry")).toBe("Network flap retry")
+    expect(formatBotErrorTitle("___")).toBe("Request failed")
+    expect(formatBotErrorTitle("   ")).toBe("Request failed")
+  })
+})
+
+describe("BotErrorFoldRow", () => {
+  it("renders singular and plural labels, optional date range, and toggles expanded state", () => {
+    const onToggle = vi.fn()
+    const view = render(
+      <BotErrorFoldRow count={1} expanded={false} onToggle={onToggle} />,
+    )
+    const button = screen.getByTestId(tid.botErrorFold)
+    expect(button.getAttribute("aria-expanded")).toBe("false")
+    expect(button.textContent).toContain("1 earlier error")
+    fireEvent.click(button)
+    expect(onToggle).toHaveBeenCalledTimes(1)
+
+    view.rerender(
+      <BotErrorFoldRow
+        count={5}
+        expanded={false}
+        dateRangeLabel="Dec 2 – Yesterday"
+        avatarSize={32}
+        onToggle={onToggle}
+      />,
+    )
+    expect(button.textContent).toContain("5 earlier errors")
+    expect(button.textContent).toContain("Dec 2 – Yesterday")
+
+    view.rerender(
+      <BotErrorFoldRow
+        count={5}
+        expanded={true}
+        dateRangeLabel="Dec 2 – Yesterday"
+        avatarSize={48}
+        onToggle={onToggle}
+      />,
+    )
+    expect(button.getAttribute("aria-expanded")).toBe("true")
+    expect(button.textContent).toContain("Hide 5 earlier errors")
+    expect(button.textContent).not.toContain("Dec 2 – Yesterday")
+
+    view.rerender(
+      <BotErrorFoldRow
+        count={4}
+        expanded={false}
+        collapseAll
+        onToggle={onToggle}
+      />,
+    )
+    expect(button.textContent).toContain("4 errors")
+    expect(button.textContent).not.toContain("earlier")
+
+    view.rerender(
+      <BotErrorFoldRow
+        count={4}
+        expanded={true}
+        collapseAll
+        onToggle={onToggle}
+      />,
+    )
+    expect(button.textContent).toContain("Hide 4 errors")
+    expect(button.textContent).not.toContain("earlier")
   })
 })

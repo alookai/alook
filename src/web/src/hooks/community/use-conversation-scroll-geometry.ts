@@ -74,6 +74,7 @@ export function findMessageIndex(items: FlatItem[], messageId: string): number |
   for (let i = 0; i < items.length; i++) {
     const item = items[i]
     if (item.kind === "message" && item.m.id === messageId) return i
+    if (item.kind === "bot_error_fold" && !item.expanded && item.hiddenMessageIds.includes(messageId)) return i
   }
   return null
 }

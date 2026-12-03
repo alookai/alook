@@ -1198,4 +1198,96 @@ describe("useMessageListController", () => {
     expect(readTallVisible).not.toHaveBeenCalled()
     visibleView.unmount()
   })
+
+  it("folds consecutive bot errors, toggles expand/collapse with scope memory, and auto-expands on jumpTo", () => {
+    const makeBotErr = (id: string, seq: number, createdAt: string) => ({
+      ...baseMessage,
+      id,
+      seq,
+      authorId: "bot-err-1",
+      authorName: "Claudette",
+      createdAt,
+      botError: {
+        kind: "bot_error" as const,
+        version: 1 as const,
+        botId: "bot-err-1",
+        eventId: `ev-${id}`,
+        scope: "runtime",
+        code: "agy.prompt_failed",
+        message: `Boom ${id}`,
+        model: "gemini-4-neon-high",
+        occurredAt: createdAt,
+      },
+    })
+    const errMessages = [
+      makeBotErr("be-1", 1, "2026-01-01T10:00:00.000Z"),
+      makeBotErr("be-2", 2, "2026-01-01T10:05:00.000Z"),
+      makeBotErr("be-3", 3, "2026-01-01T10:10:00.000Z"),
+    ]
+
+    const view = rtlRender(React.createElement(Probe, {
+      value: props({ channelId: "dm-bot-fold", messages: errMessages }),
+    }))
+    expect(latest.items.find((item) => item.kind === "bot_error_fold")).toMatchObject({
+      groupId: "be-1",
+      count: 2,
+      expanded: false,
+    })
+    expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["be-3"])
+
+    // Toggle expand and collapse
+    act(() => latest.toggleBotErrorGroup("be-1"))
+    expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["be-1", "be-2", "be-3"])
+
+    act(() => latest.toggleBotErrorGroup("be-1"))
+    expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["be-3"])
+
+    // jumpTo targeting a hidden error auto-expands its containing fold group
+    act(() => latest.jumpTo("be-2"))
+    expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["be-1", "be-2", "be-3"])
+    expect(mocks.jumpToIndex).toHaveBeenCalledWith("be-2", expect.any(String))
+
+    // Prepending an older error to the expanded group keeps it expanded instead of silently re-collapsing.
+    const withPrepended = [makeBotErr("be-0", 0, "2026-01-01T09:55:00.000Z"), ...errMessages]
+    act(() => {
+      view.rerender(React.createElement(Probe, {
+        value: props({ channelId: "dm-bot-fold", messages: withPrepended }),
+      }))
+    })
+    expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["be-0", "be-1", "be-2", "be-3"])
+
+    // Toggling hide with memberIds cleanly collapses even after prepend + jump expansion.
+    const expandedFold = latest.items.find((item) => item.kind === "bot_error_fold")
+    expect(expandedFold?.kind).toBe("bot_error_fold")
+    act(() => latest.toggleBotErrorGroup(expandedFold!.groupId, expandedFold!.kind === "bot_error_fold" ? expandedFold.memberIds : undefined))
+    expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["be-3"])
+    view.unmount()
+
+    // scrollToMessageId targeting a folded error persists expansion after onScrollTargetConsumed clears scrollToMessageId.
+    const consumed = vi.fn()
+    const scrollView = rtlRender(React.createElement(Probe, {
+      value: props({
+        channelId: "dm-bot-scroll-target",
+        messages: errMessages,
+        scrollToMessageId: "be-2",
+        onScrollTargetConsumed: consumed,
+      }),
+    }))
+    expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["be-1", "be-2", "be-3"])
+    expect(consumed).toHaveBeenCalledWith("be-2")
+
+    // Clearing scrollToMessageId after consumption must NOT snap the card back inside a collapsed pill.
+    act(() => {
+      scrollView.rerender(React.createElement(Probe, {
+        value: props({
+          channelId: "dm-bot-scroll-target",
+          messages: errMessages,
+          scrollToMessageId: null,
+          onScrollTargetConsumed: consumed,
+        }),
+      }))
+    })
+    expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["be-1", "be-2", "be-3"])
+    scrollView.unmount()
+  })
 })

@@ -271,4 +271,28 @@ describe("renderMessageListRow", () => {
     expect(threadHero.container.querySelector(".lucide-hash")).not.toBeNull()
     threadHero.unmount()
   })
+
+  it("renders BotErrorFoldRow and toggles the folded error group", () => {
+    const toggleBotErrorGroup = vi.fn()
+    const view = render(renderMessageListRow(
+      {
+        kind: "bot_error_fold",
+        key: "bot-error-fold:e1",
+        groupId: "e1",
+        count: 3,
+        expanded: false,
+        memberIds: ["e1", "e2", "e3", "e4"],
+        hiddenMessageIds: ["e1", "e2", "e3"],
+        dateRangeLabel: "Dec 2",
+      },
+      props,
+      { ...controller, toggleBotErrorGroup },
+      0,
+    ))
+    const button = view.getByTestId("community-bot-error-fold")
+    expect(button).toHaveTextContent("3 earlier errors")
+    expect(button).toHaveTextContent("Dec 2")
+    button.click()
+    expect(toggleBotErrorGroup).toHaveBeenCalledExactlyOnceWith("e1", ["e1", "e2", "e3", "e4"])
+  })
 })

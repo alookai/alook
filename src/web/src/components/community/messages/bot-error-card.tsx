@@ -1,7 +1,7 @@
 "use client"
 
 import { botErrorActivityHref, formatBotErrorFixPrompt, type BotErrorEmbed } from "@alook/shared"
-import { Check, CircleAlert, Copy } from "@/components/icons/lucide"
+import { Check, ChevronRight, CircleAlert, Copy } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
 import { useTransientState } from "@/hooks/use-transient-state"
 import { useUiHandlers } from "@/stores/community"
@@ -9,6 +9,46 @@ import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 
 const COPY_FEEDBACK_MS = 1800
+
+const KNOWN_ERROR_TITLES: Record<string, string> = {
+  abnormal_exit: "Session ended unexpectedly",
+  runtime_not_available: "Runtime unavailable",
+  incompatible_configuration: "Incompatible configuration",
+  handshake_timeout: "Connection timed out",
+  reset_required: "Session reset required",
+  provider_overloaded: "Provider overloaded",
+  server_overloaded: "Provider overloaded",
+  rate_limited: "Rate limited",
+  model_not_found: "Model not found",
+  usage_limit_exceeded: "Usage limit exceeded",
+  unauthorized: "Authentication required",
+  prompt_failed: "Prompt failed",
+  native_execution_failed: "Execution failed",
+  http_connection_failed: "Connection failed",
+  response_too_many_failed_attempts: "Too many failed attempts",
+  missing_outcome: "Incomplete response",
+  turn_completed_before_command_acceptance: "Turn ended before ack",
+  duplicate_conflict: "Duplicate delivery conflict",
+  enospc: "Disk space full",
+  exit: "Runtime exited",
+  failed_to_start: "Failed to start",
+  error: "Request failed",
+}
+
+export function formatBotErrorTitle(code: string): string {
+  const trimmed = code.trim()
+  if (!trimmed) return "Request failed"
+  const lower = trimmed.toLowerCase()
+  const direct = KNOWN_ERROR_TITLES[lower]
+  if (direct) return direct
+  const dotIdx = lower.lastIndexOf(".")
+  const tail = dotIdx >= 0 && dotIdx < lower.length - 1 ? lower.slice(dotIdx + 1) : lower
+  const mapped = KNOWN_ERROR_TITLES[tail]
+  if (mapped) return mapped
+  const words = tail.replace(/[_-]+/gu, " ").replace(/\s+/gu, " ").trim()
+  if (!words) return "Request failed"
+  return `${words.slice(0, 1).toUpperCase()}${words.slice(1)}`
+}
 
 function formatErrorClock(iso: string): { short: string; full: string } {
   const date = new Date(iso)
@@ -40,10 +80,10 @@ export function BotErrorCard({
   const uiHandlers = useUiHandlers()
   const [copied, setCopied] = useTransientState<boolean>(COPY_FEEDBACK_MS)
   const href = botErrorActivityHref(card.botId)
+  const title = formatBotErrorTitle(card.code)
   const time = formatErrorClock(card.occurredAt)
   const showScope = Boolean(card.scope && card.scope !== card.code)
   const showModel = Boolean(card.model)
-  const showMeta = showScope || showModel
 
   const handleOpen = () => {
     if (readOnly) return
@@ -73,78 +113,157 @@ export function BotErrorCard({
       role={readOnly ? "group" : undefined}
       aria-label={readOnly ? card.code : undefined}
       className={cn(
-        "group/bot-error-card relative mt-1 flex w-full max-w-80 flex-col gap-1 overflow-hidden rounded-lg border border-border/80 bg-card py-1.5 pr-2.5 pl-3 text-left text-xs text-card-foreground shadow-2xs",
-        !readOnly && "transition-colors duration-150 ease-out hover:border-foreground/20 motion-reduce:transition-none",
+        "group/bot-error-card relative mt-1 flex w-full max-w-104 flex-col overflow-hidden rounded-xl border border-border/75 bg-card text-left text-card-foreground",
+        !readOnly && "transition-colors duration-150 ease-out hover:border-foreground/20 hover:bg-muted/35 dark:hover:bg-accent/35 motion-reduce:transition-none",
         className,
       )}
     >
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-y-0 left-0 w-0.5 bg-destructive/75 transition-colors duration-150 group-hover/bot-error-card:bg-destructive"
-      />
       {!readOnly && (
         <button
           type="button"
           data-testid={tid.botErrorCardOpen}
           aria-label={`${card.code} — open Bot Activity`}
           onClick={handleOpen}
-          className="absolute inset-0 z-0 cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          className="absolute inset-0 z-0 cursor-pointer rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
         />
       )}
 
-      <div className="pointer-events-none relative z-10 flex w-full flex-col gap-1">
-        <div className="flex w-full items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <CircleAlert aria-hidden="true" className="size-3.5 shrink-0 text-destructive" strokeWidth={2.1} />
-            <span className="truncate font-mono text-xs font-semibold leading-tight text-destructive">
-              {card.code}
-            </span>
-          </div>
-
-          <div className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
-            <time
-              dateTime={card.occurredAt}
-              title={time.full}
-              className="font-mono text-xs leading-none tabular-nums opacity-75"
-            >
-              {time.short}
-            </time>
-            {!readOnly && (
-              <IconButton
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                data-testid={tid.botErrorCardCopy}
-                data-copied={copied ? "true" : undefined}
-                tooltip={copied ? "Copied" : "Copy fix prompt"}
-                aria-label="Copy fix prompt"
-                onClick={() => void handleCopy()}
-                className="pointer-events-auto relative z-20 size-5 rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+      <div className="pointer-events-none relative z-10 flex w-full flex-col">
+        <div className="flex w-full flex-col gap-1.5 px-3.5 py-2.5">
+          <div className="flex w-full items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <span
+                aria-hidden="true"
+                className="grid size-5 shrink-0 place-items-center rounded-md bg-destructive/10 text-destructive"
               >
-                {copied ? (
-                  <Check aria-hidden="true" className="size-3 text-primary" />
-                ) : (
-                  <Copy aria-hidden="true" className="size-3" />
-                )}
-              </IconButton>
+                <CircleAlert className="size-3" strokeWidth={2} />
+              </span>
+              <span className="truncate text-sm font-medium leading-tight tracking-tight text-foreground">
+                {title}
+              </span>
+            </div>
+
+            {!readOnly && (
+              <div className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground">
+                <IconButton
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  data-testid={tid.botErrorCardCopy}
+                  data-copied={copied ? "true" : undefined}
+                  tooltip={copied ? "Copied" : "Copy fix prompt"}
+                  aria-label="Copy fix prompt"
+                  onClick={() => void handleCopy()}
+                  className="pointer-events-auto relative z-20 size-6 rounded-md text-muted-foreground/75 hover:bg-accent hover:text-foreground"
+                >
+                  {copied ? (
+                    <Check aria-hidden="true" className="size-3 text-primary" />
+                  ) : (
+                    <Copy aria-hidden="true" className="size-3" />
+                  )}
+                </IconButton>
+                <ChevronRight
+                  aria-hidden="true"
+                  className="size-3.5 text-muted-foreground/45 transition-transform duration-150 group-hover/bot-error-card:translate-x-0.5 group-hover/bot-error-card:text-muted-foreground motion-reduce:transition-none motion-reduce:group-hover/bot-error-card:translate-x-0"
+                />
+              </div>
             )}
           </div>
+
+          {card.message && (
+            <div className="line-clamp-2 text-xs leading-relaxed text-muted-foreground wrap-anywhere">
+              {card.message}
+            </div>
+          )}
         </div>
 
-        {card.message && (
-          <div className="line-clamp-2 text-xs leading-snug text-foreground/90 wrap-anywhere">
-            {card.message}
+        <div className="flex w-full items-start justify-between gap-x-3 gap-y-1 border-t border-border/50 bg-muted/25 px-3.5 py-1.5 font-mono text-xs leading-snug text-muted-foreground dark:bg-muted/15">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5">
+            <span className="max-w-full truncate">{card.code}</span>
+            {showScope && <span className="shrink-0">{card.scope}</span>}
+            {showModel && <span className="max-w-full truncate">{card.model}</span>}
           </div>
-        )}
-
-        {showMeta && (
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-xs leading-tight text-muted-foreground/85">
-            {showScope && <span>{card.scope}</span>}
-            {showScope && showModel && <span aria-hidden="true" className="opacity-50">·</span>}
-            {showModel && <span className="truncate">{card.model}</span>}
-          </div>
-        )}
+          <time
+            dateTime={card.occurredAt}
+            title={time.full}
+            className="shrink-0 tabular-nums"
+          >
+            {time.short}
+          </time>
+        </div>
       </div>
+    </div>
+  )
+}
+
+function foldGutterClassName(avatarSize: number): string {
+  return avatarSize === 32 ? "h-6 w-8 shrink-0" : "h-6 w-10 shrink-0"
+}
+
+function foldGutterStyle(avatarSize: number): { width: number } | undefined {
+  return avatarSize !== 40 && avatarSize !== 32 ? { width: avatarSize } : undefined
+}
+
+export function BotErrorFoldRow({
+  count,
+  expanded,
+  collapseAll = false,
+  dateRangeLabel,
+  avatarSize = 40,
+  onToggle,
+}: {
+  count: number
+  expanded: boolean
+  collapseAll?: boolean
+  dateRangeLabel?: string
+  avatarSize?: number
+  onToggle: () => void
+}) {
+  const noun = count === 1 ? "error" : "errors"
+  const qualifier = collapseAll ? "" : " earlier"
+  const label = expanded
+    ? `Hide ${count}${qualifier} ${noun}`
+    : `${count}${qualifier} ${noun}`
+
+  return (
+    <div
+      data-slot="bot-error-fold"
+      data-bot-error-fold={expanded ? "expanded" : "collapsed"}
+      className="flex h-6 min-w-0 items-center gap-2 text-xs text-muted-foreground"
+    >
+      <span
+        aria-hidden="true"
+        className={foldGutterClassName(avatarSize)}
+        style={foldGutterStyle(avatarSize)}
+      />
+      <button
+        type="button"
+        data-testid={tid.botErrorFold}
+        onClick={onToggle}
+        aria-expanded={expanded}
+        className="inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2.5 text-left text-xs leading-none text-muted-foreground transition-colors duration-150 hover:border-foreground/20 hover:bg-muted/75 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <ChevronRight
+          aria-hidden="true"
+          className={cn(
+            "size-3 shrink-0 text-muted-foreground/75 transition-transform duration-150 motion-reduce:transition-none",
+            expanded && "rotate-90",
+          )}
+        />
+        {!expanded && (
+          <span
+            aria-hidden="true"
+            className="size-1.5 shrink-0 rounded-full bg-destructive/75"
+          />
+        )}
+        <span className="truncate font-medium">{label}</span>
+        {!expanded && dateRangeLabel && (
+          <>
+            <span aria-hidden="true" className="shrink-0 opacity-45">·</span>
+            <span className="truncate font-normal">{dateRangeLabel}</span>
+          </>
+        )}
+      </button>
     </div>
   )
 }
