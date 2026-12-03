@@ -1695,7 +1695,7 @@ describe("WebSocketDurableObject", () => {
       }))
     })
 
-    it("enforces per-(botId, code) 60s and per-botId 5m caps via RATE_LIMIT_DO", async () => {
+    it("collapses 30s multi-code cascades, deduplicates repeat signatures for 6h, resets on healthy activity, and enforces RATE_LIMIT_DO 5m storm cap", async () => {
       vi.useFakeTimers()
       vi.setSystemTime(new Date("2026-09-09T06:00:00.000Z"))
       const { durable, ws } = setup()
@@ -1706,7 +1706,7 @@ describe("WebSocketDurableObject", () => {
         createdAt: new Date().toISOString(),
       }))
 
-      const sendError = (code: string) =>
+      const sendError = (code: string, message = `failed ${code}`, scope: "runtime" | "spawn" = "runtime") =>
         durable.webSocketMessage(
           ws as any,
           JSON.stringify({
@@ -1714,7 +1714,20 @@ describe("WebSocketDurableObject", () => {
             agentId: "bot_1",
             event: {
               kind: "error",
-              payload: { scope: "runtime", code, message: `failed ${code}`, model: null },
+              payload: { scope, code, message, model: null },
+            },
+          }),
+        )
+
+      const sendToolCall = () =>
+        durable.webSocketMessage(
+          ws as any,
+          JSON.stringify({
+            type: "bot_audit_event",
+            agentId: "bot_1",
+            event: {
+              kind: "tool_call",
+              payload: { name: "Read" },
             },
           }),
         )
@@ -1726,35 +1739,136 @@ describe("WebSocketDurableObject", () => {
       expect(await mockRateLimitFetch.mock.calls[0]![1].clone().json()).toEqual({ windowMs: 60_000, max: 1 })
       expect(mockRateLimitFetch.mock.calls[1]![0]).toBe("bot-error-alert-storm:bot_1")
       expect(await mockRateLimitFetch.mock.calls[1]![1].clone().json()).toEqual({ windowMs: 300_000, max: 5 })
-
-      // Duplicate code_a within 60s is denied at the code bucket without burning a storm slot.
-      await sendError("code_a")
-      expect(mockRateLimitFetch).toHaveBeenCalledTimes(3)
       expect(mockCreateMessage).toHaveBeenCalledTimes(1)
 
-      // Distinct codes emit up to the 5-per-5m storm cap.
+      // Distinct code within 30s cascade window is collapsed without burning RATE_LIMIT_DO.
       await sendError("code_b")
+      expect(mockRateLimitFetch).toHaveBeenCalledTimes(2)
+      expect(mockCreateMessage).toHaveBeenCalledTimes(1)
+
+      // Duplicate signature after 30s (even with different scope) stays suppressed within 6h cooldown.
+      vi.advanceTimersByTime(31_000)
+      await sendError("code_a", "failed code_a", "spawn")
+      expect(mockCreateMessage).toHaveBeenCalledTimes(1)
+
+      // Distinct codes spaced >= 30s apart emit up to the 5-per-5m storm cap.
+      await sendError("code_b")
+      vi.advanceTimersByTime(31_000)
       await sendError("code_c")
+      vi.advanceTimersByTime(31_000)
       await sendError("code_d")
+      vi.advanceTimersByTime(31_000)
       await sendError("code_e")
       expect(mockCreateMessage).toHaveBeenCalledTimes(5)
 
       // 6th distinct code within 5m is suppressed by the per-bot storm cap.
+      vi.advanceTimersByTime(31_000)
       await sendError("code_f")
       expect(mockCreateMessage).toHaveBeenCalledTimes(5)
 
-      // Advancing 61s clears the per-code cooldown, but the 5m storm window is still full.
-      vi.advanceTimersByTime(61_000)
+      // Advancing past the 5m storm window allows emitting a new code, while code_a is still in 6h repeat cooldown.
+      vi.advanceTimersByTime(5 * 60_000)
       await sendError("code_a")
       expect(mockCreateMessage).toHaveBeenCalledTimes(5)
 
-      // Advancing past the 5m storm window allows emitting again.
-      vi.advanceTimersByTime(5 * 60_000)
+      // Healthy tool_call clears the 6h repeat cooldown so a later recurrence alerts again.
+      await sendToolCall()
       await sendError("code_a")
       expect(mockCreateMessage).toHaveBeenCalledTimes(6)
     })
 
-    it("isolates DM and RATE_LIMIT_DO failures so audit persistence and bot_audit_event_ack still succeed", async () => {
+    it("suppresses internal protocol races and escalates transient errors only after consecutive failures without healthy activity", async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date("2026-09-09T06:00:00.000Z"))
+      const { durable, ws } = setup()
+      mockGetBotBindingWithOwner.mockResolvedValue(binding)
+      let seq = 0
+      mockInsertBotActivityEventAndPrune.mockImplementation(async () => ({
+        id: `audit_filter_${++seq}`,
+        createdAt: new Date().toISOString(),
+      }))
+
+      // Internal protocol/dedup races persist audit rows and ack, but never emit DM cards.
+      for (const code of ["turn_completed_before_command_acceptance", "duplicate_conflict", "session_closed", "runtime_exit"]) {
+        await durable.webSocketMessage(
+          ws as any,
+          JSON.stringify({
+            type: "bot_audit_event",
+            eventId: `ev_${code}`,
+            agentId: "bot_1",
+            event: {
+              kind: "error",
+              payload: { scope: "runtime", code, message: code, model: null },
+            },
+          }),
+        )
+        expect(ws.send).toHaveBeenCalledWith(JSON.stringify({
+          type: "bot_audit_event_ack",
+          eventId: `ev_${code}`,
+        }))
+      }
+      expect(mockInsertBotActivityEventAndPrune).toHaveBeenCalledTimes(4)
+      expect(mockCreateMessage).not.toHaveBeenCalled()
+
+      const sendTransient404 = () =>
+        durable.webSocketMessage(
+          ws as any,
+          JSON.stringify({
+            type: "bot_audit_event",
+            agentId: "bot_1",
+            event: {
+              kind: "error",
+              payload: {
+                scope: "runtime",
+                code: "agy.prompt_failed",
+                message: "execution error: generating and executing: transport error (NotFound, HTTP 404): Requested entity was not found.",
+                model: "gemini-4-neon-high",
+              },
+            },
+          }),
+        )
+
+      // 1st isolated transient HTTP 404 stays in audit log only.
+      await sendTransient404()
+      expect(mockCreateMessage).not.toHaveBeenCalled()
+
+      // Warning text alone does not count as healthy recovery.
+      await durable.webSocketMessage(
+        ws as any,
+        JSON.stringify({
+          type: "bot_audit_event",
+          agentId: "bot_1",
+          event: {
+            kind: "text",
+            payload: { text: "⚠ NOT_FOUND (code 404)", truncated: false, chars: 22 },
+          },
+        }),
+      )
+
+      // Healthy cli_invocation resets the transient streak, so the next isolated 404 still does not alert.
+      await durable.webSocketMessage(
+        ws as any,
+        JSON.stringify({
+          type: "bot_audit_event",
+          agentId: "bot_1",
+          event: {
+            kind: "cli_invocation",
+            payload: { subcommand: "send" },
+          },
+        }),
+      )
+      await sendTransient404()
+      expect(mockCreateMessage).not.toHaveBeenCalled()
+
+      // 2nd consecutive transient failure within 10m escalates and emits a DM error card.
+      vi.advanceTimersByTime(60_000)
+      await sendTransient404()
+      expect(mockCreateMessage).toHaveBeenCalledTimes(1)
+    })
+
+    it("isolates DM and RATE_LIMIT_DO failures so audit persistence and bot_audit_event_ack still succeed without locking 6h cooldown", async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date("2026-09-09T06:00:00.000Z"))
       const { durable, ws } = setup()
       mockGetBotBindingWithOwner.mockResolvedValue(binding)
       mockInsertBotActivityEventAndPrune.mockResolvedValue({
@@ -1790,18 +1904,38 @@ describe("WebSocketDurableObject", () => {
         eventId: "ev_err_fail",
       }))
 
+      // Because createMessage failed, exit_1 must not be locked in 6h cooldown once the 60s RATE_LIMIT_DO window passes.
+      vi.advanceTimersByTime(61_000)
+      mockInsertBotActivityEventAndPrune.mockResolvedValue({
+        id: "audit_err_retry",
+        createdAt: "2026-09-09T06:01:01.000Z",
+      })
+      await durable.webSocketMessage(
+        ws as any,
+        JSON.stringify({
+          type: "bot_audit_event",
+          eventId: "ev_err_retry",
+          agentId: "bot_1",
+          event: {
+            kind: "error",
+            payload: { scope: "exit", code: "exit_1", message: "Process exited", model: null },
+          },
+        }),
+      )
+      expect(mockCreateMessage).toHaveBeenCalledTimes(2)
+
       // RATE_LIMIT_DO failure is also isolated from audit write and ack.
       mockRateLimitFetch.mockRejectedValueOnce(new Error("RATE_LIMIT_DO unavailable"))
       mockInsertBotActivityEventAndPrune.mockResolvedValue({
         id: "audit_err_rl_fail",
-        createdAt: "2026-09-09T06:00:01.000Z",
+        createdAt: "2026-09-09T06:01:02.000Z",
       })
       await durable.webSocketMessage(
         ws as any,
         JSON.stringify({
           type: "bot_audit_event",
           eventId: "ev_err_rl_fail",
-          agentId: "bot_1",
+          agentId: "bot_2",
           event: {
             kind: "error",
             payload: { scope: "exit", code: "exit_2", message: "Process exited", model: null },

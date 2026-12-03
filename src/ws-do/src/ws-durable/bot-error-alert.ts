@@ -1,5 +1,6 @@
 import {
   buildBotErrorEmbed,
+  classifyBotErrorAlert,
   formatBotErrorFallbackContent,
   queries,
   withD1Retry,
@@ -13,6 +14,78 @@ const BOT_ERROR_CODE_WINDOW_MS = 60_000
 const BOT_ERROR_CODE_MAX = 1
 const BOT_ERROR_STORM_WINDOW_MS = 5 * 60_000
 const BOT_ERROR_STORM_MAX = 5
+const BOT_ERROR_TRANSIENT_WINDOW_MS = 10 * 60_000
+const BOT_ERROR_TRANSIENT_MIN_CONSECUTIVE = 2
+const BOT_ERROR_CASCADE_WINDOW_MS = 30_000
+const BOT_ERROR_REPEAT_COOLDOWN_MS = 6 * 60 * 60_000
+const BOT_ERROR_STATE_PREFIX = "bot-error-alert-state:"
+const BOT_ERROR_MAX_TRACKED_SIGNATURES = 32
+
+interface BotErrorAlertState {
+  lastAlertAt?: number
+  transientStreak?: {
+    count: number
+    lastAt: number
+  }
+  alertedSignatures?: Record<string, number>
+}
+
+const botStateLocks = new WeakMap<DurableObjectState, Map<string, Promise<unknown>>>()
+
+function botErrorStateKey(botId: string): string {
+  return `${BOT_ERROR_STATE_PREFIX}${botId}`
+}
+
+async function withBotAlertLock<T>(
+  ctx: DurableObjectState,
+  botId: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  let locks = botStateLocks.get(ctx)
+  if (!locks) {
+    locks = new Map()
+    botStateLocks.set(ctx, locks)
+  }
+  const previous = locks.get(botId) ?? Promise.resolve()
+  const next = previous.then(fn, fn)
+  const settled = next.then(() => undefined, () => undefined)
+  locks.set(botId, settled)
+  try {
+    return await next
+  } finally {
+    if (locks.get(botId) === settled) {
+      locks.delete(botId)
+    }
+  }
+}
+
+function pruneSignatures(
+  signatures: Record<string, number> | undefined,
+  now: number,
+): Record<string, number> {
+  if (!signatures) return {}
+  const active = Object.entries(signatures)
+    .filter(([, ts]) => typeof ts === "number" && now - ts < BOT_ERROR_REPEAT_COOLDOWN_MS)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, BOT_ERROR_MAX_TRACKED_SIGNATURES)
+  return Object.fromEntries(active)
+}
+
+export async function recordBotHealthyActivity(
+  context: WsDurableContext,
+  botId: string,
+): Promise<void> {
+  if (!botId) return
+  try {
+    await withBotAlertLock(context.ctx, botId, async () => {
+      const key = botErrorStateKey(botId)
+      const existing = await context.ctx.storage.get<BotErrorAlertState>(key)
+      if (!existing) return
+      await context.ctx.storage.delete(key)
+    })
+  } catch {
+  }
+}
 
 async function checkBotErrorRateLimit(
   env: Env,
@@ -54,14 +127,6 @@ interface DeliverBotErrorDmAlertInput {
   notifyUser?: (userId: string, payload: unknown) => Promise<void>
 }
 
-/**
- * Emits a bot_error alert card into the owner <-> bot DM, authored by the bot.
- * Enforces durable per-(botId, code) 60s and per-botId 5m storm throttling via
- * `RATE_LIMIT_DO`, passes `skipAuthorWatermark: true` so unread owner DMs sent
- * before the bot failed are preserved, and fans out WS events strictly to
- * `ownerUserId` so the bot never wakes on or pulls its own error cards. All
- * errors are caught and logged so audit writes and acks are never disrupted.
- */
 export async function deliverBotErrorDmAlert(
   context: WsDurableContext,
   db: Database,
@@ -81,23 +146,63 @@ export async function deliverBotErrorDmAlert(
       occurredAt: input.occurredAt,
     })
 
-    const codeAllowed = await checkBotErrorRateLimit(
-      context.env,
-      "bot-error-alert-code",
-      `${input.botId}:${embed.code}`,
-      BOT_ERROR_CODE_WINDOW_MS,
-      BOT_ERROR_CODE_MAX,
-    )
-    if (!codeAllowed) return false
+    const classification = classifyBotErrorAlert(embed)
+    if (classification.disposition === "suppress") {
+      return false
+    }
 
-    const stormAllowed = await checkBotErrorRateLimit(
-      context.env,
-      "bot-error-alert-storm",
-      input.botId,
-      BOT_ERROR_STORM_WINDOW_MS,
-      BOT_ERROR_STORM_MAX,
-    )
-    if (!stormAllowed) return false
+    const admitted = await withBotAlertLock(context.ctx, input.botId, async () => {
+      const now = Date.now()
+      const stateKey = botErrorStateKey(input.botId)
+      const stored = (await context.ctx.storage.get<BotErrorAlertState>(stateKey)) ?? {}
+      const signatures = pruneSignatures(stored.alertedSignatures, now)
+
+      if (classification.disposition === "transient") {
+        const previousStreak = stored.transientStreak
+        const nextCount = previousStreak && now - previousStreak.lastAt < BOT_ERROR_TRANSIENT_WINDOW_MS
+          ? previousStreak.count + 1
+          : 1
+        if (nextCount < BOT_ERROR_TRANSIENT_MIN_CONSECUTIVE) {
+          await context.ctx.storage.put<BotErrorAlertState>(stateKey, {
+            ...(stored.lastAlertAt !== undefined ? { lastAlertAt: stored.lastAlertAt } : {}),
+            transientStreak: { count: nextCount, lastAt: now },
+            ...(Object.keys(signatures).length > 0 ? { alertedSignatures: signatures } : {}),
+          })
+          return false
+        }
+      }
+
+      const lastSameSignatureAt = signatures[classification.signature]
+      if (lastSameSignatureAt !== undefined && now - lastSameSignatureAt < BOT_ERROR_REPEAT_COOLDOWN_MS) {
+        return false
+      }
+
+      if (stored.lastAlertAt !== undefined && now - stored.lastAlertAt < BOT_ERROR_CASCADE_WINDOW_MS) {
+        return false
+      }
+
+      const codeAllowed = await checkBotErrorRateLimit(
+        context.env,
+        "bot-error-alert-code",
+        `${input.botId}:${embed.code}`,
+        BOT_ERROR_CODE_WINDOW_MS,
+        BOT_ERROR_CODE_MAX,
+      )
+      if (!codeAllowed) return false
+
+      const stormAllowed = await checkBotErrorRateLimit(
+        context.env,
+        "bot-error-alert-storm",
+        input.botId,
+        BOT_ERROR_STORM_WINDOW_MS,
+        BOT_ERROR_STORM_MAX,
+      )
+      if (!stormAllowed) return false
+
+      return true
+    })
+
+    if (!admitted) return false
 
     const fallbackContent = formatBotErrorFallbackContent(embed)
     const dm = await withD1Retry(
@@ -119,6 +224,18 @@ export async function deliverBotErrorDmAlert(
       { route: "ws-do:bot-error-dm-message" },
     )
     if (!created) return false
+
+    await withBotAlertLock(context.ctx, input.botId, async () => {
+      const now = Date.now()
+      const stateKey = botErrorStateKey(input.botId)
+      const stored = (await context.ctx.storage.get<BotErrorAlertState>(stateKey)) ?? {}
+      const signatures = pruneSignatures(stored.alertedSignatures, now)
+      signatures[classification.signature] = now
+      await context.ctx.storage.put<BotErrorAlertState>(stateKey, {
+        lastAlertAt: now,
+        alertedSignatures: pruneSignatures(signatures, now),
+      })
+    })
 
     const fetchedProfiles = await withD1Retry(
       () => queries.communityUserProfile.getResourceProfiles(db, [input.botId]),

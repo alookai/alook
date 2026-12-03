@@ -19,7 +19,7 @@ import {
   utcDayKeyDaysAgo,
 } from "@alook/shared"
 import { handleFrameForBoundBot } from "./bound-bot-frame"
-import { deliverBotErrorDmAlert } from "./bot-error-alert"
+import { deliverBotErrorDmAlert, recordBotHealthyActivity } from "./bot-error-alert"
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import {
   broadcastToAudience,
@@ -433,7 +433,9 @@ export async function handleAuditFrame(
           launchId: frame.launchId ?? null,
           createdAt: inserted.createdAt,
         }).catch(() => { })
-        if (frame.event.kind === "error") {
+        if (frame.event.kind === "tool_call" || frame.event.kind === "cli_invocation") {
+          await recordBotHealthyActivity(context, frame.agentId)
+        } else if (frame.event.kind === "error") {
           await deliverBotErrorDmAlert(context, db, {
             ownerUserId: binding.ownerUserId,
             botId: frame.agentId,

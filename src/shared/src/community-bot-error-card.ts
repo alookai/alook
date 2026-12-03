@@ -128,3 +128,130 @@ export function extractBotErrorFromEmbeds(
 export function botErrorActivityHref(botId: string): string {
   return `/c/me/bots?audit=${encodeURIComponent(botId)}`;
 }
+
+export type BotErrorAlertDisposition = "suppress" | "transient" | "actionable";
+
+export interface BotErrorAlertClassification {
+  disposition: BotErrorAlertDisposition;
+  signature: string;
+}
+
+const SUPPRESSED_BOT_ERROR_CODES = new Set([
+  "turn_completed_before_command_acceptance",
+  "duplicate_conflict",
+  "session_stopping",
+  "session_closed",
+  "runtime_exit",
+]);
+
+const ACTIONABLE_BOT_ERROR_CODES = new Set([
+  "runtime_not_available",
+  "incompatible_configuration",
+  "handshake_timeout",
+  "reset_required",
+  "abnormal_exit",
+  "enospc",
+  "codex.unauthorized",
+  "codex.usage_limit_exceeded",
+]);
+
+const ACTIONABLE_MESSAGE_PATTERNS: readonly RegExp[] = [
+  /\bnot logged in\b/i,
+  /\bplease run \/login\b/i,
+  /\boauth\b/i,
+  /\bfailed to authenticate\b/i,
+  /\bauthentication required\b/i,
+  /\binvalid api key\b/i,
+  /\bunauthorized\b/i,
+  /\bhttp\s*(?:401|403)\b/i,
+  /\binsufficient balance\b/i,
+  /\bmonthly quota\b/i,
+  /\busage limit\b/i,
+  /\bquota exceeded\b/i,
+  /\bhit your\b.*\blimit\b/i,
+  /\bpurchase more credits\b/i,
+  /\btop up\b/i,
+  /\bmodel is not supported\b/i,
+  /\bmodel access is disabled\b/i,
+  /\bunknown model\b/i,
+  /\bmodel_not_found\b/i,
+  /\bmodel not found\b/i,
+  /\bis not installed\b/i,
+  /\benoent\b/i,
+  /\benospc\b/i,
+  /\bno rollout found\b/i,
+];
+
+const TRANSIENT_BOT_ERROR_CODES = new Set([
+  "native_execution_failed",
+  "codex.http_connection_failed",
+  "codex.server_overloaded",
+  "codex.response_too_many_failed_attempts",
+  "agy.missing_outcome",
+  "opencode.missing_outcome",
+]);
+
+const TRANSIENT_MESSAGE_PATTERNS: readonly RegExp[] = [
+  /\bhttp\s*(?:404|408|429|500|502|503|504)\b/i,
+  /\bcode\s*(?:404|408|429|500|502|503|504)\b/i,
+  /\bnot_found\b/i,
+  /\brequested entity was not found\b/i,
+  /\bno capacity available\b/i,
+  /\bserver_overloaded\b/i,
+  /\boverloaded\b/i,
+  /\bunavailable\b/i,
+  /\btimed out\b/i,
+  /\btimeout\b/i,
+  /\bfetch failed\b/i,
+  /\beconnreset\b/i,
+  /\beconnrefused\b/i,
+  /\betimedout\b/i,
+  /\bsocket hang up\b/i,
+  /\baborterror\b/i,
+  /\boperation was aborted\b/i,
+  /\bantigravity cli native executor failed\b/i,
+  /\bnative execution terminal could not be verified\b/i,
+  /\bcould not report its version\b/i,
+  /\bworkspace routing discovery\b/i,
+  /(?:^|:\s*)internal error\b/i,
+];
+
+function normalizeSignatureMessage(message: string): string {
+  return message
+    .replace(/https?:\/{1,2}\S+/giu, "<url>")
+    .replace(/request id:\s*[a-f0-9:-]+/giu, "request id:<id>")
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/giu, "<uuid>")
+    .replace(/\b[0-9a-f]{12,}\b/giu, "<hex>")
+    .replace(/\btry again at\s+[^.,;)]+/giu, "try again at <time>")
+    .replace(/\bresets\s+[^.,;)]+/giu, "resets <time>")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .toLowerCase()
+    .slice(0, 96);
+}
+
+export function classifyBotErrorAlert(
+  input: Pick<BotErrorEmbed, "code" | "scope" | "message">,
+): BotErrorAlertClassification {
+  const code = input.code.trim().toLowerCase();
+  const message = input.message.trim();
+  const normalizedMessage = normalizeSignatureMessage(message);
+  const signature = normalizedMessage ? `${code}:${normalizedMessage}` : code;
+
+  if (SUPPRESSED_BOT_ERROR_CODES.has(code)) {
+    return { disposition: "suppress", signature };
+  }
+  if (
+    ACTIONABLE_BOT_ERROR_CODES.has(code)
+    || ACTIONABLE_MESSAGE_PATTERNS.some((pattern) => pattern.test(message))
+  ) {
+    return { disposition: "actionable", signature };
+  }
+  if (
+    TRANSIENT_BOT_ERROR_CODES.has(code)
+    || TRANSIENT_MESSAGE_PATTERNS.some((pattern) => pattern.test(message))
+  ) {
+    return { disposition: "transient", signature };
+  }
+  return { disposition: "actionable", signature };
+}
