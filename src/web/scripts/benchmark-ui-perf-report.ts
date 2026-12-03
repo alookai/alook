@@ -23,10 +23,25 @@ export interface StructuralBudgets {
   maxShellTopDriftPx: number
 }
 
+export interface LatencyCeilings {
+  warmChannelSwitchToPaintMs: number
+  warmServerSwitchToPaintMs: number
+  warmDmSwitchToPaintMs: number
+  messageClickToPaintMs: number
+  messageHoverMsPerHover: number
+  composerTypingMsPerKey: number
+  messageScrollMsPerStepTask: number
+  threadPanelOpenToPaintMs: number
+  popoverInboxOpenToPaintMs: number
+  settingsModalOpenToPaintMs: number
+  resizeMsPerStepTask: number
+}
+
 export interface UiPerfBudgetsFile {
   schemaVersion: number
   baselineCommit?: string
   structural: StructuralBudgets
+  latencyCeilings?: LatencyCeilings
   timing: Record<string, TimingBudgetBand>
 }
 
@@ -182,11 +197,13 @@ export function getCompareRows(): CompareRow[] {
 export function evaluateStructuralBudgets(
   report: UiPerfReport,
   budgets: StructuralBudgets,
+  latencyCeilings?: LatencyCeilings,
 ): { passed: boolean; violations: BudgetViolation[] } {
   const violations: BudgetViolation[] = []
   for (const [engine, data] of Object.entries(report.engines ?? {})) {
-    const checkMax = (metric: string, actual: number | undefined, limit: number, unit: string) => {
+    const checkMax = (metric: string, actual: number | undefined, limit: number | undefined, unit: string) => {
       if (typeof actual !== "number" || !Number.isFinite(actual)) return
+      if (typeof limit !== "number" || !Number.isFinite(limit)) return
       if (actual > limit) {
         violations.push({ engine, metric, actual, limit, unit })
       }
@@ -198,6 +215,20 @@ export function evaluateStructuralBudgets(
     checkMax("warm_server_switch.domGrowthDelta", data.warm_server_switch?.domGrowthDelta, budgets.maxServerSwitchDomGrowth, "nodes")
     checkMax("window_width_resize.sidebarBounceMaxPx", data.window_width_resize?.sidebarBounceMaxPx?.max, budgets.maxSidebarBouncePx, "px")
     checkMax("window_width_resize.shellTopDriftPx", data.window_width_resize?.shellTopDriftPx?.max, budgets.maxShellTopDriftPx, "px")
+
+    if (latencyCeilings) {
+      checkMax("warm_channel_switch.toPaintMs.p50", data.warm_channel_switch?.toPaintMs?.p50, latencyCeilings.warmChannelSwitchToPaintMs, "ms")
+      checkMax("warm_server_switch.toPaintMs.p50", (data.warm_server_switch?.toPaintMs as StatSummary | undefined)?.p50, latencyCeilings.warmServerSwitchToPaintMs, "ms")
+      checkMax("warm_dm_switch.toPaintMs.p50", data.warm_dm_switch?.toPaintMs?.p50, latencyCeilings.warmDmSwitchToPaintMs, "ms")
+      checkMax("message_click.toPaintMs.p50", data.message_click?.toPaintMs?.p50, latencyCeilings.messageClickToPaintMs, "ms")
+      checkMax("message_hover_sweep.msPerHover.p50", data.message_hover_sweep?.msPerHover?.p50, latencyCeilings.messageHoverMsPerHover, "ms")
+      checkMax("composer_typing.msPerKeyP50.p50", data.composer_typing?.msPerKeyP50?.p50, latencyCeilings.composerTypingMsPerKey, "ms")
+      checkMax("message_list_scroll.msPerStepTask.p50", data.message_list_scroll?.msPerStepTask?.p50, latencyCeilings.messageScrollMsPerStepTask, "ms")
+      checkMax("thread_panel_open.toPaintMs.p50", data.thread_panel_open?.toPaintMs?.p50, latencyCeilings.threadPanelOpenToPaintMs, "ms")
+      checkMax("popover_inbox_open.toPaintMs.p50", data.popover_inbox_open?.toPaintMs?.p50, latencyCeilings.popoverInboxOpenToPaintMs, "ms")
+      checkMax("settings_modal_open.toPaintMs.p50", data.settings_modal_open?.toPaintMs?.p50, latencyCeilings.settingsModalOpenToPaintMs, "ms")
+      checkMax("window_width_resize.msPerStepTask.p50", data.window_width_resize?.msPerStepTask?.p50, latencyCeilings.resizeMsPerStepTask, "ms")
+    }
   }
   return { passed: violations.length === 0, violations }
 }
@@ -290,11 +321,11 @@ export function formatSummaryMarkdown(
   report: UiPerfReport,
   budgetsFile: UiPerfBudgetsFile,
 ): string {
-  const check = evaluateStructuralBudgets(report, budgetsFile.structural)
+  const check = evaluateStructuralBudgets(report, budgetsFile.structural, budgetsFile.latencyCeilings)
   const lines: string[] = [
     `## Alook UI Performance Benchmark — \`${report.label}\``,
     "",
-    `- **Structural Ratchet Gate**: ${check.passed ? "✅ PASS" : `❌ FAIL (${check.violations.length} violation(s))`}`,
+    `- **UI Performance Gate (Structural + Catastrophic Latency)**: ${check.passed ? "✅ PASS" : `❌ FAIL (${check.violations.length} violation(s))`}`,
     `- **Config**: \`runs=${report.runs}\`, \`cpuThrottle=${report.cpuThrottle}x\`, \`${report.host.cpu}\` (${report.host.cores} cores, Node ${report.host.node})`,
     "",
   ]

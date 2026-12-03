@@ -15,7 +15,6 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { performance } from "node:perf_hooks"
 import { chromium, webkit, type CDPSession, type Page } from "@playwright/test"
 import {
   compareReports,
@@ -60,6 +59,7 @@ interface CliArgs {
   out: string | null
   summaryOut: string | null
   checkBudgets: boolean
+  checkReport: string | null
   budgetsPath: string
   compare: [string, string] | null
   maxRegressionPct: number | null
@@ -78,6 +78,7 @@ function parseArgs(argv: string[]): CliArgs {
     out: null,
     summaryOut: null,
     checkBudgets: false,
+    checkReport: null,
     budgetsPath: DEFAULT_BUDGETS_PATH,
     compare: null,
     maxRegressionPct: null,
@@ -99,6 +100,7 @@ function parseArgs(argv: string[]): CliArgs {
         args.budgetsPath = argv[++i]
       }
     } else if (a === "--budgets") args.budgetsPath = argv[++i]
+    else if (a === "--check-report") args.checkReport = argv[++i]
     else if (a === "--compare") args.compare = [argv[++i], argv[++i]]
     else if (a === "--max-regression-pct") args.maxRegressionPct = Number(argv[++i])
   }
@@ -495,11 +497,11 @@ async function measureClickAction(
           reject(new Error(`Selector not found: ${sel}`))
           return
         }
-        const t0 = performance.now()
+        const t0 = window.performance.now()
         el.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true }))
         el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }))
         el.click()
-        const syncClickMs = performance.now() - t0
+        const syncClickMs = window.performance.now() - t0
         const checkReady = () => {
           if (targetId) {
             const surface = document.querySelector(`[data-slot="community-conversation-surface"][data-channel-id="${targetId}"]`)
@@ -518,7 +520,7 @@ async function measureClickAction(
             setTimeout(() => {
               resolve({
                 syncClickMs: Number(syncClickMs.toFixed(2)),
-                toPaintMs: Number((performance.now() - t0).toFixed(2)),
+                toPaintMs: Number((window.performance.now() - t0).toFixed(2)),
                 domNodes: document.getElementsByTagName("*").length,
               })
             }, 0)
@@ -578,7 +580,7 @@ async function measureResizeSweep(page: Page, cdp: CDPSession | null): Promise<R
                   ? Math.abs(f3.sidebarRight - f3.userBarRight)
                   : 0
               resolve({
-                wallMs: Number((performance.now() - t0).toFixed(2)),
+                wallMs: Number((window.performance.now() - t0).toFixed(2)),
                 sidebarBouncePx: Number(sidebarBouncePx.toFixed(2)),
                 userBarDesyncPx: Number(userBarDesyncPx.toFixed(2)),
                 shellTop: f3.shellTop,
@@ -586,11 +588,11 @@ async function measureResizeSweep(page: Page, cdp: CDPSession | null): Promise<R
             }, 70)
           })
         }
-        const onResize = () => finish(readGeom(), performance.now())
+        const onResize = () => finish(readGeom(), window.performance.now())
         window.addEventListener("resize", onResize, { once: true })
         setTimeout(() => {
           window.removeEventListener("resize", onResize)
-          finish(readGeom(), performance.now())
+          finish(readGeom(), window.performance.now())
         }, 1500)
       })
     }
@@ -765,11 +767,11 @@ async function measureMessageListScroll(page: Page, cdp: CDPSession | null): Pro
           }
           const dir = i < steps / 2 ? -1 : 1
           const stepPx = Math.max(240, Math.round(maxScroll / (steps / 2)))
-          const t0 = performance.now()
+          const t0 = window.performance.now()
           scroller.scrollTop = Math.max(0, Math.min(maxScroll, scroller.scrollTop + dir * stepPx))
           requestAnimationFrame(() => {
             setTimeout(() => {
-              deltas.push(Number((performance.now() - t0).toFixed(2)))
+              deltas.push(Number((window.performance.now() - t0).toFixed(2)))
               i += 1
               runStep()
             }, 0)
@@ -1188,6 +1190,21 @@ async function main() {
     return
   }
 
+  if (args.checkReport) {
+    const saved = JSON.parse(fs.readFileSync(args.checkReport, "utf8")) as UiPerfReport
+    const check = evaluateStructuralBudgets(saved, budgetsFile.structural, budgetsFile.latencyCeilings)
+    console.log(formatSummaryMarkdown(saved, budgetsFile))
+    if (!check.passed) {
+      console.error(`\n[bench] FAIL: ${check.violations.length} budget violation(s):`)
+      for (const v of check.violations) {
+        console.error(`  - [${v.engine}] ${v.metric}: ${v.actual} ${v.unit} > limit ${v.limit} ${v.unit}`)
+      }
+      process.exit(1)
+    }
+    console.error("[bench] PASS: All UI performance budgets passed.")
+    return
+  }
+
   assertLocalBenchmarkUrl(args.url)
   const dataset = await seedDataset(args.url, args)
   const report: UiPerfReport = {
@@ -1238,15 +1255,15 @@ async function main() {
   }
 
   if (args.checkBudgets) {
-    const check = evaluateStructuralBudgets(report, budgetsFile.structural)
+    const check = evaluateStructuralBudgets(report, budgetsFile.structural, budgetsFile.latencyCeilings)
     if (!check.passed) {
-      console.error(`\n[bench] FAIL: ${check.violations.length} structural budget violation(s):`)
+      console.error(`\n[bench] FAIL: ${check.violations.length} budget violation(s):`)
       for (const v of check.violations) {
         console.error(`  - [${v.engine}] ${v.metric}: ${v.actual} ${v.unit} > limit ${v.limit} ${v.unit}`)
       }
       process.exit(1)
     }
-    console.error("[bench] PASS: All structural UI performance budgets passed.")
+    console.error("[bench] PASS: All UI performance budgets passed.")
   }
 }
 

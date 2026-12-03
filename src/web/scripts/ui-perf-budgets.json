@@ -1,27 +1,28 @@
 {
-  "$comment": "Ratchet budgets for Alook /c UI Performance Benchmark. Structural ceilings are hardware-independent (0% CI flake) and MUST only ratchet downward as perf PRs merge.",
+  "$comment": "Alook /c UI Performance Gate budgets. Enforces both hardware-independent structural/geometry invariants (0% CI flake) and generous catastrophic user-felt latency ceilings (guards against pure-JS regressions on shared CI runners). Must only tighten downward over time.",
   "schemaVersion": 1,
-  "baselineCommit": "e0994dac5",
+  "baselineCommit": "post-1692-1696-1697",
   "structural": {
     "maxErrors": 0,
-    "maxHasRules": 200,
-    "maxContainerRules": 45,
-    "maxDomNodesOnChannel": 3300,
+    "maxHasRules": 140,
+    "maxContainerRules": 15,
+    "maxDomNodesOnChannel": 1600,
     "maxServerSwitchDomGrowth": 10,
-    "maxSidebarBouncePx": 75,
+    "maxSidebarBouncePx": 1,
     "maxShellTopDriftPx": 1
   },
-  "ratchetTargets": {
-    "afterPr1696": {
-      "maxHasRules": 140
-    },
-    "afterPr1697": {
-      "maxContainerRules": 15,
-      "maxSidebarBouncePx": 0.5
-    },
-    "afterPr1692": {
-      "maxDomNodesOnChannel": 1200
-    }
+  "latencyCeilings": {
+    "warmChannelSwitchToPaintMs": 500,
+    "warmServerSwitchToPaintMs": 550,
+    "warmDmSwitchToPaintMs": 500,
+    "messageClickToPaintMs": 400,
+    "messageHoverMsPerHover": 120,
+    "composerTypingMsPerKey": 60,
+    "messageScrollMsPerStepTask": 80,
+    "threadPanelOpenToPaintMs": 650,
+    "popoverInboxOpenToPaintMs": 300,
+    "settingsModalOpenToPaintMs": 300,
+    "resizeMsPerStepTask": 150
   },
   "timing": {
     "warm_channel_switch_toPaintMs": { "good": 50, "warn": 100, "unit": "ms" },

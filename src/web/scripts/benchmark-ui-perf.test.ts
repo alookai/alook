@@ -25,8 +25,8 @@ function makeReport(label: string, overrides?: Partial<EngineReport>): UiPerfRep
       totalCssRules: 6500,
       hasRuleCount: 132,
       containerRuleCount: 13,
-      domNodesOnChannel: 2800,
-      renderedMessageRows: 60,
+      domNodesOnChannel: 1126,
+      renderedMessageRows: 18,
     },
     warm_channel_switch: { toPaintMs: makeStat(120), taskMs: makeStat(180), recalcStyleMs: makeStat(90) },
     warm_server_switch: { toPaintMs: makeStat(130), domGrowthDelta: 0 },
@@ -103,13 +103,32 @@ describe("benchmark-ui-perf-report", () => {
     })
   })
 
-  it("passes structural budget evaluation when within ratchet ceilings", () => {
+  it("passes structural + catastrophic latency evaluation when within budgets", () => {
     const filePath = path.resolve(import.meta.dirname, "ui-perf-budgets.json")
     const budgets = JSON.parse(fs.readFileSync(filePath, "utf8")) as UiPerfBudgetsFile
     const report = makeReport("good")
-    const result = evaluateStructuralBudgets(report, budgets.structural)
+    const result = evaluateStructuralBudgets(report, budgets.structural, budgets.latencyCeilings)
     expect(result.passed).toBe(true)
     expect(result.violations).toEqual([])
+  })
+
+  it("catches pure-JS catastrophic latency regressions even when DOM and CSSOM stay clean", () => {
+    const filePath = path.resolve(import.meta.dirname, "ui-perf-budgets.json")
+    const budgets = JSON.parse(fs.readFileSync(filePath, "utf8")) as UiPerfBudgetsFile
+    const slowJs = makeReport("slow-js", {
+      warm_channel_switch: { toPaintMs: makeStat(620), taskMs: makeStat(650), recalcStyleMs: makeStat(40) },
+      message_click: { toPaintMs: makeStat(450), taskMs: makeStat(440), recalcStyleMs: makeStat(20) },
+      composer_typing: { msPerKeyP50: makeStat(85), taskPerKeyMs: makeStat(70) },
+    })
+    const result = evaluateStructuralBudgets(slowJs, budgets.structural, budgets.latencyCeilings)
+    expect(result.passed).toBe(false)
+    expect(result.violations.map((v) => v.metric)).toEqual(
+      expect.arrayContaining([
+        "warm_channel_switch.toPaintMs.p50",
+        "message_click.toPaintMs.p50",
+        "composer_typing.msPerKeyP50.p50",
+      ]),
+    )
   })
 
   it("catches structural regressions across CSSOM, DOM growth, resize bounce, and runtime errors", () => {
@@ -183,7 +202,7 @@ describe("benchmark-ui-perf-report", () => {
     const filePath = path.resolve(import.meta.dirname, "ui-perf-budgets.json")
     const budgets = JSON.parse(fs.readFileSync(filePath, "utf8")) as UiPerfBudgetsFile
     const goodMd = formatSummaryMarkdown(makeReport("ci-pass"), budgets)
-    expect(goodMd).toContain("Structural Ratchet Gate**: ✅ PASS")
+    expect(goodMd).toContain("UI Performance Gate (Structural + Catastrophic Latency)**: ✅ PASS")
     expect(goodMd).toContain("Warm Channel Switch (`toPaint` p50)")
 
     const badMd = formatSummaryMarkdown(
@@ -192,8 +211,8 @@ describe("benchmark-ui-perf-report", () => {
           totalCssRules: 7000,
           hasRuleCount: 250,
           containerRuleCount: 13,
-          domNodesOnChannel: 2800,
-          renderedMessageRows: 60,
+          domNodesOnChannel: 1126,
+          renderedMessageRows: 18,
         },
       }),
       budgets,
