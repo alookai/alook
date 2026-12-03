@@ -282,18 +282,20 @@
   color: var(--log-muted);
 }
 
+.stateWrap :global([data-slot="empty-state"]) {
+  padding-block: 24px;
+}
+
+.stateWrap :global([data-slot="empty-state-icon"]) {
+  background: var(--log-wash);
+  color: var(--log-muted);
+}
+
 .stateTitle {
   font-size: 13px;
   line-height: 18px;
   font-weight: 500;
   color: var(--log-ink);
-}
-
-.stateSub {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  line-height: 15px;
-  color: var(--log-muted);
 }
 
 .statusBar {

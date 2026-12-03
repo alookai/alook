@@ -61,6 +61,7 @@ function ServerRailActiveTab({ geometry }: { geometry: RailActiveTabGeometry }) 
       data-flush-top={geometry.flushTop ? "true" : undefined}
       className="alook-rail-active-tab"
       style={{
+        left: `${geometry.left}px`,
         height: `${geometry.height}px`,
         transform: `translate3d(0, ${geometry.top}px, 0)`,
         opacity: geometry.visible ? 1 : 0,
