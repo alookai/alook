@@ -1,0 +1,45 @@
+{
+  "$comment": "Ratchet budgets for Alook /c UI Performance Benchmark. Structural ceilings are hardware-independent (0% CI flake) and MUST only ratchet downward as perf PRs merge.",
+  "schemaVersion": 1,
+  "baselineCommit": "e0994dac5",
+  "structural": {
+    "maxErrors": 0,
+    "maxHasRules": 200,
+    "maxContainerRules": 45,
+    "maxDomNodesOnChannel": 3300,
+    "maxServerSwitchDomGrowth": 10,
+    "maxSidebarBouncePx": 75,
+    "maxShellTopDriftPx": 1
+  },
+  "ratchetTargets": {
+    "afterPr1696": {
+      "maxHasRules": 140
+    },
+    "afterPr1697": {
+      "maxContainerRules": 15,
+      "maxSidebarBouncePx": 0.5
+    },
+    "afterPr1692": {
+      "maxDomNodesOnChannel": 1200
+    }
+  },
+  "timing": {
+    "warm_channel_switch_toPaintMs": { "good": 50, "warn": 100, "unit": "ms" },
+    "warm_server_switch_toPaintMs": { "good": 60, "warn": 120, "unit": "ms" },
+    "warm_dm_switch_toPaintMs": { "good": 50, "warn": 100, "unit": "ms" },
+    "message_click_toPaintMs": { "good": 33, "warn": 66, "unit": "ms" },
+    "message_hover_sweep_msPerHover": { "good": 16.7, "warn": 33, "unit": "ms" },
+    "composer_typing_msPerKey": { "good": 16.7, "warn": 33, "unit": "ms" },
+    "message_list_scroll_msPerStepTask": { "good": 16.7, "warn": 33, "unit": "ms" },
+    "thread_panel_open_toPaintMs": { "good": 60, "warn": 120, "unit": "ms" },
+    "popover_inbox_open_toPaintMs": { "good": 33, "warn": 80, "unit": "ms" },
+    "settings_modal_open_toPaintMs": { "good": 60, "warn": 120, "unit": "ms" },
+    "resize_msPerStepTask": { "good": 16.7, "warn": 33, "unit": "ms" },
+    "resize_sidebarBounceMaxPx": { "good": 0.5, "warn": 2, "unit": "px" },
+    "resize_userBarDesyncMaxPx": { "good": 0.5, "warn": 2, "unit": "px" },
+    "resize_shellTopDriftPx": { "good": 0.5, "warn": 2, "unit": "px" },
+    "cssom_domNodesOnChannel": { "good": 1500, "warn": 3000, "unit": "nodes" },
+    "cssom_hasRuleCount": { "good": 5, "warn": 15, "unit": "rules" },
+    "cssom_containerRuleCount": { "good": 10, "warn": 30, "unit": "rules" }
+  }
+}
