@@ -801,8 +801,10 @@ describe("ComposerView", () => {
         expect(previewImg).toHaveClass("object-contain")
       })
 
-      // Clicking Remove still removes the chip cleanly
-      const removeButtons = desktopView.getAllByRole("button", { name: "Remove file" })
+      // Remove button stays a sibling outside PopoverTrigger so role="button" name="Remove file" matches exactly once per chip
+      const removeButtons = desktopView.getAllByRole("button", { name: /Remove file/ })
+      expect(removeButtons).toHaveLength(2)
+      expect(triggers[0]!.contains(removeButtons[0]!)).toBe(false)
       fireEvent.click(removeButtons[0]!)
       expect(removePendingFile).toHaveBeenCalledExactlyOnceWith(0)
       desktopView.unmount()

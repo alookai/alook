@@ -56,7 +56,7 @@ function PendingAttachmentChip({
     : null
   const hasValidThumbnail = thumbnailUrl !== null && failedThumbnailUrl !== thumbnailUrl
 
-  const chipBody = (
+  const mediaAndName = (
     <>
       {hasValidThumbnail ? (
         <img
@@ -75,14 +75,52 @@ function PendingAttachmentChip({
       <span className="max-w-30 truncate text-foreground">
         {pendingFile.file.name}
       </span>
+    </>
+  )
+
+  return (
+    <div
+      aria-busy={pendingFile.preparing || undefined}
+      className="group relative flex max-w-full flex-wrap items-center gap-2 rounded-md border border-border bg-background px-3 py-2 text-xs"
+    >
+      {hasValidThumbnail && hoverCapable ? (
+        <Popover>
+          <PopoverTrigger
+            openOnHover
+            delay={150}
+            closeDelay={100}
+            nativeButton={false}
+            render={<span className="flex min-w-0 items-center gap-2" />}
+          >
+            {mediaAndName}
+          </PopoverTrigger>
+          <PopoverContent
+            side="top"
+            align="center"
+            sideOffset={8}
+            initialFocus={false}
+            finalFocus={false}
+            data-slot="composer-image-preview-popover"
+            className="pointer-events-none w-auto overflow-hidden p-1.5"
+          >
+            <div className="flex size-48 items-center justify-center overflow-hidden rounded-md bg-muted/40">
+              <img
+                src={thumbnailUrl}
+                alt={pendingFile.file.name}
+                onError={() => setFailedThumbnailUrl(thumbnailUrl)}
+                className="size-full object-contain"
+              />
+            </div>
+          </PopoverContent>
+        </Popover>
+      ) : (
+        mediaAndName
+      )}
       {pendingFile.preparing && <span role="status" className="text-muted-foreground">Preparing…</span>}
       <IconButton
         variant="ghost"
         size="icon"
-        onClick={(event) => {
-          event.stopPropagation()
-          onRemove()
-        }}
+        onClick={onRemove}
         className="grid size-4 shrink-0 place-items-center rounded-full hover:bg-destructive/10 hover:text-destructive"
         tooltip="Remove file"
       >
@@ -93,58 +131,7 @@ function PendingAttachmentChip({
           Could not prepare. Remove this file and try again.
         </span>
       )}
-    </>
-  )
-
-  const chipClassName =
-    "group relative flex max-w-full flex-wrap items-center gap-2 rounded-md border border-border bg-background px-3 py-2 text-xs"
-
-  if (!hasValidThumbnail || !hoverCapable) {
-    return (
-      <div
-        aria-busy={pendingFile.preparing || undefined}
-        className={chipClassName}
-      >
-        {chipBody}
-      </div>
-    )
-  }
-
-  return (
-    <Popover>
-      <PopoverTrigger
-        openOnHover
-        delay={150}
-        closeDelay={100}
-        nativeButton={false}
-        render={
-          <div
-            aria-busy={pendingFile.preparing || undefined}
-            className={chipClassName}
-          />
-        }
-      >
-        {chipBody}
-      </PopoverTrigger>
-      <PopoverContent
-        side="top"
-        align="center"
-        sideOffset={8}
-        initialFocus={false}
-        finalFocus={false}
-        data-slot="composer-image-preview-popover"
-        className="pointer-events-none w-auto overflow-hidden p-1.5"
-      >
-        <div className="flex size-48 items-center justify-center overflow-hidden rounded-md bg-muted/40">
-          <img
-            src={thumbnailUrl}
-            alt={pendingFile.file.name}
-            onError={() => setFailedThumbnailUrl(thumbnailUrl)}
-            className="size-full object-contain"
-          />
-        </div>
-      </PopoverContent>
-    </Popover>
+    </div>
   )
 }
 
