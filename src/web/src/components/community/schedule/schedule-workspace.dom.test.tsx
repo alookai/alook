@@ -533,6 +533,87 @@ describe("ScheduleWorkspace", () => {
     expect(onAskBot.mock.calls[0]?.[1]).toContain("Daily standup summary")
   })
 
+  it("cascades staggered overlaps and opens an overflow popover for 3+ simultaneous week tasks", async () => {
+    const user = setupUser()
+    const start0930 = new Date(2026, 10, 25, 9, 30).toISOString()
+    const ack1320 = new Date(2026, 10, 25, 13, 20).toISOString()
+    const start1000 = new Date(2026, 10, 25, 10, 0).toISOString()
+    const ack1330 = new Date(2026, 10, 25, 13, 30).toISOString()
+    const start1500 = new Date(2026, 10, 26, 15, 0).toISOString()
+    const makeTask = (
+      id: string,
+      title: string,
+      startAt: string,
+      creator: ScheduleActor,
+      extra?: { runStatus?: "scheduled" | "completed"; ackedAt?: string; ackResult?: string },
+    ): ScheduleOccurrenceItem => ({
+      occurrenceKey: `${id}:${startAt}`,
+      eventId: id,
+      startAt,
+      endAt: null,
+      runStatus: extra?.runStatus ?? "scheduled",
+      ackedAt: extra?.ackedAt ?? null,
+      ackResult: extra?.ackResult ?? null,
+      event: {
+        id,
+        title,
+        creator,
+        startAt,
+        durationMinutes: 30,
+        endAt: null,
+        timeZone: "Asia/Shanghai",
+        recurrence: { recurring: true, label: "Daily" },
+        sourceMessage: { messageId: `msg_${id}`, accessible: true },
+      },
+    })
+
+    const occurrences: ScheduleOccurrenceItem[] = [
+      makeTask("long_a", "每日早报巡检", start0930, ALLI, {
+        runStatus: "completed",
+        ackedAt: ack1320,
+        ackResult: "2026-12-03 已完成全量检查",
+      }),
+      makeTask("long_b", "每日代码审计", start1000, ELWIRA, {
+        runStatus: "completed",
+        ackedAt: ack1330,
+        ackResult: "已发汇总到群里",
+      }),
+      makeTask("dense_1", "站会同步", start1500, ALLI),
+      makeTask("dense_2", "构建巡检", start1500, ELWIRA),
+      makeTask("dense_3", "发布门禁", start1500, ALLI),
+      makeTask("dense_4", "日报归档", start1500, ELWIRA),
+    ]
+
+    const view = render(
+      <ScheduleWorkspace
+        view="week"
+        onViewChange={vi.fn()}
+        anchorDate={ANCHOR}
+        onAnchorDateChange={vi.fn()}
+        selectedBotId={null}
+        onSelectedBotIdChange={vi.fn()}
+        bots={[ALLI, ELWIRA]}
+        occurrences={occurrences}
+      />,
+    )
+
+    const grid = view.getByTestId(tid.scheduleWeekGrid)
+    const longBBtn = grid.querySelector<HTMLButtonElement>(`button[data-testid="${tid.scheduleEvent("long_b")}"]`)!
+    expect(longBBtn).toHaveAttribute("data-schedule-cascade-depth", "1")
+
+    const overflowTrigger = grid.querySelector<HTMLButtonElement>("[data-schedule-overflow-trigger]")!
+    expect(overflowTrigger).not.toBeNull()
+    expect(overflowTrigger).toHaveTextContent("+3")
+
+    await user.click(overflowTrigger)
+    const hiddenItem = await view.findByRole("button", { name: /发布门禁/ })
+    await user.click(hiddenItem)
+
+    const sheet = view.getByTestId(tid.scheduleDetailSheet)
+    expect(sheet).toBeInTheDocument()
+    expect(sheet).toHaveTextContent("发布门禁")
+  })
+
   it("offers Ask bot to re-link chat when the bound source message is inaccessible", async () => {
     const user = setupUser()
     const onAskBot = vi.fn()

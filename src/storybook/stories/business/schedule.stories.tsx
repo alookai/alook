@@ -13,6 +13,203 @@ const ANCHOR = new Date(2026, 10, 25)
 const ALLI: ScheduleActor = { id: "bot_alli", name: "Alli", handle: "@Alli#6011", kind: "bot" }
 const ELWIRA: ScheduleActor = { id: "bot_elwira", name: "Elwira", handle: "@Elwira#8700", kind: "bot" }
 const CECILIA: ScheduleActor = { id: "bot_cecilia", name: "Cecilia", handle: "@Cecilia#7971", kind: "bot" }
+const MAIA: ScheduleActor = { id: "bot_maia", name: "Maia", handle: "@Maia#6751", kind: "bot" }
+
+function makeDenseOccurrence({
+  id,
+  title,
+  day,
+  hour,
+  minute,
+  creator,
+  runStatus = "scheduled",
+  ackHour,
+  ackMinute,
+  ackResult,
+}: {
+  id: string
+  title: string
+  day: number
+  hour: number
+  minute: number
+  creator: ScheduleActor
+  runStatus?: "scheduled" | "dispatched" | "completed" | "pending"
+  ackHour?: number
+  ackMinute?: number
+  ackResult?: string
+}): ScheduleOccurrenceItem {
+  const startAt = new Date(2026, 10, day, hour, minute).toISOString()
+  const ackedAt = ackHour !== undefined && ackMinute !== undefined
+    ? new Date(2026, 10, day, ackHour, ackMinute).toISOString()
+    : null
+  return {
+    occurrenceKey: `${id}:${startAt}`,
+    eventId: id,
+    startAt,
+    endAt: null,
+    runStatus,
+    ackedAt,
+    ackResult: ackResult ?? null,
+    event: {
+      id,
+      title,
+      creator,
+      startAt,
+      durationMinutes: 30,
+      endAt: null,
+      timeZone: "Asia/Shanghai",
+      recurrence: { recurring: true, label: "Daily" },
+      sourceMessage: {
+        messageId: `msg_${id}_${day}`,
+        accessible: true,
+        status: "accessible",
+        channelLabel: `/Alook#5620/gus-board#100`,
+      },
+      ...(ackedAt
+        ? {
+            lastExecution: {
+              status: "completed",
+              scheduledAt: startAt,
+              ackedAt,
+              ackResult: ackResult ?? null,
+              updatedAt: ackedAt,
+            },
+          }
+        : {}),
+    },
+  }
+}
+
+const OVERLAPPING_OCCURRENCES: ScheduleOccurrenceItem[] = [
+  // Mon-Wed: consecutive 09:30 + 10:00 short completed runs (should stay full-width, zero squeeze)
+  ...[23, 24, 25].flatMap((day) => [
+    makeDenseOccurrence({
+      id: `daily_brief_${day}`,
+      title: "每日早报汇总",
+      day,
+      hour: 9,
+      minute: 30,
+      creator: ALLI,
+      runStatus: "completed",
+      ackHour: 9,
+      ackMinute: 34,
+      ackResult: "已发出当日早报摘要。",
+    }),
+    makeDenseOccurrence({
+      id: `daily_ci_${day}`,
+      title: "每日 CI 巡检",
+      day,
+      hour: 10,
+      minute: 0,
+      creator: ELWIRA,
+      runStatus: "completed",
+      ackHour: 10,
+      ackMinute: 5,
+      ackResult: "CI 全部通过，无阻塞项。",
+    }),
+  ]),
+  // Thu (26): true staggered long overlap (09:30-13:20 + 10:00-13:30)
+  makeDenseOccurrence({
+    id: "thu_long_a",
+    title: "每日 D1 SQL 慢查询巡检",
+    day: 26,
+    hour: 9,
+    minute: 30,
+    creator: ALLI,
+    runStatus: "completed",
+    ackHour: 13,
+    ackMinute: 20,
+    ackResult: "2026-11-26 13:20 全量分析完成，发现 2 条索引优化建议。",
+  }),
+  makeDenseOccurrence({
+    id: "thu_long_b",
+    title: "每日社区反馈整理与回访",
+    day: 26,
+    hour: 10,
+    minute: 0,
+    creator: ELWIRA,
+    runStatus: "completed",
+    ackHour: 13,
+    ackMinute: 30,
+    ackResult: "已发汇总到 gus-board，3 条高优反馈已建单。",
+  }),
+  // Fri (27): 09:30 short + TWO simultaneous 10:00 + FOUR simultaneous 12:00 (+3 overflow)
+  makeDenseOccurrence({
+    id: "fri_0930",
+    title: "每日早报汇总",
+    day: 27,
+    hour: 9,
+    minute: 30,
+    creator: ALLI,
+  }),
+  makeDenseOccurrence({
+    id: "fri_1000_a",
+    title: "每日 CI 巡检",
+    day: 27,
+    hour: 10,
+    minute: 0,
+    creator: ELWIRA,
+  }),
+  makeDenseOccurrence({
+    id: "fri_1000_b",
+    title: "每周安全审计",
+    day: 27,
+    hour: 10,
+    minute: 0,
+    creator: CECILIA,
+  }),
+  makeDenseOccurrence({
+    id: "fri_1200_1",
+    title: "发布前全端回归验收",
+    day: 27,
+    hour: 12,
+    minute: 0,
+    creator: CECILIA,
+  }),
+  makeDenseOccurrence({
+    id: "fri_1200_2",
+    title: "前端视觉与暗色对比度检查",
+    day: 27,
+    hour: 12,
+    minute: 0,
+    creator: ALLI,
+  }),
+  makeDenseOccurrence({
+    id: "fri_1200_3",
+    title: "数据库迁移演练核对",
+    day: 27,
+    hour: 12,
+    minute: 5,
+    creator: MAIA,
+  }),
+  makeDenseOccurrence({
+    id: "fri_1200_4",
+    title: "Build in Public 素材收集",
+    day: 27,
+    hour: 12,
+    minute: 10,
+    creator: ELWIRA,
+  }),
+  // Sat-Sun (28-29): consecutive 09:30 + 10:00 upcoming
+  ...[28, 29].flatMap((day) => [
+    makeDenseOccurrence({
+      id: `wknd_a_${day}`,
+      title: "每日早报汇总",
+      day,
+      hour: 9,
+      minute: 30,
+      creator: ALLI,
+    }),
+    makeDenseOccurrence({
+      id: `wknd_b_${day}`,
+      title: "每日 CI 巡检",
+      day,
+      hour: 10,
+      minute: 0,
+      creator: ELWIRA,
+    }),
+  ]),
+]
 
 const SAMPLE_OCCURRENCES: ScheduleOccurrenceItem[] = [
   {
@@ -203,11 +400,13 @@ function ScheduleSpecimen({
   refreshing = false,
   initialSelectedOccurrenceKey = null,
   boundMessage,
+  occurrences = SAMPLE_OCCURRENCES,
 }: {
   initialView: ScheduleViewMode
   refreshing?: boolean
   initialSelectedOccurrenceKey?: string | null
   boundMessage?: ScheduleBoundMessageState
+  occurrences?: readonly ScheduleOccurrenceItem[]
 }) {
   const [view, setView] = useState<ScheduleViewMode>(initialView)
   const [anchorDate, setAnchorDate] = useState<Date>(ANCHOR)
@@ -225,8 +424,8 @@ function ScheduleSpecimen({
         selectedOccurrenceKey={selectedOccurrenceKey}
         onSelectedOccurrenceKeyChange={setSelectedOccurrenceKey}
         boundMessage={boundMessage}
-        bots={[ALLI, ELWIRA, CECILIA]}
-        occurrences={SAMPLE_OCCURRENCES}
+        bots={[ALLI, ELWIRA, CECILIA, MAIA]}
+        occurrences={occurrences}
         refreshing={refreshing}
         onBack={() => undefined}
         onAskBot={() => undefined}
@@ -249,6 +448,10 @@ type Story = StoryObj<typeof meta>
 
 export const WeekView: Story = {
   args: { initialView: "week" },
+}
+
+export const OverlappingWeek: Story = {
+  args: { initialView: "week", occurrences: OVERLAPPING_OCCURRENCES },
 }
 
 export const AgendaView: Story = {

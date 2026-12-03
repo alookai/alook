@@ -199,11 +199,6 @@
       "count": 1
     }
   },
-  "src/components/community/schedule/schedule-week-view.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 6
-    }
-  },
   "src/components/community/schedule/schedule-workspace.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 1

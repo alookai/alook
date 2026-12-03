@@ -2,6 +2,11 @@ import type { ScheduleOccurrenceItem } from "./schedule-types"
 
 const DEFAULT_WEEK_STARTS_ON = 1
 const DEFAULT_BLOCK_MINUTES = 60
+const MIN_BLOCK_MINUTES = 28
+const STAGGER_MIN_GAP_MINUTES = 26
+const MAX_VISIBLE_OVERLAP_COLUMNS = 2
+export const CASCADE_STEP_PX = 12
+export const MAX_CASCADE_DEPTH = 3
 export const WEEK_HOUR_HEIGHT_PX = 60
 export const WEEK_HOURS = Array.from({ length: 24 }, (_, hour) => hour)
 
@@ -214,6 +219,10 @@ export function formatOccurrenceTime(occurrence: ScheduleOccurrenceItem): string
   return formatTimeRange(occurrence.startAt, resolveOccurrenceEndAt(occurrence))
 }
 
+export function formatOccurrenceStartTime(occurrence: ScheduleOccurrenceItem): string {
+  return formatTimeShort(occurrence.startAt)
+}
+
 export function formatAgendaDayLabel(date: Date, now: Date): {
   primary: string
   secondary: string
@@ -256,32 +265,91 @@ export type PositionedDayBlock = {
   heightPx: number
   column: number
   columnCount: number
+  cascadeDepth: number
+  zIndex: number
+  hasOverflowRail: boolean
+  /** True when a higher-layer cascaded band starts within 44m below this block's top, so row 1 should hold title + start time cleanly inside the exposed strip */
+  compactHeader: boolean
+}
+
+export type PositionedOverflowGroup = {
+  key: string
+  startMinutes: number
+  endMinutes: number
+  topPx: number
+  heightPx: number
+  cascadeDepth: number
+  zIndex: number
+  items: ScheduleOccurrenceItem[]
+  hiddenCount: number
+}
+
+export type DayOccurrenceLayout = {
+  blocks: PositionedDayBlock[]
+  overflows: PositionedOverflowGroup[]
 }
 
 export function layoutDayOccurrences(
   items: readonly ScheduleOccurrenceItem[],
   dayDate: Date,
   hourHeightPx = WEEK_HOUR_HEIGHT_PX,
-): PositionedDayBlock[] {
-  const minMinutes = 24
-  const entries = items
+): DayOccurrenceLayout {
+  type Entry = {
+    item: ScheduleOccurrenceItem
+    startMinutes: number
+    actualEndMinutes: number
+    preferredEndMinutes: number
+    endMinutes: number
+  }
+
+  const entries: Entry[] = items
     .map((item) => {
       const rawStart = minutesFromDayStart(item.startAt, dayDate)
-      const startMinutes = Math.max(0, Math.min(24 * 60 - minMinutes, rawStart))
+      const startMinutes = Math.max(0, Math.min(24 * 60 - MIN_BLOCK_MINUTES, rawStart))
       const completedEndIso = resolveOccurrenceEndAt(item)
-      const rawEnd = completedEndIso
+      const rawActualEnd = completedEndIso
         ? minutesFromDayStart(completedEndIso, dayDate)
-        : startMinutes + DEFAULT_BLOCK_MINUTES
-      const endMinutes = Math.max(
-        startMinutes + minMinutes,
-        Math.min(24 * 60, Math.max(startMinutes + DEFAULT_BLOCK_MINUTES, rawEnd)),
+        : startMinutes
+      const actualEndMinutes = Math.max(startMinutes, Math.min(24 * 60, rawActualEnd))
+      const preferredEndMinutes = Math.max(
+        startMinutes + MIN_BLOCK_MINUTES,
+        Math.min(24 * 60, Math.max(startMinutes + DEFAULT_BLOCK_MINUTES, actualEndMinutes)),
       )
-      return { item, startMinutes, endMinutes }
+      return {
+        item,
+        startMinutes,
+        actualEndMinutes,
+        preferredEndMinutes,
+        endMinutes: preferredEndMinutes,
+      }
     })
-    .sort((a, b) => a.startMinutes - b.startMinutes || b.endMinutes - a.endMinutes)
+    .sort((a, b) => (
+      a.startMinutes - b.startMinutes
+      || (b.actualEndMinutes - b.startMinutes) - (a.actualEndMinutes - a.startMinutes)
+      || b.preferredEndMinutes - a.preferredEndMinutes
+      || a.item.occurrenceKey.localeCompare(b.item.occurrenceKey)
+    ))
 
-  const clusters: Array<typeof entries> = []
-  let currentCluster: typeof entries = []
+  // Smart visual clamping: if an occurrence's visual height was only inflated by
+  // DEFAULT_BLOCK_MINUTES (its real duration ends before a later occurrence that starts
+  // >= MIN_BLOCK_MINUTES later), cap its visual end at the neighbor's start so consecutive
+  // non-overlapping slots (e.g. 09:30 and 10:00) stay full-width instead of squeezing.
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!
+    if (entry.actualEndMinutes >= entry.preferredEndMinutes) continue
+    for (let j = i + 1; j < entries.length; j += 1) {
+      const next = entries[j]!
+      if (next.startMinutes < entry.startMinutes + MIN_BLOCK_MINUTES) continue
+      if (next.startMinutes >= entry.preferredEndMinutes) break
+      if (entry.actualEndMinutes <= next.startMinutes) {
+        entry.endMinutes = next.startMinutes
+      }
+      break
+    }
+  }
+
+  const clusters: Entry[][] = []
+  let currentCluster: Entry[] = []
   let clusterEnd = -1
 
   for (const entry of entries) {
@@ -296,35 +364,123 @@ export function layoutDayOccurrences(
   }
   if (currentCluster.length > 0) clusters.push(currentCluster)
 
-  const positioned: PositionedDayBlock[] = []
+  const blocks: PositionedDayBlock[] = []
+  const overflows: PositionedOverflowGroup[] = []
+  const dayKey = localDayKey(dayDate)
+
+  const COMPACT_HEADER_CLEARANCE_MINUTES = 44
+
   for (const cluster of clusters) {
-    const columnEnds: number[] = []
-    const assigned: Array<{ entry: (typeof entries)[number]; column: number }> = []
+    // Group events whose start times are within STAGGER_MIN_GAP_MINUTES into the same
+    // simultaneous band (side-by-side or primary + overflow), while staggered overlaps
+    // (>= STAGGER_MIN_GAP_MINUTES apart) cascade as readable layered cards.
+    const bands: Entry[][] = []
     for (const entry of cluster) {
-      let col = columnEnds.findIndex((end) => end <= entry.startMinutes)
-      if (col === -1) {
-        col = columnEnds.length
-        columnEnds.push(entry.endMinutes)
+      const lastBand = bands[bands.length - 1]
+      if (!lastBand || entry.startMinutes >= lastBand[0]!.startMinutes + STAGGER_MIN_GAP_MINUTES) {
+        bands.push([entry])
       } else {
-        columnEnds[col] = entry.endMinutes
+        lastBand.push(entry)
       }
-      assigned.push({ entry, column: col })
     }
-    const columnCount = Math.max(1, columnEnds.length)
-    for (const { entry, column } of assigned) {
-      positioned.push({
-        item: entry.item,
-        startMinutes: entry.startMinutes,
-        endMinutes: entry.endMinutes,
-        topPx: (entry.startMinutes / 60) * hourHeightPx,
-        heightPx: Math.max(26, ((entry.endMinutes - entry.startMinutes) / 60) * hourHeightPx),
-        column,
-        columnCount,
-      })
+
+    const layerEnds: number[] = []
+    const clusterBlocksStart = blocks.length
+    for (let bandIndex = 0; bandIndex < bands.length; bandIndex += 1) {
+      const band = bands[bandIndex]!
+      const bandStart = band[0]!.startMinutes
+      let highestActiveDepth = -1
+      for (let d = 0; d < layerEnds.length; d += 1) {
+        if ((layerEnds[d] ?? -1) > bandStart) highestActiveDepth = d
+      }
+      const cascadeDepth = highestActiveDepth + 1
+      const zIndex = 20 + Math.min(bandIndex, 9)
+
+      if (band.length > MAX_VISIBLE_OVERLAP_COLUMNS) {
+        const primary = band[0]!
+        const primaryHeightPx = Math.max(
+          MIN_BLOCK_MINUTES,
+          ((primary.endMinutes - primary.startMinutes) / 60) * hourHeightPx,
+        )
+        const overflowEndMinutes = Math.min(
+          primary.endMinutes,
+          Math.max(bandStart + MIN_BLOCK_MINUTES, bandStart + DEFAULT_BLOCK_MINUTES),
+        )
+        const overflowHeightPx = Math.max(
+          MIN_BLOCK_MINUTES,
+          ((overflowEndMinutes - bandStart) / 60) * hourHeightPx,
+        )
+        layerEnds[cascadeDepth] = Math.max(
+          layerEnds[cascadeDepth] ?? -1,
+          primary.endMinutes,
+          overflowEndMinutes,
+        )
+
+        blocks.push({
+          item: primary.item,
+          startMinutes: primary.startMinutes,
+          endMinutes: primary.endMinutes,
+          topPx: (primary.startMinutes / 60) * hourHeightPx,
+          heightPx: primaryHeightPx,
+          column: 0,
+          columnCount: 1,
+          cascadeDepth,
+          zIndex,
+          hasOverflowRail: true,
+          compactHeader: false,
+        })
+        overflows.push({
+          key: `${dayKey}:${Math.round(bandStart)}:${primary.item.occurrenceKey}`,
+          startMinutes: bandStart,
+          endMinutes: overflowEndMinutes,
+          topPx: (bandStart / 60) * hourHeightPx,
+          heightPx: overflowHeightPx,
+          cascadeDepth,
+          zIndex,
+          items: band.map((entry) => entry.item),
+          hiddenCount: band.length - 1,
+        })
+      } else {
+        const bandMaxEnd = Math.max(...band.map((entry) => entry.endMinutes))
+        layerEnds[cascadeDepth] = Math.max(layerEnds[cascadeDepth] ?? -1, bandMaxEnd)
+        const columnCount = band.length
+        for (let col = 0; col < band.length; col += 1) {
+          const entry = band[col]!
+          blocks.push({
+            item: entry.item,
+            startMinutes: entry.startMinutes,
+            endMinutes: entry.endMinutes,
+            topPx: (entry.startMinutes / 60) * hourHeightPx,
+            heightPx: Math.max(
+              MIN_BLOCK_MINUTES,
+              ((entry.endMinutes - entry.startMinutes) / 60) * hourHeightPx,
+            ),
+            column: col,
+            columnCount,
+            cascadeDepth,
+            zIndex,
+            hasOverflowRail: false,
+            compactHeader: false,
+          })
+        }
+      }
+    }
+
+    for (let i = clusterBlocksStart; i < blocks.length; i += 1) {
+      const lower = blocks[i]!
+      for (let j = i + 1; j < blocks.length; j += 1) {
+        const upper = blocks[j]!
+        if (upper.cascadeDepth <= lower.cascadeDepth) continue
+        if (upper.startMinutes >= lower.endMinutes) continue
+        if (upper.startMinutes - lower.startMinutes < COMPACT_HEADER_CLEARANCE_MINUTES) {
+          lower.compactHeader = true
+          break
+        }
+      }
     }
   }
 
-  return positioned
+  return { blocks, overflows }
 }
 
 export function groupOccurrencesByDay(

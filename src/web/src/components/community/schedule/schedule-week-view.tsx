@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type MouseEvent,
   type PointerEvent,
   type TransitionEvent,
@@ -12,6 +13,7 @@ import {
 import { CalendarDays, Check, RefreshCw, TriangleAlertIcon } from "@/components/icons/lucide"
 import { useScheduleSettleTimer } from "@/hooks/community/use-schedule-settle-timer"
 import { EmptyState } from "@/components/community/empty-state"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { useInitialWeekScroll, useScheduleClockMinute } from "@/hooks/community/use-schedule"
 import { tid } from "@/lib/community/testids"
@@ -19,18 +21,23 @@ import { cn } from "@/lib/utils"
 import { ScheduleActorAvatar } from "./schedule-actor"
 import {
   addLocalDays,
+  CASCADE_STEP_PX,
   formatHourLabel,
   formatLocalTimeZoneFull,
   formatLocalTimeZoneShort,
   formatMobileDayHeading,
+  formatOccurrenceStartTime,
   formatOccurrenceTime,
   formatWeekdayShort,
   isSameLocalDay,
   layoutDayOccurrences,
   localDayKey,
+  MAX_CASCADE_DEPTH,
   resolveOccurrenceAck,
   WEEK_HOUR_HEIGHT_PX,
   WEEK_HOURS,
+  type PositionedDayBlock,
+  type PositionedOverflowGroup,
 } from "./schedule-date"
 import {
   advanceScheduleDaySwipe,
@@ -52,6 +59,147 @@ import styles from "./schedule.module.css"
 
 const TOTAL_GRID_HEIGHT_PX = WEEK_HOURS.length * WEEK_HOUR_HEIGHT_PX
 const SWIPE_SETTLE_FALLBACK_MS = 240
+const WEEK_BLOCK_EDGE_PX = 2
+const WEEK_BLOCK_GAP_PX = 2
+const OVERFLOW_RAIL_WIDTH_PX = 36
+
+function computeBlockHorizontalStyle(block: PositionedDayBlock): { left: string; width: string } {
+  const indentPx = Math.min(block.cascadeDepth, MAX_CASCADE_DEPTH) * CASCADE_STEP_PX
+  const baseLeftPx = indentPx + WEEK_BLOCK_EDGE_PX
+  const rightReservePx = block.hasOverflowRail
+    ? OVERFLOW_RAIL_WIDTH_PX + WEEK_BLOCK_GAP_PX + WEEK_BLOCK_EDGE_PX
+    : WEEK_BLOCK_EDGE_PX
+
+  if (block.columnCount <= 1) {
+    return {
+      left: `${baseLeftPx}px`,
+      width: `calc(100% - ${baseLeftPx + rightReservePx}px)`,
+    }
+  }
+
+  const totalOverheadPx = baseLeftPx + rightReservePx + WEEK_BLOCK_GAP_PX * (block.columnCount - 1)
+  const widthExpr = `(100% - ${totalOverheadPx}px) / ${block.columnCount}`
+  return {
+    left: block.column === 0
+      ? `${baseLeftPx}px`
+      : `calc(${baseLeftPx}px + (${widthExpr} + ${WEEK_BLOCK_GAP_PX}px) * ${block.column})`,
+    width: `calc(${widthExpr})`,
+  }
+}
+
+function ScheduleOverflowRail({
+  overflow,
+  selectedOccurrenceKey,
+  onSelectOccurrence,
+}: {
+  overflow: PositionedOverflowGroup
+  selectedOccurrenceKey: string | null
+  onSelectOccurrence: (occurrence: ScheduleOccurrenceItem) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const firstItem = overflow.items[0]
+  const slotTime = firstItem ? formatOccurrenceStartTime(firstItem) : ""
+  const hiddenItems = overflow.items.slice(1)
+  const blockHeight = Math.max(28, overflow.heightPx - 2)
+  const showDots = blockHeight >= 46
+  const hasSelectedHidden = hiddenItems.some((item) => item.occurrenceKey === selectedOccurrenceKey)
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            data-open={open || undefined}
+            data-schedule-overflow-trigger=""
+            aria-label={`Show ${overflow.hiddenCount} more overlapping tasks around ${slotTime}`}
+            style={{
+              top: overflow.topPx + 1,
+              height: blockHeight,
+              right: `${WEEK_BLOCK_EDGE_PX}px`,
+              width: `${OVERFLOW_RAIL_WIDTH_PX}px`,
+              "--schedule-block-z": overflow.zIndex,
+            } as CSSProperties}
+            className={cn(
+              styles.overflowRail,
+              "pointer-events-auto absolute flex cursor-pointer flex-col items-center justify-center gap-1 overflow-hidden rounded-md border px-1 text-center focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              hasSelectedHidden && "ring-2 ring-ring ring-offset-1 ring-offset-background",
+            )}
+          />
+        }
+      >
+        <span className={cn(styles.compactText, "font-mono leading-none font-semibold tabular-nums text-foreground")}>
+          +{overflow.hiddenCount}
+        </span>
+        {showDots ? (
+          <span aria-hidden className="flex items-center justify-center gap-0.5">
+            {hiddenItems.slice(0, 3).map((item) => (
+              <ScheduleBotDot key={item.occurrenceKey} actorId={item.event.creator.id} size="sm" className="size-1.5" />
+            ))}
+          </span>
+        ) : null}
+      </PopoverTrigger>
+
+      <PopoverContent align="start" side="right" sideOffset={6} className="w-72 overflow-hidden p-0">
+        <div className="flex items-center justify-between gap-2 border-b border-border/55 bg-muted/35 px-3 py-2">
+          <span className="font-mono text-xs font-semibold tabular-nums text-foreground">
+            {slotTime}
+          </span>
+          <span className="text-xs text-muted-foreground">
+            {overflow.items.length} overlapping tasks
+          </span>
+        </div>
+        <ScrollArea className="max-h-72" contentClassName="divide-y divide-border/45">
+          {overflow.items.map((item) => {
+            const { event } = item
+            const runStatus = item.runStatus ?? event.lastExecution?.status ?? null
+            const degraded = !event.sourceMessage.accessible || runStatus === "blocked_access"
+            const ack = resolveOccurrenceAck(item)
+            const isSelected = selectedOccurrenceKey === item.occurrenceKey
+            return (
+              <button
+                key={item.occurrenceKey}
+                type="button"
+                data-schedule-overflow-item={event.id}
+                onClick={() => {
+                  setOpen(false)
+                  onSelectOccurrence(item)
+                }}
+                className={cn(
+                  "flex w-full cursor-pointer flex-col gap-1 px-3 py-2 text-left transition-colors hover:bg-muted/55 focus-visible:bg-muted/65 focus-visible:outline-none",
+                  degraded && "bg-warning/6 hover:bg-warning/12",
+                  isSelected && "bg-muted/70",
+                )}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <ScheduleBotDot actorId={event.creator.id} size="sm" />
+                    <span className="min-w-0 truncate text-xs leading-snug font-medium text-foreground">
+                      {event.title}
+                    </span>
+                  </div>
+                  <ScheduleRunStatusBadge status={runStatus} className="shrink-0" />
+                </div>
+                <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span className={cn(styles.microText, "font-mono tabular-nums")}>{formatOccurrenceTime(item)}</span>
+                  <span className="flex min-w-0 items-center gap-1">
+                    <ScheduleActorAvatar actor={event.creator} size={14} />
+                    <span className="truncate">{event.creator.name}</span>
+                  </span>
+                </div>
+                {ack.ackResult ? (
+                  <p className="truncate text-xs text-muted-foreground/90">
+                    {ack.ackResult}
+                  </p>
+                ) : null}
+              </button>
+            )
+          })}
+        </ScrollArea>
+      </PopoverContent>
+    </Popover>
+  )
+}
 
 type MobileSwipeState =
   | { phase: "idle" }
@@ -467,7 +615,7 @@ export function ScheduleWeekView({
                       !isSelected && isToday && "text-primary",
                     )}
                   >
-                    <span className="relative z-10 text-[11px] font-medium opacity-80">
+                    <span className={cn(styles.compactText, "relative z-10 font-medium opacity-80")}>
                       {formatWeekdayShort(day)}
                     </span>
                     <span className="relative z-10 font-mono text-sm leading-none font-semibold tabular-nums">
@@ -562,7 +710,7 @@ export function ScheduleWeekView({
           <div className="flex items-end justify-end border-r border-border/45 pr-2.5 pb-2 select-none">
             <span
               title={tzFull}
-              className="font-mono text-[10px] leading-none font-medium tracking-wide text-muted-foreground/80"
+              className={cn(styles.microText, "font-mono leading-none font-medium tracking-wide text-muted-foreground/80")}
             >
               {tzShort}
             </span>
@@ -609,7 +757,7 @@ export function ScheduleWeekView({
                     key={resolvedWeekKey}
                     className={cn(
                       weekSlideClass,
-                      "grid size-8 place-items-center rounded-full font-mono text-[15px] font-semibold tabular-nums",
+                      "grid size-8 place-items-center rounded-full font-mono text-base font-semibold tabular-nums",
                       isToday ? styles.todayDisc : "text-foreground",
                     )}
                   >
@@ -644,7 +792,7 @@ export function ScheduleWeekView({
               {WEEK_HOURS.map((hour) => (
                 <div
                   key={hour}
-                  className="relative pr-2.5 text-right font-mono text-[10px] tabular-nums text-muted-foreground/75"
+                  className={cn(styles.microText, "relative pr-2.5 text-right font-mono tabular-nums text-muted-foreground/75")}
                   style={{ height: WEEK_HOUR_HEIGHT_PX }}
                 >
                   {hour > 0 ? (
@@ -700,13 +848,13 @@ export function ScheduleWeekView({
               >
                 {weekDays.map((day, slotIndex) => {
                   const key = localDayKey(day)
-                  const blocks = refreshing
-                    ? []
+                  const layout = refreshing
+                    ? { blocks: [], overflows: [] }
                     : layoutDayOccurrences(byDayKey.get(key) ?? [], day, WEEK_HOUR_HEIGHT_PX)
 
                   return (
                     <div key={slotIndex} className="relative">
-                      {blocks.map((block) => {
+                      {layout.blocks.map((block) => {
                         const { item } = block
                         const { event } = item
                         const runStatus = item.runStatus ?? event.lastExecution?.status ?? null
@@ -714,13 +862,17 @@ export function ScheduleWeekView({
                         const pendingAttention = degraded || runStatus === "pending"
                         const settled = runStatus === "completed"
                         const ack = resolveOccurrenceAck(item)
-                        const widthPct = 100 / block.columnCount
-                        const leftPct = block.column * widthPct
+                        const isSelected = selectedOccurrenceKey === item.occurrenceKey
+                        const isNarrow = block.columnCount >= 2 || block.hasOverflowRail
+                        const isLayered = block.cascadeDepth > 0 || block.columnCount > 1 || block.hasOverflowRail
                         const singleLine = block.heightPx < 44
                         const showCreator = block.heightPx >= 56
                         const showAckPreview = Boolean(ack.ackResult) && block.heightPx >= 84
                         const multiLineAck = block.heightPx >= 108
                         const timeLabel = formatOccurrenceTime(item)
+                        const startTimeLabel = formatOccurrenceStartTime(item)
+                        const inlineTimeLabel = isNarrow ? startTimeLabel : timeLabel
+                        const horizontal = computeBlockHorizontalStyle(block)
                         const blockTitle = ack.ackResult
                           ? `${event.title} (${timeLabel}) — ${ack.ackResult}`
                           : `${event.title} (${timeLabel})`
@@ -731,23 +883,34 @@ export function ScheduleWeekView({
                             type="button"
                             title={blockTitle}
                             data-testid={tid.scheduleEvent(event.id)}
+                            data-schedule-cascade-depth={block.cascadeDepth > 0 ? String(block.cascadeDepth) : undefined}
                             onClick={() => onSelectOccurrence(item)}
                             style={{
                               top: block.topPx + 1,
                               height: Math.max(28, block.heightPx - 2),
-                              left: `calc(${leftPct}% + 3px)`,
-                              width: `calc(${widthPct}% - 6px)`,
-                            }}
+                              left: horizontal.left,
+                              width: horizontal.width,
+                              "--schedule-block-z": block.zIndex,
+                            } as CSSProperties}
                             className={cn(
                               styles.eventBlock,
-                              "pointer-events-auto group absolute z-20 flex overflow-hidden rounded-lg border text-left hover:z-30 focus-visible:z-30 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                              singleLine ? "flex-row items-center gap-1.5 px-2 py-0.5" : "flex-col gap-0.5 px-2.5 py-1.5",
+                              "pointer-events-auto group absolute flex cursor-pointer overflow-hidden rounded-md border text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                              singleLine
+                                ? "flex-row items-center gap-1 px-1.5 py-0.5"
+                                : isNarrow
+                                  ? "flex-col gap-0.5 px-1.5 py-1"
+                                  : "flex-col gap-0.5 px-2 py-1",
                               pendingAttention
-                                ? "border-warning/35 bg-warning/13 hover:bg-warning/20"
+                                ? styles.eventBlockAttention
                                 : settled
-                                  ? "border-border/80 bg-muted/75 hover:bg-muted dark:border-white/14 dark:bg-white/8 dark:hover:bg-white/12"
-                                  : "border-primary/28 bg-primary/11 hover:bg-primary/17 dark:border-primary/38 dark:bg-primary/20 dark:hover:bg-primary/28",
-                              selectedOccurrenceKey === item.occurrenceKey && "ring-2 ring-ring ring-offset-1 ring-offset-background",
+                                  ? styles.eventBlockSettled
+                                  : styles.eventBlockScheduled,
+                              block.cascadeDepth > 0
+                                ? styles.eventBlockCascaded
+                                : isLayered
+                                  ? styles.eventBlockLayered
+                                  : undefined,
+                              isSelected && cn(styles.eventBlockSelected, "ring-2 ring-ring ring-offset-1 ring-offset-background"),
                             )}
                           >
                             {singleLine ? (
@@ -756,6 +919,11 @@ export function ScheduleWeekView({
                                 <span className="min-w-0 flex-1 truncate text-xs leading-none font-medium text-foreground">
                                   {event.title}
                                 </span>
+                                {!isNarrow ? (
+                                  <span className={cn(styles.microText, "shrink-0 font-mono leading-none tabular-nums text-muted-foreground")}>
+                                    {startTimeLabel}
+                                  </span>
+                                ) : null}
                                 {degraded ? (
                                   <TriangleAlertIcon className="size-3 shrink-0 text-warning" aria-label="Attention needed" />
                                 ) : settled ? (
@@ -764,27 +932,40 @@ export function ScheduleWeekView({
                               </>
                             ) : (
                               <>
-                                <div className="flex items-center gap-1.5">
+                                <div className="flex min-w-0 items-center gap-1">
                                   <ScheduleBotDot actorId={event.creator.id} size="sm" />
-                                  <span className="min-w-0 flex-1 truncate text-xs leading-tight font-medium text-foreground">
+                                  <span
+                                    className={cn(
+                                      "min-w-0 flex-1 truncate leading-tight font-medium text-foreground",
+                                      isNarrow ? styles.compactText : "text-xs",
+                                    )}
+                                  >
                                     {event.title}
                                   </span>
+                                  {block.compactHeader && !isNarrow ? (
+                                    <span className={cn(styles.microText, "shrink-0 font-mono leading-none tabular-nums text-muted-foreground")}>
+                                      {startTimeLabel}
+                                    </span>
+                                  ) : null}
                                   {degraded ? (
                                     <TriangleAlertIcon className="size-3 shrink-0 text-warning" aria-label="Attention needed" />
                                   ) : settled ? (
                                     <Check className="size-3 shrink-0 text-approval-pass" aria-hidden />
-                                  ) : event.recurrence.recurring ? (
+                                  ) : event.recurrence.recurring && !isNarrow ? (
                                     <RefreshCw className="size-2.5 shrink-0 text-muted-foreground" aria-hidden />
                                   ) : null}
                                 </div>
-                                <div className="pl-3 font-mono text-[10px] leading-none tabular-nums text-muted-foreground">
-                                  {timeLabel}
-                                </div>
+                                {!block.compactHeader ? (
+                                  <div className={cn(styles.microText, "min-w-0 truncate whitespace-nowrap font-mono leading-tight tabular-nums text-muted-foreground")}>
+                                    {inlineTimeLabel}
+                                  </div>
+                                ) : null}
                                 {showAckPreview && ack.ackResult ? (
                                   <p
                                     data-schedule-ack-result="block"
                                     className={cn(
-                                      "pl-3 pt-0.5 text-xs leading-snug text-muted-foreground",
+                                      "text-xs leading-snug text-muted-foreground",
+                                      block.compactHeader ? "pt-4" : "pt-0.5",
                                       multiLineAck ? "line-clamp-2" : "truncate",
                                     )}
                                   >
@@ -792,9 +973,9 @@ export function ScheduleWeekView({
                                   </p>
                                 ) : null}
                                 {showCreator ? (
-                                  <div className="mt-auto flex items-center gap-1.5 text-[11px] leading-none text-muted-foreground">
+                                  <div className={cn(styles.compactText, "mt-auto flex min-w-0 items-center gap-1 leading-none text-muted-foreground")}>
                                     <ScheduleActorAvatar actor={event.creator} size={14} />
-                                    <span className="truncate">{event.creator.name}</span>
+                                    <span className="min-w-0 truncate">{event.creator.name}</span>
                                   </div>
                                 ) : null}
                               </>
@@ -802,6 +983,15 @@ export function ScheduleWeekView({
                           </button>
                         )
                       })}
+
+                      {layout.overflows.map((overflow) => (
+                        <ScheduleOverflowRail
+                          key={overflow.key}
+                          overflow={overflow}
+                          selectedOccurrenceKey={selectedOccurrenceKey}
+                          onSelectOccurrence={onSelectOccurrence}
+                        />
+                      ))}
                     </div>
                   )
                 })}
