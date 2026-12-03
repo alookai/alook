@@ -23,9 +23,9 @@
     "sonner": "^2.0.8"
   },
   "devDependencies": {
-    "@storybook/addon-a11y": "10.6.9",
-    "@storybook/addon-docs": "10.6.9",
-    "@storybook/nextjs-vite": "10.6.9",
+    "@storybook/addon-a11y": "11.0.2",
+    "@storybook/addon-docs": "11.0.2",
+    "@storybook/nextjs-vite": "11.0.2",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^25",
     "@types/react": "^19.3.3",
@@ -35,7 +35,7 @@
     "eslint-plugin-tailwind-canonical-classes": "^1.6.1",
     "msw": "^3.0.8",
     "msw-storybook-addon": "^3.0.3",
-    "storybook": "10.6.9",
+    "storybook": "11.0.2",
     "typescript": "^6.0.3",
     "typescript-eslint": "8.74.0",
     "vite": "8.4.0",
