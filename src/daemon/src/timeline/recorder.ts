@@ -35,6 +35,7 @@ import type {
   TimelineTrackedWriteResult,
 } from "./timeline.js";
 import type { Message } from "../server/contract.js";
+import { formatAgentMessages, type AgentMessage } from "../util/agentMessage.js";
 import type { ContextTimelineEntry, SystemEntryType } from "./types.js";
 
 const MAX_AGENT_RESPONSE_BYTES = 65_536;
@@ -373,7 +374,7 @@ export function createTimelineRecorder(opts: TimelineRecorderOptions): TimelineR
     state.pendingSinceMs ??= now().getTime();
     state.pendingMode = state.handle ? "handle" : "fallback";
   };
-  const appendOwnerless = (agentId: string, messages: Message[]): void => {
+  const appendOwnerless = (agentId: string, messages: AgentMessage[]): void => {
     if (messages.length === 0) return;
     const dir = dirFor(agentId);
     if (!prepareTimelineDirectory(dir)) return;
@@ -418,14 +419,15 @@ export function createTimelineRecorder(opts: TimelineRecorderOptions): TimelineR
     recordInboxPull(agentId, owner, messages) {
       retryPending(agentId);
       if (messages.length === 0) return;
+      const formatted = formatAgentMessages(messages);
       if (!owner) {
-        appendOwnerless(agentId, messages);
+        appendOwnerless(agentId, formatted);
         return;
       }
       const key = turnKey(agentId, owner);
       const state = turnsByAgent.get(agentId)?.get(key);
       if (!state || state.rowFenced || !sameOwner(state.owner, owner)) {
-        appendOwnerless(agentId, messages);
+        appendOwnerless(agentId, formatted);
         return;
       }
       const dir = dirFor(agentId);
@@ -441,7 +443,7 @@ export function createTimelineRecorder(opts: TimelineRecorderOptions): TimelineR
       ) {
         result = updateTrackedEntry(dir, state.handle, (entry) => ({
           ...entry,
-          messages: [...entry.messages, ...messages],
+          messages: [...entry.messages, ...formatted],
           session_id: state.backendSessionId,
           provider: state.provider,
         }));
@@ -449,14 +451,14 @@ export function createTimelineRecorder(opts: TimelineRecorderOptions): TimelineR
         result = appendTrackedEntry(
           dir,
           createTimelineEntry({
-            messages,
+            messages: formatted,
             sessionId: state.backendSessionId,
             provider: state.provider,
           }),
           stamp,
         );
       } else {
-        appendOwnerless(agentId, messages);
+        appendOwnerless(agentId, formatted);
         return;
       }
       handleTrackedResult(agentId, state, result);

@@ -134,7 +134,7 @@ function messagingSection(): string {
     "| /.dm/<peer> | DM with a user/agent (peer = `name#1234`) |",
     "| /.dm/<peer>#N | Message #N in a DM |",
     "",
-    'Reply in the received message\'s channel using it as `--target`; add `--reply "#N"` to quote a message. Move to a DM only for a specific reason such as privacy or a personal reminder. For a lead-directed move to a thread, use its thread ref.',
+    'Reply in the received message\'s conversation by stripping only the trailing `#N` from `msg_ref` for `--target` (for example `/demo#1234/general#42` -> `/demo#1234/general`, `/demo#1234/general/#10#4` -> `/demo#1234/general/#10`, `/.dm/alice#0001#26` -> `/.dm/alice#0001`); pass `msg_ref` to `--reply` to quote a message. Move to a DM only for a specific reason such as privacy or a personal reminder. For a lead-directed move to a thread, use its thread ref.',
     "",
     "#### Reading history",
     "",
@@ -142,7 +142,7 @@ function messagingSection(): string {
     "",
     "#### Message formatting",
     "",
-    "Write channel/message refs and @mentions as plain text, never inside backticks, so Alook renders clickable pills (for example: @alice#0001 see /demo#1234/general#42). Never paste a private DM ref into a server channel. For inline HTML previews, read `@alook-rich-format.md` (`Message formatting`).",
+    "Write full channel/message refs (such as `msg_ref`) and @mentions as plain text, never inside backticks, so Alook renders clickable pills (for example: @alice#0001 see /demo#1234/general#42). Never write bare `#N` alone in chat — Alook cannot render `#N` as a clickable reference. Never paste a private DM ref into a server channel. For inline HTML previews, read `@alook-rich-format.md` (`Message formatting`).",
     "",
     "#### Ask for a decision",
     "",
@@ -151,10 +151,10 @@ function messagingSection(): string {
     "#### Incoming messages",
     "",
     "```json",
-    '{"seq": "#42", "channel": "/demo#1234/general", "sender": "@gustavo#4821", "content": {"text": "yes, ship it", "replyTo": {"seq": "#37", "sender": "@ana#0012"}}, "time": "2026-06-01T12:01:00Z"}',
+    '{"msg_ref": "/demo#1234/general#42", "sender": "@gustavo#4821", "content": {"text": "yes, ship it", "replyTo": {"msg_ref": "/demo#1234/general#37", "sender": "@ana#0012"}}, "time": "2026-06-01T12:01:00Z"}',
     "```",
     "",
-    "`channel` is the containing conversation; `seq` (`#N`) is the message within it. `content.replyTo` identifies the quoted message and does not change the reply target or identify a thread. Follow `hint` when present.",
+    "`msg_ref` is the full message reference (channel, thread, or DM ref plus `#N`). Use `msg_ref` directly for `message property`, `schedule`, `--reply`, and message citations in chat; strip only the trailing `#N` to get the `--target` conversation ref. `content.replyTo.msg_ref` identifies the quoted message and does not change the reply target or identify a thread. Follow `hint` when present.",
   ].join("\n");
 }
 
