@@ -590,12 +590,15 @@ describe("bot limits", () => {
     expect(CommunityServerOnboardRequestSchema.safeParse(payload(100)).success).toBe(true)
     expect(CommunityServerOnboardRequestSchema.safeParse(payload(101)).success).toBe(false)
   })
-  it("enforces 32-character names through create and patch", () => {
+  it("enforces 40-character names and 8000-character descriptions through create and patch", () => {
     const create = { machineId: "machine_1", runtime: "codex" }
-    expect(CommunityBotCreateRequestSchema.safeParse({ ...create, name: "a".repeat(32) }).success).toBe(true)
-    expect(CommunityBotCreateRequestSchema.safeParse({ ...create, name: "a".repeat(33) }).success).toBe(false)
-    expect(CommunityBotPatchRequestSchema.safeParse({ name: "a".repeat(32) }).success).toBe(true)
-    expect(CommunityBotPatchRequestSchema.safeParse({ name: "a".repeat(33) }).success).toBe(false)
+    expect(CommunityBotCreateRequestSchema.safeParse({ ...create, name: "a".repeat(40) }).success).toBe(true)
+    expect(CommunityBotCreateRequestSchema.safeParse({ ...create, name: "a".repeat(41) }).success).toBe(false)
+    expect(CommunityBotPatchRequestSchema.safeParse({ name: "a".repeat(40) }).success).toBe(true)
+    expect(CommunityBotPatchRequestSchema.safeParse({ name: "a".repeat(41) }).success).toBe(false)
+    expect(CommunityBotCreateRequestSchema.safeParse({ ...create, name: "Helper", description: "d".repeat(8000) }).success).toBe(true)
+    expect(CommunityBotCreateRequestSchema.safeParse({ ...create, name: "Helper", description: "d".repeat(8001) }).success).toBe(false)
+    expect(CommunityBotPatchRequestSchema.safeParse({ description: "d".repeat(8001) }).success).toBe(false)
   })
 })
 

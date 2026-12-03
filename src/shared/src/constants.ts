@@ -11,9 +11,9 @@ export const COMMUNITY_MACHINE_WORKING_DIRECTORY_MAX = 500;
 export const COMMUNITY_BOT_REQUEST_MAX_ITEMS = 100;
 // Display-line-fit at 375 px mobile width.
 export const COMMUNITY_BOT_NAME_MIN = 1;
-export const COMMUNITY_BOT_NAME_MAX = 32;
+export const COMMUNITY_BOT_NAME_MAX = 40;
 // Prompt-size sanity; system prompts embed this verbatim.
-export const COMMUNITY_BOT_DESCRIPTION_MAX = 1024;
+export const COMMUNITY_BOT_DESCRIPTION_MAX = 8000;
 // HTTP URL bounds.
 export const COMMUNITY_BOT_IMAGE_URL_MAX = 2048;
 // Synthetic email — bots never sign in (no session mint), but Better-Auth
