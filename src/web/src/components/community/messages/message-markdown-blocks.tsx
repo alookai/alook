@@ -247,8 +247,9 @@ function MarkdownCodeBlock({
   return (
     <div
       ref={wrapperRef}
+      data-message-block-wrapper="code"
       data-expanded={effectiveExpanded ? "true" : undefined}
-      className="group/block relative"
+      className="group/block relative my-2"
     >
       <MessageBlockActionBar
         ariaLabel="Code block actions"

@@ -1397,7 +1397,8 @@ describe("prepareShareImageSession", () => {
   it("unclips nested ScrollArea table viewports, code blocks, and Mermaid viewports while stripping action bars and scrollbars", async () => {
     const source = sourceCard(`
       <div data-share-body-id="rich-body">
-        <div data-slot="message-block-action-bar-sticky"><button>Copy</button></div>
+        <div data-slot="message-block-action-bar-overlay"><div data-slot="message-block-action-bar-sticky"><button>Copy</button></div></div>
+        <div data-slot="message-block-action-bar-sticky"><button>Legacy</button></div>
         <div data-slot="scroll-area">
           <div data-slot="scroll-area-viewport" style="max-height:300px;overflow:auto;mask-image:linear-gradient(black,transparent)">
             <div data-slot="scroll-area-content">
@@ -1416,6 +1417,7 @@ describe("prepareShareImageSession", () => {
     parsed.innerHTML = prepared.markup
     const frozen = parsed.firstElementChild as HTMLElement
 
+    expect(frozen.querySelector('[data-slot="message-block-action-bar-overlay"]')).toBeNull()
     expect(frozen.querySelector('[data-slot="message-block-action-bar-sticky"]')).toBeNull()
     expect(frozen.querySelector('[data-slot="scroll-area-scrollbar"]')).toBeNull()
     const tableViewport = frozen.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!

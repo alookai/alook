@@ -134,7 +134,13 @@ describe("HTML attachment frame", () => {
     expect(view.queryByRole("button", { name: "Expand preview" })).toBeNull()
     const stickyBar = toolbar.parentElement!
     expect(stickyBar).toHaveAttribute("data-slot", "message-block-action-bar-sticky")
-    expect([...preview.children]).toEqual([stickyBar, frame])
+    expect(stickyBar.className).not.toContain("h-0")
+    const overlay = stickyBar.parentElement!
+    expect(overlay).toHaveAttribute("data-slot", "message-block-action-bar-overlay")
+    expect(overlay.className).toContain("absolute")
+    expect(overlay.className).toContain("inset-0")
+    expect(overlay.className).toContain("z-30")
+    expect([...preview.children]).toEqual([overlay, frame])
   })
   it("leaves native Back to the normal page route with an inline preview", () => {
     const originalUrl = window.location.href

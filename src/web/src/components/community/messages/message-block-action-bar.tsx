@@ -29,25 +29,30 @@ export function MessageBlockActionBar({
 
   return (
     <div
-      data-slot="message-block-action-bar-sticky"
+      data-slot="message-block-action-bar-overlay"
       className={cn(
-        "pointer-events-none sticky top-1.5 z-20 flex h-0 w-full items-start justify-end overflow-visible pr-1.5",
+        "pointer-events-none absolute inset-0 z-20 p-1.5",
         className,
       )}
     >
       <div
-        role="toolbar"
-        aria-label={ariaLabel}
-        data-slot="message-block-action-bar"
-        data-streamdown={dataStreamdown}
-        className={cn(
-          "flex items-center gap-0.5 rounded-lg border border-border bg-popover/90 p-0.5 text-popover-foreground shadow-sm transition-opacity duration-150 ease-out motion-reduce:transition-none",
-          visible
-            ? "pointer-events-auto opacity-100 backdrop-blur-xs"
-            : "pointer-events-auto opacity-100 backdrop-blur-xs [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:backdrop-blur-none group-hover/block:pointer-events-auto group-hover/block:opacity-100 group-hover/block:backdrop-blur-xs group-focus-within/block:pointer-events-auto group-focus-within/block:opacity-100 group-focus-within/block:backdrop-blur-xs",
-        )}
+        data-slot="message-block-action-bar-sticky"
+        className="pointer-events-none sticky top-1.5 flex w-full justify-end"
       >
-        {children}
+        <div
+          role="toolbar"
+          aria-label={ariaLabel}
+          data-slot="message-block-action-bar"
+          data-streamdown={dataStreamdown}
+          className={cn(
+            "flex items-center gap-0.5 rounded-lg border border-border bg-popover/90 p-0.5 text-popover-foreground shadow-sm transition-opacity duration-150 ease-out motion-reduce:transition-none",
+            visible
+              ? "pointer-events-auto opacity-100 backdrop-blur-xs"
+              : "pointer-events-auto opacity-100 backdrop-blur-xs [@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:backdrop-blur-none group-hover/block:pointer-events-auto group-hover/block:opacity-100 group-hover/block:backdrop-blur-xs group-focus-within/block:pointer-events-auto group-focus-within/block:opacity-100 group-focus-within/block:backdrop-blur-xs",
+          )}
+        >
+          {children}
+        </div>
       </div>
     </div>
   )

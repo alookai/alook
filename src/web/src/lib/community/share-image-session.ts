@@ -880,7 +880,7 @@ function unclipScrollContainer(element: HTMLElement, important = false): void {
 
 function freezeTree(root: HTMLElement): { width: number; height: number; backgroundColor: string } {
   for (const hiddenControl of root.querySelectorAll<HTMLElement>(
-    '[data-slot="message-block-action-bar-sticky"], [data-slot="scroll-area-scrollbar"]',
+    '[data-slot="message-block-action-bar-overlay"], [data-slot="message-block-action-bar-sticky"], [data-slot="scroll-area-scrollbar"]',
   )) {
     hiddenControl.remove()
   }
