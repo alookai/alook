@@ -30,6 +30,7 @@ export function BlogReadingSpecimen() {
             <tr><td>Break</td><td>A dashed tear line</td></tr>
           </tbody>
         </table>
+        {/* eslint-disable-next-line alook/no-custom-divider -- showcases native .blog-prose hr styling for MDX blog posts */}
         <hr />
         <section data-footnotes>
           <h2>Footnotes</h2>

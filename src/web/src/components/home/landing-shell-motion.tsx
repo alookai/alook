@@ -1566,10 +1566,14 @@ export function PrototypeComposer({
                 style={{ "--typing-steps": snapshot.composerText.length } as CSSProperties}
               >
                 {snapshot.composerText}
+                {/* eslint-disable-next-line alook/no-custom-divider -- animated typing caret in landing mockup */}
                 <span data-composer-caret className="ml-0.5 inline-block h-5 w-px bg-foreground align-middle" />
               </span>
             )}
-            {!snapshot.composerText && <span data-composer-caret className="ml-0.5 inline-block h-5 w-px bg-foreground align-middle" />}
+            {!snapshot.composerText && (
+              // eslint-disable-next-line alook/no-custom-divider -- animated typing caret in landing mockup
+              <span data-composer-caret className="ml-0.5 inline-block h-5 w-px bg-foreground align-middle" />
+            )}
           </span>
         </div>
       </ComposerPreview>

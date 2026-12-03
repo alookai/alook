@@ -5,6 +5,7 @@ import { TemplateAccountLink } from "../_components/template-account-link"
 
 import { Check } from "@/components/icons/lucide";
 import { PublicLayout } from "@/components/public-layout";
+import { Separator } from "@/components/ui/separator";
 import { MemberCard } from "./_components/member-card";
 import type { TemplatePreset } from "@/lib/templates";
 
@@ -80,7 +81,7 @@ export function TemplateDetailClient({
         </div>
 
         {/* Divider */}
-        <div className="my-10 border-t" />
+        <Separator className="my-10" />
 
         {/* Features */}
         <section className="max-w-2xl">
