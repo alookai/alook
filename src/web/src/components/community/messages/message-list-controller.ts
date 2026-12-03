@@ -23,30 +23,31 @@ import { isReadRectVisible } from "@/hooks/community/use-read-observer"
 import { useLatestRef } from "@/hooks/community/use-latest-ref"
 import { useConversationFooterSlot } from "./conversation-footer-shell"
 
-const MAX_REMEMBERED_PRIVATE_EVENT_GROUPS = 500
+const MAX_REMEMBERED_FOLD_GROUPS = 500
 const rememberedPrivateEventGroups = new Set<string>()
+const rememberedBotErrorGroups = new Set<string>()
 
-function readRememberedPrivateEventGroups(scopeKey: string): ReadonlySet<string> {
+function readRememberedGroups(store: ReadonlySet<string>, scopeKey: string): ReadonlySet<string> {
   const prefix = `${scopeKey}:`
   const matched = new Set<string>()
-  for (const entry of rememberedPrivateEventGroups) {
+  for (const entry of store) {
     if (entry.startsWith(prefix)) matched.add(entry.slice(prefix.length))
   }
   return matched
 }
 
-function setRememberedPrivateEventGroup(scopeKey: string, groupId: string, expanded: boolean): void {
+function setRememberedGroup(store: Set<string>, scopeKey: string, groupId: string, expanded: boolean): void {
   const key = `${scopeKey}:${groupId}`
   if (!expanded) {
-    rememberedPrivateEventGroups.delete(key)
+    store.delete(key)
     return
   }
-  rememberedPrivateEventGroups.delete(key)
-  rememberedPrivateEventGroups.add(key)
-  while (rememberedPrivateEventGroups.size > MAX_REMEMBERED_PRIVATE_EVENT_GROUPS) {
-    const oldest = rememberedPrivateEventGroups.values().next().value
+  store.delete(key)
+  store.add(key)
+  while (store.size > MAX_REMEMBERED_FOLD_GROUPS) {
+    const oldest = store.values().next().value
     if (oldest === undefined) break
-    rememberedPrivateEventGroups.delete(oldest)
+    store.delete(oldest)
   }
 }
 
@@ -63,6 +64,7 @@ export function useMessageListController({
   channelId,
   messages,
   privateEvents,
+  pinnedIds,
   viewerUserId,
   onOpenContextId,
   loading,
@@ -153,29 +155,97 @@ export function useMessageListController({
   const [expandedPrivateEventState, setExpandedPrivateEventState] = useState<{
     scopeKey: string
     groups: ReadonlySet<string>
-  }>(() => ({ scopeKey, groups: readRememberedPrivateEventGroups(scopeKey) }))
+  }>(() => ({ scopeKey, groups: readRememberedGroups(rememberedPrivateEventGroups, scopeKey) }))
   const expandedPrivateEventGroups = useMemo(
     () => (expandedPrivateEventState.scopeKey === scopeKey
       ? expandedPrivateEventState.groups
-      : readRememberedPrivateEventGroups(scopeKey)),
+      : readRememberedGroups(rememberedPrivateEventGroups, scopeKey)),
     [expandedPrivateEventState, scopeKey],
   )
   const togglePrivateEventGroup = useCallback((groupId: string) => {
     setExpandedPrivateEventState((prev) => {
-      const base = prev.scopeKey === scopeKey ? prev.groups : readRememberedPrivateEventGroups(scopeKey)
+      const base = prev.scopeKey === scopeKey ? prev.groups : readRememberedGroups(rememberedPrivateEventGroups, scopeKey)
       const next = new Set(base)
       const willExpand = !next.has(groupId)
       if (willExpand) next.add(groupId)
       else next.delete(groupId)
-      setRememberedPrivateEventGroup(scopeKey, groupId, willExpand)
+      setRememberedGroup(rememberedPrivateEventGroups, scopeKey, groupId, willExpand)
       return { scopeKey, groups: next }
     })
   }, [scopeKey])
 
+  const [expandedBotErrorState, setExpandedBotErrorState] = useState<{
+    scopeKey: string
+    groups: ReadonlySet<string>
+  }>(() => ({ scopeKey, groups: readRememberedGroups(rememberedBotErrorGroups, scopeKey) }))
+  const expandedBotErrorGroups = useMemo(
+    () => (expandedBotErrorState.scopeKey === scopeKey
+      ? expandedBotErrorState.groups
+      : readRememberedGroups(rememberedBotErrorGroups, scopeKey)),
+    [expandedBotErrorState, scopeKey],
+  )
+  const toggleBotErrorGroup = useCallback((groupId: string) => {
+    setExpandedBotErrorState((prev) => {
+      const base = prev.scopeKey === scopeKey ? prev.groups : readRememberedGroups(rememberedBotErrorGroups, scopeKey)
+      const next = new Set(base)
+      const willExpand = !next.has(groupId)
+      if (willExpand) next.add(groupId)
+      else next.delete(groupId)
+      setRememberedGroup(rememberedBotErrorGroups, scopeKey, groupId, willExpand)
+      return { scopeKey, groups: next }
+    })
+  }, [scopeKey])
+  const expandBotErrorGroup = useCallback((groupId: string) => {
+    setExpandedBotErrorState((prev) => {
+      const base = prev.scopeKey === scopeKey ? prev.groups : readRememberedGroups(rememberedBotErrorGroups, scopeKey)
+      if (base.has(groupId)) return prev.scopeKey === scopeKey ? prev : { scopeKey, groups: base }
+      const next = new Set(base)
+      next.add(groupId)
+      setRememberedGroup(rememberedBotErrorGroups, scopeKey, groupId, true)
+      return { scopeKey, groups: next }
+    })
+  }, [scopeKey])
+
+  const unfoldableBotErrorIds = useMemo(() => {
+    const hasExplicitTarget = Boolean(scrollToMessageId || initialPositionMessageId)
+    if (!pinnedIds?.size && !hasExplicitTarget) return undefined
+    const set = new Set<string>(pinnedIds)
+    if (scrollToMessageId) set.add(scrollToMessageId)
+    if (initialPositionMessageId) set.add(initialPositionMessageId)
+    return set
+  }, [pinnedIds, scrollToMessageId, initialPositionMessageId])
+
   const rawItems = useMemo(
-    () => flattenMessageItems(messages, dividerTarget, !!hasMore, !!hasMoreNewer && (!!isFetchingNewer || !!newerLoadError),
-      !!historyStartKnown || !!isFetchingOlder || !!olderLoadError, viewerUserId ?? positionScope?.proof.viewerId, expandedPrivateEventGroups, privateEvents, !!hasMoreNewer),
-    [messages, dividerTarget, hasMore, hasMoreNewer, isFetchingNewer, newerLoadError, historyStartKnown, isFetchingOlder, olderLoadError, viewerUserId, positionScope?.proof.viewerId, expandedPrivateEventGroups, privateEvents],
+    () => flattenMessageItems(
+      messages,
+      dividerTarget,
+      !!hasMore,
+      !!hasMoreNewer && (!!isFetchingNewer || !!newerLoadError),
+      !!historyStartKnown || !!isFetchingOlder || !!olderLoadError,
+      viewerUserId ?? positionScope?.proof.viewerId,
+      expandedPrivateEventGroups,
+      privateEvents,
+      !!hasMoreNewer,
+      expandedBotErrorGroups,
+      unfoldableBotErrorIds,
+    ),
+    [
+      messages,
+      dividerTarget,
+      hasMore,
+      hasMoreNewer,
+      isFetchingNewer,
+      newerLoadError,
+      historyStartKnown,
+      isFetchingOlder,
+      olderLoadError,
+      viewerUserId,
+      positionScope?.proof.viewerId,
+      expandedPrivateEventGroups,
+      privateEvents,
+      expandedBotErrorGroups,
+      unfoldableBotErrorIds,
+    ],
   )
   const [firstGroupingState, setFirstGroupingState] = useState<{
     scopeKey: string
@@ -191,6 +261,7 @@ export function useMessageListController({
     [rawItems, previousFirst, dividerTarget],
   )
   const items = stabilized.items
+  const itemsRef = useLatestRef(items)
   if (
     firstGroupingState.scopeKey !== scopeKey
     || firstGroupingState.entry !== positionEntry
@@ -544,10 +615,16 @@ export function useMessageListController({
   const jumpVisibilityFrameRef = useRef<number | null>(null)
   const jumpTo = useCallback((id: string, behavior: ScrollBehavior = messageScrollBehavior()) => {
     if (!messagesRef.current.some(message => message.id === id)) { onOpenContextId?.(id); return }
+    const containingFold = itemsRef.current.find(
+      (item) => item.kind === "bot_error_fold" && !item.expanded && item.hiddenMessageIds.includes(id),
+    )
+    if (containingFold?.kind === "bot_error_fold") {
+      expandBotErrorGroup(containingFold.groupId)
+    }
     setJumped(id)
     setJumpRevision((value) => value + 1)
     jumpToIndex(id, behavior)
-  }, [messagesRef, onOpenContextId, jumpToIndex, setJumped, setJumpRevision])
+  }, [expandBotErrorGroup, itemsRef, messagesRef, onOpenContextId, jumpToIndex, setJumped, setJumpRevision])
   useEffect(() => {
     if (!jumped) return
     const id = jumped
@@ -621,6 +698,7 @@ export function useMessageListController({
     onEnterSelectId,
     onToggleSelectId,
     togglePrivateEventGroup,
+    toggleBotErrorGroup,
     scrollRef,
     scrollIndicatorStore,
     scrollBridgeControl,

@@ -14,6 +14,8 @@ const MESSAGE_GROUPED_ROW_PADDING_PX = MESSAGE_ROW_VERTICAL_PADDING_PX / 2
 const PRIVATE_EVENT_ROW_PADDING_PX = 2
 const PRIVATE_EVENT_FOLD_THRESHOLD = 4
 const PRIVATE_EVENT_VISIBLE_TAIL = 2
+const BOT_ERROR_FOLD_THRESHOLD = 2
+const BOT_ERROR_FOLD_BOTTOM_PADDING_PX = 2
 
 const renderMsgCache = new WeakMap<Msg, { groupedTrue?: RenderMsg; groupedFalse?: RenderMsg }>()
 
@@ -62,6 +64,17 @@ export type FlatItem = {
   groupId: string
   count: number
   expanded: boolean
+  paddingTop?: number
+  paddingBottom?: number
+} | {
+  kind: "bot_error_fold"
+  key: string
+  groupId: string
+  count: number
+  expanded: boolean
+  collapseAll?: boolean
+  hiddenMessageIds: readonly string[]
+  dateRangeLabel?: string
   paddingTop?: number
   paddingBottom?: number
 }
@@ -185,6 +198,45 @@ function selectWindowPrivateEvents(
     })
 }
 
+function isFoldableBotErrorMessage(
+  message: Msg,
+  unfoldableMessageIds?: ReadonlySet<string>,
+): boolean {
+  if (message.type !== "chat" || !message.botError) return false
+  if (unfoldableMessageIds?.has(message.id)) return false
+  if (message.replyTo || message.thread) return false
+  if (message.reactions?.length || message.attachments?.length || message.embeds?.length || message.pages?.length) return false
+  if (message.decisionCard || message.approval || message.botCreation || message.serverSetup) return false
+  return true
+}
+
+function botErrorRunKey(message: Msg): string {
+  return message.botError?.botId || message.authorId || message.authorName || ""
+}
+
+function formatBotErrorFoldDateRange(messages: readonly Msg[], anchorDay: string): string | undefined {
+  let firstDay = ""
+  let firstCreatedAt: string | undefined
+  let lastDay = ""
+  let lastCreatedAt: string | undefined
+  for (const msg of messages) {
+    const day = dateKey(msg.createdAt)
+    if (!day || !msg.createdAt) continue
+    if (!firstDay) {
+      firstDay = day
+      firstCreatedAt = msg.createdAt
+    }
+    lastDay = day
+    lastCreatedAt = msg.createdAt
+  }
+  if (!firstDay || !firstCreatedAt || !lastCreatedAt) return undefined
+  if (firstDay === anchorDay && lastDay === anchorDay) return undefined
+  const firstLabel = formatDateLabel(firstCreatedAt)
+  if (firstDay === lastDay) return firstLabel
+  const lastLabel = formatDateLabel(lastCreatedAt)
+  return firstLabel === lastLabel ? firstLabel : `${firstLabel} – ${lastLabel}`
+}
+
 export function flattenMessageItems(
   messages: Msg[],
   newDividerBefore: string | undefined,
@@ -195,10 +247,13 @@ export function flattenMessageItems(
   expandedPrivateEventGroups?: ReadonlySet<string>,
   privateEvents?: readonly PrivateEventItem[],
   hasMoreNewer = false,
+  expandedBotErrorGroups?: ReadonlySet<string>,
+  unfoldableMessageIds?: ReadonlySet<string>,
 ): FlatItem[] {
   const scopedEvents = selectWindowPrivateEvents(messages, privateEvents, hasMoreOlder, hasMoreNewer)
   const items: FlatItem[] = []
   const mutedEventRun: MutedEventFlatItem[] = []
+  const botErrorRun: Msg[] = []
   if (messages.length > 0 || scopedEvents.length > 0) {
     items.push({ kind: "leading", key: "rail:leading", ...(!showLeading ? { hidden: true } : {}) })
   }
@@ -210,7 +265,201 @@ export function flattenMessageItems(
   let seenFirstMessage = false
   let eventIndex = 0
 
+  const emitMessage = (
+    m: Msg,
+    options?: {
+      forceUngrouped?: boolean
+      skipNewDivider?: boolean
+      paddingTopOverride?: number
+    },
+  ) => {
+    const msgMs = parseTimestamp(m.createdAt)
+    const curDate = dateKey(m.createdAt)
+    const isOptimistic = m.seq === undefined
+    const prevMs = isOptimistic
+      ? prevChatEffectiveMs
+      : parseTimestamp(prevChat?.createdAt)
+    const rawElapsed = Number.isFinite(prevMs) && Number.isFinite(msgMs)
+      ? msgMs - prevMs
+      : NaN
+    const isBackwardOptimistic = isOptimistic && Number.isFinite(rawElapsed) && rawElapsed < 0
+    const effectiveDate = isBackwardOptimistic && prevDate ? prevDate : curDate
+    const showDateDivider = !!(effectiveDate && effectiveDate !== prevDate)
+    const isNewDivider = !options?.skipNewDivider && m.id === newDividerBefore
+    const isPendingWindowFirst = !options?.forceUngrouped && !seenFirstMessage && hasMoreOlder && m.type === "chat" && !m.replyTo && !isNewDivider && !emittedPrivateSincePrevChat
+    const elapsed = isBackwardOptimistic ? 0 : rawElapsed
+    const joinsPrevious = !options?.forceUngrouped && !!(prevChat && !emittedPrivateSincePrevChat && prevChat.type === "chat" && m.type === "chat"
+      && !prevChat.replyTo && !m.replyTo && !showDateDivider && !isNewDivider && m.authorId && prevChat.authorId === m.authorId
+      && elapsed >= 0 && elapsed < MESSAGE_GROUP_WINDOW_MS)
+    const grouped = isPendingWindowFirst || joinsPrevious
+
+    const previousItem = items.at(-1)
+    if (joinsPrevious && previousItem?.kind === "message") previousItem.paddingBottom = MESSAGE_GROUPED_ROW_PADDING_PX
+    if (showDateDivider || isNewDivider) {
+      items.push({
+        kind: "divider",
+        key: isNewDivider ? `new:${messageDisplayKey(m, viewerUserId)}` : `date:${messageDisplayKey(m, viewerUserId)}`,
+        messageId: m.id,
+        ...(showDateDivider ? { dateLabel: formatDateLabel(m.createdAt!) } : {}),
+        ...(isNewDivider ? { newDivider: true } : {}),
+      })
+    }
+    items.push({
+      kind: "message",
+      m: toRenderMsg(m, grouped),
+      key: messageDisplayKey(m, viewerUserId),
+      paddingTop: options?.paddingTopOverride !== undefined
+        ? options.paddingTopOverride
+        : joinsPrevious
+          ? MESSAGE_GROUPED_ROW_PADDING_PX
+          : MESSAGE_ROW_VERTICAL_PADDING_PX,
+      paddingBottom: MESSAGE_ROW_VERTICAL_PADDING_PX,
+    })
+    seenFirstMessage = true
+    prevChat = m
+    prevChatEffectiveMs = isBackwardOptimistic ? prevChatEffectiveMs : msgMs
+    if (effectiveDate) prevDate = effectiveDate
+    emittedPrivateSincePrevChat = false
+  }
+
+  const flushBotErrorRun = (collapseAll = false) => {
+    if (botErrorRun.length === 0) return
+    if (botErrorRun.length < BOT_ERROR_FOLD_THRESHOLD) {
+      emitMessage(botErrorRun[0]!)
+      botErrorRun.length = 0
+      return
+    }
+    const first = botErrorRun[0]!
+    const latest = botErrorRun[botErrorRun.length - 1]!
+    const foldedMessages = collapseAll ? botErrorRun.slice() : botErrorRun.slice(0, -1)
+    const groupId = first.id
+    const expanded = Boolean(expandedBotErrorGroups?.has(groupId))
+    const hiddenMessageIds = foldedMessages.map((msg) => msg.id)
+    const firstDate = dateKey(first.createdAt)
+    const latestDate = dateKey(latest.createdAt)
+    const sameDayRun = firstDate === latestDate
+    const dateRangeLabel = collapseAll
+      ? formatBotErrorFoldDateRange(foldedMessages, sameDayRun && firstDate ? firstDate : prevDate)
+      : formatBotErrorFoldDateRange(foldedMessages, latestDate)
+    const startsWithNewDivider = first.id === newDividerBefore
+
+    if (expanded) {
+      if (startsWithNewDivider) {
+        const showDateOnNew = !!(firstDate && firstDate !== prevDate)
+        items.push({
+          kind: "divider",
+          key: `new:${messageDisplayKey(first, viewerUserId)}`,
+          messageId: first.id,
+          ...(showDateOnNew ? { dateLabel: formatDateLabel(first.createdAt!) } : {}),
+          newDivider: true,
+        })
+        if (showDateOnNew) prevDate = firstDate
+      } else if (sameDayRun && firstDate && firstDate !== prevDate) {
+        items.push({
+          kind: "divider",
+          key: `date:${messageDisplayKey(first, viewerUserId)}`,
+          messageId: first.id,
+          dateLabel: formatDateLabel(first.createdAt!),
+        })
+        prevDate = firstDate
+      }
+      items.push({
+        kind: "bot_error_fold",
+        key: `bot-error-fold:${groupId}`,
+        groupId,
+        count: foldedMessages.length,
+        expanded: true,
+        ...(collapseAll ? { collapseAll: true } : {}),
+        hiddenMessageIds,
+        ...(dateRangeLabel ? { dateRangeLabel } : {}),
+        paddingTop: MESSAGE_ROW_VERTICAL_PADDING_PX,
+        paddingBottom: BOT_ERROR_FOLD_BOTTOM_PADDING_PX,
+      })
+      prevChat = null
+      for (let i = 0; i < botErrorRun.length; i += 1) {
+        const entry = botErrorRun[i]!
+        emitMessage(entry, {
+          forceUngrouped: i === 0,
+          skipNewDivider: startsWithNewDivider && i === 0,
+          ...(i === 0 ? { paddingTopOverride: MESSAGE_GROUPED_ROW_PADDING_PX } : {}),
+        })
+      }
+      botErrorRun.length = 0
+      return
+    }
+
+    if (collapseAll) {
+      if (sameDayRun && firstDate && firstDate !== prevDate) {
+        items.push({
+          kind: "divider",
+          key: `date:${messageDisplayKey(first, viewerUserId)}`,
+          messageId: first.id,
+          dateLabel: formatDateLabel(first.createdAt!),
+        })
+        prevDate = firstDate
+      }
+      items.push({
+        kind: "bot_error_fold",
+        key: `bot-error-fold:${groupId}`,
+        groupId,
+        count: foldedMessages.length,
+        expanded: false,
+        collapseAll: true,
+        hiddenMessageIds,
+        ...(dateRangeLabel ? { dateRangeLabel } : {}),
+        paddingTop: MESSAGE_ROW_VERTICAL_PADDING_PX,
+        paddingBottom: MESSAGE_ROW_VERTICAL_PADDING_PX,
+      })
+      prevChat = null
+      if (latestDate) prevDate = latestDate
+      seenFirstMessage = true
+      emittedPrivateSincePrevChat = false
+      botErrorRun.length = 0
+      return
+    }
+
+    if (startsWithNewDivider) {
+      const showDateOnNew = !!(sameDayRun && latestDate && latestDate !== prevDate)
+      items.push({
+        kind: "divider",
+        key: `new:${messageDisplayKey(first, viewerUserId)}`,
+        messageId: first.id,
+        ...(showDateOnNew ? { dateLabel: formatDateLabel(latest.createdAt!) } : {}),
+        newDivider: true,
+      })
+      if (showDateOnNew) prevDate = latestDate
+    } else if (sameDayRun && latestDate && latestDate !== prevDate) {
+      items.push({
+        kind: "divider",
+        key: `date:${messageDisplayKey(latest, viewerUserId)}`,
+        messageId: latest.id,
+        dateLabel: formatDateLabel(latest.createdAt!),
+      })
+      prevDate = latestDate
+    }
+
+    items.push({
+      kind: "bot_error_fold",
+      key: `bot-error-fold:${groupId}`,
+      groupId,
+      count: foldedMessages.length,
+      expanded: false,
+      hiddenMessageIds,
+      ...(dateRangeLabel ? { dateRangeLabel } : {}),
+      paddingTop: MESSAGE_ROW_VERTICAL_PADDING_PX,
+      paddingBottom: BOT_ERROR_FOLD_BOTTOM_PADDING_PX,
+    })
+    prevChat = null
+    emitMessage(latest, {
+      forceUngrouped: true,
+      skipNewDivider: true,
+      paddingTopOverride: MESSAGE_GROUPED_ROW_PADDING_PX,
+    })
+    botErrorRun.length = 0
+  }
+
   const pushPrivateEvent = (event: PrivateEventItem) => {
+    flushBotErrorRun()
     const curDate = dateKey(event.createdAt)
     const showDateDivider = !!(curDate && curDate !== prevDate)
     const joinsRun = mutedEventRun.length > 0 && !showDateDivider
@@ -271,20 +520,20 @@ export function flattenMessageItems(
       eventIndex += 1
     }
 
-    const curDate = dateKey(m.createdAt)
-    const isOptimistic = m.seq === undefined
-    const prevMs = isOptimistic
-      ? prevChatEffectiveMs
-      : parseTimestamp(prevChat?.createdAt)
-    const rawElapsed = Number.isFinite(prevMs) && Number.isFinite(msgMs)
-      ? msgMs - prevMs
-      : NaN
-    const isBackwardOptimistic = isOptimistic && Number.isFinite(rawElapsed) && rawElapsed < 0
-    const effectiveDate = isBackwardOptimistic && prevDate ? prevDate : curDate
-    const showDateDivider = !!(effectiveDate && effectiveDate !== prevDate)
-    const isNewDivider = m.id === newDividerBefore
-
     if (m.type === "system") {
+      flushBotErrorRun(m.id === newDividerBefore)
+      const curDate = dateKey(m.createdAt)
+      const isOptimistic = m.seq === undefined
+      const prevMs = isOptimistic
+        ? prevChatEffectiveMs
+        : parseTimestamp(prevChat?.createdAt)
+      const rawElapsed = Number.isFinite(prevMs) && Number.isFinite(msgMs)
+        ? msgMs - prevMs
+        : NaN
+      const isBackwardOptimistic = isOptimistic && Number.isFinite(rawElapsed) && rawElapsed < 0
+      const effectiveDate = isBackwardOptimistic && prevDate ? prevDate : curDate
+      const showDateDivider = !!(effectiveDate && effectiveDate !== prevDate)
+      const isNewDivider = m.id === newDividerBefore
       const joinsRun = mutedEventRun.length > 0 && !showDateDivider && !isNewDivider
       if (!joinsRun) {
         flushMutedEventRun(items, mutedEventRun, expandedPrivateEventGroups)
@@ -322,37 +571,22 @@ export function flattenMessageItems(
 
     flushMutedEventRun(items, mutedEventRun, expandedPrivateEventGroups)
 
-    const isPendingWindowFirst = !seenFirstMessage && hasMoreOlder && m.type === "chat" && !m.replyTo && !isNewDivider && !emittedPrivateSincePrevChat
-    const elapsed = isBackwardOptimistic ? 0 : rawElapsed
-    const joinsPrevious = !!(prevChat && !emittedPrivateSincePrevChat && prevChat.type === "chat" && m.type === "chat"
-      && !prevChat.replyTo && !m.replyTo && !showDateDivider && !isNewDivider && m.authorId && prevChat.authorId === m.authorId
-      && elapsed >= 0 && elapsed < MESSAGE_GROUP_WINDOW_MS)
-    const grouped = isPendingWindowFirst || joinsPrevious
-
-    const previousItem = items.at(-1)
-    if (joinsPrevious && previousItem?.kind === "message") previousItem.paddingBottom = MESSAGE_GROUPED_ROW_PADDING_PX
-    if (showDateDivider || isNewDivider) {
-      items.push({
-        kind: "divider",
-        key: isNewDivider ? `new:${messageDisplayKey(m, viewerUserId)}` : `date:${messageDisplayKey(m, viewerUserId)}`,
-        messageId: m.id,
-        ...(showDateDivider ? { dateLabel: formatDateLabel(m.createdAt!) } : {}),
-        ...(isNewDivider ? { newDivider: true } : {}),
-      })
+    if (isFoldableBotErrorMessage(m, unfoldableMessageIds)) {
+      const joinsErrorRun = botErrorRun.length > 0
+        && m.id !== newDividerBefore
+        && botErrorRunKey(botErrorRun[0]!) === botErrorRunKey(m)
+      if (!joinsErrorRun) {
+        flushBotErrorRun(m.id === newDividerBefore)
+      }
+      botErrorRun.push(m)
+      continue
     }
-    items.push({
-      kind: "message",
-      m: toRenderMsg(m, grouped),
-      key: messageDisplayKey(m, viewerUserId),
-      paddingTop: joinsPrevious ? MESSAGE_GROUPED_ROW_PADDING_PX : MESSAGE_ROW_VERTICAL_PADDING_PX,
-      paddingBottom: MESSAGE_ROW_VERTICAL_PADDING_PX,
-    })
-    seenFirstMessage = true
-    prevChat = m
-    prevChatEffectiveMs = isBackwardOptimistic ? prevChatEffectiveMs : msgMs
-    if (effectiveDate) prevDate = effectiveDate
-    emittedPrivateSincePrevChat = false
+
+    flushBotErrorRun(m.id === newDividerBefore)
+    emitMessage(m)
   }
+
+  flushBotErrorRun()
 
   while (eventIndex < scopedEvents.length) {
     pushPrivateEvent(scopedEvents[eventIndex]!)
@@ -369,7 +603,9 @@ export function flattenMessageItems(
 export function computeBelowCount(items: FlatItem[], lastVisibleIndex: number): number {
   let count = 0
   for (let i = Math.max(0, lastVisibleIndex + 1); i < items.length; i += 1) {
-    if (items[i]!.kind === "message") count += 1
+    const item = items[i]!
+    if (item.kind === "message") count += 1
+    else if (item.kind === "bot_error_fold" && !item.expanded) count += item.count
   }
   return count
 }

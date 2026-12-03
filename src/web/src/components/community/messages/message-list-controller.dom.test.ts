@@ -1198,4 +1198,54 @@ describe("useMessageListController", () => {
     expect(readTallVisible).not.toHaveBeenCalled()
     visibleView.unmount()
   })
+
+  it("folds consecutive bot errors, toggles expand/collapse with scope memory, and auto-expands on jumpTo", () => {
+    const makeBotErr = (id: string, seq: number, createdAt: string) => ({
+      ...baseMessage,
+      id,
+      seq,
+      authorId: "bot-err-1",
+      authorName: "Claudette",
+      createdAt,
+      botError: {
+        kind: "bot_error" as const,
+        version: 1 as const,
+        botId: "bot-err-1",
+        eventId: `ev-${id}`,
+        scope: "runtime",
+        code: "agy.prompt_failed",
+        message: `Boom ${id}`,
+        model: "gemini-4-neon-high",
+        occurredAt: createdAt,
+      },
+    })
+    const errMessages = [
+      makeBotErr("be-1", 1, "2026-01-01T10:00:00.000Z"),
+      makeBotErr("be-2", 2, "2026-01-01T10:05:00.000Z"),
+      makeBotErr("be-3", 3, "2026-01-01T10:10:00.000Z"),
+    ]
+
+    const view = rtlRender(React.createElement(Probe, {
+      value: props({ channelId: "dm-bot-fold", messages: errMessages }),
+    }))
+    expect(latest.items.find((item) => item.kind === "bot_error_fold")).toMatchObject({
+      groupId: "be-1",
+      count: 2,
+      expanded: false,
+    })
+    expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["be-3"])
+
+    // Toggle expand and collapse
+    act(() => latest.toggleBotErrorGroup("be-1"))
+    expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["be-1", "be-2", "be-3"])
+
+    act(() => latest.toggleBotErrorGroup("be-1"))
+    expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["be-3"])
+
+    // jumpTo targeting a hidden error auto-expands its containing fold group
+    act(() => latest.jumpTo("be-2"))
+    expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["be-1", "be-2", "be-3"])
+    expect(mocks.jumpToIndex).toHaveBeenCalledWith("be-2", expect.any(String))
+    view.unmount()
+  })
 })

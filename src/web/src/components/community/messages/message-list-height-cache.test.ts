@@ -103,6 +103,16 @@ describe("message-list-height-cache", () => {
       paddingBottom: 2,
     })).toBe(34)
     expect(estimateFlatItemSize({
+      kind: "bot_error_fold",
+      key: "bot-error-fold:e1",
+      groupId: "e1",
+      count: 4,
+      expanded: false,
+      hiddenMessageIds: ["e1", "e2", "e3", "e4"],
+      paddingTop: 8,
+      paddingBottom: 2,
+    })).toBe(38)
+    expect(estimateFlatItemSize({
       kind: "private_event",
       key: "pe:1",
       event: { id: "pe1", eventKind: "system", source: "local", summary: "Joined", createdAt: "2026-01-01T00:00:00Z" },

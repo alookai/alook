@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest"
+import { findMessageIndex } from "@/hooks/community/use-conversation-scroll-geometry"
 import { flattenMessageItems, computeBelowCount, stabilizeFirstRowGrouping } from "./message-list-items"
 import type { Msg } from "./models/message"
 
@@ -595,5 +596,143 @@ describe("stabilizeFirstRowGrouping", () => {
     expect(withNewDivider.some((item) => item.kind === "private_event_fold")).toBe(false)
     expect(withNewDivider.some((item) => item.kind === "divider" && item.newDivider && item.messageId === "sys-3")).toBe(true)
     expect(withNewDivider.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["sys-1", "sys-2", "sys-3", "sys-4", "chat-1"])
+  })
+
+  it("folds consecutive same-bot bot_error messages while preserving latest row, date dividers, unread boundaries, below count, and findMessageIndex", () => {
+    const errMsg = (id: string, createdAt: string, botId = "bot-1", overrides: Partial<Msg> = {}): Msg => msg({
+      id,
+      authorId: botId,
+      authorName: botId,
+      createdAt,
+      botError: {
+        kind: "bot_error",
+        version: 1,
+        botId,
+        eventId: `ev-${id}`,
+        scope: "runtime",
+        code: "agy.prompt_failed",
+        message: `Error ${id}`,
+        model: "gemini-4-neon-high",
+        occurredAt: createdAt,
+      },
+      ...overrides,
+    })
+
+    // Single bot_error does not fold.
+    const single = flattenMessageItems([errMsg("only", "2026-01-01T10:00:00.000Z")], undefined)
+    expect(single.some((item) => item.kind === "bot_error_fold")).toBe(false)
+
+    // Cross-day consecutive same-bot errors fold earlier messages and keep latest visible ungrouped.
+    const crossDayMessages = [
+      msg({ id: "chat-0", authorId: "bot-1", createdAt: "2026-01-01T09:50:00.000Z" }),
+      errMsg("e1", "2026-01-01T10:00:00.000Z"),
+      errMsg("e2", "2026-01-01T10:15:00.000Z"),
+      errMsg("e3", "2026-01-02T09:00:00.000Z"),
+      errMsg("e4", "2026-01-02T11:00:00.000Z"),
+    ]
+    const collapsed = flattenMessageItems(crossDayMessages, undefined)
+    const foldIdx = collapsed.findIndex((item) => item.kind === "bot_error_fold")
+    const fold = collapsed[foldIdx]
+    expect(fold).toMatchObject({
+      kind: "bot_error_fold",
+      groupId: "e1",
+      count: 3,
+      expanded: false,
+      hiddenMessageIds: ["e1", "e2", "e3"],
+    })
+    expect(fold?.kind === "bot_error_fold" && fold.dateRangeLabel).toBeTruthy()
+    expect(findMessageIndex(collapsed, "e2")).toBe(foldIdx)
+    expect(collapsed.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["chat-0", "e4"])
+    const latestRow = collapsed.find((item) => item.kind === "message" && item.m.id === "e4")
+    expect(latestRow?.kind === "message" && latestRow.m.grouped).toBe(false)
+    const chat0Idx = collapsed.findIndex((item) => item.kind === "message" && item.m.id === "chat-0")
+    expect(computeBelowCount(collapsed, chat0Idx)).toBe(4)
+
+    // Expanding restores every earlier message and keeps total below count identical (4).
+    const expanded = flattenMessageItems(crossDayMessages, undefined, false, false, true, undefined, undefined, undefined, false, new Set(["e1"]))
+    expect(expanded.find((item) => item.kind === "bot_error_fold")).toMatchObject({
+      groupId: "e1",
+      count: 3,
+      expanded: true,
+    })
+    expect(expanded.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["chat-0", "e1", "e2", "e3", "e4"])
+    const expandedChat0Idx = expanded.findIndex((item) => item.kind === "message" && item.m.id === "chat-0")
+    expect(computeBelowCount(expanded, expandedChat0Idx)).toBe(4)
+
+    // Unread boundary collapses ALL read errors directly above NewDivider into a single fold pill,
+    // while keeping the latest unread error card visible below NewDivider.
+    const withUnread = flattenMessageItems(crossDayMessages, "e3")
+    const foldsWithUnread = withUnread.filter((item) => item.kind === "bot_error_fold")
+    expect(foldsWithUnread).toHaveLength(2)
+    expect(foldsWithUnread[0]).toMatchObject({ groupId: "e1", count: 2, collapseAll: true, hiddenMessageIds: ["e1", "e2"] })
+    expect(foldsWithUnread[1]).toMatchObject({ groupId: "e3", count: 1, hiddenMessageIds: ["e3"] })
+    expect(foldsWithUnread[1]?.collapseAll).toBeUndefined()
+    expect(foldsWithUnread[1]?.dateRangeLabel).toBeUndefined()
+    expect(withUnread.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["chat-0", "e4"])
+    const newDivIdx = withUnread.findIndex((item) => item.kind === "divider" && item.newDivider && item.messageId === "e3")
+    const unreadFoldIdx = withUnread.findIndex((item) => item.kind === "bot_error_fold" && item.groupId === "e3")
+    expect(newDivIdx).toBeGreaterThan(-1)
+    expect(unreadFoldIdx).toBe(newDivIdx + 1)
+    expect(findMessageIndex(withUnread, "e2")).toBe(withUnread.findIndex((item) => item.kind === "bot_error_fold" && item.groupId === "e1"))
+    expect(findMessageIndex(withUnread, "e3")).toBe(unreadFoldIdx)
+
+    // Expanding the collapsed-all read run restores all read errors above NewDivider;
+    // expanding the unread run keeps NewDivider above the fold without duplicating it on the first message.
+    const expandedUnread = flattenMessageItems(crossDayMessages, "e3", false, false, true, undefined, undefined, undefined, false, new Set(["e1", "e3"]))
+    expect(expandedUnread.filter((item) => item.kind === "divider" && item.newDivider)).toHaveLength(1)
+    expect(expandedUnread.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["chat-0", "e1", "e2", "e3", "e4"])
+
+    // Read run directly above NewDivider on a new date inserts its DateDivider before the collapseAll pill.
+    const readRunNewDate = flattenMessageItems([
+      errMsg("r1", "2026-01-01T10:00:00.000Z"),
+      errMsg("r2", "2026-01-01T10:05:00.000Z"),
+      msg({ id: "u1", authorId: "bot-1", createdAt: "2026-01-02T10:00:00.000Z" }),
+    ], "u1")
+    const readDateIdx = readRunNewDate.findIndex((item) => item.kind === "divider" && !item.newDivider)
+    const readFoldIdx = readRunNewDate.findIndex((item) => item.kind === "bot_error_fold")
+    expect(readDateIdx).toBeGreaterThan(-1)
+    expect(readFoldIdx).toBe(readDateIdx + 1)
+    expect(readRunNewDate[readFoldIdx]).toMatchObject({ count: 2, collapseAll: true, hiddenMessageIds: ["r1", "r2"] })
+
+    // Same-day run puts DateDivider before the fold row with no dateRangeLabel.
+    const sameDay = flattenMessageItems([
+      errMsg("sd1", "2026-01-01T10:00:00.000Z"),
+      errMsg("sd2", "2026-01-01T10:10:00.000Z"),
+    ], undefined)
+    const sdDateIdx = sameDay.findIndex((item) => item.kind === "divider" && item.dateLabel)
+    const sdFoldIdx = sameDay.findIndex((item) => item.kind === "bot_error_fold")
+    expect(sdDateIdx).toBeGreaterThan(-1)
+    expect(sdFoldIdx).toBe(sdDateIdx + 1)
+    expect(sameDay[sdFoldIdx]?.kind === "bot_error_fold" && sameDay[sdFoldIdx].dateRangeLabel).toBeUndefined()
+
+    // Same-day expanded run also keeps DateDivider above the fold row.
+    const sameDayExpanded = flattenMessageItems([
+      errMsg("sd1", "2026-01-01T10:00:00.000Z"),
+      errMsg("sd2", "2026-01-01T10:10:00.000Z"),
+    ], undefined, false, false, true, undefined, undefined, undefined, false, new Set(["sd1"]))
+    expect(sameDayExpanded.filter((item) => item.kind === "divider")).toHaveLength(1)
+
+    // Different bots, pinned/unfoldable, reacted, replied, threaded, or private-event-separated errors never merge.
+    const mixed = flattenMessageItems(
+      [
+        errMsg("b1a", "2026-01-01T10:00:00.000Z", "bot-1"),
+        errMsg("b1b", "2026-01-01T10:01:00.000Z", "bot-1", { reactions: [{ emoji: "👀", count: 1, me: true, userIds: ["u1"] }] }),
+        errMsg("b2a", "2026-01-01T10:02:00.000Z", "bot-2"),
+        errMsg("b1c", "2026-01-01T10:03:00.000Z", "bot-1"),
+        errMsg("b1d", "2026-01-01T10:05:00.000Z", "bot-1"),
+      ],
+      undefined,
+      false,
+      false,
+      true,
+      undefined,
+      undefined,
+      [{ id: "pe-mid", eventKind: "schedule", source: "Schedule", summary: "Tick", createdAt: "2026-01-01T10:04:00.000Z" }],
+      false,
+      undefined,
+      new Set(["b1c"]),
+    )
+    expect(mixed.some((item) => item.kind === "bot_error_fold")).toBe(false)
+    expect(mixed.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["b1a", "b1b", "b2a", "b1c", "b1d"])
   })
 })

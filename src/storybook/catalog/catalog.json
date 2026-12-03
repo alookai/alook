@@ -3516,7 +3516,8 @@
       "source": "src/web/src/components/community/messages/bot-error-card.tsx",
       "application": "Web",
       "candidates": [
-        "BotErrorCard"
+        "BotErrorCard",
+        "BotErrorFoldRow"
       ],
       "kind": "direct",
       "examples": [
@@ -10238,6 +10239,24 @@
       "id": "web-business-boterrorcard--in-dm-message",
       "title": "Web/Business/BotErrorCard",
       "name": "In Dm Message",
+      "source": "src/storybook/stories/business/bot-error-card.stories.tsx"
+    },
+    {
+      "id": "web-business-boterrorcard--consecutive-errors-folded",
+      "title": "Web/Business/BotErrorCard",
+      "name": "Consecutive Errors Folded",
+      "source": "src/storybook/stories/business/bot-error-card.stories.tsx"
+    },
+    {
+      "id": "web-business-boterrorcard--consecutive-errors-expanded",
+      "title": "Web/Business/BotErrorCard",
+      "name": "Consecutive Errors Expanded",
+      "source": "src/storybook/stories/business/bot-error-card.stories.tsx"
+    },
+    {
+      "id": "web-business-boterrorcard--consecutive-errors-with-unread-divider",
+      "title": "Web/Business/BotErrorCard",
+      "name": "Consecutive Errors With Unread Divider",
       "source": "src/storybook/stories/business/bot-error-card.stories.tsx"
     },
     {
