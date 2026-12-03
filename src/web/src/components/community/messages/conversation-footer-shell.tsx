@@ -7,7 +7,6 @@ import {
   COMPOSER_ACCESSORY_SLOT,
   CONVERSATION_FOOTER_SLOT,
   SELECTION_FOOTER_SLOT,
-  SELECTION_QUOTE_SLOT,
 } from "@/lib/community/conversation-dom-contract"
 import { useNativeKeyboard } from "@/hooks/use-native-keyboard"
 import { useConversationPresentation } from "@/contexts/view-activity"
@@ -17,8 +16,6 @@ type ConversationFooterSlot = {
   setTarget: Atom<HTMLDivElement | null>["set"]
   accessoryTarget: HTMLDivElement | null
   setAccessoryTarget: Atom<HTMLDivElement | null>["set"]
-  quoteTarget: HTMLDivElement | null
-  setQuoteTarget: Atom<HTMLDivElement | null>["set"]
   capsuleHeight: number
   selection: Atom<boolean>
   selectionActive: boolean
@@ -36,7 +33,6 @@ export function ConversationFooterSlotProvider({
 }) {
   const [target, setTarget] = useAtom(useCreateAtom<HTMLDivElement | null>(null))
   const [accessoryTarget, setAccessoryTarget] = useAtom(useCreateAtom<HTMLDivElement | null>(null))
-  const [quoteTarget, setQuoteTarget] = useAtom(useCreateAtom<HTMLDivElement | null>(null))
   const selection = useCreateAtom(false)
   const [selectionActive, setSelectionActive] = useAtom(selection)
   const presented = useConversationPresentation()
@@ -46,13 +42,11 @@ export function ConversationFooterSlotProvider({
     setTarget,
     accessoryTarget,
     setAccessoryTarget,
-    quoteTarget,
-    setQuoteTarget,
     selection,
     selectionActive,
     setSelectionActive,
     capsuleHeight,
-  }), [accessoryTarget, capsuleHeight, quoteTarget, selection, selectionActive, setAccessoryTarget, setQuoteTarget, setSelectionActive, setTarget, target])
+  }), [accessoryTarget, capsuleHeight, selection, selectionActive, setAccessoryTarget, setSelectionActive, setTarget, target])
 
   return (
     <ConversationFooterSlotContext.Provider value={value}>
@@ -78,16 +72,12 @@ export function ConversationFooterShell({
   const footerSlot = useConversationFooterSlot()
   const setFooterTarget = footerSlot?.setTarget
   const setAccessoryTarget = footerSlot?.setAccessoryTarget
-  const setQuoteTarget = footerSlot?.setQuoteTarget
   const bindFooterTarget = useCallback((target: HTMLDivElement | null) => {
     setFooterTarget?.(target)
   }, [setFooterTarget])
   const bindAccessoryTarget = useCallback((target: HTMLDivElement | null) => {
     setAccessoryTarget?.(target)
   }, [setAccessoryTarget])
-  const bindQuoteTarget = useCallback((target: HTMLDivElement | null) => {
-    setQuoteTarget?.(target)
-  }, [setQuoteTarget])
   const selectionActive = footerSlot?.selectionActive ?? false
   const overlayGpuKeyboard = presented && keyboard?.mode === "overlay-gpu"
 
@@ -116,10 +106,6 @@ export function ConversationFooterShell({
         inert={selectionActive || undefined}
         className={selectionActive ? "invisible h-0 overflow-hidden" : undefined}
       >
-        <div
-          ref={bindQuoteTarget}
-          data-slot={SELECTION_QUOTE_SLOT}
-        />
         {children}
       </div>
       <div

@@ -7,6 +7,7 @@ import type { Msg, ReplyTarget, SendAttachment } from "@/lib/community/models/me
 import { tid } from "@/lib/community/testids"
 import {
   resolveMessageSelectionQuote,
+  SELECTION_QUOTE_ATTR,
   type QuotableMessageSnapshot,
 } from "@/lib/community/message-selection-quote"
 import { ConversationFooterShell, ConversationFooterSlotProvider } from "./conversation-footer-shell"
@@ -268,7 +269,7 @@ describe("resolveMessageSelectionQuote DOM guards", () => {
   })
 })
 
-describe("Message selection quote — desktop floating pill and mobile bottom bar", () => {
+describe("Message selection quote — unified floating Quote pill on desktop and mobile", () => {
   it("desktop: shows floating Quote pill, dismisses on Escape/scroll/collapse, quotes into replyingTo, and sends blockquote with replyToId without broadcasting quoted @everyone", async () => {
     const onSendCapture = vi.fn()
     const view = render(<QuoteConversationHarness hoverCapable onSendCapture={onSendCapture} />)
@@ -287,7 +288,7 @@ describe("Message selection quote — desktop floating pill and mobile bottom ba
 
     const pill = screen.getByTestId(tid.messageSelectionQuotePill)
     expect(pill).toBeInTheDocument()
-    expect(screen.queryByTestId(tid.messageSelectionQuoteBar)).toBeNull()
+    expect(pill).toHaveAttribute(SELECTION_QUOTE_ATTR, "floating")
 
     // Escape dismisses pill
     act(() => {
@@ -342,9 +343,10 @@ describe("Message selection quote — desktop floating pill and mobile bottom ba
     })
   })
 
-  it("mobile: renders bottom-docked Quote bar in footer slot above Composer via selectionchange, supports dismiss and quote-send", async () => {
+  it("mobile: renders the same floating Quote pill via selectionchange, dismisses on Escape/scroll/collapse, and supports quote-send", async () => {
     const onSendCapture = vi.fn()
     const view = render(<QuoteConversationHarness hoverCapable={false} onSendCapture={onSendCapture} />)
+    const scroller = view.getByTestId(tid.messageScroller)
     const m2Body = view.getByTestId(tid.message("m2")).querySelector("[data-community-message-body]")!
     const textNodes: Text[] = []
     const walker = document.createTreeWalker(m2Body, NodeFilter.SHOW_TEXT)
@@ -355,32 +357,54 @@ describe("Message selection quote — desktop floating pill and mobile bottom ba
     }
     expect(textNodes.length).toBeGreaterThanOrEqual(2)
 
-    // Select across both lines of message 2
-    act(() => {
+    const selectLines = () => {
       selectTextRange(textNodes[0]!, 0, textNodes[textNodes.length - 1]!, textNodes[textNodes.length - 1]!.length)
       document.dispatchEvent(new Event("selectionchange"))
-    })
+    }
 
-    const bar = view.getByTestId(tid.messageSelectionQuoteBar)
-    expect(bar).toBeInTheDocument()
-    expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
-    expect(bar.closest('[data-slot="community-selection-quote-slot"]')).not.toBeNull()
+    // Select across both lines of message 2
+    act(() => { selectLines() })
 
-    // Dismiss button hides bar
+    const pill = screen.getByTestId(tid.messageSelectionQuotePill)
+    expect(pill).toBeInTheDocument()
+    expect(pill).toHaveAttribute(SELECTION_QUOTE_ATTR, "floating")
+    expect(pill).toHaveTextContent("Quote")
+    expect(pill.querySelectorAll("button")).toHaveLength(1)
+
+    const quoteBtn = screen.getByRole("button", { name: "Quote" })
+    const mouseDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true })
+    quoteBtn.dispatchEvent(mouseDown)
+    expect(mouseDown.defaultPrevented).toBe(true)
+
+    // Escape dismisses pill on mobile
     act(() => {
-      fireEvent.click(view.getByRole("button", { name: "Dismiss quote selection" }))
+      fireEvent.keyDown(document, { key: "Escape" })
     })
-    expect(view.queryByTestId(tid.messageSelectionQuoteBar)).toBeNull()
+    expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
+
+    // Scroll dismisses pill on mobile
+    act(() => { selectLines() })
+    expect(screen.getByTestId(tid.messageSelectionQuotePill)).toBeInTheDocument()
+    act(() => {
+      fireEvent.scroll(scroller)
+    })
+    expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
+
+    // Collapsing selection hides the pill
+    act(() => { selectLines() })
+    expect(screen.getByTestId(tid.messageSelectionQuotePill)).toBeInTheDocument()
+    act(() => {
+      window.getSelection()?.removeAllRanges()
+      document.dispatchEvent(new Event("selectionchange"))
+    })
+    expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
 
     // Re-select and tap Quote
+    act(() => { selectLines() })
     act(() => {
-      selectTextRange(textNodes[0]!, 0, textNodes[textNodes.length - 1]!, textNodes[textNodes.length - 1]!.length)
-      document.dispatchEvent(new Event("selectionchange"))
+      fireEvent.click(screen.getByRole("button", { name: "Quote" }))
     })
-    act(() => {
-      fireEvent.click(view.getByRole("button", { name: "Quote" }))
-    })
-    expect(view.queryByTestId(tid.messageSelectionQuoteBar)).toBeNull()
+    expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
     expect(view.container.querySelector('[data-slot="composer-reply-preview"]')).toHaveTextContent("Quoting Gus")
 
     const editable = view.container.querySelector<HTMLElement>('[contenteditable="true"]')!
@@ -431,6 +455,5 @@ describe("Message selection quote — desktop floating pill and mobile bottom ba
       document.dispatchEvent(new Event("selectionchange"))
     })
     expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
-    expect(screen.queryByTestId(tid.messageSelectionQuoteBar)).toBeNull()
   })
 })

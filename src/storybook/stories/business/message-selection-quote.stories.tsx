@@ -20,7 +20,7 @@ const INITIAL_MESSAGES: Msg[] = [
     authorName: "Alli",
     authorAvatar: "A",
     content:
-      "We can ship the selection quote flow purely on the frontend by reusing `replyToId` and prepending a line-by-line Markdown blockquote on send.\n\nDesktop keeps a floating Quote pill above the selection, while mobile docks a Quote bar right above the Composer so it never collides with the native Copy callout.",
+      "We can ship the selection quote flow purely on the frontend by reusing `replyToId` and prepending a line-by-line Markdown blockquote on send.\n\nDesktop and mobile share the same floating Quote pill positioned at the active text selection.",
     createdAt: "2026-12-02T10:00:00.000Z",
   },
   {
@@ -31,7 +31,7 @@ const INITIAL_MESSAGES: Msg[] = [
     authorName: "Shelly",
     authorAvatar: "S",
     content:
-      "Sounds clean. Highlight any single sentence or multi-line span in a bubble:\n- Cross-message drags stay ignored\n- Escape, scroll, or collapsing selection dismisses the desktop pill",
+      "Sounds clean. Highlight any single sentence or multi-line span in a bubble:\n- Cross-message drags stay ignored\n- Escape, scroll, or collapsing selection dismisses the floating pill",
     createdAt: "2026-12-02T10:02:00.000Z",
   },
   {
@@ -95,7 +95,7 @@ function InteractiveSelectionQuoteWorkbench({
         <span className="font-medium text-foreground">
           {mode === "desktop"
             ? "Desktop floating Quote pill (hoverCapable = true)"
-            : "Mobile bottom-docked Quote bar (hoverCapable = false)"}
+            : "Mobile floating Quote pill (hoverCapable = false)"}
         </span>
         <span>Select text in any bubble to quote</span>
       </div>
@@ -197,6 +197,6 @@ export const DesktopFloatingQuote: Story = {
   args: { mode: "desktop" },
 }
 
-export const MobileBottomDockedQuote: Story = {
+export const MobileFloatingQuote: Story = {
   args: { mode: "mobile" },
 }
