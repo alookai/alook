@@ -31,6 +31,7 @@ import { useAvatarDraftPreview } from "@/lib/avatar/use-avatar-draft-preview"
 import { useUpdateBot, useUploadBotAvatar, type BotSummary } from "@/hooks/community/use-bots"
 import { useMachines } from "@/hooks/community/use-machines"
 import { BotFormFields } from "./bot-form-fields"
+import { isBotIdentityOverLimit } from "./bot-identity-limits"
 import { BotRuntimeFields } from "./bot-runtime-fields"
 import { validateBotModel } from "./bot-form-validation"
 import { randomBotName } from "@/lib/community/bot-random-name"
@@ -214,7 +215,7 @@ export function EditBotSheet({
             <Button variant="outline" onClick={requestClose}>
               Cancel
             </Button>
-            <Button onClick={submit} disabled={update.isPending || uploadBotAvatar.isPending || !bot || (requiresExplicitModel(runtime) && !model?.trim())}>
+            <Button onClick={submit} disabled={update.isPending || uploadBotAvatar.isPending || !bot || isBotIdentityOverLimit(name, description) || (requiresExplicitModel(runtime) && !model?.trim())}>
               {update.isPending ? "Saving…" : "Save"}
             </Button>
           </>

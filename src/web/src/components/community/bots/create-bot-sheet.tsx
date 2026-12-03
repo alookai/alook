@@ -28,6 +28,7 @@ import { randomBotName } from "@/lib/community/bot-random-name"
 import { useMachines } from "@/hooks/community/use-machines"
 import { useCreateBot, useUploadBotAvatar } from "@/hooks/community/use-bots"
 import { BotFormFields } from "./bot-form-fields"
+import { isBotIdentityOverLimit } from "./bot-identity-limits"
 import { BotRuntimeFields } from "./bot-runtime-fields"
 import {
   type BotCreateFieldErrors,
@@ -205,7 +206,7 @@ export function CreateBotSheet({
           <Button variant="outline" onClick={requestClose}>
             Cancel
           </Button>
-          <Button onClick={submit} disabled={create.isPending || uploadBotAvatar.isPending || (requiresExplicitModel(runtime) && !model?.trim())}>
+          <Button onClick={submit} disabled={create.isPending || uploadBotAvatar.isPending || isBotIdentityOverLimit(name, description) || (requiresExplicitModel(runtime) && !model?.trim())}>
             {create.isPending ? "Creating…" : "Create bot"}
           </Button>
         </>

@@ -9,7 +9,8 @@ import { tid } from "@/lib/community/testids"
 import { onEnterSubmit } from "@/lib/ime"
 import { SlugHint } from "./slug-hint"
 import { previewSlug } from "@/lib/community/slug-preview"
-import type { ChannelType } from "@ameyateams/shared"
+import { MAX_CHANNEL_NAME_LENGTH, type ChannelType } from "@ameyateams/shared"
+import { CharacterCounter } from "@/components/ui/character-counter"
 import { Input } from "@/components/ui/input"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { FieldLabel } from "@/components/ui/field"
@@ -33,9 +34,10 @@ export function CreateChannelDialog({ category, initial, onClose, onCreate }: {
   ]
 
   const namePreview = previewSlug(name)
+  const nameOver = name.trim().length > MAX_CHANNEL_NAME_LENGTH
   const submit = () => {
     const trimmed = name.trim()
-    if (!namePreview.slug) return
+    if (!namePreview.slug || nameOver) return
     onCreate({ name: trimmed, type })
     onClose()
   }
@@ -47,7 +49,7 @@ export function CreateChannelDialog({ category, initial, onClose, onCreate }: {
       footer={
         <>
           <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
-          <Button size="sm" data-testid={tid.createChannelSubmit} onClick={submit} disabled={!namePreview.slug}>{editing ? "Save" : "Create Channel"}</Button>
+          <Button size="sm" data-testid={tid.createChannelSubmit} onClick={submit} disabled={!namePreview.slug || nameOver}>{editing ? "Save" : "Create Channel"}</Button>
         </>
       }
     >
@@ -63,11 +65,14 @@ export function CreateChannelDialog({ category, initial, onClose, onCreate }: {
                 placeholder="new-channel"
                 autoFocus
                 aria-label="Channel name"
+                aria-invalid={nameOver || undefined}
+                aria-describedby="channel-name-counter"
                 className="w-full border-0 bg-transparent p-0 text-[30px] font-medium leading-tight tracking-tight shadow-none outline-none placeholder:font-normal placeholder:text-muted-foreground/40 focus-visible:ring-0"
               />
             </div>
-            <div className="mt-1 pl-8">
+            <div className="mt-1 flex items-start justify-between gap-2 pl-8">
               <SlugHint {...namePreview} />
+              <CharacterCounter id="channel-name-counter" length={name.trim().length} max={MAX_CHANNEL_NAME_LENGTH} className="shrink-0" />
             </div>
           </div>
           {/* Channel type = secondary: quiet vertical list, selected row tinted + check. */}
