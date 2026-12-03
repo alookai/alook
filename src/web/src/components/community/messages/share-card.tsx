@@ -20,6 +20,8 @@ import { AnimatedAlookLogo } from "@/components/community/shell/animated-alook-l
 
 export type ShareProfilesMap = ReturnType<typeof useCanonicalProfilesByUserId>
 
+export const SHARE_CARD_WIDTH = 560
+
 export type ShareCardProps = {
   messages: readonly RenderMsg[]
   profilesByUserId: ShareProfilesMap
@@ -46,12 +48,14 @@ export const ShareCard = memo(function ShareCard({
       ref={setRefs}
       data-share-card={mode === "ready" ? "" : undefined}
       data-share-card-source={mode === "prepare" ? "" : undefined}
+      data-share-card-width={SHARE_CARD_WIDTH}
       data-share-session-state={mode === "ready" ? "ready" : undefined}
       data-share-sticker=""
-      className="relative isolate mx-auto w-full min-w-0 max-w-160 overflow-hidden rounded-2xl bg-transparent p-2.5 sm:p-3"
+      style={{ width: `${SHARE_CARD_WIDTH}px`, minWidth: `${SHARE_CARD_WIDTH}px`, maxWidth: `${SHARE_CARD_WIDTH}px` }}
+      className="relative isolate shrink-0 overflow-hidden rounded-2xl bg-transparent p-3"
     >
       {mode === "ready" && <ShareStickerFrame targetRef={internalRef} />}
-      <div className="relative z-10 flex min-w-0 flex-col p-4 sm:p-6">
+      <div className="relative z-10 flex min-w-0 flex-col p-6">
         <ShareImagePreparationContext value={mode === "prepare"}>
           <ShareImageResolvedAssetsContext value={mode === "ready" ? resolvedAssets : null}>
             {messages.map((msg) => {
@@ -85,7 +89,7 @@ export const ShareCard = memo(function ShareCard({
                       )}
                     </div>
                   )}
-                  <div className="flex min-w-0 gap-2.5 sm:gap-3">
+                  <div className="flex min-w-0 gap-3">
                     {msg.grouped
                       ? <div className="w-10 shrink-0" aria-hidden />
                       : (

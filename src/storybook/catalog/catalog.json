@@ -8,9 +8,9 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 390,
+    "composition": 389,
     "environment": 14,
-    "direct": 175,
+    "direct": 176,
     "nonvisual": 33
   },
   "entries": [
@@ -4188,6 +4188,10 @@
       "kind": "composition",
       "examples": [
         {
+          "story": "web-business-share-card--desktop-preview",
+          "region": "Open share dialog from the fixed-width ShareCard workbench; clipboard/save outcome is not implied"
+        },
+        {
           "story": "web-business-message-tools--share-card",
           "region": "Open actual share card; clipboard/save outcome is not implied"
         }
@@ -4418,11 +4422,15 @@
       "candidates": [
         "ShareCard"
       ],
-      "kind": "composition",
+      "kind": "direct",
       "examples": [
         {
-          "story": "web-business-message-tools--share-card",
-          "region": "Live ShareCard mounted inside MessageShareDialog; clipboard/save outcome is not implied"
+          "story": "web-business-share-card--desktop-preview",
+          "region": "Fixed 560px ShareCard layout, proportional preview scaling, and drag-to-highlight"
+        },
+        {
+          "story": "web-business-share-card--mobile-scaled-preview",
+          "region": "Proportionally scaled 560px ShareCard inside a 360px mobile stage"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -4436,8 +4444,8 @@
       "kind": "composition",
       "examples": [
         {
-          "story": "web-business-message-tools--share-card",
-          "region": "Adaptive die-cut SVG sticker frame mounted inside ShareCard; clipboard/save outcome is not implied"
+          "story": "web-business-share-card--desktop-preview",
+          "region": "Adaptive die-cut SVG sticker frame tracking the fixed 560px ShareCard"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -10642,6 +10650,24 @@
       "title": "Web/Business/Schedule",
       "name": "Loading Skeleton",
       "source": "src/storybook/stories/business/schedule.stories.tsx"
+    },
+    {
+      "id": "web-business-share-card--desktop-preview",
+      "title": "Web/Business/Share card",
+      "name": "Desktop Preview",
+      "source": "src/storybook/stories/business/share-card.stories.tsx"
+    },
+    {
+      "id": "web-business-share-card--mobile-scaled-preview",
+      "title": "Web/Business/Share card",
+      "name": "Mobile Scaled Preview",
+      "source": "src/storybook/stories/business/share-card.stories.tsx"
+    },
+    {
+      "id": "web-business-share-card--rich-media-card",
+      "title": "Web/Business/Share card",
+      "name": "Rich Media Card",
+      "source": "src/storybook/stories/business/share-card.stories.tsx"
     },
     {
       "id": "web-business-shell-details--running-bots",
