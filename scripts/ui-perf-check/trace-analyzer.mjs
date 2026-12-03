@@ -489,6 +489,15 @@ export function analyzeResizeGeometry({ sidebarBounceMaxPx = 0, shellTopDriftPx 
       reason: `Window width resize caused ${round2(shellTopDriftPx)}px shell top drift (invariant: ≤ 1px).`,
     })
   }
+  if (userBarDesyncMaxPx > 1) {
+    hazards.push({
+      ruleId: 'runtime-resize-userbar-desync',
+      category: 'layout-stability',
+      severity: 'error',
+      userBarDesyncMaxPx: round2(userBarDesyncMaxPx),
+      reason: `Window width resize caused ${round2(userBarDesyncMaxPx)}px UserBar/sidebar right-edge drift (invariant: ≤ 1px).`,
+    })
+  }
   return {
     sidebarBounceMaxPx: round2(sidebarBounceMaxPx),
     shellTopDriftPx: round2(shellTopDriftPx),

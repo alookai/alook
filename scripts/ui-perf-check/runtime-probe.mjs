@@ -176,6 +176,35 @@ async function seedDataset(baseUrl) {
   const serverA = await ensureServer('PerfCheck Alpha', ['perf-small', 'perf-large', 'beta-dense', 'design-review', 'release-ops'])
   const serverB = await ensureServer('PerfCheck Beta', ['perf-large', 'beta-dense'])
 
+  let forumCh = serverA.channels.find(c => c.name === 'perf-forum' && c.type === 'forum')
+  if (!forumCh) {
+    forumCh = (await owner.req('POST', '/api/community/channels', { serverId: serverA.id, name: 'perf-forum', type: 'forum' })).channel
+    serverA.channels.push(forumCh)
+  }
+  const existingForumThreads = (await owner.req('GET', `/api/community/channels/${forumCh.id}/threads?limit=50`).catch(() => ({ threads: [] }))).threads ?? []
+  const forumThreadIds = existingForumThreads.map(t => t.id)
+  if (forumThreadIds.length < 12) {
+    for (let i = forumThreadIds.length + 1; i <= 12; i++) {
+      const sender = [owner, peer1, peer2][i % 3]
+      const opener = await sender.req(
+        'POST',
+        `/api/community/channels/${forumCh.id}/messages`,
+        { content: `Perf forum post #${i}: checking virtualized list & hover invariants`, nonce: `perfcheck-forum-${forumCh.id}-${i}` },
+        { pace: true },
+      )
+      const tid = opener.threadId ?? opener.channel?.id
+      if (tid) {
+        forumThreadIds.push(tid)
+        await sender.req(
+          'POST',
+          `/api/community/channels/${tid}/messages`,
+          { content: RICH_BODIES[i % RICH_BODIES.length](i), nonce: `perfcheck-forum-body-${tid}` },
+          { pace: true },
+        )
+      }
+    }
+  }
+
   const dm1 = (await owner.req('POST', '/api/community/channels', { type: 'dm', userId: peer1Id })).conversation
   const dm2 = (await owner.req('POST', '/api/community/channels', { type: 'dm', userId: peer2Id })).conversation
 
@@ -232,7 +261,16 @@ async function seedDataset(baseUrl) {
   return {
     smallCount: Math.min(smallMsgs.length, 25),
     largeCount: Math.min(largeMsgs.length, 50),
-    serverA: { id: serverA.id, smallCh: smallCh.id, largeCh: largeCh.id, betaCh: betaCh.id, threadAnchorMsgId: anchor?.id ?? null, threadId },
+    serverA: {
+      id: serverA.id,
+      smallCh: smallCh.id,
+      largeCh: largeCh.id,
+      betaCh: betaCh.id,
+      forumCh: forumCh.id,
+      forumThreadId: forumThreadIds[0] ?? null,
+      threadAnchorMsgId: anchor?.id ?? null,
+      threadId,
+    },
     serverB: { id: serverB.id, largeCh: serverBCh.id },
     dm1: dm1.id,
     dm2: dm2.id,
@@ -718,7 +756,13 @@ export async function runRuntimeProbe({ root, webUrl }) {
       await page.setViewportSize({ width: 1400, height: 900 })
       await page.waitForTimeout(150)
 
-      await page.evaluate(() => {
+      const baselineOffset = await page.evaluate(() => {
+        const sb = document.querySelector('[data-alook="shell-sidebar"]')?.getBoundingClientRect()
+        const ub = document.querySelector('[data-testid="community-user-bar"]')?.getBoundingClientRect()
+        return sb && ub ? ub.right - sb.right : 0
+      })
+
+      await page.evaluate((baseOff) => {
         window.__uiPerfArmResize = () => {
           const readGeom = () => {
             const sidebar = document.querySelector('[data-alook="shell-sidebar"]')
@@ -742,9 +786,11 @@ export async function runRuntimeProbe({ root, webUrl }) {
               requestAnimationFrame(() => {
                 setTimeout(() => {
                   const f3 = readGeom()
+                  const f1Off = f1.sidebarRight !== null && f1.userBarRight !== null ? f1.userBarRight - f1.sidebarRight : baseOff
+                  const f3Off = f3.sidebarRight !== null && f3.userBarRight !== null ? f3.userBarRight - f3.sidebarRight : baseOff
                   resolve({
                     sidebarBouncePx: f1.sidebarW !== null && f3.sidebarW !== null ? Math.abs(f1.sidebarW - f3.sidebarW) : 0,
-                    userBarDesyncPx: f3.sidebarRight !== null && f3.userBarRight !== null ? Math.abs(f3.sidebarRight - f3.userBarRight) : 0,
+                    userBarDesyncPx: Math.max(Math.abs(f1Off - baseOff), Math.abs(f3Off - baseOff)),
                     shellTop: f3.shellTop,
                   })
                 }, 70)
@@ -755,7 +801,7 @@ export async function runRuntimeProbe({ root, webUrl }) {
             setTimeout(() => { window.removeEventListener('resize', onResize); finish(readGeom()) }, 1500)
           })
         }
-      })
+      }, baselineOffset)
 
       const { analysis } = await withCdpTrace(cdp, page, 'window_width_resize', async () => {
         for (let i = 1; i < widths.length; i++) {
@@ -772,7 +818,65 @@ export async function runRuntimeProbe({ root, webUrl }) {
       resizeGeometry = analyzeResizeGeometry({ sidebarBounceMaxPx, shellTopDriftPx, userBarDesyncMaxPx })
     }
 
-    // 14. Traced warm_dm_switch
+    // 14. Traced member_sidebar_toggle
+    {
+      const memberBtn = page.locator('header button[aria-label="Member list"]:visible').first()
+      if (await memberBtn.count()) {
+        // Warm toggle once
+        await memberBtn.click()
+        await page.locator('[data-testid^="community-member-row-"]:visible').first().waitFor({ state: 'visible', timeout: 10000 })
+        await settleFrames(page, 2)
+        await page.keyboard.press('Escape')
+        await page.locator('[data-testid^="community-member-row-"]:visible').first().waitFor({ state: 'hidden', timeout: 10000 }).catch(() => {})
+        await settleFrames(page, 2)
+
+        coveredSurfaces.add('member_sidebar')
+        const { analysis } = await withCdpTrace(cdp, page, 'member_sidebar_toggle', async () => {
+          await memberBtn.click()
+          await page.locator('[data-testid^="community-member-row-"]:visible').first().waitFor({ state: 'visible', timeout: 10000 })
+          await settleFrames(page, 3)
+          await page.keyboard.press('Escape')
+          await page.locator('[data-testid^="community-member-row-"]:visible').first().waitFor({ state: 'hidden', timeout: 10000 }).catch(() => {})
+        })
+        scenarioTraces.push(analysis)
+      }
+    }
+
+    // 15. Traced forum_channel_switch_and_scroll
+    if (dataset.serverA.forumCh) {
+      const forumRow = page.locator(`[data-testid="community-channel-row-${dataset.serverA.forumCh}"]`).first()
+      const largeRow = page.locator(`[data-testid="community-channel-row-${dataset.serverA.largeCh}"]`).first()
+      if (await forumRow.count()) {
+        // Warm forum channel once
+        await forumRow.click()
+        await page.locator('[data-testid="community-forum-post-list"]').waitFor({ state: 'visible', timeout: 15000 })
+        await page.locator('[data-testid^="community-forum-post-"]').first().waitFor({ state: 'visible', timeout: 15000 })
+        await settleFrames(page, 3)
+        await largeRow.click()
+        await waitForPainted(page, dataset.serverA.largeCh, 5)
+
+        coveredSurfaces.add('forum_channel')
+        const { analysis } = await withCdpTrace(cdp, page, 'forum_channel_switch_and_scroll', async () => {
+          await forumRow.click()
+          await page.locator('[data-testid="community-forum-post-list"]').waitFor({ state: 'visible', timeout: 15000 })
+          await page.locator('[data-testid^="community-forum-post-"]').first().waitFor({ state: 'visible', timeout: 15000 })
+          await settleFrames(page, 2)
+          const forumBox = await page.locator('[data-testid="community-forum-post-list"]').first().boundingBox()
+          if (forumBox) {
+            await page.mouse.move(forumBox.x + forumBox.width / 2, forumBox.y + forumBox.height / 2)
+            for (let i = 0; i < 4; i++) {
+              await page.mouse.wheel(0, 240)
+              await settleFrames(page, 2)
+            }
+          }
+          await largeRow.click()
+          await waitForPainted(page, dataset.serverA.largeCh, 5)
+        })
+        scenarioTraces.push(analysis)
+      }
+    }
+
+    // 16. Traced warm_dm_switch
     {
       await page.locator('[data-testid="community-home-button"]').click()
       const dm1Row = page.locator(`[data-testid="community-dm-row-${dataset.dm1}"]`)
@@ -793,6 +897,37 @@ export async function runRuntimeProbe({ root, webUrl }) {
         await waitForPainted(page, dataset.dm1, 5)
       })
       scenarioTraces.push(analysis)
+    }
+
+    // 17. Traced mobile_viewport_navigation (390x844 mobile viewport)
+    {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.goto(`${baseUrl}/c/channels/${dataset.serverA.id}/${dataset.serverA.largeCh}`, { waitUntil: 'domcontentloaded', timeout: 60000 })
+      await waitForPainted(page, dataset.serverA.largeCh, 5)
+      await settleFrames(page, 3)
+
+      const backBtn = page.locator('header button[aria-label="Back"]:visible').first()
+      if (await backBtn.count()) {
+        coveredSurfaces.add('mobile_viewport')
+        const { analysis } = await withCdpTrace(cdp, page, 'mobile_viewport_navigation', async () => {
+          const scrollerBox = await page.locator('[data-slot="community-conversation-surface"]:visible [data-testid="community-message-scroller"]').first().boundingBox()
+          if (scrollerBox) {
+            await page.mouse.move(scrollerBox.x + scrollerBox.width / 2, scrollerBox.y + scrollerBox.height / 2)
+            for (let i = 0; i < 4; i++) {
+              await page.mouse.wheel(0, -240)
+              await settleFrames(page, 2)
+            }
+          }
+          await backBtn.click()
+          const betaMobileRow = page.locator(`[data-testid="community-channel-row-${dataset.serverA.betaCh}"]:visible`).first()
+          await betaMobileRow.waitFor({ state: 'visible', timeout: 15000 })
+          await settleFrames(page, 2)
+          await betaMobileRow.click()
+          await waitForPainted(page, dataset.serverA.betaCh, 5)
+        })
+        scenarioTraces.push(analysis)
+      }
+      await page.setViewportSize({ width: 1440, height: 900 })
     }
   } finally {
     await browser.close()

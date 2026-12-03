@@ -719,4 +719,22 @@ describe("MessageList virtualized scroll integration", () => {
     expect(positiveTopCount).toBeGreaterThan(0)
     view.unmount()
   })
+
+  it("seeds initialOffset at the tail on warm mount so index-0 rows are not mounted and discarded", () => {
+    const messages = makeMessages(120)
+    const view = render(React.createElement(MessageList, {
+      channelId: "chan-warm-tail-offset",
+      channel: "general",
+      messages,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      onOpenThread: vi.fn(),
+    }))
+    const root = view.getByTestId(tid.messageScroller)
+    // On the very first commit (before resize/scroll settle), tail messages must already be mounted
+    // and top-of-history message m0 must NOT have been mounted only to be discarded.
+    expect(root.querySelector('[data-msg-id="m119"]')).not.toBeNull()
+    expect(root.querySelector('[data-msg-id="m0"]')).toBeNull()
+    view.unmount()
+  })
 })
