@@ -4,7 +4,8 @@ import { getPrimaryDb } from "@/lib/db"
 import { projectMachineBackends } from "@/lib/community/machine-options.server"
 import { NextRequest, NextResponse } from "next/server"
 import { getCloudflareContext } from "@opennextjs/cloudflare"
-import { queries, WS_EVENTS } from "@ameyateams/shared"
+import { flattenError } from "zod"
+import { queries, WS_EVENTS, CommunityMachineIdentityPatchSchema } from "@ameyateams/shared"
 import type { CommunityWsEvent } from "@ameyateams/shared"
 import { getDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
@@ -112,6 +113,29 @@ export const DELETE = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) =>
   void broadcastToUserSafe(ctx.userId, event)
 
   return new NextResponse(null, { status: 204 })
+})
+
+export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
+  const id = ctx.params?.id as string
+  if (!id) return writeError("machine id is required", 400)
+
+  let raw: unknown
+  try {
+    raw = await req.json()
+  } catch {
+    return writeError("invalid request body", 400)
+  }
+  const parsed = CommunityMachineIdentityPatchSchema.safeParse(raw)
+  if (!parsed.success) {
+    return NextResponse.json({ error: "invalid machine identity", details: flattenError(parsed.error) }, { status: 400 })
+  }
+
+  const machine = await queries.communityMachine.updateMachineIdentityForUser(getDb(ctx.env.DB), ctx.userId, id, parsed.data)
+  if (!machine) return writeError("machine not found", 404)
+
+  const summary = queries.communityMachine.toSummary(machine)
+  void broadcastToUserSafe(ctx.userId, { type: WS_EVENTS.MACHINE_UPDATED, machine: summary })
+  return writeJSON({ machine: summary })
 })
 
 export const GET = withAuth(communityActorPolicy(), async (_req, ctx) => {

@@ -615,6 +615,29 @@ export async function deleteMachineForUser(
   return rows.length ? (rows[0] as MachineRow) : null;
 }
 
+export async function updateMachineIdentityForUser(
+  db: Database,
+  userId: string,
+  machineId: string,
+  patch: { nickname?: string | null; description?: string | null }
+): Promise<MachineRow | null> {
+  const rows = await db
+    .update(communityMachine)
+    .set({
+      ...(patch.nickname !== undefined ? { nickname: patch.nickname } : {}),
+      ...(patch.description !== undefined ? { description: patch.description } : {}),
+      updatedAt: new Date().toISOString(),
+    })
+    .where(
+      and(
+        eq(communityMachine.userId, userId),
+        eq(communityMachine.id, machineId)
+      )
+    )
+    .returning();
+  return rows.length ? (rows[0] as MachineRow) : null;
+}
+
 export function toSummary(row: MachineRow): CommunityMachineSummary {
   return {
     id: row.id,

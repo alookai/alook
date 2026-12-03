@@ -16,6 +16,7 @@ const mockDeleteMachineForUser = vi.fn()
 const mockForceCloseCommunityMachinesByDoNames = vi.fn()
 const mockFanOutToServerMembers = vi.fn()
 const mockBroadcastToUserSafe = vi.fn()
+const mockUpdateMachineIdentityForUser = vi.fn()
 
 vi.mock("@opennextjs/cloudflare", () => ({
   getCloudflareContext: (...args: unknown[]) => mockGetCloudflareContext(...args),
@@ -40,6 +41,8 @@ vi.mock("@ameyateams/shared", async () => {
         revokeCredentialsForMachine: (...args: unknown[]) => mockRevokeCredentialsForMachine(...args),
         revokeRunnerKeysForMachine: (...args: unknown[]) => mockRevokeRunnerKeysForMachine(...args),
         deleteMachineForUser: (...args: unknown[]) => mockDeleteMachineForUser(...args),
+        updateMachineIdentityForUser: (...args: unknown[]) => mockUpdateMachineIdentityForUser(...args),
+        toSummary: actual.queries.communityMachine.toSummary,
       },
     },
   }
@@ -77,7 +80,7 @@ vi.mock("@/lib/middleware/helpers", () => {
   }
 })
 
-import { DELETE, GET } from "./route"
+import { DELETE, GET, PATCH } from "./route"
 import { GET as modelOptionsGET } from "./models/route"
 
 function request(cascade?: boolean) {
@@ -249,5 +252,54 @@ describe("platform target machine queries", () => {
     const response = await modelOptionsGET(new NextRequest("http://localhost/api/community/machines/m1/models?backend=codex&model=provider%2Fmodel"), ctx)
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({ catalogOrigin: "native_report", inCatalog: true, model: { id: "provider/model", reasoningEfforts: [{ value: "high" }] } })
+  })
+})
+
+describe("PATCH /api/community/machines/[id]", () => {
+  const row = {
+    id: "m1", userId: "u1", displayName: "MOHANKUMAR", hostname: "MOHANKUMAR", nickname: "Billing box", description: "Runs the billing bots",
+    workingDirectory: "/home/me/billing-api", platform: "linux", arch: "x64", osRelease: "6", daemonVersion: "0.1.78", timeZone: null,
+    metadata: null, availableRuntimes: [], status: "online", lastSeenAt: "2026-12-03T00:00:00Z", createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-03T00:00:00Z",
+  }
+
+  function patch(body: unknown) {
+    return new NextRequest("http://localhost/api/community/machines/m1", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    })
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockUpdateMachineIdentityForUser.mockResolvedValue(row)
+    mockBroadcastToUserSafe.mockResolvedValue(undefined)
+  })
+
+  it("updates the caller's machine identity and broadcasts the new summary", async () => {
+    const res = await PATCH(patch({ nickname: "  Billing box ", description: "Runs the billing bots" }), ctx)
+
+    expect(res.status).toBe(200)
+    expect(mockUpdateMachineIdentityForUser).toHaveBeenCalledWith(expect.anything(), "u1", "m1", { nickname: "Billing box", description: "Runs the billing bots" })
+    const body = await res.json()
+    expect(body.machine).toMatchObject({ id: "m1", nickname: "Billing box", hostname: "MOHANKUMAR", workingDirectory: "/home/me/billing-api" })
+    expect(mockBroadcastToUserSafe).toHaveBeenCalledWith("u1", { type: "community:machine.updated", machine: body.machine })
+  })
+
+  it("returns 404 without broadcasting when the machine is not the caller's", async () => {
+    mockUpdateMachineIdentityForUser.mockResolvedValue(null)
+
+    const res = await PATCH(patch({ nickname: "Mine now" }), ctx)
+
+    expect(res.status).toBe(404)
+    expect(mockBroadcastToUserSafe).not.toHaveBeenCalled()
+  })
+
+  it("rejects over-limit, unknown-field and malformed bodies with 400 before writing", async () => {
+    for (const body of [{ nickname: "n".repeat(41) }, { description: "d".repeat(201) }, { nickname: "ok", workingDirectory: "/spoofed" }, {}, "{not json"]) {
+      const res = await PATCH(patch(body), ctx)
+      expect(res.status).toBe(400)
+    }
+    expect(mockUpdateMachineIdentityForUser).not.toHaveBeenCalled()
   })
 })

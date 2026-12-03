@@ -99,6 +99,18 @@ describe("machine queries on migrated SQLite", () => {
     await expect(q.getMachineByIdForUser(db, "other", "foreign")).resolves.toMatchObject({ id: "foreign" });
   });
 
+  it("updates identity only on the caller's machine and leaves omitted fields untouched", async () => {
+    const { db } = database;
+    await expect(q.updateMachineIdentityForUser(db, "owner", "foreign", { nickname: "Hijacked" })).resolves.toBeNull();
+    await expect(q.getMachineByIdForUser(db, "other", "foreign")).resolves.toMatchObject({ nickname: null });
+
+    await expect(q.updateMachineIdentityForUser(db, "owner", "target", { nickname: "Billing box", description: "Runs billing" }))
+      .resolves.toMatchObject({ id: "target", nickname: "Billing box", description: "Runs billing" });
+    await expect(q.updateMachineIdentityForUser(db, "owner", "target", { description: null }))
+      .resolves.toMatchObject({ nickname: "Billing box", description: null });
+    await expect(q.getMachineByIdForUser(db, "owner", "neighbor")).resolves.toMatchObject({ nickname: null, description: null });
+  });
+
   it("stores the pairing folder and nickname suggestion on a first pairing", async () => {
     const { db, sqlite } = database;
     sqlite.prepare("UPDATE product_plan_entitlement SET value_json = ? WHERE plan_id = ? AND entitlement_key = ?").run("5", "free", "machines.max");
