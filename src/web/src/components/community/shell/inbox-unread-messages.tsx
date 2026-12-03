@@ -6,7 +6,7 @@ import { useInboxChannelMessages } from "@/hooks/community/use-inbox-channel-mes
 import { useCanonicalIdentitiesByUserId, useCanonicalMessagesById, useChannelsByIds } from "@/lib/community-db/projections"
 import { projectForumThread } from "@/lib/community/forum-feed-window"
 import type { InboxUnreadMessagesInput } from "@/lib/community/models/inbox"
-import { flattenMessageItems, MESSAGE_GROUPED_ROW_PADDING_PX } from "@/lib/community/message-list-items"
+import { flattenMessageItems } from "@/lib/community/message-list-items"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -80,44 +80,52 @@ export function InboxUnreadMessages({
               </ForumPostListItem>
             </div>
           </div>
-        : <div role="status" aria-label="Loading unread messages" className="flex flex-col gap-4 py-2">
-            <div className="flex items-start gap-2">
-              {continuation
-                ? <div className="w-8 shrink-0" />
-                : <Skeleton className="size-8 shrink-0 rounded-full" />}
-              <div className="flex min-w-0 flex-1 flex-col gap-2">
-                {!continuation && (
+        : continuation
+          ? <div role="status" aria-label="Loading unread messages" className="flex flex-col gap-4 py-2">
+              <div className="flex min-w-0 flex-col gap-2">
+                <Skeleton className="h-2.5 w-14 rounded opacity-70" />
+                <Skeleton className="h-3.5 w-11/12 rounded" />
+                <Skeleton className="h-3.5 w-3/4 rounded" />
+              </div>
+              <div className="flex min-w-0 flex-col gap-2 opacity-70">
+                <Skeleton className="h-3.5 w-5/6 rounded" />
+                <Skeleton className="h-3.5 w-2/3 rounded" />
+              </div>
+              <div className="flex min-w-0 flex-col gap-2 opacity-40">
+                <Skeleton className="h-2.5 w-12 rounded opacity-70" />
+                <Skeleton className="h-3.5 w-1/2 rounded" />
+              </div>
+            </div>
+          : <div role="status" aria-label="Loading unread messages" className="flex flex-col gap-4 py-2">
+              <div className="flex items-start gap-2">
+                <Skeleton className="size-8 shrink-0 rounded-full" />
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
                   <div className="flex items-center gap-2">
                     <Skeleton className="h-3 w-24 rounded" />
                     <Skeleton className="h-2.5 w-10 rounded opacity-70" />
                   </div>
-                )}
-                <Skeleton className="h-3.5 w-11/12 rounded" />
-                <Skeleton className="h-3.5 w-3/4 rounded" />
+                  <Skeleton className="h-3.5 w-11/12 rounded" />
+                  <Skeleton className="h-3.5 w-3/4 rounded" />
+                </div>
               </div>
-            </div>
-            <div className="flex items-start gap-2 opacity-70">
-              {continuation
-                ? <div className="w-8 shrink-0" />
-                : <Skeleton className="size-8 shrink-0 rounded-full" />}
-              <div className="flex min-w-0 flex-1 flex-col gap-2">
-                {!continuation && (
+              <div className="flex items-start gap-2 opacity-70">
+                <Skeleton className="size-8 shrink-0 rounded-full" />
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
                   <div className="flex items-center gap-2">
                     <Skeleton className="h-3 w-20 rounded" />
                     <Skeleton className="h-2.5 w-9 rounded opacity-70" />
                   </div>
-                )}
-                <Skeleton className="h-3.5 w-5/6 rounded" />
-                <Skeleton className="h-3.5 w-2/3 rounded" />
+                  <Skeleton className="h-3.5 w-5/6 rounded" />
+                  <Skeleton className="h-3.5 w-2/3 rounded" />
+                </div>
+              </div>
+              <div className="flex items-start gap-2 opacity-40">
+                <div className="w-8 shrink-0" />
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
+                  <Skeleton className="h-3.5 w-1/2 rounded" />
+                </div>
               </div>
             </div>
-            <div className="flex items-start gap-2 opacity-40">
-              <div className="w-8 shrink-0" />
-              <div className="flex min-w-0 flex-1 flex-col gap-2">
-                <Skeleton className="h-3.5 w-1/2 rounded" />
-              </div>
-            </div>
-          </div>
     )}
     {query.hasEarlierUnread && (
       <div
@@ -127,52 +135,55 @@ export function InboxUnreadMessages({
         Jump to channel for earlier unread messages
       </div>
     )}
-    {messages.length > 0 && (
-      <MessageOverlayHostProvider>
-        <div data-slot="inbox-card-messages" className={cn("flex min-w-0 flex-col", styles.messagesReveal, !continuation && "gap-1")}>
-          {flattenMessageItems(messages, undefined, false, false, false).map((item, index) => {
-            if (item.kind !== "message") return null
-            const mention = mentionById.get(item.m.id)
-            const openForumPost = openForumPosts?.get(item.m.id)
-            const postChannel = openForumPost && item.m.thread ? channels.get(item.m.thread.id) : undefined
-            if (openForumPost && postChannel?.parentChannelId === channelId && postChannel.parentMessageId === item.m.id) {
-              const first = postChannel.firstMessageId ? previewMessages?.get(postChannel.firstMessageId) : undefined
-              const post = projectForumThread(postChannel, item.m, first, item.m.thread?.participants)
-              return <div key={item.key} className={cn("-mx-1", item.m.id === lastMessageId && "pb-1")}
-                data-testid={mention ? tid.inboxMention(mention.id) : undefined}
-                onClick={event => event.stopPropagation()}>
-                <ForumPostListItem first={index === 0} onActivate={openForumPost}>
-                  <ForumPostItem post={post} profilesByUserId={profiles} onOpen={openForumPost} />
-                </ForumPostListItem>
-              </div>
-            }
-            const resolvedAuthorName = (item.m.authorId ? profiles.get(item.m.authorId)?.name : undefined)
-              ?? item.m.authorName
-              ?? "Unknown user"
-            return <InboxMessagePreview key={item.key} message={item.m} continuation={continuation}
-              first={index === 0}
-              testId={mention ? tid.inboxMention(mention.id) : undefined}
-              onOpenThread={openForumPost}
-              viewerUserId={viewerUserId}
-              onSubmitDecisionCard={onSubmitDecisionCard
-                ? (messageId, content, nonce) => onSubmitDecisionCard(channelId, messageId, content, nonce)
-                : undefined}
-              onToggleReaction={onToggleReaction ? (emoji) => onToggleReaction(item.m.id, emoji) : undefined}
-              onReact={onReact ? (emoji) => onReact(item.m.id, emoji) : undefined}
-              onCopy={onCopyMessage ? (selectedText) => onCopyMessage(item.m, selectedText) : undefined}
-              onReply={onReplyMessage ? () => onReplyMessage({
-                id: item.m.id,
-                ...(item.m.authorId ? { authorId: item.m.authorId } : {}),
-                authorName: resolvedAuthorName,
-                text: messagePreviewText(item.m),
-              }) : undefined}
-              resolveUserName={resolveUserName}
-              paddingTop={item.paddingTop}
-              paddingBottom={continuation && item.m.id !== lastMessageId ? MESSAGE_GROUPED_ROW_PADDING_PX : item.paddingBottom} />
-          })}
-        </div>
-      </MessageOverlayHostProvider>
-    )}
+    {messages.length > 0 && (() => {
+      const flattened = flattenMessageItems(messages, undefined, false, false, false)
+        .filter((item): item is Extract<ReturnType<typeof flattenMessageItems>[number], { kind: "message" }> => item.kind === "message")
+      return (
+        <MessageOverlayHostProvider>
+          <div data-slot="inbox-card-messages" className={cn("flex min-w-0 flex-col gap-1", styles.messagesReveal)}>
+            {flattened.map((item, index) => {
+              const mention = mentionById.get(item.m.id)
+              const openForumPost = openForumPosts?.get(item.m.id)
+              const postChannel = openForumPost && item.m.thread ? channels.get(item.m.thread.id) : undefined
+              if (openForumPost && postChannel?.parentChannelId === channelId && postChannel.parentMessageId === item.m.id) {
+                const first = postChannel.firstMessageId ? previewMessages?.get(postChannel.firstMessageId) : undefined
+                const post = projectForumThread(postChannel, item.m, first, item.m.thread?.participants)
+                return <div key={item.key} className={cn("-mx-1", item.m.id === lastMessageId && "pb-1")}
+                  data-testid={mention ? tid.inboxMention(mention.id) : undefined}
+                  onClick={event => event.stopPropagation()}>
+                  <ForumPostListItem first={index === 0} onActivate={openForumPost}>
+                    <ForumPostItem post={post} profilesByUserId={profiles} onOpen={openForumPost} />
+                  </ForumPostListItem>
+                </div>
+              }
+              const resolvedAuthorName = (item.m.authorId ? profiles.get(item.m.authorId)?.name : undefined)
+                ?? item.m.authorName
+                ?? "Unknown user"
+              return <InboxMessagePreview key={item.key} message={item.m} continuation={continuation}
+                first={index === 0}
+                testId={mention ? tid.inboxMention(mention.id) : undefined}
+                onOpenThread={openForumPost}
+                viewerUserId={viewerUserId}
+                onSubmitDecisionCard={onSubmitDecisionCard
+                  ? (messageId, content, nonce) => onSubmitDecisionCard(channelId, messageId, content, nonce)
+                  : undefined}
+                onToggleReaction={onToggleReaction ? (emoji) => onToggleReaction(item.m.id, emoji) : undefined}
+                onReact={onReact ? (emoji) => onReact(item.m.id, emoji) : undefined}
+                onCopy={onCopyMessage ? (selectedText) => onCopyMessage(item.m, selectedText) : undefined}
+                onReply={onReplyMessage ? () => onReplyMessage({
+                  id: item.m.id,
+                  ...(item.m.authorId ? { authorId: item.m.authorId } : {}),
+                  authorName: resolvedAuthorName,
+                  text: messagePreviewText(item.m),
+                }) : undefined}
+                resolveUserName={resolveUserName}
+                paddingTop={item.paddingTop}
+                paddingBottom={item.paddingBottom} />
+            })}
+          </div>
+        </MessageOverlayHostProvider>
+      )
+    })()}
     {query.empty && messages.length === 0 && <p className="py-1.5 text-sm text-muted-foreground">No unread messages</p>}
   </div>
 }
