@@ -7,6 +7,7 @@ import { beforeAll, describe, expect, it } from "vitest"
 import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import fullMessagePlugins from "./message-body-full"
+import { MessageBlockActionsContext } from "./message-block-action-bar"
 import { MessageBodyView } from "./message-body-view"
 
 const TABLE_SCROLL_SELECTOR =
@@ -42,6 +43,36 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
     expect(compiledCss).toContain("not selector(::-webkit-scrollbar)")
   })
 
+  it("keeps code-block scroll ownership on code-block-body (not nested .markdown pre) and compacts chat blockquotes", () => {
+    const blockFor = (selectorPattern: RegExp) => {
+      const blocks = Array.from(
+        compiledCss.matchAll(new RegExp(selectorPattern.source, "gs")),
+        (match) => match[1] ?? "",
+      )
+      expect(blocks.length, selectorPattern.source).toBeGreaterThan(0)
+      return blocks.join("\n")
+    }
+    const codeBodyBlock = blockFor(/\[data-streamdown="code-block-body"\]\s*\{([^}]*)\}/s)
+    expect(codeBodyBlock).toMatch(/color-scheme:\s*dark/)
+
+    const codePreBlock = blockFor(/\[data-streamdown="code-block-body"\]\s+pre\s*\{([^}]*)\}/s)
+    expect(codePreBlock).toMatch(/margin:\s*0\s*!important/)
+    expect(codePreBlock).toMatch(/overflow:\s*visible\s*!important/)
+    expect(codePreBlock).toMatch(/max-width:\s*none\s*!important/)
+    expect(codePreBlock).toMatch(/width:\s*max-content/)
+
+    const codePreCodeBlock = blockFor(/\[data-streamdown="code-block-body"\]\s+pre\s+code\s*\{([^}]*)\}/s)
+    expect(codePreCodeBlock).toMatch(/overflow:\s*visible\s*!important/)
+
+    const chatQuoteBlock = blockFor(/\.markdown-chat\s+blockquote\s*\{([^}]*)\}/s)
+    expect(chatQuoteBlock).toMatch(/font-style:\s*normal/)
+    expect(chatQuoteBlock).toMatch(/font-size:\s*0?\.875rem/)
+    expect(chatQuoteBlock).toMatch(/line-height:\s*1\.4/)
+
+    expect(compiledCss).toMatch(/\.markdown-chat\s+blockquote\s*>\s*:first-child\s*\{[^}]*margin-top:\s*0/s)
+    expect(compiledCss).toMatch(/\.markdown-chat\s+blockquote\s*>\s*:last-child\s*\{[^}]*margin-bottom:\s*0/s)
+  })
+
   it("uses ScrollArea for rendered message tables and fullscreen modal while matching regular code blocks and preserving scroll-fade", async () => {
     const markdown = [
       "| Col A | Col B | Col C |",
@@ -60,10 +91,14 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
     let view: ReturnType<typeof render>
     act(() => {
       view = render(
-        React.createElement(MessageBodyView, {
-          text: markdown,
-          plugins: fullMessagePlugins,
-        }),
+        React.createElement(
+          MessageBlockActionsContext,
+          { value: true },
+          React.createElement(MessageBodyView, {
+            text: markdown,
+            plugins: fullMessagePlugins,
+          }),
+        ),
       )
     })
 

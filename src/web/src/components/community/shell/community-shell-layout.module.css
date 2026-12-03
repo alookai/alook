@@ -1,0 +1,17 @@
+@media (min-width: 640px) {
+  :global(html:not([data-community-shell-layout]))
+    .shellBody[data-community-sidebar-locked="true"]:not([data-community-sidebar-resizing="true"])
+    > [data-slot="community-app-surface"]
+    > [data-slot="resizable-panel-group"]
+    > [data-slot="resizable-panel"][data-testid="sidebar"] {
+    flex: 0 0 clamp(152px, var(--community-desktop-sidebar-width), 360px) !important;
+  }
+
+  :global(html:not([data-community-shell-layout]))
+    .shellBody[data-community-sidebar-locked="true"]:not([data-community-sidebar-resizing="true"])
+    > [data-slot="community-app-surface"]
+    > [data-slot="resizable-panel-group"]
+    > [data-slot="resizable-panel"][data-testid="main"] {
+    flex: 1 1 0% !important;
+  }
+}

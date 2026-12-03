@@ -4,7 +4,7 @@ import { render, screen } from "@/test/react-dom-harness"
 import { PlatformLinkBadge } from "./platform-link-badge"
 
 describe("PlatformLinkBadge", () => {
-  it("uses the existing Alook favicon for first-party links", () => {
+  it("uses an inline Alook SVG mark for first-party links without img elements", () => {
     render(React.createElement(
       PlatformLinkBadge,
       { href: "https://alook.ai/c/invite/abcdef" },
@@ -14,9 +14,10 @@ describe("PlatformLinkBadge", () => {
     const link = screen.getByRole("link", { name: "Alook: https://alook.ai/c/invite/abcdef" })
     expect(link).toHaveAttribute("data-platform-link", "alook")
     expect(link).toHaveAttribute("data-message-external-link", "true")
-    const icon = link.querySelector("img")!
-    expect(icon).toHaveAttribute("src", "/favicon.ico")
-    expect(icon).toHaveAttribute("alt", "")
+    expect(link.querySelector("img")).toBeNull()
+    const icon = link.querySelector("svg[data-alook-mark='true']")!
+    expect(icon).toBeInTheDocument()
+    expect(icon).toHaveAttribute("aria-hidden", "true")
   })
 
   it("adds a platform icon and accessible label to a supported URL", () => {

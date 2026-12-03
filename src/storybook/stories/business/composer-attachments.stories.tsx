@@ -1,0 +1,158 @@
+import type { Meta, StoryObj } from "@storybook/nextjs-vite"
+import { useRef, useState } from "react"
+import { fn } from "storybook/test"
+import { ComposerView } from "@/components/community/messages/composer-view"
+import { Button } from "@/components/ui/button"
+import type { PendingFile } from "@/hooks/use-file-attachments"
+import { EMPTY_CHANNEL_REF_STATE } from "@/lib/community/channel-ref-extension"
+import { EMPTY_MENTION_STATE } from "@/lib/community/mention-extension"
+import { BusinessFixtures } from "../../preview/business-fixtures"
+
+function createSamplePendingFiles(variant: "mixed" | "ratios"): PendingFile[] {
+  const landscape: PendingFile = {
+    draftId: "story-landscape",
+    file: new File(["landscape"], "continuity-poster.webp", { type: "image/webp" }),
+    thumbnailUrl: "/landing/posters/continuity.webp",
+    thumbnailBlob: null,
+    width: 1200,
+    height: 900,
+  }
+  const portrait: PendingFile = {
+    draftId: "story-portrait",
+    file: new File(["portrait"], "portrait-avatar.webp", { type: "image/webp" }),
+    thumbnailUrl: "/landing/people/nina.webp",
+    thumbnailBlob: null,
+    width: 300,
+    height: 900,
+  }
+  const square: PendingFile = {
+    draftId: "story-square",
+    file: new File(["square"], "alook-icon.png", { type: "image/png" }),
+    thumbnailUrl: "/icon-512.png",
+    thumbnailBlob: null,
+    width: 512,
+    height: 512,
+  }
+
+  if (variant === "ratios") {
+    return [landscape, portrait, square]
+  }
+
+  const documentFile: PendingFile = {
+    draftId: "story-doc",
+    file: new File(["notes"], "release-notes.pdf", { type: "application/pdf" }),
+    thumbnailUrl: null,
+    thumbnailBlob: null,
+  }
+  const preparingImage: PendingFile = {
+    draftId: "story-preparing",
+    file: new File(["uploading"], "uploading-shot.png", { type: "image/png" }),
+    thumbnailUrl: null,
+    thumbnailBlob: null,
+    preparing: true,
+  }
+  const failedImage: PendingFile = {
+    draftId: "story-failed",
+    file: new File(["broken"], "corrupted-image.png", { type: "image/png" }),
+    thumbnailUrl: null,
+    thumbnailBlob: null,
+    preparationFailed: true,
+  }
+
+  return [landscape, portrait, square, documentFile, preparingImage, failedImage]
+}
+
+function ComposerAttachmentsWorkbench({
+  variant = "mixed",
+  onSend = fn(),
+  onUploadFile = fn(),
+  onEmojiPick = fn(),
+}: {
+  variant?: "mixed" | "ratios"
+  onSend?: () => void
+  onUploadFile?: () => void
+  onEmojiPick?: (emoji: string) => void
+}) {
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [pendingFiles, setPendingFiles] = useState<PendingFile[]>(() => createSamplePendingFiles(variant))
+
+  return (
+    <BusinessFixtures>
+      <div className="mx-auto flex min-h-88 max-w-2xl flex-col justify-between gap-4 p-4">
+        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span>Hover any image chip to inspect the 192×192 object-contain preview popover above the composer.</span>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setPendingFiles(createSamplePendingFiles(variant))}
+          >
+            Reset chips
+          </Button>
+        </div>
+
+        <ComposerView
+          isForumThreadBody={false}
+          dragging={false}
+          onDragEnter={fn()}
+          onDragLeave={fn()}
+          onDragOver={fn()}
+          onDrop={fn()}
+          mentionPopup={EMPTY_MENTION_STATE}
+          mentionPresentation={{ status: "ready" }}
+          channelRefPopup={EMPTY_CHANNEL_REF_STATE}
+          pendingFiles={pendingFiles}
+          removePendingFile={(index) => {
+            setPendingFiles((current) => current.filter((_, itemIndex) => itemIndex !== index))
+          }}
+          fileInputRef={fileInputRef}
+          onFileSelect={fn()}
+          editor={null}
+          editorContent={<div className="min-h-6 text-base text-muted-foreground">Message /general</div>}
+          hideAttach={false}
+          hideEmoji={false}
+          showSend={true}
+          sendDisabled={pendingFiles.length === 0}
+          onSend={onSend}
+          onUploadFile={onUploadFile}
+          onEmojiPick={onEmojiPick}
+        />
+      </div>
+    </BusinessFixtures>
+  )
+}
+
+const meta = {
+  title: "Web/Business/Composer attachments",
+  component: ComposerAttachmentsWorkbench,
+  tags: ["autodocs", "ai-generated"],
+  args: {
+    variant: "mixed",
+    onSend: fn(),
+    onUploadFile: fn(),
+    onEmojiPick: fn(),
+  },
+  parameters: {
+    layout: "padded",
+    docs: {
+      description: {
+        component:
+          "Composer pending attachment chips showing rounded inline thumbnails for ready images, icon fallbacks for preparing/failed/non-image attachments, and desktop hover preview popovers (192×192 object-contain).",
+      },
+    },
+  },
+} satisfies Meta<typeof ComposerAttachmentsWorkbench>
+
+export default meta
+type Story = StoryObj<typeof meta>
+
+export const PendingImageThumbnails: Story = {
+  args: {
+    variant: "mixed",
+  },
+}
+
+export const MixedAspectRatios: Story = {
+  args: {
+    variant: "ratios",
+  },
+}

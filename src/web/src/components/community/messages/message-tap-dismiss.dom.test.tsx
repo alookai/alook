@@ -59,8 +59,8 @@ describe("mobile message tap dismissal", () => {
       hoverCapable={false} onOpenThread={() => {}} onReply={() => {}} onPreviewImage={onPreviewImage}
     /></>)
     act(() => ui.getByRole("textbox").focus())
-    const image = ui.getByRole("img", { name: "photo.png" })
-    start(image); end(image)
+    const imageButton = ui.getByRole("button", { name: "Open photo.png" })
+    start(imageButton); end(imageButton)
     expect(onPreviewImage).toHaveBeenCalledOnce()
     expect(ui.queryByRole("menu")).toBeNull()
   })

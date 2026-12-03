@@ -5,6 +5,7 @@ import { applicationKey, ApplicationOwnerProvider, createApplicationOwner, retir
 import { Message } from "./message"
 import { ThreadOpener } from "./thread-opener"
 import { HtmlAttachmentPreview } from "./html-attachment-preview"
+import { MessageBlockActionsContext } from "./message-block-action-bar"
 import { MessageBodyView } from "./message-body-view"
 import { tid } from "@/lib/community/testids"
 import { fileDownloadKey } from "@/lib/file-download"
@@ -21,7 +22,11 @@ const owners: ReturnType<typeof createApplicationOwner>[] = []
 function setup(body = <HtmlAttachmentPreview attachment={file} />) {
   const owner = createApplicationOwner("viewer")
   owners.push(owner)
-  const tree = (node = body) => <ApplicationOwnerProvider owner={owner}>{node}</ApplicationOwnerProvider>
+  const tree = (node = body) => (
+    <ApplicationOwnerProvider owner={owner}>
+      <MessageBlockActionsContext value={true}>{node}</MessageBlockActionsContext>
+    </ApplicationOwnerProvider>
+  )
   const view = render(tree())
   return { ...view, owner, tree }
 }

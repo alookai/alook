@@ -663,17 +663,21 @@ describe("InboxPopover attention errors", () => {
 })
 
 describe("InboxPopover DM rows", () => {
-  it("uses the conversation continuation layout in both DM previews", () => {
+  it("renders standard Message rows without avatar, gutter, or author name while keeping timestamps in DM previews", () => {
     mocks.profiles.set("peer", { id: "peer", name: "Mika", discriminator: "0042", avatar: "M" })
     const dm: UnreadDm = {
       channelId: "dm1", otherUserId: "peer", otherUserName: "Mika", otherUserAvatar: "M", otherUserAvatarVersion: 0,
-      lastMessageAt: "2026-10-24T00:00:00Z", lastUnreadSeq: 8,
+      lastMessageAt: "2026-10-24T00:01:00Z", lastUnreadSeq: 8,
     }
     const mention: Mention = {
       id: "mention-dm", channelId: dm.channelId, server: "", channel: "Mika",
-      m: { id: "m7", seq: 7, type: "chat", authorId: "peer", content: "First DM body" },
+      m: { id: "m7", seq: 7, type: "chat", authorId: "peer", createdAt: "2026-10-24T00:00:00Z", content: "First DM body" },
     }
-    const next: Mention = { ...mention, id: "mention-next", m: { ...mention.m, id: "m8", seq: 8, content: "Second DM body" } }
+    const next: Mention = {
+      ...mention,
+      id: "mention-next",
+      m: { ...mention.m, id: "m8", seq: 8, createdAt: "2026-10-24T00:01:00Z", content: "Second DM body" },
+    }
     const saved: Marked = {
       id: "mark-dm", channelId: dm.channelId, serverId: null, server: "", channel: "Mika",
       m: { id: "m9", seq: 9, type: "chat", authorName: "Sender", content: "Saved DM body" },
@@ -689,17 +693,51 @@ describe("InboxPopover DM rows", () => {
       expect(avatar).toHaveStyle({ width: "32px", height: "32px" })
       expect(card.querySelector('[data-slot="inbox-card-divider"]')).toBeNull()
     }
-    for (const { row, content, padding } of [
-      { row: view.getByTestId(tid.inboxMention(mention.id)), content: "First DM body", padding: "0px 4px" },
-      { row: view.getByTestId(tid.inboxMention(next.id)), content: "Second DM body", padding: "4px 8px" },
-      { row: marked.querySelector<HTMLElement>('[data-slot="inbox-card-messages"] > div')!, content: "Saved DM body", padding: "0px 8px" },
+    const firstRow = view.getByTestId(tid.inboxMention(mention.id))
+    const secondRow = view.getByTestId(tid.inboxMention(next.id))
+    const savedRow = marked.querySelector<HTMLElement>('[data-slot="inbox-card-messages"] > div')!
+
+    expect(firstRow.querySelector('[data-message-author-line] time')).not.toBeNull()
+    expect(secondRow.querySelector('[data-message-author-line]')).toBeNull()
+    expect(savedRow.querySelector('[data-message-author-line]')).toBeNull()
+
+    for (const { row, content } of [
+      { row: firstRow, content: "First DM body" },
+      { row: secondRow, content: "Second DM body" },
+      { row: savedRow, content: "Saved DM body" },
     ]) {
       const rendered = row.querySelector("[data-message-renderer]")!
       expect(rendered).toHaveTextContent(content)
       expect(rendered).not.toHaveTextContent(/Mika|Sender/)
-      expect(rendered.querySelector('[data-slot="avatar"], time')).toBeNull()
-      expect(rendered.querySelector(".w-8")).not.toBeNull()
-      expect(row.style.paddingBlock).toBe(padding)
+      expect(rendered.querySelector('[data-slot="avatar"]')).toBeNull()
+      expect(rendered.querySelector(".w-8")).toBeNull()
+    }
+  })
+
+  it("shows a new timestamp header on DM messages after a grouping gap while omitting avatar and author name", () => {
+    mocks.profiles.set("peer", { id: "peer", name: "Mika", discriminator: "0042", avatar: "M" })
+    const dm: UnreadDm = {
+      channelId: "dm-bursts", otherUserId: "peer", otherUserName: "Mika", otherUserAvatar: "M", otherUserAvatarVersion: 0,
+      lastMessageAt: "2026-10-24T00:15:00Z", lastUnreadSeq: 4,
+    }
+    const mentions: Mention[] = [
+      { id: "b1", channelId: dm.channelId, server: "", channel: "Mika", m: { id: "mb1", seq: 1, type: "chat", authorId: "peer", createdAt: "2026-10-24T00:00:00Z", content: "One" } },
+      { id: "b2", channelId: dm.channelId, server: "", channel: "Mika", m: { id: "mb2", seq: 2, type: "chat", authorId: "peer", createdAt: "2026-10-24T00:01:00Z", content: "Two" } },
+      { id: "b3", channelId: dm.channelId, server: "", channel: "Mika", m: { id: "mb3", seq: 3, type: "chat", authorId: "peer", createdAt: "2026-10-24T00:15:00Z", content: "Later message" } },
+    ]
+    const view = renderInboxMessages(React.createElement(InboxPopover, {
+      unreads: [], unreadDms: [dm], mentions, marked: [],
+      viewerUserId: "u_viewer",
+      hasProjectedUnreads: true, hasProjectedMentions: true,
+    }))
+    expect(view.getByTestId(tid.inboxMention("b1")).querySelector('[data-message-author-line] time')).not.toBeNull()
+    expect(view.getByTestId(tid.inboxMention("b2")).querySelector('[data-message-author-line]')).toBeNull()
+    expect(view.getByTestId(tid.inboxMention("b3")).querySelector('[data-message-author-line] time')).not.toBeNull()
+    for (const id of ["b1", "b2", "b3"]) {
+      const rendered = view.getByTestId(tid.inboxMention(id)).querySelector("[data-message-renderer]")!
+      expect(rendered).not.toHaveTextContent(/Mika/)
+      expect(rendered.querySelector('[data-slot="avatar"]')).toBeNull()
+      expect(rendered.querySelector(".w-8")).toBeNull()
     }
   })
 

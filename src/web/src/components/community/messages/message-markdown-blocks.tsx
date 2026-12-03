@@ -40,6 +40,7 @@ import {
   useMermaidDiagram,
   usePersistedBlockExpanded,
 } from "@/hooks/community/use-message-block-actions"
+import { useIsShareImage } from "@/components/remote-image/share-image-context"
 import { cn } from "@/lib/utils"
 import { MessageBlockActionBar, MessageBlockActionButton } from "./message-block-action-bar"
 import { MessageBlockFullscreenModal } from "./message-block-fullscreen-modal"
@@ -106,13 +107,15 @@ export function MarkdownTableBlock({
   ...rest
 }: ComponentProps<"table"> & ExtraProps) {
   const { messageId } = useContext(MessageMarkdownContext)
+  const shareMode = useIsShareImage()
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const tableRef = useRef<HTMLTableElement | null>(null)
   const storageKey = resolveBlockStorageKey(messageId, "table", node, extractCodeText(children))
   const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey)
+  const effectiveExpanded = expanded || shareMode
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const { copied, copyTable } = useCopyFeedback()
-  const hasOverflow = useBlockVerticalOverflow(scrollRef, expanded)
+  const hasOverflow = useBlockVerticalOverflow(scrollRef, effectiveExpanded)
 
   const handleCopy = () => {
     const table = tableRef.current
@@ -125,7 +128,7 @@ export function MarkdownTableBlock({
   return (
     <div
       data-streamdown="table-wrapper"
-      data-expanded={expanded ? "true" : undefined}
+      data-expanded={effectiveExpanded ? "true" : undefined}
       className="group/block relative my-3 flex flex-col"
     >
       <MessageBlockActionBar ariaLabel="Table actions" visible={copied}>
@@ -156,14 +159,22 @@ export function MarkdownTableBlock({
         orientation="both"
         viewportRef={scrollRef}
         viewportProps={{
-          style: expanded ? undefined : { maxHeight: "300px" },
+          style: shareMode
+            ? { maxHeight: "none", overflow: "visible" }
+            : effectiveExpanded
+              ? undefined
+              : { maxHeight: "300px" },
         }}
-        contentClassName="min-w-fit"
+        contentClassName={shareMode ? "w-full min-w-0" : "min-w-fit"}
       >
         <table
           ref={tableRef}
           data-streamdown="table"
-          className={cn("w-full border-collapse", className)}
+          className={cn(
+            "w-full border-collapse",
+            shareMode && "max-w-full table-auto [&_td]:whitespace-normal [&_td]:wrap-anywhere [&_th]:whitespace-normal [&_th]:wrap-anywhere",
+            className,
+          )}
           {...rest}
         >
           {children}
@@ -220,13 +231,15 @@ function MarkdownCodeBlock({
   storageKey: string | null
   rest: Record<string, unknown>
 }) {
+  const shareMode = useIsShareImage()
   const wrapperRef = useRef<HTMLDivElement | null>(null)
   const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey)
+  const effectiveExpanded = expanded || shareMode
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const { copied, copyText } = useCopyFeedback()
   const hasOverflow = useBlockVerticalOverflow(
     wrapperRef,
-    expanded,
+    effectiveExpanded,
     '[data-streamdown="code-block-body"]',
     `${language}\0${code}`,
   )
@@ -234,7 +247,7 @@ function MarkdownCodeBlock({
   return (
     <div
       ref={wrapperRef}
-      data-expanded={expanded ? "true" : undefined}
+      data-expanded={effectiveExpanded ? "true" : undefined}
       className="group/block relative"
     >
       <MessageBlockActionBar
@@ -406,17 +419,19 @@ function MarkdownMermaidBlock({
   storageKey: string | null
 }) {
   const viewportRef = useRef<HTMLDivElement | null>(null)
+  const shareMode = useIsShareImage()
   const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey)
+  const effectiveExpanded = expanded || shareMode
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const { copied, copyText } = useCopyFeedback()
-  const { svg, error, loading, retry } = useMermaidDiagram(plugin, chart)
-  const hasOverflow = useBlockVerticalOverflow(viewportRef, expanded, undefined, svg ?? chart)
+  const { svg, error, loading, retry } = useMermaidDiagram(plugin, chart, shareMode)
+  const hasOverflow = useBlockVerticalOverflow(viewportRef, effectiveExpanded, undefined, svg ?? chart)
   const markup = useMemo(() => (svg ? { __html: svg } : null), [svg])
 
   return (
     <div
       data-streamdown="mermaid-block"
-      data-expanded={expanded ? "true" : undefined}
+      data-expanded={effectiveExpanded ? "true" : undefined}
       className="group/block relative my-2 flex w-full flex-col overflow-clip rounded-md border border-border bg-background"
     >
       <div className="pointer-events-none absolute top-1.5 left-2.5 z-5 font-mono text-xs text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/block:opacity-50 motion-reduce:transition-none">
@@ -456,11 +471,15 @@ function MarkdownMermaidBlock({
         orientation="both"
         viewportRef={viewportRef}
         viewportProps={{ "data-streamdown": "mermaid" }}
-        viewportClassName={cn("w-full p-4", expanded ? "max-h-none" : "max-h-96")}
+        viewportClassName={cn("w-full p-4", expanded || shareMode ? "max-h-none" : "max-h-96")}
         contentClassName="w-full"
       >
         {loading && !markup && (
-          <div role="status" className="flex items-center justify-center py-8 text-sm text-muted-foreground">
+          <div
+            role="status"
+            data-share-pending="true"
+            className="flex items-center justify-center py-8 text-sm text-muted-foreground"
+          >
             Loading diagram…
           </div>
         )}

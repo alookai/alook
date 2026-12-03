@@ -41,8 +41,15 @@ vi.mock("@/lib/community/share-image-session", () => {
       this.cause = cause
     }
   }
+  class ShareImageSessionBudgetError extends Error {
+    constructor(message: string) {
+      super(message)
+      this.name = "ShareImageSessionBudgetError"
+    }
+  }
   return {
     ShareImageSessionError,
+    ShareImageSessionBudgetError,
     prepareShareImageSession: sessionMocks.prepare,
     capturePreparedShareImage: sessionMocks.capture,
   }
@@ -244,7 +251,9 @@ describe("MessageShareDialog session lifecycle", () => {
       .toContain("Original body")
     expect(preview.querySelector("[data-mock-message-body]")?.textContent).toBe("@Bob\n**visible** body")
     expect(preview.querySelector('[data-testid="message-share-image-m1-0"]')).not.toBeNull()
-    expect(preview.textContent).not.toContain("notes.txt")
+    expect(preview.querySelector('[data-testid="message-share-files-m1"]')?.textContent).toContain("notes.txt")
+    expect(preview.querySelector("iframe")).toBeNull()
+    expect(preview.querySelector("video")).toBeNull()
     expect(preview.querySelector("[data-share-identity-id=u1]")).not.toBeNull()
     expect(preview.querySelector("svg[data-inline-alook-logo]")).not.toBeNull()
     expect(preview.querySelector('img[src="/alook.svg"]')).toBeNull()
@@ -323,13 +332,21 @@ describe("MessageShareDialog message projection", () => {
     expect(timestamp.previousElementSibling).toHaveAttribute("title", "Alice")
   })
 
-  it("keeps the author and timestamp collapsed for grouped follow-ups", async () => {
-    const renderer = await renderReady(message({
+  it("normalizes the first message to show author and timestamp while keeping grouped follow-ups collapsed", async () => {
+    const single = await renderReady(message({
       grouped: true,
       createdAt: "2026-08-13T03:18:00.000Z",
     }))
+    expect(single.container.querySelectorAll("[data-share-timestamp]")).toHaveLength(1)
+    expect(single.container.querySelector("[data-share-identity-id=u1]")).not.toBeNull()
+    single.unmount()
 
-    expect(renderer.container.querySelector("[data-share-timestamp]")).toBeNull()
+    const multi = await renderReady([
+      message({ id: "m1", grouped: true, createdAt: "2026-08-13T03:18:00.000Z" }),
+      message({ id: "m2", grouped: true, createdAt: "2026-08-13T03:19:00.000Z" }),
+    ])
+    expect(multi.container.querySelectorAll("[data-share-timestamp]")).toHaveLength(1)
+    expect(multi.container.querySelectorAll("[data-share-identity-id]")).toHaveLength(1)
   })
 
   it("passes the custom avatar URL as an image source, not as fallback copy", async () => {
@@ -401,9 +418,25 @@ describe("MessageShareDialog message projection", () => {
     }))
 
     const reply = renderer.container.querySelector('[data-testid="message-share-reply-m1"]')!
+    expect(reply.querySelectorAll("span")).toHaveLength(1)
     expect([...reply.querySelectorAll("span")].map((span) => span.textContent)).toEqual([
       "Original message was deleted",
     ])
+  })
+
+  it("renders a clean fallback when replyTo is still loading instead of an empty @ prefix", async () => {
+    const renderer = await renderReady(message({
+      replyTo: {
+        id: "original",
+        authorName: "",
+        text: "",
+        loading: true,
+      },
+    }))
+
+    const reply = renderer.container.querySelector('[data-testid="message-share-reply-m1"]')!
+    expect(reply.textContent).toBe("Replying to an earlier message")
+    expect(reply.textContent).not.toContain("@")
   })
 
   it("renders every emoji reaction with its count", async () => {
@@ -420,7 +453,7 @@ describe("MessageShareDialog message projection", () => {
     )
   })
 
-  it("renders attached originals at intrinsic ratio and omits files", async () => {
+  it("renders single attached original at intrinsic ratio and static summary cards for non-image attachments, pages, and embeds", async () => {
     const renderer = await renderReady(message({
       attachments: [
         {
@@ -432,14 +465,25 @@ describe("MessageShareDialog message projection", () => {
           height: 800,
         },
         { kind: "file", name: "notes.txt", url: "/notes.txt", size: "1 KB" },
+        { kind: "file", name: "demo.mp4", url: "/demo.mp4", contentType: "video/mp4", size: "4 MB" },
+        { kind: "file", name: "clip.mp3", url: "/clip.mp3", contentType: "audio/mpeg", size: "2 MB" },
+      ],
+      pages: [
+        { id: "p1", title: "Release Dashboard", url: "/p/p1" },
+      ],
+      embeds: [
+        { title: "Design Spec", provider: "Alook Docs", desc: "Fixed-width card contract", color: "#ff9915" },
       ],
     }))
 
+    const container = renderer.container.querySelector('[data-testid="message-share-images-m1"]')!
+    expect(container).toHaveAttribute("data-share-image-layout", "single")
     const image = renderer.container.querySelector<HTMLImageElement>(
       `[data-testid="${tid.messageShareImage("m1", 0)}"]`,
     )!
     expect(image.getAttribute("src")).toBeNull()
     expect(image.getAttribute("data-share-image-src")).toBe("/original-photo.png")
+    expect(image.getAttribute("data-share-image-thumbnail-src")).toBe("/thumbnail-photo.jpg")
     expect(image.alt).toBe("photo.png")
     expect(image.width).toBe(1200)
     expect(image.height).toBe(800)
@@ -451,6 +495,91 @@ describe("MessageShareDialog message projection", () => {
     expect(image.parentElement?.className).toContain("w-fit")
     expect(image.parentElement?.className).toContain("border")
     expect(renderer.container.querySelectorAll('[src="/notes.txt"]')).toHaveLength(0)
+    expect(renderer.container.querySelector("iframe")).toBeNull()
+    expect(renderer.container.querySelector("video")).toBeNull()
+    expect(renderer.container.querySelector("audio")).toBeNull()
+    const files = renderer.container.querySelector('[data-testid="message-share-files-m1"]')!
+    expect(files.textContent).toContain("notes.txt")
+    expect(files.textContent).toContain("demo.mp4")
+    expect(files.textContent).toContain("Video")
+    expect(files.textContent).toContain("clip.mp3")
+    expect(files.textContent).toContain("Audio")
+    expect(renderer.container.querySelector('[data-testid="message-share-pages-m1"]')?.textContent)
+      .toContain("Release Dashboard")
+    expect(renderer.container.querySelector('[data-testid="message-share-embeds-m1"]')?.textContent)
+      .toContain("Design Spec")
+  })
+
+  it.each([
+    {
+      count: 2,
+      layout: "grid-2",
+      expectedVisible: 2,
+      firstColSpan2: false,
+      overflow: null,
+    },
+    {
+      count: 3,
+      layout: "grid-3",
+      expectedVisible: 3,
+      firstColSpan2: true,
+      overflow: null,
+    },
+    {
+      count: 4,
+      layout: "grid-4",
+      expectedVisible: 4,
+      firstColSpan2: false,
+      overflow: null,
+    },
+    {
+      count: 6,
+      layout: "grid-4",
+      expectedVisible: 4,
+      firstColSpan2: false,
+      overflow: "+2",
+    },
+  ] as const)("renders $count images in compact $layout grid using thumbnailUrl and capping at 4 tiles", async ({
+    count,
+    layout,
+    expectedVisible,
+    firstColSpan2,
+    overflow,
+  }) => {
+    const attachments = Array.from({ length: count }, (_, index) => ({
+      kind: "image" as const,
+      name: `img-${index}.jpg`,
+      url: `/orig-${index}.jpg`,
+      thumbnailUrl: index === 0 ? `/thumb-${index}.jpg` : index === 1 ? undefined : `/thumb-${index}.jpg`,
+      width: 4032,
+      height: 3024,
+    }))
+    const renderer = await renderReady(message({ attachments }))
+    const grid = renderer.container.querySelector('[data-testid="message-share-images-m1"]')!
+    expect(grid).toHaveAttribute("data-share-image-layout", layout)
+    expect(grid.className).toContain("grid-cols-2")
+
+    const imgs = [...grid.querySelectorAll<HTMLImageElement>("img")]
+    expect(imgs).toHaveLength(expectedVisible)
+    expect(imgs[0]!.getAttribute("data-share-image-src")).toBe("/thumb-0.jpg")
+    expect(imgs[1]!.getAttribute("data-share-image-src")).toBe("/orig-1.jpg")
+    for (const img of imgs) {
+      expect(img.className).toContain("object-cover")
+    }
+    if (firstColSpan2) {
+      expect(imgs[0]!.parentElement?.className).toContain("col-span-2")
+      expect(imgs[0]!.parentElement?.className).toContain("aspect-video")
+      expect(imgs[1]!.parentElement?.className).toContain("aspect-4/3")
+    } else {
+      expect(imgs[0]!.parentElement?.className).toContain("aspect-4/3")
+    }
+    if (overflow) {
+      expect(grid.querySelector("[data-share-image-overflow]")?.textContent).toBe(overflow)
+      expect(renderer.container.querySelector(`[data-testid="${tid.messageShareImage("m1", 4)}"]`)).toBeNull()
+      expect(renderer.container.querySelector(`[data-testid="${tid.messageShareImage("m1", 5)}"]`)).toBeNull()
+    } else {
+      expect(grid.querySelector("[data-share-image-overflow]")).toBeNull()
+    }
   })
 
   it("keeps image previews above reactions like the live message", async () => {
@@ -993,6 +1122,15 @@ describe("share image action helpers", () => {
     )
     expect(shareCardRenderErrorMessage(new ShareImageSessionError(stage, true))).toBe(
       `Couldn't generate image — ${copy} took too long`,
+    )
+  })
+
+  it("maps asset budget failures to actionable guidance", () => {
+    const budgetCause = Object.assign(new Error("Share image assets exceed the decoded pixel limit"), {
+      name: "ShareImageSessionBudgetError",
+    })
+    expect(shareCardRenderErrorMessage(new ShareImageSessionError("assets", false, budgetCause))).toBe(
+      "Selected images are too large — select fewer messages or images",
     )
   })
 

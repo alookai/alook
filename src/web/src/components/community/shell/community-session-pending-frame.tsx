@@ -4,6 +4,7 @@ import type { CSSProperties, ReactNode } from "react"
 import { ChannelSidebarSkeleton } from "@/components/community/channels/channel-sidebar"
 import { DmSidebarSkeleton } from "@/components/community/channels/dm-sidebar"
 import { AppSurface } from "@/components/ui/app-surface"
+import { useDocumentAttribute } from "@/hooks/use-document-attribute"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { resolveCommunityModulePlan } from "@/lib/community/community-route"
 import { tid } from "@/lib/community/testids"
@@ -17,6 +18,8 @@ export function CommunitySessionPendingFrame({ pathname, children }: { pathname:
   const breakpoint = useBreakpoint()
   const plan = resolveCommunityModulePlan(pathname)
   const showCommunityShell = plan.rail === "community"
+  const startupActive = !showCommunityShell && children == null
+  useDocumentAttribute("data-community-startup-active", startupActive ? "true" : null, { notifyThemeSurface: true })
   if (!showCommunityShell) {
     return (
       <Shell

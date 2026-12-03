@@ -3,6 +3,7 @@ import { BusinessFixtures } from "../../preview/business-fixtures"
 import { HtmlAttachmentPreview } from "@/components/community/messages/html-attachment-preview"
 import { ChannelPill, MentionPill, ServerPill } from "@/components/community/messages/inline-marks"
 import { MessageBody } from "@/components/community/messages/message-body"
+import { MessageBlockActionsContext } from "@/components/community/messages/message-block-action-bar"
 import { CommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { ScrollArea } from "@/components/ui/scroll-area"
 
@@ -71,9 +72,11 @@ const meta = {
     (Story) => (
       <BusinessFixtures>
         <CommunityPreviewNavigation value={false}>
-          <div className="max-w-3xl">
-            <Story />
-          </div>
+          <MessageBlockActionsContext value={true}>
+            <div className="max-w-3xl">
+              <Story />
+            </div>
+          </MessageBlockActionsContext>
         </CommunityPreviewNavigation>
       </BusinessFixtures>
     ),

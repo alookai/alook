@@ -6,8 +6,15 @@ import type { Plugin } from "unified"
 import { CodeBlockContainer, CodeBlockHeader } from "streamdown"
 import { ChevronsDownUp, ChevronsUpDown } from "lucide-react"
 import { Check, Copy, Maximize2 } from "@/components/icons/lucide"
-import { ScrollArea } from "@/components/ui/scroll-area"
+import {
+  ScrollArea,
+  ScrollAreaContent,
+  ScrollAreaRoot,
+  ScrollAreaViewport,
+  ScrollBar,
+} from "@/components/ui/scroll-area"
 import { hashBlockContent, useBlockVerticalOverflow, useCopyFeedback, usePersistedBlockExpanded } from "@/hooks/community/use-message-block-actions"
+import { useIsShareImage } from "@/components/remote-image/share-image-context"
 import { MessageBlockActionBar, MessageBlockActionButton } from "./message-block-action-bar"
 import { MessageBlockFullscreenModal } from "./message-block-fullscreen-modal"
 import { useMessageMarkdownId } from "./message-markdown-blocks"
@@ -67,14 +74,16 @@ function RedactedCodeBlock({
   content: ReactNode
 }) {
   const messageId = useMessageMarkdownId()
+  const shareMode = useIsShareImage()
   const wrapperRef = useRef<HTMLDivElement | null>(null)
   const storageKey = messageId ? `${messageId}:code:h${hashBlockContent(`${language}\0${text}`)}` : null
   const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey)
+  const effectiveExpanded = expanded || shareMode
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const { copied, copyText } = useCopyFeedback()
   const hasOverflow = useBlockVerticalOverflow(
     wrapperRef,
-    expanded,
+    effectiveExpanded,
     '[data-streamdown="code-block-body"]',
     `${language}\0${text}`,
   )
@@ -82,7 +91,7 @@ function RedactedCodeBlock({
   return (
     <div
       ref={wrapperRef}
-      data-expanded={expanded ? "true" : undefined}
+      data-expanded={effectiveExpanded ? "true" : undefined}
       className="group/block relative"
     >
       <MessageBlockActionBar
@@ -116,13 +125,24 @@ function RedactedCodeBlock({
 
       <CodeBlockContainer language={language}>
         <CodeBlockHeader language={language} />
-        <ScrollArea
-          orientation="both"
-          viewportProps={{ "data-streamdown": "code-block-body" }}
-          contentClassName="w-max min-w-full"
-        >
-          <pre><code>{content}</code></pre>
-        </ScrollArea>
+        <ScrollAreaRoot>
+          <ScrollAreaViewport
+            data-streamdown="code-block-body"
+            className="overflow-auto"
+          >
+            <ScrollAreaContent className={shareMode ? "w-full min-w-0" : "w-max min-w-full"}>
+              <pre><code>{content}</code></pre>
+            </ScrollAreaContent>
+          </ScrollAreaViewport>
+          <ScrollBar
+            orientation="vertical"
+            thumbClassName="bg-(--code-block-fg,#e1e4e8)/22 hover:bg-(--code-block-fg,#e1e4e8)/38 active:bg-(--code-block-fg,#e1e4e8)/50"
+          />
+          <ScrollBar
+            orientation="horizontal"
+            thumbClassName="bg-(--code-block-fg,#e1e4e8)/22 hover:bg-(--code-block-fg,#e1e4e8)/38 active:bg-(--code-block-fg,#e1e4e8)/50"
+          />
+        </ScrollAreaRoot>
       </CodeBlockContainer>
 
       <MessageBlockFullscreenModal

@@ -12,6 +12,7 @@ import { Avatar } from "../avatar"
 import { GroupDmAvatar } from "../group-dm-avatar"
 import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Separator } from "@/components/ui/separator"
 import { ScrollArea, ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { tid } from "@/lib/community/testids"
 import type { DM } from "@/lib/community/models/people"
@@ -165,7 +166,7 @@ export const DmSidebar = memo(function DmSidebar({
             </CommunityNavigationLink>
           ))}
         </div>
-        <div className="my-2 h-px bg-border" />
+        <Separator className="my-2" />
         {onCreateGroupDm && (
           <div className="flex items-center justify-between px-2 pb-1">
             <span className="text-xs font-medium tracking-wide text-muted-foreground">Direct Messages</span>
@@ -240,7 +241,7 @@ export function DmSidebarSkeleton() {
           <Skeleton className="h-9 w-full rounded-md" />
           <Skeleton className="h-9 w-full rounded-md" />
         </div>
-        <div className="my-2 h-px bg-border" />
+        <Separator className="my-2" />
       </div>
       <ScrollArea className="flex min-h-0 flex-1 flex-col" viewportClassName="min-h-0 flex-1 scroll-fade-y scroll-fade-4 px-2 pb-4">
         <DmRowsSkeleton />

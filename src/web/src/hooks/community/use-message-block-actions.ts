@@ -12,6 +12,7 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from "react"
 import type { DiagramPlugin } from "streamdown"
+import { mermaid as defaultMermaidPlugin, renderMermaidForShare } from "@/lib/streamdown-plugins"
 
 const OVERFLOW_EPSILON_PX = 1
 const COPY_FEEDBACK_MS = 2000
@@ -290,6 +291,21 @@ export function useBlockVerticalOverflow(
 }
 
 let mermaidRenderCounter = 0
+const MERMAID_SVG_CACHE_LIMIT = 64
+const mermaidSvgCache = new Map<string, string>()
+
+function writeMermaidSvgCache(cacheKey: string, svg: string): void {
+  mermaidSvgCache.delete(cacheKey)
+  mermaidSvgCache.set(cacheKey, svg)
+  if (mermaidSvgCache.size > MERMAID_SVG_CACHE_LIMIT) {
+    const oldest = mermaidSvgCache.keys().next().value
+    if (oldest !== undefined) mermaidSvgCache.delete(oldest)
+  }
+}
+
+export function clearMermaidSvgCache(): void {
+  mermaidSvgCache.clear()
+}
 
 function readThemeSignature(): string {
   if (typeof document === "undefined") return "light"
@@ -297,15 +313,21 @@ function readThemeSignature(): string {
   return `${el.classList.contains("dark") ? "dark" : "light"}:${el.getAttribute("data-color-mode") ?? ""}:${el.getAttribute("data-theme") ?? ""}`
 }
 
-export function useMermaidDiagram(plugin: DiagramPlugin | undefined, chart: string) {
+export function useMermaidDiagram(
+  plugin: DiagramPlugin | undefined,
+  chart: string,
+  shareMode = false,
+) {
   const [attempt, setAttempt] = useState(0)
   const [themeSignature, setThemeSignature] = useState(readThemeSignature)
-  const renderKey = `${attempt}\0${themeSignature}\0${chart}`
-  const [result, setResult] = useState<{ key: string | null; svg: string | null; error: string | null }>({
-    key: null,
-    svg: null,
-    error: null,
-  })
+  const cacheKey = `${shareMode ? "share" : "live"}\0${themeSignature}\0${chart}`
+  const renderKey = `${attempt}\0${cacheKey}`
+  const cachedSvg = plugin && attempt === 0 ? mermaidSvgCache.get(cacheKey) ?? null : null
+  const [result, setResult] = useState<{ key: string | null; svg: string | null; error: string | null }>(() => (
+    cachedSvg
+      ? { key: renderKey, svg: cachedSvg, error: null }
+      : { key: null, svg: null, error: null }
+  ))
 
   useEffect(() => {
     if (typeof document === "undefined" || typeof MutationObserver === "undefined") return
@@ -322,14 +344,22 @@ export function useMermaidDiagram(plugin: DiagramPlugin | undefined, chart: stri
 
   useEffect(() => {
     if (!plugin) return
+    if (attempt === 0 && mermaidSvgCache.has(cacheKey)) {
+      return
+    }
     let cancelled = false
 
     const id = `alook-mermaid-${++mermaidRenderCounter}`
-    void plugin
-      .getMermaid()
-      .render(id, chart)
+    const renderPromise = shareMode
+      ? plugin === defaultMermaidPlugin
+        ? renderMermaidForShare(id, chart)
+        : plugin.getMermaid({ htmlLabels: false }).render(id, chart)
+      : plugin.getMermaid().render(id, chart)
+
+    void renderPromise
       .then((rendered) => {
         if (cancelled) return
+        writeMermaidSvgCache(cacheKey, rendered.svg)
         setResult({ key: renderKey, svg: rendered.svg, error: null })
       })
       .catch((err: unknown) => {
@@ -344,20 +374,22 @@ export function useMermaidDiagram(plugin: DiagramPlugin | undefined, chart: stri
     return () => {
       cancelled = true
     }
-  }, [plugin, chart, renderKey])
+  }, [plugin, chart, cacheKey, renderKey, attempt, shareMode])
 
   const retry = useCallback(() => {
     setAttempt((prev) => prev + 1)
   }, [])
 
-  const loading = Boolean(plugin) && result.key !== renderKey
+  const resolvedSvg = result.key === renderKey ? result.svg : cachedSvg ?? result.svg
+  const resolved = result.key === renderKey || cachedSvg !== null
+  const loading = Boolean(plugin) && !resolved
   const error = !plugin
     ? "Mermaid plugin not available."
     : result.key === renderKey
       ? result.error
       : null
 
-  return { svg: result.svg, error, loading, retry }
+  return { svg: resolvedSvg, error, loading, retry }
 }
 
 const MIN_DIAGRAM_ZOOM = 0.25

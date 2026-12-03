@@ -149,13 +149,17 @@ describe("prepareShareImageSession", () => {
     expect(createContext).toHaveBeenCalledWith(expect.any(HTMLElement), {
       autoDestruct: false,
       fetch: { bypassingCache: false },
+      filter: expect.any(Function),
     })
+    const filter = vi.mocked(createContext).mock.calls[0]![1]!.filter!
+    expect(filter(document.createElement("img"))).toBe(false)
+    expect(filter(document.createElement("span"))).toBe(true)
     expect(domToForeignObjectSvg).toHaveBeenCalledTimes(1)
     expect(destroyContext).toHaveBeenCalledTimes(1)
     expect(Object.isFrozen(prepared)).toBe(true)
   })
 
-  it("freezes every rich table cell without clipping and widens only for the largest overflow", async () => {
+  it("freezes every rich table cell without clipping and keeps the card width locked without widening", async () => {
     measureTableLayout()
     const longToken = "complete-unbroken-cell-content".repeat(12)
     const source = sourceCard(`
@@ -174,6 +178,7 @@ describe("prepareShareImageSession", () => {
         </div>
       </div>
     `)
+    source.setAttribute("data-share-card-width", "560")
     const original = source.outerHTML
     const expectedCells = [...source.querySelectorAll("th,td")].map(cell => ({ text: cell.textContent, content: cellContentNodes(cell) }))
     const expectedRows = source.querySelectorAll("tr").length
@@ -197,17 +202,23 @@ describe("prepareShareImageSession", () => {
       expect(viewport.style.maxHeight).toBe("none")
       expect(viewport.style.overflow).toBe("visible")
     }
-    for (const table of frozen.querySelectorAll("table")) expect(table.style.tableLayout).toBe("auto")
+    for (const table of frozen.querySelectorAll("table")) {
+      expect(table.style.tableLayout).toBe("auto")
+      expect(table.style.width).toBe("100%")
+      expect(table.style.maxWidth).toBe("100%")
+    }
     for (const [index, cell] of cells.entries()) {
       const content = cell.firstElementChild as HTMLElement
       expect(cellContentNodes(content)).toEqual(expectedCells[index]!.content)
+      expect(content.style.width).not.toBe("max-content")
       expect(content.style.maxWidth).toBe("240px")
       expect(content.style.whiteSpace).toBe("normal")
       expect(content.style.overflowWrap).toBe("anywhere")
       expect(content.style.wordBreak).toBe("normal")
     }
-    expect(frozen.style.width).toBe("401px")
-    expect(prepared.width).toBe(401)
+    expect(frozen.style.width).toBe("560px")
+    expect(frozen.dataset.shareCardWidth).toBe("560")
+    expect(prepared.width).toBe(560)
     expect(Object.isFrozen(prepared)).toBe(true)
   })
 
@@ -527,8 +538,8 @@ describe("prepareShareImageSession", () => {
     expect(prepared.markup).not.toContain("<img")
   })
 
-  it("treats decoded dimension overflow as a hard budget error for identities", async () => {
-    const bitmap = { width: 8_193, height: 1, close: vi.fn() }
+  it("treats peak decoded dimension overflow as a hard budget error for identities", async () => {
+    const bitmap = { width: 16_385, height: 1, close: vi.fn() }
     vi.stubGlobal("createImageBitmap", vi.fn().mockResolvedValue(bitmap))
     const source = sourceCard(`
       <div data-share-identity-id="u1">
@@ -548,21 +559,50 @@ describe("prepareShareImageSession", () => {
     expect(source.querySelector("[data-share-identity-fallback]")).toBeNull()
   })
 
-  it("caps summed decoded pixels across unique session assets", async () => {
+  it("allows multiple 12MP phone photos and Retina screenshots by counting downscaled output pixels rather than closed source bitmaps", async () => {
     const bitmaps = [
-      { width: 4_096, height: 2_048, close: vi.fn() },
-      { width: 4_096, height: 2_049, close: vi.fn() },
+      { width: 4_032, height: 3_024, close: vi.fn() },
+      { width: 4_032, height: 3_024, close: vi.fn() },
+      { width: 2_880, height: 1_800, close: vi.fn() },
     ]
     vi.stubGlobal("createImageBitmap", vi.fn()
       .mockResolvedValueOnce(bitmaps[0])
-      .mockResolvedValueOnce(bitmaps[1]))
+      .mockResolvedValueOnce(bitmaps[1])
+      .mockResolvedValueOnce(bitmaps[2]))
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => ({
       drawImage: vi.fn(),
     }) as unknown as CanvasRenderingContext2D)
     vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback) => {
       callback(new Blob([new Uint8Array([9])], { type: "image/png" }))
     })
-    const source = sourceCard('<img src="/one.png"><img src="/two.png">')
+    const source = sourceCard('<img src="/photo1.png"><img src="/photo2.png"><img src="/retina.png">')
+
+    const prepared = await prepareShareImageSession(source, {
+      fetchAsset: vi.fn(() => Promise.resolve(imageResponse())),
+      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
+      waitForPaint: vi.fn().mockResolvedValue(undefined),
+    })
+
+    expect(prepared.markup.match(/data-share-byte-backed=/g)).toHaveLength(3)
+    for (const bitmap of bitmaps) expect(bitmap.close).toHaveBeenCalledTimes(1)
+  })
+
+  it("caps summed retained output pixels across unique session assets", async () => {
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function () {
+      if (this instanceof HTMLImageElement) return new DOMRect(0, 0, 2_048, 2_048)
+      return new DOMRect(0, 0, 320, 180)
+    })
+    const bitmaps = Array.from({ length: 5 }, () => ({ width: 2_048, height: 2_048, close: vi.fn() }))
+    const createBitmap = vi.fn()
+    for (const bitmap of bitmaps) createBitmap.mockResolvedValueOnce(bitmap)
+    vi.stubGlobal("createImageBitmap", createBitmap)
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => ({
+      drawImage: vi.fn(),
+    }) as unknown as CanvasRenderingContext2D)
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback) => {
+      callback(new Blob([new Uint8Array([9])], { type: "image/png" }))
+    })
+    const source = sourceCard(bitmaps.map((_, index) => `<img src="/big-${index}.png">`).join(""))
 
     await expect(prepareShareImageSession(source, {
       fetchAsset: vi.fn(() => Promise.resolve(imageResponse())),
@@ -572,8 +612,7 @@ describe("prepareShareImageSession", () => {
       stage: "assets",
       cause: { name: "ShareImageSessionBudgetError" },
     })
-    expect(bitmaps[0].close).toHaveBeenCalledTimes(1)
-    expect(bitmaps[1].close).toHaveBeenCalledTimes(1)
+    for (const bitmap of bitmaps) expect(bitmap.close).toHaveBeenCalledTimes(1)
     expect(source.querySelector("[data-share-byte-backed]")).toBeNull()
   })
 
@@ -1042,13 +1081,13 @@ describe("prepareShareImageSession", () => {
     await expect(prepare(declared, vi.fn().mockResolvedValue(new Response(new Uint8Array([1]), {
       headers: {
         "Content-Type": "image/png",
-        "Content-Length": String(10 * 1024 * 1024 + 1),
+        "Content-Length": String(25 * 1024 * 1024 + 1),
       },
     })))).rejects.toMatchObject({ stage: "assets" })
     declared.remove()
 
     const streamed = sourceCard('<img src="/streamed.png">')
-    const oversized = new Uint8Array(10 * 1024 * 1024 + 1)
+    const oversized = new Uint8Array(25 * 1024 * 1024 + 1)
     const response = new Response(new ReadableStream<Uint8Array>({
       start(streamController) {
         streamController.enqueue(oversized)
@@ -1057,6 +1096,26 @@ describe("prepareShareImageSession", () => {
     }), { headers: { "Content-Type": "image/png" } })
     await expect(prepare(streamed, vi.fn().mockResolvedValue(response)))
       .rejects.toMatchObject({ stage: "assets" })
+  })
+
+  it("accepts raw assets above 10 MB up to the 25 MB per-asset / 100 MB session limits", async () => {
+    const source = sourceCard('<img src="/twelve-mb.png">')
+    const bodylessLarge = {
+      ok: true,
+      headers: new Headers({ "Content-Type": "image/png", "Content-Length": String(12 * 1024 * 1024) }),
+      body: null,
+      blob: vi.fn().mockResolvedValue({
+        size: 12 * 1024 * 1024,
+        type: "image/png",
+      } as Blob),
+    } as unknown as Response
+
+    await expect(prepareShareImageSession(source, {
+      fetchAsset: vi.fn().mockResolvedValue(bodylessLarge),
+      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
+      staticizeAsset: vi.fn().mockResolvedValue(new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" })),
+      waitForPaint: vi.fn().mockResolvedValue(undefined),
+    })).resolves.toMatchObject({ fontEmbedCSS: FONT_CSS })
   })
 
   it("reads bodyless responses and enforces their post-read size", async () => {
@@ -1081,7 +1140,7 @@ describe("prepareShareImageSession", () => {
       headers: new Headers({ "Content-Type": "image/png" }),
       body: null,
       blob: vi.fn().mockResolvedValue({
-        size: 10 * 1024 * 1024 + 1,
+        size: 25 * 1024 * 1024 + 1,
         type: "image/png",
       } as Blob),
     } as unknown as Response
@@ -1141,15 +1200,242 @@ describe("prepareShareImageSession", () => {
       .rejects.toMatchObject({ stage: "assets" })
   })
 
-  it("rejects a staticizer result that is not PNG", async () => {
-    const source = sourceCard('<img src="/content.png">')
-
-    await expect(prepareShareImageSession(source, {
+  it("rejects an unsupported staticizer MIME type while accepting JPEG and WebP", async () => {
+    const unsupported = sourceCard('<img src="/content.png">')
+    await expect(prepareShareImageSession(unsupported, {
       fetchAsset: vi.fn().mockResolvedValue(imageResponse()),
       getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
-      staticizeAsset: vi.fn().mockResolvedValue(new Blob(["jpeg"], { type: "image/jpeg" })),
+      staticizeAsset: vi.fn().mockResolvedValue(new Blob(["gif"], { type: "image/gif" })),
       waitForPaint: vi.fn().mockResolvedValue(undefined),
     })).rejects.toMatchObject({ stage: "assets" })
+    unsupported.remove()
+
+    const jpegSource = sourceCard('<img src="/photo.jpg">')
+    const jpegPrepared = await prepareShareImageSession(jpegSource, {
+      fetchAsset: vi.fn().mockResolvedValue(imageResponse(new Uint8Array([1, 2, 3]), "image/jpeg")),
+      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
+      staticizeAsset: vi.fn().mockResolvedValue(new Blob([new Uint8Array([4, 5, 6])], { type: "image/jpeg" })),
+      waitForPaint: vi.fn().mockResolvedValue(undefined),
+    })
+    expect(jpegPrepared.markup).toContain("data:image/jpeg;base64,BAUG")
+    jpegSource.remove()
+  })
+
+  it("encodes opaque photographic images as JPEG 0.92 and keeps transparent PNGs lossless", async () => {
+    const bitmap = { width: 400, height: 300, close: vi.fn() }
+    vi.stubGlobal("createImageBitmap", vi.fn().mockResolvedValue(bitmap))
+    const toBlob = vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback, type) => {
+      callback(new Blob([new Uint8Array([9])], { type: type ?? "image/png" }))
+    })
+    const opaquePixels = new Uint8ClampedArray(400 * 300 * 4).fill(255)
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+      getImageData: vi.fn(() => ({ data: opaquePixels })),
+    } as unknown as CanvasRenderingContext2D)
+
+    const opaqueSource = sourceCard('<img src="/opaque.png">')
+    const opaquePrepared = await prepareShareImageSession(opaqueSource, {
+      fetchAsset: vi.fn().mockResolvedValue(imageResponse()),
+      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
+      waitForPaint: vi.fn().mockResolvedValue(undefined),
+    })
+    expect(toBlob).toHaveBeenCalledWith(expect.any(Function), "image/jpeg", 0.92)
+    expect(opaquePrepared.markup).toContain("data:image/jpeg;base64,CQ==")
+    opaqueSource.remove()
+
+    toBlob.mockClear()
+    const transparentPixels = new Uint8ClampedArray(400 * 300 * 4).fill(255)
+    transparentPixels[3] = 128
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: vi.fn(),
+      getImageData: vi.fn(() => ({ data: transparentPixels })),
+    } as unknown as CanvasRenderingContext2D)
+
+    const alphaSource = sourceCard('<img src="/alpha.png">')
+    const alphaPrepared = await prepareShareImageSession(alphaSource, {
+      fetchAsset: vi.fn().mockResolvedValue(imageResponse()),
+      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
+      waitForPaint: vi.fn().mockResolvedValue(undefined),
+    })
+    expect(toBlob).toHaveBeenCalledWith(expect.any(Function), "image/png")
+    expect(alphaPrepared.markup).toContain("data:image/png;base64,CQ==")
+  })
+
+  it("decouples serial staticize queue wait from per-asset timeouts", async () => {
+    vi.useFakeTimers()
+    const source = sourceCard('<img src="/a.png"><img src="/b.png"><img src="/c.png">')
+    const staticizeAsset = vi.fn(async (blob: Blob) => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      return blob
+    })
+    const pending = prepareShareImageSession(source, {
+      fetchAsset: vi.fn(() => Promise.resolve(imageResponse())),
+      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
+      staticizeAsset,
+      waitForPaint: vi.fn().mockResolvedValue(undefined),
+      timeoutMs: 30,
+    })
+
+    await act(async () => vi.advanceTimersByTimeAsync(75))
+
+    await expect(pending).resolves.toMatchObject({ fontEmbedCSS: FONT_CSS })
+    expect(staticizeAsset).toHaveBeenCalledTimes(3)
+  })
+
+  it("derives deferred image target width from data-share-content-column instead of outer card width", async () => {
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function () {
+      if (this instanceof HTMLImageElement) return new DOMRect(0, 0, 20, 16)
+      if (this.hasAttribute("data-share-content-column")) return new DOMRect(0, 0, 436, 400)
+      return new DOMRect(0, 0, 560, 520)
+    })
+    const source = sourceCard(`
+      <div data-share-content-column="">
+        <img data-share-image-src="/column-photo.png" style="max-height: 300px; max-width: 100%;">
+      </div>
+    `)
+    const targets: Array<{ width: number; height: number }> = []
+    await prepareShareImageSession(source, {
+      fetchAsset: vi.fn().mockResolvedValue(imageResponse()),
+      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
+      staticizeAsset: async (blob, target) => {
+        targets.push(target)
+        return blob
+      },
+      waitForPaint: vi.fn().mockResolvedValue(undefined),
+    })
+    expect(targets).toEqual([{ width: 872, height: 600 }])
+  })
+
+  it("reuses a live DOM thumbnail when data-share-image-thumbnail-src already covers target dimensions", async () => {
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function () {
+      if (this instanceof HTMLImageElement) return new DOMRect(0, 0, 200, 150)
+      return new DOMRect(0, 0, 436, 300)
+    })
+    const liveThumb = document.createElement("img")
+    liveThumb.src = "/photo-thumb.jpg"
+    Object.defineProperties(liveThumb, {
+      complete: { value: true },
+      naturalWidth: { value: 900 },
+      naturalHeight: { value: 600 },
+    })
+    document.body.appendChild(liveThumb)
+    const drawImage = vi.fn()
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D)
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback) => {
+      callback(new Blob(["pixels"], { type: "image/png" }))
+    })
+    const fetchAsset = vi.fn()
+    const source = sourceCard(
+      '<img data-share-image-src="/photo-original.png" data-share-image-thumbnail-src="/photo-thumb.jpg" width="900" height="600">',
+    )
+
+    const prepared = await prepareShareImageSession(source, {
+      fetchAsset,
+      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
+      waitForPaint: vi.fn().mockResolvedValue(undefined),
+    })
+
+    expect(fetchAsset).not.toHaveBeenCalled()
+    expect(drawImage).toHaveBeenCalledTimes(1)
+    expect(prepared.markup).toContain('data-share-byte-backed="true"')
+  })
+
+  it("reuses live DOM thumbnail imgs with zero fetches for multi-image ShareCard grids", async () => {
+    for (let index = 0; index < 4; index += 1) {
+      const liveThumb = document.createElement("img")
+      liveThumb.src = `/thumb-${index}.jpg`
+      Object.defineProperties(liveThumb, {
+        complete: { value: true },
+        naturalWidth: { value: 640 },
+        naturalHeight: { value: 480 },
+      })
+      document.body.appendChild(liveThumb)
+    }
+    const drawImage = vi.fn()
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D)
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback) => {
+      callback(new Blob(["pixels"], { type: "image/png" }))
+    })
+    const fetchAsset = vi.fn()
+    const source = sourceCard(
+      Array.from({ length: 4 }, (_, index) => `<img data-share-image-src="/thumb-${index}.jpg">`).join(""),
+    )
+
+    const prepared = await prepareShareImageSession(source, {
+      fetchAsset,
+      getFontCSS: vi.fn().mockResolvedValue(FONT_CSS),
+      waitForPaint: vi.fn().mockResolvedValue(undefined),
+    })
+
+    expect(fetchAsset).not.toHaveBeenCalled()
+    expect(drawImage).toHaveBeenCalledTimes(4)
+    expect(prepared.markup.match(/data-share-byte-backed=/g)).toHaveLength(4)
+  })
+
+  it("degrades blocked or SVG external markdown images to inline fallback chips without failing the session", async () => {
+    const source = sourceCard(`
+      <div data-streamdown="image-wrapper">
+        <img data-streamdown="image" data-share-image-src="https://shields.example/badge.svg" alt="CI badge">
+      </div>
+      <img data-share-image-src="/ok.png" alt="attachment">
+    `)
+    const fetchAsset = vi.fn(async (input: RequestInfo | URL) => (
+      String(input).includes("shields.example")
+        ? imageResponse(new Uint8Array([1]), "image/svg+xml")
+        : imageResponse()
+    ))
+
+    const prepared = await prepare(source, fetchAsset)
+
+    expect(prepared.assets.get("content:https://shields.example/badge.svg")).toBeNull()
+    expect(prepared.markup).toContain('data-share-image-fallback="unavailable"')
+    expect(prepared.markup).toContain("CI badge")
+    expect(prepared.markup).toContain('data-share-byte-backed="true"')
+    expect(prepared.markup).not.toContain("shields.example")
+  })
+
+  it("unclips nested ScrollArea table viewports, code blocks, and Mermaid viewports while stripping action bars and scrollbars", async () => {
+    const source = sourceCard(`
+      <div data-share-body-id="rich-body">
+        <div data-slot="message-block-action-bar-sticky"><button>Copy</button></div>
+        <div data-slot="scroll-area">
+          <div data-slot="scroll-area-viewport" style="max-height:300px;overflow:auto;mask-image:linear-gradient(black,transparent)">
+            <div data-slot="scroll-area-content">
+              <table><tbody><tr><td>Cell</td></tr></tbody></table>
+            </div>
+          </div>
+          <div data-slot="scroll-area-scrollbar"></div>
+        </div>
+        <div data-streamdown="code-block-body" style="max-height:448px;overflow:auto">const x = 1</div>
+        <div data-streamdown="mermaid" style="max-height:384px;overflow:auto"><svg></svg></div>
+      </div>
+    `)
+
+    const prepared = await prepare(source)
+    const parsed = document.createElement("div")
+    parsed.innerHTML = prepared.markup
+    const frozen = parsed.firstElementChild as HTMLElement
+
+    expect(frozen.querySelector('[data-slot="message-block-action-bar-sticky"]')).toBeNull()
+    expect(frozen.querySelector('[data-slot="scroll-area-scrollbar"]')).toBeNull()
+    const tableViewport = frozen.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!
+    expect(tableViewport.style.maxHeight).toBe("none")
+    expect(tableViewport.style.overflow).toBe("visible")
+    expect(tableViewport.style.maskImage).toBe("none")
+    const codeBody = frozen.querySelector<HTMLElement>('[data-streamdown="code-block-body"]')!
+    expect(codeBody.style.maxHeight).toBe("none")
+    expect(codeBody.style.overflow).toBe("visible")
+    const mermaid = frozen.querySelector<HTMLElement>('[data-streamdown="mermaid"]')!
+    expect(mermaid.style.maxHeight).toBe("none")
+    expect(mermaid.style.overflow).toBe("visible")
+  })
+
+  it("waits for data-share-pending elements before finalizing source preparation", async () => {
+    const source = sourceCard('<div data-share-pending="true">Loading diagram…</div>')
+    const pendingPrepare = prepare(source)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    source.querySelector('[data-share-pending="true"]')!.removeAttribute("data-share-pending")
+    await expect(pendingPrepare).resolves.toMatchObject({ fontEmbedCSS: FONT_CSS })
   })
 
   it("replaces a bare failed identity image using its measured geometry", async () => {
@@ -1357,7 +1643,39 @@ describe("capturePreparedShareImage", () => {
     await expect(capturePreparedShareImage(preview, FONT_CSS, rasterize)).resolves.toBe(final)
     expect(rasterize).toHaveBeenCalledTimes(2)
     expect(rasterize.mock.calls[0]).toEqual(rasterize.mock.calls[1])
+    expect(rasterize.mock.calls[0]![1]).toMatchObject({
+      features: { fixSvgXmlDecode: false },
+    })
     expect(document.querySelector("[data-share-detached-tree]")).toBeNull()
+  })
+
+  it("steps down raster scale 2 -> 1.5 -> 1 when maxBytes is exceeded", async () => {
+    const preview = sourceCard("<span>large card</span>")
+    const oversize2x = { type: "image/png", size: 12 * 1024 * 1024 } as Blob
+    const oversize15x = { type: "image/png", size: 11 * 1024 * 1024 } as Blob
+    const fitting1x = { type: "image/png", size: 4 * 1024 * 1024 } as Blob
+    const rasterize = vi.fn()
+      .mockResolvedValueOnce(oversize2x)
+      .mockResolvedValueOnce(oversize15x)
+      .mockResolvedValueOnce(fitting1x)
+
+    const result = await capturePreparedShareImage(preview, FONT_CSS, rasterize, {
+      maxBytes: 10 * 1024 * 1024,
+    })
+
+    expect(result).toBe(fitting1x)
+    expect(rasterize.mock.calls.map(([, opts]) => opts?.scale)).toEqual([2, 1.5, 1])
+  })
+
+  it("waits for data-share-pending elements before rasterizing a ready preview", async () => {
+    const ready = sourceCard('<div data-share-pending="true">Pending</div>')
+    const rasterize = vi.fn().mockResolvedValue(new Blob(["png"], { type: "image/png" }))
+    const pendingCapture = capturePreparedShareImage(ready, FONT_CSS, rasterize)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(rasterize).not.toHaveBeenCalled()
+    ready.querySelector('[data-share-pending="true"]')!.remove()
+    await expect(pendingCapture).resolves.toBeInstanceOf(Blob)
+    expect(rasterize).toHaveBeenCalledTimes(1)
   })
 
   it("rejects an empty WebKit warmup without publishing or retrying it", async () => {
@@ -1532,5 +1850,36 @@ describe("capturePreparedShareImage", () => {
 
     await assertion
     expect(document.querySelector("[data-share-detached-tree]")).toBeNull()
+  })
+
+  it("copies highlight, code-block, link, destructive, and popover CSS variables onto the frozen root", async () => {
+    const vars = [
+      ["--warning", "oklch(0.62 0.11 75)"],
+      ["--font-mono", "ui-monospace, monospace"],
+      ["--code-block-bg", "#24292e"],
+      ["--code-block-fg", "#e1e4e8"],
+      ["--code-block-border", "rgba(255, 255, 255, 0.08)"],
+      ["--link", "oklch(0.5 0.18 270)"],
+      ["--destructive", "oklch(0.577 0.245 27.325)"],
+      ["--popover", "oklch(1 0.003 80)"],
+      ["--popover-foreground", "oklch(0.18 0.03 230)"],
+    ] as const
+    for (const [name, value] of vars) {
+      document.documentElement.style.setProperty(name, value)
+    }
+    try {
+      const source = sourceCard("<mark data-hl>highlighted</mark>")
+      const prepared = await prepare(source)
+      const output = document.createElement("div")
+      output.innerHTML = prepared.markup
+      const frozen = output.firstElementChild as HTMLElement
+      for (const [name, value] of vars) {
+        expect(frozen.style.getPropertyValue(name)).toBe(value)
+      }
+    } finally {
+      for (const [name] of vars) {
+        document.documentElement.style.removeProperty(name)
+      }
+    }
   })
 })

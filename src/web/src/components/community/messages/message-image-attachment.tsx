@@ -27,7 +27,7 @@ export function MessageImageAttachment({
   const download = useFileDownload(attachment)
   const handleActivate = onOpen
     ? (event: React.MouseEvent<HTMLButtonElement>) => {
-        const img = event.currentTarget.querySelector("img")
+        const img = event.currentTarget.closest("[data-remote-image-frame]")?.querySelector("img")
         const rect = captureFlightRect(img ?? event.currentTarget) ?? findLightboxSourceRect(sourceKey)
         onOpen(rect)
       }

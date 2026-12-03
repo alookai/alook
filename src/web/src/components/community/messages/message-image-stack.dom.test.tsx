@@ -158,12 +158,30 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     expect(cards[0]?.style.filter).toBe("brightness(0.92)")
     expect(cards[2]?.style.filter).toBe("")
 
-    // Leaving collapses back to angled stack and clears highlight/dimming
+    // Leaving keeps the stack expanded through the 450ms dwell so crossing back never snaps shut
+    vi.useFakeTimers()
     fireEvent.pointerLeave(stack, { pointerType: "mouse" })
+    expect(stack).toHaveAttribute("data-stack-state", "expanded")
+    act(() => {
+      vi.advanceTimersByTime(300)
+    })
+    expect(stack).toHaveAttribute("data-stack-state", "expanded")
+    // Re-entering before dwell expires cancels collapse
+    fireEvent.pointerEnter(stack, { pointerType: "mouse" })
+    act(() => {
+      vi.advanceTimersByTime(300)
+    })
+    expect(stack).toHaveAttribute("data-stack-state", "expanded")
+    // Leaving again and letting the full dwell elapse collapses back to angled stack
+    fireEvent.pointerLeave(stack, { pointerType: "mouse" })
+    act(() => {
+      vi.advanceTimersByTime(450)
+    })
     expect(stack).toHaveAttribute("data-stack-state", "stacked")
     expect(stack).not.toHaveAttribute("data-stack-highlighted-slot")
     expect(cards[0]?.style.filter).toBe("")
     expect(cards[1]?.style.transform).toContain("rotate(2.5deg)")
+    vi.useRealTimers()
 
     // Keyboard focus-within fans out and elevates the focused back card
     const buttons = stack.querySelectorAll<HTMLButtonElement>("button")
@@ -225,32 +243,33 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     expect(stack).not.toHaveAttribute("data-stack-throwing")
 
     const topImageAfterLeft = view.getByTestId(tid.messageImage("m-touch", 1))
-    fireEvent.click(topImageAfterLeft.closest("button")!)
+    fireEvent.click(topImageAfterLeft.closest("[data-remote-image-frame]")!.querySelector("button")!)
     expect(onPreviewImage).not.toHaveBeenCalled()
 
-    // Swipe right cycles back 1 -> 0 -> 4 and updates pill to 5 / 5
+    // Swipe right also advances forward 1 -> 2 -> 3 to match the rising slot-1 card
     fireEvent.touchStart(stack, { touches: [{ clientX: 100, clientY: 80 }] })
     fireEvent.touchEnd(stack, { changedTouches: [{ clientX: 180, clientY: 82 }] })
-    expect(stack).toHaveAttribute("data-stack-active-index", "0")
-    expect(countPill().textContent).toBe("1 / 5")
+    expect(stack).toHaveAttribute("data-stack-active-index", "2")
+    expect(countPill().textContent).toBe("3 / 5")
+    expect(stack.querySelector<HTMLElement>('[data-stack-card-slot="0"]')).toHaveAttribute("data-stack-card-index", "2")
 
     fireEvent.touchStart(stack, { touches: [{ clientX: 100, clientY: 80 }] })
     fireEvent.touchEnd(stack, { changedTouches: [{ clientX: 180, clientY: 82 }] })
-    expect(stack).toHaveAttribute("data-stack-active-index", "4")
-    expect(countPill().textContent).toBe("5 / 5")
+    expect(stack).toHaveAttribute("data-stack-active-index", "3")
+    expect(countPill().textContent).toBe("4 / 5")
 
     act(() => { vi.advanceTimersByTime(160) })
 
     // A fresh tap opens Lightbox at the clicked image with full gallery of all 5 images
     fireEvent.touchStart(stack, { touches: [{ clientX: 120, clientY: 80 }] })
     fireEvent.touchEnd(stack, { changedTouches: [{ clientX: 122, clientY: 81 }] })
-    const topCardImage = view.getByTestId(tid.messageImage("m-touch", 4))
-    fireEvent.click(topCardImage.closest("button")!)
+    const topCardImage = view.getByTestId(tid.messageImage("m-touch", 3))
+    fireEvent.click(topCardImage.closest("[data-remote-image-frame]")!.querySelector("button")!)
 
     expect(onPreviewImage).toHaveBeenCalledTimes(1)
     const preview = onPreviewImage.mock.calls[0]?.[0] as ImagePreview
-    expect(preview.key).toBe("m-touch:4")
-    expect(preview.originalUrl).toBe("https://example.test/image-4.webp")
+    expect(preview.key).toBe("m-touch:3")
+    expect(preview.originalUrl).toBe("https://example.test/image-3.webp")
     expect(preview.images).toHaveLength(5)
     expect(preview.images?.map((item) => item.key)).toEqual([
       "m-touch:0",
@@ -287,7 +306,7 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     fireEvent.pointerDown(stack, { pointerType: "mouse", button: 0, pointerId: 1, clientX: 100, clientY: 60 })
     expect(setPointerCapture).not.toHaveBeenCalled()
     fireEvent.pointerUp(stack, { pointerType: "mouse", pointerId: 1, clientX: 101, clientY: 60 })
-    fireEvent.click(view.getByTestId(tid.messageImage("m-touch-mode", 0)).closest("button")!)
+    fireEvent.click(view.getByTestId(tid.messageImage("m-touch-mode", 0)).closest("[data-remote-image-frame]")!.querySelector("button")!)
     expect(onPreviewImage).toHaveBeenCalledTimes(1)
 
     // Mouse pointer drag captures only once horizontal intent locks, then flips without throwing under reduced motion
@@ -360,5 +379,55 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     expect(stack).toHaveAttribute("data-stack-state", "expanded")
     expect(stack).toHaveAttribute("data-stack-highlighted-slot", "1")
     expect(cards.every((card) => card.className.includes("will-change-transform"))).toBe(true)
+  })
+
+  it.each([3, 4])("settles a %i-card stack smoothly via hidden back-slot reposition without zIndex flash on both left and right swipes", (count) => {
+    vi.useFakeTimers()
+    vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: false }))
+    const attachments = Array.from({ length: count }, (_, i) => makeImage(i))
+    const view = renderEmbedList(attachments, { id: `m-settle-${count}` })
+    const stack = view.getByTestId(tid.messageImageStack(`m-settle-${count}`, 0))
+
+    // Swipe right: advances 0 -> 1 (matching rising slot 1) and throws card 0 out while fading to opacity-0
+    fireEvent.touchStart(stack, { touches: [{ clientX: 80, clientY: 60 }] })
+    fireEvent.touchMove(stack, { touches: [{ clientX: 160, clientY: 62 }] })
+    fireEvent.touchEnd(stack, { changedTouches: [{ clientX: 160, clientY: 62 }] })
+
+    expect(stack).toHaveAttribute("data-stack-active-index", "1")
+    expect(stack).toHaveAttribute("data-stack-throwing", "true")
+    const thrownCard = stack.querySelector<HTMLElement>('[data-stack-card-index="0"]')!
+    expect(thrownCard).toHaveAttribute("data-stack-card-slot", String(count - 1))
+    expect(thrownCard).toHaveAttribute("data-stack-card-throwing", "true")
+    expect(thrownCard.className).toContain("opacity-0")
+    expect(thrownCard.className).toContain("duration-150")
+    expect(Number(thrownCard.style.zIndex)).toBe(count + 2)
+    expect(thrownCard.style.transform).toContain("translate3d(160px")
+
+    // After throw-out finishes (150ms), card snaps to back slot + zIndex=1 while still hidden (opacity-0, transition-none)
+    act(() => { vi.advanceTimersByTime(150) })
+    expect(stack).toHaveAttribute("data-stack-throwing", "true")
+    expect(thrownCard).toHaveAttribute("data-stack-card-throwing", "settle")
+    expect(thrownCard.className).toContain("opacity-0")
+    expect(thrownCard.className).toContain("transition-none")
+    expect(Number(thrownCard.style.zIndex)).toBe(1)
+    expect(thrownCard.style.transform).not.toContain("160px")
+
+    // After two animation frames, throw clears and card fades back in at the back slot without remounting
+    act(() => { vi.advanceTimersByTime(50) })
+    expect(stack).not.toHaveAttribute("data-stack-throwing")
+    expect(thrownCard).not.toHaveAttribute("data-stack-card-throwing")
+    expect(thrownCard.className).not.toContain("opacity-0")
+    expect(thrownCard.className).toContain("message-image-stack-card-transition")
+    expect(Number(thrownCard.style.zIndex)).toBe(1)
+    expect(stack.querySelector('[data-stack-card-index="0"]')).toBe(thrownCard)
+
+    // Swipe left next: advances 1 -> 2 cleanly
+    fireEvent.touchStart(stack, { touches: [{ clientX: 200, clientY: 60 }] })
+    fireEvent.touchEnd(stack, { changedTouches: [{ clientX: 120, clientY: 62 }] })
+    expect(stack).toHaveAttribute("data-stack-active-index", "2")
+    const secondThrown = stack.querySelector<HTMLElement>('[data-stack-card-index="1"]')!
+    expect(secondThrown.style.transform).toContain("translate3d(-160px")
+    act(() => { vi.advanceTimersByTime(220) })
+    expect(stack).not.toHaveAttribute("data-stack-throwing")
   })
 })

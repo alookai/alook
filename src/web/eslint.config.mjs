@@ -22,6 +22,16 @@ const viewEffectGuardFiles = viewEffectRatchet.guardedRoots.map(
 
 const OVERFLOW_SCROLL_TOKEN_RE = /(?:^|:)!?overflow-(?:(x|y)-)?(auto|scroll)$/;
 const SCROLLBAR_NONE_TOKEN_RE = /(?:^|:)scrollbar-none$/;
+const HAIRLINE_HEIGHT_RE = /^(?:h-px|h-\[1px\])$/;
+const HAIRLINE_WIDTH_RE = /^(?:w-px|w-\[1px\])$/;
+const NON_HAIRLINE_HEIGHT_RE = /^(?:(?:min-)?h|size)-(?!0(?:\.0+)?$|px$|\[0(?:px)?\]$|\[1px\]$|auto$).+/;
+const NON_HAIRLINE_WIDTH_RE = /^(?:(?:min-)?w|size)-(?!0(?:\.0+)?$|px$|\[0(?:px)?\]$|\[1px\]$|auto$).+/;
+const DIVIDER_BG_RE =
+  /^bg-(?!transparent$|none$|clip-|origin-|repeat|no-repeat|fixed$|local$|scroll$|auto$|cover$|contain$|top$|bottom$|left$|right$|center$).+/;
+const SINGLE_SIDE_BORDER_RE = /^border-([tblr])(?:-(?:[1-9]\d*|px|\[(?:\d|\.)[^\]]*\]))?$/;
+const FULL_OR_AXIS_BORDER_RE =
+  /^border(?:-(?:[1-9]\d*|px|x|y|x-(?:[1-9]\d*|px)|y-(?:[1-9]\d*|px)|\[(?:\d|\.)[^\]]*\]))?$/;
+const BORDER_RADIUS_RE = /^rounded(?:-(?!none$).+)?$/;
 const CLASS_HELPER_NAMES = new Set(["cn", "clsx", "twMerge", "cva"]);
 const CLASS_VARIABLE_NAME_RE = /(?:class|classes|cls|style|styles|variant|variants)$/i;
 const MAX_CLASS_BRANCHES = 32;
@@ -530,6 +540,100 @@ function isCoveredByTooltipTrigger(jsxElement, tooltipWrappedIdentifiers) {
   return false;
 }
 
+function getBaseClassToken(token) {
+  let depth = 0;
+  let lastColon = -1;
+  for (let i = 0; i < token.length; i += 1) {
+    const ch = token[i];
+    if (ch === "[") depth += 1;
+    else if (ch === "]" && depth > 0) depth -= 1;
+    else if (ch === ":" && depth === 0) lastColon = i;
+  }
+  const base = lastColon >= 0 ? token.slice(lastColon + 1) : token;
+  return base.startsWith("!") ? base.slice(1) : base;
+}
+
+function hasMeaningfulJsxChildren(jsxElement) {
+  if (
+    getJsxAttribute(jsxElement.openingElement, "children") ||
+    getJsxAttribute(jsxElement.openingElement, "dangerouslySetInnerHTML")
+  ) {
+    return true;
+  }
+  for (const child of jsxElement.children) {
+    if (child.type === "JSXText") {
+      if (child.value.trim().length > 0) return true;
+      continue;
+    }
+    if (child.type === "JSXExpressionContainer" && child.expression.type === "JSXEmptyExpression") {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+function hasInlineStyleDimension(openingElement, propName) {
+  const styleAttr = getJsxAttribute(openingElement, "style");
+  if (!styleAttr || !styleAttr.value || styleAttr.value.type !== "JSXExpressionContainer") {
+    return false;
+  }
+  const expr = unwrapTsExpression(styleAttr.value.expression);
+  if (!expr || expr.type !== "ObjectExpression") return false;
+  for (const prop of expr.properties) {
+    if (prop.type !== "Property" || prop.computed) continue;
+    const key =
+      prop.key.type === "Identifier"
+        ? prop.key.name
+        : prop.key.type === "Literal" && typeof prop.key.value === "string"
+          ? prop.key.value
+          : null;
+    if (key === propName) return true;
+  }
+  return false;
+}
+
+function isCustomDividerBranch(tokens, { hasInlineHeight, hasInlineWidth }) {
+  let hasHairlineH = false;
+  let hasHairlineW = false;
+  let hasNonHairlineH = hasInlineHeight;
+  let hasNonHairlineW = hasInlineWidth;
+  let hasBg = false;
+  let hasFullOrAxisBorder = false;
+  let hasRadius = false;
+  const borderSides = new Set();
+
+  for (const rawToken of tokens) {
+    const token = getBaseClassToken(rawToken);
+    if (!token) continue;
+    if (HAIRLINE_HEIGHT_RE.test(token)) hasHairlineH = true;
+    else if (NON_HAIRLINE_HEIGHT_RE.test(token)) hasNonHairlineH = true;
+    if (HAIRLINE_WIDTH_RE.test(token)) hasHairlineW = true;
+    else if (NON_HAIRLINE_WIDTH_RE.test(token)) hasNonHairlineW = true;
+    if (DIVIDER_BG_RE.test(token)) hasBg = true;
+    if (BORDER_RADIUS_RE.test(token)) hasRadius = true;
+    if (FULL_OR_AXIS_BORDER_RE.test(token)) hasFullOrAxisBorder = true;
+    const sideMatch = SINGLE_SIDE_BORDER_RE.exec(token);
+    if (sideMatch) borderSides.add(sideMatch[1]);
+  }
+
+  if (hasBg && hasHairlineH !== hasHairlineW) {
+    return "hairline";
+  }
+
+  if (borderSides.size === 1 && !hasFullOrAxisBorder && !hasRadius) {
+    const [side] = borderSides;
+    if ((side === "t" || side === "b") && !hasNonHairlineH) {
+      return "border";
+    }
+    if ((side === "l" || side === "r") && !hasNonHairlineW) {
+      return "border";
+    }
+  }
+
+  return null;
+}
+
 const alookPlugin = {
   rules: {
     "no-view-raw-effect": {
@@ -737,6 +841,63 @@ const alookPlugin = {
         };
       },
     },
+    "no-custom-divider": {
+      meta: {
+        type: "problem",
+        schema: [],
+      },
+      create(context) {
+        return {
+          JSXElement(node) {
+            const opening = node.openingElement;
+            const tagName = getJsxTagName(opening.name);
+
+            if (tagName === "hr") {
+              context.report({
+                node: opening,
+                message:
+                  'Do not use raw `<hr>` as a divider. Use `<Separator />` from "@/components/ui/separator".',
+              });
+              return;
+            }
+
+            if (tagName !== "div" && tagName !== "span") return;
+            if (hasMeaningfulJsxChildren(node)) return;
+
+            const classAttr = getJsxAttribute(opening, "className");
+            if (!classAttr || !classAttr.value) return;
+
+            const expr =
+              classAttr.value.type === "Literal"
+                ? classAttr.value
+                : classAttr.value.type === "JSXExpressionContainer"
+                  ? classAttr.value.expression
+                  : null;
+            if (!expr) return;
+
+            const hasInlineHeight = hasInlineStyleDimension(opening, "height");
+            const hasInlineWidth = hasInlineStyleDimension(opening, "width");
+            const independentBranches = [];
+            const branches = [...extractClassBranches(expr, independentBranches), ...independentBranches];
+
+            for (const branch of branches) {
+              const kind = isCustomDividerBranch(branch.tokens, {
+                hasInlineHeight,
+                hasInlineWidth,
+              });
+              if (kind) {
+                context.report({
+                  node: opening,
+                  message:
+                    'Do not build custom hairline or border dividers with empty `<div>`/`<span>` elements. Use `<Separator />` (or `<Separator orientation="vertical" />`) from "@/components/ui/separator".',
+                });
+                return;
+              }
+            }
+          },
+        };
+      },
+    },
   },
 };
 
@@ -922,6 +1083,21 @@ const eslintConfig = defineConfig([
     plugins: { alook: alookPlugin },
     rules: {
       "alook/require-icon-button-tooltip": "error",
+    },
+  },
+  {
+    files: ["src/**/*.{tsx,jsx}"],
+    ignores: [
+      "**/*.test.*",
+      "**/*.spec.*",
+      "**/*.stories.*",
+      "src/test/**",
+      "**/test-runtime/**",
+      "src/components/ui/**",
+    ],
+    plugins: { alook: alookPlugin },
+    rules: {
+      "alook/no-custom-divider": "error",
     },
   },
 ]);

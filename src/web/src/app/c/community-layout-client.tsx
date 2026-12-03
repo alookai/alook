@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ComponentType } from "react"
 import { notFound, usePathname, useRouter, useSearchParams } from "next/navigation"
+import { useDocumentAttribute } from "@/hooks/use-document-attribute"
 import { useSession } from "@/lib/auth-session"
 import { signOut } from "@/lib/auth-client"
 import { capturePersistedAccountIdentity } from "@/lib/persisted-account-identity"
@@ -17,6 +18,7 @@ import type { PersistedAccountIdentity } from "@/lib/query-persister"
 export function CommunityLayoutClient() {
   const hydrated = useHydratedClient()
   const pathname = usePathname()
+  useDocumentAttribute("data-community-shell-active", "true", { notifyThemeSurface: true })
   if (!hydrated) return <CommunityAccountPendingFrame pathname="/c" />
   if (resolveCommunityModulePlan(pathname).route === "unknown") notFound()
   return <CommunityApplicationNavigation value={true}><CommunityAccountEntry pathname={pathname} /></CommunityApplicationNavigation>

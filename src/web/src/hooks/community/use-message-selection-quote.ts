@@ -1,6 +1,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useCallback, useEffect, useRef, type RefObject } from "react"
 import { useLatestRef } from "@/hooks/community/use-latest-ref"
+import { MESSAGE_ID_SELECTOR } from "@/lib/community/conversation-dom-contract"
 import {
   resolveMessageSelectionQuote,
   SELECTION_QUOTE_ATTR,
@@ -9,6 +10,14 @@ import {
 } from "@/lib/community/message-selection-quote"
 
 const SELECTION_QUOTE_SELECTOR = `[${SELECTION_QUOTE_ATTR}]`
+
+function resolveMessageIdFromNode(node: Node | null, container: HTMLElement): string | null {
+  const el = node instanceof Element ? node : node?.parentElement ?? null
+  if (!el || !container.contains(el)) return null
+  const messageEl = el.closest<HTMLElement>(MESSAGE_ID_SELECTOR)
+  if (!messageEl || !container.contains(messageEl)) return null
+  return messageEl.dataset.msgId ?? null
+}
 
 export type UseMessageSelectionQuoteOptions = {
   containerRef: RefObject<HTMLElement | null>
@@ -27,11 +36,19 @@ export function useMessageSelectionQuote({
 }: UseMessageSelectionQuoteOptions) {
   const quoteAtom = useCreateAtom<ResolvedMessageSelectionQuote | null>(null)
   const [selectionQuote, setSelectionQuote] = useAtom(quoteAtom)
+  const activeSelectionIdAtom = useCreateAtom<string | null>(null)
+  const [activeSelectionMessageId] = useAtom(activeSelectionIdAtom)
   const pointerDownInsideRef = useRef(false)
   const resolveMessageRef = useLatestRef(resolveMessage)
   const onQuoteRef = useLatestRef(onQuote)
   const hoverCapableRef = useLatestRef(hoverCapable)
   const enabledRef = useLatestRef(enabled)
+
+  const setActiveSelectionMessageId = useCallback((next: string | null) => {
+    if (activeSelectionIdAtom.get() !== next) {
+      activeSelectionIdAtom.set(next)
+    }
+  }, [activeSelectionIdAtom])
 
   const syncSelection = useCallback(() => {
     if (!enabledRef.current) {
@@ -51,6 +68,55 @@ export function useMessageSelectionQuote({
     })
     quoteAtom.set(resolved)
   }, [containerRef, enabledRef, quoteAtom, resolveMessageRef])
+
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container) {
+      setActiveSelectionMessageId(null)
+      return
+    }
+    let pointerSelecting = false
+
+    const syncActiveSelectionFromDom = () => {
+      const selection = typeof window !== "undefined" ? window.getSelection() : null
+      if (!selection || selection.isCollapsed) {
+        if (!pointerSelecting) setActiveSelectionMessageId(null)
+        return
+      }
+      const nextId =
+        resolveMessageIdFromNode(selection.anchorNode, container)
+        ?? resolveMessageIdFromNode(selection.focusNode, container)
+      setActiveSelectionMessageId(nextId)
+    }
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null
+      if (target instanceof Element && target.closest(SELECTION_QUOTE_SELECTOR)) return
+      const nextId = resolveMessageIdFromNode(target, container)
+      pointerSelecting = nextId !== null
+      setActiveSelectionMessageId(nextId)
+    }
+
+    const handlePointerEnd = () => {
+      if (!pointerSelecting) return
+      pointerSelecting = false
+      syncActiveSelectionFromDom()
+    }
+
+    document.addEventListener("selectionchange", syncActiveSelectionFromDom)
+    container.addEventListener("pointerdown", handlePointerDown)
+    window.addEventListener("pointerup", handlePointerEnd)
+    window.addEventListener("pointercancel", handlePointerEnd)
+
+    return () => {
+      pointerSelecting = false
+      setActiveSelectionMessageId(null)
+      document.removeEventListener("selectionchange", syncActiveSelectionFromDom)
+      container.removeEventListener("pointerdown", handlePointerDown)
+      window.removeEventListener("pointerup", handlePointerEnd)
+      window.removeEventListener("pointercancel", handlePointerEnd)
+    }
+  }, [containerRef, setActiveSelectionMessageId])
 
   useEffect(() => {
     if (!enabled) {
@@ -145,6 +211,7 @@ export function useMessageSelectionQuote({
 
   return {
     selectionQuote: enabled ? selectionQuote : null,
+    activeSelectionMessageId,
     quoteSelection,
   }
 }

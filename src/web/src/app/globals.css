@@ -1862,11 +1862,19 @@
 }
 
 .markdown blockquote {
-  margin-top: 0.75em;
-  margin-bottom: 0.75em;
-  padding-left: 1em;
+  margin-top: 0.5em;
+  margin-bottom: 0.5em;
+  padding-left: 0.75em;
   border-left: 2px solid var(--border);
   color: var(--muted-foreground);
+}
+
+.markdown blockquote > :first-child {
+  margin-top: 0;
+}
+
+.markdown blockquote > :last-child {
+  margin-bottom: 0;
 }
 
 .markdown a {
@@ -2020,6 +2028,30 @@
 .markdown-chat p,
 .markdown-chat [data-md-p] {
   max-width: none;
+}
+
+.markdown-chat blockquote {
+  padding: 0.0625rem 0 0.0625rem 0.625rem;
+  border-left: 2px solid color-mix(in oklab, var(--muted-foreground) 40%, transparent);
+  font-style: normal;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  color: var(--muted-foreground);
+}
+
+.markdown-chat blockquote p,
+.markdown-chat blockquote [data-md-p] {
+  margin-top: 0.25em;
+  margin-bottom: 0.25em;
+  line-height: inherit;
+}
+
+.markdown-chat blockquote > :first-child {
+  margin-top: 0;
+}
+
+.markdown-chat blockquote > :last-child {
+  margin-bottom: 0;
 }
 
 /* User bubble markdown — inherit text color from primary-foreground parent */
@@ -2464,36 +2496,54 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
 /* Header (language label): hidden, shows on hover inside the code body */
 [data-streamdown="code-block-header"] {
   position: absolute !important;
-  top: 0.375rem;
-  left: 0.625rem;
+  top: 0.25rem;
+  left: 0.75rem;
   z-index: 5;
   height: auto !important;
   padding: 0 !important;
   background: transparent !important;
-  font-size: 0.7rem;
+  color: var(--code-block-fg, #e1e4e8) !important;
+  font-size: 0.625rem;
+  line-height: 1;
   opacity: 0;
   pointer-events: none;
   transition: opacity 150ms ease;
 }
 
 [data-streamdown="code-block"]:hover [data-streamdown="code-block-header"] {
-  opacity: 0.5;
+  opacity: 0.45;
 }
 
 /* Code body: just padding + colors, border handled by parent */
 [data-streamdown="code-block-body"] {
-  padding: 0.5rem 0.75rem !important;
+  padding: 0.875rem 0.75rem 0.625rem !important;
   border-radius: 0 !important;
   border: none !important;
   max-width: 100% !important;
   max-height: 28rem !important;
   overflow-x: auto !important;
   overflow-y: auto !important;
+  color-scheme: dark;
   --sdm-bg: var(--code-block-bg, #24292e) !important;
   --sdm-fg: var(--code-block-fg, #e1e4e8) !important;
   background-color: var(--code-block-bg, #24292e) !important;
   color: var(--code-block-fg, #e1e4e8) !important;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace) !important;
+}
+
+/* Keep scroll ownership on code-block-body (not nested .markdown pre/code) so
+   Streamdown's thin dark scrollbar, ScrollArea, and scroll-fade all engage. */
+[data-streamdown="code-block-body"] pre {
+  margin: 0 !important;
+  border-radius: 0 !important;
+  overflow: visible !important;
+  max-width: none !important;
+  width: max-content;
+  min-width: 100%;
+}
+
+[data-streamdown="code-block-body"] pre code {
+  overflow: visible !important;
 }
 
 [data-expanded="true"] [data-streamdown="code-block-body"],
@@ -3318,9 +3368,34 @@ body {
   margin-block: 0 !important;
 }
 
-/* Virtual message rows must measure code content, not Streamdown's offscreen placeholder. */
-[data-message-list-content] [data-streamdown="code-block"] {
+/* Offscreen share-card captures must measure code content, not Streamdown's offscreen placeholder. */
+[data-share-card] [data-streamdown="code-block"],
+[data-share-card-source] [data-streamdown="code-block"],
+[data-share-detached-tree] [data-streamdown="code-block"] {
   content-visibility: visible !important;
+}
+
+[data-share-card] [data-slot="message-block-action-bar-sticky"],
+[data-share-card-source] [data-slot="message-block-action-bar-sticky"],
+[data-share-detached-tree] [data-slot="message-block-action-bar-sticky"],
+[data-share-card] [data-slot="scroll-area-scrollbar"],
+[data-share-card-source] [data-slot="scroll-area-scrollbar"],
+[data-share-detached-tree] [data-slot="scroll-area-scrollbar"] {
+  display: none !important;
+}
+
+[data-share-card] [data-streamdown="code-block-body"],
+[data-share-card-source] [data-streamdown="code-block-body"],
+[data-share-detached-tree] [data-streamdown="code-block-body"] {
+  max-height: none !important;
+  overflow: visible !important;
+}
+
+[data-share-card] [data-streamdown="code-block-body"] pre,
+[data-share-card-source] [data-streamdown="code-block-body"] pre,
+[data-share-detached-tree] [data-streamdown="code-block-body"] pre {
+  width: 100% !important;
+  max-width: 100% !important;
 }
 
 [data-message-rows][data-scrolling="true"] [data-page-swipe-reply-row] {
@@ -3334,6 +3409,10 @@ body {
 @layer components {
   .message-image-stack-card-transition {
     transition-property: transform, opacity;
+  }
+
+  .message-virtual-row {
+    contain: layout style;
   }
 }
 
@@ -3512,14 +3591,14 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   pointer-events: none;
 }
 
-:where([data-slot="dialog-content"]:has([data-alook="settings-shell"])),
+:where([data-slot="dialog-content"][data-alook="settings-dialog"]),
 :where([data-slot="dialog-content"][data-alook="stage-dialog"]) {
   padding: 0;
   gap: 0;
   overflow: hidden;
 }
 
-:where([data-slot="dialog-content"]:has([data-alook="settings-shell"])),
+:where([data-slot="dialog-content"][data-alook="settings-dialog"]),
 :where([data-alook="settings-shell"]) {
   background-color: var(--settings-frame, var(--sidebar));
 }
@@ -3560,7 +3639,7 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
 @layer base {
   :where([data-alook="app-shell"]),
   :where([data-community-shell]),
-  :where(body:has([data-community-shell])) :where(
+  :where(html[data-community-shell-active]) :where(
     [data-slot="dialog-content"],
     [data-slot="alert-dialog-content"],
     [data-slot="sheet-content"],
@@ -3578,7 +3657,7 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   }
 
   :where([data-alook="app-shell"], [data-community-shell]) :where(input, textarea, [contenteditable]:not([contenteditable="false"])),
-  :where(body:has([data-community-shell])) :where(
+  :where(html[data-community-shell-active]) :where(
     [data-slot="dialog-content"],
     [data-slot="alert-dialog-content"],
     [data-slot="sheet-content"],
@@ -3921,8 +4000,8 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   opacity: 0;
 }
 
-.group:hover [data-slot="community-server-rail-indicator"][data-idle="true"],
-.group:has(:focus-visible) [data-slot="community-server-rail-indicator"][data-idle="true"] {
+[data-community-rail] .group:hover [data-slot="community-server-rail-indicator"][data-idle="true"],
+[data-community-rail] .group:focus-within [data-slot="community-server-rail-indicator"][data-idle="true"] {
   opacity: 1;
 }
 
@@ -3935,8 +4014,8 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   pointer-events: none;
   background-color: var(--sidebar);
   box-shadow: 0 0 0 var(--shell-edge-width, 1px) var(--shell-edge-color, var(--border));
-  border-top-left-radius: 12px;
-  border-bottom-left-radius: 12px;
+  border-top-left-radius: 16px;
+  border-bottom-left-radius: 16px;
   will-change: transform;
 }
 
@@ -3945,6 +4024,13 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
     transform 280ms cubic-bezier(0.32, 0.72, 0, 1),
     height 280ms cubic-bezier(0.32, 0.72, 0, 1),
     opacity 180ms ease-out;
+}
+
+.alook-rail-active-tab[data-animate="true"][data-folder-transition="true"] {
+  transition:
+    transform 150ms ease-out,
+    height 150ms ease-out,
+    opacity 150ms ease-out;
 }
 
 /* Seam bridge covering [data-alook="app-surface"]'s left hairline along the active tab's inner height */
@@ -4011,7 +4097,9 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   width: 12px;
   height: 14px;
   background-color: var(--sidebar);
-  box-shadow: 0 calc(var(--shell-edge-width, 1px) * -1) 0 0 var(--shell-edge-color, var(--border));
+  box-shadow:
+    0 calc(var(--shell-edge-width, 1px) * -1) 0 0 var(--shell-edge-color, var(--border)),
+    0 calc(var(--shell-edge-width, 1px) * -1) 0 0 var(--app-frame);
   opacity: 0;
   transition: opacity 200ms ease-out;
 }

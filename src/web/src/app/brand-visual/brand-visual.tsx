@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react"
+import { useDocumentAttribute } from "@/hooks/use-document-attribute"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { Mac, CdPlayer, Cassette, FlipPhone } from "@/components/brand/retro-objects"
 import { HomepageFaqList } from "@/components/home/homepage-faq"
@@ -252,6 +253,8 @@ export function BrandVisual() {
 
   // Apply local preview pack + mode to documentElement/body so portaled dialogs match the
   // board toggle, while never mutating next-themes / localStorage.
+  useDocumentAttribute("data-tn-page-mode", mode, { includeBody: true })
+
   useEffect(() => {
     if (!overrideMode && previewPackId === DEFAULT_THEME_PACK_ID) return
     const root = document.documentElement

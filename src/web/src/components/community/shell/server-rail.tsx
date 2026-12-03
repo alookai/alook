@@ -25,6 +25,7 @@ import { useBreakpoint } from "@/hooks/use-mobile"
 import { useNativeSafeAreaTop } from "@/hooks/use-native-safe-area-top"
 import { tid } from "@/lib/community/testids"
 import { ScrollAreaRoot, ScrollAreaViewport } from "@/components/ui/scroll-area"
+import { Separator } from "@/components/ui/separator"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { Skeleton } from "@/components/ui/skeleton"
 import { CommunityNavigationLink } from "./community-navigation-link"
@@ -58,9 +59,11 @@ function ServerRailActiveTab({ geometry }: { geometry: RailActiveTabGeometry }) 
       aria-hidden="true"
       data-slot="community-server-rail-active-tab"
       data-animate={geometry.animate ? "true" : undefined}
+      data-folder-transition={geometry.folderTransition ? "true" : undefined}
       data-flush-top={geometry.flushTop ? "true" : undefined}
       className="alook-rail-active-tab"
       style={{
+        left: `${geometry.left}px`,
         height: `${geometry.height}px`,
         transform: `translate3d(0, ${geometry.top}px, 0)`,
         opacity: geometry.visible ? 1 : 0,
@@ -107,7 +110,7 @@ function ServerRailFrame({
       {activeTab && <ServerRailActiveTab geometry={activeTab} />}
       <div className="relative z-1 flex w-full shrink-0 flex-col items-center gap-2">
         {home}
-        {items && <div className="my-1 w-6 border-t border-border/50" />}
+        {items && <Separator className="my-1 bg-border/50 data-horizontal:w-6" />}
       </div>
 
       <ScrollAreaRoot
@@ -369,11 +372,13 @@ function ServerRailContent({
     .map((serverId) => serverById.get(serverId))
     .filter((server): server is Server => !!server)
 
-  const activeTabKey = `${view === "dm" ? "home" : activeId}:${expanded.join(",")}:${servers.length}:${folders.length}`
+  const activeTabKey = view === "dm" ? "home" : activeId
+  const activeTabLayoutKey = `${expanded.join(",")}:${servers.length}:${folders.length}`
   const activeTab = useServerRailActiveTab({
     navRef,
     scrollRef,
     activeKey: activeTabKey,
+    layoutKey: activeTabLayoutKey,
     hidden: dragSource !== null,
   })
 
@@ -443,7 +448,7 @@ function ServerRailContent({
               folderServers={children} dragging={dragging(entry)} dnd={dnd} dragDescriptionId={dragInstructionsId}
             />
             <div className={`relative grid transition-[grid-template-rows] duration-150 ease-out motion-reduce:transition-none ${open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`} inert={!open}>
-              <div className="min-h-0 overflow-hidden">
+              <div data-rail-folder-drawer="" className="min-h-0 overflow-hidden">
                 <div className="flex w-full flex-col items-center gap-2 pt-2">
                   {children.map((server) => serverItem(server, true, open))}
                   {open && <RailEndDropTarget dnd={dnd} target={{ kind: "folder-content", id: folderId }} testId={tid.serverRailFolderEnd(folderId)} active={preview?.operation === "append" && preview.target.kind === "folder-content" && preview.target.id === folderId} />}

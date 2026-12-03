@@ -2,7 +2,6 @@
 
 import { botErrorActivityHref, formatBotErrorFixPrompt, type BotErrorEmbed } from "@alook/shared"
 import { Check, CircleAlert, Copy } from "@/components/icons/lucide"
-import { Badge } from "@/components/ui/badge"
 import { IconButton } from "@/components/ui/icon-button"
 import { useTransientState } from "@/hooks/use-transient-state"
 import { useUiHandlers } from "@/stores/community"
@@ -69,37 +68,35 @@ export function BotErrorCard({
 
   return (
     <div
-      data-slot="card"
-      data-size="sm"
+      data-slot="bot-error-card"
       data-testid={tid.botErrorCard}
       role={readOnly ? "group" : undefined}
       aria-label={readOnly ? card.code : undefined}
       className={cn(
-        "group/bot-error-card relative mt-1 flex w-full max-w-98 flex-col gap-2.5 overflow-hidden rounded-xl bg-card px-3.5 py-3 text-left text-sm text-card-foreground ring-1 ring-foreground/10 shadow-xs",
-        !readOnly && "transition-all duration-150 ease-out hover:-translate-y-px hover:ring-foreground/20 hover:shadow-md motion-reduce:transition-none motion-reduce:hover:translate-y-0",
+        "group/bot-error-card relative mt-1 flex w-full max-w-80 flex-col gap-1 overflow-hidden rounded-lg border border-border/80 bg-card py-1.5 pr-2.5 pl-3 text-left text-xs text-card-foreground shadow-2xs",
+        !readOnly && "transition-colors duration-150 ease-out hover:border-foreground/20 motion-reduce:transition-none",
         className,
       )}
     >
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-0 left-0 w-0.5 bg-destructive/75 transition-colors duration-150 group-hover/bot-error-card:bg-destructive"
+      />
       {!readOnly && (
         <button
           type="button"
           data-testid={tid.botErrorCardOpen}
           aria-label={`${card.code} — open Bot Activity`}
           onClick={handleOpen}
-          className="absolute inset-0 z-0 cursor-pointer rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          className="absolute inset-0 z-0 cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
         />
       )}
 
-      <div className="pointer-events-none relative z-10 flex w-full flex-col gap-2.5">
-        <div className="flex w-full items-center justify-between gap-2.5">
-          <div className="flex min-w-0 items-center gap-2">
-            <span
-              aria-hidden="true"
-              className="grid size-6 shrink-0 place-items-center rounded-md bg-destructive/12 text-destructive"
-            >
-              <CircleAlert className="size-3.5" strokeWidth={2.1} />
-            </span>
-            <span className="truncate font-mono text-sm font-semibold leading-tight text-destructive">
+      <div className="pointer-events-none relative z-10 flex w-full flex-col gap-1">
+        <div className="flex w-full items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <CircleAlert aria-hidden="true" className="size-3.5 shrink-0 text-destructive" strokeWidth={2.1} />
+            <span className="truncate font-mono text-xs font-semibold leading-tight text-destructive">
               {card.code}
             </span>
           </div>
@@ -108,7 +105,7 @@ export function BotErrorCard({
             <time
               dateTime={card.occurredAt}
               title={time.full}
-              className="font-mono text-xs tabular-nums"
+              className="font-mono text-xs leading-none tabular-nums opacity-75"
             >
               {time.short}
             </time>
@@ -122,12 +119,12 @@ export function BotErrorCard({
                 tooltip={copied ? "Copied" : "Copy fix prompt"}
                 aria-label="Copy fix prompt"
                 onClick={() => void handleCopy()}
-                className="pointer-events-auto relative z-20 size-6 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                className="pointer-events-auto relative z-20 size-5 rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
               >
                 {copied ? (
-                  <Check aria-hidden="true" className="size-3.5 text-primary" />
+                  <Check aria-hidden="true" className="size-3 text-primary" />
                 ) : (
-                  <Copy aria-hidden="true" className="size-3.5" />
+                  <Copy aria-hidden="true" className="size-3" />
                 )}
               </IconButton>
             )}
@@ -135,29 +132,16 @@ export function BotErrorCard({
         </div>
 
         {card.message && (
-          <div className="line-clamp-3 text-sm leading-normal text-foreground wrap-anywhere">
+          <div className="line-clamp-2 text-xs leading-snug text-foreground/90 wrap-anywhere">
             {card.message}
           </div>
         )}
 
         {showMeta && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {showScope && (
-              <Badge
-                variant="secondary"
-                className="h-auto max-w-full rounded-md px-1.5 py-0.5 font-mono text-xs font-normal leading-snug text-muted-foreground"
-              >
-                <span className="truncate">{card.scope}</span>
-              </Badge>
-            )}
-            {showModel && (
-              <Badge
-                variant="secondary"
-                className="h-auto max-w-full rounded-md px-1.5 py-0.5 font-mono text-xs font-normal leading-snug text-muted-foreground"
-              >
-                <span className="truncate">{card.model}</span>
-              </Badge>
-            )}
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-xs leading-tight text-muted-foreground/85">
+            {showScope && <span>{card.scope}</span>}
+            {showScope && showModel && <span aria-hidden="true" className="opacity-50">·</span>}
+            {showModel && <span className="truncate">{card.model}</span>}
           </div>
         )}
       </div>

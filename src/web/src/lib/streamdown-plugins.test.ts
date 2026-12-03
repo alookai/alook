@@ -69,4 +69,16 @@ describe("deferred diagram engine", () => {
     await expect(instance.render("two", "graph TD; A-->B")).resolves.toHaveProperty("svg")
     expect(mocks.create).toHaveBeenCalledTimes(2)
   })
+
+  it("renders Mermaid for share cards with htmlLabels disabled and restores normal config afterward", async () => {
+    const { mermaid, renderMermaidForShare } = await import("./streamdown-plugins")
+    await renderMermaidForShare("share-1", "graph TD; A-->B")
+    expect(mocks.initialize).toHaveBeenLastCalledWith(expect.objectContaining({
+      htmlLabels: false,
+    }))
+    expect(mocks.render).toHaveBeenLastCalledWith("share-1", "graph TD; A-->B")
+
+    await mermaid.getMermaid({ theme: "dark" }).render("live-1", "graph TD; C-->D")
+    expect(mocks.initialize).toHaveBeenLastCalledWith({ theme: "dark" })
+  })
 })

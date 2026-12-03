@@ -1,5 +1,11 @@
+import { createElement } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { act, renderHook } from "@/test/react-dom-harness"
+import { act, render, renderHook } from "@/test/react-dom-harness"
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu"
+import { Select, SelectContent, SelectTrigger } from "@/components/ui/select"
 import { useSafeAreaBoundary } from "./use-safe-area-boundary"
 
 function makeRect(top: number, left: number, width: number, height: number): DOMRect {
@@ -107,5 +113,69 @@ describe("useSafeAreaBoundary singleton", () => {
     h2.unmount()
     expect(observed.size).toBe(0)
     expect(removeWindowListener.mock.calls.filter(([type]) => type === "resize")).toHaveLength(1)
+  })
+
+  it("does not attach listeners when disabled or when popup portals are closed", () => {
+    let observerInstances = 0
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor() { observerInstances += 1 }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+    const addWindowListener = vi.spyOn(window, "addEventListener")
+
+    const bounds = document.createElement("div")
+    bounds.setAttribute("data-slot", "app-safe-bounds")
+    vi.spyOn(bounds, "getBoundingClientRect").mockReturnValue(makeRect(0, 0, 1280, 800))
+    document.body.appendChild(bounds)
+
+    const disabledHook = renderHook(({ enabled }) => useSafeAreaBoundary(enabled), {
+      initialProps: { enabled: false },
+    })
+    expect(disabledHook.result.current).toBeUndefined()
+    expect(observerInstances).toBe(0)
+    expect(addWindowListener.mock.calls.filter(([type]) => type === "resize")).toHaveLength(0)
+
+    const closedPopups = render(
+      createElement(
+        TooltipProvider,
+        null,
+        createElement(Tooltip, { open: false },
+          createElement(TooltipTrigger, null, "tip"),
+          createElement(TooltipContent, null, "tip body"),
+        ),
+        createElement(Popover, { open: false },
+          createElement(PopoverTrigger, null, "pop"),
+          createElement(PopoverContent, null, "pop body"),
+        ),
+        createElement(DropdownMenu, { open: false },
+          createElement(DropdownMenuTrigger, null, "menu"),
+          createElement(DropdownMenuContent, null, "menu body"),
+        ),
+        createElement(ContextMenu, { open: false },
+          createElement(ContextMenuTrigger, null, "ctx"),
+          createElement(ContextMenuContent, null, "ctx body"),
+        ),
+        createElement(Select, { open: false },
+          createElement(SelectTrigger, null, "sel"),
+          createElement(SelectContent, null, "sel body"),
+        ),
+      ),
+    )
+
+    expect(observerInstances).toBe(0)
+    expect(addWindowListener.mock.calls.filter(([type]) => type === "resize")).toHaveLength(0)
+
+    disabledHook.rerender({ enabled: true })
+    expect(observerInstances).toBe(1)
+    expect(addWindowListener.mock.calls.filter(([type]) => type === "resize")).toHaveLength(1)
+    expect(disabledHook.result.current).toMatchObject({ width: 1280, height: 800 })
+
+    closedPopups.unmount()
+    disabledHook.unmount()
   })
 })

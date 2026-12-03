@@ -357,60 +357,65 @@ describe("Community /c/* text-selection policy", () => {
       "message-notification-content",
     ] as const
 
-    const communityView = render(
-      <>
-        <div data-community-shell="public" data-testid="community-shell">
-          <span data-testid="pending-label">Loading workspace</span>
-          <div data-alook="app-shell" data-testid="app-shell">
-            <span data-testid="shell-chrome">Channel sidebar label</span>
-            <input data-testid="shell-input" />
-            <textarea data-testid="shell-textarea" />
-            <div contentEditable suppressContentEditableWarning data-testid="shell-editable" />
-            <div contentEditable={false} data-testid="shell-non-editable">Read-only chrome</div>
-            <div data-testid="shell-opt-in" className="select-text">Explicit opt-in</div>
+    document.documentElement.setAttribute("data-community-shell-active", "true")
+    try {
+      const communityView = render(
+        <>
+          <div data-community-shell="public" data-testid="community-shell">
+            <span data-testid="pending-label">Loading workspace</span>
+            <div data-alook="app-shell" data-testid="app-shell">
+              <span data-testid="shell-chrome">Channel sidebar label</span>
+              <input data-testid="shell-input" />
+              <textarea data-testid="shell-textarea" />
+              <div contentEditable suppressContentEditableWarning data-testid="shell-editable" />
+              <div contentEditable={false} data-testid="shell-non-editable">Read-only chrome</div>
+              <div data-testid="shell-opt-in" className="select-text">Explicit opt-in</div>
+            </div>
           </div>
-        </div>
-        {portalSlots.map((slot) => (
-          <div key={slot} data-slot={slot} data-testid={`portal-${slot}`}>
-            <span data-testid={`portal-label-${slot}`}>Portal chrome</span>
-            <input data-testid={`portal-input-${slot}`} />
-            <textarea data-testid={`portal-textarea-${slot}`} />
-            <div contentEditable suppressContentEditableWarning data-testid={`portal-editable-${slot}`} />
-            <div data-testid={`portal-opt-in-${slot}`} className="select-text">Portal copyable text</div>
+          {portalSlots.map((slot) => (
+            <div key={slot} data-slot={slot} data-testid={`portal-${slot}`}>
+              <span data-testid={`portal-label-${slot}`}>Portal chrome</span>
+              <input data-testid={`portal-input-${slot}`} />
+              <textarea data-testid={`portal-textarea-${slot}`} />
+              <div contentEditable suppressContentEditableWarning data-testid={`portal-editable-${slot}`} />
+              <div data-testid={`portal-opt-in-${slot}`} className="select-text">Portal copyable text</div>
+            </div>
+          ))}
+          <div data-alook="onboarding-surface" data-testid="onboarding-surface">
+            <span data-testid="onboarding-label">Set up Alook</span>
+            <input data-testid="onboarding-input" />
+            <div data-testid="onboarding-opt-in" className="select-text">Copyable prompt</div>
           </div>
-        ))}
-        <div data-alook="onboarding-surface" data-testid="onboarding-surface">
-          <span data-testid="onboarding-label">Set up Alook</span>
-          <input data-testid="onboarding-input" />
-          <div data-testid="onboarding-opt-in" className="select-text">Copyable prompt</div>
-        </div>
-        <div data-slot="dialog-content" className="select-text" data-testid="portal-direct-opt-in">
-          Direct portal opt-in
-        </div>
-      </>,
-    )
+          <div data-slot="dialog-content" className="select-text" data-testid="portal-direct-opt-in">
+            Direct portal opt-in
+          </div>
+        </>,
+      )
 
-    expect(resolveInheritedProperty(communityView.getByTestId("pending-label"), "user-select", compiledRules)).toBe("none")
-    expect(resolveInheritedProperty(communityView.getByTestId("shell-chrome"), "user-select", compiledRules)).toBe("none")
-    expect(resolveInheritedProperty(communityView.getByTestId("shell-non-editable"), "user-select", compiledRules)).toBe("none")
-    expect(resolveInheritedProperty(communityView.getByTestId("shell-input"), "user-select", compiledRules)).toBe("text")
-    expect(resolveInheritedProperty(communityView.getByTestId("shell-input"), "-webkit-touch-callout", compiledRules)).toBe("default")
-    expect(resolveInheritedProperty(communityView.getByTestId("shell-textarea"), "user-select", compiledRules)).toBe("text")
-    expect(resolveInheritedProperty(communityView.getByTestId("shell-editable"), "user-select", compiledRules)).toBe("text")
-    expect(resolveInheritedProperty(communityView.getByTestId("shell-opt-in"), "user-select", compiledRules)).toBe("text")
-    expect(resolveInheritedProperty(communityView.getByTestId("portal-direct-opt-in"), "user-select", compiledRules)).toBe("text")
+      expect(resolveInheritedProperty(communityView.getByTestId("pending-label"), "user-select", compiledRules)).toBe("none")
+      expect(resolveInheritedProperty(communityView.getByTestId("shell-chrome"), "user-select", compiledRules)).toBe("none")
+      expect(resolveInheritedProperty(communityView.getByTestId("shell-non-editable"), "user-select", compiledRules)).toBe("none")
+      expect(resolveInheritedProperty(communityView.getByTestId("shell-input"), "user-select", compiledRules)).toBe("text")
+      expect(resolveInheritedProperty(communityView.getByTestId("shell-input"), "-webkit-touch-callout", compiledRules)).toBe("default")
+      expect(resolveInheritedProperty(communityView.getByTestId("shell-textarea"), "user-select", compiledRules)).toBe("text")
+      expect(resolveInheritedProperty(communityView.getByTestId("shell-editable"), "user-select", compiledRules)).toBe("text")
+      expect(resolveInheritedProperty(communityView.getByTestId("shell-opt-in"), "user-select", compiledRules)).toBe("text")
+      expect(resolveInheritedProperty(communityView.getByTestId("portal-direct-opt-in"), "user-select", compiledRules)).toBe("text")
 
-    for (const slot of portalSlots) {
-      expect(resolveInheritedProperty(communityView.getByTestId(`portal-label-${slot}`), "user-select", compiledRules)).toBe("none")
-      expect(resolveInheritedProperty(communityView.getByTestId(`portal-input-${slot}`), "user-select", compiledRules)).toBe("text")
-      expect(resolveInheritedProperty(communityView.getByTestId(`portal-textarea-${slot}`), "user-select", compiledRules)).toBe("text")
-      expect(resolveInheritedProperty(communityView.getByTestId(`portal-editable-${slot}`), "user-select", compiledRules)).toBe("text")
-      expect(resolveInheritedProperty(communityView.getByTestId(`portal-opt-in-${slot}`), "user-select", compiledRules)).toBe("text")
+      for (const slot of portalSlots) {
+        expect(resolveInheritedProperty(communityView.getByTestId(`portal-label-${slot}`), "user-select", compiledRules)).toBe("none")
+        expect(resolveInheritedProperty(communityView.getByTestId(`portal-input-${slot}`), "user-select", compiledRules)).toBe("text")
+        expect(resolveInheritedProperty(communityView.getByTestId(`portal-textarea-${slot}`), "user-select", compiledRules)).toBe("text")
+        expect(resolveInheritedProperty(communityView.getByTestId(`portal-editable-${slot}`), "user-select", compiledRules)).toBe("text")
+        expect(resolveInheritedProperty(communityView.getByTestId(`portal-opt-in-${slot}`), "user-select", compiledRules)).toBe("text")
+      }
+
+      expect(resolveInheritedProperty(communityView.getByTestId("onboarding-label"), "user-select", compiledRules)).toBe("none")
+      expect(resolveInheritedProperty(communityView.getByTestId("onboarding-input"), "user-select", compiledRules)).toBe("text")
+      expect(resolveInheritedProperty(communityView.getByTestId("onboarding-opt-in"), "user-select", compiledRules)).toBe("text")
+    } finally {
+      document.documentElement.removeAttribute("data-community-shell-active")
     }
-
-    expect(resolveInheritedProperty(communityView.getByTestId("onboarding-label"), "user-select", compiledRules)).toBe("none")
-    expect(resolveInheritedProperty(communityView.getByTestId("onboarding-input"), "user-select", compiledRules)).toBe("text")
-    expect(resolveInheritedProperty(communityView.getByTestId("onboarding-opt-in"), "user-select", compiledRules)).toBe("text")
   })
 
   it("keeps explicit select-text opt-ins effective inside the /c/* app-shell on copyable content surfaces", () => {

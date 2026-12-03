@@ -3,7 +3,7 @@
 import type { MouseEvent } from "react"
 import { Message } from "../messages/message"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
-import { MESSAGE_GROUPED_ROW_PADDING_PX, MESSAGE_ROW_VERTICAL_PADDING_PX } from "@/lib/community/message-list-items"
+import { MESSAGE_ROW_VERTICAL_PADDING_PX } from "@/lib/community/message-list-items"
 import type { RenderMsg } from "@/lib/community/models/message"
 
 const interactivePreviewContent = "a,button,input,textarea,select,label,summary,audio[controls],video[controls],[contenteditable=true],[data-message-controls],[role=button],[role=link],[tabindex]:not([tabindex='-1'])"
@@ -59,18 +59,16 @@ export function InboxMessagePreview({
     if (isInboxPreviewContentClick(event)) onOpen()
   })
 
-  const row = continuation ? { ...message, grouped: true } : message
-  const top = continuation ? (first ? 0 : MESSAGE_GROUPED_ROW_PADDING_PX) : (first ? 8 : paddingTop)
   return (
     <div
       data-testid={testId}
       className="flow-root min-w-0"
-      style={{ paddingBlock: `${top}px ${paddingBottom}px` }}
+      style={{ paddingBlock: `${first ? 8 : paddingTop}px ${paddingBottom}px` }}
       onClick={openMessage}
     >
       {onOpen && <button type="button" className="sr-only focus:not-sr-only focus:underline" onClick={onOpen}>Open message</button>}
       <Message
-        m={row}
+        m={message}
         onOpenThread={onOpenThread}
         viewerUserId={viewerUserId ?? undefined}
         onSubmitDecisionCard={onSubmitDecisionCard}
@@ -86,6 +84,8 @@ export function InboxMessagePreview({
         insetToolbar={Boolean(first && hasQuickActions)}
         showQuickCopy={hasQuickActions}
         avatarSize={32}
+        hideAvatar={continuation}
+        hideAuthorName={continuation}
       />
     </div>
   )

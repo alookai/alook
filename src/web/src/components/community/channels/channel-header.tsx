@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input"
 import { onEnterSubmit } from "@/lib/ime"
 import { CreateDialogShell } from "../settings/create-dialog-shell"
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
+import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { EntityIcon } from "../entity-icon"
 import { SlugHint } from "../settings/slug-hint"
@@ -64,7 +65,7 @@ export function ChannelHeaderSkeleton({
             {Array.from({ length: actionCount }).map((_, index) => (
               <span key={index} className="contents">
                 {!compactActions && index === 1 && (
-                  <span className="mx-1 h-5 w-px bg-border/60" aria-hidden />
+                  <Separator orientation="vertical" aria-hidden className="mx-1 h-5 bg-border/60 data-vertical:self-auto" />
                 )}
                 <span className={`grid size-7 shrink-0 place-items-center ${index === 2 ? CHANNEL_OVERFLOW_GAP_CLASS_NAME : ""}`}>
                   <Skeleton className="size-5 rounded-md" />
@@ -178,7 +179,7 @@ export function ChannelHeader({
         <span data-channel-header-full className="contents">
           {extraActions}
           {tools?.members !== false && tool("members", Users, "Member list")}
-          <span className="mx-1 h-5 w-px bg-border/60" aria-hidden />
+          <Separator orientation="vertical" aria-hidden className="mx-1 h-5 bg-border/60 data-vertical:self-auto" />
           <ChannelNotifDropdown
             level={notifLevel ?? (noServerDefaultNotif ? "All Messages" : USE_SERVER_DEFAULT)}
             onSetLevel={onSetNotifLevel}

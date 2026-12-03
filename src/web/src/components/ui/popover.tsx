@@ -96,6 +96,13 @@ function PopoverTitle({
   )
 }
 
+function PopoverSafeAreaPositioner(props: PopoverPrimitive.Positioner.Props) {
+  const safeBoundary = useSafeAreaBoundary()
+  return (
+    <PopoverPrimitive.Positioner collisionBoundary={safeBoundary} {...props} />
+  )
+}
+
 function PopoverContent({
   className,
   children,
@@ -116,10 +123,9 @@ function PopoverContent({
   // and causes the popover to render inline inside the Sheet.
   const container =
     typeof document !== "undefined" ? document.body : null
-  const safeBoundary = useSafeAreaBoundary()
   return (
     <PopoverPrimitive.Portal container={container}>
-      <PopoverPrimitive.Positioner collisionBoundary={safeBoundary}
+      <PopoverSafeAreaPositioner
         side={side}
         sideOffset={sideOffset}
         align={align}
@@ -137,7 +143,7 @@ function PopoverContent({
         >
           {children}
         </PopoverPrimitive.Popup>
-      </PopoverPrimitive.Positioner>
+      </PopoverSafeAreaPositioner>
     </PopoverPrimitive.Portal>
   )
 }

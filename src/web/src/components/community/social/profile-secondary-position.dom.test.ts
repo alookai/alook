@@ -224,4 +224,118 @@ describe("useProfileSecondaryPosition", () => {
       top: 0,
     })
   })
+
+  it("measures resting card coordinates from untransformed popoverRef while cardRef has a WAAPI morph transform", () => {
+    let latest: PositionState | undefined
+    render(createElement(PositionHarness, {
+      onRender: (state) => {
+        latest = state
+      },
+    }))
+    const popover = screen.getByTestId("popover")
+    const card = screen.getByTestId("card")
+    const preview = screen.getByTestId("preview")
+
+    // Popover rests near the bottom-left above UserBar (bottom = 736 inside 800px viewport, 64px clearance).
+    mockElementGeometry(popover, { left: 16, top: 436, width: 320, height: 300, offsetWidth: 320, offsetHeight: 300 })
+    // Frame 1 of origin-bottom-left WAAPI scale(0.8, 0.64) + translateY(22px) shifts card's visual rect downward
+    // to top = 566 (566 + 300 = 866 > 792), which previously clamped top to -74px.
+    mockElementGeometry(card, { left: 16, top: 566, width: 256, height: 192, offsetWidth: 320, offsetHeight: 300 })
+    mockElementGeometry(preview, { offsetWidth: 320, offsetHeight: 160 })
+
+    act(() => {
+      animationFrames.get(1)?.(0)
+    })
+
+    expect(latest?.position).toEqual({
+      measurementKey: "preview:0:0",
+      placement: "right",
+      left: 328,
+      top: 0,
+      height: 300,
+    })
+
+    // Non-zero offsetLeft/offsetTop inside popoverRef are added to both resting coordinates and companion dock offsets.
+    Object.defineProperty(card, "offsetLeft", { configurable: true, value: 4 })
+    Object.defineProperty(card, "offsetTop", { configurable: true, value: 12 })
+    act(() => window.dispatchEvent(new Event("resize")))
+    expect(latest?.position).toEqual({
+      measurementKey: "preview:0:0",
+      placement: "right",
+      left: 332,
+      top: 12,
+      height: 300,
+    })
+  })
+
+  it("re-syncs on WAAPI animation finish/cancel and transitionend when falling back to cardRef bounds", async () => {
+    let latest: PositionState | undefined
+    function CardOnlyHarness({ onRender }: { onRender: (state: PositionState) => void }) {
+      const state = useProfileSecondaryPosition(true, "preview", 0, 0)
+      onRender(state)
+      return createElement(
+        "div",
+        null,
+        createElement("div", { ref: state.cardRef, "data-testid": "card" }),
+        createElement("div", { ref: state.previewRef, "data-testid": "preview" }),
+      )
+    }
+
+    const rendered = render(createElement(CardOnlyHarness, {
+      onRender: (state) => {
+        latest = state
+      },
+    }))
+    const card = screen.getByTestId("card")
+    const preview = screen.getByTestId("preview")
+
+    let finishAnimation!: () => void
+    const finished = new Promise<Animation>((resolve) => {
+      finishAnimation = () => resolve({} as Animation)
+    })
+    const listeners = new Map<string, EventListener>()
+    const fakeAnimation = {
+      finished,
+      addEventListener: vi.fn((type: string, listener: EventListener) => {
+        listeners.set(type, listener)
+      }),
+      removeEventListener: vi.fn(),
+    } as unknown as Animation
+    Object.defineProperty(card, "getAnimations", {
+      configurable: true,
+      value: vi.fn(() => [fakeAnimation]),
+    })
+
+    // Without popoverRef, fallback reads card's transformed rect on frame 1 (clamped negative).
+    mockElementGeometry(card, { left: 16, top: 566, offsetWidth: 320, offsetHeight: 300 })
+    mockElementGeometry(preview, { offsetWidth: 320, offsetHeight: 160 })
+    act(() => {
+      animationFrames.get(1)?.(0)
+    })
+    expect(latest?.position).toMatchObject({ placement: "right", left: 328, top: -74, height: 300 })
+
+    // Re-running update while the same animation is active does not double-subscribe.
+    act(() => window.dispatchEvent(new Event("resize")))
+    expect(fakeAnimation.addEventListener).toHaveBeenCalledTimes(2)
+
+    // Once WAAPI finishes, card settles at resting top = 436 and companion re-syncs to top = 0.
+    mockElementGeometry(card, { left: 16, top: 436, offsetWidth: 320, offsetHeight: 300 })
+    await act(async () => {
+      listeners.get("finish")?.(new Event("finish"))
+      finishAnimation()
+      await finished
+    })
+    expect(latest?.position).toMatchObject({ placement: "right", left: 328, top: 0, height: 300 })
+
+    // CSS transitionend on card also triggers a re-sync.
+    mockElementGeometry(card, { left: 680, top: 100, offsetWidth: 320, offsetHeight: 300 })
+    act(() => {
+      card.dispatchEvent(new Event("transitionend"))
+    })
+    expect(latest?.position).toMatchObject({ placement: "left", left: -328, top: 0, height: 300 })
+
+    rendered.unmount()
+    expect(fakeAnimation.removeEventListener).toHaveBeenCalledWith("finish", expect.any(Function))
+    expect(fakeAnimation.removeEventListener).toHaveBeenCalledWith("cancel", expect.any(Function))
+  })
 })

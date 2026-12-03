@@ -3450,7 +3450,9 @@
         "ActionIcon",
         "AttachmentCard",
         "FileAttachmentCard",
-        "Icon"
+        "Icon",
+        "LazyVideoAttachmentBlock",
+        "VideoAttachmentFallback"
       ],
       "kind": "composition",
       "examples": [
@@ -3625,7 +3627,8 @@
       "application": "Web",
       "candidates": [
         "ComposerSkeleton",
-        "ComposerView"
+        "ComposerView",
+        "PendingAttachmentChip"
       ],
       "kind": "composition",
       "examples": [
@@ -3825,7 +3828,8 @@
       "application": "Web",
       "candidates": [
         "MessageBlockActionBar",
-        "MessageBlockActionButton"
+        "MessageBlockActionButton",
+        "MessageBlockActionsContext"
       ],
       "kind": "composition",
       "examples": [
@@ -4039,7 +4043,8 @@
       "application": "Web",
       "candidates": [
         "MessageList",
-        "MessageListOwner"
+        "MessageListOwner",
+        "VirtualizedMessageRows"
       ],
       "kind": "composition",
       "examples": [
@@ -4329,6 +4334,7 @@
       "source": "src/web/src/components/community/messages/platform-link-badge.tsx",
       "application": "Web",
       "candidates": [
+        "AlookBadgeMark",
         "Icon",
         "PlatformLinkBadge"
       ],
@@ -4452,7 +4458,8 @@
       "source": "src/web/src/components/community/messages/share-card.tsx",
       "application": "Web",
       "candidates": [
-        "ShareCard"
+        "ShareCard",
+        "ShareFileIcon"
       ],
       "kind": "direct",
       "examples": [
@@ -4991,6 +4998,7 @@
       "application": "Web",
       "candidates": [
         "MobileDayPane",
+        "ScheduleOverflowRail",
         "ScheduleWeekView"
       ],
       "kind": "composition",
@@ -9367,6 +9375,7 @@
         "ContextMenuPortal",
         "ContextMenuRadioGroup",
         "ContextMenuRadioItem",
+        "ContextMenuSafeAreaPositioner",
         "ContextMenuSeparator",
         "ContextMenuShortcut",
         "ContextMenuSub",
@@ -9421,6 +9430,7 @@
         "DropdownMenuPortal",
         "DropdownMenuRadioGroup",
         "DropdownMenuRadioItem",
+        "DropdownMenuSafeAreaPositioner",
         "DropdownMenuSeparator",
         "DropdownMenuShortcut",
         "DropdownMenuSub",
@@ -9578,6 +9588,7 @@
         "PopoverPopup",
         "PopoverPortal",
         "PopoverPositioner",
+        "PopoverSafeAreaPositioner",
         "PopoverTitle",
         "PopoverTrigger"
       ],
@@ -9666,6 +9677,7 @@
         "SelectGroup",
         "SelectItem",
         "SelectLabel",
+        "SelectSafeAreaPositioner",
         "SelectScrollDownButton",
         "SelectScrollUpButton",
         "SelectSeparator",
@@ -9894,6 +9906,7 @@
         "Tooltip",
         "TooltipContent",
         "TooltipProvider",
+        "TooltipSafeAreaPositioner",
         "TooltipTrigger"
       ],
       "kind": "direct",
@@ -10230,6 +10243,18 @@
       "title": "Web/Business/Message bubbles",
       "name": "Cluster",
       "source": "src/storybook/stories/business/chat-primitives.stories.tsx"
+    },
+    {
+      "id": "web-business-composer-attachments--pending-image-thumbnails",
+      "title": "Web/Business/Composer attachments",
+      "name": "Pending Image Thumbnails",
+      "source": "src/storybook/stories/business/composer-attachments.stories.tsx"
+    },
+    {
+      "id": "web-business-composer-attachments--mixed-aspect-ratios",
+      "title": "Web/Business/Composer attachments",
+      "name": "Mixed Aspect Ratios",
+      "source": "src/storybook/stories/business/composer-attachments.stories.tsx"
     },
     {
       "id": "web-business-composer-suggestions--mentions",
@@ -10682,6 +10707,12 @@
       "source": "src/storybook/stories/business/schedule.stories.tsx"
     },
     {
+      "id": "web-business-schedule--overlapping-week",
+      "title": "Web/Business/Schedule",
+      "name": "Overlapping Week",
+      "source": "src/storybook/stories/business/schedule.stories.tsx"
+    },
+    {
       "id": "web-business-schedule--agenda-view",
       "title": "Web/Business/Schedule",
       "name": "Agenda View",
@@ -10733,6 +10764,36 @@
       "id": "web-business-share-card--rich-media-card",
       "title": "Web/Business/Share card",
       "name": "Rich Media Card",
+      "source": "src/storybook/stories/business/share-card.stories.tsx"
+    },
+    {
+      "id": "web-business-share-card--multi-image-two",
+      "title": "Web/Business/Share card",
+      "name": "Multi Image Two",
+      "source": "src/storybook/stories/business/share-card.stories.tsx"
+    },
+    {
+      "id": "web-business-share-card--multi-image-three",
+      "title": "Web/Business/Share card",
+      "name": "Multi Image Three",
+      "source": "src/storybook/stories/business/share-card.stories.tsx"
+    },
+    {
+      "id": "web-business-share-card--multi-image-four",
+      "title": "Web/Business/Share card",
+      "name": "Multi Image Four",
+      "source": "src/storybook/stories/business/share-card.stories.tsx"
+    },
+    {
+      "id": "web-business-share-card--multi-image-overflow-six",
+      "title": "Web/Business/Share card",
+      "name": "Multi Image Overflow Six",
+      "source": "src/storybook/stories/business/share-card.stories.tsx"
+    },
+    {
+      "id": "web-business-share-card--rich-blocks-card",
+      "title": "Web/Business/Share card",
+      "name": "Rich Blocks Card",
       "source": "src/storybook/stories/business/share-card.stories.tsx"
     },
     {

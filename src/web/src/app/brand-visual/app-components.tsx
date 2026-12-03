@@ -18,6 +18,7 @@ import { TypingIndicator } from "@/components/community/messages/typing-indicato
 import { UserBar } from "@/components/community/shell/user-bar"
 import { InboxPopover } from "@/components/community/shell/community-inbox-popover"
 import { InboxMessagePreview } from "@/components/community/shell/inbox-message-preview"
+import { flattenMessageItems } from "@/lib/community/message-list-items"
 import { DEMO_CHANNELS, DEMO_MESSAGES, DEMO_PROFILES, DEMO_SERVERS } from "@/components/home/landing-interactive-shell-data"
 import { LANDING_HUMAN_AVATARS } from "@/components/home/landing-human-avatars"
 import { MemberList } from "@/components/community/members/member-list"
@@ -255,6 +256,13 @@ function ShareImageLauncher() {
   )
 }
 
+const INBOX_DEMO_DM_MESSAGES: Msg[] = [
+  { id: "dm-u1", type: "chat", seq: 1, authorId: "demo-alli", authorName: "Alli", createdAt: "2026-10-21T09:14:00.000Z", content: "Quick check — tried the updated DM layout in Inbox?" },
+  { id: "dm-u2", type: "chat", seq: 2, authorId: "demo-alli", authorName: "Alli", createdAt: "2026-10-21T09:14:40.000Z", content: "Drops the avatar and name, keeps the standard message format and timestamp." },
+  { id: "dm-u3", type: "chat", seq: 3, authorId: "demo-alli", authorName: "Alli", createdAt: "2026-10-21T09:15:10.000Z", content: "Ready to merge whenever you are." },
+  { id: "dm-u4", type: "chat", seq: 4, authorId: "demo-alli", authorName: "Alli", createdAt: "2026-10-21T09:28:00.000Z", content: "Also checked dark mode and code blocks — spacing looks clean." },
+]
+
 export function AppComponents() {
   const [server, setServer] = useState(DEMO_SERVERS[0]?.id ?? "")
   const [channel, setChannel] = useState("demo-general")
@@ -365,7 +373,17 @@ export function AppComponents() {
                       { channelId: "demo-design-review", channelName: "design-review", type: "text" as const, lastMessageAt: MESSAGES[1]?.createdAt ?? new Date().toISOString(), lastUnreadSeq: 2, unreadCount: 1, mentionCount: 0, hasDirectUnread: true, children: [] },
                     ].filter((c) => !inboxReadIds.has(c.channelId)),
                   }].filter((srv) => srv.channels.length > 0)}
-                  unreadDms={[]}
+                  unreadDms={inboxReadIds.has("demo-dm-alli") ? [] : [{
+                    channelId: "demo-dm-alli",
+                    otherUserId: "demo-alli",
+                    otherUserName: "Alli",
+                    otherUserDiscriminator: "6011",
+                    otherUserAvatar: DEMO_PROFILES.get("demo-alli")?.avatar ?? "A",
+                    otherUserAvatarVersion: 0,
+                    lastMessageAt: INBOX_DEMO_DM_MESSAGES.at(-1)?.createdAt ?? "2026-10-21T09:28:00.000Z",
+                    lastUnreadSeq: 4,
+                    unreadCount: 4,
+                  }]}
                   mentions={[]}
                   marked={inboxUnmarkedIds.has(MESSAGES[0]?.id ?? "m1") ? [] : [{
                     id: MESSAGES[0]?.id ?? "m1",
@@ -376,20 +394,30 @@ export function AppComponents() {
                     m: MESSAGES[0]!,
                   }]}
                   viewerUserId="demo-gus"
-                  hasProjectedUnreads={inboxReadIds.size < 2}
+                  hasProjectedUnreads={inboxReadIds.size < 3}
                   hasProjectedMentions={false}
-                  renderUnreadMessages={({ channelId }) => (
-                    <div data-slot="inbox-card-messages" className="flex min-w-0 flex-col gap-1">
-                      {(DEMO_MESSAGES[channelId] ?? MESSAGES).slice(-2).map((message, index) => (
-                        <InboxMessagePreview
-                          key={message.id}
-                          message={{ ...message, grouped: false }}
-                          first={index === 0}
-                          viewerUserId="demo-gus"
-                        />
-                      ))}
-                    </div>
-                  )}
+                  renderUnreadMessages={({ channelId, continuation }) => {
+                    const list = channelId === "demo-dm-alli"
+                      ? INBOX_DEMO_DM_MESSAGES
+                      : (DEMO_MESSAGES[channelId] ?? MESSAGES).slice(-2)
+                    const flattened = flattenMessageItems(list, undefined, false, false, false)
+                      .filter((item): item is Extract<ReturnType<typeof flattenMessageItems>[number], { kind: "message" }> => item.kind === "message")
+                    return (
+                      <div data-slot="inbox-card-messages" className="flex min-w-0 flex-col gap-1">
+                        {flattened.map((item, index) => (
+                          <InboxMessagePreview
+                            key={item.key}
+                            message={item.m}
+                            continuation={continuation}
+                            first={index === 0}
+                            paddingTop={item.paddingTop}
+                            paddingBottom={item.paddingBottom}
+                            viewerUserId="demo-gus"
+                          />
+                        ))}
+                      </div>
+                    )
+                  }}
                   onReplyChannel={async (channelId) => {
                     setInboxReadIds((prev) => new Set([...prev, channelId]))
                   }}
@@ -397,7 +425,7 @@ export function AppComponents() {
                     setInboxReadIds((prev) => new Set([...prev, channelId]))
                   }}
                   onMarkAllRead={() => {
-                    setInboxReadIds(new Set(["demo-general", "demo-design-review"]))
+                    setInboxReadIds(new Set(["demo-dm-alli", "demo-general", "demo-design-review"]))
                   }}
                   onUnmark={(messageId) => {
                     setInboxUnmarkedIds((prev) => new Set([...prev, messageId]))

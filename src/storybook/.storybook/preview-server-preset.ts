@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { HTML_PREVIEW_CSP } from "../../web/src/lib/community/html-attachment-preview.ts"
+import { HTML_PREVIEW_CSP } from "../../web/src/lib/community/html-preview-csp.ts"
 
 type PreviewServer = {
   use(handler: (request: IncomingMessage, response: ServerResponse, next: () => void) => void): unknown

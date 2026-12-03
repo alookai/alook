@@ -33,6 +33,13 @@ function TooltipTrigger({ render, ...props }: TooltipPrimitive.Trigger.Props) {
   )
 }
 
+function TooltipSafeAreaPositioner(props: TooltipPrimitive.Positioner.Props) {
+  const safeBoundary = useSafeAreaBoundary()
+  return (
+    <TooltipPrimitive.Positioner collisionBoundary={safeBoundary} {...props} />
+  )
+}
+
 function TooltipContent({
   className,
   anchor,
@@ -47,10 +54,9 @@ function TooltipContent({
     TooltipPrimitive.Positioner.Props,
     "anchor" | "align" | "alignOffset" | "side" | "sideOffset"
   >) {
-  const safeBoundary = useSafeAreaBoundary()
   return (
     <TooltipPrimitive.Portal>
-      <TooltipPrimitive.Positioner collisionBoundary={safeBoundary}
+      <TooltipSafeAreaPositioner
         anchor={anchor}
         align={align}
         alignOffset={alignOffset}
@@ -69,7 +75,7 @@ function TooltipContent({
           {children}
           <TooltipPrimitive.Arrow className="z-50 size-2 translate-y-[calc(-50%-2px)] rotate-45 rounded-xs bg-foreground fill-foreground data-[side=bottom]:top-1 data-[side=inline-end]:top-1/2! data-[side=inline-end]:-left-1 data-[side=inline-end]:-translate-y-1/2 data-[side=inline-start]:top-1/2! data-[side=inline-start]:-right-1 data-[side=inline-start]:-translate-y-1/2 data-[side=left]:top-1/2! data-[side=left]:-right-1 data-[side=left]:-translate-y-1/2 data-[side=right]:top-1/2! data-[side=right]:-left-1 data-[side=right]:-translate-y-1/2 data-[side=top]:-bottom-2" />
         </TooltipPrimitive.Popup>
-      </TooltipPrimitive.Positioner>
+      </TooltipSafeAreaPositioner>
     </TooltipPrimitive.Portal>
   )
 }

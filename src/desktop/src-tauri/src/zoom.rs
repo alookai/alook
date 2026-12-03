@@ -148,6 +148,20 @@ fn persist_percent(path: &PathBuf, percent: u16) -> Result<(), String> {
     fs::write(path, settings).map_err(|error| error.to_string())
 }
 
+pub fn current_scale(handle: &AppHandle) -> f64 {
+    let percent = *handle
+        .state::<ZoomState>()
+        .percent
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let clamped = if is_valid_percent(percent) {
+        percent
+    } else {
+        DEFAULT_PERCENT
+    };
+    clamped as f64 / 100.0
+}
+
 fn apply_action(handle: &AppHandle, action: ZoomAction) -> Result<(), String> {
     let state = handle.state::<ZoomState>();
     let mut current = state.percent.lock().map_err(|error| error.to_string())?;
@@ -163,6 +177,8 @@ fn apply_action(handle: &AppHandle, action: ZoomAction) -> Result<(), String> {
         .set_zoom(next as f64 / 100.0)
         .map_err(|error| error.to_string())?;
     *current = next;
+    drop(current);
+    crate::native_geometry::changed(&window);
     persist_percent(&settings_path(handle)?, next)
 }
 
@@ -222,6 +238,7 @@ pub fn restore(app: &App) -> tauri::Result<()> {
         .unwrap_or_else(|error| error.into_inner()) = percent;
     if let Some(window) = handle.get_webview_window("main") {
         window.set_zoom(percent as f64 / 100.0)?;
+        crate::native_geometry::changed(&window);
     }
     Ok(())
 }
@@ -234,7 +251,9 @@ pub(crate) fn apply_restored(window: &tauri::WebviewWindow) -> tauri::Result<()>
         .percent
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    window.set_zoom(percent as f64 / 100.0)
+    window.set_zoom(percent as f64 / 100.0)?;
+    crate::native_geometry::changed(window);
+    Ok(())
 }
 
 #[cfg(any(target_os = "windows", test))]

@@ -103,7 +103,7 @@ function expectStableScroller(before: ScrollerGeometry, after: ScrollerGeometry)
 
 function expectSelectionScroller(before: ScrollerGeometry, after: ScrollerGeometry): void {
   expect(before.occlusion).toBe(CONVERSATION_TAIL_SPACE_PX)
-  expect(after.occlusion).toBe(0)
+  expect(after.occlusion).toBe(CONVERSATION_TAIL_SPACE_PX)
   for (const key of ["top", "bottom", "height", "clientHeight"] as const) {
     expect(Math.abs(after[key] - before[key]), `${key}: ${JSON.stringify({ before, after })}`).toBeLessThanOrEqual(1)
   }

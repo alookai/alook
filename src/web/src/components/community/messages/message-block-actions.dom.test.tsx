@@ -7,13 +7,25 @@ import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import technostalgiaCss from "@/components/brand/technostalgia.module.css?raw"
 import { requestNativeBack } from "@/components/ui/native-back-layer"
-import { MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, usePersistedBlockExpanded } from "@/hooks/community/use-message-block-actions"
+import {
+  clearMermaidSvgCache,
+  MESSAGE_BLOCK_EXPANDED_STORAGE_KEY,
+  usePersistedBlockExpanded,
+} from "@/hooks/community/use-message-block-actions"
+import { ShareImageRenderContext } from "@/components/remote-image/share-image-context"
 import { tid } from "@/lib/community/testids"
 import { HtmlAttachmentPreview } from "./html-attachment-preview"
 import { ChannelPill, MentionPill, ServerPill } from "./inline-marks"
-import { MessageBlockActionBar, MessageBlockActionButton } from "./message-block-action-bar"
+import {
+  MessageBlockActionBar,
+  MessageBlockActionButton,
+  MessageBlockActionsContext,
+} from "./message-block-action-bar"
 import { MessageBlockFullscreenModal } from "./message-block-fullscreen-modal"
 import { MessageBodyView } from "./message-body-view"
+import { MessageRow } from "./message-row"
+import { ShareCard } from "./share-card"
+import { InboxMessagePreview } from "../shell/inbox-message-preview"
 
 const htmlAttachment = {
   id: "html-1",
@@ -58,6 +70,7 @@ function installControlledResizeObserver() {
 describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () => {
   afterEach(() => {
     window.localStorage.removeItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)
+    clearMermaidSvgCache()
     resizeCallbacks.clear()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
@@ -77,13 +90,15 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
     const onClick = vi.fn()
     const view = renderCommunity(
       <TooltipProvider delay={0}>
-        <div className="group/block relative">
-          <MessageBlockActionBar ariaLabel="Custom actions">
-            <MessageBlockActionButton label="Copy item" onClick={onClick}>
-              <span>C</span>
-            </MessageBlockActionButton>
-          </MessageBlockActionBar>
-        </div>
+        <MessageBlockActionsContext value={true}>
+          <div className="group/block relative">
+            <MessageBlockActionBar ariaLabel="Custom actions">
+              <MessageBlockActionButton label="Copy item" onClick={onClick}>
+                <span>C</span>
+              </MessageBlockActionButton>
+            </MessageBlockActionBar>
+          </div>
+        </MessageBlockActionsContext>
       </TooltipProvider>,
     )
 
@@ -251,6 +266,7 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
 describe("Per-block unified actions and fullscreen modals", () => {
   afterEach(() => {
     window.localStorage.removeItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)
+    clearMermaidSvgCache()
     resizeCallbacks.clear()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
@@ -258,9 +274,11 @@ describe("Per-block unified actions and fullscreen modals", () => {
 
   it("HTML Preview exposes overflow-only Expand and Fullscreen modal with minimal Close", () => {
     const view = renderCommunity(
-      <div data-slot="scroll-area-viewport" data-testid="html-viewport">
-        <HtmlAttachmentPreview attachment={htmlAttachment} />
-      </div>,
+      <MessageBlockActionsContext value={true}>
+        <div data-slot="scroll-area-viewport" data-testid="html-viewport">
+          <HtmlAttachmentPreview attachment={htmlAttachment} />
+        </div>
+      </MessageBlockActionsContext>,
     )
     const viewport = view.getByTestId("html-viewport")
     Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 600 })
@@ -334,7 +352,11 @@ describe("Per-block unified actions and fullscreen modals", () => {
       "| Blocks | UI |",
     ].join("\n")
 
-    const view = renderCommunity(<MessageBodyView plugins={{}} text={tableMd} />)
+    const view = renderCommunity(
+      <MessageBlockActionsContext value={true}>
+        <MessageBodyView plugins={{}} text={tableMd} />
+      </MessageBlockActionsContext>,
+    )
     const wrapper = view.container.querySelector<HTMLElement>('[data-streamdown="table-wrapper"]')!
     const scrollBox = wrapper.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!
 
@@ -399,7 +421,11 @@ describe("Per-block unified actions and fullscreen modals", () => {
       "```",
     ].join("\n")
 
-    const view = renderCommunity(<MessageBodyView plugins={{}} text={markdown} />)
+    const view = renderCommunity(
+      <MessageBlockActionsContext value={true}>
+        <MessageBodyView plugins={{}} text={markdown} />
+      </MessageBlockActionsContext>,
+    )
 
     const copyButtons = view.getAllByRole("button", { name: "Copy code" })
     expect(copyButtons).toHaveLength(2)
@@ -456,7 +482,9 @@ describe("Per-block unified actions and fullscreen modals", () => {
 
     const chart = "flowchart LR\n  A --> B"
     const view = renderCommunity(
-      <MessageBodyView plugins={{ mermaid: mockMermaidPlugin }} text={`\`\`\`mermaid\n${chart}\n\`\`\``} />,
+      <MessageBlockActionsContext value={true}>
+        <MessageBodyView plugins={{ mermaid: mockMermaidPlugin }} text={`\`\`\`mermaid\n${chart}\n\`\`\``} />
+      </MessageBlockActionsContext>,
     )
 
     await waitFor(() => expect(view.container.querySelector('[data-streamdown="mermaid"] svg')).not.toBeNull())
@@ -516,7 +544,11 @@ describe("Per-block unified actions and fullscreen modals", () => {
     window.localStorage.setItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, JSON.stringify(seed))
 
     const tableMd = "| A | B |\n| --- | --- |\n| 1 | 2 |"
-    const first = renderCommunity(<MessageBodyView messageId="msg-42" plugins={{}} text={tableMd} />)
+    const first = renderCommunity(
+      <MessageBlockActionsContext value={true}>
+        <MessageBodyView messageId="msg-42" plugins={{}} text={tableMd} />
+      </MessageBlockActionsContext>,
+    )
     const scrollBox = first.container.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!
     Object.defineProperties(scrollBox, {
       clientHeight: { configurable: true, value: 300 },
@@ -532,7 +564,11 @@ describe("Per-block unified actions and fullscreen modals", () => {
 
     // Unmount and remount -> expanded state is restored immediately
     first.unmount()
-    const remounted = renderCommunity(<MessageBodyView messageId="msg-42" plugins={{}} text={tableMd} />)
+    const remounted = renderCommunity(
+      <MessageBlockActionsContext value={true}>
+        <MessageBodyView messageId="msg-42" plugins={{}} text={tableMd} />
+      </MessageBlockActionsContext>,
+    )
     expect(remounted.container.querySelector('[data-streamdown="table-wrapper"]')).toHaveAttribute("data-expanded", "true")
     expect(remounted.getByRole("button", { name: "Collapse table" })).toBeInTheDocument()
 
@@ -544,9 +580,11 @@ describe("Per-block unified actions and fullscreen modals", () => {
 
     // HTML Preview persists under html:${attachment.id}
     const htmlFirst = renderCommunity(
-      <div data-slot="scroll-area-viewport" data-testid="html-vp-persist">
-        <HtmlAttachmentPreview attachment={htmlAttachment} />
-      </div>,
+      <MessageBlockActionsContext value={true}>
+        <div data-slot="scroll-area-viewport" data-testid="html-vp-persist">
+          <HtmlAttachmentPreview attachment={htmlAttachment} />
+        </div>
+      </MessageBlockActionsContext>,
     )
     Object.defineProperty(htmlFirst.getByTestId("html-vp-persist"), "clientHeight", { configurable: true, value: 600 })
     fireEvent(window, new Event("resize"))
@@ -557,7 +595,11 @@ describe("Per-block unified actions and fullscreen modals", () => {
     expect(JSON.parse(window.localStorage.getItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY) ?? "[]")).toContain("html:html-1")
     htmlFirst.unmount()
 
-    const htmlSecond = renderCommunity(<HtmlAttachmentPreview attachment={htmlAttachment} />)
+    const htmlSecond = renderCommunity(
+      <MessageBlockActionsContext value={true}>
+        <HtmlAttachmentPreview attachment={htmlAttachment} />
+      </MessageBlockActionsContext>,
+    )
     expect(htmlSecond.getByTestId(tid.htmlPreview("html-1"))).toHaveAttribute("data-expanded", "true")
   })
 })
@@ -643,5 +685,162 @@ describe("Inline mention/channel/server pills inside narrow fixed-layout table c
     expect(view.getByTestId("probe-block-a").textContent).toBe("closed")
     expect(view.getByTestId("probe-block-b").textContent).toBe("open")
     expect(getItemSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it("in share mode, Mermaid disables htmlLabels, exposes data-share-pending while loading, caches SVG across remounts, lifts max-h-96, and hides block action bars", async () => {
+    let resolveRender!: (value: { svg: string }) => void
+    const renderSpy = vi.fn(() => new Promise<{ svg: string }>((resolve) => {
+      resolveRender = resolve
+    }))
+    const getMermaidSpy = vi.fn(() => ({
+      initialize: () => {},
+      render: renderSpy,
+    }))
+    const mockMermaidPlugin: DiagramPlugin = {
+      name: "mermaid",
+      type: "diagram",
+      language: "mermaid",
+      getMermaid: getMermaidSpy,
+    }
+    const markdown = "```mermaid\ngraph TD;\n  A-->B;\n```"
+
+    const first = renderCommunity(
+      <ShareImageRenderContext value={true}>
+        <MessageBodyView plugins={{ mermaid: mockMermaidPlugin }} text={markdown} />
+      </ShareImageRenderContext>,
+    )
+
+    expect(first.container.querySelector('[data-slot="message-block-action-bar-sticky"]')).toBeNull()
+    expect(first.container.querySelector('[data-share-pending="true"]')).not.toBeNull()
+    const viewport = first.container.querySelector<HTMLElement>('[data-streamdown="mermaid"]')!
+    expect(viewport.className).toContain("max-h-none")
+    expect(viewport.className).not.toContain("max-h-96")
+    expect(getMermaidSpy).toHaveBeenCalledWith({
+      htmlLabels: false,
+    })
+
+    await act(async () => {
+      resolveRender({ svg: '<svg data-testid="cached-mermaid"><text>A to B</text></svg>' })
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(first.container.querySelector('[data-share-pending="true"]')).toBeNull()
+      expect(first.getByTestId("cached-mermaid")).toBeInTheDocument()
+    })
+    first.unmount()
+
+    // Second mount in share mode renders cached SVG synchronously without another render call.
+    const second = renderCommunity(
+      <ShareImageRenderContext value={true}>
+        <MessageBodyView plugins={{ mermaid: mockMermaidPlugin }} text={markdown} />
+      </ShareImageRenderContext>,
+    )
+    expect(second.container.querySelector('[data-share-pending="true"]')).toBeNull()
+    expect(second.getByTestId("cached-mermaid")).toBeInTheDocument()
+    expect(renderSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it("renders inline HTML preview markers as static summary cards without iframes in share mode", () => {
+    const view = renderCommunity(
+      <ShareImageRenderContext value={true}>
+        <MessageBodyView
+          plugins={{}}
+          text={"See report:\n\n[alook-html-preview](html-1)"}
+          attachments={[{ ...htmlAttachment, sizeBytes: 1024 }]}
+        />
+      </ShareImageRenderContext>,
+    )
+    expect(view.container.querySelector("iframe")).toBeNull()
+    const card = view.container.querySelector("[data-share-html-preview]")!
+    expect(card).toBeInTheDocument()
+    expect(card.textContent).toContain("report.html")
+    expect(card.textContent).toContain("HTML preview")
+  })
+
+  it("shows MessageBlockActionBar only in main message surfaces and hides it in default previews, InboxMessagePreview, and ShareCard", () => {
+    const richText = [
+      "| A | B |",
+      "| --- | --- |",
+      "| 1 | 2 |",
+      "",
+      "```ts",
+      "const ok = true",
+      "```",
+      "",
+      "```sh",
+      "export KEY=[REDACTED_API_KEY]",
+      "```",
+    ].join("\n")
+
+    // Default context (unwrapped previews) hides block action bars
+    const bare = renderCommunity(<MessageBodyView plugins={{}} text={richText} />)
+    expect(bare.container.querySelector('[data-slot="message-block-action-bar-sticky"]')).toBeNull()
+    bare.unmount()
+
+    // InboxMessagePreview hides block action bars
+    const inbox = renderCommunity(
+      <InboxMessagePreview
+        message={{
+          id: "inbox-rich",
+          type: "chat",
+          authorId: "u1",
+          authorName: "Alice",
+          content: richText,
+          createdAt: "2026-12-03T06:00:00.000Z",
+          grouped: false,
+        }}
+      />,
+    )
+    expect(inbox.container.querySelector('[data-slot="message-block-action-bar-sticky"]')).toBeNull()
+    inbox.unmount()
+
+    // MessageRow enables block action bars in the main message area
+    const row = renderCommunity(
+      <MessageRow
+        m={{
+          id: "row-rich",
+          type: "chat",
+          authorId: "u1",
+          authorName: "Alice",
+          content: richText,
+          createdAt: "2026-12-03T06:00:00.000Z",
+          grouped: false,
+        }}
+        hoverCapable={true}
+        onOpenThread={() => {}}
+      />,
+    )
+    expect(row.container.querySelectorAll('[data-slot="message-block-action-bar-sticky"]')).toHaveLength(3)
+    row.unmount()
+
+    // ShareCard hides block action bars and renders table/code/redacted blocks default-expanded without max-h-164 clipping
+    const share = renderCommunity(
+      <ShareCard
+        mode="ready"
+        profilesByUserId={new Map()}
+        messages={[
+          {
+            id: "share-rich",
+            type: "chat",
+            authorId: "u1",
+            authorName: "Alice",
+            content: richText,
+            createdAt: "2026-12-03T06:00:00.000Z",
+            grouped: false,
+          },
+        ]}
+      />,
+    )
+    expect(share.container.querySelector('[data-slot="message-block-action-bar-sticky"]')).toBeNull()
+    const body = share.container.querySelector<HTMLElement>('[data-share-body-id="share-rich"]')!
+    expect(body.className).not.toContain("max-h-164")
+    expect(body.className).not.toContain("overflow-hidden")
+    const tableWrapper = share.container.querySelector<HTMLElement>('[data-streamdown="table-wrapper"]')!
+    expect(tableWrapper).toHaveAttribute("data-expanded", "true")
+    const tableViewport = tableWrapper.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!
+    expect(tableViewport.style.maxHeight).toBe("none")
+    expect(tableViewport.style.overflow).toBe("visible")
+    const expandedBlocks = share.container.querySelectorAll('[data-expanded="true"]')
+    expect(expandedBlocks.length).toBeGreaterThanOrEqual(3)
   })
 })

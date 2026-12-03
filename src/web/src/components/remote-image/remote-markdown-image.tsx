@@ -1,7 +1,7 @@
 "use client"
 
 import { Button } from "@/components/ui/button"
-import { Download } from "@/components/icons/lucide";
+import { Download, ImageOff } from "@/components/icons/lucide";
 import { FileDownloadButton } from "@/components/file-download-button"
 import { cn } from "@/lib/utils"
 import { useShareImageSource } from "./share-image-context"
@@ -20,6 +20,18 @@ type MarkdownImageProps = Record<string, unknown> & {
   height?: number | string
 }
 
+function markdownFallbackLabel(src: string, alt: string): string {
+  const trimmedAlt = alt.trim()
+  if (trimmedAlt) return trimmedAlt
+  try {
+    const parsed = new URL(src, typeof window !== "undefined" ? window.location.href : "https://alook.ai")
+    if (parsed.hostname) return parsed.hostname
+  } catch {
+    // ignore malformed URL
+  }
+  return "External image"
+}
+
 function MarkdownImageAttempt({
   src,
   alt = "",
@@ -31,9 +43,10 @@ function MarkdownImageAttempt({
 }: MarkdownImageProps) {
   const sourceProps = useShareImageSource(src ?? "", "content")
   const byteBacked = sourceProps["data-share-byte-backed"] === "true"
+  const unavailableFallback = sourceProps["data-share-image-fallback"] === "unavailable"
   void node
   const [status, attempt, , imageRef, onLoad, onError, retry] = useRemoteImageAttempt({
-    source: byteBacked ? undefined : sourceProps.src,
+    source: byteBacked || unavailableFallback ? undefined : sourceProps.src,
   })
   const imageWidth = dimension(width)
   const imageHeight = dimension(height)
@@ -43,6 +56,18 @@ function MarkdownImageAttempt({
     : imageWidth ? Math.min(imageWidth, 300) : 300
 
   if (!src) return null
+
+  if (unavailableFallback) {
+    return (
+      <span
+        data-share-image-fallback="unavailable"
+        className="my-1 inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-muted px-2.5 py-1 text-xs text-muted-foreground"
+      >
+        <ImageOff className="size-3.5 shrink-0" aria-hidden="true" />
+        <span className="truncate">{markdownFallbackLabel(src, alt)}</span>
+      </span>
+    )
+  }
 
   if (byteBacked && sourceProps.src) {
     return (
@@ -137,6 +162,7 @@ function MarkdownImageAttempt({
 
 export function RemoteMarkdownImage(props: MarkdownImageProps) {
   const sourceProps = useShareImageSource(props.src ?? "", "content")
-  const modeKey = sourceProps["data-share-byte-backed"] ? "byte-backed" : String("src" in sourceProps)
+  const modeKey = sourceProps["data-share-image-fallback"]
+    ?? (sourceProps["data-share-byte-backed"] ? "byte-backed" : String("src" in sourceProps))
   return props.src ? <MarkdownImageAttempt key={JSON.stringify([props.src, modeKey])} {...props} /> : null
 }

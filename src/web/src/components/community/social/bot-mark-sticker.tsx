@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { Avatar } from "../avatar"
+import { EmptyState } from "../empty-state"
 import { MessageAuthorLine } from "../messages/message-author-line"
 import { MessageBody } from "../messages/message-body"
 import { BotAuditActiveRow } from "./bot-audit-preview"
@@ -293,14 +294,12 @@ function MarksLoading() {
 
 function EmptyMarks({ active }: { active: boolean }) {
   return (
-    <div className={`${styles.stateWrap} flex flex-1 flex-col items-center justify-center gap-1.5 px-5 py-8 text-center`}>
-      <Bookmark className="size-4 opacity-70" aria-hidden />
-      <p className={styles.stateTitle}>No marked messages</p>
-      <p className={styles.stateSub}>
-        {active
-          ? "Working without a marked message."
-          : "Ready when you are."}
-      </p>
+    <div className={`${styles.stateWrap} flex flex-1 flex-col items-center justify-center px-4`}>
+      <EmptyState
+        icon={Bookmark}
+        label="No marked messages"
+        description={active ? "Working without a marked message." : "Ready when you are."}
+      />
     </div>
   )
 }

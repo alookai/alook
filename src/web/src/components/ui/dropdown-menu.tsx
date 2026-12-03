@@ -23,6 +23,11 @@ function DropdownMenuTrigger({ ...props }: MenuPrimitive.Trigger.Props) {
   return <MenuPrimitive.Trigger data-slot="dropdown-menu-trigger" {...props} />
 }
 
+function DropdownMenuSafeAreaPositioner(props: MenuPrimitive.Positioner.Props) {
+  const safeBoundary = useSafeAreaBoundary()
+  return <MenuPrimitive.Positioner collisionBoundary={safeBoundary} {...props} />
+}
+
 function DropdownMenuContent({
   align = "start",
   alignOffset = 0,
@@ -49,10 +54,9 @@ function DropdownMenuContent({
     | "collisionAvoidance"
   >) {
   const renderPopup = useNativeBackPopupRender<MenuPrimitive.Popup.State>(render)
-  const safeBoundary = useSafeAreaBoundary()
   return (
     <MenuPrimitive.Portal>
-      <MenuPrimitive.Positioner collisionBoundary={safeBoundary}
+      <DropdownMenuSafeAreaPositioner
         className="isolate z-70 outline-none"
         align={align}
         alignOffset={alignOffset}
@@ -77,7 +81,7 @@ function DropdownMenuContent({
             <ScrollBar />
           </ScrollAreaRoot>
         </MenuPrimitive.Popup>
-      </MenuPrimitive.Positioner>
+      </DropdownMenuSafeAreaPositioner>
     </MenuPrimitive.Portal>
   )
 }

@@ -3,7 +3,7 @@
 import { useState, type CSSProperties, type ReactNode } from "react"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
-import { type BotCreationItem, type BotCreationPayload, type FriendApprovalPayload, type NotifLevel } from "@alook/shared"
+import { buildBotErrorEmbed, formatBotErrorFallbackContent, type BotCreationItem, type BotCreationPayload, type FriendApprovalPayload, type NotifLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { DateDivider } from "@/components/community/dividers"
 import { Message } from "@/components/community/messages/message"
@@ -462,6 +462,48 @@ function BotCardSpecimens() {
   )
 }
 
+const DEMO_BOT_ERROR_WITH_MODEL = buildBotErrorEmbed({
+  botId: "demo-alli",
+  eventId: "ev_demo_1",
+  scope: "runtime",
+  code: "provider_overloaded",
+  message: "Model overloaded (529): upstream provider temporarily unavailable, turn failed after 3 retries.",
+  model: "claude-sonnet-4-6",
+  occurredAt: iso(4),
+})
+
+const DEMO_BOT_ERROR_SHORT = buildBotErrorEmbed({
+  botId: "demo-maia",
+  eventId: "ev_demo_2",
+  scope: "exit",
+  code: "abnormal_exit",
+  message: "Session ended unexpectedly (exit code 137).",
+  model: null,
+  occurredAt: iso(11),
+})
+
+const DEMO_BOT_ERROR_MSG: Msg & { grouped: boolean } = {
+  id: "demo-bot-error-msg-1",
+  type: "chat",
+  grouped: false,
+  authorId: "demo-alli",
+  authorName: "Alli",
+  createdAt: iso(4),
+  content: formatBotErrorFallbackContent(DEMO_BOT_ERROR_WITH_MODEL),
+  botError: DEMO_BOT_ERROR_WITH_MODEL,
+}
+
+const DEMO_BOT_ERROR_MSG_SHORT: Msg & { grouped: boolean } = {
+  id: "demo-bot-error-msg-2",
+  type: "chat",
+  grouped: true,
+  authorId: "demo-alli",
+  authorName: "Alli",
+  createdAt: iso(2),
+  content: formatBotErrorFallbackContent(DEMO_BOT_ERROR_SHORT),
+  botError: DEMO_BOT_ERROR_SHORT,
+}
+
 function BotLogSpecimens() {
   const [stopPending, setStopPending] = useState(false)
   return (
@@ -473,6 +515,12 @@ function BotLogSpecimens() {
       <Specimen label="Bot log card, empty" note="At rest, nothing marked"><Pad style={stickerHost}>
         <BotMarkStickerView active={false} showStop={false} stopPending={false} onStop={() => {}}
           marks={[]} isLoading={false} isError={false} />
+      </Pad></Specimen>
+      <Specimen label="DM bot error cards" note="Compact alert cards inside DM stream"><Pad>
+        <div className="flex max-w-md flex-col gap-1">
+          <Message m={DEMO_BOT_ERROR_MSG} />
+          <Message m={DEMO_BOT_ERROR_MSG_SHORT} />
+        </div>
       </Pad></Specimen>
       <Specimen label="Bot audit preview" note="Running and at rest"><Pad>
         <div style={stack}>

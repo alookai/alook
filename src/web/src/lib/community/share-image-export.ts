@@ -1,5 +1,5 @@
 import { isDesktop, isMobile, isTauri, tauriInvoke } from "@alook/shared"
-import { ShareImageSessionError } from "@/lib/community/share-image-session"
+import { ShareImageSessionBudgetError, ShareImageSessionError } from "@/lib/community/share-image-session"
 
 export const DESKTOP_CLIPBOARD_MAX_BYTES = 10 * 1024 * 1024
 
@@ -157,6 +157,16 @@ export async function writeShareCardToClipboard(
 
 export function shareCardRenderErrorMessage(error: unknown): string | null {
   if (!(error instanceof ShareImageSessionError)) return null
+  if (
+    error.cause instanceof ShareImageSessionBudgetError
+    || (
+      typeof error.cause === "object"
+      && error.cause !== null
+      && (error.cause as { name?: unknown }).name === "ShareImageSessionBudgetError"
+    )
+  ) {
+    return "Selected images are too large — select fewer messages or images"
+  }
   const stage = {
     source: "preparing the preview",
     assets: "preparing images",

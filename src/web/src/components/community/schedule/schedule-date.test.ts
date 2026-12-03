@@ -64,31 +64,83 @@ describe("schedule-date", () => {
     expect(formatWeekRangeLabel(days)).toContain("2026")
   })
 
-  it("assigns side-by-side columns to overlapping day occurrences", () => {
+  it("keeps consecutive non-overlapping 30m tasks full-width, cascades staggered overlaps, and splits or overflows simultaneous tasks", () => {
     const day = new Date(2026, 10, 25)
-    const a = makeOccurrence(
-      "a",
-      new Date(2026, 10, 25, 9, 0).toISOString(),
-      new Date(2026, 10, 25, 10, 0).toISOString(),
-    )
-    const b = makeOccurrence(
-      "b",
+    // Consecutive 09:30 (short) + 10:00 (short) should clamp 09:30 to 10:00 and stay full-width
+    const morning1 = makeOccurrence(
+      "m1",
       new Date(2026, 10, 25, 9, 30).toISOString(),
-      new Date(2026, 10, 25, 10, 30).toISOString(),
+      undefined,
+      { runStatus: "completed", ackedAt: new Date(2026, 10, 25, 9, 34).toISOString() },
     )
-    const c = makeOccurrence(
-      "c",
-      new Date(2026, 10, 25, 11, 0).toISOString(),
-      new Date(2026, 10, 25, 11, 30).toISOString(),
+    const morning2 = makeOccurrence(
+      "m2",
+      new Date(2026, 10, 25, 10, 0).toISOString(),
+      undefined,
+      { runStatus: "scheduled" },
     )
+    const consecutive = layoutDayOccurrences([morning2, morning1], day, 60)
+    expect(consecutive.overflows).toHaveLength(0)
+    const consecutiveById = new Map(consecutive.blocks.map((block) => [block.item.eventId, block]))
+    expect(consecutiveById.get("m1")).toMatchObject({
+      column: 0,
+      columnCount: 1,
+      cascadeDepth: 0,
+      heightPx: 30,
+    })
+    expect(consecutiveById.get("m2")).toMatchObject({
+      column: 0,
+      columnCount: 1,
+      cascadeDepth: 0,
+      heightPx: 60,
+    })
 
-    const laid = layoutDayOccurrences([b, c, a], day, 60)
-    const byId = new Map(laid.map((block) => [block.item.eventId, block]))
-    expect(byId.get("a")?.columnCount).toBe(2)
-    expect(byId.get("b")?.columnCount).toBe(2)
-    expect(byId.get("a")?.column).not.toBe(byId.get("b")?.column)
-    expect(byId.get("c")?.columnCount).toBe(1)
-    expect(byId.get("c")?.column).toBe(0)
+    // True staggered overlap: 09:30-13:20 long run + 10:00-13:30 long run -> cascade depth 0 and 1
+    const longA = makeOccurrence(
+      "la",
+      new Date(2026, 10, 25, 9, 30).toISOString(),
+      undefined,
+      { runStatus: "completed", ackedAt: new Date(2026, 10, 25, 13, 20).toISOString() },
+    )
+    const longB = makeOccurrence(
+      "lb",
+      new Date(2026, 10, 25, 10, 0).toISOString(),
+      undefined,
+      { runStatus: "completed", ackedAt: new Date(2026, 10, 25, 13, 30).toISOString() },
+    )
+    const staggered = layoutDayOccurrences([longB, longA], day, 60)
+    const staggeredById = new Map(staggered.blocks.map((block) => [block.item.eventId, block]))
+    expect(staggeredById.get("la")).toMatchObject({ columnCount: 1, cascadeDepth: 0 })
+    expect(staggeredById.get("lb")).toMatchObject({ columnCount: 1, cascadeDepth: 1 })
+    expect(staggeredById.get("lb")!.zIndex).toBeGreaterThan(staggeredById.get("la")!.zIndex)
+
+    // 2 simultaneous events -> side-by-side 2 columns
+    const sim1 = makeOccurrence("s1", new Date(2026, 10, 25, 14, 0).toISOString())
+    const sim2 = makeOccurrence("s2", new Date(2026, 10, 25, 14, 10).toISOString())
+    const pair = layoutDayOccurrences([sim2, sim1], day, 60)
+    expect(pair.overflows).toHaveLength(0)
+    const pairById = new Map(pair.blocks.map((block) => [block.item.eventId, block]))
+    expect(pairById.get("s1")?.columnCount).toBe(2)
+    expect(pairById.get("s2")?.columnCount).toBe(2)
+    expect(pairById.get("s1")?.column).not.toBe(pairById.get("s2")?.column)
+
+    // 4 simultaneous events -> 1 primary block with overflow rail + 1 overflow group (+3)
+    const dense = [
+      makeOccurrence("d1", new Date(2026, 10, 25, 16, 0).toISOString()),
+      makeOccurrence("d2", new Date(2026, 10, 25, 16, 0).toISOString()),
+      makeOccurrence("d3", new Date(2026, 10, 25, 16, 5).toISOString()),
+      makeOccurrence("d4", new Date(2026, 10, 25, 16, 10).toISOString()),
+    ]
+    const crowded = layoutDayOccurrences(dense, day, 60)
+    expect(crowded.blocks).toHaveLength(1)
+    expect(crowded.blocks[0]).toMatchObject({
+      column: 0,
+      columnCount: 1,
+      hasOverflowRail: true,
+    })
+    expect(crowded.overflows).toHaveLength(1)
+    expect(crowded.overflows[0]?.hiddenCount).toBe(3)
+    expect(crowded.overflows[0]?.items.map((item) => item.eventId)).toEqual(["d1", "d2", "d3", "d4"])
   })
 
   it("groups occurrences chronologically by local day", () => {
@@ -188,7 +240,7 @@ describe("schedule-date", () => {
       { runStatus: "completed", ackedAt: new Date(2026, 10, 25, 13, 30).toISOString() },
     )
 
-    const blocks = layoutDayOccurrences([incomplete, shortCompleted, longCompleted], day, 60)
+    const { blocks } = layoutDayOccurrences([incomplete, shortCompleted, longCompleted], day, 60)
     const byId = new Map(blocks.map((block) => [block.item.eventId, block]))
     expect(byId.get("inc")?.heightPx).toBe(60)
     expect(byId.get("short")?.heightPx).toBe(60)

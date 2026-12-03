@@ -99,6 +99,27 @@ describe("reconciliation freshness and post-commit effects", () => {
     expect(mocked.applyBillingPlan).toHaveBeenCalledWith(db, expect.objectContaining({ checkoutAttempt: { id: "attempt-founder", priceId: "studio", founderAcknowledged: true, sessionId: "cs-founder" } }), expect.objectContaining({ checkoutAttempt: null, subscriptionId: "sub_new" }), "studio", "attempt-founder")
   })
 
+  it("converts an acknowledged Founder purchase redeemed at $0 with no_payment_required", async () => {
+    const { session, subscription } = confirmedFounder()
+    subscription.latest_invoice = {
+      ...subscription.latest_invoice,
+      amount_paid: 0,
+    } as typeof subscription.latest_invoice
+    retrieve.mockResolvedValue(subscription)
+    vi.mocked(stripe.checkout.sessions.retrieve).mockResolvedValue({
+      ...session,
+      payment_status: "no_payment_required",
+    } as Stripe.Response<Stripe.Checkout.Session>)
+    await reconcileBilling(db, stripe, env, "owner")
+    expect(mocked.applyBillingPlan).toHaveBeenCalledWith(
+      db,
+      expect.objectContaining({ checkoutAttempt: { id: "attempt-founder", priceId: "studio", founderAcknowledged: true, sessionId: "cs-founder" } }),
+      expect.objectContaining({ checkoutAttempt: null, subscriptionId: "sub_new" }),
+      "studio",
+      "attempt-founder",
+    )
+  })
+
   it.each([
     { status: "open" }, { payment_status: "unpaid" }, { customer: "foreign" }, { subscription: "sub_old" },
     { client_reference_id: "other" }, { metadata: { alook_user_id: "owner", alook_attempt_id: "old" } },

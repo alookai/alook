@@ -1,6 +1,7 @@
 import { createElement } from "react"
 import { act, render as rtlRender } from "@/test/react-dom-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { CommunityApplicationNavigation } from "@/contexts/community/application-navigation"
 import { useCommunityNavigationController } from "./use-community-navigation-controller"
 import { normalizeCommunityHref, type CommunityCommittedFrame } from "@/lib/community/community-route"
 
@@ -10,11 +11,23 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   replace: vi.fn(),
   prefetch: vi.fn(),
+  flushSync: vi.fn((fn: () => void) => fn()),
   queryClient: {},
   frame: {
     current: null as CommunityCommittedFrame | null,
   },
 }))
+
+vi.mock("react-dom", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react-dom")>()
+  return {
+    ...actual,
+    flushSync: <R,>(fn: () => R): R => {
+      mocks.flushSync(fn as () => void)
+      return actual.flushSync(fn)
+    },
+  }
+})
 
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...await importOriginal<typeof import("@tanstack/react-query")>(),
@@ -62,6 +75,7 @@ describe("useCommunityNavigationController", () => {
     mocks.push.mockReset()
     mocks.replace.mockReset()
     mocks.prefetch.mockReset()
+    mocks.flushSync.mockClear()
     mocks.frame.current = { ...normalizeCommunityHref("/c/me"), revision: 0 }
     const windowTarget = new EventTarget() as EventTarget & { navigation: EventTarget }
     windowTarget.navigation = new EventTarget()
@@ -387,5 +401,46 @@ describe("useCommunityNavigationController", () => {
     await act(async () => hook.current.pushImmediate(href, prepare))
     expect(prepare).toHaveBeenCalledOnce()
     expect(mocks.push).toHaveBeenCalledExactlyOnceWith(href)
+  })
+
+  it("skips flushSync for in-app /c history navigation while keeping it for non-application routes", async () => {
+    const pushState = vi.fn()
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { origin: "https://alook.test", href: "https://alook.test/c/me" },
+    })
+    Object.defineProperty(window, "history", {
+      configurable: true,
+      value: { pushState, replaceState: vi.fn() },
+    })
+
+    let current!: Result
+    let renderer!: ReturnType<typeof rtlRender>
+    const onResult = (result: Result) => { current = result }
+    await act(async () => {
+      renderer = rtlRender(
+        createElement(
+          CommunityApplicationNavigation.Provider,
+          { value: true },
+          createElement(Capture, { onResult }),
+        ),
+      )
+    })
+
+    await act(async () => current.push("/c/channels/s1/c1"))
+    expect(mocks.flushSync).not.toHaveBeenCalled()
+    expect(pushState).toHaveBeenCalledWith(null, "", "/c/channels/s1/c1")
+    expect(current.pendingHref).toBe("/c/channels/s1/c1")
+
+    await act(async () => current.pushImmediate("/c/me/dm2"))
+    expect(mocks.flushSync).not.toHaveBeenCalled()
+    expect(pushState).toHaveBeenCalledWith(null, "", "/c/me/dm2")
+    expect(current.pendingHref).toBe("/c/me/dm2")
+
+    await act(async () => current.push("/settings"))
+    expect(mocks.flushSync).toHaveBeenCalledTimes(1)
+    expect(mocks.push).toHaveBeenCalledWith("/settings")
+
+    await act(async () => renderer.unmount())
   })
 })

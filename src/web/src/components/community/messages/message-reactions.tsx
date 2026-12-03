@@ -38,6 +38,7 @@ import { MemberIdentityRow } from "../members/member-identity-row"
 import type { OpenProfile } from "../social/profile-types"
 import { AttachmentCard } from "./attachment-card"
 import { MessageBody } from "./message-body"
+import { MessageBlockActionsContext } from "./message-block-action-bar"
 import { MessageImageAttachment } from "./message-image-attachment"
 import type { MessagePerspective } from "./message-presentation-types"
 
@@ -336,13 +337,15 @@ export function ReactionDetailsDialog({
                 contentClassName="flex flex-col gap-2"
               >
                 {hasVisibleContent ? (
-                  <MessageBody
-                    messageId={messageId}
-                    text={visibleContent}
-                    attachments={attachments}
-                    onOpenProfile={onOpenProfile}
-                    perspective={perspective}
-                  />
+                  <MessageBlockActionsContext value={false}>
+                    <MessageBody
+                      messageId={messageId}
+                      text={visibleContent}
+                      attachments={attachments}
+                      onOpenProfile={onOpenProfile}
+                      perspective={perspective}
+                    />
+                  </MessageBlockActionsContext>
                 ) : visibleAttachments.length === 0 ? (
                   <p className="text-sm italic text-muted-foreground">Message</p>
                 ) : null}

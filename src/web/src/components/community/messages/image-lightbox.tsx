@@ -16,15 +16,16 @@ import {
 } from "./image-lightbox-layout"
 import { useRemoteImageAttempt } from "@/components/remote-image/remote-image-attempt"
 import { useImageLightboxZoom } from "./image-lightbox-zoom"
-import { useLightboxFlight, type LightboxCloseRunner } from "@/hooks/use-lightbox-flight"
+import { useLightboxFlight, type LightboxCloseRunner, type LightboxTransitionKind } from "@/hooks/use-lightbox-flight"
 
-function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseRunner, closing }: {
+function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseRunner, closing, transitionKind }: {
   image: ImagePreview
   onClose: () => void
   onNavigate?: (step: number, keyboard?: boolean) => void
   focusOnMount?: boolean
   registerCloseRunner?: (runner: LightboxCloseRunner | null) => void
   closing?: boolean
+  transitionKind?: LightboxTransitionKind
 }) {
   const knownDimensions = useMemo(
     () => validImageDimensions(image.width, image.height),
@@ -78,6 +79,7 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
     maxDimensions: dimensions,
     hasVisual: thumbnailReady || originalReady,
     view,
+    transitionKind,
     registerCloseRunner,
   })
 
@@ -287,14 +289,21 @@ function PreviewGallery({ image, onClose, registerCloseRunner, closing }: {
   const images = image.images?.length ? image.images : [image]
   const initial = Math.max(0, images.findIndex(item => image.key ? item.key === image.key : item.originalUrl === image.originalUrl))
   const [index, setIndex] = useState(initial)
+  const [transitionKind, setTransitionKind] = useState<LightboxTransitionKind>("open")
   const [focusOnMount, setFocusOnMount] = useState(false)
   const selected = images[index] ?? image
-  const selectedImage: ImagePreview = index === initial && image.originRect
+  const selectedImage: ImagePreview = index === initial && transitionKind === "open" && image.originRect
     ? { ...selected, originRect: image.originRect }
     : selected
   const navigate = (step: number, keyboard = false) => {
     setFocusOnMount(keyboard)
-    setIndex(current => Math.max(0, Math.min(images.length - 1, current + step)))
+    setIndex(current => {
+      const next = Math.max(0, Math.min(images.length - 1, current + step))
+      if (next !== current) {
+        setTransitionKind(step > 0 ? "slide-next" : "slide-prev")
+      }
+      return next
+    })
   }
   return <>
     <div className="min-h-0 flex-1">
@@ -306,6 +315,7 @@ function PreviewGallery({ image, onClose, registerCloseRunner, closing }: {
         focusOnMount={focusOnMount}
         registerCloseRunner={registerCloseRunner}
         closing={closing}
+        transitionKind={transitionKind}
       />
     </div>
     {images.length > 1 && <div role="toolbar" aria-label="Image navigation" data-closing={closing ? "true" : undefined} className="alook-lightbox-chrome relative z-20 flex shrink-0 items-center gap-2 self-center rounded-lg border border-border bg-background p-1">
@@ -351,6 +361,7 @@ export function ImageLightbox({ image, onClose }: { image: ImagePreview | null; 
       onOpenChangeComplete={(open) => { if (!open) { setRetained(null); setClosingFor(null) } }}>
       <DialogContent
         ref={popupRef}
+        data-alook="lightbox-dialog"
         disableContentAnimation
         overlayClassName={closing ? "alook-lightbox-overlay-closing" : "alook-lightbox-overlay"}
         initialFocus={displayed.images && displayed.images.length > 1 ? () => popupRef.current?.querySelector<HTMLElement>(`[data-testid="${tid.imageLightbox}"]`) ?? false : undefined}

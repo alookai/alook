@@ -4,7 +4,7 @@ import type { Server } from "@/lib/community/models/navigation"
 
 export function RailServerIcon({ server, active }: { server: Server; active?: boolean }) {
   return <>
-    <ServerIcon data-rail-drag-preview id={server.id} name={server.name} initial={server.initial} icon={server.icon} size={40}
+    <ServerIcon data-rail-drag-preview id={server.id} name={server.name} initial={server.initial} icon={server.icon} fluid
       className={[
         "pointer-events-none relative grid size-10 place-items-center overflow-hidden font-brand text-xl font-bold transition-all duration-150",
         active ? "cursor-default rounded-xl" : "cursor-pointer rounded-[18px] group-hover/server:rounded-xl",

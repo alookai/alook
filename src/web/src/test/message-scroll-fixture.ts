@@ -180,7 +180,8 @@ function fastNodeHeight(node: HTMLElement): number {
   return rowGeometry(node).height
 }
 function listOffset(container: HTMLElement | null, root: HTMLElement | null | undefined) {
-  return container?.parentElement?.hasAttribute("data-message-list-content") && container.parentElement.classList.contains("justify-end")
+  return container?.parentElement?.hasAttribute("data-message-list-content")
+    && (container.classList.contains("mt-auto") || container.parentElement.classList.contains("justify-end"))
     ? Math.max(0, (root?.clientHeight ?? 0) - (Number.parseFloat(container.style.height) || 0)) : 0
 }
 function rowGeometry(node: HTMLElement) {

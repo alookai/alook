@@ -174,6 +174,8 @@ type MessageProps = {
   pinned?: boolean
   readOnly?: boolean
   avatarSize?: number
+  hideAvatar?: boolean
+  hideAuthorName?: boolean
   onOpenThread?: (id: string) => void
   onOpenProfile?: OpenProfile
   onJumpReply?: () => void
@@ -218,7 +220,7 @@ function useMessageRowView({
   standaloneOverlay?: StandaloneMessageOverlayController
 }) {
   const {
-    m, bodyKey, compact, pinned, readOnly, avatarSize = 40, onOpenThread, onOpenProfile, onJumpReply,
+    m, bodyKey, compact, pinned, readOnly, avatarSize = 40, hideAvatar = false, hideAuthorName = false, onOpenThread, onOpenProfile, onJumpReply,
     onToggleReaction, onReact, onReply, onMentionAuthor, onPin, onMark, onCreateThread, onCopy, onRetry, onDismiss,
     onPreviewImage, onPreviewAttachment, onOpenPage, highlighted, resolveUserName, onImageLoad,
     selectMode, selected, onToggleSelect, onEnterSelect, onShareSingle,
@@ -387,7 +389,7 @@ function useMessageRowView({
           ),
           reply: <MessageReplyPreview reply={m.replyTo} authorName={replyAuthorName} onJump={onJumpReply} />,
           avatar: <>
-            {m.grouped ? (
+            {hideAvatar ? null : m.grouped ? (
               <div className={avatarSize === 32 ? "w-8 shrink-0" : "w-10 shrink-0"} style={avatarSize !== 40 && avatarSize !== 32 ? { width: avatarSize } : undefined} />
             ) : readOnly ? (
               <div className="shrink-0 self-start"><Avatar label={authorAvatar} seed={m.authorId} size={avatarSize} /></div>
@@ -418,10 +420,11 @@ function useMessageRowView({
             )}
           </>,
           header: <>
-            {!m.grouped && (
+            {!m.grouped && (!hideAuthorName || Boolean(m.createdAt)) && (
               <div className={`relative flex items-baseline gap-2${selectable ? " pr-6" : ""}`}>
                 <MessageAuthorLine
                   authorName={authorName}
+                  hideAuthor={hideAuthorName}
                   onAuthorClick={readOnly ? undefined : (e) => onOpenProfile?.(authorName, e, undefined, m.authorId)}
                   color={m.color ?? "var(--foreground)"}
                   variant={avatarSize < 40 ? "compact" : "message"}

@@ -78,7 +78,13 @@ function RichMessageBody(props: MessageBodyProps) {
     return () => { active = false }
   }, [preview, plugins])
   if (loadError) throw loadError
-  return <MessageBodyView {...props} plugins={preview ? previewPlugins : plugins ?? previewPlugins} />
+  return (
+    <MessageBodyView
+      {...props}
+      plugins={preview ? previewPlugins : plugins ?? previewPlugins}
+      pendingPlugins={!preview && !plugins}
+    />
+  )
 }
 
 export const MessageBody = memo(function MessageBody(props: MessageBodyProps) {
