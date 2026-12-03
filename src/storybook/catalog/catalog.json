@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 390,
+    "composition": 391,
     "environment": 14,
     "direct": 178,
     "nonvisual": 33
@@ -2921,6 +2921,23 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/channels/group-dm-chrome.tsx",
+      "application": "Web",
+      "candidates": [
+        "GroupDmHeader",
+        "GroupDmHero",
+        "GroupDmSidePanel"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-group-dm--sidebar-header-and-pill",
+          "region": "Group DM ChannelHeader, hero, and side panel composition"
+        }
+      ],
+      "reason": "Composes ChannelHeader, GroupDmAvatar, and CommunityPanel around useGroupDmView for temporary group chats; its header and avatar visuals render in the Group DM story."
     },
     {
       "source": "src/web/src/components/community/channels/message-header.tsx",

@@ -6160,5 +6160,15 @@
       }
     ],
     "reason": "The authored story mounts CreateGroupDmDialog and GroupDmInviteDialog inside AccountFixtures."
+  },
+  "src/web/src/components/community/channels/group-dm-chrome.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-group-dm--sidebar-header-and-pill",
+        "region": "Group DM ChannelHeader, hero, and side panel composition"
+      }
+    ],
+    "reason": "Composes ChannelHeader, GroupDmAvatar, and CommunityPanel around useGroupDmView for temporary group chats; its header and avatar visuals render in the Group DM story."
   }
 }
