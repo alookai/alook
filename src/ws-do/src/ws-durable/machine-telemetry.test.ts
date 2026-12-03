@@ -1866,7 +1866,9 @@ describe("WebSocketDurableObject", () => {
       expect(mockCreateMessage).toHaveBeenCalledTimes(1)
     })
 
-    it("isolates DM and RATE_LIMIT_DO failures so audit persistence and bot_audit_event_ack still succeed", async () => {
+    it("isolates DM and RATE_LIMIT_DO failures so audit persistence and bot_audit_event_ack still succeed without locking 6h cooldown", async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date("2026-09-09T06:00:00.000Z"))
       const { durable, ws } = setup()
       mockGetBotBindingWithOwner.mockResolvedValue(binding)
       mockInsertBotActivityEventAndPrune.mockResolvedValue({
@@ -1902,11 +1904,31 @@ describe("WebSocketDurableObject", () => {
         eventId: "ev_err_fail",
       }))
 
+      // Because createMessage failed, exit_1 must not be locked in 6h cooldown once the 60s RATE_LIMIT_DO window passes.
+      vi.advanceTimersByTime(61_000)
+      mockInsertBotActivityEventAndPrune.mockResolvedValue({
+        id: "audit_err_retry",
+        createdAt: "2026-09-09T06:01:01.000Z",
+      })
+      await durable.webSocketMessage(
+        ws as any,
+        JSON.stringify({
+          type: "bot_audit_event",
+          eventId: "ev_err_retry",
+          agentId: "bot_1",
+          event: {
+            kind: "error",
+            payload: { scope: "exit", code: "exit_1", message: "Process exited", model: null },
+          },
+        }),
+      )
+      expect(mockCreateMessage).toHaveBeenCalledTimes(2)
+
       // RATE_LIMIT_DO failure is also isolated from audit write and ack.
       mockRateLimitFetch.mockRejectedValueOnce(new Error("RATE_LIMIT_DO unavailable"))
       mockInsertBotActivityEventAndPrune.mockResolvedValue({
         id: "audit_err_rl_fail",
-        createdAt: "2026-09-09T06:00:01.000Z",
+        createdAt: "2026-09-09T06:01:02.000Z",
       })
       await durable.webSocketMessage(
         ws as any,

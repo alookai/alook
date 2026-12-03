@@ -199,11 +199,6 @@ export async function deliverBotErrorDmAlert(
       )
       if (!stormAllowed) return false
 
-      signatures[classification.signature] = now
-      await context.ctx.storage.put<BotErrorAlertState>(stateKey, {
-        lastAlertAt: now,
-        alertedSignatures: pruneSignatures(signatures, now),
-      })
       return true
     })
 
@@ -229,6 +224,18 @@ export async function deliverBotErrorDmAlert(
       { route: "ws-do:bot-error-dm-message" },
     )
     if (!created) return false
+
+    await withBotAlertLock(context.ctx, input.botId, async () => {
+      const now = Date.now()
+      const stateKey = botErrorStateKey(input.botId)
+      const stored = (await context.ctx.storage.get<BotErrorAlertState>(stateKey)) ?? {}
+      const signatures = pruneSignatures(stored.alertedSignatures, now)
+      signatures[classification.signature] = now
+      await context.ctx.storage.put<BotErrorAlertState>(stateKey, {
+        lastAlertAt: now,
+        alertedSignatures: pruneSignatures(signatures, now),
+      })
+    })
 
     const fetchedProfiles = await withD1Retry(
       () => queries.communityUserProfile.getResourceProfiles(db, [input.botId]),

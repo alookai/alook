@@ -218,7 +218,7 @@ const TRANSIENT_MESSAGE_PATTERNS: readonly RegExp[] = [
 
 function normalizeSignatureMessage(message: string): string {
   return message
-    .replace(/https?:\/\/\S+|https?:\/\S+/giu, "<url>")
+    .replace(/https?:\/{1,2}\S+/giu, "<url>")
     .replace(/request id:\s*[a-f0-9:-]+/giu, "request id:<id>")
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/giu, "<uuid>")
     .replace(/\b[0-9a-f]{12,}\b/giu, "<hex>")

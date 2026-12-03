@@ -247,7 +247,7 @@ describe("community-bot-error-card", () => {
     const limitB = classifyBotErrorAlert({
       scope: "runtime",
       code: "codex.usage_limit_exceeded",
-      message: "You hit your usage limit. Upgrade at https://example.test/b or try again at 11:15 PM.",
+      message: "You hit your usage limit. Upgrade at https:/[redacted-path] or try again at 11:15 PM.",
     });
     expect(limitA.signature).toBe(limitB.signature);
   });
