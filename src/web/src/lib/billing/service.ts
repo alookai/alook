@@ -141,6 +141,8 @@ export async function createCheckout(
       session = await stripe.checkout.sessions.create({
         mode: "subscription",
         managed_payments: { enabled: false },
+        allow_promotion_codes: true,
+        payment_method_collection: "if_required",
         customer: row.customerId!,
         client_reference_id: userId,
         line_items: [{ price: attempt.priceId, quantity: 1 }],

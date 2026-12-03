@@ -32,6 +32,28 @@ describe("payment-backed subscription projection", () => {
       plan: { id: "studio" }, subscription: { plan: { id: "studio" }, currentPeriodEnd: new Date(1791604427 * 1000).toISOString() },
     })
   })
+  it.each([
+    ["discounted line", 2000],
+    ["zero-amount line", 0],
+  ])("grants Studio for a $0 paid invoice (%s) on an active subscription", (_label, lineAmount) => {
+    const zeroPaid = {
+      id: "in_zero",
+      status: "paid",
+      amount_paid: 0,
+      billing_reason: "subscription_create",
+      lines: {
+        data: [{
+          parent: { subscription_item_details: { subscription: "sub_1" } },
+          amount: lineAmount,
+          pricing: { price_details: { price: "price_studio" } },
+        }],
+      },
+    } as unknown as Stripe.Invoice
+    expect(projectSubscription(subscription("price_studio", "active", zeroPaid), zeroPaid, catalog, free)).toMatchObject({
+      plan: { id: "studio" },
+      subscription: { plan: { id: "studio" }, status: "active" },
+    })
+  })
   it("retains the paid tier for an unpaid upgrade even if Stripe's current item changed", () => {
     const sub = subscription("price_house", "active", invoice("price_house", "open", "subscription_update"))
     expect(projectSubscription(sub, invoice("price_studio"), catalog, free).plan.id).toBe("studio")

@@ -227,8 +227,25 @@ describe("one unresolved Checkout per owner", () => {
   })
   it("uses configured return URLs and frozen attempt parameters", async () => {
     await checkout()
-    expect(sessionCreates.mock.calls[0][0]).toMatchObject({ success_url: "http://localhost:3000/c/me/bots?billing=checkout", cancel_url: "http://localhost:3000/c/me/bots?billing=cancel", mode: "subscription", managed_payments: { enabled: false } })
+    expect(sessionCreates.mock.calls[0][0]).toMatchObject({
+      success_url: "http://localhost:3000/c/me/bots?billing=checkout",
+      cancel_url: "http://localhost:3000/c/me/bots?billing=cancel",
+      mode: "subscription",
+      managed_payments: { enabled: false },
+      allow_promotion_codes: true,
+      payment_method_collection: "if_required",
+    })
     expect(sessionCreates.mock.calls[0][1].idempotencyKey).toBe(`alook:checkout:${row.checkoutAttempt!.id}`)
+  })
+  it.each(["studio", "house"])("enables promotion codes and cardless $0 checkout for %s", async (priceId) => {
+    await checkout(priceId)
+    expect(sessionCreates.mock.calls[0][0]).toMatchObject({
+      mode: "subscription",
+      allow_promotion_codes: true,
+      payment_method_collection: "if_required",
+      line_items: [{ price: priceId, quantity: 1 }],
+    })
+    expect(sessionCreates.mock.calls[0][0]).not.toHaveProperty("discounts")
   })
   it("freezes consented GA identity and copies it only to subscription metadata", async () => {
     await createCheckout(db, stripe, env, "owner", "qa@example.test", "studio", false, {
