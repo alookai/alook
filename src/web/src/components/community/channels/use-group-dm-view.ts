@@ -26,6 +26,8 @@ export interface GroupDmViewController {
   memberCount: number
   existingMemberIds: Set<string>
   composerMembers: Member[]
+  panelMembers: Member[]
+  setMemberSearchQuery: (query: string) => void
   membersLoading: boolean
   membersKnown: boolean
   membersFailed: boolean
@@ -70,6 +72,7 @@ export function useGroupDmView({
 }): GroupDmViewController {
   const [rightPanel, setRightPanel] = useState<RightPanel>(null)
   const [inviteOpen, setInviteOpen] = useState(false)
+  const [memberSearchQuery, setMemberSearchQuery] = useState("")
   const renameGroupDm = useRenameGroupDm(dmId)
   const removeGroupDmMember = useRemoveGroupDmMember(dmId)
   const dissolveGroupDm = useDissolveGroupDm(dmId)
@@ -124,6 +127,15 @@ export function useGroupDmView({
       }
     })
   }, [isGroupDm, members])
+
+  const panelMembers = useMemo<Member[]>(() => {
+    const q = memberSearchQuery.trim().toLowerCase()
+    if (!q) return composerMembers
+    return composerMembers.filter((member) =>
+      member.name.toLowerCase().includes(q)
+      || (member.discriminator ?? "").toLowerCase().includes(q),
+    )
+  }, [composerMembers, memberSearchQuery])
 
   const isLastHumanCreator = isCreator
     && !membersQuery.loading
@@ -202,6 +214,8 @@ export function useGroupDmView({
     memberCount,
     existingMemberIds,
     composerMembers,
+    panelMembers,
+    setMemberSearchQuery,
     membersLoading: membersQuery.loading,
     membersKnown: members.length > 0,
     membersFailed: membersQuery.failed,

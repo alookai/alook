@@ -1,9 +1,9 @@
 "use client"
 
-import { CalendarDays, ChevronRight, InfoIcon, Link2, MessageSquare } from "@/components/icons/lucide"
+import { CalendarDays, ChevronRight, InfoIcon, Link2, MessageSquare, MessagesSquare, Pencil, UserMinus, UserPlus, Users } from "@/components/icons/lucide"
 import { WebhookProviderIcon } from "@/components/community/bots/webhook-provider-icon"
 import { formatMessageTime } from "@/lib/community/format-time"
-import type { PrivateEventItem, PrivateEventKind } from "@/lib/community/private-events"
+import type { PrivateEventItem, PrivateEventKind, SystemEventIconKind } from "@/lib/community/private-events"
 import { BOT_WEBHOOK_PROVIDERS, type BotWebhookProvider } from "@alook/shared"
 
 const KNOWN_WEBHOOK_PROVIDERS = new Set<string>(BOT_WEBHOOK_PROVIDERS)
@@ -15,9 +15,11 @@ function isKnownWebhookProvider(value: string | undefined): value is BotWebhookP
 function PrivateEventIcon({
   eventKind,
   provider,
+  systemIcon,
 }: {
   eventKind: PrivateEventKind
   provider?: string
+  systemIcon?: SystemEventIconKind
 }) {
   if (isKnownWebhookProvider(provider)) {
     return (
@@ -37,6 +39,21 @@ function PrivateEventIcon({
   }
   if (eventKind === "im") {
     return <MessageSquare className="size-3.5 shrink-0 text-muted-foreground/65" />
+  }
+  if (systemIcon === "thread") {
+    return <MessagesSquare className="size-3.5 shrink-0 text-muted-foreground/65" />
+  }
+  if (systemIcon === "users") {
+    return <Users className="size-3.5 shrink-0 text-muted-foreground/65" />
+  }
+  if (systemIcon === "user-plus") {
+    return <UserPlus className="size-3.5 shrink-0 text-muted-foreground/65" />
+  }
+  if (systemIcon === "user-minus") {
+    return <UserMinus className="size-3.5 shrink-0 text-muted-foreground/65" />
+  }
+  if (systemIcon === "pencil") {
+    return <Pencil className="size-3.5 shrink-0 text-muted-foreground/65" />
   }
   return <InfoIcon className="size-3.5 shrink-0 text-muted-foreground/65" />
 }
@@ -73,7 +90,7 @@ export function MutedSystemEventRow({
         style={gutterStyle(avatarSize)}
       />
       <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-        <PrivateEventIcon eventKind={event.eventKind} provider={event.provider} />
+        <PrivateEventIcon eventKind={event.eventKind} provider={event.provider} systemIcon={event.systemIcon} />
         {showSource ? (
           <span className="shrink-0 whitespace-nowrap font-medium text-muted-foreground/85">{source}</span>
         ) : null}

@@ -2695,9 +2695,7 @@
       "application": "Web",
       "candidates": [
         "CreateGroupDmDialog",
-        "GroupDmInviteDialog",
-        "GroupDmMemberPickerDialog",
-        "Icon"
+        "GroupDmInviteDialog"
       ],
       "kind": "direct",
       "examples": [
@@ -4257,7 +4255,6 @@
       "application": "Web",
       "candidates": [
         "HostedMessageRow",
-        "Icon",
         "Message",
         "MessageHoverToolbar",
         "MessageImpl",
@@ -10385,6 +10382,12 @@
       "id": "web-business-group-dm--interactive-dialogs",
       "title": "Web/Business/Group DM",
       "name": "Interactive Dialogs",
+      "source": "src/storybook/stories/business/group-dm.stories.tsx"
+    },
+    {
+      "id": "web-business-group-dm--system-events-and-members",
+      "title": "Web/Business/Group DM",
+      "name": "System Events And Members",
       "source": "src/storybook/stories/business/group-dm.stories.tsx"
     },
     {

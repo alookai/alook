@@ -1,7 +1,9 @@
 "use client"
 
 import { memo, useRef } from "react"
-import { SmilePlus, MessagesSquare, UserPlus, UserMinus, Users, Pencil, Reply, MoreHorizontal, X, Share, Check, ChevronRight, Copy } from "@/components/icons/lucide"
+import { SmilePlus, MessagesSquare, Reply, MoreHorizontal, X, Share, Check, ChevronRight, Copy } from "@/components/icons/lucide"
+import { MutedSystemEventRow } from "./muted-system-event"
+import { mutedSystemEventFromMessage } from "@/lib/community/private-events"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { IconButton } from "@/components/ui/icon-button"
@@ -645,23 +647,7 @@ function MessageImpl(props: MessageProps) {
   const overlayHost = useMessageOverlayHost()
 
   if (props.m.type === "system") {
-    const text = props.m.content ?? ""
-    const Icon = props.m.systemKind === "thread"
-      ? MessagesSquare
-      : /^(Renamed|Cleared) the group/i.test(text)
-        ? Pencil
-        : /^Removed | left the group/i.test(text)
-          ? UserMinus
-          : /^Created the group/i.test(text)
-            ? Users
-            : UserPlus
-    return (
-      <div data-slot="system-message" className="flex items-center gap-2 px-2 py-0.5 text-xs text-muted-foreground">
-        <Icon className="size-3.5 shrink-0 opacity-80" />
-        <span className="min-w-0 wrap-break-word">{props.m.content}</span>
-        <span className="shrink-0 text-xs opacity-75" suppressHydrationWarning>{formatMessageTime(props.m.createdAt)}</span>
-      </div>
-    )
+    return <MutedSystemEventRow event={mutedSystemEventFromMessage(props.m)} avatarSize={props.avatarSize} />
   }
 
   if (overlayHost) {

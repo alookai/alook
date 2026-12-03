@@ -1,7 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { Bot, Check, Search, UserPlus, Users, X } from "@/components/icons/lucide"
+import { Bot, Check, Search, Users, X } from "@/components/icons/lucide"
 import { MAX_GROUP_DM_MEMBERS, MAX_GROUP_DM_NAME_LENGTH, isSelfBotFriendship, type CommunityGroupDmReadItem } from "@alook/shared"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Avatar } from "../avatar"
 import { EmptyState } from "../empty-state"
+import { AddMembersDialog } from "../members/add-members-dialog"
 import { PeoplePickerRowsSkeleton } from "../people-picker"
 import { useFriends } from "@/hooks/community/use-friends"
 import { useBots } from "@/hooks/community/use-bots"
@@ -89,33 +90,30 @@ function useGroupDmInviteeCandidates(enabled: boolean, excludeUserIds?: Readonly
 
   return {
     candidates,
+    resolved: !friendsQuery.isLoading || candidates.length > 0,
     loading: friendsQuery.isLoading && candidates.length === 0,
+    error: friendsQuery.isError && candidates.length === 0,
+    retrying: friendsQuery.isFetching,
+    retry: () => { void friendsQuery.refetch() },
   }
 }
 
-function GroupDmMemberPickerDialog({
-  mode,
+export function CreateGroupDmDialog({
   open,
   onOpenChange,
-  excludeUserIds,
-  baseMemberCount,
-  submitting,
-  onSubmit,
+  onCreated,
 }: {
-  mode: "create" | "invite"
   open: boolean
   onOpenChange: (open: boolean) => void
-  excludeUserIds?: ReadonlySet<string>
-  baseMemberCount: number
-  submitting: boolean
-  onSubmit: (payload: { memberIds: string[]; name: string | null }) => Promise<boolean>
+  onCreated?: (conversation: CommunityGroupDmReadItem) => void
 }) {
+  const createGroupDm = useCreateGroupDm()
   const [name, setName] = useState("")
   const [query, setQuery] = useState("")
   const [selectedIds, setSelectedIds] = useState<string[]>([])
-  const { candidates, loading } = useGroupDmInviteeCandidates(open, excludeUserIds)
+  const { candidates, loading } = useGroupDmInviteeCandidates(open)
 
-  const remainingSlots = Math.max(0, MAX_GROUP_DM_MEMBERS - baseMemberCount)
+  const remainingSlots = MAX_GROUP_DM_MEMBERS - 1
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds])
   const candidateById = useMemo(
     () => new Map(candidates.map((candidate) => [candidate.userId, candidate])),
@@ -146,15 +144,19 @@ function GroupDmMemberPickerDialog({
   }
 
   const handleConfirm = async () => {
-    if (selectedIds.length === 0 || submitting) return
-    const ok = await onSubmit({ memberIds: selectedIds, name: name.trim() || null })
-    if (ok) resetAndClose()
+    if (selectedIds.length === 0 || createGroupDm.isPending) return
+    try {
+      const conversation = await createGroupDm.mutateAsync({ memberIds: selectedIds, name: name.trim() || null })
+      onCreated?.(conversation)
+      resetAndClose()
+    } catch (err) {
+      toastApiError(err, "Failed to create group chat")
+    }
   }
 
-  const projectedTotal = Math.min(MAX_GROUP_DM_MEMBERS, baseMemberCount + selectedIds.length)
+  const projectedTotal = Math.min(MAX_GROUP_DM_MEMBERS, 1 + selectedIds.length)
   const atLimit = selectedIds.length >= remainingSlots
-  const isCreate = mode === "create"
-  const Icon = isCreate ? Users : UserPlus
+  const submitting = createGroupDm.isPending
 
   return (
     <Dialog
@@ -169,47 +171,41 @@ function GroupDmMemberPickerDialog({
       }}
     >
       <DialogContent
-        data-testid={isCreate ? tid.groupDmCreateDialog : tid.groupDmInviteDialog}
+        data-testid={tid.groupDmCreateDialog}
         data-own-padding=""
         className="flex max-h-dvh w-110 max-w-full flex-col overflow-hidden p-0"
       >
         <DialogHeader className="shrink-0 border-b border-border px-5 pt-5 pb-3.5">
           <div className="flex items-center justify-between gap-3 pr-6">
             <DialogTitle className="flex items-center gap-2 font-heading text-base font-medium">
-              <Icon className="size-4 text-muted-foreground" />
-              {isCreate ? "New Group Chat" : "Invite to Group"}
+              <Users className="size-4 text-muted-foreground" />
+              New Group Chat
             </DialogTitle>
             <span
-              data-testid={isCreate ? tid.groupDmCreateCounter : undefined}
+              data-testid={tid.groupDmCreateCounter}
               className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium tabular-nums text-muted-foreground"
             >
               {projectedTotal} / {MAX_GROUP_DM_MEMBERS}
             </span>
           </div>
           <DialogDescription className="text-xs text-muted-foreground">
-            {isCreate
-              ? "Pick friends or your bots to start a temporary group chat. Members can also invite their own friends."
-              : remainingSlots === 0
-                ? `This group is full (${MAX_GROUP_DM_MEMBERS} / ${MAX_GROUP_DM_MEMBERS} members).`
-                : `Select up to ${remainingSlots} ${remainingSlots === 1 ? "friend or bot" : "friends or bots"} to add.`}
+            Pick friends or your bots to start a temporary group chat. Members can also invite their own friends.
           </DialogDescription>
         </DialogHeader>
 
         <div className="flex shrink-0 flex-col gap-2.5 border-b border-border/70 px-5 py-3">
-          {isCreate && (
-            <Input
-              data-testid={tid.groupDmCreateName}
-              placeholder="Group name (optional)"
-              value={name}
-              maxLength={MAX_GROUP_DM_NAME_LENGTH}
-              onChange={(event) => setName(event.target.value)}
-              aria-label="Group name"
-            />
-          )}
+          <Input
+            data-testid={tid.groupDmCreateName}
+            placeholder="Group name (optional)"
+            value={name}
+            maxLength={MAX_GROUP_DM_NAME_LENGTH}
+            onChange={(event) => setName(event.target.value)}
+            aria-label="Group name"
+          />
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
-              data-testid={isCreate ? tid.groupDmCreateSearch : undefined}
+              data-testid={tid.groupDmCreateSearch}
               className="pl-8"
               placeholder="Search friends or your bots"
               value={query}
@@ -236,7 +232,7 @@ function GroupDmMemberPickerDialog({
               })}
             </div>
           )}
-          {remainingSlots > 0 && atLimit && (
+          {atLimit && (
             <p className="text-xs text-muted-foreground">
               Maximum of {MAX_GROUP_DM_MEMBERS} members reached.
             </p>
@@ -251,7 +247,7 @@ function GroupDmMemberPickerDialog({
               icon={Users}
               label={
                 candidates.length === 0
-                  ? (isCreate ? "Add friends or bots first to create a group." : "All of your friends and bots are already in this group.")
+                  ? "Add friends or bots first to create a group."
                   : "No matching friends or bots."
               }
             />
@@ -264,9 +260,7 @@ function GroupDmMemberPickerDialog({
                   <button
                     key={candidate.userId}
                     type="button"
-                    data-testid={isCreate
-                      ? tid.groupDmCreateCandidate(candidate.userId)
-                      : tid.groupDmInviteCandidate(candidate.userId)}
+                    data-testid={tid.groupDmCreateCandidate(candidate.userId)}
                     aria-pressed={selected}
                     disabled={disabled}
                     onClick={() => toggleCandidate(candidate.userId)}
@@ -312,13 +306,11 @@ function GroupDmMemberPickerDialog({
             Cancel
           </Button>
           <Button
-            data-testid={isCreate ? tid.groupDmCreateSubmit : tid.groupDmInviteSubmit}
+            data-testid={tid.groupDmCreateSubmit}
             onClick={() => { void handleConfirm() }}
             disabled={selectedIds.length === 0 || submitting}
           >
-            {submitting
-              ? (isCreate ? "Creating…" : "Inviting…")
-              : (isCreate ? `Create Group (${projectedTotal})` : `Invite (${selectedIds.length})`)}
+            {submitting ? "Creating…" : `Create Group (${projectedTotal})`}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -326,73 +318,56 @@ function GroupDmMemberPickerDialog({
   )
 }
 
-export function CreateGroupDmDialog({
-  open,
-  onOpenChange,
-  onCreated,
-}: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  onCreated?: (conversation: CommunityGroupDmReadItem) => void
-}) {
-  const createGroupDm = useCreateGroupDm()
-  return (
-    <GroupDmMemberPickerDialog
-      mode="create"
-      open={open}
-      onOpenChange={onOpenChange}
-      baseMemberCount={1}
-      submitting={createGroupDm.isPending}
-      onSubmit={async ({ memberIds, name }) => {
-        try {
-          const conversation = await createGroupDm.mutateAsync({ memberIds, name })
-          onCreated?.(conversation)
-          return true
-        } catch (err) {
-          toastApiError(err, "Failed to create group chat")
-          return false
-        }
-      }}
-    />
-  )
-}
-
 export function GroupDmInviteDialog({
   channelId,
+  groupName,
   open,
   onOpenChange,
   existingMemberIds,
   currentMemberCount,
 }: {
   channelId: string
+  groupName?: string
   open: boolean
   onOpenChange: (open: boolean) => void
   existingMemberIds: ReadonlySet<string>
   currentMemberCount: number
 }) {
   const inviteMembers = useInviteGroupDmMembers(channelId)
+  const { candidates, resolved, loading, error, retrying, retry } = useGroupDmInviteeCandidates(open, existingMemberIds)
+  if (!open) return null
+  const remainingSlots = Math.max(0, MAX_GROUP_DM_MEMBERS - currentMemberCount)
   return (
-    <GroupDmMemberPickerDialog
-      mode="invite"
-      open={open}
-      onOpenChange={onOpenChange}
-      excludeUserIds={existingMemberIds}
-      baseMemberCount={currentMemberCount}
-      submitting={inviteMembers.isPending}
-      onSubmit={async ({ memberIds }) => {
+    <AddMembersDialog
+      scopeId={`group-dm:${channelId}`}
+      title={groupName ? `Add members to ${groupName}` : "Add members"}
+      subtitle={`Friends and your bots (${currentMemberCount} / ${MAX_GROUP_DM_MEMBERS}).`}
+      candidates={candidates.map((candidate) => ({
+        userId: candidate.userId,
+        name: candidate.name,
+        avatar: candidate.avatar,
+      }))}
+      queryState={{
+        resolved,
+        actionable: remainingSlots > 0,
+        loading,
+        error,
+        retrying,
+        retry,
+      }}
+      onAdd={async (userId) => {
         try {
-          await inviteMembers.mutateAsync(memberIds)
-          return true
+          await inviteMembers.mutateAsync([userId])
         } catch (err) {
           const status = typeof err === "object" && err !== null && "status" in err ? (err as { status?: number }).status : undefined
           if (status === 409) {
             toast.error(`Group reached the ${MAX_GROUP_DM_MEMBERS}-member limit.`)
-            return false
+            return
           }
-          toastApiError(err, "Failed to invite members")
-          return false
+          throw err
         }
       }}
+      onClose={() => onOpenChange(false)}
     />
   )
 }

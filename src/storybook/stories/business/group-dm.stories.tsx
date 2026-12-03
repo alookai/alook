@@ -6,8 +6,14 @@ import { GroupDmAvatar } from "@/components/community/group-dm-avatar"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { CreateGroupDmDialog, GroupDmInviteDialog } from "@/components/community/channels/create-group-dm-dialog"
 import { DmSidebar } from "@/components/community/channels/dm-sidebar"
+import { DateDivider } from "@/components/community/dividers"
+import { MemberList } from "@/components/community/members/member-list"
 import { ChannelPill } from "@/components/community/messages/inline-marks"
-import type { DM, GroupDmMemberPreview } from "@/lib/community/models/people"
+import { Message } from "@/components/community/messages/message"
+import { MutedSystemEventFoldRow } from "@/components/community/messages/muted-system-event"
+import { flattenMessageItems, MESSAGE_ROW_VERTICAL_PADDING_PX } from "@/lib/community/message-list-items"
+import type { Msg } from "@/lib/community/models/message"
+import type { DM, GroupDmMemberPreview, Member } from "@/lib/community/models/people"
 
 const SAMPLE_PREVIEWS: GroupDmMemberPreview[] = [
   { id: "u1", name: "Gus", avatar: "G", avatarVersion: 0, kind: "human" },
@@ -127,4 +133,136 @@ function InteractiveGroupDmDialogs() {
 
 export const InteractiveDialogs: Story = {
   render: () => <InteractiveGroupDmDialogs />,
+}
+
+const SAMPLE_TIMELINE_MESSAGES: Msg[] = [
+  {
+    id: "sys-1",
+    type: "system",
+    authorId: "u1",
+    authorName: "gus",
+    content: "Created the group and added Gener, Claudette",
+    createdAt: "2026-12-03T19:00:00.000Z",
+    seq: 1,
+  },
+  {
+    id: "sys-2",
+    type: "system",
+    authorId: "u1",
+    authorName: "gus",
+    content: "Added Nova, Orion to the group",
+    createdAt: "2026-12-03T19:01:00.000Z",
+    seq: 2,
+  },
+  {
+    id: "sys-3",
+    type: "system",
+    authorId: "u1",
+    authorName: "gus",
+    content: 'Renamed the group to "Launch Crew"',
+    createdAt: "2026-12-03T19:02:00.000Z",
+    seq: 3,
+  },
+  {
+    id: "sys-4",
+    type: "system",
+    authorId: "u4",
+    authorName: "Nova",
+    content: "Nova left the group",
+    createdAt: "2026-12-03T19:03:00.000Z",
+    seq: 4,
+  },
+  {
+    id: "chat-1",
+    type: "chat",
+    authorId: "u1",
+    authorName: "gus",
+    authorAvatar: "G",
+    content: "有感觉吗",
+    createdAt: "2026-12-03T19:04:00.000Z",
+    seq: 5,
+  },
+]
+
+const SAMPLE_MEMBERS: Member[] = [
+  { id: "m1", userId: "u1", name: "gus", discriminator: "1813", avatar: "G", avatarVersion: 0, status: "online", sub: "", role: "member", source: "explicit", isCreator: true, kind: "human" },
+  { id: "m2", userId: "u3", name: "Gener", discriminator: "0001", avatar: "G", avatarVersion: 0, status: "online", sub: "Invited by gus", role: "member", source: "explicit", isCreator: false, kind: "human" },
+  { id: "m3", userId: "u2", name: "Claudette", discriminator: "5211", avatar: "C", avatarVersion: 0, status: "online", sub: "Invited by gus", role: "member", source: "explicit", isCreator: false, kind: "bot" },
+]
+
+function SystemEventsAndMembersSpecimen() {
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set())
+  const [query, setQuery] = useState("")
+  const items = flattenMessageItems(SAMPLE_TIMELINE_MESSAGES, undefined, false, false, false, "u1", expandedGroups)
+  const filteredMembers = query.trim()
+    ? SAMPLE_MEMBERS.filter((m) => m.name.toLowerCase().includes(query.trim().toLowerCase()))
+    : SAMPLE_MEMBERS
+
+  return (
+    <div className="flex flex-wrap items-start gap-8">
+      <div className="w-full max-w-lg rounded-lg border border-border bg-background p-4">
+        {items.map((item) => {
+          if (item.kind === "divider") {
+            return (
+              <div key={item.key} className="flow-root py-2 *:my-0">
+                <DateDivider label={item.dateLabel!} />
+              </div>
+            )
+          }
+          if (item.kind === "private_event_fold") {
+            return (
+              <div
+                key={item.key}
+                className="flow-root"
+                style={{ paddingBlock: `${item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px ${item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px` }}
+              >
+                <MutedSystemEventFoldRow
+                  count={item.count}
+                  expanded={item.expanded}
+                  onToggle={() => setExpandedGroups((prev) => {
+                    const next = new Set(prev)
+                    if (next.has(item.groupId)) next.delete(item.groupId)
+                    else next.add(item.groupId)
+                    return next
+                  })}
+                />
+              </div>
+            )
+          }
+          if (item.kind === "message") {
+            return (
+              <div
+                key={item.key}
+                className="flow-root"
+                style={{ paddingBlock: `${item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px ${item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px` }}
+              >
+                <Message m={item.m} readOnly />
+              </div>
+            )
+          }
+          return null
+        })}
+      </div>
+      <div className="h-96 w-95 overflow-hidden rounded-lg border border-border bg-background">
+        <MemberList
+          scopeId="story-group-dm"
+          members={filteredMembers}
+          onSearch={setQuery}
+          onAddMember={fn()}
+          manageContext={{
+            viewerUserId: "u1",
+            viewerIsCreator: true,
+            unitLabel: "Launch Crew",
+            unitKind: "channel",
+            onLeave: fn(),
+            onRemove: fn(),
+          }}
+        />
+      </div>
+    </div>
+  )
+}
+
+export const SystemEventsAndMembers: Story = {
+  render: () => <SystemEventsAndMembersSpecimen />,
 }

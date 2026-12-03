@@ -168,8 +168,8 @@ export const DmSidebar = memo(function DmSidebar({
         </div>
         <Separator className="my-2" />
         {onCreateGroupDm && (
-          <div className="flex items-center justify-between px-2 pb-1">
-            <span className="text-xs font-medium tracking-wide text-muted-foreground">Direct Messages</span>
+          <div className="flex items-center justify-between py-1 pl-3.5 pr-2">
+            <span className="text-xs font-medium tracking-wide text-muted-foreground">Contacts</span>
             <IconButton
               type="button"
               variant="ghost"
