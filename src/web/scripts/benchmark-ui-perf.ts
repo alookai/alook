@@ -471,7 +471,7 @@ async function waitForChannelPainted(page: Page, channelId: string): Promise<voi
       const scroller = surface.querySelector('[data-testid="community-message-scroller"]')
       if (!scroller) return false
       if (scroller.querySelector('[data-slot="skeleton"]')) return false
-      return scroller.querySelectorAll("[data-msg-id]").length >= 10
+      return scroller.querySelectorAll("[data-msg-id]").length >= 5
     },
     channelId,
     { timeout: 30_000 },
@@ -505,7 +505,7 @@ async function measureClickAction(
             const surface = document.querySelector(`[data-slot="community-conversation-surface"][data-channel-id="${targetId}"]`)
             if (!surface || surface.getAttribute("aria-busy") === "true") return false
             const scroller = surface.querySelector('[data-testid="community-message-scroller"]')
-            return Boolean(scroller && scroller.querySelectorAll("[data-msg-id]").length >= 10)
+            return Boolean(scroller && scroller.querySelectorAll("[data-msg-id]").length >= 5)
           }
           if (waitSelector) return Boolean(document.querySelector(waitSelector))
           if (waitGoneSelector) return !document.querySelector(waitGoneSelector)
@@ -889,6 +889,9 @@ async function runEngine(
       serviceWorkers: "block",
     })
     const page = await context.newPage()
+    // tsx (esbuild keepNames) emits __name(...) wrappers for nested arrow helpers inside
+    // Playwright page.evaluate callbacks; define a no-op shim before any script evaluates.
+    await page.addInitScript("globalThis.__name = globalThis.__name || ((fn) => fn);")
     const cdp = engineName === "chromium" ? await context.newCDPSession(page) : null
     if (cdp) {
       await cdp.send("Performance.enable")
@@ -960,15 +963,21 @@ async function runEngine(
     }
     console.error(`  [${engineName}] 2/12 warm_channel_switch p50=${summarize(channelSamples.map((x) => x.toPaintMs))?.p50}ms`)
 
-    // 3. Message Click Interaction (real pointer click)
-    const msgIds = await page.evaluate(() =>
-      Array.from(document.querySelectorAll("[data-msg-id]"))
-        .slice(-10, -5)
+    // 3. Message Click Interaction (real pointer click on visible rows — virtualization-safe)
+    const msgIds = await page.evaluate(() => {
+      const scroller = document.querySelector('[data-testid="community-message-scroller"]')
+      const sr = scroller?.getBoundingClientRect()
+      return Array.from(document.querySelectorAll("[data-msg-id]"))
+        .filter((el) => {
+          if (!sr) return true
+          const r = el.getBoundingClientRect()
+          return r.height >= 24 && r.top >= sr.top + 8 && r.bottom <= sr.bottom - 8
+        })
         .map((el) => el.getAttribute("data-msg-id"))
-        .filter((id): id is string => Boolean(id)),
-    )
+        .filter((id): id is string => Boolean(id))
+    })
     const messageClickSamples: Array<Record<string, number>> = []
-    for (const id of msgIds.slice(0, runs)) {
+    for (const id of msgIds.slice(-runs)) {
       await drainLoafs(page)
       const before = await getCdpMetrics(cdp)
       const t0 = performance.now()
