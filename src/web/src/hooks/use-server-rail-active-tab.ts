@@ -9,30 +9,54 @@ export type RailActiveTabGeometry = {
   readonly flushTop: boolean
   readonly visible: boolean
   readonly animate: boolean
+  readonly folderTransition?: boolean
 }
 
 const TAB_PADDING = 4
+const FOLDER_TRANSITION_TRACK_MS = 220
 
 function snapDevicePixel(value: number): number {
   const dpr = typeof window !== "undefined" && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1
   return Math.round(value * dpr) / dpr
 }
 
+type MeasuredActiveTab = Omit<RailActiveTabGeometry, "animate" | "folderTransition"> & {
+  readonly kind: string
+}
+
 function measureActiveTab(
   nav: HTMLElement,
   scrollEl: HTMLElement | null,
-): Omit<RailActiveTabGeometry, "animate"> | null {
+): MeasuredActiveTab | null {
   const target = nav.querySelector<HTMLElement>("[data-rail-active-tab-target]")
   if (!target) return null
   const iconBox = target.querySelector<HTMLElement>(
     "[data-rail-drag-preview], [data-testid='community-home-button'], [data-slot='community-rail-folder-backdrop']",
   ) ?? target
   const navRect = nav.getBoundingClientRect()
-  const boxRect = iconBox.getBoundingClientRect()
-  if (navRect.height <= 0 || boxRect.height <= 0) return null
+  if (navRect.height <= 0) return null
 
-  const kind = target.dataset.railActiveTabTarget
-  const top = snapDevicePixel(boxRect.top - navRect.top - TAB_PADDING)
+  let boxRect = iconBox.getBoundingClientRect()
+  let effectiveTop = boxRect.top
+
+  const drawer = target.closest<HTMLElement>("[data-rail-folder-drawer]")
+  const folderSurface = drawer?.closest<HTMLElement>("[data-slot='community-rail-folder-surface']")
+  const folderHeader = folderSurface?.querySelector<HTMLElement>("[data-rail-drag-preview]")
+  if (drawer && folderHeader) {
+    const headerRect = folderHeader.getBoundingClientRect()
+    const drawerRect = drawer.getBoundingClientRect()
+    if (boxRect.height <= 0) {
+      boxRect = headerRect
+      effectiveTop = headerRect.top
+    } else if (headerRect.height > 0 && boxRect.bottom > drawerRect.bottom + 1) {
+      effectiveTop = Math.min(boxRect.top, Math.max(headerRect.top, drawerRect.bottom - boxRect.height))
+    }
+  }
+
+  if (boxRect.height <= 0) return null
+
+  const kind = target.dataset.railActiveTabTarget ?? "server"
+  const top = snapDevicePixel(effectiveTop - navRect.top - TAB_PADDING)
   const left = snapDevicePixel(Math.max(0, boxRect.left - navRect.left - TAB_PADDING))
   const height = snapDevicePixel(boxRect.height + TAB_PADDING * 2)
   const flushTop = kind === "home"
@@ -40,47 +64,62 @@ function measureActiveTab(
   let visible = true
   if (scrollEl && scrollEl.contains(target)) {
     const scrollRect = scrollEl.getBoundingClientRect()
-    visible = boxRect.bottom > scrollRect.top + 8 && boxRect.top < scrollRect.bottom - 8
+    const effectiveBottom = effectiveTop + boxRect.height
+    visible = effectiveBottom > scrollRect.top + 8 && effectiveTop < scrollRect.bottom - 8
   }
 
-  return { top, left, height, flushTop, visible }
+  return { top, left, height, flushTop, visible, kind }
 }
 
 /**
  * Tracks the active Server/Home/Folder icon inside the Server Rail so a single
  * persistent folder-tab backdrop can smoothly glide between targets while
- * staying locked without transition lag during scroll or resize.
+ * staying locked without transition lag during scroll, folder expand/collapse,
+ * or resize.
  */
 export function useServerRailActiveTab({
   navRef,
   scrollRef,
   activeKey,
+  layoutKey = "",
   hidden,
 }: {
   navRef: RefObject<HTMLElement | null>
   scrollRef: RefObject<HTMLElement | null>
   activeKey: string
+  layoutKey?: string
   hidden?: boolean
 }): RailActiveTabGeometry | null {
   const [geometry, setGeometry] = useState<RailActiveTabGeometry | null>(null)
-  const prevKeyRef = useRef<string | null>(null)
+  const prevStateRef = useRef<{ activeKey: string; layoutKey: string; kind: string } | null>(null)
 
   useLayoutEffect(() => {
     const nav = navRef.current
     if (!nav) return
     const next = measureActiveTab(nav, scrollRef.current)
-    const keyChanged = prevKeyRef.current !== null && prevKeyRef.current !== activeKey
-    prevKeyRef.current = activeKey
+    const prev = prevStateRef.current
+    const activeChanged = prev !== null && prev.activeKey !== activeKey
+    const layoutChanged = prev !== null && prev.layoutKey !== layoutKey
+    const collapsedIntoFolder = !activeChanged && layoutChanged && prev?.kind === "server" && next?.kind === "folder"
+
     if (!next) {
-      setGeometry(null)
+      prevStateRef.current = { activeKey, layoutKey, kind: prev?.kind ?? "" }
+      if (!nav.querySelector("[data-rail-active-tab-target]")) {
+        setGeometry(null)
+      }
       return
     }
+    prevStateRef.current = { activeKey, layoutKey, kind: next.kind }
     setGeometry({
-      ...next,
+      top: next.top,
+      left: next.left,
+      height: next.height,
+      flushTop: next.flushTop,
       visible: next.visible && !hidden,
-      animate: keyChanged,
+      animate: activeChanged || collapsedIntoFolder,
+      folderTransition: collapsedIntoFolder,
     })
-  }, [activeKey, hidden, navRef, scrollRef])
+  }, [activeKey, hidden, layoutKey, navRef, scrollRef])
 
   useEffect(() => {
     const nav = navRef.current
@@ -103,10 +142,57 @@ export function useServerRailActiveTab({
         ) {
           return current
         }
-        return { ...next, visible, animate: false }
+        return {
+          top: next.top,
+          left: next.left,
+          height: next.height,
+          flushTop: next.flushTop,
+          visible,
+          animate: false,
+          folderTransition: false,
+        }
       })
     }
 
+    let rafId: number | null = null
+    const stopTracking = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId)
+        rafId = null
+      }
+    }
+    // Track folder grid-template-rows expand/collapse (150ms ease-out) frame-by-frame
+    // whenever a real CSS drawer transition runs so the cutout stays pixel-locked
+    // without queueing idle animation frames when no transition is active.
+    const startFolderTracking = (event: TransitionEvent) => {
+      if (event.propertyName !== "grid-template-rows") return
+      if (typeof requestAnimationFrame !== "function") return
+      stopTracking()
+      const startTime = typeof performance !== "undefined" ? performance.now() : Date.now()
+      const step = () => {
+        const now = typeof performance !== "undefined" ? performance.now() : Date.now()
+        const target = nav.querySelector<HTMLElement>("[data-rail-active-tab-target]")
+        if (target?.dataset.railActiveTabTarget !== "folder") {
+          syncStatic()
+        }
+        if (now - startTime < FOLDER_TRANSITION_TRACK_MS) {
+          rafId = requestAnimationFrame(step)
+        } else {
+          rafId = null
+          syncStatic()
+        }
+      }
+      rafId = requestAnimationFrame(step)
+    }
+    const endFolderTracking = (event: TransitionEvent) => {
+      if (event.propertyName !== "grid-template-rows") return
+      stopTracking()
+      syncStatic()
+    }
+
+    nav.addEventListener("transitionrun", startFolderTracking)
+    nav.addEventListener("transitionend", endFolderTracking)
+    nav.addEventListener("transitioncancel", endFolderTracking)
     scrollEl?.addEventListener("scroll", syncStatic, { passive: true })
     window.addEventListener("resize", syncStatic, { passive: true })
     window.visualViewport?.addEventListener("resize", syncStatic)
@@ -116,12 +202,16 @@ export function useServerRailActiveTab({
     const target = nav.querySelector<HTMLElement>("[data-rail-active-tab-target]")
     if (target) observer?.observe(target)
     return () => {
+      stopTracking()
+      nav.removeEventListener("transitionrun", startFolderTracking)
+      nav.removeEventListener("transitionend", endFolderTracking)
+      nav.removeEventListener("transitioncancel", endFolderTracking)
       scrollEl?.removeEventListener("scroll", syncStatic)
       window.removeEventListener("resize", syncStatic)
       window.visualViewport?.removeEventListener("resize", syncStatic)
       observer?.disconnect()
     }
-  }, [activeKey, hidden, navRef, scrollRef])
+  }, [activeKey, hidden, layoutKey, navRef, scrollRef])
 
   return geometry
 }

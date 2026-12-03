@@ -62,6 +62,7 @@ export function ShellFrameOverlays({
         onOpenChange={controller.onUserSettingsOpenChange}
       >
         <DialogContent
+          data-alook="settings-dialog"
           className="flex h-full max-h-full w-full max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 sm:h-[calc(100%-4rem)] sm:max-h-180 sm:w-[calc(100%-4rem)] sm:max-w-4xl sm:rounded-xl"
           showCloseButton={false}
           aria-labelledby={settingsTitleId}

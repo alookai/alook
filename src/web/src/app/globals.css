@@ -3591,14 +3591,14 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   pointer-events: none;
 }
 
-:where([data-slot="dialog-content"]:has([data-alook="settings-shell"])),
+:where([data-slot="dialog-content"][data-alook="settings-dialog"]),
 :where([data-slot="dialog-content"][data-alook="stage-dialog"]) {
   padding: 0;
   gap: 0;
   overflow: hidden;
 }
 
-:where([data-slot="dialog-content"]:has([data-alook="settings-shell"])),
+:where([data-slot="dialog-content"][data-alook="settings-dialog"]),
 :where([data-alook="settings-shell"]) {
   background-color: var(--settings-frame, var(--sidebar));
 }
@@ -3639,7 +3639,7 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
 @layer base {
   :where([data-alook="app-shell"]),
   :where([data-community-shell]),
-  :where(body:has([data-community-shell])) :where(
+  :where(html[data-community-shell-active]) :where(
     [data-slot="dialog-content"],
     [data-slot="alert-dialog-content"],
     [data-slot="sheet-content"],
@@ -3657,7 +3657,7 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   }
 
   :where([data-alook="app-shell"], [data-community-shell]) :where(input, textarea, [contenteditable]:not([contenteditable="false"])),
-  :where(body:has([data-community-shell])) :where(
+  :where(html[data-community-shell-active]) :where(
     [data-slot="dialog-content"],
     [data-slot="alert-dialog-content"],
     [data-slot="sheet-content"],
@@ -4000,8 +4000,8 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   opacity: 0;
 }
 
-.group:hover [data-slot="community-server-rail-indicator"][data-idle="true"],
-.group:has(:focus-visible) [data-slot="community-server-rail-indicator"][data-idle="true"] {
+[data-community-rail] .group:hover [data-slot="community-server-rail-indicator"][data-idle="true"],
+[data-community-rail] .group:focus-within [data-slot="community-server-rail-indicator"][data-idle="true"] {
   opacity: 1;
 }
 
@@ -4024,6 +4024,13 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
     transform 280ms cubic-bezier(0.32, 0.72, 0, 1),
     height 280ms cubic-bezier(0.32, 0.72, 0, 1),
     opacity 180ms ease-out;
+}
+
+.alook-rail-active-tab[data-animate="true"][data-folder-transition="true"] {
+  transition:
+    transform 150ms ease-out,
+    height 150ms ease-out,
+    opacity 150ms ease-out;
 }
 
 /* Seam bridge covering [data-alook="app-surface"]'s left hairline along the active tab's inner height */

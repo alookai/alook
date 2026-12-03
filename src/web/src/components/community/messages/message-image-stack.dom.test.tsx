@@ -158,12 +158,30 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     expect(cards[0]?.style.filter).toBe("brightness(0.92)")
     expect(cards[2]?.style.filter).toBe("")
 
-    // Leaving collapses back to angled stack and clears highlight/dimming
+    // Leaving keeps the stack expanded through the 450ms dwell so crossing back never snaps shut
+    vi.useFakeTimers()
     fireEvent.pointerLeave(stack, { pointerType: "mouse" })
+    expect(stack).toHaveAttribute("data-stack-state", "expanded")
+    act(() => {
+      vi.advanceTimersByTime(300)
+    })
+    expect(stack).toHaveAttribute("data-stack-state", "expanded")
+    // Re-entering before dwell expires cancels collapse
+    fireEvent.pointerEnter(stack, { pointerType: "mouse" })
+    act(() => {
+      vi.advanceTimersByTime(300)
+    })
+    expect(stack).toHaveAttribute("data-stack-state", "expanded")
+    // Leaving again and letting the full dwell elapse collapses back to angled stack
+    fireEvent.pointerLeave(stack, { pointerType: "mouse" })
+    act(() => {
+      vi.advanceTimersByTime(450)
+    })
     expect(stack).toHaveAttribute("data-stack-state", "stacked")
     expect(stack).not.toHaveAttribute("data-stack-highlighted-slot")
     expect(cards[0]?.style.filter).toBe("")
     expect(cards[1]?.style.transform).toContain("rotate(2.5deg)")
+    vi.useRealTimers()
 
     // Keyboard focus-within fans out and elevates the focused back card
     const buttons = stack.querySelectorAll<HTMLButtonElement>("button")

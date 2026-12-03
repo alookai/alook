@@ -7,9 +7,11 @@ import { toast } from "sonner"
 import { ImageOff } from "@/components/icons/lucide"
 import { RemoteContentImage } from "@/components/remote-image/remote-image"
 import { useMessageImageStackThrow, type StackThrowPhase } from "@/hooks/community/use-message-image-stack-throw"
+import { useHoverCollapseDwell } from "@/hooks/use-hover-dwell"
 import type { ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { useFileDownload } from "@/lib/file-download"
+import { captureFlightRect } from "@/lib/motion/lightbox-flight"
 import { cn } from "@/lib/utils"
 import { AttachmentContextMenu } from "./attachment-context-menu"
 import { withImageGallery } from "./image-preview-gallery"
@@ -32,6 +34,7 @@ const TOUCH_SWIPE_THRESHOLD_PX = 36
 const TOUCH_SWIPE_INTENT_PX = 8
 const TOUCH_SWIPE_AXIS_RATIO = 1.2
 const THROW_OUT_X_PX = 160
+const HOVER_COLLAPSE_DELAY_MS = 450
 
 interface DragSwipeGesture {
   pointerId: number | null
@@ -124,6 +127,7 @@ function StackCard({
     <div
       data-stack-card-slot={slot}
       data-stack-card-index={item.index}
+      data-lightbox-source={`${messageId}:${item.index}`}
       data-stack-card-highlighted={highlighted ? "true" : undefined}
       data-stack-card-throwing={isThrowingOut ? "true" : isSettlingHidden ? "settle" : undefined}
       onPointerEnter={onCardPointerEnter}
@@ -213,6 +217,7 @@ export function MessageImageStack({
   const cardMeasureRef = useRef<HTMLDivElement | null>(null)
   const dragGestureRef = useRef<DragSwipeGesture | null>(null)
   const suppressNextClickRef = useRef(false)
+  const { cancel: cancelCollapseTimer, schedule: scheduleCollapseTimer } = useHoverCollapseDwell(HOVER_COLLAPSE_DELAY_MS)
 
   const isScrollHoverSuppressed = () => (
     Boolean(overlayHost?.isScrolling())
@@ -272,6 +277,7 @@ export function MessageImageStack({
   }
 
   const beginDrag = (clientX: number, clientY: number, pointerId: number | null) => {
+    cancelCollapseTimer()
     clearThrow()
     suppressNextClickRef.current = false
     setHovered(false)
@@ -342,14 +348,17 @@ export function MessageImageStack({
   const handlePointerEnter = (event: React.PointerEvent<HTMLDivElement>) => {
     if (selectMode || touchOnlyMode || event.pointerType === "touch") return
     if (isScrollHoverSuppressed()) return
+    cancelCollapseTimer()
     syncFanStep()
     setHovered(true)
   }
 
   const handlePointerLeave = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "touch") return
-    setHovered(false)
-    setHoveredSlot(null)
+    scheduleCollapseTimer(() => {
+      setHovered(false)
+      setHoveredSlot(null)
+    })
   }
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -368,6 +377,7 @@ export function MessageImageStack({
     if (event.pointerType === "touch") return
     if (!touchOnlyMode) {
       if (selectMode || isScrollHoverSuppressed()) return
+      cancelCollapseTimer()
       if (!hovered) {
         syncFanStep()
         setHovered(true)
@@ -419,6 +429,7 @@ export function MessageImageStack({
 
   const handleFocus = () => {
     if (selectMode || touchOnlyMode) return
+    cancelCollapseTimer()
     syncFanStep()
     setFocused(true)
   }
@@ -472,15 +483,21 @@ export function MessageImageStack({
         suppressNextClickRef.current = false
         return
       }
+      const key = `${message.id}:${item.index}`
+      const sourceEl = containerRef.current?.querySelector<HTMLElement>(
+        `[data-lightbox-source="${CSS.escape(key)}"]`,
+      )
+      const originRect = captureFlightRect(sourceEl?.querySelector("img") ?? sourceEl) ?? undefined
       onPreviewImage(
         withImageGallery(
           {
-            key: `${message.id}:${item.index}`,
+            key,
             originalUrl: item.attachment.url,
             thumbnailUrl: item.attachment.thumbnailUrl,
             name: item.attachment.name,
             width: item.attachment.width,
             height: item.attachment.height,
+            originRect,
           },
           [message],
         ),
