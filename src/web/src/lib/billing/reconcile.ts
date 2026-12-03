@@ -123,7 +123,9 @@ async function acknowledgedFounderSession(stripe: Stripe, env: Env, row: Billing
   }
   if (!session) return false
   assertStripeMode(env, session)
-  return session.status === "complete" && session.payment_status === "paid" && session.mode === "subscription"
+  return session.status === "complete"
+    && (session.payment_status === "paid" || session.payment_status === "no_payment_required")
+    && session.mode === "subscription"
     && stripeId(session.customer) === row.customerId && stripeId(session.subscription) === subscription.id
     && session.client_reference_id === row.userId && session.metadata?.alook_user_id === row.userId
     && session.metadata?.alook_attempt_id === attempt.id
