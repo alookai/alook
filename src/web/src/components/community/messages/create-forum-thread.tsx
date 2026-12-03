@@ -9,7 +9,10 @@ import type { UploadFileArgs, UploadFileResult } from "@/lib/community/attachmen
 import { PlusCircle, Upload, X } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
+import { IconButton } from "@/components/ui/icon-button"
 import { Kbd } from "@/components/ui/kbd"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import {
   DropdownMenu,
@@ -29,6 +32,38 @@ import {
 import type { Member } from "@/lib/community/models/people"
 import { useUploadFile } from "@/hooks/community/mutations/uploads"
 import { zipUploadResultsWithDimensions } from "@/lib/community/attachment-upload"
+
+function ForumThreadAddMenu({ onUpload }: { onUpload: () => void }) {
+  const hoverCapable = useHoverCapable()
+  const triggerButton = (
+    <Button variant="ghost" size="icon"
+      type="button"
+      className="grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
+      aria-label="Add"
+    />
+  )
+  return (
+    <DropdownMenu>
+      {hoverCapable ? (
+        <Tooltip>
+          <DropdownMenuTrigger render={<TooltipTrigger render={triggerButton} />}>
+            <PlusCircle className="size-5" />
+          </DropdownMenuTrigger>
+          <TooltipContent>Add attachment</TooltipContent>
+        </Tooltip>
+      ) : (
+        <DropdownMenuTrigger render={triggerButton}>
+          <PlusCircle className="size-5" />
+        </DropdownMenuTrigger>
+      )}
+      <DropdownMenuContent side="top" align="start" className="w-44">
+        <DropdownMenuItem onClick={onUpload}>
+          <Upload className="size-4" /> Upload a File
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
 
 // A forum post's body IS the first message in its thread — content plus any
 // attachments and the audience-broadcast `mentionType` extracted from the body
@@ -148,14 +183,14 @@ export function CreateForumThread({
             maxLength={MAX_CHANNEL_NAME_LENGTH}
             className="w-full min-w-0 bg-transparent text-2xl font-semibold outline-none placeholder:text-muted-foreground"
           />
-          <Button variant="ghost" size="icon-sm"
+          <IconButton variant="ghost" size="icon-sm"
             type="button"
             onClick={onCancelGuarded}
             className="grid size-6 shrink-0 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-            aria-label="Cancel post"
+            tooltip="Cancel post"
           >
             <X className="size-5" />
-          </Button>
+          </IconButton>
         </div>
         <Composer
           sendContract="deferred"
@@ -173,24 +208,7 @@ export function CreateForumThread({
           onDirty={setBodyHasContent}
         />
         <div className="mt-2 flex items-center gap-3">
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={(
-                <Button variant="ghost" size="icon"
-                  type="button"
-                  className="grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
-                  aria-label="Add"
-                />
-              )}
-            >
-              <PlusCircle className="size-5" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent side="top" align="start" className="w-44">
-              <DropdownMenuItem onClick={() => bodyComposerRef.current?.openFilePicker()}>
-                <Upload className="size-4" /> Upload a File
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <ForumThreadAddMenu onUpload={() => bodyComposerRef.current?.openFilePicker()} />
           <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
             <Kbd>⇧</Kbd>
             <span>+</span>

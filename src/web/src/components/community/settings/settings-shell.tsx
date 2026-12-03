@@ -5,7 +5,7 @@ import type { LucideIcon } from "lucide-react"
 import type { ComponentProps, ReactNode } from "react"
 import { X } from "@/components/icons/lucide";
 import styles from "./settings-shell.module.css"
-import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useBreakpoint } from "@/hooks/use-mobile"
@@ -74,17 +74,17 @@ export function SettingsShell<Value extends string>({
       <header data-alook="settings-header" className="col-start-1 row-start-1 flex h-16 min-w-0 items-center px-4 sm:col-start-2 sm:px-8">
         {/* The title sits on the same column edge as the panel content (QA #20). */}
         <div className="min-w-0 flex-1"><h1 id={titleId} className="mx-auto w-full max-w-xl truncate text-lg font-medium tracking-tight">{title}</h1></div>
-        <Button
+        <IconButton
           variant="ghost"
           size="icon-sm"
           className="size-11 sm:size-8"
           onClick={onClose}
           disabled={disabled}
-          aria-label="Close settings"
+          tooltip="Close settings"
           data-testid={tid.settingsClose}
         >
           <X className="size-4" />
-        </Button>
+        </IconButton>
       </header>
 
       <ScrollAreaRoot

@@ -1,6 +1,6 @@
 {
   "name": "@alook/app",
-  "version": "0.1.80",
+  "version": "0.1.81",
   "description": "Run Alook locally — one command, no clone needed",
   "license": "Apache-2.0",
   "homepage": "https://github.com/alookai/alook#readme",
@@ -39,8 +39,14 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
+    "@jsquash/jpeg": "^1.6.0",
+    "@jsquash/png": "^3.1.1",
+    "@jsquash/resize": "^2.1.1",
+    "@jsquash/webp": "^1.5.0",
     "commander": "^15.1.0",
-    "sharp": "^0.35.5",
+    "omggif": "^1.0.10",
+    "quickjs-emscripten-core": "^0.32.0",
     "ws": "^8.23.1",
     "wrangler": "4.169.0"
   },

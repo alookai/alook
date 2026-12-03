@@ -7,10 +7,35 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { tid } from "@/lib/community/testids"
 import { BotCardView } from "./bot-card-view"
 import { MachineQuotaSummary } from "./bot-quota-summary"
 import type { BotListController, BotMachineGroup } from "./bot-list-types"
+
+function BotActionsMenuTrigger() {
+  return (
+    <Tooltip>
+      <DropdownMenuTrigger
+        render={
+          <TooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Bot actions"
+                className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <MoreVertical className="size-4" />
+              </Button>
+            }
+          />
+        }
+      />
+      <TooltipContent>Bot actions</TooltipContent>
+    </Tooltip>
+  )
+}
 
 export function renderBotMachineGroup(
   { machineId, machine, bots }: BotMachineGroup,
@@ -108,18 +133,7 @@ export function renderBotMachineGroup(
               )}
               actions={(
                 <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label="Bot actions"
-                        className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-                      >
-                        <MoreVertical className="size-4" />
-                      </Button>
-                    }
-                  />
+                  <BotActionsMenuTrigger />
                   <DropdownMenuContent
                     align="end"
                     className="w-auto min-w-36 max-w-56"

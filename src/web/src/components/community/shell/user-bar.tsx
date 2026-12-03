@@ -1,6 +1,7 @@
 "use client"
 
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import {
   memo,
@@ -320,12 +321,12 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
       </button>
       <div className="flex shrink-0 items-center gap-1">
         {extension?.updateBadgePhase && (
-          <Button variant="ghost" size="icon-sm"
+          <IconButton variant="ghost" size="icon-sm"
             ref={updateBadgeRef}
             type="button"
             data-testid={tid.daemonUpdateBadge}
             className={cn(styles.target, styles.actionTarget, styles.squareButton, styles.update, "rounded-lg text-secondary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none")}
-            aria-label={updateBadgeLabel}
+            tooltip={updateBadgeLabel}
             onClick={() => {
               onRequestExtensionFocus("update")
               extension.onOpenUpdate()
@@ -335,7 +336,7 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
               "size-4",
               extension.updateBadgePhase === "updating" && "animate-spin motion-reduce:animate-none",
             )} />
-          </Button>
+          </IconButton>
         )}
         {inbox ? (() => {
           const effectiveUnreadCount = unreadCount ?? (hasUnread ? 1 : 0)
@@ -379,7 +380,7 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
           </Button>
           )
         })() : null}
-        <Button variant="ghost" size="icon-sm"
+        <IconButton variant="ghost" size="icon-sm"
           onClick={() => {
             dismissOpenSlot()
             onEditProfile?.()
@@ -391,11 +392,11 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
             "rounded-lg text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
             mobile && "active:text-foreground",
           )}
-          aria-label="User settings"
+          tooltip="User settings"
           data-testid={tid.userSettingsOpen}
         >
           <Settings className="size-4" />
-        </Button>
+        </IconButton>
       </div>
     </div>
   )

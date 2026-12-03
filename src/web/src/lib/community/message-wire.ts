@@ -51,16 +51,38 @@ function projectMessageRichContent(value: CommunityMessageResource): RichContent
 }
 
 export function presentCanonicalMessage(message: CommunityMessageResource, replyTarget?: CommunityMessageResource): Msg {
-  const resolvedReply = message.replyTo && replyTarget?.id === message.replyTo.id && replyTarget.channelId === message.channelId ? replyTarget : undefined
+  const replyId = message.replyTo?.id ?? message.replyToId
+  const resolvedReply = replyId && replyTarget?.id === replyId && replyTarget.channelId === message.channelId ? replyTarget : undefined
   const replyKey: object = resolvedReply ?? NO_REPLY_TARGET
   let byReply = presentedMessageCache.get(message)
   const cached = byReply?.get(replyKey)
   if (cached) return cached
 
-  const { channelId: _channelId, replyToId: _replyToId, clientNonce, authorAvatar, attachments: _attachments, embeds: _embeds, thread, replyTo, ...fields } = message
+  const { channelId: _channelId, replyToId, clientNonce, authorAvatar, attachments: _attachments, embeds: _embeds, thread, replyTo, ...fields } = message
+  const presentedReply: Msg["replyTo"] = replyTo
+    ? {
+        ...replyTo,
+        text: !replyTo.deleted && resolvedReply ? messagePreview(resolvedReply) : "",
+        ...(!replyTo.deleted && !resolvedReply ? { loading: true } : {}),
+      }
+    : replyToId
+      ? resolvedReply
+        ? {
+            id: resolvedReply.id,
+            authorId: resolvedReply.authorId,
+            authorName: resolvedReply.authorName ?? "",
+            text: messagePreview(resolvedReply),
+          }
+        : {
+            id: replyToId,
+            authorName: "",
+            text: "",
+            loading: true,
+          }
+      : undefined
   const presented: Msg = {
     ...fields,
-    ...(replyTo ? { replyTo: { ...replyTo, text: !replyTo.deleted && resolvedReply ? messagePreview(resolvedReply) : "", ...(!replyTo.deleted && !resolvedReply ? { loading: true } : {}) } } : {}),
+    ...(presentedReply ? { replyTo: presentedReply } : {}),
     ...(authorAvatar === undefined ? {} : { authorAvatar: authorAvatar ?? avatarInitial(message.authorName ?? "") }),
     ...(clientNonce != null ? { clientNonce } : {}),
     ...(thread ? { thread: presentMessageThread(thread) } : {}),

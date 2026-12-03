@@ -11,6 +11,7 @@ import { ChevronDown, CircleHelp, Copy, Loader2, RefreshCw, TerminalIcon } from 
 import { isDesktop, isTauri, tauriInvoke } from "@alook/shared"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { PromptCopyPreview } from "@/components/ui/prompt-copy-preview"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -570,17 +571,17 @@ function Step1({
             <code data-testid={tid.machinePairCommand} title={command} className="min-w-0 flex-1 truncate leading-relaxed">
               {command}
             </code>
-            <Button
+            <IconButton
               type="button"
               variant="ghost"
               size="icon-xs"
               data-testid={tid.machinePairCopy}
               onClick={onCopy}
               className="shrink-0 text-muted-foreground hover:text-foreground"
-              aria-label="Copy command"
+              tooltip="Copy command"
             >
               <Copy className="size-3.5" />
-            </Button>
+            </IconButton>
           </div>
           <div className="flex flex-col gap-1.5">
             <Button

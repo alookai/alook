@@ -8,6 +8,7 @@ import { isPresenceOnline } from "@alook/shared"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -77,6 +78,18 @@ export function MachineCard({
       toast.error("Copy failed")
     }
   }
+  const hoverCapable = useHoverCapable()
+  const actionsTriggerButton = (
+    <Button
+      variant="ghost"
+      size="icon"
+      aria-label="Machine actions"
+      data-testid={tid.machineActions(machine.id)}
+      className="grid size-11 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground sm:size-8"
+    >
+      <MoreVertical className="size-4" />
+    </Button>
+  )
   return (
     <MachineCardFrame>
       <div className="flex items-start justify-between gap-3">
@@ -131,19 +144,14 @@ export function MachineCard({
           </div>
         </div>
         <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Machine actions"
-                data-testid={tid.machineActions(machine.id)}
-                className="grid size-11 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground sm:size-8"
-              >
-                <MoreVertical className="size-4" />
-              </Button>
-            }
-          />
+          {hoverCapable ? (
+            <Tooltip>
+              <DropdownMenuTrigger render={<TooltipTrigger render={actionsTriggerButton} />} />
+              <TooltipContent>Machine actions</TooltipContent>
+            </Tooltip>
+          ) : (
+            <DropdownMenuTrigger render={actionsTriggerButton} />
+          )}
           <DropdownMenuContent align="end">
             {onRefresh && (isOnline || refreshing) && (
               <DropdownMenuItem

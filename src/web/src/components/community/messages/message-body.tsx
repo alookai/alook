@@ -10,6 +10,7 @@ import { MessageBodyView } from "./message-body-view"
 import type { Attachment } from "@/lib/community/models/message"
 
 type MessageBodyProps = {
+  messageId?: string
   attachments?: readonly Attachment[]
   text: string
   onOpenProfile?: OpenProfile

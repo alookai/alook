@@ -142,6 +142,7 @@ export function TextChannelSurface({
             pinnedIds: controller.pinnedIds,
             onOpenThread,
             ...controller.messageActions,
+            onQuote: inputActive ? controller.messageActions.onQuote : undefined,
             onSubmitDecisionCard: controller.sendDecisionReply,
             onPin: canManagePins ? controller.messageActions.onPin : undefined,
             onOpenProfile,

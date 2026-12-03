@@ -1,7 +1,8 @@
 import { SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER } from "@/lib/session-account"
 import { BusinessSchemaMismatch, requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION, CommunityReadErrorSchema } from "@alook/shared"
-import { decodeCommunityReadResponse } from "@/lib/community/read-response"
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION, CommunityReadErrorSchema, LOCAL_MACHINE_ID_HEADER } from "@alook/shared"
+import { communityReadTarget, decodeCommunityReadResponse } from "@/lib/community/read-response"
+import { getLocalBridgeHeader, pushLocalWakesBestEffort } from "@/lib/community/desktop-local-bridge"
 import { createStore } from "@tanstack/store";
 import { ApiError, CommunityApiError, CommunityResourceError, type CommunityApiErrorPayload, UnauthorizedError, isAbortError } from "@/lib/errors";
 
@@ -216,7 +217,20 @@ export async function apiFetch<T>(path: string, options?: ApiRequestOptions): Pr
     options?.assertActive?.();
     if (options?.signal?.aborted) throw new DOMException("Cancelled request", "AbortError");
   };
-  const res = await apiFetchResponse(path, options);
+  let requestOptions = options;
+  let localBridgeMachineId: string | undefined;
+  if (communityReadTarget(path, options?.method)?.resource === "posted") {
+    const localHeader = getLocalBridgeHeader();
+    localBridgeMachineId = localHeader[LOCAL_MACHINE_ID_HEADER];
+    if (localBridgeMachineId) {
+      const mergedHeaders = new Headers(options?.headers);
+      if (!mergedHeaders.has(LOCAL_MACHINE_ID_HEADER)) {
+        mergedHeaders.set(LOCAL_MACHINE_ID_HEADER, localBridgeMachineId);
+      }
+      requestOptions = { ...options, headers: mergedHeaders };
+    }
+  }
+  const res = await apiFetchResponse(path, requestOptions);
   if (res.status === 204) {
     qualify();
     return undefined as T;
@@ -225,7 +239,22 @@ export async function apiFetch<T>(path: string, options?: ApiRequestOptions): Pr
   try {
     const body: unknown = JSON.parse(text);
     qualify();
-    return decodeCommunityReadResponse(path, options?.method, res, body, COMMUNITY_CONTRACT_VERSION) as T;
+    const decoded = decodeCommunityReadResponse(path, options?.method, res, body, COMMUNITY_CONTRACT_VERSION);
+    if (
+      res.status === 201
+      && localBridgeMachineId
+      && decoded
+      && typeof decoded === "object"
+      && "localWakes" in decoded
+      && Array.isArray((decoded as { localWakes?: unknown }).localWakes)
+      && (decoded as { localWakes: unknown[] }).localWakes.length > 0
+    ) {
+      void pushLocalWakesBestEffort(
+        localBridgeMachineId,
+        (decoded as { localWakes: unknown[] }).localWakes,
+      );
+    }
+    return decoded as T;
   } catch (error) {
     qualify();
     if (isAbortError(error)) throw error;

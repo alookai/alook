@@ -4,7 +4,8 @@ vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
   return { ...actual, queries: { ...actual.queries, communityMachine: { ...actual.queries.communityMachine, listMachinesForUser: mocks.list } } }
 })
-import { readPlatformMachines, projectModelOptions, projectMachineBackends } from "./machine-options.server"
+import { projectModelOptions, projectMachineBackends } from "@alook/shared"
+import { readPlatformMachines } from "./machine-options.server"
 
 beforeEach(() => vi.clearAllMocks())
 it("scopes the machine list to the owner and projects both online and offline targets", async () => {

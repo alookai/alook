@@ -8,9 +8,9 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 387,
+    "composition": 390,
     "environment": 14,
-    "direct": 174,
+    "direct": 176,
     "nonvisual": 33
   },
   "entries": [
@@ -2091,7 +2091,9 @@
     {
       "source": "src/web/src/components/community/bots/bot-list-machine-group.tsx",
       "application": "Web",
-      "candidates": [],
+      "candidates": [
+        "BotActionsMenuTrigger"
+      ],
       "kind": "composition",
       "examples": [
         {
@@ -3637,7 +3639,8 @@
       "source": "src/web/src/components/community/messages/create-forum-thread.tsx",
       "application": "Web",
       "candidates": [
-        "CreateForumThread"
+        "CreateForumThread",
+        "ForumThreadAddMenu"
       ],
       "kind": "composition",
       "examples": [
@@ -3704,7 +3707,8 @@
       "application": "Web",
       "candidates": [
         "HtmlAttachmentPreview",
-        "HtmlPreviewDocument"
+        "HtmlPreviewDocument",
+        "HtmlPreviewFullscreenFrame"
       ],
       "kind": "composition",
       "examples": [
@@ -3782,6 +3786,37 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/message-block-action-bar.tsx",
+      "application": "Web",
+      "candidates": [
+        "MessageBlockActionBar",
+        "MessageBlockActionButton"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-embedded-message-blocks--all-blocks",
+          "region": "Unified top-right hover, focus-within, and touch action bar shared by HTML Preview, Table, Code, and Mermaid blocks."
+        }
+      ],
+      "reason": "The story mounts all four embedded message blocks with the unified action bar; clipboard and touch interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/message-block-fullscreen-modal.tsx",
+      "application": "Web",
+      "candidates": [
+        "MessageBlockFullscreenModal"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-embedded-message-blocks--all-blocks",
+          "region": "Lightbox-style fullscreen overlay with centered canvas, minimal Close, ESC/backdrop dismiss, and Mermaid zoom controls."
+        }
+      ],
+      "reason": "The story mounts the fullscreen modal through each embedded block's Fullscreen action; keyboard and zoom interactions require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/community/messages/message-body-full.tsx",
@@ -3983,6 +4018,35 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/messages/message-markdown-blocks.tsx",
+      "application": "Web",
+      "candidates": [
+        "MarkdownCodeBlock",
+        "MarkdownCodeOrMermaidBlock",
+        "MarkdownMermaidBlock",
+        "MarkdownTableBlock",
+        "MermaidFullscreenCanvas",
+        "MessageMarkdownContext",
+        "MessageMarkdownPluginsProvider"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-embedded-message-blocks--table",
+          "region": "Markdown table with one-click HTML+Markdown copy, overflow Expand, and fullscreen modal."
+        },
+        {
+          "story": "web-business-embedded-message-blocks--code",
+          "region": "Fenced code block with Copy, overflow Expand, and fullscreen modal."
+        },
+        {
+          "story": "web-business-embedded-message-blocks--mermaid",
+          "region": "Mermaid diagram with Copy, overflow Expand, and fullscreen modal with zoom bar."
+        }
+      ],
+      "reason": "The stories mount the custom Streamdown Table, Code, and Mermaid block wrappers inside MessageBody; clipboard and fullscreen zoom interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/community/messages/message-markdown.tsx",
       "application": "Web",
       "candidates": [],
@@ -4096,6 +4160,25 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/messages/message-selection-quote-overlay.tsx",
+      "application": "Web",
+      "candidates": [
+        "SelectionQuotePill"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-message-selection-quote--desktop-floating-quote",
+          "region": "Desktop floating Quote pill portaled above single-message text selection"
+        },
+        {
+          "story": "web-business-message-selection-quote--mobile-floating-quote",
+          "region": "Mobile floating Quote pill portaled above single-message text selection"
+        }
+      ],
+      "reason": "Both interactive stories mount real MessageList, Message, ConversationFooterShell, and Composer instances wired to SelectionQuotePill. Selection and send interactions execute locally without server writes."
+    },
+    {
       "source": "src/web/src/components/community/messages/message-share-dialog.tsx",
       "application": "Web",
       "candidates": [
@@ -4103,6 +4186,10 @@
       ],
       "kind": "composition",
       "examples": [
+        {
+          "story": "web-business-share-card--desktop-preview",
+          "region": "Open share dialog from the fixed-width ShareCard workbench; clipboard/save outcome is not implied"
+        },
         {
           "story": "web-business-message-tools--share-card",
           "region": "Open actual share card; clipboard/save outcome is not implied"
@@ -4117,6 +4204,7 @@
         "HostedMessageRow",
         "Icon",
         "Message",
+        "MessageHoverToolbar",
         "MessageImpl",
         "StandaloneMessageRow"
       ],
@@ -4224,7 +4312,8 @@
       "source": "src/web/src/components/community/messages/redacted-content.tsx",
       "application": "Web",
       "candidates": [
-        "RedactedCode"
+        "RedactedCode",
+        "RedactedCodeBlock"
       ],
       "kind": "composition",
       "examples": [
@@ -4332,11 +4421,15 @@
       "candidates": [
         "ShareCard"
       ],
-      "kind": "composition",
+      "kind": "direct",
       "examples": [
         {
-          "story": "web-business-message-tools--share-card",
-          "region": "Live ShareCard mounted inside MessageShareDialog; clipboard/save outcome is not implied"
+          "story": "web-business-share-card--desktop-preview",
+          "region": "Fixed 560px ShareCard layout, proportional preview scaling, and drag-to-highlight"
+        },
+        {
+          "story": "web-business-share-card--mobile-scaled-preview",
+          "region": "Proportionally scaled 560px ShareCard inside a 360px mobile stage"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -4350,8 +4443,8 @@
       "kind": "composition",
       "examples": [
         {
-          "story": "web-business-message-tools--share-card",
-          "region": "Adaptive die-cut SVG sticker frame mounted inside ShareCard; clipboard/save outcome is not implied"
+          "story": "web-business-share-card--desktop-preview",
+          "region": "Adaptive die-cut SVG sticker frame tracking the fixed 560px ShareCard"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -4880,6 +4973,7 @@
       "source": "src/web/src/components/community/schedule/schedule-workspace.tsx",
       "application": "Web",
       "candidates": [
+        "ScheduleDesktopNavTray",
         "ScheduleWorkspace"
       ],
       "kind": "direct",
@@ -5898,10 +5992,9 @@
       "candidates": [
         "BotMarkSticker",
         "BotMarkStickerView",
-        "NotebookBinding",
-        "StickerState",
-        "ThoughtTime",
-        "ThoughtsLoading"
+        "EmptyMarks",
+        "MarksLoading",
+        "StickerState"
       ],
       "kind": "composition",
       "examples": [
@@ -5948,6 +6041,7 @@
       "application": "Web",
       "candidates": [
         "BlockedFriendRow",
+        "FriendActionsDropdown",
         "FriendRow",
         "FriendSection",
         "FriendsPage",
@@ -9335,6 +9429,21 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/ui/icon-button.tsx",
+      "application": "Web",
+      "candidates": [
+        "IconButton"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-foundations-iconbutton--default",
+          "region": "Variant, size, disabled explanation and hover-gated tooltip controls"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/ui/input-otp.tsx",
       "application": "Web",
       "candidates": [
@@ -10306,6 +10415,36 @@
       "source": "src/storybook/stories/business/loading-and-errors.stories.tsx"
     },
     {
+      "id": "web-business-embedded-message-blocks--html-preview",
+      "title": "Web/Business/Embedded message blocks",
+      "name": "Html Preview",
+      "source": "src/storybook/stories/business/message-blocks.stories.tsx"
+    },
+    {
+      "id": "web-business-embedded-message-blocks--table",
+      "title": "Web/Business/Embedded message blocks",
+      "name": "Table",
+      "source": "src/storybook/stories/business/message-blocks.stories.tsx"
+    },
+    {
+      "id": "web-business-embedded-message-blocks--code",
+      "title": "Web/Business/Embedded message blocks",
+      "name": "Code",
+      "source": "src/storybook/stories/business/message-blocks.stories.tsx"
+    },
+    {
+      "id": "web-business-embedded-message-blocks--mermaid",
+      "title": "Web/Business/Embedded message blocks",
+      "name": "Mermaid",
+      "source": "src/storybook/stories/business/message-blocks.stories.tsx"
+    },
+    {
+      "id": "web-business-embedded-message-blocks--all-blocks",
+      "title": "Web/Business/Embedded message blocks",
+      "name": "All Blocks",
+      "source": "src/storybook/stories/business/message-blocks.stories.tsx"
+    },
+    {
       "id": "web-business-message-tools--context",
       "title": "Web/Business/Message tools",
       "name": "Context",
@@ -10340,6 +10479,18 @@
       "title": "Web/Business/Full message markdown",
       "name": "Rich",
       "source": "src/storybook/stories/business/message-markdown.stories.tsx"
+    },
+    {
+      "id": "web-business-message-selection-quote--desktop-floating-quote",
+      "title": "Web/Business/Message selection quote",
+      "name": "Desktop Floating Quote",
+      "source": "src/storybook/stories/business/message-selection-quote.stories.tsx"
+    },
+    {
+      "id": "web-business-message-selection-quote--mobile-floating-quote",
+      "title": "Web/Business/Message selection quote",
+      "name": "Mobile Floating Quote",
+      "source": "src/storybook/stories/business/message-selection-quote.stories.tsx"
     },
     {
       "id": "web-business-message--text",
@@ -10514,6 +10665,24 @@
       "title": "Web/Business/Schedule",
       "name": "Loading Skeleton",
       "source": "src/storybook/stories/business/schedule.stories.tsx"
+    },
+    {
+      "id": "web-business-share-card--desktop-preview",
+      "title": "Web/Business/Share card",
+      "name": "Desktop Preview",
+      "source": "src/storybook/stories/business/share-card.stories.tsx"
+    },
+    {
+      "id": "web-business-share-card--mobile-scaled-preview",
+      "title": "Web/Business/Share card",
+      "name": "Mobile Scaled Preview",
+      "source": "src/storybook/stories/business/share-card.stories.tsx"
+    },
+    {
+      "id": "web-business-share-card--rich-media-card",
+      "title": "Web/Business/Share card",
+      "name": "Rich Media Card",
+      "source": "src/storybook/stories/business/share-card.stories.tsx"
     },
     {
       "id": "web-business-shell-details--running-bots",
@@ -10802,6 +10971,24 @@
       "title": "Web/Foundations/Form fields",
       "name": "Disabled",
       "source": "src/storybook/stories/foundations/fields.stories.tsx"
+    },
+    {
+      "id": "web-foundations-iconbutton--default",
+      "title": "Web/Foundations/IconButton",
+      "name": "Default",
+      "source": "src/storybook/stories/foundations/icon-button.stories.tsx"
+    },
+    {
+      "id": "web-foundations-iconbutton--secondary",
+      "title": "Web/Foundations/IconButton",
+      "name": "Secondary",
+      "source": "src/storybook/stories/foundations/icon-button.stories.tsx"
+    },
+    {
+      "id": "web-foundations-iconbutton--disabled-with-explanation",
+      "title": "Web/Foundations/IconButton",
+      "name": "Disabled With Explanation",
+      "source": "src/storybook/stories/foundations/icon-button.stories.tsx"
     },
     {
       "id": "web-foundations-icons--all-identities",

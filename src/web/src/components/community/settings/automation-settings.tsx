@@ -7,6 +7,7 @@ import { ChevronDown, Copy, KeyRound, Pencil, Trash2 } from "@/components/icons/
 import { EmptyState } from "../empty-state"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { Badge } from "@/components/ui/badge"
 import { Switch } from "@/components/ui/switch"
 import { Input } from "@/components/ui/input"
@@ -219,8 +220,8 @@ export function AutomationSettings({ userId }: { userId: string }) {
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2">
             <h2 className="flex min-h-11 min-w-0 items-center gap-2 text-base leading-6 font-medium sm:min-h-8"><span className="min-w-0 wrap-break-word">{code.name}</span>{code.purpose === "onboarding" ? <Badge variant="secondary">Onboarding</Badge> : null}</h2>
             <div className="flex items-center gap-2">
-              <Button variant="ghost" size="icon" className="size-11 sm:size-8" disabled={!isCurrentRead(code.id)} aria-label={`Edit ${code.name}`} onClick={() => { setError(null); setEditing(code) }}><Pencil className="size-4" /></Button>
-              <Button variant="ghost" size="icon" className="size-11 sm:size-8" disabled={!isCurrentRead(code.id)} aria-label={`Delete ${code.name}`} onClick={() => { setError(null); setDeleting(code) }}><Trash2 className="size-4" /></Button>
+              <IconButton variant="ghost" size="icon" className="size-11 sm:size-8" disabled={!isCurrentRead(code.id)} tooltip="Edit" aria-label={`Edit ${code.name}`} onClick={() => { setError(null); setEditing(code) }}><Pencil className="size-4" /></IconButton>
+              <IconButton variant="ghost" size="icon" className="size-11 sm:size-8" disabled={!isCurrentRead(code.id)} tooltip="Delete" aria-label={`Delete ${code.name}`} onClick={() => { setError(null); setDeleting(code) }}><Trash2 className="size-4" /></IconButton>
             </div>
             <p className="col-span-2 text-xs leading-5 text-muted-foreground">{expiryLabel(code)}</p>
           </div>

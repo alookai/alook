@@ -48,7 +48,7 @@ describe("BotErrorCard", () => {
     expect(root.querySelector("button button")).toBeNull()
     expect(screen.getByTestId(tid.botErrorCardOpen).tagName).toBe("BUTTON")
     expect(screen.getByTestId(tid.botErrorCardCopy).getAttribute("aria-label")).toBe("Copy fix prompt")
-    expect(screen.getByTestId(tid.botErrorCardCopy).getAttribute("title")).toBe("Copy fix prompt")
+    expect(screen.getByTestId(tid.botErrorCardCopy).getAttribute("title")).toBeNull()
 
     expect(screen.getByText("provider_overloaded")).toBeTruthy()
     expect(screen.getByText("Model overloaded (529): upstream provider temporarily unavailable.")).toBeTruthy()

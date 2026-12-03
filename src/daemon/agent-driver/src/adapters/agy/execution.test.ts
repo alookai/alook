@@ -144,7 +144,7 @@ describe("agy persisted execution outcome", () => {
       const checkpoint = await reader.checkpoint();
       db.prepare("INSERT INTO executor_metadata(idx,data) VALUES(?,?)").run(0, payload(1, "actual", "native failure"));
       expect(await reader.terminal(checkpoint)).toEqual({ outcome: "failed", errorMessage: "native failure" });
-      expect(await queryExecutionRows(path, 0, -1, path => openNativeExecutionDatabase(path, async () => { throw new Error("Node20"); }))).toEqual([]);
+      await expect(queryExecutionRows(path, 0, -1, p => openNativeExecutionDatabase(p, async () => { throw new Error("Node20"); }))).rejects.toThrow("node:sqlite");
       db.prepare("INSERT INTO steps(idx,has_subtrajectory) VALUES(?,?)").run(0, 1);
       await expect(reader.terminal(checkpoint)).rejects.toThrow("subtrajectory");
       expect((await queryExecutionRows(path)).map(value => ({ ...value, data: value.data.toLowerCase() }))).toEqual([row(0, 1, "actual", "native failure")]);

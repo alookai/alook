@@ -109,10 +109,11 @@ export function useProfileSecondaryPosition(
         gap,
       })
 
+      const targetHeight = card.height
       const verticalOffset = clamp(
         0,
         viewportTop + margin - card.top,
-        viewportTop + viewportHeight - margin - preview.height - card.top,
+        viewportTop + viewportHeight - margin - targetHeight - card.top,
       )
       const horizontalOffset = clamp(
         card.width - preview.width,

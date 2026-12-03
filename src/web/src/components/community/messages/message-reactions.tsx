@@ -337,6 +337,7 @@ export function ReactionDetailsDialog({
               >
                 {hasVisibleContent ? (
                   <MessageBody
+                    messageId={messageId}
                     text={visibleContent}
                     attachments={attachments}
                     onOpenProfile={onOpenProfile}

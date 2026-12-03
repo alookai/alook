@@ -11,6 +11,7 @@ import {
   resolveProfileBackdropSeed,
 } from "./profile-card"
 import { ProfileCard } from "./profile-card"
+import { ComposerSendButton } from "../messages/composer-send-button"
 import { serializeBeamSeed } from "@/lib/avatar/seed-url"
 import type { Profile } from "@/components/community/social/profile-types"
 
@@ -47,31 +48,30 @@ vi.mock("@/hooks/community/use-running-owned-bots", () => ({
 
 vi.mock("./bot-mark-sticker", () => ({
   BotMarkSticker: ({
+    botId,
     showStop,
     stopPending,
     onStop,
-    onOpenActivity,
   }: {
+    botId: string
     showStop: boolean
     stopPending: boolean
     onStop: () => void
-    onOpenActivity?: () => void
   }) => {
     mocks.stop = onStop
     return createElement(
-    "section",
-    { "data-testid": "community-bot-mark-sticker" },
-    showStop
-      ? createElement("button", {
-          type: "button",
-          onClick: onStop,
-          disabled: stopPending,
-          "aria-label": stopPending
-            ? "Stopping current agent turn"
-            : "Stop current agent turn",
-        }, stopPending ? "Stopping…" : "Stop")
-      : null,
-    createElement("button", { type: "button", onClick: onOpenActivity }, "Activity"),
+      "section",
+      { "data-testid": "community-bot-mark-sticker", "data-bot-id": botId },
+      showStop
+        ? createElement("button", {
+            type: "button",
+            onClick: onStop,
+            disabled: stopPending,
+            "aria-label": stopPending
+              ? "Stopping current agent turn"
+              : "Stop current agent turn",
+          }, stopPending ? "Stopping…" : "Stop")
+        : null,
     )
   },
 }))
@@ -178,11 +178,21 @@ describe("ProfileCard contextual metadata", () => {
     const card = (overrides = {}) => createElement(CommunityTestProvider, { client }, createElement(ProfileCard, { ...props, ...overrides }))
     const view = render(card())
     expect(view.queryByRole("textbox")).toBeNull()
+    expect(view.queryByRole("button", { name: "Open DM" })).toBeNull()
     view.rerender(card({ canMessage: true }))
+    const sendButton = view.getByRole("button", { name: "Send message" })
+    expect(sendButton).toBeDisabled()
+    expect(sendButton).toHaveAttribute("data-composer-send-size", "sm")
+    expect(sendButton.className).toContain("size-7")
+    expect(view.getByRole("button", { name: "Open DM" })).toBeEnabled()
+    fireEvent.change(view.getByRole("textbox"), { target: { value: "   " } })
+    expect(view.getByRole("button", { name: "Send message" })).toBeDisabled()
     fireEvent.change(view.getByRole("textbox"), { target: { value: " hello " } })
+    expect(view.getByRole("button", { name: "Send message" })).toBeEnabled()
     view.rerender(card({ canMessage: false }))
     expect(view.queryByRole("textbox")).toBeNull()
     expect(view.queryByRole("button", { name: "Send message" })).toBeNull()
+    expect(view.queryByRole("button", { name: "Open DM" })).toBeNull()
     expect(onMessage).not.toHaveBeenCalled()
     view.rerender(card({ canMessage: true }))
     fireEvent.keyDown(view.getByRole("textbox"), { key: "Enter", isComposing: true })
@@ -193,6 +203,52 @@ describe("ProfileCard contextual metadata", () => {
     if (bp === "mobile") expect(onClose).toHaveBeenCalledOnce()
     else expect(onClose).not.toHaveBeenCalled()
     expect(view.getByRole<HTMLInputElement>("textbox").value).toBe("")
+  })
+
+  it.each(["desktop", "mobile"] as const)("opens DM directly with an empty draft and closes the card on %s", (bp) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const onMessage = vi.fn(), onClose = vi.fn()
+    const view = render(createElement(CommunityTestProvider, { client }, createElement(ProfileCard, {
+      embedded: bp === "mobile",
+      data: { name: "Peer", userId: "peer" },
+      x: 10,
+      y: 10,
+      bp,
+      canMessage: true,
+      onMessage,
+      onClose,
+    })))
+    const openDmButton = view.getByRole("button", { name: "Open DM" })
+    expect(openDmButton).toHaveAttribute("data-variant", "outline")
+    expect(openDmButton).toHaveAttribute("data-size", "icon-lg")
+    fireEvent.click(openDmButton)
+    expect(onMessage).toHaveBeenCalledExactlyOnceWith("peer", "")
+    if (bp === "mobile") {
+      expect(onClose).toHaveBeenCalledOnce()
+    } else {
+      expect(view.queryByRole("button", { name: "Open DM" })).toBeNull()
+    }
+    view.unmount()
+  })
+
+  it("renders ComposerSendButton compact sm geometry while keeping default geometry unchanged", () => {
+    const defaultView = render(createElement(ComposerSendButton, { onClick: vi.fn() }))
+    const defaultButton = defaultView.getByRole("button", { name: "Send message" })
+    expect(defaultButton).toHaveAttribute("data-composer-send-size", "default")
+    expect(defaultButton.className).toContain("size-8")
+    expect(defaultButton.querySelector("svg")?.getAttribute("class")).toContain("size-5")
+    defaultView.rerender(createElement(ComposerSendButton, { sending: true, onClick: vi.fn() }))
+    expect(defaultButton.querySelector("svg")?.getAttribute("class")).toContain("size-4")
+    defaultView.unmount()
+
+    const smView = render(createElement(ComposerSendButton, { size: "sm", onClick: vi.fn() }))
+    const smButton = smView.getByRole("button", { name: "Send message" })
+    expect(smButton).toHaveAttribute("data-composer-send-size", "sm")
+    expect(smButton.className).toContain("size-7")
+    expect(smButton.querySelector("svg")?.getAttribute("class")).toContain("size-4")
+    smView.rerender(createElement(ComposerSendButton, { size: "sm", sending: true, onClick: vi.fn() }))
+    expect(smButton.querySelector("svg")?.getAttribute("class")).toContain("size-3.5")
+    smView.unmount()
   })
 
   it.each([
@@ -207,6 +263,7 @@ describe("ProfileCard contextual metadata", () => {
     })))
     expect(view.queryByRole("textbox")).toBeNull()
     expect(view.queryByRole("button", { name: "Send message" })).toBeNull()
+    expect(view.queryByRole("button", { name: "Open DM" })).toBeNull()
   })
 
   it("mounts the running-bots zone only for the signed-in user's profile", () => {
@@ -438,26 +495,20 @@ describe("ProfileCard contextual metadata", () => {
     view.unmount()
   })
 
-  it("opens the current bot audit from Activity after the profile target changes", () => {
+  it("updates the owned BotMarkSticker target when the profile bot changes", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const onOpenBotAudit = vi.fn()
     mocks.bots.push({ id: "agent_2", runtime: "claude" })
     const card = (userId: string) => createElement(CommunityTestProvider, { client }, createElement(ProfileCard, {
       embedded: true,
       data: { name: "Ren", userId, identity: {
         kind: "bot", ownerProfile: { id: "owner_1", handle: "Owner#0042" }, ownedByViewer: true,
       } },
-      x: 0, y: 0, bp: "desktop", onClose: vi.fn(), onOpenBotAudit,
+      x: 0, y: 0, bp: "desktop", onClose: vi.fn(),
     }))
     const view = render(card("agent_1"))
-    expect(onOpenBotAudit).not.toHaveBeenCalled()
-    fireEvent.click(view.getByRole("button", { name: "Activity" }))
-    expect(onOpenBotAudit).toHaveBeenCalledExactlyOnceWith("agent_1")
+    expect(view.getByTestId("community-bot-mark-sticker")).toHaveAttribute("data-bot-id", "agent_1")
     view.rerender(card("agent_2"))
-    expect(onOpenBotAudit).toHaveBeenCalledTimes(1)
-    fireEvent.click(view.getByRole("button", { name: "Activity" }))
-    expect(onOpenBotAudit).toHaveBeenCalledTimes(2)
-    expect(onOpenBotAudit).toHaveBeenLastCalledWith("agent_2")
+    expect(view.getByTestId("community-bot-mark-sticker")).toHaveAttribute("data-bot-id", "agent_2")
     view.unmount()
   })
 })

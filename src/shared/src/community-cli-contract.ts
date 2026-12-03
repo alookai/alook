@@ -490,6 +490,7 @@ export type SendResponse =
        * `nonce`.
        */
       deduped?: boolean;
+      localWakes?: AgentWakeCommand[];
     }
   | { state: "blocked"; reason: "unaligned"; unreadCount: number; latestSeq: Seq };
 
@@ -864,12 +865,35 @@ export interface UnreadNotice {
 
 export const CONTROL_HEARTBEAT_CAPABILITY = "control-heartbeat-v1";
 export const MACHINE_STOP_CAPABILITY = "machine-stop-v1";
+export const LOCAL_MACHINE_ID_HEADER = "X-Alook-Local-Machine-Id";
+export const MAX_LOCAL_WAKE_FRAMES = 16;
+export const MAX_LOCAL_BRIDGE_WAKE_FRAMES = 32;
+export const MAX_LOCAL_BRIDGE_BODY_BYTES = 64 * 1024;
+
+export const UnreadNoticeSchema = z.object({
+  kind: z.literal("unread_notice"),
+  channel: z.string().min(1),
+  latestSeq: z.number().int().positive(),
+  channelId: z.string().min(1).optional(),
+});
+
+export const AgentWakeCommandSchema = z.object({
+  type: z.literal("agent:wake"),
+  agentId: z.string().min(1),
+  config: z.unknown(),
+  sessionId: z.string().optional(),
+  launchId: z.string().min(1),
+  unreadNotice: UnreadNoticeSchema,
+});
+
+export const LocalWakesArraySchema = z.array(AgentWakeCommandSchema).max(MAX_LOCAL_WAKE_FRAMES);
 
 export const AgentInterruptRequestSchema = z.strictObject({
   type: z.literal("agent:interrupt"),
   agentId: z.string().min(1).max(128),
 });
 export type AgentInterruptRequest = z.infer<typeof AgentInterruptRequestSchema>;
+export type AgentWakeCommand = Extract<HostCommand, { type: "agent:wake" }>;
 
 /**
  * Commands the SERVER pushes DOWN to a host (daemon). This is the control plane —

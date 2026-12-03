@@ -1,4 +1,4 @@
-import type { MouseEventHandler } from "react"
+import type { ComponentProps, MouseEventHandler } from "react"
 import { LoaderCircle } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
@@ -6,28 +6,35 @@ import { SendStrokeRoundedIcon } from "./send-stroke-rounded-icon"
 
 export function ComposerSendButton({
   type = "button",
+  size = "default",
   testId,
   ariaLabel = "Send message",
   disabled = false,
   sending = false,
   className,
   onClick,
+  ...rest
 }: {
   type?: "button" | "submit"
+  size?: "default" | "sm"
   testId?: string
   ariaLabel?: string
   disabled?: boolean
   sending?: boolean
   className?: string
   onClick?: MouseEventHandler<HTMLButtonElement>
-}) {
+} & Omit<ComponentProps<typeof Button>, "size" | "type" | "children" | "onClick" | "disabled" | "className">) {
+  const isSmall = size === "sm"
   return (
     <Button
+      {...rest}
       type={type}
-      size="icon"
+      size={isSmall ? "icon-sm" : "icon"}
       data-testid={testId}
+      data-composer-send-size={size}
       className={cn(
-        "community-composer-send absolute right-2 bottom-2 size-8 rounded-full",
+        "community-composer-send rounded-full",
+        isSmall ? "absolute inset-y-0 right-1 my-auto size-7" : "absolute right-2 bottom-2 size-8",
         className,
       )}
       aria-label={ariaLabel}
@@ -40,8 +47,8 @@ export function ComposerSendButton({
         className="community-composer-send-fill"
       />
       {sending
-        ? <LoaderCircle className="community-composer-send-icon size-4 animate-spin motion-reduce:animate-none" />
-        : <SendStrokeRoundedIcon className="community-composer-send-icon community-composer-send-glyph size-5" />}
+        ? <LoaderCircle className={cn("community-composer-send-icon animate-spin motion-reduce:animate-none", isSmall ? "size-3.5" : "size-4")} />
+        : <SendStrokeRoundedIcon className={cn("community-composer-send-icon community-composer-send-glyph", isSmall ? "size-4" : "size-5")} />}
     </Button>
   )
 }

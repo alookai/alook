@@ -2,8 +2,9 @@
 
 import { useQuery } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
-import { useMemo, useRef } from "react"
-import { LoaderCircle } from "@/components/icons/lucide";
+import { useMemo, useRef, useState } from "react"
+import { ChevronsDownUp, ChevronsUpDown } from "lucide-react"
+import { LoaderCircle, Maximize2 } from "@/components/icons/lucide";
 import { useTheme } from "next-themes"
 import { Button } from "@/components/ui/button"
 import { collectHtmlPreviewFonts, loadHtmlPreviewFonts } from "@/lib/community/html-preview-fonts"
@@ -11,9 +12,76 @@ import { applicationKey, assertApplicationOwner, captureApplicationOwner, useApp
 import { HTML_PREVIEW_SANDBOX } from "@/lib/community/html-preview-policy"
 import { useHtmlPreviewHeight } from "@/hooks/community/use-html-preview-height"
 import { useHtmlPreviewBridge, useHtmlPreviewViewport, useHtmlPreviewVisibility } from "@/hooks/community/use-html-preview-viewport"
+import { usePersistedBlockExpanded } from "@/hooks/community/use-message-block-actions"
 import type { FileAttachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
+import { MessageBlockActionBar, MessageBlockActionButton } from "./message-block-action-bar"
+import { MessageBlockFullscreenModal } from "./message-block-fullscreen-modal"
+
+const noopHeight = () => {}
+const noopMetrics = () => {}
+
+function HtmlPreviewFullscreenFrame({
+  name,
+  url,
+  resolvedTheme,
+  fontSheet,
+}: {
+  name: string
+  url: string
+  resolvedTheme: string | undefined
+  fontSheet: string | undefined
+}) {
+  const frameRef = useRef<HTMLIFrameElement>(null)
+  const { attempt, status, themeApplied, frameColorScheme, handleFrameLoad, error, retry } = useHtmlPreviewBridge({
+    mounted: true,
+    frameRef,
+    resolvedTheme,
+    fontSheet,
+    recordHeight: noopHeight,
+    reportScrollMetrics: noopMetrics,
+  })
+  const isDarkTheme = resolvedTheme !== undefined
+    ? resolvedTheme === "dark"
+    : typeof document !== "undefined" && document.documentElement.classList.contains("dark")
+  const iframeColorScheme = frameColorScheme ?? (isDarkTheme ? "dark" : "light")
+  const frameReadyToReveal = status === "ready" && themeApplied
+
+  return (
+    <div className="relative size-full min-h-0 flex-1 overflow-hidden bg-transparent">
+      {status === "loading" && (
+        <div role="status" aria-label="Loading preview" className="pointer-events-none absolute inset-0 flex items-center justify-center text-muted-foreground">
+          <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />
+        </div>
+      )}
+      {error ? (
+        <div role="alert" className="flex size-full items-center justify-center gap-3 p-4 text-sm text-muted-foreground">
+          <span>Preview didn&apos;t finish loading.</span>
+          <Button type="button" variant="outline" size="sm" onClick={retry}>
+            Retry
+          </Button>
+        </div>
+      ) : (
+        <iframe
+          key={attempt}
+          ref={frameRef}
+          title={name}
+          src={url}
+          sandbox={HTML_PREVIEW_SANDBOX}
+          referrerPolicy="no-referrer"
+          allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"
+          onLoad={handleFrameLoad}
+          className={cn(
+            "block size-full border-0 bg-transparent",
+            !frameReadyToReveal && "pointer-events-none opacity-0",
+          )}
+          style={{ colorScheme: iframeColorScheme }}
+        />
+      )}
+    </div>
+  )
+}
 
 export function HtmlAttachmentPreview({ attachment }: { attachment: FileAttachment & { id: string } }) {
   const owner = useApplicationOwner()
@@ -30,11 +98,15 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
   const { height: naturalHeight, recordHeight } = useHtmlPreviewHeight(owner, id, attachment.url)
   const root = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
+  const [expanded, setExpanded] = usePersistedBlockExpanded(`html:${id}`)
+  const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const {
     attachRoot,
     container,
     renderedHeight,
     canScroll,
+    canExpand,
+    hovering,
     scrollFade,
     maskImage,
     dragging,
@@ -47,7 +119,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
     handleRootPointerLeave,
     handleTrackPointerDown,
     handleThumbPointerDown,
-  } = useHtmlPreviewViewport({ rootRef: root, frameRef: frame, naturalHeight })
+  } = useHtmlPreviewViewport({ rootRef: root, frameRef: frame, naturalHeight, expanded })
   const mounted = useHtmlPreviewVisibility({ rootRef: root, container })
   const fontSheet = useQuery({
     queryKey: applicationKey(owner, "html-preview-fonts", fonts), enabled: mounted && fonts.length > 0,
@@ -85,14 +157,38 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
       role="group"
       aria-label={attachment.name}
       data-html-preview
+      data-expanded={expanded ? "true" : undefined}
       data-testid={tid.htmlPreview(id)}
       data-html-preview-status={status}
       onPointerEnter={handleRootPointerEnter}
       onPointerMove={handleRootPointerMove}
       onPointerLeave={handleRootPointerLeave}
-      className="relative m-0 block w-full min-w-0 max-w-full overflow-hidden rounded-none border-0 bg-transparent p-0 text-foreground"
+      className="group/block relative m-0 block w-full min-w-0 max-w-full overflow-clip rounded-none border-0 bg-transparent p-0 text-foreground"
       style={!mounted ? { height: renderedHeight } : undefined}
     >
+      {status === "ready" && (
+        <MessageBlockActionBar
+          ariaLabel="HTML preview actions"
+          visible={hovering || fullscreenOpen}
+          className={showOverlayScrollbar ? "pr-3.5 z-30" : "z-30"}
+        >
+          {(canExpand || expanded) && (
+            <MessageBlockActionButton
+              label={expanded ? "Collapse preview" : "Expand preview"}
+              pressed={expanded}
+              onClick={() => setExpanded((prev) => !prev)}
+            >
+              {expanded ? <ChevronsDownUp /> : <ChevronsUpDown />}
+            </MessageBlockActionButton>
+          )}
+          <MessageBlockActionButton
+            label="View fullscreen"
+            onClick={() => setFullscreenOpen(true)}
+          >
+            <Maximize2 />
+          </MessageBlockActionButton>
+        </MessageBlockActionBar>
+      )}
       {status === "loading" && <div role="status" aria-label="Loading preview" className="pointer-events-none absolute inset-0 flex items-center justify-center text-muted-foreground">
         <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />
       </div>}
@@ -153,6 +249,19 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
           />
         </div>
       )}
+      <MessageBlockFullscreenModal
+        open={fullscreenOpen}
+        onOpenChange={setFullscreenOpen}
+        title={attachment.name}
+        blockKind="html"
+      >
+        <HtmlPreviewFullscreenFrame
+          name={attachment.name}
+          url={url}
+          resolvedTheme={resolvedTheme}
+          fontSheet={fontSheet}
+        />
+      </MessageBlockFullscreenModal>
     </div>
   )
 }

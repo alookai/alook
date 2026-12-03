@@ -276,6 +276,7 @@ export type {
   UpdateProfileRequest as CommunityCliUpdateProfileRequest,
   UpdateProfileResult as CommunityCliUpdateProfileResult,
   UnreadNotice,
+  AgentWakeCommand,
   AgentInterruptRequest,
   HostCommand,
   HostReadyRuntime,
@@ -295,6 +296,13 @@ export {
   MAX_MARK_NOTE_BYTES,
   CONTROL_HEARTBEAT_CAPABILITY,
   MACHINE_STOP_CAPABILITY,
+  LOCAL_MACHINE_ID_HEADER,
+  MAX_LOCAL_WAKE_FRAMES,
+  MAX_LOCAL_BRIDGE_WAKE_FRAMES,
+  MAX_LOCAL_BRIDGE_BODY_BYTES,
+  UnreadNoticeSchema,
+  AgentWakeCommandSchema,
+  LocalWakesArraySchema,
   AgentInterruptRequestSchema,
   DM_SERVER,
   parseRef,
@@ -642,6 +650,11 @@ export * from "./community-presence";
 export * from "./community-forum-sidebar";
 
 export * from "./community-machine-resources"
+export {
+  visibleRuntimes,
+  projectMachineBackends,
+  projectModelOptions,
+} from "./community-machine-options";
 
 export * from "./community-friends";
 

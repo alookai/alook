@@ -1,0 +1,161 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  BUSINESS_SCHEMA_VERSION,
+  COMMUNITY_CONTRACT_HEADER,
+  LOCAL_MACHINE_ID_HEADER,
+} from "@alook/shared"
+
+const runtime = vi.hoisted(() => ({
+  tauri: false,
+  desktop: false,
+  tauriInvoke: vi.fn(),
+}))
+
+vi.mock("@alook/shared", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@alook/shared")>()
+  return {
+    ...actual,
+    isTauri: () => runtime.tauri,
+    isDesktop: () => runtime.desktop,
+    tauriInvoke: runtime.tauriInvoke,
+  }
+})
+
+import { apiFetch } from "@/lib/api/client"
+import {
+  getLocalBridgeHeader,
+  pushLocalWakesBestEffort,
+  refreshLocalBridgeStatus,
+  resetDesktopLocalBridgeForTest,
+} from "./desktop-local-bridge"
+
+const postedBody = (localWakes?: unknown[]) => ({
+  contractVersion: BUSINESS_SCHEMA_VERSION,
+  channelId: "ch_1",
+  deduped: false,
+  profiles: [{ id: "u1", name: "Alice", discriminator: "0001", avatar: null, avatarVersion: 0 }],
+  message: {
+    id: "m1",
+    channelId: "ch_1",
+    seq: 5,
+    authorId: "u1",
+    authorName: "Alice",
+    authorAvatar: null,
+    authorAvatarVersion: 0,
+    createdAt: "2026-12-03T00:00:00.000Z",
+    type: "chat",
+    content: "hello",
+    replyToId: null,
+    clientNonce: "n1",
+    attachments: [],
+  },
+  ...(localWakes ? { localWakes } : {}),
+})
+
+const sampleWake = {
+  type: "agent:wake",
+  agentId: "bot_1",
+  launchId: "launch_1",
+  config: { runtime: "codex" },
+  unreadNotice: { kind: "unread_notice", channel: "/srv#1/general", latestSeq: 5, channelId: "ch_1" },
+}
+
+describe("desktop-local-bridge", () => {
+  beforeEach(() => {
+    runtime.tauri = false
+    runtime.desktop = false
+    runtime.tauriInvoke.mockReset()
+    resetDesktopLocalBridgeForTest()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    resetDesktopLocalBridgeForTest()
+  })
+
+  it("Pure Web (W1): sends no local machine header and never invokes Tauri", async () => {
+    expect(getLocalBridgeHeader()).toEqual({})
+    expect(await refreshLocalBridgeStatus()).toEqual({ available: false, machineId: null })
+    await pushLocalWakesBestEffort("cm_1", [sampleWake])
+    expect(runtime.tauriInvoke).not.toHaveBeenCalled()
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify(postedBody()), {
+        status: 201,
+        headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+      }),
+    )
+
+    await apiFetch("/api/community/channels/ch_1/messages", {
+      method: "POST",
+      body: JSON.stringify({ content: "hello", nonce: "n1" }),
+    })
+
+    const sentHeaders = new Headers(fetchSpy.mock.calls[0]?.[1]?.headers)
+    expect(sentHeaders.get(LOCAL_MACHINE_ID_HEADER)).toBeNull()
+    expect(runtime.tauriInvoke).not.toHaveBeenCalled()
+  })
+
+  it("Desktop: attaches header when healthy, pushes localWakes on 201, and swallows bridge errors", async () => {
+    runtime.tauri = true
+    runtime.desktop = true
+    runtime.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "daemon_local_bridge_status") {
+        return { available: true, machineId: "cm_desktop_1" }
+      }
+      if (cmd === "daemon_local_bridge_push_wakes") {
+        return { delivered: true, accepted: 1, suppressed: 0, rejected: 0 }
+      }
+      throw new Error(`unexpected command ${cmd}`)
+    })
+
+    expect(await refreshLocalBridgeStatus()).toEqual({ available: true, machineId: "cm_desktop_1" })
+    expect(getLocalBridgeHeader()).toEqual({ [LOCAL_MACHINE_ID_HEADER]: "cm_desktop_1" })
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify(postedBody([sampleWake])), {
+        status: 201,
+        headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+      }),
+    )
+
+    const result = await apiFetch<{ message: { id: string } }>("/api/community/channels/ch_1/messages", {
+      method: "POST",
+      body: JSON.stringify({ content: "hello", nonce: "n1" }),
+    })
+    expect(result.message.id).toBe("m1")
+
+    const sentHeaders = new Headers(fetchSpy.mock.calls[0]?.[1]?.headers)
+    expect(sentHeaders.get(LOCAL_MACHINE_ID_HEADER)).toBe("cm_desktop_1")
+
+    await vi.waitFor(() => {
+      expect(runtime.tauriInvoke).toHaveBeenCalledWith("daemon_local_bridge_push_wakes", {
+        machineId: "cm_desktop_1",
+        frames: [sampleWake],
+      })
+    })
+  })
+
+  it("Desktop: swallows outdated binary errors without failing send and stops further probes", async () => {
+    runtime.tauri = true
+    runtime.desktop = true
+    runtime.tauriInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "daemon_local_bridge_status") {
+        return { available: true, machineId: "cm_desktop_old" }
+      }
+      if (cmd === "daemon_local_bridge_push_wakes") {
+        throw new Error("Command daemon_local_bridge_push_wakes not found")
+      }
+      return undefined
+    })
+
+    await refreshLocalBridgeStatus()
+    await expect(pushLocalWakesBestEffort("cm_desktop_old", [sampleWake])).resolves.toBeUndefined()
+
+    // Outdated binary flag disables subsequent headers/probes cleanly.
+    expect(getLocalBridgeHeader()).toEqual({})
+    const callsAfterDisable = runtime.tauriInvoke.mock.calls.length
+    expect(await refreshLocalBridgeStatus()).toEqual({ available: false, machineId: null })
+    expect(runtime.tauriInvoke.mock.calls.length).toBe(callsAfterDisable)
+  })
+})

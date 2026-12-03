@@ -376,7 +376,7 @@ reports an explicit failure or cancellation; session records cannot attribute an
 old background failure to that new prompt. Missing,
 malformed, ambiguous or unreadable state cannot report success. Unverified
 subtrajectory ownership also fails explicitly. This uses Node's built-in
-SQLite where available and the packaged `better-sqlite3` runtime on Node20; startup reports an incompatible
+`node:sqlite` runtime (Node.js >= 22.12); startup reports an incompatible
 configuration when native state cannot be read. The selected `GEMINI_HOME`, or
 the native default `.gemini`, is shared with the launched CLI.
 

@@ -1,14 +1,20 @@
 import { HTML5Backend } from "react-dnd-html5-backend"
 
+function isCaptureOption(options?: boolean | EventListenerOptions): boolean {
+  return typeof options === "boolean" ? options : Boolean(options?.capture)
+}
+
 function sortingEventRoot(root: Node): Node {
-  const listeners = new WeakMap<EventListenerOrEventListenerObject, EventListener>()
-  const wrap = (listener: EventListenerOrEventListenerObject) => {
-    let wrapped = listeners.get(listener)
+  const captureListeners = new WeakMap<EventListenerOrEventListenerObject, EventListener>()
+  const bubbleListeners = new WeakMap<EventListenerOrEventListenerObject, EventListener>()
+  const wrap = (listener: EventListenerOrEventListenerObject, capture: boolean) => {
+    const map = capture ? captureListeners : bubbleListeners
+    let wrapped = map.get(listener)
     if (!wrapped) {
       wrapped = (event) => {
         const transfer = (event as DragEvent).dataTransfer
         if (transfer && Array.from(transfer.types).includes("Files")) {
-          if (event.type === "dragover" || event.type === "drop") {
+          if (!capture && (event.type === "dragover" || event.type === "drop") && !event.defaultPrevented) {
             event.preventDefault()
             transfer.dropEffect = "none"
           }
@@ -17,17 +23,21 @@ function sortingEventRoot(root: Node): Node {
         if (typeof listener === "function") listener.call(root, event)
         else listener.handleEvent(event)
       }
-      listeners.set(listener, wrapped)
+      map.set(listener, wrapped)
     }
     return wrapped
   }
   return new Proxy(root, {
     get(target, property) {
       if (property === "addEventListener") {
-        return (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => target.addEventListener(type, wrap(listener), options)
+        return (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) =>
+          target.addEventListener(type, wrap(listener, isCaptureOption(options)), options)
       }
       if (property === "removeEventListener") {
-        return (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => target.removeEventListener(type, listeners.get(listener) ?? listener, options)
+        return (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => {
+          const map = isCaptureOption(options) ? captureListeners : bubbleListeners
+          return target.removeEventListener(type, map.get(listener) ?? listener, options)
+        }
       }
       const value = Reflect.get(target, property, target)
       return typeof value === "function" ? value.bind(target) : value

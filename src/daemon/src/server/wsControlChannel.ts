@@ -1,5 +1,5 @@
 
-import { type PiiResultFrame, BotAuditEventAckFrameSchema } from "@alook/shared";
+import { AgentWakeCommandSchema, type PiiResultFrame, BotAuditEventAckFrameSchema } from "@alook/shared";
 import type {
   HostControlChannel,
   HostCommand,
@@ -21,6 +21,13 @@ import { WakeCoordinator } from "../manager/wakeCoordinator.js";
 export type { WebSocketLike, WebSocketFactory } from "./contract.js";
 
 export type ControlChannelStatus = "idle" | "connecting" | "open" | "reconnecting" | "closed";
+export type WakeIngressSource = "ws" | "local";
+export type LocalWakeIngressOutcome = "accepted" | "suppressed" | "rejected";
+export interface LocalWakeBoundaryCounters {
+  localWin: number;
+  wsWin: number;
+  localErr: number;
+}
 
 /**
  * A synchronous, channel-owned dispatch result used by a pre-router consumer
@@ -157,6 +164,11 @@ export class WsControlChannel implements HostControlChannel {
   private readonly pendingBotAuditEvents = new Map<string, HostBotAuditEventFrame>();
   private readonly log: Logger;
   private readonly wakeCoordinator = new WakeCoordinator();
+  private readonly wakeCounters: LocalWakeBoundaryCounters = {
+    localWin: 0,
+    wsWin: 0,
+    localErr: 0,
+  };
 
   constructor(private readonly opts: WsControlChannelOpts) {
     this.log = opts.logger ?? createLogger({ header: "@alook/daemon:ws" });
@@ -208,9 +220,10 @@ export class WsControlChannel implements HostControlChannel {
    * frame, so alternate control transports cannot bypass observers, routing,
    * lifecycle handling, or duplicate suppression.
    */
-  async ingestCommand(frame: unknown): Promise<boolean> {
+  async ingestCommand(frame: unknown, source: WakeIngressSource = "ws"): Promise<boolean> {
     const parsed = HostCommandSchema.safeParse(frame);
     if (!parsed.success) {
+      if (source === "local") this.wakeCounters.localErr += 1;
       this.log.warn("dropped malformed HostCommand frame", {
         type: typeof frame === "object" && frame !== null && "type" in frame
           ? String((frame as { type?: unknown }).type)
@@ -222,8 +235,32 @@ export class WsControlChannel implements HostControlChannel {
       });
       return false;
     }
-    await this.dispatchIngressCommand(parsed.data as HostCommand);
+    await this.dispatchIngressCommand(parsed.data as HostCommand, source);
     return true;
+  }
+
+  async ingestLocalWake(frame: unknown): Promise<LocalWakeIngressOutcome> {
+    const parsed = AgentWakeCommandSchema.safeParse(frame);
+    if (!parsed.success) {
+      this.wakeCounters.localErr += 1;
+      return "rejected";
+    }
+    try {
+      const outcome = await this.dispatchIngressCommand(parsed.data as HostCommand, "local");
+      return outcome === "suppressed" ? "suppressed" : "accepted";
+    } catch (err) {
+      this.wakeCounters.localErr += 1;
+      this.log.warn("local wake ingress failed", { err: describeErr(err) });
+      return "rejected";
+    }
+  }
+
+  recordLocalWakeError(): void {
+    this.wakeCounters.localErr += 1;
+  }
+
+  getLocalWakeCounters(): LocalWakeBoundaryCounters {
+    return { ...this.wakeCounters };
   }
 
   invalidateAgentWakeCoverage(agentId: string): void {
@@ -563,7 +600,10 @@ export class WsControlChannel implements HostControlChannel {
     await Promise.all(pending);
   }
 
-  private async dispatchIngressCommand(cmd: HostCommand): Promise<void> {
+  private async dispatchIngressCommand(
+    cmd: HostCommand,
+    source: WakeIngressSource = "ws",
+  ): Promise<"accepted" | "suppressed" | void> {
     if (cmd.type === "machine:heartbeat") {
       this.sendFrame({ type: "machine_heartbeat_ack", nonce: cmd.nonce });
       return;
@@ -587,18 +627,27 @@ export class WsControlChannel implements HostControlChannel {
             }
           }
         });
+      if (result.state === "accepted") {
+        if (source === "local") this.wakeCounters.localWin += 1;
+        else this.wakeCounters.wsWin += 1;
+        return "accepted";
+      }
       if (result.state === "suppressed") {
-        await this.reportWakeAck({
-          agentId: cmd.agentId,
-          launchId: cmd.launchId,
-          status: "ok",
-        });
+        if (source === "ws") {
+          await this.reportWakeAck({
+            agentId: cmd.agentId,
+            launchId: cmd.launchId,
+            status: "ok",
+          });
+        }
         this.log.debug("duplicate wake suppressed", {
           agentId: cmd.agentId,
           channel: cmd.unreadNotice.channel,
           latestSeq: cmd.unreadNotice.latestSeq,
           coveredSeq: result.coveredSeq,
+          source,
         });
+        return "suppressed";
       }
       return;
     }

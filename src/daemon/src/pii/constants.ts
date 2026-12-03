@@ -1,1 +1,1 @@
-export const LOCAL_PII_PATH = "/__alook/local/pii";
+export { LOCAL_PII_PATH } from "../credentials/localPaths.js";

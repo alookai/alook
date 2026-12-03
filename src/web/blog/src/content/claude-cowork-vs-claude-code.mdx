@@ -1,0 +1,157 @@
+export const metadata = {
+  "slug": "claude-cowork-vs-claude-code",
+  "title": "Claude Cowork vs Claude Code: Where to Start",
+  "date": "2026-12-03",
+  "author": "Alook Team",
+  "readingTime": "7 min read",
+  "excerpt": "Choose Claude Cowork or Claude Code by what needs to change, how you review the result, and what to pass on when a task crosses between them.",
+  "image": "/blog/claude-cowork-vs-claude-code/hero.webp"
+};
+
+export const jsonLd = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Is Cowork just Claude Code without a terminal?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Anthropic describes Cowork as using the same agentic architecture without requiring a terminal. Claude Code itself also has graphical entry points. So the terminal isn't what separates them: Cowork organizes work around Claude conversations and their outputs, and Code centers the work on a development project."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can I use Cowork and Claude Code on one subscription?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Pro, Max and Ultra include Claude and Claude Code with shared usage limits. A configured ANTHROPIC_API_KEY changes the billing route: Claude Code prioritizes that key over subscription authentication and charges the associated API account."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does a Cowork project open in Claude Code?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Classic projects aren't available in Claude Code. The new Projects beta works in Claude Code where enabled. These are different project versions. A project name alone doesn't establish that it will open in both places."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can colleagues share a Cowork session or project?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Cowork sessions can't be shared, but individual artifacts can. Classic-project sharing is available on Team and Enterprise. The new Projects beta can't be shared. Our guide to sharing a Claude Code session covers the separate Code workflow."
+      }
+    }
+  ]
+};
+
+![Report and source material under Cowork in Claude, beside a repository diff and tests under Claude Code.](/blog/claude-cowork-vs-claude-code/hero.webp)
+
+The choice gets clearer when you ask what needs to change: the report, or the script that produces it? We'd start in Claude's Cowork workflow for a report built from files and connected apps. A fix to a maintained script belongs in Claude Code, where someone reviews the changed files and tests.
+
+As of December 3, 2026, Cowork is becoming part of the main Claude conversation, so in the [unified experience](https://support.claude.com/en/articles/16761823-claude-cowork-and-chat-are-one-claude) there's no separate Cowork mode to pick. If your Pro, Max or Ultra account still shows Chat and Cowork options, you haven't received it yet. On Team and Enterprise, the organization's unified setting decides, and the Code tab stays separate.
+
+<div className="overflow-x-auto thin-scrollbar" role="region" tabIndex={0} aria-label="Cowork and Claude Code comparison; scroll horizontally to read" style={{ maxWidth: "100%", overflowX: "auto", overscrollBehaviorX: "contain" }}>
+<div style={{ minWidth: "640px", overflowWrap: "normal", wordBreak: "normal" }}>
+
+| The task in front of you | Start with | What you'll review |
+| --- | --- | --- |
+| Turn connected-app data into a weekly report | Claude's Cowork workflow | The sources and the finished report |
+| Fix the script that exports the report data | Claude Code | The code change and test output |
+| Turn an agreed brief into an application change | Claude for the brief, then Claude Code | The requirements, followed by the implementation |
+
+</div>
+</div>
+
+The work and the way it will be reviewed count for more than a job title. An engineer preparing a report has the same reason to work with files as anyone else, and a non-developer changing a repository still needs a way to review the code.
+
+## When to use Claude Cowork for reports and files
+
+The illustrative weekly-report example in [Anthropic's announcement](https://claude.com/resources/articles/cowork-is-now-claude) follows one request from pipeline information to a document and five leadership slides. The report and slides come from the same conversation, and the person receiving them edits the result. That's the kind of job we'd put in Cowork: the work is in assembling and explaining the material for its audience.
+
+Reviewing that result means checking whether the sources support the account of the week and whether the slides carry the right message. A finished-looking document can still leave both questions open, and the person checking can fix the explanation without opening a repository.
+
+Spreadsheets follow the same rule. A formula is code in a broad sense, yet a workbook can be the finished thing someone needs. We'd keep a self-contained workbook task with its files when the reviewer understands its calculations. A script a team maintains for repeated use is a different review job.
+
+Where the task runs affects the choice too. [Cowork's cloud sessions](https://support.claude.com/en/articles/13345190-get-started-with-claude-cowork) continue after the laptop closes, but work that reaches files or applications on your computer needs Claude Desktop open. A cloud report and a task tied to a local folder run under different conditions, even when both start in Claude.
+
+## Claude Code fits changes someone will maintain
+
+[Claude Code](https://code.claude.com/docs/en/overview) works in a codebase, editing files and running commands, with terminal, IDE, desktop and browser entry points. What makes it the right choice here is the project around the change: existing behavior, repository instructions and the tests the next maintainer will run.
+
+With a report-export script, the result is more than the exported file. The reviewer has to see how the code selects data and whether the test reflects the reporting rule. We'd want that reasoning next to the diff. Someone else should be able to check the change before it becomes the team's recurring process.
+
+Anthropic's [overview](https://code.claude.com/docs/en/overview) points people new to the terminal to a terminal guide. Opening Claude Code is the easy step. The hard one is judging a change to a maintained project, which takes someone who knows how the project behaves, whoever first described the problem.
+
+Scheduling blurs the line between the two products. Claude Code has [cloud scheduled tasks](https://code.claude.com/docs/en/scheduled-tasks) that run with the computer off. Desktop schedules require the computer and app running, and `/loop` operates inside an open session. A recurring task is no reason, by itself, to pick Cowork over Code.
+
+## Claude Code vs Cowork: how to choose
+
+The report-versus-script question is sharpest when one task contains both. The weekly-report example ends with documents that a person adjusts. Improving the wording or deciding which result deserves a slide stays with that report. Changing a maintained data-export script belongs with its code and tests.
+
+Both products handle files, and code execution isn't exclusive to Claude Code. The difference is which working environment helps the next person inspect the result. If every task with a formula went into a coding project, the work would grow without the review always improving.
+
+We'd switch sides when the next decision depends on something the other side holds. Repository rules answer an implementation question. The report owner decides which business result it should produce. For a requirement nobody has resolved, going back to the brief is often the right next step.
+
+<picture>
+  <source media="(max-width: 600px)" srcSet="/blog/claude-cowork-vs-claude-code/choice-mobile.svg" />
+  <img src="/blog/claude-cowork-vs-claude-code/choice.svg" alt="A report owner checks the report; a script change goes to a developer for diff and test review." width={1600} height={850} loading="lazy" decoding="async" style={{ width: "100%", height: "auto" }} />
+</picture>
+
+## How to hand work from Cowork to Claude Code
+
+On October 10, [winny described preparing a developer handoff in Cowork](https://x.com/winternet/status/2108752890840203445) for Claude Code, then seeing a suggestion to open it in Cursor. What stands out is the unexpected destination. It raises a practical question: where will the recipient open the work?
+
+Anthropic's help page for the unified experience lists "Add from GitHub" as unsupported (as of December 3, 2026), so a repository can't be brought into the Claude conversation that way. Whoever receives the task has to open the project on their own side. Name the repository and directory. Even a polished brief leaves those open.
+
+The other question is how the recipient will judge the work. A report owner checks the content. For a script change, the maintainer needs an expected behavior a test can check. A successful export proves little when the team hasn't agreed which fields it should contain. We'd write the acceptance line first, because it's the one the receiver can't work out alone.
+
+Here's a template for the note that travels with the handoff:
+
+```text
+Goal: [The change and the reason for it]
+Source material: [Links or paths the recipient can open]
+Destination: [Repository/directory and the person taking over]
+Keep unchanged: [Behavior or constraints to preserve]
+Decisions made: [Requirements already agreed]
+Acceptance: [Expected behavior and the relevant check]
+Open decisions: [Questions to return to the task owner]
+Permissions: [Actions already approved and any approval still needed]
+Error/attempts, if relevant: [Exact error and attempted fixes]
+Reviewer: [Who checks the result and approves the next step]
+```
+
+Claude's conversation settings include Auto and Manual as of December 3, 2026. Claude Code has its own [permission system](https://code.claude.com/docs/en/permissions), where Manual mode prompts for ordinary project-file edits and rules or other modes change which approvals are requested. An approval recorded in a brief tells the next person what was agreed, but the receiving environment still decides which actions run.
+
+<picture>
+  <source media="(max-width: 600px)" srcSet="/blog/claude-cowork-vs-claude-code/handoff-mobile.svg" />
+  <img src="/blog/claude-cowork-vs-claude-code/handoff.svg" alt="A report owner passes a brief to a developer for code and test review." width={1600} height={880} loading="lazy" decoding="async" style={{ width: "100%", height: "auto" }} />
+</picture>
+
+When a teammate takes over and wants the background too, the agent that did the work is the one to ask. Our post on [multi agent collaboration across a team](https://alook.ai/blog/ask-coworker-codex-claude-code) covers asking a coworker's Codex or Claude Code directly. If the question turns into a call someone has to make, that still goes to the person who owns it.
+
+## Claude Cowork and Claude Code pricing and usage
+
+As of December 3, 2026, [Anthropic's pricing page](https://claude.com/pricing) lists Claude Code and task handoff/scheduling from Pro upward. Claude Code isn't included in Free. Pro is $20 billed monthly, or $200 billed annually, displayed as about $17 per month.
+
+We wouldn't choose between Claude Code and Cowork on an assumed usage saving. [Usage depends](https://support.claude.com/en/articles/11647753-how-do-usage-and-length-limits-work) on the model and effort level as well as the length and complexity of the work. A result that needs several rounds of correction costs more of the person's time too, so we'd start where that task is easiest to finish and check.
+
+## Frequently asked questions
+
+### Is Cowork just Claude Code without a terminal?
+
+Anthropic describes Cowork as using the same agentic architecture without requiring a terminal. Claude Code itself also has graphical entry points. So the terminal isn't what separates them: Cowork organizes work around Claude conversations and their outputs, and Code centers the work on a development project.
+
+### Can I use Cowork and Claude Code on one subscription?
+
+Yes. Pro, Max and Ultra include [Claude and Claude Code with shared usage limits](https://support.claude.com/en/articles/11145838-use-claude-code-with-your-pro-max-or-ultra-plan). A configured `ANTHROPIC_API_KEY` changes the billing route: [Claude Code prioritizes that key](https://support.claude.com/en/articles/12304248-manage-api-key-environment-variables-in-claude-code) over subscription authentication and charges the associated API account.
+
+### Does a Cowork project open in Claude Code?
+
+[Classic projects](https://support.claude.com/en/articles/14116274-organize-your-tasks-with-projects-in-claude-cowork) aren't available in Claude Code. The new [Projects beta](https://code.claude.com/docs/en/claude-projects) works in Claude Code where enabled. These are different project versions. A project name alone doesn't establish that it will open in both places.
+
+### Can colleagues share a Cowork session or project?
+
+Cowork sessions can't be shared, but individual artifacts can. Classic-project sharing is available on Team and Enterprise. The new Projects beta can't be shared. Our guide to [sharing a Claude Code session](https://alook.ai/blog/share-claude-code-session) covers the separate Code workflow.

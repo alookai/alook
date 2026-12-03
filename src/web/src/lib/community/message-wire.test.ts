@@ -1,6 +1,7 @@
 import { messageResourceFixture } from "@/test/community-resource-fixtures"
 import { describe, expect, it } from "vitest"
 import type { CommunityMessageCreate } from "@alook/shared"
+import { flattenMessageItems } from "./message-list-items"
 import { presentCanonicalMessage, projectCommunityMessageCreate, projectPostedMessage } from "./message-wire"
 
 function wire(
@@ -48,6 +49,67 @@ describe("projectCommunityMessageCreate", () => {
     expect(presentCanonicalMessage(reply, target).replyTo).not.toHaveProperty("loading")
     expect(presentCanonicalMessage(reply).replyTo).not.toHaveProperty("loading")
     expect(reply.replyTo).not.toHaveProperty("loading")
+  })
+
+  it("projects replyTo from replyToId when wire replyTo is omitted", () => {
+    const target = wire({ id: "target", authorId: "u2", authorName: "Peer", content: "**Visible** `file.ts`" })
+    const strippedReply = wire({ id: "related-reply", replyToId: target.id })
+    expect(strippedReply).not.toHaveProperty("replyTo")
+
+    const resolved = presentCanonicalMessage(strippedReply, target)
+    expect(resolved.replyTo).toEqual({
+      id: target.id,
+      authorId: "u2",
+      authorName: "Peer",
+      text: "Visible file.ts",
+    })
+    expect(resolved.replyTo).not.toHaveProperty("loading")
+    expect(strippedReply).not.toHaveProperty("replyTo")
+
+    const targetWithoutName = wire({ id: "target", authorId: "u2", authorName: undefined, content: "plain" })
+    expect(presentCanonicalMessage(strippedReply, targetWithoutName).replyTo).toEqual({
+      id: target.id,
+      authorId: "u2",
+      authorName: "",
+      text: "plain",
+    })
+
+    const loadingPlaceholder = { id: target.id, authorName: "", text: "", loading: true }
+    const withoutTarget = presentCanonicalMessage(strippedReply)
+    expect(withoutTarget.replyTo).toEqual(loadingPlaceholder)
+    expect(presentCanonicalMessage(strippedReply, { ...target, channelId: "other" }).replyTo).toEqual(loadingPlaceholder)
+    expect(presentCanonicalMessage(strippedReply, { ...target, id: "other" }).replyTo).toEqual(loadingPlaceholder)
+
+    expect(presentCanonicalMessage(strippedReply, target)).toBe(resolved)
+    expect(presentCanonicalMessage(strippedReply)).toBe(withoutTarget)
+    expect(resolved).not.toBe(withoutTarget)
+    expect(presentCanonicalMessage(wire({ replyToId: null })).replyTo).toBeUndefined()
+  })
+
+  it("keeps replyToId-only messages ungrouped before and after replyTo is backfilled", () => {
+    const first = wire({ id: "m1", seq: 1, createdAt: "2026-08-06T00:00:00.000Z" })
+    const strippedReply = wire({ id: "m2", seq: 2, replyToId: "prior", createdAt: "2026-08-06T00:01:00.000Z" })
+    const backfilledReply = wire({ id: "m2", seq: 2, replyToId: "prior", replyTo: { id: "prior", authorId: "u2", authorName: "Peer" }, createdAt: "2026-08-06T00:01:00.000Z" })
+    const third = wire({ id: "m3", seq: 3, createdAt: "2026-08-06T00:02:00.000Z" })
+
+    const groupedFor = (middle: CommunityMessageCreate["message"], hasMoreOlder = false) =>
+      flattenMessageItems(
+        [first, middle, third].map((row) => presentCanonicalMessage(row)),
+        undefined,
+        hasMoreOlder,
+      )
+        .filter((item) => item.kind === "message")
+        .map((item) => item.m.grouped)
+
+    expect(groupedFor(strippedReply)).toEqual([false, false, false])
+    expect(groupedFor(backfilledReply)).toEqual([false, false, false])
+
+    const firstRowStripped = flattenMessageItems([presentCanonicalMessage(strippedReply)], undefined, true)
+      .filter((item) => item.kind === "message")
+    const firstRowBackfilled = flattenMessageItems([presentCanonicalMessage(backfilledReply)], undefined, true)
+      .filter((item) => item.kind === "message")
+    expect(firstRowStripped[0]?.m.grouped).toBe(false)
+    expect(firstRowBackfilled[0]?.m.grouped).toBe(false)
   })
   it("presents full thread participants without altering stored facts", () => {
     const thread = { id: "thread", name: null, messageCount: 2, lastReplyAt: null, participants: [

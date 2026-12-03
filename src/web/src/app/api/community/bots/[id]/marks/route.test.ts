@@ -87,10 +87,16 @@ describe("GET /api/community/bots/[id]/marks", () => {
     await expect(response.json()).resolves.toEqual({ marked: [] })
   })
 
-  it("returns the bot's direct mark queue with a four-row preview limit", async () => {
+  it("returns the bot's direct mark queue with mark notes and timestamps", async () => {
     listMarksForUser.mockResolvedValue([
       {
-        mark: { id: "mark_1", channelId: "channel_1" },
+        mark: {
+          id: "mark_1",
+          channelId: "channel_1",
+          note: "Drafting the updated card layout",
+          createdAt: "2026-09-04T00:05:00.000Z",
+          updatedAt: "2026-09-04T00:12:00.000Z",
+        },
         message: {
           id: "message_1",
           content: "Ship the sticker",
@@ -112,7 +118,7 @@ describe("GET /api/community/bots/[id]/marks", () => {
     const response = await GET(request(), context())
 
     expect(response.status).toBe(200)
-    expect(listMarksForUser).toHaveBeenCalledWith(expect.anything(), "bot_1", { limit: 4 })
+    expect(listMarksForUser).toHaveBeenCalledWith(expect.anything(), "bot_1", { limit: 50 })
     expect(getChannelsByIds).toHaveBeenCalledWith(expect.anything(), ["channel_1"])
     expect(getServersByIds).toHaveBeenCalledWith(expect.anything(), ["server_1"])
     await expect(response.json()).resolves.toEqual({
@@ -123,6 +129,9 @@ describe("GET /api/community/bots/[id]/marks", () => {
         channel: "ship-room",
         channelId: "channel_1",
         parentChannelId: null,
+        note: "Drafting the updated card layout",
+        markedAt: "2026-09-04T00:05:00.000Z",
+        noteUpdatedAt: "2026-09-04T00:12:00.000Z",
         m: {
           id: "message_1",
           authorId: "author_1",
@@ -202,12 +211,13 @@ describe("GET /api/community/bots/[id]/marks", () => {
     const response = await GET(request(), context())
 
     expect(response.status).toBe(200)
-    expect(listMarksForUser).toHaveBeenCalledWith(expect.anything(), "bot_1", { limit: 4 })
+    expect(listMarksForUser).toHaveBeenCalledWith(expect.anything(), "bot_1", { limit: 50 })
     await expect(response.json()).resolves.toMatchObject({
       marked: [{
         id: "stale_mark",
         server: "Past room",
         channel: "private-history",
+        note: null,
         m: { content: "Follow up after leaving" },
       }],
     })

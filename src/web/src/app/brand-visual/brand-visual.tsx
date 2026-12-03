@@ -8,6 +8,7 @@ import { ArrowRight, Inbox, Mail, Settings, Users, X } from "@/components/icons/
 import { SiGithub, SiGoogle } from "@icons-pack/react-simple-icons"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { Calendar } from "@/components/ui/calendar"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -173,7 +174,7 @@ function AvatarStudio() {
         </Card>
         <div className={s.profileStage}>
           <div key={person.id} className={s.profileIn}>
-            <ProfileCard embedded data={{ name: person.name, userId: person.id, avatar: person.avatar, contextLabel: person.bot ? undefined : "Member", identity: person.bot ? { kind: "bot", runtime: person.runtime, ownerProfile: { id: "gus", handle: "Gus#1813" }, ownedByViewer: false } : { kind: "human" }, about: person.about, mutual: 0, presence: person.presence }} x={0} y={0} bp="desktop" onClose={() => undefined} initialStatusText={person.status || undefined} />
+            <ProfileCard embedded canMessage onMessage={() => undefined} data={{ name: person.name, userId: person.id, avatar: person.avatar, contextLabel: person.bot ? undefined : "Member", identity: person.bot ? { kind: "bot", runtime: person.runtime, ownerProfile: { id: "gus", handle: "Gus#1813" }, ownedByViewer: false } : { kind: "human" }, about: person.about, mutual: 0, presence: person.presence }} x={0} y={0} bp="desktop" onClose={() => undefined} initialStatusText={person.status || undefined} />
           </div>
         </div>
       </div>
@@ -362,8 +363,8 @@ export function BrandVisual() {
               <Button size="lg" variant="outline">Invite</Button>
               <Button size="lg" variant="ghost">Change agent</Button>
               <Button size="lg" variant="destructive">Leave server</Button>
-              <Button size="icon-lg" variant="secondary" aria-label="Settings"><Settings /></Button>
-              <Button size="icon-lg" variant="ghost" aria-label="Close"><X /></Button>
+              <IconButton size="icon-lg" variant="secondary" tooltip="Settings"><Settings /></IconButton>
+              <IconButton size="icon-lg" variant="ghost" tooltip="Close"><X /></IconButton>
               <Button size="lg" disabled>Disabled</Button>
             </div>
             <div className={s.row} style={{ marginTop: 20 }}>

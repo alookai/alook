@@ -5,6 +5,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { ChevronLeftIcon, ChevronRightIcon, MinusIcon, PlusIcon, RotateCcwIcon, XIcon } from "@/components/icons/lucide";
 import type { ImagePreview } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
@@ -182,10 +183,10 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
         data-closing={closing ? "true" : undefined}
         className="alook-lightbox-chrome relative z-20 flex shrink-0 items-center gap-1 self-center rounded-lg border border-border bg-background p-1"
       >
-        <Button variant="ghost" size="icon" className="size-11 sm:size-9" aria-label="Zoom out" title="Zoom out" disabled={!originalReady} onClick={zoomOut}><MinusIcon /></Button>
-        <Button variant="ghost" size="icon" className="size-11 sm:size-9" aria-label="Fit image" title="Fit image" disabled={!originalReady || (view.scale === 1 && view.x === 0 && view.y === 0)} onClick={reset}><RotateCcwIcon /></Button>
-        <Button variant="ghost" size="icon" className="size-11 sm:size-9" aria-label="Zoom in" title="Zoom in" disabled={!originalReady} onClick={zoomIn}><PlusIcon /></Button>
-        <Button variant="ghost" size="icon" className="size-11 sm:size-9" aria-label="Close image preview" title="Close" onClick={onClose}><XIcon /></Button>
+        <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Zoom out" disabled={!originalReady} onClick={zoomOut}><MinusIcon /></IconButton>
+        <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Fit image" disabled={!originalReady || (view.scale === 1 && view.x === 0 && view.y === 0)} onClick={reset}><RotateCcwIcon /></IconButton>
+        <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Zoom in" disabled={!originalReady} onClick={zoomIn}><PlusIcon /></IconButton>
+        <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" aria-label="Close image preview" tooltip="Close" onClick={onClose}><XIcon /></IconButton>
       </div>
       <div
         ref={frameRef}
@@ -308,9 +309,9 @@ function PreviewGallery({ image, onClose, registerCloseRunner, closing }: {
       />
     </div>
     {images.length > 1 && <div role="toolbar" aria-label="Image navigation" data-closing={closing ? "true" : undefined} className="alook-lightbox-chrome relative z-20 flex shrink-0 items-center gap-2 self-center rounded-lg border border-border bg-background p-1">
-      <Button variant="ghost" size="icon" className="size-11 sm:size-9" aria-label="Previous image" title="Previous image" disabled={index === 0} onClick={() => navigate(-1)}><ChevronLeftIcon /></Button>
+      <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Previous image" disabled={index === 0} onClick={() => navigate(-1)}><ChevronLeftIcon /></IconButton>
       <span role="status" aria-live="polite" aria-atomic="true" className="min-w-12 text-center text-sm tabular-nums" aria-label={`Image ${index + 1} of ${images.length}`}>{index + 1} / {images.length}</span>
-      <Button variant="ghost" size="icon" className="size-11 sm:size-9" aria-label="Next image" title="Next image" disabled={index === images.length - 1} onClick={() => navigate(1)}><ChevronRightIcon /></Button>
+      <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Next image" disabled={index === images.length - 1} onClick={() => navigate(1)}><ChevronRightIcon /></IconButton>
     </div>}
   </>
 }

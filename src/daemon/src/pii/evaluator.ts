@@ -20,10 +20,11 @@ export function compilePiiSource(source: string): string {
 
 const workerSource = String.raw`
 const { parentPort, workerData } = require("node:worker_threads");
-const { getQuickJS } = require(workerData.enginePath);
+const { newQuickJSWASMModuleFromVariant } = require(workerData.corePath);
+const releaseSyncVariant = require(workerData.variantPath);
 const MAX_CACHED_SANDBOXES = 32;
 const MAX_CALLS_PER_SANDBOX = 500;
-getQuickJS().then(engine => {
+newQuickJSWASMModuleFromVariant(releaseSyncVariant.default || releaseSyncVariant).then(engine => {
   const sandboxes = new Map();
   const disposeSandbox = (code) => {
     const entry = sandboxes.get(code);
@@ -274,9 +275,13 @@ export class PiiRunner {
       let worker = this.worker;
       if (!worker) {
         try {
+          const req = createRequire(import.meta.url);
           worker = new Worker(workerSource, {
             eval: true,
-            workerData: { enginePath: createRequire(import.meta.url).resolve("quickjs-emscripten") },
+            workerData: {
+              corePath: req.resolve("quickjs-emscripten-core"),
+              variantPath: req.resolve("@jitl/quickjs-wasmfile-release-sync"),
+            },
             resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 16, stackSizeMb: 2 },
           });
           this.worker = worker;

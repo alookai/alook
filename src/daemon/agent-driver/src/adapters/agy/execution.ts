@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,7 +6,6 @@ import { fileURLToPath } from "node:url";
 type Row = { idx: number; data: string; has_children: number };
 type Database = { prepare(sql: string): { all(...params: unknown[]): unknown[] }; close(): void };
 type Sqlite = { DatabaseSync: new(path: string, options: { readOnly: boolean }) => Database };
-type PortableSqlite = new(path: string, options: { readonly: boolean; fileMustExist: boolean; timeout: number }) => Database;
 type Checkpoint = { index: number; executionId: string | null; lastStepIndex: number };
 type NativeExecutionOutcome = "success" | "interrupted" | "failed";
 type NativeExecutionTerminal = { readonly outcome: NativeExecutionOutcome; readonly errorMessage?: string };
@@ -256,10 +254,8 @@ export class NativeExecutionReader {
 export async function openNativeExecutionDatabase(path: string, loadBuiltin: () => Promise<Sqlite> = async () => { const module = "node:sqlite"; return await import(module) as Sqlite; }): Promise<Database> {
   let sqlite: Sqlite;
   try { sqlite = await loadBuiltin(); }
-  catch {
-    const require = createRequire(import.meta.url);
-    const Portable = require("better-sqlite3") as PortableSqlite;
-    return new Portable(path, { readonly: true, fileMustExist: true, timeout: 0 });
+  catch (cause) {
+    throw new Error("Built-in node:sqlite is unavailable (requires Node.js >= 22.12)", { cause });
   }
   return new sqlite.DatabaseSync(path, { readOnly: true });
 }

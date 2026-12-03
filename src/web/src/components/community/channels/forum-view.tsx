@@ -4,6 +4,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { memo, useCallback, useMemo, useRef } from "react"
 import { ArchiveRestore, Archive, Plus, Tag, Trash2 } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { CreateForumThread, type NewForumThread } from "../messages/create-forum-thread"
@@ -70,7 +71,7 @@ const ForumViewPostRow = memo(function ForumViewPostRow({
       onKeyDown={(event) => event.stopPropagation()}
     >
       {canEdit && (
-        <Button variant="ghost" size="icon"
+        <IconButton variant="ghost" size="icon"
           type="button"
           data-testid={tid.forumThreadTagBtn(post.id)}
           onClick={(event) => {
@@ -78,14 +79,14 @@ const ForumViewPostRow = memo(function ForumViewPostRow({
             onEditTagsClick(post.id, event.currentTarget)
           }}
           className={cn(POST_ACTION_CLASS, "hover:bg-accent hover:text-foreground")}
-          aria-label="Edit tags"
+          tooltip="Edit tags"
           aria-expanded={editingTagsOpen}
         >
           <Tag className="size-4" />
-        </Button>
+        </IconButton>
       )}
       {canEdit && (
-        <Button variant="ghost" size="icon"
+        <IconButton variant="ghost" size="icon"
           type="button"
           data-testid={tid.forumThreadArchiveBtn(post.id)}
           disabled={savingTags}
@@ -94,16 +95,16 @@ const ForumViewPostRow = memo(function ForumViewPostRow({
             onToggleArchive(post)
           }}
           className={cn(POST_ACTION_CLASS, "hover:bg-accent hover:text-foreground")}
-          aria-label={archived ? "Unarchive post" : "Archive post"}
+          tooltip={archived ? "Unarchive post" : "Archive post"}
           aria-pressed={archived}
         >
           {archived
             ? <ArchiveRestore aria-hidden="true" className="size-4" />
             : <Archive aria-hidden="true" className="size-4" />}
-        </Button>
+        </IconButton>
       )}
       {canDelete && (
-        <Button variant="ghost" size="icon"
+        <IconButton variant="ghost" size="icon"
           type="button"
           data-testid={tid.forumThreadDeleteBtn(post.id)}
           disabled={deleting}
@@ -112,10 +113,10 @@ const ForumViewPostRow = memo(function ForumViewPostRow({
             onDeleteClick(post)
           }}
           className={cn(POST_ACTION_CLASS, "hover:bg-accent hover:text-destructive")}
-          aria-label="Delete post"
+          tooltip="Delete post"
         >
           <Trash2 className="size-4" />
-        </Button>
+        </IconButton>
       )}
     </div>
   ) : undefined

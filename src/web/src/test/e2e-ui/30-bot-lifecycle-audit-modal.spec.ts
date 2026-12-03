@@ -62,7 +62,7 @@ test("owner-only bot mark sticker, Stop lifecycle, owner swap, and URL-owned aud
     `**Long marked task ${suffix}** ${"with enough detail to require a second line ".repeat(5)}`,
     latestSeq,
   )
-  await setBotMark(runnerKey, channelRef, longBotMessage.seq)
+  await setBotMark(runnerKey, channelRef, longBotMessage.seq, `Progress note ${suffix}`)
 
   const staleMessage = await jsonRequest<{ message: { seq: number } }>(
     "alice",
@@ -114,11 +114,15 @@ let caseJourneyFailure2Present = false
         id: string
         server: string
         channel: string
+        note: string | null
         m: { authorName: string; content: string; createdAt: string }
       }>
     }>("alice", `/api/community/bots/${botId}/marks`)
-    expect(authoritativeMarks.marked).toHaveLength(4)
+    expect(authoritativeMarks.marked).toHaveLength(5)
     expect(authoritativeMarks.marked.some((mark) => mark.m.authorName === botName)).toBe(true)
+    expect(authoritativeMarks.marked).toContainEqual(expect.objectContaining({
+      note: `Progress note ${suffix}`,
+    }))
     expect(authoritativeMarks.marked).toContainEqual(expect.objectContaining({
       server: staleServer!.name,
       channel: staleChannelName,
@@ -139,67 +143,22 @@ let caseJourneyFailure2Present = false
     const sticker = alice.page.getByTestId(tid.botMarkSticker)
     await expect(sticker).toBeVisible()
     await expect(sticker).toHaveAttribute("aria-label", "Bot log")
-    const activityTab = sticker.getByRole("tab", { name: "Thoughts" })
-    const marksTab = sticker.getByRole("tab", { name: /Marked messages/ })
-    const auditRows = alice.page.locator(
-      `[data-testid^="${tid.botAuditPreviewRow("")}"]`,
-    )
-    const activityScroller = sticker
-      .getByRole("tabpanel", { name: "Recent thoughts", exact: true })
-      .getByTestId(tid.botAuditPreviewScroll)
-    await expect(activityTab).toHaveAttribute("aria-selected", "true")
-    await expect(auditRows).toHaveCount(10)
-    await expect(activityScroller).toHaveCSS("overflow-y", "auto")
-    await expect.poll(async () => activityScroller.evaluate((element) =>
-      element.scrollTop + element.clientHeight >= element.scrollHeight - 1))
-      .toBe(true)
-    expect((await auditRows.allTextContents()).some((text) =>
-      /open activity log 0$/i.test(text))).toBe(false)
-    const liveEventId = `bae_${suffix}_11`
-    let liveEventAcknowledged = false
-    const onAuditAck = (data: unknown) => {
-      const frame = JSON.parse(String(data)) as { type?: string; eventId?: string }
-      if (frame.type === "bot_audit_event_ack" && frame.eventId === liveEventId) {
-        liveEventAcknowledged = true
-      }
-    }
-    machine.socket.on("message", onAuditAck)
-    try {
-      machine.socket.send(JSON.stringify({
-        type: "bot_audit_event",
-        eventId: liveEventId,
-        agentId: botId,
-        sessionId: `session-${suffix}`,
-        launchId: `launch-${suffix}`,
-        event: { kind: "text", payload: { text: "Open activity log 11", truncated: false, chars: "Open activity log 11".length } },
-      }))
-      await expect.poll(() => liveEventAcknowledged, {
-        message: `machine receives bot_audit_event_ack for ${liveEventId}`,
-        timeout: 30_000,
-      }).toBe(true)
-    } finally {
-      machine.socket.off("message", onAuditAck)
-    }
-    await expect.poll(async () =>
-      (await auditRows.allTextContents()).join(" ").toLowerCase())
-      .toContain("open activity log 11")
-    await expect(auditRows).toHaveCount(10)
-    expect((await auditRows.allTextContents()).some((text) =>
-      /open activity log 1$/i.test(text))).toBe(false)
-    await expect.poll(async () => activityScroller.evaluate((element) =>
-      element.scrollTop + element.clientHeight >= element.scrollHeight - 1))
-      .toBe(true)
-    await expect(sticker.getByRole("button", { name: /Load more activity/ })).toHaveCount(0)
-    await marksTab.click()
-    await expect(marksTab).toHaveAttribute("aria-selected", "true")
+    await expect(sticker.getByRole("tab")).toHaveCount(0)
     await expect(alice.page.locator(`[data-testid^="${tid.botMarkStickerRow("")}"]`))
-      .toHaveCount(3)
-    await expect(alice.page.getByTestId(tid.botMarkStickerOverflow)).toBeVisible()
+      .toHaveCount(5)
+    const [profileBox, stickerBox] = await Promise.all([
+      alice.page.getByTestId(tid.profileCard).boundingBox(),
+      sticker.boundingBox(),
+    ])
+    expect(profileBox).not.toBeNull()
+    expect(stickerBox).not.toBeNull()
+    expect(Math.abs(stickerBox!.width - profileBox!.width)).toBeLessThanOrEqual(1)
+    expect(Math.abs(stickerBox!.height - profileBox!.height)).toBeLessThanOrEqual(1)
     await expect(sticker.getByTitle(`${server!.name} · #${channelName}`).first()).toBeVisible()
     await expect(sticker).toContainText(botName)
     await expect(sticker).toContainText(`Long marked task ${suffix}`)
+    await expect(sticker).toContainText(`Progress note ${suffix}`)
     await expect(sticker).not.toContainText("**Long marked task")
-    await expect(sticker.locator("time")).toHaveCount(3)
     const markedBody = sticker.locator("[data-community-message-body]").filter({ hasText: `Long marked task ${suffix}` })
     await expect(markedBody).toHaveCount(1)
     await expect(markedBody.locator('[data-streamdown="strong"]')).toHaveText(`Long marked task ${suffix}`)
@@ -209,13 +168,8 @@ let caseJourneyFailure2Present = false
     machine.socket.send(JSON.stringify({ type: "agent_activity", agentId: botId, state: "running" }))
     const stop = alice.page.getByTestId(tid.botMarkStickerStop)
     await expect(stop).toBeVisible()
+    await expect(sticker.getByTestId(tid.botAuditPreviewActive)).toBeVisible()
     await attachPageScreenshot(testInfo, "bot-work-sticker-marked-running-desktop", alice.page)
-    await activityTab.click()
-    await expect(activityTab).toHaveAttribute("aria-selected", "true")
-    await expect(sticker.getByRole("button", { name: /Load more activity/ })).toHaveCount(0)
-    await expect(stop).toBeVisible()
-    await attachPageScreenshot(testInfo, "bot-work-sticker-activity-running-desktop", alice.page)
-    await marksTab.click()
     const interruptFrame = new Promise<unknown>((resolveFrame) => {
       const onMessage = (data: unknown) => {
         const frame = JSON.parse(String(data)) as { type: string }
@@ -255,21 +209,12 @@ let caseJourneyFailure2Present = false
     }))
     expect(mobileStickerGeometry.scrollWidth).toBeLessThanOrEqual(mobileStickerGeometry.clientWidth)
     expect(mobileStickerGeometry.right).toBeLessThanOrEqual(375)
-    await expect(sticker.getByLabel("Loading thoughts")).toHaveCount(0)
-    await expect(sticker.getByText("Open activity log 11", { exact: true })).toBeVisible()
-    await attachPageScreenshot(testInfo, "bot-mark-sticker-activity-mobile-dark", alice.page)
-    await sticker.getByRole("tab", { name: "Marked messages" }).click()
     await expect(alice.page.locator(`[data-testid^="${tid.botMarkStickerRow("")}"]`))
-      .toHaveCount(3)
+      .toHaveCount(5)
     await attachPageScreenshot(testInfo, "bot-mark-sticker-marks-mobile-dark", alice.page)
-    await sticker.getByRole("tab", { name: "Thoughts" }).click()
-    await sticker.getByTestId(tid.botAuditPreviewRow(liveEventId))
-      .getByText("Open activity log 11", { exact: true }).click()
-    await expect(alice.page).toHaveURL(new RegExp(`/c/me/bots\\?audit=${botId}`))
-    await gotoAfterUserWsAuth(alice.page, route)
-    await openBotProfile(alice.page, botName)
-    const footer = sticker.locator("footer")
-    await expect(footer.locator("time")).toHaveCount(0)
+    const header = sticker.locator("header")
+    await expect(header.locator("time")).toHaveCount(0)
+    await expect(sticker.locator("footer")).toHaveCount(0)
     const ownerLink = alice.page.getByTestId(tid.profileOwnerLink)
     await expect(alice.page.getByTestId(tid.profileBotBadge)).toContainText("Codex CLI")
     await expect(alice.page.getByTestId(tid.profileBotBadge).locator('[data-provider-logo="codex"]')).toBeVisible()
@@ -292,12 +237,7 @@ let caseJourneyFailure2Present = false
       "data-placement",
       /^(right|left|top|bottom)$/,
     )
-    const openActivity = sticker.getByTestId(tid.botAuditPreviewRow(liveEventId))
-      .getByTitle("See full activity", { exact: true })
-    await expect(openActivity.locator("time")).toHaveCount(1)
-    await openActivity.focus()
-    await expect(openActivity).toBeFocused()
-    await openActivity.press("Enter")
+    await alice.page.goto(`/c/me/bots?audit=${botId}`)
     await expect(alice.page).toHaveURL(new RegExp(`/c/me/bots\\?audit=${botId}$`))
     await expect(alice.page.getByTestId(tid.botActivityModal)).toBeVisible()
     await expectActivityHeader(alice.page, testInfo, 1280)

@@ -1,11 +1,13 @@
 "use client"
 
+import { messagePreviewText } from "@alook/shared"
 import type { ImagePreview } from "@/lib/community/models/message"
 import { withImageGallery } from "./image-preview-gallery"
 import { isConversationAccessError } from "@/lib/community/conversation-read"
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useMessageListController } from "./message-list-controller"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
+import { useMessageSelectionQuote } from "@/hooks/community/use-message-selection-quote"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
 import { useConversationFooterSlot } from "./conversation-footer-shell"
 import type { MessageListProps, ResolvedMessageListProps } from "./message-list-types"
@@ -59,7 +61,8 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
   initialScrollReady: boolean
 }) {
   const previewImage = useImageGalleryPreview(props.messages, props.onPreviewImage)
-  const hoverCapable = useHoverCapable()
+  const detectedHoverCapable = useHoverCapable()
+  const hoverCapable = props.hoverCapable ?? detectedHoverCapable
   const conversationActive = useConversationActivity()
   const conversationPresented = useContext(ConversationPresentationContext) ?? conversationActive
   const hasAccessError = isConversationAccessError(props.initialLoadError)
@@ -97,6 +100,28 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
   const footerSlot = useConversationFooterSlot()
   const capsuleHeight = footerSlot?.capsuleHeight ?? 0
   const controller = useMessageListController(resolvedProps, capsuleHeight)
+  const resolveUserName = props.resolveUserName
+  const resolveQuotableMessage = useCallback((messageId: string) => {
+    const message = visibleMessages.find((item) => item.id === messageId)
+    if (!message || message.failed) return null
+    const authorName = message.authorName
+      || (message.authorId ? resolveUserName?.(message.authorId) : undefined)
+      || "Deleted user"
+    return {
+      id: message.id,
+      ...(message.authorId ? { authorId: message.authorId } : {}),
+      authorName,
+      text: messagePreviewText(message),
+      failed: message.failed,
+    }
+  }, [resolveUserName, visibleMessages])
+  const selectionQuoteState = useMessageSelectionQuote({
+    containerRef: controller.scrollRef,
+    enabled: resolvedProps.active === true && !controller.selectMode && Boolean(props.onQuote),
+    hoverCapable,
+    resolveMessage: resolveQuotableMessage,
+    onQuote: props.onQuote,
+  })
   const reducedMotion = useReducedMotion()
   const motionActive = resolvedProps.active === true && controller.initialPosition.contentInteractive && !reducedMotion
   useMessageArrivalMotion(controller.items, controller.scrollRef, {
@@ -131,5 +156,5 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
         </div>
       </MessageOverlayHostProvider>
     </MessageUpdateMotionContext.Provider>
-  ), footerSlot?.target ?? null, footerSlot?.accessoryTarget ?? null, capsuleHeight)
+  ), footerSlot?.target ?? null, footerSlot?.accessoryTarget ?? null, capsuleHeight, selectionQuoteState)
 }

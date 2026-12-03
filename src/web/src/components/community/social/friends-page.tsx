@@ -15,7 +15,10 @@ import { Users, MessagesSquare, ChevronLeft, Check, LoaderCircle, X, AtSign, Use
 import { toastApiError } from "@/lib/api/client"
 
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { FieldError } from "@/components/ui/field"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsList, TabsTrigger, TabsCount, TabsContent } from "@/components/ui/tabs"
@@ -97,45 +100,70 @@ const FriendRow = memo(function FriendRow({
         <span className="grid size-8 shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground"><MessagesSquare className="size-4" /></span>
       </button>
       {!isSelfBot && (
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={`More actions for ${friend.name}`}
-                data-testid={tid.friendActionsMenu(friend.id)}
-                onClick={(event) => event.stopPropagation()}
-                className="size-11 shrink-0 rounded-full text-muted-foreground hover:text-foreground sm:size-8"
-              >
-                <MoreVertical className="size-4" />
-              </Button>
-            }
-          />
-          <DropdownMenuContent
-            align="end"
-            className="w-44"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <DropdownMenuItem
-              data-testid={tid.friendRemoveMenuItem(friend.id)}
-              onClick={() => onRequestRemove(friend)}
-            >
-              <UserMinus className="size-4" /> Remove friend
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              variant="destructive"
-              onClick={() => onBlock?.(friend.userId ?? friend.id)}
-            >
-              <Ban className="size-4" /> Block
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <FriendActionsDropdown
+          friend={friend}
+          onRequestRemove={onRequestRemove}
+          onBlock={onBlock}
+        />
       )}
     </div>
   )
 })
+
+function FriendActionsDropdown({
+  friend,
+  onRequestRemove,
+  onBlock,
+}: {
+  friend: Friend
+  onRequestRemove: (friend: Friend) => void
+  onBlock?: (id: string) => void
+}) {
+  const hoverCapable = useHoverCapable()
+  const triggerButton = (
+    <Button
+      variant="ghost"
+      size="icon"
+      aria-label={`More actions for ${friend.name}`}
+      data-testid={tid.friendActionsMenu(friend.id)}
+      onClick={(event) => event.stopPropagation()}
+      className="size-11 shrink-0 rounded-full text-muted-foreground hover:text-foreground sm:size-8"
+    >
+      <MoreVertical className="size-4" />
+    </Button>
+  )
+  return (
+    <DropdownMenu>
+      {hoverCapable ? (
+        <Tooltip>
+          <DropdownMenuTrigger render={<TooltipTrigger render={triggerButton} />} />
+          <TooltipContent>More actions</TooltipContent>
+        </Tooltip>
+      ) : (
+        <DropdownMenuTrigger render={triggerButton} />
+      )}
+      <DropdownMenuContent
+        align="end"
+        className="w-44"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <DropdownMenuItem
+          data-testid={tid.friendRemoveMenuItem(friend.id)}
+          onClick={() => onRequestRemove(friend)}
+        >
+          <UserMinus className="size-4" /> Remove friend
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          variant="destructive"
+          onClick={() => onBlock?.(friend.userId ?? friend.id)}
+        >
+          <Ban className="size-4" /> Block
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
 
 const BlockedFriendRow = memo(function BlockedFriendRow({
   user,
@@ -167,7 +195,7 @@ const OutgoingRequestRow = memo(function OutgoingRequestRow({
       {request.needsOwnerApproval ? (
         <span className="shrink-0 text-xs text-muted-foreground">Waiting on owner approval</span>
       ) : null}
-      <Button variant="secondary" size="icon-sm" onClick={() => onCancelRequest?.({ id: request.id })} className="rounded-full" aria-label="Cancel"><X className="size-4" /></Button>
+      <IconButton variant="secondary" size="icon-sm" onClick={() => onCancelRequest?.({ id: request.id })} className="rounded-full" tooltip="Cancel request" aria-label="Cancel"><X className="size-4" /></IconButton>
     </div>
   )
 })
@@ -620,12 +648,12 @@ export function FriendsPage({
                                 <span className="min-w-0 flex-1 truncate text-sm font-medium">{p.name}</span>
                               </button>
                               <div className="flex gap-2">
-                                <Button variant="secondary" size="icon" disabled={actionPending} onClick={() => { void incomingActions.act(item, "accept") }} className="size-11 rounded-full sm:size-8" aria-label={`Accept ${p.name}'s friend request`}>
+                                <IconButton variant="secondary" size="icon" disabled={actionPending} onClick={() => { void incomingActions.act(item, "accept") }} className="size-11 rounded-full sm:size-8" tooltip="Accept" aria-label={`Accept ${p.name}'s friend request`}>
                                   {actionPending && item.action === "accept" ? <LoaderCircle className="size-4 animate-spin" /> : <Check className={actionPending ? "size-4" : "size-4 text-status-online"} />}
-                                </Button>
-                                <Button variant="secondary" size="icon" disabled={actionPending} onClick={() => { void incomingActions.act(item, "reject") }} className="size-11 rounded-full text-destructive sm:size-8" aria-label={`Reject ${p.name}'s friend request`}>
+                                </IconButton>
+                                <IconButton variant="secondary" size="icon" disabled={actionPending} onClick={() => { void incomingActions.act(item, "reject") }} className="size-11 rounded-full text-destructive sm:size-8" tooltip="Reject" aria-label={`Reject ${p.name}'s friend request`}>
                                   {actionPending && item.action === "reject" ? <LoaderCircle className="size-4 animate-spin" /> : <X className="size-4" />}
-                                </Button>
+                                </IconButton>
                               </div>
                             </div>
                             {item.error && (

@@ -5,7 +5,13 @@
   ],
   "project": ["src/**/*.ts"],
   "ignoreDependencies": [
-    "sharp",
+    "@jitl/quickjs-wasmfile-release-sync",
+    "@jsquash/jpeg",
+    "@jsquash/png",
+    "@jsquash/resize",
+    "@jsquash/webp",
+    "omggif",
+    "quickjs-emscripten-core",
     "ws"
   ],
   "ignoreBinaries": [

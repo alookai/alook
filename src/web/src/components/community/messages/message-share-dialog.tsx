@@ -6,14 +6,15 @@ import { useCommunityViewSource } from "@/hooks/community/use-community-view-sou
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { saveFile, fileSaveMessage } from "@/lib/file-save"
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react"
-import { toBlob } from "html-to-image"
+import { domToBlob } from "modern-screenshot"
 import { toast } from "sonner"
 import { Check, Copy, Download, Highlighter, Loader2 } from "@/components/icons/lucide"
 import { isMobile, isTauri } from "@alook/shared"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { ShareCard, type ShareProfilesMap } from "./share-card"
+import { SHARE_CARD_WIDTH, ShareCard, type ShareProfilesMap } from "./share-card"
+import { useSharePreviewScale } from "@/hooks/community/use-share-preview-scale"
 import { tid } from "@/lib/community/testids"
 import { applyHighlightToRange, clearHighlights, hasHighlights } from "@/lib/community/highlight-range"
 import type { RenderMsg } from "@/lib/community/models/message"
@@ -78,13 +79,20 @@ export function MessageShareDialog({ m, open, onClose }: {
       profilesByUserId: new Map(liveProfilesByUserId),
     })
   }
-  const previewRef = useRef<HTMLDivElement>(null)
+  const previewRef = useRef<HTMLDivElement | null>(null)
   const copiedTimerRef = useRef<number | null>(null)
   const [copied, setCopied] = useAtom(useCreateAtom(false))
   const [highlighted, setHighlighted] = useAtom(useCreateAtom(false))
   const [captureRevision, setCaptureRevision] = useAtom(useCreateAtom(0))
   const [prepareAttempt, setPrepareAttempt] = useAtom(useCreateAtom(0))
   const [preparationNode, setPreparationNode] = useAtom(useCreateAtom<HTMLDivElement | null>(null))
+  const [stageNode, setStageNode] = useAtom(useCreateAtom<HTMLDivElement | null>(null))
+  const [cardNode, setCardNode] = useAtom(useCreateAtom<HTMLDivElement | null>(null))
+  const setPreviewStage = useCallback((node: HTMLDivElement | null) => {
+    previewRef.current = node
+    setStageNode(node)
+  }, [setStageNode])
+  const previewScale = useSharePreviewScale(stageNode, cardNode, SHARE_CARD_WIDTH)
   const preparationKey = ["community", "share-image", scopeId, "prepare", prepareAttempt] as const
   const preparation = useQuery({
     queryKey: preparationKey,
@@ -123,7 +131,7 @@ export function MessageShareDialog({ m, open, onClose }: {
       const prepared = client.getQueryData<{ value: PreparedShareImageSession; filename: string }>(preparationKey)
       const node = previewRef.current?.querySelector<HTMLElement>("[data-share-card]")
       if (!node || !prepared) throw new ShareImageSessionError("rasterize")
-      const blob = await capturePreparedShareImage(node, prepared.value.fontEmbedCSS, toBlob, { signal })
+      const blob = await capturePreparedShareImage(node, prepared.value.fontEmbedCSS, domToBlob, { signal })
       assert()
       return blob
     },
@@ -270,22 +278,45 @@ export function MessageShareDialog({ m, open, onClose }: {
 
         <ScrollArea
           orientation="vertical"
-          className="flex min-h-0 min-w-0 flex-auto flex-col overflow-hidden bg-muted/40"
+          className="flex min-h-0 min-w-0 flex-auto flex-col overflow-hidden"
           viewportClassName="min-h-0 flex-1"
           contentClassName="min-w-0 px-3 py-4 sm:px-6 sm:py-6"
         >
           {session.status === "ready" ? (
             <div
-              ref={previewRef}
+              ref={setPreviewStage}
               onMouseUp={onPreviewMouseUp}
-              className="min-w-0"
+              data-share-preview-stage=""
+              className="w-full min-w-0"
             >
-              <ShareCard
-                messages={snapshot.messages}
-                profilesByUserId={snapshot.profilesByUserId}
-                mode="ready"
-                resolvedAssets={session.value.assets}
-              />
+              <div
+                data-share-preview-frame=""
+                data-share-preview-scale={previewScale.scale.toFixed(4)}
+                className="relative mx-auto shrink-0"
+                style={{
+                  width: `${previewScale.scaledWidth}px`,
+                  ...(previewScale.scaledHeight !== null ? { height: `${previewScale.scaledHeight}px` } : {}),
+                }}
+              >
+                <div
+                  data-share-preview-transform=""
+                  style={previewScale.scale < 1
+                    ? {
+                        width: `${SHARE_CARD_WIDTH}px`,
+                        transform: `scale(${previewScale.scale})`,
+                        transformOrigin: "top left",
+                      }
+                    : { width: `${SHARE_CARD_WIDTH}px` }}
+                >
+                  <ShareCard
+                    messages={snapshot.messages}
+                    profilesByUserId={snapshot.profilesByUserId}
+                    mode="ready"
+                    resolvedAssets={session.value.assets}
+                    cardRef={setCardNode}
+                  />
+                </div>
+              </div>
             </div>
           ) : (
             <div
@@ -310,7 +341,8 @@ export function MessageShareDialog({ m, open, onClose }: {
           {open && session.status !== "ready" && (
             <div
               aria-hidden
-              className="pointer-events-none fixed top-0 left-[-10000px] w-[calc(var(--app-safe-width)-4rem)] max-w-160 opacity-0"
+              className="pointer-events-none fixed top-0 left-[-10000px] opacity-0"
+              style={{ width: `${SHARE_CARD_WIDTH}px` }}
             >
               <ShareCard
                 messages={snapshot.messages}

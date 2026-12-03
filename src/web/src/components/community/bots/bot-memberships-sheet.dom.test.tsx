@@ -1,6 +1,7 @@
 import React from "react"
-import { describe, expect, it, vi } from "vitest"
-import { render } from "@/test/react-dom-harness"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import { tid } from "@/lib/community/testids"
 
 vi.mock("@/hooks/community/use-bot-memberships", () => ({
@@ -28,8 +29,26 @@ vi.mock("../entity-icon", () => ({ EntityIcon: () => <span /> }))
 import { BotMembershipsSheet } from "./bot-memberships-sheet"
 
 describe("bot membership owner restrictions", () => {
-  it("disables server and public exit while preserving private channel exit", () => {
-    const result = render(<BotMembershipsSheet bot={{ id: "bot", name: "Bot", image: "/bot.png" }} open onOpenChange={() => {}} />)
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it("disables server and public exit while preserving private channel exit", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("hover: hover"),
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    const result = render(
+      <TooltipProvider delay={0}>
+        <BotMembershipsSheet bot={{ id: "bot", name: "Bot", image: "/bot.png" }} open onOpenChange={() => {}} />
+      </TooltipProvider>,
+    )
     const avatar = result.container.querySelector("[data-avatar-seed]")
     expect(avatar?.getAttribute("data-avatar-seed")).toBe("bot")
     expect(avatar?.getAttribute("data-avatar-url")).toBe("/bot.png")
@@ -38,9 +57,18 @@ describe("bot membership owner restrictions", () => {
     for (const id of ["owned", "/Owned#1234/public"]) {
       const button = result.getByTestId(tid.botMembershipsLeave(id)) as HTMLButtonElement
       expect(button.disabled).toBe(true)
-      expect(button.title).toBe("The server owner cannot leave")
+      expect(button.getAttribute("title")).toBeNull()
       expect(button.getAttribute("aria-label")).toMatch(/^Leave /)
       expect(button.textContent).toBe("")
+      const trigger = button.closest<HTMLElement>('[data-slot="icon-button-disabled-trigger"]')
+      expect(trigger).not.toBeNull()
+      fireEvent.focus(trigger!)
+      await waitFor(() => {
+        expect(document.querySelector('[data-slot="tooltip-content"]')).toHaveTextContent(
+          "The server owner cannot leave",
+        )
+      })
+      fireEvent.blur(trigger!)
     }
     const privateExit = result.getByTestId(tid.botMembershipsLeave("/Owned#1234/private")) as HTMLButtonElement
     expect(privateExit.disabled).toBe(false)

@@ -1,6 +1,6 @@
 import React from "react"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent } from "@/test/react-dom-harness"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { fireEvent } from "@/test/react-dom-harness"
 import { renderCommunity as renderDom } from "@/test/community-owner-harness"
 
 const mocks = vi.hoisted(() => ({
@@ -9,23 +9,14 @@ const mocks = vi.hoisted(() => ({
     isLoading: false,
     isError: false,
     isNotFound: false,
+    hasData: false,
+    isFetching: false,
+    refetch: vi.fn(),
   },
-  activity: {
-    events: [] as Array<any>,
-    isLoading: false,
-    isError: false,
-    isNotFound: false,
-    hasEarlierEvents: false,
-  },
-  scrollNode: { scrollHeight: 300, scrollTop: 0, clientHeight: 100 },
-  bottomAnchor: { scrollIntoView: vi.fn() },
 }))
 
 vi.mock("@/hooks/community/use-bot-marks", () => ({
   useBotMarks: () => mocks.result,
-}))
-vi.mock("@/hooks/community/use-bot-audit-preview", () => ({
-  useBotAuditPreview: () => mocks.activity,
 }))
 vi.mock("../avatar", () => ({
   Avatar: ({ label }: { label: string }) => React.createElement("div", {
@@ -34,23 +25,28 @@ vi.mock("../avatar", () => ({
 }))
 vi.mock("@/components/icons/lucide", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/components/icons/lucide")>(),
-  Activity: "activity-icon",
-  ChevronRight: "chevron-icon",
+  Bookmark: "bookmark-icon",
   CircleStop: "stop-icon",
-  ListTodo: "list-icon",
   LoaderCircle: "loader-icon",
   Lock: "lock-icon",
-  Square: "square-icon",
+  Pencil: "pencil-icon",
 }))
 
 import { BotMarkSticker } from "./bot-mark-sticker"
 
-const mark = (id: string, content = `Task ${id}`) => ({
+const mark = (
+  id: string,
+  content = `Task ${id}`,
+  overrides: Record<string, unknown> = {},
+) => ({
   id,
   server: "Alook",
   serverId: "server_1",
   channel: "planning",
   channelId: "channel_1",
+  note: `Progress note for ${id}`,
+  markedAt: "2026-09-04T00:02:00.000Z",
+  noteUpdatedAt: "2026-09-04T00:05:00.000Z",
   m: {
     id: `message_${id}`,
     authorId: "author_1",
@@ -59,6 +55,7 @@ const mark = (id: string, content = `Task ${id}`) => ({
     content,
     createdAt: "2026-09-04T00:00:00.000Z",
   },
+  ...overrides,
 })
 
 function render(overrides: Partial<React.ComponentProps<typeof BotMarkSticker>> = {}) {
@@ -68,329 +65,99 @@ function render(overrides: Partial<React.ComponentProps<typeof BotMarkSticker>> 
     showStop: false,
     stopPending: false,
     onStop: vi.fn(),
-    onOpenActivity: vi.fn(),
     ...overrides,
   }
   const renderer = renderDom(React.createElement(BotMarkSticker, props))
   return { renderer, props }
 }
 
-const scrollDescriptors = new Map<string, PropertyDescriptor | undefined>()
-
-function installScrollMocks() {
-  for (const property of ["scrollHeight", "scrollTop", "clientHeight", "scrollIntoView"]) {
-    scrollDescriptors.set(property, Object.getOwnPropertyDescriptor(HTMLElement.prototype, property))
-  }
-  const isActivityScroll = (element: HTMLElement) => (
-    element.dataset.testid === "community-bot-audit-preview-scroll"
-  )
-  Object.defineProperties(HTMLElement.prototype, {
-    scrollHeight: {
-      configurable: true,
-      get() { return isActivityScroll(this) ? mocks.scrollNode.scrollHeight : 0 },
-    },
-    clientHeight: {
-      configurable: true,
-      get() { return isActivityScroll(this) ? mocks.scrollNode.clientHeight : 0 },
-    },
-    scrollTop: {
-      configurable: true,
-      get() { return isActivityScroll(this) ? mocks.scrollNode.scrollTop : 0 },
-      set(value: number) { if (isActivityScroll(this)) mocks.scrollNode.scrollTop = value },
-    },
-    scrollIntoView: {
-      configurable: true,
-      value(options?: ScrollIntoViewOptions) {
-        if (this.dataset.testid === "community-bot-audit-preview-bottom") {
-          mocks.bottomAnchor.scrollIntoView(options)
-        }
-      },
-    },
-  })
-}
-
-function restoreScrollMocks() {
-  for (const [property, descriptor] of scrollDescriptors) {
-    if (descriptor) Object.defineProperty(HTMLElement.prototype, property, descriptor)
-    else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[property]
-  }
-  scrollDescriptors.clear()
-}
-
 describe("BotMarkSticker", () => {
   beforeEach(() => {
-    mocks.result = { marks: [], isLoading: false, isError: false, isNotFound: false }
-    mocks.activity = {
-      events: [],
+    mocks.result = {
+      marks: [],
       isLoading: false,
       isError: false,
       isNotFound: false,
-      hasEarlierEvents: false,
+      hasData: true,
+      isFetching: false,
+      refetch: vi.fn(),
     }
-    mocks.scrollNode.scrollHeight = 300
-    mocks.scrollNode.scrollTop = 0
-    mocks.scrollNode.clientHeight = 100
-    mocks.bottomAnchor.scrollIntoView.mockReset()
-    installScrollMocks()
-    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-      callback(0)
-      return 1
-    })
-    vi.stubGlobal("cancelAnimationFrame", vi.fn())
   })
 
-  afterEach(() => {
-    restoreScrollMocks()
-    vi.unstubAllGlobals()
-  })
-
-  it("defaults to Thoughts and has no separate Load more control", () => {
-    const { renderer, props } = render()
+  it("renders a single frameless marks-only Bot log card with no tabs, Only you badge, or Thoughts UI", () => {
+    const { renderer } = render()
     expect(renderer.container.textContent).toContain("Bot log")
-    expect(renderer.container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("Thoughts")
-    expect(renderer.container.querySelector('[aria-label="Recent thoughts"]')).not.toBeNull()
-    expect(renderer.container.textContent).toContain("No recent thoughts")
+    expect(renderer.container.textContent).not.toContain("Only you")
+    expect(renderer.container.textContent).toContain("No marked messages")
     expect(renderer.container.textContent).toContain("Ready when you are")
-    expect(renderer.container.textContent).not.toContain("Load more")
-    expect(props.onOpenActivity).not.toHaveBeenCalled()
+    expect(renderer.container.querySelectorAll('[role="tab"]')).toHaveLength(0)
+    expect(renderer.container.textContent).not.toContain("Thoughts")
+    expect(renderer.container.textContent).not.toContain("Activity")
   })
 
-  it("renders literal Unicode/newlines and retention metadata; the timestamp opens the audit", () => {
-    const body = "Page body🙂\n<b>Literal</b>"
-    mocks.activity.events = [{ id: "text", kind: "text", payload: { text: body, truncated: true, chars: 200 }, createdAt: "2026-09-04T00:00:00.000Z" }]
-    const { renderer, props } = render()
-    const row = renderer.container.querySelector('[data-testid="community-bot-audit-preview-row-text"]')!
-    const content = row.querySelector("[data-community-message-body]")!
-    expect(content).toHaveTextContent("Page body🙂")
-    expect(content).toHaveTextContent("<b>Literal</b>…")
-    expect(content.querySelector("br")).not.toBeNull()
-    expect(row.querySelector("b")).toBeNull()
-    expect(row.querySelector("button")).toHaveAccessibleName(row.querySelector("time")!.textContent!)
-    expect(row.querySelector("button")).toHaveAccessibleDescription("See full activity")
-    expect(row.textContent).not.toContain("Truncated")
-    expect(row.querySelector("time")?.dateTime).toBe("2026-09-04T00:00:00.000Z")
-    fireEvent.click(row.querySelector("button")!)
-    expect(props.onOpenActivity).toHaveBeenCalledOnce()
-    fireEvent.click(content)
-    expect(props.onOpenActivity).toHaveBeenCalledTimes(2)
-  })
-
-  it("renders message Markdown and syntax without making inner controls open the audit", () => {
-    const text = "**Bold** and *emphasis* with `inline`\n\n- First item\n\n```ts\nconst value = 1\n```\n\n[Docs](https://example.com/docs) ||secret|| @Gus#1813"
-    mocks.activity.events = [{ id: "rich", kind: "text", payload: { text, truncated: false, chars: text.length }, createdAt: "2026-09-04T00:00:00.000Z" }]
-    const { renderer, props } = render()
-    const row = renderer.container.querySelector('[data-testid="community-bot-audit-preview-row-rich"]')!
-    const content = row.querySelector("[data-community-message-body]")!
-    expect(content.querySelector('[data-streamdown="strong"]')).toHaveTextContent("Bold")
-    expect(content.querySelector("em")).toHaveTextContent("emphasis")
-    expect(content.querySelector("li")).toHaveTextContent("First item")
-    expect(content.querySelector("code")).toHaveTextContent("inline")
-    expect(content.querySelector("pre")).toHaveTextContent("const value = 1")
-    expect(content.querySelector('[title="@Gus"]')).toHaveTextContent("@Gus")
-    expect(row.querySelector("button button, button a, button [data-community-message-body]")).toBeNull()
-
-    const link = content.querySelector("a")!
-    expect(link).toHaveAttribute("href", "https://example.com/docs")
-    expect(link).toHaveAttribute("data-message-external-link", "true")
-    link.addEventListener("click", (event) => event.preventDefault(), { once: true })
-    fireEvent.click(link)
-    fireEvent.click(renderer.getByRole("button", { name: "secret" }))
-    expect(props.onOpenActivity).not.toHaveBeenCalled()
-    fireEvent.click(row.querySelector('[title="See full activity"]')!)
-    expect(props.onOpenActivity).toHaveBeenCalledOnce()
-    fireEvent.click(content.querySelector("em")!)
-    expect(props.onOpenActivity).toHaveBeenCalledTimes(2)
-    const selection = window.getSelection()!
-    const range = document.createRange()
-    range.selectNodeContents(content)
-    selection.addRange(range)
-    fireEvent.click(content)
-    expect(props.onOpenActivity).toHaveBeenCalledTimes(2)
-    selection.removeAllRanges()
-  })
-
-  it("uses message HTML and link safety for thought text", () => {
-    const text = "<img src=x onerror=alert(1)> [bad](javascript:alert(1))"
-    mocks.activity.events = [{ id: "unsafe", kind: "text", payload: { text, truncated: false, chars: text.length }, createdAt: "2026-09-04T00:00:00.000Z" }]
-    const { renderer } = render()
-    const content = renderer.container.querySelector("[data-community-message-body]")!
-    expect(content).toHaveTextContent("<img src=x onerror=alert(1)>")
-    expect(content.querySelector("img, script, [onerror], a[href^='javascript:']")).toBeNull()
-  })
-
-  it("does not expose cached text after an authoritative ownership404", () => {
-    mocks.activity.events = [{ id: "stale", kind: "text", payload: { text: "private cached body", truncated: false, chars: 19 }, createdAt: "2026-09-04T00:00:00.000Z" }]
-    mocks.activity.isNotFound = true
-    const { renderer } = render()
-    expect(renderer.container).toBeEmptyDOMElement()
-  })
-
-  it("keeps malformed text inspectable without inserting payload markup", () => {
-    mocks.activity.events = [{ id: "bad", kind: "text", payload: { text: { html: "<script>bad</script>" } }, createdAt: "2026-09-04T00:00:00.000Z" }]
-    const { renderer, props } = render()
-    expect(renderer.container.textContent).toContain("Text unavailable")
-    expect(renderer.container.querySelector("script")).toBeNull()
-    fireEvent.click(renderer.container.querySelector('[title="See full activity"]')!)
-    expect(props.onOpenActivity).toHaveBeenCalledOnce()
-  })
-
-  it.each(["isLoading", "isError"] as const)("holds the Thoughts panel during %s", (state) => {
-    mocks.activity[state] = true
-    const { renderer } = render()
-    expect(renderer.container.querySelector('[aria-label="Recent thoughts"]')).not.toBeNull()
-    expect(renderer.container.textContent).toContain(state === "isLoading" ? "Loading thoughts" : "Thoughts unavailable")
-  })
-
-  it.each(["content", "empty", "error"] as const)("replaces the loading skeleton with %s", (state) => {
-    mocks.activity.isLoading = true
-    const { renderer, props } = render()
-    const loading = renderer.container.querySelector('[role="status"][aria-label="Loading thoughts"]')
-    expect(loading).not.toBeNull()
-    expect(loading?.querySelector('[aria-hidden="true"]')).not.toBeNull()
-    expect(loading?.querySelector("button, a")).toBeNull()
-    expect(renderer.container.textContent).not.toContain("No recent thoughts")
-
-    mocks.activity.isLoading = false
-    mocks.activity.isError = state === "error"
-    if (state === "content") mocks.activity.events = [{
-      id: "loaded-thought",
-      kind: "text",
-      payload: { text: "The report is ready", truncated: false, chars: 19 },
-      createdAt: "2026-09-04T00:00:00.000Z",
-    }]
-    renderer.rerender(React.createElement(BotMarkSticker, props))
-    expect(renderer.container.querySelector('[aria-label="Loading thoughts"]')).toBeNull()
-    expect(renderer.container.textContent).toContain(state === "content" ? "The report is ready" : state === "error" ? "Thoughts unavailable" : "No recent thoughts")
-  })
-
-  it("anchors initial rows at the tail and only follows live rows when already near it", () => {
-    const events = (start: number) => Array.from({ length: 10 }, (_, index) => ({
-      id: `event_${start + index}`,
-      kind: "text",
-      payload: { text: `Thought ${start + index}`, truncated: false, chars: 10 },
-      createdAt: `2026-09-04T00:00:${String(start + index).padStart(2, "0")}.000Z`,
-    }))
-    mocks.activity.events = events(0)
-    mocks.activity.hasEarlierEvents = true
-    const { renderer, props } = render()
-
-    expect(mocks.bottomAnchor.scrollIntoView).not.toHaveBeenCalled()
-    expect(mocks.scrollNode.scrollTop).toBe(300)
-
-    const scroller = renderer.container.querySelector('[data-testid="community-bot-audit-preview-scroll"]')!
-    mocks.scrollNode.scrollTop = 0
-    fireEvent.scroll(scroller)
-    mocks.scrollNode.scrollHeight = 500
-    mocks.activity.events = events(1)
-    renderer.rerender(React.createElement(BotMarkSticker, props))
-    expect(mocks.scrollNode.scrollTop).toBe(0)
-    expect(renderer.container.querySelectorAll('[data-testid^="community-bot-audit-preview-row-"]'))
-      .toHaveLength(10)
-    expect(renderer.container.querySelectorAll(
-      '[data-testid="community-bot-audit-preview-row-event_0"]',
-    )).toHaveLength(0)
-
-    mocks.scrollNode.scrollTop = 330
-    fireEvent.scroll(scroller)
-    mocks.scrollNode.scrollHeight = 800
-    mocks.activity.events = events(2)
-    renderer.rerender(React.createElement(BotMarkSticker, props))
-    expect(mocks.scrollNode.scrollTop).toBe(800)
-  })
-
-  it("retries initial tail anchoring when a data update cancels the first frame", () => {
-    let frameId = 0
-    const frames = new Map<number, FrameRequestCallback>()
-    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-      frameId += 1
-      frames.set(frameId, callback)
-      return frameId
-    })
-    vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id))
-
-    mocks.activity.events = [{
-      id: "event_1",
-      kind: "text",
-      payload: { text: "Thought 1", truncated: false, chars: 9 },
-      createdAt: "2026-09-04T00:00:01.000Z",
-    }]
-    const { renderer, props } = render()
-
-    mocks.activity.events = [{
-      id: "event_2",
-      kind: "text",
-      payload: { text: "Thought 2", truncated: false, chars: 9 },
-      createdAt: "2026-09-04T00:00:02.000Z",
-    }]
-    renderer.rerender(React.createElement(BotMarkSticker, props))
-
-    const flushFrames = () => {
-      const pending = [...frames.entries()]
-      frames.clear()
-      pending.forEach(([, callback]) => callback(0))
-    }
-    act(flushFrames)
-    act(flushFrames)
-
-    expect(mocks.bottomAnchor.scrollIntoView).not.toHaveBeenCalled()
-    expect(mocks.scrollNode.scrollTop).toBe(300)
-  })
-
-  it("shows up to three rich todo rows and a quiet overflow indicator", () => {
+  it("renders all marks with rich source messages, mark notes, timestamps, and empty-note fallback", () => {
     mocks.result.marks = [
-      mark("1", "**First** task with `code` and [Docs](https://example.com/marks) ||marked secret|| @Gus#1813"),
-      mark("2", "    const kept = true"),
-      mark("3", "   "),
-      mark("4"),
+      mark("1", "**First** task with `code` and [Docs](https://example.com/marks) ||marked secret|| @Gus#1813", {
+        note: "Working on **PR #1652** with `pnpm check`",
+      }),
+      mark("2", "    const kept = true", { note: null }),
+      mark("3", "   ", { note: "Investigating empty message mark" }),
+      mark("4", "Fourth task", { note: "Queued next" }),
     ]
-    const { renderer, props } = render()
-    const marksTab = renderer.container.querySelectorAll('[role="tab"]')[1]!
-    fireEvent.click(marksTab)
+    const { renderer } = render()
     const rows = renderer.container.querySelectorAll(
       '[data-testid^="community-bot-mark-sticker-row-"]',
     )
 
-    expect(rows).toHaveLength(3)
+    expect(rows).toHaveLength(4)
+    expect(renderer.container.querySelector('[data-slot="bot-log-count"]')?.textContent).toBe("4 marks")
     expect(rows[1]!.querySelector("pre")).toHaveTextContent("const kept = true")
     expect(rows[2]).toHaveTextContent("Empty message")
-    expect(renderer.container.textContent).toContain("First")
-    expect(renderer.container.textContent).not.toContain("**First**")
-    expect(renderer.container.textContent).toContain("Gus")
+
     const authorLine = rows[0]!.querySelector("[data-message-author-line]")!
     expect(authorLine.querySelector("button")).toBeNull()
     expect(authorLine.querySelector('[title="Gus"]')).toHaveTextContent("Gus")
-    expect(authorLine.querySelector("time")).toHaveAttribute("datetime", "2026-09-04T00:00:00.000Z")
-    const messageContent = rows[0]!.querySelector("[data-community-message-body]")!
-    expect(messageContent.querySelector('[data-streamdown="strong"]')).toHaveTextContent("First")
-    expect(messageContent.querySelector("code")).toHaveTextContent("code")
-    expect(messageContent.querySelector('[title="@Gus"]')).toHaveTextContent("@Gus")
-    const link = messageContent.querySelector("a")!
+
+    const bodies = rows[0]!.querySelectorAll("[data-community-message-body]")
+    expect(bodies).toHaveLength(2)
+    // Primary body is the bot's note; subordinate body is the marked source message
+    const noteBox = rows[0]!.querySelector('[data-slot="bot-mark-note"]')!
+    expect(noteBox.querySelector("time")).toHaveAttribute("datetime", "2026-09-04T00:05:00.000Z")
+    expect(bodies[0]!.querySelector('[data-streamdown="strong"]')).toHaveTextContent("PR #1652")
+    expect(bodies[0]!.querySelector("code")).toHaveTextContent("pnpm check")
+
+    expect(bodies[1]!.querySelector('[data-streamdown="strong"]')).toHaveTextContent("First")
+    expect(bodies[1]!.querySelector("code")).toHaveTextContent("code")
+    expect(bodies[1]!.querySelector('[title="@Gus"]')).toHaveTextContent("@Gus")
+    const link = bodies[1]!.querySelector("a")!
     expect(link).toHaveAttribute("href", "https://example.com/marks")
-    link.addEventListener("click", (event) => event.preventDefault(), { once: true })
-    fireEvent.click(link)
-    fireEvent.click(renderer.getByRole("button", { name: "marked secret" }))
-    expect(props.onOpenActivity).not.toHaveBeenCalled()
-    expect(rows[0]!.querySelector("button button, button a, button [data-community-message-body]")).toBeNull()
-    const overflow = renderer.container.querySelector(
-      '[data-testid="community-bot-mark-sticker-overflow"]',
-    )!
-    expect(overflow.getAttribute("role")).toBe("status")
-    expect(overflow.querySelector(".sr-only")?.textContent).toBe("More marked work")
-    expect(renderer.container.querySelectorAll("square-icon")).toHaveLength(3)
+
+    expect(rows[1]!.querySelector('[data-slot="bot-mark-note-empty"]')).toHaveTextContent("No note yet")
+
     const location = renderer.container.querySelector('[title="Alook · #planning"]')!
     const locationParts = location.querySelectorAll("span")
     expect([...locationParts].map((part) => part.textContent)).toEqual(["Alook", "·", "#planning"])
   })
 
+  it("clamps very long mark notes and toggles full visibility", () => {
+    const longNote = "Step 1: verify layout.\nStep 2: verify dark mode.\nStep 3: run unit suite.\nStep 4: watch CI.\nStep 5: merge cleanly.\nStep 6: clean up branch."
+    mocks.result.marks = [mark("long", "Track release", { note: longNote })]
+    const { renderer } = render()
+
+    const toggle = renderer.getByRole("button", { name: "Show more" })
+    fireEvent.click(toggle)
+    expect(renderer.getByRole("button", { name: "Show less" })).toBeVisible()
+    fireEvent.click(renderer.getByRole("button", { name: "Show less" }))
+    expect(renderer.getByRole("button", { name: "Show more" })).toBeVisible()
+  })
+
   it("keeps the DM label and channel name in separate location spans", () => {
-    mocks.result.marks = [{
-      ...mark("dm"),
+    mocks.result.marks = [mark("dm", "DM task", {
       server: "",
       serverId: null,
       channel: "a-very-long-direct-message-channel",
-    }]
+    })]
     const { renderer } = render()
-    fireEvent.click(renderer.container.querySelectorAll('[role="tab"]')[1]!)
     const location = renderer.container.querySelector(
       '[title="DM · a-very-long-direct-message-channel"]',
     )!
@@ -399,14 +166,12 @@ describe("BotMarkSticker", () => {
   })
 
   it("shows only DM when the direct-message location has no suffix", () => {
-    mocks.result.marks = [{
-      ...mark("dm-empty"),
+    mocks.result.marks = [mark("dm-empty", "DM task", {
       server: "",
       serverId: null,
       channel: "Unknown",
-    }]
+    })]
     const { renderer } = render()
-    fireEvent.click(renderer.container.querySelectorAll('[role="tab"]')[1]!)
     const location = renderer.container.querySelector('[title="DM"]')!
     const parts = location.querySelectorAll("span")
     expect(parts).toHaveLength(1)
@@ -415,30 +180,27 @@ describe("BotMarkSticker", () => {
     expect(renderer.container.textContent).not.toContain("·")
   })
 
-  it("keeps only the Stop footer visible while running with no marks", () => {
+  it("preserves the running character indicator and Stop button in the header with no footer", () => {
     const onStop = vi.fn()
     const { renderer } = render({ active: true, showStop: true, onStop })
-    expect(renderer.container.textContent).not.toContain("Marked work")
     const stop = renderer.container.querySelector<HTMLButtonElement>(
       '[data-testid="community-bot-mark-sticker-stop"]',
     )!
     expect(stop.disabled).toBe(false)
-    const footer = renderer.container.querySelector("footer")!
-    expect(footer.textContent).not.toContain("running")
+    const header = renderer.container.querySelector("header")!
+    expect(renderer.container.querySelector("footer")).toBeNull()
+    expect(header.textContent).not.toContain("running")
     expect(renderer.getByRole("status")).toHaveAccessibleName("Bot activity in progress")
-    expect(footer.querySelector("time")).toBeNull()
-    fireEvent.click(renderer.container.querySelectorAll('[role="tab"]')[1]!)
-    expect(renderer.container.querySelector("footer")).toBe(footer)
-    expect(footer.textContent).not.toContain("running")
-    expect(footer.querySelector('[data-testid="community-bot-mark-sticker-stop"]')).toBe(stop)
+    expect(header.querySelector("time")).toBeNull()
     fireEvent.click(stop)
     expect(onStop).toHaveBeenCalledOnce()
   })
 
-  it("preserves only Stop during loading and disables it while pending", () => {
+  it("shows loading skeletons on first load and disables Stop while pending", () => {
     mocks.result.isLoading = true
+    mocks.result.hasData = false
     const { renderer } = render({ showStop: true, stopPending: true })
-    expect(renderer.container.textContent).not.toContain("Loading marked work")
+    expect(renderer.container.querySelector('[role="status"][aria-label="Loading marked messages"]')).not.toBeNull()
     const stop = renderer.container.querySelector<HTMLButtonElement>(
       '[data-testid="community-bot-mark-sticker-stop"]',
     )!
@@ -447,41 +209,20 @@ describe("BotMarkSticker", () => {
     expect(renderer.container.textContent).toContain("Stopping…")
   })
 
-  it("keeps the shell stable across mark errors and preserves Stop", () => {
-    mocks.result.isError = true
-    expect(render().renderer.container).not.toBeEmptyDOMElement()
-
+  it("does not expose cached marks after an authoritative ownership 404", () => {
+    mocks.result.marks = [mark("stale", "Private cached mark")]
     mocks.result.isNotFound = true
-    const missing = render({ showStop: true }).renderer
-    expect(missing.container.querySelector('[aria-label="Recent thoughts"]')).not.toBeNull()
-    expect(missing.container.querySelector(
-      '[data-testid="community-bot-mark-sticker-stop"]',
-    )).not.toBeNull()
+    const { renderer } = render()
+    expect(renderer.container).toBeEmptyDOMElement()
   })
 
   it.each([false, true])("keeps known marked data on refresh failure, empty=%s", (empty) => {
     const refetch = vi.fn()
     Object.assign(mocks.result, { marks: empty ? [] : [mark("saved")], hasData: true, isError: true, refetch })
     const { renderer } = render()
-    fireEvent.click(renderer.getByRole("tab", { name: "Marked messages" }))
     expect(renderer.container).toHaveTextContent("Could not refresh marked messages")
     expect(renderer.container).toHaveTextContent(empty ? "No marked messages" : "Task saved")
     fireEvent.click(renderer.getByRole("button", { name: "Retry" }))
     expect(refetch).toHaveBeenCalledOnce()
   })
-
-  it.each([false, true])("keeps known thoughts on refresh failure, empty=%s", (empty) => {
-    const refetch = vi.fn()
-    Object.assign(mocks.activity, { events: empty ? [] : [{ id: "saved", kind: "text", payload: { text: "Saved thought", truncated: false, chars: 13 }, createdAt: "2026-09-04T00:00:00.000Z" }],
-      hasData: true, isError: true, refetch })
-    const { renderer } = render()
-    expect(renderer.container).toHaveTextContent("Could not refresh thoughts")
-    expect(renderer.container).toHaveTextContent(empty ? "No recent thoughts" : "Saved thought")
-    expect(renderer.container).not.toHaveTextContent("Thoughts unavailable")
-    fireEvent.click(renderer.getByRole("button", { name: "Retry" }))
-    expect(refetch).toHaveBeenCalledOnce()
-  })
-
-
-
 })

@@ -1,6 +1,6 @@
 {
   "name": "@alook/agent-driver",
-  "version": "0.1.80",
+  "version": "0.1.81",
   "private": true,
   "description": "Private workspace logical-session drivers for supported AI coding agents.",
   "license": "Apache-2.0",
@@ -32,7 +32,7 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=20.9"
+    "node": ">=22.12"
   },
   "repository": {
     "type": "git",
@@ -55,8 +55,5 @@
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.74.0",
     "vitest": "5.1.2"
-  },
-  "optionalDependencies": {
-    "better-sqlite3": "12.11.1"
   }
 }

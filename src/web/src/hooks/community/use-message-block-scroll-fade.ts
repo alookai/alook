@@ -67,6 +67,11 @@ export function collectMessageScrollableBlocks(root: HTMLElement): HTMLElement[]
     targets.add(codeBody)
   }
   for (const wrapper of root.querySelectorAll<HTMLElement>('[data-streamdown="table-wrapper"]')) {
+    const viewport = wrapper.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+    if (viewport && viewport.querySelector('[data-streamdown="table"]')) {
+      targets.add(viewport)
+      continue
+    }
     for (const child of Array.from(wrapper.children)) {
       if (child instanceof HTMLElement && child.querySelector('[data-streamdown="table"]')) {
         targets.add(child)

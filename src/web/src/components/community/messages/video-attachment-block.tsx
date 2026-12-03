@@ -8,6 +8,8 @@ import { Container, Controls, Menu, MuteButton, PlayButton, PlaybackRateRadioGro
 import { Video, VideoPlayer, usePlayer } from "@videojs/react/video"
 import { Check, ChevronLeft, ChevronRight, Download, Gauge, Maximize, Minimize, MoreHorizontal, Pause, Play, RotateCcw, Volume1, Volume2, VolumeX } from "@/components/icons/lucide";
 import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import type { FileAttachment } from "@/lib/community/models/message"
 import { fileDownloadStatusText, useFileDownload } from "@/lib/file-download"
 import { tid } from "@/lib/community/testids"
@@ -30,6 +32,7 @@ function VideoControls({ attachment, download, expanded, onExpand }: {
   attachment: FileAttachment; download: ReturnType<typeof useFileDownload>; expanded: boolean; onExpand: () => void
 }) {
   const requestControlsLock = usePlayer(state => state.requestControlsLock)
+  const hoverCapable = useHoverCapable()
   const expandButton = useRef<HTMLButtonElement>(null)
   const focusFrame = useRef<number | null>(null)
   const releaseControls = useRef<(() => void) | null>(null)
@@ -125,9 +128,21 @@ function VideoControls({ attachment, download, expanded, onExpand }: {
               </Menu.Content>
             </Menu.Popup>
           </Menu.Root>
-          <button ref={expandButton} type="button" className="media-button" aria-label={expanded ? "Shrink video" : "Expand video"} onClick={toggleMask}>
-            {expanded ? <Minimize className="media-button-icon" /> : <Maximize className="media-button-icon" />}
-          </button>
+          {(() => {
+            const label = expanded ? "Shrink video" : "Expand video"
+            const button = (
+              <button ref={expandButton} type="button" className="media-button" aria-label={label} onClick={toggleMask}>
+                {expanded ? <Minimize className="media-button-icon" /> : <Maximize className="media-button-icon" />}
+              </button>
+            )
+            if (!hoverCapable) return button
+            return (
+              <Tooltip>
+                <TooltipTrigger render={button} />
+                <TooltipContent>{label}</TooltipContent>
+              </Tooltip>
+            )
+          })()}
         </Controls.Group>
       </Controls.Content>
     </Controls.Root>
@@ -140,6 +155,7 @@ function VideoAttachmentSession({ attachment, registry, contextMenuDisabled }: {
   contextMenuDisabled?: boolean
 }) {
   const hydrated = useHydratedClient()
+  const hoverCapable = useHoverCapable()
   const host = useMemo(() => {
     if (!hydrated) return null
     const element = document.createElement("div")
@@ -325,7 +341,18 @@ function VideoAttachmentSession({ attachment, registry, contextMenuDisabled }: {
         onPlay={() => { activatedRef.current = true; setActivated(true); setError(null) }}
         onError={() => setError("Couldn’t play this file")}
       />
-      {!activated && !error && <button type="button" className="alook-video-start" aria-label={`Play video ${attachment.name}`} onClick={play}><Play /></button>}
+      {!activated && !error && (() => {
+        const startButton = (
+          <button type="button" className="alook-video-start" aria-label={`Play video ${attachment.name}`} onClick={play}><Play /></button>
+        )
+        if (!hoverCapable) return startButton
+        return (
+          <Tooltip>
+            <TooltipTrigger render={startButton} />
+            <TooltipContent>Play video</TooltipContent>
+          </Tooltip>
+        )
+      })()}
       {!ready && !error && <span className="sr-only" role="status">Loading media…</span>}
       {error && <div className="alook-video-error"><p role="alert">{error}</p><button type="button" onClick={error.startsWith("Playback was blocked") ? play : retry} data-testid={tid.mediaRetry(attachment.name)}>{error.startsWith("Playback was blocked") ? "Try playing" : "Retry"} {attachment.name}</button></div>}
       </div>

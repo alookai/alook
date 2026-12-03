@@ -6,11 +6,18 @@ import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from
 import { tid } from "@/lib/community/testids"
 import { renderMessageListHero } from "./message-list-row"
 import { ComposerAccessoryRail, MessageSelectionFooter } from "./composer-accessory-rail"
+import { SelectionQuotePill } from "./message-selection-quote-overlay"
+import type { ResolvedMessageSelectionQuote } from "@/lib/community/message-selection-quote"
 import dynamic from "next/dynamic"
 import type { MessageListController } from "./message-list-controller"
 import type { ResolvedMessageListProps } from "./message-list-types"
 
 const MessageShareDialog = dynamic(() => import("./message-share-dialog").then((module) => module.MessageShareDialog), { loading: () => null })
+
+type SelectionQuoteViewState = {
+  selectionQuote: ResolvedMessageSelectionQuote | null
+  quoteSelection: () => void
+}
 
 export function renderMessageListView(
   props: ResolvedMessageListProps,
@@ -19,15 +26,23 @@ export function renderMessageListView(
   footerSlot: HTMLDivElement | null = null,
   accessoryFooterSlot: HTMLDivElement | null = null,
   capsuleHeight = 0,
+  selectionQuoteState?: SelectionQuoteViewState,
 ) {
   const showError = props.messages.length === 0 && !!props.initialLoadError
   const showSkeleton = controller.initialPosition.showSkeleton && !showError
   const isEmpty = (props.messages.length === 0 && !(props.privateEvents?.length)) || controller.items.length === 0
+  const activeQuote = !controller.selectMode ? selectionQuoteState?.selectionQuote ?? null : null
   return (
     <div
       data-message-list-skeleton={showSkeleton ? "" : undefined}
       className="relative flex min-h-0 flex-1 flex-col"
     >
+      {activeQuote && selectionQuoteState && (
+        <SelectionQuotePill
+          quote={activeQuote}
+          onQuote={selectionQuoteState.quoteSelection}
+        />
+      )}
       {controller.selectMode && footerSlot && createPortal(
         <MessageSelectionFooter
           selectedCount={controller.selectedIds.size}

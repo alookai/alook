@@ -8,6 +8,8 @@ import { Calendar } from "@/components/ui/calendar"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { ScheduleActorAvatar } from "./schedule-actor"
@@ -31,6 +33,67 @@ import type {
 } from "./schedule-types"
 import { ScheduleWeekView } from "./schedule-week-view"
 import styles from "./schedule.module.css"
+
+function ScheduleDesktopNavTray({
+  view,
+  anchorDate,
+  stepDays,
+  navigateDate,
+  jumpToToday,
+}: {
+  view: ScheduleViewMode
+  anchorDate: Date
+  stepDays: number
+  navigateDate: (next: Date) => void
+  jumpToToday: () => void
+}) {
+  const hoverCapable = useHoverCapable()
+  const prevLabel = view === "week" ? "Previous week" : "Previous range"
+  const nextLabel = view === "week" ? "Next week" : "Next range"
+  const prevButton = (
+    <button
+      type="button"
+      className={styles.navStep}
+      aria-label={prevLabel}
+      onClick={() => navigateDate(addLocalDays(anchorDate, -stepDays))}
+    >
+      <ChevronLeft className="size-4" />
+    </button>
+  )
+  const nextButton = (
+    <button
+      type="button"
+      className={styles.navStep}
+      aria-label={nextLabel}
+      onClick={() => navigateDate(addLocalDays(anchorDate, stepDays))}
+    >
+      <ChevronRight className="size-4" />
+    </button>
+  )
+  return (
+    <div className={cn(styles.navTray, "hidden shrink-0 sm:inline-flex")}>
+      {hoverCapable ? (
+        <Tooltip>
+          <TooltipTrigger render={prevButton} />
+          <TooltipContent>{prevLabel}</TooltipContent>
+        </Tooltip>
+      ) : prevButton}
+      <button
+        type="button"
+        className={styles.todayKey}
+        onClick={jumpToToday}
+      >
+        Today
+      </button>
+      {hoverCapable ? (
+        <Tooltip>
+          <TooltipTrigger render={nextButton} />
+          <TooltipContent>{nextLabel}</TooltipContent>
+        </Tooltip>
+      ) : nextButton}
+    </div>
+  )
+}
 
 const ALL_BOTS_VALUE = "__all__"
 
@@ -269,31 +332,13 @@ export function ScheduleWorkspace({
           </div>
 
           <div className="flex items-center justify-between gap-2 sm:justify-end">
-            <div className={cn(styles.navTray, "hidden shrink-0 sm:inline-flex")}>
-              <button
-                type="button"
-                className={styles.navStep}
-                aria-label={view === "week" ? "Previous week" : "Previous range"}
-                onClick={() => navigateDate(addLocalDays(anchorDate, -stepDays))}
-              >
-                <ChevronLeft className="size-4" />
-              </button>
-              <button
-                type="button"
-                className={styles.todayKey}
-                onClick={jumpToToday}
-              >
-                Today
-              </button>
-              <button
-                type="button"
-                className={styles.navStep}
-                aria-label={view === "week" ? "Next week" : "Next range"}
-                onClick={() => navigateDate(addLocalDays(anchorDate, stepDays))}
-              >
-                <ChevronRight className="size-4" />
-              </button>
-            </div>
+            <ScheduleDesktopNavTray
+              view={view}
+              anchorDate={anchorDate}
+              stepDays={stepDays}
+              navigateDate={navigateDate}
+              jumpToToday={jumpToToday}
+            />
 
             {bots.length > 0 ? (
               <Select

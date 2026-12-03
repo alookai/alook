@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/dialog"
 import { Popover, PopoverContent, PopoverPopup, PopoverPortal, PopoverPositioner, PopoverTrigger } from "@/components/ui/popover"
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { useBreakpoint, type Breakpoint } from "@/hooks/use-mobile"
@@ -360,18 +361,18 @@ export function PostTagDialog({
           onClick={(event) => event.stopPropagation()}
         >
           <div className="flex min-w-0 shrink-0 items-center gap-1 px-2 py-2">
-            <Button
+            <IconButton
               type="button"
               variant="ghost"
               size="icon"
               className="-my-2 size-11 transition-colors"
-              aria-label="Close"
+              tooltip="Close"
               data-testid={tid.forumTagDialogCancel}
               disabled={busy}
               onClick={discard}
             >
               <X aria-hidden="true" />
-            </Button>
+            </IconButton>
             <DialogTitle className="min-w-0 flex-1 truncate text-sm font-medium">
               Tags
             </DialogTitle>

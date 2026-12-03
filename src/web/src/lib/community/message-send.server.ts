@@ -1,15 +1,54 @@
 import { NextResponse } from "next/server"
 import { flattenError } from "zod"
-import { queries, withD1Retry, CommunityAgentSendRequestSchema, WS_EVENTS, PARTICIPANT_SOURCE, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, type CommunityContract } from "@alook/shared"
+import { queries, withD1Retry, createLogger, CommunityAgentSendRequestSchema, WS_EVENTS, PARTICIPANT_SOURCE, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, type AgentWakeCommand, type CommunityContract } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { mapPostedMessageForApi, readCommunityMessageProfiles } from "./message-payload"
 import { checkRateLimit } from "@/lib/rate-limit"
 import { createCommunityMessage, getCommunityMessageReplay } from "./message-handler"
+import { buildLocalMachineWakeCommands } from "./message-dispatcher"
 import { createMessageWithThread } from "./create-channels"
 import { resolveMessageTarget, type MessageTargetDescriptor } from "./message-door"
 import { fanOutToUsers } from "./fanout"
 import { preparePagePublication } from "./page-publish.server"
 import { prepareBotDecisionCard } from "./decision-card.server"
+
+const log = createLogger({ service: "community-message-send" })
+
+async function resolveHumanLocalWakes(
+  db: ReturnType<typeof getDb>,
+  userId: string,
+  messageId: string,
+  localMachineId?: string,
+): Promise<AgentWakeCommand[] | undefined> {
+  if (!localMachineId) return undefined
+  try {
+    const owned = await queries.communityMachine.getMachineByIdForUser(db, userId, localMachineId)
+    if (!owned) return undefined
+    const wakes = await buildLocalMachineWakeCommands(db, messageId, localMachineId)
+    return wakes.length > 0 ? wakes : undefined
+  } catch (err) {
+    log.warn("human_local_wakes_failed", { messageId, err: String(err) })
+    return undefined
+  }
+}
+
+async function resolveBotLocalWakes(
+  db: ReturnType<typeof getDb>,
+  botUserId: string,
+  messageId: string,
+  localMachineId?: string,
+): Promise<AgentWakeCommand[] | undefined> {
+  if (!localMachineId) return undefined
+  try {
+    const binding = await queries.communityBot.getBotBinding(db, botUserId)
+    if (!binding || !binding.isActive || binding.machineId !== localMachineId) return undefined
+    const wakes = await buildLocalMachineWakeCommands(db, messageId, localMachineId)
+    return wakes.length > 0 ? wakes : undefined
+  } catch (err) {
+    log.warn("bot_local_wakes_failed", { messageId, err: String(err) })
+    return undefined
+  }
+}
 
 /**
  * Human/web arm — real channelId in the path (id descriptor). Rate-limit +
@@ -24,7 +63,7 @@ export async function handleHumanSend(
   descriptor: MessageTargetDescriptor,
   raw: unknown,
   contract: CommunityContract,
-  options: { prepare?: () => Promise<{ content: string; attachments: string[] }> } = {},
+  options: { prepare?: () => Promise<{ content: string; attachments: string[] }>; localMachineId?: string } = {},
 ): Promise<NextResponse> {
   const canParallelizeTargetResolve = descriptor.ref === undefined
     || (!descriptor.createDmIfMissing && !descriptor.createThreadIfMissing)
@@ -73,10 +112,15 @@ export async function handleHumanSend(
       source: "web",
     })
     if (!created.ok) return NextResponse.json({ error: created.error }, { status: created.status })
+    const [mapped, localWakes] = await Promise.all([
+      mapPostedMessageForApi(db, target.channelId, { ...created.message, clientNonce }, contract),
+      created.deduped ? Promise.resolve(undefined) : resolveHumanLocalWakes(db, userId, created.message.id, options.localMachineId),
+    ])
     const response = humanMessageConfirmation(db, contract, target.channelId, {
-      ...await mapPostedMessageForApi(db, target.channelId, { ...created.message, clientNonce }, contract),
+      ...mapped,
       threadId: created.thread.id,
       deduped: created.deduped,
+      ...(localWakes ? { localWakes } : {}),
     }, created.deduped ? 200 : 201)
     return response
   }
@@ -110,11 +154,19 @@ export async function handleHumanSend(
     ...(preserveReadState ? { preserveReadState: true } : {}),
   })
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status })
-  const response = humanMessageConfirmation(db, contract, target.channelId, { ...await mapPostedMessageForApi(db, target.channelId, { ...result.row, clientNonce }, contract), deduped: result.deduped }, 201)
+  const [mapped, localWakes] = await Promise.all([
+    mapPostedMessageForApi(db, target.channelId, { ...result.row, clientNonce }, contract),
+    result.deduped ? Promise.resolve(undefined) : resolveHumanLocalWakes(db, userId, result.row.id, options.localMachineId),
+  ])
+  const response = humanMessageConfirmation(db, contract, target.channelId, {
+    ...mapped,
+    deduped: result.deduped,
+    ...(localWakes ? { localWakes } : {}),
+  }, 201)
   return response
 }
 
-async function humanMessageConfirmation(db: ReturnType<typeof getDb>, contract: CommunityContract, channelId: string, payload: { message: unknown; relatedMessages?: import("@alook/shared").CommunityMessageResource[]; deduped?: boolean; threadId?: string }, status: number): Promise<NextResponse> {
+async function humanMessageConfirmation(db: ReturnType<typeof getDb>, contract: CommunityContract, channelId: string, payload: { message: unknown; relatedMessages?: import("@alook/shared").CommunityMessageResource[]; deduped?: boolean; threadId?: string; localWakes?: AgentWakeCommand[] }, status: number): Promise<NextResponse> {
   const message = CommunityMessagePostedSchema.shape.message.parse(payload.message)
   const profiles = await readCommunityMessageProfiles(db, [message, ...(payload.relatedMessages ?? [])])
   return NextResponse.json(CommunityMessagePostedSchema.parse({ contractVersion: contract, channelId, ...payload, profiles, deduped: payload.deduped === true }), {
@@ -133,7 +185,7 @@ export async function handleBotSend(
   botUserId: string,
   _env: RuntimeEnv,
   raw: unknown,
-  options: { requireAlignment?: boolean } = {},
+  options: { requireAlignment?: boolean; localMachineId?: string } = {},
 ): Promise<NextResponse> {
   const requireAlignment = options.requireAlignment !== false
   const parsed = CommunityAgentSendRequestSchema.safeParse(raw)
@@ -278,12 +330,16 @@ export async function handleBotSend(
       }
       return NextResponse.json({ error: created.error }, { status: created.status })
     }
-    const message = await queries.communityAgentInbox.toAgentMessage(db, created.message, botUserId)
+    const [message, localWakes] = await Promise.all([
+      queries.communityAgentInbox.toAgentMessage(db, created.message, botUserId),
+      created.deduped ? Promise.resolve(undefined) : resolveBotLocalWakes(db, botUserId, created.message.id, options.localMachineId),
+    ])
     return NextResponse.json({
       state: "sent",
       message,
       threadId: created.thread.id,
       deduped: created.deduped,
+      ...(localWakes ? { localWakes } : {}),
     })
   }
 
@@ -332,6 +388,9 @@ export async function handleBotSend(
   }
 
   const orderedAttachments = (result.attachments ?? []).map((a) => ({ id: a.id, filename: a.filename, contentType: a.contentType, size: a.size }))
-  const message = await queries.communityAgentInbox.toAgentMessage(db, result.row, botUserId, orderedAttachments)
-  return NextResponse.json({ state: "sent", message, deduped: result.deduped })
+  const [message, localWakes] = await Promise.all([
+    queries.communityAgentInbox.toAgentMessage(db, result.row, botUserId, orderedAttachments),
+    result.deduped ? Promise.resolve(undefined) : resolveBotLocalWakes(db, botUserId, result.row.id, options.localMachineId),
+  ])
+  return NextResponse.json({ state: "sent", message, deduped: result.deduped, ...(localWakes ? { localWakes } : {}) })
 }

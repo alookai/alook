@@ -93,65 +93,20 @@ jobs:
           "ALOOK_NATIVE_CLI_PATH=$cliPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "ALOOK_NATIVE_BASH_PATH=C:/Program Files/Git/bin/bash.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Get-FileHash $archive, $cliPath -Algorithm SHA256 | Format-Table
-      - name: Legacy Node 20.9.0 SDK adapter probe (public packages require Node 22.12+)
+      - name: Verify packed agy SQLite adapter on Node 24
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $evidenceDir = Join-Path $env:RUNNER_TEMP 'Alook runtime evidence'
           New-Item -ItemType Directory -Force $evidenceDir | Out-Null
-          $nodeZip = Join-Path $env:RUNNER_TEMP 'node-v20.9.0-win-x64.zip'
-          Invoke-WebRequest 'https://nodejs.org/dist/v20.9.0/node-v20.9.0-win-x64.zip' -OutFile $nodeZip
-          if ((Get-FileHash $nodeZip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '70d87dad2378c63216ff83d5a754c61d2886fc39d32ce0d2ea6de763a22d3780') {
-            throw 'Official Node20 archive SHA256 mismatch'
-          }
-          $nodeRoot = Join-Path $env:RUNNER_TEMP 'Alook Node20 runtime'
-          Expand-Archive -LiteralPath $nodeZip -DestinationPath $nodeRoot -Force
-          $nodeHome = Join-Path $nodeRoot 'node-v20.9.0-win-x64'
-          $node20 = Join-Path $nodeHome 'node.exe'
-          $runtimeJson = & $node20 -p 'JSON.stringify({node:process.versions.node,abi:process.versions.modules,platform:process.platform,arch:process.arch})'
+          $installDir = Join-Path $env:RUNNER_TEMP 'Alook candidate install'
+          $modulePath = Join-Path $installDir 'node_modules/@alook/daemon/dist/index.js'
+          $moduleUrl = node --input-type=module -e 'import {pathToFileURL} from "node:url"; console.log(pathToFileURL(process.argv[1]).href)' $modulePath
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $runtime = $runtimeJson | ConvertFrom-Json
-          if ($runtime.node -ne '20.9.0' -or $runtime.abi -ne '115' -or $runtime.platform -ne 'win32' -or $runtime.arch -ne 'x64') { throw 'Unexpected Node20 runtime target' }
-          $archives = @(Get-ChildItem (Join-Path $env:RUNNER_TEMP 'Alook candidate pack') -Filter '*.tgz')
-          if ($archives.Count -ne 1) { throw 'Expected one exact candidate daemon package' }
-          $consumer = Join-Path $env:RUNNER_TEMP 'Alook Node20 consumer'
-          $hostNode = (Get-Command node).Source
-          $hostNpm = Join-Path (Split-Path $hostNode) 'node_modules/npm/bin/npm-cli.js'
-          $hostVersion = & $hostNode -p 'process.versions.node'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($hostVersion -notmatch '^24\.' -or -not (Test-Path $hostNpm)) { throw 'Expected the Node24 native build host' }
-          $previousPath = $env:PATH
-          $env:PATH = "$nodeHome;$previousPath"
-          $stage = 'install'
-          $installExit = $null
-          $buildExit = $null
-          $runtimeExit = $null
-          $sqlite = $null
-          try {
-            & $node20 (Join-Path $nodeHome 'node_modules/npm/bin/npm-cli.js') install --ignore-scripts --no-audit --no-fund --prefix $consumer $archives[0].FullName 2>&1 | Tee-Object -FilePath (Join-Path $evidenceDir 'agy-node20-install.log')
-            $installExit = $LASTEXITCODE
-            if ($installExit -ne 0) { exit $installExit }
-            $stage = 'dependency-check'
-            $modulePath = Join-Path $consumer 'node_modules/@alook/daemon/dist/index.js'
-            $sqliteJson = & $node20 --input-type=module -e 'import {createRequire} from "node:module"; import {readFileSync} from "node:fs"; import {dirname,join} from "node:path"; const require=createRequire(process.argv[1]); const path=require.resolve("better-sqlite3/package.json"); const sqlite=JSON.parse(readFileSync(path,"utf8")); const daemon=JSON.parse(readFileSync(join(dirname(process.argv[1]),"../package.json"),"utf8")); if(sqlite.version!==daemon.optionalDependencies["better-sqlite3"]) throw new Error("Installed SQLite differs from the packed declaration"); console.log(JSON.stringify({version:sqlite.version,directory:dirname(path)}));' $modulePath
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $sqlite = $sqliteJson | ConvertFrom-Json
-            $stage = 'native-build'
-            $env:PATH = "$(Split-Path $hostNode);$previousPath"
-            & $hostNode $hostNpm exec --yes --package=node-gyp@12.4.0 -- node-gyp rebuild --release --directory=$($sqlite.directory) --target=$($runtime.node) --arch=$($runtime.arch) --jobs=2 2>&1 | Tee-Object -FilePath (Join-Path $evidenceDir 'agy-node20-sqlite-build.log')
-            $buildExit = $LASTEXITCODE
-            if ($buildExit -ne 0) { exit $buildExit }
-            $env:PATH = "$nodeHome;$previousPath"
-            $stage = 'runtime'
-            $moduleUrl = & $node20 --input-type=module -e 'import {pathToFileURL} from "node:url"; console.log(pathToFileURL(process.argv[1]).href)' $modulePath
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            & $node20 src/daemon/agent-driver/scripts/test-bundled-agy.mjs $moduleUrl 2>&1 | Tee-Object -FilePath (Join-Path $evidenceDir 'agy-node20-runtime.log')
-            $runtimeExit = $LASTEXITCODE
-            if ($runtimeExit -ne 0) { exit $runtimeExit }
-          } finally {
-            $env:PATH = $previousPath
-            @{ stage = $stage; installExit = $installExit; buildExit = $buildExit; exitCode = $runtimeExit; checkout = $env:GITHUB_SHA; runtime = $runtime; buildHost = $hostVersion; sqlite = $sqlite; archiveSHA256 = (Get-FileHash $archives[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant() } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $evidenceDir 'agy-node20-terminal.json') -Encoding utf8
-          }
+          node src/daemon/agent-driver/scripts/test-bundled-agy.mjs $moduleUrl 2>&1 | Tee-Object -FilePath (Join-Path $evidenceDir 'agy-node24-runtime.log')
+          $runtimeExit = $LASTEXITCODE
+          @{ exitCode = $runtimeExit; checkout = $env:GITHUB_SHA; node = (node -p 'process.versions.node') } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $evidenceDir 'agy-node24-terminal.json') -Encoding utf8
+          exit $runtimeExit
       - name: Exercise the native agent callback CLI
         run: pnpm --filter @alook/agent-driver exec vitest run src/internal/cliLink.windows.test.ts --no-file-parallelism
       - name: Install isolated native providers in a space-containing prefix

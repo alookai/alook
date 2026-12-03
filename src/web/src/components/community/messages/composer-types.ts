@@ -10,6 +10,7 @@ export type ComposerReplyTarget = {
   authorId?: string
   authorName: string
   text: string
+  quotedText?: string
 }
 
 export type ComposerMention = {
