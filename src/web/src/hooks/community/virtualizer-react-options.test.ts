@@ -1,5 +1,34 @@
-import { describe, expect, it } from "vitest"
-import { COMMUNITY_VIRTUALIZER_REACT_OPTIONS } from "./virtualizer-react-options"
+import { describe, expect, it, vi } from "vitest"
+import type { Virtualizer } from "@tanstack/react-virtual"
+import {
+  COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
+  measureCommunityVirtualizerElement,
+  measureCommunityVirtualizerElementWithStatus,
+  observeCommunityVirtualizerRect,
+} from "./virtualizer-react-options"
+
+function makeElement(offsetHeight: number, index = 0): HTMLElement {
+  return {
+    offsetHeight,
+    offsetWidth: 320,
+    getAttribute: (name: string) => (name === "data-index" ? String(index) : null),
+  } as unknown as HTMLElement
+}
+
+function makeInstance(estimate: number, cachedSize?: number): Virtualizer<HTMLDivElement, HTMLElement> {
+  const itemSizeCache = new Map<string | number, number>()
+  if (cachedSize !== undefined) itemSizeCache.set("k0", cachedSize)
+  return {
+    options: {
+      horizontal: false,
+      indexAttribute: "data-index",
+      estimateSize: () => estimate,
+      getItemKey: () => "k0",
+    },
+    indexFromElement: () => 0,
+    itemSizeCache,
+  } as unknown as Virtualizer<HTMLDivElement, HTMLElement>
+}
 
 describe("COMMUNITY_VIRTUALIZER_REACT_OPTIONS", () => {
   it("disables flushSync for React 19 compatibility while keeping direct DOM geometry", () => {
@@ -7,5 +36,87 @@ describe("COMMUNITY_VIRTUALIZER_REACT_OPTIONS", () => {
       useFlushSync: false,
       directDomUpdates: true,
     })
+  })
+})
+
+describe("measureCommunityVirtualizerElementWithStatus", () => {
+  it("marks offsetHeight === 0 as unmeasured fallback even when itemSizeCache holds a stale entry", () => {
+    const el = makeElement(0)
+    const instance = makeInstance(120, 120)
+
+    expect(measureCommunityVirtualizerElementWithStatus(el, undefined, instance)).toEqual({
+      size: 120,
+      measured: false,
+    })
+    expect(measureCommunityVirtualizerElement(el, undefined, instance)).toBe(120)
+  })
+
+  it("returns measured: true when live offsetHeight or borderBoxSize is positive", () => {
+    const el = makeElement(184)
+    const instance = makeInstance(120)
+
+    expect(measureCommunityVirtualizerElementWithStatus(el, undefined, instance)).toEqual({
+      size: 184,
+      measured: true,
+    })
+
+    const hiddenEl = makeElement(0)
+    const entry = {
+      borderBoxSize: [{ inlineSize: 320, blockSize: 212.4 }],
+    } as unknown as ResizeObserverEntry
+    expect(measureCommunityVirtualizerElementWithStatus(hiddenEl, entry, instance)).toEqual({
+      size: 212,
+      measured: true,
+    })
+  })
+})
+
+describe("observeCommunityVirtualizerRect", () => {
+  it("reports raw 0x0 rects to onRawRect while substituting initialRect fallback for TanStack Virtual", () => {
+    let observedRect = { width: 0, height: 0 }
+    let roCb: (() => void) | null = null
+    class MockResizeObserver {
+      constructor(cb: () => void) { roCb = cb }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    const scrollEl = {
+      getBoundingClientRect: () => observedRect,
+      offsetWidth: 0,
+      offsetHeight: 0,
+      clientWidth: 0,
+      clientHeight: 0,
+    }
+    const instance = {
+      scrollElement: scrollEl,
+      targetWindow: {
+        ResizeObserver: MockResizeObserver,
+        requestAnimationFrame: (fn: FrameRequestCallback) => { fn(0); return 1 },
+        cancelAnimationFrame: () => {},
+      },
+      options: {
+        initialRect: { width: 640, height: 800 },
+        useAnimationFrameWithResizeObserver: false,
+      },
+    } as unknown as Virtualizer<HTMLDivElement, HTMLElement>
+
+    const virtualizerCb = vi.fn()
+    const rawCb = vi.fn()
+    const unsub = observeCommunityVirtualizerRect(instance, virtualizerCb, rawCb)
+
+    expect(rawCb).toHaveBeenLastCalledWith({ width: 0, height: 0 })
+    expect(virtualizerCb).toHaveBeenLastCalledWith({ width: 640, height: 800 })
+
+    observedRect = { width: 390, height: 700 }
+    scrollEl.offsetWidth = 390
+    scrollEl.offsetHeight = 700
+    scrollEl.clientWidth = 390
+    scrollEl.clientHeight = 700
+    roCb?.()
+
+    expect(rawCb).toHaveBeenLastCalledWith({ width: 390, height: 700 })
+    expect(virtualizerCb).toHaveBeenLastCalledWith({ width: 390, height: 700 })
+    unsub?.()
   })
 })

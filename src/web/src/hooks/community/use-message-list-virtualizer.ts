@@ -10,8 +10,9 @@ import {
 import type { FlatItem } from "@/lib/community/message-list-items"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
-  measureCommunityVirtualizerElement,
+  measureCommunityVirtualizerElementWithStatus,
   observeCommunityVirtualizerRect,
+  readCommunityVirtualizerElementSize,
 } from "./virtualizer-react-options"
 import type { ScrollBridgeControl } from "./use-conversation-scroll"
 import type { VirtualizerItemBounds, VirtualizerScrollBridge } from "./use-conversation-scroll-geometry"
@@ -84,6 +85,7 @@ export function useMessageListVirtualizer({
   transientPinKey = null,
 }: UseMessageListVirtualizerOptions): ReactVirtualizer<HTMLDivElement, HTMLElement> {
   const [viewportWidthBucket, setViewportWidthBucket] = useState<number | undefined>(undefined)
+  const [remeasureRevision, setRemeasureRevision] = useState(0)
   const [explicitTransientPins, setExplicitTransientPins] = useState<readonly string[]>(EMPTY_KEYS)
   const syncOffsetCbRef = useRef<((offset: number, isScrolling: boolean) => void) | null>(null)
   const scrollBridgeControlRef = useRef<ScrollBridgeControl | undefined>(scrollBridgeControl)
@@ -93,6 +95,10 @@ export function useMessageListVirtualizer({
   const heightCacheRef = useRef<MessageListHeightCacheAdapter>(heightCache)
   const lastTotalSizeRef = useRef<number>(-1)
   const prevWidthBucketRef = useRef<number | undefined>(undefined)
+  const prevRemeasureRevisionRef = useRef(0)
+  const wasHiddenRef = useRef(false)
+  const hasUnmeasuredMountedRef = useRef(false)
+  const isRemeasuringRef = useRef(false)
   const pendingMeasuredRef = useRef<Array<{ scopeKey: string; itemKey: string; size: number; width: number | undefined }>>([])
 
   useLayoutEffect(() => {
@@ -155,35 +161,65 @@ export function useMessageListVirtualizer({
     [heightCache, items, scopeKey, viewportWidthBucket],
   )
 
+  const flushPendingMeasured = useCallback(() => {
+    const pending = pendingMeasuredRef.current
+    if (pending.length === 0) return
+    const cache = heightCacheRef.current
+    for (let i = 0; i < pending.length; i += 1) {
+      const entry = pending[i]!
+      cache.recordMeasuredItemSize(entry.scopeKey, entry.itemKey, entry.size, entry.width)
+    }
+    pending.length = 0
+  }, [])
+
   const measureElement = useCallback(
     (
       element: HTMLElement,
       entry: ResizeObserverEntry | undefined,
       instance: Virtualizer<HTMLDivElement, HTMLElement>,
     ) => {
-      const measured = measureCommunityVirtualizerElement(element, entry, instance)
-      const index = Number(element.getAttribute(instance.options.indexAttribute))
-      if (Number.isInteger(index)) {
-        const item = items[index]
-        if (item && measured > 0) {
-          const width = instance.scrollRect?.width || getScrollElement()?.clientWidth || viewportWidthBucket
-          pendingMeasuredRef.current.push({ scopeKey, itemKey: item.key, size: measured, width })
+      const { size, measured } = measureCommunityVirtualizerElementWithStatus(element, entry, instance)
+      if (measured) {
+        const scrollEl = getScrollElement()
+        const scrollVisible = !scrollEl || (scrollEl.clientWidth > 0 && scrollEl.clientHeight > 0)
+        const index = Number(element.getAttribute(instance.options.indexAttribute))
+        if (scrollVisible && Number.isInteger(index)) {
+          const item = items[index]
+          if (item && size > 0) {
+            const width = scrollEl?.clientWidth || instance.scrollRect?.width || viewportWidthBucket
+            pendingMeasuredRef.current.push({ scopeKey, itemKey: item.key, size, width })
+          }
         }
+      } else if (size > 0) {
+        hasUnmeasuredMountedRef.current = true
       }
-      return measured
+      return size
     },
     [getScrollElement, items, scopeKey, viewportWidthBucket],
   )
 
   const observeRect = useCallback(
     (instance: Virtualizer<HTMLDivElement, HTMLElement>, cb: (rect: { width: number; height: number }) => void) => (
-      observeCommunityVirtualizerRect(instance, (rect) => {
-        if (rect.width > 0) {
-          const nextBucket = heightCacheRef.current.normalizeViewportWidthBucket(rect.width)
+      observeCommunityVirtualizerRect(
+        instance,
+        (rect) => {
+          cb(rect)
+        },
+        (rawRect) => {
+          const isVisible = rawRect.width > 0 && rawRect.height > 0
+          if (!isVisible) {
+            wasHiddenRef.current = true
+            return
+          }
+          const nextBucket = heightCacheRef.current.normalizeViewportWidthBucket(rawRect.width)
           setViewportWidthBucket((prev) => (prev === nextBucket ? prev : nextBucket))
-        }
-        cb(rect)
-      })
+          if (wasHiddenRef.current || hasUnmeasuredMountedRef.current) {
+            wasHiddenRef.current = false
+            hasUnmeasuredMountedRef.current = false
+            setRemeasureRevision((prev) => prev + 1)
+          }
+        },
+      )
     ),
     [],
   )
@@ -258,21 +294,14 @@ export function useMessageListVirtualizer({
   )
 
   const handleChange = useCallback((instance: Virtualizer<HTMLDivElement, HTMLElement>) => {
-    const pending = pendingMeasuredRef.current
-    if (pending.length > 0) {
-      const cache = heightCacheRef.current
-      for (let i = 0; i < pending.length; i += 1) {
-        const entry = pending[i]!
-        cache.recordMeasuredItemSize(entry.scopeKey, entry.itemKey, entry.size, entry.width)
-      }
-      pending.length = 0
-    }
+    flushPendingMeasured()
+    if (isRemeasuringRef.current) return
     const nextTotalSize = instance.getTotalSize()
     if (lastTotalSizeRef.current !== nextTotalSize) {
       lastTotalSizeRef.current = nextTotalSize
       scrollBridgeControlRef.current?.notifyTotalSizeChanged()
     }
-  }, [])
+  }, [flushPendingMeasured])
 
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLElement>({
@@ -295,21 +324,57 @@ export function useMessageListVirtualizer({
   })
 
   useLayoutEffect(() => {
-    virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, delta) => (
-      scrollBridgeControlRef.current?.shouldAdjustScrollPositionOnItemSizeChange(item, delta) ?? false
-    )
+    virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, delta) => {
+      if (isRemeasuringRef.current) return false
+      return scrollBridgeControlRef.current?.shouldAdjustScrollPositionOnItemSizeChange(item, delta) ?? false
+    }
     return () => {
       virtualizer.shouldAdjustScrollPositionOnItemSizeChange = undefined
     }
   }, [virtualizer])
 
   useLayoutEffect(() => {
-    const prev = prevWidthBucketRef.current
+    const prevBucket = prevWidthBucketRef.current
+    const prevRevision = prevRemeasureRevisionRef.current
     prevWidthBucketRef.current = viewportWidthBucket
-    if (prev !== undefined && viewportWidthBucket !== undefined && prev !== viewportWidthBucket) {
-      virtualizer.measure()
+    prevRemeasureRevisionRef.current = remeasureRevision
+
+    const widthBucketChanged = prevBucket !== undefined
+      && viewportWidthBucket !== undefined
+      && prevBucket !== viewportWidthBucket
+    const restoredFromHidden = prevRevision !== remeasureRevision
+    if (!widthBucketChanged && !restoredFromHidden) return
+
+    const root = getScrollElement()
+    if (!root || root.clientWidth <= 0 || root.clientHeight <= 0) {
+      wasHiddenRef.current = true
+      return
     }
-  }, [viewportWidthBucket, virtualizer])
+
+    isRemeasuringRef.current = true
+    try {
+      virtualizer.measure()
+      const connectedNodes = Array.from(virtualizer.elementsCache.values())
+        .filter((node) => node.isConnected)
+        .sort((a, b) => virtualizer.indexFromElement(a) - virtualizer.indexFromElement(b))
+      for (let i = 0; i < connectedNodes.length; i += 1) {
+        const node = connectedNodes[i]!
+        if (!node.isConnected) continue
+        if (readCommunityVirtualizerElementSize(node, undefined, virtualizer) > 0) {
+          virtualizer.measureElement(node)
+        }
+      }
+      flushPendingMeasured()
+    } finally {
+      isRemeasuringRef.current = false
+    }
+
+    const nextTotalSize = virtualizer.getTotalSize()
+    if (lastTotalSizeRef.current !== nextTotalSize) {
+      lastTotalSizeRef.current = nextTotalSize
+      scrollBridgeControlRef.current?.notifyTotalSizeChanged()
+    }
+  }, [flushPendingMeasured, getScrollElement, remeasureRevision, viewportWidthBucket, virtualizer])
 
   useLayoutEffect(() => {
     if (!bridgeProxy) return

@@ -443,4 +443,106 @@ test.describe("desktop thread split view", () => {
       await Promise.all([group.dispose(), scrollNode.dispose(), inputNode.dispose()])
     }
   })
+
+  test("keeps virtualized message rows non-overlapping across width resize, split-view toggle, and mobile hidden-pane restore", async ({ caseActors }) => {
+    test.setTimeout(120_000)
+
+    const actors = await caseActors(["alice"])
+    const { asUser } = actors
+    const { seedChannel, seedMessage, seedServer, seedThread } = actors.seed
+    const serverId = await seedServer("alice", `Overlap guard ${Date.now()}`)
+    const channelId = await seedChannel("alice", serverId, "overlap-guard")
+
+    const longParagraph = (index: number) =>
+      `Row ${index}: ${"The virtualized message list must re-measure connected rows cleanly when the viewport width narrows or restores from hidden. ".repeat(3)}`
+
+    let openerId = ""
+    for (let i = 0; i < 12; i += 1) {
+      const id = await seedMessage("alice", channelId, longParagraph(i))
+      if (i === 5) openerId = id
+    }
+    const threadId = await seedThread("alice", openerId, "Overlap thread")
+    for (let i = 0; i < 6; i += 1) {
+      await seedMessage("alice", threadId, `Thread ${longParagraph(i)}`)
+    }
+
+    async function expectNoRowOverlap(scroller: import("@playwright/test").Locator, minRows = 4) {
+      await expect.poll(async () => {
+        await scroller.evaluate(() => new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        }))
+        return scroller.evaluate((root, expectedMin) => {
+          const rowsEl = root.querySelector<HTMLElement>("[data-message-rows]")
+          if (!rowsEl) return { ok: false, reason: "missing rows container" }
+          const rows = Array.from(rowsEl.children)
+            .filter((el): el is HTMLElement => el instanceof HTMLElement && el.hasAttribute("data-index"))
+            .sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index))
+            .map((el) => {
+              const rect = el.getBoundingClientRect()
+              return { index: Number(el.dataset.index), top: rect.top, bottom: rect.bottom, height: rect.height }
+            })
+            .filter((row) => row.height > 0)
+          if (rows.length < expectedMin) return { ok: false, reason: `only ${rows.length} positive-height rows` }
+          for (let i = 1; i < rows.length; i += 1) {
+            const prev = rows[i - 1]!
+            const next = rows[i]!
+            if (next.top < prev.bottom - 1) {
+              return {
+                ok: false,
+                reason: `row ${next.index} top=${next.top.toFixed(1)} < row ${prev.index} bottom=${prev.bottom.toFixed(1)}`,
+              }
+            }
+          }
+          return { ok: true, count: rows.length }
+        }, minRows)
+      }, { timeout: 20_000 }).toMatchObject({ ok: true })
+    }
+
+    const { page } = await asUser("alice")
+    await page.setViewportSize({ width: 900, height: 840 })
+    await page.goto(`/c/channels/${serverId}/${channelId}`)
+    const mainScroller = page.getByTestId(tid.messageScroller)
+    await expect(mainScroller).toBeVisible({ timeout: 20_000 })
+    await expectNoRowOverlap(mainScroller, 6)
+
+    // 1. Width resize 900 -> 820px (crosses width bucket while rows stay mounted).
+    await page.setViewportSize({ width: 820, height: 840 })
+    await expectNoRowOverlap(mainScroller, 6)
+
+    // 2. Desktop split-view toggle (open thread split, resize thread panel, fullscreen toggle, close).
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await expectNoRowOverlap(mainScroller, 6)
+    await page.goto(`/c/channels/${serverId}/${threadId}`)
+    const shell = page.getByTestId(tid.threadSplit)
+    const parent = page.getByTestId(tid.threadSplitParent)
+    const thread = page.getByTestId(tid.threadSplitPanel)
+    await expect(shell).toHaveAttribute("data-layout", "split", { timeout: 20_000 })
+    await expectNoRowOverlap(parent.getByTestId(tid.messageScroller), 6)
+    await expectNoRowOverlap(thread.getByTestId(tid.messageScroller), 4)
+
+    await resizeThreadPanel(page, 560)
+    await expectNoRowOverlap(parent.getByTestId(tid.messageScroller), 6)
+    await expectNoRowOverlap(thread.getByTestId(tid.messageScroller), 4)
+
+    await page.getByTestId(tid.threadSplitClose).click()
+    await page.waitForURL(`/c/channels/${serverId}/${channelId}`)
+    await expectNoRowOverlap(page.getByTestId(tid.messageScroller), 6)
+
+    // 3. Mobile hidden (0px) -> visible restore via list/detail navigation.
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto(`/c/channels/${serverId}`)
+    const channelRow = page.getByTestId(tid.channelRow(channelId))
+    await expect(channelRow).toBeVisible({ timeout: 20_000 })
+    await channelRow.click()
+    await expect.poll(() => new URL(page.url()).pathname).toBe(`/c/channels/${serverId}/${channelId}`)
+    const activeScroller = page.locator('[data-mobile-page-active="true"]').getByTestId(tid.messageScroller)
+    await expect(activeScroller).toBeVisible({ timeout: 20_000 })
+    await expectNoRowOverlap(activeScroller, 6)
+
+    await page.locator('[data-mobile-page-active="true"]').getByRole("banner").getByRole("button", { name: "Back", exact: true }).click()
+    await expect(channelRow).toBeVisible({ timeout: 20_000 })
+    await channelRow.click()
+    await expect(activeScroller).toBeVisible({ timeout: 20_000 })
+    await expectNoRowOverlap(activeScroller, 6)
+  })
 })

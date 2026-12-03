@@ -11,7 +11,7 @@ import {
 } from "@/test/message-scroll-fixture"
 import { tid } from "@/lib/community/testids"
 import type { Msg } from "@/lib/community/models/message"
-import { clearMessageListHeightCache } from "@/components/community/messages/message-list-height-cache"
+import { clearMessageListHeightCache, getCachedItemSize } from "@/components/community/messages/message-list-height-cache"
 import { MessageList } from "@/components/community/messages/message-list"
 
 const scrollState = vi.hoisted(() => ({
@@ -544,6 +544,146 @@ describe("MessageList virtualized scroll integration", () => {
 
     const afterOffset = bodyTop(root, "m50") - root.getBoundingClientRect().top
     expect(Math.abs(afterOffset - beforeOffset)).toBeLessThanOrEqual(1)
+    view.unmount()
+  })
+
+  function expectMountedRowsNonOverlapping(root: HTMLElement, minVisibleRows = 2) {
+    const rowsEl = root.querySelector<HTMLElement>("[data-message-rows]")!
+    const rows = Array.from(rowsEl.children)
+      .filter((child): child is HTMLElement => child instanceof HTMLElement && child.hasAttribute("data-index"))
+      .sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index))
+      .map((el) => ({
+        index: Number(el.dataset.index),
+        rect: el.getBoundingClientRect(),
+      }))
+      .filter((row) => row.rect.height > 0)
+    expect(rows.length).toBeGreaterThanOrEqual(minVisibleRows)
+    for (let i = 1; i < rows.length; i += 1) {
+      const prev = rows[i - 1]!
+      const next = rows[i]!
+      expect(
+        next.rect.top,
+        `row ${next.index} (top=${next.rect.top}) overlapped row ${prev.index} (bottom=${prev.rect.bottom})`,
+      ).toBeGreaterThanOrEqual(prev.rect.bottom - 1)
+    }
+    return rows
+  }
+
+  it("re-measures connected rows without overlap across width resize (900 -> 820px) and split-view toggle (1200 -> 720 -> 1200px)", () => {
+    const scopeKey = JSON.stringify([null, "chan-resize-overlap", null])
+    scrollFixture.width = 900
+    scrollFixture.height = 900
+    scrollFixture.firstPrefix = 220
+    const messages = makeMessages(12)
+    for (let i = 0; i < messages.length; i += 1) {
+      scrollFixture.bodyHeights.set(`m${i}`, 110 + (i % 4) * 35)
+    }
+
+    const view = render(React.createElement(MessageList, {
+      channelId: "chan-resize-overlap",
+      channel: "general",
+      messages,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      hasMore: false,
+      historyStartKnown: true,
+      onOpenThread: vi.fn(),
+    }))
+    resize()
+
+    const root = view.getByTestId(tid.messageScroller)
+    expectMountedRowsNonOverlapping(root, 12)
+
+    // Narrow 900 -> 820px WITHOUT changing row heights (row ResizeObserver stays silent):
+    // connected mounted nodes must still be re-measured after virtualizer.measure() invalidation.
+    scrollFixture.width = 820
+    resize()
+    expectMountedRowsNonOverlapping(root, 12)
+    expect(getCachedItemSize(scopeKey, "msg:id:m0", 820)).toBe(126)
+
+    // Simulate desktop split-view toggle: narrow 820 -> split 720 (taller wrapped rows) -> wide 1200.
+    scrollFixture.width = 720
+    for (let i = 0; i < messages.length; i += 1) {
+      scrollFixture.bodyHeights.set(`m${i}`, 150 + (i % 4) * 45)
+    }
+    resize()
+    expectMountedRowsNonOverlapping(root, 12)
+    expect(getCachedItemSize(scopeKey, "msg:id:m1", 720)).toBe(207)
+
+    scrollFixture.width = 1200
+    for (let i = 0; i < messages.length; i += 1) {
+      scrollFixture.bodyHeights.set(`m${i}`, 100 + (i % 4) * 30)
+    }
+    resize()
+    expectMountedRowsNonOverlapping(root, 12)
+    view.unmount()
+  })
+
+  it("never caches offsetHeight === 0 fallbacks while hidden and re-measures connected rows on hidden -> visible restore", () => {
+    const scopeKey = JSON.stringify([null, "chan-hidden-restore", null])
+    let paneHidden = true
+    scrollFixture.width = 0
+    scrollFixture.height = 0
+    scrollFixture.firstPrefix = 240
+    const messages = makeMessages(5)
+    for (let i = 0; i < messages.length; i += 1) {
+      scrollFixture.bodyHeights.set(`m${i}`, 128 + (i % 3) * 36)
+    }
+
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+      if (paneHidden) return 0
+      return this.getAttribute("data-testid") === tid.messageScroller ? scrollFixture.height : this.clientHeight
+    })
+
+    const view = render(React.createElement(MessageList, {
+      channelId: "chan-hidden-restore",
+      channel: "general",
+      messages,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      hasMore: false,
+      historyStartKnown: true,
+      onOpenThread: vi.fn(),
+    }))
+    resize()
+
+    // While hidden (0px), estimate fallbacks must NOT be written into heightCache.
+    expect(getCachedItemSize(scopeKey, "rail:leading", 640)).toBeUndefined()
+    expect(getCachedItemSize(scopeKey, "msg:id:m0", 640)).toBeUndefined()
+    expect(getCachedItemSize(scopeKey, "rail:leading", 390)).toBeUndefined()
+    expect(getCachedItemSize(scopeKey, "msg:id:m0", 390)).toBeUndefined()
+
+    // Reveal pane at mobile 390x760: hero (240px) must not overlap Today divider or messages.
+    paneHidden = false
+    scrollFixture.width = 390
+    scrollFixture.height = 760
+    resize()
+
+    const root = view.getByTestId(tid.messageScroller)
+    const revealedRows = expectMountedRowsNonOverlapping(root, 7)
+    expect(revealedRows[0]!.rect.height).toBe(240)
+    expect(revealedRows[1]!.rect.top).toBeGreaterThanOrEqual(revealedRows[0]!.rect.bottom - 1)
+    expect(getCachedItemSize(scopeKey, "rail:leading", 390)).toBe(240)
+    expect(getCachedItemSize(scopeKey, "msg:id:m0", 390)).toBe(144)
+
+    // Hide again (0px) and restore at the exact same width bucket (390px) with taller heights.
+    paneHidden = true
+    scrollFixture.width = 0
+    scrollFixture.height = 0
+    resize()
+
+    scrollFixture.firstPrefix = 264
+    scrollFixture.bodyHeights.set("m0", 172)
+    paneHidden = false
+    scrollFixture.width = 390
+    scrollFixture.height = 760
+    resize()
+
+    const restoredRows = expectMountedRowsNonOverlapping(root, 7)
+    expect(restoredRows[0]!.rect.height).toBe(264)
+    expect(restoredRows[1]!.rect.top).toBeGreaterThanOrEqual(restoredRows[0]!.rect.bottom - 1)
+    expect(getCachedItemSize(scopeKey, "rail:leading", 390)).toBe(264)
+    expect(getCachedItemSize(scopeKey, "msg:id:m0", 390)).toBe(188)
     view.unmount()
   })
 })
