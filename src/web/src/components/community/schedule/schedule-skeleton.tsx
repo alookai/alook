@@ -160,6 +160,7 @@ export function SchedulePageSkeleton({
 
       <div className="hidden min-h-0 flex-1 flex-col sm:flex">
         <div className="grid shrink-0 grid-cols-[4rem_minmax(0,1fr)] border-b border-border/65">
+          {/* eslint-disable-next-line alook/no-custom-divider -- empty 4rem time-gutter header cell in week calendar grid */}
           <div className="border-r border-border/45" />
           <div className="grid grid-cols-7">
             {Array.from({ length: 7 }).map((_, idx) => (

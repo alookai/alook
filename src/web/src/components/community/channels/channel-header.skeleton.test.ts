@@ -45,6 +45,6 @@ describe("ChannelHeaderSkeleton", () => {
   ])("reserves the authoritative action footprint for %o", (props, skeletonCount) => {
     const html = renderToStaticMarkup(createElement(ChannelHeaderSkeleton, props))
     expect(html.match(/data-slot="skeleton"/g)).toHaveLength(skeletonCount)
-    if (props.compactActions) expect(html).not.toContain("h-5 w-px")
+    expect(html.includes('data-slot="separator"')).toBe(!props.compactActions)
   })
 })

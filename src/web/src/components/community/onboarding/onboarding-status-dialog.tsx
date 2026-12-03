@@ -5,6 +5,7 @@ import { CheckCircle2Icon, LoaderCircleIcon, RefreshCwIcon } from "@/components/
 
 import { ProfileAvatar } from "@/components/avatar"
 import { Button } from "@/components/ui/button"
+import { Separator } from "@/components/ui/separator"
 import {
   Dialog,
   DialogContent,
@@ -97,9 +98,10 @@ export function OnboardingStatusDialog({
                   className="relative grid min-h-9 grid-cols-[1.25rem_minmax(0,1fr)] items-center gap-3 pb-3 last:min-h-5 last:pb-0 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200 motion-reduce:animate-none"
                 >
                   {index < visibleSteps.length - 1 ? (
-                    <span
+                    <Separator
+                      orientation="vertical"
                       aria-hidden
-                      className="absolute top-5 -bottom-3 left-[0.59375rem] w-px bg-border"
+                      className="absolute top-5 -bottom-3 left-[0.59375rem]"
                     />
                   ) : null}
                   <span className="relative z-10 flex size-5 items-center justify-center bg-popover">

@@ -10,6 +10,7 @@ import { Users, Ban, Monitor, Bot, Shield, CalendarDays, MessagesSquare } from "
 import { ConversationResolutionErrorFrame } from "./conversation-resolution-error-frame"
 import { Avatar } from "../avatar"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Separator } from "@/components/ui/separator"
 import { ScrollArea, ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { tid } from "@/lib/community/testids"
 import type { DM } from "@/lib/community/models/people"
@@ -149,7 +150,7 @@ export const DmSidebar = memo(function DmSidebar({
             </CommunityNavigationLink>
           ))}
         </div>
-        <div className="my-2 h-px bg-border" />
+        <Separator className="my-2" />
       </div>
       <ScrollAreaRoot className="flex min-h-0 flex-1 flex-col">
         <ScrollAreaViewport ref={viewportRef} data-slot="dm-sidebar-list" className="flex min-h-0 flex-1 flex-col overflow-x-clip overflow-y-auto scroll-fade-y scroll-fade-4 px-2 pb-4">
@@ -208,7 +209,7 @@ export function DmSidebarSkeleton() {
           <Skeleton className="h-9 w-full rounded-md" />
           <Skeleton className="h-9 w-full rounded-md" />
         </div>
-        <div className="my-2 h-px bg-border" />
+        <Separator className="my-2" />
       </div>
       <ScrollArea className="flex min-h-0 flex-1 flex-col" viewportClassName="min-h-0 flex-1 scroll-fade-y scroll-fade-4 px-2 pb-4">
         <DmRowsSkeleton />

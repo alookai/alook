@@ -354,7 +354,7 @@ describe("ServerRail one-in-flight structural guard", () => {
     })
     const renderer = render(element(true))
     const scroll = renderer.getByTestId(tid.serverRailScroll)
-    const divider = () => renderer.container.querySelector("nav > div:first-child .border-t")
+    const divider = () => renderer.container.querySelector('nav > div:first-child [data-slot="separator"]')
     expect(divider()).not.toBeNull()
     expect(renderer.container.querySelector(`[data-testid="${tid.initialRailPending}"]`)).not.toBeNull()
     expect(renderer.container.querySelector('[data-slot="community-server-rail-add"]')).toBeNull()

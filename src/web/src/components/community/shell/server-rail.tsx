@@ -25,6 +25,7 @@ import { useBreakpoint } from "@/hooks/use-mobile"
 import { useNativeSafeAreaTop } from "@/hooks/use-native-safe-area-top"
 import { tid } from "@/lib/community/testids"
 import { ScrollAreaRoot, ScrollAreaViewport } from "@/components/ui/scroll-area"
+import { Separator } from "@/components/ui/separator"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { Skeleton } from "@/components/ui/skeleton"
 import { CommunityNavigationLink } from "./community-navigation-link"
@@ -108,7 +109,7 @@ function ServerRailFrame({
       {activeTab && <ServerRailActiveTab geometry={activeTab} />}
       <div className="relative z-1 flex w-full shrink-0 flex-col items-center gap-2">
         {home}
-        {items && <div className="my-1 w-6 border-t border-border/50" />}
+        {items && <Separator className="my-1 bg-border/50 data-horizontal:w-6" />}
       </div>
 
       <ScrollAreaRoot
