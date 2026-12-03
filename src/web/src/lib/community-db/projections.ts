@@ -355,6 +355,10 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
     }
     for (const channel of channels ?? []) {
       if (channel.type !== "group_dm") continue
+      if (registry?.accountId && !seen.has(registry.accountId)) {
+        seen.add(registry.accountId)
+        result.push(registry.accountId)
+      }
       for (const previewId of channel.memberPreviewIds ?? []) {
         if (!seen.has(previewId)) {
           seen.add(previewId)
@@ -416,9 +420,12 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
       .flatMap((channel): DM[] => {
         const scope = attentionByChannelId.get(channel.id)
         if (channel.type === "group_dm") {
-          const previewIds = channel.memberPreviewIds && channel.memberPreviewIds.length > 0
-            ? channel.memberPreviewIds
-            : (accessUsersByChannelId.get(channel.id) ?? []).slice(0, 4)
+          const accessUsers = accessUsersByChannelId.get(channel.id) ?? []
+          const previewIds = accessUsers.length > 1
+            ? accessUsers.slice(0, 4)
+            : channel.memberPreviewIds && channel.memberPreviewIds.length > 0
+              ? channel.memberPreviewIds
+              : accessUsers.slice(0, 4)
           const memberPreviews: GroupDmMemberPreview[] = previewIds.map((userId) => {
             const raw = profileById.get(userId)
             const profile = readCommunityProfile(raw, userId)
@@ -431,7 +438,9 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
             }
           })
           const displayName = formatGroupDmDisplayName(channel.name, memberPreviews)
-          const memberCount = channel.memberCount ?? Math.max(accessUsersByChannelId.get(channel.id)?.length ?? 0, memberPreviews.length)
+          const memberCount = accessUsers.length > 1
+            ? accessUsers.length
+            : (channel.memberCount ?? Math.max(accessUsers.length, memberPreviews.length))
           return [{
             id: channel.id,
             userId: "",

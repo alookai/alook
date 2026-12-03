@@ -54,6 +54,10 @@ export function useInviteGroupDmMembers(channelId: string) {
           body: JSON.stringify({ userIds }),
         },
       )
+      patchCanonicalCommunityChannel(queryClient, channelId, (row) => ({
+        ...row,
+        memberCount: response.memberCount,
+      }))
       void queryClient.invalidateQueries({ queryKey: communityKeys.channelMembers(channelId, "access"), exact: true })
       void queryClient.invalidateQueries({ queryKey: communityKeys.dms(), exact: true })
       return response
@@ -97,6 +101,11 @@ export function useRemoveGroupDmMember(channelId: string) {
           retireCommunityChannelReading(registry, channelId, { reason: "read-denied", serverId: null })
         }
       } else {
+        patchCanonicalCommunityChannel(queryClient, channelId, (row) => (
+          row.memberCount != null
+            ? { ...row, memberCount: Math.max(1, row.memberCount - 1) }
+            : row
+        ))
         void queryClient.invalidateQueries({ queryKey: communityKeys.channelMembers(channelId, "access"), exact: true })
       }
       void queryClient.invalidateQueries({ queryKey: communityKeys.dms(), exact: true })

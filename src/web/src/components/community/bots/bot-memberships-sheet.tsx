@@ -44,7 +44,7 @@ export function BotMembershipsSheet({ bot, open, onOpenChange }: {
       {memberships.isError && memberships.data && <ConversationResolutionErrorFrame as="div" title="Could not refresh servers and channels." retrying={memberships.isFetching} onRetry={() => { void memberships.refetch() }} />}
       {memberships.isPending && !memberships.data ? <div className="space-y-6" aria-label="Loading servers and channels" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="space-y-3"><Skeleton className="h-4 w-36" /><Skeleton className="ml-6 h-9 w-3/4" /><Skeleton className="ml-6 h-9 w-2/3" /></div>)}</div>
         : memberships.isError && !memberships.data ? <ConversationResolutionErrorFrame as="div" title="Could not load servers and channels." retrying={memberships.isFetching} onRetry={() => { void memberships.refetch() }} />
-        : servers.length === 0 && groupDms.length === 0 ? <EmptyState icon={Network} label={`${bot.name} hasn't joined any servers.`} />
+        : servers.length === 0 && groupDms.length === 0 ? <EmptyState icon={Network} label={`${bot.name} hasn't joined any servers or group chats.`} />
         : <div className="space-y-6">
           {servers.map((server) => <section key={server.id} data-testid={tid.botMembershipsServer(server.id)}>
             <div className="flex min-h-11 items-center gap-2">
