@@ -491,9 +491,14 @@ describe("MessageList virtualized scroll integration", () => {
 
     expect(onLoadOlder).not.toHaveBeenCalled()
 
-    // Real user upward scroll clears retired suppression and retriggers useNeighborhoodPageTrigger automatically.
+    // Real user upward scroll clears retired suppression and retriggers useNeighborhoodPageTrigger automatically,
+    // even when layout reconciliation snapshots scrollTop = 0 before the browser's async scroll event fires (delta = 0).
     act(() => {
+      fireEvent.wheel(root, { deltaY: -root.scrollHeight })
       root.scrollTop = 0
+    })
+    resize()
+    act(() => {
       root.dispatchEvent(new Event("scroll"))
     })
     runFrames()

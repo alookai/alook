@@ -605,7 +605,7 @@ function createScrollEngine(
       if (prevFirstKey !== null && currentFirstKey !== null && prevFirstKey !== currentFirstKey) return false
       const listTopOffset = props.virtualizerBridge?.getListTopOffset() ?? 0
       const viewportTopInList = root.scrollTop - listTopOffset
-      const anchorCutoff = viewportTopInList + Math.max(0, state.anchor?.viewportOffset ?? 0)
+      const anchorCutoff = viewportTopInList + (scrollBookkeepingNeedsAnchor ? 0 : Math.max(0, state.anchor?.viewportOffset ?? 0))
       return item.end <= anchorCutoff + 0.5
     },
     getPrependPinKey(visible, currentFirstKey) {
@@ -913,6 +913,7 @@ function createScrollEngine(
           }
         }
         const moved = Math.abs(delta) > 0.5
+        const userDetached = state.mode === "detached" && manualOriginEpoch === epoch
         let needsAnchor = false
         if (state.mode === "following") {
           if (root.scrollHeight > root.clientHeight + 1 && dist > CONVERSATION_TAIL_SPACE_PX && root.scrollTop < prevTop) detach(true, "user")
@@ -933,7 +934,7 @@ function createScrollEngine(
         } else {
           reconcileScroll("jump", { allowNotify: true })
         }
-        snapshotGeometry(root); scheduleScrollBookkeeping(needsAnchor, moved)
+        snapshotGeometry(root); scheduleScrollBookkeeping(needsAnchor, moved || userDetached)
       }
 
       const onScrollEnd = () => {
