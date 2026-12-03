@@ -1,9 +1,14 @@
 "use client"
 
-import { useRef, useState, type MouseEventHandler, type ReactNode } from "react"
+import { createContext, useContext, useRef, useState, type MouseEventHandler, type ReactNode } from "react"
 import { Tooltip, TooltipContent } from "@/components/ui/tooltip"
+import { useIsShareImage } from "@/components/remote-image/share-image-context"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { cn } from "@/lib/utils"
+
+// Opt-in boundary so block action toolbars render only in main message surfaces
+// (MessageRow and ThreadOpener) and never in ShareCard, Inbox, or other previews.
+export const MessageBlockActionsContext = createContext(false)
 
 export function MessageBlockActionBar({
   ariaLabel,
@@ -18,6 +23,10 @@ export function MessageBlockActionBar({
   "data-streamdown"?: string
   children: ReactNode
 }) {
+  const actionsEnabled = useContext(MessageBlockActionsContext)
+  const shareMode = useIsShareImage()
+  if (!actionsEnabled || shareMode) return null
+
   return (
     <div
       data-slot="message-block-action-bar-sticky"

@@ -286,7 +286,7 @@ describe("ThreadOpener image attachment layout", () => {
     const image = renderer!.container.querySelector("img")!
     expect(image).toHaveAttribute("src", "/thumbnail")
     expect(image).toHaveAttribute("loading", "lazy")
-    fireEvent.click(image.parentElement!)
+    fireEvent.click(image.closest("[data-remote-image-frame]")!.querySelector("button")!)
     expect(onPreviewImage).toHaveBeenCalledWith({
       key: "opener_1:0", originalUrl: "/original", thumbnailUrl: "/thumbnail", name: "photo.png",
       width: 640, height: 480,
@@ -440,5 +440,30 @@ describe("ThreadOpener image attachment layout", () => {
     act(() => renderer!.unmount())
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("enables MessageBlockActionBar for embedded markdown blocks in the thread opener", () => {
+    useMessageMock.mockReturnValue({
+      isLoading: false,
+      isError: false,
+      message: {
+        id: "opener_blocks",
+        type: "chat",
+        authorId: "user_1",
+        authorName: "Alice",
+        content: "| Col |\n| --- |\n| Val |\n\n```ts\nconst x = 1\n```",
+        createdAt: "2026-08-08T00:00:00.000Z",
+      },
+    })
+    let renderer: ReturnType<typeof render>
+    act(() => {
+      renderer = render(React.createElement(ThreadOpener, {
+        parentMessageId: "opener_blocks",
+        parentChannelId: "parent_1",
+        serverId: "server_1",
+        viewerUserId: "viewer_1",
+      }))
+    })
+    expect(renderer!.container.querySelectorAll('[data-slot="message-block-action-bar-sticky"]')).toHaveLength(2)
   })
 })

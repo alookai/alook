@@ -3792,7 +3792,8 @@
       "application": "Web",
       "candidates": [
         "MessageBlockActionBar",
-        "MessageBlockActionButton"
+        "MessageBlockActionButton",
+        "MessageBlockActionsContext"
       ],
       "kind": "composition",
       "examples": [
@@ -4296,6 +4297,7 @@
       "source": "src/web/src/components/community/messages/platform-link-badge.tsx",
       "application": "Web",
       "candidates": [
+        "AlookBadgeMark",
         "Icon",
         "PlatformLinkBadge"
       ],
@@ -4419,7 +4421,8 @@
       "source": "src/web/src/components/community/messages/share-card.tsx",
       "application": "Web",
       "candidates": [
-        "ShareCard"
+        "ShareCard",
+        "ShareFileIcon"
       ],
       "kind": "direct",
       "examples": [
@@ -10682,6 +10685,36 @@
       "id": "web-business-share-card--rich-media-card",
       "title": "Web/Business/Share card",
       "name": "Rich Media Card",
+      "source": "src/storybook/stories/business/share-card.stories.tsx"
+    },
+    {
+      "id": "web-business-share-card--multi-image-two",
+      "title": "Web/Business/Share card",
+      "name": "Multi Image Two",
+      "source": "src/storybook/stories/business/share-card.stories.tsx"
+    },
+    {
+      "id": "web-business-share-card--multi-image-three",
+      "title": "Web/Business/Share card",
+      "name": "Multi Image Three",
+      "source": "src/storybook/stories/business/share-card.stories.tsx"
+    },
+    {
+      "id": "web-business-share-card--multi-image-four",
+      "title": "Web/Business/Share card",
+      "name": "Multi Image Four",
+      "source": "src/storybook/stories/business/share-card.stories.tsx"
+    },
+    {
+      "id": "web-business-share-card--multi-image-overflow-six",
+      "title": "Web/Business/Share card",
+      "name": "Multi Image Overflow Six",
+      "source": "src/storybook/stories/business/share-card.stories.tsx"
+    },
+    {
+      "id": "web-business-share-card--rich-blocks-card",
+      "title": "Web/Business/Share card",
+      "name": "Rich Blocks Card",
       "source": "src/storybook/stories/business/share-card.stories.tsx"
     },
     {

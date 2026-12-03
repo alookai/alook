@@ -14,6 +14,7 @@ import {
   ScrollBar,
 } from "@/components/ui/scroll-area"
 import { hashBlockContent, useBlockVerticalOverflow, useCopyFeedback, usePersistedBlockExpanded } from "@/hooks/community/use-message-block-actions"
+import { useIsShareImage } from "@/components/remote-image/share-image-context"
 import { MessageBlockActionBar, MessageBlockActionButton } from "./message-block-action-bar"
 import { MessageBlockFullscreenModal } from "./message-block-fullscreen-modal"
 import { useMessageMarkdownId } from "./message-markdown-blocks"
@@ -73,14 +74,16 @@ function RedactedCodeBlock({
   content: ReactNode
 }) {
   const messageId = useMessageMarkdownId()
+  const shareMode = useIsShareImage()
   const wrapperRef = useRef<HTMLDivElement | null>(null)
   const storageKey = messageId ? `${messageId}:code:h${hashBlockContent(`${language}\0${text}`)}` : null
   const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey)
+  const effectiveExpanded = expanded || shareMode
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const { copied, copyText } = useCopyFeedback()
   const hasOverflow = useBlockVerticalOverflow(
     wrapperRef,
-    expanded,
+    effectiveExpanded,
     '[data-streamdown="code-block-body"]',
     `${language}\0${text}`,
   )
@@ -88,7 +91,7 @@ function RedactedCodeBlock({
   return (
     <div
       ref={wrapperRef}
-      data-expanded={expanded ? "true" : undefined}
+      data-expanded={effectiveExpanded ? "true" : undefined}
       className="group/block relative"
     >
       <MessageBlockActionBar
@@ -127,7 +130,7 @@ function RedactedCodeBlock({
             data-streamdown="code-block-body"
             className="overflow-auto"
           >
-            <ScrollAreaContent className="w-max min-w-full">
+            <ScrollAreaContent className={shareMode ? "w-full min-w-0" : "w-max min-w-full"}>
               <pre><code>{content}</code></pre>
             </ScrollAreaContent>
           </ScrollAreaViewport>

@@ -2,14 +2,46 @@
 
 import { createContext, useContext } from "react"
 
+export const ShareImageRenderContext = createContext(false)
+
 export const ShareImagePreparationContext = createContext(false)
 
 export const ShareImageResolvedAssetsContext = createContext<ReadonlyMap<string, string | null> | null>(null)
 
+export function useIsShareImage(): boolean {
+  return useContext(ShareImageRenderContext)
+}
+
 export type ShareImageSourceProps =
-  | { src: string; "data-share-byte-backed"?: "true"; "data-share-identity-fallback"?: undefined; srcSet?: undefined }
-  | { "data-share-image-src": string; src?: undefined; srcSet?: undefined; "data-share-byte-backed"?: undefined; "data-share-identity-fallback"?: undefined }
-  | { src?: undefined; srcSet?: undefined; "data-share-byte-backed"?: undefined; "data-share-identity-fallback": "beam" }
+  | {
+      src: string
+      "data-share-byte-backed"?: "true"
+      "data-share-identity-fallback"?: undefined
+      "data-share-image-fallback"?: undefined
+      srcSet?: undefined
+    }
+  | {
+      "data-share-image-src": string
+      src?: undefined
+      srcSet?: undefined
+      "data-share-byte-backed"?: undefined
+      "data-share-identity-fallback"?: undefined
+      "data-share-image-fallback"?: undefined
+    }
+  | {
+      src?: undefined
+      srcSet?: undefined
+      "data-share-byte-backed"?: undefined
+      "data-share-identity-fallback": "beam"
+      "data-share-image-fallback"?: undefined
+    }
+  | {
+      src?: undefined
+      srcSet?: undefined
+      "data-share-byte-backed"?: undefined
+      "data-share-identity-fallback"?: undefined
+      "data-share-image-fallback": "unavailable"
+    }
 
 export function lookupResolvedShareAsset(
   assets: ReadonlyMap<string, string | null> | null,
@@ -48,7 +80,9 @@ export function useShareImageSource(
     const resolved = lookupResolvedShareAsset(resolvedAssets, src, kind)
     if (resolved.found) {
       if (resolved.value === null) {
-        return { "data-share-identity-fallback": "beam" }
+        return kind === "identity"
+          ? { "data-share-identity-fallback": "beam" }
+          : { "data-share-image-fallback": "unavailable" }
       }
       return { src: resolved.value, "data-share-byte-backed": "true", srcSet: undefined }
     }

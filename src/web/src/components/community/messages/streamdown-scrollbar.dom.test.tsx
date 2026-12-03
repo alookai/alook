@@ -7,6 +7,7 @@ import { beforeAll, describe, expect, it } from "vitest"
 import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import fullMessagePlugins from "./message-body-full"
+import { MessageBlockActionsContext } from "./message-block-action-bar"
 import { MessageBodyView } from "./message-body-view"
 
 const TABLE_SCROLL_SELECTOR =
@@ -90,10 +91,14 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
     let view: ReturnType<typeof render>
     act(() => {
       view = render(
-        React.createElement(MessageBodyView, {
-          text: markdown,
-          plugins: fullMessagePlugins,
-        }),
+        React.createElement(
+          MessageBlockActionsContext,
+          { value: true },
+          React.createElement(MessageBodyView, {
+            text: markdown,
+            plugins: fullMessagePlugins,
+          }),
+        ),
       )
     })
 

@@ -5,6 +5,7 @@ import { AccountFixtures } from "../../preview/business-fixtures"
 import { AttachmentCard } from "@/components/community/messages/attachment-card"
 import { AttachmentPreviewSheet } from "@/components/community/messages/attachment-preview-sheet"
 import { HtmlAttachmentPreview } from "@/components/community/messages/html-attachment-preview"
+import { MessageBlockActionsContext } from "@/components/community/messages/message-block-action-bar"
 import { ImageLightbox } from "@/components/community/messages/image-lightbox"
 import { Message } from "@/components/community/messages/message"
 import { MessageImageAttachment } from "@/components/community/messages/message-image-attachment"
@@ -89,7 +90,7 @@ const meta = { title: "Web/Business/Attachments and rich content", tags: ["ai-ge
 export default meta
 type Story = StoryObj<typeof meta>
 export const Pdf: Story = { render: () => <PdfExample /> }
-export const Html: Story = { render: () => <HtmlAttachmentPreview attachment={html} /> }
+export const Html: Story = { render: () => <MessageBlockActionsContext value={true}><HtmlAttachmentPreview attachment={html} /></MessageBlockActionsContext> }
 export const Code: Story = { render: () => <CodePreview language="typescript" content={'export const channel = { name: "general", kind: "text" }'} /> }
 export const Audio: Story = { render: () => <AttachmentCard attachment={{ id: "storybook-audio", kind: "file", name: "tone.wav", url: "/preview/tone.wav", size: "16 KB", contentType: "audio/wav" }} /> }
 export const UnavailableVideo: Story = { render: () => <AttachmentCard attachment={{ id: "storybook-video", kind: "file", name: "unavailable.mp4", url: "/preview/unavailable.mp4", size: "0 KB", contentType: "video/mp4" }} /> }

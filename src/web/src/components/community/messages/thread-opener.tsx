@@ -5,6 +5,7 @@ import { withImageGallery } from "./image-preview-gallery"
 import { Hash, ArrowUpRight } from "@/components/icons/lucide";
 import { Avatar } from "../avatar"
 import { MessageBody } from "./message-body"
+import { MessageBlockActionsContext } from "./message-block-action-bar"
 import { selectHtmlPreviews } from "@/lib/community/html-preview-markdown"
 import { MessageAuthorLine } from "./message-author-line"
 import { formatMessageTime } from "@/lib/community/format-time"
@@ -147,14 +148,16 @@ export function ThreadOpener({
           />
 
           {visibleContent && (
-            <MessageBody
-              key={msg.id}
-              messageId={msg.id}
-              text={visibleContent}
-              attachments={msg.attachments}
-              onOpenProfile={onOpenProfile}
-              perspective={msg.authorId === viewerUserId ? "sender" : "recipient"}
-            />
+            <MessageBlockActionsContext value={true}>
+              <MessageBody
+                key={msg.id}
+                messageId={msg.id}
+                text={visibleContent}
+                attachments={msg.attachments}
+                onOpenProfile={onOpenProfile}
+                perspective={msg.authorId === viewerUserId ? "sender" : "recipient"}
+              />
+            </MessageBlockActionsContext>
           )}
 
           {msg.attachments && msg.attachments.length > 0 && (

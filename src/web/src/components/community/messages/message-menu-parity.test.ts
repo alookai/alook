@@ -51,6 +51,7 @@ describe("messageCanShare — the derivation that gives every surface Share", ()
     }), false)).toBe(false)
     expect(messageCanShare(msg({ approval: {} as RenderMsg["approval"] }), false)).toBe(false)
     expect(messageCanShare(msg({ botCreation: {} as RenderMsg["botCreation"] }), false)).toBe(false)
+    expect(messageCanShare(msg({ botError: {} as RenderMsg["botError"] }), false)).toBe(false)
     expect(messageCanShare(msg(), true)).toBe(false) // compact rows opt out
   })
 })

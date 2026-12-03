@@ -27,6 +27,7 @@ import {
   type PreparedShareImageSession,
 } from "@/lib/community/share-image-session"
 import {
+  DESKTOP_CLIPBOARD_MAX_BYTES,
   shareCardRenderErrorMessage,
   shareImageErrorMessage,
   writeShareCardToClipboard,
@@ -108,9 +109,16 @@ export function MessageShareDialog({ m, open, onClose }: {
       if (!node) throw new ShareImageSessionError("source")
       const authorId = snapshot.messages[0]?.authorId
       const author = authorId ? readCommunityProfile(snapshot.profilesByUserId.get(authorId), authorId) : null
-      const value = await prepareShareImageSession(node, { signal })
-      assert()
-      return { value, filename: `alook-message-${author?.name ?? "share"}.png` }
+      try {
+        const value = await prepareShareImageSession(node, { signal })
+        assert()
+        return { value, filename: `alook-message-${author?.name ?? "share"}.png` }
+      } catch (error) {
+        if ((error as { name?: unknown })?.name !== "AbortError") {
+          console.error("[share-image] prepare failed", error)
+        }
+        throw error
+      }
     },
   })
   const session: ShareSessionState = !open
@@ -131,7 +139,10 @@ export function MessageShareDialog({ m, open, onClose }: {
       const prepared = client.getQueryData<{ value: PreparedShareImageSession; filename: string }>(preparationKey)
       const node = previewRef.current?.querySelector<HTMLElement>("[data-share-card]")
       if (!node || !prepared) throw new ShareImageSessionError("rasterize")
-      const blob = await capturePreparedShareImage(node, prepared.value.fontEmbedCSS, domToBlob, { signal })
+      const blob = await capturePreparedShareImage(node, prepared.value.fontEmbedCSS, domToBlob, {
+        signal,
+        ...(isTauri() ? { maxBytes: DESKTOP_CLIPBOARD_MAX_BYTES } : {}),
+      })
       assert()
       return blob
     },

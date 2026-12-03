@@ -225,7 +225,7 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     expect(stack).not.toHaveAttribute("data-stack-throwing")
 
     const topImageAfterLeft = view.getByTestId(tid.messageImage("m-touch", 1))
-    fireEvent.click(topImageAfterLeft.closest("button")!)
+    fireEvent.click(topImageAfterLeft.closest("[data-remote-image-frame]")!.querySelector("button")!)
     expect(onPreviewImage).not.toHaveBeenCalled()
 
     // Swipe right cycles back 1 -> 0 -> 4 and updates pill to 5 / 5
@@ -245,7 +245,7 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     fireEvent.touchStart(stack, { touches: [{ clientX: 120, clientY: 80 }] })
     fireEvent.touchEnd(stack, { changedTouches: [{ clientX: 122, clientY: 81 }] })
     const topCardImage = view.getByTestId(tid.messageImage("m-touch", 4))
-    fireEvent.click(topCardImage.closest("button")!)
+    fireEvent.click(topCardImage.closest("[data-remote-image-frame]")!.querySelector("button")!)
 
     expect(onPreviewImage).toHaveBeenCalledTimes(1)
     const preview = onPreviewImage.mock.calls[0]?.[0] as ImagePreview
@@ -287,7 +287,7 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     fireEvent.pointerDown(stack, { pointerType: "mouse", button: 0, pointerId: 1, clientX: 100, clientY: 60 })
     expect(setPointerCapture).not.toHaveBeenCalled()
     fireEvent.pointerUp(stack, { pointerType: "mouse", pointerId: 1, clientX: 101, clientY: 60 })
-    fireEvent.click(view.getByTestId(tid.messageImage("m-touch-mode", 0)).closest("button")!)
+    fireEvent.click(view.getByTestId(tid.messageImage("m-touch-mode", 0)).closest("[data-remote-image-frame]")!.querySelector("button")!)
     expect(onPreviewImage).toHaveBeenCalledTimes(1)
 
     // Mouse pointer drag captures only once horizontal intent locks, then flips without throwing under reduced motion

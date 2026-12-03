@@ -1,5 +1,7 @@
 import "katex/dist/katex.min.css"
 import { createContext, useContext, useMemo, useRef, type ComponentProps } from "react"
+import { Code2Icon } from "@/components/icons/lucide"
+import { useIsShareImage } from "@/components/remote-image/share-image-context"
 import { HtmlAttachmentPreview } from "./html-attachment-preview"
 import { useMessageBlockScrollFade } from "@/hooks/community/use-message-block-scroll-fade"
 import type { Attachment, FileAttachment } from "@/lib/community/models/message"
@@ -30,9 +32,25 @@ const HtmlPreviewAttachments = createContext<ReadonlyMap<string, FileAttachment>
 
 function HtmlPreviewMarkdown(props: Record<string, unknown>) {
   const selected = useContext(HtmlPreviewAttachments)
+  const shareMode = useIsShareImage()
   const id = props["data-attachment-id"]
   const attachment = typeof id === "string" ? selected.get(id) : undefined
-  return attachment && typeof id === "string" ? <HtmlAttachmentPreview attachment={{ ...attachment, id }} /> : null
+  if (!attachment || typeof id !== "string") return null
+  if (shareMode) {
+    return (
+      <div
+        data-share-html-preview=""
+        className="my-1 flex items-center gap-2.5 rounded-lg border border-border bg-secondary/50 px-3 py-2 text-xs text-foreground"
+      >
+        <Code2Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-medium">{attachment.name}</div>
+          <div className="text-xs text-muted-foreground">HTML preview</div>
+        </div>
+      </div>
+    )
+  }
+  return <HtmlAttachmentPreview attachment={{ ...attachment, id }} />
 }
 
 // The sanitize schema Streamdown builds internally when `allowedTags` is
@@ -116,6 +134,7 @@ export function MessageBodyView({
   text,
   attachments,
   plugins,
+  pendingPlugins = false,
   onOpenProfile,
   perspective = "neutral",
 }: {
@@ -123,6 +142,7 @@ export function MessageBodyView({
   text: string
   attachments?: readonly Attachment[]
   plugins: ComponentProps<typeof Streamdown>["plugins"]
+  pendingPlugins?: boolean
   onOpenProfile?: OpenProfile
   perspective?: MessagePerspective
 }) {
@@ -144,6 +164,7 @@ export function MessageBodyView({
     <div
       ref={bodyRef}
       data-community-message-body
+      data-share-pending={pendingPlugins ? "true" : undefined}
       className="markdown markdown-chat flex flex-col gap-2 wrap-anywhere select-text text-[15px] leading-snug text-foreground"
     >
       <MessageMarkdownPluginsProvider plugins={plugins} messageId={messageId}>

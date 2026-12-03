@@ -5,7 +5,7 @@ import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { RemoteContentImage, RemoteIdentityImage } from "./remote-image"
 import { RemoteMarkdownImage } from "./remote-markdown-image"
-import { ShareImagePreparationContext } from "./share-image-context"
+import { ShareImagePreparationContext, ShareImageResolvedAssetsContext } from "./share-image-context"
 import { ApplicationOwnerProvider, createApplicationOwner } from "@/lib/application-owner"
 import { AgentAvatar } from "@/components/avatar/agent-avatar"
 import { AnimatedAvatar } from "@/components/avatar/animated-avatar"
@@ -723,4 +723,58 @@ it("defaults decoding to async on RemoteContentImage and RemoteIdentityImage", (
   const identityImg = identityView.container.querySelector("img")!
   expect(identityImg).toHaveAttribute("decoding", "async")
   identityView.unmount()
+})
+
+it("keeps the same ready img DOM node mounted when toggling onActivate (selection mode)", async () => {
+  const onActivate = vi.fn()
+  const rendered = renderCommunity(React.createElement(RemoteContentImage, {
+    src: "/selection-stable.png",
+    alt: "Stable photo",
+    onActivate,
+  }))
+  const original = contentImage(rendered.container)
+  setImageMetrics(original)
+  fireEvent.load(original)
+  await act(async () => { await Promise.resolve() })
+  expect(original).toHaveAttribute("data-remote-image-state", "ready")
+
+  const button = rendered.getByRole("button", { name: "Open Stable photo" })
+  fireEvent.click(button)
+  expect(onActivate).toHaveBeenCalledTimes(1)
+
+  rendered.rerender(React.createElement(RemoteContentImage, {
+    src: "/selection-stable.png",
+    alt: "Stable photo",
+    onActivate: undefined,
+  }))
+  expect(contentImage(rendered.container)).toBe(original)
+  expect(original.isConnected).toBe(true)
+  expect(original).toHaveAttribute("data-remote-image-state", "ready")
+  expect(rendered.queryByRole("button", { name: "Open Stable photo" })).toBeNull()
+
+  rendered.rerender(React.createElement(RemoteContentImage, {
+    src: "/selection-stable.png",
+    alt: "Stable photo",
+    onActivate,
+  }))
+  expect(contentImage(rendered.container)).toBe(original)
+  expect(original).toHaveAttribute("data-remote-image-state", "ready")
+  fireEvent.click(rendered.getByRole("button", { name: "Open Stable photo" }))
+  expect(onActivate).toHaveBeenCalledTimes(2)
+})
+
+it("renders an inline static fallback chip without an img when a share markdown image fails resolution", () => {
+  const resolved = new Map<string, string | null>([["content:https://blocked.example/badge.svg", null]])
+  const rendered = renderCommunity(React.createElement(
+    ShareImageResolvedAssetsContext,
+    { value: resolved },
+    React.createElement(RemoteMarkdownImage, {
+      src: "https://blocked.example/badge.svg",
+      alt: "Build status",
+    }),
+  ))
+  expect(rendered.container.querySelector("img")).toBeNull()
+  const chip = rendered.container.querySelector('[data-share-image-fallback="unavailable"]')!
+  expect(chip).toBeInTheDocument()
+  expect(chip).toHaveTextContent("Build status")
 })
