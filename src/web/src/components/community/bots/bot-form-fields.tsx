@@ -6,6 +6,7 @@ import { Dices } from "@/components/icons/lucide"
 import { AutoResizeTextarea } from "@/components/ui/auto-resize-textarea"
 import { type AvatarDraft, BotAvatarPickerDialog } from "@/components/avatar"
 import { CharacterCounter } from "@/components/ui/character-counter"
+import { BOT_DESCRIPTION_SOFT_MAX, isBotDescriptionLong } from "./bot-identity-limits"
 import {
   COMMUNITY_BOT_NAME_MAX,
   COMMUNITY_BOT_DESCRIPTION_MAX,
@@ -40,6 +41,7 @@ export function BotFormFields({
 }) {
   const nameOver = name.length > COMMUNITY_BOT_NAME_MAX
   const descriptionOver = description.length > COMMUNITY_BOT_DESCRIPTION_MAX
+  const descriptionLong = isBotDescriptionLong(description)
   return (
     <div className="flex flex-col gap-1">
       <div className="flex justify-center pb-3">
@@ -89,10 +91,15 @@ export function BotFormFields({
         placeholder="What is this bot for?"
         rows={1}
         aria-invalid={descriptionOver || undefined}
-        aria-describedby="bot-description-counter"
+        aria-describedby={descriptionLong ? "bot-description-counter bot-description-cost" : "bot-description-counter"}
         className="-mx-1.5 w-[calc(100%+0.75rem)] rounded-md border-0 bg-transparent px-1.5 py-1 text-sm text-foreground shadow-none outline-none transition-colors placeholder:text-muted-foreground/60 hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:ring-0"
       />
       <CharacterCounter id="bot-description-counter" length={description.length} max={COMMUNITY_BOT_DESCRIPTION_MAX} className="self-end" />
+      {descriptionLong ? (
+        <p id="bot-description-cost" data-slot="bot-description-cost-warning" className="self-end text-xs text-warning">
+          ⚠ Long descriptions are sent on every bot reply. Keep under {BOT_DESCRIPTION_SOFT_MAX} characters for cheapest token usage.
+        </p>
+      ) : null}
     </div>
   )
 }
