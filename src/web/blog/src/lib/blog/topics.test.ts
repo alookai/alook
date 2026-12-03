@@ -46,14 +46,14 @@ describe("blogTopics", () => {
     expect(registrySlugs).toEqual(publishedSlugs);
   });
 
-  it("covers all 40 published slugs exactly once", () => {
+  it("covers all 41 published slugs exactly once", () => {
     const orderedSlugs = blogTopics.map((topic) =>
       topic.entries.map((entry) => entry.slug)
     );
     const slugs = orderedSlugs.flat();
 
-    expect(slugs).toHaveLength(40);
-    expect(new Set(slugs).size).toBe(40);
+    expect(slugs).toHaveLength(41);
+    expect(new Set(slugs).size).toBe(41);
     expect(orderedSlugs).toEqual([
       [
         "ai-agent-vs-chatbot",
@@ -77,6 +77,7 @@ describe("blogTopics", () => {
         "cursor-agent-teams",
         "opencode-vs-claude-code",
         "cursor-vs-claude-code",
+        "claude-cowork-vs-claude-code",
         "claude-code-vs-codex",
         "claude-code-codex-cursor-grok-which-to-choose",
         "claude-code-subagents-vs-independent-agents",
@@ -130,6 +131,7 @@ describe("blogTopics", () => {
       "claude-code-slack-integration": "Connect Claude Code and Slack using Claude Tag or Slack MCP",
       "vibe-coding-technical-debt": "Cut vibe coding technical debt with stability-phase AGENTS.md rules and engineering guardrails",
       "cursor-agent-teams": "Choose Cursor subagents, independent agents, or Projects for a task",
+      "claude-cowork-vs-claude-code": "Choose Claude Cowork or Claude Code for a report, maintained script, or cross-tool handoff",
       "claude-code-vs-codex": "Choose Claude Code or Codex by patch review, permissions, runtime and plan usage",
       "opencode-vs-claude-code": "Choose OpenCode or Claude Code by model choice, cost, memory and migration needs",
       "cursor-vs-claude-code": "Choose Cursor or Claude Code by editing workflow, models, pricing and first-project needs",

@@ -47,6 +47,7 @@ export const blogTopics = [
       { slug: "cursor-agent-teams", userJob: "Choose Cursor subagents, independent agents, or Projects for a task" },
       { slug: "opencode-vs-claude-code", userJob: "Choose OpenCode or Claude Code by model choice, cost, memory and migration needs" },
       { slug: "cursor-vs-claude-code", userJob: "Choose Cursor or Claude Code by editing workflow, models, pricing and first-project needs" },
+      { slug: "claude-cowork-vs-claude-code", userJob: "Choose Claude Cowork or Claude Code for a report, maintained script, or cross-tool handoff" },
       { slug: "claude-code-vs-codex", userJob: "Choose Claude Code or Codex by patch review, permissions, runtime and plan usage" },
       { slug: "claude-code-codex-cursor-grok-which-to-choose", userJob: "Choose a coding or personal-agent harness for a concrete task using reported strengths and weaknesses" },
       {
