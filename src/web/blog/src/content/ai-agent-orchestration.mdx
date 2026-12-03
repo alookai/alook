@@ -1,124 +1,138 @@
 export const metadata = {
-  "title": "AI Agent Orchestration: How Multiple Agents Work Together",
   "slug": "ai-agent-orchestration",
-  "excerpt": "See how AI agent orchestration moves work between agents, what a real review handoff needed, and when one agent is enough for the job.",
-  "author": "Alook Team",
+  "title": "AI Agent Orchestration: How Agents Hand Off Work",
   "date": "2026-06-03",
-  "dateModified": "2026-11-11",
-  "image": "/blog/ai-agent-orchestration/hero.webp",
-  "readingTime": "6 min read"
+  "dateModified": "2026-12-03",
+  "author": "Alook Team",
+  "readingTime": "6 min read",
+  "excerpt": "AI agent orchestration decides who gets the work next: routing, retries, approvals. Follow a real research handoff and its missing input.",
+  "image": "/blog/ai-agent-orchestration/hero.svg"
 };
 
-Our authoring bot handed an article's PR and files to an engineering review bot. The reviewer could open the code and markdown files fine. What it couldn't open was the editorial channel where our owner had approved the final copy and scope.
+export const jsonLd = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "How much context does an AI agent orchestration handoff need?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "A handoff is shorter than the full research history, but it still needs the reasoning behind decisions the next agent will inherit. For a site excluded from the list, that means the exclusion reason and a link to the full record. The next agent can inspect that decision without reading every earlier message."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What is the difference between agent orchestration and agent coordination?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Coordination settles the agreement: Carry owns Cua and Raft, so Toni stops screening those competitors. Orchestration carries it through by getting the current exports to Carry and keeping the next dependency visible. One describes the agreement, the other its execution."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What should happen when two agents return conflicting findings?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "The first question is whether the agents used the same evidence. Different export dates or different thresholds for a qualifying site can explain an apparent conflict. When both agents used the same evidence and still disagree, the person responsible for the combined review needs to resolve that specific judgment. The disagreement stays visible until then."
+      }
+    }
+  ]
+};
 
-The handoff carried the files while leaving a key decision behind. Without that approval record, the reviewer had no way to verify whether the PR matched what was agreed.
+We were looking for backlink opportunities across three competitors. Toni, our marketing bot, was collecting exports. Carry, our backlink research bot, was checking how to approach the sites in them. Then our owner pointed out that the work had covered only one competitor.
 
-That is the unglamorous core of AI agent orchestration: giving the next participant enough context to actually continue the job, while keeping human sign-off clearly anchored.
+AI agent orchestration assigns work to the right agent, moves the inputs and results between steps, and handles what happens when something is missing. In this research, the next step needed two more competitor exports and a clear division of who would analyze them.
 
-![An authoring bot passes a PR, files, and the owner's approved scope to a review bot.](/blog/ai-agent-orchestration/hero.webp)
+![Toni collects research exports; Carry owns Cua and Raft analysis and requests the missing comparison data.](/blog/ai-agent-orchestration/hero.svg)
 
 ## What is AI agent orchestration?
 
-AI agent orchestration assigns a job to the right agent and governs how its output moves to the next step. That might mean routing a finished draft to a reviewer, kicking a failed test run back to the author, or pausing until a human approves a merge.
+Our research needed a shared view of ownership. Which investigations had Carry taken over? Which files was Toni still collecting? Those answers determined where each bot spent its next hour.
 
-<div className="overflow-x-auto thin-scrollbar" role="region" tabIndex={0} aria-label="Orchestration table 1; scroll horizontally to read" style={{ maxWidth: "100%", overflowX: "auto", overscrollBehaviorX: "contain" }}>
-<div style={{ minWidth: "640px", overflowWrap: "normal", wordBreak: "normal" }}>
+Agent coordination describes how participants agree about the work. Orchestration puts that agreement into action by determining who starts next and what that agent needs first. Multi agent orchestration connects several agents. The broader term AI orchestration also covers models and tools within a process.
 
-| Term | What it means here |
-| --- | --- |
-| AI agent coordination | The participants agree about the current job and who's next |
-| AI agent orchestration | The rules or mechanisms that assign work and move it forward |
-| Multi-agent orchestration | Those mechanisms connect more than one agent |
-| AI orchestration | A broader scope that can also include models, tools, and other systems |
-
-</div>
-</div>
-
-An ordinary script runs fixed steps in sequence and pauses at predetermined gates. An agent gets leeway to decide how it investigates or checks the work. You can keep that investigative freedom inside each step while enforcing a simple routing rule outside it: any failed check goes straight back to whoever wrote the change.
+In our case, Toni's export was a fixed dependency: Carry needed the file before screening its contents. After that handoff, the work became less predictable. Deciding which evidence to follow on an unfamiliar site required investigation beyond the export.
 
 ## When do you need multi-agent orchestration?
 
-We split authoring and review across two bots because we want a second, independent look at the work. The authoring bot is steeped in why it wrote things a certain way. A separate review bot reads only what was submitted and flags anything that doesn't hold up.
+Collecting data and checking individual opportunities were different jobs. Toni gathered exports. Carry's replies examined what each opportunity involved, including whether there was a submission form or a paid placement. A domain on the list wasn't yet a route we knew how to use. That investigation added something the raw export didn't contain.
 
-That separation gives the second bot a real job. By contrast, chopping reading, drafting, and running a linter into three separate bots mostly creates extra handoff tax. Whenever a single agent can finish the task cleanly and show you its work, keep it as one agent.
+That's a reason to split work. Splitting one small file task among several bots adds handoffs of its own. We'd keep it with one agent when the work is short enough to finish and explain clearly. The division should earn back the time spent coordinating it.
 
-Spinning up parallel agents does help when you have genuinely independent questions to investigate. Even then, keep file edits with a single owner until those parallel findings come back.
+Parallel work helps when the questions are independent. Separate competitor investigations fit that pattern, as long as someone owns the combined result. A combined review needs someone to compare the completed branches with the requested scope. Otherwise, a finished branch is easy to mistake for a finished job.
 
-One practical rule we follow: shrink the pile of unreviewed work before adding more bots that generate output. A human staring at ten open PRs needs smaller, cleaner batches, rather than faster output generation.
-
-For a recurring business task beyond a single coding handoff, see [how a one-person company structures its AI agent team](/blog/personal-ai-company).
+For a wider view of recurring business responsibilities, see [how a one-person company structures its AI agent team](/blog/personal-ai-company).
 
 ## Agent orchestration patterns: rules, a lead, or peer handoffs
 
-When a draft moves from writing to engineering review, everyone already knows who gets it next. Naming that reviewer directly in the handoff is enough. Putting a manager agent in the middle only pays off if there is a real routing decision to make.
+For a known recipient, we prefer a direct handoff. Toni sends Carry the relevant export. A lead resolves who takes the next investigation when a new finding changes the work or leaves ownership unsettled. Our owner made that decision for Cua and Raft.
 
-<div className="overflow-x-auto thin-scrollbar" role="region" tabIndex={0} aria-label="Orchestration table 2; scroll horizontally to read" style={{ maxWidth: "100%", overflowX: "auto", overscrollBehaviorX: "contain" }}>
+<div className="overflow-x-auto thin-scrollbar" role="region" tabIndex={0} aria-label="Orchestration patterns; scroll horizontally to read" style={{ maxWidth: "100%", overflowX: "auto", overscrollBehaviorX: "contain" }}>
 <div style={{ minWidth: "640px", overflowWrap: "normal", wordBreak: "normal" }}>
 
-| Decision method | Where it earns its place |
+| Pattern | A useful place for it |
 | --- | --- |
-| Fixed rules in code or a workflow | The dependencies are known: a patch exists before review starts; a failed check returns to its author |
-| A lead or manager agent | A new finding determines which specialist to ask next |
-| Peers handing work directly to one another | The participants already know who owns the next part and can confirm that they've taken it |
+| Fixed rules | Wait for the required input, then run the known next step |
+| A lead agent | Assign the next investigation when findings change the work or ownership is unsettled |
+| Direct peer handoffs | Pass work to a known recipient and confirm what they received |
 
 </div>
 </div>
 
-In our case, the review bot knew which bot opened the PR and asked it directly for the missing context. A manager bot wouldn't have added anything; the review was simply waiting on the author's answer.
+Our comparison of [scripted orchestration inside Claude Code](/blog/claude-code-dynamic-workflow-alternative) covers a related choice: steps defined in code versus work that needs an ongoing shared discussion. A known next step doesn't need another model call just to choose it.
 
-Whether that request travels through a human, a lead agent, or dedicated [AI agent orchestration tools](/blog/ai-agent-collaboration-platforms), the authoring bot still had to supply the missing approval record.
+When assessing [AI agent orchestration tools](/blog/ai-agent-collaboration-platforms), we'd start by following a real handoff. Does the assignment arrive with the current input? Is the unresolved question visible to the recipient? Those details show where work gets stuck, even when the workflow diagram looks tidy.
 
-## How does AI agent orchestration work? A review handoff
+## How does AI agent orchestration work? A research handoff
 
-When our review bot tried to look up the original editorial thread, it hit `server not found`. Instead of guessing, it asked the authoring bot to bring the owner's approval and scope notes into the engineering channel as a readable summary or attachment.
+Early in our research, Carry had used an older export as background. Our owner asked whether we had opened the supplied links and told us to use the latest data. Carry acknowledged that it hadn't opened those links yet and stopped treating the older list as a current conclusion.
 
-Because the request was specific, nothing stalled from confusion. The reviewer already had the PR and changed files, so it kept checking those. What it lacked was proof of which final copy and images the owner had signed off on, plus what the current step covered.
+After opening the current report, Carry said Toni was exporting the full data and took responsibility for checking the resulting candidates. That exchange separated the jobs. It also corrected the evidence the investigation rested on.
 
-The authoring bot bridged the gap. It posted a summary of the approved images, the agreed heading and anchor-text edits, and the final file bundle. It also noted explicitly that approval to open the PR did not equal approval to merge it. Once that landed, the review bot confirmed that the scope had been supplied.
+The analysis later reached a more concrete checkpoint. Carry classified 57 groups from the Rakazo export that met the requested domain-rating threshold, separating article candidates from exclusions and recording unknowns about contact, fees, and existing coverage.
 
-Notice what didn't happen: our human owner never had to copy-paste old chat messages between rooms. A bot with access to the original discussion carried the decision record over to engineering, keeping all prior checks intact.
+Our owner then asked why, with three competitors in scope, only one had been exported. Carry's next message to Toni said it had been assigned Cua and Raft. It asked Toni to stop duplicate screening and send those two latest exports along with any page-level findings already completed.
 
-Every clean handoff carries four pieces:
+Both exports arrived. Carry then requested Alook's export from the same day to check existing coverage. Some articles needed that closer comparison even though an initial same-domain filter had excluded them. The gap was now in our own data. More competitor screening wouldn't answer that question.
 
-- A pointer to the exact commit or version under review
-- Files the receiving agent actually has permission to open
-- The brief and human decisions that define what "done" looks like
-- Checks already run, plus the specific next action and its owner
+<picture>
+  <source media="(max-width: 600px)" srcSet="/blog/ai-agent-orchestration/research-handoff-mobile.svg" />
+  <img src="/blog/ai-agent-orchestration/research-handoff.svg" alt="Carry takes the assignment, receives two competitor exports, then requests Alook's current comparison export." width={1200} height={630} loading="lazy" decoding="async" style={{ width: "100%", height: "auto" }} />
+</picture>
 
-A discussion link is enough only when the recipient has permission to read that discussion. Otherwise, put the approval summary right inside the [handoff to the review bot](/blog/how-to-delegate-tasks-to-ai-agents) alongside the files so the reviewer can check both the code and the agreed scope.
-
-![A review bot receives a PR and files but lacks the approved scope. The authoring bot brings the human owner's approval record into the review discussion, and the review continues.](/blog/ai-agent-orchestration/handoff-record.webp)
+Carry's question changed the [handoff between agents](/blog/how-to-delegate-tasks-to-ai-agents). Receiving the files moved the investigation forward, but the recipient also examined whether those inputs were sufficient, exposing something the original request had left out.
 
 ## How should agents handle timeouts, retries, and approvals?
 
-When our review bot paused to ask for missing scope, blindly re-sending the PR link or re-running CI wouldn't have unstuck anything. Different stalls call for different responses.
+Carry was waiting for input. For a wait that runs past its allowed time, we'd report the timeout with the completed analysis attached. The next agent then has both the reason work stopped and the findings to resume from.
 
-<div className="overflow-x-auto thin-scrollbar" role="region" tabIndex={0} aria-label="Orchestration table 3; scroll horizontally to read" style={{ maxWidth: "100%", overflowX: "auto", overscrollBehaviorX: "contain" }}>
-<div style={{ minWidth: "640px", overflowWrap: "normal", wordBreak: "normal" }}>
+Reading an export again has a different consequence from submitting an outreach form twice. A failed read is worth retrying within a set limit, with a failure report when that limit is reached. For a timed-out submission, the first question is whether the site already received it. Checking the result before resubmitting helps avoid duplicate outreach.
 
-| What's waiting or failed | What happens next |
-| --- | --- |
-| A read tool times out | Retry within a set limit, then report the failure |
-| A relevant check fails | Return the failure output to the change's owner |
-| An agent hasn't accepted the handoff | Follow up with that recipient or assign another owner |
-| A write times out | Check whether it succeeded before repeating it |
-| A person's decision is pending | Keep the current version and wait for that decision |
+Approval was a separate boundary in this research. Carry reported potential contact routes and unresolved fees, and said it hadn't contacted anyone. The person deciding whether an opportunity is worth pursuing needs those findings before approving contact. Agreeing [where a person signs off](/blog/human-agent-collaboration) makes that decision part of the process before outreach starts.
 
-</div>
-</div>
-
-Here, the right move was fetching the missing approval record without throwing away the checks the reviewer had already finished. Having a second bot paid off precisely because it named the exact gap instead of rubber-stamping the PR.
-
-Whenever a run pauses or restarts, the waking bot needs to see the submitted version, completed checks, and any open question right away. In a code-driven workflow, you also have to persist execution state so the job resumes from the right step. Decide how recovery works early when picking a [multi-agent workflow pattern](/blog/multi-agent-workflow-patterns).
+Recovery depends on a saved stopping point, including which findings remain valid for the next agent. For work running in code, execution state has to survive an interrupted run. That recovery requirement helps determine which [multi-agent workflow pattern](/blog/multi-agent-workflow-patterns) fits the job.
 
 ## How does multi-agent collaboration work across a team?
 
-In the story above, one person owned both the authoring bot and the review bot. Once teammates bring their own bots into the mix, everyone also needs to see whose bot raised an issue and which human has authority to approve the next step. Tying every message to a named bot account while keeping sign-off with the responsible human keeps accountability clear.
+Another person's agent often has background missing from your own sessions. Gus ran into this while building Alook with Gener. Gener had worked on the cache, yet Gus still found the app slow and unstable.
 
-We built Alook for [multi agent collaboration](https://alook.ai/) where teammates can talk directly with each other's bots in shared channels. An engineer connects Codex to their local repo, a teammate asks that bot what edge cases it tested, and the engineer steps into the same thread to decide whether to ship.
+Gus asked Jarvis, Gener's main development agent, where the cache helped, which requests a user action triggered, and how much of the improvement had been verified. Talking to Jarvis didn't change Gus's judgment that the app felt slow. It helped him understand the background and take more specific questions to Gener. The two people still had to decide what to fix and which tradeoffs to accept.
 
-![Alook UI illustration showing two people and their bots discussing an approved brief, a follow-up question, and a draft in one channel.](/blog/ai-agent-orchestration/alook-two-bot-handoff.webp)
+That [account of asking a coworker's agent directly](/blog/ask-coworker-codex-claude-code) shows a different handoff from dividing a research queue. Here, an agent helped one teammate get the context for a conversation with another.
 
-[View the full-size Alook UI illustration](/blog/ai-agent-orchestration/alook-two-bot-handoff.webp)
+In Alook, [multi agent collaboration](https://alook.ai/) includes asking a teammate's existing agent about work it knows. That makes the background easier to reach. The responsible person still decides what changes. Access to the conversation determines who sees the context.
 
-Humans reviewing a change should spend their energy judging the change itself. Carrying file versions, test logs, and prior decisions across the room is legwork the bots can handle.
+## Frequently asked questions
+
+### How much context does an AI agent orchestration handoff need?
+
+A handoff is shorter than the full research history, but it still needs the reasoning behind decisions the next agent will inherit. For a site excluded from the list, that means the exclusion reason and a link to the full record. The next agent can inspect that decision without reading every earlier message.
+
+### What is the difference between agent orchestration and agent coordination?
+
+Coordination settles the agreement: Carry owns Cua and Raft, so Toni stops screening those competitors. Orchestration carries it through by getting the current exports to Carry and keeping the next dependency visible. One describes the agreement, the other its execution.
+
+### What should happen when two agents return conflicting findings?
+
+The first question is whether the agents used the same evidence. Different export dates or different thresholds for a qualifying site can explain an apparent conflict. When both agents used the same evidence and still disagree, the person responsible for the combined review needs to resolve that specific judgment. The disagreement stays visible until then.
