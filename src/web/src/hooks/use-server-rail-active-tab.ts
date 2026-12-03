@@ -4,13 +4,19 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "re
 
 export type RailActiveTabGeometry = {
   readonly top: number
+  readonly left: number
   readonly height: number
   readonly flushTop: boolean
   readonly visible: boolean
   readonly animate: boolean
 }
 
-const TAB_VERTICAL_PADDING = 4
+const TAB_PADDING = 4
+
+function snapDevicePixel(value: number): number {
+  const dpr = typeof window !== "undefined" && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1
+  return Math.round(value * dpr) / dpr
+}
 
 function measureActiveTab(
   nav: HTMLElement,
@@ -18,22 +24,26 @@ function measureActiveTab(
 ): Omit<RailActiveTabGeometry, "animate"> | null {
   const target = nav.querySelector<HTMLElement>("[data-rail-active-tab-target]")
   if (!target) return null
+  const iconBox = target.querySelector<HTMLElement>(
+    "[data-rail-drag-preview], [data-testid='community-home-button'], [data-slot='community-rail-folder-backdrop']",
+  ) ?? target
   const navRect = nav.getBoundingClientRect()
-  const targetRect = target.getBoundingClientRect()
-  if (navRect.height <= 0 || targetRect.height <= 0) return null
+  const boxRect = iconBox.getBoundingClientRect()
+  if (navRect.height <= 0 || boxRect.height <= 0) return null
 
   const kind = target.dataset.railActiveTabTarget
-  const top = Math.round(targetRect.top - navRect.top - TAB_VERTICAL_PADDING)
-  const height = Math.round(targetRect.height + TAB_VERTICAL_PADDING * 2)
+  const top = snapDevicePixel(boxRect.top - navRect.top - TAB_PADDING)
+  const left = snapDevicePixel(Math.max(0, boxRect.left - navRect.left - TAB_PADDING))
+  const height = snapDevicePixel(boxRect.height + TAB_PADDING * 2)
   const flushTop = kind === "home"
 
   let visible = true
   if (scrollEl && scrollEl.contains(target)) {
     const scrollRect = scrollEl.getBoundingClientRect()
-    visible = targetRect.bottom > scrollRect.top + 8 && targetRect.top < scrollRect.bottom - 8
+    visible = boxRect.bottom > scrollRect.top + 8 && boxRect.top < scrollRect.bottom - 8
   }
 
-  return { top, height, flushTop, visible }
+  return { top, left, height, flushTop, visible }
 }
 
 /**
@@ -85,6 +95,7 @@ export function useServerRailActiveTab({
         if (
           current
           && current.top === next.top
+          && current.left === next.left
           && current.height === next.height
           && current.flushTop === next.flushTop
           && current.visible === visible
@@ -97,11 +108,17 @@ export function useServerRailActiveTab({
     }
 
     scrollEl?.addEventListener("scroll", syncStatic, { passive: true })
+    window.addEventListener("resize", syncStatic, { passive: true })
+    window.visualViewport?.addEventListener("resize", syncStatic)
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(syncStatic) : null
     observer?.observe(nav)
     if (scrollEl) observer?.observe(scrollEl)
+    const target = nav.querySelector<HTMLElement>("[data-rail-active-tab-target]")
+    if (target) observer?.observe(target)
     return () => {
       scrollEl?.removeEventListener("scroll", syncStatic)
+      window.removeEventListener("resize", syncStatic)
+      window.visualViewport?.removeEventListener("resize", syncStatic)
       observer?.disconnect()
     }
   }, [activeKey, hidden, navRef, scrollRef])

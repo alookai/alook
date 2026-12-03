@@ -1531,8 +1531,10 @@
     0 5px 8px -4px rgb(60 45 20 / 35%);
   transition: transform 90ms ease-out, box-shadow 90ms ease-out;
 }
-.theme [data-testid^="community-server-icon-"]:hover > div {
-  transform: translateY(-1px);
+@media (hover: hover) {
+  .theme [data-testid^="community-server-icon-"]:not([aria-current="page"]):hover > div {
+    transform: translateY(-1px);
+  }
 }
 .theme [data-testid^="community-server-icon-"]:active > div {
   transform: translateY(1.5px);

@@ -17,6 +17,7 @@ export function ServerIcon({
   initial,
   icon,
   size = 40,
+  fluid = false,
   fontSize,
   className,
   title,
@@ -27,6 +28,7 @@ export function ServerIcon({
   initial: string
   icon?: string | null
   size?: number
+  fluid?: boolean
   fontSize?: number
   className?: string
   title?: string
@@ -39,7 +41,11 @@ export function ServerIcon({
         icon ? "bg-secondary text-foreground" : "text-white [text-shadow:0_1px_2px_rgb(0_0_0/0.35)]",
         className,
       )}
-      style={{ width: size, height: size, fontSize: fontSize ?? Math.round(size * 0.5) }}
+      style={
+        fluid
+          ? fontSize !== undefined ? { fontSize } : undefined
+          : { width: size, height: size, fontSize: fontSize ?? Math.round(size * 0.5) }
+      }
       role="img"
       aria-label={name}
       title={title}

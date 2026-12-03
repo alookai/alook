@@ -3985,8 +3985,8 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   pointer-events: none;
   background-color: var(--sidebar);
   box-shadow: 0 0 0 var(--shell-edge-width, 1px) var(--shell-edge-color, var(--border));
-  border-top-left-radius: 12px;
-  border-bottom-left-radius: 12px;
+  border-top-left-radius: 16px;
+  border-bottom-left-radius: 16px;
   will-change: transform;
 }
 
