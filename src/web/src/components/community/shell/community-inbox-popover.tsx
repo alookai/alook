@@ -45,7 +45,7 @@ import type { EntityKind } from "@/lib/community/models/navigation"
 import { cn } from "@/lib/utils"
 import { readCommunityProfile } from "@/lib/community/profile-read"
 import { avatarInitial } from "@/lib/community/avatar"
-import { MESSAGE_GROUPED_ROW_PADDING_PX } from "@/lib/community/message-list-items"
+import { flattenMessageItems } from "@/lib/community/message-list-items"
 import styles from "./community-inbox-popover.module.css"
 import {
   Fragment,
@@ -672,39 +672,46 @@ function UnreadsTab({
     }
     return map
   }, [mentions])
-  const renderMessages = renderUnreadMessages ?? ((input: InboxUnreadMessagesInput) => (
-    <div data-testid={tid.inboxUnreadMessages(input.channelId)}>
-      {input.mentions.length === 0
-        ? <p className="py-1.5 text-sm text-muted-foreground">No unread messages</p>
-        : <MessageOverlayHostProvider>
-            <div data-slot="inbox-card-messages" className={cn("flex min-w-0 flex-col", styles.messagesReveal, !input.continuation && "gap-1")}>
-              {input.mentions.map((mention, index) => {
-                const resolvedAuthorName = (mention.m.authorId ? profilesByUserId.get(mention.m.authorId)?.name : undefined)
-                  ?? mention.m.authorName
-                  ?? "Unknown user"
-                return <InboxMessagePreview key={mention.id} message={{ ...mention.m, grouped: false }}
-                  continuation={input.continuation}
-                  first={index === 0}
-                  viewerUserId={input.viewerUserId}
-                  onSubmitDecisionCard={input.onSubmitDecisionCard
-                    ? (messageId, content, nonce) => input.onSubmitDecisionCard!(input.channelId, messageId, content, nonce)
-                    : undefined}
-                  onToggleReaction={input.onToggleReaction ? (emoji) => input.onToggleReaction!(mention.m.id, emoji) : undefined}
-                  onReact={input.onReact ? (emoji) => input.onReact!(mention.m.id, emoji) : undefined}
-                  onCopy={input.onCopyMessage ? (selectedText) => input.onCopyMessage!({ ...mention.m, grouped: false }, selectedText) : undefined}
-                  onReply={input.onReplyMessage ? () => input.onReplyMessage!({
-                    id: mention.m.id,
-                    ...(mention.m.authorId ? { authorId: mention.m.authorId } : {}),
-                    authorName: resolvedAuthorName,
-                    text: messagePreviewText(mention.m),
-                  }) : undefined}
-                  paddingBottom={input.continuation && index < input.mentions.length - 1 ? MESSAGE_GROUPED_ROW_PADDING_PX : undefined}
-                  testId={tid.inboxMention(mention.id)} />
-              })}
-            </div>
-          </MessageOverlayHostProvider>}
-    </div>
-  ))
+  const renderMessages = renderUnreadMessages ?? ((input: InboxUnreadMessagesInput) => {
+    const flattened = flattenMessageItems(input.mentions.map(mention => mention.m), undefined, false, false, false)
+      .filter((item): item is Extract<ReturnType<typeof flattenMessageItems>[number], { kind: "message" }> => item.kind === "message")
+    const mentionByMessageId = new Map(input.mentions.map(mention => [mention.m.id, mention]))
+    return (
+      <div data-testid={tid.inboxUnreadMessages(input.channelId)}>
+        {flattened.length === 0
+          ? <p className="py-1.5 text-sm text-muted-foreground">No unread messages</p>
+          : <MessageOverlayHostProvider>
+              <div data-slot="inbox-card-messages" className={cn("flex min-w-0 flex-col gap-1", styles.messagesReveal)}>
+                {flattened.map((item, index) => {
+                  const mention = mentionByMessageId.get(item.m.id)
+                  const resolvedAuthorName = (item.m.authorId ? profilesByUserId.get(item.m.authorId)?.name : undefined)
+                    ?? item.m.authorName
+                    ?? "Unknown user"
+                  return <InboxMessagePreview key={mention?.id ?? item.key} message={item.m}
+                    continuation={input.continuation}
+                    first={index === 0}
+                    viewerUserId={input.viewerUserId}
+                    onSubmitDecisionCard={input.onSubmitDecisionCard
+                      ? (messageId, content, nonce) => input.onSubmitDecisionCard!(input.channelId, messageId, content, nonce)
+                      : undefined}
+                    onToggleReaction={input.onToggleReaction ? (emoji) => input.onToggleReaction!(item.m.id, emoji) : undefined}
+                    onReact={input.onReact ? (emoji) => input.onReact!(item.m.id, emoji) : undefined}
+                    onCopy={input.onCopyMessage ? (selectedText) => input.onCopyMessage!(item.m, selectedText) : undefined}
+                    onReply={input.onReplyMessage ? () => input.onReplyMessage!({
+                      id: item.m.id,
+                      ...(item.m.authorId ? { authorId: item.m.authorId } : {}),
+                      authorName: resolvedAuthorName,
+                      text: messagePreviewText(item.m),
+                    }) : undefined}
+                    paddingTop={item.paddingTop}
+                    paddingBottom={item.paddingBottom}
+                    testId={mention ? tid.inboxMention(mention.id) : undefined} />
+                })}
+              </div>
+            </MessageOverlayHostProvider>}
+      </div>
+    )
+  })
   type UnreadRowEntry =
     | { kind: "todo"; key: string; todo: InboxTodo }
     | { kind: "dm"; key: string; dm: UnreadDm }

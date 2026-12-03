@@ -7,6 +7,7 @@ type TimestampProps = Omit<ComponentPropsWithoutRef<"time">, "children" | "class
 
 type MessageAuthorLineProps = {
   authorName: string
+  hideAuthor?: boolean
   timestamp?: ReactNode
   timestampProps?: TimestampProps
   onAuthorClick?: MouseEventHandler<HTMLButtonElement>
@@ -32,6 +33,7 @@ const typography = {
 
 export function MessageAuthorLine({
   authorName,
+  hideAuthor = false,
   timestamp,
   timestampProps,
   onAuthorClick,
@@ -39,6 +41,7 @@ export function MessageAuthorLine({
   variant = "message",
   className,
 }: MessageAuthorLineProps) {
+  if (hideAuthor && timestamp == null) return null
   const authorClassName = cn("min-w-0 max-w-full truncate", typography[variant].author)
   return (
     <div
@@ -49,7 +52,7 @@ export function MessageAuthorLine({
         className,
       )}
     >
-      {onAuthorClick ? (
+      {!hideAuthor && (onAuthorClick ? (
         <button
           type="button"
           onClick={onAuthorClick}
@@ -63,7 +66,7 @@ export function MessageAuthorLine({
         <span title={authorName} className={authorClassName} style={{ color }}>
           {authorName}
         </span>
-      )}
+      ))}
       {timestamp != null && (
         <time
           {...timestampProps}
