@@ -1,7 +1,7 @@
 "use client"
 
 import { PresenceStatus } from "../presence-status"
-import { useMemo, type ReactNode } from "react"
+import type { ReactNode } from "react"
 import { Monitor, MoreVertical } from "@/components/icons/lucide";
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import { isPresenceOnline } from "@ameyateams/shared"
@@ -14,11 +14,13 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu"
-import { timeAgo } from "@/lib/time"
 import { machineName } from "@/lib/community/machine-name"
+import { formatLastSeen, MACHINE_PRESENCE_LABEL, machinePresence, useNow } from "@/lib/community/machine-presence"
 import { tid } from "@/lib/community/testids"
 import { MachineRuntimes } from "./machine-runtimes"
 import { PairedFrom } from "./machine-identity"
+
+const MACHINE_CLOCK_TICK_MS = 5_000
 
 export function MachineCardFrame({ children }: { children: ReactNode }) {
   return <Card data-shell="jewel-case" className="flex flex-col gap-3 p-4">{children}</Card>
@@ -47,10 +49,9 @@ export function MachineCard({
 }) {
   const isOnline = isPresenceOnline(machine.status)
   const showHostname = Boolean(machine.hostname) && machineName(machine) !== machine.hostname
-  const lastSeenLabel = useMemo(
-    () => machine.lastSeenAt === undefined ? "Last seen unknown" : machine.lastSeenAt ? `Last seen · ${timeAgo(machine.lastSeenAt)}` : "Never seen",
-    [machine.lastSeenAt]
-  )
+  const now = useNow(MACHINE_CLOCK_TICK_MS)
+  const presence = machinePresence(machine.status, machine.lastSeenAt, now)
+  const lastSeenLabel = machine.lastSeenAt === undefined ? "Last seen unknown" : machine.lastSeenAt ? `Last seen · ${formatLastSeen(machine.lastSeenAt, now)}` : "Never seen"
   return (
     <MachineCardFrame>
       <div className="flex items-start justify-between gap-3">
@@ -63,7 +64,7 @@ export function MachineCard({
               <span className="truncate text-[15px] font-medium text-foreground">
                 {machineName(machine)}
               </span>
-              <PresenceStatus online={isOnline} known={machine.status !== undefined} label={machine.status === undefined ? "Status unknown" : isOnline ? "Online" : "Offline"} />
+              <PresenceStatus online={presence === "online"} known={presence !== "unknown"} stale={presence === "stale"} label={MACHINE_PRESENCE_LABEL[presence]} />
             </div>
             <span className="truncate text-xs text-muted-foreground">
               {[showHostname ? machine.hostname : "", machine.platform, machine.arch].filter(Boolean).join(" · ")}

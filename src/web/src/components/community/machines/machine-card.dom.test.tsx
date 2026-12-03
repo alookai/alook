@@ -91,3 +91,14 @@ describe("machine identity on the card", () => {
     expect(onRename).toHaveBeenCalledOnce()
   })
 })
+
+describe("machine presence on the card", () => {
+  it("shows Stale with a warning pill when the server has not renewed for 45s", () => {
+    const lastSeenAt = new Date(Date.now() - 50_000).toISOString()
+    const view = render(<MachineCard machine={{ ...stable, status: "online", lastSeenAt }} onDelete={() => {}} onReconnect={() => {}} />)
+    const pill = view.container.querySelector("[data-slot=presence-status]")!
+    expect(pill).toHaveAttribute("data-presence", "stale")
+    expect(pill).toHaveTextContent("Stale")
+    expect(view.getByText("Last seen · 50s ago")).toBeInTheDocument()
+  })
+})
