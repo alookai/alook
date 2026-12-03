@@ -3592,7 +3592,8 @@
       "application": "Web",
       "candidates": [
         "ComposerSkeleton",
-        "ComposerView"
+        "ComposerView",
+        "PendingAttachmentChip"
       ],
       "kind": "composition",
       "examples": [
@@ -10201,6 +10202,18 @@
       "title": "Web/Business/Message bubbles",
       "name": "Cluster",
       "source": "src/storybook/stories/business/chat-primitives.stories.tsx"
+    },
+    {
+      "id": "web-business-composer-attachments--pending-image-thumbnails",
+      "title": "Web/Business/Composer attachments",
+      "name": "Pending Image Thumbnails",
+      "source": "src/storybook/stories/business/composer-attachments.stories.tsx"
+    },
+    {
+      "id": "web-business-composer-attachments--mixed-aspect-ratios",
+      "title": "Web/Business/Composer attachments",
+      "name": "Mixed Aspect Ratios",
+      "source": "src/storybook/stories/business/composer-attachments.stories.tsx"
     },
     {
       "id": "web-business-composer-suggestions--mentions",

@@ -1,8 +1,11 @@
-import type {
-  ChangeEventHandler,
-  DragEventHandler,
-  RefObject,
-  ReactNode,
+"use client"
+
+import {
+  useState,
+  type ChangeEventHandler,
+  type DragEventHandler,
+  type RefObject,
+  type ReactNode,
 } from "react"
 import { EditorContent, type Editor } from "@tiptap/react"
 import { Smile, FileIcon, ImageIcon, PlusCircle, X } from "@/components/icons/lucide";
@@ -11,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import type { PendingFile } from "@/hooks/use-file-attachments"
@@ -35,6 +39,101 @@ import { useHydratedClient } from "@/components/community/shell/use-hydrated-cli
 
 const COMPOSER_OUTER_CLASS =
   "relative pl-[var(--community-composer-inline-start)] pr-[var(--community-composer-inline-end)] pb-3 pt-0"
+
+function PendingAttachmentChip({
+  pendingFile,
+  hoverCapable,
+  onRemove,
+}: {
+  pendingFile: PendingFile
+  hoverCapable: boolean
+  onRemove: () => void
+}) {
+  const [failedThumbnailUrl, setFailedThumbnailUrl] = useState<string | null>(null)
+  const isImage = pendingFile.file.type.startsWith("image/")
+  const thumbnailUrl = isImage && !pendingFile.preparing && !pendingFile.preparationFailed && pendingFile.thumbnailUrl
+    ? pendingFile.thumbnailUrl
+    : null
+  const hasValidThumbnail = thumbnailUrl !== null && failedThumbnailUrl !== thumbnailUrl
+
+  const mediaAndName = (
+    <>
+      {hasValidThumbnail ? (
+        <img
+          src={thumbnailUrl}
+          alt=""
+          aria-hidden="true"
+          data-slot="composer-pending-thumbnail"
+          onError={() => setFailedThumbnailUrl(thumbnailUrl)}
+          className="size-5 shrink-0 rounded-xs object-cover"
+        />
+      ) : isImage ? (
+        <ImageIcon className="size-3.5 text-muted-foreground" />
+      ) : (
+        <FileIcon className="size-3.5 text-muted-foreground" />
+      )}
+      <span className="max-w-30 truncate text-foreground">
+        {pendingFile.file.name}
+      </span>
+    </>
+  )
+
+  return (
+    <div
+      aria-busy={pendingFile.preparing || undefined}
+      className="group relative flex max-w-full flex-wrap items-center gap-2 rounded-md border border-border bg-background px-3 py-2 text-xs"
+    >
+      {hasValidThumbnail && hoverCapable ? (
+        <Popover>
+          <PopoverTrigger
+            openOnHover
+            delay={150}
+            closeDelay={100}
+            nativeButton={false}
+            render={<span className="flex min-w-0 items-center gap-2" />}
+          >
+            {mediaAndName}
+          </PopoverTrigger>
+          <PopoverContent
+            side="top"
+            align="center"
+            sideOffset={8}
+            initialFocus={false}
+            finalFocus={false}
+            data-slot="composer-image-preview-popover"
+            className="pointer-events-none w-auto overflow-hidden p-1.5"
+          >
+            <div className="flex size-48 items-center justify-center overflow-hidden rounded-md bg-muted/40">
+              <img
+                src={thumbnailUrl}
+                alt={pendingFile.file.name}
+                onError={() => setFailedThumbnailUrl(thumbnailUrl)}
+                className="size-full object-contain"
+              />
+            </div>
+          </PopoverContent>
+        </Popover>
+      ) : (
+        mediaAndName
+      )}
+      {pendingFile.preparing && <span role="status" className="text-muted-foreground">Preparing…</span>}
+      <IconButton
+        variant="ghost"
+        size="icon"
+        onClick={onRemove}
+        className="grid size-4 shrink-0 place-items-center rounded-full hover:bg-destructive/10 hover:text-destructive"
+        tooltip="Remove file"
+      >
+        <X className="size-3" />
+      </IconButton>
+      {pendingFile.preparationFailed && (
+        <span role="alert" className="basis-full text-destructive">
+          Could not prepare. Remove this file and try again.
+        </span>
+      )}
+    </div>
+  )
+}
 
 export type ComposerViewProps = {
   isForumThreadBody: boolean
@@ -183,34 +282,14 @@ export function ComposerView({
         <div
           className={`pointer-events-auto flex flex-wrap gap-2 border-x border-b border-border/40 bg-muted px-4 py-2 ${replyingTo ? "" : "rounded-t-xl border-t"}`}
         >
-          {pendingFiles.map((pendingFile, index) => {
-            const isImage = pendingFile.file.type.startsWith("image/")
-            return (
-              <div
-                key={pendingFile.draftId ?? index}
-                aria-busy={pendingFile.preparing || undefined}
-                className="group relative flex max-w-full flex-wrap items-center gap-2 rounded-md border border-border bg-background px-3 py-2 text-xs"
-              >
-                {isImage ? (
-                  <ImageIcon className="size-3.5 text-muted-foreground" />
-                ) : (
-                  <FileIcon className="size-3.5 text-muted-foreground" />
-                )}
-                <span className="max-w-30 truncate text-foreground">
-                  {pendingFile.file.name}
-                </span>
-                {pendingFile.preparing && <span role="status" className="text-muted-foreground">Preparing…</span>}
-                <IconButton variant="ghost" size="icon"
-                  onClick={() => removePendingFile(index)}
-                  className="grid size-4 shrink-0 place-items-center rounded-full hover:bg-destructive/10 hover:text-destructive"
-                  tooltip="Remove file"
-                >
-                  <X className="size-3" />
-                </IconButton>
-                {pendingFile.preparationFailed && <span role="alert" className="basis-full text-destructive">Could not prepare. Remove this file and try again.</span>}
-              </div>
-            )
-          })}
+          {pendingFiles.map((pendingFile, index) => (
+            <PendingAttachmentChip
+              key={pendingFile.draftId ?? index}
+              pendingFile={pendingFile}
+              hoverCapable={hoverCapable}
+              onRemove={() => removePendingFile(index)}
+            />
+          ))}
         </div>
       )}
 
