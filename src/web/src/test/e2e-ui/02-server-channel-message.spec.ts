@@ -1,4 +1,8 @@
-import { currentCommunityFixtureError } from "./_fixtures/business-contract"
+import {
+  CURRENT_COMMUNITY_FIXTURE_HEADERS,
+  confirmCommunityFixtureApiResponse,
+  currentCommunityFixtureError,
+} from "./_fixtures/business-contract"
 import type { Locator, Page, Request } from "@playwright/test"
 import { type CaseActors, expect, test } from "./_fixtures/case-fixture"
 import { tid } from "./_fixtures/testids"
@@ -1148,4 +1152,161 @@ test.describe("composer attachment drafts", () => {
       expect(messages).toBe(beforeReloadMessages)
     })
   })
+})
+
+test("MessageBlockActionBar sticky overlay stays inside block bounds at rest and while scrolling", async ({ caseActors }) => {
+  test.setTimeout(120_000)
+
+  const actors = await caseActors(["alice"])
+  const serverId = await actors.seed.seedServer("alice", `Block Action Bounds ${Date.now()}`)
+  const channelId = await actors.seed.seedChannel("alice", serverId, "block-action-bounds")
+
+  for (let i = 1; i <= 6; i++) {
+    await actors.seed.seedMessage("alice", channelId, `Leading spacer message ${i}\nExtra line for top headroom`)
+  }
+
+  const tableRows = Array.from({ length: 10 }, (_, idx) => `| item-${idx + 1} | value-${idx + 1} |`).join("\n")
+  const codeLines = Array.from({ length: 18 }, (_, idx) => `const line${idx + 1} = ${idx + 1}`).join("\n")
+  const redactedLines = [
+    "export TOKEN=[REDACTED_API_KEY]",
+    ...Array.from({ length: 10 }, (_, idx) => `echo "step ${idx + 1}"`),
+  ].join("\n")
+  const richMarkdown = [
+    "| Key | Value |",
+    "| --- | --- |",
+    tableRows,
+    "",
+    "```ts",
+    codeLines,
+    "```",
+    "",
+    "```sh",
+    redactedLines,
+    "```",
+  ].join("\n")
+  await actors.seed.seedMessage("alice", channelId, richMarkdown)
+
+  const { page } = await actors.asUser("alice", { viewport: { width: 1280, height: 720 }, hasTouch: false, reducedMotion: "reduce" })
+  const htmlDoc = '<!doctype html><html><body style="margin:0"><div style="height:240px;padding:12px">HTML preview bounds fixture</div></body></html>'
+  const upload = await confirmCommunityFixtureApiResponse(page.request.post(`/api/community/channels/${channelId}/attachments`, {
+    headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
+    multipart: { file: { name: "bounds-preview.html", mimeType: "text/html", buffer: Buffer.from(htmlDoc) } },
+  }))
+  expect(upload.status()).toBe(200)
+  const htmlAttachmentId = (await upload.json() as { id: string }).id
+  const htmlPost = await confirmCommunityFixtureApiResponse(page.request.post(`/api/community/channels/${channelId}/messages`, {
+    headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
+    data: { content: `[alook-html-preview](${htmlAttachmentId})`, attachments: [htmlAttachmentId] },
+  }))
+  expect(htmlPost.status()).toBe(201)
+
+  for (let i = 1; i <= 24; i++) {
+    await actors.seed.seedMessage("alice", channelId, `Trailing spacer message ${i}\nExtra line for scroll headroom`)
+  }
+
+  await page.goto(`/c/channels/${serverId}/${channelId}`)
+  const scroller = page.getByTestId(tid.messageScroller)
+  await expect(scroller).toBeVisible()
+  await expect(page.getByText("Trailing spacer message 24")).toBeVisible()
+
+  const targets = [
+    { name: "table", selector: '[data-streamdown="table-wrapper"]', index: 0, innerSelector: null as string | null, isHtml: false },
+    { name: "code", selector: '[data-message-block-wrapper="code"]', index: 0, innerSelector: '[data-streamdown="code-block"]', isHtml: false },
+    { name: "redacted", selector: '[data-message-block-wrapper="code"]', index: 1, innerSelector: '[data-streamdown="code-block"]', isHtml: false },
+    { name: "html", selector: `[data-testid="${tid.htmlPreview(htmlAttachmentId)}"]`, index: 0, innerSelector: null as string | null, isHtml: true },
+  ]
+
+  for (const target of targets) {
+    const wrapperLocator = page.locator(target.selector).nth(target.index)
+    // Scroll into view incrementally from top if virtualized out of current window
+    if (await wrapperLocator.count() === 0) {
+      await scroller.evaluate((el) => { el.scrollTop = 0 })
+    }
+    await expect(wrapperLocator).toBeVisible()
+    await wrapperLocator.scrollIntoViewIfNeeded()
+    if (target.isHtml) {
+      await expect(wrapperLocator).toHaveAttribute("data-html-preview-status", "ready", { timeout: 20_000 })
+    }
+    await expect(wrapperLocator.locator('[data-slot="message-block-action-bar"]')).toBeAttached()
+
+    const measurements = await scroller.evaluate(async (scrollEl, opts) => {
+      const waitFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+      const getWrapper = () => scrollEl.querySelectorAll<HTMLElement>(opts.selector)[opts.index]
+      const measure = () => {
+        const wrapper = getWrapper()
+        if (!wrapper) throw new Error(`Missing wrapper for ${opts.name}`)
+        const bar = wrapper.querySelector<HTMLElement>('[data-slot="message-block-action-bar"]')
+        const sticky = wrapper.querySelector<HTMLElement>('[data-slot="message-block-action-bar-sticky"]')
+        if (!bar || !sticky) throw new Error(`Missing action bar for ${opts.name}`)
+        const inner = opts.innerSelector ? wrapper.querySelector<HTMLElement>(opts.innerSelector) : null
+        const sr = scrollEl.getBoundingClientRect()
+        const wr = wrapper.getBoundingClientRect()
+        const br = bar.getBoundingClientRect()
+        const st = sticky.getBoundingClientRect()
+        const ir = inner ? inner.getBoundingClientRect() : null
+        return {
+          scrollerTop: sr.top,
+          wrapperTop: wr.top,
+          wrapperBottom: wr.bottom,
+          wrapperRight: wr.right,
+          wrapperHeight: wr.height,
+          barTop: br.top,
+          barBottom: br.bottom,
+          barRight: br.right,
+          barHeight: br.height,
+          stickyHeight: st.height,
+          innerTop: ir?.top ?? null,
+          innerBottom: ir?.bottom ?? null,
+        }
+      }
+
+      // 1. At rest: place wrapper 80px below scroller top
+      const initial = measure()
+      scrollEl.scrollTop += initial.wrapperTop - (initial.scrollerTop + 80)
+      await waitFrame()
+      const rest = measure()
+
+      // 2. Mid-scroll: scroll 40px into the block when tall enough
+      let mid: ReturnType<typeof measure> | null = null
+      if (rest.wrapperHeight > rest.barHeight + 60) {
+        scrollEl.scrollTop += rest.wrapperTop - (rest.scrollerTop - 40)
+        await waitFrame()
+        mid = measure()
+      }
+
+      // 3. Bottom-clamped: scroll so only 20px of the wrapper remains below scroller top
+      const beforeClamp = measure()
+      scrollEl.scrollTop += beforeClamp.wrapperBottom - (beforeClamp.scrollerTop + 20)
+      await waitFrame()
+      const clamped = measure()
+
+      return { rest, mid, clamped }
+    }, target)
+
+    // Sticky host must have real toolbar height (never h-0)
+    expect(measurements.rest.stickyHeight, `${target.name} sticky height`).toBeGreaterThanOrEqual(24)
+
+    // At rest: 6px top & right inset inside wrapper bounds
+    expect(measurements.rest.barTop, `${target.name} rest top inset`).toBeGreaterThanOrEqual(measurements.rest.wrapperTop + 4)
+    expect(measurements.rest.barBottom, `${target.name} rest bottom`).toBeLessThanOrEqual(measurements.rest.wrapperBottom - 4)
+    expect(measurements.rest.barRight, `${target.name} rest right inset`).toBeLessThanOrEqual(measurements.rest.wrapperRight - 4)
+
+    // Mid-scroll: bar stays within wrapper bounds and sticks near scrollport top
+    if (measurements.mid) {
+      expect(measurements.mid.barTop, `${target.name} mid top >= wrapper`).toBeGreaterThanOrEqual(measurements.mid.wrapperTop - 0.5)
+      expect(measurements.mid.barBottom, `${target.name} mid bottom <= wrapper`).toBeLessThanOrEqual(measurements.mid.wrapperBottom + 0.5)
+      expect(measurements.mid.barTop, `${target.name} mid sticky top`).toBeGreaterThanOrEqual(measurements.mid.scrollerTop + 4)
+    }
+
+    // Bottom-clamped: verify we actually reached the bottom-clamped scroll state and bar stays strictly inside [wrapper.top, wrapper.bottom]
+    expect(measurements.clamped.wrapperBottom, `${target.name} reached bottom-clamp scroll position`).toBeLessThanOrEqual(measurements.clamped.scrollerTop + 30)
+    expect(measurements.clamped.barTop, `${target.name} clamped top`).toBeGreaterThanOrEqual(measurements.clamped.wrapperTop - 0.5)
+    expect(measurements.clamped.barBottom, `${target.name} clamped bottom`).toBeLessThanOrEqual(measurements.clamped.wrapperBottom - 4)
+
+    // For code blocks, verify alignment directly against [data-streamdown="code-block"] as well
+    if (target.innerSelector) {
+      expect(measurements.rest.barTop, `${target.name} rest top vs code-block`).toBeGreaterThanOrEqual(measurements.rest.innerTop! + 4)
+      expect(measurements.clamped.barBottom, `${target.name} clamped bottom vs code-block`).toBeLessThanOrEqual(measurements.clamped.innerBottom! - 4)
+    }
+  }
 })

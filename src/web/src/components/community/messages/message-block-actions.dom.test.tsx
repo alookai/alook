@@ -102,18 +102,27 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
       </TooltipProvider>,
     )
 
+    const overlay = view.container.querySelector<HTMLElement>('[data-slot="message-block-action-bar-overlay"]')!
+    expect(overlay).not.toBeNull()
+    expect(overlay.className).toContain("pointer-events-none")
+    expect(overlay.className).toContain("absolute")
+    expect(overlay.className).toContain("inset-0")
+    expect(overlay.className).toContain("z-20")
+    expect(overlay.className).toContain("p-1.5")
+
     const stickyHost = view.container.querySelector<HTMLElement>('[data-slot="message-block-action-bar-sticky"]')!
     expect(stickyHost).not.toBeNull()
+    expect(stickyHost.parentElement).toBe(overlay)
     expect(stickyHost.className).toContain("sticky")
     expect(stickyHost.className).toContain("top-1.5")
-    expect(stickyHost.className).toContain("h-0")
+    expect(stickyHost.className).toContain("flex")
     expect(stickyHost.className).toContain("w-full")
     expect(stickyHost.className).toContain("justify-end")
-    expect(stickyHost.className).toContain("overflow-visible")
-    expect(stickyHost.className).toContain("pr-1.5")
     expect(stickyHost.className).toContain("pointer-events-none")
+    expect(stickyHost.className).not.toContain("h-0")
 
     const bar = view.getByRole("toolbar", { name: "Custom actions" })
+    expect(bar.parentElement).toBe(stickyHost)
     expect(bar.className).toContain("[@media(hover:hover)]:opacity-0")
     expect(bar.className).toContain("[@media(hover:hover)]:backdrop-blur-none")
     expect(bar.className).toContain("group-hover/block:opacity-100")
@@ -810,8 +819,34 @@ describe("Inline mention/channel/server pills inside narrow fixed-layout table c
         onOpenThread={() => {}}
       />,
     )
+    expect(row.container.querySelectorAll('[data-slot="message-block-action-bar-overlay"]')).toHaveLength(3)
     expect(row.container.querySelectorAll('[data-slot="message-block-action-bar-sticky"]')).toHaveLength(3)
+    for (const sticky of row.container.querySelectorAll<HTMLElement>('[data-slot="message-block-action-bar-sticky"]')) {
+      expect(sticky.className).not.toContain("h-0")
+      const overlay = sticky.parentElement!
+      expect(overlay).toHaveAttribute("data-slot", "message-block-action-bar-overlay")
+      expect(overlay.parentElement!.className).toContain("relative")
+    }
     row.unmount()
+
+    // Custom className (e.g. HtmlAttachmentPreview pr-3.5 z-30) overrides overlay padding/z-index cleanly
+    const customOverlayView = renderCommunity(
+      <MessageBlockActionsContext value={true}>
+        <div className="group/block relative">
+          <MessageBlockActionBar ariaLabel="Override actions" className="pr-3.5 z-30">
+            <MessageBlockActionButton label="Expand" onClick={() => {}}>
+              <span>E</span>
+            </MessageBlockActionButton>
+          </MessageBlockActionBar>
+        </div>
+      </MessageBlockActionsContext>,
+    )
+    const customOverlay = customOverlayView.container.querySelector<HTMLElement>('[data-slot="message-block-action-bar-overlay"]')!
+    expect(customOverlay.className).toContain("p-1.5")
+    expect(customOverlay.className).toContain("pr-3.5")
+    expect(customOverlay.className).toContain("z-30")
+    expect(customOverlay.className).not.toContain("z-20")
+    customOverlayView.unmount()
 
     // ShareCard hides block action bars and renders table/code/redacted blocks default-expanded without max-h-164 clipping
     const share = renderCommunity(
