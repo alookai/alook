@@ -1,9 +1,9 @@
 "use client"
 
-import { Lock, UserPlus } from "@/components/icons/lucide";
+import { Lock } from "@/components/icons/lucide";
 import { EmptyState } from "../empty-state"
 import { useCanonicalMessagesById } from "@/lib/community-db/projections"
-import { MAX_GROUP_DM_MEMBERS, USE_SERVER_DEFAULT, messagePreviewText } from "@alook/shared"
+import { messagePreviewText } from "@alook/shared"
 import { normalizeQuotedSelectionText } from "@/lib/community/message-selection-quote"
 
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
@@ -16,22 +16,11 @@ import { DmHeader, DmHeaderSkeleton } from "@/components/community/channels/dm-h
 import { DmLoadingFrame } from "@/components/community/channels/dm-loading-frame"
 import { DmRouteErrorFrame } from "@/components/community/channels/dm-route-error-frame"
 import { DmHero } from "@/components/community/channels/dm-hero"
-import { ChannelHeader } from "@/components/community/channels/channel-header"
-import { CommunityPanel } from "@/components/community/shell/community-panel"
-import type { RightPanel } from "@/components/community/shell/panel-types"
-import { GroupDmAvatar } from "@/components/community/group-dm-avatar"
+import { GroupDmHeader, GroupDmHero, GroupDmSidePanel } from "@/components/community/channels/group-dm-chrome"
+import { useGroupDmView } from "@/components/community/channels/use-group-dm-view"
 import { GroupDmInviteDialog } from "@/components/community/channels/create-group-dm-dialog"
-import { useChannelMembers } from "@/hooks/community/use-channel-members"
-import {
-  useDissolveGroupDm,
-  useRemoveGroupDmMember,
-  useRenameGroupDm,
-} from "@/hooks/community/use-group-dm-mutations"
-import { ME_ROOT } from "@/lib/community/last-me-location"
-import { formatGroupDmDisplayName, type GroupDmMemberPreview, type Member } from "@/lib/community/models/people"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
-import { IconButton } from "@/components/ui/icon-button"
 import { MessageContextSheet } from "@/components/community/messages/message-context-sheet"
 import { Composer, ComposerSkeleton, type SendAttachment } from "@/components/community/messages/composer"
 import { ConversationSurface } from "./conversation-surface"
@@ -132,66 +121,24 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
     return { ...profile, id: dmId, userId: peerId, status: profile.presence, preview: "" }
   }, [dms, dmId, isGroupDm, peerId, peerProfile])
 
-  const [rightPanel, setRightPanel] = useState<RightPanel>(null)
-  const [groupInviteOpen, setGroupInviteOpen] = useState(false)
-  const renameGroupDm = useRenameGroupDm(dmId)
-  const removeGroupDmMember = useRemoveGroupDmMember(dmId)
-  const dissolveGroupDm = useDissolveGroupDm(dmId)
   const readDenied = metadata.denied || (!isGroupDm && metadata.denialCode === "blocked")
-  const groupMembersQuery = useChannelMembers(dmId, isGroupDm && !readDenied)
-  const groupMembers = groupMembersQuery.members
-  const groupRawName = routeChannel?.name ?? metadata.data?.name ?? null
-  const groupCreatorId = routeChannel?.creatorId ?? metadata.data?.creatorId ?? directoryDm?.creatorId ?? null
-  const isGroupCreator = isGroupDm && groupCreatorId === currentUser.id
-  const groupMemberPreviews = useMemo<GroupDmMemberPreview[]>(() => {
-    if (!isGroupDm) return []
-    if (groupMembers.length > 0) {
-      return groupMembers.slice(0, 4).map((member) => ({
-        id: member.userId,
-        name: member.name,
-        avatar: member.avatar,
-        avatarVersion: member.avatarVersion,
-        ...(member.kind ? { kind: member.kind } : {}),
-      }))
-    }
-    return directoryDm?.memberPreviews ?? []
-  }, [directoryDm?.memberPreviews, groupMembers, isGroupDm])
-  const groupMemberCount = isGroupDm
-    ? (groupMembers.length > 0 ? groupMembers.length : (directoryDm?.memberCount ?? routeChannel?.memberCount ?? groupMemberPreviews.length))
-    : 0
-  const groupExistingMemberIds = useMemo(
-    () => new Set(groupMembers.length > 0 ? groupMembers.map((member) => member.userId) : groupMemberPreviews.map((member) => member.id)),
-    [groupMemberPreviews, groupMembers],
-  )
-  const composerMembers = useMemo<Member[]>(() => {
-    if (!isGroupDm) return []
-    const nameById = new Map(groupMembers.map((member) => [member.userId, member.name]))
-    return groupMembers.map((member) => {
-      const inviterName = member.addedBy && member.addedBy !== member.userId ? nameById.get(member.addedBy) : undefined
-      return {
-        id: member.id,
-        userId: member.userId,
-        name: member.name,
-        discriminator: member.discriminator,
-        avatar: member.avatar,
-        avatarVersion: member.avatarVersion,
-        status: member.status,
-        sub: inviterName ? `Invited by ${inviterName}` : "",
-        role: "member",
-        source: member.source,
-        isCreator: member.isCreator,
-        ...(member.kind ? { kind: member.kind } : {}),
-      }
-    })
-  }, [groupMembers, isGroupDm])
-  const isLastHumanGroupCreator = isGroupCreator
-    && !groupMembersQuery.loading
-    && groupMembers.length > 0
-    && groupMembers.filter((member) => member.userId !== currentUser.id && member.kind !== "bot").length === 0
-  const groupFull = groupMemberCount >= MAX_GROUP_DM_MEMBERS
+  const group = useGroupDmView({
+    dmId,
+    isGroupDm,
+    readDenied,
+    currentUserId: currentUser.id,
+    routeChannelName: routeChannel?.name,
+    routeChannelCreatorId: routeChannel?.creatorId,
+    routeChannelMemberCount: routeChannel?.memberCount,
+    metadataName: metadata.data?.name,
+    metadataCreatorId: metadata.data?.creatorId,
+    directoryDm,
+    onExitGroupDm,
+    navigatePath: uiHandlers.navigatePath,
+  })
 
   const displayName = isGroupDm
-    ? formatGroupDmDisplayName(groupRawName, groupMemberPreviews)
+    ? group.displayName
     : (dm?.name ?? "Direct message")
   const titleState = isGroupDm
     ? "ready"
@@ -367,19 +314,15 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
   // is most often the viewer) never fall through to "Unknown member". Shared
   // by both `typingUsers` and the `resolveUserName` prop so the two paths
   // can't drift.
+  const resolveGroupMemberName = group.resolveMemberName
   const resolveUserName = useMemo(() => {
     const fromFriends = makeUserNameResolver(friends)
-    const fromGroup = new Map<string, string>()
-    for (const member of groupMembers) fromGroup.set(member.userId, member.name)
-    for (const preview of groupMemberPreviews) {
-      if (!fromGroup.has(preview.id)) fromGroup.set(preview.id, preview.name)
-    }
     return (userId: string) => {
       if (userId === currentUser.id) return currentUser.name
       if (dm && userId === dm.userId) return dm.name
-      return fromGroup.get(userId) ?? fromFriends(userId)
+      return resolveGroupMemberName(userId) ?? fromFriends(userId)
     }
-  }, [friends, groupMembers, groupMemberPreviews, currentUser.id, currentUser.name, dm])
+  }, [friends, resolveGroupMemberName, currentUser.id, currentUser.name, dm])
 
   const messagesRef = useLatestRef(messages)
   const sendAllowedRef = useLatestRef(sendAllowed)
@@ -553,83 +496,14 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
       channelId={dmId}
       subtype="dm"
       header={isGroupDm ? (
-        <ChannelHeader
-          channel={displayName}
-          kind="text"
-          leadingIcon={<GroupDmAvatar members={groupMemberPreviews} size={24} />}
-          badge={(
-            <span
-              data-testid={tid.groupDmHeaderCount}
-              className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium tabular-nums text-muted-foreground"
-            >
-              {groupMemberCount} / {MAX_GROUP_DM_MEMBERS}
-            </span>
-          )}
-          rightPanel={rightPanel}
-          onToggle={(panel) => setRightPanel((prev) => (prev === panel ? null : panel))}
-          tools={{ threads: false, pinned: false, members: true }}
-          mobileBack={goBack}
-          noServerDefaultNotif
+        <GroupDmHeader
+          group={group}
+          historyAllowed={historyAllowed}
           notifLevel={(notifications.channel[dmId] ?? notifLevelDisplay("all")) as NotifLevel}
-          onSetNotifLevel={(level) => {
-            if (level === USE_SERVER_DEFAULT) return
-            setNotification.mutate({ channelId: dmId, level }, {
-              onError: (error) => toastApiError(error, "Failed to update notification level"),
-            })
-          }}
-          allowFreeformRename
-          renameValue={groupRawName ?? ""}
-          renameTitle="Rename Group"
-          onRename={isGroupCreator ? async (nextName) => {
-            try {
-              await renameGroupDm.mutateAsync(nextName || null)
-            } catch (error) {
-              toastApiError(error, "Failed to rename group")
-              throw error
-            }
-          } : undefined}
-          extraActions={historyAllowed ? (
-            <IconButton
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              data-testid={tid.groupDmHeaderInvite}
-              tooltip={groupFull ? `Group is full (${MAX_GROUP_DM_MEMBERS} / ${MAX_GROUP_DM_MEMBERS})` : "Invite members"}
-              disabled={groupFull}
-              className="text-muted-foreground hover:text-foreground"
-              onClick={() => setGroupInviteOpen(true)}
-            >
-              <UserPlus className="size-4" />
-            </IconButton>
-          ) : undefined}
-          onLeave={!isLastHumanGroupCreator ? async () => {
-            try {
-              await removeGroupDmMember.mutateAsync({ userId: currentUser.id, isSelf: true })
-              toast("Left the group chat.")
-              if (onExitGroupDm) onExitGroupDm()
-              else uiHandlers.navigatePath?.(ME_ROOT)
-            } catch (error) {
-              toastApiError(error, "Failed to leave group")
-              throw error
-            }
-          } : undefined}
-          leaveDescription={isGroupCreator
-            ? "Ownership will automatically transfer to the earliest active human member. You'll lose access until invited back."
-            : "You'll lose access until invited back."}
-          leaveDisabledReason={isLastHumanGroupCreator
-            ? "You're the last human member — dissolve the group instead."
-            : undefined}
-          onDissolve={isGroupCreator ? async () => {
-            try {
-              await dissolveGroupDm.mutateAsync()
-              toast("Group chat dissolved.")
-              if (onExitGroupDm) onExitGroupDm()
-              else uiHandlers.navigatePath?.(ME_ROOT)
-            } catch (error) {
-              toastApiError(error, "Failed to dissolve group")
-              throw error
-            }
-          } : undefined}
+          onSetNotifLevel={(level) => setNotification.mutate({ channelId: dmId, level }, {
+            onError: (error) => toastApiError(error, "Failed to update notification level"),
+          })}
+          onBack={goBack}
         />
       ) : dm ? <DmHeader
         dm={dm}
@@ -675,15 +549,7 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
         unreadCount,
         typingScope,
         hero: isGroupDm ? (
-          <div className="mb-4 flex flex-col items-start gap-2.5">
-            <GroupDmAvatar members={groupMemberPreviews} size={56} />
-            <div>
-              <h2 className="font-heading text-2xl font-medium tracking-tight text-foreground">{displayName}</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Temporary group chat · {groupMemberCount} / {MAX_GROUP_DM_MEMBERS} members.
-              </p>
-            </div>
-          </div>
+          <GroupDmHero group={group} />
         ) : dm ? <DmHero dm={dm} onOpenProfile={openProfile} /> : <>
           <Skeleton className="mb-3 size-16 rounded-full" />
           <Skeleton className="h-8 w-48 rounded" />
@@ -722,7 +588,7 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
           channel={displayName}
           channelType={metadata.data?.type}
           context={isGroupDm ? "channel" : "dm"}
-          members={composerMembers}
+          members={group.composerMembers}
           channelRefCandidates={channelRefCandidates}
           channelRefCandidateSource={channelRefCandidateSource}
           onChannelRefIntent={handleChannelRefIntent}
@@ -735,47 +601,23 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
         />
       )}
       sidePanel={isGroupDm ? (
-        <CommunityPanel
-          open={rightPanel !== null}
-          onOpenChange={(open) => { if (!open) setRightPanel(null) }}
-          kind={rightPanel}
-          members={composerMembers}
-          memberScopeId={`group-dm:${dmId}`}
-          membersLoading={groupMembersQuery.loading}
-          membersKnown={groupMembers.length > 0}
-          membersFailed={groupMembersQuery.failed}
-          onRetryMembers={() => { void groupMembersQuery.refetch({ cancelRefetch: false }) }}
-          onAddMember={historyAllowed && !groupFull ? () => setGroupInviteOpen(true) : undefined}
-          manageContext={{
-            viewerUserId: currentUser.id,
-            viewerIsCreator: isGroupCreator,
-            unitLabel: displayName,
-            unitKind: "channel",
-            onLeave: async () => {
-              await removeGroupDmMember.mutateAsync({ userId: currentUser.id, isSelf: true })
-              toast("Left the group chat.")
-              if (onExitGroupDm) onExitGroupDm()
-              else uiHandlers.navigatePath?.(ME_ROOT)
-            },
-            onRemove: async (userId) => {
-              await removeGroupDmMember.mutateAsync({ userId, isSelf: false })
-            },
-          }}
-          pinned={[]}
-          threads={[]}
-          onOpenThread={ignoreDmThread}
+        <GroupDmSidePanel
+          dmId={dmId}
+          viewerUserId={currentUser.id}
+          historyAllowed={historyAllowed}
+          group={group}
           onOpenProfile={openProfile}
         />
       ) : undefined}
       dialogs={(
         <>
-          {isGroupDm && groupInviteOpen && (
+          {isGroupDm && group.inviteOpen && (
             <GroupDmInviteDialog
               channelId={dmId}
-              open={groupInviteOpen}
-              onOpenChange={setGroupInviteOpen}
-              existingMemberIds={groupExistingMemberIds}
-              currentMemberCount={groupMemberCount}
+              open={group.inviteOpen}
+              onOpenChange={group.setInviteOpen}
+              existingMemberIds={group.existingMemberIds}
+              currentMemberCount={group.memberCount}
             />
           )}
           {historyAllowed && <MessageContextSheet

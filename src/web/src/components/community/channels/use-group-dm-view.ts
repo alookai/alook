@@ -1,0 +1,219 @@
+"use client"
+
+import { useCallback, useMemo, useState } from "react"
+import { toast } from "sonner"
+import { MAX_GROUP_DM_MEMBERS } from "@alook/shared"
+import type { RightPanel } from "@/components/community/shell/panel-types"
+import { useChannelMembers } from "@/hooks/community/use-channel-members"
+import {
+  useDissolveGroupDm,
+  useRemoveGroupDmMember,
+  useRenameGroupDm,
+} from "@/hooks/community/use-group-dm-mutations"
+import { toastApiError } from "@/lib/api/client"
+import { ME_ROOT } from "@/lib/community/last-me-location"
+import { formatGroupDmDisplayName, type DM, type GroupDmMemberPreview, type Member } from "@/lib/community/models/people"
+
+export interface GroupDmViewController {
+  rightPanel: RightPanel
+  setRightPanel: (panel: RightPanel) => void
+  toggleRightPanel: (panel: Exclude<RightPanel, null>) => void
+  inviteOpen: boolean
+  setInviteOpen: (open: boolean) => void
+  rawName: string | null
+  displayName: string
+  memberPreviews: GroupDmMemberPreview[]
+  memberCount: number
+  existingMemberIds: Set<string>
+  composerMembers: Member[]
+  membersLoading: boolean
+  membersKnown: boolean
+  membersFailed: boolean
+  refetchMembers: () => void
+  isCreator: boolean
+  isLastHumanCreator: boolean
+  isFull: boolean
+  resolveMemberName: (userId: string) => string | undefined
+  onRename: ((nextName: string) => Promise<void>) | undefined
+  onLeave: (() => Promise<void>) | undefined
+  leaveGroup: () => Promise<void>
+  onRemoveMember: (userId: string) => Promise<void>
+  onDissolve: (() => Promise<void>) | undefined
+}
+
+export function useGroupDmView({
+  dmId,
+  isGroupDm,
+  readDenied,
+  currentUserId,
+  routeChannelName,
+  routeChannelCreatorId,
+  routeChannelMemberCount,
+  metadataName,
+  metadataCreatorId,
+  directoryDm,
+  onExitGroupDm,
+  navigatePath,
+}: {
+  dmId: string
+  isGroupDm: boolean
+  readDenied: boolean
+  currentUserId: string
+  routeChannelName?: string | null
+  routeChannelCreatorId?: string | null
+  routeChannelMemberCount?: number | null
+  metadataName?: string | null
+  metadataCreatorId?: string | null
+  directoryDm?: DM
+  onExitGroupDm?: () => void
+  navigatePath?: (path: string) => void
+}): GroupDmViewController {
+  const [rightPanel, setRightPanel] = useState<RightPanel>(null)
+  const [inviteOpen, setInviteOpen] = useState(false)
+  const renameGroupDm = useRenameGroupDm(dmId)
+  const removeGroupDmMember = useRemoveGroupDmMember(dmId)
+  const dissolveGroupDm = useDissolveGroupDm(dmId)
+  const membersQuery = useChannelMembers(dmId, isGroupDm && !readDenied)
+  const members = membersQuery.members
+
+  const rawName = routeChannelName ?? metadataName ?? null
+  const creatorId = routeChannelCreatorId ?? metadataCreatorId ?? directoryDm?.creatorId ?? null
+  const isCreator = isGroupDm && creatorId === currentUserId
+
+  const memberPreviews = useMemo<GroupDmMemberPreview[]>(() => {
+    if (!isGroupDm) return []
+    if (members.length > 0) {
+      return members.slice(0, 4).map((member) => ({
+        id: member.userId,
+        name: member.name,
+        avatar: member.avatar,
+        avatarVersion: member.avatarVersion,
+        ...(member.kind ? { kind: member.kind } : {}),
+      }))
+    }
+    return directoryDm?.memberPreviews ?? []
+  }, [directoryDm?.memberPreviews, isGroupDm, members])
+
+  const memberCount = isGroupDm
+    ? (members.length > 0 ? members.length : (directoryDm?.memberCount ?? routeChannelMemberCount ?? memberPreviews.length))
+    : 0
+
+  const existingMemberIds = useMemo(
+    () => new Set(members.length > 0 ? members.map((member) => member.userId) : memberPreviews.map((member) => member.id)),
+    [memberPreviews, members],
+  )
+
+  const composerMembers = useMemo<Member[]>(() => {
+    if (!isGroupDm) return []
+    const nameById = new Map(members.map((member) => [member.userId, member.name]))
+    return members.map((member) => {
+      const inviterName = member.addedBy && member.addedBy !== member.userId ? nameById.get(member.addedBy) : undefined
+      return {
+        id: member.id,
+        userId: member.userId,
+        name: member.name,
+        discriminator: member.discriminator,
+        avatar: member.avatar,
+        avatarVersion: member.avatarVersion,
+        status: member.status,
+        sub: inviterName ? `Invited by ${inviterName}` : "",
+        role: "member",
+        source: member.source,
+        isCreator: member.isCreator,
+        ...(member.kind ? { kind: member.kind } : {}),
+      }
+    })
+  }, [isGroupDm, members])
+
+  const isLastHumanCreator = isCreator
+    && !membersQuery.loading
+    && members.length > 0
+    && members.filter((member) => member.userId !== currentUserId && member.kind !== "bot").length === 0
+
+  const isFull = memberCount >= MAX_GROUP_DM_MEMBERS
+  const displayName = formatGroupDmDisplayName(rawName, memberPreviews)
+
+  const resolveMemberName = useMemo(() => {
+    const names = new Map<string, string>()
+    for (const member of members) names.set(member.userId, member.name)
+    for (const preview of memberPreviews) {
+      if (!names.has(preview.id)) names.set(preview.id, preview.name)
+    }
+    return (userId: string) => names.get(userId)
+  }, [memberPreviews, members])
+
+  const toggleRightPanel = useCallback((panel: Exclude<RightPanel, null>) => {
+    setRightPanel((prev) => (prev === panel ? null : panel))
+  }, [])
+
+  const refetchMembers = useCallback(() => {
+    void membersQuery.refetch({ cancelRefetch: false })
+  }, [membersQuery])
+
+  const exitGroup = useCallback(() => {
+    if (onExitGroupDm) onExitGroupDm()
+    else navigatePath?.(ME_ROOT)
+  }, [navigatePath, onExitGroupDm])
+
+  const handleRename = useCallback(async (nextName: string) => {
+    try {
+      await renameGroupDm.mutateAsync(nextName || null)
+    } catch (error) {
+      toastApiError(error, "Failed to rename group")
+      throw error
+    }
+  }, [renameGroupDm])
+
+  const handleLeave = useCallback(async () => {
+    try {
+      await removeGroupDmMember.mutateAsync({ userId: currentUserId, isSelf: true })
+      toast("Left the group chat.")
+      exitGroup()
+    } catch (error) {
+      toastApiError(error, "Failed to leave group")
+      throw error
+    }
+  }, [currentUserId, exitGroup, removeGroupDmMember])
+
+  const handleRemoveMember = useCallback(async (userId: string) => {
+    await removeGroupDmMember.mutateAsync({ userId, isSelf: false })
+  }, [removeGroupDmMember])
+
+  const handleDissolve = useCallback(async () => {
+    try {
+      await dissolveGroupDm.mutateAsync()
+      toast("Group chat dissolved.")
+      exitGroup()
+    } catch (error) {
+      toastApiError(error, "Failed to dissolve group")
+      throw error
+    }
+  }, [dissolveGroupDm, exitGroup])
+
+  return {
+    rightPanel,
+    setRightPanel,
+    toggleRightPanel,
+    inviteOpen,
+    setInviteOpen,
+    rawName,
+    displayName,
+    memberPreviews,
+    memberCount,
+    existingMemberIds,
+    composerMembers,
+    membersLoading: membersQuery.loading,
+    membersKnown: members.length > 0,
+    membersFailed: membersQuery.failed,
+    refetchMembers,
+    isCreator,
+    isLastHumanCreator,
+    isFull,
+    resolveMemberName,
+    onRename: isCreator ? handleRename : undefined,
+    onLeave: !isLastHumanCreator ? handleLeave : undefined,
+    leaveGroup: handleLeave,
+    onRemoveMember: handleRemoveMember,
+    onDissolve: isCreator ? handleDissolve : undefined,
+  }
+}
