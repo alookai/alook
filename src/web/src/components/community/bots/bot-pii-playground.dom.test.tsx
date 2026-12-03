@@ -89,3 +89,14 @@ it("keeps the test in input, action, output reading order", () => {
   expect(input.compareDocumentPosition(run) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(run.compareDocumentPosition(output) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 })
+
+it("counts UTF-8 bytes against the limit instead of characters", () => {
+  const view = render(<BotPiiPlayground value={"€".repeat(341)} onValueChange={vi.fn()} onRun={vi.fn()} pending={false} />)
+  const counter = view.container.querySelector("[data-slot=character-counter]")!
+  expect(counter).toHaveTextContent("1023 / 1024")
+  expect(counter).toHaveTextContent("UTF-8 bytes")
+  expect(screen.getByRole("button", { name: "Run test" })).toBeEnabled()
+  view.rerender(<BotPiiPlayground value={"€".repeat(342)} onValueChange={vi.fn()} onRun={vi.fn()} pending={false} />)
+  expect(counter).toHaveTextContent("1026 / 1024")
+  expect(screen.getByLabelText("Original message")).toHaveAttribute("aria-invalid", "true")
+})

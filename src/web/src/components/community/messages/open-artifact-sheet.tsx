@@ -28,7 +28,9 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet"
 import { SheetResizeHandle, useSheetResize } from "@/components/ui/sheet-resize-handle"
-import { Textarea } from "@/components/ui/textarea"
+import { ALOOK_PAGE_COMMENT_TEXT_MAX } from "@ameyateams/shared"
+import { TextareaWithCounter } from "@/components/ui/textarea-with-counter"
+import { countTrimmedCharacters } from "@/components/ui/character-counter"
 import {
   applicationKey,
   assertApplicationOwner,
@@ -272,8 +274,11 @@ function OpenArtifactSheetSurface({
   const saveLabel = describePageSaveState(savedState)
   const canComment = Boolean(page && verifiedUrl && savedState !== "readonly")
 
+  const commentOverLimit = countTrimmedCharacters(commentText) > ALOOK_PAGE_COMMENT_TEXT_MAX
+
   const handleCommentSubmit = async (event: React.SyntheticEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (commentOverLimit) return
     const ok = await submitCommentText(commentText)
     if (ok) {
       setCommentText("")
@@ -362,16 +367,20 @@ function OpenArtifactSheetSurface({
                       </span>
                     )}
                   </div>
-                  <Textarea
+                  <TextareaWithCounter
                     data-testid={tid.openArtifactCommentInput}
+                    aria-label="Comment to conversation"
                     value={commentText}
-                    onChange={(event) => {
-                      setCommentText(event.target.value)
+                    onChange={(value) => {
+                      setCommentText(value)
                       if (commentError) setCommentError(null)
                     }}
+                    maxLength={ALOOK_PAGE_COMMENT_TEXT_MAX}
+                    measure={countTrimmedCharacters}
                     placeholder="Ask the bot to update this page or share feedback…"
                     rows={3}
                     className="min-h-20 resize-none text-sm"
+                    containerClassName="gap-1"
                   />
                   {commentError && (
                     <p role="alert" className="text-xs text-destructive">
@@ -391,7 +400,7 @@ function OpenArtifactSheetSurface({
                       type="submit"
                       size="sm"
                       data-testid={tid.openArtifactCommentSubmit}
-                      disabled={commentPending || commentText.trim().length === 0}
+                      disabled={commentPending || commentText.trim().length === 0 || commentOverLimit}
                     >
                       {commentPending ? "Sending…" : "Send"}
                     </Button>

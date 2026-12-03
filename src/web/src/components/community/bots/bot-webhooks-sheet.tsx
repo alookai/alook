@@ -2,6 +2,8 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import {
+  BOT_IM_MAX_ALLOWED_SENDERS,
+  BOT_IM_SENDER_ID_MAX_LENGTH,
   BOT_WEBHOOK_MAX_PER_BOT,
   BOT_WEBHOOK_NAME_MAX_LENGTH,
   BOT_WEBHOOK_PROVIDER_META,
@@ -52,7 +54,8 @@ import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsCount, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Textarea } from "@/components/ui/textarea"
+import { TextareaWithCounter } from "@/components/ui/textarea-with-counter"
+import { allowedSendersInputInvalid, countAllowedSenders, overlongAllowedSender, parseAllowedSendersInput } from "./bot-im-allowed-senders"
 import {
   useBotImQrStatus,
   useBotWebhookDeliveries,
@@ -210,16 +213,6 @@ function triggerSubtitle(webhook: BotWebhookSummary): string {
   return parts.join(" · ")
 }
 
-function parseAllowedSendersInput(raw: string): string[] {
-  return [
-    ...new Set(
-      raw
-        .split(/[\n,]+/)
-        .map((entry) => entry.trim())
-        .filter((entry) => entry.length > 0),
-    ),
-  ]
-}
 
 function TriggerStatusBadge({ webhook }: { webhook: BotWebhookSummary }) {
   switch (webhook.connectionStatus) {
@@ -1100,13 +1093,16 @@ function TriggerForm({
     useCreateAtom(webhook?.requireMentionInGroups ?? true),
   )
   const [error, setError] = useAtom(useCreateAtom<string | null>(null))
+  const checksAllowedSenders = isIm && accessPolicy === "allowlist"
+  const overlongSender = checksAllowedSenders ? overlongAllowedSender(allowedSendersText) : undefined
+  const allowedSendersInvalid = checksAllowedSenders && allowedSendersInputInvalid(allowedSendersText)
 
   return (
     <form
       className="space-y-6"
       onSubmit={async (event) => {
         event.preventDefault()
-        if (pending) return
+        if (pending || allowedSendersInvalid) return
         setError(null)
 
         const trimmedSecret = externalSecret.trim()
@@ -1573,16 +1569,26 @@ function TriggerForm({
                 <Label htmlFor="bot-im-allowed-senders" className="text-xs text-muted-foreground">
                   Allowed sender IDs (optional)
                 </Label>
-                <Textarea
+                <TextareaWithCounter
                   id="bot-im-allowed-senders"
                   data-testid={tid.botImAllowedSendersInput}
                   rows={2}
                   value={allowedSendersText}
-                  onChange={(event) => setAllowedSendersText(event.target.value)}
+                  onChange={setAllowedSendersText}
+                  maxLength={BOT_IM_MAX_ALLOWED_SENDERS}
+                  measure={countAllowedSenders}
+                  unit="sender IDs"
                   placeholder="One sender ID per line, or leave empty"
                   disabled={pending}
+                  aria-invalid={overlongSender !== undefined || undefined}
                   className="font-mono text-xs"
+                  containerClassName="gap-1.5"
                 />
+                {overlongSender !== undefined ? (
+                  <p role="alert" className="text-xs text-destructive">
+                    Sender IDs must be {BOT_IM_SENDER_ID_MAX_LENGTH} characters or fewer. Shorten “{overlongSender.slice(0, 24)}…”.
+                  </p>
+                ) : null}
                 <p className="text-xs leading-5 text-muted-foreground">
                   Leave empty to verify yourself with a 6-digit code in the next step.
                 </p>
@@ -1614,7 +1620,7 @@ function TriggerForm({
         <Button type="button" variant="ghost" className={control} onClick={onCancel} disabled={pending}>
           Cancel
         </Button>
-        <Button type="submit" className={control} data-testid={tid.botWebhookSubmit} disabled={pending}>
+        <Button type="submit" className={control} data-testid={tid.botWebhookSubmit} disabled={pending || allowedSendersInvalid}>
           {pending
             ? "Saving…"
             : webhook

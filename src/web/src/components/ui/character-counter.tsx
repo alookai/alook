@@ -14,13 +14,17 @@ export function isOverCharacterLimit(value: string, max: number): boolean {
   return value.length > max
 }
 
+export const countCharacters = (value: string) => value.length
+
+export const countTrimmedCharacters = (value: string) => value.trim().length
+
 const LEVEL_CLASS: Record<CharacterCountLevel, string> = {
   ok: "text-muted-foreground",
   near: "text-warning",
   full: "text-destructive",
 }
 
-export function CharacterCounter({ id, length, max, className }: { id?: string; length: number; max: number; className?: string }) {
+export function CharacterCounter({ id, length, max, unit = "characters", className }: { id?: string; length: number; max: number; unit?: string; className?: string }) {
   const level = characterCountLevel(length, max)
   const over = length > max
   return (
@@ -32,7 +36,7 @@ export function CharacterCounter({ id, length, max, className }: { id?: string; 
       className={cn("text-xs tabular-nums transition-colors duration-150", LEVEL_CLASS[level], className)}
     >
       {length} / {max}
-      {over ? <span className="sr-only"> characters, {length - max} over the limit</span> : <span className="sr-only"> characters</span>}
+      {over ? <span className="sr-only"> {unit}, {length - max} over the limit</span> : <span className="sr-only"> {unit}</span>}
     </p>
   )
 }

@@ -24,8 +24,10 @@ export function getAlookPageEmbeds(embeds: readonly unknown[] | undefined): Aloo
 
 export const AlookPageSourceSchema = z.strictObject({ sourceMessageId: z.string().min(1).max(128).optional() });
 
+export const ALOOK_PAGE_COMMENT_TEXT_MAX = 8000;
+
 export const AlookPageCommentSchema = AlookPageSourceSchema.extend({
-  text: z.string().trim().min(1).max(8000),
+  text: z.string().trim().min(1).max(ALOOK_PAGE_COMMENT_TEXT_MAX),
   location: z.string().trim().min(1).max(1024).optional(),
 });
 

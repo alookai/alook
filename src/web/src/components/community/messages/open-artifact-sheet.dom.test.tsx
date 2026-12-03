@@ -200,6 +200,11 @@ describe("OpenArtifactSheet", () => {
 
     fireEvent.click(screen.getByTestId(tid.openArtifactCommentTrigger))
     const input = await waitFor(() => screen.getByTestId(tid.openArtifactCommentInput))
+    fireEvent.change(input, { target: { value: `  ${"c".repeat(8001)}  ` } })
+    expect(screen.getByText("8001 / 8000", { exact: false })).toBeInTheDocument()
+    expect(screen.getByTestId(tid.openArtifactCommentSubmit)).toBeDisabled()
+    fireEvent.submit(input.closest("form")!)
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
     fireEvent.change(input, { target: { value: "Clarify chart subtitle" } })
     fireEvent.click(screen.getByTestId(tid.openArtifactCommentSubmit))
 
