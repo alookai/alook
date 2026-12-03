@@ -686,4 +686,37 @@ describe("MessageList virtualized scroll integration", () => {
     expect(getCachedItemSize(scopeKey, "msg:id:m0", 390)).toBe(188)
     view.unmount()
   })
+
+  it("positions virtual rows via style.top without translate3d so sticky descendants compute against scrolled layout bounds", () => {
+    const messages = makeMessages(80)
+    const view = render(React.createElement(MessageList, {
+      channelId: "chan-position-mode",
+      channel: "general",
+      messages,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      onOpenThread: vi.fn(),
+    }))
+    resize()
+
+    const root = view.getByTestId(tid.messageScroller)
+    fireEvent.wheel(root, { deltaY: -400 })
+    act(() => root.scrollTo({ top: 1200 }))
+    runFrames()
+
+    expect(root.scrollTop).toBeGreaterThan(500)
+    const mountedRows = Array.from(root.querySelectorAll<HTMLElement>(".message-virtual-row"))
+    expect(mountedRows.length).toBeGreaterThan(0)
+    let positiveTopCount = 0
+    for (const row of mountedRows) {
+      expect(row.classList.contains("top-0")).toBe(false)
+      expect(row.style.transform).toBe("")
+      expect(row.style.top).toMatch(/^\d+(?:\.\d+)?px$/)
+      if (Number.parseFloat(row.style.top) > 500) {
+        positiveTopCount += 1
+      }
+    }
+    expect(positiveTopCount).toBeGreaterThan(0)
+    view.unmount()
+  })
 })
