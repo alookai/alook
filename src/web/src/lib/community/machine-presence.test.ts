@@ -5,12 +5,13 @@ const now = Date.parse("2026-12-03T12:00:00Z")
 const ago = (seconds: number) => new Date(now - seconds * 1000).toISOString()
 
 describe("machinePresence", () => {
-  it("is online under 45s since the last server renew, stale from 45s and offline from 60s", () => {
+  it("is online under 45s since the last server renew, stale from 45s and offline from 90s", () => {
     expect(machinePresence("online", ago(10), now)).toBe("online")
     expect(machinePresence("online", ago(44), now)).toBe("online")
     expect(machinePresence("online", ago(45), now)).toBe("stale")
-    expect(machinePresence("online", ago(59), now)).toBe("stale")
-    expect(machinePresence("online", ago(60), now)).toBe("offline")
+    expect(machinePresence("online", ago(60), now)).toBe("stale")
+    expect(machinePresence("online", ago(89), now)).toBe("stale")
+    expect(machinePresence("online", ago(90), now)).toBe("offline")
   })
 
   it("trusts an offline status and reports unknown when status is missing", () => {
