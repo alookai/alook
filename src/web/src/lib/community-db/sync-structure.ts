@@ -218,7 +218,7 @@ export function publishCommunityGroupDmCreated(
         preview: conversation.preview,
         memberCount: conversation.memberCount,
         memberPreviewIds: previews.map((profile) => profile.id),
-      }, registry.collections.channels.get(conversation.id))])
+      }, registry.collections.channels.get(conversation.id))], ["id"])
       upsertRows(registry, "channelMemberships", [
         canonicalChannelMembershipRow(conversation.id, viewerId, "access", { source: "explicit" }),
       ])
@@ -464,6 +464,7 @@ export function patchCanonicalCommunityChannel(
   queryClient: QueryClient,
   channelId: string,
   patch: (row: ChannelRow) => ChannelRow,
+  eventFields?: readonly string[],
 ) {
   const registry = getCommunityDbRegistry(queryClient)
   if (!registry) return false
@@ -472,7 +473,7 @@ export function patchCanonicalCommunityChannel(
     "channels",
     patch,
     (row) => row.id === channelId,
-    undefined, undefined, [channelId],
+    undefined, eventFields, [channelId],
   ))
 }
 

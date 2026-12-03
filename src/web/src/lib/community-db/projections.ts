@@ -421,11 +421,9 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
         const scope = attentionByChannelId.get(channel.id)
         if (channel.type === "group_dm") {
           const accessUsers = accessUsersByChannelId.get(channel.id) ?? []
-          const previewIds = accessUsers.length > 1
-            ? accessUsers.slice(0, 4)
-            : channel.memberPreviewIds && channel.memberPreviewIds.length > 0
-              ? channel.memberPreviewIds
-              : accessUsers.slice(0, 4)
+          const previewIds = channel.memberPreviewIds && channel.memberPreviewIds.length > 0
+            ? channel.memberPreviewIds
+            : accessUsers.slice(0, 4)
           const memberPreviews: GroupDmMemberPreview[] = previewIds.map((userId) => {
             const raw = profileById.get(userId)
             const profile = readCommunityProfile(raw, userId)
@@ -438,9 +436,7 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
             }
           })
           const displayName = formatGroupDmDisplayName(channel.name, memberPreviews)
-          const memberCount = accessUsers.length > 1
-            ? accessUsers.length
-            : (channel.memberCount ?? Math.max(accessUsers.length, memberPreviews.length))
+          const memberCount = channel.memberCount ?? Math.max(accessUsers.length, memberPreviews.length)
           return [{
             id: channel.id,
             userId: "",

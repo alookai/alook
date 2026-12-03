@@ -352,6 +352,23 @@ function notifyAttentionCollectionWrite(registry: CommunityDbRegistry) {
   attentionWriteHook?.(registry)
 }
 
+function mergeProtectedQueryRow<T extends object>(
+  previous: T,
+  incoming: T,
+  revisions: ReadonlyMap<string, number> | undefined,
+  requestRevision: number,
+): T {
+  if (!revisions || revisions.size === 0) return incoming
+  if ((revisions.get("*") ?? 0) > requestRevision) return previous
+  let merged: Record<string, unknown> | null = null
+  for (const [field, revision] of revisions) {
+    if (revision <= requestRevision || !(field in previous)) continue
+    merged ??= { ...(incoming as Record<string, unknown>) }
+    merged[field] = (previous as Record<string, unknown>)[field]
+  }
+  return (merged ?? incoming) as T
+}
+
 export function replaceRows<N extends CollectionName>(
   registry: CommunityDbRegistry,
   name: N,
@@ -384,7 +401,10 @@ export function replaceRows<N extends CollectionName>(
     if (nextByKey.has(key)) {
       const context = canonicalWriteContexts.get(registry.queryClient)
       const revisions = canonicalRevisionState(registry.queryClient).fieldRevisions.get(canonicalEntityKey(name, key))
-      if (context?.kind === "query" && !Array.from(revisions?.values() ?? []).some(revision => revision > context.requestRevision)) nextByKey.set(key, row)
+      if (context?.kind === "query") {
+        const previous = nextByKey.get(key)!
+        nextByKey.set(key, mergeProtectedQueryRow(previous, row, revisions, context.requestRevision))
+      }
       clearPendingOperations(registry, name, [key])
       continue
     }
@@ -424,7 +444,7 @@ export function upsertRows<N extends CollectionName>(
     } else if (previous) {
       const context = canonicalWriteContexts.get(registry.queryClient)
       const revisions = canonicalRevisionState(registry.queryClient).fieldRevisions.get(canonicalEntityKey(name, key))
-      if (context?.kind === "query" && !Array.from(revisions?.values() ?? []).some(revision => revision > context.requestRevision)) next.set(key, row)
+      if (context?.kind === "query") next.set(key, mergeProtectedQueryRow(previous, row, revisions, context.requestRevision))
       else next.set(key, previous)
       clearPendingOperations(registry, name, [key])
     } else {
@@ -594,6 +614,9 @@ function referencedProfileIds(registry: CommunityDbRegistry) {
   }
   for (const row of collectionRows(registry, "channelMemberships")) {
     ids.add(row.userId)
+  }
+  for (const row of collectionRows(registry, "channels")) {
+    for (const previewId of row.memberPreviewIds ?? []) ids.add(previewId)
   }
   for (const row of collectionRows(registry, "friendships")) ids.add(row.userId)
   for (const row of collectionRows(registry, "messages")) {

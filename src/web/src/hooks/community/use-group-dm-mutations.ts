@@ -57,7 +57,7 @@ export function useInviteGroupDmMembers(channelId: string) {
       patchCanonicalCommunityChannel(queryClient, channelId, (row) => ({
         ...row,
         memberCount: response.memberCount,
-      }))
+      }), ["memberCount"])
       void queryClient.invalidateQueries({ queryKey: communityKeys.channelMembers(channelId, "access"), exact: true })
       void queryClient.invalidateQueries({ queryKey: communityKeys.dms(), exact: true })
       return response
@@ -74,7 +74,7 @@ export function useRenameGroupDm(channelId: string) {
         method: "PATCH",
         body: JSON.stringify({ name: trimmed }),
       })
-      patchCanonicalCommunityChannel(queryClient, channelId, (row) => ({ ...row, name: trimmed }))
+      patchCanonicalCommunityChannel(queryClient, channelId, (row) => ({ ...row, name: trimmed }), ["name"])
       void queryClient.invalidateQueries({ queryKey: communityKeys.dms(), exact: true })
       return trimmed
     },
@@ -105,7 +105,7 @@ export function useRemoveGroupDmMember(channelId: string) {
           row.memberCount != null
             ? { ...row, memberCount: Math.max(1, row.memberCount - 1) }
             : row
-        ))
+        ), ["memberCount"])
         void queryClient.invalidateQueries({ queryKey: communityKeys.channelMembers(channelId, "access"), exact: true })
       }
       void queryClient.invalidateQueries({ queryKey: communityKeys.dms(), exact: true })

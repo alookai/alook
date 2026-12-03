@@ -73,6 +73,7 @@ export function projectCommunityWsEventToDb(
           (row) => ({ ...row, lastMessageAt: event.message.createdAt }),
           (row) => row.id === event.channelId,
           [event.channelId],
+          ["lastMessageAt"],
         )
       }
       return projected

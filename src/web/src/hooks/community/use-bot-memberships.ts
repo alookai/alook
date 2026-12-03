@@ -85,6 +85,9 @@ export function useBotMemberships(botId: string, open: boolean) {
         ? [{ kind: "bot-server", botId, id: target.id }]
         : [{ kind: "bot-channel", botId, id: target.resourceId! }], confirmation).catch(error => console.error("Bot membership retirement failed", error))
       void client.invalidateQueries({ queryKey }).catch(() => undefined)
+      if (target.kind === "group_dm") {
+        void client.invalidateQueries({ queryKey: communityKeys.dms(), exact: true }).catch(() => undefined)
+      }
     },
   })
   const leave = async (target: BotMembershipTarget) => {
