@@ -1161,7 +1161,7 @@ test("MessageBlockActionBar sticky overlay stays inside block bounds at rest and
   const serverId = await actors.seed.seedServer("alice", `Block Action Bounds ${Date.now()}`)
   const channelId = await actors.seed.seedChannel("alice", serverId, "block-action-bounds")
 
-  for (let i = 1; i <= 6; i++) {
+  for (let i = 1; i <= 16; i++) {
     await actors.seed.seedMessage("alice", channelId, `Leading spacer message ${i}\nExtra line for top headroom`)
   }
 
@@ -1218,9 +1218,14 @@ test("MessageBlockActionBar sticky overlay stays inside block bounds at rest and
 
   for (const target of targets) {
     const wrapperLocator = page.locator(target.selector).nth(target.index)
-    // Scroll into view incrementally from top if virtualized out of current window
+    // Locate the target row if virtualized outside the initial tail window
     if (await wrapperLocator.count() === 0) {
-      await scroller.evaluate((el) => { el.scrollTop = 0 })
+      const maxScroll = await scroller.evaluate((el) => el.scrollHeight - el.clientHeight)
+      for (const ratio of [0.35, 0.2, 0.5, 0]) {
+        await scroller.evaluate((el, y) => { el.scrollTop = y }, Math.round(maxScroll * ratio))
+        await page.waitForTimeout(100)
+        if (await wrapperLocator.count() > 0) break
+      }
     }
     await expect(wrapperLocator).toBeVisible()
     await wrapperLocator.scrollIntoViewIfNeeded()
@@ -1237,6 +1242,7 @@ test("MessageBlockActionBar sticky overlay stays inside block bounds at rest and
         if (!wrapper) throw new Error(`Missing wrapper for ${opts.name}`)
         const bar = wrapper.querySelector<HTMLElement>('[data-slot="message-block-action-bar"]')
         const sticky = wrapper.querySelector<HTMLElement>('[data-slot="message-block-action-bar-sticky"]')
+        const virtualRow = wrapper.closest<HTMLElement>(".message-virtual-row")
         if (!bar || !sticky) throw new Error(`Missing action bar for ${opts.name}`)
         const inner = opts.innerSelector ? wrapper.querySelector<HTMLElement>(opts.innerSelector) : null
         const sr = scrollEl.getBoundingClientRect()
@@ -1245,6 +1251,7 @@ test("MessageBlockActionBar sticky overlay stays inside block bounds at rest and
         const st = sticky.getBoundingClientRect()
         const ir = inner ? inner.getBoundingClientRect() : null
         return {
+          scrollTop: scrollEl.scrollTop,
           scrollerTop: sr.top,
           wrapperTop: wr.top,
           wrapperBottom: wr.bottom,
@@ -1255,12 +1262,13 @@ test("MessageBlockActionBar sticky overlay stays inside block bounds at rest and
           barRight: br.right,
           barHeight: br.height,
           stickyHeight: st.height,
+          rowTransform: virtualRow ? getComputedStyle(virtualRow).transform : null,
           innerTop: ir?.top ?? null,
           innerBottom: ir?.bottom ?? null,
         }
       }
 
-      // 1. At rest: place wrapper 80px below scroller top
+      // 1. At rest: place wrapper 80px below scroller top (with scrollTop > 500)
       const initial = measure()
       scrollEl.scrollTop += initial.wrapperTop - (initial.scrollerTop + 80)
       await waitFrame()
@@ -1283,19 +1291,25 @@ test("MessageBlockActionBar sticky overlay stays inside block bounds at rest and
       return { rest, mid, clamped }
     }, target)
 
+    // Virtual row uses top positioning (no CSS transform) so sticky computes at real scrolled Y
+    expect(measurements.rest.rowTransform, `${target.name} virtual row transform`).toBe("none")
+
     // Sticky host must have real toolbar height (never h-0)
     expect(measurements.rest.stickyHeight, `${target.name} sticky height`).toBeGreaterThanOrEqual(24)
 
-    // At rest: 6px top & right inset inside wrapper bounds
-    expect(measurements.rest.barTop, `${target.name} rest top inset`).toBeGreaterThanOrEqual(measurements.rest.wrapperTop + 4)
+    // At rest with scrollTop > 500: bar stays pinned to TOP-RIGHT (+6px inset), never clamped to bottom
+    expect(measurements.rest.scrollTop, `${target.name} rest scrollTop > 500`).toBeGreaterThan(500)
+    expect(measurements.rest.barTop - measurements.rest.wrapperTop, `${target.name} rest top inset >= 4`).toBeGreaterThanOrEqual(4)
+    expect(measurements.rest.barTop - measurements.rest.wrapperTop, `${target.name} rest top inset <= 10`).toBeLessThanOrEqual(10)
     expect(measurements.rest.barBottom, `${target.name} rest bottom`).toBeLessThanOrEqual(measurements.rest.wrapperBottom - 4)
     expect(measurements.rest.barRight, `${target.name} rest right inset`).toBeLessThanOrEqual(measurements.rest.wrapperRight - 4)
 
-    // Mid-scroll: bar stays within wrapper bounds and sticks near scrollport top
+    // Mid-scroll: bar stays within wrapper bounds and sticks near scrollport top (+6px)
     if (measurements.mid) {
       expect(measurements.mid.barTop, `${target.name} mid top >= wrapper`).toBeGreaterThanOrEqual(measurements.mid.wrapperTop - 0.5)
       expect(measurements.mid.barBottom, `${target.name} mid bottom <= wrapper`).toBeLessThanOrEqual(measurements.mid.wrapperBottom + 0.5)
-      expect(measurements.mid.barTop, `${target.name} mid sticky top`).toBeGreaterThanOrEqual(measurements.mid.scrollerTop + 4)
+      expect(measurements.mid.barTop - measurements.mid.scrollerTop, `${target.name} mid sticky top >= 4`).toBeGreaterThanOrEqual(4)
+      expect(measurements.mid.barTop - measurements.mid.scrollerTop, `${target.name} mid sticky top <= 10`).toBeLessThanOrEqual(10)
     }
 
     // Bottom-clamped: verify we actually reached the bottom-clamped scroll state and bar stays strictly inside [wrapper.top, wrapper.bottom]
@@ -1305,7 +1319,8 @@ test("MessageBlockActionBar sticky overlay stays inside block bounds at rest and
 
     // For code blocks, verify alignment directly against [data-streamdown="code-block"] as well
     if (target.innerSelector) {
-      expect(measurements.rest.barTop, `${target.name} rest top vs code-block`).toBeGreaterThanOrEqual(measurements.rest.innerTop! + 4)
+      expect(measurements.rest.barTop - measurements.rest.innerTop!, `${target.name} rest top vs code-block >= 4`).toBeGreaterThanOrEqual(4)
+      expect(measurements.rest.barTop - measurements.rest.innerTop!, `${target.name} rest top vs code-block <= 10`).toBeLessThanOrEqual(10)
       expect(measurements.clamped.barBottom, `${target.name} clamped bottom vs code-block`).toBeLessThanOrEqual(measurements.clamped.innerBottom! - 4)
     }
   }

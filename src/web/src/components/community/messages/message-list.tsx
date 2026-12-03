@@ -131,7 +131,7 @@ function VirtualizedMessageRows({
             key={virtualRow.key}
             data-index={virtualRow.index}
             ref={virtualizer.measureElement}
-            className="message-virtual-row absolute top-0 left-0 w-full"
+            className="message-virtual-row absolute left-0 w-full"
           >
             {renderMessageListRow(item, resolvedProps, controller)}
           </div>

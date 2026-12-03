@@ -306,6 +306,7 @@ export function useMessageListVirtualizer({
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLElement>({
     ...COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
+    directDomUpdatesMode: "position",
     count: items.length,
     initialRect: MESSAGE_LIST_INITIAL_RECT,
     getScrollElement,
