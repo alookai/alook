@@ -4,9 +4,10 @@ import type { DiagramPlugin } from "streamdown"
 import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import technostalgiaCss from "@/components/brand/technostalgia.module.css?raw"
 import { requestNativeBack } from "@/components/ui/native-back-layer"
-import { MESSAGE_BLOCK_EXPANDED_STORAGE_KEY } from "@/hooks/community/use-message-block-actions"
+import { MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, usePersistedBlockExpanded } from "@/hooks/community/use-message-block-actions"
 import { tid } from "@/lib/community/testids"
 import { HtmlAttachmentPreview } from "./html-attachment-preview"
 import { ChannelPill, MentionPill, ServerPill } from "./inline-marks"
@@ -62,16 +63,28 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
     vi.unstubAllGlobals()
   })
 
-  it("renders a sticky zero-height hover/focus-within/touch pill with composable button slots", () => {
+  it("renders a sticky zero-height hover/focus-within/touch pill with composable button slots", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("hover: hover"),
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
     const onClick = vi.fn()
     const view = renderCommunity(
-      <div className="group/block relative">
-        <MessageBlockActionBar ariaLabel="Custom actions">
-          <MessageBlockActionButton label="Copy item" onClick={onClick}>
-            <span>C</span>
-          </MessageBlockActionButton>
-        </MessageBlockActionBar>
-      </div>,
+      <TooltipProvider delay={0}>
+        <div className="group/block relative">
+          <MessageBlockActionBar ariaLabel="Custom actions">
+            <MessageBlockActionButton label="Copy item" onClick={onClick}>
+              <span>C</span>
+            </MessageBlockActionButton>
+          </MessageBlockActionBar>
+        </div>
+      </TooltipProvider>,
     )
 
     const stickyHost = view.container.querySelector<HTMLElement>('[data-slot="message-block-action-bar-sticky"]')!
@@ -87,11 +100,25 @@ describe("MessageBlockActionBar & MessageBlockFullscreenModal primitives", () =>
 
     const bar = view.getByRole("toolbar", { name: "Custom actions" })
     expect(bar.className).toContain("[@media(hover:hover)]:opacity-0")
+    expect(bar.className).toContain("[@media(hover:hover)]:backdrop-blur-none")
     expect(bar.className).toContain("group-hover/block:opacity-100")
+    expect(bar.className).toContain("group-hover/block:backdrop-blur-xs")
     expect(bar.className).toContain("group-focus-within/block:opacity-100")
+    expect(bar.className).toContain("group-focus-within/block:backdrop-blur-xs")
     expect(bar.className).toContain("motion-reduce:transition-none")
 
+    // Resting button mounts zero tooltip portals; tooltip mounts lazily on hover and unmounts on leave
+    expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull()
     const button = view.getByRole("button", { name: "Copy item" })
+    fireEvent.pointerEnter(button, { pointerType: "mouse" })
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).toBe("Copy item")
+    })
+    fireEvent.pointerLeave(button, { pointerType: "mouse" })
+    await waitFor(() => {
+      expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull()
+    })
+
     fireEvent.click(button)
     expect(onClick).toHaveBeenCalledTimes(1)
   })
@@ -575,5 +602,46 @@ describe("Inline mention/channel/server pills inside narrow fixed-layout table c
     expect(serverPill.className).toContain("max-w-[min(100%,16rem)]")
     expect(serverPill.className).toContain("min-w-0")
     expect(serverPill.className).toContain("overflow-hidden")
+  })
+
+  it("caches localStorage once across usePersistedBlockExpanded reads and refreshes on storage events", () => {
+    window.localStorage.setItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, JSON.stringify(["block-a"]))
+    const getItemSpy = vi.spyOn(Storage.prototype, "getItem")
+
+    function Probe({ id }: { id: string }) {
+      const [expanded] = usePersistedBlockExpanded(id)
+      return <span data-testid={`probe-${id}`}>{expanded ? "open" : "closed"}</span>
+    }
+
+    const view = renderCommunity(
+      <>
+        <Probe id="block-a" />
+        <Probe id="block-b" />
+        <Probe id="block-c" />
+      </>,
+    )
+
+    expect(view.getByTestId("probe-block-a").textContent).toBe("open")
+    expect(view.getByTestId("probe-block-b").textContent).toBe("closed")
+    expect(getItemSpy).toHaveBeenCalledTimes(1)
+
+    // Rerendering does not re-read localStorage.
+    view.rerender(
+      <>
+        <Probe id="block-a" />
+        <Probe id="block-b" />
+        <Probe id="block-c" />
+      </>,
+    )
+    expect(getItemSpy).toHaveBeenCalledTimes(1)
+
+    // Cross-tab storage event refreshes the cached set.
+    window.localStorage.setItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, JSON.stringify(["block-b"]))
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: MESSAGE_BLOCK_EXPANDED_STORAGE_KEY }))
+    })
+    expect(view.getByTestId("probe-block-a").textContent).toBe("closed")
+    expect(view.getByTestId("probe-block-b").textContent).toBe("open")
+    expect(getItemSpy).toHaveBeenCalledTimes(2)
   })
 })

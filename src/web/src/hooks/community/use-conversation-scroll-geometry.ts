@@ -82,9 +82,7 @@ export function messageContentBounds(element: HTMLElement | null) {
   if (!element) return null
   const rect = element.getBoundingClientRect()
   if (rect.height <= 0) return null
-  const overflow = window.getComputedStyle(element).overflowY
-  const height = overflow === "visible" || overflow === "" ? measureMessageRow(element) : rect.height
-  return { top: rect.top, bottom: rect.top + height, height }
+  return { top: rect.top, bottom: rect.bottom, height: rect.height }
 }
 
 export function computeLoadedBelowCount(items: FlatItem[], root: HTMLDivElement | null, viewportInsetEnd: number): number {

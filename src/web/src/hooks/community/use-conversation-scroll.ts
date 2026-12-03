@@ -141,6 +141,18 @@ function createScrollEngine(
   let lastReportedReading: { entry: object | null | undefined; scope: ConversationListScope | undefined; window: object | undefined; messageId: string } | null = null
   let automaticReadingEpoch: number | null = null
   let rafId: number | null = null
+  let scrollBookkeepingRafId: number | null = null
+  let scrollBookkeepingNeedsAnchor = false
+  let scrollBookkeepingReportReading = false
+
+  const cancelScrollBookkeeping = () => {
+    if (scrollBookkeepingRafId !== null) {
+      window.cancelAnimationFrame(scrollBookkeepingRafId)
+      scrollBookkeepingRafId = null
+    }
+    scrollBookkeepingNeedsAnchor = false
+    scrollBookkeepingReportReading = false
+  }
 
   const clearSmoothSnapTimer = () => { if (smoothSnapTimer !== null) { clearTimeout(smoothSnapTimer); smoothSnapTimer = null } }
   const setReadReady = (ready: boolean) => {
@@ -498,7 +510,7 @@ function createScrollEngine(
     updateNewDividerVisibility,
     requestPresentPosition,
     resetForEntry(firstKey: string | null, tailKey: string | undefined) {
-      olderFillRetired = false; pagination = null; setPaginationDirection(null); clearSmoothSnapTimer()
+      olderFillRetired = false; pagination = null; setPaginationDirection(null); clearSmoothSnapTimer(); cancelScrollBookkeeping()
       finishNewOp("cancelled"); presentOp = null; hiddenResumeFollowing = null; manualOriginEpoch = null
       presentOriginEpoch = null; targetIntent = null; positionedTarget = null; lastReportedReading = null
       automaticReadingEpoch = null; writeFence = null
@@ -521,7 +533,7 @@ function createScrollEngine(
           hiddenResumeFollowing = { entry: props.positionEntry, root }
         } else if (props.dataState === "error" || props.dataState === "empty") hiddenResumeFollowing = null
         manualOriginEpoch = null; presentOriginEpoch = null; setResumeValidated(false); pagination = null; setPaginationDirection(null)
-        clearSmoothSnapTimer()
+        clearSmoothSnapTimer(); cancelScrollBookkeeping()
         if (rafId !== null) { window.cancelAnimationFrame(rafId); rafId = null }
         return
       }
@@ -704,6 +716,34 @@ function createScrollEngine(
     },
     attachDom(root: HTMLDivElement) {
       const getState = (): ScrollState => state
+      const flushScrollBookkeeping = () => {
+        if (scrollBookkeepingRafId !== null) {
+          window.cancelAnimationFrame(scrollBookkeepingRafId)
+          scrollBookkeepingRafId = null
+        }
+        const needsAnchor = scrollBookkeepingNeedsAnchor
+        const shouldReportReading = scrollBookkeepingReportReading
+        scrollBookkeepingNeedsAnchor = false
+        scrollBookkeepingReportReading = false
+        if (!props.visible || !root.isConnected || root.clientHeight <= 0) return
+        let anchor: ReadingAnchor | null | undefined
+        if (needsAnchor && state.mode === "detached") {
+          anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd)
+          state.anchor = anchor
+        }
+        syncIndicators(false)
+        updateNewDividerVisibility(true)
+        if (shouldReportReading) reportReadingMessage(false, anchor)
+      }
+      const scheduleScrollBookkeeping = (needsAnchor: boolean, shouldReportReading: boolean) => {
+        scrollBookkeepingNeedsAnchor ||= needsAnchor
+        scrollBookkeepingReportReading ||= shouldReportReading
+        if (scrollBookkeepingRafId !== null) return
+        scrollBookkeepingRafId = window.requestAnimationFrame(() => {
+          scrollBookkeepingRafId = null
+          flushScrollBookkeeping()
+        })
+      }
       const onScroll = () => {
         if (!props.visible || root.clientHeight <= 0) return
         const prevGeo = lastGeometry
@@ -725,14 +765,14 @@ function createScrollEngine(
             else { writeFence = null; clearSmoothSnapTimer() }
           }
         }
-        if (isOwn) { snapshotGeometry(root); syncIndicators(false); updateNewDividerVisibility(true); return }
+        if (isOwn) { snapshotGeometry(root); scheduleScrollBookkeeping(false, false); return }
         if (state.mode === "following" && hiddenResumeFollowing !== null) {
           if (props.initialScrollReady && props.items.some((item) => item.kind === "message") && !props.hasMoreNewer && !props.presentPending) reconcileScroll("resume")
-          syncIndicators(false); updateNewDividerVisibility(true); return
+          scheduleScrollBookkeeping(false, false); return
         }
         const shChanged = !!prevGeo && prevGeo.scrollHeight !== root.scrollHeight
         if (shChanged && state.mode === "following" && !(props.hasMoreNewer && props.dataState === "ready" && initialSettled)) {
-          reconcileScroll("content-resize"); updateNewDividerVisibility(true); return
+          reconcileScroll("content-resize"); scheduleScrollBookkeeping(false, false); return
         }
         if (Math.abs(delta) > 0.5) {
           const upwardAwayFromBottom = delta < 0 && dist > PHYSICAL_BOTTOM_TOLERANCE_PX
@@ -745,35 +785,44 @@ function createScrollEngine(
             else if (delta > 0) pt.draggedDown = true
           }
         }
-        let anchor: ReadingAnchor | null | undefined
+        let needsAnchor = false
         if (state.mode === "following") {
           if (root.scrollHeight > root.clientHeight + 1 && dist > CONVERSATION_TAIL_SPACE_PX && root.scrollTop < prevTop) detach(true, "user")
           else if (dist <= CONVERSATION_TAIL_SPACE_PX) state.tailOffsetPx = Math.max(0, Math.min(dist, CONVERSATION_TAIL_SPACE_PX))
         } else if (state.mode === "detached") {
           if (delta > 0) tryReattach(true, false)
           const cur = getState()
-          if (cur.mode === "detached") { anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd); cur.anchor = anchor }
+          if (cur.mode === "detached") {
+            if (cur.anchor && delta !== 0) {
+              cur.anchor = { ...cur.anchor, viewportOffset: cur.anchor.viewportOffset - delta }
+            }
+            needsAnchor = true
+          }
         } else if (Math.abs(delta) > 0.5 && !shChanged && (!!fence || initialSettled)) {
           detach(true, "user")
           if (delta > 0) tryReattach(true, false)
-          const cur = getState()
-          if (cur.mode === "detached") { anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd); cur.anchor = anchor }
+          if (getState().mode === "detached") needsAnchor = true
         } else {
           reconcileScroll("jump", { allowNotify: true })
         }
-        snapshotGeometry(root); syncIndicators(false); updateNewDividerVisibility(true); reportReadingMessage(false, anchor)
+        snapshotGeometry(root); scheduleScrollBookkeeping(needsAnchor, true)
       }
 
       const onScrollEnd = () => {
+        if (scrollBookkeepingRafId !== null) flushScrollBookkeeping()
         if (props.visible && root.clientHeight > 0 && state.mode === "jumping" && state.behavior === "smooth") {
           reconcileScroll("jump", { allowNotify: true, forceSnap: true })
         }
       }
       const canUpwardTakeover = () => root.scrollHeight > root.clientHeight + 1 || props.hasMoreNewer || state.mode === "jumping"
-      const onUpward = () => {
+      const onUpward = (captureWhenDetached = true) => {
         if (!props.visible || root.clientHeight <= 0 || !canUpwardTakeover()) return
         if (state.mode !== "detached") detach(true, "user")
-        else { manualOriginEpoch = epoch; presentOriginEpoch = null; state.anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd) }
+        else {
+          manualOriginEpoch = epoch
+          presentOriginEpoch = null
+          if (captureWhenDetached) state.anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd)
+        }
       }
       const onDownward = () => {
         if (!props.visible || root.clientHeight <= 0 || state.mode === "following") return
@@ -783,7 +832,7 @@ function createScrollEngine(
       const onWheel = (ev: WheelEvent) => {
         if (!props.visible || root.clientHeight <= 0 || ev.deltaY === 0) return
         if (ev.deltaY > 0) { onDownward(); return }
-        if (ev.deltaY <= -WHEEL_UPWARD_THRESHOLD_PX && canUpwardTakeover() && !canScrollableDescendantScrollUp(ev.target, root)) onUpward()
+        if (ev.deltaY <= -WHEEL_UPWARD_THRESHOLD_PX && canUpwardTakeover() && !canScrollableDescendantScrollUp(ev.target, root)) onUpward(false)
       }
       const onKeyDown = (ev: KeyboardEvent) => {
         if (!props.visible || root.clientHeight <= 0 || isInteractiveKeyboardTarget(ev.target)) return
@@ -880,7 +929,7 @@ function createScrollEngine(
         alive = false
         ac.abort()
         ro.disconnect(); mo.disconnect(); footerMo?.disconnect()
-        activeTouch = null; activePointers.clear(); clearSmoothSnapTimer()
+        activeTouch = null; activePointers.clear(); clearSmoothSnapTimer(); cancelScrollBookkeeping()
         if (rafId !== null) { window.cancelAnimationFrame(rafId); rafId = null }
         if (fenceClearRaf !== null) { window.cancelAnimationFrame(fenceClearRaf); fenceClearRaf = null }
       }
@@ -955,7 +1004,7 @@ function createScrollEngine(
       reportReadingMessage(true)
     },
     dispose() {
-      finishNewOp("retired"); clearSmoothSnapTimer()
+      finishNewOp("retired"); clearSmoothSnapTimer(); cancelScrollBookkeeping()
       if (rafId !== null) { window.cancelAnimationFrame(rafId); rafId = null }
       if (fenceClearRaf !== null) { window.cancelAnimationFrame(fenceClearRaf); fenceClearRaf = null }
     },

@@ -133,7 +133,7 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
   })
   return renderMessageListView(resolvedProps, controller, () => (
     <MessageUpdateMotionContext.Provider value={motionActive}>
-      <MessageOverlayHostProvider>
+      <MessageOverlayHostProvider scrollRef={controller.scrollRef}>
         <div
           data-message-rows
           className="mt-auto flex w-full flex-col"

@@ -312,6 +312,7 @@ function useMessageRowView({
       data-page-swipe-reply-row=""
       data-msg-read-only={readOnly ? "true" : undefined}
       data-msg-failed={m.failed ? "true" : undefined}
+      data-msg-active-bg={selected || highlighted ? "true" : undefined}
       ref={contextRowRef}
       tabIndex={interactive && interactions.contextMenuEnabled ? -1 : undefined}
       data-message-context-menu={interactive && interactions.contextMenuEnabled ? "true" : undefined}

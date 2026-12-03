@@ -1,5 +1,4 @@
-import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import * as React from "react";
+import { useSyncExternalStore } from "react";
 
 // True when the primary input is a precise pointer that can hover (mouse /
 // trackpad), false on touch / coarse pointers. Used to pick the per-message
@@ -7,22 +6,49 @@ import * as React from "react";
 // action sheet on touch — keyed off INPUT CAPABILITY, not viewport width, so a
 // touch laptop gets the sheet and a narrow desktop window stays on hover.
 //
-// Defaults to `true` until mounted (SSR has no matchMedia); the toolbar is the
-// safe default — it's hidden until hover anyway, so a touch device briefly
-// preferring it is invisible before the effect corrects it on first paint.
+// Defaults to `true` on SSR (no matchMedia); the toolbar is the safe default —
+// it's hidden until hover anyway.
 const QUERY = "(hover: hover) and (pointer: fine)";
 
+const listeners = new Set<() => void>();
+let currentMql: MediaQueryList | null = null;
+let cachedMatches = true;
+let attached = false;
+
+function handleMediaChange() {
+  const next = currentMql?.matches ?? true;
+  if (next === cachedMatches) return;
+  cachedMatches = next;
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  if (!attached && typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    currentMql = window.matchMedia(QUERY);
+    cachedMatches = currentMql.matches;
+    currentMql.addEventListener?.("change", handleMediaChange);
+    attached = true;
+  }
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0 && attached) {
+      currentMql?.removeEventListener?.("change", handleMediaChange);
+      currentMql = null;
+      attached = false;
+      cachedMatches = true;
+    }
+  };
+}
+
+function getSnapshot(): boolean {
+  if (attached) return cachedMatches;
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
+  return window.matchMedia(QUERY).matches;
+}
+
+const getServerSnapshot = () => true;
+
 export function useHoverCapable(): boolean {
-  const [hoverCapable, setHoverCapable] = useAtom(useCreateAtom(true));
-
-  React.useEffect(() => {
-    if (typeof window === "undefined" || !window.matchMedia) return;
-    const mql = window.matchMedia(QUERY);
-    const onChange = () => setHoverCapable(mql.matches);
-    onChange();
-    mql.addEventListener("change", onChange);
-    return () => mql.removeEventListener("change", onChange);
-  }, [setHoverCapable]);
-
-  return hoverCapable;
+  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }
