@@ -121,7 +121,8 @@ function createChannelWindowCacheTracker(
       version += 1
       notify()
     }
-    return client.getQueryCache().subscribe((event) => {
+    let subscribed = true
+    const unsubscribe = client.getQueryCache().subscribe((event) => {
       if (
         event.type !== "added"
         && event.type !== "removed"
@@ -135,10 +136,26 @@ function createChannelWindowCacheTracker(
       if (!matchesChannelWindowQuery(event.query.queryKey, channelId, tag, forumFeedHash, channelsCollectionHash)) {
         return
       }
+      if (event.type === "added") {
+        if (event.query.state.data === undefined) return
+        queueMicrotask(() => {
+          if (!subscribed) return
+          const nextSignature = computeWindowCacheSignature(client, channelId, tag, forumFeedKey, includeChannels)
+          if (nextSignature === lastSignature) return
+          lastSignature = nextSignature
+          version += 1
+          notify()
+        })
+        return
+      }
       lastSignature = computeWindowCacheSignature(client, channelId, tag, forumFeedKey, includeChannels)
       version += 1
       notify()
     })
+    return () => {
+      subscribed = false
+      unsubscribe()
+    }
   }
   const getSnapshot = () => version
   return { subscribe, getSnapshot }

@@ -7,12 +7,17 @@ const packagePath = (name: string) => dirname(fileURLToPath(import.meta.resolve(
 
 const config: StorybookConfig = {
   stories: ["../stories/**/*.stories.@(ts|tsx)"],
-  addons: [packagePath("@storybook/addon-docs"), packagePath("@storybook/addon-a11y"), "msw-storybook-addon", resolve(here, "blog-mdx-preset.ts"), resolve(here, "preview-server-preset.ts")],
+  addons: [packagePath("@storybook/addon-docs"), packagePath("@storybook/addon-a11y"), packagePath("@storybook/addon-vitest"), "msw-storybook-addon", resolve(here, "blog-mdx-preset.ts"), resolve(here, "preview-server-preset.ts")],
   framework: {
     name: packagePath("@storybook/nextjs-vite"),
     options: { nextConfigPath: resolve(here, "../next.config.mjs") },
   },
-  staticDirs: [{ from: "../../web/public", to: "/" }, { from: "../../web/blog/public/blog", to: "/blog" }, { from: "../public", to: "/" }],
+  staticDirs: [
+    { from: "../../web/public", to: "/" },
+    { from: "../../web/blog/public/blog", to: "/blog" },
+    { from: "../../web/blog/public/usecases", to: "/usecases" },
+    { from: "../public", to: "/" },
+  ],
   core: { disableTelemetry: true },
   async viteFinal(config) {
     const aliases = Array.isArray(config.resolve?.alias) ? config.resolve.alias : Object.entries(config.resolve?.alias ?? {}).map(([find, replacement]) => ({ find, replacement }))

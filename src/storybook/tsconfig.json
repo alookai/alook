@@ -20,6 +20,8 @@
   "include": [
     ".storybook/**/*.ts",
     ".storybook/**/*.tsx",
+    "audit/**/*.ts",
+    "audit/**/*.tsx",
     "preview/**/*.ts",
     "preview/**/*.tsx",
     "stories/**/*.ts",
@@ -27,11 +29,13 @@
     "../web/src/**/*.d.ts",
     "../web/*.d.ts",
     "*.mjs",
+    "vitest.config.ts",
     "scripts/**/*.mjs",
     "scripts/**/*.ts"
   ],
   "exclude": [
     "node_modules",
-    "storybook-static"
+    "storybook-static",
+    ".audit-report"
   ]
 }

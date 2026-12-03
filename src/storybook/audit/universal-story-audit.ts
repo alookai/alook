@@ -1,0 +1,774 @@
+export type VirtualRowOverlapViolation = {
+  stage: string
+  containerSelector: string
+  prevIndex: number
+  nextIndex: number
+  prevBottom: number
+  nextTop: number
+  overlapPx: number
+}
+
+export type ActionBarBoundsViolation = {
+  stage: string
+  barTop: number
+  barBottom: number
+  wrapperTop: number
+  wrapperBottom: number
+  reason: "above-wrapper" | "below-wrapper" | "clipped-zero-height"
+}
+
+export type HorizontalOverflowViolation = {
+  stage: string
+  scrollWidth: number
+  clientWidth: number
+  overflowPx: number
+}
+
+export type BrokenImageViolation = {
+  stage: string
+  src: string
+  alt: string
+  reason?: string
+}
+
+export type HitTestOcclusion = {
+  stage: string
+  targetTag: string
+  targetLabel: string
+  hitTag: string
+  hitSlot: string | null
+}
+
+export type GeometryAuditResult = {
+  stagesChecked: string[]
+  virtualRowOverlaps: VirtualRowOverlapViolation[]
+  actionBarViolations: ActionBarBoundsViolation[]
+  horizontalOverflows: HorizontalOverflowViolation[]
+  brokenImages: BrokenImageViolation[]
+  hitTestOcclusions: HitTestOcclusion[]
+  hitTestSampled: number
+}
+
+export type RuntimeHygieneResult = {
+  pageErrors: string[]
+  unhandledRejections: string[]
+  consoleErrors: string[]
+  failedAssetResponses: Array<{ url: string; status: number }>
+}
+
+export type PerformanceMetricsResult = {
+  cls: number
+  longTaskCount: number
+  maxLongTaskMs: number
+  mountDurationMs: number
+  perturbationDurationMs: number
+  domNodeCount: number
+  domNodeDeltaAfterUnmount: number | null
+}
+
+export type ThemeParityResult = {
+  checked: boolean
+  lightTokensResolved: boolean
+  darkTokensResolved: boolean
+  missingLightTokens: string[]
+  missingDarkTokens: string[]
+  darkVirtualRowOverlaps: VirtualRowOverlapViolation[]
+  darkActionBarViolations: ActionBarBoundsViolation[]
+  darkHorizontalOverflows: HorizontalOverflowViolation[]
+}
+
+export type UniversalStoryAuditReport = {
+  storyId: string
+  title: string
+  name: string
+  theme: "light" | "dark"
+  geometry: GeometryAuditResult
+  runtime: RuntimeHygieneResult
+  performance: PerformanceMetricsResult
+  themeParity: ThemeParityResult
+}
+
+export type ViewportSetter = (width: number, height: number) => Promise<void>
+
+export type UniversalAuditOptions = {
+  root?: HTMLElement
+  storyId?: string
+  title?: string
+  name?: string
+  theme?: "light" | "dark"
+  setViewport?: ViewportSetter
+  initialViewport?: { width: number; height: number }
+  perturbationWidths?: readonly number[]
+  skipViewportPerturbations?: boolean
+  skipHorizontalOverflowCheck?: boolean
+  skipBrokenImageCheck?: boolean
+  skipThemeParity?: boolean
+  maxHitTestSamples?: number
+  mountDurationMs?: number
+  runtimeCollector?: RuntimeHygieneCollector
+  performanceCollector?: PerformanceMetricsCollector
+}
+
+const REQUIRED_THEME_TOKENS = [
+  "--background",
+  "--foreground",
+  "--border",
+  "--card",
+  "--muted-foreground",
+] as const
+
+const INTERACTIVE_SELECTOR = [
+  "button:not(:disabled)",
+  "a[href]",
+  '[role="button"]:not([aria-disabled="true"])',
+  'input:not(:disabled):not([type="hidden"])',
+  "textarea:not(:disabled)",
+].join(", ")
+
+const OVERLAY_ANCESTOR_SELECTOR = [
+  '[role="dialog"]',
+  '[role="alertdialog"]',
+  '[role="menu"]',
+  '[role="listbox"]',
+  '[role="tooltip"]',
+  '[data-slot="popover-content"]',
+  '[data-slot="dialog-content"]',
+  '[data-slot="sheet-content"]',
+  '[data-slot="drawer-content"]',
+  '[data-slot="dropdown-menu-content"]',
+].join(", ")
+
+export function waitAnimationFrames(count = 2): Promise<void> {
+  return new Promise((resolve) => {
+    let remaining = Math.max(1, count)
+    const step = () => {
+      remaining -= 1
+      if (remaining <= 0) resolve()
+      else requestAnimationFrame(step)
+    }
+    requestAnimationFrame(step)
+  })
+}
+
+function isElementVisible(el: HTMLElement): boolean {
+  if (!el.isConnected) return false
+  const style = window.getComputedStyle(el)
+  if (style.display === "none" || style.visibility === "hidden" || Number.parseFloat(style.opacity) === 0) {
+    return false
+  }
+  const rect = el.getBoundingClientRect()
+  return rect.width > 0.5 && rect.height > 0.5
+}
+
+export type AuditQueryRoot = {
+  querySelector<E extends Element = Element>(selectors: string): E | null
+  querySelectorAll<E extends Element = Element>(selectors: string): NodeListOf<E>
+}
+
+export function checkVirtualRowOverlaps(
+  root: AuditQueryRoot,
+  stage: string,
+): VirtualRowOverlapViolation[] {
+  const violations: VirtualRowOverlapViolation[] = []
+  const containers = new Set<HTMLElement>()
+  for (const el of root.querySelectorAll<HTMLElement>("[data-message-rows]")) {
+    containers.add(el)
+  }
+  for (const indexed of root.querySelectorAll<HTMLElement>("[data-index]")) {
+    const parent = indexed.parentElement
+    if (parent && window.getComputedStyle(indexed).position === "absolute") {
+      containers.add(parent)
+    }
+  }
+
+  for (const container of containers) {
+    if (!isElementVisible(container)) continue
+    const rows = Array.from(container.children)
+      .filter((child): child is HTMLElement => child instanceof HTMLElement && child.hasAttribute("data-index"))
+      .sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index))
+      .map((el) => ({
+        index: Number(el.dataset.index),
+        rect: el.getBoundingClientRect(),
+      }))
+      .filter((row) => Number.isFinite(row.index) && row.rect.height > 0.5)
+
+    for (let i = 1; i < rows.length; i += 1) {
+      const prev = rows[i - 1]!
+      const next = rows[i]!
+      if (next.rect.top < prev.rect.bottom - 1) {
+        violations.push({
+          stage,
+          containerSelector: container.hasAttribute("data-message-rows")
+            ? "[data-message-rows]"
+            : container.getAttribute("data-slot")
+              ? `[data-slot="${container.getAttribute("data-slot")}"]`
+              : container.tagName.toLowerCase(),
+          prevIndex: prev.index,
+          nextIndex: next.index,
+          prevBottom: Math.round(prev.rect.bottom * 10) / 10,
+          nextTop: Math.round(next.rect.top * 10) / 10,
+          overlapPx: Math.round((prev.rect.bottom - next.rect.top) * 10) / 10,
+        })
+      }
+    }
+  }
+  return violations
+}
+
+export function checkActionBarBounds(
+  root: AuditQueryRoot,
+  stage: string,
+): ActionBarBoundsViolation[] {
+  const violations: ActionBarBoundsViolation[] = []
+  const bars = root.querySelectorAll<HTMLElement>('[data-slot="message-block-action-bar"]')
+  for (const bar of bars) {
+    const barStyle = window.getComputedStyle(bar)
+    if (barStyle.display === "none" || barStyle.visibility === "hidden") continue
+    const wrapper = bar.closest<HTMLElement>('.group\\/block, [data-slot="message-block-wrapper"]')
+    if (!wrapper || !isElementVisible(wrapper)) continue
+    const barRect = bar.getBoundingClientRect()
+    const wrapperRect = wrapper.getBoundingClientRect()
+    if (barRect.height <= 0.5 || barRect.width <= 0.5) {
+      violations.push({
+        stage,
+        barTop: Math.round(barRect.top * 10) / 10,
+        barBottom: Math.round(barRect.bottom * 10) / 10,
+        wrapperTop: Math.round(wrapperRect.top * 10) / 10,
+        wrapperBottom: Math.round(wrapperRect.bottom * 10) / 10,
+        reason: "clipped-zero-height",
+      })
+      continue
+    }
+    if (barRect.top < wrapperRect.top - 1) {
+      violations.push({
+        stage,
+        barTop: Math.round(barRect.top * 10) / 10,
+        barBottom: Math.round(barRect.bottom * 10) / 10,
+        wrapperTop: Math.round(wrapperRect.top * 10) / 10,
+        wrapperBottom: Math.round(wrapperRect.bottom * 10) / 10,
+        reason: "above-wrapper",
+      })
+    } else if (barRect.bottom > wrapperRect.bottom + 1) {
+      violations.push({
+        stage,
+        barTop: Math.round(barRect.top * 10) / 10,
+        barBottom: Math.round(barRect.bottom * 10) / 10,
+        wrapperTop: Math.round(wrapperRect.top * 10) / 10,
+        wrapperBottom: Math.round(wrapperRect.bottom * 10) / 10,
+        reason: "below-wrapper",
+      })
+    }
+  }
+  return violations
+}
+
+export function checkRootHorizontalOverflow(stage: string): HorizontalOverflowViolation | null {
+  const docEl = document.documentElement
+  const scrollWidth = Math.ceil(docEl.scrollWidth)
+  const clientWidth = Math.ceil(docEl.clientWidth)
+  if (clientWidth <= 0) return null
+  if (scrollWidth > clientWidth + 1) {
+    return {
+      stage,
+      scrollWidth,
+      clientWidth,
+      overflowPx: scrollWidth - clientWidth,
+    }
+  }
+  return null
+}
+
+function isSameOriginOrLocalImageSrc(src: string): boolean {
+  if (src.startsWith("/") || src.startsWith("data:") || src.startsWith("blob:")) return true
+  try {
+    const parsed = new URL(src, window.location.href)
+    if (parsed.protocol === "data:" || parsed.protocol === "blob:") return true
+    return parsed.origin === window.location.origin
+  } catch {
+    return true
+  }
+}
+
+export async function checkBrokenImages(
+  root: AuditQueryRoot,
+  stage: string,
+): Promise<BrokenImageViolation[]> {
+  const imgs = Array.from(root.querySelectorAll<HTMLImageElement>("img")).filter((img) => {
+    const src = img.getAttribute("src")
+    return Boolean(src) && isSameOriginOrLocalImageSrc(src!)
+  })
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+  const isOffscreenLazy = (img: HTMLImageElement) => {
+    if (img.loading !== "lazy" || img.complete) return false
+    const rect = img.getBoundingClientRect()
+    return rect.top >= vh || rect.bottom <= 0 || rect.left >= vw || rect.right <= 0
+  }
+  const pending = imgs.filter((img) => {
+    const src = img.getAttribute("src")
+    return Boolean(src) && !img.complete && isElementVisible(img) && !isOffscreenLazy(img)
+  })
+  if (pending.length > 0) {
+    await Promise.all(
+      pending.map(
+        (img) =>
+          new Promise<void>((resolve) => {
+            const timer = window.setTimeout(resolve, 1500)
+            const done = () => {
+              window.clearTimeout(timer)
+              resolve()
+            }
+            img.addEventListener("load", done, { once: true })
+            img.addEventListener("error", done, { once: true })
+          }),
+      ),
+    )
+  }
+
+  const violations: BrokenImageViolation[] = []
+  for (const img of imgs) {
+    const src = img.getAttribute("src")
+    if (!src) continue
+    if (!isElementVisible(img)) continue
+    if (isOffscreenLazy(img)) continue
+    if (!img.complete || img.naturalWidth === 0) {
+      const rect = img.getBoundingClientRect()
+      violations.push({
+        stage,
+        src,
+        alt: img.alt || "",
+        reason: `complete=${img.complete} natural=${img.naturalWidth}x${img.naturalHeight} loading=${img.loading} rectTop=${Math.round(rect.top)} vh=${vh}`,
+      })
+    }
+  }
+  return violations
+}
+
+export function checkInteractiveHitTest(
+  root: AuditQueryRoot,
+  stage: string,
+  maxSamples = 24,
+): { sampled: number; occlusions: HitTestOcclusion[] } {
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+  if (vw <= 0 || vh <= 0) return { sampled: 0, occlusions: [] }
+
+  const activeModal = document.querySelector<HTMLElement>(
+    '[role="dialog"][data-open], [role="alertdialog"][data-open], [data-slot="dialog-content"], [data-slot="sheet-content"], [data-slot="drawer-content"]',
+  )
+  const searchScope: AuditQueryRoot = activeModal && isElementVisible(activeModal) ? activeModal : root
+  const candidates = Array.from(searchScope.querySelectorAll<HTMLElement>(INTERACTIVE_SELECTOR))
+  const occlusions: HitTestOcclusion[] = []
+  let sampled = 0
+
+  for (const el of candidates) {
+    if (sampled >= maxSamples) break
+    if (!isElementVisible(el)) continue
+    if (el.getAttribute("aria-hidden") === "true" || el.tabIndex < 0) continue
+    const style = window.getComputedStyle(el)
+    if (style.pointerEvents === "none") continue
+
+    const rect = el.getBoundingClientRect()
+    if (rect.width < 4 || rect.height < 4) continue
+    const cx = rect.left + rect.width / 2
+    const cy = rect.top + rect.height / 2
+    if (cx < 1 || cx >= vw - 1 || cy < 1 || cy >= vh - 1) continue
+
+    sampled += 1
+    const hit = document.elementFromPoint(cx, cy) as HTMLElement | null
+    if (!hit) continue
+    if (hit === el || el.contains(hit) || hit.contains(el)) continue
+    if (hit.closest(OVERLAY_ANCESTOR_SELECTOR) && !el.closest(OVERLAY_ANCESTOR_SELECTOR)) continue
+
+    occlusions.push({
+      stage,
+      targetTag: el.tagName.toLowerCase(),
+      targetLabel: (el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 60),
+      hitTag: hit.tagName.toLowerCase(),
+      hitSlot: hit.getAttribute("data-slot") || hit.getAttribute("data-testid"),
+    })
+  }
+  return { sampled, occlusions }
+}
+
+export type RuntimeHygieneCollector = {
+  snapshot: () => RuntimeHygieneResult
+  dispose: () => void
+}
+
+function isExpectedMockApiUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url, window.location.origin)
+    return parsed.pathname.startsWith("/api/")
+  } catch {
+    return false
+  }
+}
+
+function formatConsoleArg(arg: unknown): string {
+  if (typeof arg === "string") return arg
+  if (arg instanceof Error) return `${arg.name}: ${arg.message}`
+  try {
+    return JSON.stringify(arg)
+  } catch {
+    return String(arg)
+  }
+}
+
+const BENIGN_BROWSER_RESIZE_OBSERVER_RE =
+  /ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)/
+
+export function createRuntimeHygieneCollector(): RuntimeHygieneCollector {
+  const pageErrors: string[] = []
+  const unhandledRejections: string[] = []
+  const consoleErrors: string[] = []
+  const failedAssetResponses: Array<{ url: string; status: number }> = []
+  const seenFailedUrls = new Set<string>()
+  const resourceStartIndex = performance.getEntriesByType("resource").length
+
+  const onError = (event: ErrorEvent) => {
+    const msg = event.error instanceof Error
+      ? `${event.error.name}: ${event.error.message}`
+      : event.message || "Uncaught error"
+    if (BENIGN_BROWSER_RESIZE_OBSERVER_RE.test(msg)) return
+    pageErrors.push(msg)
+  }
+
+  const onRejection = (event: PromiseRejectionEvent) => {
+    const reason = event.reason instanceof Error
+      ? `${event.reason.name}: ${event.reason.message}`
+      : String(event.reason)
+    unhandledRejections.push(reason)
+  }
+
+  const originalConsoleError = console.error
+  console.error = (...args: unknown[]) => {
+    const rendered = args.map(formatConsoleArg).join(" ")
+    if (!BENIGN_BROWSER_RESIZE_OBSERVER_RE.test(rendered)) {
+      consoleErrors.push(rendered)
+    }
+    originalConsoleError.apply(console, args)
+  }
+
+  const originalFetch = window.fetch.bind(window)
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await originalFetch(input, init)
+    const url = typeof input === "string"
+      ? input
+      : input instanceof URL
+        ? input.href
+        : input.url
+    if (response.status >= 400) {
+      const isApi = isExpectedMockApiUrl(url)
+      if (!isApi || response.status === 501) {
+        const key = `${response.status}:${url}`
+        if (!seenFailedUrls.has(key)) {
+          seenFailedUrls.add(key)
+          failedAssetResponses.push({ url, status: response.status })
+        }
+      }
+    }
+    return response
+  }
+
+  window.addEventListener("error", onError)
+  window.addEventListener("unhandledrejection", onRejection)
+
+  return {
+    snapshot() {
+      const resources = performance.getEntriesByType("resource").slice(resourceStartIndex)
+      for (const entry of resources) {
+        const timing = entry as PerformanceResourceTiming & { responseStatus?: number }
+        const status = timing.responseStatus
+        if (typeof status === "number" && status >= 400) {
+          const isApi = isExpectedMockApiUrl(timing.name)
+          if (!isApi || status === 501) {
+            const key = `${status}:${timing.name}`
+            if (!seenFailedUrls.has(key)) {
+              seenFailedUrls.add(key)
+              failedAssetResponses.push({ url: timing.name, status })
+            }
+          }
+        }
+      }
+      return {
+        pageErrors: [...pageErrors],
+        unhandledRejections: [...unhandledRejections],
+        consoleErrors: [...consoleErrors],
+        failedAssetResponses: [...failedAssetResponses],
+      }
+    },
+    dispose() {
+      window.removeEventListener("error", onError)
+      window.removeEventListener("unhandledrejection", onRejection)
+      console.error = originalConsoleError
+      window.fetch = originalFetch
+    },
+  }
+}
+
+export type PerformanceMetricsCollector = {
+  snapshot: (mountDurationMs: number, perturbationDurationMs: number, domNodeCount: number, domNodeDeltaAfterUnmount?: number | null) => PerformanceMetricsResult
+  dispose: () => void
+}
+
+export function createPerformanceMetricsCollector(): PerformanceMetricsCollector {
+  let cls = 0
+  let longTaskCount = 0
+  let maxLongTaskMs = 0
+  const observers: PerformanceObserver[] = []
+
+  if (typeof PerformanceObserver !== "undefined") {
+    try {
+      const clsObserver = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          const shift = entry as PerformanceEntry & { hadRecentInput?: boolean; value?: number }
+          if (!shift.hadRecentInput && typeof shift.value === "number") {
+            cls += shift.value
+          }
+        }
+      })
+      clsObserver.observe({ type: "layout-shift", buffered: false })
+      observers.push(clsObserver)
+    } catch {
+      // Browser may not support layout-shift observer in all contexts.
+    }
+
+    try {
+      const longTaskObserver = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          if (entry.duration > 50) {
+            longTaskCount += 1
+            if (entry.duration > maxLongTaskMs) {
+              maxLongTaskMs = entry.duration
+            }
+          }
+        }
+      })
+      longTaskObserver.observe({ type: "longtask", buffered: false })
+      observers.push(longTaskObserver)
+    } catch {
+      // Browser may not support longtask observer in all contexts.
+    }
+  }
+
+  return {
+    snapshot(mountDurationMs, perturbationDurationMs, domNodeCount, domNodeDeltaAfterUnmount = null) {
+      return {
+        cls: Math.round(cls * 10000) / 10000,
+        longTaskCount,
+        maxLongTaskMs: Math.round(maxLongTaskMs * 10) / 10,
+        mountDurationMs: Math.round(mountDurationMs * 10) / 10,
+        perturbationDurationMs: Math.round(perturbationDurationMs * 10) / 10,
+        domNodeCount,
+        domNodeDeltaAfterUnmount,
+      }
+    },
+    dispose() {
+      for (const observer of observers) {
+        observer.disconnect()
+      }
+    },
+  }
+}
+
+function readMissingThemeTokens(surface: HTMLElement): string[] {
+  const style = window.getComputedStyle(surface)
+  const missing: string[] = []
+  for (const token of REQUIRED_THEME_TOKENS) {
+    const val = style.getPropertyValue(token).trim()
+    if (!val) missing.push(token)
+  }
+  return missing
+}
+
+function findScrollableRoots(root: AuditQueryRoot): HTMLElement[] {
+  const found = new Set<HTMLElement>()
+  for (const el of root.querySelectorAll<HTMLElement>(
+    '[data-testid="community-message-scroller"], [data-slot="scroll-area-viewport"]',
+  )) {
+    if (isElementVisible(el) && el.scrollHeight > el.clientHeight + 20) {
+      found.add(el)
+    }
+  }
+  return Array.from(found).slice(0, 3)
+}
+
+function findVisibilityToggleTargets(root: AuditQueryRoot): HTMLElement[] {
+  const targets = new Set<HTMLElement>()
+  for (const rows of root.querySelectorAll<HTMLElement>("[data-message-rows]")) {
+    const scroller = rows.closest<HTMLElement>('[data-testid="community-message-scroller"]') ?? rows.parentElement
+    if (scroller && isElementVisible(scroller)) targets.add(scroller)
+  }
+  return Array.from(targets).slice(0, 2)
+}
+
+export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}): Promise<UniversalStoryAuditReport> {
+  const root = options.root ?? document.getElementById("storybook-root") ?? document.body
+  const stagesChecked: string[] = []
+  const virtualRowOverlaps: VirtualRowOverlapViolation[] = []
+  const actionBarViolations: ActionBarBoundsViolation[] = []
+  const horizontalOverflows: HorizontalOverflowViolation[] = []
+  const brokenImages: BrokenImageViolation[] = []
+  const hitTestOcclusions: HitTestOcclusion[] = []
+  let hitTestSampled = 0
+
+  const inspectStage = async (stage: string, includeImagesAndHitTest: boolean) => {
+    stagesChecked.push(stage)
+    virtualRowOverlaps.push(...checkVirtualRowOverlaps(root, stage))
+    actionBarViolations.push(...checkActionBarBounds(root, stage))
+    if (!options.skipHorizontalOverflowCheck) {
+      const overflow = checkRootHorizontalOverflow(stage)
+      if (overflow) horizontalOverflows.push(overflow)
+    }
+    if (includeImagesAndHitTest) {
+      if (!options.skipBrokenImageCheck) {
+        brokenImages.push(...(await checkBrokenImages(root, stage)))
+      }
+      const hit = checkInteractiveHitTest(root, stage, options.maxHitTestSamples ?? 24)
+      hitTestSampled += hit.sampled
+      hitTestOcclusions.push(...hit.occlusions)
+    }
+  }
+
+  const perturbationStart = performance.now()
+  await waitAnimationFrames(2)
+  await inspectStage("baseline", true)
+
+  const initialWidth = options.initialViewport?.width ?? window.innerWidth
+  const initialHeight = options.initialViewport?.height ?? window.innerHeight
+
+  if (options.setViewport && !options.skipViewportPerturbations) {
+    const widths = options.perturbationWidths ?? [820, 390]
+    for (const width of widths) {
+      if (Math.abs(width - initialWidth) < 8) continue
+      const targetHeight = width <= 420 ? 844 : initialHeight
+      await options.setViewport(width, targetHeight)
+      await waitAnimationFrames(3)
+      await inspectStage(`viewport:${width}x${targetHeight}`, false)
+    }
+    await options.setViewport(initialWidth, initialHeight)
+    await waitAnimationFrames(3)
+    await inspectStage("viewport:restore", false)
+  }
+
+  for (const scroller of findScrollableRoots(root)) {
+    const originalTop = scroller.scrollTop
+    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+    if (maxScroll > 20) {
+      for (const [label, target] of [
+        ["scroll:top", 0],
+        ["scroll:mid", Math.floor(maxScroll / 2)],
+        ["scroll:bottom", maxScroll],
+      ] as const) {
+        scroller.scrollTop = target
+        scroller.dispatchEvent(new Event("scroll"))
+        await waitAnimationFrames(2)
+        await inspectStage(label, false)
+      }
+      scroller.scrollTop = originalTop
+      scroller.dispatchEvent(new Event("scroll"))
+      await waitAnimationFrames(2)
+    }
+  }
+
+  for (const target of findVisibilityToggleTargets(root)) {
+    const prevDisplay = target.style.display
+    target.style.display = "none"
+    await waitAnimationFrames(2)
+    target.style.display = prevDisplay
+    await waitAnimationFrames(3)
+    await inspectStage("visibility:restore", false)
+  }
+
+  const surface = root.querySelector<HTMLElement>("[data-storybook-product-surface]") ?? document.documentElement
+  const themeParity: ThemeParityResult = {
+    checked: false,
+    lightTokensResolved: true,
+    darkTokensResolved: true,
+    missingLightTokens: [],
+    missingDarkTokens: [],
+    darkVirtualRowOverlaps: [],
+    darkActionBarViolations: [],
+    darkHorizontalOverflows: [],
+  }
+
+  if (!options.skipThemeParity) {
+    themeParity.checked = true
+    const docEl = document.documentElement
+    const wasDark = docEl.classList.contains("dark")
+    const prevThemeMode = docEl.getAttribute("data-theme-mode")
+    const prevTnMode = docEl.getAttribute("data-tn-mode")
+
+    if (!wasDark) {
+      themeParity.missingLightTokens = readMissingThemeTokens(surface)
+      themeParity.lightTokensResolved = themeParity.missingLightTokens.length === 0
+
+      docEl.classList.add("dark")
+      docEl.setAttribute("data-theme-mode", "dark")
+      docEl.setAttribute("data-tn-mode", "dark")
+      await waitAnimationFrames(2)
+
+      themeParity.missingDarkTokens = readMissingThemeTokens(surface)
+      themeParity.darkTokensResolved = themeParity.missingDarkTokens.length === 0
+      themeParity.darkVirtualRowOverlaps = checkVirtualRowOverlaps(root, "theme:dark")
+      themeParity.darkActionBarViolations = checkActionBarBounds(root, "theme:dark")
+      if (!options.skipHorizontalOverflowCheck) {
+        const darkOverflow = checkRootHorizontalOverflow("theme:dark")
+        if (darkOverflow) themeParity.darkHorizontalOverflows.push(darkOverflow)
+      }
+
+      docEl.classList.remove("dark")
+      if (prevThemeMode === null) docEl.removeAttribute("data-theme-mode")
+      else docEl.setAttribute("data-theme-mode", prevThemeMode)
+      if (prevTnMode === null) docEl.removeAttribute("data-tn-mode")
+      else docEl.setAttribute("data-tn-mode", prevTnMode)
+      await waitAnimationFrames(1)
+    } else {
+      themeParity.missingDarkTokens = readMissingThemeTokens(surface)
+      themeParity.darkTokensResolved = themeParity.missingDarkTokens.length === 0
+    }
+  }
+
+  const perturbationDurationMs = performance.now() - perturbationStart
+  const domNodeCount = root.querySelectorAll("*").length
+  const runtime = options.runtimeCollector?.snapshot() ?? {
+    pageErrors: [],
+    unhandledRejections: [],
+    consoleErrors: [],
+    failedAssetResponses: [],
+  }
+  const performanceMetrics = options.performanceCollector?.snapshot(
+    options.mountDurationMs ?? 0,
+    perturbationDurationMs,
+    domNodeCount,
+    null,
+  ) ?? {
+    cls: 0,
+    longTaskCount: 0,
+    maxLongTaskMs: 0,
+    mountDurationMs: Math.round((options.mountDurationMs ?? 0) * 10) / 10,
+    perturbationDurationMs: Math.round(perturbationDurationMs * 10) / 10,
+    domNodeCount,
+    domNodeDeltaAfterUnmount: null,
+  }
+
+  return {
+    storyId: options.storyId ?? "",
+    title: options.title ?? "",
+    name: options.name ?? "",
+    theme: options.theme ?? "light",
+    geometry: {
+      stagesChecked,
+      virtualRowOverlaps,
+      actionBarViolations,
+      horizontalOverflows,
+      brokenImages,
+      hitTestOcclusions,
+      hitTestSampled,
+    },
+    runtime,
+    performance: performanceMetrics,
+    themeParity,
+  }
+}

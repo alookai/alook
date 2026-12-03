@@ -5,7 +5,7 @@ const config = [
     ...config,
     languageOptions: { ...config.languageOptions, parserOptions: { ...config.languageOptions.parserOptions, project: "./tsconfig.json", tsconfigRootDir: import.meta.dirname } },
   } : config),
-  { ignores: ["storybook-static/**", "public/mockServiceWorker.js"] },
+  { ignores: ["storybook-static/**", ".audit-report/**", "public/mockServiceWorker.js"] },
   { settings: { next: { rootDir: "../web/" } } },
   { rules: { "tailwind-canonical-classes/tailwind-canonical-classes": ["warn", { cssPath: "../web/src/app/globals.css" }] } },
 ]

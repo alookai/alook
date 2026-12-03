@@ -591,7 +591,7 @@ describe("CI workflow graph", () => {
     expect(scope).toContain("--plan-file .ci/execution-plan.json")
     expect(scope).toContain("name: execution-plan-${{ github.run_id }}-${{ github.run_attempt }}")
     for (const job of [
-      "auth-build", "blog-build", "static-checks", "test-linux", ...windowsTestJobs,
+      "auth-build", "blog-build", "static-checks", "storybook-audit", "test-linux", ...windowsTestJobs,
       "app-packed-artifact",
       "e2e", "desktop-rust", "desktop-apple", "desktop-android", "ui-e2e-build", "e2e-ui", "resizable-panels-compat", "merge-reports",
       "ci-gate", "ui-e2e-gate",
@@ -665,10 +665,14 @@ describe("CI workflow graph", () => {
 
   it("gates the consolidated jobs under the stable CI Gate", () => {
     const gate = ciJob("ci-gate")
-    for (const job of ["auth-build", "static-checks", "test-linux", "app-packed-artifact"]) {
+    for (const job of ["auth-build", "static-checks", "storybook-audit", "test-linux", "app-packed-artifact"]) {
       expect(gate).toContain(`- ${job}\n`)
       expect(gate).toContain(`"name":"${job}"`)
     }
+    const storybookAudit = ciJob("storybook-audit")
+    expect(storybookAudit).toContain("if: needs.scope.outputs.run_storybook_audit == 'true'")
+    expect(storybookAudit).toContain("image: ${{ needs.scope.outputs.worker_build_image }}")
+    expect(storybookAudit).toContain("pnpm --filter @alook/storybook test")
     for (const [job, output] of [
       ["test-windows-agent-driver", "run_windows_agent_driver"],
       ["test-windows-daemon", "run_windows_daemon"],
