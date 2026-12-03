@@ -898,14 +898,17 @@ describe("MessageShareDialog exports", () => {
     expect(toast.success).not.toHaveBeenCalled()
   })
 
-  it("defaults ShareCard to Standard 560px with zero sm: breakpoints and switches Narrow/Wide presets", async () => {
+  it("defaults ShareCard to Standard 560px with zero sm: breakpoints and switches Narrow/Wide presets via Tabs", async () => {
     const renderer = await renderReady()
     const card = renderer.container.querySelector<HTMLElement>("[data-share-card]")!
+    const tabList = renderer.container.querySelector<HTMLElement>('[role="tablist"][aria-label="Card width"]')
     const narrowBtn = renderer.container.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageShareWidth("narrow")}"]`)!
     const standardBtn = renderer.container.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageShareWidth("standard")}"]`)!
     const wideBtn = renderer.container.querySelector<HTMLButtonElement>(`[data-testid="${tid.messageShareWidth("wide")}"]`)!
 
-    expect(standardBtn.getAttribute("aria-checked")).toBe("true")
+    expect(tabList).not.toBeNull()
+    expect(standardBtn.getAttribute("role")).toBe("tab")
+    expect(standardBtn.getAttribute("aria-selected")).toBe("true")
     expect(card.dataset.shareCardWidth).toBe("560")
     expect(card.style.width).toBe("560px")
     expect(card.style.minWidth).toBe("560px")
@@ -919,12 +922,12 @@ describe("MessageShareDialog exports", () => {
     }
 
     act(() => narrowBtn.click())
-    expect(narrowBtn.getAttribute("aria-checked")).toBe("true")
+    expect(narrowBtn.getAttribute("aria-selected")).toBe("true")
     expect(card.dataset.shareCardWidth).toBe("420")
     expect(card.style.width).toBe("420px")
 
     act(() => wideBtn.click())
-    expect(wideBtn.getAttribute("aria-checked")).toBe("true")
+    expect(wideBtn.getAttribute("aria-selected")).toBe("true")
     expect(card.dataset.shareCardWidth).toBe("680")
     expect(card.style.width).toBe("680px")
   })

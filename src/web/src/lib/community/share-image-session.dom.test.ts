@@ -1201,12 +1201,47 @@ describe("prepareShareImageSession", () => {
     expect(document.fonts.load).toHaveBeenCalledWith('700 14px "caveat"', "Alook")
   })
 
+  it("resolves primary computed hashed font family ahead of dataset.shareBrandFont", async () => {
+    const primaryFace = { family: "font-7f3698", status: "loaded" } as FontFace
+    vi.mocked(document.fonts.load).mockImplementation(async (font) => (
+      font === '700 14px "font-7f3698"' ? [primaryFace] : []
+    ))
+    const source = sourceCard("<span>hashed font guard</span>")
+    const brand = source.querySelector<HTMLElement>("[data-share-brand]")!
+    brand.dataset.shareBrandFont = "caveat"
+    brand.style.fontFamily = '"font-7f3698", "font-7f3698 Fallback", cursive'
+
+    await expect(prepare(source)).resolves.toMatchObject({ fontEmbedCSS: FONT_CSS })
+    expect(document.fonts.load).toHaveBeenCalledTimes(1)
+    expect(document.fonts.load).toHaveBeenCalledWith('700 14px "font-7f3698"', "Alook")
+  })
+
+  it.each([
+    ["unresolved css variable", "var(--font-brand)"],
+    ["generic family", "sans-serif"],
+    ["unset font-family", ""],
+  ])("falls back to dataset.shareBrandFont when computed font-family is %s", async (_label, computedFont) => {
+    const primaryFace = { family: "caveat", status: "loaded" } as FontFace
+    vi.mocked(document.fonts.load).mockImplementation(async (font) => (
+      font === '700 14px "caveat"' ? [primaryFace] : []
+    ))
+    const source = sourceCard("<span>fallback font guard</span>")
+    const brand = source.querySelector<HTMLElement>("[data-share-brand]")!
+    brand.dataset.shareBrandFont = "caveat"
+    brand.style.fontFamily = computedFont
+
+    await expect(prepare(source)).resolves.toMatchObject({ fontEmbedCSS: FONT_CSS })
+    expect(document.fonts.load).toHaveBeenCalledTimes(1)
+    expect(document.fonts.load).toHaveBeenCalledWith('700 14px "caveat"', "Alook")
+  })
+
   it.each([
     ["missing", null],
     ["empty", " \t "],
-  ])("keeps a %s primary brand marker as a hard preparation failure", async (_label, marker) => {
+  ])("keeps a %s primary brand marker without computed font as a hard preparation failure", async (_label, marker) => {
     const source = sourceCard("<span>font guard</span>")
     const brand = source.querySelector<HTMLElement>("[data-share-brand]")!
+    brand.style.fontFamily = ""
     if (marker === null) brand.removeAttribute("data-share-brand-font")
     else brand.dataset.shareBrandFont = marker
     const getFontCSS = vi.fn().mockResolvedValue(FONT_CSS)

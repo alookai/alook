@@ -809,13 +809,47 @@ function mountDetached(source: HTMLElement): { host: HTMLDivElement; card: HTMLE
   return { host, card }
 }
 
+const GENERIC_FONT_FAMILIES = new Set([
+  "serif",
+  "sans-serif",
+  "monospace",
+  "cursive",
+  "fantasy",
+  "system-ui",
+  "ui-serif",
+  "ui-sans-serif",
+  "ui-monospace",
+  "ui-rounded",
+  "emoji",
+  "math",
+  "fangsong",
+  "depends on user agent",
+])
+
+function primaryFontFamilyFromCss(fontFamily: string): string {
+  const trimmed = fontFamily.trim()
+  if (!trimmed || /^var\(/i.test(trimmed)) return ""
+  const match = trimmed.match(/^(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^,]+))/)
+  if (!match) return ""
+  const raw = match[1] ?? match[2] ?? match[3] ?? ""
+  const family = raw.replace(/\\(.)/g, "$1").trim()
+  if (!family || GENERIC_FONT_FAMILIES.has(family.toLowerCase())) return ""
+  return family
+}
+
+function resolvePrimaryBrandFontFamily(brand: HTMLElement): string {
+  return primaryFontFamilyFromCss(getComputedStyle(brand).fontFamily)
+    || brand.dataset.shareBrandFont?.trim()
+    || ""
+}
+
 async function loadAndEmbedFonts(
   card: HTMLElement,
   getFontCSS: ShareImageFontEmbedder,
   signal: AbortSignal,
 ): Promise<string> {
   const brand = card.querySelector<HTMLElement>("[data-share-brand]")
-  const primaryFontFamily = brand?.dataset.shareBrandFont?.trim()
+  const primaryFontFamily = brand ? resolvePrimaryBrandFontFamily(brand) : ""
   if (!brand || !primaryFontFamily) throw new Error("Share-card brand font is missing")
   const loadedFaces = await document.fonts.load(
     `700 14px ${JSON.stringify(primaryFontFamily)}`,

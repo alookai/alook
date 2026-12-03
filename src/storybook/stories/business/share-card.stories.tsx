@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState, type MouseEvent as ReactMouseEv
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { AccountFixtures } from "../../preview/business-fixtures"
 import { Button } from "@/components/ui/button"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { MessageShareDialog } from "@/components/community/messages/message-share-dialog"
 import {
   DEFAULT_SHARE_CARD_WIDTH_PRESET,
@@ -14,7 +15,6 @@ import { useSharePreviewScale } from "@/hooks/community/use-share-preview-scale"
 import { useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
 import { applyHighlightToRange, clearHighlights, hasHighlights } from "@/lib/community/highlight-range"
 import type { RenderMsg } from "@/lib/community/models/message"
-import { cn } from "@/lib/utils"
 
 type ScenarioId = "single" | "thread" | "rich"
 
@@ -179,72 +179,61 @@ function ShareCardWorkbench({
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-card p-3 shadow-(--e1)">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          <div role="radiogroup" aria-label="Card width" className="inline-flex items-center gap-0.5 rounded-lg bg-muted/70 p-0.5">
-            {SHARE_CARD_WIDTH_PRESETS.map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                role="radio"
-                aria-checked={preset === option.id}
-                onClick={() => setPreset(option.id)}
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
-                  preset === option.id
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <span>{option.label}</span>
-                <span className="tabular-nums opacity-70">{option.width}</span>
-              </button>
-            ))}
-          </div>
+          <Tabs
+            value={preset}
+            onValueChange={(next) => {
+              if (next === "narrow" || next === "standard" || next === "wide") {
+                setPreset(next)
+              }
+            }}
+          >
+            <TabsList aria-label="Card width">
+              {SHARE_CARD_WIDTH_PRESETS.map((option) => (
+                <TabsTrigger key={option.id} value={option.id} className="gap-1.5 text-xs">
+                  <span>{option.label}</span>
+                  <span className="tabular-nums opacity-70">{option.width}</span>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
 
-          <div role="radiogroup" aria-label="Viewport width" className="inline-flex items-center gap-0.5 rounded-lg bg-muted/70 p-0.5">
-            {VIEWPORT_OPTIONS.map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                role="radio"
-                aria-checked={viewportId === option.id}
-                onClick={() => setViewportId(option.id)}
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors",
-                  viewportId === option.id
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <span>{option.label}</span>
-                <span className="tabular-nums opacity-70">{option.width}</span>
-              </button>
-            ))}
-          </div>
+          <Tabs
+            value={viewportId}
+            onValueChange={(next) => {
+              if (next === "desktop" || next === "tablet" || next === "mobile" || next === "compact") {
+                setViewportId(next)
+              }
+            }}
+          >
+            <TabsList aria-label="Viewport width">
+              {VIEWPORT_OPTIONS.map((option) => (
+                <TabsTrigger key={option.id} value={option.id} className="gap-1 text-xs">
+                  <span>{option.label}</span>
+                  <span className="tabular-nums opacity-70">{option.width}</span>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
 
-          <div role="radiogroup" aria-label="Sample message" className="inline-flex items-center gap-0.5 rounded-lg bg-muted/70 p-0.5">
-            {(Object.keys(SCENARIOS) as ScenarioId[]).map((id) => (
-              <button
-                key={id}
-                type="button"
-                role="radio"
-                aria-checked={scenarioId === id}
-                onClick={() => {
-                  setScenarioId(id)
-                  setHighlighted(false)
-                }}
-                className={cn(
-                  "rounded-md px-2 py-1 text-xs font-medium transition-colors",
-                  scenarioId === id
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {SCENARIOS[id].label}
-              </button>
-            ))}
-          </div>
+          <Tabs
+            value={scenarioId}
+            onValueChange={(next) => {
+              if (next === "single" || next === "thread" || next === "rich") {
+                setScenarioId(next)
+                setHighlighted(false)
+              }
+            }}
+          >
+            <TabsList aria-label="Sample message">
+              {(Object.keys(SCENARIOS) as ScenarioId[]).map((id) => (
+                <TabsTrigger key={id} value={id} className="text-xs">
+                  {SCENARIOS[id].label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
         </div>
 
         <div className="flex items-center gap-2">
@@ -260,7 +249,7 @@ function ShareCardWorkbench({
       </div>
 
       <div
-        className="mx-auto max-w-full rounded-2xl border border-border/70 bg-muted/40 p-4 shadow-(--e1)"
+        className="mx-auto max-w-full"
         style={{ width: `${viewportWidth}px` }}
       >
         <div className="mb-3 flex items-center justify-between text-xs text-muted-foreground">

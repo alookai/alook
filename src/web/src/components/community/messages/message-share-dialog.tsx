@@ -13,6 +13,7 @@ import { isMobile, isTauri } from "@alook/shared"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   DEFAULT_SHARE_CARD_WIDTH_PRESET,
   MAX_SHARE_CARD_WIDTH,
@@ -23,7 +24,6 @@ import {
   type ShareProfilesMap,
 } from "./share-card"
 import { useSharePreviewScale } from "@/hooks/community/use-share-preview-scale"
-import { cn } from "@/lib/utils"
 import { tid } from "@/lib/community/testids"
 import { applyHighlightToRange, clearHighlights, hasHighlights } from "@/lib/community/highlight-range"
 import type { RenderMsg } from "@/lib/community/models/message"
@@ -280,6 +280,15 @@ export function MessageShareDialog({ m, open, onClose }: {
   const close = () => { source.retire(); setVisible(false) }
   const copy = () => { void startExport("copy") }
   const download = () => { void startExport("download") }
+  const selectWidthPreset = useCallback((next: unknown) => {
+    if (next !== "narrow" && next !== "standard" && next !== "wide") return
+    if (copiedTimerRef.current !== null) {
+      window.clearTimeout(copiedTimerRef.current)
+      copiedTimerRef.current = null
+    }
+    setCopied(false)
+    setWidthPreset(next)
+  }, [setCopied, setWidthPreset])
 
   const scalePercent = Math.round(previewScale.scale * 100)
 
@@ -289,42 +298,22 @@ export function MessageShareDialog({ m, open, onClose }: {
         <DialogHeader className="shrink-0 gap-3 px-5 pt-5 pb-3">
           <DialogTitle>{snapshot.messages.length > 1 ? `Share ${snapshot.messages.length} messages` : "Share message"}</DialogTitle>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div
-              role="radiogroup"
-              aria-label="Card width"
-              className="inline-flex items-center gap-0.5 rounded-lg bg-muted/70 p-0.5"
-            >
-              {SHARE_CARD_WIDTH_PRESETS.map((preset) => {
-                const selected = widthPreset === preset.id
-                return (
-                  <button
+            <Tabs value={widthPreset} onValueChange={selectWidthPreset}>
+              <TabsList aria-label="Card width">
+                {SHARE_CARD_WIDTH_PRESETS.map((preset) => (
+                  <TabsTrigger
                     key={preset.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
+                    value={preset.id}
                     data-testid={tid.messageShareWidth(preset.id)}
                     disabled={busy !== null}
-                    onClick={() => {
-                      if (copiedTimerRef.current !== null) {
-                        window.clearTimeout(copiedTimerRef.current)
-                        copiedTimerRef.current = null
-                      }
-                      setCopied(false)
-                      setWidthPreset(preset.id)
-                    }}
-                    className={cn(
-                      "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
-                      selected
-                        ? "bg-background text-foreground shadow-xs"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
+                    className="gap-1.5 text-xs"
                   >
                     <span>{preset.label}</span>
                     <span className="tabular-nums opacity-70">{preset.width}</span>
-                  </button>
-                )
-              })}
-            </div>
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
             <span
               data-share-preview-meta=""
               className="tabular-nums text-xs text-muted-foreground"
