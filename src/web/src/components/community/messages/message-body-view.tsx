@@ -165,7 +165,7 @@ export function MessageBodyView({
       ref={bodyRef}
       data-community-message-body
       data-share-pending={pendingPlugins ? "true" : undefined}
-      className="markdown markdown-chat flex flex-col gap-2 wrap-anywhere select-text text-base leading-snug text-foreground"
+      className="markdown markdown-chat flex flex-col gap-2 wrap-anywhere select-text text-[15px] leading-snug text-foreground"
     >
       <MessageMarkdownPluginsProvider plugins={plugins} messageId={messageId}>
         <HtmlPreviewAttachments.Provider value={selected}>
