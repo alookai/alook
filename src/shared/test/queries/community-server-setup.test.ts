@@ -35,11 +35,9 @@ beforeEach(() => {
   db = orm as unknown as Database
   ;(db as any).batch = async (statements: any[]) =>
     sqlite.transaction(() =>
-      statements.map((statement) => {
-        const compiled = statement.toSQL()
-        const prepared = sqlite.prepare(compiled.sql)
-        return prepared.reader ? prepared.all(...compiled.params) : prepared.run(...compiled.params)
-      }),
+      statements.map((statement) =>
+        sqlite.prepare(statement.toSQL().sql).reader ? statement.all() : statement.run(),
+      ),
     )()
 
   sqlite
@@ -194,5 +192,19 @@ describe("server setup requests on real migrated SQLite", () => {
     expect(declined.changed).toBe(true)
     expect(declined.row.status).toBe("declined")
     expect(declined.row.result).toBeNull()
+  })
+
+  it("rolls back the approval claim to pending if server batch insertion fails", async () => {
+    const { row } = await submitServerSetupRequest(db, "owner", "butler", {
+      requestId: "req-batch-fail",
+      name: "RollbackHub",
+      reason: "Verify atomic rollback on batch failure",
+      channels: [{ name: "general", type: "text" }],
+    })
+    sqlite.exec("CREATE TRIGGER reject_server_insert BEFORE INSERT ON community_server BEGIN SELECT RAISE(ABORT, 'server insert failed'); END")
+    await expect(decideServerSetupRequest(db, "owner", row.id, "approve")).rejects.toThrow("server insert failed")
+    const after = await getServerSetupRequest(db, row.id, { ownerId: "owner" })
+    expect(after?.status).toBe("pending")
+    expect(after?.result).toBeNull()
   })
 })

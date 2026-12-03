@@ -353,8 +353,10 @@ export async function decideServerSetupRequest(
         .from(user)
         .where(and(
           inArray(user.id, jsonTextSet(db, requestedBotIds)),
-          eq(user.ownerUserId, ownerId),
-          eq(user.isBot, true),
+          // Unary `+` keeps SQLite driving from the PRIMARY KEY `id IN (...)`
+          // instead of scanning the secondary `(ownerUserId, isBot)` index.
+          sql`+${user.ownerUserId} = ${ownerId}`,
+          sql`+${user.isBot} = 1`,
           isNull(user.deletedAt),
         ))
     : []
