@@ -8,6 +8,36 @@ function isReducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches
 }
 
+type TrackedAnimation = {
+  animation: Animation
+  detach: () => void
+}
+
+function detachAndCancel(slot: RefObject<TrackedAnimation | null>) {
+  const current = slot.current
+  if (!current) return
+  slot.current = null
+  current.detach()
+  current.animation.cancel()
+}
+
+function trackAnimation(slot: RefObject<TrackedAnimation | null>, animation: Animation) {
+  detachAndCancel(slot)
+  const detach = () => {
+    animation.removeEventListener?.("finish", onDone)
+    animation.removeEventListener?.("cancel", onDone)
+  }
+  const onDone = () => {
+    detach()
+    if (slot.current?.animation === animation) {
+      slot.current = null
+    }
+  }
+  slot.current = { animation, detach }
+  animation.addEventListener?.("finish", onDone, { once: true })
+  animation.addEventListener?.("cancel", onDone, { once: true })
+}
+
 /**
  * Non-blocking GPU-only continuity settle when switching primary navigation
  * surfaces (Server/Home sidebar or desktop Channel/DM main pane).
@@ -31,7 +61,7 @@ export function useSurfaceContinuityMotion({
   enabled?: boolean
 }) {
   const prevRef = useRef<{ key: string; orderIndex?: number } | null>(null)
-  const activeAnimationRef = useRef<Animation | null>(null)
+  const activeAnimationRef = useRef<TrackedAnimation | null>(null)
 
   useLayoutEffect(() => {
     const prev = prevRef.current
@@ -45,7 +75,6 @@ export function useSurfaceContinuityMotion({
         ? -1
         : 1
 
-    activeAnimationRef.current?.cancel()
     const reduced = isReducedMotion()
     const animation = reduced
       ? element.animate(
@@ -59,19 +88,11 @@ export function useSurfaceContinuityMotion({
           ],
           { duration: durationMs, easing: FLIGHT_EASE },
         )
-    activeAnimationRef.current = animation
-    const clear = () => {
-      if (activeAnimationRef.current === animation) {
-        activeAnimationRef.current = null
-      }
-    }
-    animation.addEventListener?.("finish", clear, { once: true })
-    animation.addEventListener?.("cancel", clear, { once: true })
+    trackAnimation(activeAnimationRef, animation)
   }, [durationMs, enabled, offsetPx, orderIndex, ref, startOpacity, surfaceKey])
 
   useEffect(() => () => {
-    activeAnimationRef.current?.cancel()
-    activeAnimationRef.current = null
+    detachAndCancel(activeAnimationRef)
   }, [])
 }
 
@@ -100,7 +121,7 @@ export function useSplitPanelRevealMotion({
   startOpacity?: number
 }) {
   const prevSettledRef = useRef<{ open: boolean; scopeKey?: string } | null>(null)
-  const activeAnimationRef = useRef<Animation | null>(null)
+  const activeAnimationRef = useRef<TrackedAnimation | null>(null)
 
   useLayoutEffect(() => {
     if (!settled) return
@@ -110,7 +131,6 @@ export function useSplitPanelRevealMotion({
     const element = ref.current
     if (!element || typeof element.animate !== "function") return
 
-    activeAnimationRef.current?.cancel()
     const reduced = isReducedMotion()
     const animation = reduced
       ? element.animate(
@@ -124,19 +144,11 @@ export function useSplitPanelRevealMotion({
           ],
           { duration: durationMs, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
         )
-    activeAnimationRef.current = animation
-    const clear = () => {
-      if (activeAnimationRef.current === animation) {
-        activeAnimationRef.current = null
-      }
-    }
-    animation.addEventListener?.("finish", clear, { once: true })
-    animation.addEventListener?.("cancel", clear, { once: true })
+    trackAnimation(activeAnimationRef, animation)
   }, [durationMs, enabled, offsetX, open, ref, scopeKey, settled, startOpacity])
 
   useEffect(() => () => {
-    activeAnimationRef.current?.cancel()
-    activeAnimationRef.current = null
+    detachAndCancel(activeAnimationRef)
   }, [])
 }
 
@@ -181,29 +193,20 @@ export function useExpandRevealMotion({
   durationMs?: number
 }) {
   const prevOpenRef = useRef<boolean | null>(null)
-  const activeAnimationRef = useRef<Animation | null>(null)
+  const activeAnimationRef = useRef<TrackedAnimation | null>(null)
 
   useLayoutEffect(() => {
     const prev = prevOpenRef.current
     prevOpenRef.current = open
     if (!enabled || prev !== false || !open) return
 
-    activeAnimationRef.current?.cancel()
     const animation = animateExpandReveal(ref.current, { offsetY, durationMs })
     if (!animation) return
-    activeAnimationRef.current = animation
-    const clear = () => {
-      if (activeAnimationRef.current === animation) {
-        activeAnimationRef.current = null
-      }
-    }
-    animation.addEventListener?.("finish", clear, { once: true })
-    animation.addEventListener?.("cancel", clear, { once: true })
+    trackAnimation(activeAnimationRef, animation)
   }, [durationMs, enabled, offsetY, open, ref])
 
   useEffect(() => () => {
-    activeAnimationRef.current?.cancel()
-    activeAnimationRef.current = null
+    detachAndCancel(activeAnimationRef)
   }, [])
 }
 
@@ -223,7 +226,7 @@ export function useSkeletonRevealMotion({
   durationMs?: number
 }) {
   const hadSkeletonRef = useRef(loading)
-  const activeAnimationRef = useRef<Animation | null>(null)
+  const activeAnimationRef = useRef<TrackedAnimation | null>(null)
 
   useLayoutEffect(() => {
     if (loading) {
@@ -235,24 +238,15 @@ export function useSkeletonRevealMotion({
     const element = ref.current
     if (!element || typeof element.animate !== "function") return
 
-    activeAnimationRef.current?.cancel()
     const reduced = isReducedMotion()
     const animation = element.animate(
       [{ opacity: 0 }, { opacity: 1 }],
       { duration: reduced ? 100 : durationMs, easing: "ease-out" },
     )
-    activeAnimationRef.current = animation
-    const clear = () => {
-      if (activeAnimationRef.current === animation) {
-        activeAnimationRef.current = null
-      }
-    }
-    animation.addEventListener?.("finish", clear, { once: true })
-    animation.addEventListener?.("cancel", clear, { once: true })
+    trackAnimation(activeAnimationRef, animation)
   }, [durationMs, enabled, loading, ref])
 
   useEffect(() => () => {
-    activeAnimationRef.current?.cancel()
-    activeAnimationRef.current = null
+    detachAndCancel(activeAnimationRef)
   }, [])
 }

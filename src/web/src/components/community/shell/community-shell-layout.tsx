@@ -186,6 +186,8 @@ export function CommunityShellLayout({
         )
         sidebarAnimationRef.current = sidebarAnim
         const clearSidebar = () => {
+          sidebarAnim.removeEventListener?.("finish", clearSidebar)
+          sidebarAnim.removeEventListener?.("cancel", clearSidebar)
           if (sidebarAnimationRef.current === sidebarAnim) sidebarAnimationRef.current = null
         }
         sidebarAnim.addEventListener?.("finish", clearSidebar, { once: true })
@@ -241,6 +243,8 @@ export function CommunityShellLayout({
       )
       sidebarAnimationRef.current = sidebarAnim
       const clearSidebar = () => {
+        sidebarAnim.removeEventListener?.("finish", clearSidebar)
+        sidebarAnim.removeEventListener?.("cancel", clearSidebar)
         if (sidebarAnimationRef.current === sidebarAnim) sidebarAnimationRef.current = null
       }
       sidebarAnim.addEventListener?.("finish", clearSidebar, { once: true })

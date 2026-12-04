@@ -567,6 +567,30 @@ test.describe("community navigation checkpoint matrix", () => {
     }
   }
 
+  function expectListParallaxFrames(frames: SurfaceFrameRecord[]) {
+    expect(frames.length).toBeGreaterThan(0)
+    const baseLeft = frames[0].bounds.left - frames[0].translateX
+    const baseWidth = frames[0].bounds.width
+    for (const frame of frames) {
+      expect(frame.translateX).toBeLessThanOrEqual(0.5)
+      expect(frame.translateX).toBeGreaterThanOrEqual(-(baseWidth * 0.24) - 1)
+      expect(Number(frame.opacity)).toBeGreaterThanOrEqual(0.87)
+      expect(Number(frame.opacity)).toBeLessThanOrEqual(1)
+      expect(frame.bounds.left).toBeCloseTo(baseLeft + frame.translateX, 0)
+      for (const edge of ["top", "width", "height"] as const) {
+        expect(frame.bounds[edge]).toBeCloseTo(frames[0].bounds[edge], 0)
+      }
+    }
+  }
+
+  async function expectListSettled(page: Page) {
+    const list = page.locator('[data-slot="community-sidebar-panel-content"]')
+    await expect.poll(() => list.evaluate((element) => {
+      const style = getComputedStyle(element)
+      return { transform: style.transform, opacity: style.opacity }
+    })).toEqual({ transform: "none", opacity: "1" })
+  }
+
   async function expectDetailEntry(page: Page) {
     const detail = page.locator('[data-community-mobile-surface="detail"]')
     await expect.poll(() => detail.evaluate(element => getComputedStyle(element).transform)).toBe("none")
@@ -595,24 +619,8 @@ test.describe("community navigation checkpoint matrix", () => {
     }
     const frames = await surfaceFrames(page)
     const listFrames = frames.filter(frame => frame.surface === "list")
-    expect(listFrames.length).toBeGreaterThan(0)
-    const listBaseLeft = listFrames[0].bounds.left - listFrames[0].translateX
-    const listBaseWidth = listFrames[0].bounds.width
-    for (const frame of listFrames) {
-      expect(frame.translateX).toBeLessThanOrEqual(0.5)
-      expect(frame.translateX).toBeGreaterThanOrEqual(-(listBaseWidth * 0.24) - 1)
-      expect(Number(frame.opacity)).toBeGreaterThanOrEqual(0.87)
-      expect(Number(frame.opacity)).toBeLessThanOrEqual(1)
-      expect(frame.bounds.left).toBeCloseTo(listBaseLeft + frame.translateX, 0)
-      for (const edge of ["top", "width", "height"] as const) {
-        expect(frame.bounds[edge]).toBeCloseTo(listFrames[0].bounds[edge], 0)
-      }
-    }
-    const list = page.locator('[data-slot="community-sidebar-panel-content"]')
-    await expect.poll(() => list.evaluate((element) => {
-      const style = getComputedStyle(element)
-      return { transform: style.transform, opacity: style.opacity }
-    })).toEqual({ transform: "none", opacity: "1" })
+    expectListParallaxFrames(listFrames)
+    await expectListSettled(page)
     const detailFrames = frames.filter(frame => frame.surface === "detail")
     expect(detailFrames.some(frame => frame.translateX > 0)).toBe(true)
     for (const frame of detailFrames) {
@@ -800,7 +808,8 @@ test.describe("community navigation checkpoint matrix", () => {
     await expect.poll(() => new URL(page.url()).pathname).toBe(`/c/channels/${serverId}`)
     await expect(fastRow).toBeVisible()
     expect(await surfaceAnimations(page)).toHaveLength(1)
-    expectStationaryFrames((await surfaceFrames(page)).filter(frame => frame.surface === "list"))
+    expectListParallaxFrames((await surfaceFrames(page)).filter(frame => frame.surface === "list"))
+    await expectListSettled(page)
     expect(await sidebarScroll.evaluate((element) => (
       element as typeof element & { __e2eIdentity?: string }
     ).__e2eIdentity)).toBe("stable")

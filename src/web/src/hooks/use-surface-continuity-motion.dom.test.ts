@@ -2,14 +2,27 @@ import { createElement, useRef } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { render } from "@/test/react-dom-harness"
 import {
+  animateExpandReveal,
   useExpandRevealMotion,
   useSkeletonRevealMotion,
   useSplitPanelRevealMotion,
+  useSurfaceContinuityMotion,
 } from "./use-surface-continuity-motion"
 
 function stubMotionEnvironment(reduced: boolean) {
   const cancel = vi.fn()
-  const animate = vi.fn(() => ({ cancel, addEventListener: vi.fn() }) as unknown as Animation)
+  const listeners = new Map<string, Set<() => void>>()
+  const animate = vi.fn(() => ({
+    cancel,
+    addEventListener: vi.fn((type: string, cb: () => void) => {
+      const set = listeners.get(type) ?? new Set<() => void>()
+      set.add(cb)
+      listeners.set(type, set)
+    }),
+    removeEventListener: vi.fn((type: string, cb: () => void) => {
+      listeners.get(type)?.delete(cb)
+    }),
+  }) as unknown as Animation)
   const originalAnimate = HTMLElement.prototype.animate
   const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
     matches: reduced && query.includes("prefers-reduced-motion"),
@@ -23,12 +36,62 @@ function stubMotionEnvironment(reduced: boolean) {
   return {
     animate,
     cancel,
+    listeners,
+    emit: (type: "finish" | "cancel") => {
+      for (const cb of [...(listeners.get(type) ?? [])]) cb()
+    },
     restore: () => {
       matchMediaSpy.mockRestore()
       HTMLElement.prototype.animate = originalAnimate
     },
   }
 }
+
+describe("useSurfaceContinuityMotion", () => {
+  it("detaches both finish and cancel listeners when animation completes so zero listeners leak", () => {
+    const env = stubMotionEnvironment(false)
+    try {
+      function Probe({ surfaceKey, orderIndex }: { surfaceKey: string; orderIndex?: number }) {
+        const ref = useRef<HTMLDivElement>(null)
+        useSurfaceContinuityMotion({ ref, surfaceKey, orderIndex })
+        return createElement("div", { ref })
+      }
+      const view = render(createElement(Probe, { surfaceKey: "a", orderIndex: 1 }))
+      view.rerender(createElement(Probe, { surfaceKey: "b", orderIndex: 0 }))
+      expect(env.animate).toHaveBeenCalledTimes(1)
+      expect(env.listeners.get("finish")?.size).toBe(1)
+      expect(env.listeners.get("cancel")?.size).toBe(1)
+
+      env.emit("finish")
+      expect(env.listeners.get("finish")?.size).toBe(0)
+      expect(env.listeners.get("cancel")?.size).toBe(0)
+
+      view.unmount()
+      expect(env.cancel).not.toHaveBeenCalled()
+    } finally {
+      env.restore()
+    }
+  })
+
+  it("uses reduced-motion opacity fallback when prefers-reduced-motion is enabled", () => {
+    const env = stubMotionEnvironment(true)
+    try {
+      function Probe({ surfaceKey }: { surfaceKey: string }) {
+        const ref = useRef<HTMLDivElement>(null)
+        useSurfaceContinuityMotion({ ref, surfaceKey })
+        return createElement("div", { ref })
+      }
+      const view = render(createElement(Probe, { surfaceKey: "a" }))
+      view.rerender(createElement(Probe, { surfaceKey: "b" }))
+      expect(env.animate).toHaveBeenCalledTimes(1)
+      expect(env.animate.mock.calls[0]?.[0]).toEqual([{ opacity: 0.9 }, { opacity: 1 }])
+      view.unmount()
+      expect(env.cancel).toHaveBeenCalledTimes(1)
+    } finally {
+      env.restore()
+    }
+  })
+})
 
 describe("useExpandRevealMotion", () => {
   it("animates only on false -> true transition, never on initial expanded mount", () => {
@@ -55,14 +118,17 @@ describe("useExpandRevealMotion", () => {
 
       view.unmount()
       expect(env.cancel).toHaveBeenCalledTimes(1)
+      expect(env.listeners.get("finish")?.size).toBe(0)
+      expect(env.listeners.get("cancel")?.size).toBe(0)
     } finally {
       env.restore()
     }
   })
 
-  it("uses opacity-only fallback when prefers-reduced-motion is enabled", () => {
+  it("uses opacity-only fallback when prefers-reduced-motion is enabled and handles null node", () => {
     const env = stubMotionEnvironment(true)
     try {
+      expect(animateExpandReveal(null)).toBeNull()
       function Probe({ open }: { open: boolean }) {
         const ref = useRef<HTMLDivElement>(null)
         useExpandRevealMotion({ ref, open })
@@ -72,6 +138,9 @@ describe("useExpandRevealMotion", () => {
       view.rerender(createElement(Probe, { open: true }))
       expect(env.animate).toHaveBeenCalledTimes(1)
       expect(env.animate.mock.calls[0]?.[0]).toEqual([{ opacity: 0.85 }, { opacity: 1 }])
+      env.emit("cancel")
+      expect(env.listeners.get("finish")?.size).toBe(0)
+      expect(env.listeners.get("cancel")?.size).toBe(0)
       view.unmount()
     } finally {
       env.restore()
@@ -109,11 +178,32 @@ describe("useSkeletonRevealMotion", () => {
       env.restore()
     }
   })
+
+  it("shortens fade duration under prefers-reduced-motion", () => {
+    const env = stubMotionEnvironment(true)
+    try {
+      function Probe({ loading }: { loading: boolean }) {
+        const ref = useRef<HTMLDivElement>(null)
+        useSkeletonRevealMotion({ ref, loading })
+        return loading ? createElement("span", null, "skeleton") : createElement("div", { ref }, "loaded")
+      }
+      const view = render(createElement(Probe, { loading: true }))
+      view.rerender(createElement(Probe, { loading: false }))
+      expect(env.animate).toHaveBeenCalledWith(
+        [{ opacity: 0 }, { opacity: 1 }],
+        { duration: 100, easing: "ease-out" },
+      )
+      env.emit("finish")
+      view.unmount()
+    } finally {
+      env.restore()
+    }
+  })
 })
 
 describe("useSplitPanelRevealMotion", () => {
-  it("suppresses reveal across scopeKey changes", () => {
-    const env = stubMotionEnvironment(false)
+  it("suppresses reveal across scopeKey changes and supports reduced-motion fallback", () => {
+    const env = stubMotionEnvironment(true)
     try {
       function Probe({ open, scopeKey }: { open: boolean; scopeKey: string }) {
         const ref = useRef<HTMLDivElement>(null)
@@ -127,6 +217,8 @@ describe("useSplitPanelRevealMotion", () => {
       view.rerender(createElement(Probe, { open: false, scopeKey: "ch-b" }))
       view.rerender(createElement(Probe, { open: true, scopeKey: "ch-b" }))
       expect(env.animate).toHaveBeenCalledTimes(1)
+      expect(env.animate.mock.calls[0]?.[0]).toEqual([{ opacity: 0.9 }, { opacity: 1 }])
+      env.emit("finish")
       view.unmount()
     } finally {
       env.restore()
