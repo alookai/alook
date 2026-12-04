@@ -189,9 +189,11 @@ test('attributes LoAF forced-layout stalls, INP breaches, CLS shifts, resize bou
   assert.equal(traceRes.hazards[1].severity, 'warning')
   assert.equal(traceRes.hazards[2].severity, 'error')
 
-  const resizeRes = analyzeResizeGeometry({ sidebarBounceMaxPx: 72.52, shellTopDriftPx: 0 })
-  assert.equal(resizeRes.hazards.length, 1)
-  assert.equal(resizeRes.hazards[0].ruleId, 'runtime-resize-sidebar-bounce')
+  const resizeRes = analyzeResizeGeometry({ sidebarBounceMaxPx: 72.52, shellTopDriftPx: 0, userBarDesyncMaxPx: 3.5 })
+  assert.deepEqual(resizeRes.hazards.map(h => h.ruleId), [
+    'runtime-resize-sidebar-bounce',
+    'runtime-resize-userbar-desync',
+  ])
 
   const cssomRes = analyzeLiveCssom({
     route: '/c',
