@@ -30,7 +30,7 @@ describe("native account read-state reconciliation", () => {
     await reconcileAccountReadState(owner.client, { reconcileAttention: false })
     apiFetch.mockClear()
     await Promise.all([reconcileAccountReadState(owner.client), reconcileAccountReadState(owner.client)])
-    expect(apiFetch.mock.calls.map(([path]) => path)).toEqual(["/api/community/users/me/read-state", "/api/community/users/me/attention"])
+    expect(apiFetch.mock.calls.map(([path]) => path)).toEqual(["/api/community/users/me/read-state?sinceRevision=1", "/api/community/users/me/attention"])
   })
 
   it("rechecks an early attention count only after a held read-state advances its confirmed revision", async () => {

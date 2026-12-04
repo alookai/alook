@@ -13,17 +13,37 @@ export function ingestReadStateSnapshot(
   registry: CommunityDbRegistry,
   snapshot: AccountReadStateSnapshot,
 ) {
-  const previousReads = new Map(collectionRows(registry, "readStates").map(row => [row.channelId, row.lastReadSeq]))
+  const existingRows = collectionRows(registry, "readStates")
+  const previousReads = new Map(existingRows.map(row => [row.channelId, row.lastReadSeq]))
   const currentRevision = collectionRows(registry, "readStateClock")
     .find((row) => row.id === "account")?.revision ?? -1
   if (snapshot.revision <= currentRevision) return
-  const newer = collectionRows(registry, "readStates").filter((row) => (row.observedRevision ?? -1) > snapshot.revision)
+  const clock: ReadStateClockRow = { id: "account", revision: snapshot.revision }
+  if (snapshot.mode === "delta" && currentRevision >= 0) {
+    const existingByChannel = new Map(existingRows.map((row) => [row.channelId, row]))
+    const upserts: ReadStateRow[] = []
+    const changedReads = new Set<string>()
+    for (const row of snapshot.readStates) {
+      const existing = existingByChannel.get(row.channelId)
+      if (existing && (existing.observedRevision ?? -1) > snapshot.revision) continue
+      upserts.push({ ...row, observedRevision: snapshot.revision })
+      if (previousReads.get(row.channelId) !== row.lastReadSeq) {
+        changedReads.add(row.channelId)
+      }
+    }
+    notifyManager.batch(() => {
+      if (upserts.length > 0) upsertRows(registry, "readStates", upserts)
+      replaceRows(registry, "readStateClock", [clock], () => true)
+      void afterCanonicalWrites(registry, () => projectConfirmedAttention(registry, changedReads))
+    })
+    return
+  }
+  const newer = existingRows.filter((row) => (row.observedRevision ?? -1) > snapshot.revision)
   const newerIds = new Set(newer.map((row) => row.channelId))
   const readStates: ReadStateRow[] = [
     ...snapshot.readStates.filter((row) => !newerIds.has(row.channelId)).map((row) => ({ ...row, observedRevision: snapshot.revision })),
     ...newer,
   ]
-  const clock: ReadStateClockRow = { id: "account", revision: snapshot.revision }
   const nextReadSeq = new Map(readStates.map(row => [row.channelId, row.lastReadSeq]))
   const changedReads = new Set([...previousReads.keys(), ...nextReadSeq.keys()].filter(id => previousReads.get(id) !== nextReadSeq.get(id)))
   notifyManager.batch(() => {
@@ -566,12 +586,15 @@ export function publishCommunityLiveSnapshot(
   const { proof, snapshot } = publication
   return withCommunityQueryProof(queryClient, proof, (registry) => {
     if (proof.kind === "read-state") {
+      const readStateData = (snapshot as Extract<CommunityLiveSnapshot, { kind: "read-state" }>).data
+      const currentClock = collectionRows(registry, "readStateClock")
+        .find((row) => row.id === "account")?.revision ?? -1
       if (
         proof.requestGeneration !== proof.currentRequestGeneration
+        || (readStateData.mode === "delta" && currentClock < 0)
         || (
           proof.targetRevision !== null
-          && (snapshot as Extract<CommunityLiveSnapshot, { kind: "read-state" }>).data.revision
-            < proof.targetRevision
+          && readStateData.revision < proof.targetRevision
         )
       ) return "superseded" as const
     }

@@ -440,4 +440,92 @@ describe("markAllServerChannelsRead", () => {
     groupSpy.mockRestore();
     latestSpy.mockRestore();
   });
+
+  it("supports incremental delta sync via idx_read_state_user_revision and falls back to full on row deletion", async () => {
+    const executed: Array<{ sql: string; params: unknown[] }> = [];
+    const { db, sqlite } = createMigratedDb({
+      logQuery(sql, params) {
+        executed.push({ sql, params });
+      },
+    });
+    try {
+      const userId = "delta_reader";
+      await db.insert(user).values([
+        { id: userId, email: "delta@example.test", name: "DeltaReader" },
+        { id: "delta_sender", email: "delta-sender@example.test", name: "DeltaSender" },
+      ]).run();
+      await db.insert(communityChannel).values([
+        { id: "dc1", type: "text" },
+        { id: "dc2", type: "text" },
+        { id: "dc3", type: "text" },
+      ]).run();
+      const m1 = { id: "dm1", channelId: "dc1", createdAt: "2026-09-07T06:00:00Z", seq: 1 };
+      const m2 = { id: "dm2", channelId: "dc2", createdAt: "2026-09-07T06:01:00Z", seq: 1 };
+      await db.insert(communityMessage).values([m1, m2].map((m) => ({ ...m, authorId: "delta_sender" }))).run();
+
+      await expect(readStateQueries.markReadToMessageWithRevision(db, {
+        userId, channelId: "dc1", message: m1,
+      })).resolves.toEqual({ count: 1, changed: true, revision: 1 });
+      await expect(readStateQueries.markReadToMessageWithRevision(db, {
+        userId, channelId: "dc2", message: m2,
+      })).resolves.toEqual({ count: 1, changed: true, revision: 2 });
+
+      // Incremental delta since revision 1 returns ONLY dc2 and seeks idx_read_state_user_revision.
+      executed.length = 0;
+      const delta = await readStateQueries.getAccountReadStateSnapshot(db, userId, { sinceRevision: 1 });
+      expect(delta).toEqual({
+        revision: 2,
+        mode: "delta",
+        readStates: [{ channelId: "dc2", lastReadMessageId: "dm2", lastReadAt: m2.createdAt, lastReadSeq: 1 }],
+      });
+      const deltaSelect = executed.find((entry) => entry.sql.includes('from "community_read_state" where'));
+      expect(deltaSelect).toBeDefined();
+      const plan = sqlite
+        .prepare(`EXPLAIN QUERY PLAN ${deltaSelect!.sql}`)
+        .all(...deltaSelect!.params)
+        .map((row: any) => String(row.detail))
+        .join(" | ");
+      expect(plan).toContain("idx_read_state_user_revision");
+
+      // Up-to-date delta returns 0 rows.
+      await expect(readStateQueries.getAccountReadStateSnapshot(db, userId, { sinceRevision: 2 })).resolves.toEqual({
+        revision: 2,
+        mode: "delta",
+        readStates: [],
+      });
+
+      // Human author createMessage advances revision BEFORE author watermark upsert so delta captures dc3.
+      const { createMessage } = await import("../../src/db/queries/community/message");
+      const sent = await createMessage(db, {
+        channelId: "dc3",
+        authorId: userId,
+        content: "hello from human",
+        authorKind: "human",
+      });
+      expect(sent.readStateRevision).toBe(3);
+      const afterSend = await readStateQueries.getAccountReadStateSnapshot(db, userId, { sinceRevision: 2 });
+      expect(afterSend.mode).toBe("delta");
+      expect(afterSend.revision).toBe(3);
+      expect(afterSend.readStates.map((r) => r.channelId)).toEqual(["dc3"]);
+
+      // Deleting a read_state row after bumping revision sets full_sync_revision and forces a full snapshot.
+      sqlite.exec(`
+        UPDATE community_read_state_revision SET revision = 4 WHERE user_id = '${userId}';
+        DELETE FROM community_read_state WHERE user_id = '${userId}' AND channel_id = 'dc1';
+      `);
+      const afterDelete = await readStateQueries.getAccountReadStateSnapshot(db, userId, { sinceRevision: 3 });
+      expect(afterDelete.mode).toBe("full");
+      expect(afterDelete.revision).toBe(4);
+      expect(afterDelete.readStates.map((r) => r.channelId).sort()).toEqual(["dc2", "dc3"]);
+
+      // Once client catches up to revision 4, incremental delta resumes cleanly.
+      await expect(readStateQueries.getAccountReadStateSnapshot(db, userId, { sinceRevision: 4 })).resolves.toEqual({
+        revision: 4,
+        mode: "delta",
+        readStates: [],
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
 });

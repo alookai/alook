@@ -59,7 +59,7 @@ describe("community file deletion with migrated SQLite", () => {
     assertRetainedFiles();
     expect(rows("community_read_state")).toEqual([]);
     expect(await deleteRoot()).toMatchObject({ deleted: false, readStateRevisions: [] });
-    expect(rows("community_read_state_revision")).toEqual([{ user_id: "reader", revision: 1 }]);
+    expect(rows("community_read_state_revision")).toEqual([{ user_id: "reader", revision: 1, full_sync_revision: 1 }]);
   });
 
   it.each([false, true])("forum deletion repairs prior cursor=%s and cascades its sole files without deleting a copy", async hasPrior => {
@@ -78,10 +78,10 @@ describe("community file deletion with migrated SQLite", () => {
     expect(sqlite.prepare("SELECT message_count FROM community_channel WHERE id='source-channel'").get()).toEqual({ message_count: 1 });
     expect(rows("community_read_state")).toEqual(hasPrior ? [{
       id: "parent-read", user_id: "reader", channel_id: "source-channel",
-      last_read_message_id: "prior", last_read_seq: 1, last_read_at: now,
+      last_read_message_id: "prior", last_read_seq: 1, last_read_at: now, revision: 1,
     }] : []);
     expect(await deleteForumPost(db, input)).toEqual({ deleted: false, readStateRevisions: [] });
-    expect(rows("community_read_state_revision")).toEqual([{ user_id: "reader", revision: 1 }]);
+    expect(rows("community_read_state_revision")).toEqual([{ user_id: "reader", revision: 1, full_sync_revision: 1 }]);
     expect(sqlite.prepare("SELECT message_count FROM community_channel WHERE id='source-channel'").get()).toEqual({ message_count: 1 });
     expect(sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });

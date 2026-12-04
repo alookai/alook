@@ -25,6 +25,7 @@ export function advanceReadStateRevisionsForUsersBuilder(
     .select({
       userId: sql<string>`CAST(value AS TEXT)`.as("user_id"),
       revision: sql<number>`1`.as("revision"),
+      fullSyncRevision: sql<number>`0`.as("full_sync_revision"),
     })
     .from(sql`json_each(${ids})`)
     .where(condition);

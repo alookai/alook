@@ -954,6 +954,58 @@ describe("community DB sync", () => {
     expect(db.collections.readStates.get("c2")).toBeDefined()
   })
 
+  it("merges delta read-state snapshots without discarding untouched channels", async () => {
+    const db = await registry()
+    await publishCommunityLiveSnapshot(db.queryClient, {
+      kind: "read-state",
+      data: {
+        revision: 1,
+        readStates: [
+          { channelId: "c1", lastReadMessageId: "m1", lastReadAt: "2026-09-26T00:00:00.000Z", lastReadSeq: 1 },
+          { channelId: "c2", lastReadMessageId: "m2", lastReadAt: "2026-09-26T00:00:00.000Z", lastReadSeq: 2 },
+        ],
+      },
+    })
+    await publishCommunityLiveSnapshot(db.queryClient, {
+      kind: "read-state",
+      data: {
+        revision: 2,
+        mode: "delta",
+        readStates: [
+          { channelId: "c2", lastReadMessageId: "m5", lastReadAt: "2026-09-26T00:01:00.000Z", lastReadSeq: 5 },
+          { channelId: "c3", lastReadMessageId: "m1", lastReadAt: "2026-09-26T00:01:00.000Z", lastReadSeq: 1 },
+        ],
+      },
+    })
+    expect(db.collections.readStateClock.get("account")?.revision).toBe(2)
+    expect(db.collections.readStates.get("c1")?.lastReadSeq).toBe(1)
+    expect(db.collections.readStates.get("c2")?.lastReadSeq).toBe(5)
+    expect(db.collections.readStates.get("c3")?.lastReadSeq).toBe(1)
+  })
+
+  it("rejects a delta read-state snapshot when the account clock has not been hydrated", async () => {
+    const db = await registry()
+    const token = captureCommunityLiveSnapshotToken(db.queryClient)
+    expect(await publishCommunityLiveSnapshotWithProof(db.queryClient, {
+      snapshot: {
+        kind: "read-state",
+        data: {
+          revision: 2,
+          mode: "delta",
+          readStates: [{ channelId: "c1", lastReadMessageId: "m2", lastReadAt: "2026-09-26T00:01:00.000Z", lastReadSeq: 2 }],
+        },
+      },
+      proof: {
+        kind: "read-state",
+        token,
+        signal: undefined,
+        requestGeneration: 0,
+        currentRequestGeneration: 0,
+        targetRevision: null,
+      },
+    })).toBe("superseded")
+  })
+
   it("never treats raw server-detail query keys as canonical writers", async () => {
     const db = await registry()
     await db.preload()

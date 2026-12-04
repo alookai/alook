@@ -35,7 +35,11 @@ function accountReadStateOptions(queryClient: QueryClient, requestedRevision = -
       assertCommunityLiveSnapshotTokenCurrent(queryClient, token, signal)
       const original = queryClient.getQueryCache().find({ queryKey: communityKeys.accountReadStateSnapshot(), exact: true })
       const requestToken = beginCommunityCommandRevision(queryClient, token)
-      const snapshot = await apiFetch<AccountReadStateSnapshot>("/api/community/users/me/read-state", communityRequestOptions(queryClient, requestToken, signal))
+      const currentClock = token.registry?.collections.readStateClock.get("account")?.revision
+      const url = typeof currentClock === "number" && currentClock > 0
+        ? `/api/community/users/me/read-state?sinceRevision=${currentClock}`
+        : "/api/community/users/me/read-state"
+      const snapshot = await apiFetch<AccountReadStateSnapshot>(url, communityRequestOptions(queryClient, requestToken, signal))
       assertCommunityLiveSnapshotTokenCurrent(queryClient, token, signal)
       if (!original || queryClient.getQueryCache().get(original.queryHash) !== original) throw new DOMException("Read-state query retired", "AbortError")
       const publication = await publishCommunityLiveSnapshot(queryClient, {

@@ -140,6 +140,7 @@ function createSqliteAttentionDb(applyMigration = true) {
       last_read_at TEXT NOT NULL,
       last_read_message_id TEXT,
       last_read_seq INTEGER NOT NULL DEFAULT 0,
+      revision INTEGER NOT NULL DEFAULT 0,
       UNIQUE(user_id, channel_id)
     );
     CREATE TABLE community_message_seq (
@@ -148,7 +149,8 @@ function createSqliteAttentionDb(applyMigration = true) {
     );
     CREATE TABLE community_read_state_revision (
       user_id TEXT PRIMARY KEY REFERENCES user(id),
-      revision INTEGER NOT NULL DEFAULT 0
+      revision INTEGER NOT NULL DEFAULT 0,
+      full_sync_revision INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE community_mention (
       id TEXT PRIMARY KEY,

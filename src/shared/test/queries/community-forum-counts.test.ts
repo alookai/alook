@@ -1,55 +1,117 @@
-import Sqlite from "better-sqlite3"
+import type Sqlite from "better-sqlite3"
 import { drizzle } from "drizzle-orm/better-sqlite3"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Database } from "../../src/db"
 import { countUnarchivedForumPosts } from "../../src/db/queries/community/thread"
+import { createMigratedDb } from "../helpers/migrated-db"
 
-describe("forum counts against SQLite", () => {
+describe("forum counts against migrated SQLite", () => {
   let sqlite: Sqlite.Database
   let db: Database
+
   beforeEach(() => {
-    sqlite = new Sqlite(":memory:")
+    const migrated = createMigratedDb()
+    sqlite = migrated.sqlite
+    db = migrated.db
     sqlite.exec(`
-      CREATE TABLE community_channel (id TEXT PRIMARY KEY, server_id TEXT, parent_channel_id TEXT, parent_message_id TEXT, type TEXT, archived INTEGER);
-      CREATE TABLE community_message_tag (message_id TEXT, tag TEXT);
-      INSERT INTO community_channel VALUES
-        ('open', 's1', 'f1', 'm1', 'thread', 0),
-        ('tagged', 's1', 'f1', 'm2', 'thread', 0),
-        ('closed', 's1', 'f1', 'm3', 'thread', 1),
-        ('other-server', 's2', 'f1', 'm4', 'thread', 0),
-        ('hidden', 's1', 'private', 'm5', 'thread', 0),
-        ('no-opener', 's1', 'f1', NULL, 'thread', 0),
-        ('not-post', 's1', 'f1', 'm6', 'text', 0);
-      INSERT INTO community_message_tag VALUES ('m1', 'bug'), ('m2', 'archived');
+      INSERT INTO user (id, name, email) VALUES ('u1', 'User 1', 'u1@example.test');
+      INSERT INTO community_server (id, name, owner_id, created_at)
+      VALUES
+        ('s1', 'Server 1', 'u1', '2026-09-01T00:00:00Z'),
+        ('s2', 'Server 2', 'u1', '2026-09-01T00:00:00Z');
+      INSERT INTO community_channel (id, server_id, parent_channel_id, parent_message_id, name, type, archived, created_at)
+      VALUES
+        ('f1', 's1', NULL, NULL, 'forum-1', 'forum', 0, '2026-09-01T00:00:00Z'),
+        ('empty', 's1', NULL, NULL, 'forum-empty', 'forum', 0, '2026-09-01T00:00:00Z'),
+        ('private', 's1', NULL, NULL, 'forum-private', 'forum', 0, '2026-09-01T00:00:00Z');
+      INSERT INTO community_message (id, author_id, channel_id, seq, content, created_at)
+      VALUES
+        ('m1', 'u1', 'f1', 1, 'open post', '2026-09-01T00:00:01Z'),
+        ('m2', 'u1', 'f1', 2, 'tagged post', '2026-09-01T00:00:02Z'),
+        ('m3', 'u1', 'f1', 3, 'closed post', '2026-09-01T00:00:03Z'),
+        ('m4', 'u1', 'f1', 4, 'other-server post', '2026-09-01T00:00:04Z'),
+        ('m5', 'u1', 'private', 1, 'hidden post', '2026-09-01T00:00:05Z'),
+        ('m6', 'u1', 'f1', 5, 'not-post', '2026-09-01T00:00:06Z');
+      INSERT INTO community_message_tag (id, message_id, channel_id, tag)
+      VALUES
+        ('t1', 'm1', 'f1', 'bug'),
+        ('t2', 'm2', 'f1', 'archived');
+      INSERT INTO community_channel (id, server_id, parent_channel_id, parent_message_id, name, type, archived, created_at)
+      VALUES
+        ('open', 's1', 'f1', 'm1', 'open', 'thread', 0, '2026-09-01T00:00:01Z'),
+        ('tagged', 's1', 'f1', 'm2', 'tagged', 'thread', 0, '2026-09-01T00:00:02Z'),
+        ('closed', 's1', 'f1', 'm3', 'closed', 'thread', 1, '2026-09-01T00:00:03Z'),
+        ('other-server', 's2', 'f1', 'm4', 'other-server', 'thread', 0, '2026-09-01T00:00:04Z'),
+        ('hidden', 's1', 'private', 'm5', 'hidden', 'thread', 0, '2026-09-01T00:00:05Z'),
+        ('no-opener', 's1', 'f1', NULL, 'no-opener', 'thread', 0, '2026-09-01T00:00:05Z'),
+        ('not-post', 's1', 'f1', 'm6', 'not-post', 'text', 0, '2026-09-01T00:00:06Z');
     `)
-    db = drizzle(sqlite) as unknown as Database
   })
+
   afterEach(() => sqlite.close())
-  it("scopes before counting, excludes both archive forms and preserves explicit zero", async () => {
+
+  it("scopes before counting, maintains counts across tag/channel/cascade mutations, and preserves explicit zero", async () => {
     expect(await countUnarchivedForumPosts(db, "s1", ["f1", "empty"])).toEqual({ f1: 1, empty: 0 })
+
+    // Removing the archived tag immediately increments unarchived count.
     sqlite.exec("DELETE FROM community_message_tag WHERE message_id = 'm2'")
     expect(await countUnarchivedForumPosts(db, "s1", ["f1"])).toEqual({ f1: 2 })
-    sqlite.exec("DELETE FROM community_channel WHERE id = 'open'")
+
+    // Re-adding archived tag decrements back to 1.
+    sqlite.exec("INSERT INTO community_message_tag (id, message_id, channel_id, tag) VALUES ('t2b', 'm2', 'f1', 'archived')")
     expect(await countUnarchivedForumPosts(db, "s1", ["f1"])).toEqual({ f1: 1 })
+
+    // Cascade deleting an already-archived opener message keeps net count unchanged (1).
+    sqlite.exec("DELETE FROM community_message WHERE id = 'm2'")
+    expect(await countUnarchivedForumPosts(db, "s1", ["f1"])).toEqual({ f1: 1 })
+
+    // Unarchiving a closed thread increments to 2, then archiving back drops to 1.
+    sqlite.exec("UPDATE community_channel SET archived = 0 WHERE id = 'closed'")
+    expect(await countUnarchivedForumPosts(db, "s1", ["f1"])).toEqual({ f1: 2 })
+    sqlite.exec("UPDATE community_channel SET archived = 1 WHERE id = 'closed'")
+    expect(await countUnarchivedForumPosts(db, "s1", ["f1"])).toEqual({ f1: 1 })
+
+    // Deleting an open post via channel delete or opener cascade drops to 0.
+    sqlite.exec("DELETE FROM community_channel WHERE id = 'open'")
+    expect(await countUnarchivedForumPosts(db, "s1", ["f1"])).toEqual({ f1: 0 })
+
+    // Deleting an entire forum channel cascades cleanly without trigger FK errors.
+    sqlite.exec("DELETE FROM community_channel WHERE id = 'private'")
+    expect(await countUnarchivedForumPosts(db, "s1", ["private"])).toEqual({ private: 0 })
   })
-  it("does no query for no visible forums and chunks a large parent set", async () => {
+
+  it("does no query for no visible forums and reads via O(1) primary-key lookup", async () => {
     const select = vi.spyOn(db, "select")
     expect(await countUnarchivedForumPosts(db, "s1", [])).toEqual({})
     expect(select).not.toHaveBeenCalled()
-    const ids = ["f1", ...Array.from({ length: 180 }, (_, n) => `f-${n}`)]
-    const counts = await countUnarchivedForumPosts(db, "s1", ids)
-    expect(Object.keys(counts)).toHaveLength(181)
-    expect(counts.f1).toBe(1)
+
+    const queries: Array<{ sql: string; params: unknown[] }> = []
+    const measured = drizzle(sqlite, {
+      logger: { logQuery: (sql, params) => { queries.push({ sql, params }) } },
+    }) as unknown as Database
+    const counts = await countUnarchivedForumPosts(measured, "s1", ["f1", "empty"])
+    expect(counts).toEqual({ f1: 1, empty: 0 })
+    expect(queries).toHaveLength(1)
+    const plan = sqlite
+      .prepare(`EXPLAIN QUERY PLAN ${queries[0]!.sql}`)
+      .all(...queries[0]!.params)
+      .map((row: any) => String(row.detail))
+      .join(" | ")
+    expect(plan).toContain("sqlite_autoindex_community_forum_post_count_1")
+    expect(plan).not.toContain("SCAN community_channel")
   })
+
   it.each<[number, number[]]>([
-    [1, [3]],
-    [90, [92]],
-    [91, [92, 3]],
-    [181, [92, 92, 3]],
-    [1500, [...Array<number>(16).fill(92), 62]],
-  ])("keeps actual emitted SQL below D1's bind limit for %i parents", async (size, expectedBinds) => {
+    [1, [2]],
+    [90, [2]],
+    [91, [2]],
+    [181, [2]],
+    [1500, [2]],
+  ])("keeps actual emitted SQL to 2 binds below D1's bind limit for %i parents", async (size, expectedBinds) => {
     const bindCounts: number[] = []
-    const measured = drizzle(sqlite, { logger: { logQuery: (_query, params) => { bindCounts.push(params.length) } } }) as unknown as Database
+    const measured = drizzle(sqlite, {
+      logger: { logQuery: (_query, params) => { bindCounts.push(params.length) } },
+    }) as unknown as Database
     const ids = ["f1", ...Array.from({ length: size - 1 }, (_, index) => `extra-${index}`)]
     const counts = await countUnarchivedForumPosts(measured, "s1", ids)
     expect(bindCounts).toEqual(expectedBinds)
@@ -57,5 +119,4 @@ describe("forum counts against SQLite", () => {
     expect(Object.keys(counts)).toHaveLength(size)
     expect(counts.f1).toBe(1)
   })
-
 })

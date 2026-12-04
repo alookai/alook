@@ -45,14 +45,14 @@ describe("real emitted params per row (pins the insert caps)", () => {
     expect(p).toBe(5);
   });
 
-  it("communityReadState = 6", () => {
+  it("communityReadState = 7", () => {
     const p = paramsPerRow(communityReadState, {
       userId: "u1",
       channelId: "c1",
       lastReadAt: "2026-01-01T00:00:00.000Z",
       lastReadMessageId: "m1",
     });
-    expect(p).toBe(6);
+    expect(p).toBe(7);
   });
 
   it("communityChannelMember = 6", () => {
