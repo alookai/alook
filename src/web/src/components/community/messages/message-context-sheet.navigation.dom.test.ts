@@ -125,7 +125,6 @@ import {
   MessageContextSheet,
   openMessageContextThread,
   messageContextQueryFn,
-  messageContextIdQueryFn,
 } from "./message-context-sheet"
 
 describe("MessageContextSheet native query publication", () => {
@@ -153,15 +152,26 @@ describe("MessageContextSheet native query publication", () => {
     write.mockRestore()
   })
 
-  it("keeps seq lookup404 as notFound without fetching or publishing a context page", async () => {
+  it("fetches context directly via anchorSeq without a separate seq-to-id lookup and handles missing anchorSeq as notFound", async () => {
     const owner = await createCommunityQueryOwner("context_viewer")
+    const signal = new AbortController().signal
+    mocks.apiFetch.mockResolvedValueOnce(messageReadPageFixture({ messages: [
+      messageResourceFixture({ id: "m_after", channelId: "context_channel", seq: 9, content: "after", authorId: "author", authorName: "Author" }),
+      messageResourceFixture({ id: "m_target", channelId: "context_channel", seq: 8, content: "target", authorId: "author", authorName: "Author" }),
+    ], hasMore: false }))
+    await expect(messageContextQueryFn("context_channel", 8, owner.client)({ signal })).resolves.toMatchObject({
+      notFound: false, anchorId: "m_target", messages: [{ id: "m_target" }, { id: "m_after" }],
+    })
+    expect(mocks.apiFetch.mock.calls.map(([url]) => url)).toEqual([
+      "/api/community/channels/context_channel/messages?anchorSeq=8&limit=11",
+    ])
+
     const revision = beginCommunityProfileSeed(owner.registry).revision
     const { ApiError } = await import("@/lib/errors")
-    mocks.apiFetch.mockRejectedValueOnce(new ApiError("missing", 404))
-    await expect(messageContextIdQueryFn("context_dm", 8, owner.client)()).resolves.toMatchObject({ notFound: true })
-    expect(mocks.apiFetch).toHaveBeenCalledTimes(1)
+    mocks.apiFetch.mockRejectedValueOnce(new ApiError("missing", 404, ["conversation_anchor_missing"]))
+    await expect(messageContextQueryFn("context_dm", 8, owner.client)()).resolves.toMatchObject({ notFound: true })
+    expect(mocks.apiFetch).toHaveBeenCalledTimes(2)
     expect(beginCommunityProfileSeed(owner.registry).revision).toBe(revision)
-    expect([...owner.registry.collections.messages.values()]).toEqual([])
   })
 
   it("rejects a late context page when its original channel scope retires", async () => {

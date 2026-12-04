@@ -457,10 +457,10 @@ describe("useShellInboxController", () => {
       m: { id: "message-7", seq: 7 },
     } as never))
     expect(order).toEqual(["close", "cancel", "clear", "push"])
-    expect(hook.pushed).toEqual(["/c/channels/s1/c1?seq=7&msg=message-7"])
+    expect(hook.pushed).toEqual(["/c/channels/s1/c1?seq=7"])
     expect(mocks.warmup).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      href: "/c/channels/s1/c1?seq=7&msg=message-7",
-      anchorMessageId: "message-7",
+      href: "/c/channels/s1/c1?seq=7",
+      anchorSeq: 7,
     }))
     expect(mocks.begin).not.toHaveBeenCalled()
   })
@@ -573,7 +573,7 @@ describe("useShellInboxController", () => {
     expect(mocks.unmark).toHaveBeenCalledWith({ messageId: "msg1" })
   })
 
-  it("opens server and DM Todo items with exact seq/msg URLs and reopens on navigation error", async () => {
+  it("opens server and DM Todo items with canonical seq URLs and reopens on navigation error", async () => {
     const hook = await renderController()
     order.length = 0
 
@@ -589,13 +589,13 @@ describe("useShellInboxController", () => {
       m: { id: "q_srv", seq: 12 },
     } as never))
     expect(order).toEqual(["close", "cancel", "clear", "push"])
-    expect(hook.pushed).toEqual(["/c/channels/s1/c1?seq=12&msg=q_srv"])
+    expect(hook.pushed).toEqual(["/c/channels/s1/c1?seq=12"])
     expect(mocks.warmup).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      href: "/c/channels/s1/c1?seq=12&msg=q_srv",
+      href: "/c/channels/s1/c1?seq=12",
       serverId: "s1",
       channelId: "c1",
       scopeKind: "channel",
-      anchorMessageId: "q_srv",
+      anchorSeq: 12,
     }))
 
     await act(async () => hook.current.popoverProps.onOpenTodo?.({
@@ -609,7 +609,7 @@ describe("useShellInboxController", () => {
       createdAt: "2026-09-27T00:00:00.000Z",
       m: { id: "q_noseq" },
     } as never))
-    expect(hook.pushed.at(-1)).toBe("/c/channels/s1/c1?msg=q_noseq")
+    expect(hook.pushed.at(-1)).toBe("/c/channels/s1/c1")
 
     await act(async () => hook.current.popoverProps.onOpenTodo?.({
       id: "question:q_dm",

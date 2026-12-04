@@ -3,7 +3,7 @@ import { NextRequest } from "next/server"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
-import { queries, WS_EVENTS, isThread, DM_SERVER, parseRef } from "@alook/shared"
+import { queries, WS_EVENTS, isThread, isDmRef } from "@alook/shared"
 import { broadcastToUserSafe } from "@/lib/community/fanout"
 import { requireChannelAccess } from "@/lib/community/permissions"
 import { resolveTargetForMember } from "@/lib/community/resolve-ref"
@@ -33,13 +33,7 @@ export const DELETE = withAuth(communityActorPolicy(), async (req: NextRequest, 
     }
     const ref = req.nextUrl.searchParams.get("ref")
     if (!ref) return writeError("channel ref required", 400)
-    let parsed: ReturnType<typeof parseRef> | undefined
-    try {
-      parsed = parseRef(ref)
-    } catch {
-      parsed = undefined
-    }
-    if (parsed?.server === DM_SERVER) return writeError("DMs cannot be left", 400)
+    if (isDmRef(ref)) return writeError("DMs cannot be left", 400)
     const resolved = await resolveTargetForMember(db, ctx.actor.userId, ref, {
       createDmIfMissing: false,
       createThreadIfMissing: false,

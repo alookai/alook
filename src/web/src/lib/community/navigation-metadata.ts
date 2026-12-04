@@ -4,6 +4,7 @@ import { conversationEntryOptions } from "./conversation-entry"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { channelMembershipKey } from "@/lib/community-db/schema"
 import { resolveCommunityModulePlan } from "./community-route"
+import { parsePositiveSeqParam } from "./messages"
 import { systemNotificationHref } from "./system-notification-route"
 
 function cachedNavigationTarget(queryClient: QueryClient, href: string) {
@@ -21,16 +22,21 @@ function cachedNavigationTarget(queryClient: QueryClient, href: string) {
   return { channelId, serverId }
 }
 
-export function cachedConversationNavigationHref(queryClient: QueryClient, viewerUserId: string, channelId: string) {
+export function cachedConversationNavigationHref(
+  queryClient: QueryClient,
+  viewerUserId: string,
+  channelId: string,
+  seq: number | null = null,
+) {
   const registry = getCommunityDbRegistry(queryClient)
   if (registry?.accountId !== viewerUserId || registry.sessionViewer() !== viewerUserId) return
   const channel = registry.collections.channels.get(channelId)
   if (!channel) return
   const isDirectType = channel.type === "dm" || channel.type === "group_dm"
   const href = isDirectType && channel.serverId === null
-    ? systemNotificationHref({ kind: "dm", channelId })
+    ? systemNotificationHref({ kind: "dm", channelId, seq })
     : !isDirectType && channel.serverId
-      ? systemNotificationHref({ kind: "server", channelId, serverId: channel.serverId })
+      ? systemNotificationHref({ kind: "server", channelId, serverId: channel.serverId, seq })
       : undefined
   return href && cachedNavigationTarget(queryClient, href) ? href : undefined
 }
@@ -40,7 +46,7 @@ export function prepareNavigationMetadata(queryClient: QueryClient, href: string
   if (!target) return
   const { channelId, serverId } = target
   const search = new URL(href, "https://alook.test").searchParams
-  const anchorMessageId = search.get("msg")
+  const anchorSeq = parsePositiveSeqParam(search.get("seq")) ?? null
   const channel = getCommunityDbRegistry(queryClient)?.collections.channels.get(channelId)
   let tag: string | null = null
   if (channel?.type === "forum") {
@@ -49,7 +55,7 @@ export function prepareNavigationMetadata(queryClient: QueryClient, href: string
     const selected = forumTagFromUrl(search.get("tag")) ?? stored
     tag = selected === "All" ? null : selected
   }
-  const options = conversationEntryOptions(queryClient, { serverId, channelId, anchorMessageId, tag })
+  const options = conversationEntryOptions(queryClient, { serverId, channelId, anchorSeq, tag })
   const observer = new QueryObserver(queryClient, { ...options, enabled: false })
   const unsubscribe = observer.subscribe(noop)
   return queryClient.query({ ...options, select: undefined }).catch(noop).finally(unsubscribe)

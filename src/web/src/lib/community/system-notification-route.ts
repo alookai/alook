@@ -19,9 +19,13 @@ export type DesktopSystemNotificationActivation = {
   target: DesktopSystemNotificationTarget
 }
 
-export type SystemNotificationRouteTarget =
+export type SystemNotificationPathnameTarget =
   | { kind: "server"; serverId: string; channelId: string }
   | { kind: "dm"; channelId: string }
+
+export type SystemNotificationRouteTarget =
+  | { kind: "server"; serverId: string; channelId: string; seq: number | null }
+  | { kind: "dm"; channelId: string; seq: number | null }
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/
 export const NOTIFICATION_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -87,9 +91,17 @@ export function parseDesktopSystemNotificationActivation(
   return null
 }
 
-export function systemNotificationHref(target: SystemNotificationRouteTarget): string {
+export function systemNotificationPathname(target: SystemNotificationPathnameTarget): string {
   if (target.kind === "dm") {
     return `/c/me/${encodeURIComponent(target.channelId)}`
   }
   return `/c/channels/${encodeURIComponent(target.serverId)}/${encodeURIComponent(target.channelId)}`
+}
+
+export function systemNotificationHref(target: SystemNotificationRouteTarget): string {
+  const pathname = systemNotificationPathname(target)
+  if (target.seq !== null && Number.isSafeInteger(target.seq) && target.seq > 0) {
+    return `${pathname}?seq=${target.seq}`
+  }
+  return pathname
 }

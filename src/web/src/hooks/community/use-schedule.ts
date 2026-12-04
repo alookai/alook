@@ -7,6 +7,7 @@ import {
   scheduleEventsQueryOptions,
   scheduleSourceMessageQueryOptions,
   type ScheduleBoundMessageState,
+  type ScheduleSourceMessageTarget,
 } from "@/lib/community/schedule"
 
 const SCHEDULE_STALE_TIME_MS = 30_000
@@ -25,12 +26,12 @@ export function useScheduleEvents(params: {
 }
 
 export function useScheduleBoundMessage(
-  messageId: string | null | undefined,
+  source: string | ScheduleSourceMessageTarget | null | undefined,
   enabled: boolean,
 ): ScheduleBoundMessageState {
-  const active = Boolean(enabled && messageId)
+  const active = Boolean(enabled && source)
   const query = useQuery({
-    ...scheduleSourceMessageQueryOptions(messageId ?? "__none__"),
+    ...scheduleSourceMessageQueryOptions(source ?? "__none__"),
     enabled: active,
     staleTime: SCHEDULE_STALE_TIME_MS,
     retry: (count, error) => !(error instanceof ApiError && [403, 404].includes(error.status)) && count < 1,

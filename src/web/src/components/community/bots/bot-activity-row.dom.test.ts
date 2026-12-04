@@ -239,7 +239,7 @@ describe("BotActivityRow — wake_trigger", () => {
       createdAt: "2026-11-28T05:00:00.000Z",
     })
     expect(rowText(renderer, "bot-activity-event-wake_trigger")).toBe(
-      "Scheduled · Daily triage in /Alook#5620/general #42",
+      "Scheduled · Daily triage in /Alook#5620/general#42",
     )
   })
 
@@ -302,7 +302,7 @@ describe("BotActivityRow — wake_trigger", () => {
       createdAt: "2026-11-28T05:00:00.000Z",
     })
     expect(rowText(renderer, "bot-activity-event-wake_trigger")).toBe(
-      "Mentioned by @gus#1813 in /Alook#5620/gus-uiux #4076",
+      "Mentioned by @gus#1813 in /Alook#5620/gus-uiux#4076",
     )
   })
 })

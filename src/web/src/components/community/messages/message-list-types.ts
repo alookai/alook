@@ -32,6 +32,7 @@ export type MessageListProps = {
   onToggleReaction?: (id: string, emoji: string) => void
   onReact?: (id: string, emoji: string) => void
   onOpenContextId?: (id: string) => void
+  onOpenContextSeq?: (seq: number) => void
   onReply?: (id: string) => void
   onQuote?: (id: string, quotedText: string) => void
   onQuoteBlock?: (id: string, block: BlockQuotePayload) => void

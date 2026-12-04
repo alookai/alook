@@ -13,18 +13,21 @@ export function useChannelMessageFeed({
   serverId,
   viewerUserId,
   anchorMessageId,
+  anchorSeq,
   threadsEnabled = false,
 }: {
   channelId: string | null
   serverId: string
   viewerUserId: string
-  anchorMessageId: string | null
+  anchorMessageId?: string | null
+  anchorSeq?: number | null
   threadsEnabled?: boolean
 }) {
   const active = useConversationActivity()
   const messagesQuery = useMessages(channelId, {
     serverId,
     anchorMessageId,
+    anchorSeq,
     viewerUserId,
   })
   const readSnapshot = messagesQuery.readSnapshot

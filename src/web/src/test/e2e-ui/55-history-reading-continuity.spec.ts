@@ -290,8 +290,9 @@ for (const { kind, narrow, fast } of [
         const { receipts } = traffic
         const firstOlder = await holdNextRequest(actors, page, `**${endpoint}**`, url => url.searchParams.get("cursor") === value.middle.page.olderCursor)
         const proxy = await proxyCommunityWebSockets(context)
+        const middleSeq = value.middle.messages.find((message) => message.id === ids[150])?.seq ?? 151
         if (kind === "dm") await enterDmMiddle(actors, value)
-        else await gotoAfterUserWsAuth(page, `${path}?msg=${ids[150]}`)
+        else await gotoAfterUserWsAuth(page, `${path}?seq=${middleSeq}`)
         const root = page.getByTestId(tid.messageScroller)
         await expect(page.getByTestId(tid.message(ids[150]))).toBeInViewport()
         await expect(root.locator('[data-read-position-ready="true"]')).toBeVisible()
@@ -317,7 +318,7 @@ for (const { kind, narrow, fast } of [
         let finishNewerTrace: Awaited<ReturnType<typeof trace>>
         let newerPhase: { initial: number; startedAt: number } | undefined
         if (kind === "channel") {
-          await page.goto(`${path}?msg=${ids[150]}`, { waitUntil: "commit" })
+          await page.goto(`${path}?seq=${middleSeq}`, { waitUntil: "commit" })
           await expect(page.getByTestId(tid.message(ids[150]))).toBeInViewport()
           await expect(root.locator('[data-read-position-ready="true"]')).toBeVisible()
           await expect(composerEditable(page)).toHaveText(draft)
@@ -486,7 +487,8 @@ test("channel older failure retries in the same window after a held real page", 
   const held = await holdNextRequest(actors, page, `**${endpoint}**`, url => url.searchParams.get("cursor") === heldCursor)
   let olderGets = 0
   page.on("request", request => { const url = new URL(request.url()); if (url.pathname === endpoint && url.searchParams.has("cursor")) olderGets++ })
-  await gotoAfterUserWsAuth(page, `${path}?msg=${ids[150]}`)
+  const middleSeq = middle.messages.find((message) => message.id === ids[150])?.seq ?? 151
+  await gotoAfterUserWsAuth(page, `${path}?seq=${middleSeq}`)
   const root = page.getByTestId(tid.messageScroller)
   await expect(root.locator('[data-read-position-ready="true"]')).toBeVisible()
   await trace(actors, page, info, channelId)
@@ -592,7 +594,8 @@ test("history preserves real HTML body geometry while an older receipt is pendin
   const { page, path, ids, endpoint, channelId, preview, middle } = await prepare(actors, "channel", true, { measuredResize: true })
   expect(preview).toBeDefined()
   const held = await holdNextRequest(actors, page, `**${endpoint}**`, url => url.searchParams.get("cursor") === middle.page.olderCursor)
-  await gotoAfterUserWsAuth(page, `${path}?msg=${ids[150]}`)
+  const middleSeq = middle.messages.find((message) => message.id === ids[150])?.seq ?? 151
+  await gotoAfterUserWsAuth(page, `${path}?seq=${middleSeq}`)
   const root = page.getByTestId(tid.messageScroller)
   await expect(root.locator('[data-read-position-ready="true"]')).toBeVisible()
   await trace(actors, page, info, channelId)

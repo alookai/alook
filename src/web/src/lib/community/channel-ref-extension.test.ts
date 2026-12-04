@@ -314,31 +314,31 @@ describe("buildCommunityChannelRefExtension — renderText/renderHTML", () => {
     ).toBe("/Studio#0042/general")
   })
 
-  it("renderText falls back independently per-field — serverName missing falls back to serverId, label missing falls back to id (mixed case, not all-or-nothing)", () => {
+  it("renderText never falls back to raw serverId or channel id when canonical fields are missing", () => {
     const { ext } = build()
     const { renderText } = getRenderFns(ext)
-    // serverName missing, label present.
+    // serverName missing, label present -> plain non-ref label text, never /srv_xyz/general.
     expect(
       renderText({
         node: { attrs: { id: "chn_abc", serverId: "srv_xyz", serverName: null, label: "general" } },
       }),
-    ).toBe("/srv_xyz/general")
-    // serverName present, label missing.
+    ).toBe("general")
+    // serverName present, label missing -> empty string, never /Studio#0042/chn_abc.
     expect(
       renderText({
         node: { attrs: { id: "chn_abc", serverId: "srv_xyz", serverName: "Studio", serverDiscriminator: "0042", label: null } },
       }),
-    ).toBe("/Studio#0042/chn_abc")
+    ).toBe("")
   })
 
-  it("never emits a bare server display name when the discriminator is missing", () => {
+  it("never emits a bare server display name or raw serverId when the discriminator is missing", () => {
     const { ext } = build()
     const { renderText } = getRenderFns(ext)
     expect(
       renderText({
         node: { attrs: { id: "chn_abc", serverId: "srv_xyz", serverName: "Studio", serverDiscriminator: null, label: "general" } },
       }),
-    ).toBe("/srv_xyz/general")
+    ).toBe("general")
   })
 
   it("renderHTML shows a compact /label chip", () => {
@@ -348,20 +348,14 @@ describe("buildCommunityChannelRefExtension — renderText/renderHTML", () => {
     expect(spec).toEqual(["span", {}, "/general"])
   })
 
-  it("renderHTML falls back to id when label is missing", () => {
+  it("renderHTML never emits raw channel id when label is missing", () => {
     const { ext } = build()
     const { renderHTML } = getRenderFns(ext)
     const spec = renderHTML({ options: { HTMLAttributes: {} }, node: { attrs: { label: null, id: "chn_abc" } } })
-    expect(spec).toEqual(["span", {}, "/chn_abc"])
+    expect(spec).toEqual(["span", {}, ""])
   })
 
   it("renderText NEVER emits a literal `/null/<id>` when serverId is unset (regression guard)", () => {
-    // The `serverId` attribute default is `null`; a paste-from-HTML,
-    // drag-drop, or future keyboard flow that commits a node without
-    // setting `serverId` used to produce `"/null/chn_abc"` on the wire,
-    // rendering as literal broken text to every recipient. Fall back to
-    // the visible `/label` (matching renderHTML's own fallback) so the
-    // ref stays readable even in this degraded path.
     const { ext } = build()
     const { renderText } = getRenderFns(ext)
     expect(
@@ -369,18 +363,15 @@ describe("buildCommunityChannelRefExtension — renderText/renderHTML", () => {
     ).not.toContain("null")
     expect(
       renderText({ node: { attrs: { id: "chn_abc", serverId: null, label: "general" } } }),
-    ).toBe("/general")
+    ).toBe("general")
   })
 
-  it("renderText falls back to the channel id alone when server is missing but the channel id is present", () => {
-    // With independent per-field fallback, a present `id` still lets the
-    // channel segment resolve even when both `serverName`/`serverId` are
-    // missing — only the server segment drops out.
+  it("renderText emits empty string instead of raw channel id when server and label are missing", () => {
     const { ext } = build()
     const { renderText } = getRenderFns(ext)
     expect(
       renderText({ node: { attrs: { id: "chn_abc", serverId: null, serverName: null, label: null } } }),
-    ).toBe("/chn_abc")
+    ).toBe("")
   })
 
   it("renderText emits empty string when nothing at all is present (server AND channel both fully missing)", () => {

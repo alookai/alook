@@ -71,13 +71,13 @@ export const communityKeys = {
     [...communityKeys.all, "channel", channelId, "messages"] as const,
   channelLatestMessage: (channelId: string) =>
     [...communityKeys.all, "channel", channelId, "latest-message"] as const,
-  channelMessagesWindow: (channelId: string, initial: Extract<MessagesPageParam, { mode: "newest" | "anchor" | "since" }>, tag?: string | null) =>
+  channelMessagesWindow: (channelId: string, initial: Extract<MessagesPageParam, { mode: "newest" | "anchor" | "anchorSeq" | "since" }>, tag?: string | null) =>
     initial.mode === "newest" && !tag ? communityKeys.channelMessages(channelId)
       : [...communityKeys.channelMessages(channelId), "window", { ...initial, tag: tag ?? null }] as const,
   conversationEntries: (channelId: string) => [...communityKeys.all, "channel", channelId, "entry"] as const,
-  conversationEntry: (channelId: string, intent: { serverId?: string | null; anchorMessageId?: string | null; tag?: string | null; preferTail?: boolean; newAfterSeq?: number | null } = {}, qualification?: { accountEpoch: number; accessEpoch: number; channelGeneration: number }) =>
+  conversationEntry: (channelId: string, intent: { serverId?: string | null; anchorMessageId?: string | null; anchorSeq?: number | null; tag?: string | null; preferTail?: boolean; newAfterSeq?: number | null } = {}, qualification?: { accountEpoch: number; accessEpoch: number; channelGeneration: number }) =>
     [...communityKeys.conversationEntries(channelId), {
-      serverId: intent.serverId ?? null, anchorMessageId: intent.anchorMessageId ?? null, tag: intent.tag ?? null, preferTail: intent.preferTail !== false, newAfterSeq: intent.newAfterSeq ?? null,
+      serverId: intent.serverId ?? null, anchorMessageId: intent.anchorMessageId ?? null, ...(intent.anchorSeq != null ? { anchorSeq: intent.anchorSeq } : {}), tag: intent.tag ?? null, preferTail: intent.preferTail !== false, newAfterSeq: intent.newAfterSeq ?? null,
     }, ...(qualification ? [qualification] : [])] as const,
   dmMessages: (dmId: string) =>
     communityKeys.channelMessages(dmId),

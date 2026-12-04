@@ -36,6 +36,7 @@ import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { RightPanel } from "@/components/community/shell/panel-types"
 import type { ChannelMemberPanelProps } from "@/components/community/members/channel-member-view-model"
 import { tid } from "@/lib/community/testids"
+import { channelHref } from "@/lib/community/community-route"
 import { useConversationActivity } from "@/contexts/view-activity"
 import {
   useClaimThreadOpenerReadHandoff,
@@ -54,7 +55,8 @@ export function ThreadChannelSurface({
   retryingTitle,
   viewer,
   canManagePins,
-  anchorMessageId,
+  anchorMessageId = null,
+  anchorSeq = null,
   parentChannelId,
   parentMessageId,
   parentIsForum,
@@ -87,7 +89,8 @@ export function ThreadChannelSurface({
   retryingTitle?: boolean
   viewer: { id: string; name: string; discriminator?: string; avatar: string }
   canManagePins: boolean
-  anchorMessageId: string | null
+  anchorMessageId?: string | null
+  anchorSeq?: number | null
   parentChannelId: string | null
   parentMessageId: string | null
   parentIsForum: boolean
@@ -145,6 +148,7 @@ export function ThreadChannelSurface({
     serverId,
     viewerUserId: viewer.id,
     anchorMessageId,
+    anchorSeq,
     threadsEnabled: rightPanel === "threads",
   })
   const displayName = channelName
@@ -216,9 +220,10 @@ export function ThreadChannelSurface({
       onPreviewImage={(image) => uiHandlers.previewImage?.(image)}
       onPreviewAttachment={(attachment) => uiHandlers.previewAttachment?.(attachment)}
       onJump={parentChannelId
-        ? () => {
+        ? (seq) => {
             uiHandlers.cancelPendingNavigation?.()
-            router.push(`/c/channels/${serverParam}/${parentChannelId}?msg=${parentMessageId}`)
+            const query = seq != null ? `?seq=${seq}` : ""
+            router.push(`${channelHref(serverParam, parentChannelId)}${query}`)
           }
         : undefined}
     />
@@ -233,6 +238,7 @@ export function ThreadChannelSurface({
       forumParentChannelId={parentChannelId ?? undefined}
       viewer={viewer}
       anchorMessageId={anchorMessageId}
+      anchorSeq={anchorSeq}
       feed={feed}
       uiHandlers={uiHandlers}
       onOpenThread={ignoreNestedThread}
@@ -277,6 +283,7 @@ export function ThreadChannelSurface({
           messageListProps={{
             ...buildMessageListProps(controller.feed),
             onOpenContextId: controller.openContextId,
+            onOpenContextSeq: controller.openContextSeq,
             channel: displayName,
             kind: "thread",
             pinnedIds: controller.pinnedIds,

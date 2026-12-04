@@ -12,6 +12,7 @@ export interface PushNotificationPayload {
     messageId: string
     targetId: string
     viewerUserId: string
+    seq?: number
   }
 }
 
@@ -72,6 +73,7 @@ export async function buildPushNotificationPayload(
       messageId: target.messageId,
       targetId: target.channelId,
       viewerUserId: userId,
+      ...(typeof target.seq === "number" && Number.isSafeInteger(target.seq) && target.seq > 0 ? { seq: target.seq } : {}),
     },
   }
 }

@@ -425,6 +425,17 @@
       ]
     },
     {
+      "file": "scripts/ci/canonical-ref-contract.test.ts",
+      "prefixes": [
+        "src/shared/",
+        "src/web/src/lib/community/",
+        "src/web/src/components/community/",
+        "src/daemon/src/cli/",
+        "src/queue-worker/",
+        "src/web/eslint.config.mjs"
+      ]
+    },
+    {
       "file": "scripts/ci/community-architecture-contract.test.ts",
       "prefixes": [
         "src/web/src/components/community/",

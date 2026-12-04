@@ -64,6 +64,26 @@ describe("native context Query ownership", () => {
     expect(owner.registry.collections.readStates.get("c1")).toBe(pointer)
   })
 
+  it("shows a qualified canonical target immediately while fetching its separate window by anchorSeq", async () => {
+    const entry = await seedConversationEntry(owner.client, conversationEntryFixture())
+    const target = messageResourceFixture({ id: "older_seq", channelId: "c1", seq: 42, authorId: "peer", content: "Old target" })
+    await publishCommunityMessages(owner.client, { channelId: "c1", messages: [target], profiles: conversationEntryFixture().profiles, proof: { token: captureCommunityLiveSnapshotToken(owner.client, "c1") } })
+    const window = owner.client.getQueryData(entry.resource.windowKey)
+    const pending = held()
+    load.mockImplementation(() => pending.promise)
+    const view = render(
+      <MessageContextSheet open onOpenChange={vi.fn()} channelId="c1" serverId="s1" channelLabel="Current channel" targetSeq={42} />,
+      { wrapper: ({ children }) => <CommunityTestProvider client={owner.client} registry={owner.registry} retainOwner>{children}</CommunityTestProvider> },
+    )
+    await waitFor(() => expect(view.getByText("Old target")).toBeInTheDocument())
+    expect(view.queryByText("Loading context")).toBeNull()
+    await waitFor(() => expect(load).toHaveBeenCalledOnce())
+    expect(load.mock.calls[0][0]).toBe("/api/community/channels/c1/messages?anchorSeq=42&limit=11")
+    await act(async () => { pending.resolve(messageReadPageFixture({ messages: [target, messageResourceFixture({ id: "neighbor_seq", channelId: "c1", seq: 43, authorId: "peer", content: "Neighbor row" })] })); await pending.promise })
+    await waitFor(() => expect(view.getByText("Neighbor row")).toBeInTheDocument())
+    expect(owner.client.getQueryData(entry.resource.windowKey)).toBe(window)
+  })
+
   it("cancels A/B and close races even when the transport delivers after abort", async () => {
     const a = held(), b = held(), c = held()
     load.mockImplementationOnce(() => a.promise).mockImplementationOnce(() => b.promise).mockImplementationOnce(() => c.promise)

@@ -63,7 +63,7 @@ export function useChannelRouteModel(
   serverParam: string,
   channelId: string,
   accountId: string,
-  anchorMessageId?: string | null,
+  anchorSeq?: number | null,
   tag?: string | null,
 ) {
   const active = useConversationActivity()
@@ -74,7 +74,7 @@ export function useChannelRouteModel(
   const queryClient = useQueryClient()
   const runtime = useCommunityRuntime()
   const { server } = useServer(serverId)
-  const metaQuery = useChannelMetadata(serverId, channelId, { anchorMessageId, tag })
+  const metaQuery = useChannelMetadata(serverId, channelId, { anchorSeq, tag })
   const identity = metaQuery.canRead && metaQuery.data?.id === channelId && metaQuery.data.serverId === serverId ? metaQuery.data : undefined
   const isChild = identity?.type === "thread"
   const renderableChannelMeta: ChannelMeta = useMemo(() => isChild && identity?.parentChannelId && identity.parentMessageId

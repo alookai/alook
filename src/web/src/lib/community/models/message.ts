@@ -162,6 +162,7 @@ export function messageWindowPage(page: MessagesPage | MessagesReadPage): Messag
 export type MessagesPageParam =
   | { mode: "newest" }
   | { mode: "anchor"; anchor: string }
+  | { mode: "anchorSeq"; anchorSeq: number }
   | { mode: "since"; since: string }
   | { mode: "older"; cursor: string }
   | { mode: "newer"; cursor: string }

@@ -7,6 +7,7 @@ import {
 function target(overrides: Partial<{
   messageId: string
   channelId: string
+  seq?: number
   authorName: string
   content: string
   conversationKind: "dm" | "group_dm" | "channel" | "thread"
@@ -154,6 +155,17 @@ describe("mobile notification payload", () => {
     }), "user-1")
 
     expect(payload.body).toBe("Alice: Photo")
+  })
+
+  it("includes positive integer seq in payload.route when present on the target", async () => {
+    const payload = await buildPushNotificationPayload(target({ seq: 42 }), "user-1")
+    expect(payload.route).toEqual({
+      notificationId: payload.notificationId,
+      messageId: "message-1",
+      targetId: "channel-1",
+      viewerUserId: "user-1",
+      seq: 42,
+    })
   })
 
   it("caps the complete author-prefixed body without splitting surrogate pairs", async () => {

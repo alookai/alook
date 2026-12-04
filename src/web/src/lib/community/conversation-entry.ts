@@ -27,6 +27,7 @@ export type ConversationEntryTarget = {
   channelId: string
   serverId: string | null
   anchorMessageId?: string | null
+  anchorSeq?: number | null
   tag?: string | null
   preferTail?: boolean
   newAfterSeq?: number | null
@@ -112,10 +113,12 @@ function publishConversationEntryResult(
   const entry = CommunityConversationEntryReadSchema.parse(value)
   const channel = entry.channel
   const isDirectType = channel.type === "dm" || channel.type === "group_dm"
+  const hasExplicitAnchor = Boolean(target.anchorMessageId || target.anchorSeq != null)
   if (entry.viewerId !== proof.token.viewerId || proof.token.channelId !== target.channelId || entry.channelId !== target.channelId || channel.serverId !== target.serverId
     || (target.serverId === null ? !isDirectType : isDirectType)
     || target.anchorMessageId && (entry.selection.reason !== "explicit_anchor" || entry.selection.anchorMessageId !== target.anchorMessageId)
-    || !target.anchorMessageId && target.preferTail !== false && (entry.selection.reason !== "tail" || entry.selection.anchorMessageId !== null)
+    || target.anchorSeq != null && (entry.selection.reason !== "explicit_anchor" || entry.selection.anchorMessageId === null)
+    || !hasExplicitAnchor && target.preferTail !== false && (entry.selection.reason !== "tail" || entry.selection.anchorMessageId !== null)
     || target.newAfterSeq != null && entry.newBoundary.afterSeq !== target.newAfterSeq) throw new Error("Conversation entry target mismatch")
   const registry = proof.token.registry!
   const parent = channel.parentChannelId
@@ -162,7 +165,7 @@ function publishConversationEntryResult(
     else {
       void afterCommunityCollectionWrites(registry, () => {
       const retained = conversationDisplayWindows(client, target, { channelId: channel.id, proof: qualified, windowKey })?.find(window => hashKey(window.key) === hashKey(windowKey))
-      const anchor = target.anchorMessageId
+      const anchor = target.anchorMessageId ?? (target.anchorSeq != null ? entry.selection.anchorMessageId : null)
       const restoreAnchor = retained && anchor && entry.messages.some(message => message.id === anchor)
         && !client.getQueryData<MessageWindowData>(windowKey)?.pages.some(page => page.messages.some(message => message.id === anchor))
       if (retained && !restoreAnchor) { publication.retainedWindow = true; return }
@@ -388,22 +391,24 @@ export function contiguousWindowLatestSeq(
 }
 
 export function findConversationEntryWindow(client: QueryClient, target: ConversationEntryTarget, resource: ConversationWindowScope, pointer: CommunityReadStateResource | undefined) {
-  if (!pointer && !target.anchorMessageId) return
-  const anchor = target.anchorMessageId ?? (target.preferTail !== false ? null : pointer?.lastReadMessageId)
+  const hasExplicitAnchor = Boolean(target.anchorMessageId || target.anchorSeq != null)
+  if (!pointer && !hasExplicitAnchor) return
+  const anchor = target.anchorMessageId ?? (target.anchorSeq != null ? resource.selection?.anchorMessageId ?? null : (target.preferTail !== false ? null : pointer?.lastReadMessageId))
   return conversationDisplayWindows(client, target, resource)?.find(window => {
     if (!messageWindowIdentity(window.key)) return true
     const data = client.getQueryData<MessageWindowData>(window.key)!
-    if (target.preferTail !== false && !target.anchorMessageId) {
+    if (target.preferTail !== false && !hasExplicitAnchor) {
       if (window.initial.mode !== "newest") return false
       const latest = target.tag
         ? Math.max(0, ...data.pages.map(page => page.latestSeq ?? 0))
         : contiguousWindowLatestSeq(client, target, data).latestSeq
       if (pointer && pointer.lastReadSeq > latest && (resource.readStateAtEntry?.lastReadSeq ?? -1) < pointer.lastReadSeq) return false
     }
-    const anchored = !!anchor && data.pages.some(page => page.messages.some(message => message.id === anchor))
-    const missingPointer = !target.anchorMessageId && pointer?.lastReadMessageId === resource.readStateAtEntry?.lastReadMessageId && resource.selection?.reason === "read_pointer_missing"
+    const anchored = (!!anchor && data.pages.some(page => page.messages.some(message => message.id === anchor)))
+      || (target.anchorSeq != null && data.pages.some(page => page.messages.some(message => message.seq === target.anchorSeq)))
+    const missingPointer = !hasExplicitAnchor && pointer?.lastReadMessageId === resource.readStateAtEntry?.lastReadMessageId && resource.selection?.reason === "read_pointer_missing"
       && hashKey(window.key) === hashKey(resource.windowKey ?? []) && window.initial.mode === "newest" && data.pages[0].hasMoreNewer === false
-    return anchor ? anchored || missingPointer : data.pages[0].hasMoreNewer === false
+    return anchor || target.anchorSeq != null ? anchored || missingPointer : data.pages[0].hasMoreNewer === false
   })
 }
 
@@ -434,9 +439,13 @@ export function conversationEntryOptions(client: QueryClient, target: Conversati
     accountEpoch: qualification.accountEpoch, accessEpoch: qualification.accessEpoch,
     channelGeneration: qualification.channelScopes.get(target.channelId)?.generation ?? 0,
   })
-  const expectedInitial: InitialMessageWindow = target.anchorMessageId ? { mode: "anchor", anchor: target.anchorMessageId } : { mode: "newest" }
+  const expectedInitial: InitialMessageWindow = target.anchorMessageId
+    ? { mode: "anchor", anchor: target.anchorMessageId }
+    : target.anchorSeq != null
+      ? { mode: "anchorSeq", anchorSeq: target.anchorSeq }
+      : { mode: "newest" }
   const expectedWindow = communityKeys.channelMessagesWindow(target.channelId, expectedInitial, target.tag)
-  const reusable = target.newAfterSeq == null || !assessConversationScope(client, target).scope ? undefined : client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries(target.channelId) })
+  const reusable = target.newAfterSeq == null || target.anchorSeq != null || !assessConversationScope(client, target).scope ? undefined : client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries(target.channelId) })
     .filter(query => {
       const resource = query.state.data as ConversationEntryResource | undefined
       return query.state.status === "success" && query.state.fetchStatus === "idle"
@@ -459,6 +468,7 @@ export function conversationEntryOptions(client: QueryClient, target: Conversati
       }
       const search = new URLSearchParams({ entry: "1" })
       if (target.anchorMessageId) search.set("anchor", target.anchorMessageId)
+      else if (target.anchorSeq != null) search.set("anchorSeq", String(target.anchorSeq))
       else if (target.preferTail !== false) search.set("window", "tail")
       if (target.newAfterSeq != null) search.set("newAfterSeq", String(target.newAfterSeq))
       if (target.tag) search.set("tag", target.tag)
@@ -496,7 +506,7 @@ export function conversationEntryOptions(client: QueryClient, target: Conversati
       if (target.newAfterSeq == null && pointer.lastReadSeq !== resource.newBoundaryAtEntry.afterSeq) return 0
       const window = findConversationEntryWindow(client, target, resource, pointer)
       if (!window) return 0
-      if (!target.anchorMessageId && !target.tag) {
+      if (!target.anchorMessageId && target.anchorSeq == null && !target.tag) {
         if (messageWindowIdentity(window.key)) {
           const cachedWindow = client.getQueryData<MessageWindowData>(window.key)!
           const observedLatest = Math.max(0, ...cachedWindow.pages.map(page => page.latestSeq ?? 0))

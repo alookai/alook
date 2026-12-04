@@ -100,7 +100,7 @@ async function readMessageOffset(page: Page, messageId: string): Promise<number 
   }, messageId)
 }
 
-async function holdNextPage(page: Page, channelId: string, param: "cursor" | "since" | "anchor", caseResources: CaseResources, cursor?: string) {
+async function holdNextPage(page: Page, channelId: string, param: "cursor" | "since" | "anchor" | "anchorSeq", caseResources: CaseResources, cursor?: string) {
   let release!: () => void
   let resolveMatched!: () => void
   let consumed = false
@@ -181,7 +181,7 @@ test("anchored channel jumps to the newest tail with one request and follows the
     && new URL(response.url()).pathname === endpoint && new URL(response.url()).searchParams.has("since")))
   void entryResponse.catch(() => undefined)
   void neighborResponse.catch(() => undefined)
-  await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}?msg=${anchorId}`)
+  await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}?seq=1`)
   await expect(page.getByTestId(tid.message(anchorId))).toBeVisible({ timeout: 30_000 })
   const entryRead = await entryResponse
   expect(entryRead.status()).toBe(200)
@@ -201,13 +201,13 @@ test("anchored channel jumps to the newest tail with one request and follows the
   let newestGets = 0
   let anchorGets = 0
   const isNewestMessagesUrl = (url: URL) =>
-    !url.searchParams.has("entry") && !url.searchParams.has("cursor") && !url.searchParams.has("since") && !url.searchParams.has("anchor")
+    !url.searchParams.has("entry") && !url.searchParams.has("cursor") && !url.searchParams.has("since") && !url.searchParams.has("anchor") && !url.searchParams.has("anchorSeq")
   page.on("request", (request) => {
     if (request.method() !== "GET") return
     const url = new URL(request.url())
     if (url.pathname !== `/api/community/channels/${channelId}/messages`) return
     if (isNewestMessagesUrl(url)) newestGets += 1
-    if (url.searchParams.has("anchor")) anchorGets += 1
+    if (url.searchParams.has("anchor") || url.searchParams.has("anchorSeq")) anchorGets += 1
   })
 
   const editable = composerEditable(page)
@@ -278,6 +278,7 @@ for (const kind of ["channel", "dm"] as const) {
     const entry = CommunityConversationEntryReadSchema.parse(await entryResponse.json())
     const rootIds = entry.messages.map(message => message.id)
     const relatedIds = (entry.relatedMessages ?? []).map(message => message.id)
+    const olderSeq = (entry.relatedMessages ?? []).find(message => message.id === olderId)?.seq ?? 1
     expect(rootIds).toEqual(expect.arrayContaining([nearbyId, oldReplyId, nearbyReplyId]))
     expect(rootIds).not.toContain(olderId)
     expect(relatedIds).toContain(olderId)
@@ -288,7 +289,7 @@ for (const kind of ["channel", "dm"] as const) {
     await expect(scroller.getByTestId(tid.message(nearbyId))).toBeInViewport()
     await waitForStableGeometry(page)
     await expect(page.getByRole("dialog")).toHaveCount(0)
-    expect(requests.filter(request => new URL(request.url).searchParams.has("anchor"))).toEqual([])
+    expect(requests.filter(request => new URL(request.url).searchParams.has("anchor") || new URL(request.url).searchParams.has("anchorSeq"))).toEqual([])
     await scroller.evaluate(element => { element.scrollTop = element.scrollHeight })
     const oldReply = scroller.getByTestId(tid.message(oldReplyId))
     await expect(oldReply).toBeVisible()
@@ -299,7 +300,7 @@ for (const kind of ["channel", "dm"] as const) {
     await expect(scroller.getByTestId(tid.message(olderId))).toHaveCount(0)
     const before = await waitForStableGeometry(page)
     const newCount = await scroller.getByTestId(tid.newDivider).count()
-    const context = await holdNextPage(page, channelId, "anchor", caseResources)
+    const context = await holdNextPage(page, channelId, "anchorSeq", caseResources)
     const start = requests.length
     await originalButton.click()
     await context.matched
@@ -316,7 +317,7 @@ for (const kind of ["channel", "dm"] as const) {
     const contextRequests = requests.slice(start)
     expect(contextRequests.filter(request => new URL(request.url).pathname.includes("/messages/seq/"))).toEqual([])
     expect(contextRequests.filter(request => request.method === "PUT" && new URL(request.url).pathname.endsWith("/read"))).toEqual([])
-    expect(contextRequests.filter(request => new URL(request.url).searchParams.get("anchor") === olderId)).toHaveLength(1)
+    expect(contextRequests.filter(request => new URL(request.url).searchParams.get("anchorSeq") === String(olderSeq))).toHaveLength(1)
     await context.dispose()
     await testInfo.attach("reply-context-window.json", { body: Buffer.from(JSON.stringify({ kind, channelId, olderId, nearbyId, oldReplyId, rootIds, relatedIds, olderCursorRequested: olderPage.wasMatched(), olderCursorHeldThroughAssertions: true, before, after, newCount, contextRequests }, null, 2)), contentType: "application/json" })
     await olderPage.dispose()
@@ -356,8 +357,9 @@ test("older and newer pages preserve a real-message anchor and do not replay", a
       olderRequests.push(url.search)
     }
   })
+  const anchorSeq = window.messages.find((message) => message.id === ids[65])?.seq ?? 66
   const olderPage = await holdNextPage(olderUser.page, channelId, "cursor", caseResources, window.page.olderCursor!)
-  await olderUser.page.goto(`/c/channels/${serverId}/${channelId}?msg=${ids[65]}`, { waitUntil: "commit" })
+  await olderUser.page.goto(`/c/channels/${serverId}/${channelId}?seq=${anchorSeq}`, { waitUntil: "commit" })
   await expect(olderUser.page.getByTestId(tid.message(ids[65]))).toBeInViewport({ timeout: 30_000 })
   await expect(olderUser.page.getByTestId(tid.messageScroller).locator('[data-message-list-content][data-read-position-ready="true"][data-initial-position-phase="revealed"]')).toBeVisible()
   await moveToEdge(olderUser.page, "start")
@@ -380,7 +382,7 @@ test("older and newer pages preserve a real-message anchor and do not replay", a
     }
   })
   const newerPage = await holdNextPage(newerUser.page, channelId, "since", caseResources, window.page.newerCursor!)
-  await newerUser.page.goto(`/c/channels/${serverId}/${channelId}?msg=${ids[65]}`, { waitUntil: "commit" })
+  await newerUser.page.goto(`/c/channels/${serverId}/${channelId}?seq=${anchorSeq}`, { waitUntil: "commit" })
   await expect(newerUser.page.getByTestId(tid.message(ids[65]))).toBeInViewport({ timeout: 30_000 })
   await expect(newerUser.page.getByTestId(tid.messageScroller).locator('[data-message-list-content][data-read-position-ready="true"][data-initial-position-phase="revealed"]')).toBeVisible()
   await moveToEdge(newerUser.page, "end")

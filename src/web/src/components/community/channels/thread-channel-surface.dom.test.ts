@@ -302,6 +302,7 @@ describe("ThreadChannelSurface ownership", () => {
       serverId: "server_1",
       viewerUserId: "viewer_1",
       anchorMessageId: "m_target",
+      anchorSeq: null,
       threadsEnabled: false,
     })
     const messageListProps = mockedMessageList.mock.calls.at(-1)![0]
@@ -326,11 +327,11 @@ describe("ThreadChannelSurface ownership", () => {
       emoji: "🔥",
       userId: "viewer_1",
     })
-    act(() => opener.props.onJump?.())
+    act(() => opener.props.onJump?.(14))
     expect(props.uiHandlers.cancelPendingNavigation).toHaveBeenCalledOnce()
     expect(props.uiHandlers.cancelPendingNavigation.mock.invocationCallOrder[0])
       .toBeLessThan(mocks.router.push.mock.invocationCallOrder[0]!)
-    expect(mocks.router.push).toHaveBeenCalledWith("/c/channels/server_1/parent_1?msg=opener_1")
+    expect(mocks.router.push).toHaveBeenCalledWith("/c/channels/server_1/parent_1?seq=14")
     act(() => opener.props.onPreviewImage?.("https://example.test/image.png"))
     expect(props.uiHandlers.previewImage).toHaveBeenCalledWith("https://example.test/image.png")
     expect(props.uiHandlers.cancelPendingNavigation).toHaveBeenCalledOnce()

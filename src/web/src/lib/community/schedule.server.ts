@@ -1,9 +1,10 @@
 import {
   expandScheduleOccurrences,
+  formatCanonicalMessageRef,
   formatHandle,
   isValidIanaTimeZone,
   normalizeRecurrence,
-  parseRef,
+  parseFullMessageRef,
   queries,
   SCHEDULE_DEFAULT_DURATION_MINUTES,
   SCHEDULE_MAX_RANGE_MS,
@@ -19,6 +20,7 @@ import {
   type StoredScheduleEvent,
   type StoredScheduleRun,
 } from "@alook/shared"
+export { parseFullMessageRef }
 import { wsDoFetch } from "@/lib/broadcast"
 import { requireChannelMember, requireDMAccess } from "@/lib/community/permissions"
 import type { CommunityActor } from "@/lib/middleware/community-actor"
@@ -56,23 +58,6 @@ export async function syncOwnerScheduleAlarm(
     })
   } catch {
     // Best-effort alarm & WS sync; D1 already holds the authoritative state.
-  }
-}
-
-export function parseFullMessageRef(rawRef: string): { channelRef: string; seq: number } | null {
-  const trimmed = rawRef.trim()
-  if (!trimmed) return null
-  try {
-    const parsed = parseRef(trimmed)
-    if (typeof parsed.seq !== "number" || !Number.isInteger(parsed.seq) || parsed.seq <= 0) {
-      return null
-    }
-    const channelRef = parsed.threadRootSeq !== undefined
-      ? `/${parsed.server}/${parsed.channel}/#${parsed.threadRootSeq}`
-      : `/${parsed.server}/${parsed.channel}`
-    return { channelRef, seq: parsed.seq }
-  } catch {
-    return null
   }
 }
 
@@ -178,7 +163,7 @@ export async function hydrateScheduleEvents(
   const distinctChannelIds = [...new Set(storedEvents.map((e) => e.sourceChannelId))]
   const distinctMessageIds = [...new Set(storedEvents.map((e) => e.sourceMessageId))]
 
-  const channelAccessMap = new Map<string, { accessible: boolean; channelRef: string | null }>()
+  const channelAccessMap = new Map<string, { accessible: boolean; channelRef: string | null; serverId: string | null }>()
   await Promise.all(
     distinctChannelIds.map(async (channelId) => {
       const channelType = await withD1Retry(
@@ -186,21 +171,29 @@ export async function hydrateScheduleEvents(
         { route: "schedule:channel-type" },
       )
       if (!channelType) {
-        channelAccessMap.set(channelId, { accessible: false, channelRef: null })
+        channelAccessMap.set(channelId, { accessible: false, channelRef: null, serverId: null })
         return
       }
-      const gate = channelType === "dm"
-        ? await requireDMAccess(db, channelId, callerUserId)
-        : await requireChannelMember(db, channelId, callerUserId)
-      if (!gate.ok) {
-        channelAccessMap.set(channelId, { accessible: false, channelRef: null })
-        return
+      let serverId: string | null = null
+      if (channelType === "dm") {
+        const gate = await requireDMAccess(db, channelId, callerUserId)
+        if (!gate.ok) {
+          channelAccessMap.set(channelId, { accessible: false, channelRef: null, serverId: null })
+          return
+        }
+      } else {
+        const gate = await requireChannelMember(db, channelId, callerUserId)
+        if (!gate.ok) {
+          channelAccessMap.set(channelId, { accessible: false, channelRef: null, serverId: null })
+          return
+        }
+        serverId = gate.value.serverId ?? null
       }
       const channelRef = await withD1Retry(
         () => queries.communityAgentInbox.resolveUnreadNoticeChannel(db, { channelId }, callerUserId),
         { route: "schedule:channel-ref" },
       )
-      channelAccessMap.set(channelId, { accessible: true, channelRef })
+      channelAccessMap.set(channelId, { accessible: true, channelRef, serverId })
     }),
   )
 
@@ -255,8 +248,10 @@ export async function hydrateScheduleEvents(
           id: event.sourceMessageId,
           accessible: true,
           status: "accessible",
-          ref: channelRef ? `${channelRef}#${msg.seq}` : null,
+          ref: channelRef ? formatCanonicalMessageRef(channelRef, msg.seq) : null,
           channelRef,
+          channelId: event.sourceChannelId,
+          serverId: access.serverId,
           seq: msg.seq,
           preview: summarizeMessagePreview(msg.content),
         }

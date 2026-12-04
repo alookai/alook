@@ -10,17 +10,39 @@ export function useDmSeqContext({
   historyAllowed,
   navigationAllowed,
   setContextSeq,
+  messages,
+  messagesReady = true,
+  anchorSeq = null,
+  resolvedAnchorMessageId = null,
+  targetPositionDataState,
+  retryingInitialLoad = false,
+  isLoading = false,
+  isFetching = false,
+  isError = false,
+  targetLoadError = null,
+  onScrollToMessageId,
 }: {
   dmId: string
   historyAllowed: boolean
   navigationAllowed: boolean
   setContextSeq: (seq: number | null) => void
+  messages?: readonly { id: string; seq?: number | null }[]
+  messagesReady?: boolean
+  anchorSeq?: number | null
+  resolvedAnchorMessageId?: string | null
+  targetPositionDataState?: string
+  retryingInitialLoad?: boolean
+  isLoading?: boolean
+  isFetching?: boolean
+  isError?: boolean
+  targetLoadError?: unknown
+  onScrollToMessageId?: (id: string) => void
 }) {
   const pathname = usePathname()
   const router = useRouter()
   const searchParams = useSearchParams()
-  const seqParam = searchParams.get("seq")
-  const search = searchParams.toString()
+  const seqParam = searchParams?.get("seq") ?? null
+  const search = searchParams?.toString() ?? ""
 
   useEffect(() => {
     if (!historyAllowed || !navigationAllowed) {
@@ -30,8 +52,57 @@ export function useDmSeqContext({
     if (pathname !== `/c/me/${dmId}` || !seqParam) return
     const seq = Number(seqParam)
     if (!Number.isSafeInteger(seq) || seq < 1) return
-    setContextSeq(seq)
+    const loaded = messages?.find((message) => message.seq === seq)
+    if (loaded) {
+      onScrollToMessageId?.(loaded.id)
+    } else if (
+      anchorSeq === seq
+      && resolvedAnchorMessageId
+      && targetPositionDataState !== "pending"
+      && !retryingInitialLoad
+      && !isError
+      && !targetLoadError
+    ) {
+      onScrollToMessageId?.(resolvedAnchorMessageId)
+    } else if (
+      anchorSeq === seq
+      && (
+        targetPositionDataState === "pending"
+        || retryingInitialLoad
+        || isLoading
+        || isFetching
+        || (!messagesReady && !isError && !targetLoadError)
+      )
+    ) {
+      return
+    } else if (anchorSeq === seq) {
+      return
+    } else if (!messagesReady) {
+      return
+    } else {
+      setContextSeq(seq)
+    }
     const href = `${pathname}${search ? `?${search}` : ""}`
     router.replace(removeCommunityParam(href, "seq"), { scroll: false })
-  }, [dmId, historyAllowed, navigationAllowed, pathname, router, search, seqParam, setContextSeq])
+  }, [
+    anchorSeq,
+    dmId,
+    historyAllowed,
+    isError,
+    isFetching,
+    isLoading,
+    messages,
+    messagesReady,
+    navigationAllowed,
+    onScrollToMessageId,
+    pathname,
+    resolvedAnchorMessageId,
+    retryingInitialLoad,
+    router,
+    search,
+    seqParam,
+    setContextSeq,
+    targetLoadError,
+    targetPositionDataState,
+  ])
 }

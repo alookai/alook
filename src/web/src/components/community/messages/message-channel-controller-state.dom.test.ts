@@ -424,7 +424,7 @@ describe("useMessageChannelController", () => {
     expect(mocks.router.replace).toHaveBeenCalledTimes(2)
   })
 
-  it("scrolls directly to a loaded URL ?seq= target without opening context sheet and renews after scroll consumption", () => {
+  it("scrolls in-place without opening MessageContextSheet when URL seq is already loaded and renews after scroll consumption", () => {
     mocks.seq = "1"
     const value = props({ anchorMessageId: null })
     const view = rtlRender(React.createElement(Probe, { value }))
@@ -438,6 +438,64 @@ describe("useMessageChannelController", () => {
     view.rerender(React.createElement(Probe, { value }))
     expect(latest.scrollTargetId).toBe("m1")
     expect(latest.contextTarget).toBeNull()
+  })
+
+  it("waits while the anchored feed for URL seq is still loading instead of prematurely opening MessageContextSheet", () => {
+    mocks.seq = "42"
+    const loadingFeed = { ...feed, messages: [], isLoading: true, initialDisplayReady: false } as MessageChannelControllerProps["feed"]
+    const view = rtlRender(React.createElement(Probe, {
+      value: props({ anchorMessageId: null, anchorSeq: 42, feed: loadingFeed }),
+    }))
+    expect(latest.contextTarget).toBeNull()
+    expect(mocks.router.replace).not.toHaveBeenCalled()
+
+    const loadedFeed = {
+      ...feed,
+      messages: [{ id: "m42", seq: 42, content: "anchored", type: "chat" } as never],
+      isLoading: false,
+      initialDisplayReady: true,
+    } as MessageChannelControllerProps["feed"]
+    view.rerender(React.createElement(Probe, {
+      value: props({ anchorMessageId: null, anchorSeq: 42, feed: loadedFeed }),
+    }))
+    expect(latest.scrollTargetId).toBe("m42")
+    expect(latest.contextTarget).toBeNull()
+    expect(mocks.router.replace).toHaveBeenCalledWith("/c/channels/server_1/channel_1?keep=1", { scroll: false })
+  })
+
+  it("waits on a warm cached window when targetPositionDataState is pending for anchorSeq === seq", () => {
+    mocks.seq = "151"
+    const warmCachedFeed = {
+      ...feed,
+      messages: [{ id: "m1", seq: 1, content: "cached old window", type: "chat" } as never],
+      isLoading: false,
+      isFetching: false,
+      initialDisplayReady: true,
+      retryingInitialLoad: true,
+      targetPositionDataState: "pending",
+    } as MessageChannelControllerProps["feed"]
+    const view = rtlRender(React.createElement(Probe, {
+      value: props({ anchorMessageId: null, anchorSeq: 151, feed: warmCachedFeed }),
+    }))
+    expect(latest.contextTarget).toBeNull()
+    expect(mocks.router.replace).not.toHaveBeenCalled()
+
+    const anchoredFeed = {
+      ...feed,
+      messages: [{ id: "m151", seq: 151, content: "middle anchored", type: "chat" } as never],
+      isLoading: false,
+      isFetching: false,
+      initialDisplayReady: true,
+      retryingInitialLoad: false,
+      targetPositionDataState: "ready",
+      resolvedAnchorMessageId: "m151",
+    } as MessageChannelControllerProps["feed"]
+    view.rerender(React.createElement(Probe, {
+      value: props({ anchorMessageId: null, anchorSeq: 151, feed: anchoredFeed }),
+    }))
+    expect(latest.scrollTargetId).toBe("m151")
+    expect(latest.contextTarget).toBeNull()
+    expect(mocks.router.replace).toHaveBeenCalledWith("/c/channels/server_1/channel_1?keep=1", { scroll: false })
   })
 
   it("renews the same consumed anchor only when the feed admits a fresh entry", () => {

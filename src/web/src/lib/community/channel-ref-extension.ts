@@ -123,31 +123,28 @@ export function buildCommunityChannelRefExtension(opts: {
 
   return ChannelRefNode.configure({
     HTMLAttributes: { class: "channel-ref-highlight" },
-    // `serverId` has `default: null`; paste-from-HTML, drag-drop, or any
-    // future flow that commits the node without setting it would otherwise
-    // emit the literal string `"/null/<channelId>"` on the wire. Fall back
-    // to the visible label so the recipient reads a real word instead of
-    // a broken pill — degraded, but not misleading. The command flow that
-    // DOES set both fields (Enter/Tab on a suggestion) is unaffected.
-    // A public server name is usable only with its discriminator. Malformed
-    // pasted nodes fall back to the internal server id rather than emitting an
-    // ambiguous bare display name; neither segment emits "null"/"undefined".
+    // Canonical refs require serverName + serverDiscriminator + channel label.
+    // Never serialize internal serverId or channelId into message Markdown:
+    // degraded/pasted nodes missing canonical identity fall back to plain
+    // non-ref label text so raw database IDs never leak into content.
     renderText: ({ node }) => {
-      const { serverId, serverName, serverDiscriminator, id, label } = node.attrs as {
+      const { serverName, serverDiscriminator, label } = node.attrs as {
         serverId?: string | null
         serverName?: string | null
         serverDiscriminator?: string | null
         id?: string | null
         label?: string | null
       }
-      const server = serverName && serverDiscriminator
-        ? formatHandle(serverName, serverDiscriminator)
-        : serverId
-      const channel = label || id
-      if (!server) return channel ? `/${channel}` : ""
-      return channel ? `/${server}/${channel}` : `/${server}`
+      const cleanLabel = typeof label === "string" ? label.trim() : ""
+      if (!serverName || !serverDiscriminator || !cleanLabel) {
+        return cleanLabel
+      }
+      return `/${formatHandle(serverName, serverDiscriminator)}/${cleanLabel}`
     },
-    renderHTML: ({ options, node }) => ["span", options.HTMLAttributes, `/${node.attrs.label ?? node.attrs.id}`],
+    renderHTML: ({ options, node }) => {
+      const label = typeof node.attrs.label === "string" ? node.attrs.label.trim() : ""
+      return ["span", options.HTMLAttributes, label ? `/${label}` : ""]
+    },
     suggestion: {
       char: "/",
       pluginKey: new PluginKey("channelRefSuggestion"),

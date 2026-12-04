@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { communityActorPolicy, rejectBot } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import { queries, WS_EVENTS, isGroupDm, isThread, DM_SERVER, MAX_GROUP_DM_MEMBERS, formatHandle, parseRef, withD1Retry } from "@alook/shared"
+import { queries, WS_EVENTS, isGroupDm, isThread, isDmRef, MAX_GROUP_DM_MEMBERS, formatHandle, withD1Retry } from "@alook/shared"
 import type { CommunityCliServerMember as ServerMember } from "@alook/shared"
 import { fanOutToUsers } from "@/lib/community/fanout"
 import { requireChannelAccess } from "@/lib/community/permissions"
@@ -220,13 +220,8 @@ async function handleBotChannelMember(
 
   // Reject DM refs up front: an un-opened DM would otherwise trip
   // resolveTargetForMember's 404 "dm not found" before this channel-scoped 400.
-  try {
-    const p = parseRef(ref)
-    if (p.server === DM_SERVER) {
-      return writeError("channel member is channel-scoped — DM refs are not supported", 400)
-    }
-  } catch {
-    // Fall through — resolveTargetForMember returns the canonical 400.
+  if (isDmRef(ref)) {
+    return writeError("channel member is channel-scoped — DM refs are not supported", 400)
   }
 
   // Member-scoped resolve (unreachable → 404 before enumeration, ①-C). No

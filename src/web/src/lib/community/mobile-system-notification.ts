@@ -21,6 +21,7 @@ export type MobileSystemNotificationActivation = {
   messageId: string
   targetId: string
   viewerUserId?: string
+  seq?: number
 }
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -187,15 +188,29 @@ export function parseMobileSystemNotificationRegistration(
   }
 }
 
+function parseOptionalPositiveSeq(value: unknown): number | undefined | false {
+  if (value === null || value === undefined) return undefined
+  if (typeof value === "number") {
+    return Number.isSafeInteger(value) && value > 0 ? value : false
+  }
+  if (typeof value === "string" && /^[1-9]\d*$/.test(value)) {
+    const parsed = Number(value)
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : false
+  }
+  return false
+}
+
 export function parseMobileSystemNotificationActivation(
   value: unknown,
 ): MobileSystemNotificationActivation | null {
+  if (!isObject(value)) return null
+  const allowedKeys = new Set(["notificationId", "messageId", "targetId", "viewerUserId", "seq"])
+  const keys = Object.keys(value)
   if (
-    !isObject(value)
-    || !(
-      hasExactKeys(value, ["notificationId", "messageId", "targetId"])
-      || hasExactKeys(value, ["notificationId", "messageId", "targetId", "viewerUserId"])
-    )
+    !("notificationId" in value)
+    || !("messageId" in value)
+    || !("targetId" in value)
+    || keys.some((key) => !allowedKeys.has(key))
   ) {
     return null
   }
@@ -203,11 +218,14 @@ export function parseMobileSystemNotificationActivation(
   if (!isSafeId(value.messageId) || !isSafeId(value.targetId)) return null
   const viewerUserId = optionalString(value.viewerUserId, isSafeId)
   if (viewerUserId === false) return null
+  const seq = parseOptionalPositiveSeq(value.seq)
+  if (seq === false) return null
   return {
     notificationId: value.notificationId.toLowerCase(),
     messageId: value.messageId,
     targetId: value.targetId,
     ...(viewerUserId === undefined ? {} : { viewerUserId }),
+    ...(seq === undefined ? {} : { seq }),
   }
 }
 

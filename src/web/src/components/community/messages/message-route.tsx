@@ -55,10 +55,11 @@ export function MessageRoute({ messageId }: { messageId: string }) {
         assertChannel()
         if (metadata.id !== message.channelId || metadata.archived || metadata.accessDecision?.canRead === false) throw new ApiError("Conversation unavailable", 404)
         let destination: string
-        if (metadata.type === "dm" && metadata.serverId === null) {
-          destination = systemNotificationHref({ kind: "dm", channelId: metadata.id })
+        const seq = typeof message.seq === "number" && Number.isSafeInteger(message.seq) && message.seq > 0 ? message.seq : null
+        if ((metadata.type === "dm" || metadata.type === "group_dm") && metadata.serverId === null) {
+          destination = systemNotificationHref({ kind: "dm", channelId: metadata.id, seq })
         } else if (["text", "forum", "thread"].includes(metadata.type) && metadata.serverId && SAFE_ID.test(metadata.serverId)) {
-          destination = systemNotificationHref({ kind: "server", serverId: metadata.serverId, channelId: metadata.id })
+          destination = systemNotificationHref({ kind: "server", serverId: metadata.serverId, channelId: metadata.id, seq })
         } else throw new ApiError("Conversation unavailable", 404)
         return { href: destination, assertCurrent: assertChannel }
       })

@@ -34,6 +34,9 @@ export function buildMessagesUrl(base: string, pageParam: MessagesPageParam, tag
     case "anchor":
       params.set("anchor", pageParam.anchor)
       break
+    case "anchorSeq":
+      params.set("anchorSeq", String(pageParam.anchorSeq))
+      break
   }
   params.set("includeRefs", "1")
   const qs = params.toString()

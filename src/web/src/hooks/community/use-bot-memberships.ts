@@ -1,7 +1,8 @@
 "use client"
 
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { COMMUNITY_BOT_ACTOR_HEADER, parseRef, type CommunityCliChannelGroup } from "@alook/shared"
+import { COMMUNITY_BOT_ACTOR_HEADER, type CommunityCliChannelGroup } from "@alook/shared"
+import { extractRefServerHandle } from "@/lib/community/channel-ref"
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"
@@ -58,7 +59,8 @@ export function useBotMemberships(botId: string, open: boolean) {
           })
           continue
         }
-        const server = parseRef(channel.ref).server
+        const server = extractRefServerHandle(channel.ref)
+        if (!server) throw new Error(`Invalid channel ref: ${channel.ref}`)
         const channels = channelsByServer.get(server) ?? []
         channels.push({ id: channel.ref, channelId: channel.id, name: channel.name, type: channel.type, visibility: channel.visibility, canLeave: channel.visibility === "private" && !!channel.id })
         channelsByServer.set(server, channels)

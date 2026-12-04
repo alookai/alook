@@ -4,7 +4,6 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ComponentProps } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useSearchParams } from "next/navigation"
-import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation"
 import { toastApiError } from "@/lib/api/client"
 import { ChannelHeaderSkeleton, type ChannelNotifLevel } from "@/components/community/channels/channel-header"
 import { MessageListSkeleton } from "@/components/community/messages/message-list-view"
@@ -30,7 +29,8 @@ import { useChannelRouteModel } from "@/hooks/community/use-channel-route-model"
 import { useForumOpenerHint } from "@/hooks/community/use-forum-opener-hint"
 import { useNotificationSettings } from "@/hooks/community/use-notification-settings"
 import { useSetChannelNotif } from "@/hooks/community/mutations"
-import { channelHref, normalizeCommunityHref, removeCommunityParam, serverRootHref } from "@/lib/community/community-route"
+import { channelHref, normalizeCommunityHref, serverRootHref } from "@/lib/community/community-route"
+import { parsePositiveSeqParam } from "@/lib/community/messages"
 import { useCommunityRouteFrame } from "@/components/community/shell/community-route-context"
 import {
   THREAD_OPENER_HANDOFF_PARAM,
@@ -53,7 +53,7 @@ type RouteTarget = {
   channelId: string
   searchParams: URLSearchParams
   routeCommitted: boolean
-  anchorMessageId: string | null
+  anchorSeq: number | null
   resume: boolean
   routeModel: ReturnType<typeof useChannelRouteModel>
   currentUser: ReturnType<typeof useCurrentUser>
@@ -103,23 +103,23 @@ function ChannelRouteLayer({ serverParam, channelId, targetHref, routeCommitted 
   const matchingIntent = navigation.entryIntent && normalizeCommunityHref(navigation.entryIntent.href).pathname === channelHref(serverParam, channelId) ? navigation.entryIntent : null
   const resume = matchingIntent?.resume === true
   const entryIntent = resume ? null : matchingIntent
-  const routeAnchorMessageId = searchParams.get("msg")
-  const intentAnchorMessageId = entryIntent ? new URLSearchParams(normalizeCommunityHref(entryIntent.href).search).get("msg") : undefined
+  const routeAnchorSeq = parsePositiveSeqParam(searchParams.get("seq")) ?? null
+  const intentAnchorSeq = entryIntent ? (parsePositiveSeqParam(new URLSearchParams(normalizeCommunityHref(entryIntent.href).search).get("seq")) ?? null) : undefined
   const scope = JSON.stringify([currentUser.id, serverId, channelId])
-  const [captured, setCaptured] = useAtom(useCreateAtom({ scope, anchorMessageId: routeAnchorMessageId }))
-  const anchorMessageId = intentAnchorMessageId !== undefined ? intentAnchorMessageId
-    : routeAnchorMessageId ?? (captured.scope === scope ? captured.anchorMessageId : null)
+  const [captured, setCaptured] = useAtom(useCreateAtom({ scope, anchorSeq: routeAnchorSeq }))
+  const anchorSeq = intentAnchorSeq !== undefined ? intentAnchorSeq
+    : routeAnchorSeq ?? (captured.scope === scope ? captured.anchorSeq : null)
   useLayoutEffect(() => {
     if (resume && captured.scope === scope) return
-    if (!entryIntent && routeAnchorMessageId === null && routeCommitted && captured.scope === scope) return
-    const next = intentAnchorMessageId !== undefined ? intentAnchorMessageId : routeAnchorMessageId
-    setCaptured(current => current.scope === scope && current.anchorMessageId === next ? current : { scope, anchorMessageId: next })
-  }, [resume, scope, captured.scope, entryIntent, intentAnchorMessageId, routeAnchorMessageId, routeCommitted, setCaptured])
-  const routeModel = useChannelRouteModel(serverId, serverParam, channelId, currentUser.id, anchorMessageId, searchParams.get("tag"))
+    if (!entryIntent && routeAnchorSeq === null && routeCommitted && captured.scope === scope) return
+    const next = intentAnchorSeq !== undefined ? intentAnchorSeq : routeAnchorSeq
+    setCaptured(current => current.scope === scope && current.anchorSeq === next ? current : { scope, anchorSeq: next })
+  }, [resume, scope, captured.scope, entryIntent, intentAnchorSeq, routeAnchorSeq, routeCommitted, setCaptured])
+  const routeModel = useChannelRouteModel(serverId, serverParam, channelId, currentUser.id, anchorSeq, searchParams.get("tag"))
   const content = <ChannelRouteFrame key={JSON.stringify([currentUser.id, serverId])}
     serverId={serverId} serverParam={serverParam} channelId={channelId}
     searchParams={searchParams} routeCommitted={routeCommitted} resume={resume}
-    routeModel={routeModel} anchorMessageId={anchorMessageId} currentUser={currentUser} />
+    routeModel={routeModel} anchorSeq={anchorSeq} currentUser={currentUser} />
   return <MobilePage active={foreground} backgroundVisible={backgroundVisible}
     parentPath={routeModel.layoutHint.parentChannelId ? channelHref(serverParam, routeModel.layoutHint.parentChannelId) : serverRootHref(serverParam)}>
     {content}
@@ -226,7 +226,7 @@ function QualifiedThreadSurface({ routeLifecycle, ...props }: ComponentProps<typ
 }
 
 function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, routeCommitted,
-  routeModel, anchorMessageId, currentUser, split, layoutPending, resolvingParent, onOpenChild }: RouteTarget & {
+  routeModel, anchorSeq, currentUser, split, layoutPending, resolvingParent, onOpenChild }: RouteTarget & {
   split: boolean
   layoutPending: boolean
   resolvingParent: boolean
@@ -235,8 +235,7 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
   const active = useConversationActivity()
   const presented = useConversationPresentation()
   const { navigation } = useCommunityRouteFrame()
-  const router = useRouter()
-  const currentAnchorMessageId = anchorMessageId
+  const currentAnchorSeq = anchorSeq
   const uiHandlers = useUiHandlers()
   const currentChannelId = useCurrentChannelId()
   const {
@@ -337,16 +336,6 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
     })
   }, [channelId, setChannelNotif])
 
-  useEffect(() => {
-    if (!active || !routeCommitted || !anchorMessageId || !searchParams.has("msg") || searchParams.has(THREAD_OPENER_HANDOFF_PARAM)) return
-    const search = searchParams.toString()
-    const routePath = channelHref(serverParam, channelId)
-    const href = `${routePath}${search ? `?${search}` : ""}`
-    router.replace(
-      removeCommunityParam(href, "msg"),
-      { scroll: false },
-    )
-  }, [active, channelId, anchorMessageId, routeCommitted, router, searchParams, serverParam])
   const openThreadFullscreen = useCallback(() => {
     uiHandlers.cancelPendingNavigation?.()
     const params = new URLSearchParams(searchParams.toString())
@@ -405,7 +394,7 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
               retryingTitle={forumPostOpener.isFetching}
               viewer={currentUser}
               canManagePins={canManageServer(myRole)}
-              anchorMessageId={currentAnchorMessageId}
+              anchorSeq={currentAnchorSeq}
               parentChannelId={currentChannelMeta?.parentChannelId ?? null}
               parentMessageId={currentChannelMeta?.parentMessageId ?? null}
               parentIsForum={isForumPostChild}
@@ -484,7 +473,7 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
         channelTitleState={channelTitleState}
         viewer={currentUser}
         canManagePins={canManageServer(myRole)}
-        anchorMessageId={currentAnchorMessageId}
+        anchorSeq={currentAnchorSeq}
         onNavigateParent={navigateServerRoot}
         canShowLeaveChannel={canShowLeaveChannel}
         onLeaveChannel={onLeaveChannel}

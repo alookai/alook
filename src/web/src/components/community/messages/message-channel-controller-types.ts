@@ -81,7 +81,8 @@ export type MessageChannelControllerProps = {
   channelName: string
   forumParentChannelId?: string
   viewer: Viewer
-  anchorMessageId: string | null
+  anchorMessageId?: string | null
+  anchorSeq?: number | null
   feed: MessageFeed
   uiHandlers: MessageUiHandlers
   onOpenThread: (threadId: string) => void

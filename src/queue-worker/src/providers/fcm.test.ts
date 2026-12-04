@@ -495,4 +495,26 @@ describe("FCM HTTP v1 adapter", () => {
     await expect(getAccessToken(config)).rejects.toThrow("outage after expiry")
     expect(createAccessToken).toHaveBeenCalledTimes(3)
   })
+
+  it("serializes optional numeric route.seq as a string for FCM HTTP v1 message.data", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => (
+      Response.json({ name: "projects/test-project/messages/1" })
+    ))
+    await expect(sendFcmNotification({
+      providerToken: "provider-token",
+      accessToken: "access-token",
+      payload: {
+        ...payload,
+        route: { ...payload.route, seq: 42 },
+      },
+      config: { projectId: "test-project" },
+    }, fetchMock as typeof fetch)).resolves.toEqual({ outcome: "sent" })
+
+    const [, init] = fetchMock.mock.calls[0]!
+    const body = JSON.parse(String(init?.body)) as { message: { data: Record<string, unknown> } }
+    expect(body.message.data).toEqual({
+      ...payload.route,
+      seq: "42",
+    })
+  })
 })

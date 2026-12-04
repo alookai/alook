@@ -1,11 +1,14 @@
 import { describe, it, expect } from "vitest";
 import {
   parseRef,
+  parseFullMessageRef,
   formatRef,
   formatCanonicalRef,
+  formatCanonicalMessageRef,
   formatSeq,
   parseSeq,
   DM_SERVER,
+  GROUP_SERVER,
   AgentInterruptRequestSchema,
   HostCommandSchema,
 } from "../src/community-cli-contract";
@@ -230,10 +233,18 @@ describe("formatRef", () => {
     expect(parseRef(formatRef(input))).toEqual(input);
   });
 
-  it("throws when seq is provided without threadRootSeq", () => {
-    expect(() =>
-      formatRef({ server: "studio#0042", channel: "general", seq: 42 }),
-    ).toThrow();
+  it("formats channel, DM, and group DM message refs (seq without threadRootSeq) and round-trips through parseRef", () => {
+    const channelInput = { server: "studio#0042", channel: "general", seq: 42 };
+    expect(formatRef(channelInput)).toBe("/studio#0042/general#42");
+    expect(parseRef(formatRef(channelInput))).toEqual(channelInput);
+
+    const dmInput = { server: DM_SERVER, channel: "gusye#1231", seq: 18 };
+    expect(formatRef(dmInput)).toBe("/.dm/gusye#1231#18");
+    expect(parseRef(formatRef(dmInput))).toEqual(dmInput);
+
+    const groupInput = { server: GROUP_SERVER, channel: "k7m3p9x2", seq: 9 };
+    expect(formatRef(groupInput)).toBe("/.group/k7m3p9x2#9");
+    expect(parseRef(formatRef(groupInput))).toEqual(groupInput);
   });
 
   it("formats a plain thread ref unchanged (regression)", () => {
@@ -241,8 +252,45 @@ describe("formatRef", () => {
       "/studio#0042/general/#5",
     );
   });
+});
 
+describe("formatCanonicalMessageRef / parseFullMessageRef", () => {
+  it("formats and parses channel, thread, DM, and group DM message refs", () => {
+    const cases: Array<[string, number, string]> = [
+      ["/studio#0042/general", 42, "/studio#0042/general#42"],
+      ["/studio#0042/general/#7", 42, "/studio#0042/general/#7#42"],
+      ["/.dm/gusye#1231", 18, "/.dm/gusye#1231#18"],
+      ["/.group/k7m3p9x2", 9, "/.group/k7m3p9x2#9"],
+      ["/.group/k7m3p9x2/#4", 11, "/.group/k7m3p9x2/#4#11"],
+    ];
+    for (const [channelRef, seq, expected] of cases) {
+      expect(formatCanonicalMessageRef(channelRef, seq)).toBe(expected);
+      expect(parseFullMessageRef(expected)).toEqual({ channelRef, seq });
+    }
+  });
 
+  it("rejects refs missing a positive integer seq", () => {
+    expect(parseFullMessageRef("")).toBeNull();
+    expect(parseFullMessageRef("/studio#0042/general")).toBeNull();
+    expect(parseFullMessageRef("/studio#0042/general/#7")).toBeNull();
+    expect(parseFullMessageRef("/.dm/gusye#1231")).toBeNull();
+    expect(parseFullMessageRef("/studio#0042/general#0")).toBeNull();
+  });
+
+  it("supports optional seq in formatCanonicalRef", () => {
+    expect(
+      formatCanonicalRef({ type: "text", serverHandle: "studio#0042", name: "general", seq: 42 }),
+    ).toBe("/studio#0042/general#42");
+    expect(
+      formatCanonicalRef({ type: "dm", peerSegment: "gusye#1231", seq: 18 }),
+    ).toBe("/.dm/gusye#1231#18");
+    expect(
+      formatCanonicalRef({ type: "thread", serverHandle: "studio#0042", parentName: "general", rootSeq: 7, seq: 12 }),
+    ).toBe("/studio#0042/general/#7#12");
+    expect(
+      formatCanonicalRef({ type: "group_dm", groupId: "k7m3p9x2", seq: 5 }),
+    ).toBe("/.group/k7m3p9x2#5");
+  });
 });
 
 describe("formatSeq / parseSeq", () => {

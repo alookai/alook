@@ -197,7 +197,7 @@ test.describe("desktop system notifications", () => {
       permissionHeld = false
       await route.continue()
     })
-    const targetHref = `/c/channels/${serverId}/${channelId}`
+    const targetHref = `/c/channels/${serverId}/${channelId}?seq=1`
     const targetLoading = bob.page.locator(`[data-community-target-href="${targetHref}"] main[data-testid="${tid.conversationResolutionPending}"]`)
     try {
       await bob.page.evaluate(value => {

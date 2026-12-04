@@ -136,9 +136,11 @@ function BoundMessageRendered({ message }: { message: ScheduleBoundMessage }) {
 function BoundMessageSection({
   source,
   boundMessage,
+  onOpenSource,
 }: {
   source: ScheduleSourceMessage
   boundMessage?: ScheduleBoundMessageState
+  onOpenSource?: (source: ScheduleSourceMessage) => void
 }) {
   const unavailable = !source.accessible || boundMessage?.status === "unavailable"
 
@@ -152,6 +154,7 @@ function BoundMessageSection({
           <div className="text-xs">
             <ScheduleSourceRefPill
               source={source}
+              onOpenSource={onOpenSource}
               testId={tid.scheduleSourceLink}
             />
           </div>
@@ -213,6 +216,7 @@ export function ScheduleDetailSheet({
   open,
   onOpenChange,
   boundMessage,
+  onOpenSource,
   onAskBot,
   askingBot = false,
 }: {
@@ -220,6 +224,7 @@ export function ScheduleDetailSheet({
   open: boolean
   onOpenChange: (open: boolean) => void
   boundMessage?: ScheduleBoundMessageState
+  onOpenSource?: (source: ScheduleSourceMessage) => void
   onAskBot?: (botId: string, prompt?: string) => void
   askingBot?: boolean
 }) {
@@ -354,6 +359,7 @@ export function ScheduleDetailSheet({
           <BoundMessageSection
             source={event.sourceMessage}
             boundMessage={boundMessage}
+            onOpenSource={onOpenSource}
           />
         </div>
       ) : null}

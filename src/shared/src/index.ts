@@ -318,8 +318,11 @@ export {
   RESERVED_SERVER_NAMES,
   isReservedServerName,
   parseRef,
+  parseFullMessageRef,
+  isDmRef,
   formatRef,
   formatCanonicalRef,
+  formatCanonicalMessageRef,
   parseSeq,
   formatSeq,
 } from "./community-cli-contract";

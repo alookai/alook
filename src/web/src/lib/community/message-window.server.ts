@@ -14,14 +14,16 @@ export async function readCommunityMessageWindow(db: Database, input: {
   tag?: string
   includeRefs?: boolean
   readProfiles?: CommunityResourceProfileReader
-}): Promise<{ ok: true; page: MessagePage } | { ok: false; status: 404; error: string; details: string[] }> {
-  const { viewerId, target, window: { anchorId, since, cursor, pageSize }, contract, tag, includeRefs } = input
+}): Promise<{ ok: true; page: MessagePage; resolvedAnchorId?: string } | { ok: false; status: 404; error: string; details: string[] }> {
+  const { viewerId, target, window: { anchorId, anchorSeq, since, cursor, pageSize }, contract, tag, includeRefs } = input
   const channelId = target.target.channelId
   const scope = { channelId, isDm: target.isDm, isForum: target.target.kind === "forum", contract }
   const surfaceReceipt = { channelId, surfaceKind: target.target.kind }
 
-  if (anchorId) {
-    const anchor = await queries.communityMessage.getMessageInScope(db, anchorId, { channelId })
+  if (anchorId || anchorSeq !== undefined) {
+    const anchor = anchorId
+      ? await queries.communityMessage.getMessageInScope(db, anchorId, { channelId })
+      : await queries.communityMessage.getMessageByChannelAndSeq(db, { channelId }, anchorSeq!)
     if (!anchor) return { ok: false, status: 404, error: "anchor not found", details: [COMMUNITY_CONVERSATION_ANCHOR_MISSING] }
     const around = await queries.communityMessage.listMessagesAround(db, {
       channelId, anchor: { createdAt: anchor.createdAt, id: anchor.id }, limit: pageSize, tag,
@@ -31,7 +33,11 @@ export async function readCommunityMessageWindow(db: Database, input: {
     })
     const enriched = await enrichMessages(db, viewerId, scope, items, input.readProfiles)
     const refs = includeRefs ? await resolveMessagePageRefs(db, viewerId, [...enriched.messages, ...(enriched.relatedMessages ?? [])]) : undefined
-    return { ok: true, page: { ...page, ...enriched, ...(refs ? { refs } : {}), surfaceReceipt } }
+    return {
+      ok: true,
+      page: { ...page, ...enriched, ...(refs ? { refs } : {}), surfaceReceipt },
+      resolvedAnchorId: anchor.id,
+    }
   }
 
   if (since) {

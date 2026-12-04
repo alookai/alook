@@ -1,4 +1,5 @@
 import { DM_SERVER, GROUP_SERVER, GROUP_DM_ID_RE, formatRef, parseNameAndTag, parseRef, type CommunityChannelResource, type CommunityServerResource } from "@alook/shared"
+import type { CommunityUiHandlers } from "@/stores/community/ui-store"
 import type { CommunityWsStoreState } from "@/stores/community/ws-store"
 
 export type ChannelRefResources = {
@@ -47,6 +48,94 @@ export function channelRefTargetAffected(target: ChannelRefTarget | undefined, s
   return !scope || !target || (scope.channelId
     ? target.channel.id === scope.channelId || target.channel.parentChannelId === scope.channelId
     : target.server !== null && target.server.id === scope.serverId)
+}
+
+export function extractRefServerHandle(ref: string): string | null {
+  try {
+    return parseRef(ref).server
+  } catch {
+    return null
+  }
+}
+
+export function parseDisplayRefParts(ref: string | null | undefined): {
+  serverPrefix?: string
+  label: string
+  seqSuffix?: number
+  showIcon: boolean
+  icon?: "channel" | "group"
+} {
+  if (!ref) {
+    return { label: "Linked chat", showIcon: true }
+  }
+  try {
+    const parsed = parseRef(ref)
+    if (parsed.server === DM_SERVER) {
+      const peer = parseNameAndTag(parsed.channel)
+      return {
+        serverPrefix: "DM",
+        label: peer ? `@${peer.name}` : parsed.channel,
+        seqSuffix: parsed.seq,
+        showIcon: false,
+      }
+    }
+    if (parsed.server === GROUP_SERVER) {
+      return {
+        label: "Group chat",
+        seqSuffix: parsed.seq,
+        showIcon: true,
+        icon: "group",
+      }
+    }
+    const serverHandle = parseNameAndTag(parsed.server)
+    const serverPrefix = serverHandle?.name ?? parsed.server
+    if (parsed.threadRootSeq !== undefined) {
+      if (parsed.seq !== undefined) {
+        return {
+          serverPrefix,
+          label: `${parsed.channel} / #${parsed.threadRootSeq}`,
+          seqSuffix: parsed.seq,
+          showIcon: true,
+        }
+      }
+      return {
+        serverPrefix,
+        label: parsed.channel,
+        seqSuffix: parsed.threadRootSeq,
+        showIcon: true,
+      }
+    }
+    return {
+      serverPrefix,
+      label: parsed.channel,
+      seqSuffix: parsed.seq,
+      showIcon: true,
+    }
+  } catch {
+    return { label: ref, showIcon: true }
+  }
+}
+
+export function navigateToChannelRefTarget(
+  target: ChannelRefTarget,
+  messageSeq: number | undefined,
+  ui: Pick<CommunityUiHandlers, "navigate" | "navigatePath" | "jumpToSeq">,
+  currentChannelId?: string | null,
+): void {
+  if (messageSeq !== undefined && currentChannelId && target.channel.id === currentChannelId && ui.jumpToSeq) {
+    ui.jumpToSeq(messageSeq)
+    return
+  }
+  if (target.server) {
+    if (messageSeq !== undefined) {
+      ui.navigate?.(target.server.id, target.channel.id, { seq: messageSeq })
+    } else {
+      ui.navigate?.(target.server.id, target.channel.id)
+    }
+    return
+  }
+  const query = messageSeq !== undefined ? `?seq=${messageSeq}` : ""
+  ui.navigatePath?.(`/c/me/${target.channel.id}${query}`)
 }
 
 export function parseChannelRefDestination(ref: string) {

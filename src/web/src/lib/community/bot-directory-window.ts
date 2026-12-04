@@ -1,5 +1,6 @@
 import { z } from "zod"
-import { BotAuditEventSchema, parseNameAndTag, parseRef, type CommunityCollectionRows } from "@alook/shared"
+import { BotAuditEventSchema, parseNameAndTag, type CommunityCollectionRows } from "@alook/shared"
+import { extractRefServerHandle } from "./channel-ref"
 import type { AuditKind } from "./models/audit"
 import { compareAuditEventsNewestFirst } from "./models/audit"
 import { auxiliaryWindowRetiredKeys, auxiliaryWindowScopeKey, MAX_PERSISTED_AUXILIARY_ROWS, type AuxiliaryReadReference } from "./auxiliary-window-contract"
@@ -43,7 +44,7 @@ const memberships = z.object({ servers: z.array(membershipServer), ...proof }).r
   if (!unique(value.servers.map(server => server.id)) || !unique(value.servers.map(server => server.handle))
     || !unique(value.servers.flatMap(server => server.channels.map(channel => channel.id)))
     || !unique(value.servers.flatMap(server => server.channels.map(channel => channel.channelId)))) return false
-  try { return value.servers.every(server => !!parseNameAndTag(server.handle) && server.channels.every(channel => channel.id.startsWith("/") && parseRef(channel.id).server === server.handle)) }
+  try { return value.servers.every(server => !!parseNameAndTag(server.handle) && server.channels.every(channel => channel.id.startsWith("/") && extractRefServerHandle(channel.id) === server.handle)) }
   catch { return false }
 })
 const notification = z.object({ level: z.enum(["all", "mentions", "nothing"]).nullable(), serverId: id.nullable(), ...proof })

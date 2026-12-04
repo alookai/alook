@@ -1,7 +1,7 @@
 "use client"
 
 import type { CSSProperties } from "react"
-import { DM_SERVER, parseNameAndTag, parseRef } from "@alook/shared"
+import { parseDisplayRefParts } from "@/lib/community/channel-ref"
 import {
   Check,
   RefreshCw,
@@ -132,70 +132,26 @@ export function ScheduleRunStatusBadge({
   }
 }
 
-function parseSourceRefPillParts(ref: string | null | undefined): {
-  serverPrefix?: string
-  label: string
-  seqSuffix?: number
-  showIcon: boolean
-} {
-  if (!ref) {
-    return { label: "Linked chat", showIcon: true }
-  }
-  try {
-    const parsed = parseRef(ref)
-    if (parsed.server === DM_SERVER) {
-      const peer = parseNameAndTag(parsed.channel)
-      return {
-        serverPrefix: "DM",
-        label: peer ? `@${peer.name}` : parsed.channel,
-        seqSuffix: parsed.seq,
-        showIcon: false,
-      }
-    }
-    const serverHandle = parseNameAndTag(parsed.server)
-    const serverPrefix = serverHandle?.name ?? parsed.server
-    if (parsed.threadRootSeq !== undefined) {
-      if (parsed.seq !== undefined) {
-        return {
-          serverPrefix,
-          label: `${parsed.channel} / #${parsed.threadRootSeq}`,
-          seqSuffix: parsed.seq,
-          showIcon: true,
-        }
-      }
-      return {
-        serverPrefix,
-        label: parsed.channel,
-        seqSuffix: parsed.threadRootSeq,
-        showIcon: true,
-      }
-    }
-    return {
-      serverPrefix,
-      label: parsed.channel,
-      seqSuffix: parsed.seq,
-      showIcon: true,
-    }
-  } catch {
-    return { label: ref, showIcon: true }
-  }
-}
-
 export function ScheduleSourceRefPill({
   source,
   testId,
+  onOpenSource,
 }: {
   source: ScheduleSourceMessage
   testId?: string
+  onOpenSource?: (source: ScheduleSourceMessage) => void
 }) {
   if (!source.accessible) return null
-  const parts = parseSourceRefPillParts(source.channelLabel)
+  const parts = parseDisplayRefParts(source.channelLabel)
+  const canNavigate = Boolean(onOpenSource && source.channelId)
   return (
     <ChannelPill
       state="ready"
+      icon={parts.icon}
       showIcon={parts.showIcon}
       serverPrefix={parts.serverPrefix}
       seqSuffix={parts.seqSuffix}
+      onClick={canNavigate ? () => onOpenSource?.(source) : undefined}
       testId={testId}
     >
       {parts.label}

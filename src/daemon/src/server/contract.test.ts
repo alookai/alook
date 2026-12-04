@@ -138,7 +138,8 @@ describe("formatRef", () => {
     const input = { server: "demo#0042", channel: "general", threadRootSeq: 5, seq: 42 };
     expect(parseRef(formatRef(input))).toEqual(input);
   });
-  it("throws when seq is provided without threadRootSeq", () => {
-    expect(() => formatRef({ server: "demo#0042", channel: "general", seq: 42 })).toThrow();
+  it("formats channel and DM message refs when seq is provided without threadRootSeq", () => {
+    expect(formatRef({ server: "demo#0042", channel: "general", seq: 42 })).toBe("/demo#0042/general#42");
+    expect(formatRef({ server: ".dm", channel: "alice#0001", seq: 7 })).toBe("/.dm/alice#0001#7");
   });
 });

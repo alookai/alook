@@ -1,7 +1,7 @@
 "use client"
 
 import type { ReactNode } from "react"
-import { BOT_WEBHOOK_PROVIDER_META, type BotWebhookProvider } from "@alook/shared"
+import { BOT_WEBHOOK_PROVIDER_META, formatCanonicalMessageRef, type BotWebhookProvider } from "@alook/shared"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { tid } from "@/lib/community/testids"
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
@@ -234,8 +234,11 @@ function RowBody({ event }: { event: AuditEvent }) {
       const title = p.title?.trim() || "Scheduled task"
       const channel = p.channel?.trim() || null
       const seqLabel = p.seq != null ? `#${p.seq}` : ""
-      const detail = channel
-        ? `Scheduled · ${title} in ${channel}${seqLabel ? ` ${seqLabel}` : ""}`
+      const channelDisplay = channel && p.seq != null
+        ? formatCanonicalMessageRef(channel, p.seq)
+        : channel
+      const detail = channelDisplay
+        ? `Scheduled · ${title} in ${channelDisplay}`
         : `Scheduled · ${title}`
       return (
         <TruncatedAuditLog fullText={detail} data-testid="bot-activity-event-wake_trigger">
@@ -245,7 +248,7 @@ function RowBody({ event }: { event: AuditEvent }) {
             <>
               {" "}
               <span className="text-muted-foreground">in</span> {channel}
-              {seqLabel ? <span className="text-muted-foreground/70"> {seqLabel}</span> : null}
+              {seqLabel ? <span className="text-muted-foreground/70">{seqLabel}</span> : null}
             </>
           ) : null}
         </TruncatedAuditLog>
@@ -254,13 +257,16 @@ function RowBody({ event }: { event: AuditEvent }) {
     const sender = p?.senderHandle ?? "Sender unavailable"
     const channel = p?.channel ?? "Conversation unavailable"
     const seqLabel = p?.seq != null ? `#${p.seq}` : ""
+    const channelDisplay = p?.channel && p?.seq != null
+      ? formatCanonicalMessageRef(p.channel, p.seq)
+      : `${channel}${seqLabel}`
     const verb = p?.reason === "mention" ? "Mentioned by" : "Woken by"
-    const detail = `${verb} ${sender} in ${channel}${seqLabel ? ` ${seqLabel}` : ""}`
+    const detail = `${verb} ${sender} in ${channelDisplay}`
     return (
       <TruncatedAuditLog fullText={detail} data-testid="bot-activity-event-wake_trigger">
         <span className="text-muted-foreground">{verb}</span> {sender}{" "}
         <span className="text-muted-foreground">in</span> {channel}
-        {seqLabel ? <span className="text-muted-foreground/70"> {seqLabel}</span> : null}
+        {seqLabel ? <span className="text-muted-foreground/70">{seqLabel}</span> : null}
       </TruncatedAuditLog>
     )
   }

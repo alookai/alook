@@ -11,11 +11,15 @@ export type ConversationNavigationTarget = {
   scopeKind: "channel" | "dm"
   expectedSurfaceKind?: "channel" | "forum" | "thread" | "dm"
   anchorMessageId?: string
+  anchorSeq?: number
 }
 
 export function startConversationNavigationWarmup(client: QueryClient, target: ConversationNavigationTarget) {
   const options = conversationEntryOptions(client, {
-    channelId: target.channelId, serverId: target.serverId ?? null, anchorMessageId: target.anchorMessageId,
+    channelId: target.channelId,
+    serverId: target.serverId ?? null,
+    anchorMessageId: target.anchorMessageId,
+    anchorSeq: target.anchorSeq,
   })
   return client.query({ ...options, select: undefined }).catch(noop)
 }
