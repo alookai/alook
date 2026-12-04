@@ -151,6 +151,12 @@ export function ShellFrameView({
   ), [breakpoint, profile.openBotAudit, profileInExtension, runningBots])
   const daemonUpdateRequest = daemonUpdate.request
   const onRequestDaemonUpdate = useCallback(() => { void daemonUpdateRequest() }, [daemonUpdateRequest])
+  const dismissSuspended = Boolean(
+    profile.preview
+    || profile.attachmentPreview
+    || profile.activePage
+    || profile.editingProfile,
+  )
   const userBarExtensionProp = useMemo(() => ({
     active: userBarExtension.active,
     inbox: inboxElement,
@@ -162,9 +168,11 @@ export function ShellFrameView({
     onOpenUpdate: onUserBarOpenUpdate,
     onRequestUpdate: onRequestDaemonUpdate,
     onDismiss: dismissUserBarExtension,
+    dismissSuspended,
   }), [
     daemonUpdate.eligibleMachines,
     daemonUpdate.update,
+    dismissSuspended,
     dismissUserBarExtension,
     inboxElement,
     onRequestDaemonUpdate,

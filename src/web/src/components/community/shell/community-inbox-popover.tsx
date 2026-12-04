@@ -8,10 +8,11 @@ import { Tabs, TabsList, TabsTrigger, TabsCount, TabsContent } from "@/component
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
 import { IconButton } from "@/components/ui/icon-button"
 import { CommunityNavigationLink } from "./community-navigation-link"
 import { InboxInlineReply } from "./inbox-inline-reply"
-import { InboxMessagePreview } from "./inbox-message-preview"
+import { InboxMessagePreview, InboxTodoReferenceRow } from "./inbox-message-preview"
 import { InboxReplyComposer } from "./inbox-reply-composer"
 import { InboxUnreadCardDeck } from "./inbox-unread-card-deck"
 import { InboxUnreadOverflowIcon, useRetainedInboxCount } from "./inbox-unread-indicator"
@@ -33,7 +34,8 @@ import type {
   UnreadDm,
   UnreadServer,
 } from "@/lib/community/models/inbox"
-import type { RenderMsg } from "@/lib/community/models/message"
+import type { FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
+import type { AlookPageOpenTarget } from "@/lib/community/open-artifact"
 import type { MentionContext } from "@/lib/community/mention-extension"
 import { formatMessageTime } from "@/lib/community/format-time"
 import type { ActionableFriendRequest } from "@/hooks/community/use-friend-request-action-state"
@@ -244,8 +246,9 @@ function InboxDeckCountPill({ count }: { count: number }) {
   )
 }
 
-const identityActionClassName = "group/inbox-identity flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg text-left text-sm transition-colors duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
-const expandedIdentityActionClassName = "-mx-1.5 px-1.5 py-0.5 hover:bg-foreground/5"
+const identityActionClassName = "group/inbox-identity inline-flex h-auto min-h-10 w-fit max-w-full min-w-0 shrink cursor-pointer items-center justify-start gap-2 overflow-visible px-2.5 py-1.5 text-left text-sm whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
+const expandedIdentityActionClassName = ""
+const identityStickerStyle = { rotate: "-1deg" } as const
 const cardActionClassName = "size-11 shrink-0 sm:size-8"
 
 function InboxIconAction({ children, className, compact, ...props }:
@@ -325,10 +328,10 @@ function InboxServerCardIdentity({ server, name, kind, location, showJumpCue }: 
           )}
           <span className="truncate" title={name}>{name}</span>
           {showJumpCue && (
-            <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground opacity-55 transition-opacity duration-150 group-hover/inbox-identity:opacity-100 group-focus-visible/inbox-identity:opacity-100 motion-reduce:transition-none" />
+            <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-hover/inbox-identity:translate-x-0.5 group-hover/inbox-identity:-translate-y-0.5 group-hover/inbox-identity:text-foreground group-focus-visible/inbox-identity:text-foreground motion-reduce:transition-none" />
           )}
         </span>
-        <span className="block truncate text-xs leading-snug text-muted-foreground" title={context}>{context}</span>
+        <span className="block truncate text-xs font-normal leading-snug text-muted-foreground" title={context}>{context}</span>
       </span>
     </>
   )
@@ -354,7 +357,7 @@ function InboxDmCardIdentity({ name, avatar, userId, discriminator, groupMembers
           {name}{!groupMembers && discriminator && <span className="ml-1 text-xs font-normal text-muted-foreground">#{discriminator}</span>}
         </span>
         {showJumpCue && (
-          <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0 self-center text-muted-foreground opacity-55 transition-opacity duration-150 group-hover/inbox-identity:opacity-100 group-focus-visible/inbox-identity:opacity-100 motion-reduce:transition-none" />
+          <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0 self-center text-muted-foreground transition-transform duration-150 group-hover/inbox-identity:translate-x-0.5 group-hover/inbox-identity:-translate-y-0.5 group-hover/inbox-identity:text-foreground group-focus-visible/inbox-identity:text-foreground motion-reduce:transition-none" />
         )}
       </span>
     </>
@@ -381,12 +384,12 @@ function InboxCard({ testId, identity, actions, feedback, footer, animatePreview
     <article data-testid={testId} className="mb-2 isolate min-w-0 rounded-xl text-card-foreground">
       <div ref={stickyRef} className={hasBody ? "sticky top-0 z-10 bg-popover" : undefined}>
         <header data-slot="inbox-card-header" data-expanded={hasBody ? "true" : "false"} className={cn(
-          "relative isolate flex min-w-0 items-center gap-2 overflow-clip px-3 transition-colors duration-150 motion-reduce:transition-none sm:px-3.5",
+          "relative isolate flex min-w-0 items-center justify-between gap-2 px-3 transition-colors duration-150 motion-reduce:transition-none sm:px-3.5",
           !hasBody && "hover:text-accent-foreground before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:opacity-0 before:transition-opacity before:duration-150 hover:before:opacity-100 motion-reduce:before:transition-none",
           styles.cardSurface,
           hasBody ? "rounded-t-xl pt-1.5 pb-0 sm:pt-2.5 sm:pb-1" : "rounded-xl py-1.5 sm:py-2.5",
         )}>
-          {identity}
+          <div className="min-w-0 flex-1">{identity}</div>
           {actions}
         </header>
       </div>
@@ -461,11 +464,19 @@ function UnreadDeckCard({
   const identityProps = {
     "data-testid": identityTestId,
     tabIndex: isActive ? undefined : -1,
-    className: cn(identityActionClassName, expandedIdentityActionClassName),
   }
-  const identity = identityHref
-    ? <CommunityNavigationLink {...identityProps} href={identityHref} onActivate={onOpen}>{children}</CommunityNavigationLink>
-    : <button {...identityProps} type="button" onClick={onOpen}>{children}</button>
+  const identity = (
+    <Badge
+      variant="outline"
+      style={identityStickerStyle}
+      className={cn(identityActionClassName, expandedIdentityActionClassName)}
+      render={identityHref
+        ? <CommunityNavigationLink {...identityProps} href={identityHref} onActivate={onOpen} />
+        : <button {...identityProps} type="button" onClick={onOpen} />}
+    >
+      {children}
+    </Badge>
+  )
   const pending = read?.status === "pending"
   const mark = (seq: number) => {
     if (!pending) void onMarkChannelRead?.(channelId, seq).catch(() => undefined)
@@ -483,9 +494,9 @@ function UnreadDeckCard({
       <header
         data-slot="inbox-card-header"
         data-expanded="true"
-        className="flex min-w-0 shrink-0 items-center gap-2 px-3.5 pt-2.5 pb-1.5"
+        className="flex min-w-0 shrink-0 items-center justify-between gap-2 px-3.5 pt-2.5 pb-1.5"
       >
-        {identity}
+        <div className="min-w-0 flex-1">{identity}</div>
         <div className="flex shrink-0 items-center gap-1.5">
           <InboxDeckCountPill count={unreadCount} />
           <IconButton
@@ -608,6 +619,9 @@ function UnreadsTab({
   onReactMessage,
   onCopyMessage,
   onSubmitDecisionCard,
+  onPreviewImage,
+  onPreviewAttachment,
+  onOpenPage,
   viewerUserId,
   channelReadActions,
   mentions,
@@ -652,6 +666,9 @@ function UnreadsTab({
   onReactMessage?: (channelId: string, isDm: boolean, messageId: string, emoji: string) => void
   onCopyMessage?: (message: RenderMsg, selectedText?: string) => void
   onSubmitDecisionCard?: (channelId: string, messageId: string, content: string, nonce: string) => Promise<{ replyToId: string | null }>
+  onPreviewImage?: (image: ImagePreview) => void
+  onPreviewAttachment?: (attachment: FileAttachment) => void
+  onOpenPage?: (page: AlookPageOpenTarget) => void
   viewerUserId?: string | null
   channelReadActions?: ReadonlyMap<string, InboxChannelReadAction>
   mentions: Mention[]
@@ -665,6 +682,28 @@ function UnreadsTab({
   const peersByChannel = useMemo(() => new Map(directory.dms?.map(dm => [dm.id, dm])), [directory.dms])
   const replyTodoHandler = onReplyTodo ?? onSubmitTodo
   const copyMessageHandler = onCopyMessage ?? copyInboxMessageText
+  const { todosByMessageId, todosByChannel } = useMemo(() => {
+    const byMessage = new Map<string, InboxTodo>()
+    const byChannel = new Map<string, InboxTodo[]>()
+    for (const todo of todos) {
+      if (!todo.m.decisionCard) continue
+      byMessage.set(todo.messageId, todo)
+      let list = byChannel.get(todo.channelId)
+      if (!list) {
+        list = []
+        byChannel.set(todo.channelId, list)
+      }
+      list.push(todo)
+    }
+    return { todosByMessageId: byMessage, todosByChannel: byChannel }
+  }, [todos])
+  const isCoveredOnlyByTodos = useCallback((channelId: string, unreadCount: number | undefined, lastUnreadSeq: number | undefined) => {
+    const channelTodos = todosByChannel.get(channelId)
+    if (!channelTodos || channelTodos.length === 0) return false
+    if (unreadCount === undefined || unreadCount <= 0 || unreadCount > channelTodos.length) return false
+    if (lastUnreadSeq === undefined) return false
+    return channelTodos.some((todo) => todo.m.seq === lastUnreadSeq)
+  }, [todosByChannel])
   const mentionsByChannel = useMemo(() => {
     const map = new Map<string, Mention[]>()
     for (const mention of mentions) {
@@ -689,6 +728,17 @@ function UnreadsTab({
           : <MessageOverlayHostProvider>
               <div data-slot="inbox-card-messages" className={cn("flex min-w-0 flex-col gap-1", styles.messagesReveal)}>
                 {flattened.map((item, index) => {
+                  const activeTodo = item.m.decisionCard ? input.activeTodosByMessageId?.get(item.m.id) : undefined
+                  if (activeTodo) {
+                    return (
+                      <InboxTodoReferenceRow
+                        key={item.key}
+                        todo={activeTodo}
+                        onSelect={input.onSelectTodo}
+                        first={index === 0}
+                      />
+                    )
+                  }
                   const mention = mentionByMessageId.get(item.m.id)
                   const resolvedAuthorName = (item.m.authorId ? profilesByUserId.get(item.m.authorId)?.name : undefined)
                     ?? item.m.authorName
@@ -709,6 +759,9 @@ function UnreadsTab({
                       authorName: resolvedAuthorName,
                       text: messagePreviewText(item.m),
                     }) : undefined}
+                    onPreviewImage={input.onPreviewImage}
+                    onPreviewAttachment={input.onPreviewAttachment}
+                    onOpenPage={input.onOpenPage}
                     paddingTop={item.paddingTop}
                     paddingBottom={item.paddingBottom}
                     testId={mention ? tid.inboxMention(mention.id) : undefined} />
@@ -730,22 +783,27 @@ function UnreadsTab({
       entries.push({ kind: "todo", key: todo.id, todo })
     }
     for (const dm of dms) {
+      if (isCoveredOnlyByTodos(dm.channelId, dm.unreadCount, dm.lastUnreadSeq)) continue
       entries.push({ kind: "dm", key: `dm:${dm.channelId}`, dm })
     }
     for (const server of servers) {
       for (const channel of server.channels) {
         const directVisible = channel.hasDirectUnread !== false
-        if (!directVisible && channel.children.length === 0) continue
+          && !isCoveredOnlyByTodos(channel.channelId, channel.unreadCount, channel.lastUnreadSeq)
+        const visibleChildren = channel.children.filter(
+          (child) => !isCoveredOnlyByTodos(child.channelId, child.unreadCount, child.lastUnreadSeq),
+        )
+        if (!directVisible && visibleChildren.length === 0) continue
         if (directVisible) {
           entries.push({ kind: "channel", key: `ch:${channel.channelId}`, server, channel })
         }
-        for (const child of channel.children) {
+        for (const child of visibleChildren) {
           entries.push({ kind: "child", key: `child:${child.channelId}`, server, channel, child })
         }
       }
     }
     return entries
-  }, [dms, servers, todos])
+  }, [dms, isCoveredOnlyByTodos, servers, todos])
 
   const matchedIndex = selection.key
     ? unreadEntries.findIndex((entry) => entry.key === selection.key)
@@ -765,6 +823,11 @@ function UnreadsTab({
     const nextEntry = unreadEntries[clamped]
     setSelection({ key: nextEntry?.key ?? null, fallbackIndex: clamped })
   }, [unreadEntries])
+
+  const handleSelectTodo = useCallback((todoId: string) => {
+    const targetIndex = unreadEntries.findIndex((entry) => entry.kind === "todo" && entry.key === todoId)
+    if (targetIndex !== -1) handleActiveIndexChange(targetIndex)
+  }, [handleActiveIndexChange, unreadEntries])
 
   const latchActiveSelection = useCallback(() => {
     if (activeEntry) {
@@ -828,66 +891,76 @@ function UnreadsTab({
             styles.deckCard,
           )}
         >
-          <header className="flex shrink-0 items-center gap-2 px-3.5 pt-2.5 pb-1.5">
-            <button
-              type="button"
-              data-testid={tid.inboxTodoOpen(todo.messageId)}
-              tabIndex={meta.isActive ? undefined : -1}
-              onClick={open}
-              disabled={!open}
-              className="group/todo-source flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-xl py-1 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none sm:min-h-0"
-            >
-              {todo.serverId ? (
-                <ServerIcon
-                  id={todo.serverId}
-                  name={serverName}
-                  initial={avatarInitial(serverName)}
-                  icon={server?.icon}
-                  size={32}
-                  className="shrink-0 rounded-lg"
-                />
-              ) : isGroupDm ? (
-                <GroupDmAvatar members={peer?.memberPreviews ?? []} size={32} />
-              ) : (
-                <Avatar
-                  label={peer?.avatar ?? avatarInitial(channelName)}
-                  seed={peer?.userId ?? todo.channelId}
-                  size={32}
-                />
-              )}
-              <span className="min-w-0 flex-1">
-                <span className="flex min-w-0 items-center gap-1 text-sm font-medium leading-snug text-foreground">
-                  {todo.serverId && (
-                    <EntityIcon
-                      kind={channelKind}
-                      className={cn(entityIconClassName(channelKind), "text-muted-foreground")}
-                    />
-                  )}
-                  <span className="truncate" title={channelName}>{channelName}</span>
-                  {(todo.serverId || isGroupDm) && authorName && (
-                    <>
-                      <span aria-hidden="true" className="shrink-0 text-xs font-normal text-muted-foreground">·</span>
-                      <span className="truncate text-xs font-normal text-muted-foreground" title={authorName}>{authorName}</span>
-                    </>
-                  )}
-                  {open && (
-                    <ArrowUpRight
-                      aria-hidden="true"
-                      className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover/todo-source:text-foreground"
-                    />
-                  )}
+          <header className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-2.5 pb-1.5">
+            <div className="min-w-0 flex-1">
+              <Badge
+                variant={open ? "outline" : "ghost"}
+                style={open ? identityStickerStyle : undefined}
+                className={open
+                  ? "group/todo-source inline-flex h-auto min-h-10 w-fit max-w-full min-w-0 shrink cursor-pointer items-center justify-start gap-2 overflow-visible px-2.5 py-1.5 text-left text-sm whitespace-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
+                  : "group/todo-source inline-flex h-auto min-h-10 w-fit max-w-full min-w-0 shrink items-center justify-start gap-2 overflow-visible px-0 py-1 text-left text-sm whitespace-normal sm:min-h-8"}
+                render={(
+                  <button
+                    type="button"
+                    data-testid={tid.inboxTodoOpen(todo.messageId)}
+                    tabIndex={meta.isActive ? undefined : -1}
+                    onClick={open}
+                    disabled={!open}
+                  />
+                )}
+              >
+                {todo.serverId ? (
+                  <ServerIcon
+                    id={todo.serverId}
+                    name={serverName}
+                    initial={avatarInitial(serverName)}
+                    icon={server?.icon}
+                    size={32}
+                    className="shrink-0 rounded-lg"
+                  />
+                ) : isGroupDm ? (
+                  <GroupDmAvatar members={peer?.memberPreviews ?? []} size={32} />
+                ) : (
+                  <Avatar
+                    label={peer?.avatar ?? avatarInitial(channelName)}
+                    seed={peer?.userId ?? todo.channelId}
+                    size={32}
+                  />
+                )}
+                <span className="min-w-0 flex-1">
+                  <span className="flex min-w-0 items-center gap-1 text-sm font-semibold leading-snug text-foreground">
+                    {todo.serverId && (
+                      <EntityIcon
+                        kind={channelKind}
+                        className={cn(entityIconClassName(channelKind), "text-muted-foreground")}
+                      />
+                    )}
+                    <span className="truncate" title={channelName}>{channelName}</span>
+                    {(todo.serverId || isGroupDm) && authorName && (
+                      <>
+                        <span aria-hidden="true" className="shrink-0 text-xs font-normal text-muted-foreground">·</span>
+                        <span className="truncate text-xs font-normal text-muted-foreground" title={authorName}>{authorName}</span>
+                      </>
+                    )}
+                    {open && (
+                      <ArrowUpRight
+                        aria-hidden="true"
+                        className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-hover/todo-source:translate-x-0.5 group-hover/todo-source:-translate-y-0.5 group-hover/todo-source:text-foreground motion-reduce:transition-none"
+                      />
+                    )}
+                  </span>
+                  <span className="flex min-w-0 items-center gap-1 text-xs font-normal leading-snug text-muted-foreground">
+                    <span className="truncate" title={context}>{context}</span>
+                    {timestamp && (
+                      <>
+                        <span aria-hidden="true" className="shrink-0">·</span>
+                        <span className="shrink-0" suppressHydrationWarning>{timestamp}</span>
+                      </>
+                    )}
+                  </span>
                 </span>
-                <span className="flex min-w-0 items-center gap-1 text-xs leading-snug text-muted-foreground">
-                  <span className="truncate" title={context}>{context}</span>
-                  {timestamp && (
-                    <>
-                      <span aria-hidden="true" className="shrink-0">·</span>
-                      <span className="shrink-0" suppressHydrationWarning>{timestamp}</span>
-                    </>
-                  )}
-                </span>
-              </span>
-            </button>
+              </Badge>
+            </div>
             <div className="flex shrink-0 items-center gap-1.5">
               <span className="inline-flex h-6 shrink-0 items-center rounded-full bg-foreground/6 px-2 text-xs font-medium text-muted-foreground dark:bg-white/10">
                 Question
@@ -990,7 +1063,17 @@ function UnreadsTab({
           mentions={mentionsByChannel.get(dm.channelId) ?? EMPTY_MENTIONS}
           isActive={meta.isActive}
           isPreviewOnly={meta.isPreviewOnly}
-          renderUnreadMessages={input => renderMessages({ ...input, continuation: !isGroupDm, viewerUserId, onSubmitDecisionCard })}
+          renderUnreadMessages={input => renderMessages({
+            ...input,
+            continuation: !isGroupDm,
+            viewerUserId,
+            onSubmitDecisionCard,
+            onPreviewImage,
+            onPreviewAttachment,
+            onOpenPage,
+            activeTodosByMessageId: todosByMessageId,
+            onSelectTodo: handleSelectTodo,
+          })}
           onMarkChannelRead={onMarkChannelRead ? handleMarkChannelRead : undefined}
           onToggleReaction={onToggleReactionMessage ? (messageId, emoji) => onToggleReactionMessage(dm.channelId, true, messageId, emoji) : undefined}
           onReact={onReactMessage ? (messageId, emoji) => onReactMessage(dm.channelId, true, messageId, emoji) : undefined}
@@ -1028,6 +1111,11 @@ function UnreadsTab({
             ...input,
             viewerUserId,
             onSubmitDecisionCard,
+            onPreviewImage,
+            onPreviewAttachment,
+            onOpenPage,
+            activeTodosByMessageId: todosByMessageId,
+            onSelectTodo: handleSelectTodo,
             openForumPosts: channel.forumOpeners?.length ? new Map(channel.forumOpeners.map(opener => [
               opener.openerMessageId, () => onOpenThread(server, channel, opener),
             ])) : undefined,
@@ -1059,7 +1147,16 @@ function UnreadsTab({
           mentions={mentionsByChannel.get(child.channelId) ?? EMPTY_MENTIONS}
           isActive={meta.isActive}
           isPreviewOnly={meta.isPreviewOnly}
-          renderUnreadMessages={input => renderMessages({ ...input, viewerUserId, onSubmitDecisionCard })}
+          renderUnreadMessages={input => renderMessages({
+            ...input,
+            viewerUserId,
+            onSubmitDecisionCard,
+            onPreviewImage,
+            onPreviewAttachment,
+            onOpenPage,
+            activeTodosByMessageId: todosByMessageId,
+            onSelectTodo: handleSelectTodo,
+          })}
           onMarkChannelRead={onMarkChannelRead ? handleMarkChannelRead : undefined}
           onToggleReaction={onToggleReactionMessage ? (messageId, emoji) => onToggleReactionMessage(child.channelId, false, messageId, emoji) : undefined}
           onReact={onReactMessage ? (messageId, emoji) => onReactMessage(child.channelId, false, messageId, emoji) : undefined}
@@ -1200,7 +1297,23 @@ function UnreadsTab({
   )
 }
 
-function MarkedTab({ marked, loading, error, retrying, onRetry, onOpenMarked, onUnmark, directory, getScrollOffset, onScrollOffsetChange }: {
+function MarkedTab({
+  marked,
+  loading,
+  error,
+  retrying,
+  onRetry,
+  onOpenMarked,
+  onUnmark,
+  viewerUserId,
+  onSubmitDecisionCard,
+  onPreviewImage,
+  onPreviewAttachment,
+  onOpenPage,
+  directory,
+  getScrollOffset,
+  onScrollOffsetChange,
+}: {
   marked: Marked[]
   loading?: boolean
   error?: boolean
@@ -1208,6 +1321,11 @@ function MarkedTab({ marked, loading, error, retrying, onRetry, onOpenMarked, on
   onRetry?: () => void
   onOpenMarked?: (m: Marked) => void
   onUnmark?: (messageId: string) => void
+  viewerUserId?: string | null
+  onSubmitDecisionCard?: (channelId: string, messageId: string, content: string, nonce: string) => Promise<{ replyToId: string | null }>
+  onPreviewImage?: (image: ImagePreview) => void
+  onPreviewAttachment?: (attachment: FileAttachment) => void
+  onOpenPage?: (page: AlookPageOpenTarget) => void
   directory: InboxCardDirectory
   getScrollOffset?: (tab: InboxTab) => number
   onScrollOffsetChange?: (tab: InboxTab, scrollTop: number) => void
@@ -1244,26 +1362,49 @@ function MarkedTab({ marked, loading, error, retrying, onRetry, onOpenMarked, on
     const continuation = !mk.serverId && !isGroupDm && !isOtherAuthorInDm
     return (
       <InboxCard testId={tid.inboxMarkedCard(mk.id)}
-        identity={<button type="button" className={cn(identityActionClassName, expandedIdentityActionClassName)} onClick={open}>
-          {mk.serverId
-            ? <InboxServerCardIdentity name={name} kind={channel?.type === "dm" || channel?.type === "group_dm" ? undefined : channel?.type}
-                location={channelLocation(directory, mk.channelId, mk.parentChannelId)}
-                server={{ serverId: mk.serverId, serverName: server?.name ?? mk.server, serverIcon: server?.icon }}
-                showJumpCue={Boolean(open)} />
-            : <InboxDmCardIdentity name={name} avatar={peer?.avatar ?? avatarInitial(name)}
-                userId={peer?.userId ?? mk.channelId} discriminator={peer?.discriminator}
-                groupMembers={isGroupDm ? (peer?.memberPreviews ?? []) : undefined}
-                showJumpCue={Boolean(open)} />}
-        </button>}
-        actions={onUnmark && <InboxIconAction tooltip="Unmark"
-          data-testid={tid.inboxUnmark(mk.m.id)}
-          className="-me-1.5 text-muted-foreground hover:text-foreground sm:-me-1"
-          onClick={() => onUnmark(mk.m.id)}>
-          <X className="size-4" />
-        </InboxIconAction>}
+        identity={(
+          <Badge
+            variant={open ? "outline" : "ghost"}
+            style={open ? identityStickerStyle : undefined}
+            className={cn(identityActionClassName, expandedIdentityActionClassName, !open && "cursor-default px-0")}
+            render={<button type="button" onClick={open} disabled={!open} />}
+          >
+            {mk.serverId
+              ? <InboxServerCardIdentity name={name} kind={channel?.type === "dm" || channel?.type === "group_dm" ? undefined : channel?.type}
+                  location={channelLocation(directory, mk.channelId, mk.parentChannelId)}
+                  server={{ serverId: mk.serverId, serverName: server?.name ?? mk.server, serverIcon: server?.icon }}
+                  showJumpCue={Boolean(open)} />
+              : <InboxDmCardIdentity name={name} avatar={peer?.avatar ?? avatarInitial(name)}
+                  userId={peer?.userId ?? mk.channelId} discriminator={peer?.discriminator}
+                  groupMembers={isGroupDm ? (peer?.memberPreviews ?? []) : undefined}
+                  showJumpCue={Boolean(open)} />}
+          </Badge>
+        )}
+        actions={onUnmark ? (
+          <InboxIconAction
+            tooltip="Unmark"
+            data-testid={tid.inboxUnmark(mk.m.id)}
+            className="-me-1.5 text-muted-foreground hover:text-foreground sm:-me-1"
+            onClick={() => onUnmark(mk.m.id)}
+          >
+            <X className="size-4" />
+          </InboxIconAction>
+        ) : null}
       >
         <div data-slot="inbox-card-messages" className="min-w-0 px-3 sm:px-3.5">
-          <InboxMessagePreview message={{ ...mk.m, grouped: false }} continuation={continuation} first onOpen={open} />
+          <InboxMessagePreview
+            message={{ ...mk.m, grouped: false }}
+            continuation={continuation}
+            first
+            onOpen={open}
+            viewerUserId={viewerUserId}
+            onSubmitDecisionCard={onSubmitDecisionCard
+              ? (messageId, content, nonce) => onSubmitDecisionCard(mk.channelId, messageId, content, nonce)
+              : undefined}
+            onPreviewImage={onPreviewImage}
+            onPreviewAttachment={onPreviewAttachment}
+            onOpenPage={onOpenPage}
+          />
         </div>
       </InboxCard>
     )
@@ -1349,6 +1490,9 @@ export const InboxPopover = memo(function InboxPopover({
   onReactMessage,
   onCopyMessage,
   onSubmitDecisionCard,
+  onPreviewImage,
+  onPreviewAttachment,
+  onOpenPage,
   channelReadActions,
   surface = "desktop",
 }: {
@@ -1408,6 +1552,9 @@ export const InboxPopover = memo(function InboxPopover({
   onReactMessage?: (channelId: string, isDm: boolean, messageId: string, emoji: string) => void
   onCopyMessage?: (message: RenderMsg, selectedText?: string) => void
   onSubmitDecisionCard?: (channelId: string, messageId: string, content: string, nonce: string) => Promise<{ replyToId: string | null }>
+  onPreviewImage?: (image: ImagePreview) => void
+  onPreviewAttachment?: (attachment: FileAttachment) => void
+  onOpenPage?: (page: AlookPageOpenTarget) => void
   channelReadActions?: ReadonlyMap<string, InboxChannelReadAction>
   surface?: "desktop" | "mobile" | "extension"
 }) {
@@ -1516,6 +1663,9 @@ export const InboxPopover = memo(function InboxPopover({
           onReactMessage={onReactMessage}
           onCopyMessage={onCopyMessage}
           onSubmitDecisionCard={onSubmitDecisionCard}
+          onPreviewImage={onPreviewImage}
+          onPreviewAttachment={onPreviewAttachment}
+          onOpenPage={onOpenPage}
           onOpenTodo={onOpenTodo}
           onSubmitTodo={onSubmitTodo}
           onReplyTodo={onReplyTodo}
@@ -1539,7 +1689,23 @@ export const InboxPopover = memo(function InboxPopover({
         />
       </TabsContent>
       <TabsContent value="marked" className="flex min-h-0 flex-1 flex-col pt-1">
-        <MarkedTab marked={marked} loading={markedLoading} error={markedError} retrying={markedRetrying} onRetry={onRetryMarked} onOpenMarked={onOpenMarked} onUnmark={onUnmark} directory={directory} getScrollOffset={getScrollOffset} onScrollOffsetChange={onScrollOffsetChange} />
+        <MarkedTab
+          marked={marked}
+          loading={markedLoading}
+          error={markedError}
+          retrying={markedRetrying}
+          onRetry={onRetryMarked}
+          onOpenMarked={onOpenMarked}
+          onUnmark={onUnmark}
+          viewerUserId={viewerUserId}
+          onSubmitDecisionCard={onSubmitDecisionCard}
+          onPreviewImage={onPreviewImage}
+          onPreviewAttachment={onPreviewAttachment}
+          onOpenPage={onOpenPage}
+          directory={directory}
+          getScrollOffset={getScrollOffset}
+          onScrollOffsetChange={onScrollOffsetChange}
+        />
       </TabsContent>
     </Tabs>
   )
