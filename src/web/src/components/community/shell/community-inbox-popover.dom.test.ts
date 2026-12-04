@@ -2,6 +2,7 @@ import React from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { ApplicationOwnerProvider, createApplicationOwner } from "@/lib/application-owner"
 import { InboxPopover } from "./community-inbox-popover"
 import type { InboxTodo, Marked, Mention, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
 import { buildDecisionCardEmbed, DecisionCardInputSchema } from "@alook/shared"
@@ -2011,6 +2012,221 @@ describe("InboxPopover inline reply in Unreads", () => {
     expect(card).toHaveTextContent("Launch Crew")
     expect(card).toHaveTextContent("Alice")
     expect(card).toHaveTextContent("Ship it")
+    view.unmount()
+  })
+
+  it("opens image previews from Inbox messages without navigating away and keeps the jump trigger on the top-left source chip", () => {
+    const onOpenChannel = vi.fn()
+    const onPreviewImage = vi.fn()
+    const owner = createApplicationOwner()
+    const view = renderInboxMessages(
+      React.createElement(
+        ApplicationOwnerProvider,
+        { owner },
+        React.createElement(InboxPopover, {
+          unreads: [{
+            serverId: "s1",
+            serverName: "Alook",
+            channels: [{
+              channelId: "ch_img",
+              channelName: "gus-uiux",
+              type: "text",
+              lastMessageAt: "2026-11-24T05:00:00.000Z",
+              lastUnreadSeq: 3,
+              unreadCount: 1,
+              mentionCount: 1,
+              hasDirectUnread: true,
+              children: [],
+            }],
+          }],
+          unreadDms: [],
+          mentions: [{
+            id: "m_img_mention",
+            server: "Alook",
+            serverId: "s1",
+            channel: "gus-uiux",
+            channelId: "ch_img",
+            m: {
+              id: "m_img_1",
+              seq: 3,
+              authorId: "bot_alli",
+              authorName: "Alli",
+              createdAt: "2026-11-24T05:00:00.000Z",
+              content: "Screenshot attached",
+              attachments: [{
+                id: "att_1",
+                kind: "image",
+                name: "inbox-preview.png",
+                url: "https://example.test/inbox-preview.png",
+                thumbnailUrl: "https://example.test/inbox-preview-thumb.png",
+                width: 800,
+                height: 600,
+              }],
+            },
+          }],
+          todos: [],
+          marked: [],
+          hasProjectedUnreads: true,
+          hasProjectedMentions: true,
+          onOpenChannel,
+          onPreviewImage,
+        }),
+      ),
+    )
+
+    const imageTrigger = view.getByRole("button", { name: "Open inbox-preview.png" })
+    fireEvent.click(imageTrigger)
+    expect(onPreviewImage).toHaveBeenCalledTimes(1)
+    expect(onPreviewImage).toHaveBeenCalledWith(expect.objectContaining({
+      key: "m_img_1:0",
+      originalUrl: "https://example.test/inbox-preview.png",
+      name: "inbox-preview.png",
+    }))
+    expect(onOpenChannel).not.toHaveBeenCalled()
+
+    const openChannelChip = view.getByTestId(tid.inboxUnreadChannel("ch_img"))
+    expect(openChannelChip).toHaveAttribute("data-slot", "badge")
+    expect(openChannelChip.className).toContain("w-fit")
+    fireEvent.click(openChannelChip)
+    expect(onOpenChannel).toHaveBeenCalledTimes(1)
+    view.unmount()
+  })
+
+  it("suppresses single-todo duplicate unread cards and replaces mixed-channel duplicate question cards with a clickable Todo jump row", () => {
+    const card = buildDecisionCardEmbed(
+      DecisionCardInputSchema.parse({
+        summary: "Confirm Inbox polish",
+        questions: [{
+          id: "q1",
+          question: "Ship now?",
+          options: [
+            { id: "yes", label: "Yes", recommended: true },
+            { id: "no", label: "No" },
+          ],
+        }],
+      }),
+      [{ userId: "u_gus", handle: "gus#1813" }],
+    )
+    const todoOnly: InboxTodo = {
+      id: "question:m_only",
+      messageId: "m_only",
+      channelId: "ch_only",
+      serverId: "s1",
+      server: "Alook",
+      channel: "only-question",
+      parentChannelId: null,
+      createdAt: "2026-11-24T05:00:00.000Z",
+      m: {
+        id: "m_only",
+        type: "question",
+        seq: 5,
+        authorId: "bot_alli",
+        authorName: "Alli",
+        createdAt: "2026-11-24T05:00:00.000Z",
+        content: "Confirm Inbox polish",
+        decisionCard: card,
+      },
+    }
+    const todoMixed: InboxTodo = {
+      id: "question:m_mixed_q",
+      messageId: "m_mixed_q",
+      channelId: "ch_mixed",
+      serverId: "s1",
+      server: "Alook",
+      channel: "mixed-channel",
+      parentChannelId: null,
+      createdAt: "2026-11-24T05:01:00.000Z",
+      m: {
+        id: "m_mixed_q",
+        type: "question",
+        seq: 11,
+        authorId: "bot_alli",
+        authorName: "Alli",
+        createdAt: "2026-11-24T05:01:00.000Z",
+        content: "Confirm Inbox polish",
+        decisionCard: card,
+      },
+    }
+    const view = renderInboxMessages(React.createElement(InboxPopover, {
+      unreads: [{
+        serverId: "s1",
+        serverName: "Alook",
+        channels: [
+          {
+            channelId: "ch_only",
+            channelName: "only-question",
+            type: "text",
+            lastMessageAt: "2026-11-24T05:00:00.000Z",
+            lastUnreadSeq: 5,
+            unreadCount: 1,
+            mentionCount: 1,
+            hasDirectUnread: true,
+            children: [],
+          },
+          {
+            channelId: "ch_mixed",
+            channelName: "mixed-channel",
+            type: "text",
+            lastMessageAt: "2026-11-24T05:02:00.000Z",
+            lastUnreadSeq: 12,
+            unreadCount: 2,
+            mentionCount: 1,
+            hasDirectUnread: true,
+            children: [],
+          },
+        ],
+      }],
+      unreadDms: [],
+      mentions: [
+        {
+          id: "men_q",
+          server: "Alook",
+          serverId: "s1",
+          channel: "mixed-channel",
+          channelId: "ch_mixed",
+          m: todoMixed.m,
+        },
+        {
+          id: "men_chat",
+          server: "Alook",
+          serverId: "s1",
+          channel: "mixed-channel",
+          channelId: "ch_mixed",
+          m: {
+            id: "m_mixed_chat",
+            seq: 12,
+            authorId: "bot_alli",
+            authorName: "Alli",
+            createdAt: "2026-11-24T05:02:00.000Z",
+            content: "Also attached a follow-up note.",
+          },
+        },
+      ],
+      todos: [todoOnly, todoMixed],
+      marked: [],
+      viewerUserId: "u_gus",
+      hasProjectedUnreads: true,
+      hasProjectedMentions: true,
+    }))
+
+    // ch_only has unreadCount === 1 covered strictly by todoOnly, so only 3 cards exist: todoOnly, todoMixed, ch_mixed
+    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 1 of 3")
+    expect(view.queryByTestId(tid.inboxUnreadCard("ch_only"))).toBeNull()
+
+    // Navigate to ch_mixed (index 2)
+    fireEvent.click(view.getByTestId(tid.inboxDeckNext))
+    fireEvent.click(view.getByTestId(tid.inboxDeckNext))
+    const mixedCard = view.getByTestId(tid.inboxUnreadCard("ch_mixed"))
+    expect(mixedCard.closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "0")
+    // Inside ch_mixed, m_mixed_q renders as a compact clickable Todo reference row, not a duplicate full DecisionCard
+    expect(mixedCard.querySelector(`[data-testid="${tid.decisionCard}"]`)).toBeNull()
+    const todoRef = mixedCard.querySelector<HTMLButtonElement>('[data-slot="inbox-todo-reference"]')!
+    expect(todoRef).not.toBeNull()
+    expect(todoRef).toHaveTextContent("Confirm Inbox polish")
+
+    // Clicking the reference row jumps the deck straight back to todoMixed (index 1)
+    fireEvent.click(todoRef)
+    expect(view.getByTestId(tid.inboxTodoCard("m_mixed_q")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "0")
     view.unmount()
   })
 })

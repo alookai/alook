@@ -49,6 +49,7 @@ type UserBarExtension = {
   onOpenUpdate: () => void
   onRequestUpdate: () => void
   onDismiss: () => void
+  dismissSuspended?: boolean
 }
 
 export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, onEditProfile, inbox, hasUnread, unreadCount, unreadCountPartial, inboxOpen, inboxOpening = false, onInboxOpenChange, extension }: {
@@ -126,6 +127,7 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
       onDismissOutside={extension.onDismiss}
       onRequestUpdate={extension.onRequestUpdate}
       interactive={mobile}
+      dismissSuspended={extension.dismissSuspended}
       presentation={mobile ? "slot" : "popup"}
       userBarHeightCss={userBarHeightCss}
       focusOnOpen={pendingExtensionFocus === extension.active}
@@ -152,7 +154,7 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
       }}
     >
       {mobile
-        ? <UserBarExtensionDrawer onDismiss={dismissExtensionWithFocus} userBarHeightCss={userBarHeightCss}>{extensionContent}</UserBarExtensionDrawer>
+        ? <UserBarExtensionDrawer onDismiss={dismissExtensionWithFocus} dismissSuspended={extension?.dismissSuspended} userBarHeightCss={userBarHeightCss}>{extensionContent}</UserBarExtensionDrawer>
         : extension && (
           <UserBarPopover
             open={Boolean(extensionContent)}
@@ -163,6 +165,7 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
             companion={extension.active === "profile" ? extension.profileCompanion : undefined}
             onDismiss={extension.onDismiss}
             onEscape={dismissExtensionWithFocus}
+            dismissSuspended={extension.dismissSuspended}
           >
             {extensionContent}
           </UserBarPopover>

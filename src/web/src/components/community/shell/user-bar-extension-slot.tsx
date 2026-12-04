@@ -25,6 +25,7 @@ type Props = {
   onDismissOutside?: () => void
   onRequestUpdate: () => void
   interactive?: boolean
+  dismissSuspended?: boolean
   animate?: boolean
   focusOnOpen?: boolean
   onInitialFocus?: () => void
@@ -44,6 +45,7 @@ export function UserBarExtensionSlot({
   onDismissOutside = onDismiss,
   onRequestUpdate,
   interactive = true,
+  dismissSuspended = false,
   animate = true,
   focusOnOpen = false,
   onInitialFocus,
@@ -67,7 +69,7 @@ export function UserBarExtensionSlot({
   const unframedMobileProfile = presentation === "slot" && active === "profile"
 
   useEffect(() => {
-    if (!interactive) return
+    if (!interactive || dismissSuspended) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return
       event.preventDefault()
@@ -88,7 +90,7 @@ export function UserBarExtensionSlot({
       document.removeEventListener("keydown", onKeyDown)
       document.removeEventListener("click", onClick)
     }
-  }, [interactive, onDismiss, onDismissOutside])
+  }, [dismissSuspended, interactive, onDismiss, onDismissOutside])
 
   useEffect(() => {
     if ((!interactive && presentation === "slot") || !focusOnOpen) return

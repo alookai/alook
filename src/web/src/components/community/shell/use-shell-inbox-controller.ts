@@ -41,6 +41,8 @@ import {
 import { startConversationNavigationWarmup } from "@/lib/community/conversation-navigation-warmup"
 import type { ConversationNavigationTarget } from "@/lib/community/conversation-navigation-warmup"
 import { publishCommunityDmSummary } from "@/lib/community-db/sync"
+import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
+import type { AlookPageOpenTarget } from "@/lib/community/open-artifact"
 
 type UnreadChannel = UnreadServer["channels"][number]
 type UnreadChild = UnreadChannel["children"][number]
@@ -54,6 +56,9 @@ type Options = {
   pendingHref: string | null
   viewerId: string
   dismissNativeConversation?: RequestNativeConversationDismissal
+  onPreviewImage?: (image: ImagePreview) => void
+  onPreviewAttachment?: (attachment: FileAttachment) => void
+  onOpenPage?: (page: AlookPageOpenTarget) => void
 }
 
 export function useShellInboxController({
@@ -65,6 +70,9 @@ export function useShellInboxController({
   pendingHref,
   viewerId,
   dismissNativeConversation,
+  onPreviewImage,
+  onPreviewAttachment,
+  onOpenPage,
 }: Options) {
   const pushInboxHref = useCallback((href: string, prepare?: () => void) => {
     if (router.pushImmediate) router.pushImmediate(href, prepare)
@@ -453,6 +461,9 @@ export function useShellInboxController({
     onToggleReactionMessage,
     onReactMessage,
     onSubmitDecisionCard: submitUnreadDecisionCard,
+    onPreviewImage,
+    onPreviewAttachment,
+    onOpenPage,
     channelReadActions: markChannelRead.actions,
     renderUnreadMessages,
     onUnmark,
@@ -478,6 +489,9 @@ export function useShellInboxController({
     onMarkAllRead,
     onMarkChannelRead,
     onMarkedTabSelected,
+    onOpenPage,
+    onPreviewAttachment,
+    onPreviewImage,
     onReactMessage,
     onRejectFriendRequest,
     onRetryAttention,

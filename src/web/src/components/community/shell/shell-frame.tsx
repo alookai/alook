@@ -169,6 +169,9 @@ const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommitt
     pendingHref: navigation.pendingHref,
     viewerId: currentUser.id,
     dismissNativeConversation,
+    onPreviewImage: profile.previewImage,
+    onPreviewAttachment: profile.previewAttachment,
+    onOpenPage: profile.openPage,
   })
   const [userBarExtension, setUserBarExtension] = useAtom(useCreateAtom(initialUserBarExtensionState))
   const dispatchUserBarExtension = useCallback((action: Parameters<typeof userBarExtensionReducer>[1]) => {

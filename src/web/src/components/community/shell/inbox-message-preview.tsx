@@ -1,10 +1,14 @@
 "use client"
 
 import type { MouseEvent } from "react"
+import { ArrowUpRight } from "@/components/icons/lucide"
+import { Badge } from "@/components/ui/badge"
 import { Message } from "../messages/message"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { MESSAGE_ROW_VERTICAL_PADDING_PX } from "@/lib/community/message-list-items"
-import type { RenderMsg } from "@/lib/community/models/message"
+import type { InboxTodo } from "@/lib/community/models/inbox"
+import type { FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
+import type { AlookPageOpenTarget } from "@/lib/community/open-artifact"
 
 const interactivePreviewContent = "a,button,input,textarea,select,label,summary,audio[controls],video[controls],[contenteditable=true],[data-message-controls],[role=button],[role=link],[tabindex]:not([tabindex='-1'])"
 
@@ -29,6 +33,9 @@ export function InboxMessagePreview({
   onReact,
   onCopy,
   onReply,
+  onPreviewImage,
+  onPreviewAttachment,
+  onOpenPage,
   resolveUserName,
   paddingTop = MESSAGE_ROW_VERTICAL_PADDING_PX,
   paddingBottom = MESSAGE_ROW_VERTICAL_PADDING_PX,
@@ -49,6 +56,9 @@ export function InboxMessagePreview({
   onReact?: (emoji: string) => void
   onCopy?: (selectedText?: string) => void
   onReply?: () => void
+  onPreviewImage?: (image: ImagePreview) => void
+  onPreviewAttachment?: (attachment: FileAttachment) => void
+  onOpenPage?: (page: AlookPageOpenTarget) => void
   resolveUserName?: (userId: string) => string
   paddingTop?: number
   paddingBottom?: number
@@ -77,6 +87,9 @@ export function InboxMessagePreview({
         onReact={onReact}
         onCopy={onCopy}
         onReply={onReply}
+        onPreviewImage={onPreviewImage}
+        onPreviewAttachment={onPreviewAttachment}
+        onOpenPage={onOpenPage}
         resolveUserName={resolveUserName}
         hoverCapable={hoverCapable}
         readOnly={!hasQuickActions}
@@ -87,6 +100,46 @@ export function InboxMessagePreview({
         hideAvatar={continuation}
         hideAuthorName={continuation}
       />
+    </div>
+  )
+}
+
+export function InboxTodoReferenceRow({
+  todo,
+  onSelect,
+  first,
+}: {
+  todo: InboxTodo
+  onSelect?: (todoId: string) => void
+  first?: boolean
+}) {
+  const card = todo.m.decisionCard
+  const title = card?.summary ?? card?.questions[0]?.question ?? todo.m.content ?? "Pending question"
+  return (
+    <div style={{ paddingBlock: `${first ? 8 : MESSAGE_ROW_VERTICAL_PADDING_PX}px ${MESSAGE_ROW_VERTICAL_PADDING_PX}px` }}>
+      <button
+        type="button"
+        data-slot="inbox-todo-reference"
+        data-message-controls=""
+        onClick={() => onSelect?.(todo.id)}
+        disabled={!onSelect}
+        className="flex min-h-10 w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/45 px-3 py-2 text-left transition-colors duration-150 hover:border-border hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default sm:min-h-9"
+      >
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          <Badge variant="secondary" className="shrink-0 text-xs font-medium">
+            Question
+          </Badge>
+          <span className="min-w-0 truncate text-sm font-medium leading-snug text-foreground" title={title}>
+            {title}
+          </span>
+        </span>
+        {onSelect && (
+          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary">
+            <span>Answer</span>
+            <ArrowUpRight className="size-3.5" aria-hidden="true" />
+          </span>
+        )}
+      </button>
     </div>
   )
 }
