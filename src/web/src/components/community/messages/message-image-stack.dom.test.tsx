@@ -5,6 +5,37 @@ import type { Attachment, ImagePreview, RenderMsg } from "@/lib/community/models
 import { tid } from "@/lib/community/testids"
 import { MessageEmbedList } from "./message-embed-list"
 import { MessageImageStack } from "./message-image-stack"
+import { computeStackBottomOverhang } from "./message-image-stack-layout"
+
+function stubMatchMedia({
+  hoverCapable = false,
+  reducedMotion = false,
+}: {
+  hoverCapable?: boolean
+  reducedMotion?: boolean
+} = {}) {
+  vi.stubGlobal("matchMedia", vi.fn((query: string) => ({
+    media: query,
+    matches: query.includes("hover: hover")
+      ? hoverCapable
+      : query.includes("prefers-reduced-motion")
+        ? reducedMotion
+        : false,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(() => false),
+  })))
+}
+
+function spyFocusVisible(element: HTMLElement, visible: boolean) {
+  const nativeMatches = element.matches.bind(element)
+  return vi.spyOn(element, "matches").mockImplementation((selector: string) => (
+    selector === ":focus-visible" ? visible : nativeMatches(selector)
+  ))
+}
 
 function makeImage(n: number, width = 800, height = 600): Extract<Attachment, { kind: "image" }> {
   return {
@@ -48,13 +79,14 @@ function renderEmbedList(
     selectMode?: boolean
     onPreviewImage?: (image: ImagePreview) => void
     onParentPointerDown?: (event: React.PointerEvent<HTMLDivElement>) => void
+    onParentTouchStart?: (event: React.TouchEvent<HTMLDivElement>) => void
   } = {},
 ) {
   const id = options.id ?? "m1"
   const message = makeMessage(id, attachments)
   const visibleAttachments = attachments.map((attachment, index) => ({ attachment, index }))
   return renderCommunity(
-    <div onPointerDown={options.onParentPointerDown}>
+    <div onPointerDown={options.onParentPointerDown} onTouchStart={options.onParentTouchStart}>
       <MessageEmbedList
         message={message}
         visibleAttachments={visibleAttachments}
@@ -127,6 +159,7 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
   })
 
   it("fans out in a subtle arc, elevates hovered/focused back cards with top zIndex/lift/scale and dims siblings", () => {
+    stubMatchMedia({ hoverCapable: true })
     const attachments = Array.from({ length: 5 }, (_, i) => makeImage(i, 800, 600))
     const view = renderEmbedList(attachments, { id: "m-fan", onPreviewImage: vi.fn() })
     const stack = view.getByTestId(tid.messageImageStack("m-fan", 0))
@@ -183,42 +216,69 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     expect(cards[1]?.style.transform).toContain("rotate(2.5deg)")
     vi.useRealTimers()
 
-    // Keyboard focus-within fans out and elevates the focused back card
+    // Non-:focus-visible focus (e.g. click or lightbox-close focus restoration) does not expand desktop stack
     const buttons = stack.querySelectorAll<HTMLButtonElement>("button")
+    spyFocusVisible(buttons[0]!, false)
+    fireEvent.focus(buttons[0]!)
+    expect(stack).toHaveAttribute("data-stack-state", "stacked")
+    expect(stack).not.toHaveAttribute("data-stack-highlighted-slot")
+
+    // Keyboard :focus-visible fans out and elevates the focused back card
+    spyFocusVisible(buttons[3]!, true)
     fireEvent.focus(buttons[3]!)
     expect(stack).toHaveAttribute("data-stack-state", "expanded")
     expect(stack).toHaveAttribute("data-stack-highlighted-slot", "3")
     expect(Number(cards[3]!.style.zIndex)).toBeGreaterThan(Number(cards[0]!.style.zIndex))
     expect(cards[3]?.style.transform).toBe("translate3d(240px, -4px, 0) rotate(0deg) scale(1.04)")
     expect(cards[0]?.style.filter).toBe("brightness(0.92)")
+
+    // Moving to non-:focus-visible focus inside the stack collapses stale keyboard expansion
+    spyFocusVisible(buttons[1]!, false)
+    fireEvent.focus(buttons[1]!)
+    expect(stack).toHaveAttribute("data-stack-state", "stacked")
+    expect(stack).not.toHaveAttribute("data-stack-highlighted-slot")
+
+    // Tabbing between :focus-visible cards keeps expanded until blur leaves the stack
+    fireEvent.focus(buttons[3]!)
+    expect(stack).toHaveAttribute("data-stack-state", "expanded")
     fireEvent.blur(buttons[3]!, { relatedTarget: buttons[1]! })
     expect(stack).toHaveAttribute("data-stack-state", "expanded")
     fireEvent.blur(buttons[1]!, { relatedTarget: document.body })
     expect(stack).toHaveAttribute("data-stack-state", "stacked")
   })
 
-  it("supports live horizontal drag-follow, spring-back, throw-to-back with activeIndex+1/total pill, and tap-to-Lightbox", () => {
+  it("auto-enables touch-only mode when !hoverCapable: never fans out on tap/hover/focus, isolates swipe gestures, and keeps swipe + tap preview", () => {
     vi.useFakeTimers()
-    vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: false }))
+    stubMatchMedia({ hoverCapable: false, reducedMotion: false })
     const onPreviewImage = vi.fn()
     const onParentPointerDown = vi.fn()
+    const onParentTouchStart = vi.fn()
     const attachments = Array.from({ length: 5 }, (_, i) => makeImage(i))
-    const view = renderEmbedList(attachments, { id: "m-touch", onPreviewImage, onParentPointerDown })
+    const view = renderEmbedList(attachments, { id: "m-touch", onPreviewImage, onParentPointerDown, onParentTouchStart })
     const stack = view.getByTestId(tid.messageImageStack("m-touch", 0))
     const countPill = () => stack.querySelector<HTMLElement>("[data-stack-count-pill]")!
 
     expect(countPill().textContent).toBe("5")
+    expect(stack).toHaveAttribute("data-base-ui-swipe-ignore", "")
+    expect(stack.className).toContain("touch-pan-y")
 
-    // Touch pointerEnter does not trigger desktop hover fan-out
+    // Hover, pointermove, and focus (even :focus-visible or lightbox-close focus return) never fan out
+    fireEvent.pointerEnter(stack, { pointerType: "mouse" })
+    fireEvent.pointerMove(stack, { pointerType: "mouse", clientX: 50, clientY: 50 })
     fireEvent.pointerEnter(stack, { pointerType: "touch" })
+    const firstBtn = stack.querySelector<HTMLButtonElement>("button")!
+    spyFocusVisible(firstBtn, true)
+    fireEvent.focus(firstBtn)
     expect(stack).toHaveAttribute("data-stack-state", "stacked")
+    expect(stack).not.toHaveAttribute("data-stack-highlighted-slot")
 
-    // Touch pointerDown stops React propagation so parent row swipe-to-reply does not steal stack swipes
+    // Touch pointerDown and touchStart stop React propagation so parent row swipe-to-reply/touch-menu do not steal stack gestures
     fireEvent.pointerDown(stack, { pointerType: "touch" })
     expect(onParentPointerDown).not.toHaveBeenCalled()
 
     // Live drag below threshold follows pointer and springs back on release without cycling
     fireEvent.touchStart(stack, { touches: [{ clientX: 200, clientY: 80 }] })
+    expect(onParentTouchStart).not.toHaveBeenCalled()
     fireEvent.touchMove(stack, { touches: [{ clientX: 176, clientY: 82 }] })
     expect(stack).toHaveAttribute("data-stack-dragging", "true")
     expect(stack).toHaveAttribute("data-stack-drag-x", "-24")
@@ -278,10 +338,16 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
       "m-touch:3",
       "m-touch:4",
     ])
+
+    // Focus restored to the clicked card after closing Lightbox never expands on touch devices
+    const restoredButton = view.getByTestId(tid.messageImage("m-touch", 3)).closest("[data-remote-image-frame]")!.querySelector("button")!
+    spyFocusVisible(restoredButton, false)
+    fireEvent.focus(restoredButton)
+    expect(stack).toHaveAttribute("data-stack-state", "stacked")
   })
 
   it("supports mouse pointer drag cycling in interactionMode='touch' and skips throw animation under reduced motion", () => {
-    vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: true }))
+    stubMatchMedia({ hoverCapable: true, reducedMotion: true })
     const onPreviewImage = vi.fn()
     const attachments = Array.from({ length: 4 }, (_, i) => makeImage(i))
     const message = makeMessage("m-touch-mode", attachments)
@@ -340,12 +406,14 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     const selectStack = selectView.getByTestId(tid.messageImageStack("m-select", 0))
     const selectFrame = selectView.getByTestId(tid.messageImage("m-select", 0)).closest<HTMLElement>("[data-remote-image-frame]")!
     expect(selectFrame).not.toHaveAttribute("data-attachment-context-menu")
+    expect(selectStack).not.toHaveAttribute("data-base-ui-swipe-ignore")
     fireEvent.pointerEnter(selectStack, { pointerType: "mouse" })
     expect(selectStack).toHaveAttribute("data-stack-state", "stacked")
     expect(selectStack.querySelectorAll("button")).toHaveLength(0)
   })
 
   it("suppresses hover fan-out while scrolling, fans out on deliberate pointermove after settle, and scopes will-change-transform", () => {
+    stubMatchMedia({ hoverCapable: true })
     const attachments = Array.from({ length: 3 }, (_, i) => makeImage(i))
     const message = makeMessage("m-scroll-stack", attachments)
     const visibleAttachments = attachments.map((attachment, index) => ({ attachment, index }))
@@ -429,5 +497,29 @@ describe("MessageImageStack & MessageEmbedList grouping", () => {
     expect(secondThrown.style.transform).toContain("translate3d(-160px")
     act(() => { vi.advanceTimersByTime(220) })
     expect(stack).not.toHaveAttribute("data-stack-throwing")
+  })
+
+  it.each([
+    { count: 3, width: 300, height: 900, expectedRatio: 3 / 4 },
+    { count: 3, width: 800, height: 600, expectedRatio: 4 / 3 },
+    { count: 4, width: 600, height: 600, expectedRatio: 1 },
+    { count: 4, width: 800, height: 600, expectedRatio: 4 / 3 },
+    { count: 6, width: 800, height: 600, expectedRatio: 4 / 3 },
+  ])("reserves responsive rotation overhang height in container paddingBottom for $count images ($width x $height)", ({ count, width, height, expectedRatio }) => {
+    const attachments: Attachment[] = [
+      ...Array.from({ length: count }, (_, i) => makeImage(i, width, height)),
+      makeFile(count),
+    ]
+    const view = renderEmbedList(attachments, { id: `m-reserve-${count}-${width}x${height}` })
+    const stack = view.getByTestId(tid.messageImageStack(`m-reserve-${count}-${width}x${height}`, 0))
+    const outer = stack.parentElement!
+    const expected = computeStackBottomOverhang({
+      visibleCount: Math.min(count, 4),
+      aspectRatio: expectedRatio,
+    })
+
+    expect(outer.className).toContain("pt-1.5")
+    expect(outer.className).not.toContain("py-1.5")
+    expect(outer.style.paddingBottom).toBe(expected.css)
   })
 })

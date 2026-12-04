@@ -7,6 +7,7 @@ import { toast } from "sonner"
 import { ImageOff } from "@/components/icons/lucide"
 import { RemoteContentImage } from "@/components/remote-image/remote-image"
 import { useMessageImageStackThrow, type StackThrowPhase } from "@/hooks/community/use-message-image-stack-throw"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useHoverCollapseDwell } from "@/hooks/use-hover-dwell"
 import type { ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
@@ -23,6 +24,7 @@ import {
   clampStackDragX,
   computeDragCardTransform,
   computeFanCardTransform,
+  computeStackBottomOverhang,
   computeStackFanStepPx,
   getVisibleStackSlots,
   normalizeStackActiveIndex,
@@ -35,6 +37,15 @@ const TOUCH_SWIPE_INTENT_PX = 8
 const TOUCH_SWIPE_AXIS_RATIO = 1.2
 const THROW_OUT_X_PX = 160
 const HOVER_COLLAPSE_DELAY_MS = 450
+
+function isFocusVisibleTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  try {
+    return target.matches(":focus-visible")
+  } catch {
+    return false
+  }
+}
 
 interface DragSwipeGesture {
   pointerId: number | null
@@ -82,7 +93,7 @@ function StackCard({
   cardWidthCss: string
   selectMode?: boolean
   onCardPointerEnter?: (event: React.PointerEvent<HTMLDivElement>) => void
-  onCardFocus?: () => void
+  onCardFocus?: (event: React.FocusEvent<HTMLDivElement>) => void
   onOpen?: () => void
   onReady?: () => void
 }) {
@@ -213,6 +224,7 @@ export function MessageImageStack({
   onImageLoad?: () => void
 }) {
   const overlayHost = useMessageOverlayHost()
+  const hoverCapable = useHoverCapable()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const cardMeasureRef = useRef<HTMLDivElement | null>(null)
   const dragGestureRef = useRef<DragSwipeGesture | null>(null)
@@ -227,7 +239,7 @@ export function MessageImageStack({
   const firstItem = items[0]
   const aspectRatio = clampStackAspectRatio(firstItem?.attachment.width, firstItem?.attachment.height)
   const visibleCount = Math.min(items.length, IMAGE_STACK_MAX_VISIBLE_CARDS)
-  const touchOnlyMode = interactionMode === "touch"
+  const touchOnlyMode = interactionMode === "touch" || (interactionMode === "auto" && !hoverCapable)
 
   const [activeIndex, setActiveIndex] = useState(0)
   const [hasCycled, setHasCycled] = useState(false)
@@ -246,6 +258,10 @@ export function MessageImageStack({
 
   const normalizedActiveIndex = normalizeStackActiveIndex(activeIndex, items.length)
   const visibleSlots = getVisibleStackSlots(items, normalizedActiveIndex, IMAGE_STACK_MAX_VISIBLE_CARDS)
+  const bottomOverhang = computeStackBottomOverhang({
+    visibleCount: visibleSlots.length,
+    aspectRatio,
+  })
   const expanded = !selectMode && !touchOnlyMode && !dragging && (hovered || focused)
   const highlightedSlot = expanded ? (hoveredSlot ?? focusedSlot) : null
   const cardWidthRawCss = `calc(var(--image-stack-height) * ${aspectRatio})`
@@ -354,7 +370,7 @@ export function MessageImageStack({
   }
 
   const handlePointerLeave = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.pointerType === "touch") return
+    if (touchOnlyMode || event.pointerType === "touch") return
     scheduleCollapseTimer(() => {
       setHovered(false)
       setHoveredSlot(null)
@@ -427,8 +443,13 @@ export function MessageImageStack({
     cancelDrag()
   }
 
-  const handleFocus = () => {
+  const handleFocus = (event: React.FocusEvent<HTMLDivElement>) => {
     if (selectMode || touchOnlyMode) return
+    if (!isFocusVisibleTarget(event.target)) {
+      setFocused(false)
+      setFocusedSlot(null)
+      return
+    }
     cancelCollapseTimer()
     syncFanStep()
     setFocused(true)
@@ -449,6 +470,7 @@ export function MessageImageStack({
     }
     const touch = event.touches[0]
     if (!touch) return
+    event.stopPropagation()
     beginDrag(touch.clientX, touch.clientY, null)
   }
 
@@ -508,11 +530,13 @@ export function MessageImageStack({
   return (
     <div
       ref={containerRef}
-      className="w-full py-1.5 [--image-stack-height:140px] sm:[--image-stack-height:160px]"
+      className="w-full pt-1.5 [--image-stack-height:140px] sm:[--image-stack-height:160px]"
+      style={{ paddingBottom: bottomOverhang.css }}
     >
       <div
         role="group"
         aria-label={`${items.length} attached images`}
+        data-base-ui-swipe-ignore={selectMode ? undefined : ""}
         data-testid={tid.messageImageStack(message.id, firstItem.index)}
         data-stack-state={expanded ? "expanded" : "stacked"}
         data-stack-active-index={normalizedActiveIndex}
@@ -574,8 +598,8 @@ export function MessageImageStack({
                 if (isScrollHoverSuppressed()) return
                 setHoveredSlot(slot)
               }}
-              onCardFocus={() => {
-                if (selectMode || touchOnlyMode) return
+              onCardFocus={(event) => {
+                if (selectMode || touchOnlyMode || !isFocusVisibleTarget(event.target)) return
                 setFocusedSlot(slot)
               }}
               onOpen={createOpenHandler(item)}

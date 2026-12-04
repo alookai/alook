@@ -5,9 +5,11 @@ import {
   clampStackDragX,
   computeDragCardTransform,
   computeFanCardTransform,
+  computeStackBottomOverhang,
   computeStackFanStepPx,
   getVisibleStackSlots,
   groupVisibleAttachments,
+  IMAGE_STACK_REST_TRANSFORMS,
   normalizeStackActiveIndex,
 } from "./message-image-stack-layout"
 
@@ -148,5 +150,50 @@ describe("computeFanCardTransform & computeDragCardTransform", () => {
     expect(clampStackDragX(Number.NaN)).toBe(0)
     expect(computeDragCardTransform(-100)).toBe("translate3d(-100px, 6px, 0) rotate(-8deg)")
     expect(computeDragCardTransform(50)).toBe("translate3d(50px, 3px, 0) rotate(4deg)")
+  })
+})
+
+describe("computeStackBottomOverhang", () => {
+  it.each([
+    { visibleCount: 3, aspectRatio: 3 / 4 },
+    { visibleCount: 3, aspectRatio: 1 },
+    { visibleCount: 3, aspectRatio: 4 / 3 },
+    { visibleCount: 4, aspectRatio: 3 / 4 },
+    { visibleCount: 4, aspectRatio: 1 },
+    { visibleCount: 4, aspectRatio: 4 / 3 },
+    { visibleCount: 6, aspectRatio: 4 / 3 },
+  ])("reserves exact rotation overhang + shadow clearance for $visibleCount cards at ratio $aspectRatio", ({ visibleCount, aspectRatio }) => {
+    const reserve = computeStackBottomOverhang({ visibleCount, aspectRatio })
+    const cappedSlots = IMAGE_STACK_REST_TRANSFORMS.slice(0, Math.min(visibleCount, IMAGE_STACK_REST_TRANSFORMS.length))
+
+    for (const cardHeightPx of [140, 160]) {
+      const cardWidthPx = cardHeightPx * aspectRatio
+      const exactProtrusion = Math.max(
+        ...cappedSlots.map((slot) => slot.yPx + cardWidthPx * Math.sin((slot.rotateDeg * Math.PI) / 180)),
+      )
+      const reservedPx = cardHeightPx * reserve.heightFactor + reserve.basePx
+      expect(reservedPx).toBeGreaterThanOrEqual(exactProtrusion + 4)
+      expect(reservedPx - (exactProtrusion + 4)).toBeLessThan(0.05)
+    }
+
+    expect(reserve.css).toBe(`calc(var(--image-stack-height) * ${reserve.heightFactor} + ${reserve.basePx}px)`)
+  })
+
+  it("handles 1-card unrotated and invalid inputs without NaN or negative reserves", () => {
+    expect(computeStackBottomOverhang({ visibleCount: 1, aspectRatio: 4 / 3 })).toEqual({
+      heightFactor: 0,
+      basePx: 4,
+      css: "4px",
+    })
+    expect(computeStackBottomOverhang({ visibleCount: 0, aspectRatio: 4 / 3 })).toEqual({
+      heightFactor: 0,
+      basePx: 4,
+      css: "4px",
+    })
+    expect(computeStackBottomOverhang({ visibleCount: 4, aspectRatio: Number.NaN })).toEqual({
+      heightFactor: 0,
+      basePx: 4,
+      css: "4px",
+    })
   })
 })
