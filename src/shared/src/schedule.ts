@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { formatCanonicalMessageRef, formatRef, parseRef } from "./community-cli-contract"
 
 export const SCHEDULE_TITLE_MAX_LENGTH = 160
 export const SCHEDULE_DESCRIPTION_MAX_LENGTH = 4000
@@ -83,6 +84,8 @@ export const ScheduleSourceMessageSchema = z.strictObject({
   status: ScheduleSourceMessageStatusSchema,
   ref: z.string().nullable(),
   channelRef: z.string().nullable(),
+  channelId: z.string().min(1).nullable().optional(),
+  serverId: z.string().min(1).nullable().optional(),
   seq: z.number().int().positive().nullable(),
   preview: z.string().nullable(),
 })
@@ -682,7 +685,10 @@ export function buildScheduleEventPrompt(input: {
   botHandle?: string | null
 }): string {
   const isForumOpener = input.channelType === "forum"
-  const replyTarget = isForumOpener ? `${input.channelRef}/#${input.seq}` : input.channelRef
+  const replyTarget = isForumOpener
+    ? formatRef({ ...parseRef(input.channelRef), threadRootSeq: input.seq })
+    : input.channelRef
+  const boundMessageRef = formatCanonicalMessageRef(input.channelRef, input.seq)
   const replyCommand = isForumOpener
     ? `$ALOOK_CLI message send --target "${replyTarget}" --stdin`
     : `$ALOOK_CLI message send --target "${input.channelRef}" --reply "#${input.seq}" --stdin`
@@ -700,7 +706,7 @@ export function buildScheduleEventPrompt(input: {
     `Task: ${input.title} (${input.eventId})`,
     scheduleKindLine,
     `Scheduled time (UTC): ${new Date(input.scheduledAtMs).toISOString()}`,
-    `Bound message: ${input.channelRef}#${input.seq}`,
+    `Bound message: ${boundMessageRef}`,
   ]
   if (input.description.trim().length > 0) {
     lines.push("Instructions:", input.description.trim())

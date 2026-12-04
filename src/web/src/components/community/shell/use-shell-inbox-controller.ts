@@ -232,8 +232,8 @@ export function useShellInboxController({
     const previousOpen = inbox.closeWithoutProjection()
     cancelPendingNavigation()
     clearThreadOpenerReadHandoff(queryClient)
-    const seq = marked.m.seq != null ? `seq=${marked.m.seq}` : ""
-    const seqQuery = marked.serverId ? `?${seq ? `${seq}&` : ""}msg=${encodeURIComponent(marked.m.id)}` : seq ? `?${seq}` : ""
+    const seq = marked.m.seq
+    const seqQuery = seq != null ? `?seq=${seq}` : ""
     const href = marked.serverId
       ? `${channelHref(marked.serverId, marked.channelId)}${seqQuery}`
       : `/c/me/${marked.channelId}${seqQuery}`
@@ -245,7 +245,7 @@ export function useShellInboxController({
           channelId: marked.channelId,
           ...(marked.serverId ? { serverId: marked.serverId } : {}),
           scopeKind: marked.serverId ? "channel" : "dm",
-          ...(marked.serverId ? { anchorMessageId: marked.m.id } : {}),
+          ...(seq != null ? { anchorSeq: seq } : {}),
           ...(!marked.serverId ? { expectedSurfaceKind: "dm" as const } : {}),
         })
       })
@@ -277,8 +277,8 @@ export function useShellInboxController({
     const previousOpen = inbox.closeWithoutProjection()
     cancelPendingNavigation()
     clearThreadOpenerReadHandoff(queryClient)
-    const seq = todo.m.seq != null ? `seq=${todo.m.seq}` : ""
-    const seqQuery = todo.serverId ? `?${seq ? `${seq}&` : ""}msg=${encodeURIComponent(todo.messageId)}` : seq ? `?${seq}` : ""
+    const seq = todo.m.seq
+    const seqQuery = seq != null ? `?seq=${seq}` : ""
     const href = todo.serverId
       ? `${channelHref(todo.serverId, todo.channelId)}${seqQuery}`
       : `/c/me/${todo.channelId}${seqQuery}`
@@ -290,7 +290,7 @@ export function useShellInboxController({
           channelId: todo.channelId,
           ...(todo.serverId ? { serverId: todo.serverId } : {}),
           scopeKind: todo.serverId ? "channel" : "dm",
-          ...(todo.serverId ? { anchorMessageId: todo.messageId } : {}),
+          ...(seq != null ? { anchorSeq: seq } : {}),
           ...(!todo.serverId ? { expectedSurfaceKind: "dm" as const } : {}),
         })
       })

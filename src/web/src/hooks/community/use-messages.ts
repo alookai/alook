@@ -60,6 +60,7 @@ type MessagesOpts = {
   enabled?: boolean
   tag?: string | null
   anchorMessageId?: string | null
+  anchorSeq?: number | null
 }
 
 type ChannelMessagesOpts = MessagesOpts & { serverId: string }
@@ -80,19 +81,21 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
   const onlineAccount = useCommunityOnlineAccount()
   const tag = opts?.tag ?? null
   const anchorMessageId = opts?.anchorMessageId ?? null
-  const entry = useConversationEntry(channelId && opts?.enabled !== false ? { channelId, serverId, anchorMessageId, tag } : null)
+  const anchorSeq = opts?.anchorSeq ?? null
+  const hasExplicitAnchor = Boolean(anchorMessageId || anchorSeq != null)
+  const entry = useConversationEntry(channelId && opts?.enabled !== false ? { channelId, serverId, anchorMessageId, anchorSeq, tag } : null)
   const proof = entry.scope?.proof
   const positionScope = useMemo<ConversationListScope | undefined>(() => entry.canRead && proof
     ? { proof, tag } : undefined, [entry.canRead, proof, tag])
-  const viewKey = hashKey([channelId, serverId, anchorMessageId, tag, proof?.accountEpoch ?? -1, proof?.accessEpoch ?? -1,
+  const viewKey = hashKey([channelId, serverId, anchorMessageId, anchorSeq, tag, proof?.accountEpoch ?? -1, proof?.accessEpoch ?? -1,
     channelId ? proof?.channelScopes.get(channelId)?.generation ?? 0 : 0])
   const present = useMemo(() => ({ viewKey, intent: entry.intent,
     state: createStore<PresentSelection>({ attempt: 0, pending: false, window: null, version: 0, error: null, request: null, reading: null }),
   }), [viewKey, entry.intent]).state
   const selection = useSelector(present, (state) => state)
-  const retries = useMemo(() => ({ client, channelId, serverId, anchorMessageId, tag, intent: entry.intent,
+  const retries = useMemo(() => ({ client, channelId, serverId, anchorMessageId, anchorSeq, tag, intent: entry.intent,
     state: createStore<{ attempt: object | null; pending: boolean; error: Error | null }>({ attempt: null, pending: false, error: null }),
-  }), [client, channelId, serverId, anchorMessageId, tag, entry.intent]).state
+  }), [client, channelId, serverId, anchorMessageId, anchorSeq, tag, entry.intent]).state
   const retrySelection = useSelector(retries, state => state)
   const positionEntry = useMemo(() => retrySelection.attempt ? { intent: entry.intent, retry: retrySelection.attempt } : entry.intent,
     [entry.intent, retrySelection.attempt])
@@ -186,7 +189,7 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
   const coveredLatestSeq = maxSeqOf(canonicalBase, (message) => message.seq)
   const readSnapshotFetching = !entry.snapshot || !entry.targetCovered && !selection.window || entry.isPending || ids.some(id => !canonicalById.has(id))
     || repairTarget > coveredLatestSeq
-    || !anchorMessageId && !tag && (landingLatestSeq > latestSeq
+    || !hasExplicitAnchor && !tag && (landingLatestSeq > latestSeq
       || entry.isFetching && !!channelId && (contiguousTail.liveGap || knownConversationLatestSeq(client, channelId) > latestSeq))
   const pages = query.data?.pages ?? []
   const oldest = pages.at(-1)
@@ -364,11 +367,11 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
   }, [channelId, client, entryWindow, entry.targetCovered, entry.newBoundary, queryKey, repairError, retryEntry, refetchWindow, retries, serverId])
   const targetPositionDataState: MessagePositionState = retrySelection.pending ? "pending"
     : initialLoadError || targetLoadError || retrySelection.error || entry.denied || !windowAvailable && entry.anchorMissing && !entry.isFetching ? "error"
-      : !windowAvailable || loading || missingCanonical || !!anchorMessageId && !entry.targetCovered && !selection.window && !entry.anchorMissing ? "pending"
+      : !windowAvailable || loading || missingCanonical || hasExplicitAnchor && !entry.targetCovered && !selection.window && !entry.anchorMissing ? "pending"
         : messages.length ? "ready" : "empty"
   // Snapshot and coverage still qualify reading and pagination, independently of cached display.
   const positionDataState: MessagePositionState = targetPositionDataState === "error"
-    && (!targetLoadError || !anchorMessageId && !entry.targetCovered && !entry.retainedWindow && !selection.window) ? "error"
+    && (!targetLoadError || !hasExplicitAnchor && !entry.targetCovered && !entry.retainedWindow && !selection.window) ? "error"
     : !windowAvailable || !entry.snapshot || loading || readSnapshotFetching || retrySelection.pending ? "pending"
       : messages.length ? "ready" : "empty"
   useLayoutEffect(() => { committedNewReady.current = entry.canRead && windowAvailable && !loading && !missingCanonical
@@ -390,9 +393,11 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
     navigationBlocked: !selectedWindowReady,
     readSnapshot: entry.snapshot, readSnapshotFetching,
     initialDisplayReady: entry.displayWindowReady && windowAvailable && !loading && !missingCanonical && !initialLoadError,
-    preserveInitialPresentation: !!retrySelection.attempt && windowAvailable && (!!anchorMessageId || entry.targetCovered || entry.retainedWindow),
+    preserveInitialPresentation: !!retrySelection.attempt && windowAvailable && (hasExplicitAnchor || entry.targetCovered || entry.retainedWindow),
     initialPositionKnown: windowAvailable && entry.snapshot !== null && !loading && !missingCanonical && !initialLoadError && !retrySelection.pending && !entry.initialPositionPending,
-    initialPositionMessageId: entry.initialPositionMessageId, positionEntry, positionScope, positionDataState, targetPositionDataState, messageWindow: query.data,
+    initialPositionMessageId: entry.initialPositionMessageId,
+    resolvedAnchorMessageId: entry.resource?.selection.reason === "explicit_anchor" ? entry.resource.selection.anchorMessageId : anchorMessageId,
+    positionEntry, positionScope, positionDataState, targetPositionDataState, messageWindow: query.data,
     onUserTakeover: entry.retainWindow,
     retryInitialLoad, retryingInitialLoad: entry.isFetching || query.isFetching,
     entryCanRead: entry.canRead, entryDenied: entry.denied, entryAnchorMissing: entry.anchorMissing,

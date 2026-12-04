@@ -26,6 +26,7 @@ import {
 } from "@/lib/community/desktop-system-notification"
 import {
   systemNotificationHref,
+  systemNotificationPathname,
   type DesktopSystemNotificationActivation,
 } from "@/lib/community/system-notification-route"
 import {
@@ -204,7 +205,7 @@ export function useNativeSystemNotificationConversationDismissal(
         const routeMatches = embedded
           ? !route.navigation.navigationPending
           : !route.navigation.navigationPending
-            && route.frame.pathname === systemNotificationHref(dismissalTarget)
+            && route.frame.pathname === systemNotificationPathname(dismissalTarget)
             && normalizeCommunityHref(route.navigation.publishedHref).pathname === route.frame.pathname
         const matches = viewer === viewerUserId && targetId === channelId && (intentCurrent = intent())
           && document.visibilityState === "visible" && routeMatches
@@ -224,7 +225,7 @@ export function useNativeSystemNotificationConversationDismissal(
     } else {
       const actual = current.current
       if (notificationConsumerRef && !actual.navigation.navigationPending
-        && actual.frame.pathname === systemNotificationHref(dismissalTarget)
+        && actual.frame.pathname === systemNotificationPathname(dismissalTarget)
         && normalizeCommunityHref(actual.navigation.publishedHref).pathname === actual.frame.pathname) {
         notificationConsumerRef.current = consumer
       }
@@ -454,7 +455,7 @@ export function useNativeSystemNotifications(
         ),
         expectedViewerUserId: viewerUserId,
         queueDismiss: (notificationId, href, targetId) => {
-          original(); dismissal.queue("desktop", viewerUserId, notificationId, href, targetId)
+          original(); dismissal.queue("desktop", viewerUserId, notificationId, normalizeCommunityHref(href).pathname, targetId)
         },
         prewarm: (activation) => {
           prewarmNotificationConversation(client, viewerUserId, original, {
@@ -504,10 +505,10 @@ export function useNativeSystemNotifications(
       expectedViewerUserId: viewerUserId,
       resolveHref: (activation) => {
         original()
-        return cachedConversationNavigationHref(client, viewerUserId, activation.targetId)
+        return cachedConversationNavigationHref(client, viewerUserId, activation.targetId, activation.seq ?? null)
       },
       queueDismiss: (notificationId, href, targetId) => {
-        original(); dismissal.queue("mobile", viewerUserId, notificationId, href, targetId)
+        original(); dismissal.queue("mobile", viewerUserId, notificationId, normalizeCommunityHref(href).pathname, targetId)
       },
       prewarm: (activation, href) => {
         const main = resolveCommunityModulePlan(href).main
@@ -516,6 +517,7 @@ export function useNativeSystemNotifications(
           channelId: main.kind === "dm" ? main.dmId : main.leafId,
           serverId: main.kind === "dm" ? null : main.serverId,
           messageId: activation.messageId,
+          ...(activation.seq !== undefined ? { seq: activation.seq } : {}),
         })
       },
       navigate: (href) => { original(); currentRoute.current.navigation.pushImmediate(href); dismissPending() },

@@ -317,24 +317,23 @@ describe("useCommunityNavigationController", () => {
     expect(mocks.replace).not.toHaveBeenCalled()
   })
 
-  it.each(["push", "pushImmediate", "replace"] as const)("keeps intentional repeated msg and seq targets with %s", async method => {
+  it.each(["push", "pushImmediate", "replace"] as const)("keeps intentional repeated seq targets with %s", async method => {
     const hook = await renderController()
-    for (const search of ["msg=m1", "seq=12"]) {
-      const href = `/c/channels/s1/c1?${search}`
-      await act(async () => hook.current.push(href))
-      mocks.pathname.current = "/c/channels/s1/c1"
-      mocks.search.current = new URLSearchParams(search)
-      mocks.frame.current = { ...normalizeCommunityHref(href), revision: 1 }
-      await hook.rerender()
-      const previous = hook.current.entryIntent
-      mocks.push.mockClear()
-      await act(async () => hook.current[method](href))
-      expect(hook.current.entryIntent).not.toBe(previous)
-      expect(hook.current.entryIntent).toEqual({ href })
-      expect(hook.current.navigationPending).toBe(false)
-      expect(mocks.push).not.toHaveBeenCalled()
-      expect(mocks.replace).not.toHaveBeenCalled()
-    }
+    const search = "seq=12"
+    const href = `/c/channels/s1/c1?${search}`
+    await act(async () => hook.current.push(href))
+    mocks.pathname.current = "/c/channels/s1/c1"
+    mocks.search.current = new URLSearchParams(search)
+    mocks.frame.current = { ...normalizeCommunityHref(href), revision: 1 }
+    await hook.rerender()
+    const previous = hook.current.entryIntent
+    mocks.push.mockClear()
+    await act(async () => hook.current[method](href))
+    expect(hook.current.entryIntent).not.toBe(previous)
+    expect(hook.current.entryIntent).toEqual({ href })
+    expect(hook.current.navigationPending).toBe(false)
+    expect(mocks.push).not.toHaveBeenCalled()
+    expect(mocks.replace).not.toHaveBeenCalled()
   })
 
   it("clears a submitted entry on synchronous router failure", async () => {

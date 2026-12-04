@@ -29,7 +29,7 @@ import { realpathSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import type { ServerApi, Cursor, AckFailure } from "../server/contract.js";
-import { DM_SERVER, parseRef } from "../server/contract.js";
+import { DM_SERVER, formatCanonicalMessageRef, formatRef, parseFullMessageRef, parseRef } from "../server/contract.js";
 import { proxyServerApiFromEnv } from "./proxyServerApi.js";
 import type { DaemonInfo } from "./daemonStart.js";
 import { parseInviteToken } from "@alook/shared/lib/invite-link";
@@ -37,12 +37,6 @@ import { MAX_PROFILE_ABOUT_LENGTH } from "@alook/shared/constants/community";
 import { nowLocalISO } from "../util/localTime.js";
 import { formatAgentMessages } from "../util/agentMessage.js";
 import { MESSAGE_SEND_STDIN_POLICY } from "../drivers/systemPrompt.js";
-
-function channelRefFromParsed(parsed: ReturnType<typeof parseRef>): string {
-  return parsed.threadRootSeq !== undefined
-    ? `/${parsed.server}/${parsed.channel}/#${parsed.threadRootSeq}`
-    : `/${parsed.server}/${parsed.channel}`;
-}
 
 /** The mandatory output envelope. Null/undefined fields are stripped on print. */
 interface Envelope {
@@ -264,18 +258,12 @@ function parseReplySeqOption(command: string, replyFlag: unknown, targetChannel?
   if (replyFlag === undefined || replyFlag === "") return undefined;
   const raw = String(replyFlag).trim();
   if (raw.startsWith("/")) {
-    let parsed: ReturnType<typeof parseRef>;
-    try {
-      parsed = parseRef(raw);
-    } catch {
+    const parsed = parseFullMessageRef(raw);
+    if (!parsed) {
       throw new CliError(`${command}: --reply must be a message seq like "#37" or a msg_ref in --target`);
     }
-    if (parsed.seq === undefined || !Number.isInteger(parsed.seq) || parsed.seq < 1) {
-      throw new CliError(`${command}: --reply must be a message seq like "#37" or a msg_ref in --target`);
-    }
-    const replyChannel = channelRefFromParsed(parsed);
-    if (targetChannel !== undefined && replyChannel !== targetChannel) {
-      throw new CliError(`${command}: --reply ref "${raw}" belongs to ${replyChannel}, not --target ${targetChannel}`);
+    if (targetChannel !== undefined && parsed.channelRef !== targetChannel) {
+      throw new CliError(`${command}: --reply ref "${raw}" belongs to ${parsed.channelRef}, not --target ${targetChannel}`);
     }
     return parsed.seq;
   }
@@ -303,7 +291,7 @@ async function dispatchSend(
   }
   if (res.state === "blocked") {
     throw new CliError(
-      `channel not aligned: ${res.unreadCount} unread message(s) in ${channel} (latest ${channel}#${res.latestSeq}). ` +
+      `channel not aligned: ${res.unreadCount} unread message(s) in ${channel} (latest ${formatCanonicalMessageRef(channel, res.latestSeq)}). ` +
         `Run \`alook inbox pull\` and READ the new messages before deciding whether to resend, ` +
         `adjust, or skip your message.`,
     );
@@ -397,7 +385,11 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
   if (!channel) throw new CliError("message send: --target <ref> or --external-ref <ref> is required (e.g. /demo-workspace#1234/general)");
   const parsedTarget = parseRef(channel);
   if (parsedTarget.seq !== undefined) {
-    const targetChannel = channelRefFromParsed(parsedTarget);
+    const targetChannel = formatRef({
+      server: parsedTarget.server,
+      channel: parsedTarget.channel,
+      ...(parsedTarget.threadRootSeq !== undefined ? { threadRootSeq: parsedTarget.threadRootSeq } : {}),
+    });
     throw new CliError(
       `message send: --target must be a channel, thread, or DM ref without trailing #${parsedTarget.seq}`,
       `strip the trailing #${parsedTarget.seq} from msg_ref: use --target "${targetChannel}" (and --reply "${channel}" to quote it)`,
@@ -528,7 +520,6 @@ async function cmdMessagePropertyRemove(opts: Record<string, unknown>): Promise<
 }
 
 function parseMessageTarget(command: string, target: string): { channel: string; seq: number } {
-
   let parsed: ReturnType<typeof parseRef>;
   try {
     parsed = parseRef(target);
@@ -536,14 +527,15 @@ function parseMessageTarget(command: string, target: string): { channel: string;
     throw new CliError(`${command}: ${(err as Error).message}`);
   }
 
-  if (parsed.seq === undefined) {
+  const full = parseFullMessageRef(target);
+  if (!full || parsed.seq === undefined) {
     const err = new CliError(`${command} needs a ref with a seq (e.g. ${target}#42)`);
     (err as { hint?: string }).hint =
       "pass --target /<server>/<channel>#N, /<server>/<channel>/#N#M for thread reply, /.dm/<peer>#N, or /.group/<id>#N";
     throw err;
   }
 
-  return { channel: channelRefFromParsed(parsed), seq: parsed.seq };
+  return { channel: full.channelRef, seq: full.seq };
 }
 
 async function cmdMessageMarkList(opts: Record<string, unknown>): Promise<unknown> {
@@ -836,7 +828,11 @@ async function cmdChannelHistory(opts: Record<string, unknown>): Promise<unknown
   if (!channel) throw new CliError("channel history: --channel <ref> is required");
   const parsedChannel = parseRef(channel);
   if (parsedChannel.seq !== undefined) {
-    const targetChannel = channelRefFromParsed(parsedChannel);
+    const targetChannel = formatRef({
+      server: parsedChannel.server,
+      channel: parsedChannel.channel,
+      ...(parsedChannel.threadRootSeq !== undefined ? { threadRootSeq: parsedChannel.threadRootSeq } : {}),
+    });
     throw new CliError(
       `channel history: --channel must be a channel, thread, or DM ref without trailing #${parsedChannel.seq}`,
       `strip the trailing #${parsedChannel.seq} from msg_ref: use --channel "${targetChannel}" (with --around ${parsedChannel.seq} to inspect around that message)`,

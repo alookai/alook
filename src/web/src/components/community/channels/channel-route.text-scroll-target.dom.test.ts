@@ -56,7 +56,7 @@ const {
   mockHeaderParentNavigate: { current: undefined as undefined | (() => void) },
   mockOpenerGate: vi.fn(() => null),
   mockForumOpener: { data: null as null | { content: string }, isLoading: false, isError: false, isSuccess: false, error: null as Error | null, isFetching: false, refetch: vi.fn(() => Promise.resolve()) },
-  mockSearchParams: { value: "msg=m_target&keep=1" },
+  mockSearchParams: { value: "seq=42&keep=1" },
   mockSplitMode: { value: "full" as "pending" | "split" | "full" },
   mockSplitContainerRef: vi.fn(),
   mockUseThreadSplitMode: vi.fn<typeof import("@/hooks/community/use-thread-split-mode").useThreadSplitMode>(),
@@ -445,7 +445,7 @@ describe("ChannelRoute message surface ownership", () => {
     mockOpenerGate.mockClear()
     Object.assign(mockForumOpener, { data: null, isLoading: false, isError: false, isSuccess: false, error: null, isFetching: false })
     mockForumOpener.refetch.mockClear()
-    mockSearchParams.value = "msg=m_target&keep=1"
+    mockSearchParams.value = "seq=42&keep=1"
     mockSplitMode.value = "full"
     mockSplitContainerRef.mockClear()
     mockUseThreadSplitMode.mockReset()
@@ -650,7 +650,7 @@ describe("ChannelRoute message surface ownership", () => {
   it("keeps the actual server-layout parent through pending B, superseding C and C commit", () => {
     configureThreadRoute()
     mockSplitMode.value = "split"
-    mockSearchParams.value = "msg=mA&inboxThreadOpener=nonceA"
+    mockSearchParams.value = "seq=10&inboxThreadOpener=nonceA"
     mockedUseChannelMessageFeed.mockReturnValue(feed({ anchorInCache: true }))
     mockSplitParentSurface.mockImplementation((props) => {
       useMockParentIdentity(props)
@@ -671,7 +671,7 @@ describe("ChannelRoute message surface ownership", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open B" }))
     expect(mockNavigation.push).toHaveBeenCalledExactlyOnceWith("/c/channels/server_1/channel_2", { scroll: false })
     mockNavigation.navigationPending = true
-    mockNavigation.pendingHref = "/c/channels/server_1/channel_2?msg=mB&inboxThreadOpener=nonceB"
+    mockNavigation.pendingHref = "/c/channels/server_1/channel_2?seq=20&inboxThreadOpener=nonceB"
     Object.assign(mockRouteModel, { currentChannelMeta: null, routeHydrated: false, routeLifecycle: "pending" })
     mockCurrentChannelId.value = "channel_2"
     mockedUseChannelMessageFeed.mockClear()
@@ -685,7 +685,7 @@ describe("ChannelRoute message surface ownership", () => {
     expect(renderer.container.querySelector('[data-channel-id="channel_1"]')).toBeNull()
     expect(mockOpenerGate).not.toHaveBeenCalled()
     expect(mockedUseChannelMessageFeed).not.toHaveBeenCalled()
-    mockNavigation.pendingHref = "/c/channels/server_1/channel_3?msg=mC&inboxThreadOpener=nonceC"
+    mockNavigation.pendingHref = "/c/channels/server_1/channel_3?seq=30&inboxThreadOpener=nonceC"
     mockCurrentChannelId.value = "channel_3"
     renderer.rerender(node())
     expect(screen.getByTestId("parent-draft")).toBe(draft)
@@ -694,16 +694,16 @@ describe("ChannelRoute message surface ownership", () => {
     Object.assign(mockRouteModel, { routeHydrated: true, routeLifecycle: "ready" })
     renderer.rerender(node())
     expect(mockOpenerGate).toHaveBeenLastCalledWith(expect.objectContaining({ childChannelId: "channel_3", lifecycle: "pending" }))
-    expect(mockedUseChannelMessageFeed).toHaveBeenLastCalledWith(expect.objectContaining({channelId: "channel_3", anchorMessageId: "mC"}))
+    expect(mockedUseChannelMessageFeed).toHaveBeenLastCalledWith(expect.objectContaining({channelId: "channel_3", anchorSeq: 30}))
     mockOpenerGate.mockClear()
     mockPathname.value = "/c/channels/server_1/channel_3"
-    mockSearchParams.value = "msg=mC&inboxThreadOpener=nonceC"
+    mockSearchParams.value = "seq=30&inboxThreadOpener=nonceC"
     renderer.rerender(node())
     expect(renderer.container.firstElementChild).toBe(outer)
     expect(screen.getByTestId("community-thread-split-parent")).toBe(parent)
     expect(mockSplitContainerRef).toHaveBeenCalledTimes(1)
     expect(mockedUseChannelMessageFeed).toHaveBeenLastCalledWith(expect.objectContaining({
-      channelId: "channel_3", anchorMessageId: "mC",
+      channelId: "channel_3", anchorSeq: 30,
     }))
     expect(mockOpenerGate).toHaveBeenCalledExactlyOnceWith({
       serverId: "server_1", childChannelId: "channel_3", parentChannelId: "parent_1",
@@ -716,7 +716,7 @@ describe("ChannelRoute message surface ownership", () => {
   it("retires a cancelled target and consumes each Back/Forward child and query together", () => {
     configureThreadRoute()
     mockSplitMode.value = "split"
-    mockSearchParams.value = "msg=mA&inboxThreadOpener=nonceA"
+    mockSearchParams.value = "seq=10&inboxThreadOpener=nonceA"
     mockedUseChannelMessageFeed.mockReturnValue(feed({ anchorInCache: true }))
     mockSplitParentSurface.mockImplementation((props) => { useMockParentIdentity(props); return React.createElement("input", {
       "data-testid": "parent-draft", defaultValue: "",
@@ -726,13 +726,13 @@ describe("ChannelRoute message surface ownership", () => {
     const draft = screen.getByTestId("parent-draft") as HTMLInputElement
     draft.value = "Retained parent draft"
     mockNavigation.navigationPending = true
-    mockNavigation.pendingHref = "/c/channels/server_1/channel_2?msg=cancelled&inboxThreadOpener=cancelled"
+    mockNavigation.pendingHref = "/c/channels/server_1/channel_2?seq=99&inboxThreadOpener=cancelled"
     mockCurrentChannelId.value = "channel_2"
     mockRouteModel.currentChannelMeta!.id = "channel_2"
     mockedUseChannelMessageFeed.mockClear()
     mockOpenerGate.mockClear()
     renderer.rerender(node())
-    expect(mockedUseChannelMessageFeed).toHaveBeenLastCalledWith(expect.objectContaining({channelId: "channel_2", anchorMessageId: "cancelled"}))
+    expect(mockedUseChannelMessageFeed).toHaveBeenLastCalledWith(expect.objectContaining({channelId: "channel_2", anchorSeq: 99}))
     expect(mockOpenerGate).toHaveBeenLastCalledWith(expect.objectContaining({childChannelId: "channel_2", lifecycle: "pending"}))
     expect(mockRouter.replace).not.toHaveBeenCalledWith(expect.stringContaining("cancelled"), expect.anything())
     mockedUseChannelMessageFeed.mockClear()
@@ -742,22 +742,22 @@ describe("ChannelRoute message surface ownership", () => {
     mockRouteModel.currentChannelMeta!.id = "channel_1"
     renderer.rerender(node())
     expect(mockedUseChannelMessageFeed).toHaveBeenLastCalledWith(expect.objectContaining({
-      channelId: "channel_1", anchorMessageId: "mA",
+      channelId: "channel_1", anchorSeq: 10,
     }))
-    for (const [child, anchor] of [["channel_2", "forward"], ["channel_1", "back"]]) {
+    for (const [child, anchorSeq, nonce] of [["channel_2", 21, "forward"], ["channel_1", 11, "back"]] as const) {
       mockPathname.value = `/c/channels/server_1/${child}`
-      mockSearchParams.value = `msg=${anchor}&inboxThreadOpener=${anchor}`
+      mockSearchParams.value = `seq=${anchorSeq}&inboxThreadOpener=${nonce}`
       mockCurrentChannelId.value = child
       mockRouteModel.currentChannelMeta!.id = child
       renderer.rerender(node())
       expect(mockedUseChannelMessageFeed).toHaveBeenLastCalledWith(expect.objectContaining({
-        channelId: child, anchorMessageId: anchor,
+        channelId: child, anchorSeq,
       }))
       expect(screen.getByTestId("parent-draft")).toBe(draft)
       expect(draft.value).toBe("Retained parent draft")
       expect(mockOpenerGate).toHaveBeenLastCalledWith(expect.objectContaining({ childChannelId: child }))
     }
-    expect(mockedUseChannelMessageFeed).not.toHaveBeenCalledWith(expect.objectContaining({ anchorMessageId: "cancelled" }))
+    expect(mockedUseChannelMessageFeed).not.toHaveBeenCalledWith(expect.objectContaining({ anchorSeq: 99 }))
     renderer.unmount()
   })
 
@@ -789,18 +789,18 @@ describe("ChannelRoute message surface ownership", () => {
     renderer.unmount()
   })
 
-  it("uses pending full and msg parameters without entering the old committed opener gate", () => {
+  it("uses pending full and seq parameters without entering the old committed opener gate", () => {
     configureThreadRoute()
-    mockSearchParams.value = "msg=old&inboxThreadOpener=old"
+    mockSearchParams.value = "seq=5&inboxThreadOpener=old"
     mockSplitMode.value = "full"
     const renderer = render(React.createElement(ChannelRoute, {
       serverParam: "server_1", channelId: "channel_1",
-      targetHref: "/c/channels/server_1/channel_1?threadView=full&msg=new&inboxThreadOpener=new",
+      targetHref: "/c/channels/server_1/channel_1?threadView=full&seq=12&inboxThreadOpener=new",
       routeCommitted: false,
     }))
     expect(mockUseThreadSplitMode).toHaveBeenLastCalledWith({ breakpoint: "desktop", enabled: true, forceFullscreen: true })
     expect(mockOpenerGate).toHaveBeenLastCalledWith(expect.objectContaining({lifecycle: "pending"}))
-    expect(mockedUseChannelMessageFeed).toHaveBeenLastCalledWith(expect.objectContaining({channelId: "channel_1", anchorMessageId: "new"}))
+    expect(mockedUseChannelMessageFeed).toHaveBeenLastCalledWith(expect.objectContaining({channelId: "channel_1", anchorSeq: 12}))
     expect(mockCommitLastCommunityRoute).not.toHaveBeenCalled()
     expect(mockRouter.replace).not.toHaveBeenCalled()
     expect(screen.getByTestId("community-thread-split")).toHaveAttribute("data-layout", "full")
@@ -1746,9 +1746,9 @@ describe("ChannelRoute message surface ownership", () => {
     else expect(onPin).toBeUndefined()
   })
 
-  it("defers child msg cleanup until the handoff nonce has its own cleanup", async () => {
-    mockSearchParams.value = "inboxThreadOpener=nonce-1&msg=m_target&keep=1"
-    mockedUseChannelMessageFeed.mockReturnValue(feed())
+  it("defers child seq cleanup until the handoff nonce has its own cleanup", async () => {
+    mockSearchParams.value = "inboxThreadOpener=nonce-1&seq=42&keep=1"
+    mockedUseChannelMessageFeed.mockReturnValue(feed({ resolvedAnchorMessageId: "m_target", initialDisplayReady: true }))
     let renderer!: ReturnType<typeof render>
     await act(async () => {
       renderer = render(React.createElement(ChannelRoute, {
@@ -1758,7 +1758,7 @@ describe("ChannelRoute message surface ownership", () => {
     })
     expect(mockRouter.replace).not.toHaveBeenCalled()
 
-    mockSearchParams.value = "msg=m_target&keep=1"
+    mockSearchParams.value = "seq=42&keep=1"
     act(() => {
       renderer.rerender(React.createElement(ChannelRoute, {
         serverParam: "server_1",
@@ -1843,16 +1843,16 @@ describe("ChannelRoute message surface ownership", () => {
     mockedUseChannelMessageFeed.mockReturnValue(feed())
     const route = () => React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" })
     const renderer = render(route())
-    for (const anchor of ["first-marked", "second-marked"]) {
-      mockNavigation.entryIntent = { href: `/c/channels/server_1/channel_1?seq=7&msg=${anchor}` }
+    for (const seq of [7, 19]) {
+      mockNavigation.entryIntent = { href: `/c/channels/server_1/channel_1?seq=${seq}` }
       renderer.rerender(route())
-      expect(mockedUseChannelMessageFeed.mock.lastCall?.[0].anchorMessageId).toBe(anchor)
+      expect(mockedUseChannelMessageFeed.mock.lastCall?.[0].anchorSeq).toBe(seq)
       renderer.rerender(route())
-      expect(mockedUseChannelMessageFeed.mock.lastCall?.[0].anchorMessageId).toBe(anchor)
+      expect(mockedUseChannelMessageFeed.mock.lastCall?.[0].anchorSeq).toBe(seq)
     }
     mockNavigation.entryIntent = { href: "/c/channels/server_1/channel_1" }
     renderer.rerender(route())
-    expect(mockedUseChannelMessageFeed.mock.lastCall?.[0].anchorMessageId).toBeNull()
+    expect(mockedUseChannelMessageFeed.mock.lastCall?.[0].anchorSeq).toBeNull()
     expect(mockRouter.replace).not.toHaveBeenCalled()
   })
 
@@ -1883,15 +1883,15 @@ describe("ChannelRoute message surface ownership", () => {
 
   it("keeps cold document metadata and body on the same explicit target after URL cleanup", async () => {
     const view = render(React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" }))
-    expect(vi.mocked(useChannelRouteModel).mock.lastCall?.[4]).toBe("m_target")
+    expect(vi.mocked(useChannelRouteModel).mock.lastCall?.[4]).toBe(42)
     mockSearchParams.value = "keep=1"
     view.rerender(React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" }))
-    expect(vi.mocked(useChannelRouteModel).mock.lastCall?.[4]).toBe("m_target")
-    expect(mockedUseChannelMessageFeed.mock.lastCall?.[0].anchorMessageId).toBe("m_target")
+    expect(vi.mocked(useChannelRouteModel).mock.lastCall?.[4]).toBe(42)
+    expect(mockedUseChannelMessageFeed.mock.lastCall?.[0].anchorSeq).toBe(42)
   })
 
   it("keeps the route anchor until MessageList reports a successful jump", async () => {
-    let surfaceFeed = feed({ messages: [{ id: "m_unrelated" }] })
+    let surfaceFeed = feed({ messages: [{ id: "m_unrelated" }], resolvedAnchorMessageId: "m_target", initialDisplayReady: true })
     mockedUseChannelMessageFeed.mockImplementation(() => surfaceFeed)
     let renderer: ReturnType<typeof render>
 
@@ -1909,7 +1909,7 @@ describe("ChannelRoute message surface ownership", () => {
     expect(mockedUseChannelMessageFeed).toHaveBeenCalledWith(expect.objectContaining({ channelId: "channel_1" }))
     expect(mockedMessageList.mock.calls.at(-1)?.[0].scrollToMessageId).toBe("m_target")
 
-    surfaceFeed = feed({ messages: [{ id: "m_target" }] })
+    surfaceFeed = feed({ messages: [{ id: "m_target", seq: 42 }], resolvedAnchorMessageId: "m_target", initialDisplayReady: true })
     act(() => {
       renderer!.rerender(
         React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" }),
@@ -1924,7 +1924,7 @@ describe("ChannelRoute message surface ownership", () => {
   })
 
   it("clears the route anchor only after the authoritative anchor request errors", async () => {
-    let surfaceFeed = feed({ messages: [{ id: "m_unrelated" }] })
+    let surfaceFeed = feed({ messages: [{ id: "m_unrelated" }], resolvedAnchorMessageId: "m_target", initialDisplayReady: true })
     mockedUseChannelMessageFeed.mockImplementation(() => surfaceFeed)
     let renderer: ReturnType<typeof render>
 
@@ -1935,7 +1935,7 @@ describe("ChannelRoute message surface ownership", () => {
     })
 
     expect(mockedMessageList.mock.calls.at(-1)?.[0].scrollToMessageId).toBe("m_target")
-    surfaceFeed = feed({ messages: [{ id: "m_unrelated" }], isError: true })
+    surfaceFeed = feed({ messages: [{ id: "m_unrelated" }], resolvedAnchorMessageId: "m_target", isError: true })
     act(() => {
       renderer!.rerender(
         React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" }),
@@ -1968,7 +1968,7 @@ describe("ChannelRoute message surface ownership", () => {
 
   it("initializes only the child feed for a thread route", async () => {
     configureThreadRoute()
-    mockedUseChannelMessageFeed.mockImplementation(() => feed({ anchorInCache: true }))
+    mockedUseChannelMessageFeed.mockImplementation(() => feed({ anchorInCache: true, resolvedAnchorMessageId: "m_target", initialDisplayReady: true }))
 
     await act(async () => {
       render(
@@ -2023,7 +2023,7 @@ describe("ChannelRoute message surface ownership", () => {
 
   it("keeps a child target through warm cache and 5000ms until MessageList consumes it", async () => {
     configureThreadRoute()
-    let childFeed = feed({ messages: [{ id: "m_unrelated" }], anchorInCache: true })
+    let childFeed = feed({ messages: [{ id: "m_unrelated" }], resolvedAnchorMessageId: "m_target", anchorInCache: true, initialDisplayReady: true })
     mockedUseChannelMessageFeed.mockImplementation(() => childFeed)
     let renderer: ReturnType<typeof render>
 
@@ -2034,7 +2034,7 @@ describe("ChannelRoute message surface ownership", () => {
     })
 
     expect(mockedMessageList.mock.calls.at(-1)?.[0].scrollToMessageId).toBe("m_target")
-    childFeed = feed({ messages: [{ id: "m_target" }], anchorInCache: true })
+    childFeed = feed({ messages: [{ id: "m_target", seq: 42 }], resolvedAnchorMessageId: "m_target", anchorInCache: true, initialDisplayReady: true })
     act(() => {
       renderer!.rerender(
         React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" }),
@@ -2048,7 +2048,7 @@ describe("ChannelRoute message surface ownership", () => {
 
   it("clears a missing child target only after the child feed errors", async () => {
     configureThreadRoute()
-    let childFeed = feed({ messages: [{ id: "m_unrelated" }], anchorInCache: true })
+    let childFeed = feed({ messages: [{ id: "m_unrelated" }], resolvedAnchorMessageId: "m_target", anchorInCache: true, initialDisplayReady: true })
     mockedUseChannelMessageFeed.mockImplementation(() => childFeed)
     let renderer: ReturnType<typeof render>
 
@@ -2059,7 +2059,7 @@ describe("ChannelRoute message surface ownership", () => {
     })
     expect(mockedMessageList.mock.calls.at(-1)?.[0].scrollToMessageId).toBe("m_target")
 
-    childFeed = feed({ messages: [{ id: "m_unrelated" }], isError: true, anchorInCache: true })
+    childFeed = feed({ messages: [{ id: "m_unrelated" }], resolvedAnchorMessageId: "m_target", isError: true, anchorInCache: true })
     act(() => {
       renderer!.rerender(
         React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" }),

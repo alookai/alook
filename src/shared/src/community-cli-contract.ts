@@ -1559,12 +1559,9 @@ function parseThreadTail(segment: string): { threadRootSeq: Seq; seq?: Seq } {
 /**
  * Format a ParsedRef back to a path ref. Valid combinations:
  *   {}                             → /server/channel
+ *   { seq }                        → /server/channel#M (and /.dm/peer#1234#M, /.group/<id>#M)
  *   { threadRootSeq }              → /server/channel/#N
  *   { threadRootSeq, seq }         → /server/channel/#N#M
- * A bare `seq` (without `threadRootSeq`) is NOT supported — the top-level
- * message form `/server/channel#N` puts `#N` on the channel segment, not on
- * a trailing path segment, and no caller needs to emit that shape via
- * formatRef today.
  */
 export function formatRef(p: {
   server: string;
@@ -1572,13 +1569,59 @@ export function formatRef(p: {
   threadRootSeq?: Seq;
   seq?: Seq;
 }): ChannelRef {
-  if (p.seq !== undefined && p.threadRootSeq === undefined) {
-    throw new Error("formatRef: seq without threadRootSeq is not supported");
-  }
   const base = `/${p.server}/${p.channel}`;
-  if (p.threadRootSeq === undefined) return base;
-  if (p.seq === undefined) return `${base}/#${p.threadRootSeq}`;
-  return `${base}/#${p.threadRootSeq}#${p.seq}`;
+  if (p.threadRootSeq !== undefined) {
+    return p.seq === undefined ? `${base}/#${p.threadRootSeq}` : `${base}/#${p.threadRootSeq}#${p.seq}`;
+  }
+  return p.seq === undefined ? base : `${base}#${p.seq}`;
+}
+
+/**
+ * Format a canonical full message ref from an existing canonical channel/DM/thread ref and message seq.
+ */
+export function formatCanonicalMessageRef(channelRef: ChannelRef, seq: Seq): ChannelRef {
+  try {
+    const parsed = parseRef(channelRef);
+    return formatRef({
+      server: parsed.server,
+      channel: parsed.channel,
+      ...(parsed.threadRootSeq !== undefined ? { threadRootSeq: parsed.threadRootSeq } : {}),
+      seq,
+    });
+  } catch {
+    return `${channelRef}#${seq}`;
+  }
+}
+
+/**
+ * Parse a canonical message ref that MUST carry a positive integer `#seq`
+ * into its parent canonical `{ channelRef, seq }`.
+ */
+export function parseFullMessageRef(rawRef: string): { channelRef: ChannelRef; seq: Seq } | null {
+  const trimmed = rawRef.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = parseRef(trimmed);
+    if (typeof parsed.seq !== "number" || !Number.isSafeInteger(parsed.seq) || parsed.seq <= 0) {
+      return null;
+    }
+    const channelRef = formatRef({
+      server: parsed.server,
+      channel: parsed.channel,
+      ...(parsed.threadRootSeq !== undefined ? { threadRootSeq: parsed.threadRootSeq } : {}),
+    });
+    return { channelRef, seq: parsed.seq };
+  } catch {
+    return null;
+  }
+}
+
+export function isDmRef(rawRef: string): boolean {
+  try {
+    return parseRef(rawRef.trim()).server === DM_SERVER;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -1615,34 +1658,37 @@ export type CanonicalRefScope = {
   peerSegment?: string;
   /** Group DM short channel id (`[0-9a-z]{8}`) — for by-group-id or group thread by-root-seq. */
   groupId?: string;
+  /** Optional message seq inside the scoped conversation. */
+  seq?: Seq;
 };
 
 export function formatCanonicalRef(scope: CanonicalRefScope): ChannelRef | null {
   const addressing = CHANNEL_TRAITS[scope.type].addressing;
+  const seqPart = scope.seq !== undefined ? { seq: scope.seq } : {};
   switch (addressing) {
     case "by-server-name": {
-      // Top-level channel/forum: `/server/<name>`.
+      // Top-level channel/forum: `/server/<name>` or `/server/<name>#<seq>`.
       if (scope.serverHandle === undefined || scope.name === undefined) return null;
-      return formatRef({ server: scope.serverHandle, channel: scope.name });
+      return formatRef({ server: scope.serverHandle, channel: scope.name, ...seqPart });
     }
     case "by-root-seq": {
-      // Thread: `/server/<parent-channel>/#<rootSeq>` or `/.group/<groupId>/#<rootSeq>`.
+      // Thread: `/server/<parent-channel>/#<rootSeq>` or `/.group/<groupId>/#<rootSeq>` (with optional `#<seq>`).
       if (scope.rootSeq === undefined) return null;
       if (scope.groupId !== undefined) {
-        return formatRef({ server: GROUP_SERVER, channel: scope.groupId, threadRootSeq: scope.rootSeq });
+        return formatRef({ server: GROUP_SERVER, channel: scope.groupId, threadRootSeq: scope.rootSeq, ...seqPart });
       }
       if (scope.serverHandle === undefined || scope.parentName === undefined) return null;
-      return formatRef({ server: scope.serverHandle, channel: scope.parentName, threadRootSeq: scope.rootSeq });
+      return formatRef({ server: scope.serverHandle, channel: scope.parentName, threadRootSeq: scope.rootSeq, ...seqPart });
     }
     case "by-peer-identity": {
-      // DM: `/.dm/<peer#0042>`.
+      // DM: `/.dm/<peer#0042>` or `/.dm/<peer#0042>#<seq>`.
       if (scope.peerSegment === undefined) return null;
-      return formatRef({ server: DM_SERVER, channel: scope.peerSegment });
+      return formatRef({ server: DM_SERVER, channel: scope.peerSegment, ...seqPart });
     }
     case "by-group-id": {
-      // Group DM: `/.group/<id>`.
+      // Group DM: `/.group/<id>` or `/.group/<id>#<seq>`.
       if (scope.groupId === undefined) return null;
-      return formatRef({ server: GROUP_SERVER, channel: scope.groupId });
+      return formatRef({ server: GROUP_SERVER, channel: scope.groupId, ...seqPart });
     }
     default: {
       // Exhaustiveness: a new AddressingTrait value must add a case above.

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { groupAttachments, buildSinceResponse } from "./messages"
+import { groupAttachments, buildSinceResponse, parseCommunityMessageWindow } from "./messages"
 import { presentMessageAttachment } from "./attachment-presentation"
 
 // A since response is a forward delta, but it can land as the sole/oldest page
@@ -82,5 +82,24 @@ describe("groupAttachments", () => {
     ])
     expect(Object.keys(result)).toEqual(["m1"])
     expect(result.m1).toEqual([{ id: "att1", name: "linked.png", url: "/api/community/channels/c1/attachments/att1", thumbnailUrl: null, contentType: "image/png", sizeBytes: 100, width: null, height: null }])
+  })
+})
+
+describe("parseCommunityMessageWindow anchorSeq", () => {
+  it("parses positive integer anchorSeq and infers around window", () => {
+    const parsed = parseCommunityMessageWindow(new URLSearchParams("anchorSeq=42&limit=11"))
+    expect(parsed).toEqual({
+      anchorId: undefined,
+      anchorSeq: 42,
+      since: undefined,
+      cursor: undefined,
+      pageSize: 11,
+    })
+  })
+
+  it("rejects invalid anchorSeq values and conflicting window params", () => {
+    for (const raw of ["anchorSeq=0", "anchorSeq=-3", "anchorSeq=1.5", "anchorSeq=abc", "anchorSeq=01", "anchor=m1&anchorSeq=2", "anchorSeq=2&cursor=2026-01-01T00:00:00.000Z|m1", "window=tail&anchorSeq=2"]) {
+      expect(() => parseCommunityMessageWindow(new URLSearchParams(raw))).toThrow()
+    }
   })
 })

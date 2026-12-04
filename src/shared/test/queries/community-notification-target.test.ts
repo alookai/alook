@@ -39,6 +39,7 @@ describe("community notification target query", () => {
         author_id TEXT NOT NULL,
         content TEXT NOT NULL,
         channel_id TEXT NOT NULL,
+        seq INTEGER,
         type TEXT, friendship_id TEXT, embeds TEXT
       );
       CREATE TABLE community_attachment (
@@ -67,13 +68,13 @@ describe("community notification target query", () => {
         ('channel-blank', 'server-blank', '   ', 'text', NULL),
         ('thread-blank', 'server-blank', NULL, 'thread', 'channel-blank'),
         ('thread-orphan', 'server-missing', 'Still pushable', 'thread', 'parent-missing');
-      INSERT INTO community_message (id, author_id, content, channel_id) VALUES
-        ('message-dm', 'author-1', '**hello**', 'dm-1'),
-        ('message-channel', 'author-1', '**hello**', 'channel-1'),
-        ('message-thread', 'author-1', '**hello**', 'thread-1'),
-        ('message-post', 'author-1', '**hello**', 'post-1'),
-        ('message-fallback', 'author-blank', '**hello**', 'thread-blank'),
-        ('message-orphan', 'author-1', '**hello**', 'thread-orphan');
+      INSERT INTO community_message (id, author_id, content, channel_id, seq) VALUES
+        ('message-dm', 'author-1', '**hello**', 'dm-1', 11),
+        ('message-channel', 'author-1', '**hello**', 'channel-1', 12),
+        ('message-thread', 'author-1', '**hello**', 'thread-1', 13),
+        ('message-post', 'author-1', '**hello**', 'post-1', 14),
+        ('message-fallback', 'author-blank', '**hello**', 'thread-blank', 15),
+        ('message-orphan', 'author-1', '**hello**', 'thread-orphan', 16);
       INSERT INTO community_attachment
         (id, content_type, created_at)
         VALUES
@@ -90,6 +91,7 @@ describe("community notification target query", () => {
     await expect(getPushNotificationTarget(db, "message-dm")).resolves.toEqual({
       messageId: "message-dm",
       channelId: "dm-1",
+      seq: 11,
       authorName: "Alice",
       content: "**hello**",
       conversationKind: "dm",
@@ -104,6 +106,7 @@ describe("community notification target query", () => {
     await expect(getPushNotificationTarget(db, "message-channel")).resolves.toEqual({
       messageId: "message-channel",
       channelId: "channel-1",
+      seq: 12,
       authorName: "Alice",
       content: "**hello**",
       conversationKind: "channel",
@@ -115,14 +118,15 @@ describe("community notification target query", () => {
   });
 
   it.each([
-    ["message-thread", "thread-1", "Focused work", "general"],
-    ["message-post", "post-1", "Release notes", "announcements"],
+    ["message-thread", "thread-1", 13, "Focused work", "general"],
+    ["message-post", "post-1", 14, "Release notes", "announcements"],
   ])(
     "loads parent and child names for %s",
-    async (messageId, channelId, channelName, parentChannelName) => {
+    async (messageId, channelId, seq, channelName, parentChannelName) => {
       await expect(getPushNotificationTarget(db, messageId)).resolves.toEqual({
         messageId,
         channelId,
+        seq,
         authorName: "Alice",
         content: "**hello**",
         conversationKind: "thread",
@@ -138,6 +142,7 @@ describe("community notification target query", () => {
     await expect(getPushNotificationTarget(db, "message-fallback")).resolves.toEqual({
       messageId: "message-fallback",
       channelId: "thread-blank",
+      seq: 15,
       authorName: "   ",
       content: "**hello**",
       conversationKind: "thread",
@@ -152,6 +157,7 @@ describe("community notification target query", () => {
     await expect(getPushNotificationTarget(db, "message-orphan")).resolves.toEqual({
       messageId: "message-orphan",
       channelId: "thread-orphan",
+      seq: 16,
       authorName: "Alice",
       content: "**hello**",
       conversationKind: "thread",

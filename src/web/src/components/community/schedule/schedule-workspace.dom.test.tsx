@@ -46,6 +46,9 @@ function makeFixtureOccurrences(): ScheduleOccurrenceItem[] {
           messageId: "msg_standup",
           accessible: true,
           channelLabel: "/.dm/Alli#6011#14",
+          channelId: "dm_alli",
+          serverId: null,
+          seq: 14,
           excerpt: "Please send a daily standup digest here.",
         },
         lastExecution: { status: "dispatched", scheduledAt: start1, updatedAt: start1 },
@@ -84,12 +87,14 @@ function Harness({
   initialView = "agenda",
   bots = [ALLI, ELWIRA],
   boundMessage,
+  onOpenSource,
   onAskBot = vi.fn(),
   onOpenBots = vi.fn(),
 }: {
   initialView?: ScheduleViewMode
   bots?: readonly ScheduleActor[]
   boundMessage?: ScheduleBoundMessageState
+  onOpenSource?: (source: ScheduleOccurrenceItem["event"]["sourceMessage"]) => void
   onAskBot?: (botId: string, prompt?: string) => void
   onOpenBots?: () => void
 }) {
@@ -107,6 +112,7 @@ function Harness({
       bots={bots}
       occurrences={makeFixtureOccurrences()}
       boundMessage={boundMessage}
+      onOpenSource={onOpenSource}
       onAskBot={onAskBot}
       onOpenBots={onOpenBots}
     />
@@ -138,7 +144,8 @@ describe("ScheduleWorkspace", () => {
         content: "Every morning at 9:30, post a concise standup digest here.",
       },
     }
-    const view = render(<Harness initialView="agenda" boundMessage={boundMessage} />)
+    const onOpenSource = vi.fn()
+    const view = render(<Harness initialView="agenda" boundMessage={boundMessage} onOpenSource={onOpenSource} />)
 
     const agendaRow = view.getByTestId(tid.scheduleEvent("sch_1"))
     expect(agendaRow.querySelector("button")).toBeNull()
@@ -160,12 +167,16 @@ describe("ScheduleWorkspace", () => {
     expect(view.getAllByText("Running").length).toBeGreaterThan(0)
 
     const detailPill = view.getByTestId(tid.scheduleSourceLink)
-    expect(detailPill.tagName).toBe("SPAN")
+    expect(detailPill.tagName).toBe("BUTTON")
     expect(detailPill).toHaveTextContent("DM /")
     expect(detailPill).toHaveTextContent("@Alli")
     expect(detailPill).toHaveTextContent("#14")
     await user.click(detailPill)
-    expect(view.getByTestId(tid.scheduleDetailSheet)).toBeInTheDocument()
+    expect(onOpenSource).toHaveBeenCalledWith(expect.objectContaining({
+      channelId: "dm_alli",
+      seq: 14,
+      channelLabel: "/.dm/Alli#6011#14",
+    }))
 
     expect(view.getByText("Gus")).toBeInTheDocument()
     expect(view.getByText("Every morning at 9:30, post a concise standup digest here.")).toBeInTheDocument()

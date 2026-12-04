@@ -331,7 +331,13 @@ export async function sendFcmNotification(
             title: input.payload.title,
             body: input.payload.body,
           },
-          data: input.payload.route,
+          data: {
+            notificationId: input.payload.route.notificationId,
+            messageId: input.payload.route.messageId,
+            targetId: input.payload.route.targetId,
+            viewerUserId: input.payload.route.viewerUserId,
+            ...(input.payload.route.seq !== undefined ? { seq: String(input.payload.route.seq) } : {}),
+          },
           android: {
             priority: "high",
             collapse_key: input.payload.notificationId,

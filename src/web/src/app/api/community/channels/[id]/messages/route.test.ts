@@ -1762,4 +1762,46 @@ describe("GET explicit conversation entry", () => {
     expect(mockGetChannelReadStateSnapshot).not.toHaveBeenCalled()
     expect(mockListMessages).not.toHaveBeenCalled()
   })
+
+  it("resolves anchorSeq in a single server-side lookup for conversation entry and human message windows", async () => {
+    const anchored = { ...message, id: "m_seq_42", seq: 42 }
+    mockGetMessageByChannelAndSeq.mockResolvedValueOnce(anchored)
+    mockListMessagesAround.mockResolvedValueOnce({
+      older: [],
+      newer: [anchored],
+      hasMoreOlder: false,
+      hasMoreNewer: false,
+    })
+    mockGetLatestMessageSeq.mockResolvedValue(42)
+
+    const entryRes = await GET(request("entry=1&anchorSeq=42"), ctx)
+    expect(entryRes.status).toBe(200)
+    const entryBody = await entryRes.json()
+    expect(entryBody.selection).toEqual({ reason: "explicit_anchor", anchorMessageId: "m_seq_42" })
+    expect(entryBody.messages.map((m: { id: string }) => m.id)).toEqual(["m_seq_42"])
+    expect(mockGetMessageByChannelAndSeq).toHaveBeenCalledWith(expect.anything(), { channelId: "c1" }, 42)
+    expect(mockGetMessageInScope).not.toHaveBeenCalled()
+
+    // Nonexistent anchorSeq returns 404 anchor-missing without falling back to tail
+    mockGetMessageByChannelAndSeq.mockResolvedValueOnce(null)
+    const missingEntryRes = await GET(request("entry=1&anchorSeq=999"), ctx)
+    expect(missingEntryRes.status).toBe(404)
+    expect(await missingEntryRes.json()).toMatchObject({
+      error: "anchor not found",
+      details: ["conversation_anchor_missing"],
+    })
+    expect(mockListMessages).not.toHaveBeenCalled()
+
+    // Direct non-entry human message window with anchorSeq
+    mockGetMessageByChannelAndSeq.mockResolvedValueOnce(anchored)
+    mockListMessagesAround.mockResolvedValueOnce({
+      older: [],
+      newer: [anchored],
+      hasMoreOlder: false,
+      hasMoreNewer: false,
+    })
+    const windowRes = await GET(request("anchorSeq=42&limit=11"), ctx)
+    expect(windowRes.status).toBe(200)
+    expect((await windowRes.json()).messages.map((m: { id: string }) => m.id)).toEqual(["m_seq_42"])
+  })
 })

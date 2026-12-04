@@ -3,6 +3,10 @@
 import { Lock } from "@/components/icons/lucide";
 import { EmptyState } from "../empty-state"
 import { useCanonicalMessagesById } from "@/lib/community-db/projections"
+import { getCommunityDbRegistry } from "@/lib/community-db/collections"
+import { useQueryClient } from "@tanstack/react-query"
+import { useSearchParams } from "next/navigation"
+import { parsePositiveSeqParam } from "@/lib/community/messages"
 import { messagePreviewText, type MentionType } from "@alook/shared"
 import {
   buildTextSelectionQuote,
@@ -83,6 +87,25 @@ import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
 import { ConversationResolutionErrorFrame } from "./conversation-resolution-error-frame"
 import { useDmSeqContext } from "./use-dm-seq-context"
 
+function useDmAnchorSeq(dmId: string, routeCommitted: boolean): number | null {
+  const searchParams = useSearchParams()
+  const routeAnchorSeq = parsePositiveSeqParam(searchParams?.get("seq") ?? null) ?? null
+  const [captured, setCaptured] = useState({ dmId, anchorSeq: routeAnchorSeq })
+  if (captured.dmId !== dmId) {
+    setCaptured({ dmId, anchorSeq: routeAnchorSeq })
+    return routeAnchorSeq
+  }
+  if (routeAnchorSeq !== null && captured.anchorSeq !== routeAnchorSeq) {
+    setCaptured({ dmId, anchorSeq: routeAnchorSeq })
+    return routeAnchorSeq
+  }
+  if (routeAnchorSeq === null && !routeCommitted && captured.anchorSeq !== null) {
+    setCaptured({ dmId, anchorSeq: null })
+    return null
+  }
+  return routeAnchorSeq ?? captured.anchorSeq
+}
+
 const ignoreDmThread = () => {}
 
 function resolveDmLoadingOwnership({
@@ -102,6 +125,7 @@ function resolveDmLoadingOwnership({
 }
 
 export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: string; routeCommitted?: boolean; onExitGroupDm?: () => void }) {
+  const queryClient = useQueryClient()
   const communityRuntime = useCommunityRuntime()
   const sendView = useCommunityViewSource(`dm-send:${dmId}`)
   const bp = useBreakpoint()
@@ -158,10 +182,12 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
       : dmsQuery.isError || dmsQuery.isSuccess ? "unavailable" : "pending"
   const dmBlocked = !isGroupDm && !!peerId && blocked.some((b) => (b.userId ?? b.id) === peerId)
   const historyAllowed = !dmBlocked && metadata.canRead
+  const anchorSeq = useDmAnchorSeq(dmId, routeCommitted)
 
   const dmFeed = useDmMessages(dmId, {
     enabled: !dmBlocked && !metadata.revoked && !metadata.denied,
     viewerUserId: currentUser.id,
+    anchorSeq,
   })
   const {
     messages: fetchedMessages,
@@ -195,13 +221,41 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
   const privateEvents = useBotPrivateEvents(ownedBotId, conversationActive)
 
 
+  const [scrollTargetId, setScrollTargetId] = useAtom(useCreateAtom<string | null>(null))
+  const consumeScrollTarget = useCallback((id: string) => {
+    setScrollTargetId((current) => (current === id ? null : current))
+  }, [setScrollTargetId])
   const [contextSheetId, setContextSheetId] = useAtom(useCreateAtom<string | null>(null))
   const [contextSheetSeq, setContextSheetSeq] = useAtom(useCreateAtom<number | null>(null))
-  const jumpToSeq = useCallback((seq: number | null) => { setContextSheetId(null); setContextSheetSeq(seq) }, [setContextSheetSeq, setContextSheetId])
-  useEffect(() => { setContextSheetId(null) }, [dmId, setContextSheetId])
-  useDmSeqContext({ dmId, historyAllowed,
+  const jumpToSeq = useCallback((seq: number | null) => {
+    setContextSheetId(null)
+    if (seq != null) {
+      const loaded = messages.find((message) => message.seq === seq)
+      if (loaded) {
+        setContextSheetSeq(null)
+        setScrollTargetId(loaded.id)
+        return
+      }
+    }
+    setContextSheetSeq(seq)
+  }, [messages, setContextSheetSeq, setContextSheetId, setScrollTargetId])
+  useEffect(() => { setContextSheetId(null); setScrollTargetId(null) }, [dmId, setContextSheetId, setScrollTargetId])
+  useDmSeqContext({
+    dmId,
+    historyAllowed,
     navigationAllowed: routeCommitted && !navigationBlocked,
     setContextSeq: jumpToSeq,
+    messages,
+    messagesReady: initialDisplayReady || messages.length > 0 || Boolean(messagesError || initialLoadError),
+    anchorSeq,
+    resolvedAnchorMessageId: dmFeed.resolvedAnchorMessageId,
+    targetPositionDataState: dmFeed.targetPositionDataState,
+    retryingInitialLoad,
+    isLoading: messagesLoading,
+    isFetching: messagesFetching,
+    isError: messagesError,
+    targetLoadError: dmFeed.targetLoadError,
+    onScrollToMessageId: setScrollTargetId,
   })
   // DM composer has no "current server" — flatten every member server's
   // channels into one cross-server candidate list so a `/`-ref can be
@@ -314,9 +368,15 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
   }, [uiHandlers])
 
   const openContextId = useCallback((id: string) => {
+    const row = getCommunityDbRegistry(queryClient)?.collections.messages.get(id)
+    if (row?.channelId === dmId && row.seq != null) {
+      setContextSheetId(null)
+      setContextSheetSeq(row.seq)
+      return
+    }
     setContextSheetSeq(null)
     setContextSheetId(id)
-  }, [setContextSheetId, setContextSheetSeq])
+  }, [dmId, queryClient, setContextSheetId, setContextSheetSeq])
 
   // A DM contains only two participants, and the friends-based resolver
   // covers neither reliably: the viewer is never in their own friends list,
@@ -572,6 +632,7 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
       messageListProps={bodyOverride === undefined ? {
         ...buildMessageListProps(dmFeed),
         onOpenContextId: openContextId,
+        onOpenContextSeq: jumpToSeq,
         variant: "dm",
         channel: displayName,
         messages,
@@ -595,6 +656,8 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
         onOpenProfile: openProfile,
         resolveUserName,
         onScrollRoot: setScrollRootEl,
+        scrollToMessageId: scrollTargetId,
+        onScrollTargetConsumed: consumeScrollTarget,
         viewerUserId: currentUser.id,
         active: routeCommitted,
         positioningActive: true,

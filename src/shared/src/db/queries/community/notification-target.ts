@@ -16,6 +16,7 @@ import type { Database } from "../../index";
 export interface PushNotificationTarget extends Pick<MessagePreviewInput, "attachments" | "approval" | "botCreation" | "serverSetup" | "systemKind" | "embeds"> {
   messageId: string;
   channelId: string;
+  seq?: number;
   authorName: string;
   content: string;
   conversationKind: "dm" | "group_dm" | "channel" | "thread";
@@ -36,6 +37,7 @@ export async function getPushNotificationTarget(
     .select({
       messageId: communityMessage.id,
       channelId: communityMessage.channelId,
+      seq: communityMessage.seq,
       authorName: user.name,
       content: communityMessage.content,
       type: communityMessage.type,
@@ -86,6 +88,7 @@ export async function getPushNotificationTarget(
   return {
     messageId: message.messageId,
     channelId: message.channelId,
+    ...(typeof message.seq === "number" && Number.isSafeInteger(message.seq) && message.seq > 0 ? { seq: message.seq } : {}),
     authorName: message.authorName,
     content: message.content,
     conversationKind: message.channelType === "dm"

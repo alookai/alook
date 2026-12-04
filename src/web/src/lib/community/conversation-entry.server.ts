@@ -74,7 +74,8 @@ async function readEntryWindow(db: Database, { viewerId, target, window, preferT
     return { ok: false as const, status: 400 as const, error: "invalid New snapshot" }
   }
   const boundarySeq = newAfterSeq ?? readState.lastReadSeq
-  if (target.access.channel.type === "forum" && !window.anchorId) {
+  const hasExplicitAnchor = Boolean(window.anchorId || window.anchorSeq !== undefined)
+  if (target.access.channel.type === "forum" && !hasExplicitAnchor) {
     if (boundarySeq > readState.lastReadSeq) return { ok: false as const, status: 400 as const, error: "New snapshot exceeds the conversation receipt" }
     const page = await readCommunityForumRows(db, channelId, { tag, pageSize: window.pageSize, includes: new Set(["parentMessage", "firstMessage", "tags", "participants"]) })
     const forumFeed = CommunityThreadsReadSchema.parse(await readCommunityThreadsResource(db, viewerId, target.access.channel, page.threads,
@@ -82,20 +83,23 @@ async function readEntryWindow(db: Database, { viewerId, target, window, preferT
     return { ok: true as const, page: { messages: [], relatedMessages: [], profiles: [], latestSeq: readState.lastReadSeq, hasMoreOlder: false, hasMoreNewer: false, surfaceReceipt: { channelId, surfaceKind: "forum" as const } },
       readState, revision, newBoundary: { afterSeq: boundarySeq, target: null }, selection: { reason: "tail" as const, anchorMessageId: null }, forumFeed }
   }
-  const anchorId = window.anchorId ?? (preferTail ? undefined : readState.lastReadMessageId ?? undefined)
+  const anchorId = window.anchorId ?? (window.anchorSeq !== undefined || preferTail ? undefined : readState.lastReadMessageId ?? undefined)
   let selection: CommunityConversationEntryRead["selection"] = {
-    reason: window.anchorId ? "explicit_anchor" : anchorId ? "read_pointer" : "tail", anchorMessageId: anchorId ?? null,
+    reason: hasExplicitAnchor ? "explicit_anchor" : anchorId ? "read_pointer" : "tail", anchorMessageId: anchorId ?? null,
   }
   let result = await readCommunityMessageWindow(db, {
     viewerId, target, window: { ...window, anchorId }, contract: COMMUNITY_RESOURCE_CONTRACT_VERSION, tag, readProfiles,
   })
-  if (!result.ok && !window.anchorId && anchorId) {
+  if (!result.ok && !hasExplicitAnchor && anchorId) {
     selection = { reason: "read_pointer_missing", anchorMessageId: null }
     result = await readCommunityMessageWindow(db, {
-      viewerId, target, window: { ...window, anchorId: undefined }, contract: COMMUNITY_RESOURCE_CONTRACT_VERSION, tag, readProfiles,
+      viewerId, target, window: { ...window, anchorId: undefined, anchorSeq: undefined }, contract: COMMUNITY_RESOURCE_CONTRACT_VERSION, tag, readProfiles,
     })
   }
-  if (!result.ok) return { ...result, ...(window.anchorId ? { details: [COMMUNITY_CONVERSATION_ANCHOR_MISSING] } : {}) }
+  if (!result.ok) return { ...result, ...(hasExplicitAnchor ? { details: [COMMUNITY_CONVERSATION_ANCHOR_MISSING] } : {}) }
+  if (window.anchorSeq !== undefined && result.resolvedAnchorId) {
+    selection = { reason: "explicit_anchor", anchorMessageId: result.resolvedAnchorId }
+  }
   if (boundarySeq > Math.max(readState.lastReadSeq, result.page.latestSeq)) return { ok: false as const, status: 400 as const, error: "New snapshot exceeds the conversation receipt" }
   const newTarget = target.access.channel.type === "forum" ? null : await withD1Retry(() => queries.communityMessage.getFirstPeerMessageAfterSeq(db, {
     channelId, viewerId, afterSeq: boundarySeq, throughSeq: result.page.latestSeq,

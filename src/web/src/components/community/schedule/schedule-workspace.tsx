@@ -116,6 +116,7 @@ export function ScheduleWorkspace({
   selectedOccurrenceKey: controlledSelectedOccurrenceKey,
   onSelectedOccurrenceKeyChange,
   boundMessage,
+  onOpenSource,
   onAskBot,
   askingBot = false,
   onOpenBots,
@@ -137,6 +138,7 @@ export function ScheduleWorkspace({
   selectedOccurrenceKey?: string | null
   onSelectedOccurrenceKeyChange?: (key: string | null) => void
   boundMessage?: ScheduleBoundMessageState
+  onOpenSource?: (source: ScheduleOccurrenceItem["event"]["sourceMessage"]) => void
   onAskBot?: (botId: string, prompt?: string) => void
   askingBot?: boolean
   onOpenBots?: () => void
@@ -463,6 +465,7 @@ export function ScheduleWorkspace({
           if (!nextOpen) setSelectedOccurrenceKey(null)
         }}
         boundMessage={boundMessage}
+        onOpenSource={onOpenSource}
         onAskBot={onAskBot}
         askingBot={askingBot}
       />

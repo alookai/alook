@@ -11,7 +11,7 @@ import { useSharedConversationResource } from "./use-conversation-entry"
 
 type ChannelReadingStatus = "no-target" | "pending" | "readable" | "denied" | "unresolved" | "retryable-error"
 
-export function useChannelMetadata(serverId: string | null, channelId: string | undefined, intent?: { anchorMessageId?: string | null; tag?: string | null }) {
+export function useChannelMetadata(serverId: string | null, channelId: string | undefined, intent?: { anchorMessageId?: string | null; anchorSeq?: number | null; tag?: string | null }) {
   const client = useQueryClient()
   const canonicalType = channelId ? getCommunityDbRegistry(client)?.collections.channels.get(channelId)?.type : undefined
   const forumSelection = serverId !== null && (!canonicalType || canonicalType === "forum")
@@ -19,9 +19,10 @@ export function useChannelMetadata(serverId: string | null, channelId: string | 
   const selectedTag = forumSelection ? forumTagFromUrl(intent?.tag) ?? storedTag : intent?.tag ?? "All"
   const tag = selectedTag === "All" ? null : selectedTag
   const anchorMessageId = intent?.anchorMessageId
+  const anchorSeq = intent?.anchorSeq
   const target = useMemo(
-    () => (channelId ? { channelId, serverId, anchorMessageId, tag } : null),
-    [anchorMessageId, channelId, serverId, tag],
+    () => (channelId ? { channelId, serverId, anchorMessageId, anchorSeq, tag } : null),
+    [anchorMessageId, anchorSeq, channelId, serverId, tag],
   )
   const entry = useSharedConversationResource(target, null, "metadata", selectedTag !== null)
   const resource = entry.value

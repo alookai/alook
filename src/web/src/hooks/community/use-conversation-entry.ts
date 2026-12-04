@@ -202,9 +202,10 @@ function useOwnedConversationResource(target: ConversationEntryTarget | null, in
   const channelId = target?.channelId ?? "__none__"
   const serverId = target?.serverId ?? null
   const anchorMessageId = target?.anchorMessageId ?? null
+  const anchorSeq = target?.anchorSeq ?? null
   const tag = target?.tag ?? null
   const preferTail = target?.preferTail !== false
-  const cutoffScope = hashKey([channelId, serverId, anchorMessageId, tag, preferTail, accountEpoch, accessEpoch, generation, parentGeneration, lifetime])
+  const cutoffScope = hashKey([channelId, serverId, anchorMessageId, anchorSeq, tag, preferTail, accountEpoch, accessEpoch, generation, parentGeneration, lifetime])
   const providedCutoff = target?.newAfterSeq ?? null
   const qualifiedPointer = target && getQualifiedConversationScope(client, target) ? currentConversationReadState(client, channelId) : undefined
   const captureCutoff = () => {
@@ -213,7 +214,7 @@ function useOwnedConversationResource(target: ConversationEntryTarget | null, in
     const pending = client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries(channelId) }).find(query => {
       if (query.state.fetchStatus !== "fetching") return false
       const candidate = query.queryKey[communityKeys.conversationEntries(channelId).length] as Parameters<typeof communityKeys.conversationEntry>[1] | undefined
-      return candidate && hashKey(communityKeys.conversationEntry(channelId, { serverId, anchorMessageId, tag, preferTail, newAfterSeq: candidate.newAfterSeq }, qualification)) === query.queryHash
+      return candidate && hashKey(communityKeys.conversationEntry(channelId, { serverId, anchorMessageId, anchorSeq, tag, preferTail, newAfterSeq: candidate.newAfterSeq }, qualification)) === query.queryHash
     })
     if (pending) return (pending.queryKey[communityKeys.conversationEntries(channelId).length] as NonNullable<Parameters<typeof communityKeys.conversationEntry>[1]>).newAfterSeq ?? null
     return qualifiedPointer?.lastReadSeq ?? null
@@ -226,7 +227,7 @@ function useOwnedConversationResource(target: ConversationEntryTarget | null, in
   }
   const newAfterSeq = currentCutoff.afterSeq
   const enabled = target !== null && networkEnabled && !restoring
-  const baseInput = useMemo(() => ({ channelId, serverId, anchorMessageId, tag, preferTail, newAfterSeq }), [channelId, serverId, anchorMessageId, tag, preferTail, newAfterSeq])
+  const baseInput = useMemo(() => ({ channelId, serverId, anchorMessageId, anchorSeq, tag, preferTail, newAfterSeq }), [channelId, serverId, anchorMessageId, anchorSeq, tag, preferTail, newAfterSeq])
   const qualification = useMemo(() => ({ accountEpoch, accessEpoch, generation, parentGeneration, lifetime, parentId: canonical?.parentChannelId }),
     [accountEpoch, accessEpoch, generation, parentGeneration, lifetime, canonical?.parentChannelId])
   const assessment = assessConversationScope(client, baseInput)
@@ -258,7 +259,7 @@ function useOwnedConversationResource(target: ConversationEntryTarget | null, in
   }
   const query = useQuery({ ...options, enabled: presented && enabled && !revoked, refetchOnReconnect: false, refetchOnWindowFocus: false })
   const anchorMissing = isConversationAnchorMissingError(query.error)
-  const fallbackInput = useMemo(() => ({ ...baseInput, anchorMessageId: null }), [baseInput])
+  const fallbackInput = useMemo(() => ({ ...baseInput, anchorMessageId: null, anchorSeq: null }), [baseInput])
   const fallbackRequest = useMemo(() => ({ qualification, options: conversationEntryOptions(client, fallbackInput) }), [client, fallbackInput, qualification])
   const fallbackOptions = fallbackRequest.options
   const fallback = useQuery({ ...fallbackOptions, enabled: presented && enabled && anchorMissing && !revoked, subscribed: !!target && anchorMissing,
@@ -284,12 +285,12 @@ function useOwnedConversationResource(target: ConversationEntryTarget | null, in
     if (client.getQueryData(options.queryKey) !== query.data) return
     const pointer = currentConversationReadState(client, channelId)
     const received = client.getQueryData<MessageWindowData>(query.data.windowKey)
-    const anchor = input.anchorMessageId ?? pointer?.lastReadMessageId
+    const anchor = input.anchorMessageId ?? (input.anchorSeq != null ? query.data.selection.anchorMessageId : pointer?.lastReadMessageId)
     if (received?.pages?.some(page => Array.isArray(page.messages) && (anchor ? page.messages.some(message => message.id === anchor) : page.hasMoreNewer === false))) return
     if (pointer && !findConversationEntryWindow(client, input, query.data, pointer)) void client.query({ ...options, select: undefined }).catch(() => undefined)
   }, [client, channelId, intent, input, options, query.data, query.isFetching, query.isError, revoked, target, presented, restoring])
   const currentPointer = read.readState ?? (read.hasSnapshot ? currentConversationReadState(client, channelId) : undefined)
-  const isForumFeedSurface = canonical?.type === "forum" && !anchorMessageId
+  const isForumFeedSurface = canonical?.type === "forum" && !anchorMessageId && anchorSeq == null
   const windowCacheVersion = useChannelWindowCacheVersion(client, channelId, tag, isForumFeedSurface)
   const windowSnapshot = useMemo(() => {
     const retainedIds: string[] = []
@@ -443,6 +444,7 @@ export function useConversationEntry(target: ConversationEntryTarget | null) {
   const targetChannelId = target?.channelId
   const targetServerId = target?.serverId ?? null
   const targetAnchorMessageId = target?.anchorMessageId
+  const targetAnchorSeq = target?.anchorSeq
   const targetTag = target?.tag
   const targetNewAfterSeq = target?.newAfterSeq
   const baseTarget = useMemo<ConversationEntryTarget | null>(() => targetChannelId !== undefined
@@ -450,11 +452,12 @@ export function useConversationEntry(target: ConversationEntryTarget | null) {
         channelId: targetChannelId,
         serverId: targetServerId,
         anchorMessageId: targetAnchorMessageId,
+        anchorSeq: targetAnchorSeq,
         tag: targetTag,
         newAfterSeq: targetNewAfterSeq,
         preferTail: true,
       }
-    : null, [targetAnchorMessageId, targetChannelId, targetNewAfterSeq, targetServerId, targetTag])
+    : null, [targetAnchorMessageId, targetAnchorSeq, targetChannelId, targetNewAfterSeq, targetServerId, targetTag])
   const { client, cachedResource, scope, currentPointer, windowDependencyToken, input, options: entryOptions, query, canonical, resource, canRead, displayWindowReady, windowReady, revoked, denied, anchorMissing } = useConversationResource(baseTarget, intent, "messages")
   const streamScope = useMemo<MessageScope>(() => input.serverId === null
     ? { kind: "dm", id: input.channelId }
@@ -464,6 +467,7 @@ export function useConversationEntry(target: ConversationEntryTarget | null) {
     input.channelId,
     input.serverId,
     input.anchorMessageId,
+    input.anchorSeq,
     input.tag,
     input.preferTail,
     input.newAfterSeq,

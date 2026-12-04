@@ -10,6 +10,7 @@ import {
   useScheduleEvents,
 } from "@/hooks/community/use-schedule"
 import { useStartBotChat } from "@/hooks/community/use-start-bot-chat"
+import { channelHref } from "@/lib/community/community-route"
 import { mapScheduleListResponse } from "@/lib/community/schedule"
 import { useUiHandlers } from "@/stores/community"
 import {
@@ -20,6 +21,7 @@ import {
 } from "./schedule-date"
 import type {
   ScheduleActor,
+  ScheduleSourceMessage,
   ScheduleViewMode,
 } from "./schedule-types"
 import { ScheduleWorkspace } from "./schedule-workspace"
@@ -98,7 +100,7 @@ export default function MeSchedulePage() {
     return Array.from(byId.values())
   }, [bots.bots, mapped?.creators])
 
-  const activeSourceMessageId = useMemo(() => {
+  const activeSourceMessage = useMemo(() => {
     if (!selectedOccurrenceKey || !mapped) return null
     const found = mapped.occurrences.find(
       (item) =>
@@ -106,12 +108,33 @@ export default function MeSchedulePage() {
         && (!selectedBotId || item.event.creator.id === selectedBotId),
     )
     if (!found || !found.event.sourceMessage.accessible) return null
-    return found.event.sourceMessage.messageId
+    return found.event.sourceMessage
   }, [mapped, selectedBotId, selectedOccurrenceKey])
 
   const boundMessage = useScheduleBoundMessage(
-    activeSourceMessageId,
-    Boolean(activeSourceMessageId),
+    activeSourceMessage,
+    Boolean(activeSourceMessage),
+  )
+
+  const handleOpenSource = useCallback(
+    (sourceMessage: ScheduleSourceMessage) => {
+      if (!sourceMessage.accessible || !sourceMessage.channelId) return
+      const seq = sourceMessage.seq ?? undefined
+      handlers.cancelPendingNavigation?.()
+      setSelectedOccurrenceKey(null)
+      if (sourceMessage.serverId) {
+        if (handlers.navigate) {
+          handlers.navigate(sourceMessage.serverId, sourceMessage.channelId, seq != null ? { seq } : undefined)
+        } else {
+          router.push(`${channelHref(sourceMessage.serverId, sourceMessage.channelId)}${seq != null ? `?seq=${seq}` : ""}`)
+        }
+        return
+      }
+      const href = `/c/me/${encodeURIComponent(sourceMessage.channelId)}${seq != null ? `?seq=${seq}` : ""}`
+      if (handlers.navigatePath) handlers.navigatePath(href)
+      else router.push(href)
+    },
+    [handlers, router],
   )
 
   const handleAskBot = useCallback(
@@ -155,6 +178,7 @@ export default function MeSchedulePage() {
       selectedOccurrenceKey={selectedOccurrenceKey}
       onSelectedOccurrenceKeyChange={setSelectedOccurrenceKey}
       boundMessage={boundMessage}
+      onOpenSource={handleOpenSource}
       onAskBot={handleAskBot}
       askingBot={askingBot}
       onOpenBots={handleOpenBots}

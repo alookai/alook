@@ -67,6 +67,7 @@ export function useMessageListController({
   pinnedIds,
   viewerUserId,
   onOpenContextId,
+  onOpenContextSeq,
   loading,
   initialLoadError,
   newDividerBefore,
@@ -640,8 +641,12 @@ export function useMessageListController({
 
   const jumpClearTimerRef = useRef<number | null>(null)
   const jumpVisibilityFrameRef = useRef<number | null>(null)
-  const jumpTo = useCallback((id: string, behavior: ScrollBehavior = messageScrollBehavior()) => {
-    if (!messagesRef.current.some(message => message.id === id)) { onOpenContextId?.(id); return }
+  const jumpTo = useCallback((id: string, seq?: number, behavior: ScrollBehavior = messageScrollBehavior()) => {
+    if (!messagesRef.current.some(message => message.id === id)) {
+      if (seq != null && onOpenContextSeq) onOpenContextSeq(seq)
+      else onOpenContextId?.(id)
+      return
+    }
     const containingFold = itemsRef.current.find(
       (item) => item.kind === "bot_error_fold" && !item.expanded && item.hiddenMessageIds.includes(id),
     )
@@ -651,7 +656,7 @@ export function useMessageListController({
     setJumped(id)
     setJumpRevision((value) => value + 1)
     jumpToIndex(id, behavior)
-  }, [expandBotErrorGroup, itemsRef, messagesRef, onOpenContextId, jumpToIndex, setJumped, setJumpRevision])
+  }, [expandBotErrorGroup, itemsRef, messagesRef, onOpenContextId, onOpenContextSeq, jumpToIndex, setJumped, setJumpRevision])
   useEffect(() => {
     if (!jumped) return
     const id = jumped

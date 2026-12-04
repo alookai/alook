@@ -1295,6 +1295,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     const communityView = plan(["src/web/src/components/community/messages/example.tsx"])
     expect(communityView.full).toBe(false)
     expect(communityView.suites.ci_contracts).toEqual([
+      "scripts/ci/canonical-ref-contract.test.ts",
       "scripts/ci/community-architecture-contract.test.ts",
       "scripts/ci/web-view-effect-contract.test.ts",
     ])
@@ -1304,10 +1305,16 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(blogView.suites.ci_contracts).toEqual(["scripts/ci/web-view-effect-contract.test.ts"])
 
     const dbQuery = plan(["src/shared/src/db/queries/messages.ts"])
-    expect(dbQuery.suites.ci_contracts).toEqual(["scripts/ci/d1-dynamic-bind-contract.test.ts"])
+    expect(dbQuery.suites.ci_contracts).toEqual([
+      "scripts/ci/canonical-ref-contract.test.ts",
+      "scripts/ci/d1-dynamic-bind-contract.test.ts",
+    ])
 
     const eslintConfig = plan(["src/web/eslint.config.mjs"])
-    expect(eslintConfig.suites.ci_contracts).toEqual(["scripts/ci/eslint-deprecation.test.ts"])
+    expect(eslintConfig.suites.ci_contracts).toEqual([
+      "scripts/ci/canonical-ref-contract.test.ts",
+      "scripts/ci/eslint-deprecation.test.ts",
+    ])
 
     const unrelatedDaemon = plan(["src/daemon/src/config.ts"])
     expect(unrelatedDaemon.suites.ci_contracts).toEqual([])

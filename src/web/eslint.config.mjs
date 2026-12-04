@@ -634,6 +634,169 @@ function isCustomDividerBranch(tokens, { hasInlineHeight, hasInlineWidth }) {
   return null;
 }
 
+const LEGACY_MESSAGE_ROUTE_ALLOWLIST = new Set([
+  "src/web/src/lib/community/community-route.ts",
+  "src/web/src/components/community/messages/message-route.tsx",
+  "src/web/src/lib/community/mobile-system-notification.ts",
+]);
+
+const CANONICAL_REF_PARSER_ALLOWLIST = new Set([
+  "src/shared/src/community-cli-contract.ts",
+  "src/shared/src/lib/chat-syntax-plugin.ts",
+  "src/web/src/lib/community/channel-ref.ts",
+  "src/web/src/lib/community/resolve-ref.ts",
+]);
+
+const MSG_QUERY_PARAM_RE = /(?:^|[?&])msg=/;
+const CUSTOM_MSG_PROTOCOL_RE = /(?:alook:\/\/|alook-quote:|msg:\/\/|message:\/\/|#msg:)/i;
+const SENSITIVE_TEXT_FILE_RE = /(?:quote|markdown|composer|share|extension)/i;
+const RAW_MSG_ID_IDENT_RE = /^(?:messageId|replyToId|sourceMessageId)$/;
+const RAW_MSG_OBJECT_RE = /^(?:message|msg|m|reply|replyTo|sourceMessage)$/;
+const RAW_ID_REF_IDENT_RE = /(?:server|channel|message|msg|thread|dm|user|parent|replyTo|sourceMessage)Id$/;
+const NON_REF_ROUTE_PREFIX_RE = /^\/(?:api|c|blog|auth|_next|images?|avatars?|icons?|downloads?|invite|owner-schedule|ws|oauth|login|logout|signup|settings|share|docs|static|assets|public|well-known|\.?well-known|page-host|rooms?|spaces?|notifications?|hooks?|webhooks?)(?:\/|\?|$)/i;
+const SEARCH_PARAM_METHODS = new Set(["get", "set", "append", "has", "delete"]);
+
+function toRepoRelativePosix(filename) {
+  const resolved = isAbsolute(filename) ? filename : resolve(import.meta.dirname, filename);
+  return relative(repoRoot, resolved).split(sep).join("/");
+}
+
+function isRawMessageIdExpr(node) {
+  if (!node) return false;
+  if (node.type === "TSAsExpression" || node.type === "TSTypeAssertion" || node.type === "TSNonNullExpression") {
+    return isRawMessageIdExpr(node.expression);
+  }
+  if (node.type === "Identifier") {
+    return RAW_MSG_ID_IDENT_RE.test(node.name);
+  }
+  if (node.type === "MemberExpression" && !node.computed && node.property.type === "Identifier") {
+    if (node.property.name === "id") {
+      if (node.object.type === "Identifier" && RAW_MSG_OBJECT_RE.test(node.object.name)) {
+        return true;
+      }
+      if (
+        node.object.type === "MemberExpression" &&
+        !node.object.computed &&
+        node.object.property.type === "Identifier" &&
+        RAW_MSG_OBJECT_RE.test(node.object.property.name)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isRawIdRefSegmentExpr(node) {
+  if (!node) return false;
+  if (node.type === "TSAsExpression" || node.type === "TSTypeAssertion" || node.type === "TSNonNullExpression") {
+    return isRawIdRefSegmentExpr(node.expression);
+  }
+  if (node.type === "Identifier") {
+    return RAW_ID_REF_IDENT_RE.test(node.name);
+  }
+  if (node.type === "MemberExpression" && !node.computed && node.property.type === "Identifier") {
+    return node.property.name === "id" || RAW_ID_REF_IDENT_RE.test(node.property.name);
+  }
+  return false;
+}
+
+function isInsideClipboardWrite(node) {
+  let cur = node.parent;
+  while (cur) {
+    if (
+      cur.type === "CallExpression" &&
+      cur.callee.type === "MemberExpression" &&
+      !cur.callee.computed &&
+      cur.callee.property.type === "Identifier" &&
+      cur.callee.property.name === "writeText"
+    ) {
+      return true;
+    }
+    cur = cur.parent;
+  }
+  return false;
+}
+
+function isInsideInternalPlumbingContext(node) {
+  let cur = node.parent;
+  while (cur) {
+    if (cur.type === "JSXAttribute" && cur.name.type === "JSXIdentifier") {
+      if (cur.name.name === "key" || cur.name.name.startsWith("data-")) {
+        return true;
+      }
+    }
+    if (cur.type === "CallExpression") {
+      const callee = cur.callee;
+      if (callee.type === "MemberExpression" && !callee.computed && callee.object.type === "Identifier") {
+        if (callee.object.name === "communityKeys" || callee.object.name === "tid" || callee.object.name === "console") {
+          return true;
+        }
+      }
+      if (
+        callee.type === "MemberExpression" &&
+        !callee.computed &&
+        callee.property.type === "Identifier" &&
+        (callee.property.name === "get" || callee.property.name === "set" || callee.property.name === "has" || callee.property.name === "delete") &&
+        callee.object.type === "Identifier" &&
+        /(?:map|set|cache|store|registry|storage)/i.test(callee.object.name)
+      ) {
+        return true;
+      }
+    }
+    if (
+      (cur.type === "FunctionDeclaration" || cur.type === "FunctionExpression") &&
+      cur.id &&
+      cur.id.type === "Identifier" &&
+      /(?:StorageKey|CacheKey|MapKey)$/.test(cur.id.name)
+    ) {
+      return true;
+    }
+    if (
+      cur.type === "VariableDeclarator" &&
+      cur.id.type === "Identifier" &&
+      /(?:StorageKey|CacheKey|MapKey|Key)$/.test(cur.id.name)
+    ) {
+      return true;
+    }
+    cur = cur.parent;
+  }
+  return false;
+}
+
+function astSubtreeReferencesSeq(node) {
+  if (!node || typeof node !== "object") return false;
+  if (node.type === "Identifier" && /^(?:messageSeq|seq|anchorSeq|threadRootSeq)$/.test(node.name)) {
+    return true;
+  }
+  if (
+    node.type === "MemberExpression" &&
+    !node.computed &&
+    node.property.type === "Identifier" &&
+    /^(?:messageSeq|seq|anchorSeq)$/.test(node.property.name)
+  ) {
+    return true;
+  }
+  if (node.type === "Literal" && typeof node.value === "string" && /[?&]seq=/.test(node.value)) {
+    return true;
+  }
+  if (node.type === "TemplateElement" && typeof node.value?.raw === "string" && /[?&]seq=/.test(node.value.raw)) {
+    return true;
+  }
+  for (const key of Object.keys(node)) {
+    if (key === "parent") continue;
+    const child = node[key];
+    if (Array.isArray(child)) {
+      for (const item of child) {
+        if (astSubtreeReferencesSeq(item)) return true;
+      }
+    } else if (child && typeof child === "object" && typeof child.type === "string") {
+      if (astSubtreeReferencesSeq(child)) return true;
+    }
+  }
+  return false;
+}
+
 const alookPlugin = {
   rules: {
     "no-view-raw-effect": {
@@ -898,6 +1061,238 @@ const alookPlugin = {
         };
       },
     },
+    "no-raw-message-id-in-ref-or-url": {
+      meta: {
+        type: "problem",
+        schema: [],
+      },
+      create(context) {
+        const repoPath = toRepoRelativePosix(context.filename);
+        const allowLegacyMessageRoute = LEGACY_MESSAGE_ROUTE_ALLOWLIST.has(repoPath);
+        const isSensitiveTextFile = SENSITIVE_TEXT_FILE_RE.test(repoPath);
+
+        function checkRawString(node, text) {
+          if (typeof text !== "string" || !text) return;
+          if (MSG_QUERY_PARAM_RE.test(text)) {
+            context.report({
+              node,
+              message:
+                'Do not construct or parse `?msg=` / `&msg=` URL query parameters. Unify on canonical `?seq=` and backend `anchorSeq`.',
+            });
+          }
+          if (!allowLegacyMessageRoute && text.includes("/c/messages/")) {
+            context.report({
+              node,
+              message:
+                'Do not construct `/c/messages/` URLs outside the legacy compatibility route. Navigate directly with canonical channel/DM routes and `?seq=`.',
+            });
+          }
+          if (CUSTOM_MSG_PROTOCOL_RE.test(text)) {
+            context.report({
+              node,
+              message:
+                'Do not invent custom message link protocols (`alook://`, `alook-quote:`, `msg://`, `message://`, `#msg:`). Use canonical Alook refs.',
+            });
+          }
+        }
+
+        return {
+          Literal(node) {
+            if (typeof node.value === "string") {
+              checkRawString(node, node.value);
+            }
+          },
+          TemplateLiteral(node) {
+            const firstRaw = node.quasis[0]?.value?.raw ?? "";
+            const fullStatic = node.quasis.map((q) => q.value?.raw ?? "").join("");
+
+            for (const quasi of node.quasis) {
+              checkRawString(quasi, quasi.value?.raw ?? "");
+            }
+
+            // Catch ref-shaped template literals starting with `/` (excluding API/app routes)
+            // that interpolate raw database IDs such as `/${serverId}/${channelId}`.
+            if (
+              firstRaw.startsWith("/") &&
+              !NON_REF_ROUTE_PREFIX_RE.test(firstRaw) &&
+              node.expressions.length > 0 &&
+              !isInsideInternalPlumbingContext(node)
+            ) {
+              // Ref-shaped means either `/` followed immediately by `${id}` or `/.../` with an ID segment
+              const hasIdExpr = node.expressions.some((expr) => isRawIdRefSegmentExpr(expr));
+              const looksLikeRefPath =
+                firstRaw === "/" ||
+                node.quasis.some((q, idx) => idx > 0 && (q.value?.raw ?? "").startsWith("/"));
+              if (hasIdExpr && looksLikeRefPath && !fullStatic.includes("api/")) {
+                context.report({
+                  node,
+                  message:
+                    'Do not interpolate raw internal IDs into `/...` ref strings. Use canonical handles/names via `formatRef` / `formatCanonicalMessageRef`.',
+                });
+              }
+            }
+
+            // Catch raw message ID interpolation in user/agent-visible text modules or clipboard writes.
+            if (
+              (isSensitiveTextFile || isInsideClipboardWrite(node)) &&
+              !firstRaw.startsWith("/api/") &&
+              !isInsideInternalPlumbingContext(node)
+            ) {
+              for (const expr of node.expressions) {
+                if (isRawMessageIdExpr(expr)) {
+                  context.report({
+                    node: expr,
+                    message:
+                      'Do not interpolate raw `messageId` / `replyToId` / `sourceMessageId` into user-visible or clipboard text. Use canonical `#seq` refs.',
+                  });
+                }
+              }
+            }
+          },
+          BinaryExpression(node) {
+            if (node.operator !== "+") return;
+            if (!(isSensitiveTextFile || isInsideClipboardWrite(node))) return;
+            if (isInsideInternalPlumbingContext(node)) return;
+            const leftIsRaw = isRawMessageIdExpr(node.left);
+            const rightIsRaw = isRawMessageIdExpr(node.right);
+            if (!leftIsRaw && !rightIsRaw) return;
+            const other = leftIsRaw ? node.right : node.left;
+            if (other.type === "Literal" && typeof other.value === "string") {
+              if (other.value.startsWith("/api/")) return;
+              context.report({
+                node: leftIsRaw ? node.left : node.right,
+                message:
+                  'Do not concatenate raw `messageId` / `replyToId` / `sourceMessageId` into user-visible or clipboard text. Use canonical `#seq` refs.',
+              });
+            }
+          },
+          CallExpression(node) {
+            const callee = node.callee;
+            if (
+              callee.type === "MemberExpression" &&
+              !callee.computed &&
+              callee.property.type === "Identifier" &&
+              SEARCH_PARAM_METHODS.has(callee.property.name) &&
+              node.arguments.length >= 1 &&
+              node.arguments[0].type === "Literal" &&
+              node.arguments[0].value === "msg"
+            ) {
+              const objText = context.sourceCode.getText(callee.object);
+              if (/(?:searchParams|params|search|url|query)/i.test(objText)) {
+                context.report({
+                  node,
+                  message:
+                    'Do not read or mutate the legacy `"msg"` URL query parameter. Use `"seq"` and backend `anchorSeq`.',
+                });
+              }
+            }
+          },
+        };
+      },
+    },
+    "no-dropped-ref-seq": {
+      meta: {
+        type: "problem",
+        schema: [],
+      },
+      create(context) {
+        const repoPath = toRepoRelativePosix(context.filename);
+        const allowDirectParseRef = CANONICAL_REF_PARSER_ALLOWLIST.has(repoPath);
+        const functionStack = [];
+
+        function enterFunction(node) {
+          functionStack.push({
+            node,
+            usesRefTarget: false,
+            navCalls: [],
+          });
+        }
+
+        function exitFunction() {
+          const scope = functionStack.pop();
+          if (!scope || !scope.usesRefTarget) return;
+          for (const call of scope.navCalls) {
+            if (!astSubtreeReferencesSeq(call)) {
+              context.report({
+                node: call,
+                message:
+                  'Navigation inside a channel-ref consumer must preserve `messageSeq` (forward `{ seq: messageSeq }`, `?seq=`, or call `navigateToChannelRefTarget`).',
+              });
+            }
+          }
+        }
+
+        return {
+          FunctionDeclaration: enterFunction,
+          "FunctionDeclaration:exit": exitFunction,
+          FunctionExpression: enterFunction,
+          "FunctionExpression:exit": exitFunction,
+          ArrowFunctionExpression: enterFunction,
+          "ArrowFunctionExpression:exit": exitFunction,
+          Identifier(node) {
+            if (allowDirectParseRef) return;
+            if (node.name !== "CHANNEL_REF_RE") return;
+            const parent = node.parent;
+            if (
+              parent &&
+              (parent.type === "ImportSpecifier" ||
+                parent.type === "ExportSpecifier" ||
+                (parent.type === "MemberExpression" && parent.property === node && !parent.computed) ||
+                (parent.type === "Property" && parent.key === node && !parent.computed))
+            ) {
+              return;
+            }
+            context.report({
+              node,
+              message:
+                'Do not reference `CHANNEL_REF_RE` directly outside canonical ref modules. Use helpers from `@/lib/community/channel-ref` or `@alook/shared`.',
+            });
+          },
+          CallExpression(node) {
+            const callee = node.callee;
+            const calleeName =
+              callee.type === "Identifier"
+                ? callee.name
+                : callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier"
+                  ? callee.property.name
+                  : null;
+
+            if (!allowDirectParseRef && calleeName === "parseRef") {
+              context.report({
+                node,
+                message:
+                  'Do not call `parseRef(...)` directly outside canonical ref modules. Use `parseFullMessageRef`, `isDmRef`, `extractRefServerHandle`, or `parseDisplayRefParts` instead.',
+              });
+            }
+
+            if (calleeName === "useChannelRefTarget" || calleeName === "parseChannelRefDestination") {
+              const currentFn = functionStack[functionStack.length - 1];
+              if (currentFn) currentFn.usesRefTarget = true;
+            }
+
+            const isNavCall =
+              calleeName === "navigate" ||
+              calleeName === "navigatePath" ||
+              (callee.type === "MemberExpression" &&
+                !callee.computed &&
+                callee.property.type === "Identifier" &&
+                (callee.property.name === "push" || callee.property.name === "replace") &&
+                callee.object.type === "Identifier" &&
+                /^(?:router|navigation)$/i.test(callee.object.name));
+
+            if (isNavCall) {
+              // Associate with the nearest enclosing component/function that consumes the ref target
+              for (let i = functionStack.length - 1; i >= 0; i--) {
+                if (functionStack[i].usesRefTarget) {
+                  functionStack[i].navCalls.push(node);
+                  break;
+                }
+              }
+            }
+          },
+        };
+      },
+    },
   },
 };
 
@@ -1098,6 +1493,21 @@ const eslintConfig = defineConfig([
     plugins: { alook: alookPlugin },
     rules: {
       "alook/no-custom-divider": "error",
+    },
+  },
+  {
+    files: ["src/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
+    ignores: [
+      "**/*.test.*",
+      "**/*.spec.*",
+      "**/*.stories.*",
+      "src/test/**",
+      "**/test-runtime/**",
+    ],
+    plugins: { alook: alookPlugin },
+    rules: {
+      "alook/no-raw-message-id-in-ref-or-url": "error",
+      "alook/no-dropped-ref-seq": "error",
     },
   },
 ]);

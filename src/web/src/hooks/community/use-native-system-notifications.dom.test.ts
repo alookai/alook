@@ -193,7 +193,7 @@ describe("notification activation",()=>{
       queueDismiss:()=>calls.push("queue"),navigate:(href)=>calls.push(href),
     })
     await controller.connect()
-    expect(calls).toEqual(["queue","/c/channels/server_1/channel_1",`ack:${activation.notificationId}`])
+    expect(calls).toEqual(["queue","/c/channels/server_1/channel_1?seq=4",`ack:${activation.notificationId}`])
     expect(fetch).not.toHaveBeenCalled()
     controller.dispose()
   })
@@ -223,7 +223,7 @@ describe("notification activation",()=>{
     setRoute("/c/me/friends")
     hookMocks.peek.mockResolvedValueOnce(activation).mockResolvedValueOnce(null)
     const rendered=renderHook(useNotifications,{wrapper})
-    await waitFor(()=>expect(route.navigation.pushImmediate).toHaveBeenCalledWith("/c/channels/server_1/channel_1"))
+    await waitFor(()=>expect(route.navigation.pushImmediate).toHaveBeenCalledWith("/c/channels/server_1/channel_1?seq=4"))
     await waitFor(()=>expect(hookMocks.ack).toHaveBeenCalledExactlyOnceWith(activation.notificationId))
     expect(hookMocks.dismiss).not.toHaveBeenCalled()
     setRoute("/c/me/friends",true);rendered.rerender()
@@ -552,7 +552,7 @@ describe("current native conversation",()=>{
     )
 
     const rendered = renderOwnedHook(useNotifications, { wrapper: wrapped })
-    await waitFor(() => expect(route.navigation.pushImmediate).toHaveBeenCalledExactlyOnceWith("/c/channels/server_1/channel_1"))
+    await waitFor(() => expect(route.navigation.pushImmediate).toHaveBeenCalledExactlyOnceWith("/c/channels/server_1/channel_1?seq=4"))
     await waitFor(() => expect(hookMocks.ack).toHaveBeenCalledExactlyOnceWith(activation.notificationId))
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining("/api/community/channels/channel_1/messages?entry=1"),

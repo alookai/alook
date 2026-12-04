@@ -70,7 +70,7 @@ test("manual New arrival consumes its capsule without reading the unseen batch t
   expect(entry.newBoundary.target?.id).toBe(unread[0])
   expect(entry.page.latestSeq).toBeGreaterThan(initialState.targetSeq)
   const { page } = await asUser("alice")
-  await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}?msg=${history[0]}`)
+  await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}?seq=1`)
   const scroller = page.getByTestId(tid.messageScroller)
   await expect(page.getByTestId(tid.message(history[0]!))).toBeInViewport()
   await expect(page.getByTestId(tid.message(unread.at(-1)!))).not.toBeInViewport()

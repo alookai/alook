@@ -19,8 +19,7 @@ import { MessageRow } from "./message-row"
 import { MessageShareDialog } from "./message-share-dialog"
 import { ChannelIcon } from "../channels/channel-icon"
 import { Skeleton } from "@/components/ui/skeleton"
-import { apiFetch, toastApiError } from "@/lib/api/client"
-import { ApiError } from "@/lib/errors"
+import { toastApiError } from "@/lib/api/client"
 import { formatDateLabel } from "@/lib/community/format-time"
 import { DateDivider } from "../dividers"
 import { useCurrentUser } from "@/contexts/community/current-user"
@@ -35,7 +34,7 @@ import {
   type ReactionArgs,
 } from "@/hooks/community/mutations"
 import type { FileAttachment, ImagePreview, MessagesReadPage, Msg, RenderMsg, ReplyTarget } from "@/lib/community/models/message"
-import { apiFetchCommunity, communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
+import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
 import { isAbortError } from "@/lib/errors"
 import { withConversationReadDeadline, conversationReadRetryPolicy, isConversationAnchorMissingError } from "@/lib/community/conversation-read"
 import type { OpenProfile } from "@/components/community/social/profile-types"
@@ -82,13 +81,11 @@ export function openMessageContextThread({
   return true
 }
 
-function seqLookupUrl(id: string, seq: number): string {
-  return `/api/community/channels/${id}/messages/seq/${seq}`
-}
-
-function anchorFetchUrl(id: string, anchor: string, limit: number): string {
+function anchorFetchUrl(id: string, target: string | number, limit: number): string {
   const base = `/api/community/channels/${id}/messages`
-  return `${base}?anchor=${encodeURIComponent(anchor)}&limit=${limit}`
+  return typeof target === "number"
+    ? `${base}?anchorSeq=${target}&limit=${limit}`
+    : `${base}?anchor=${encodeURIComponent(target)}&limit=${limit}`
 }
 
 type SheetCache = {
@@ -98,26 +95,9 @@ type SheetCache = {
   messages?: Pick<Msg, "id">[]
 }
 
-export function messageContextIdQueryFn(channelId: string, seq: number, queryClient: ReturnType<typeof useQueryClient>) {
-  return ({ signal }: { signal?: AbortSignal } = {}) => withConversationReadDeadline(signal, async signal => {
-    const proof = captureCommunityLiveSnapshotToken(queryClient, channelId)
-    await proof.registry?.ready
-    assertCommunityLiveSnapshotTokenCurrent(queryClient, proof, signal)
-    try {
-      const result = await apiFetch<Pick<Msg, "id">>(seqLookupUrl(channelId, seq), communityRequestOptions(queryClient, proof, signal))
-      assertCommunityLiveSnapshotTokenCurrent(queryClient, proof, signal)
-      return { id: result.id, proof, notFound: false }
-    } catch (error) {
-      assertCommunityLiveSnapshotTokenCurrent(queryClient, proof, signal)
-      if (error instanceof ApiError && error.status === 404) return { id: undefined, proof, notFound: true }
-      throw error
-    }
-  })
-}
-
 export function messageContextQueryFn(
   channelId: string,
-  targetId: string,
+  target: string | number,
   queryClient: ReturnType<typeof useQueryClient>,
 ) {
   return ({ signal }: { signal?: AbortSignal } = {}): Promise<SheetCache> => withConversationReadDeadline(signal, async signal => {
@@ -130,7 +110,7 @@ export function messageContextQueryFn(
     assert()
     let page: MessagesReadPage
     try { page = await apiFetchCommunity<MessagesReadPage>(
-      anchorFetchUrl(channelId, targetId, CONTEXT_LIMIT),
+      anchorFetchUrl(channelId, target, CONTEXT_LIMIT),
       { signal, assertActive: assert }, publicationToken,
     )
     } catch (error) {
@@ -139,13 +119,19 @@ export function messageContextQueryFn(
       throw error
     }
     const messages = (page.messages ?? []).slice().sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
+    const anchorId = typeof target === "number"
+      ? messages.find((message) => message.seq === target)?.id
+      : target
+    if (typeof target === "number" && !anchorId) {
+      return { notFound: true, proof: publicationToken }
+    }
     await publishCommunityEmbeddedMessages(queryClient, {
       entries: [...messages, ...(page.relatedMessages ?? [])].map((message) => ({ channelId, message })),
       profiles: page.profiles,
       proof: { token: publicationToken, signal },
     })
     assert()
-    return { notFound: false, proof: publicationToken, anchorId: targetId, messages: messages.map(({ id }) => ({ id })) }
+    return { notFound: false, proof: publicationToken, anchorId, messages: messages.map(({ id }) => ({ id })) }
   })
 }
 
@@ -232,32 +218,29 @@ function MessageContextSheetContent({
   const addReactionApi = useAddReactionApi()
 
   const [localAnchorId, setLocalAnchorId] = useAtom(useCreateAtom<string | null>(null))
-  const [nestedId, setNestedId] = useAtom(useCreateAtom<string | null>(null))
-  const requestedId = nestedId ?? targetMessageId
+  const [nestedTarget, setNestedTarget] = useAtom(useCreateAtom<string | number | null>(null))
+  const activeTarget: string | number | null = nestedTarget ?? targetMessageId ?? targetSeq ?? null
+  const registry = getCommunityDbRegistry(queryClient)
+  const directTargetId = typeof activeTarget === "string"
+    ? activeTarget
+    : typeof activeTarget === "number" && registry
+      ? [...registry.collections.messages.values()].find(
+          (row) => row.channelId === channelId && row.seq === activeTarget,
+        )?.id
+      : undefined
   const qualification = conversationListScopeKey({ proof: captureCommunityLiveSnapshotToken(queryClient, channelId), tag: null })
-  const lookup = useQuery({
-    queryKey: [...communityKeys.messageContext(type, channelId, targetSeq), qualification],
-    enabled: open && !!channelId && !requestedId && !!targetSeq,
-    queryFn: messageContextIdQueryFn(channelId, targetSeq!, queryClient),
-    staleTime: 30_000,
-    networkMode: "always",
-    retry: conversationReadRetryPolicy(queryClient.defaultQueryOptions({ queryKey: communityKeys.messageContexts(type, channelId) }).retry),
-  })
-  const resolved = lookup.data && isChannelMetadataTokenCurrent(lookup.data.proof) ? lookup.data : undefined
-  const targetId = requestedId ?? resolved?.id
   const query = useQuery({
-    queryKey: [...communityKeys.messageContext(type, channelId, targetId ?? null), qualification],
-    enabled: open && !!channelId && !!targetId,
-    queryFn: messageContextQueryFn(channelId, targetId!, queryClient),
+    queryKey: [...communityKeys.messageContext(type, channelId, activeTarget), qualification],
+    enabled: open && !!channelId && activeTarget !== null,
+    queryFn: messageContextQueryFn(channelId, activeTarget!, queryClient),
     staleTime: 30_000,
     networkMode: "always",
     retry: conversationReadRetryPolicy(queryClient.defaultQueryOptions({ queryKey: communityKeys.messageContexts(type, channelId) }).retry),
   })
   const cached = query.data?.proof && isChannelMetadataTokenCurrent(query.data.proof) ? query.data : undefined
-  const registry = getCommunityDbRegistry(queryClient)
   const scope = getQualifiedConversationScope(queryClient, { channelId, serverId: type === "dm" ? null : serverId ?? null })
-  const qualified = !!scope && !!targetId && registry?.collections.messages.get(targetId)?.channelId === channelId
-  const references = useMemo(() => cached?.messages ?? (!cached && qualified && targetId ? [{ id: targetId }] : []), [cached, qualified, targetId])
+  const qualified = !!scope && !!directTargetId && registry?.collections.messages.get(directTargetId)?.channelId === channelId
+  const references = useMemo(() => cached?.messages ?? (!cached && qualified && directTargetId ? [{ id: directTargetId }] : []), [cached, qualified, directTargetId])
   const selectedIds = useMemo(() => references.map(message => message.id), [references])
   const canonicalMessages = useCanonicalMessagesById(selectedIds)
   const selectedResources = selectedIds.map(id => { const row = registry?.collections.messages.get(id); return row?.channelId === channelId ? row : undefined })
@@ -291,15 +274,18 @@ function MessageContextSheetContent({
     })
   }, [canonicalMessages, references, cached])
 
-  const anchorId = cached?.notFound ? null : localAnchorId ?? cached?.anchorId ?? targetId ?? null
+  const anchorId = cached?.notFound ? null : localAnchorId ?? cached?.anchorId ?? directTargetId ?? null
 
   const canonicalPending = !cached?.notFound && (canonicalMessages === undefined || !graphReady)
-  const anchorMissing = cached?.notFound === true || resolved?.notFound === true
+  const anchorMissing = cached?.notFound === true
 
-  const jumpToReply = useCallback((id: string) => {
-    if (references.some(message => message.id === id)) setLocalAnchorId(id)
-    else { setLocalAnchorId(null); setNestedId(id) }
-  }, [references, setLocalAnchorId, setNestedId])
+  const jumpToReply = useCallback((id: string, seq?: number) => {
+    if (references.some(message => message.id === id)) { setLocalAnchorId(id); return }
+    const row = registry?.collections.messages.get(id)
+    const resolvedSeq = seq ?? (row?.channelId === channelId ? row.seq : undefined)
+    setLocalAnchorId(null)
+    setNestedTarget(resolvedSeq != null ? resolvedSeq : id)
+  }, [channelId, references, registry, setLocalAnchorId, setNestedTarget])
 
   const findMessage = useCallback(
     (id: string): Msg | undefined => {
@@ -461,7 +447,7 @@ function MessageContextSheetContent({
     }
   }, [open, anchorId, targetSeq, renderRows.length])
 
-  const displayedSeq = canonicalMessages?.get(anchorId ?? "")?.seq ?? (requestedId ? undefined : targetSeq)
+  const displayedSeq = canonicalMessages?.get(anchorId ?? "")?.seq ?? (typeof activeTarget === "number" ? activeTarget : undefined)
 
   return (
     <CommunitySheet
@@ -481,11 +467,11 @@ function MessageContextSheetContent({
       bodyRef={bodyRef}
       bodyClassName="px-4 py-3"
     >
-      {!anchorMissing && !renderRows.length && !(query.isError || lookup.isError) && <ContextSkeleton />}
+      {!anchorMissing && !renderRows.length && !query.isError && <ContextSkeleton />}
 
-      {(query.isError || lookup.isError) && (
+      {query.isError && (
         <p className="py-8 text-center text-sm text-muted-foreground">
-          Couldn&rsquo;t load the message. <Button variant="ghost" size="sm" type="button" className="h-auto p-0 underline" onClick={() => { void (lookup.isError ? lookup.refetch() : query.refetch()) }}>Retry</Button>
+          Couldn&rsquo;t load the message. <Button variant="ghost" size="sm" type="button" className="h-auto p-0 underline" onClick={() => { void query.refetch() }}>Retry</Button>
         </p>
       )}
 
@@ -539,7 +525,7 @@ function ContextRows({
   onPreviewImage,
   onPreviewAttachment,
 }: {
-  onJumpToId: (id: string) => void
+  onJumpToId: (id: string, seq?: number) => void
   rows: RenderMsg[]
   viewerUserId: string
   anchorId: string | null

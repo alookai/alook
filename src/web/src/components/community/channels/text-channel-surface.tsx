@@ -32,7 +32,8 @@ export function TextChannelSurface({
   channelTitleState = "ready",
   viewer,
   canManagePins,
-  anchorMessageId,
+  anchorMessageId = null,
+  anchorSeq = null,
   onNavigateParent,
   canShowLeaveChannel,
   onLeaveChannel,
@@ -56,7 +57,8 @@ export function TextChannelSurface({
   channelTitleState?: MessageHeaderTitleState
   viewer: { id: string; name: string; discriminator?: string; avatar: string }
   canManagePins: boolean
-  anchorMessageId: string | null
+  anchorMessageId?: string | null
+  anchorSeq?: number | null
   onNavigateParent?: () => void
   canShowLeaveChannel?: boolean
   onLeaveChannel?: () => Promise<void>
@@ -91,6 +93,7 @@ export function TextChannelSurface({
     serverId,
     viewerUserId: viewer.id,
     anchorMessageId,
+    anchorSeq,
     threadsEnabled: rightPanel === "threads",
   })
   useEffect(() => {
@@ -113,6 +116,7 @@ export function TextChannelSurface({
       channelName={channelName}
       viewer={viewer}
       anchorMessageId={anchorMessageId}
+      anchorSeq={anchorSeq}
       feed={feed}
       uiHandlers={uiHandlers}
       onOpenThread={onOpenThread}
@@ -145,6 +149,7 @@ export function TextChannelSurface({
           messageListProps={{
             ...buildMessageListProps(feed),
             onOpenContextId: controller.openContextId,
+            onOpenContextSeq: controller.openContextSeq,
             channel: channelName,
             pinnedIds: controller.pinnedIds,
             onOpenThread,

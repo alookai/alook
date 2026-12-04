@@ -45,7 +45,7 @@ function currentMessageRead(channelId: string) {
 describe("ordinary message page",()=>{
   it.each(["dm", "text"] as const)("uses actual HTTP decoding for a complete %s single message before navigation", async type => {
     api.realBoundary = true
-    const wire = singleMessageReadFixture(messageResourceFixture({ id: "message_1", channelId: "actual_channel", authorId: "author", authorName: "Author", authorAvatarVersion: 0 }))
+    const wire = singleMessageReadFixture(messageResourceFixture({ id: "message_1", channelId: "actual_channel", seq: 7, authorId: "author", authorName: "Author", authorAvatarVersion: 0 }))
     const metadata = CommunityChannelReadSchema.parse({ contractVersion: BUSINESS_SCHEMA_VERSION, channelId: "actual_channel",
       channel: channelResourceFixture({ id: "actual_channel", type, serverId: type === "dm" ? null : "actual_server" }),
       access: { channelId: "actual_channel", canRead: true, canSend: true, canCreateDiscussion: type === "text" } })
@@ -58,17 +58,18 @@ describe("ordinary message page",()=>{
       return new Response(JSON.stringify(path.includes("/messages/") ? wire : metadata), { headers: { "content-type": "application/json", [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) } })
     }))
     render(<MessageRoute messageId="message_1"/>,{wrapper})
-    await waitFor(() => expect(navigation.replace).toHaveBeenCalledExactlyOnceWith(type === "dm" ? "/c/me/actual_channel" : "/c/channels/actual_server/actual_channel"))
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledExactlyOnceWith(type === "dm" ? "/c/me/actual_channel?seq=7" : "/c/channels/actual_server/actual_channel?seq=7"))
     expect(requests).toEqual(["/api/community/messages/message_1", "/api/community/channels/actual_channel"])
     expect(api.read).not.toHaveBeenCalled()
   })
 
-  it.each(["dm","text","forum","thread"])("resolves a %s through the permission door then replaces with its bare conversation URL",async type=>{
+  it.each(["dm", "group_dm", "text", "forum", "thread"])("resolves a %s through the permission door then replaces with its conversation URL carrying seq", async type => {
+    const isDmLike = type === "dm" || type === "group_dm"
     api.read.mockResolvedValueOnce(currentMessageRead("actual_channel"))
-      .mockResolvedValueOnce({id:"actual_channel",type,serverId:type==="dm"?null:"actual_server",archived:false})
-    render(<MessageRoute messageId="message_1"/>,{wrapper})
-    await waitFor(()=>expect(navigation.replace).toHaveBeenCalledExactlyOnceWith(type==="dm"?"/c/me/actual_channel":"/c/channels/actual_server/actual_channel"))
-    expect(api.read.mock.calls.map(([path])=>path)).toEqual(["/api/community/messages/message_1","/api/community/channels/actual_channel"])
+      .mockResolvedValueOnce({ id: "actual_channel", type, serverId: isDmLike ? null : "actual_server", archived: false })
+    render(<MessageRoute messageId="message_1"/>, { wrapper })
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledExactlyOnceWith(isDmLike ? "/c/me/actual_channel?seq=1" : "/c/channels/actual_server/actual_channel?seq=1"))
+    expect(api.read.mock.calls.map(([path]) => path)).toEqual(["/api/community/messages/message_1", "/api/community/channels/actual_channel"])
   })
   it("does not use a cached canonical message as permission proof",async()=>{
     owner.client.setQueryData(communityKeys.message("message_1"),{id:"message_1",channelId:"cached_channel"})
@@ -104,7 +105,7 @@ describe("ordinary message page",()=>{
     api.read.mockResolvedValueOnce(currentMessageRead("channel_1"))
       .mockResolvedValueOnce({id:"channel_1",type:"dm",serverId:null,archived:false})
     fireEvent.click(screen.getByRole("button",{name:"Retry"}))
-    await waitFor(()=>expect(navigation.replace).toHaveBeenCalledExactlyOnceWith("/c/me/channel_1"))
+    await waitFor(()=>expect(navigation.replace).toHaveBeenCalledExactlyOnceWith("/c/me/channel_1?seq=1"))
     expect(api.read.mock.calls.map(([path])=>path)).toEqual([
       "/api/community/messages/message_1", "/api/community/messages/message_1",
       "/api/community/messages/message_1", "/api/community/channels/channel_1",

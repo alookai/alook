@@ -43,7 +43,7 @@ export interface MessageRowProps {
   onCopyId?: (id: string, selectedText?: string) => void
   onRetryId?: (id: string) => void
   onDismissId?: (id: string) => void
-  onJumpToId?: (id: string) => void
+  onJumpToId?: (id: string, seq?: number) => void
   onPreviewImage?: (image: ImagePreview) => void
   onPreviewAttachment?: (attachment: FileAttachment) => void
   resolveUserName?: (userId: string) => string

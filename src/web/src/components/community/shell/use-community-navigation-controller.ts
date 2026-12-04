@@ -94,7 +94,7 @@ export function useCommunityNavigationController(
   const captureEntryIntent = useCallback((href: string, resume = false) => {
     const noop = href === publishedHref && !navigationPending
     const search = new URLSearchParams(normalizeCommunityHref(href).search)
-    if (!noop || resume || search.has("msg") || search.has("seq")) {
+    if (!noop || resume || search.has("seq")) {
       setEntryIntent({ href, ...(resume ? { resume: true } : {}) })
     }
     return noop

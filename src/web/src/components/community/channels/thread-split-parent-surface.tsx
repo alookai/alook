@@ -141,7 +141,7 @@ export function ThreadSplitParentSurface({
         channelTitleState={!metadata.canonical ? "pending" : metadata.canonical.name === null ? "unavailable" : "ready"}
         viewer={viewer}
         canManagePins={canManageServer(members.myRole)}
-        anchorMessageId={null}
+        anchorSeq={null}
         onNavigateParent={onNavigateParent}
         canShowLeaveChannel={members.canShowLeaveChannel}
         onLeaveChannel={members.onLeaveChannel}

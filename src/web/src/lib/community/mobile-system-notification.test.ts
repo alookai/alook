@@ -115,9 +115,19 @@ describe("mobile notification native value parsing", () => {
     })).toBeNull()
   })
 
-  it("accepts only the flat allowlisted activation with optional viewer identity", () => {
+  it("accepts only the flat allowlisted activation with optional viewer identity and seq", () => {
     const activation = { notificationId, messageId: "message_1", targetId: "channel_1" }
     expect(parseMobileSystemNotificationActivation(activation)).toEqual(activation)
+    expect(parseMobileSystemNotificationActivation({ ...activation, seq: 42 })).toEqual({
+      ...activation,
+      seq: 42,
+    })
+    expect(parseMobileSystemNotificationActivation({ ...activation, seq: "42" })).toEqual({
+      ...activation,
+      seq: 42,
+    })
+    expect(parseMobileSystemNotificationActivation({ ...activation, seq: 0 })).toBeNull()
+    expect(parseMobileSystemNotificationActivation({ ...activation, seq: "not-a-seq" })).toBeNull()
     expect(parseMobileSystemNotificationActivation({ ...activation, viewerUserId: "viewer_1" })).toEqual({
       ...activation,
       viewerUserId: "viewer_1",

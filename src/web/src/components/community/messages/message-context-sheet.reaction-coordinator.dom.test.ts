@@ -94,8 +94,7 @@ function sheetCache(me: boolean) {
 function seedContext(initial: ReturnType<typeof sheetCache>) {
   const proof = captureCommunityLiveSnapshotToken(owner.client, "channel_1")
   const qualification = conversationListScopeKey({ proof, tag: null })
-  const key = [...communityKeys.messageContext("channel", "channel_1", "message_1"), qualification]
-  owner.client.setQueryData([...communityKeys.messageContext("channel", "channel_1", 1), qualification], { id: "message_1", proof, notFound: false })
+  const key = [...communityKeys.messageContext("channel", "channel_1", 1), qualification]
   owner.client.setQueryData(key, { ...initial, proof, messages: initial.messages.map(({ id }) => ({ id })) })
   return key
 }

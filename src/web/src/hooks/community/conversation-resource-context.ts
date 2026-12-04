@@ -17,6 +17,7 @@ type ConversationResourceInput = {
   channelId: string
   serverId: string | null
   anchorMessageId: string | null
+  anchorSeq: number | null
   tag: string | null
   preferTail: boolean
   newAfterSeq: number | null

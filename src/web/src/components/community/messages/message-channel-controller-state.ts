@@ -46,6 +46,7 @@ import {
   runAcceptedMessageIntent,
 } from "./message-channel-controller-send"
 import { channelHref, removeCommunityParam } from "@/lib/community/community-route"
+import { THREAD_OPENER_HANDOFF_PARAM } from "@/hooks/community/thread-opener-read-handoff"
 import type {
   MessageChannelControllerProps,
   MessageChannelControllerValue,
@@ -60,7 +61,8 @@ export function useMessageChannelController({
   channelName,
   forumParentChannelId,
   viewer,
-  anchorMessageId,
+  anchorMessageId = null,
+  anchorSeq = null,
   feed,
   uiHandlers,
   onOpenThread,
@@ -82,7 +84,11 @@ export function useMessageChannelController({
   const replyMessage = replyIntent ? replyResources?.get(replyIntent.id) : undefined
   const replyTo = useMemo(() => replyIntent && replyMessage ? { ...replyIntent, text: messagePreviewText(replyMessage) } : replyIntent, [replyIntent, replyMessage])
   const [localSubmitVersion, setLocalSubmitVersion] = useAtom(useCreateAtom(0))
-  const targetEntry = useMemo(() => ({ entry: feed.positionEntry, atom: createAtom<string | null>(anchorMessageId) }), [anchorMessageId, feed.positionEntry])
+  const resolvedAnchorMessageId = feed.resolvedAnchorMessageId ?? anchorMessageId ?? null
+  const targetEntry = useMemo(
+    () => ({ entry: feed.positionEntry, atom: createAtom<string | null>(resolvedAnchorMessageId) }),
+    [resolvedAnchorMessageId, feed.positionEntry],
+  )
   const [scrollTargetId, setScrollTargetId] = useAtom(targetEntry.atom)
   const [contextTarget, setContextTarget] = useAtom(useCreateAtom<MessageContextTarget | null>(null))
   const { mutateAsync: sendMessageAsync } = useSendMessage()
@@ -123,8 +129,13 @@ export function useMessageChannelController({
 
   const openContextId = useCallback((messageId: string) => {
     source.capture()()
+    const row = getCommunityDbRegistry(profileQueryClient)?.collections.messages.get(messageId)
+    if (row?.channelId === channelId && row.seq != null) {
+      setContextTarget({ serverId, channelId, label: channelName, seq: row.seq })
+      return
+    }
     setContextTarget({ serverId, channelId, label: channelName, messageId })
-  }, [source, setContextTarget, serverId, channelId, channelName])
+  }, [source, profileQueryClient, setContextTarget, serverId, channelId, channelName])
 
   const onSheetReply = useCallback((target: ReplyTarget) => {
     if (contextTarget && contextTarget.channelId !== channelId) {
@@ -232,17 +243,71 @@ export function useMessageChannelController({
   }, [channelId, channelName, forumParentChannelId, profileQueryClient, serverId])
 
   const seqParam = searchParams.get("seq")
+  const hasOpenerHandoff = searchParams.get(THREAD_OPENER_HANDOFF_PARAM) !== null
   const searchParamsString = searchParams.toString()
   useEffect(() => {
-    if (!active || pathname !== channelHref(serverParam, channelId) || !seqParam) return
+    if (!active || pathname !== channelHref(serverParam, channelId) || !seqParam || hasOpenerHandoff) return
     const seq = Number(seqParam)
     if (!Number.isSafeInteger(seq) || seq < 1) return
-    const message = actionContext.get().messageIds.map(getMessage).find((item) => item?.seq === seq)
-    if (message) setScrollTargetId(message.id)
-    else setContextTarget({ serverId, channelId, label: channelName, seq })
+    const message = feed.messages.find((item) => item.seq === seq)
+      ?? actionContext.get().messageIds.map(getMessage).find((item) => item?.seq === seq)
+    if (message) {
+      setScrollTargetId(message.id)
+    } else if (
+      anchorSeq === seq
+      && feed.resolvedAnchorMessageId
+      && feed.targetPositionDataState !== "pending"
+      && !feed.retryingInitialLoad
+      && !feed.isError
+      && !feed.targetLoadError
+    ) {
+      setScrollTargetId(feed.resolvedAnchorMessageId)
+    } else if (
+      anchorSeq === seq
+      && (
+        feed.targetPositionDataState === "pending"
+        || feed.retryingInitialLoad
+        || feed.isLoading
+        || feed.isFetching
+        || (!feed.initialDisplayReady && !feed.isError && !feed.targetLoadError)
+      )
+    ) {
+      return
+    } else if (anchorSeq === seq && (feed.isError || feed.targetLoadError || feed.targetPositionDataState === "error")) {
+      return
+    } else if (anchorSeq === seq) {
+      return
+    } else {
+      setContextTarget({ serverId, channelId, label: channelName, seq })
+    }
     const href = `${pathname}${searchParamsString ? `?${searchParamsString}` : ""}`
     router.replace(removeCommunityParam(href, "seq"), { scroll: false })
-  }, [active, seqParam, serverId, serverParam, channelId, channelName, pathname, router, searchParamsString, actionContext, getMessage, setContextTarget, setScrollTargetId])
+  }, [
+    active,
+    anchorSeq,
+    hasOpenerHandoff,
+    seqParam,
+    serverId,
+    serverParam,
+    channelId,
+    channelName,
+    pathname,
+    router,
+    searchParamsString,
+    actionContext,
+    getMessage,
+    feed.messages,
+    feed.resolvedAnchorMessageId,
+    feed.targetPositionDataState,
+    feed.retryingInitialLoad,
+    feed.isLoading,
+    feed.isFetching,
+    feed.initialDisplayReady,
+    feed.isError,
+    feed.targetLoadError,
+    setContextTarget,
+    setScrollTargetId,
+  ])
 
   const messageScope = useMemo(
     () => ({ kind: "channel" as const, id: channelId, serverId }),

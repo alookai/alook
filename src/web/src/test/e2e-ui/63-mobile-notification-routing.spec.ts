@@ -95,7 +95,7 @@ test.describe("mobile notification chat routes (native bridge simulation)", () =
   test("ordinary channel msg permalink retains its message anchor", async ({ caseActors }, testInfo) => {
     const actors = await caseActors(["alice", "bob"])
     const { asUser } = actors
-    const { serverId, channelId, channelMessageId } = await prepareCase1(actors)
+    const { serverId, channelId, channelMessageId, channelSeq } = await prepareCase1(actors)
     const laterIds: string[] = []
     for (let index = 0; index < DEFAULT_MESSAGE_PAGE_SIZE + 8; index += 1) {
       laterIds.push(await actors.seed.seedMessage("alice", channelId, `Later window message ${index}`))
@@ -139,9 +139,9 @@ test.describe("mobile notification chat routes (native bridge simulation)", () =
     const entryResponse = page.waitForResponse(response => {
       const url = new URL(response.url())
       return response.request().method() === "GET" && url.pathname === `/api/community/channels/${channelId}/messages`
-        && url.searchParams.get("entry") === "1" && url.searchParams.get("anchor") === channelMessageId
+        && url.searchParams.get("entry") === "1" && url.searchParams.get("anchorSeq") === String(channelSeq)
     })
-    const response = await page.goto(`/c/channels/${serverId}/${channelId}?msg=${channelMessageId}`, { waitUntil: "domcontentloaded" })
+    const response = await page.goto(`/c/channels/${serverId}/${channelId}?seq=${channelSeq}`, { waitUntil: "domcontentloaded" })
     expect(response?.ok()).toBe(true)
     const html = await response!.text()
     expectPublicCommunityDocument(html)
@@ -189,22 +189,21 @@ test.describe("mobile notification chat routes (native bridge simulation)", () =
       const { page } = await asUser("bob", devices["iPhone 13"])
       const targetId = surface === "dm" ? dmId : channelId
       const messageId = surface === "dm" ? dmMessageId : channelMessageId
+      const targetSeq = surface === "dm" ? dmSeq : channelSeq
       const route = surface === "dm" ? `/c/me/${targetId}` : `/c/channels/${serverId}/${targetId}`
       const responsePromise = page.waitForResponse((response) => {
         const url = new URL(response.url())
         return url.pathname === `/api/community/channels/${targetId}/messages`
-          && url.searchParams.get("anchor") === messageId && response.ok()
+          && url.searchParams.get("anchorSeq") === String(targetSeq) && response.ok()
       })
-      await page.goto(`${route}?seq=${surface === "dm" ? dmSeq : channelSeq}`)
+      await page.goto(`${route}?seq=${targetSeq}`)
       const response = await responsePromise
       const payload = await response.json()
       const content = surface === "dm" ? "DM notification route evidence" : "Channel notification route evidence"
       expect(payload.messages).toEqual(expect.arrayContaining([expect.objectContaining({ id: messageId, content })]))
-      const sheet = page.locator('[data-slot="sheet-content"]')
-      await expect(sheet).toBeVisible()
-      await expect(sheet.locator('[data-anchor-row="1"]').getByText(
-        content, { exact: true },
-      )).toBeVisible()
+      const inScroller = page.getByTestId(tid.messageScroller).getByTestId(tid.message(messageId)).getByText(content, { exact: true })
+      const inSheet = page.locator('[data-slot="sheet-content"] [data-anchor-row="1"]').getByText(content, { exact: true })
+      await expect(inScroller.or(inSheet).first()).toBeVisible()
       await testInfo.attach("permalink-context", { body: JSON.stringify({ status: response.status(), messageId, url: page.url() }), contentType: "application/json" })
       await testInfo.attach("context", { body: await page.screenshot(), contentType: "image/png" })
     })

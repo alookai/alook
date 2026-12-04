@@ -16,7 +16,8 @@ import { captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 import { apiFetchCommunity } from "./account-cache-lifecycle"
 import { avatarInitial } from "./avatar"
 import { presentCanonicalMessage } from "./message-wire"
-import type { Msg } from "./models/message"
+import { ApiError } from "@/lib/errors"
+import type { MessagesReadPage, Msg } from "./models/message"
 
 export type ScheduleViewMode = "week" | "agenda"
 
@@ -51,6 +52,9 @@ export type ScheduleSourceMessage = {
   accessible: boolean
   status?: ScheduleSourceMessageStatus | (string & {})
   channelLabel?: string | null
+  channelId?: string | null
+  serverId?: string | null
+  seq?: number | null
   excerpt?: string | null
   unavailableReason?: string | null
 }
@@ -203,6 +207,9 @@ function mapScheduleEventDto(
       accessible,
       status: dto.sourceMessage.status,
       channelLabel: accessible ? (dto.sourceMessage.ref ?? dto.sourceMessage.channelRef) : null,
+      channelId: accessible ? (dto.sourceMessage.channelId ?? null) : null,
+      serverId: accessible ? (dto.sourceMessage.serverId ?? null) : null,
+      seq: accessible ? (dto.sourceMessage.seq ?? null) : null,
       excerpt: accessible ? dto.sourceMessage.preview : null,
       unavailableReason: accessible ? null : unavailableSourceReason(dto.sourceMessage.status),
     },
@@ -269,7 +276,7 @@ export function scheduleEventsQueryOptions(params: {
   })
 }
 
-export function presentScheduleBoundMessage(read: CommunityMessageRead): ScheduleBoundMessage {
+export function presentScheduleBoundMessage(read: Pick<CommunityMessageRead, "message"> & Partial<Pick<CommunityMessageRead, "profiles">>): ScheduleBoundMessage {
   const profilesById = new Map((read.profiles ?? []).map((profile) => [profile.id, profile]))
   const presented = presentCanonicalMessage(read.message)
   const authorProfile = read.message.authorId ? profilesById.get(read.message.authorId) : undefined
@@ -287,13 +294,43 @@ export function presentScheduleBoundMessage(read: CommunityMessageRead): Schedul
   }
 }
 
-export function scheduleSourceMessageQueryOptions(messageId: string) {
+export type ScheduleSourceMessageTarget = {
+  messageId: string
+  channelId?: string | null
+  seq?: number | null
+}
+
+export function scheduleSourceMessageQueryOptions(target: string | ScheduleSourceMessageTarget) {
+  const normalized: ScheduleSourceMessageTarget = typeof target === "string"
+    ? { messageId: target }
+    : target
+  const cacheKey = normalized.channelId && normalized.seq != null
+    ? `${normalized.channelId}#${normalized.seq}`
+    : normalized.messageId
   return queryOptions({
-    queryKey: communityKeys.scheduleSourceMessage(messageId),
+    queryKey: communityKeys.scheduleSourceMessage(cacheKey),
     queryFn: async ({ client, signal }): Promise<ScheduleBoundMessage> => {
       const token = captureCommunityLiveSnapshotToken(client)
+      if (normalized.channelId && normalized.seq != null) {
+        const page = await apiFetchCommunity<MessagesReadPage>(
+          `/api/community/channels/${encodeURIComponent(normalized.channelId)}/messages?anchorSeq=${normalized.seq}&limit=1`,
+          {
+            signal,
+            headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_RESOURCE_CONTRACT_VERSION) },
+          },
+          token,
+        )
+        const matched = (page.messages ?? []).find((message) => message.seq === normalized.seq)
+        if (!matched) {
+          throw new ApiError("Source message not found", 404)
+        }
+        return presentScheduleBoundMessage({
+          message: matched,
+          profiles: page.profiles ?? [],
+        })
+      }
       const read = await apiFetchCommunity<CommunityMessageRead>(
-        `/api/community/messages/${encodeURIComponent(messageId)}`,
+        `/api/community/messages/${encodeURIComponent(normalized.messageId)}`,
         {
           signal,
           headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_RESOURCE_CONTRACT_VERSION) },

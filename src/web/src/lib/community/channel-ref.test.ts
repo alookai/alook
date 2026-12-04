@@ -1,5 +1,12 @@
-import { describe, it, expect } from "vitest"
-import { resolveChannelRefBase, resolveServerRefBase, type ChannelRefDirectory } from "./channel-ref"
+import { describe, it, expect, vi } from "vitest"
+import {
+  extractRefServerHandle,
+  navigateToChannelRefTarget,
+  parseDisplayRefParts,
+  resolveChannelRefBase,
+  resolveServerRefBase,
+  type ChannelRefDirectory,
+} from "./channel-ref"
 
 const directory: ChannelRefDirectory = [
   {
@@ -131,5 +138,60 @@ describe("resolveServerRefBase", () => {
   it("returns null for malformed input", () => {
     expect(resolveServerRefBase(directory, "not-a-ref")).toBeNull()
     expect(resolveServerRefBase(directory, "/")).toBeNull()
+  })
+})
+
+describe("navigateToChannelRefTarget & ref display helpers", () => {
+  it("forwards messageSeq on cross-channel server navigation and group DM navigation", () => {
+    const navigate = vi.fn()
+    const navigatePath = vi.fn()
+    const jumpToSeq = vi.fn()
+
+    navigateToChannelRefTarget(
+      { server: { id: "srv_1", name: "Studio" }, channel: { id: "chn_1", name: "general", parentChannelId: null } },
+      42,
+      { navigate, navigatePath, jumpToSeq },
+      "chn_other",
+    )
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("srv_1", "chn_1", { seq: 42 })
+
+    navigateToChannelRefTarget(
+      { server: null, channel: { id: "grp_1", name: "Group", parentChannelId: null } },
+      18,
+      { navigate, navigatePath, jumpToSeq },
+      "chn_other",
+    )
+    expect(navigatePath).toHaveBeenCalledExactlyOnceWith("/c/me/grp_1?seq=18")
+
+    navigateToChannelRefTarget(
+      { server: null, channel: { id: "grp_1", name: "Group", parentChannelId: null } },
+      18,
+      { navigate, navigatePath, jumpToSeq },
+      "grp_1",
+    )
+    expect(jumpToSeq).toHaveBeenCalledExactlyOnceWith(18)
+  })
+
+  it("extracts server handles and formats DM, group DM, and server display ref parts", () => {
+    expect(extractRefServerHandle("/Studio#0042/general#9")).toBe("Studio#0042")
+    expect(extractRefServerHandle("bad-ref")).toBeNull()
+    expect(parseDisplayRefParts("/.dm/Alli#6011#14")).toEqual({
+      serverPrefix: "DM",
+      label: "@Alli",
+      seqSuffix: 14,
+      showIcon: false,
+    })
+    expect(parseDisplayRefParts("/.group/grp_123#7")).toEqual({
+      label: "Group chat",
+      seqSuffix: 7,
+      showIcon: true,
+      icon: "group",
+    })
+    expect(parseDisplayRefParts("/Studio#0042/general/#5#19")).toEqual({
+      serverPrefix: "Studio",
+      label: "general / #5",
+      seqSuffix: 19,
+      showIcon: true,
+    })
   })
 })
