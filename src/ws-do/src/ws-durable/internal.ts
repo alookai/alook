@@ -1,4 +1,5 @@
 import type { CommunityContract, Logger } from "@alook/shared"
+import type { BotTypingAuthCache } from "./bot-typing-auth-cache"
 import type { ChannelAccessCache } from "./channel-access-cache"
 import type { ScopeRoomState } from "./scope-room"
 
@@ -84,5 +85,6 @@ export interface WsDurableContext {
   readonly typingDedupMs: number
   readonly subrequestBatchSize: number
   readonly channelAccessCache: ChannelAccessCache
+  readonly botTypingAuthCache?: BotTypingAuthCache
   readonly scopeRoom: ScopeRoomState
 }

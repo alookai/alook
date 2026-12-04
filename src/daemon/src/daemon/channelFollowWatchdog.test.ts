@@ -258,4 +258,35 @@ describe("ChannelFollowWatchdog", () => {
     watchdog.observeTurnOutcome("bot_1", true);
     expect(watchdog.isPausedByError("bot_1")).toBe(false);
   });
+
+  it("includes followed typingChannels on watchdog wakes and matches channels by id or ref", async () => {
+    const clock = createFakeClock();
+    const delivered: Array<{ agentId: string; typingChannels?: readonly { channelId: string; channel?: string }[] }> = [];
+    const watchdog = new ChannelFollowWatchdog({
+      now: clock.now,
+      setTimer: clock.setTimer,
+      clearTimer: clock.clearTimer,
+      deliver: (agentId, msg) => {
+        delivered.push({ agentId, typingChannels: msg.typingChannels });
+        return true;
+      },
+    });
+
+    watchdog.applyMutation({ agentId: "bot_1", state: "following", channelId: "c1", channel: "/Alook#5620/gus-infra" });
+    watchdog.applyMutation({ agentId: "bot_1", state: "following", channel: "/Alook#5620/no-id" });
+
+    expect(watchdog.findFollowedChannel("bot_1", { channelId: "c1" })?.channel).toBe("/Alook#5620/gus-infra");
+    expect(watchdog.findFollowedChannel("bot_1", { channel: "/alook#5620/gus-infra" })?.channelId).toBe("c1");
+    expect(watchdog.findFollowedChannel("bot_1", { channel: "/Alook#5620/other" })).toBeUndefined();
+
+    await clock.advanceBy(60_000);
+    expect(delivered).toEqual([
+      {
+        agentId: "bot_1",
+        typingChannels: [{ channelId: "c1", channel: "/Alook#5620/gus-infra" }],
+      },
+    ]);
+
+    watchdog.stop();
+  });
 });

@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers"
 import { createLogger, TYPING_INDICATOR_THROTTLE_MS } from "@alook/shared"
 import type { WsDurableContext } from "./ws-durable/internal"
+import { BotTypingAuthCache } from "./ws-durable/bot-typing-auth-cache"
 import { ChannelAccessCache } from "./ws-durable/channel-access-cache"
 import { createScopeRoomState, handleScopeRoomFetch } from "./ws-durable/scope-room"
 import {
@@ -40,6 +41,8 @@ export class WebSocketDurableObject extends DurableObject<Env> {
 
   private channelAccessCache = new ChannelAccessCache()
 
+  private botTypingAuthCache = new BotTypingAuthCache()
+
   private scopeRoom = createScopeRoomState()
 
   private static readonly SUBREQUEST_BATCH_SIZE = 40
@@ -54,6 +57,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
       typingDedupMs: TYPING_INDICATOR_THROTTLE_MS,
       subrequestBatchSize: WebSocketDurableObject.SUBREQUEST_BATCH_SIZE,
       channelAccessCache: this.channelAccessCache,
+      botTypingAuthCache: this.botTypingAuthCache,
       scopeRoom: this.scopeRoom,
     }
   }

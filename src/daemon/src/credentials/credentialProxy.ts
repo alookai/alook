@@ -199,6 +199,7 @@ export const DEFAULT_CAPABILITY_RESOLVER: CapabilityResolver = resolveProxyCapab
 export interface ProxySendTarget {
   channel?: string;
   channelId?: string;
+  follow?: "start" | "end";
 }
 
 export interface CredentialProxyOptions {
@@ -565,6 +566,7 @@ export async function startCredentialProxy(
   const memoryCommitResetError = localServices?.memory?.onResetError ?? options.onMemoryCommitResetError;
   const piiProxy = localServices?.pii ?? options.pii;
   const applyFollowMutation = localServices?.follow?.applyMutation ?? options.onChannelFollowMutation;
+  const onFollowMessageSent = localServices?.follow?.onMessageSent;
   const localExternalSend = localServices?.im?.sendExternalReply ?? options.onLocalExternalSend;
   const machineService = localServices?.machine;
   const selfMachineId = localServices?.machineId ?? machineService?.machineId;
@@ -695,6 +697,7 @@ export async function startCredentialProxy(
       // ── 4. Request transforms (PII send / external-send) ─────────────────
       let filteredBody: Buffer | undefined;
       let filteredSendChannel: string | undefined;
+      let filteredSendFollow: "start" | "end" | undefined;
       let piiTriggeredFilters: { id: string; name: string }[] = [];
       let extFiltered: Awaited<ReturnType<typeof filterPiiExternalSendRequest>> | undefined;
 
@@ -713,6 +716,7 @@ export async function startCredentialProxy(
           const filtered = await filterPiiRequest(req, reg.agentId, piiProxy);
           filteredBody = filtered.body;
           filteredSendChannel = filtered.channel;
+          filteredSendFollow = filtered.follow;
           piiTriggeredFilters = filtered.triggeredFilters;
         } catch (error) {
           writePiiError(res, error);
@@ -822,10 +826,11 @@ export async function startCredentialProxy(
         const pathChannelId = matched.params.channelId && matched.params.channelId !== "resolve"
           ? matched.params.channelId
           : undefined;
-        if (filteredSendChannel || pathChannelId) {
+        if (filteredSendChannel || pathChannelId || filteredSendFollow) {
           sendTarget = {
             ...(filteredSendChannel ? { channel: filteredSendChannel } : {}),
             ...(pathChannelId ? { channelId: pathChannelId } : {}),
+            ...(filteredSendFollow ? { follow: filteredSendFollow } : {}),
           };
         }
       }
@@ -892,7 +897,9 @@ export async function startCredentialProxy(
         responseTransforms.push(
           createSyncChannelFollowTransform({
             agentId: reg.agentId,
+            ...(sendTarget?.channelId ? { targetChannelId: sendTarget.channelId } : {}),
             applyFollowMutation,
+            onMessageSent: onFollowMessageSent,
           }),
         );
       }

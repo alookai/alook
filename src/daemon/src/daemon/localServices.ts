@@ -19,6 +19,11 @@ export interface LocalChannelFollowService {
     channel: string;
     channelId?: string;
   }) => void;
+  onMessageSent?: (input: {
+    agentId: string;
+    channel?: string;
+    channelId?: string;
+  }) => void;
 }
 
 export interface LocalImService {

@@ -154,9 +154,15 @@ export async function filterPiiRequest(
   request: IncomingMessage,
   botId: string,
   pii: PiiProxy,
-): Promise<{ body: Buffer; triggeredFilters: { id: string; name: string }[]; channel?: string }> {
+): Promise<{
+  body: Buffer;
+  triggeredFilters: { id: string; name: string }[];
+  channel?: string;
+  follow?: "start" | "end";
+}> {
   const body = await readJson(request);
   const channel = typeof body.channel === "string" && body.channel.trim().length > 0 ? body.channel : undefined;
+  const follow = body.follow === "start" || body.follow === "end" ? body.follow : undefined;
   const content = body.content;
   if (!content || typeof content !== "object" || Array.isArray(content)
     || ((content as { text?: unknown }).text !== undefined && typeof (content as { text?: unknown }).text !== "string")) {
@@ -174,6 +180,7 @@ export async function filterPiiRequest(
       body: Buffer.from(JSON.stringify(body)),
       triggeredFilters: filteredQuestion.triggeredFilters,
       ...(channel ? { channel } : {}),
+      ...(follow ? { follow } : {}),
     };
   }
   const { text, triggeredFilters } = await pii.filterWithResult(botId, (content as { text?: string }).text ?? "");
@@ -184,6 +191,7 @@ export async function filterPiiRequest(
     body: Buffer.from(JSON.stringify(body)),
     triggeredFilters,
     ...(channel ? { channel } : {}),
+    ...(follow ? { follow } : {}),
   };
 }
 

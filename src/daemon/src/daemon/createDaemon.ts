@@ -169,10 +169,14 @@ export function emitImplicitTypingStopOnSend(args: {
   agentId: string;
   targetChannel?: string;
   targetChannelId?: string;
+  follow?: "start" | "end";
+  isFollowed?: boolean;
   typingTracker: Pick<TypingScopeTracker, "remove" | "resolveChannelId">;
   reportAgentTypingStop?: (info: { agentId: string; channelId: string }) => void;
 }): void {
   if (args.subcommand !== "send") return;
+  if (args.follow === "start") return;
+  if (args.follow !== "end" && args.isFollowed) return;
   const channelId = args.targetChannelId
     ?? (args.targetChannel ? args.typingTracker.resolveChannelId(args.agentId, args.targetChannel) : undefined);
   if (!channelId) return;
@@ -718,7 +722,29 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         imConnectorManager.sendExternalReply(agentId, externalRef, text, attachments),
     },
     follow: {
-      applyMutation: (input) => followWatchdogRef?.applyMutation(input),
+      applyMutation: (input) => {
+        followWatchdogRef?.applyMutation(input);
+        if (input.state === "following") {
+          if (input.channelId) {
+            keepFollowedChannelTyping(input.agentId, input.channelId, input.channel);
+          }
+          return;
+        }
+        const channelId = input.channelId
+          || typingTracker.resolveChannelId(input.agentId, input.channel);
+        if (channelId && typingTracker.remove(input.agentId, channelId)) {
+          channelRef?.reportAgentTypingStop?.({ agentId: input.agentId, channelId });
+        }
+      },
+      onMessageSent: (input) => {
+        const followed = followWatchdogRef?.findFollowedChannel(input.agentId, {
+          channelId: input.channelId,
+          channel: input.channel,
+        });
+        if (followed?.channelId) {
+          keepFollowedChannelTyping(input.agentId, followed.channelId, followed.channel);
+        }
+      },
     },
     memory: {
       commit: ({ agentId, launchId }, input) => {
@@ -802,11 +828,20 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         payload: { subcommand, ...(metadata ? { propertyType: metadata.propertyType } : {}) },
       }, context);
 
+      const isFollowed = Boolean(
+        sendTarget
+        && followWatchdogRef?.findFollowedChannel(agentId, {
+          channelId: sendTarget.channelId,
+          channel: sendTarget.channel,
+        }),
+      );
       emitImplicitTypingStopOnSend({
         subcommand,
         agentId,
         targetChannel: sendTarget?.channel,
         targetChannelId: sendTarget?.channelId,
+        follow: sendTarget?.follow,
+        isFollowed,
         typingTracker,
         reportAgentTypingStop: channelRef?.reportAgentTypingStop?.bind(channelRef),
       });
@@ -1014,6 +1049,14 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         channel.reportAgentTyping?.({ agentId, channelId });
       }
     }
+  }
+  function keepFollowedChannelTyping(agentId: string, channelId: string, channelRefName?: string): void {
+    if (stopping || !channelId || !typingHeartbeats.has(agentId)) return;
+    typingTracker.add(agentId, channelId, channelRefName);
+    // Always re-emit once after a followed send commits so the browser's
+    // `clearTypingIndicator` on `community:message.create` is immediately
+    // superseded without waiting for the next 5s heartbeat tick.
+    channel.reportAgentTyping?.({ agentId, channelId });
   }
   function emitTypingStopsForActiveScopes(agentId: string): void {
     for (const channelId of typingTracker.snapshot(agentId)) {
@@ -1509,6 +1552,17 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       // restarting the interval + firing a duplicate immediate frame.
       if (info.state === "starting" || info.state === "running") {
         router?.markLocallyStarted(info.agentId);
+        if (info.state === "running" && !typingTracker.hasAny(info.agentId)) {
+          const followed = followWatchdogRef?.getFollowedChannels(info.agentId) ?? [];
+          if (followed.length > 0) {
+            activateTypingChannels(
+              info.agentId,
+              followed
+                .map((entry) => ({ channelId: entry.channelId.trim(), channel: entry.channel }))
+                .filter((entry) => entry.channelId.length > 0),
+            );
+          }
+        }
         if (!typingHeartbeats.has(info.agentId)) {
           startTypingHeartbeat(info.agentId);
         }

@@ -23,6 +23,7 @@ import { deliverBotErrorDmAlert, recordBotHealthyActivity } from "./bot-error-al
 import type { CommunityMachineIdentity, WsDurableContext } from "./internal"
 import {
   broadcastToAudience,
+  dispatchTypingEvent,
   fanOutTyping,
   fanOutTypingStop,
   notifyUserDO,
@@ -277,6 +278,19 @@ export async function handleTypingFrame(
   if (!typingParse.success) return false
 
   const { agentId, channelId } = typingParse.data
+  const cached = context.botTypingAuthCache?.get(identity.machineId, agentId, channelId)
+  if (cached) {
+    const event = {
+      type: WS_EVENTS.TYPING_START,
+      channelId,
+      userId: agentId,
+      name: cached.name,
+      discriminator: cached.discriminator,
+    }
+    await dispatchTypingEvent(context, agentId, channelId, event, cached.route)
+    return true
+  }
+
   const db = createDb(context.env.DB)
   await handleFrameForBoundBot(context, {
     frameType: "agent_typing",
@@ -288,7 +302,6 @@ export async function handleTypingFrame(
     ),
     isMatch: (binding) => binding.isActive && binding.machineId === identity.machineId,
     write: async (binding) => {
-
       const event = {
         type: WS_EVENTS.TYPING_START,
         channelId,
@@ -296,7 +309,14 @@ export async function handleTypingFrame(
         name: binding.name,
         discriminator: binding.discriminator,
       }
-      await fanOutTyping(context, agentId, channelId, event)
+      const route = await fanOutTyping(context, agentId, channelId, event)
+      if (route) {
+        context.botTypingAuthCache?.set(identity.machineId, agentId, channelId, {
+          name: binding.name ?? null,
+          discriminator: binding.discriminator ?? null,
+          route,
+        })
+      }
     },
   })
   return true
