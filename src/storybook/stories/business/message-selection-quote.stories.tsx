@@ -1,5 +1,6 @@
 import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
+import { expect, waitFor } from "storybook/test"
 import { messagePreviewText } from "@alook/shared"
 import { Fixtures } from "../../../web/src/app/brand-visual/app-components"
 import { Composer } from "../../../web/src/components/community/messages/composer"
@@ -20,7 +21,7 @@ const INITIAL_MESSAGES: Msg[] = [
     authorName: "Alli",
     authorAvatar: "A",
     content:
-      "We can ship the selection quote flow purely on the frontend by reusing `replyToId` and prepending a line-by-line Markdown blockquote on send.\n\nDesktop and mobile share the same floating Quote pill positioned at the active text selection.",
+      "We can ship the selection quote flow purely on the frontend by reusing `replyToId` and prepending a line-by-line Markdown blockquote on send.\n\nDesktop floats the solid primary Quote pill above the selection; mobile places it below to stay clear of the OS selection menu.",
     createdAt: "2026-12-02T10:00:00.000Z",
   },
   {
@@ -193,10 +194,68 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
+async function selectDemoQuotePhrase(
+  canvasElement: HTMLElement,
+  expectedPlacement: "above" | "below",
+) {
+  const targetPhrase = "Highlight any single sentence"
+  const textNode = await waitFor(() => {
+    const body = canvasElement.querySelector('[data-msg-id="story-quote-2"] [data-community-message-body]')
+    if (!body) throw new Error("Waiting for story-quote-2 message body")
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT)
+    let current = walker.nextNode()
+    while (current) {
+      if (current.textContent?.includes(targetPhrase)) return current as Text
+      current = walker.nextNode()
+    }
+    throw new Error("Waiting for quotable phrase text node")
+  })
+  // Wait for webfonts and MessageList's initial scroll-to-bottom layout pass to
+  // settle so late reflow scroll events do not dismiss the selection pill.
+  await document.fonts?.ready
+  await new Promise<void>((resolve) => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => resolve())
+    })
+  })
+  const applySelection = () => {
+    const start = textNode.textContent!.indexOf(targetPhrase)
+    const range = document.createRange()
+    range.setStart(textNode, start)
+    range.setEnd(textNode, start + targetPhrase.length)
+    const selection = window.getSelection()
+    selection?.removeAllRanges()
+    selection?.addRange(range)
+    document.dispatchEvent(new Event("selectionchange"))
+  }
+
+  applySelection()
+
+  await waitFor(async () => {
+    let pill = document.body.querySelector<HTMLElement>(
+      '[data-testid="community-message-selection-quote-pill"]',
+    )
+    if (!pill) {
+      applySelection()
+      pill = document.body.querySelector<HTMLElement>(
+        '[data-testid="community-message-selection-quote-pill"]',
+      )
+    }
+    await expect(pill).not.toBeNull()
+    await expect(pill).toHaveAttribute("data-placement", expectedPlacement)
+  })
+}
+
 export const DesktopFloatingQuote: Story = {
   args: { mode: "desktop" },
+  play: async ({ canvasElement }) => {
+    await selectDemoQuotePhrase(canvasElement, "above")
+  },
 }
 
 export const MobileFloatingQuote: Story = {
   args: { mode: "mobile" },
+  play: async ({ canvasElement }) => {
+    await selectDemoQuotePhrase(canvasElement, "below")
+  },
 }

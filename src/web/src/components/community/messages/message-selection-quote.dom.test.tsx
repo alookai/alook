@@ -289,6 +289,8 @@ describe("Message selection quote — unified floating Quote pill on desktop and
     const pill = screen.getByTestId(tid.messageSelectionQuotePill)
     expect(pill).toBeInTheDocument()
     expect(pill).toHaveAttribute(SELECTION_QUOTE_ATTR, "floating")
+    expect(pill).toHaveAttribute("data-placement", "above")
+    expect(screen.getByRole("button", { name: "Quote" })).toHaveAttribute("data-variant", "default")
 
     // Escape dismisses pill
     act(() => {
@@ -368,10 +370,12 @@ describe("Message selection quote — unified floating Quote pill on desktop and
     const pill = screen.getByTestId(tid.messageSelectionQuotePill)
     expect(pill).toBeInTheDocument()
     expect(pill).toHaveAttribute(SELECTION_QUOTE_ATTR, "floating")
+    expect(pill).toHaveAttribute("data-placement", "below")
     expect(pill).toHaveTextContent("Quote")
     expect(pill.querySelectorAll("button")).toHaveLength(1)
 
     const quoteBtn = screen.getByRole("button", { name: "Quote" })
+    expect(quoteBtn).toHaveAttribute("data-variant", "default")
     const mouseDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true })
     quoteBtn.dispatchEvent(mouseDown)
     expect(mouseDown.defaultPrevented).toBe(true)
@@ -426,6 +430,19 @@ describe("Message selection quote — unified floating Quote pill on desktop and
     expect(sent.replyToId).toBe("m2")
     expect(sent.markdown).toContain("> ")
     expect(sent.markdown).toContain("\n\nNoted on mobile")
+
+    // Mobile flips above when the selection sits near the bottom viewport boundary
+    act(() => {
+      selectTextRange(
+        textNodes[0]!,
+        0,
+        textNodes[textNodes.length - 1]!,
+        textNodes[textNodes.length - 1]!.length,
+        { top: 730, left: 120, right: 280, bottom: 752, width: 160, height: 22 },
+      )
+      document.dispatchEvent(new Event("selectionchange"))
+    })
+    expect(screen.getByTestId(tid.messageSelectionQuotePill)).toHaveAttribute("data-placement", "above")
   })
 
   it("suppresses selection quote UI when read-only (no onQuote) or while selectMode is active", () => {

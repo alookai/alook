@@ -1,7 +1,8 @@
 import { MESSAGE_ID_ATTR, MESSAGE_ID_SELECTOR } from "@/lib/community/conversation-dom-contract"
 
 export const MAX_SELECTION_QUOTE_CHARS = 1_000
-const SELECTION_QUOTE_FLOATING_GAP_PX = 8
+export const SELECTION_QUOTE_FLOATING_GAP_PX = 8
+export const SELECTION_QUOTE_MOBILE_FLOATING_GAP_PX = 16
 const SELECTION_QUOTE_VIEWPORT_MARGIN_PX = 12
 const SELECTION_QUOTE_BODY_SELECTOR = "[data-community-message-body]"
 export const SELECTION_QUOTE_ATTR = "data-message-selection-quote"
@@ -48,10 +49,12 @@ export type ResolvedMessageSelectionQuote = {
   boundaryRect?: SelectionQuoteRect | null
 }
 
+export type FloatingQuotePlacement = "above" | "below"
+
 export type FloatingQuotePosition = {
   left: number
   top: number
-  placement: "above" | "below"
+  placement: FloatingQuotePlacement
 }
 
 function sliceCodeUnitsSafely(value: string, maxUnits: number): string {
@@ -256,6 +259,7 @@ export function computeFloatingQuotePosition({
   viewportWidth,
   viewportHeight,
   boundaryRect,
+  preferredPlacement = "above",
   gap = SELECTION_QUOTE_FLOATING_GAP_PX,
   margin = SELECTION_QUOTE_VIEWPORT_MARGIN_PX,
 }: {
@@ -265,6 +269,7 @@ export function computeFloatingQuotePosition({
   viewportWidth: number
   viewportHeight: number
   boundaryRect?: SelectionQuoteRect | null
+  preferredPlacement?: FloatingQuotePlacement
   gap?: number
   margin?: number
 }): FloatingQuotePosition {
@@ -285,6 +290,23 @@ export function computeFloatingQuotePosition({
   const maxTop = Math.max(minTop, maxBottom - pillHeight)
 
   const aboveTop = selectionRect.top - pillHeight - gap
+  const belowTop = selectionRect.bottom + gap
+
+  if (preferredPlacement === "below") {
+    if (belowTop + pillHeight <= maxBottom) {
+      return {
+        left,
+        top: Math.max(minTop, belowTop),
+        placement: "below",
+      }
+    }
+    return {
+      left,
+      top: Math.min(maxTop, Math.max(minTop, aboveTop)),
+      placement: "above",
+    }
+  }
+
   if (aboveTop >= minTop) {
     return {
       left,
@@ -293,7 +315,6 @@ export function computeFloatingQuotePosition({
     }
   }
 
-  const belowTop = selectionRect.bottom + gap
   return {
     left,
     top: Math.min(maxTop, Math.max(minTop, belowTop)),

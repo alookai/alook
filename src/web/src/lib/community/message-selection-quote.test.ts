@@ -52,14 +52,14 @@ describe("computeFloatingQuotePosition", () => {
   it("centers above the selection when headroom exists", () => {
     const pos = computeFloatingQuotePosition({
       selectionRect: { top: 200, left: 300, right: 420, bottom: 220, width: 120, height: 20 },
-      pillWidth: 84,
-      pillHeight: 34,
+      pillWidth: 80,
+      pillHeight: 32,
       viewportWidth: 1024,
       viewportHeight: 768,
     })
     expect(pos).toEqual({
-      left: 318,
-      top: 158,
+      left: 320,
+      top: 160,
       placement: "above",
     })
   })
@@ -67,15 +67,52 @@ describe("computeFloatingQuotePosition", () => {
   it("flips below the selection when near the top viewport or boundary edge", () => {
     const pos = computeFloatingQuotePosition({
       selectionRect: { top: 24, left: 200, right: 300, bottom: 44, width: 100, height: 20 },
-      pillWidth: 84,
-      pillHeight: 34,
+      pillWidth: 80,
+      pillHeight: 32,
       viewportWidth: 1024,
       viewportHeight: 768,
+      preferredPlacement: "above",
     })
     expect(pos).toEqual({
-      left: 208,
+      left: 210,
       top: 52,
       placement: "below",
+    })
+  })
+
+  it("places below the selection when preferredPlacement is below and bottom room exists", () => {
+    const pos = computeFloatingQuotePosition({
+      selectionRect: { top: 200, left: 100, right: 260, bottom: 224, width: 160, height: 24 },
+      pillWidth: 80,
+      pillHeight: 32,
+      viewportWidth: 390,
+      viewportHeight: 844,
+      boundaryRect: { top: 64, left: 0, right: 390, bottom: 740, width: 390, height: 676 },
+      preferredPlacement: "below",
+      gap: 16,
+    })
+    expect(pos).toEqual({
+      left: 140,
+      top: 240,
+      placement: "below",
+    })
+  })
+
+  it("flips above the selection when preferredPlacement is below and bottom-clipped", () => {
+    const pos = computeFloatingQuotePosition({
+      selectionRect: { top: 688, left: 100, right: 260, bottom: 712, width: 160, height: 24 },
+      pillWidth: 80,
+      pillHeight: 32,
+      viewportWidth: 390,
+      viewportHeight: 844,
+      boundaryRect: { top: 64, left: 0, right: 390, bottom: 740, width: 390, height: 676 },
+      preferredPlacement: "below",
+      gap: 16,
+    })
+    expect(pos).toEqual({
+      left: 140,
+      top: 640,
+      placement: "above",
     })
   })
 

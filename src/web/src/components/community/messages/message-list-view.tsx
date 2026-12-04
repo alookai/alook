@@ -40,6 +40,7 @@ export function renderMessageListView(
       {activeQuote && selectionQuoteState && (
         <SelectionQuotePill
           quote={activeQuote}
+          hoverCapable={props.hoverCapable}
           onQuote={selectionQuoteState.quoteSelection}
         />
       )}
