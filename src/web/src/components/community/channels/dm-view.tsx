@@ -3,11 +3,16 @@
 import { Lock } from "@/components/icons/lucide";
 import { EmptyState } from "../empty-state"
 import { useCanonicalMessagesById } from "@/lib/community-db/projections"
-import { messagePreviewText } from "@alook/shared"
-import { normalizeQuotedSelectionText } from "@/lib/community/message-selection-quote"
+import { messagePreviewText, type MentionType } from "@alook/shared"
+import {
+  buildTextSelectionQuote,
+  formatQuoteSourceRef,
+  type BlockQuotePayload,
+  type QuoteChipJumpTarget,
+} from "@/lib/community/message-selection-quote"
 
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { toast } from "sonner"
@@ -22,7 +27,14 @@ import { GroupDmInviteDialog } from "@/components/community/channels/create-grou
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import { MessageContextSheet } from "@/components/community/messages/message-context-sheet"
-import { Composer, ComposerSkeleton, type SendAttachment } from "@/components/community/messages/composer"
+import { MessagePaneNavigationProvider } from "@/components/community/messages/message-pane-navigation"
+import {
+  Composer,
+  ComposerSkeleton,
+  type ComposerHandle,
+  type SendAttachment,
+} from "@/components/community/messages/composer"
+import type { ComposerSendMeta } from "@/components/community/messages/composer-types"
 import { ConversationSurface } from "./conversation-surface"
 import { buildMessageListProps } from "./build-message-list-props"
 import type { FileAttachment, ImagePreview, ReplyTarget } from "@/lib/community/models/message"
@@ -324,6 +336,7 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
     }
   }, [friends, resolveGroupMemberName, currentUser.id, currentUser.name, dm])
 
+  const composerRef = useRef<ComposerHandle>(null)
   const messagesRef = useLatestRef(messages)
   const sendAllowedRef = useLatestRef(sendAllowed)
 
@@ -345,16 +358,28 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
     },
     onQuote: (id: string, quotedText: string) => {
       const m = messagesRef.current.find((x) => x.id === id)
-      const normalized = normalizeQuotedSelectionText(quotedText)
-      if (m && !m.failed && normalized) {
-        setReplyTo({
-          id: m.id,
-          ...(m.authorId ? { authorId: m.authorId } : {}),
-          authorName: m.authorName ?? "",
-          text: messagePreviewText(m),
-          quotedText: normalized,
-        })
-      }
+      if (!m || m.failed) return
+      const sourceRef = formatQuoteSourceRef({ kind: "dm", seq: m.seq })
+      const quote = buildTextSelectionQuote(m.id, quotedText, undefined, {
+        sourceRef,
+        sourceSeq: m.seq ?? null,
+        sourceChannelId: dmId,
+      })
+      if (quote) composerRef.current?.insertQuote(quote)
+    },
+    onQuoteBlock: (id: string, block: BlockQuotePayload) => {
+      const m = messagesRef.current.find((x) => x.id === id)
+      if (!m || m.failed) return
+      const sourceRef = formatQuoteSourceRef({ kind: "dm", seq: m.seq })
+      composerRef.current?.insertQuote({
+        messageId: m.id,
+        kind: block.kind,
+        preview: block.preview,
+        quotedText: block.quotedText,
+        ...(sourceRef ? { sourceRef } : {}),
+        ...(typeof m.seq === "number" && m.seq >= 1 ? { sourceSeq: m.seq } : {}),
+        sourceChannelId: dmId,
+      })
     },
     onCopy: (id: string, selectedText?: string) => {
       const m = messagesRef.current.find((x) => x.id === id)
@@ -422,14 +447,31 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
 
   // DM endpoint ignores mentionType. Replies are supported — the backend
   // persists replyToId for DMs too.
-  const acceptDmSend = (markdown: string, attachments?: SendAttachment[]): boolean => {
+  const acceptDmSend = (
+    markdown: string,
+    attachments?: SendAttachment[],
+    _mentionType?: MentionType,
+    meta?: ComposerSendMeta,
+  ): boolean => {
     if (!sendAllowed) return false
     const assertActive = sendView.capture()
+    let effectiveReplyTo = replyTo ?? undefined
+    if (!effectiveReplyTo && meta?.inferredReplyToId) {
+      const target = messagesRef.current.find((x) => x.id === meta.inferredReplyToId)
+      if (target && !target.failed) {
+        effectiveReplyTo = {
+          id: target.id,
+          ...(target.authorId ? { authorId: target.authorId } : {}),
+          authorName: target.authorName ?? "",
+          text: messagePreviewText(target),
+        }
+      }
+    }
     const receipt = acceptDmMessage({
       assertActive,
       dmId,
       content: markdown,
-      replyTo: replyTo ?? undefined,
+      replyTo: effectiveReplyTo,
       attachments,
       author: {
         id: currentUser.id,
@@ -445,6 +487,16 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
     setReplyTo(null)
     return true
   }
+
+  const handleJumpToQuote = useCallback((target: QuoteChipJumpTarget) => {
+    if (target.sourceSeq !== null) {
+      jumpToSeq(target.sourceSeq)
+      return
+    }
+    if (target.messageId) {
+      openContextId(target.messageId)
+    }
+  }, [jumpToSeq, openContextId])
 
   const handleTyping = useCallback(() => {
     if (sendAllowedRef.current) communityWsSendTyping(communityRuntime, { channelId: dmId })
@@ -492,6 +544,7 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
           : undefined
 
   return (
+    <MessagePaneNavigationProvider channelId={dmId} jumpToSeq={jumpToSeq}>
     <ConversationSurface
       channelId={dmId}
       subtype="dm"
@@ -531,6 +584,7 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
         onReact: dmBlocked ? undefined : messageActions.onReact,
         onReply: dmBlocked ? undefined : messageActions.onReply,
         onQuote: dmBlocked || !sendAllowed ? undefined : messageActions.onQuote,
+        onQuoteBlock: dmBlocked || !sendAllowed ? undefined : messageActions.onQuoteBlock,
         onSubmitDecisionCard: sendAllowed ? sendDmDecisionReply : undefined,
         onCopy: messageActions.onCopy,
         onMark: dmBlocked ? undefined : messageActions.onMark,
@@ -583,6 +637,7 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
         </div>
       ) : readDenied ? null : !sendAllowed ? <ComposerSkeleton /> : (
         <Composer
+          ref={composerRef}
           sendContract="accepted"
           channel={displayName}
           channelType={metadata.data?.type}
@@ -591,6 +646,7 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
           channelRefCandidates={channelRefCandidates}
           channelRefCandidateSource={channelRefCandidateSource}
           onChannelRefIntent={handleChannelRefIntent}
+          onJumpToQuote={handleJumpToQuote}
           onAcceptSend={acceptDmSend}
           onTyping={handleTyping}
           replyingTo={replyTo ?? undefined}
@@ -638,5 +694,6 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
         </>
       )}
     />
+    </MessagePaneNavigationProvider>
   )
 }

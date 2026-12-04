@@ -31,7 +31,7 @@ export function useUiHandlers() {
     replacePath: (href: string) => ui.get().uiHandlers.replacePath?.(href),
     jumpToSeq: (seq: number) => ui.get().uiHandlers.jumpToSeq?.(seq),
     cancelPendingNavigation: () => ui.get().uiHandlers.cancelPendingNavigation?.(),
-    navigate: (serverId: string, channelId?: string) => ui.get().uiHandlers.navigate?.(serverId, channelId),
+    navigate: (serverId: string, channelId?: string, options?: { seq?: number }) => ui.get().uiHandlers.navigate?.(serverId, channelId, options),
     openMessageContext: (target: Parameters<NonNullable<CommunityUiHandlers["openMessageContext"]>>[0]) => ui.get().uiHandlers.openMessageContext?.(target),
   }), [ui])
 }

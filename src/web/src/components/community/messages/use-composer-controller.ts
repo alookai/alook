@@ -22,7 +22,7 @@ import {
   scheduleComposerDraftWrite,
 } from "@/lib/community/composer-draft"
 import { detectMentionType } from "@/lib/community/mention-extension"
-import { composeQuotedMessageMarkdown } from "@/lib/community/message-selection-quote"
+import { insertQuoteChip, resolveInferredQuoteReplyToId } from "@/lib/community/quote-chip-extension"
 import { buildPasteDom } from "@/lib/community/paste-plain-text"
 import {
   clipboardFiles,
@@ -37,6 +37,7 @@ import {
   isVisuallyBareEmpty,
   normalizeComposerPaste,
   serializeComposerDocument,
+  serializeComposerTextWithoutQuotes,
 } from "./composer-schema"
 import type { ComposerHandle, ComposerProps } from "./composer-types"
 import { mentionNodesForCaretInsertion, textNodeForCaretInsertion } from "./caret-text-insertion"
@@ -68,6 +69,7 @@ export function useComposerController(
     channelRefCandidates = [],
     channelRefCandidateSource,
     onChannelRefIntent,
+    onJumpToQuote,
     sendContract,
     onAcceptSend,
     onDeferredSubmit,
@@ -112,6 +114,7 @@ export function useComposerController(
     nextLongPasteIndex: 1,
     suppress: false,
     previousHasContent: false,
+    onJumpToQuote,
   })
   const enterKeyHint = isForumThreadBody || !hoverCapable ? "enter" : "send"
   const resolvedPlaceholder = placeholder ?? (context === "channel" ? `Message /${channel}` : `Message ${channel}`)
@@ -233,9 +236,10 @@ export function useComposerController(
       draftKey,
       hideAttach,
       scope,
+      onJumpToQuote,
       ...(state.scope !== scope ? { scopeVersion: state.scopeVersion + 1, nextLongPasteIndex: 1 } : {}),
     }))
-  }, [scope, draftKey, hideAttach, protocol])
+  }, [scope, draftKey, hideAttach, onJumpToQuote, protocol])
 
   const fireTyping = useCallback(() => {
     const onTypingLatest = latestRef.current.onTyping
@@ -257,11 +261,13 @@ export function useComposerController(
   const domKeyDownGuard = useMemo(() => createComposerDomKeyDownGuard(), [])
   const extensions = useMemo(
     () => [
-      ...composerDocumentExtensions(),
+      ...composerDocumentExtensions({
+        onJumpToQuote: (target) => protocol.get().onJumpToQuote?.(target),
+      }),
       suggestions.mentionExtension,
       suggestions.channelRefExtension,
     ],
-    [suggestions.mentionExtension, suggestions.channelRefExtension],
+    [protocol, suggestions.mentionExtension, suggestions.channelRefExtension],
   )
   const editorProps = useMemo<NonNullable<Parameters<typeof useEditor>[0]["editorProps"]>>(
     () => ({
@@ -501,12 +507,13 @@ export function useComposerController(
         if (!isCurrent()) return
         const sendable = hasSendableContent(targetEditor.state.doc)
         if (!sendable && preparedFiles.length === 0) return
-        const rawMarkdown = sendable ? serializeComposerDocument(targetEditor).trim() : ""
-        const markdown = composeQuotedMessageMarkdown(
-          rawMarkdown,
-          latestRef.current.replyingTo?.quotedText,
-        )
-        const mentionType = detectMentionType(rawMarkdown)
+        const markdown = sendable ? serializeComposerDocument(targetEditor).trim() : ""
+        const nonQuoteMarkdown = sendable ? serializeComposerTextWithoutQuotes(targetEditor) : ""
+        const mentionType = detectMentionType(nonQuoteMarkdown)
+        const inferredReplyToId = latestRef.current.replyingTo
+          ? undefined
+          : resolveInferredQuoteReplyToId(targetEditor.state.doc)
+        const meta = inferredReplyToId ? { inferredReplyToId } : undefined
         const payload = pendingFilesToSendAttachments([...preparedFiles])
         const {
           sendContract: contract,
@@ -515,7 +522,12 @@ export function useComposerController(
           isForumThreadBody: forumMode,
         } = latestRef.current
         if (contract === "accepted") {
-          if (!acceptSend?.(markdown, payload, mentionType)) return
+          const acceptedResult = meta
+            ? acceptSend?.(markdown, payload, mentionType, meta)
+            : acceptSend?.(markdown, payload, mentionType)
+          if (!acceptedResult) return
+        } else if (meta) {
+          await deferredSubmit?.(markdown, payload, mentionType, meta)
         } else {
           await deferredSubmit?.(markdown, payload, mentionType)
         }
@@ -566,6 +578,12 @@ export function useComposerController(
       if (protocol.get().active && editor && mention.id && mention.label) {
         editor.chain().focus().insertContent(mentionNodesForCaretInsertion(mention, editor.state)).run()
       }
+    },
+    insertQuote: (quote) => {
+      if (!protocol.get().active || !editor) return
+      suppressSuggestions(() => {
+        insertQuoteChip(editor, quote)
+      })
     },
     submitNow: () => {
       send()

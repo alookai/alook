@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
@@ -6,13 +6,16 @@ import { messagePreviewText, type MentionType } from "@alook/shared"
 import type { Msg, ReplyTarget, SendAttachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import {
+  buildTextSelectionQuote,
+  formatQuoteSourceRef,
   resolveMessageSelectionQuote,
   SELECTION_QUOTE_ATTR,
   type QuotableMessageSnapshot,
+  type QuoteChipJumpTarget,
 } from "@/lib/community/message-selection-quote"
 import { ConversationFooterShell, ConversationFooterSlotProvider } from "./conversation-footer-shell"
 import { MessageList } from "./message-list"
-import { Composer } from "./composer"
+import { Composer, type ComposerHandle } from "./composer"
 
 const MESSAGES: Msg[] = [
   {
@@ -91,6 +94,7 @@ function QuoteConversationHarness({
   hoverCapable,
   messages = MESSAGES,
   onSendCapture,
+  onJumpToQuote,
 }: {
   hoverCapable: boolean
   messages?: Msg[]
@@ -100,19 +104,26 @@ function QuoteConversationHarness({
     mentionType: MentionType | undefined
     attachments: SendAttachment[] | undefined
   }) => void
+  onJumpToQuote?: (target: QuoteChipJumpTarget) => void
 }) {
+  const composerRef = useRef<ComposerHandle>(null)
   const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null)
 
   const handleQuote = (id: string, quotedText: string) => {
     const message = messages.find((item) => item.id === id)
     if (!message || message.failed) return
-    setReplyTo({
-      id: message.id,
-      ...(message.authorId ? { authorId: message.authorId } : {}),
-      authorName: message.authorName ?? "",
-      text: messagePreviewText(message),
-      quotedText,
+    const sourceRef = formatQuoteSourceRef({
+      kind: "channel",
+      serverHandle: "Alook#5620",
+      channelName: "general",
+      seq: message.seq,
     })
+    const quote = buildTextSelectionQuote(message.id, quotedText, undefined, {
+      sourceRef,
+      sourceSeq: message.seq ?? null,
+      sourceChannelId: "ch-quote",
+    })
+    if (quote) composerRef.current?.insertQuote(quote)
   }
 
   return (
@@ -140,16 +151,18 @@ function QuoteConversationHarness({
         </div>
         <ConversationFooterShell>
           <Composer
+            ref={composerRef}
             channel="general"
             context="channel"
             members={[]}
             sendContract="accepted"
+            onJumpToQuote={onJumpToQuote}
             replyingTo={replyTo ?? undefined}
             onCancelReply={() => setReplyTo(null)}
-            onAcceptSend={(markdown, attachments, mentionType) => {
+            onAcceptSend={(markdown, attachments, mentionType, meta) => {
               onSendCapture({
                 markdown,
-                replyToId: replyTo?.id,
+                replyToId: replyTo?.id ?? meta?.inferredReplyToId,
                 mentionType,
                 attachments,
               })
@@ -269,17 +282,23 @@ describe("resolveMessageSelectionQuote DOM guards", () => {
   })
 })
 
-describe("Message selection quote — unified floating Quote pill on desktop and mobile", () => {
-  it("desktop: shows floating Quote pill, dismisses on Escape/scroll/collapse, quotes into replyingTo, and sends blockquote with replyToId without broadcasting quoted @everyone", async () => {
+describe("Message selection quote — line-start quoteChip on desktop and mobile", () => {
+  it("desktop: inserts a jumpable line-start quoteChip, supports chip jump and remove, and sends canonical blockquote with inferred replyToId without broadcasting quoted @everyone", async () => {
     const onSendCapture = vi.fn()
-    const view = render(<QuoteConversationHarness hoverCapable onSendCapture={onSendCapture} />)
+    const onJumpToQuote = vi.fn()
+    const view = render(
+      <QuoteConversationHarness
+        hoverCapable
+        onSendCapture={onSendCapture}
+        onJumpToQuote={onJumpToQuote}
+      />,
+    )
     const scroller = view.getByTestId(tid.messageScroller)
     const m1Body = view.getByTestId(tid.message("m1")).querySelector("[data-community-message-body]")!
     const m1Nodes = allTextNodes(m1Body)
     const mentionNode = m1Nodes.find((node) => node.textContent?.includes("@everyone"))!
     const tailNode = m1Nodes[m1Nodes.length - 1]!
 
-    // Select text containing "@everyone and a sharp detail"
     const selectPhrase = () => {
       selectTextRange(mentionNode, 0, tailNode, tailNode.length)
       document.dispatchEvent(new Event("selectionchange"))
@@ -306,7 +325,7 @@ describe("Message selection quote — unified floating Quote pill on desktop and
     })
     expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
 
-    // Re-trigger and click Quote
+    // Re-trigger and click Quote -> inserts line-start quoteChip without opening replyingTo bar
     act(() => { selectPhrase() })
     const quoteBtn = screen.getByRole("button", { name: "Quote" })
     const mouseDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true })
@@ -317,16 +336,44 @@ describe("Message selection quote — unified floating Quote pill on desktop and
       fireEvent.click(quoteBtn)
     })
     expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
-    const preview = view.container.querySelector('[data-slot="composer-reply-preview"]')!
-    expect(preview).toHaveTextContent("Quoting Alli")
-    expect(preview).toHaveTextContent("@everyone and a sharp detail to quote.")
+    expect(view.container.querySelector('[data-slot="composer-reply-preview"]')).toBeNull()
 
-    // Type reply in composer and send
-    const editable = view.container.querySelector<HTMLElement>('[contenteditable="true"]')!
-    await act(async () => {
-      editable.textContent = "Agreed on this point"
-      fireEvent.input(editable)
+    const chip = view.container.querySelector<HTMLElement>('[data-slot="composer-quote-chip"]')!
+    expect(chip).not.toBeNull()
+    expect(chip).toHaveAttribute("data-quote-kind", "text")
+    expect(chip).toHaveAttribute("data-source-ref", "/Alook#5620/general#1")
+    expect(chip).toHaveAttribute("data-source-seq", "1")
+    expect(chip.querySelector('[data-slot="composer-quote-chip-preview"]')).toHaveTextContent(
+      "@everyone and a sharp detail to quote.",
+    )
+
+    // Clicking the chip body jumps to the quoted message
+    const chipBody = chip.querySelector<HTMLButtonElement>('[data-slot="composer-quote-chip-body"]')!
+    expect(chipBody).toHaveAttribute("data-jumpable", "true")
+    act(() => {
+      fireEvent.click(chipBody)
     })
+    expect(onJumpToQuote).toHaveBeenCalledExactlyOnceWith({
+      messageId: "m1",
+      sourceRef: "/Alook#5620/general#1",
+      sourceSeq: 1,
+      sourceChannelId: "ch-quote",
+    })
+
+    // Clicking × removes the chip without triggering jump
+    const removeBtn = chip.querySelector<HTMLButtonElement>('[data-slot="composer-quote-chip-remove"]')!
+    act(() => {
+      fireEvent.click(removeBtn)
+    })
+    expect(view.container.querySelector('[data-slot="composer-quote-chip"]')).toBeNull()
+    expect(onJumpToQuote).toHaveBeenCalledOnce()
+
+    // Re-quote and send (quoteChip alone is sendable and infers single-source replyToId)
+    act(() => { selectPhrase() })
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: "Quote" }))
+    })
+
     const sendButton = await waitFor(() => {
       const btn = view.getByTestId(tid.composerSend)
       expect(btn).not.toBeDisabled()
@@ -338,33 +385,28 @@ describe("Message selection quote — unified floating Quote pill on desktop and
 
     await waitFor(() => expect(onSendCapture).toHaveBeenCalledOnce())
     expect(onSendCapture).toHaveBeenCalledWith({
-      markdown: "> @everyone and a sharp detail to quote.\n\nAgreed on this point",
+      markdown: "> /Alook#5620/general#1\n> @everyone and a sharp detail to quote.",
       replyToId: "m1",
       mentionType: undefined,
       attachments: undefined,
     })
   })
 
-  it("mobile: renders the same floating Quote pill via selectionchange, dismisses on Escape/scroll/collapse, and supports quote-send", async () => {
+  it("mobile: renders the same floating Quote pill via selectionchange, supports multi-message quotes omitting replyToId", async () => {
     const onSendCapture = vi.fn()
     const view = render(<QuoteConversationHarness hoverCapable={false} onSendCapture={onSendCapture} />)
     const scroller = view.getByTestId(tid.messageScroller)
+    const m1Body = view.getByTestId(tid.message("m1")).querySelector("[data-community-message-body]")!
     const m2Body = view.getByTestId(tid.message("m2")).querySelector("[data-community-message-body]")!
-    const textNodes: Text[] = []
-    const walker = document.createTreeWalker(m2Body, NodeFilter.SHOW_TEXT)
-    let current = walker.nextNode()
-    while (current) {
-      textNodes.push(current as Text)
-      current = walker.nextNode()
-    }
-    expect(textNodes.length).toBeGreaterThanOrEqual(2)
+    const m1Nodes = allTextNodes(m1Body)
+    const m2Nodes = allTextNodes(m2Body)
+    expect(m2Nodes.length).toBeGreaterThanOrEqual(2)
 
     const selectLines = () => {
-      selectTextRange(textNodes[0]!, 0, textNodes[textNodes.length - 1]!, textNodes[textNodes.length - 1]!.length)
+      selectTextRange(m2Nodes[0]!, 0, m2Nodes[m2Nodes.length - 1]!, m2Nodes[m2Nodes.length - 1]!.length)
       document.dispatchEvent(new Event("selectionchange"))
     }
 
-    // Select across both lines of message 2
     act(() => { selectLines() })
 
     const pill = screen.getByTestId(tid.messageSelectionQuotePill)
@@ -380,42 +422,33 @@ describe("Message selection quote — unified floating Quote pill on desktop and
     quoteBtn.dispatchEvent(mouseDown)
     expect(mouseDown.defaultPrevented).toBe(true)
 
-    // Escape dismisses pill on mobile
-    act(() => {
-      fireEvent.keyDown(document, { key: "Escape" })
-    })
+    // Escape, scroll, and collapse dismiss pill on mobile
+    act(() => { fireEvent.keyDown(document, { key: "Escape" }) })
     expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
 
-    // Scroll dismisses pill on mobile
     act(() => { selectLines() })
-    expect(screen.getByTestId(tid.messageSelectionQuotePill)).toBeInTheDocument()
-    act(() => {
-      fireEvent.scroll(scroller)
-    })
+    act(() => { fireEvent.scroll(scroller) })
     expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
 
-    // Collapsing selection hides the pill
     act(() => { selectLines() })
-    expect(screen.getByTestId(tid.messageSelectionQuotePill)).toBeInTheDocument()
     act(() => {
       window.getSelection()?.removeAllRanges()
       document.dispatchEvent(new Event("selectionchange"))
     })
     expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
 
-    // Re-select and tap Quote
+    // Quote message 2, then also quote message 1 -> 2 chips from different sources -> replyToId omitted
     act(() => { selectLines() })
-    act(() => {
-      fireEvent.click(screen.getByRole("button", { name: "Quote" }))
-    })
-    expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
-    expect(view.container.querySelector('[data-slot="composer-reply-preview"]')).toHaveTextContent("Quoting Gus")
+    act(() => { fireEvent.click(screen.getByRole("button", { name: "Quote" })) })
 
-    const editable = view.container.querySelector<HTMLElement>('[contenteditable="true"]')!
-    await act(async () => {
-      editable.textContent = "Noted on mobile"
-      fireEvent.input(editable)
+    act(() => {
+      selectTextRange(m1Nodes[0]!, 0, m1Nodes[0]!, m1Nodes[0]!.length)
+      document.dispatchEvent(new Event("selectionchange"))
     })
+    act(() => { fireEvent.click(screen.getByRole("button", { name: "Quote" })) })
+
+    expect(view.container.querySelectorAll('[data-slot="composer-quote-chip"]')).toHaveLength(2)
+
     const sendButton = await waitFor(() => {
       const btn = view.getByTestId(tid.composerSend)
       expect(btn).not.toBeDisabled()
@@ -427,17 +460,17 @@ describe("Message selection quote — unified floating Quote pill on desktop and
 
     await waitFor(() => expect(onSendCapture).toHaveBeenCalledOnce())
     const sent = onSendCapture.mock.calls[0]![0]
-    expect(sent.replyToId).toBe("m2")
-    expect(sent.markdown).toContain("> ")
-    expect(sent.markdown).toContain("\n\nNoted on mobile")
+    expect(sent.replyToId).toBeUndefined()
+    expect(sent.markdown).toContain("> /Alook#5620/general#2")
+    expect(sent.markdown).toContain("> /Alook#5620/general#1")
 
     // Mobile flips above when the selection sits near the bottom viewport boundary
     act(() => {
       selectTextRange(
-        textNodes[0]!,
+        m2Nodes[0]!,
         0,
-        textNodes[textNodes.length - 1]!,
-        textNodes[textNodes.length - 1]!.length,
+        m2Nodes[m2Nodes.length - 1]!,
+        m2Nodes[m2Nodes.length - 1]!.length,
         { top: 730, left: 120, right: 280, bottom: 752, width: 160, height: 22 },
       )
       document.dispatchEvent(new Event("selectionchange"))

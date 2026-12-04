@@ -26,7 +26,6 @@ import type {
   MentionCandidatePresentation,
   MentionPopupState,
 } from "@/lib/community/mention-extension"
-import { formatQuotedSelectionPreview } from "@/lib/community/message-selection-quote"
 import { tid } from "@/lib/community/testids"
 import { EmojiPickerPopover } from "./emoji-picker"
 import {
@@ -209,12 +208,6 @@ export function ComposerView({
   onEmojiPick,
 }: ComposerViewProps) {
   const nativeMobile = useHydratedClient() && isMobile()
-  const quotedPreview = replyingTo?.quotedText
-    ? formatQuotedSelectionPreview(replyingTo.quotedText)
-    : null
-  const isQuoteReply = Boolean(quotedPreview)
-  const replyPreview = quotedPreview ?? (replyingTo ? replyingTo.text : null)
-
   const hoverCapable = useHoverCapable()
   const emojiButton = (
     <Button variant="ghost" size="icon"
@@ -254,24 +247,23 @@ export function ComposerView({
 
       {replyingTo && (
         <div
-          data-quote-reply={isQuoteReply ? "true" : undefined}
           className="pointer-events-auto flex items-center gap-2 rounded-t-xl border border-b-0 border-border/40 bg-muted px-4 py-2 text-xs text-muted-foreground"
         >
           <div
             data-slot="composer-reply-preview"
-            className={`min-w-0 flex-1 truncate${isQuoteReply ? " border-l-2 border-foreground/25 pl-2" : ""}`}
+            className="min-w-0 flex-1 truncate"
           >
-            {isQuoteReply ? "Quoting " : "Replying to "}
+            Replying to{" "}
             <span className="font-medium text-foreground">
               {replyingTo.authorName}
             </span>
             <span aria-hidden="true"> · </span>
-            <span className="text-foreground/70">{replyPreview}</span>
+            <span className="text-foreground/70">{replyingTo.text}</span>
           </div>
           <IconButton variant="ghost" size="icon"
             onClick={onCancelReply}
             className="ml-auto grid size-4 shrink-0 place-items-center rounded-full hover:bg-foreground/10 hover:text-foreground"
-            tooltip={isQuoteReply ? "Cancel quote" : "Cancel reply"}
+            tooltip="Cancel reply"
           >
             <X className="size-3.5" />
           </IconButton>

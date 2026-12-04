@@ -279,4 +279,49 @@ describe("composer-draft", () => {
       vi.useRealTimers()
     }
   })
+
+  it("preserves quoteChip inline atoms across write, read, and legacy draft migration", () => {
+    const doc = {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "quoteChip",
+              attrs: {
+                messageId: "m1",
+                sourceRef: "/Alook#5620/general#12",
+                sourceSeq: 12,
+                sourceChannelId: "c1",
+                kind: "code",
+                preview: "ts · const x = 1",
+                quotedText: "```ts\nconst x = 1\n```",
+              },
+            },
+            { type: "text", text: " Looks right" },
+          ],
+        },
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "quoteChip",
+              attrs: {
+                messageId: "m2",
+                kind: "text",
+                preview: "Second quote",
+                quotedText: "Second quote",
+              },
+            },
+            { type: "text", text: " Agreed" },
+          ],
+        },
+      ],
+    }
+
+    writeComposerDraft("srv/multi-quote", doc)
+    expect(readComposerDraft("srv/multi-quote")).toEqual(doc)
+    expect(migrateLegacyComposerDraft(doc)).toBe(doc)
+  })
 })

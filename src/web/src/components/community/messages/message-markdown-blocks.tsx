@@ -1,6 +1,8 @@
 "use client"
 
 import {
+  Children,
+  cloneElement,
   createContext,
   isValidElement,
   useContext,
@@ -8,6 +10,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type ReactElement,
   type ReactNode,
 } from "react"
 import {
@@ -20,7 +23,7 @@ import {
   type ExtraProps,
   type StreamdownProps,
 } from "streamdown"
-import { ChevronsDownUp, ChevronsUpDown } from "lucide-react"
+import { ChevronsDownUp, ChevronsUpDown, Quote } from "lucide-react"
 import {
   Check,
   Copy,
@@ -41,9 +44,24 @@ import {
   usePersistedBlockExpanded,
 } from "@/hooks/community/use-message-block-actions"
 import { useIsShareImage } from "@/components/remote-image/share-image-context"
+import { useChannelRefTarget } from "@/hooks/community/use-channel-ref-target"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { parseChannelRefDestination } from "@/lib/community/channel-ref"
+import {
+  buildCodeBlockQuote,
+  buildMermaidBlockQuote,
+  buildTableBlockQuote,
+} from "@/lib/community/message-selection-quote"
 import { cn } from "@/lib/utils"
-import { MessageBlockActionBar, MessageBlockActionButton } from "./message-block-action-bar"
+import { useUiHandlers } from "@/stores/community"
+import { ChannelRefPill } from "./channel-ref-pill"
+import {
+  MessageBlockActionBar,
+  MessageBlockActionButton,
+  useMessageBlockActions,
+} from "./message-block-action-bar"
 import { MessageBlockFullscreenModal } from "./message-block-fullscreen-modal"
+import { useMessagePaneNavigation } from "./message-pane-navigation"
 
 const START_LINE_RE = /startLine=(\d+)/
 const NO_LINE_NUMBERS_RE = /\bnoLineNumbers\b/
@@ -77,7 +95,7 @@ export function useMessageMarkdownId(): string | undefined {
 
 function resolveBlockStorageKey(
   messageId: string | undefined,
-  kind: "table" | "code" | "mermaid",
+  kind: "table" | "code" | "mermaid" | "blockquote",
   node: ExtraProps["node"],
   fallbackContent: string,
 ): string | null {
@@ -90,14 +108,390 @@ function resolveBlockStorageKey(
 }
 
 function extractCodeText(children: ReactNode): string {
-  if (typeof children === "string") return children
-  if (isValidElement<{ children?: unknown }>(children) && typeof children.props.children === "string") {
-    return children.props.children
-  }
+  if (typeof children === "string" || typeof children === "number") return String(children)
   if (Array.isArray(children)) {
     return children.map((child) => extractCodeText(child)).join("")
   }
+  if (isValidElement<{ children?: ReactNode }>(children)) {
+    return extractCodeText(children.props.children)
+  }
   return ""
+}
+
+const DM_LEADING_SEQ_RE = /^[ \t]*#([1-9]\d*)(?:[ \t]*\r?\n([\s\S]*)|[ \t]*)$/
+const INTERACTIVE_QUOTE_DESCENDANT_SELECTOR =
+  'a, button, input, textarea, select, [role="button"], [data-slot="message-block-action-bar"]'
+
+type BlockquoteSourceHeader =
+  | { kind: "channelRef"; refText: string }
+  | { kind: "dmSeq"; seq: number }
+
+type ElementWithHastNode = ReactElement<{
+  children?: ReactNode
+  node?: { tagName?: string }
+}>
+
+function isElementTag(node: ReactNode, tagName: string): node is ElementWithHastNode {
+  if (!isValidElement<{ children?: ReactNode; node?: { tagName?: string } }>(node)) {
+    return false
+  }
+  return node.type === tagName || node.props.node?.tagName === tagName
+}
+
+function isChannelRefElement(node: ReactNode): node is ElementWithHastNode {
+  if (!isValidElement<{ children?: ReactNode; node?: { tagName?: string } }>(node)) {
+    return false
+  }
+  return node.type === ChannelRefPill || node.props.node?.tagName === "channelref"
+}
+
+function hasMeaningfulNodes(nodes: readonly ReactNode[]): boolean {
+  return nodes.some((node) => {
+    if (typeof node === "string") return node.trim().length > 0
+    if (typeof node === "number") return true
+    return isValidElement(node)
+  })
+}
+
+function stripLeadingLineBreak(nodes: readonly ReactNode[]): {
+  matchedBreak: boolean
+  rest: ReactNode[]
+} {
+  let index = 0
+  while (index < nodes.length) {
+    const current = nodes[index]
+    if (typeof current === "string" && /^[ \t]*$/.test(current)) {
+      index += 1
+      continue
+    }
+    break
+  }
+  if (index >= nodes.length) return { matchedBreak: false, rest: [] }
+
+  const head = nodes[index]
+  const tail = nodes.slice(index + 1)
+
+  if (typeof head === "string") {
+    const lineBreakMatch = head.match(/^[ \t]*\r?\n([\s\S]*)$/)
+    if (!lineBreakMatch) return { matchedBreak: false, rest: nodes.slice(index) }
+    const remainder = lineBreakMatch[1]
+    return {
+      matchedBreak: true,
+      rest: remainder ? [remainder, ...tail] : tail,
+    }
+  }
+
+  if (isElementTag(head, "br")) {
+    if (typeof tail[0] === "string") {
+      const stripped = tail[0].replace(/^\r?\n/, "")
+      return {
+        matchedBreak: true,
+        rest: stripped.length > 0 ? [stripped, ...tail.slice(1)] : tail.slice(1),
+      }
+    }
+    return { matchedBreak: true, rest: [...tail] }
+  }
+
+  return { matchedBreak: false, rest: nodes.slice(index) }
+}
+
+function extractBlockquoteSourceHeader(children: ReactNode): {
+  sourceHeader: BlockquoteSourceHeader | null
+  bodyChildren: ReactNode
+} {
+  const blocks = Children.toArray(children)
+  const firstIndex = blocks.findIndex((node) => !(typeof node === "string" && node.trim().length === 0))
+  if (firstIndex === -1) return { sourceHeader: null, bodyChildren: children }
+
+  const firstBlock = blocks[firstIndex]
+  if (!isElementTag(firstBlock, "p")) return { sourceHeader: null, bodyChildren: children }
+
+  const remainingBlocks = blocks.slice(firstIndex + 1)
+  const pChildren = Children.toArray(firstBlock.props.children)
+  const headIndex = pChildren.findIndex((node) => !(typeof node === "string" && node.length === 0))
+  if (headIndex === -1) return { sourceHeader: null, bodyChildren: children }
+
+  const head = pChildren[headIndex]
+  const afterHead = pChildren.slice(headIndex + 1)
+
+  if (isChannelRefElement(head)) {
+    const refText = extractCodeText(head.props.children).trim()
+    if (parseChannelRefDestination(refText)?.messageSeq === undefined) {
+      return { sourceHeader: null, bodyChildren: children }
+    }
+    if (!hasMeaningfulNodes(afterHead)) {
+      if (!hasMeaningfulNodes(remainingBlocks)) return { sourceHeader: null, bodyChildren: children }
+      return {
+        sourceHeader: { kind: "channelRef", refText },
+        bodyChildren: remainingBlocks,
+      }
+    }
+    const { matchedBreak, rest } = stripLeadingLineBreak(afterHead)
+    if (!matchedBreak) return { sourceHeader: null, bodyChildren: children }
+    if (hasMeaningfulNodes(rest)) {
+      return {
+        sourceHeader: { kind: "channelRef", refText },
+        bodyChildren: [cloneElement(firstBlock, undefined, ...rest), ...remainingBlocks],
+      }
+    }
+    if (hasMeaningfulNodes(remainingBlocks)) {
+      return {
+        sourceHeader: { kind: "channelRef", refText },
+        bodyChildren: remainingBlocks,
+      }
+    }
+    return { sourceHeader: null, bodyChildren: children }
+  }
+
+  if (typeof head === "string") {
+    const match = head.match(DM_LEADING_SEQ_RE)
+    if (!match) return { sourceHeader: null, bodyChildren: children }
+    const seq = Number(match[1])
+    if (!Number.isSafeInteger(seq) || seq < 1) return { sourceHeader: null, bodyChildren: children }
+
+    if (match[2] !== undefined) {
+      const rest = match[2] ? [match[2], ...afterHead] : afterHead
+      if (hasMeaningfulNodes(rest)) {
+        return {
+          sourceHeader: { kind: "dmSeq", seq },
+          bodyChildren: [cloneElement(firstBlock, undefined, ...rest), ...remainingBlocks],
+        }
+      }
+      if (hasMeaningfulNodes(remainingBlocks)) {
+        return {
+          sourceHeader: { kind: "dmSeq", seq },
+          bodyChildren: remainingBlocks,
+        }
+      }
+      return { sourceHeader: null, bodyChildren: children }
+    }
+
+    if (!hasMeaningfulNodes(afterHead)) {
+      if (!hasMeaningfulNodes(remainingBlocks)) return { sourceHeader: null, bodyChildren: children }
+      return {
+        sourceHeader: { kind: "dmSeq", seq },
+        bodyChildren: remainingBlocks,
+      }
+    }
+    const { matchedBreak, rest } = stripLeadingLineBreak(afterHead)
+    if (!matchedBreak) return { sourceHeader: null, bodyChildren: children }
+    if (hasMeaningfulNodes(rest)) {
+      return {
+        sourceHeader: { kind: "dmSeq", seq },
+        bodyChildren: [cloneElement(firstBlock, undefined, ...rest), ...remainingBlocks],
+      }
+    }
+    if (hasMeaningfulNodes(remainingBlocks)) {
+      return {
+        sourceHeader: { kind: "dmSeq", seq },
+        bodyChildren: remainingBlocks,
+      }
+    }
+  }
+
+  return { sourceHeader: null, bodyChildren: children }
+}
+
+function MarkdownBlockquoteView({
+  bodyChildren,
+  className,
+  contentText,
+  storageKey,
+  shareMode,
+  hasSourceRef,
+  onJump,
+  jumpTitle,
+  rest,
+}: {
+  bodyChildren: ReactNode
+  className?: string
+  contentText: string
+  storageKey: string | null
+  shareMode: boolean
+  hasSourceRef: boolean
+  onJump?: () => void
+  jumpTitle?: string
+  rest: Omit<ComponentProps<"blockquote"> & ExtraProps, "children" | "className" | "node">
+}) {
+  const contentRef = useRef<HTMLDivElement | null>(null)
+  const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey)
+  const effectiveExpanded = expanded || shareMode
+  const hasOverflow = useBlockVerticalOverflow(contentRef, effectiveExpanded, undefined, contentText)
+  const collapsedOverflow = !effectiveExpanded && hasOverflow
+  const { onClick: forwardedOnClick, title: forwardedTitle, ...blockquoteProps } = rest
+
+  const handleClick = onJump
+    ? (event: React.MouseEvent<HTMLQuoteElement>) => {
+        forwardedOnClick?.(event)
+        if (event.defaultPrevented) return
+        const selection = typeof window !== "undefined" ? window.getSelection() : null
+        if (selection && !selection.isCollapsed && selection.toString().trim().length > 0) {
+          return
+        }
+        const target = event.target instanceof Element ? event.target : null
+        if (target?.closest(INTERACTIVE_QUOTE_DESCENDANT_SELECTOR)) {
+          return
+        }
+        onJump()
+      }
+    : forwardedOnClick
+
+  return (
+    <blockquote
+      data-slot="message-blockquote"
+      data-expanded={effectiveExpanded ? "true" : undefined}
+      data-collapsible={hasOverflow || expanded ? "true" : undefined}
+      data-has-source-ref={hasSourceRef ? "true" : undefined}
+      data-jumpable={onJump ? "true" : undefined}
+      title={forwardedTitle ?? jumpTitle}
+      onClick={handleClick}
+      className={cn(
+        "group/block relative my-1 flex flex-col rounded-lg border border-border/80 bg-muted/55 px-3 py-2 text-muted-foreground not-italic",
+        onJump && "cursor-pointer transition-colors duration-150 hover:border-border hover:bg-muted/75 motion-reduce:transition-none",
+        className,
+      )}
+      {...blockquoteProps}
+    >
+      {(hasOverflow || expanded) && !shareMode && (
+        <MessageBlockActionBar ariaLabel="Quote actions">
+          <MessageBlockActionButton
+            label={expanded ? "Collapse quote" : "Expand quote"}
+            pressed={expanded}
+            onClick={(event) => {
+              event.stopPropagation()
+              setExpanded((prev) => !prev)
+            }}
+          >
+            {expanded ? <ChevronsDownUp /> : <ChevronsUpDown />}
+          </MessageBlockActionButton>
+        </MessageBlockActionBar>
+      )}
+      <div className="flex min-w-0 items-start gap-2">
+        <Quote
+          aria-hidden="true"
+          data-slot="message-blockquote-icon"
+          className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/70"
+        />
+        <div
+          ref={contentRef}
+          data-slot="message-blockquote-content"
+          className={cn(
+            "min-w-0 flex-1 overflow-hidden",
+            !effectiveExpanded && "max-h-10",
+          )}
+          style={collapsedOverflow
+            ? {
+                maskImage: "linear-gradient(to bottom, black 55%, transparent 100%)",
+                WebkitMaskImage: "linear-gradient(to bottom, black 55%, transparent 100%)",
+              }
+            : undefined}
+        >
+          {bodyChildren}
+        </div>
+      </div>
+    </blockquote>
+  )
+}
+
+function ChannelRefMarkdownBlockquote({
+  sourceRef,
+  bodyChildren,
+  className,
+  contentText,
+  storageKey,
+  rest,
+}: {
+  sourceRef: string
+  bodyChildren: ReactNode
+  className?: string
+  contentText: string
+  storageKey: string | null
+  rest: Omit<ComponentProps<"blockquote"> & ExtraProps, "children" | "className" | "node">
+}) {
+  const paneNav = useMessagePaneNavigation()
+  const ui = useUiHandlers()
+  const resolution = useChannelRefTarget(sourceRef)
+  const { target, state, messageSeq } = resolution
+  const canJump = state === "ready" && target !== null && messageSeq !== undefined
+
+  const onJump = canJump
+    ? () => {
+        const current = resolution.currentTarget()
+        if (!current) return
+        if (paneNav && paneNav.channelId === current.channel.id) {
+          paneNav.jumpToSeq(messageSeq)
+          return
+        }
+        if (current.server) {
+          ui.navigate?.(current.server.id, current.channel.id, { seq: messageSeq })
+        } else {
+          ui.navigatePath?.(`/c/me/${current.channel.id}?seq=${messageSeq}`)
+        }
+      }
+    : undefined
+
+  return (
+    <MarkdownBlockquoteView
+      bodyChildren={bodyChildren}
+      className={className}
+      contentText={contentText}
+      storageKey={storageKey}
+      shareMode={false}
+      hasSourceRef
+      onJump={onJump}
+      jumpTitle={canJump ? `Jump to ${target.channel.name} #${messageSeq}` : undefined}
+      rest={rest}
+    />
+  )
+}
+
+export function MarkdownBlockquote({
+  children,
+  className,
+  node,
+  ...rest
+}: ComponentProps<"blockquote"> & ExtraProps) {
+  const { messageId } = useContext(MessageMarkdownContext)
+  const shareMode = useIsShareImage()
+  const paneNav = useMessagePaneNavigation()
+  const hasCommunityDb = useOptionalCommunityDbRegistry() !== null
+  const { sourceHeader, bodyChildren } = useMemo(
+    () => extractBlockquoteSourceHeader(children),
+    [children],
+  )
+  const contentText = extractCodeText(children)
+  const storageKey = resolveBlockStorageKey(messageId, "blockquote", node, contentText)
+
+  if (sourceHeader?.kind === "channelRef" && !shareMode && hasCommunityDb) {
+    return (
+      <ChannelRefMarkdownBlockquote
+        sourceRef={sourceHeader.refText}
+        bodyChildren={bodyChildren}
+        className={className}
+        contentText={contentText}
+        storageKey={storageKey}
+        rest={rest}
+      />
+    )
+  }
+
+  const dmJump = !shareMode && sourceHeader?.kind === "dmSeq" && paneNav
+    ? () => paneNav.jumpToSeq(sourceHeader.seq)
+    : undefined
+
+  return (
+    <MarkdownBlockquoteView
+      bodyChildren={bodyChildren}
+      className={className}
+      contentText={contentText}
+      storageKey={storageKey}
+      shareMode={shareMode}
+      hasSourceRef={sourceHeader !== null}
+      onJump={dmJump}
+      jumpTitle={dmJump && sourceHeader?.kind === "dmSeq" ? `Jump to message #${sourceHeader.seq}` : undefined}
+      rest={rest}
+    />
+  )
 }
 
 export function MarkdownTableBlock({
@@ -107,6 +501,7 @@ export function MarkdownTableBlock({
   ...rest
 }: ComponentProps<"table"> & ExtraProps) {
   const { messageId } = useContext(MessageMarkdownContext)
+  const { onQuoteBlock } = useMessageBlockActions()
   const shareMode = useIsShareImage()
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const tableRef = useRef<HTMLTableElement | null>(null)
@@ -125,6 +520,15 @@ export function MarkdownTableBlock({
     void copyTable(table.outerHTML, markdown)
   }
 
+  const handleQuote = () => {
+    if (!onQuoteBlock) return
+    const table = tableRef.current
+    if (!table) return
+    const data = extractTableDataFromElement(table)
+    const payload = buildTableBlockQuote(data)
+    if (payload) onQuoteBlock(payload)
+  }
+
   return (
     <div
       data-streamdown="table-wrapper"
@@ -132,6 +536,14 @@ export function MarkdownTableBlock({
       className="group/block relative my-3 flex flex-col"
     >
       <MessageBlockActionBar ariaLabel="Table actions" visible={copied}>
+        {onQuoteBlock && (
+          <MessageBlockActionButton
+            label="Quote block"
+            onClick={handleQuote}
+          >
+            <Quote />
+          </MessageBlockActionButton>
+        )}
         <MessageBlockActionButton
           label={copied ? "Copied" : "Copy table"}
           onClick={handleCopy}
@@ -231,6 +643,7 @@ function MarkdownCodeBlock({
   storageKey: string | null
   rest: Record<string, unknown>
 }) {
+  const { onQuoteBlock } = useMessageBlockActions()
   const shareMode = useIsShareImage()
   const wrapperRef = useRef<HTMLDivElement | null>(null)
   const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey)
@@ -256,6 +669,17 @@ function MarkdownCodeBlock({
         data-streamdown="code-block-actions"
         visible={copied}
       >
+        {onQuoteBlock && (
+          <MessageBlockActionButton
+            label="Quote block"
+            onClick={() => {
+              const payload = buildCodeBlockQuote(code, language)
+              if (payload) onQuoteBlock(payload)
+            }}
+          >
+            <Quote />
+          </MessageBlockActionButton>
+        )}
         <MessageBlockActionButton
           label={copied ? "Copied" : "Copy code"}
           data-streamdown="code-block-copy-button"
@@ -422,6 +846,7 @@ function MarkdownMermaidBlock({
   storageKey: string | null
 }) {
   const viewportRef = useRef<HTMLDivElement | null>(null)
+  const { onQuoteBlock } = useMessageBlockActions()
   const shareMode = useIsShareImage()
   const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey)
   const effectiveExpanded = expanded || shareMode
@@ -446,6 +871,17 @@ function MarkdownMermaidBlock({
         data-streamdown="mermaid-block-actions"
         visible={copied}
       >
+        {onQuoteBlock && (
+          <MessageBlockActionButton
+            label="Quote block"
+            onClick={() => {
+              const payload = buildMermaidBlockQuote(chart)
+              if (payload) onQuoteBlock(payload)
+            }}
+          >
+            <Quote />
+          </MessageBlockActionButton>
+        )}
         <MessageBlockActionButton
           label={copied ? "Copied" : "Copy diagram source"}
           onClick={() => void copyText(chart)}

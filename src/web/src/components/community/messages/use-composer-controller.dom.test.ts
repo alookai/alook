@@ -99,6 +99,8 @@ vi.mock("./composer-schema", () => ({
     mocks.preservePlainTextPaste(...args),
   serializeComposerDocument: (...args: unknown[]) =>
     mocks.serializeDocument(...args),
+  serializeComposerTextWithoutQuotes: (...args: unknown[]) =>
+    mocks.serializeDocument(...args),
 }))
 
 import { useComposerController } from "./use-composer-controller"
@@ -669,7 +671,9 @@ describe("useComposerController", () => {
     expect(secondEditor).toBe(firstEditor)
     expect(mocks.useEditor).toHaveBeenCalledTimes(2)
     expect(mocks.composerDocumentExtensions).toHaveBeenCalledTimes(1)
-    expect(mocks.composerDocumentExtensions).toHaveBeenNthCalledWith(1)
+    expect(mocks.composerDocumentExtensions).toHaveBeenNthCalledWith(1, {
+      onJumpToQuote: expect.any(Function),
+    })
     expect(editorOptions.extensions).toBe(firstExtensions)
     expect(editorOptions.editorProps).toBe(firstEditorProps)
   })

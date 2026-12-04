@@ -1,6 +1,7 @@
 import type { CommunityChannelResource, MentionType } from "@alook/shared"
 import type { ChannelRefCandidate } from "@/lib/community/channel-ref-extension"
 import type { MentionContext } from "@/lib/community/mention-extension"
+import type { ComposerQuoteInput, QuoteChipJumpTarget } from "@/lib/community/message-selection-quote"
 import type { SendAttachment } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
 
@@ -10,7 +11,10 @@ export type ComposerReplyTarget = {
   authorId?: string
   authorName: string
   text: string
-  quotedText?: string
+}
+
+export type ComposerSendMeta = {
+  inferredReplyToId?: string
 }
 
 export type ComposerMention = {
@@ -45,6 +49,7 @@ export type ComposerHandle = {
   focusEditor: () => void
   insertTextAtCaret: (text: string) => void
   insertMentionAtCaret: (mention: ComposerMention) => void
+  insertQuote: (quote: ComposerQuoteInput) => void
   submitNow: () => void
   resetAfterSubmit: () => void
   isEmpty: () => boolean
@@ -60,6 +65,7 @@ type ComposerBaseProps = {
   channelRefCandidates?: ChannelRefCandidate[]
   channelRefCandidateSource?: ChannelRefCandidateSource
   onChannelRefIntent?: () => void
+  onJumpToQuote?: (target: QuoteChipJumpTarget) => void
   onTyping?: () => void
   replyingTo?: ComposerReplyTarget
   onCancelReply?: () => void
@@ -85,6 +91,7 @@ type ComposerAcceptedSend = {
     markdown: string,
     attachments?: SendAttachment[],
     mentionType?: MentionType,
+    meta?: ComposerSendMeta,
   ) => boolean
   onDeferredSubmit?: never
 }
@@ -96,6 +103,7 @@ type ComposerDeferredSend = {
     markdown: string,
     attachments?: SendAttachment[],
     mentionType?: MentionType,
+    meta?: ComposerSendMeta,
   ) => void | Promise<void>
   onAcceptSend?: never
 }

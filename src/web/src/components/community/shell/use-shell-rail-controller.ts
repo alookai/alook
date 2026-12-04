@@ -183,10 +183,12 @@ export function useShellRailController({
     if (action.kind === "open-active") onOpenActiveServerInvite?.()
     else navigation.push(action.href)
   }, [activeServerId, navigation, onOpenActiveServerInvite])
-  const navigate = useCallback((serverId: string, channelId?: string) => {
+  const navigate = useCallback((serverId: string, channelId?: string, options?: { seq?: number }) => {
     markSwitch(channelId ? "channel" : "server", channelId ?? serverId)
     if (channelId) {
-      navigation.push(`/c/channels/${serverId}/${channelId}`)
+      const seq = options?.seq
+      const seqQuery = typeof seq === "number" && Number.isSafeInteger(seq) && seq >= 1 ? `?seq=${seq}` : ""
+      navigation.push(`/c/channels/${serverId}/${channelId}${seqQuery}`)
       return
     }
     navigation.push(serverDestination(serverId))

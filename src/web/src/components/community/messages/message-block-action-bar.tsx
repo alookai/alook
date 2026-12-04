@@ -4,11 +4,32 @@ import { createContext, useContext, useRef, useState, type MouseEventHandler, ty
 import { Tooltip, TooltipContent } from "@/components/ui/tooltip"
 import { useIsShareImage } from "@/components/remote-image/share-image-context"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
+import type { BlockQuotePayload } from "@/lib/community/message-selection-quote"
 import { cn } from "@/lib/utils"
+
+export type MessageBlockActionsContextValue =
+  | boolean
+  | {
+      enabled: boolean
+      messageId?: string
+      onQuoteBlock?: (payload: BlockQuotePayload) => void
+    }
 
 // Opt-in boundary so block action toolbars render only in main message surfaces
 // (MessageRow and ThreadOpener) and never in ShareCard, Inbox, or other previews.
-export const MessageBlockActionsContext = createContext(false)
+export const MessageBlockActionsContext = createContext<MessageBlockActionsContextValue>(false)
+
+export function useMessageBlockActions(): {
+  enabled: boolean
+  messageId?: string
+  onQuoteBlock?: (payload: BlockQuotePayload) => void
+} {
+  const value = useContext(MessageBlockActionsContext)
+  if (typeof value === "boolean") {
+    return { enabled: value }
+  }
+  return value
+}
 
 export function MessageBlockActionBar({
   ariaLabel,
@@ -23,7 +44,7 @@ export function MessageBlockActionBar({
   "data-streamdown"?: string
   children: ReactNode
 }) {
-  const actionsEnabled = useContext(MessageBlockActionsContext)
+  const { enabled: actionsEnabled } = useMessageBlockActions()
   const shareMode = useIsShareImage()
   if (!actionsEnabled || shareMode) return null
 

@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
 import { useMemo, useRef, useState } from "react"
-import { ChevronsDownUp, ChevronsUpDown } from "lucide-react"
+import { ChevronsDownUp, ChevronsUpDown, Quote } from "lucide-react"
 import { LoaderCircle, Maximize2 } from "@/components/icons/lucide";
 import { useTheme } from "next-themes"
 import { Button } from "@/components/ui/button"
@@ -13,10 +13,15 @@ import { HTML_PREVIEW_SANDBOX } from "@/lib/community/html-preview-policy"
 import { useHtmlPreviewHeight } from "@/hooks/community/use-html-preview-height"
 import { useHtmlPreviewBridge, useHtmlPreviewViewport, useHtmlPreviewVisibility } from "@/hooks/community/use-html-preview-viewport"
 import { usePersistedBlockExpanded } from "@/hooks/community/use-message-block-actions"
+import { buildHtmlPreviewBlockQuote } from "@/lib/community/message-selection-quote"
 import type { FileAttachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
-import { MessageBlockActionBar, MessageBlockActionButton } from "./message-block-action-bar"
+import {
+  MessageBlockActionBar,
+  MessageBlockActionButton,
+  useMessageBlockActions,
+} from "./message-block-action-bar"
 import { MessageBlockFullscreenModal } from "./message-block-fullscreen-modal"
 
 const noopHeight = () => {}
@@ -91,6 +96,7 @@ export function HtmlAttachmentPreview({ attachment }: { attachment: FileAttachme
 
 function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id: string } }) {
   const owner = useApplicationOwner()
+  const { onQuoteBlock } = useMessageBlockActions()
   const { resolvedTheme } = useTheme()
   const fonts = useMemo(() => typeof document === "undefined" ? [] : collectHtmlPreviewFonts(document,
     getComputedStyle(document.documentElement).getPropertyValue("--font-dm-sans") + "," + getComputedStyle(document.documentElement).getPropertyValue("--font-dm-mono")), [])
@@ -172,6 +178,14 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
           visible={hovering || fullscreenOpen}
           className={showOverlayScrollbar ? "pr-3.5 z-30" : "z-30"}
         >
+          {onQuoteBlock && (
+            <MessageBlockActionButton
+              label="Quote block"
+              onClick={() => onQuoteBlock(buildHtmlPreviewBlockQuote(attachment.name))}
+            >
+              <Quote />
+            </MessageBlockActionButton>
+          )}
           {(canExpand || expanded) && (
             <MessageBlockActionButton
               label={expanded ? "Collapse preview" : "Expand preview"}

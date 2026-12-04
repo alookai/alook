@@ -23,6 +23,7 @@ import {
 } from "./message-block-action-bar"
 import { MessageBlockFullscreenModal } from "./message-block-fullscreen-modal"
 import { MessageBodyView } from "./message-body-view"
+import { MessagePaneNavigationProvider } from "./message-pane-navigation"
 import { MessageRow } from "./message-row"
 import { ShareCard } from "./share-card"
 import { InboxMessagePreview } from "../shell/inbox-message-preview"
@@ -877,5 +878,177 @@ describe("Inline mention/channel/server pills inside narrow fixed-layout table c
     expect(tableViewport.style.overflow).toBe("visible")
     const expandedBlocks = share.container.querySelectorAll('[data-expanded="true"]')
     expect(expandedBlocks.length).toBeGreaterThanOrEqual(3)
+  })
+
+  it("exposes Quote block across all 5 embedded blocks in main message surfaces and hides it in ShareCard, Inbox, read-only, selectMode, and failed messages", async () => {
+    installControlledResizeObserver()
+    const onQuoteBlock = vi.fn()
+    const diagramPlugin: DiagramPlugin = {
+      name: "mermaid",
+      type: "diagram",
+      language: "mermaid",
+      getMermaid: () => ({
+        initialize: () => {},
+        render: async () => ({ svg: '<svg viewBox="0 0 100 40"><text>Flow</text></svg>' }),
+      }),
+    }
+
+    const allBlocksMarkdown = [
+      "```ts",
+      "const count = 42",
+      "```",
+      "",
+      "```sh",
+      "TOKEN=[REDACTED_API_KEY]",
+      "```",
+      "",
+      "```mermaid",
+      "flowchart LR",
+      "  A --> B",
+      "```",
+      "",
+      "| Service | Status |",
+      "| --- | --- |",
+      "| web | ok |",
+    ].join("\n")
+
+    // 1. Main message surface with quoting enabled exposes Quote block on all 5 blocks
+    const mainView = renderCommunity(
+      <MessageBlockActionsContext value={{ enabled: true, messageId: "m-5blocks", onQuoteBlock }}>
+        <MessageBodyView
+          messageId="m-5blocks"
+          text={allBlocksMarkdown}
+          plugins={{ mermaid: diagramPlugin }}
+        />
+        <HtmlAttachmentPreview attachment={htmlAttachment} />
+      </MessageBlockActionsContext>,
+    )
+
+    // Bring HTML preview to ready state
+    const frame = mainView.getByTestId(tid.htmlPreviewFrame(htmlAttachment.id)) as HTMLIFrameElement
+    dispatchFrameMessage(frame, { type: "alook-html-height", height: 220 })
+    dispatchFrameMessage(frame, { type: "alook-html-ready" })
+    await waitFor(() => {
+      expect(mainView.getByTestId(tid.htmlPreview(htmlAttachment.id))).toHaveAttribute("data-html-preview-status", "ready")
+    })
+
+    const quoteButtons = mainView.getAllByRole("button", { name: "Quote block" })
+    expect(quoteButtons).toHaveLength(5)
+    for (const btn of quoteButtons) {
+      fireEvent.click(btn)
+    }
+
+    expect(onQuoteBlock).toHaveBeenCalledTimes(5)
+    const payloads = onQuoteBlock.mock.calls.map((call) => call[0])
+    expect(payloads).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        kind: "code",
+        preview: "ts · const count = 42",
+        quotedText: "```ts\nconst count = 42\n```",
+      }),
+      expect.objectContaining({
+        kind: "code",
+        preview: "sh · TOKEN=[REDACTED_API_KEY]",
+        quotedText: "```sh\nTOKEN=[REDACTED_API_KEY]\n```",
+      }),
+      expect.objectContaining({
+        kind: "mermaid",
+        preview: "Mermaid diagram",
+        quotedText: "```mermaid\nflowchart LR\n  A --> B\n```",
+      }),
+      expect.objectContaining({
+        kind: "table",
+        preview: "Table · Service",
+        quotedText: "| Service | Status |\n| --- | --- |\n| web | ok |",
+      }),
+      expect.objectContaining({
+        kind: "html",
+        preview: "report.html",
+        quotedText: "[HTML preview: report.html]",
+      }),
+    ]))
+    mainView.unmount()
+
+    // 2. MessageRow hides Quote block when read-only (no onQuoteBlockId), in selectMode, or on failed messages
+    const rowMessage = {
+      id: "m-row-guard",
+      type: "chat" as const,
+      authorId: "u1",
+      authorName: "Alice",
+      content: "```ts\nconst x = 1\n```",
+      createdAt: "2026-12-03T06:00:00.000Z",
+      grouped: false,
+    }
+
+    const readOnlyRow = renderCommunity(
+      <MessageRow m={rowMessage} hoverCapable onOpenThread={() => {}} />,
+    )
+    expect(readOnlyRow.queryByRole("button", { name: "Quote block" })).toBeNull()
+    readOnlyRow.unmount()
+
+    const selectRow = renderCommunity(
+      <MessageRow m={rowMessage} hoverCapable selectMode onQuoteBlockId={vi.fn()} onOpenThread={() => {}} />,
+    )
+    expect(selectRow.queryByRole("button", { name: "Quote block" })).toBeNull()
+    selectRow.unmount()
+
+    const failedRow = renderCommunity(
+      <MessageRow m={{ ...rowMessage, failed: true }} hoverCapable onQuoteBlockId={vi.fn()} onOpenThread={() => {}} />,
+    )
+    expect(failedRow.queryByRole("button", { name: "Quote block" })).toBeNull()
+    failedRow.unmount()
+
+    // 3. InboxMessagePreview and ShareCard never expose Quote block
+    const inboxView = renderCommunity(
+      <InboxMessagePreview
+        message={rowMessage}
+      />,
+    )
+    expect(inboxView.queryByRole("button", { name: "Quote block" })).toBeNull()
+    inboxView.unmount()
+
+    // 4. Long blockquote card collapses at >2 lines (max-h-10), toggles Expand quote / Collapse quote via MessageBlockActionBar without triggering card jump, and jumps on card click
+    const jumpToSeq = vi.fn()
+    const longBqView = renderCommunity(
+      <MessageBlockActionsContext value={true}>
+        <MessagePaneNavigationProvider channelId="dm-1" jumpToSeq={jumpToSeq}>
+          <MessageBodyView
+            messageId="m-long-bq"
+            text={["> #9581", "> line 1", "> line 2", "> line 3", "> line 4"].join("\n")}
+            plugins={undefined}
+          />
+        </MessagePaneNavigationProvider>
+      </MessageBlockActionsContext>,
+    )
+    const bq = longBqView.container.querySelector<HTMLElement>('blockquote[data-slot="message-blockquote"]')!
+    const bqContent = bq.querySelector<HTMLElement>('[data-slot="message-blockquote-content"]')!
+    expect(bq).toHaveAttribute("data-jumpable", "true")
+    expect(bq).not.toHaveTextContent("#9581")
+    Object.defineProperties(bqContent, {
+      clientHeight: { configurable: true, value: 40 },
+      scrollHeight: { configurable: true, value: 84 },
+    })
+    act(() => { triggerResizeObservers() })
+
+    const actionBar = bq.querySelector<HTMLElement>('[data-slot="message-block-action-bar"]')
+    expect(actionBar).not.toBeNull()
+    const expandBtn = longBqView.getByRole("button", { name: "Expand quote" })
+    expect(expandBtn).toHaveAttribute("aria-pressed", "false")
+    expect(bqContent.className).toContain("max-h-10")
+
+    fireEvent.click(expandBtn)
+    expect(jumpToSeq).not.toHaveBeenCalled()
+    const collapseBtn = longBqView.getByRole("button", { name: "Collapse quote" })
+    expect(collapseBtn).toHaveAttribute("aria-pressed", "true")
+    expect(bq).toHaveAttribute("data-expanded", "true")
+    expect(bqContent.className).not.toContain("max-h-10")
+
+    fireEvent.click(collapseBtn)
+    expect(jumpToSeq).not.toHaveBeenCalled()
+    expect(longBqView.getByRole("button", { name: "Expand quote" })).toHaveAttribute("aria-pressed", "false")
+
+    // Clicking the card body jumps to #9581
+    fireEvent.click(bq)
+    expect(jumpToSeq).toHaveBeenCalledExactlyOnceWith(9581)
   })
 })

@@ -5786,6 +5786,16 @@
     ],
     "reason": "The story mounts the original Message component, which renders MessageCell directly through CurrentMessageCell. Runtime layout and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/messages/message-pane-navigation.tsx": {
+    "kind": "nonvisual",
+    "examples": [
+      {
+        "story": "web-business-message-selection-quote--desktop-floating-quote",
+        "region": "Pane-local jump-to-seq context provider wrapping MessageList and Composer"
+      }
+    ],
+    "reason": "Pane-local React context provider for same-channel jump-to-seq has no independent painted UI; interactive message-ref and quote-chip jumps are exercised through the multi-quote workbench stories."
+  },
   "src/web/src/components/community/messages/message-reply-preview.tsx": {
     "kind": "composition",
     "examples": [
@@ -5804,11 +5814,15 @@
         "region": "Desktop floating Quote pill portaled above single-message text selection"
       },
       {
+        "story": "web-business-message-selection-quote--multi-quote-composer-showcase",
+        "region": "Desktop multi-quote workbench pre-seeded with line-start quoteChips and blockquote cards"
+      },
+      {
         "story": "web-business-message-selection-quote--mobile-floating-quote",
         "region": "Mobile floating Quote pill portaled above single-message text selection"
       }
     ],
-    "reason": "Both interactive stories mount real MessageList, Message, ConversationFooterShell, and Composer instances wired to SelectionQuotePill. Selection and send interactions execute locally without server writes."
+    "reason": "Interactive stories mount real MessageList, Message, ConversationFooterShell, and Composer instances wired to SelectionQuotePill, embedded block Quote actions, and collapsible blockquote cards. Selection, jump, and send interactions execute locally without server writes."
   },
   "src/web/src/components/community/messages/renderers/message-cell-layout.tsx": {
     "kind": "composition",

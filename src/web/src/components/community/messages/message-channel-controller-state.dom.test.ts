@@ -424,20 +424,20 @@ describe("useMessageChannelController", () => {
     expect(mocks.router.replace).toHaveBeenCalledTimes(2)
   })
 
-  it("renews a loaded URL target after Close and scroll consumption without a remount", () => {
+  it("scrolls directly to a loaded URL ?seq= target without opening context sheet and renews after scroll consumption", () => {
     mocks.seq = "1"
     const value = props({ anchorMessageId: null })
     const view = rtlRender(React.createElement(Probe, { value }))
-    expect(latest.contextTarget).toMatchObject({ channelId: "channel_1", seq: 1 })
     expect(latest.scrollTargetId).toBe("m1")
+    expect(latest.contextTarget).toBeNull()
     mocks.seq = null
     view.rerender(React.createElement(Probe, { value }))
-    act(() => { latest.setContextTarget(null); latest.consumeScrollTarget("m1") })
+    act(() => { latest.consumeScrollTarget("m1") })
     expect(latest.scrollTargetId).toBeNull()
     mocks.seq = "1"
     view.rerender(React.createElement(Probe, { value }))
     expect(latest.scrollTargetId).toBe("m1")
-    expect(latest.contextTarget).toMatchObject({ channelId: "channel_1", seq: 1 })
+    expect(latest.contextTarget).toBeNull()
   })
 
   it("renews the same consumed anchor only when the feed admits a fresh entry", () => {

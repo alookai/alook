@@ -41,7 +41,7 @@ export type CommunityUiHandlers = {
   // router works (rail clicks navigate through it), so route through the bridge.
   // (A message ref does NOT navigate — it opens the context sheet in place via
   // `openMessageContext`; only a plain channel/server ref navigates.)
-  navigate?: (serverId: string, channelId?: string) => void
+  navigate?: (serverId: string, channelId?: string, options?: { seq?: number }) => void
   // Fallback for surfaces without a pane-local message-navigation context.
   // Channel panes own this behavior locally; a message ref's intent remains
   // "see that message's context", not "go to that channel" (Gus #417). The
