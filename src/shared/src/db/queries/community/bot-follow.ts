@@ -1,11 +1,14 @@
-import { and, eq, inArray, ne, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, or } from "drizzle-orm";
 import {
+  communityBotActivityEvent,
   communityBotChannelFollow,
   communityChannel,
   communityChannelMember,
   communityMessage,
   communityServer,
+  communityUserProfile,
 } from "../../community-schema";
+import { communityBotBinding } from "../../community-machine-schema";
 import { user } from "../../schema";
 import type { Database } from "../../index";
 import type { ChannelRef, DaemonFollowedChannelEntry } from "../../../community-cli-contract";
@@ -255,4 +258,105 @@ export async function listBotChannelFollowsForMachine(
   }
 
   return result;
+}
+
+export type ChannelFollowingBotRow = {
+  id: string;
+  name: string;
+  discriminator: string;
+  image: string | null;
+  avatarVersion: number;
+  statusEmoji: string | null;
+  statusText: string | null;
+  followUpdatedAt: string;
+  lastActivityAt: string;
+};
+
+function newerIsoTimestamp(a: string | null | undefined, b: string): string {
+  if (!a) return b;
+  const aMs = Date.parse(a);
+  const bMs = Date.parse(b);
+  if (!Number.isNaN(aMs) && !Number.isNaN(bMs)) {
+    return aMs >= bMs ? a : b;
+  }
+  return a >= b ? a : b;
+}
+
+export async function listFollowingBotsForChannel(
+  db: Database,
+  channelId: string,
+): Promise<ChannelFollowingBotRow[]> {
+  const channel = {
+    id: communityChannel.id,
+    type: communityChannel.type,
+    serverId: communityChannel.serverId,
+    parentChannelId: communityChannel.parentChannelId,
+  };
+  const rows = await db
+    .select({
+      id: user.id,
+      name: user.name,
+      discriminator: user.discriminator,
+      image: user.image,
+      avatarVersion: user.avatarVersion,
+      statusEmoji: communityUserProfile.statusEmoji,
+      statusText: communityUserProfile.statusText,
+      followUpdatedAt: communityBotChannelFollow.updatedAt,
+    })
+    .from(communityBotChannelFollow)
+    .innerJoin(
+      communityChannel,
+      eq(communityChannel.id, communityBotChannelFollow.channelId),
+    )
+    .innerJoin(user, eq(user.id, communityBotChannelFollow.botId))
+    .innerJoin(
+      communityBotBinding,
+      eq(communityBotBinding.userId, communityBotChannelFollow.botId),
+    )
+    .leftJoin(
+      communityUserProfile,
+      eq(communityUserProfile.userId, communityBotChannelFollow.botId),
+    )
+    .where(
+      and(
+        eq(communityBotChannelFollow.channelId, channelId),
+        eq(communityChannel.archived, 0),
+        eq(user.isBot, true),
+        isNull(user.deletedAt),
+        eq(communityBotBinding.isActive, true),
+        channelReadableSql(communityBotChannelFollow.botId, channel),
+        or(
+          ne(communityChannel.type, "dm"),
+          dmPeerReadableSql(db, communityBotChannelFollow.botId, communityChannel.id),
+        ),
+      ),
+    );
+
+  if (rows.length === 0) return [];
+
+  const latestEvents = await Promise.all(
+    rows.map(async (row) => {
+      const latest = await db
+        .select({
+          createdAt: communityBotActivityEvent.createdAt,
+        })
+        .from(communityBotActivityEvent)
+        .where(eq(communityBotActivityEvent.botId, row.id))
+        .orderBy(desc(communityBotActivityEvent.createdAt), desc(communityBotActivityEvent.id))
+        .limit(1);
+      return [row.id, latest[0]?.createdAt ?? null] as const;
+    }),
+  );
+
+  const latestEventByBot = new Map<string, string>();
+  for (const [botId, createdAt] of latestEvents) {
+    if (createdAt) {
+      latestEventByBot.set(botId, createdAt);
+    }
+  }
+
+  return rows.map((row) => ({
+    ...row,
+    lastActivityAt: newerIsoTimestamp(latestEventByBot.get(row.id), row.followUpdatedAt),
+  }));
 }

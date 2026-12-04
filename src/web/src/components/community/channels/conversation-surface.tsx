@@ -23,6 +23,7 @@ export function ConversationSurface({
   loadingPending = false,
   loadingPendingLabel,
   header,
+  headerTray,
   bodyOverride,
   messageListProps,
   footer,
@@ -37,6 +38,7 @@ export function ConversationSurface({
   loadingPending?: boolean
   loadingPendingLabel?: string
   header: ReactNode
+  headerTray?: ReactNode
   bodyOverride?: ReactNode
   messageListProps?: Omit<ComponentProps<typeof MessageList>, "channelId">
   footer: ReactNode
@@ -60,8 +62,9 @@ export function ConversationSurface({
         aria-busy={!embedded && loadingPending ? true : undefined}
         aria-label={!embedded && loadingPending ? loadingPendingLabel : undefined}
         data-community-conversation-subtype={subtype && subtype !== "dm" ? subtype : undefined}
-        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >
+        {headerTray}
         <ConversationFooterSlotProvider reserveAccessorySlot>
           {bodyOverride !== undefined
             ? bodyOverride

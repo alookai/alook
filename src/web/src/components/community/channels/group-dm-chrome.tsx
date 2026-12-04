@@ -1,5 +1,6 @@
 "use client"
 
+import type { ReactNode } from "react"
 import { MAX_GROUP_DM_MEMBERS, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { GroupDmAvatar } from "@/components/community/group-dm-avatar"
@@ -15,11 +16,13 @@ export function GroupDmHeader({
   notifLevel,
   onSetNotifLevel,
   onBack,
+  extraActions,
 }: {
   group: GroupDmViewController
   notifLevel: NotifLevel
   onSetNotifLevel: (level: NotifLevel) => void
   onBack: () => void
+  extraActions?: ReactNode
 }) {
   return (
     <ChannelHeader
@@ -36,6 +39,7 @@ export function GroupDmHeader({
       )}
       rightPanel={group.rightPanel}
       onToggle={group.toggleRightPanel}
+      extraActions={extraActions}
       tools={{ threads: false, pinned: false, members: true }}
       mobileBack={onBack}
       noServerDefaultNotif

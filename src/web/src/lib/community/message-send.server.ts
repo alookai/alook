@@ -8,7 +8,7 @@ import { createCommunityMessage, getCommunityMessageReplay } from "./message-han
 import { buildLocalMachineWakeCommands } from "./message-dispatcher"
 import { createMessageWithThread } from "./create-channels"
 import { resolveMessageTarget, type MessageTargetDescriptor } from "./message-door"
-import { fanOutToUsers } from "./fanout"
+import { fanOutToChannel, fanOutToUsers } from "./fanout"
 import { preparePagePublication } from "./page-publish.server"
 import { prepareBotDecisionCard } from "./decision-card.server"
 
@@ -412,6 +412,16 @@ export async function handleBotSend(
       created.deduped ? Promise.resolve(undefined) : resolveBotLocalWakes(db, botUserId, created.message.id, options.localMachineId),
     ])
     const follow = buildForumFollowResult(created.thread.id, message.channel, message.seq)
+    if (follow && !created.deduped) {
+      const followChannelId = follow.channelId ?? created.thread.id
+      void fanOutToChannel(followChannelId, {
+        type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+        channelId: followChannelId,
+        botId: botUserId,
+        state: follow.state,
+        updatedAt: created.message.createdAt,
+      })
+    }
     return NextResponse.json({
       state: "sent",
       message,
@@ -507,6 +517,16 @@ export async function handleBotSend(
     result.deduped ? Promise.resolve(undefined) : resolveBotLocalWakes(db, botUserId, result.row.id, options.localMachineId),
   ])
   const follow = buildChannelFollowResult(channelId, message.channel)
+  if (follow && !result.deduped) {
+    const followChannelId = follow.channelId ?? channelId
+    void fanOutToChannel(followChannelId, {
+      type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+      channelId: followChannelId,
+      botId: botUserId,
+      state: follow.state,
+      updatedAt: result.row.createdAt,
+    })
+  }
   return NextResponse.json({
     state: "sent",
     message,

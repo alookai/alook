@@ -67,6 +67,15 @@ export function invalidatePins(
   })
 }
 
+export function invalidateChannelFollowingBots(
+  projection: CommunityWsProjectionTransaction,
+  channelId: string,
+) {
+  projection.invalidate("following-bots", {
+    queryKey: communityKeys.channelFollowingBots(channelId),
+  })
+}
+
 export function invalidateFriends(
   projection: CommunityWsProjectionTransaction,
 ) {

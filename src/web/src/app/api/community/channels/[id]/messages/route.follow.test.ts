@@ -15,6 +15,7 @@ const mockGetReadState = vi.fn()
 const mockGetCommunityMessageReplay = vi.fn()
 const mockCreateCommunityMessage = vi.fn()
 const mockCreateMessageWithThread = vi.fn()
+const mockFanOutToChannel = vi.fn(async () => {})
 const mockHasBotChannelFollow = vi.fn()
 const mockBuildSetBotChannelFollowStatement = vi.fn()
 const mockBuildClearBotChannelFollowStatement = vi.fn()
@@ -56,6 +57,10 @@ vi.mock("@/lib/community/permissions", () => ({
   requireMessageSurfaceCommunicationAccess: (...args: unknown[]) => mockRequireMessageSurfaceAccess(...args),
 }))
 vi.mock("@/lib/community/create-channels", () => ({ createMessageWithThread: (...args: unknown[]) => mockCreateMessageWithThread(...args) }))
+vi.mock("@/lib/community/fanout", () => ({
+  fanOutToChannel: (...args: unknown[]) => mockFanOutToChannel(...args),
+  fanOutToUsers: vi.fn(async () => {}),
+}))
 vi.mock("@/lib/community/message-handler", () => ({
   createCommunityMessage: (...args: unknown[]) => mockCreateCommunityMessage(...args),
   getCommunityMessageReplay: (...args: unknown[]) => mockGetCommunityMessageReplay(...args),
@@ -96,7 +101,7 @@ describe("POST /api/community/channels/resolve/messages channel follow transitio
     mockBuildClearBotChannelFollowStatement.mockReturnValue({ kind: "clear_follow_stmt" })
     mockCreateCommunityMessage.mockResolvedValue({
       ok: true,
-      row: { id: "msg_6", seq: 6, content: "claimed", channelRef: "/Alook#5620/gus-infra" },
+      row: { id: "msg_6", seq: 6, content: "claimed", channelRef: "/Alook#5620/gus-infra", createdAt: "2026-12-04T06:00:00.000Z" },
       attachments: [],
     })
   })
@@ -119,6 +124,13 @@ describe("POST /api/community/channels/resolve/messages channel follow transitio
     expect(await res.json()).toMatchObject({
       state: "sent",
       follow: { state: "following", channelId: "ch_1", channel: "/Alook#5620/gus-infra" },
+    })
+    expect(mockFanOutToChannel).toHaveBeenCalledWith("ch_1", {
+      type: "community:bot_follow.update",
+      channelId: "ch_1",
+      botId: "bot_1",
+      state: "following",
+      updatedAt: "2026-12-04T06:00:00.000Z",
     })
   })
 

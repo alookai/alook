@@ -68,6 +68,14 @@ const communityPinRemoveSchema = z.strictObject({
   messageId: string,
 })
 
+const communityBotFollowUpdateSchema = z.strictObject({
+  type: z.literal("community:bot_follow.update"),
+  channelId: string,
+  botId: string,
+  state: z.enum(["following", "unfollowed"]),
+  updatedAt: string,
+})
+
 const typingFields = {
   channelId: string,
   userId: string,
@@ -399,6 +407,7 @@ const commonCommunityEventSchemas = [
   communityReactionRemoveSchema,
   communityPinAddSchema,
   communityPinRemoveSchema,
+  communityBotFollowUpdateSchema,
   communityTypingStartSchema,
   communityTypingStopSchema,
   communityServerUpdateSchema,
@@ -456,6 +465,7 @@ export type CommunityReactionAdd = Extract<CommunityWsEvent, { type: "community:
 export type CommunityReactionRemove = Extract<CommunityWsEvent, { type: "community:reaction.remove" }>
 export type CommunityPinAdd = Extract<CommunityWsEvent, { type: "community:pin.add" }>
 export type CommunityPinRemove = Extract<CommunityWsEvent, { type: "community:pin.remove" }>
+export type CommunityBotFollowUpdate = Extract<CommunityWsEvent, { type: "community:bot_follow.update" }>
 export type CommunityTypingStart = Extract<CommunityWsEvent, { type: "community:typing.start" }>
 export type CommunityTypingStop = Extract<CommunityWsEvent, { type: "community:typing.stop" }>
 export type CommunityChildChannelCreate = Extract<CommunityWsEvent, { type: "community:channel.child_create" }>
@@ -537,6 +547,7 @@ export const WS_EVENTS = {
   REACTION_REMOVE: "community:reaction.remove",
   PIN_ADD: "community:pin.add",
   PIN_REMOVE: "community:pin.remove",
+  BOT_FOLLOW_UPDATE: "community:bot_follow.update",
   TYPING_START: "community:typing.start",
   TYPING_STOP: "community:typing.stop",
   CHILD_CHANNEL_CREATE: "community:channel.child_create",

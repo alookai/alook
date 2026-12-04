@@ -176,6 +176,60 @@ describe("communityBotFollow queries (real migrations)", () => {
         .prepare("EXPLAIN QUERY PLAN SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = ?")
         .all("ch_pub") as Array<{ detail: string }>
       expect(channelDeletePlan.some((row) => row.detail.includes("SCAN"))).toBe(false)
+
+      const activityLatestPlan = sqlite
+        .prepare("EXPLAIN QUERY PLAN SELECT created_at FROM community_bot_activity_event WHERE bot_id = ? ORDER BY created_at DESC, id DESC LIMIT 1")
+        .all("bot_1") as Array<{ detail: string }>
+      expect(activityLatestPlan.some((row) => row.detail.includes("SCAN"))).toBe(false)
+    } finally {
+      sqlite.close()
+    }
+  })
+
+  it("lists all readable active following bots for a channel (across owners) with running status and latest activity timestamp", async () => {
+    const { sqlite, db } = openMigratedSqlite()
+    try {
+      seedFixture(sqlite)
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_pub", now: "2026-12-04T06:01:00.000Z" })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_other_machine", channelId: "ch_pub", now: "2026-12-04T06:02:00.000Z" })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_inactive", channelId: "ch_pub", now: "2026-12-04T06:03:00.000Z" })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_2", channelId: "ch_priv", now: "2026-12-04T06:04:00.000Z" })
+
+      sqlite.exec(`
+        INSERT INTO community_user_profile (user_id, about_me, status_emoji, status_text) VALUES
+          ('bot_1', '', '⚡', 'Working on it'),
+          ('bot_other_machine', '', '💤', 'Idle');
+        INSERT INTO community_bot_activity_event (id, bot_id, kind, payload, created_at) VALUES
+          ('bae_1', 'bot_1', 'tool_call', '{}', '2026-12-04T06:05:30.000Z'),
+          ('bae_2', 'bot_other_machine', 'cli_invocation', '{}', '2026-12-04T05:50:00.000Z');
+      `)
+
+      const pubBots = await q.listFollowingBotsForChannel(db, "ch_pub")
+      expect(pubBots.map((b) => b.id).sort()).toEqual(["bot_1", "bot_other_machine"])
+
+      const elwira = pubBots.find((b) => b.id === "bot_1")!
+      expect(elwira).toMatchObject({
+        id: "bot_1",
+        name: "Elwira",
+        discriminator: "8700",
+        statusEmoji: "⚡",
+        statusText: "Working on it",
+        followUpdatedAt: "2026-12-04T06:01:00.000Z",
+        lastActivityAt: "2026-12-04T06:05:30.000Z",
+      })
+
+      // Older audit event falls back to newer follow updatedAt.
+      const remote = pubBots.find((b) => b.id === "bot_other_machine")!
+      expect(remote.lastActivityAt).toBe("2026-12-04T06:02:00.000Z")
+
+      // Bot without private-channel access is excluded.
+      expect(await q.listFollowingBotsForChannel(db, "ch_priv")).toEqual([])
+
+      // Works for DM and group DM channels too.
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_dm", now: "2026-12-04T06:06:00.000Z" })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_group", now: "2026-12-04T06:07:00.000Z" })
+      expect((await q.listFollowingBotsForChannel(db, "ch_dm")).map((b) => b.id)).toEqual(["bot_1"])
+      expect((await q.listFollowingBotsForChannel(db, "ch_group")).map((b) => b.id)).toEqual(["bot_1"])
     } finally {
       sqlite.close()
     }

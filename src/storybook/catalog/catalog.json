@@ -2518,6 +2518,31 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/channels/channel-following-bots.tsx",
+      "application": "Web",
+      "candidates": [
+        "FollowingBotRow",
+        "FollowingBotsToggleButton",
+        "FollowingBotsTray"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-channel-following-bots--channel-three-bots",
+          "region": "ChannelHeader toggle button and hanging FollowingBotsTray with running and idle bots"
+        },
+        {
+          "story": "web-business-channel-following-bots--twenty-bots-scale",
+          "region": "20-bot dense responsive grid with All / Running filter and scrollable tray"
+        },
+        {
+          "story": "web-business-channel-following-bots--dm-header-shelf",
+          "region": "DmHeader toggle button and hanging FollowingBotsTray composition"
+        }
+      ],
+      "reason": "The authored stories mount FollowingBotsToggleButton and FollowingBotsTray inside real ChannelHeader, DmHeader, and ConversationSurface compositions."
+    },
+    {
       "source": "src/web/src/components/community/channels/channel-header.tsx",
       "application": "Web",
       "candidates": [
@@ -10296,6 +10321,30 @@
       "title": "Web/Business/BotErrorCard",
       "name": "Consecutive Errors With Unread Divider",
       "source": "src/storybook/stories/business/bot-error-card.stories.tsx"
+    },
+    {
+      "id": "web-business-channel-following-bots--channel-three-bots",
+      "title": "Web/Business/Channel following bots",
+      "name": "Channel Three Bots",
+      "source": "src/storybook/stories/business/channel-following-bots.stories.tsx"
+    },
+    {
+      "id": "web-business-channel-following-bots--twenty-bots-scale",
+      "title": "Web/Business/Channel following bots",
+      "name": "Twenty Bots Scale",
+      "source": "src/storybook/stories/business/channel-following-bots.stories.tsx"
+    },
+    {
+      "id": "web-business-channel-following-bots--dm-header-shelf",
+      "title": "Web/Business/Channel following bots",
+      "name": "Dm Header Shelf",
+      "source": "src/storybook/stories/business/channel-following-bots.stories.tsx"
+    },
+    {
+      "id": "web-business-channel-following-bots--empty-following-bots",
+      "title": "Web/Business/Channel following bots",
+      "name": "Empty Following Bots",
+      "source": "src/storybook/stories/business/channel-following-bots.stories.tsx"
     },
     {
       "id": "web-business-message-bubbles--agent",

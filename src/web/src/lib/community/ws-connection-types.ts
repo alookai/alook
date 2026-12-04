@@ -16,6 +16,7 @@ export type CommunityWsReconcilePolicy =
   | "focused-opener"
   | "focused-channel-roster"
   | "focused-pins"
+  | "focused-following-bots"
   | "focused-threads"
   | "inbox-dms"
   | "cached-read-state"

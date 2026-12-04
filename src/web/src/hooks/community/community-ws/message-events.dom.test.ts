@@ -1217,6 +1217,26 @@ describe("useCommunityWs — pin.add", () => {
   })
 })
 
+describe("useCommunityWs — bot_follow.update", () => {
+  it("invalidates the channel's following-bots list", async () => {
+    await mountHook()
+    const spy = vi.spyOn(capturedQueryClient, "invalidateQueries")
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:bot_follow.update",
+      channelId: "ch_1",
+      botId: "bot_alli",
+      state: "following",
+      updatedAt: "2026-12-04T12:00:00.000Z",
+    }))
+    expect(
+      spy.mock.calls.some((c) => {
+        const key = c[0]?.queryKey as unknown[] | undefined
+        return Array.isArray(key) && key.includes("ch_1") && key.includes("following-bots")
+      }),
+    ).toBe(true)
+  })
+})
+
 describe("useCommunityWs — DM message.create", () => {
   it("writes the focused DM overlay, leaves Query base-only, and reconciles attention", async () => {
     vi.useFakeTimers()

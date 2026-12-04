@@ -21,6 +21,7 @@ import type { RightPanel } from "@/components/community/shell/panel-types"
 import { tid } from "@/lib/community/testids"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { ConversationSurface } from "./conversation-surface"
+import { useConversationFollowingBots } from "./channel-following-bots"
 import { buildMessageListProps } from "./build-message-list-props"
 import type { MessageHeaderTitleState } from "./message-header"
 
@@ -107,6 +108,9 @@ export function TextChannelSurface({
   const insertQuote = useCallback((quote: ComposerQuoteInput) => {
     mentionInsertion.composerRef.current?.insertQuote(quote)
   }, [mentionInsertion.composerRef])
+  const followingBots = useConversationFollowingBots(channelId, {
+    enabled: feed.navigationBlocked === false,
+  })
 
   return (
     <MessageChannelController
@@ -139,6 +143,7 @@ export function TextChannelSurface({
               kind="text"
               rightPanel={rightPanel}
               onToggle={togglePanel}
+              extraActions={followingBots.toggle}
               notifLevel={notificationLevel}
               onSetNotifLevel={onSetNotificationLevel}
               mobileBack={onNavigateParent}
@@ -146,6 +151,7 @@ export function TextChannelSurface({
               onLeave={onLeaveChannel ? async () => { await onLeaveChannel(); onNavigateParent?.() } : undefined}
             />
           )}
+          headerTray={followingBots.tray}
           messageListProps={{
             ...buildMessageListProps(feed),
             onOpenContextId: controller.openContextId,

@@ -31,6 +31,7 @@ const FOCUSED_POLICIES = new Set<CommunityWsReconcilePolicy>([
   "focused-opener",
   "focused-channel-roster",
   "focused-pins",
+  "focused-following-bots",
   "focused-threads",
 ])
 
@@ -467,6 +468,14 @@ function policyExecutors(
       if (channelIds.length === 0) return
       await Promise.all(channelIds.map((channelId) =>
         queryClient.invalidateQueries({ queryKey: communityKeys.pins(channelId), refetchType: "active" }),
+      ))
+    },
+    "focused-following-bots": async () => {
+      const channelIds = [sub.channelId, sub.secondaryChannelId, sub.dmConversationId]
+        .filter((channelId): channelId is string => !!channelId)
+      if (channelIds.length === 0) return
+      await Promise.all(channelIds.map((channelId) =>
+        queryClient.invalidateQueries({ queryKey: communityKeys.channelFollowingBots(channelId), refetchType: "active" }),
       ))
     },
     "focused-threads": async () => {

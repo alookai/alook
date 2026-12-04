@@ -5,6 +5,7 @@ import { getCommunityRuntime } from "@/stores/community/runtime"
 import {
   DECISION_CARD_MESSAGE_TYPE,
   isAssignedDecisionCardForUser,
+  type CommunityBotFollowUpdate,
   type CommunityMessageCreate,
   type CommunityMessageUpdated,
   type CommunityPinAdd,
@@ -28,6 +29,7 @@ import {
 } from "@/lib/community/profile-seed"
 
 import {
+  invalidateChannelFollowingBots,
   invalidateForumSidebar,
   invalidateFriends,
   invalidatePins,
@@ -159,6 +161,13 @@ export function handlePinEvent(
   { projection }: CommunityWsHandlerContext,
 ) {
   invalidatePins(projection, event.channelId)
+}
+
+export function handleBotFollowUpdate(
+  event: CommunityBotFollowUpdate,
+  { projection }: CommunityWsHandlerContext,
+) {
+  invalidateChannelFollowingBots(projection, event.channelId)
 }
 
 export function handleMessageUpdated(

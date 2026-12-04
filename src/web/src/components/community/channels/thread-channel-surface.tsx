@@ -24,6 +24,7 @@ import { useAuthorMentionInsertion } from "@/components/community/messages/use-a
 import { ThreadOpener } from "@/components/community/messages/thread-opener"
 import { ThreadPanelActions } from "@/components/community/channels/thread-panel-actions"
 import { ConversationSurface } from "./conversation-surface"
+import { useConversationFollowingBots } from "./channel-following-bots"
 import { buildMessageListProps } from "./build-message-list-props"
 import type { MessageHeaderTitleState } from "./message-header"
 import {
@@ -155,6 +156,9 @@ export function ThreadChannelSurface({
   const routeActive = useConversationActivity()
   const inputActive = routeActive && feed.navigationBlocked === false
   const compactActions = !!splitActions && !layoutPending
+  const followingBots = useConversationFollowingBots(channelId, {
+    enabled: feed.navigationBlocked === false,
+  })
 
   useEffect(() => {
     setRightPanel(null)
@@ -263,6 +267,7 @@ export function ThreadChannelSurface({
               kind="thread"
               rightPanel={rightPanel}
               onToggle={togglePanel}
+              extraActions={followingBots.toggle}
               notifLevel={notificationLevel}
               onSetNotifLevel={onSetNotificationLevel}
               mobileBack={compactActions ? undefined : onNavigateParent}
@@ -273,13 +278,17 @@ export function ThreadChannelSurface({
               onLeave={!compactActions && onLeaveChannel ? async () => { await onLeaveChannel(); onNavigateParent() } : undefined}
               compactActions={compactActions}
               endActions={splitActions ? (
-                <ThreadPanelActions
-                  onFullscreen={splitActions.onFullscreen}
-                  onClose={splitActions.onClose}
-                />
+                <>
+                  {compactActions ? followingBots.toggle : null}
+                  <ThreadPanelActions
+                    onFullscreen={splitActions.onFullscreen}
+                    onClose={splitActions.onClose}
+                  />
+                </>
               ) : undefined}
             />
           )}
+          headerTray={followingBots.tray}
           messageListProps={{
             ...buildMessageListProps(controller.feed),
             onOpenContextId: controller.openContextId,

@@ -13,6 +13,7 @@ import type {
 } from "@/hooks/community/community-ws/handler-context"
 import { runCommunityWsProjectionTransaction } from "@/hooks/community/community-ws/projection-transaction"
 import {
+  handleBotFollowUpdate,
   handleMessageCreate,
   handleMessageUpdated,
   handlePinEvent,
@@ -70,6 +71,7 @@ export const communityWsRegistry = {
   "community:reaction.remove": { reconnectPolicies: ["focused-messages", "focused-opener"] },
   "community:pin.add": { handler: handlePinEvent, reconnectPolicies: ["focused-messages", "focused-pins"] },
   "community:pin.remove": { handler: handlePinEvent, reconnectPolicies: ["focused-messages", "focused-pins"] },
+  "community:bot_follow.update": { handler: handleBotFollowUpdate, reconnectPolicies: ["focused-following-bots"] },
   "community:typing.start": { handler: handleTypingStart, reconnectPolicies: ["ephemeral-typing"] },
   "community:typing.stop": { handler: handleTypingStop, reconnectPolicies: ["ephemeral-typing"] },
   "community:channel.child_create": { handler: handleChildChannelCreate, reconnectPolicies: ["focused-threads", "all-cached-servers"] },
