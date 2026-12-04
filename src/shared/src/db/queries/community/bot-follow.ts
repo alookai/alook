@@ -378,15 +378,9 @@ export async function listFollowingBotsForServer(
       followUpdatedAt: communityBotChannelFollow.updatedAt,
     })
     .from(communityChannel)
-    .innerJoin(
-      communityBotChannelFollow,
-      eq(communityBotChannelFollow.channelId, communityChannel.id),
-    )
-    .innerJoin(user, eq(user.id, communityBotChannelFollow.botId))
-    .innerJoin(
-      communityBotBinding,
-      eq(communityBotBinding.userId, communityBotChannelFollow.botId),
-    )
+    .crossJoin(communityBotChannelFollow)
+    .crossJoin(user)
+    .crossJoin(communityBotBinding)
     .leftJoin(
       communityUserProfile,
       eq(communityUserProfile.userId, communityBotChannelFollow.botId),
@@ -395,6 +389,9 @@ export async function listFollowingBotsForServer(
       and(
         eq(communityChannel.serverId, serverId),
         eq(communityChannel.archived, 0),
+        eq(communityBotChannelFollow.channelId, communityChannel.id),
+        eq(user.id, communityBotChannelFollow.botId),
+        eq(communityBotBinding.userId, communityBotChannelFollow.botId),
         channelReadableSql(viewerUserId, channel),
         eq(user.isBot, true),
         isNull(user.deletedAt),
