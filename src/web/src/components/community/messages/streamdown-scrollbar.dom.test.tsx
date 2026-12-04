@@ -343,4 +343,43 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
     })
     await waitFor(() => expect(document.querySelector('[data-message-block-fullscreen="table"]')).toBeNull())
   })
+
+  it("disables Streamdown content-visibility offscreen placeholder on code blocks in compiled CSS and rendered DOM", () => {
+    const codeBlockRules = Array.from(
+      compiledCss.matchAll(/(?:^|\n)\s*\[data-streamdown="code-block"\]\s*\{([^}]*)\}/gs),
+      (match) => match[1] ?? "",
+    ).join("\n")
+    expect(codeBlockRules).toMatch(/content-visibility:\s*visible\s*!important/)
+    expect(codeBlockRules).toMatch(/contain-intrinsic-size:\s*none\s*!important/)
+
+    const markdown = [
+      "```ts",
+      "export function step(x: number) { return x * 2 }",
+      "```",
+      "",
+      "```txt",
+      "token=[REDACTED_ENV_KEY]",
+      "```",
+    ].join("\n")
+
+    let view: ReturnType<typeof render>
+    act(() => {
+      view = render(
+        React.createElement(MessageBodyView, {
+          messageId: "msg-code-cv-1",
+          text: markdown,
+          plugins: fullMessagePlugins,
+        }),
+      )
+    })
+
+    const codeBlocks = Array.from(
+      view!.container.querySelectorAll<HTMLElement>('[data-streamdown="code-block"]'),
+    )
+    expect(codeBlocks).toHaveLength(2)
+    expect(codeBlocks.every((block) => block.matches('[data-streamdown="code-block"]'))).toBe(true)
+    const redactedBlock = codeBlocks[1]!
+    expect(redactedBlock.style.contentVisibility).toBe("visible")
+    expect(redactedBlock.style.containIntrinsicSize).toBe("none")
+  })
 })

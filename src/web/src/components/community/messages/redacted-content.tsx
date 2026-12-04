@@ -141,7 +141,10 @@ function RedactedCodeBlock({
         </MessageBlockActionButton>
       </MessageBlockActionBar>
 
-      <CodeBlockContainer language={language}>
+      <CodeBlockContainer
+        language={language}
+        style={{ contentVisibility: "visible", containIntrinsicSize: "none" }}
+      >
         <CodeBlockHeader language={language} />
         <ScrollAreaRoot>
           <ScrollAreaViewport
