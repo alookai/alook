@@ -45,6 +45,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  pr-hygiene:
+    name: PR Hygiene
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+      - name: Check PR hygiene
+        run: node scripts/ci/check-pr-hygiene.mjs
+
   scope:
     name: Change Scope
     runs-on: ubuntu-latest
@@ -1335,6 +1350,7 @@ jobs:
     name: CI Gate
     if: ${{ !cancelled() }}
     needs:
+      - pr-hygiene
       - scope
       - auth-build
       - blog-build
@@ -1355,6 +1371,7 @@ jobs:
     env:
       CI_GATE_RESULTS: >-
         [
+          {"name":"pr-hygiene","expected":${{ github.event_name == 'pull_request' }},"result":"${{ needs.pr-hygiene.result }}"},
           {"name":"scope","expected":true,"result":"${{ needs.scope.result }}"},
           {"name":"auth-build","expected":${{ needs.scope.outputs.run_auth_build == 'true' }},"result":"${{ needs.auth-build.result }}"},
           {"name":"blog-build","expected":${{ needs.scope.outputs.run_blog_build == 'true' }},"result":"${{ needs.blog-build.result }}"},

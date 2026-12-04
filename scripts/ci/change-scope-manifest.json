@@ -436,6 +436,12 @@
       ]
     },
     {
+      "file": "scripts/ci/check-pr-hygiene.test.ts",
+      "prefixes": [
+        "src/daemon/src/pii/"
+      ]
+    },
+    {
       "file": "scripts/ci/community-architecture-contract.test.ts",
       "prefixes": [
         "src/web/src/components/community/",
