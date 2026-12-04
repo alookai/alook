@@ -9,7 +9,7 @@ export const BOT_CREATION_MAX_ITEMS = 20
 export const BOT_CREATION_BODY_MAX_BYTES = 131072
 
 export const BotCreationProposalSchema = z.strictObject({
-  ...CommunityBotCreateRequestSchema.omit({ runtime: true, image: true }).shape,
+  ...CommunityBotCreateRequestSchema.omit({ runtime: true, image: true, greet: true }).shape,
   backendId: z.string().min(1).max(64),
   reason: z.string().trim().min(1).max(1000),
 })

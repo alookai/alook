@@ -97,6 +97,7 @@ describe("initializeCommunityOnboarding (manual butler flow)", () => {
           runtime,
           ...(model ? { model } : {}),
           image: "avatar:beam:butler-1",
+          greet: false,
         }),
       }))
       expect(apiFetch).toHaveBeenNthCalledWith(2, "/api/community/channels", expect.objectContaining({

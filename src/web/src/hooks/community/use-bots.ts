@@ -103,6 +103,7 @@ export type CreateBotInput = BotViewInput & {
   image?: string
   model?: string | null
   reasoningEffort?: ReasoningEffort | null
+  greet?: boolean
 }
 
 export function invalidateBotSurfaces(client: ReturnType<typeof useQueryClient>, id?: string, originalResources?: Query[]) {
@@ -111,8 +112,8 @@ export function invalidateBotSurfaces(client: ReturnType<typeof useQueryClient>,
 }
 
 export function useCreateBot() {
-  return useBotCommand<CreateBotInput, { bot: BotSummary }>("create-command", async ({ assertActive: _assertActive, ...input }, context) => {
-    const data = await context.request<{ bot: BotSummary }>("/api/community/bots", { method: "POST", body: JSON.stringify(input) })
+  return useBotCommand<CreateBotInput, { bot: BotSummary; dmId?: string | null }>("create-command", async ({ assertActive: _assertActive, ...input }, context) => {
+    const data = await context.request<{ bot: BotSummary; dmId?: string | null }>("/api/community/bots", { method: "POST", body: JSON.stringify(input) })
     await context.publishProfile(botProfilePatch(data.bot))
     return data
   }, allBotSurfaceKeys)

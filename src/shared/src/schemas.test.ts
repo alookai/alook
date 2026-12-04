@@ -264,6 +264,13 @@ describe("CommunityBotCreateRequestSchema — model", () => {
     expect(CommunityBotCreateRequestSchema.safeParse({ ...validCreatePayload(), model: "" }).success).toBe(false)
     expect(CommunityBotCreateRequestSchema.safeParse({ ...validCreatePayload(), model: "x".repeat(101) }).success).toBe(false)
   })
+
+  it("accepts optional boolean greet flag and rejects non-booleans", () => {
+    expect(CommunityBotCreateRequestSchema.safeParse(validCreatePayload()).success).toBe(true)
+    expect(CommunityBotCreateRequestSchema.safeParse({ ...validCreatePayload(), greet: true }).success).toBe(true)
+    expect(CommunityBotCreateRequestSchema.safeParse({ ...validCreatePayload(), greet: false }).success).toBe(true)
+    expect(CommunityBotCreateRequestSchema.safeParse({ ...validCreatePayload(), greet: "false" }).success).toBe(false)
+  })
 })
 
 describe("CommunityBotPatchRequestSchema — model", () => {
