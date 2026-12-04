@@ -160,31 +160,75 @@ async function normalizeCoverBytes(pngBytes: Uint8Array, width: number, height: 
   throw new Error("Captured Page preview exceeds the 2 MiB cover limit even after compression");
 }
 
-function waitForDevToolsPort(child: ChildProcess, timeoutMs: number): Promise<number> {
+const DEVTOOLS_ACTIVE_PORT_FILENAME = "DevToolsActivePort";
+const DEVTOOLS_ACTIVE_PORT_POLL_MS = 50;
+
+export function parseDevToolsActivePort(content: string): number | null {
+  const match = /^\s*(\d+)\r?\n(\/\S+)/.exec(content);
+  if (!match) return null;
+  const port = Number(match[1]);
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) return null;
+  return port;
+}
+
+export function waitForDevToolsPort(
+  child: Pick<ChildProcess, "stderr" | "once" | "off">,
+  timeoutMs: number,
+  options?: { userDataDir?: string; pollIntervalMs?: number },
+): Promise<number> {
   return new Promise((resolvePort, reject) => {
     let stderr = "";
     let settled = false;
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    const activePortPath = options?.userDataDir ? join(options.userDataDir, DEVTOOLS_ACTIVE_PORT_FILENAME) : null;
+    const pollIntervalMs = Math.max(10, options?.pollIntervalMs ?? DEVTOOLS_ACTIVE_PORT_POLL_MS);
+
     const done = (fn: () => void) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (pollTimer !== null) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+      }
       child.stderr?.off("data", onData);
       child.off("error", onError);
       child.off("exit", onExit);
       fn();
     };
+
     const timer = setTimeout(() => done(() => reject(new Error(`Timed out waiting for headless browser DevTools: ${stderr.slice(-300)}`))), timeoutMs);
     const onData = (chunk: Buffer | string) => {
       stderr += String(chunk);
+      if (stderr.length > 8_192) stderr = stderr.slice(-8_192);
       const match = /DevTools listening on ws:\/\/(?:127\.0\.0\.1|\[::1\]|localhost):(\d+)\//.exec(stderr);
       if (match) done(() => resolvePort(Number(match[1])));
     };
     const onError = (err: Error) => done(() => reject(new Error(`Failed to launch headless browser: ${err.message}`)));
     const onExit = (code: number | null, signal: NodeJS.Signals | null) =>
       done(() => reject(new Error(`Headless browser exited early (${code ?? signal}): ${stderr.slice(-300)}`)));
+
+    const pollActivePort = async () => {
+      if (settled || !activePortPath) return;
+      try {
+        const content = await readFile(activePortPath, "utf8");
+        const port = parseDevToolsActivePort(content);
+        if (port !== null) {
+          done(() => resolvePort(port));
+          return;
+        }
+      } catch {
+        // DevToolsActivePort may not exist yet or may be locked while written on Windows.
+      }
+      if (settled) return;
+      pollTimer = setTimeout(() => { void pollActivePort(); }, pollIntervalMs);
+      pollTimer.unref?.();
+    };
+
     child.stderr?.on("data", onData);
     child.once("error", onError);
     child.once("exit", onExit);
+    if (activePortPath) void pollActivePort();
   });
 }
 
@@ -245,6 +289,9 @@ class CdpSession {
   }
 
   send<T = Record<string, unknown>>(method: string, params?: Record<string, unknown>, timeoutMs = 10_000): Promise<T> {
+    if (this.ws.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error("CDP connection is not open"));
+    }
     return new Promise((resolveSend, reject) => {
       const id = this.nextId++;
       const timer = setTimeout(() => {
@@ -255,7 +302,13 @@ class CdpSession {
         resolve: (value) => { clearTimeout(timer); resolveSend(value as T); },
         reject: (error) => { clearTimeout(timer); reject(error); },
       });
-      this.ws.send(JSON.stringify({ id, method, ...(params ? { params } : {}) }));
+      try {
+        this.ws.send(JSON.stringify({ id, method, ...(params ? { params } : {}) }));
+      } catch (err) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
     });
   }
 
@@ -343,6 +396,7 @@ async function captureUrlWithCdp(
     const deadline = Date.now() + timeoutMs;
     child = spawn(browserPath, [
       "--headless=new",
+      "--remote-debugging-address=127.0.0.1",
       "--remote-debugging-port=0",
       `--user-data-dir=${userDataDir}`,
       ...(process.platform === "darwin" ? ["--use-mock-keychain"] : []),
@@ -361,9 +415,10 @@ async function captureUrlWithCdp(
     ], {
       stdio: ["ignore", "ignore", "pipe"],
       detached: process.platform !== "win32",
+      windowsHide: true,
     });
 
-    const cdpPort = await waitForDevToolsPort(child, Math.min(15_000, timeoutMs));
+    const cdpPort = await waitForDevToolsPort(child, Math.min(15_000, timeoutMs), { userDataDir });
     const wsUrl = await resolvePageTargetWsUrl(cdpPort, deadline);
     cdp = await CdpSession.connect(wsUrl, Math.max(2_000, deadline - Date.now()));
 
@@ -421,7 +476,10 @@ async function captureUrlWithCdp(
     }
     return pngBytes;
   } finally {
-    cdp?.close();
+    if (cdp) {
+      await cdp.send("Browser.close", undefined, 1_000).catch(() => {});
+      cdp.close();
+    }
     await terminateProcessTree(child);
     await rm(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {});
   }
