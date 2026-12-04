@@ -96,6 +96,7 @@ export function useMessageListVirtualizer({
   const lastTotalSizeRef = useRef<number>(-1)
   const prevWidthBucketRef = useRef<number | undefined>(undefined)
   const prevRemeasureRevisionRef = useRef(0)
+  const prevItemsRef = useRef<FlatItem[]>(items)
   const wasHiddenRef = useRef(false)
   const hasUnmeasuredMountedRef = useRef(false)
   const isRemeasuringRef = useRef(false)
@@ -337,14 +338,17 @@ export function useMessageListVirtualizer({
   useLayoutEffect(() => {
     const prevBucket = prevWidthBucketRef.current
     const prevRevision = prevRemeasureRevisionRef.current
+    const prevItems = prevItemsRef.current
     prevWidthBucketRef.current = viewportWidthBucket
     prevRemeasureRevisionRef.current = remeasureRevision
+    prevItemsRef.current = items
 
     const widthBucketChanged = prevBucket !== undefined
       && viewportWidthBucket !== undefined
       && prevBucket !== viewportWidthBucket
     const restoredFromHidden = prevRevision !== remeasureRevision
-    if (!widthBucketChanged && !restoredFromHidden) return
+    const itemsChanged = prevItems !== items
+    if (!widthBucketChanged && !restoredFromHidden && !itemsChanged) return
 
     const root = getScrollElement()
     if (!root || root.clientWidth <= 0 || root.clientHeight <= 0) {
@@ -352,30 +356,56 @@ export function useMessageListVirtualizer({
       return
     }
 
-    isRemeasuringRef.current = true
-    try {
-      virtualizer.measure()
-      const connectedNodes = Array.from(virtualizer.elementsCache.values())
-        .filter((node) => node.isConnected)
-        .sort((a, b) => virtualizer.indexFromElement(a) - virtualizer.indexFromElement(b))
-      for (let i = 0; i < connectedNodes.length; i += 1) {
-        const node = connectedNodes[i]!
-        if (!node.isConnected) continue
-        if (readCommunityVirtualizerElementSize(node, undefined, virtualizer) > 0) {
-          virtualizer.measureElement(node)
+    const connectedNodes = Array.from(virtualizer.elementsCache.values())
+      .filter((node) => node.isConnected)
+      .sort((a, b) => virtualizer.indexFromElement(a) - virtualizer.indexFromElement(b))
+
+    if (widthBucketChanged || restoredFromHidden) {
+      isRemeasuringRef.current = true
+      try {
+        virtualizer.measure()
+        for (let i = 0; i < connectedNodes.length; i += 1) {
+          const node = connectedNodes[i]!
+          if (!node.isConnected) continue
+          if (readCommunityVirtualizerElementSize(node, undefined, virtualizer) > 0) {
+            virtualizer.measureElement(node)
+          }
         }
+        flushPendingMeasured()
+      } finally {
+        isRemeasuringRef.current = false
       }
-      flushPendingMeasured()
-    } finally {
-      isRemeasuringRef.current = false
+
+      const nextTotalSize = virtualizer.getTotalSize()
+      if (lastTotalSizeRef.current !== nextTotalSize) {
+        lastTotalSizeRef.current = nextTotalSize
+        scrollBridgeControlRef.current?.notifyTotalSizeChanged()
+      }
+      return
     }
 
-    const nextTotalSize = virtualizer.getTotalSize()
-    if (lastTotalSizeRef.current !== nextTotalSize) {
-      lastTotalSizeRef.current = nextTotalSize
-      scrollBridgeControlRef.current?.notifyTotalSizeChanged()
+    const changedNodes: HTMLElement[] = []
+    for (let i = 0; i < connectedNodes.length; i += 1) {
+      const node = connectedNodes[i]!
+      const index = virtualizer.indexFromElement(node)
+      if (!Number.isInteger(index) || index < 0 || index >= items.length) continue
+      const key = virtualizer.options.getItemKey(index)
+      if (virtualizer.elementsCache.get(key) !== node) continue
+      const cachedSize = virtualizer.itemSizeCache.get(key) ?? virtualizer.measurementsCache[index]?.size
+      const liveSize = readCommunityVirtualizerElementSize(node, undefined, virtualizer)
+      if (liveSize > 0 && cachedSize !== liveSize) {
+        changedNodes.push(node)
+      }
     }
-  }, [flushPendingMeasured, getScrollElement, remeasureRevision, viewportWidthBucket, virtualizer])
+    if (changedNodes.length === 0) return
+
+    for (let i = 0; i < changedNodes.length; i += 1) {
+      const node = changedNodes[i]!
+      if (!node.isConnected) continue
+      virtualizer.measureElement(node)
+    }
+    flushPendingMeasured()
+  }, [flushPendingMeasured, getScrollElement, items, remeasureRevision, viewportWidthBucket, virtualizer])
 
   useLayoutEffect(() => {
     if (!bridgeProxy) return
