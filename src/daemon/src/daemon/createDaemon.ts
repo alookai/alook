@@ -1552,6 +1552,17 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       // restarting the interval + firing a duplicate immediate frame.
       if (info.state === "starting" || info.state === "running") {
         router?.markLocallyStarted(info.agentId);
+        if (info.state === "running" && !typingTracker.hasAny(info.agentId)) {
+          const followed = followWatchdogRef?.getFollowedChannels(info.agentId) ?? [];
+          if (followed.length > 0) {
+            activateTypingChannels(
+              info.agentId,
+              followed
+                .map((entry) => ({ channelId: entry.channelId.trim(), channel: entry.channel }))
+                .filter((entry) => entry.channelId.length > 0),
+            );
+          }
+        }
         if (!typingHeartbeats.has(info.agentId)) {
           startTypingHeartbeat(info.agentId);
         }

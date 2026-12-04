@@ -71,6 +71,13 @@ export class BotTypingAuthCache {
     }
   }
 
+  invalidateAgent(agentId: string): void {
+    const marker = `\u0000${agentId}\u0000`
+    for (const k of this.entries.keys()) {
+      if (k.includes(marker)) this.entries.delete(k)
+    }
+  }
+
   clear(): void {
     this.entries.clear()
   }

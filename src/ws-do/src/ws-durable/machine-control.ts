@@ -101,6 +101,20 @@ export async function handleMachineControlFetch(
 
   if (url.pathname === "/push" && request.method === "POST") {
     const body = await request.text()
+    try {
+      const parsed = JSON.parse(body) as { type?: unknown; agentId?: unknown; botId?: unknown }
+      if (parsed?.type === "bot:removed" || parsed?.type === "bot:updated") {
+        const targetId = typeof parsed.agentId === "string" && parsed.agentId.length > 0
+          ? parsed.agentId
+          : typeof parsed.botId === "string" && parsed.botId.length > 0
+            ? parsed.botId
+            : null
+        if (targetId) context.botTypingAuthCache?.invalidateAgent(targetId)
+        else context.botTypingAuthCache?.clear()
+      }
+    } catch {
+      // Non-JSON /push payload does not affect typing cache invalidation.
+    }
     const sent = forwardToCommunityMachine(context, body).sent
     if (sent > 0) await hooks.recordPendingRestarts(body)
     return new Response(JSON.stringify({ sent }), {

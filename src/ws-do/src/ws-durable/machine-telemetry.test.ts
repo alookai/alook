@@ -1033,6 +1033,53 @@ describe("WebSocketDurableObject", () => {
         expect(mockGetChannelForMember).toHaveBeenCalledTimes(2)
         expect(mockStubFetch.mock.calls.filter((c: any[]) => (c[0] as Request).url.endsWith("/community-broadcast"))).toHaveLength(1)
       })
+
+      it("agent_typing: invalidates cached auth immediately when /push delivers bot:removed", async () => {
+        const { durable, store } = createDO()
+        store.set("community-machine-identity", {
+          userId: "u_1",
+          machineId: "cm_1",
+          credentialHash: "0".repeat(64),
+        })
+        mockGetBotBindingWithOwner.mockResolvedValueOnce({
+          machineId: "cm_1",
+          runtime: "codex",
+          ownerUserId: "u_1",
+          name: "Bot",
+          discriminator: "0007",
+          isActive: true,
+        })
+        mockGetBotBindingWithOwner.mockResolvedValueOnce({
+          machineId: "cm_1",
+          runtime: "codex",
+          ownerUserId: "u_1",
+          name: "Bot",
+          discriminator: "0007",
+          isActive: false,
+        })
+        mockGetChannelForMember.mockResolvedValue({ id: "dm_1", serverId: null, type: "dm" })
+
+        const ws = createMockWebSocket()
+        ws.serializeAttachment({
+          type: "community-machine",
+          machineId: "cm_1",
+          userId: "u_1",
+          authenticated: true,
+        })
+        const frame = JSON.stringify({ type: "agent_typing", agentId: "bot_1", channelId: "dm_1" })
+
+        await durable.webSocketMessage(ws as any, frame)
+        expect(mockStubFetch.mock.calls.filter((c: any[]) => (c[0] as Request).url.endsWith("/community-broadcast"))).toHaveLength(1)
+
+        // Push bot:removed -> cache invalidated immediately -> next typing frame re-checks D1 and drops.
+        await durable.fetch(new Request("https://do/push", {
+          method: "POST",
+          body: JSON.stringify({ type: "bot:removed", agentId: "bot_1" }),
+        }))
+        await durable.webSocketMessage(ws as any, frame)
+        expect(mockGetBotBindingWithOwner).toHaveBeenCalledTimes(2)
+        expect(mockStubFetch.mock.calls.filter((c: any[]) => (c[0] as Request).url.endsWith("/community-broadcast"))).toHaveLength(1)
+      })
     })
 
   describe("community-machine — bot_audit_event frame", () => {

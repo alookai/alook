@@ -5763,6 +5763,23 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       emitEvent({ type: "turn_completed", turnId: activeTurnId, commandIds: [...turnCommandIds], result: { outcome: "completed" } });
       await new Promise((r) => setTimeout(r, 30));
 
+      // 4b. Autonomous continuation (e.g., background task callback triggers idle -> running without agent:wake):
+      //     typingTracker is empty while ch_infra is followed -> immediately lights up ch_infra, then stops on turn_completed.
+      const beforeAutoResume = typingFramesOf(ws).length;
+      emitEvent({ type: "turn_started", turnId: "turn_auto_bg", commandIds: [] });
+      await vi.waitFor(() =>
+        expect(typingFramesOf(ws).slice(beforeAutoResume)).toEqual([
+          { type: "agent_typing", agentId: "bot_f", channelId: "ch_infra" },
+        ]),
+      { timeout: 3000 });
+      const beforeAutoEnd = typingFramesOf(ws).length;
+      emitEvent({ type: "turn_completed", turnId: "turn_auto_bg", commandIds: [], result: { outcome: "completed" } });
+      await vi.waitFor(() =>
+        expect(typingFramesOf(ws).slice(beforeAutoEnd)).toEqual([
+          { type: "agent_typing_stop", agentId: "bot_f", channelId: "ch_infra" },
+        ]),
+      { timeout: 3000 });
+
       // 5. Watchdog wake fires while following ch_infra -> lights up ch_infra typing -> --unfollow stops immediately.
       hydratedFollows = {
         bot_f: [{ channelId: "ch_infra", channel: "/Alook#5620/gus-infra", updatedAt: "2026-12-04T12:00:00Z" }],
