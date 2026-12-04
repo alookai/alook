@@ -34,7 +34,8 @@ describe("community mention revision effects", () => {
       );
       CREATE TABLE community_read_state_revision (
         user_id TEXT PRIMARY KEY,
-        revision INTEGER NOT NULL DEFAULT 0
+        revision INTEGER NOT NULL DEFAULT 0,
+        full_sync_revision INTEGER NOT NULL DEFAULT 0
       );
       INSERT INTO user (id) VALUES ('u1');
       INSERT INTO community_message (id, channel_id, seq) VALUES

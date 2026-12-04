@@ -7,9 +7,10 @@ import { ProfileRunningBotsCardView } from "@/components/community/social/profil
 import { UserBarExtensionSlot } from "@/components/community/shell/user-bar-extension-slot"
 import { UserBar } from "@/components/community/shell/user-bar"
 import { InboxPopover, type InboxTab } from "@/components/community/shell/community-inbox-popover"
-import { InboxMessagePreview } from "@/components/community/shell/inbox-message-preview"
+import { InboxMessagePreview, InboxTodoReferenceRow } from "@/components/community/shell/inbox-message-preview"
+import { ImageLightbox } from "@/components/community/messages/image-lightbox"
 import type { InboxTodo, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
-import type { RenderMsg } from "@/lib/community/models/message"
+import type { ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import { ComposerPreview } from "@/components/community/messages/composer-preview"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { MessageListSkeleton } from "@/components/community/messages/message-list-view"
@@ -198,9 +199,44 @@ const SAMPLE_UNREAD_MESSAGES: Record<string, RenderMsg[]> = {
       createdAt: "2026-11-24T05:10:00.000Z",
       content: "Fanned unread card stack is ready for mobile and desktop review.",
       grouped: false,
+      attachments: [
+        {
+          id: "sb-uiux-img-1",
+          kind: "image",
+          name: "continuity.webp",
+          url: "/landing/posters/continuity.webp",
+          thumbnailUrl: "/landing/posters/continuity.webp",
+          width: 1200,
+          height: 900,
+        },
+      ],
     },
   ],
   "ch-gus-issues": [
+    {
+      id: "todo-1",
+      type: "question",
+      seq: 410,
+      authorId: "demo-evan",
+      authorName: "Evan You",
+      createdAt: "2026-11-24T05:03:00.000Z",
+      content: "Confirm Inbox Todo visual polish before opening the PR",
+      grouped: false,
+      decisionCard: buildDecisionCardEmbed(
+        DecisionCardInputSchema.parse({
+          summary: "Confirm Inbox Todo visual polish before opening the PR",
+          questions: [{
+            id: "layout",
+            question: "How should question cards sit inside the Inbox Todo stream?",
+            options: [
+              { id: "frameless", label: "Frameless floating stickers", recommended: true },
+              { id: "boxed", label: "Inside InboxCard boxes" },
+            ],
+          }],
+        }),
+        [{ userId: "viewer-1", handle: "gus#1813" }],
+      ),
+    },
     {
       id: "sb-issues-1",
       type: "chat",
@@ -239,55 +275,67 @@ const SAMPLE_UNREAD_MESSAGES: Record<string, RenderMsg[]> = {
 function InteractiveTodoInbox({ surface, includeUnreads = true }: { surface: "desktop" | "mobile"; includeUnreads?: boolean }) {
   const [tab, setTab] = useState<InboxTab>("unreads")
   const [todos, setTodos] = useState<InboxTodo[]>(createSampleTodos)
+  const [preview, setPreview] = useState<ImagePreview | null>(null)
   return (
-    <div
-      className={surface === "desktop"
-        ? "w-120 overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-lg"
-        : "h-140 w-full max-w-90 overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-lg"}
-    >
-      <InboxPopover
-        surface={surface}
-        activeTab={tab}
-        onActiveTabChange={setTab}
-        unreads={includeUnreads ? SAMPLE_UNREADS : []}
-        unreadDms={includeUnreads ? SAMPLE_UNREAD_DMS : []}
-        mentions={[]}
-        todos={todos}
-        marked={[]}
-        viewerUserId="viewer-1"
-        hasProjectedUnreads={includeUnreads}
-        hasProjectedMentions={false}
-        renderUnreadMessages={({ channelId, continuation }) => (
-          <div data-slot="inbox-card-messages" className="flex min-w-0 flex-col gap-1">
-            {(SAMPLE_UNREAD_MESSAGES[channelId] ?? []).map((message, index) => (
-              <InboxMessagePreview
-                key={message.id}
-                message={message}
-                continuation={continuation}
-                first={index === 0}
-                viewerUserId="viewer-1"
-              />
-            ))}
-          </div>
-        )}
-        onOpenChannel={fn()}
-        onMarkChannelRead={fn()}
-        onReplyChannel={fn()}
-        onOpenTodo={fn()}
-        onDismissTodo={(todo) => {
-          setTodos((current) => current.filter((item) => item.messageId !== todo.messageId))
-        }}
-        onMarkAllRead={fn()}
-        onSubmitTodo={async (todo) => {
-          setTodos((current) => current.filter((item) => item.messageId !== todo.messageId))
-          return { replyToId: todo.messageId }
-        }}
-        onReplyTodo={async (todo) => {
-          setTodos((current) => current.filter((item) => item.messageId !== todo.messageId))
-          return { replyToId: todo.messageId }
-        }}
-      />
-    </div>
+    <>
+      <div
+        className={surface === "desktop"
+          ? "w-120 overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-lg"
+          : "h-140 w-full max-w-90 overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-lg"}
+      >
+        <InboxPopover
+          surface={surface}
+          activeTab={tab}
+          onActiveTabChange={setTab}
+          unreads={includeUnreads ? SAMPLE_UNREADS : []}
+          unreadDms={includeUnreads ? SAMPLE_UNREAD_DMS : []}
+          mentions={[]}
+          todos={todos}
+          marked={[]}
+          viewerUserId="viewer-1"
+          hasProjectedUnreads={includeUnreads}
+          hasProjectedMentions={false}
+          onPreviewImage={setPreview}
+          renderUnreadMessages={({ channelId, continuation, activeTodosByMessageId, onSelectTodo, onPreviewImage }) => (
+            <div data-slot="inbox-card-messages" className="flex min-w-0 flex-col gap-1">
+              {(SAMPLE_UNREAD_MESSAGES[channelId] ?? []).map((message, index) => {
+                const activeTodo = message.decisionCard ? activeTodosByMessageId?.get(message.id) : undefined
+                if (activeTodo) {
+                  return <InboxTodoReferenceRow key={message.id} todo={activeTodo} onSelect={onSelectTodo} first={index === 0} />
+                }
+                return (
+                  <InboxMessagePreview
+                    key={message.id}
+                    message={message}
+                    continuation={continuation}
+                    first={index === 0}
+                    viewerUserId="viewer-1"
+                    onPreviewImage={onPreviewImage}
+                  />
+                )
+              })}
+            </div>
+          )}
+          onOpenChannel={fn()}
+          onMarkChannelRead={fn()}
+          onReplyChannel={fn()}
+          onOpenTodo={fn()}
+          onDismissTodo={(todo) => {
+            setTodos((current) => current.filter((item) => item.messageId !== todo.messageId))
+          }}
+          onMarkAllRead={fn()}
+          onSubmitTodo={async (todo) => {
+            setTodos((current) => current.filter((item) => item.messageId !== todo.messageId))
+            return { replyToId: todo.messageId }
+          }}
+          onReplyTodo={async (todo) => {
+            setTodos((current) => current.filter((item) => item.messageId !== todo.messageId))
+            return { replyToId: todo.messageId }
+          }}
+        />
+      </div>
+      <ImageLightbox image={preview} onClose={() => setPreview(null)} />
+    </>
   )
 }
 

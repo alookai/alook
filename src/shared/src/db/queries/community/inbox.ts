@@ -5,6 +5,7 @@ import {
   communityChannel,
   communityChannelMember,
   communityMessage,
+  communityMessageSeq,
   communityQuestionTodo,
   communityReadState,
   communityServer,
@@ -12,6 +13,7 @@ import {
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../../index";
+import type { VisibleTopLevelChannel } from "./channel";
 import { listParticipatingThreadIds } from "./thread";
 
 import { DECISION_CARD_MESSAGE_TYPE } from "../../../community-decision-card";
@@ -75,6 +77,91 @@ export interface ThreadOpenerRow {
   openerUnread: boolean;
 }
 
+export type ParticipatingCandidateThread = {
+  id: string;
+  type: string | null;
+  serverId: string | null;
+  parentChannelId: string | null;
+  archived: number | null;
+};
+
+export async function filterChannelIdsWithPotentialUnread(
+  db: Database,
+  userId: string,
+  channelIds: readonly string[],
+): Promise<string[]> {
+  const uniqueIds = [...new Set(channelIds)];
+  if (uniqueIds.length === 0) return [];
+  const candidateIds = jsonTextSet(db, uniqueIds).as("unread_candidate_ids");
+  const rows = await db
+    .select({ channelId: candidateIds.value })
+    .from(candidateIds)
+    .leftJoin(
+      communityReadState,
+      and(
+        eq(communityReadState.userId, userId),
+        eq(communityReadState.channelId, candidateIds.value),
+      ),
+    )
+    .leftJoin(
+      communityMessageSeq,
+      eq(communityMessageSeq.channelId, candidateIds.value),
+    )
+    .where(
+      or(
+        isNull(communityReadState.lastReadSeq),
+        isNull(communityMessageSeq.nextSeq),
+        gt(communityMessageSeq.nextSeq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
+      ),
+    );
+  return rows.map((r) => r.channelId);
+}
+
+export async function listParticipatingUnreadCandidateThreads(
+  db: Database,
+  userId: string,
+  visibleParentIds: readonly string[],
+  opts?: { unarchivedOnly?: boolean },
+): Promise<ParticipatingCandidateThread[]> {
+  const uniqueParentIds = [...new Set(visibleParentIds)];
+  if (uniqueParentIds.length === 0) return [];
+  return db
+    .select({
+      id: communityChannel.id,
+      type: communityChannel.type,
+      serverId: communityChannel.serverId,
+      parentChannelId: communityChannel.parentChannelId,
+      archived: communityChannel.archived,
+    })
+    .from(communityChannelMember)
+    .leftJoin(
+      communityReadState,
+      and(
+        eq(communityReadState.userId, userId),
+        eq(communityReadState.channelId, communityChannelMember.channelId),
+      ),
+    )
+    .leftJoin(
+      communityMessageSeq,
+      eq(communityMessageSeq.channelId, communityChannelMember.channelId),
+    )
+    .crossJoin(communityChannel)
+    .where(
+      and(
+        eq(communityChannelMember.userId, userId),
+        eq(communityChannelMember.relation, "notify"),
+        or(
+          isNull(communityReadState.lastReadSeq),
+          isNull(communityMessageSeq.nextSeq),
+          gt(communityMessageSeq.nextSeq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
+        ),
+        eq(communityChannel.id, communityChannelMember.channelId),
+        inArray(communityChannel.parentChannelId, jsonTextSet(db, uniqueParentIds)),
+        ...(opts?.unarchivedOnly ? [eq(communityChannel.archived, 0)] : []),
+      ),
+    );
+}
+
 /**
  * Web Inbox channel summary over the same attention-eligible unread set used
  * by bot pull/snapshot and wake delivery. Policy filtering happens before the
@@ -85,45 +172,80 @@ export async function listEligibleUnreadChannels(
   db: Database,
   userId: string,
   visibleChannelIds: string[],
-  opts?: { settings?: NotificationSettingLookup }
+  opts?: {
+    settings?: NotificationSettingLookup;
+    visibleTopLevelChannels?: readonly VisibleTopLevelChannel[];
+  }
 ): Promise<EligibleUnreadChannelRow[]> {
-  const uniqueVisibleIds = [...new Set(visibleChannelIds)];
-  if (uniqueVisibleIds.length === 0) return [];
-
-  const [channelMeta, settings] = await Promise.all([
-    db
-      .select({
-        id: communityChannel.id,
-        type: communityChannel.type,
-        serverId: communityChannel.serverId,
-        parentChannelId: communityChannel.parentChannelId,
-        archived: communityChannel.archived,
-      })
-      .from(communityChannel)
-      .where(
-        and(
-          inArray(communityChannel.id, jsonTextSet(db, uniqueVisibleIds)),
-          eq(communityChannel.archived, 0),
-        ),
-      ),
-    opts?.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, userId),
-  ]);
-  if (channelMeta.length === 0) return [];
-
-  const notifyScopedIds = channelMeta
-    .filter((ch) => reachIsParticipantSet(ch.type))
-    .map((ch) => ch.id);
-  const participatingIds = notifyScopedIds.length > 0
-    ? new Set(await listParticipatingThreadIds(db, notifyScopedIds, userId))
-    : new Set<string>();
-
   const allLevelIds: string[] = [];
   const mentionsLevelIds: string[] = [];
-  for (const ch of channelMeta) {
-    if (reachIsParticipantSet(ch.type) && !participatingIds.has(ch.id)) continue;
-    const level = resolveEffectiveNotificationLevel(settings, ch);
-    if (level === "all") allLevelIds.push(ch.id);
-    else if (level === "mentions") mentionsLevelIds.push(ch.id);
+
+  if (opts?.visibleTopLevelChannels) {
+    const topLevel = opts.visibleTopLevelChannels;
+    if (topLevel.length === 0) return [];
+    const settings = opts.settings ?? await loadUserNotificationSettingLookup(db, userId);
+    const topLevelLevelById = new Map<string, "all" | "mentions">();
+    const topLevelParentIds: string[] = [];
+    for (const ch of topLevel) {
+      topLevelParentIds.push(ch.id);
+      if (ch.archived !== 0 || reachIsParticipantSet(ch.type)) continue;
+      const level = resolveEffectiveNotificationLevel(settings, ch);
+      if (level === "all" || level === "mentions") {
+        topLevelLevelById.set(ch.id, level);
+      }
+    }
+    const [candidateTopLevelIds, candidateThreads] = await Promise.all([
+      filterChannelIdsWithPotentialUnread(db, userId, [...topLevelLevelById.keys()]),
+      listParticipatingUnreadCandidateThreads(db, userId, topLevelParentIds, { unarchivedOnly: true }),
+    ]);
+    for (const id of candidateTopLevelIds) {
+      const level = topLevelLevelById.get(id);
+      if (level === "all") allLevelIds.push(id);
+      else if (level === "mentions") mentionsLevelIds.push(id);
+    }
+    for (const ch of candidateThreads) {
+      if (!reachIsParticipantSet(ch.type)) continue;
+      const level = resolveEffectiveNotificationLevel(settings, ch);
+      if (level === "all") allLevelIds.push(ch.id);
+      else if (level === "mentions") mentionsLevelIds.push(ch.id);
+    }
+  } else {
+    const uniqueVisibleIds = [...new Set(visibleChannelIds)];
+    if (uniqueVisibleIds.length === 0) return [];
+
+    const [channelMeta, settings] = await Promise.all([
+      db
+        .select({
+          id: communityChannel.id,
+          type: communityChannel.type,
+          serverId: communityChannel.serverId,
+          parentChannelId: communityChannel.parentChannelId,
+          archived: communityChannel.archived,
+        })
+        .from(communityChannel)
+        .where(
+          and(
+            inArray(communityChannel.id, jsonTextSet(db, uniqueVisibleIds)),
+            eq(communityChannel.archived, 0),
+          ),
+        ),
+      opts?.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, userId),
+    ]);
+    if (channelMeta.length === 0) return [];
+
+    const notifyScopedIds = channelMeta
+      .filter((ch) => reachIsParticipantSet(ch.type))
+      .map((ch) => ch.id);
+    const participatingIds = notifyScopedIds.length > 0
+      ? new Set(await listParticipatingThreadIds(db, notifyScopedIds, userId))
+      : new Set<string>();
+
+    for (const ch of channelMeta) {
+      if (reachIsParticipantSet(ch.type) && !participatingIds.has(ch.id)) continue;
+      const level = resolveEffectiveNotificationLevel(settings, ch);
+      if (level === "all") allLevelIds.push(ch.id);
+      else if (level === "mentions") mentionsLevelIds.push(ch.id);
+    }
   }
   if (allLevelIds.length === 0 && mentionsLevelIds.length === 0) return [];
 
@@ -583,8 +705,21 @@ export async function listEligibleUnreadDms(
           eq(communityReadState.userId, userId)
         )
       )
+      .leftJoin(
+        communityMessageSeq,
+        eq(communityMessageSeq.channelId, communityChannel.id),
+      )
       .crossJoin(communityMessage)
-      .where(and(isNull(user.deletedAt), ...homeUnreadMessageConditions(db, userId, ids, mentionsOnly)))
+      .where(
+        and(
+          isNull(user.deletedAt),
+          or(
+            isNull(communityMessageSeq.nextSeq),
+            gt(communityMessageSeq.nextSeq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
+          ),
+          ...homeUnreadMessageConditions(db, userId, ids, mentionsOnly),
+        ),
+      )
       .groupBy(communityChannel.id, user.id)
   );
 
@@ -632,8 +767,20 @@ export async function listEligibleUnreadGroupDms(
           eq(communityReadState.userId, userId),
         ),
       )
+      .leftJoin(
+        communityMessageSeq,
+        eq(communityMessageSeq.channelId, communityChannel.id),
+      )
       .crossJoin(communityMessage)
-      .where(and(...homeUnreadMessageConditions(db, userId, ids, mentionsOnly)))
+      .where(
+        and(
+          or(
+            isNull(communityMessageSeq.nextSeq),
+            gt(communityMessageSeq.nextSeq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
+          ),
+          ...homeUnreadMessageConditions(db, userId, ids, mentionsOnly),
+        ),
+      )
       .groupBy(communityChannel.id)
   );
 }
@@ -668,7 +815,7 @@ export async function listPendingQuestionMessages(
   userId: string,
   serverChannelIds: string[],
   dmChannelIds: string[],
-  opts?: { limit?: number },
+  opts?: { limit?: number; anchorScoped?: boolean },
 ): Promise<PendingQuestionRow[]> {
   const allChannelIds = [...new Set([...serverChannelIds, ...dmChannelIds])];
   if (allChannelIds.length === 0) return [];
@@ -701,6 +848,40 @@ export async function listPendingQuestionMessages(
     authorImage: user.image,
     authorAvatarVersion: user.avatarVersion,
   };
+
+  if (opts?.anchorScoped) {
+    const query = db
+      .select(selection)
+      .from(communityQuestionTodo)
+      .innerJoin(
+        communityMessage,
+        eq(communityMessage.id, communityQuestionTodo.messageId),
+      )
+      .innerJoin(
+        communityChannel,
+        eq(communityChannel.id, communityQuestionTodo.channelId),
+      )
+      .innerJoin(user, eq(user.id, communityMessage.authorId))
+      .where(
+        and(
+          eq(communityQuestionTodo.userId, userId),
+          isNull(communityQuestionTodo.dismissedAt),
+          inArray(
+            sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
+            jsonTextSet(db, allChannelIds),
+          ),
+          eq(communityMessage.type, DECISION_CARD_MESSAGE_TYPE),
+          ne(communityMessage.authorId, userId),
+          eq(communityChannel.archived, 0),
+          notAnsweredByViewer,
+        ),
+      )
+      .orderBy(
+        desc(communityQuestionTodo.createdAt),
+        desc(communityQuestionTodo.messageId),
+      );
+    return perChunkLimit !== undefined ? query.limit(perChunkLimit) : query;
+  }
 
   const rows = (
     await Promise.all(

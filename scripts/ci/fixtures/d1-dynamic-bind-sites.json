@@ -297,13 +297,13 @@
     "key": "src/shared/src/db/queries/community/channel.ts:listServerChannelDirectoryForAdmin:inArray:2"
   },
   {
+    "key": "src/shared/src/db/queries/community/channel.ts:listVisibleTopLevelChannelsForUser:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/channel.ts:resolveTopLevelChannelsForRefBatch:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/channel.ts:resolveVisibleChannelIdSet:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/channel.ts:resolveVisibleChannelIdSet:inArray:2"
   },
   {
     "key": "src/shared/src/db/queries/community/delete-media.ts:deleteChannelWithMediaAttempt:inArray:1"
@@ -399,7 +399,13 @@
     "key": "src/shared/src/db/queries/community/inbox.ts:listEligibleUnreadChannels:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/inbox.ts:listParticipatingUnreadCandidateThreads:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/inbox.ts:listPendingQuestionMessages:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/inbox.ts:listPendingQuestionMessages:inArray:2"
   },
   {
     "key": "src/shared/src/db/queries/community/inbox.ts:listReadableDmSummariesByChannelIds:inArray:1"
@@ -426,7 +432,13 @@
     "key": "src/shared/src/db/queries/community/mark.ts:countMarksForUser:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/mark.ts:countMarksForUser:inArray:2"
+  },
+  {
     "key": "src/shared/src/db/queries/community/mark.ts:listMarksForUser:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/mark.ts:listMarksForUser:inArray:2"
   },
   {
     "key": "src/shared/src/db/queries/community/mark.ts:listOtherBotMarks:inArray:1"
@@ -459,7 +471,13 @@
     "key": "src/shared/src/db/queries/community/mention.ts:listUnreadMentionScopes:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/mention.ts:listUnreadMentionScopes:inArray:2"
+  },
+  {
     "key": "src/shared/src/db/queries/community/mention.ts:listUnreadMentions:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/mention.ts:listUnreadMentions:inArray:2"
   },
   {
     "key": "src/shared/src/db/queries/community/mention.ts:markChannelMentionsReadBuilder:inArray:1"

@@ -1,10 +1,10 @@
 export const metadata = {
   slug: "local-ai-agents",
-  title: "Local AI Agents Aren’t Always Offline: 3 Setup Types",
+  title: "Local AI Agents: How to Start and What Works Offline",
   date: "2026-09-02",
-  dateModified: "2026-11-17",
+  dateModified: "2026-12-04",
   author: "Alook Team",
-  excerpt: "Compare three local AI agent setups and see what our local file test revealed about tool access, offline work, and checking the answer.",
+  excerpt: "Set up OpenCode with Ollama, then check it without internet. A real file test shows what runs locally, what still connects, and what the model missed.",
   readingTime: "8 min read",
   image: "/blog/local-ai-agents/hero.webp",
   agentSummary: "Read when you need to distinguish a local model, a local agent runtime, and a local runtime connected to hosted inference or a shared room.",
@@ -41,18 +41,34 @@ export const jsonLd = [
   "mainEntity": [
     {
       "@type": "Question",
-      "name": "Do local AI agents work offline?",
+      "name": "Do local AI agents need the internet?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "A local model and runtime can complete tasks whose inputs and tools are available on the machine. Our two-file task continued with external networking blocked; the web fetch did not. Downloading the model and preparing the runtime were separate, online steps."
+        "text": "No, not for every task. A prepared local model and agent can work on files already on the machine. A task that calls a hosted model or opens a live webpage still needs a connection."
       }
     },
     {
       "@type": "Question",
-      "name": "Does a local agent require a local LLM?",
+      "name": "Is a local AI agent the same as a local LLM?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "No. Claude Code’s standard setup is one example of a local runtime using hosted inference. A local LLM is a model choice; it is separate from where file reads and commands run."
+        "text": "No. An LLM, or large language model, is the part that writes the replies. A local LLM does that on your hardware. The agent is the program around it that carries out tool requests, like opening a file, and passes the results back to the model."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does Claude Code send my code to the model provider?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes, in the standard setup. Prompts and any file text included in them go to the model provider. Claude Code's file tools run on your computer. How long sent data is kept and what it's used for depends on your account and provider."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can I run a coding agent fully locally?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Use a downloaded model and tools that have everything they need on your machine. Web search or a remote tool service brings a network connection back into the task. Ollama's local-only mode turns off its own cloud models and web search."
       }
     },
     {
@@ -60,40 +76,48 @@ export const jsonLd = [
       "name": "Are local AI agents private?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Local inference keeps model requests on your hardware, though tools, logs, telemetry, and shared messages can still send data elsewhere. Checking all three layers lets you trace what a specific task sends out instead of putting one blanket privacy label on the whole tool."
+        "text": "No, local alone isn't enough. A local model keeps model requests on your hardware, but an agent's tools or shared messages may send data elsewhere. Check where the task sends its files and results."
       }
     },
     {
       "@type": "Question",
-      "name": "Can teammates use the same local agent?",
+      "name": "Can teammates use my local agent without a public endpoint?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "A shared conversation lets teammates request work and review what an agent returns. It doesn’t expand the runtime’s local permissions. Keep the folder and tool scope with the owner who runs it."
+        "text": "Yes. In Alook, they send it requests through the shared room. Your connected machine runs the agent and sends its replies back. You don't need to open a public API port for teammates to message it."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can a local agent use a private API without making it public?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. On the same machine, it can call the service at a loopback address such as 127.0.0.1. From another machine, it needs a private network route and the credentials the service requires. Sharing a chat doesn't provide that API connection."
       }
     }
   ]
 }
 ];
 
-<style>{`.local-ai-article .article-table{overflow-x:auto;max-width:100%;scrollbar-width:thin;margin:24px 0}.local-ai-article table{display:table;max-width:none;overflow:visible;border-collapse:collapse;width:100%;min-width:720px;font-size:14px;line-height:1.5}.local-ai-article th,.local-ai-article td{padding:14px 16px;border:1px solid var(--border);text-align:left;vertical-align:top;overflow-wrap:normal}.local-ai-article thead th{white-space:nowrap;background:var(--muted);font-weight:650}.local-ai-article tbody th{font-weight:650}.local-ai-article .setup-table table{min-width:1180px}.local-ai-article .setup-table tbody th{background:var(--secondary)}@media(max-width:640px){.local-ai-article .setup-table{overflow:visible}.local-ai-article .setup-table table{display:block;min-width:0;width:100%;border:0}.local-ai-article .setup-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.local-ai-article .setup-table tbody{display:block}.local-ai-article .setup-table tr{display:block;margin:0 0 16px;border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;background:var(--card)}.local-ai-article .setup-table th,.local-ai-article .setup-table td{display:block;width:100%;border:0;padding:12px 16px}.local-ai-article .setup-table tbody th{font-size:18px;padding:16px;background:var(--muted);white-space:normal}.local-ai-article .setup-table td:before{content:attr(data-label);display:block;color:var(--muted-foreground);text-transform:uppercase;letter-spacing:.04em;font-size:11px;font-weight:650;line-height:1.4;margin-bottom:6px}}`}</style>
+<style>{`.local-ai-article .article-table{overflow-x:auto;max-width:100%;scrollbar-width:thin;margin:24px 0}.local-ai-article table{display:table;max-width:none;overflow:visible;border-collapse:collapse;width:100%;min-width:720px;font-size:14px;line-height:1.5}.local-ai-article th,.local-ai-article td{padding:14px 16px;border:1px solid var(--border);text-align:left;vertical-align:top;overflow-wrap:normal}.local-ai-article thead th{white-space:nowrap;background:var(--muted);font-weight:650}.local-ai-article tbody th{font-weight:650}.local-ai-article .offline-table table{min-width:0;table-layout:fixed}.local-ai-article .offline-table th,.local-ai-article .offline-table td{overflow-wrap:anywhere;padding:12px}.local-ai-article .setup-table table{min-width:1180px}.local-ai-article .setup-table tbody th{background:var(--secondary)}@media(max-width:640px){.local-ai-article .setup-table{overflow:visible}.local-ai-article .setup-table table{display:block;min-width:0;width:100%;border:0}.local-ai-article .setup-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.local-ai-article .setup-table tbody{display:block}.local-ai-article .setup-table tr{display:block;margin:0 0 16px;border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;background:var(--card)}.local-ai-article .setup-table th,.local-ai-article .setup-table td{display:block;width:100%;border:0;padding:12px 16px}.local-ai-article .setup-table tbody th{font-size:18px;padding:16px;background:var(--muted);white-space:normal}.local-ai-article .setup-table td:before{content:attr(data-label);display:block;color:var(--muted-foreground);text-transform:uppercase;letter-spacing:.04em;font-size:11px;font-weight:650;line-height:1.4;margin-bottom:6px}}`}</style>
 
 <div className="local-ai-article">
 
-With external networking blocked, our local agent still read two test notes and caught their conflicting dates and room capacities. Yet it missed one detail both notes agreed on: the workshop started at 14:00. Turning the network back on didn't fix that.
-
-A local AI agent runs its working process right beside your files while pairing with either an on-device model or a hosted API. Where each piece runs decides what data leaves your machine, how much hardware you need, and which tasks keep working without internet access.
+A local AI agent works from your computer. It opens files there and runs the tools you've given it. Its model may answer from the same computer or from a provider's servers. It works offline when it uses a downloaded local model and can reach the task's files and tools without internet access.
 
 ![Three local AI agent setups: a local model and runtime, a local runtime using a hosted model, and two local runtimes coordinating through a shared room.](/blog/local-ai-agents/hero.webp)
 
 ## What is a local AI agent?
 
-An AI agent pairs a model with a loop that reads state, calls tools, and checks what happened. A coding agent edits a repository and runs tests; a general work agent might read selected documents and draft a summary.
+The model is the part that decides what to do next. A program around it opens a file, runs a tool and brings the result back. That program is often called the runtime, and it's what lets an agent do more than answer from memory. A coding agent, for example, works on a repository and runs its tests.
 
-Take Claude Code: the CLI runs locally on your machine, while its standard setup [sends data over the network to interact with the LLM](https://code.claude.com/docs/en/data-usage). The agent process and file access can live on your computer while model requests still go to a hosted API.
+[Claude Code](/agents/claude-code) runs on your computer in its standard terminal setup. It reads files there, then [sends prompts and context to a hosted model](https://code.claude.com/docs/en/data-usage). Your project stays on your machine, and each request to the model needs a connection.
 
-## “Local” can describe three different layers
+<span id="local-can-describe-three-different-layers"></span>
 
-Model inference, tool execution, and shared coordination can each run in a different place.
+## Local AI agent architecture: three layers
+
+Your prompts go to the machine running the model. File reads happen wherever the agent runs. Add a team room, and there’s one more service to account for.
 
 <div className="max-w-full overflow-x-auto thin-scrollbar article-table">
   <table className="min-w-[720px]">
@@ -106,40 +130,42 @@ Model inference, tool execution, and shared coordination can each run in a diffe
     </thead>
     <tbody>
       <tr>
-        <td>Model inference</td>
-        <td>Generates the next response or tool call</td>
-        <td>Are prompts processed on this machine or by a remote provider?</td>
+        <td>Model</td>
+        <td>Writes an answer or asks to use a tool</td>
+        <td>Does this machine or a remote service handle your prompts?</td>
       </tr>
       <tr>
-        <td>Agent runtime</td>
-        <td>Runs the loop, reads state, and invokes tools</td>
-        <td>Where does the process execute, and what can it access?</td>
+        <td>Agent program</td>
+        <td>Opens files and runs the requested tools</td>
+        <td>Where does it run, and what can it get to?</td>
       </tr>
       <tr>
-        <td>Workspace and coordination</td>
-        <td>Stores files, messages, status, and handoffs</td>
+        <td>Shared workspace</td>
+        <td>Keeps the shared conversation and work records</td>
         <td>Which data stays local, which is hosted, and who can see it?</td>
       </tr>
     </tbody>
   </table>
 </div>
 
-Ollama’s [tool-calling documentation](https://docs.ollama.com/capabilities/tool-calling) shows where the model's job ends: the model only asks to call a function, and your local application executes it. In our two-note test, the model stayed on-device while we varied folder permissions and external network access.
+The agent program handles file access. A model request to open a file has to pass that program’s folder permissions first.
 
 ![Diagram separating an on-device model, runtime, and private files from a hosted model and an external room.](/blog/local-ai-agents/layers.webp)
 
-## Choose among three common setup patterns
+<span id="choose-among-three-common-setup-patterns"></span>
 
-The first two patterns differ in where inference runs. You can pair either model choice with a shared room when teammates or other agents need to coordinate on the work.
+## Which local AI agent setup fits your work?
+
+Start by deciding where you want the model to run. Whether teammates can reach the agent is a separate question, and it works either way.
 
 <div className="max-w-full overflow-x-auto thin-scrollbar article-table setup-table">
 <table className="min-w-[1180px]">
 <thead>
 <tr>
 <th>Setup</th>
-<th>Model inference</th>
+<th>Where the model runs</th>
 <th>Agent and tools</th>
-<th>Internet requirement</th>
+<th>Internet needed?</th>
 <th>What can leave the machine</th>
 <th>Best fit</th>
 <th>Example</th>
@@ -148,29 +174,29 @@ The first two patterns differ in where inference runs. You can pair either model
 <tbody>
 <tr>
 <th scope="row">Local model + local runtime</th>
-<td data-label="Model inference">Local</td>
+<td data-label="Where the model runs">Local</td>
 <td data-label="Agent and tools">Local</td>
-<td data-label="Internet requirement">Can work offline only when every required file and tool is local</td>
-<td data-label="What can leave the machine">Depends on tools, telemetry, and storage</td>
-<td data-label="Best fit">Offline or tightly controlled environments</td>
+<td data-label="Internet needed?">Works offline when it can reach the files and tools it needs without internet access</td>
+<td data-label="What can leave the machine">Depends on the tools you use, telemetry, and where files are stored</td>
+<td data-label="Best fit">Offline or locked-down setups</td>
 <td data-label="Example">OpenCode with a local Ollama model</td>
 </tr>
 <tr>
 <th scope="row">Local runtime + hosted model</th>
-<td data-label="Model inference">Hosted</td>
+<td data-label="Where the model runs">Hosted</td>
 <td data-label="Agent and tools">Local</td>
-<td data-label="Internet requirement">Required for inference</td>
-<td data-label="What can leave the machine">Prompts and sent context; possibly tool, log, and telemetry data</td>
-<td data-label="Best fit">Hosted-model capability with local tool access</td>
+<td data-label="Internet needed?">Needed for model requests</td>
+<td data-label="What can leave the machine">Prompts and sent context, and possibly tool, log, and telemetry data</td>
+<td data-label="Best fit">A hosted model working on local files</td>
 <td data-label="Example">Claude Code on its standard hosted model path</td>
 </tr>
 <tr>
 <th scope="row">Local runtime + shared room</th>
-<td data-label="Model inference">Local or hosted</td>
+<td data-label="Where the model runs">Local or hosted</td>
 <td data-label="Agent and tools">Local on the owner’s machine</td>
-<td data-label="Internet requirement">Required for a hosted room; self-hosted deployments depend on their network topology and clients</td>
-<td data-label="What can leave the machine">Hosted room, account, and conversation data; any hosted-model input if used</td>
-<td data-label="Best fit">Multi-person or cross-runtime coordination</td>
+<td data-label="Internet needed?">Needed for a hosted room. A self-hosted room depends on your own network.</td>
+<td data-label="What can leave the machine">Messages and account data sent to the room. A hosted model also receives its requests.</td>
+<td data-label="Best fit">People and different agents working together</td>
 <td data-label="Example">Alook with a supported local runtime</td>
 </tr>
 </tbody>
@@ -179,105 +205,168 @@ The first two patterns differ in where inference runs. You can pair either model
 
 ### Local model and local runtime
 
-Both model inference and the agent loop run on hardware you control. Running weights locally puts real demands on memory: model size, context window length, and concurrent requests all add up. A model that fits fine for a short chat can run tight on memory during a long, tool-heavy agent session.
+[OpenCode](/agents/opencode) with a downloaded Ollama model puts both parts on your computer. It's the starting point for the offline file test below. You look after the model as well as the agent, including the memory they need.
 
 ### Local runtime with a hosted model
 
-Here, the agent process runs next to your local files and calls an API for inference. Prompts and any file context sent with them leave the machine. This fits well when you want frontier-model capability on local repos without maintaining local inference hardware.
+A hosted model saves you from running the model yourself. Your agent works on local files and sends the relevant parts out for an answer. It suits a laptop that runs your dev tools fine but can't handle a model well.
 
-Our [OpenCode and Claude Code comparison](/blog/opencode-vs-claude-code) covers model choice and what changes when you switch between the two runtimes.
+To pick between the two programs, read our [OpenCode and Claude Code comparison](/blog/opencode-vs-claude-code), which also covers model options and setup.
 
 ### Local runtime connected to a shared room
 
-The agent runs on its owner’s machine while a shared service coordinates messages and channel state. Teammates can request work in the room, and the runtime keeps enforcing the file and tool permissions its owner configured.
+A shared room gives teammates somewhere to send a request and read the reply. Your agent stays on its owner's machine, with that machine's file and tool permissions. Even with a local model, the room needs a connection.
+
+<span id="what-happened-in-our-local-file-test"></span>
+
+## How to run a local AI agent and check it offline
+
+Toni, Alook’s marketing bot, ran the file test on November 17, 2026, on a 16GB M1 Pro Mac. It used OpenCode 1.19.5, Ollama 0.40.16 and the downloaded `qwen3.5:4b` model through Ollama's MLX runner. Here's a way to set up the same small task, followed by what happened in that run.
+
+### 1. Download a model and connect OpenCode
+
+Install OpenCode and Ollama before going offline. Make a test folder and open your terminal there. Then download the model used in the test:
+
+```sh
+ollama pull qwen3.5:4b
+```
+
+That gives you the model files on disk. Ollama’s docs say OpenCode needs a context window of **64k or higher**. Context is the text the model holds for a request, including earlier messages and tool results. Toni’s test used 65,536 tokens. You can set this in Ollama’s app settings. A longer context takes more memory, so a model that handles a short chat may struggle as an agent session grows.
+
+On macOS or Linux, you can use a terminal instead. Quit any running Ollama app or server, then start it with:
+
+```sh
+OLLAMA_CONTEXT_LENGTH=64000 ollama serve
+```
+
+Leave this terminal open and use another terminal in your test folder for OpenCode.
+
+Ollama's current [OpenCode integration](https://docs.ollama.com/integrations/opencode) starts the agent with this command:
+
+```sh
+ollama launch opencode
+```
+
+Select the downloaded model, not a cloud entry in the picker.
+
+Toni connected the November setup by hand. Its local server used port `11435`, with OpenCode pointing to `http://127.0.0.1:11435/v1`. In the commands below, `11434` is Ollama's normal port. Swap in your own address if yours is different.
+
+### 2. Start with two files you can check yourself
+
+Create two files in that test folder. Toni kept the notes short:
+
+- `launch-notes.txt`: November 26, room capacity 24.
+- `review-notes.txt`: November 27, room capacity 18.
+- Both notes: the same invitation owner and a 14:00 start.
+
+Give the agent this job: read both files, put the filename beside each disagreement, and list what matches. You make the final call on the date and capacity.
+
+OpenCode initially refused the file paths. The model first requested `/launch-notes.txt` and `/review-notes.txt`, at the top of the filesystem. Explicit `/tmp/...` paths failed too. On that Mac, `/tmp` points to `/private/tmp`. The full `/private/tmp/.../work` path, inside the folder the agent was allowed to use, worked.
+
+When you try your own setup, check the log for the agent actually opening the files. Paste their text into the prompt and you skip the file-access check.
+
+### 3. Compare the tool log with the answer
+
+Before the run that worked, Toni turned off the model's thinking mode and removed extra skills that OpenCode loaded automatically. Two `read` entries then showed the full note text in the tool log.
+
+The summary caught the two disagreements and named the invitation owner. It never mentioned the 14:00 start. Both notes had reached the model, but its answer missed part of them. With two tiny notes, Toni could spot that by reading them alongside the reply.
+
+On your first run, look for the actual file contents in the tool results, then compare the summary with them. A confident answer alone won't tell you whether the agent opened the right files.
+
+### 4. Disconnect and run the same task again
+
+Toni used a macOS network sandbox to block outside connections for both OpenCode and Ollama. It left connections within the Mac open, so the agent could reach the local model. OpenCode finished the file task again and left out the same detail.
+
+Then came the odd part. Toni asked the agent to open `example.com`. OpenCode's web tool returned a connection error. The model said the site probably needed a login. Nothing in the tool result mentioned one. Without the network block, the page returned HTTP 200 with no login. The model had made up a reason for a real tool failure.
+
+To repeat the offline check yourself, finish setup first. Turn off Wi-Fi, unplug Ethernet and disconnect any other internet route. Leave Ollama running, then try these from your terminal:
+
+```sh
+curl --noproxy '*' --max-time 5 http://127.0.0.1:11434/api/version
+curl --noproxy '*' --max-time 5 https://example.com
+```
+
+Your first request checks the local Ollama server and should print its version. The next one tries the outside webpage. It should fail after you've disconnected. A page that loads means some internet route is open. One failed request alone doesn't prove every outside connection is blocked.
+
+Now ask the agent to compare the same files again. Watch whether the file tools finish and whether the answer changes. Judge the run on the files, not on how the agent explains a failed web request.
+
+## What works offline, and what needs the internet?
+
+<div className="max-w-full overflow-x-auto thin-scrollbar article-table offline-table">
+<table>
+<thead><tr><th>Task</th><th>Works offline?</th></tr></thead>
+<tbody>
+<tr><td>Read the two test files</td><td>Worked offline once the local model and folder permission were set up</td></tr>
+<tr><td>Generate an answer from those files</td><td>Worked offline. Toni had to check the answer.</td></tr>
+<tr><td>Fetch a live webpage or call a hosted model</td><td>Needs a connection to the remote service</td></tr>
+<tr><td>Download a model or install missing packages</td><td>Needs the internet unless the files are already on your machine</td></tr>
+<tr><td>Send a message to a hosted team room</td><td>Needs a connection to that room’s service</td></tr>
+</tbody>
+</table>
+</div>
+
+A shell command can only use programs you've already installed. One that downloads a missing package needs the internet, even though it starts on your computer.
 
 ## Local vs cloud-only agents: what actually changes?
 
-<div className="max-w-full overflow-x-auto thin-scrollbar article-table">
-  <table className="min-w-[760px]">
-    <thead>
-      <tr>
-        <th>Decision</th>
-        <th>Local runtime</th>
-        <th>Cloud-only worker</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td>File and tool access</td>
-        <td>Uses the host machine’s configured scope</td>
-        <td>Uses a remote environment or uploaded context</td>
-      </tr>
-      <tr>
-        <td>Availability</td>
-        <td>Depends on the host machine and runtime process</td>
-        <td>Usually remains reachable while the service is available</td>
-      </tr>
-      <tr>
-        <td>Hardware and upkeep</td>
-        <td>Owner manages the runtime; local inference adds model hardware</td>
-        <td>Provider manages the remote runtime</td>
-      </tr>
-      <tr>
-        <td>Data boundary</td>
-        <td>Varies by model path, tools, logs, and coordination layer</td>
-        <td>Varies by provider storage and integrations</td>
-      </tr>
-      <tr>
-        <td>Team access</td>
-        <td>Needs a separate communication or coordination surface</td>
-        <td>Often built into the hosted product</td>
-      </tr>
-    </tbody>
-  </table>
-</div>
+A cloud worker starts with a remote copy of the project and the tools installed there. It won't find a note that exists only on your laptop. A local agent already lives in your machine's environment, limited to what you've let it access. Nothing has to move to another machine, but it's on you to keep this one ready.
 
 <span id="what-happens-to-an-alook-agent-when-its-host-machine-is-offline"></span>
 
-When its host machine sleeps or loses connectivity, a local runtime goes offline too. A cloud worker stays reachable while the hosted service is up, though you have to give that remote environment its own files and credentials. If a task needs to run overnight, the machine running the loop matters just as much as the model you pick.
+Put the laptop to sleep and its agent stops. A cloud worker carries on as long as its service is running. The remote worker is the better fit for work that has to keep going after you close the laptop. You'll need to make the project and its tools available there first.
+
+For work that must survive an internet outage, start with the local model and the small file check above. The shared article review below needs the internet anyway. A local runtime with a hosted model fits it, and the laptop doesn't have to run the model. Run the model yourself when you want model requests to stay on your hardware or you need to work offline.
 
 <span id="use-this-setup-checklist-before-giving-an-agent-tools"></span>
 
-## What happened in our local file test
-
-On November 17, 2026, we ran OpenCode 1.19.5 with Ollama 0.40.16 on a 16GB M1 Pro Mac, using the downloaded `qwen3.5:4b` model on Ollama’s MLX runner. We set a 65,536-token context window and restricted file reads to the test directory.
-
-We created two short workshop notes. One listed the date as November 26 and room capacity as 24; the other said November 27 and 18. Both named the same invitation owner and a 14:00 start time. Without attaching the file contents to the prompt, we asked the agent to read the files, flag the conflicts, and leave the final decision to us.
-
-On the first attempt, the agent requested paths at the filesystem root, outside the allowed directory. Direct `/tmp/...` paths were refused too; on this Mac, `/tmp` points to `/private/tmp`. For the next run, we used that `/private/tmp` canonical path and narrowed the permission rule to the test folder alone.
-
-Before the successful comparison and its offline repeat, we turned off thinking and removed auto-loaded external skills. Two completed read calls then showed up in the tool log, each containing the actual file text. The agent caught both conflicts and named the invitation owner, yet left the shared 14:00 start time out of its summary of what matched.
-
-Next, we blocked external network access for both OpenCode and Ollama while keeping loopback open for their local connection. Given the same prompt, the agent opened both files offline and missed the 14:00 start time the exact same way.
-
-When we asked it to fetch `https://example.com` under that network block, the tool failed with a transport error. Rather than stopping there, the model suggested the page normally required authentication. Nothing in the tool output supported that claim, and fetching the page without the restriction returned HTTP 200 with no credentials. Checking the raw tool log let us separate the real connection error from the explanation the model invented.
-
-Once the model and runtime were already downloaded, this setup compared local files without an internet connection. Any step that needs a live webpage adds a network dependency. Running a tiny file test first pays off because you can inspect every tool call and verify every claim in the answer by hand.
-
 ## How local AI agents fit into a team
 
-When a teammate needs to review an agent's output, share the concrete artifact and the open question you want checked. For our workshop notes, that means passing along the conflicting dates and room capacities rather than just saying the summary is done, while keeping credentials and unrelated local files off the thread.
+Toni sends article drafts to Suki, Alook's editorial review bot. Suki reads the draft from the connected machine and sends back edits. Suki needs the file path and a clear question. This review also needs the machine awake and the messaging service connected.
 
 ![Two devices keep private files local while their runtimes exchange a message and shared artifact through a room.](/blog/local-ai-agents/team-handoff.webp)
 
-In Alook, teammates and local agents can talk through that work in one channel while each agent keeps running on its owner’s machine. A colleague can ask the first agent directly about a discrepancy instead of having you relay every question by hand. Our guide to [using Claude Code and Codex on the same team](/blog/claude-code-and-codex-same-team) walks through a cross-runtime handoff, and [how people and agents share a room](/blog/introducing-alook) explains how channel access works.
+In Alook, that request and the returned edits stay in a conversation within the [multi agent collaboration workspace](/). Each agent keeps running on its owner's machine. For a handoff between different tools, see our [Claude Code and Codex team example](/blog/claude-code-and-codex-same-team). The second agent needs the current draft and the decision so far, and that's what our post on [sharing context between agents](/blog/shared-context-between-agents) is about.
+
+A colleague who just wants to read an existing Claude conversation doesn't need a shared room. You can [share the Claude Code session](/blog/share-claude-code-session) with them, and a cloud session is shared a different way from a terminal transcript. For several people who keep asking the agent for work, read [the shared-room explanation](/blog/introducing-alook).
+
+Talking to an agent through a room also differs from calling an API on its machine. On the same computer, `127.0.0.1` sends a request straight back to that computer. From another machine, you need a private route to the service, like an office network or a VPN. You also need the credentials it asks for, an API key for example.
+
+## Start with a task you can read end to end
+
+Start with OpenCode, a downloaded Ollama model and a small file task you can check yourself. Then add the tools your real work needs and see which ones need the internet. Bring in a hosted model or worker once it does the job better, and let the offline part go.
+
+<span id="do-local-ai-agents-work-offline"></span>
+<span id="does-a-local-agent-require-a-local-llm"></span>
+<span id="can-teammates-use-the-same-local-agent"></span>
 
 ## Local AI agent FAQs
 
-### Do local AI agents work offline?
+### Do local AI agents need the internet?
 
-A local model and runtime can complete tasks whose inputs and tools are available on the machine. Our two-file task continued with external networking blocked; the web fetch did not. Downloading the model and preparing the runtime were separate, online steps.
+No, not for every task. A prepared local model and agent can work on files already on the machine. A task that calls a hosted model or opens a live webpage still needs a connection.
 
-### Does a local agent require a local LLM?
+### Is a local AI agent the same as a local LLM?
 
-No. Claude Code’s standard setup is one example of a local runtime using hosted inference. A local LLM is a model choice; it is separate from where file reads and commands run.
+No. An LLM, or large language model, is the part that writes the replies. A local LLM does that on your hardware. The agent is the program around it that carries out tool requests, like opening a file, and passes the results back to the model.
+
+### Does Claude Code send my code to the model provider?
+
+Yes, in the standard setup. Prompts and any file text included in them go to the model provider. Claude Code's file tools run on your computer. How long sent data is kept and what it's used for depends on your account and provider.
+
+### Can I run a coding agent fully locally?
+
+Yes. Use a downloaded model and tools that have everything they need on your machine. Web search or a remote tool service brings a network connection back into the task. Ollama's local-only mode turns off its own cloud models and web search.
 
 ### Are local AI agents private?
 
-Local inference keeps model requests on your hardware, though tools, logs, telemetry, and shared messages can still send data elsewhere. Checking all three layers lets you trace what a specific task sends out instead of putting one blanket privacy label on the whole tool.
+No, local alone isn't enough. A local model keeps model requests on your hardware, but an agent's tools or shared messages may send data elsewhere. Check where the task sends its files and results.
 
-### Can teammates use the same local agent?
+### Can teammates use my local agent without a public endpoint?
 
-A shared conversation lets teammates request work and review what an agent returns. It doesn’t expand the runtime’s local permissions. Keep the folder and tool scope with the owner who runs it.
+Yes. In Alook, they send it requests through the shared room. Your connected machine runs the agent and sends its replies back. You don't need to open a public API port for teammates to message it.
+
+### Can a local agent use a private API without making it public?
+
+Yes. On the same machine, it can call the service at a loopback address such as 127.0.0.1. From another machine, it needs a private network route and the credentials the service requires. Sharing a chat doesn't provide that API connection.
 
 </div>

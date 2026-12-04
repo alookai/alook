@@ -5569,7 +5569,8 @@
       "source": "src/web/src/components/community/shell/inbox-message-preview.tsx",
       "application": "Web",
       "candidates": [
-        "InboxMessagePreview"
+        "InboxMessagePreview",
+        "InboxTodoReferenceRow"
       ],
       "kind": "environment",
       "examples": [],

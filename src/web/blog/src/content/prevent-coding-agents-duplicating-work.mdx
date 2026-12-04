@@ -2,9 +2,9 @@ export const metadata = {
   "slug": "prevent-coding-agents-duplicating-work",
   "title": "How to Prevent Coding Agents From Duplicating Work",
   "date": "2026-08-03",
-  "dateModified": "2026-11-20",
+  "dateModified": "2026-12-04",
   "author": "Alook Team",
-  "excerpt": "Prevent duplicate coding-agent work with clear ownership, shared decisions, and handoffs between sessions.",
+  "excerpt": "Stop Claude Code, Codex, and OpenCode sessions from solving the same problem twice: set outcome and owner first, then hand over the existing result.",
   "readingTime": "4 min read",
   "image": "/blog/prevent-coding-agents-duplicating-work/hero-handoff.webp"
 };
@@ -44,6 +44,22 @@ export const jsonLd = [
         "acceptedAnswer": {
           "@type": "Answer",
           "text": "Update the task status with links to current changes, check results, and open questions so the next agent works only on what remains."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Why does a new Claude Code or OpenCode session repeat work another session already finished?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "The new session needs a pointer to the earlier result and the decision behind it. A finished patch on another branch is easy to miss when the task only names the original problem. Include the existing commit or review and explain which part still needs work."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How do I stop two Claude Code chats from working on the same task?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Give the task one owner and make that assignment visible to both chats before either starts. For separate sessions, use a single coordinator or a task system that handles simultaneous claims. Give a second reviewer a specific question about the existing patch so the review starts from completed work."
         }
       }
     ]
@@ -133,3 +149,11 @@ Yes, for independent reviews or competing approaches when the second agent gets 
 **What should happen when an agent stops mid-task?**
 
 Update the task status with links to current changes, check results, and open questions so the next agent works only on what remains.
+
+**Why does a new Claude Code or OpenCode session repeat work another session already finished?**
+
+The new session needs a pointer to the earlier result and the decision behind it. A finished patch on another branch is easy to miss when the task only names the original problem. Include the existing commit or review and explain which part still needs work.
+
+**How do I stop two Claude Code chats from working on the same task?**
+
+Give the task one owner and make that assignment visible to both chats before either starts. For separate sessions, use a single coordinator or a task system that handles simultaneous claims. Give a second reviewer a specific question about the existing patch so the review starts from completed work.

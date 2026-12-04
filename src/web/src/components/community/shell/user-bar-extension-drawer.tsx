@@ -21,10 +21,12 @@ function focusPanel(host: HTMLDivElement | null, content: Content) {
 export function UserBarExtensionDrawer({
   children,
   onDismiss,
+  dismissSuspended = false,
   userBarHeightCss = COMMUNITY_USER_BAR_HEIGHT_CSS,
 }: {
   children: Content | null
   onDismiss: () => void
+  dismissSuspended?: boolean
   userBarHeightCss?: string
 }) {
   const keyboard = useNativeKeyboard()
@@ -59,7 +61,14 @@ export function UserBarExtensionDrawer({
         : undefined}
     >
       <SwipeRoot open={open} swipeDirection="down" modal={false} disablePointerDismissal
-        onOpenChange={(next) => { if (!next) onDismiss() }}
+        onOpenChange={(next, details) => {
+          if (next) return
+          if (dismissSuspended) {
+            details.cancel()
+            return
+          }
+          onDismiss()
+        }}
         onOpenChangeComplete={(next) => { if (!next) setRetained(null) }}>
         <SwipePortal container={host} keepMounted>
           <SwipeViewport>

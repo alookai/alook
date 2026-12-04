@@ -1,7 +1,8 @@
 import type { MentionKind, MentionType } from "@alook/shared"
 import type { EntityKind } from "./navigation"
-import type { Msg, RenderMsg, SendAttachment } from "./message"
+import type { FileAttachment, ImagePreview, Msg, RenderMsg, SendAttachment } from "./message"
 import type { GroupDmMemberPreview } from "./people"
+import type { AlookPageOpenTarget } from "../open-artifact"
 
 // ── Mentions / inbox ─────────────────────────────────────────────────────────
 export type Mention = {
@@ -49,6 +50,11 @@ export type InboxUnreadMessagesInput = {
   onReact?: (messageId: string, emoji: string) => void
   onCopyMessage?: (message: RenderMsg, selectedText?: string) => void
   onReplyMessage?: (target: InboxMessageReplyTarget) => void
+  onPreviewImage?: (image: ImagePreview) => void
+  onPreviewAttachment?: (attachment: FileAttachment) => void
+  onOpenPage?: (page: AlookPageOpenTarget) => void
+  activeTodosByMessageId?: ReadonlyMap<string, InboxTodo>
+  onSelectTodo?: (todoId: string) => void
 }
 
 // A single per-user saved ("marked") message, as returned by

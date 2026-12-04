@@ -3,6 +3,7 @@ import { communityChannel, communityMention, communityMessage } from "../../comm
 import { user } from "../../schema";
 import type { Database } from "../../index";
 import { chunk, D1_MAX_IN_PARAMS } from "../_chunk";
+import { jsonTextSet } from "../_json-set";
 import { MENTION_KIND, type MentionKind } from "../../../constants/community";
 import {
   accountReadStateRevisionBuilder,
@@ -31,7 +32,8 @@ export async function listUnreadMentions(
   userId: string,
   opts: {
     limit?: number;
-    visibleChannelIds: string[];
+    visibleChannelIds?: string[];
+    visibleAnchorChannelIds?: string[];
   }
 ) {
   const baseConditions = [
@@ -40,6 +42,38 @@ export async function listUnreadMentions(
     // `idx_mention_user_unread_created (user_id, created_at DESC) WHERE read = 0`.
     sql`${communityMention.read} = 0`,
   ];
+
+  if (opts.visibleAnchorChannelIds !== undefined) {
+    const uniqueAnchorIds = [...new Set(opts.visibleAnchorChannelIds)];
+    if (uniqueAnchorIds.length === 0) return [];
+    const q = db
+      .select({
+        mention: communityMention,
+        message: communityMessage,
+        author: user,
+      })
+      .from(communityMention)
+      .innerJoin(
+        communityMessage,
+        eq(communityMention.messageId, communityMessage.id)
+      )
+      .innerJoin(
+        communityChannel,
+        eq(communityChannel.id, communityMessage.channelId)
+      )
+      .innerJoin(user, eq(communityMessage.authorId, user.id))
+      .where(
+        and(
+          ...baseConditions,
+          inArray(
+            sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
+            jsonTextSet(db, uniqueAnchorIds),
+          ),
+        ),
+      )
+      .orderBy(desc(communityMention.createdAt));
+    return opts.limit !== undefined ? q.limit(opts.limit) : q;
+  }
 
   const runQuery = (extra: ReturnType<typeof inArray>[] = []) => {
     const q = db
@@ -61,7 +95,8 @@ export async function listUnreadMentions(
     return opts.limit !== undefined ? q.limit(opts.limit) : q;
   };
 
-  if (opts.visibleChannelIds.length === 0) return [];
+  const visibleChannelIds = opts.visibleChannelIds ?? [];
+  if (visibleChannelIds.length === 0) return [];
 
   // D1 caps a statement at 100 bound params. `visibleChannelIds` is an
   // unbounded authorization scope (all channels the viewer can see across every
@@ -69,7 +104,7 @@ export async function listUnreadMentions(
   // order+limit, then we re-sort by createdAt desc and re-apply the limit so the
   // global newest wins (not each chunk's newest). `message.createdAt` is in the
   // projection, so the JS re-sort is exact.
-  const chunks = chunk(opts.visibleChannelIds, D1_MAX_IN_PARAMS);
+  const chunks = chunk(visibleChannelIds, D1_MAX_IN_PARAMS);
   const merged = (
     await Promise.all(
       chunks.map((ids) => runQuery([inArray(communityMessage.channelId, ids)]))
@@ -83,11 +118,37 @@ export async function listUnreadMentionScopes(
   db: Database,
   userId: string,
   visibleChannelIds: string[],
+  opts?: { anchorScoped?: boolean },
 ) {
-  if (visibleChannelIds.length === 0) return [];
+  const uniqueIds = [...new Set(visibleChannelIds)];
+  if (uniqueIds.length === 0) return [];
+  if (opts?.anchorScoped) {
+    return db
+      .select({
+        channelId: communityChannel.id,
+        serverId: communityChannel.serverId,
+        parentChannelId: communityChannel.parentChannelId,
+        attentionCount: sql<number>`COUNT(*)`.mapWith(Number),
+        lastAttentionSeq: sql<number>`MAX(${communityMessage.seq})`.mapWith(Number),
+      })
+      .from(communityMention)
+      .crossJoin(communityMessage)
+      .crossJoin(communityChannel)
+      .where(and(
+        eq(communityMention.userId, userId),
+        eq(communityMention.read, 0),
+        eq(communityMessage.id, communityMention.messageId),
+        eq(communityChannel.id, communityMessage.channelId),
+        inArray(
+          sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
+          jsonTextSet(db, uniqueIds),
+        ),
+      ))
+      .groupBy(communityChannel.id);
+  }
   return (
     await Promise.all(
-      chunk(visibleChannelIds, D1_MAX_IN_PARAMS).map((ids) =>
+      chunk(uniqueIds, D1_MAX_IN_PARAMS).map((ids) =>
         db
           .select({
             channelId: communityChannel.id,

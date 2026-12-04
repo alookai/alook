@@ -7,7 +7,7 @@ import { useProfileSecondaryPosition } from "@/components/community/social/profi
 import { useUserBarMorph } from "@/hooks/use-user-bar-morph"
 import { USER_BAR_INTERACTIVE_SELECTOR } from "./user-bar-extension-state"
 
-export function UserBarPopover({ open = true, anchor, children, companion, inbox, modeKey, dismissNonce = 0, onDismiss, onEscape }: {
+export function UserBarPopover({ open = true, anchor, children, companion, inbox, modeKey, dismissNonce = 0, onDismiss, onEscape, dismissSuspended = false }: {
   open?: boolean
   anchor: RefObject<HTMLElement | null>
   children: ReactNode
@@ -17,6 +17,7 @@ export function UserBarPopover({ open = true, anchor, children, companion, inbox
   dismissNonce?: number
   onDismiss: () => void
   onEscape: () => void
+  dismissSuspended?: boolean
 }) {
   const [localDismissNonce, setLocalDismissNonce] = useState(0)
   const effectiveDismissNonce = dismissNonce + localDismissNonce
@@ -67,6 +68,10 @@ export function UserBarPopover({ open = true, anchor, children, companion, inbox
       open={Boolean(open && children)}
       onOpenChange={(nextOpen, details) => {
         if (nextOpen) return
+        if (dismissSuspended) {
+          details.cancel()
+          return
+        }
         const target = details.event instanceof FocusEvent
           ? details.event.relatedTarget
           : details.event.target

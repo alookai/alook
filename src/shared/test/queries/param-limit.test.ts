@@ -45,14 +45,14 @@ describe("real emitted params per row (pins the insert caps)", () => {
     expect(p).toBe(5);
   });
 
-  it("communityReadState = 6", () => {
+  it("communityReadState = 7", () => {
     const p = paramsPerRow(communityReadState, {
       userId: "u1",
       channelId: "c1",
       lastReadAt: "2026-01-01T00:00:00.000Z",
       lastReadMessageId: "m1",
     });
-    expect(p).toBe(6);
+    expect(p).toBe(7);
   });
 
   it("communityChannelMember = 6", () => {
@@ -411,14 +411,21 @@ describe("high-cardinality query bind matrix", () => {
     expect(reactionCapture.statements.map(({ params }) => params.length)).toEqual([100, 25]);
   });
 
-  it("uses 100/98 server chunks before the visibility merge", async () => {
+  it("uses 100-server chunks and a single covering access lookup before the visibility merge", async () => {
     const memberships = Array.from({ length: 125 }, (_, index) => [`server_${index}`]);
-    const capture = makeD1Capture([memberships, [], [], [], []]);
+    const capture = makeD1Capture([memberships, [], [], []]);
 
     await channelQueries.listVisibleChannelIdsForUser(capture.db as never, "user_1");
 
-    expect(capture.statements.map(({ params }) => params.length)).toEqual([1, 100, 25, 100, 29]);
+    expect(capture.statements.map(({ params }) => params.length)).toEqual([1, 100, 25, 2]);
     for (const { params } of capture.statements) {
+      expect(params.length).toBeLessThanOrEqual(D1_MAX_BIND_PARAMS);
+    }
+
+    const topCapture = makeD1Capture([memberships, [], [], []]);
+    await channelQueries.listVisibleTopLevelChannelsForUser(topCapture.db as never, "user_1");
+    expect(topCapture.statements.map(({ params }) => params.length)).toEqual([1, 100, 25, 2]);
+    for (const { params } of topCapture.statements) {
       expect(params.length).toBeLessThanOrEqual(D1_MAX_BIND_PARAMS);
     }
   });

@@ -14,7 +14,7 @@ import { ForumPostItem } from "../channels/forum-post-item"
 import { ForumPostListItem } from "../channels/forum-post-list"
 import { ForumPostSkeleton } from "../channels/forum-view"
 import { MessageOverlayHostProvider } from "../messages/message-overlay-host"
-import { InboxMessagePreview } from "./inbox-message-preview"
+import { InboxMessagePreview, InboxTodoReferenceRow } from "./inbox-message-preview"
 import styles from "./community-inbox-popover.module.css"
 
 export function InboxUnreadMessages({
@@ -29,6 +29,11 @@ export function InboxUnreadMessages({
   onReact,
   onCopyMessage,
   onReplyMessage,
+  onPreviewImage,
+  onPreviewAttachment,
+  onOpenPage,
+  activeTodosByMessageId,
+  onSelectTodo,
 }: InboxUnreadMessagesInput) {
   const query = useInboxChannelMessages(channelId, throughSeq)
   const mentionById = useMemo(() => new Map(mentions.map(mention => [mention.m.id, mention])), [mentions])
@@ -156,6 +161,17 @@ export function InboxUnreadMessages({
                   </ForumPostListItem>
                 </div>
               }
+              const activeTodo = item.m.decisionCard ? activeTodosByMessageId?.get(item.m.id) : undefined
+              if (activeTodo) {
+                return (
+                  <InboxTodoReferenceRow
+                    key={item.key}
+                    todo={activeTodo}
+                    onSelect={onSelectTodo}
+                    first={index === 0}
+                  />
+                )
+              }
               const resolvedAuthorName = (item.m.authorId ? profiles.get(item.m.authorId)?.name : undefined)
                 ?? item.m.authorName
                 ?? "Unknown user"
@@ -176,6 +192,9 @@ export function InboxUnreadMessages({
                   authorName: resolvedAuthorName,
                   text: messagePreviewText(item.m),
                 }) : undefined}
+                onPreviewImage={onPreviewImage}
+                onPreviewAttachment={onPreviewAttachment}
+                onOpenPage={onOpenPage}
                 resolveUserName={resolveUserName}
                 paddingTop={item.paddingTop}
                 paddingBottom={item.paddingBottom} />

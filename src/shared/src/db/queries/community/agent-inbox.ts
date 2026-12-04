@@ -29,8 +29,20 @@ import {
   toDecisionCardAgentPayload,
 } from "../../../community-decision-card";
 import { formatHandle } from "../../../lib/discriminator";
-import { listVisibleChannelIdsForUser } from "./channel";
-import { listDmChannelIdsForUser } from "./dm";
+import {
+  listVisibleChannelIdsForUser,
+  listVisibleTopLevelChannelsForUser,
+  type VisibleTopLevelChannel,
+} from "./channel";
+import {
+  listDmChannelIdsForUser,
+  listReadableDmAndGroupAnchorChannelsForUser,
+  type ReadableHomeAnchorChannel,
+} from "./dm";
+import {
+  filterChannelIdsWithPotentialUnread,
+  listParticipatingUnreadCandidateThreads,
+} from "./inbox";
 import { listParticipatingThreadIds } from "./thread";
 import { getMessagesByIdsInScope, type MessageScope } from "./message";
 import { reachIsParticipantSet, type StoredChannelType } from "../../../utils/community-roles";
@@ -518,6 +530,29 @@ export async function getLatestSeqForScope(db: Database, channelId: string): Pro
  * when older notified unread existed outside the top-N-by-createdAt
  * candidate window.
  */
+export type AccessVisibleAnchorScope = {
+  topLevelServerChannels: VisibleTopLevelChannel[];
+  dmAndGroupChannels: ReadableHomeAnchorChannel[];
+  anchorChannelIds: string[];
+};
+
+export async function listAccessVisibleAnchorScopeForUser(
+  db: Database,
+  userId: string,
+): Promise<AccessVisibleAnchorScope> {
+  const [topLevelServerChannels, dmAndGroupChannels] = await Promise.all([
+    listVisibleTopLevelChannelsForUser(db, userId),
+    listReadableDmAndGroupAnchorChannelsForUser(db, userId),
+  ]);
+  const anchorChannelIds = [
+    ...new Set([
+      ...topLevelServerChannels.map((c) => c.id),
+      ...dmAndGroupChannels.map((c) => c.id),
+    ]),
+  ];
+  return { topLevelServerChannels, dmAndGroupChannels, anchorChannelIds };
+}
+
 export async function listAccessVisibleChannelIdsForUser(
   db: Database,
   userId: string
@@ -537,39 +572,80 @@ type AgentChannelsByPolicy = {
 async function resolveAgentDeliverableChannelsByPolicy(
   db: Database,
   botUserId: string,
-  accessVisibleChannelIds?: string[]
+  opts?: {
+    accessVisibleChannelIds?: string[];
+    anchorScope?: AccessVisibleAnchorScope;
+  }
 ): Promise<AgentChannelsByPolicy> {
-  const visibleChannelIds = accessVisibleChannelIds
-    ?? await listAccessVisibleChannelIdsForUser(db, botUserId);
+  if (opts?.accessVisibleChannelIds !== undefined) {
+    const uniqueVisibleIds = [...new Set(opts.accessVisibleChannelIds)];
+    if (uniqueVisibleIds.length === 0) return { allIds: [], mentionsIds: [] };
 
-  const uniqueVisibleIds = [...new Set(visibleChannelIds)];
-  if (uniqueVisibleIds.length === 0) return { allIds: [], mentionsIds: [] };
+    const [typeRows, settings] = await Promise.all([
+      db
+        .select({
+          id: communityChannel.id,
+          type: communityChannel.type,
+          serverId: communityChannel.serverId,
+          parentChannelId: communityChannel.parentChannelId,
+        })
+        .from(communityChannel)
+        .where(inArray(communityChannel.id, jsonTextSet(db, uniqueVisibleIds))),
+      loadUserNotificationSettingLookup(db, botUserId),
+    ]);
+    const narrowIds = typeRows
+      .filter((r) => reachIsParticipantSet(r.type))
+      .map((r) => r.id);
+    const notifiedChannelIds =
+      narrowIds.length > 0
+        ? new Set(await listParticipatingThreadIds(db, narrowIds, botUserId))
+        : new Set<string>();
+    const narrowSet = new Set(narrowIds);
 
-  const [typeRows, settings] = await Promise.all([
-    db
-      .select({
-        id: communityChannel.id,
-        type: communityChannel.type,
-        serverId: communityChannel.serverId,
-        parentChannelId: communityChannel.parentChannelId,
-      })
-      .from(communityChannel)
-      .where(inArray(communityChannel.id, jsonTextSet(db, uniqueVisibleIds))),
+    const allIds: string[] = [];
+    const mentionsIds: string[] = [];
+    for (const ch of typeRows) {
+      if (narrowSet.has(ch.id) && !notifiedChannelIds.has(ch.id)) continue;
+      const level = resolveEffectiveNotificationLevel(settings, ch);
+      if (level === "all") allIds.push(ch.id);
+      else if (level === "mentions") mentionsIds.push(ch.id);
+    }
+    return { allIds, mentionsIds };
+  }
+
+  const [anchorScope, settings] = await Promise.all([
+    opts?.anchorScope ? Promise.resolve(opts.anchorScope) : listAccessVisibleAnchorScopeForUser(db, botUserId),
     loadUserNotificationSettingLookup(db, botUserId),
   ]);
-  const narrowIds = typeRows
-    .filter((r) => reachIsParticipantSet(r.type))
-    .map((r) => r.id);
-  const notifiedChannelIds =
-    narrowIds.length > 0
-      ? new Set(await listParticipatingThreadIds(db, narrowIds, botUserId))
-      : new Set<string>();
-  const narrowSet = new Set(narrowIds);
+  if (anchorScope.anchorChannelIds.length === 0) return { allIds: [], mentionsIds: [] };
+
+  const nonThreadLevelById = new Map<string, "all" | "mentions">();
+  for (const ch of [...anchorScope.topLevelServerChannels, ...anchorScope.dmAndGroupChannels]) {
+    if (reachIsParticipantSet(ch.type)) continue;
+    const level = resolveEffectiveNotificationLevel(settings, ch);
+    if (level === "all" || level === "mentions") {
+      nonThreadLevelById.set(ch.id, level);
+    }
+  }
+  const visibleParentIds = [
+    ...anchorScope.topLevelServerChannels.map((c) => c.id),
+    ...anchorScope.dmAndGroupChannels.filter((c) => c.type === "group_dm").map((c) => c.id),
+  ];
+
+  const [candidateNonThreadIds, candidateThreads] = await Promise.all([
+    filterChannelIdsWithPotentialUnread(db, botUserId, [...nonThreadLevelById.keys()]),
+    listParticipatingUnreadCandidateThreads(db, botUserId, visibleParentIds),
+  ]);
 
   const allIds: string[] = [];
   const mentionsIds: string[] = [];
-  for (const ch of typeRows) {
-    if (narrowSet.has(ch.id) && !notifiedChannelIds.has(ch.id)) continue;
+  for (const id of candidateNonThreadIds) {
+    const level = nonThreadLevelById.get(id);
+    if (level === "all") allIds.push(id);
+    else if (level === "mentions") mentionsIds.push(id);
+  }
+  for (const ch of candidateThreads) {
+    if (!reachIsParticipantSet(ch.type)) continue;
     const level = resolveEffectiveNotificationLevel(settings, ch);
     if (level === "all") allIds.push(ch.id);
     else if (level === "mentions") mentionsIds.push(ch.id);
@@ -605,12 +681,15 @@ const agentUnreadMessageWindow = or(
 export async function listUnreadMessagesForAgent(
   db: Database,
   botUserId: string,
-  opts: { max: number; visibleChannelIds?: string[] }
+  opts: { max: number; visibleChannelIds?: string[]; anchorScope?: AccessVisibleAnchorScope }
 ): Promise<RawAgentMessage[]> {
   const { allIds, mentionsIds } = await resolveAgentDeliverableChannelsByPolicy(
     db,
     botUserId,
-    opts.visibleChannelIds
+    {
+      accessVisibleChannelIds: opts.visibleChannelIds,
+      anchorScope: opts.anchorScope,
+    }
   );
   if (allIds.length === 0 && mentionsIds.length === 0) return [];
 
@@ -747,12 +826,15 @@ export type InboxSnapshotRow = {
 export async function getInboxSnapshotForAgent(
   db: Database,
   botUserId: string,
-  opts?: { accessVisibleChannelIds?: string[] },
+  opts?: { accessVisibleChannelIds?: string[]; anchorScope?: AccessVisibleAnchorScope },
 ): Promise<InboxSnapshotRow[]> {
   const { allIds, mentionsIds } = await resolveAgentDeliverableChannelsByPolicy(
     db,
     botUserId,
-    opts?.accessVisibleChannelIds,
+    {
+      accessVisibleChannelIds: opts?.accessVisibleChannelIds,
+      anchorScope: opts?.anchorScope,
+    },
   );
   if (allIds.length === 0 && mentionsIds.length === 0) return [];
 
@@ -890,12 +972,15 @@ export async function toInboxRows(
 export async function getLatestUnreadMessageForAgent(
   db: Database,
   botUserId: string,
-  opts?: { accessVisibleChannelIds?: string[] },
+  opts?: { accessVisibleChannelIds?: string[]; anchorScope?: AccessVisibleAnchorScope },
 ): Promise<{ messageId: string } | null> {
   const { allIds, mentionsIds } = await resolveAgentDeliverableChannelsByPolicy(
     db,
     botUserId,
-    opts?.accessVisibleChannelIds,
+    {
+      accessVisibleChannelIds: opts?.accessVisibleChannelIds,
+      anchorScope: opts?.anchorScope,
+    },
   );
   if (allIds.length === 0 && mentionsIds.length === 0) return null;
 

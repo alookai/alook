@@ -1,4 +1,4 @@
-import { eq, and, exists, gte, notExists, or, sql, type SQL } from "drizzle-orm";
+import { eq, and, exists, gt, gte, notExists, or, sql, type SQL } from "drizzle-orm";
 import { chunk } from "../_chunk";
 import {
   communityMessage,
@@ -201,6 +201,7 @@ export function markReadToExistingMessageBuilder(
       lastReadAt: communityMessage.createdAt,
       lastReadMessageId: communityMessage.id,
       lastReadSeq: communityMessage.seq,
+      revision: sql<number>`0`.as("revision"),
     })
     .from(communityMessage)
     .where(and(
@@ -245,6 +246,7 @@ export function advanceReadStateRevisionWhenBuilder(
     .select({
       userId: sql<string>`${userId}`.as("user_id"),
       revision: sql<number>`1`.as("revision"),
+      fullSyncRevision: sql<number>`0`.as("full_sync_revision"),
     })
     .from(user)
     .where(and(eq(user.id, userId), condition));
@@ -276,6 +278,17 @@ export function accountReadStateRevisionBuilder(db: Database, userId: string) {
     .limit(1);
 }
 
+export function accountReadStateRevisionMetaBuilder(db: Database, userId: string) {
+  return db
+    .select({
+      revision: communityReadStateRevision.revision,
+      fullSyncRevision: communityReadStateRevision.fullSyncRevision,
+    })
+    .from(communityReadStateRevision)
+    .where(eq(communityReadStateRevision.userId, userId))
+    .limit(1);
+}
+
 export function accountReadStateRowsBuilder(db: Database, userId: string) {
   return db
     .select({
@@ -288,6 +301,27 @@ export function accountReadStateRowsBuilder(db: Database, userId: string) {
     .where(eq(communityReadState.userId, userId));
 }
 
+export function accountReadStateDeltaRowsBuilder(
+  db: Database,
+  userId: string,
+  sinceRevision: number,
+) {
+  return db
+    .select({
+      channelId: communityReadState.channelId,
+      lastReadMessageId: communityReadState.lastReadMessageId,
+      lastReadAt: communityReadState.lastReadAt,
+      lastReadSeq: communityReadState.lastReadSeq,
+    })
+    .from(communityReadState)
+    .where(
+      and(
+        eq(communityReadState.userId, userId),
+        gt(communityReadState.revision, sinceRevision),
+      ),
+    );
+}
+
 export type AccountReadState = {
   channelId: string;
   lastReadMessageId: string | null;
@@ -298,6 +332,7 @@ export type AccountReadState = {
 export type AccountReadStateSnapshot = {
   revision: number;
   readStates: AccountReadState[];
+  mode?: "full" | "delta";
 };
 
 export type AccountReadStateRevisionByUser = {
@@ -305,7 +340,33 @@ export type AccountReadStateRevisionByUser = {
   revision: number;
 };
 
-export async function getAccountReadStateSnapshot(db: Database, userId: string) {
+export async function getAccountReadStateSnapshot(
+  db: Database,
+  userId: string,
+  opts?: { sinceRevision?: number },
+): Promise<AccountReadStateSnapshot> {
+  const sinceRevision = opts?.sinceRevision;
+  if (
+    sinceRevision !== undefined
+    && Number.isSafeInteger(sinceRevision)
+    && sinceRevision >= 0
+  ) {
+    const [revisionRows, deltaRows] = await db.batch([
+      accountReadStateRevisionMetaBuilder(db, userId),
+      accountReadStateDeltaRowsBuilder(db, userId, sinceRevision),
+    ]) as unknown as [
+      Array<{ revision: number; fullSyncRevision: number }>,
+      AccountReadState[],
+    ];
+    const revision = revisionRows[0]?.revision ?? 0;
+    const fullSyncRevision = revisionRows[0]?.fullSyncRevision ?? 0;
+    if (sinceRevision <= revision && sinceRevision >= fullSyncRevision) {
+      return { revision, mode: "delta", readStates: deltaRows };
+    }
+    const full = await getAccountReadStateSnapshot(db, userId);
+    return { ...full, mode: "full" };
+  }
+
   const revisionQuery = accountReadStateRevisionBuilder(db, userId);
   const readStatesQuery = accountReadStateRowsBuilder(db, userId);
   const [revisionRows, readStates] = await db.batch([
@@ -424,6 +485,7 @@ function markManyReadToMessagesBuilder(
       lastReadAt: targetCreatedAt.as("last_read_at"),
       lastReadMessageId: targetMessageId.as("last_read_message_id"),
       lastReadSeq: targetSeq.as("last_read_seq"),
+      revision: sql<number>`0`.as("revision"),
     })
     .from(sql`json_each(${encoded}) AS mark_target`)
     .where(

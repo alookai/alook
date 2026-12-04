@@ -1369,6 +1369,30 @@ export async function listChannelRefDirectoryForUser(db: Database, userId: strin
 // in practice. If a server ever grows enough channels to matter, split into a
 // cheap SQL id-query for public/uncategorized channels + a JS pass only for
 // private units (forum-derived / post-narrow). Not done pre-emptively.
+export type VisibleTopLevelChannel = {
+  id: string;
+  type: string | null;
+  serverId: string | null;
+  parentChannelId: string | null;
+  archived: number | null;
+};
+
+async function listAccessMemberChannelIds(
+  db: Database,
+  userId: string,
+): Promise<Set<string>> {
+  const memberRows = await db
+    .select({ channelId: communityChannelMember.channelId })
+    .from(communityChannelMember)
+    .where(
+      and(
+        eq(communityChannelMember.userId, userId),
+        eq(communityChannelMember.relation, "access"),
+      ),
+    );
+  return new Set(memberRows.map((r) => r.channelId));
+}
+
 async function resolveVisibleChannelIdSet(
   db: Database,
   userId: string,
@@ -1379,8 +1403,8 @@ async function resolveVisibleChannelIdSet(
   if (serverIds.length === 0) return visible;
 
   const uniqueServerIds = [...new Set(serverIds)];
-  const rows = (
-    await Promise.all(
+  const [rows, memberChannelIds] = await Promise.all([
+    Promise.all(
       chunk(uniqueServerIds, maxInParams(0)).map((ids) =>
         db
           .select({
@@ -1400,38 +1424,15 @@ async function resolveVisibleChannelIdSet(
             )
           )
       )
-    )
-  ).flat();
-
-  // The viewer's explicit channel/post member rows in these servers.
-  const memberRows = (
-    await Promise.all(
-      chunk(uniqueServerIds, maxInParams(2)).map((ids) =>
-        db
-          .select({ channelId: communityChannelMember.channelId })
-          .from(communityChannelMember)
-          .crossJoin(communityChannel)
-          .where(
-            and(
-              eq(communityChannelMember.userId, userId),
-              eq(communityChannelMember.relation, "access"),
-              eq(communityChannel.id, communityChannelMember.channelId),
-              inArray(communityChannel.serverId, ids)
-            )
-          )
-      )
-    )
-  ).flat();
-  const memberChannelIds = new Set(memberRows.map((r) => r.channelId));
+    ).then((batches) => batches.flat()),
+    listAccessMemberChannelIds(db, userId),
+  ]);
 
   const byId = new Map(rows.map((r) => [r.id, r]));
 
   const isPrivate = (r: { categoryId: string | null; categoryPrivate: number | null }) =>
     r.categoryId != null && r.categoryPrivate === 1;
 
-  // Pass 1 — top-level channels + forums. A private forum is visible via its OWN
-  // member row (or creator), exactly like a private text channel — no derived
-  // per-post visibility.
   for (const r of rows) {
     if (r.parentChannelId != null) continue;
     if (!isPrivate(r) || r.creatorId === userId || memberChannelIds.has(r.id)) {
@@ -1441,9 +1442,6 @@ async function resolveVisibleChannelIdSet(
 
   if (topLevelOnly) return visible;
 
-  // Pass 2 — child threads INHERIT their parent's
-  // visibility (a forum member sees every post; a channel member sees every
-  // thread). No per-post access unit.
   for (const r of rows) {
     if (r.parentChannelId == null) continue;
     const parent = byId.get(r.parentChannelId);
@@ -1454,6 +1452,64 @@ async function resolveVisibleChannelIdSet(
   }
 
   return visible;
+}
+
+export async function listVisibleTopLevelChannelsForUser(
+  db: Database,
+  userId: string,
+  opts?: { serverIds?: string[] },
+): Promise<VisibleTopLevelChannel[]> {
+  const uniqueServerIds = opts?.serverIds
+    ? [...new Set(opts.serverIds)]
+    : (
+        await db
+          .select({ serverId: communityServerMember.serverId })
+          .from(communityServerMember)
+          .where(eq(communityServerMember.userId, userId))
+      ).map((m) => m.serverId);
+  if (uniqueServerIds.length === 0) return [];
+
+  const [rows, memberChannelIds] = await Promise.all([
+    Promise.all(
+      chunk(uniqueServerIds, maxInParams(0)).map((ids) =>
+        db
+          .select({
+            id: communityChannel.id,
+            type: communityChannel.type,
+            serverId: communityChannel.serverId,
+            categoryId: communityChannel.categoryId,
+            categoryPrivate: communityCategory.private,
+            creatorId: communityChannel.creatorId,
+            parentChannelId: communityChannel.parentChannelId,
+            archived: communityChannel.archived,
+          })
+          .from(communityChannel)
+          .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
+          .where(
+            and(
+              inArray(communityChannel.serverId, ids),
+              isNull(communityChannel.parentChannelId),
+            ),
+          ),
+      ),
+    ).then((batches) => batches.flat()),
+    listAccessMemberChannelIds(db, userId),
+  ]);
+
+  const out: VisibleTopLevelChannel[] = [];
+  for (const r of rows) {
+    const isPrivate = r.categoryId != null && r.categoryPrivate === 1;
+    if (!isPrivate || r.creatorId === userId || memberChannelIds.has(r.id)) {
+      out.push({
+        id: r.id,
+        type: r.type,
+        serverId: r.serverId,
+        parentChannelId: r.parentChannelId,
+        archived: r.archived,
+      });
+    }
+  }
+  return out;
 }
 
 /**

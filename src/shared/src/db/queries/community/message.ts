@@ -292,6 +292,7 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
       lastReadAt: communityMessage.createdAt,
       lastReadMessageId: communityMessage.id,
       lastReadSeq: communityMessage.seq,
+      revision: sql<number>`0`.as("revision"),
     };
     const selected = preserve.serverId
       ? db
@@ -450,10 +451,24 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
       target: [communityChannelMember.channelId, communityChannelMember.userId, communityChannelMember.relation],
     }).returning({ userId: communityChannelMember.userId })
   );
+  const humanRevision = authorIsHuman
+    ? db
+        .insert(communityReadStateRevision)
+        .values({ userId: data.authorId, revision: 1 })
+        .onConflictDoUpdate({
+          target: communityReadStateRevision.userId,
+          set: { revision: sql`${communityReadStateRevision.revision} + 1` },
+        })
+        .returning({ revision: communityReadStateRevision.revision })
+    : null;
+  const humanRevisionStatements = humanRevision ? [humanRevision] : [];
   const baseStatements = [
     claimSeq,
     insertMsg,
     scopeUpdate,
+    // Bump account revision BEFORE author watermark upsert so the
+    // community_read_state revision-stamping trigger records the new revision.
+    ...humanRevisionStatements,
     ...authorWatermarkStatements,
     ...markReplyMentionStatements,
     ...attachmentStatements,
@@ -463,6 +478,7 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
     ...questionTodoStatements,
     ...participantStatements,
   ];
+  const humanRevisionIndex = humanRevision ? 3 : -1;
   const participantStart = baseStatements.length - participantStatements.length;
   const joinedParticipants = (results: any[]): string[] => results
     .slice(participantStart, participantStart + participantStatements.length)
@@ -473,20 +489,9 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
     return { ...(results[1] as InsertedMessage[])[0]!, joinedParticipantUserIds: joinedParticipants(results), createdThread };
   }
 
-  const humanRevision = db
-    .insert(communityReadStateRevision)
-    .values({ userId: data.authorId, revision: 1 })
-    .onConflictDoUpdate({
-      target: communityReadStateRevision.userId,
-      set: { revision: sql`${communityReadStateRevision.revision} + 1` },
-    })
-    .returning({ revision: communityReadStateRevision.revision });
-  const results = (await db.batch([
-    ...baseStatements,
-    humanRevision,
-  ] as any)) as any[];
+  const results = (await db.batch(baseStatements as any)) as any[];
   const msg = (results[1] as InsertedMessage[])[0]!;
-  const revisionRows = results.at(-1) as Array<{ revision: number }> | undefined;
+  const revisionRows = results[humanRevisionIndex] as Array<{ revision: number }> | undefined;
   const revision = revisionRows?.[0]?.revision;
   if (revision === undefined) throw new Error("human author read-state revision missing");
   return { ...msg, readStateRevision: revision, joinedParticipantUserIds: joinedParticipants(results), createdThread };

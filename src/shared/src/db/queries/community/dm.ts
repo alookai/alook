@@ -131,11 +131,18 @@ export async function createOrGetDM(
 // necessary but not sufficient: a block in either direction makes the DM
 // message surface unreadable. The correlated anti-join excludes blocked peers
 // in this one batched query rather than running isBlocked once per DM.
-export async function listDmChannelIdsForUser(
+export type ReadableHomeAnchorChannel = {
+  id: string;
+  type: string | null;
+  serverId: null;
+  parentChannelId: null;
+};
+
+async function listReadableHomeAnchorRows(
   db: Database,
   userId: string,
-  opts?: { includeGroupDms?: boolean },
-): Promise<string[]> {
+  includeGroupDms: boolean,
+) {
   const peer = alias(communityChannelMember, "readable_dm_peer");
   const friendship = alias(communityFriendship, "readable_dm_block");
   const buildDmPredicate = () => and(
@@ -169,7 +176,7 @@ export async function listDmChannelIdsForUser(
         )
     )
   );
-  const rows = await db
+  return db
     .select({
       channelId: communityChannelMember.channelId,
       type: communityChannel.type,
@@ -183,11 +190,32 @@ export async function listDmChannelIdsForUser(
       and(
         eq(communityChannelMember.userId, userId),
         eq(communityChannelMember.relation, "access"),
-        opts?.includeGroupDms
+        includeGroupDms
           ? or(eq(communityChannel.type, "group_dm"), buildDmPredicate())
           : buildDmPredicate(),
       )
     );
+}
+
+export async function listReadableDmAndGroupAnchorChannelsForUser(
+  db: Database,
+  userId: string,
+): Promise<ReadableHomeAnchorChannel[]> {
+  const rows = await listReadableHomeAnchorRows(db, userId, true);
+  return rows.map((row) => ({
+    id: row.channelId,
+    type: row.type,
+    serverId: null,
+    parentChannelId: null,
+  }));
+}
+
+export async function listDmChannelIdsForUser(
+  db: Database,
+  userId: string,
+  opts?: { includeGroupDms?: boolean },
+): Promise<string[]> {
+  const rows = await listReadableHomeAnchorRows(db, userId, opts?.includeGroupDms === true);
   const ids = rows.map((r) => r.channelId);
   if (!opts?.includeGroupDms) return ids;
 
