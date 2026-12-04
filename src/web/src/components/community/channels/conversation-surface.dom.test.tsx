@@ -151,9 +151,13 @@ describe("ConversationSurface", () => {
     )
     const view = render(tree(true))
     try {
-      const surface = view.container.querySelector('[data-slot="community-conversation-surface"]')!
-      expect(surface).toHaveClass("overflow-hidden")
-      const listLayer = view.container.querySelector('[data-slot="community-message-list-keyboard-layer"]')!
+      const surface = view.container.querySelector<HTMLElement>('[data-slot="community-conversation-surface"]')!
+      expect(surface).not.toHaveClass("overflow-hidden")
+      const listClip = view.container.querySelector<HTMLElement>('[data-slot="community-message-list-clip"]')!
+      expect(listClip).toHaveClass("overflow-hidden")
+      const listLayer = view.container.querySelector<HTMLElement>('[data-slot="community-message-list-keyboard-layer"]')!
+      expect(listClip).toContainElement(listLayer)
+      expect(listClip).not.toContainElement(screen.getByTestId("stub-footer-shell"))
       await waitFor(() => expect(listLayer).toHaveAttribute("data-alook-kb-gpu-layer", "true"))
       expect(listLayer).toHaveClass("alook-kb-gpu-layer")
 

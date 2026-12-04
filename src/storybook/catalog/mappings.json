@@ -2226,6 +2226,16 @@
     ],
     "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
   },
+  "src/web/src/components/community/messages/code-block-sheet.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-embedded-message-blocks--all-blocks",
+        "region": "Cohesive Markdown code fullscreen side sheet with default line wrapping, copy action, line numbers, and Shiki highlighting."
+      }
+    ],
+    "reason": "The story mounts CodeBlockSheet through the embedded code block's View fullscreen action; clipboard, wrap toggle, and resize interactions require separate runtime evidence."
+  },
   "src/web/src/components/community/messages/code-preview.tsx": {
     "kind": "composition",
     "examples": [

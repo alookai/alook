@@ -7,7 +7,6 @@ import { CodeBlockContainer, CodeBlockHeader } from "streamdown"
 import { ChevronsDownUp, ChevronsUpDown, Quote } from "lucide-react"
 import { Check, Copy, Maximize2 } from "@/components/icons/lucide"
 import {
-  ScrollArea,
   ScrollAreaContent,
   ScrollAreaRoot,
   ScrollAreaViewport,
@@ -21,7 +20,7 @@ import {
   MessageBlockActionButton,
   useMessageBlockActions,
 } from "./message-block-action-bar"
-import { MessageBlockFullscreenModal } from "./message-block-fullscreen-modal"
+import { CodeBlockSheet } from "./code-block-sheet"
 import { useMessageMarkdownId } from "./message-markdown-blocks"
 
 import { REDACTED, parts, RedactedBadge } from "./redacted-text"
@@ -67,6 +66,17 @@ export const redactedContentPlugin: Plugin<[], Root> = () => (tree) => {
     })
   }
   visit(tree)
+}
+
+function renderRedactedLines(text: string): ReactNode[] {
+  const normalized = text.endsWith("\n") ? text.slice(0, -1) : text
+  return normalized.split("\n").map((line) => (
+    line.length === 0
+      ? "\u200b"
+      : parts(line).map((value, index) => (
+          index % 2 ? <RedactedBadge key={index}>{value}</RedactedBadge> : value
+        ))
+  ))
 }
 
 function RedactedCodeBlock({
@@ -167,29 +177,14 @@ function RedactedCodeBlock({
         </ScrollAreaRoot>
       </CodeBlockContainer>
 
-      <MessageBlockFullscreenModal
+      <CodeBlockSheet
         open={fullscreenOpen}
         onOpenChange={setFullscreenOpen}
-        title={language ? `${language} code` : "Code block"}
-        blockKind="code"
-      >
-        <ScrollArea
-          orientation="both"
-          className="size-full min-h-0 flex-1"
-          viewportProps={{
-            onClick: (event) => {
-              if (!(event.target instanceof Element && event.target.closest("pre"))) {
-                setFullscreenOpen(false)
-              }
-            },
-          }}
-          contentClassName="p-6 pt-14"
-        >
-          <pre className="w-max min-w-full rounded-lg bg-(--code-block-bg,#24292e) p-4 font-mono text-sm text-(--code-block-fg,#e1e4e8) shadow-sm">
-            <code>{content}</code>
-          </pre>
-        </ScrollArea>
-      </MessageBlockFullscreenModal>
+        code={text}
+        language={language}
+        customLines={fullscreenOpen ? renderRedactedLines(text) : undefined}
+        redacted
+      />
     </div>
   )
 }

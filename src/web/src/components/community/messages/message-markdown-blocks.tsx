@@ -55,6 +55,7 @@ import {
 import { cn } from "@/lib/utils"
 import { useUiHandlers } from "@/stores/community"
 import { ChannelRefPill } from "./channel-ref-pill"
+import { CodeBlockSheet } from "./code-block-sheet"
 import {
   MessageBlockActionBar,
   MessageBlockActionButton,
@@ -715,37 +716,14 @@ function MarkdownCodeBlock({
         {...rest}
       />
 
-      <MessageBlockFullscreenModal
+      <CodeBlockSheet
         open={fullscreenOpen}
         onOpenChange={setFullscreenOpen}
-        title={language ? `${language} code` : "Code block"}
-        blockKind="code"
-      >
-        <ScrollArea
-          orientation="both"
-          className="size-full min-h-0 flex-1"
-          viewportProps={{
-            onClick: (event) => {
-              if (!(event.target instanceof Element && event.target.closest('[data-streamdown="code-block"]'))) {
-                setFullscreenOpen(false)
-              }
-            },
-          }}
-          contentClassName="p-6 pt-14"
-        >
-          <div className="overflow-hidden rounded-lg bg-(--code-block-bg,#24292e) text-(--code-block-fg,#e1e4e8) shadow-sm">
-            <CodeBlock
-              className={cn("focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}
-              code={code}
-              language={language}
-              isIncomplete={false}
-              lineNumbers={lineNumbers}
-              startLine={startLine}
-              tabIndex={0}
-            />
-          </div>
-        </ScrollArea>
-      </MessageBlockFullscreenModal>
+        code={code}
+        language={language}
+        lineNumbers={lineNumbers}
+        startLine={startLine}
+      />
     </div>
   )
 }

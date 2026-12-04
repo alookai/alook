@@ -70,19 +70,48 @@ function SheetContent({
       size="icon-sm"
     />
   ) : null
+  const isSideSheet = side === "right" || side === "left"
   const setDirection = React.useContext(SheetDirectionContext)
   React.useLayoutEffect(() => {
     setDirection?.(side === "bottom" ? "down" : side === "top" ? "up" : side)
   }, [setDirection, side])
+  const content = (
+    <>
+      {children}
+      {closeButton && (
+        hoverCapable ? (
+          <Tooltip>
+            <SheetPrimitive.Close
+              data-slot="sheet-close"
+              render={<TooltipTrigger render={closeButton} />}
+            >
+              <XIcon />
+              <span className="sr-only">Close</span>
+            </SheetPrimitive.Close>
+            <TooltipContent>Close</TooltipContent>
+          </Tooltip>
+        ) : (
+          <SheetPrimitive.Close data-slot="sheet-close" render={closeButton}>
+            <XIcon />
+            <span className="sr-only">Close</span>
+          </SheetPrimitive.Close>
+        )
+      )}
+    </>
+  )
   return (
     <SheetPortal>
       {showOverlay && <SheetOverlay forceRender />}
-      <SwipeViewport className="app-safe-viewport app-safe-overlay-viewport app-safe-portal-viewport fixed z-50">
+      <SwipeViewport className={cn(
+        "app-safe-viewport app-safe-overlay-viewport app-safe-portal-viewport fixed z-50",
+        isSideSheet && "app-safe-side-sheet-viewport",
+      )}>
       <SwipePopup
         data-slot="sheet-content"
         data-side={side}
         className={cn(
           "fixed z-50 flex flex-col bg-background text-foreground shadow-xl outline-none",
+          isSideSheet && "app-safe-side-sheet-popup",
           "data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:w-full data-[side=right]:max-w-md data-[side=right]:border-l",
           "data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:w-full data-[side=left]:max-w-md data-[side=left]:border-r",
           "data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b",
@@ -92,25 +121,15 @@ function SheetContent({
         {...props}
         render={render}
       >
-        {children}
-        {closeButton && (
-          hoverCapable ? (
-            <Tooltip>
-              <SheetPrimitive.Close
-                data-slot="sheet-close"
-                render={<TooltipTrigger render={closeButton} />}
-              >
-                <XIcon />
-                <span className="sr-only">Close</span>
-              </SheetPrimitive.Close>
-              <TooltipContent>Close</TooltipContent>
-            </Tooltip>
-          ) : (
-            <SheetPrimitive.Close data-slot="sheet-close" render={closeButton}>
-              <XIcon />
-              <span className="sr-only">Close</span>
-            </SheetPrimitive.Close>
-          )
+        {isSideSheet ? (
+          <div
+            data-slot="sheet-safe-frame"
+            className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+          >
+            {content}
+          </div>
+        ) : (
+          content
         )}
       </SwipePopup>
       </SwipeViewport>

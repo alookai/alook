@@ -137,6 +137,9 @@ export function ChannelHeader({
       <Icon className="size-4" />
     </IconButton>
   )
+  const [renameOpen, setRenameOpen] = useAtom(useCreateAtom(false))
+  const canRename = Boolean(onRename && titleState === "ready")
+  const showMobileRenameInMenu = Boolean(canRename && mobileBack)
   const leading = (
     <span data-channel-header-full className="contents">
       {onBack && (
@@ -160,14 +163,25 @@ export function ChannelHeader({
         className="size-11 sm:size-7" tooltip="Retry title" disabled={retryingTitle} onClick={onRetryTitle}>
         <RotateCcw className="size-4" />
       </IconButton>}
-      {onRename && titleState === "ready" && (
+      {canRename && onRename && (
         <span data-channel-header-full className="contents">
-          <HeaderRename
+          <IconButton
+            variant="ghost"
+            size="icon-sm"
+            data-testid={allowFreeformRename ? tid.groupDmHeaderRename : undefined}
+            onClick={() => setRenameOpen(true)}
+            className={`text-muted-foreground hover:text-foreground ${mobileBack ? "hidden sm:inline-flex" : ""}`}
+            tooltip="Rename"
+          >
+            <Pencil className="size-3.5" />
+          </IconButton>
+          <HeaderRenameDialog
+            open={renameOpen}
+            onOpenChange={setRenameOpen}
             label={renameValue ?? channel}
             onRename={onRename}
             freeform={allowFreeformRename}
             dialogTitle={renameTitle}
-            className={mobileBack ? "hidden sm:inline-flex" : undefined}
           />
         </span>
       )}
@@ -192,6 +206,8 @@ export function ChannelHeader({
             onToggle={onToggle}
             showThreads={tools?.threads !== false}
             showPinned={tools?.pinned !== false}
+            onMobileRename={showMobileRenameInMenu ? () => setRenameOpen(true) : undefined}
+            mobileRenameLabel={renameTitle ?? "Rename"}
             onLeave={onLeave}
             showLeave={showLeave}
             onDissolve={onDissolve}
@@ -213,7 +229,7 @@ export function ChannelHeader({
 }
 
 function ChannelOverflowMenu({
-  channel, kind, rightPanel, onToggle, showThreads, showPinned, onLeave, showLeave, onDissolve, leaveDescription, leaveDisabledReason,
+  channel, kind, rightPanel, onToggle, showThreads, showPinned, onMobileRename, mobileRenameLabel, onLeave, showLeave, onDissolve, leaveDescription, leaveDisabledReason,
 }: {
   channel: string
   kind: EntityKind
@@ -221,6 +237,8 @@ function ChannelOverflowMenu({
   onToggle: (k: Exclude<RightPanel, null>) => void
   showThreads: boolean
   showPinned: boolean
+  onMobileRename?: () => void
+  mobileRenameLabel?: string
   onLeave?: () => void | Promise<void>
   showLeave?: boolean
   onDissolve?: () => void | Promise<void>
@@ -236,7 +254,8 @@ function ChannelOverflowMenu({
   const confirmMode = confirmTarget?.mode ?? "leave"
   const hasLeaveAction = Boolean(onLeave) || Boolean(showLeave)
   const hasDissolveAction = Boolean(onDissolve)
-  const showMenu = showThreads || showPinned || hasLeaveAction || hasDissolveAction || Boolean(leaveDisabledReason)
+  const hasDesktopItems = showThreads || showPinned || hasLeaveAction || hasDissolveAction || Boolean(leaveDisabledReason)
+  const showMenu = hasDesktopItems || Boolean(onMobileRename)
   const activeInside = (rightPanel === "threads" && showThreads) || (rightPanel === "pinned" && showPinned)
   useEffect(() => { setConfirmTarget(null) }, [active, channel, setConfirmTarget])
 
@@ -261,7 +280,7 @@ function ChannelOverflowMenu({
       variant="ghost"
       size="icon-sm"
       aria-label="More channel options"
-      className={`${CHANNEL_OVERFLOW_GAP_CLASS_NAME} text-muted-foreground hover:text-foreground ${activeInside ? "bg-accent text-foreground" : ""}`}
+      className={`${CHANNEL_OVERFLOW_GAP_CLASS_NAME} text-muted-foreground hover:text-foreground ${activeInside ? "bg-accent text-foreground" : ""} ${!hasDesktopItems && onMobileRename ? "sm:hidden" : ""}`}
     />
   )
 
@@ -295,7 +314,15 @@ function ChannelOverflowMenu({
               {rightPanel === "pinned" && <Check className="size-4 shrink-0 text-primary" />}
             </DropdownMenuItem>
           )}
-          {(hasLeaveAction || hasDissolveAction || leaveDisabledReason) && (showThreads || showPinned) && <DropdownMenuSeparator />}
+          {onMobileRename && (
+            <DropdownMenuItem className="sm:hidden" onClick={onMobileRename}>
+              <Pencil className="size-4" />
+              <span className="flex-1">{mobileRenameLabel ?? "Rename"}</span>
+            </DropdownMenuItem>
+          )}
+          {(hasLeaveAction || hasDissolveAction || leaveDisabledReason) && (showThreads || showPinned || onMobileRename) && (
+            <DropdownMenuSeparator className={!(showThreads || showPinned) ? "sm:hidden" : undefined} />
+          )}
           {hasLeaveAction && !leaveDisabledReason && (
             <DropdownMenuItem
               variant="destructive"
@@ -413,14 +440,21 @@ function ChannelNotifDropdown({ level, onSetLevel, includeServerDefault = true }
   )
 }
 
-function HeaderRename({ label, onRename, freeform = false, dialogTitle, className = "" }: {
+function HeaderRenameDialog({
+  open,
+  onOpenChange,
+  label,
+  onRename,
+  freeform = false,
+  dialogTitle,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
   label: string
   onRename: (name: string) => void | Promise<void>
   freeform?: boolean
   dialogTitle?: string
-  className?: string
 }) {
-  const [open, setOpen] = useAtom(useCreateAtom(false))
   const [draft, setDraft] = useAtom(useCreateAtom(label))
   const [saving, setSaving] = useAtom(useCreateAtom(false))
   const savingRef = useRef(false)
@@ -441,7 +475,7 @@ function HeaderRename({ label, onRename, freeform = false, dialogTitle, classNam
     setSaving(true)
     try {
       await onRename(trimmedDraft)
-      setOpen(false)
+      onOpenChange(false)
     } catch {
       // The owner surfaces the API error. Keep the dialog and draft open so
       // the user can correct or retry the same title.
@@ -450,43 +484,37 @@ function HeaderRename({ label, onRename, freeform = false, dialogTitle, classNam
       setSaving(false)
     }
   }
+  if (!open) return null
   return (
-    <>
-      <IconButton variant="ghost" size="icon-sm" data-testid={freeform ? tid.groupDmHeaderRename : undefined} onClick={() => { setDraft(label); setOpen(true) }} className={`text-muted-foreground hover:text-foreground ${className}`} tooltip="Rename">
-        <Pencil className="size-3.5" />
-      </IconButton>
-      {open && (
-        <CreateDialogShell
-          open
-          onClose={() => { if (!saving) setOpen(false) }}
-          title={dialogTitle ?? "Rename Thread"}
-          mutedTitle={false}
-          footer={(
-            <>
-              <Button variant="ghost" size="sm" onClick={() => setOpen(false)} disabled={saving}>Cancel</Button>
-              <Button size="sm" data-testid={freeform ? tid.groupDmRenameSubmit : undefined} onClick={() => void save()} disabled={!validDraft || !dirty || saving}>Save</Button>
-            </>
-          )}
-        >
-          <div className="px-5 pb-4 pt-2">
-            <label className="block">
-              <div className="mb-2 text-xs font-semibold text-muted-foreground">Name</div>
-              <Input
-                data-testid={freeform ? tid.groupDmRenameInput : undefined}
-                value={draft}
-                maxLength={freeform ? 64 : undefined}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(event) => onEnterSubmit(() => { void save() })(event)}
-                placeholder={freeform ? "Group name (optional)" : "thread-name"}
-                aria-label={freeform ? "Group name" : "Thread name"}
-                className="h-10"
-                autoFocus
-              />
-              {!freeform && <SlugHint {...draftPreview} />}
-            </label>
-          </div>
-        </CreateDialogShell>
+    <CreateDialogShell
+      open
+      onClose={() => { if (!saving) onOpenChange(false) }}
+      title={dialogTitle ?? "Rename Thread"}
+      mutedTitle={false}
+      footer={(
+        <>
+          <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)} disabled={saving}>Cancel</Button>
+          <Button size="sm" data-testid={freeform ? tid.groupDmRenameSubmit : undefined} onClick={() => void save()} disabled={!validDraft || !dirty || saving}>Save</Button>
+        </>
       )}
-    </>
+    >
+      <div className="px-5 pb-4 pt-2">
+        <label className="block">
+          <div className="mb-2 text-xs font-semibold text-muted-foreground">Name</div>
+          <Input
+            data-testid={freeform ? tid.groupDmRenameInput : undefined}
+            value={draft}
+            maxLength={freeform ? 64 : undefined}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(event) => onEnterSubmit(() => { void save() })(event)}
+            placeholder={freeform ? "Group name (optional)" : "thread-name"}
+            aria-label={freeform ? "Group name" : "Thread name"}
+            className="h-10"
+            autoFocus
+          />
+          {!freeform && <SlugHint {...draftPreview} />}
+        </label>
+      </div>
+    </CreateDialogShell>
   )
 }

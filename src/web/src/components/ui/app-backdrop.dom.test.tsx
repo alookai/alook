@@ -85,4 +85,41 @@ describe("shared app backdrop", () => {
     expect(document.querySelector('[data-slot="sheet-overlay"]')).toBeNull()
     expect(document.querySelector('[data-slot="app-edge-fade"]')).toBeNull()
   })
+
+  it.each(["right", "left"] as const)("bleeds %s side sheets across mobile safe areas while framing content inside sheet-safe-frame", (side) => {
+    const view = render(
+      <Sheet defaultOpen>
+        <SheetContent side={side}>
+          <SheetTitle>Side panel</SheetTitle>
+          <div data-testid="side-body">Body</div>
+        </SheetContent>
+      </Sheet>,
+    )
+    const popup = document.querySelector<HTMLElement>('[data-slot="sheet-content"]')!
+    const viewport = popup.parentElement!
+    const frame = popup.querySelector<HTMLElement>('[data-slot="sheet-safe-frame"]')!
+    expect(viewport).toHaveClass("app-safe-side-sheet-viewport")
+    expect(popup).toHaveClass("app-safe-side-sheet-popup")
+    expect(frame).toBeInTheDocument()
+    expect(frame).toContainElement(screen.getByTestId("side-body"))
+    expect(frame).toContainElement(screen.getByRole("button", { name: "Close" }))
+    view.unmount()
+  })
+
+  it("keeps bottom sheets on the standard safe viewport without side-sheet bleed framing", () => {
+    const view = render(
+      <Sheet defaultOpen>
+        <SheetContent side="bottom">
+          <SheetTitle>Bottom sheet</SheetTitle>
+        </SheetContent>
+      </Sheet>,
+    )
+    const popup = document.querySelector<HTMLElement>('[data-slot="sheet-content"]')!
+    const viewport = popup.parentElement!
+    expect(viewport).toHaveClass("app-safe-viewport")
+    expect(viewport).not.toHaveClass("app-safe-side-sheet-viewport")
+    expect(popup).not.toHaveClass("app-safe-side-sheet-popup")
+    expect(popup.querySelector('[data-slot="sheet-safe-frame"]')).toBeNull()
+    view.unmount()
+  })
 })
