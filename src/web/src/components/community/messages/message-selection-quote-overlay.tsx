@@ -7,13 +7,15 @@ import { Button } from "@/components/ui/button"
 import {
   computeFloatingQuotePosition,
   SELECTION_QUOTE_ATTR,
+  SELECTION_QUOTE_FLOATING_GAP_PX,
+  SELECTION_QUOTE_MOBILE_FLOATING_GAP_PX,
   type ResolvedMessageSelectionQuote,
   type SelectionQuoteRect,
 } from "@/lib/community/message-selection-quote"
 import { tid } from "@/lib/community/testids"
 
-const FLOATING_PILL_WIDTH_PX = 84
-const FLOATING_PILL_HEIGHT_PX = 34
+const FLOATING_PILL_WIDTH_PX = 80
+const FLOATING_PILL_HEIGHT_PX = 32
 
 function preventSelectionCollapse(event: PointerEvent<HTMLButtonElement> | MouseEvent<HTMLButtonElement>) {
   event.preventDefault()
@@ -22,10 +24,12 @@ function preventSelectionCollapse(event: PointerEvent<HTMLButtonElement> | Mouse
 export function SelectionQuotePill({
   quote,
   boundaryRect,
+  hoverCapable = true,
   onQuote,
 }: {
   quote: ResolvedMessageSelectionQuote
   boundaryRect?: SelectionQuoteRect | null
+  hoverCapable?: boolean
   onQuote: () => void
 }) {
   if (typeof document === "undefined") return null
@@ -37,6 +41,10 @@ export function SelectionQuotePill({
     viewportWidth: window.innerWidth || 1024,
     viewportHeight: window.innerHeight || 768,
     boundaryRect: boundaryRect ?? quote.boundaryRect,
+    preferredPlacement: hoverCapable ? "above" : "below",
+    gap: hoverCapable
+      ? SELECTION_QUOTE_FLOATING_GAP_PX
+      : SELECTION_QUOTE_MOBILE_FLOATING_GAP_PX,
   })
 
   return createPortal(
@@ -46,7 +54,7 @@ export function SelectionQuotePill({
       {...{ [SELECTION_QUOTE_ATTR]: "floating" }}
       role="toolbar"
       aria-label="Selection quote action"
-      className="fixed z-40 flex items-center rounded-lg border border-border/60 bg-popover p-0.5 text-popover-foreground shadow-(--e2)"
+      className="fixed z-40 inline-flex items-center"
       style={{
         left: `${position.left}px`,
         top: `${position.top}px`,
@@ -54,9 +62,9 @@ export function SelectionQuotePill({
     >
       <Button
         type="button"
-        variant="ghost"
-        size="sm"
-        className="h-7 gap-1.5 rounded-md px-2 text-xs font-medium text-foreground hover:bg-accent"
+        variant="default"
+        size="default"
+        className="h-8 gap-1.5 rounded-full px-3 text-xs font-medium shadow-(--e2)"
         onPointerDown={preventSelectionCollapse}
         onMouseDown={preventSelectionCollapse}
         onClick={onQuote}
