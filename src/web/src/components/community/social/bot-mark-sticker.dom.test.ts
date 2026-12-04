@@ -100,7 +100,7 @@ describe("BotMarkSticker", () => {
       mark("1", "**First** task with `code` and [Docs](https://example.com/marks) ||marked secret|| @Gus#1813", {
         note: "Working on **PR #1652** with `pnpm check`",
       }),
-      mark("2", "    const kept = true", { note: null }),
+      mark("2", "```ts\nconst kept = true\n```", { note: null }),
       mark("3", "   ", { note: "Investigating empty message mark" }),
       mark("4", "Fourth task", { note: "Queued next" }),
     ]

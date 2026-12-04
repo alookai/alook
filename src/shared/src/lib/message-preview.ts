@@ -292,7 +292,7 @@ function readableNode(node: TextNode): string {
     case "imageReference": return node.alt ? `Photo: ${node.alt}` : "Photo"
     case "mention": return `${node.value ?? ""}${node.discriminator ? `#${node.discriminator}` : ""}`
     case "code": return node.lang?.toLowerCase() === "mermaid" ? "Diagram" : `Code: ${node.value ?? ""}`
-    case "math": return `Math: ${node.value ?? ""}`
+    case "math":
     case "inlineMath": {
       const value = node.value ?? ""
       return unwrapKatexStyledText(value) ?? `Math: ${value}`

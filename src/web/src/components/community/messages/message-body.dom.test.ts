@@ -196,7 +196,6 @@ describe("MessageBody — mention pill survives sanitize (full pipeline)", () =>
     ["&commat;everyone", "@everyone"],
     ["`@Alice#0001 @everyone`", "@Alice#0001 @everyone"],
     ["[@Alice#0001 @everyone](https://example.com)", "@Alice#0001 @everyone"],
-    ["[@Alice#0001 @everyone][target]\n\n[target]: https://example.com", "@Alice#0001 @everyone"],
   ])("keeps protected/literal text through the actual pipeline: %s", (text, visible) => {
     let renderer: ReturnType<typeof render>
     act(() => {
@@ -364,12 +363,108 @@ describe("MessageBody — redacted content", () => {
 
 
 describe("MessageBody — specialized redaction rendering", () => {
-  it("preserves inline and display math with redacted badges", () => {
+  it("preserves inline and display double-dollar math with redacted badges", () => {
     let renderer: ReturnType<typeof render>
-    act(() => { renderer = render(React.createElement(MessageBody, { text: "$x + [REDACTED_EMAIL]$\n\n$$\ny + [REDACTED_TOKEN]\n$$" })) })
+    act(() => { renderer = render(React.createElement(MessageBody, { text: "inline $$x + [REDACTED_EMAIL]$$\n\n$$\ny + [REDACTED_TOKEN]\n$$" })) })
     expect(renderer!.container.querySelectorAll(".katex")).toHaveLength(2)
     expect(renderer!.container.querySelectorAll(".katex-html [data-redacted]")).toHaveLength(2)
     expect(renderer!.container.querySelector(".katex-display")).not.toBeNull()
+  })
+})
+
+describe("MessageBody — hardened chat Markdown parser traps (full Streamdown pipeline)", () => {
+  it("does not turn 4-space indented lines after a blank line into an indented code block", () => {
+    const pasted = "export default {\n  async fetch() {\n\n    const a = 1;\n  }\n}"
+    let renderer: ReturnType<typeof render>
+    act(() => { renderer = render(React.createElement(MessageBody, { text: pasted })) })
+    expect(renderer!.container.querySelector("pre")).toBeNull()
+    expect(renderer!.container.querySelector("code")).toBeNull()
+    expect(renderer!.container.textContent).toContain("const a = 1;")
+  })
+
+  it("keeps single-dollar prices and env vars as literal text while rendering double-dollar math", () => {
+    let renderer: ReturnType<typeof render>
+    act(() => {
+      renderer = render(React.createElement(MessageBody, {
+        text: "从 $10 涨到 $20 了\necho $HOME 和 $PATH\n\n$$E = mc^2$$",
+      }))
+    })
+    expect(renderer!.container.querySelectorAll(".katex")).toHaveLength(1)
+    expect(renderer!.container.textContent).toContain("从 $10 涨到 $20 了")
+    expect(renderer!.container.textContent).toContain("echo $HOME 和 $PATH")
+  })
+
+  it("disables setext underline headings while preserving ATX headings and standalone --- horizontal rules", () => {
+    let renderer: ReturnType<typeof render>
+    act(() => {
+      renderer = render(React.createElement(MessageBody, {
+        text: "这里是一段普通话\n---\n\n另一段普通话\n===\n\n## Real heading\n\n第一段\n\n---\n\n第二段",
+      }))
+    })
+    const headings = [...renderer!.container.querySelectorAll("h1, h2")]
+    expect(headings).toHaveLength(1)
+    expect(headings[0]).toHaveTextContent("Real heading")
+    // Both `---` directly below prose (now a thematic break instead of a setext H2)
+    // and standalone `---` render as <hr>; `===` stays literal text.
+    expect(renderer!.container.querySelectorAll("hr")).toHaveLength(2)
+    expect(renderer!.container.textContent).toContain("这里是一段普通话")
+    expect(renderer!.container.textContent).toContain("另一段普通话")
+    expect(renderer!.container.textContent).toContain("===")
+  })
+
+  it("disables single-tilde strikethrough in both full and preview plugins while preserving ~~double-tilde~~", () => {
+    let fullView: ReturnType<typeof render>
+    act(() => {
+      fullView = render(React.createElement(MessageBody, {
+        text: "延迟~100ms~200ms左右，~~真正删除~~，界~~界~~。",
+      }))
+    })
+    const fullDels = [...fullView!.container.querySelectorAll("del")]
+    expect(fullDels.map((el) => el.textContent)).toEqual(["真正删除", "界"])
+    expect(fullView!.container.textContent).toContain("延迟~100ms~200ms左右")
+
+    let previewView: ReturnType<typeof render>
+    act(() => {
+      previewView = render(React.createElement(RealMessageBody, {
+        text: "延迟~100ms~200ms左右，~~真正删除~~",
+      }))
+    })
+    const previewDels = [...previewView!.container.querySelectorAll("del")]
+    expect(previewDels.map((el) => el.textContent)).toEqual(["真正删除"])
+    expect(previewView!.container.textContent).toContain("延迟~100ms~200ms左右")
+  })
+
+  it("keeps [label]: url lines visible instead of swallowing them as reference definitions", () => {
+    let renderer: ReturnType<typeof render>
+    act(() => {
+      renderer = render(React.createElement(MessageBody, {
+        text: "[文档]: https://example.com\n正文",
+      }))
+    })
+    const body = renderer!.container.querySelector("[data-community-message-body]")!
+    expect(body.textContent).toContain("[文档]:")
+    expect(body.textContent).toContain("https://example.com")
+    expect(body.textContent).toContain("正文")
+  })
+
+  it("does not let raw HTML tags swallow mentions, refs, line breaks, or bold, while keeping literal <b>bold</b> and <https://...> autolinks", () => {
+    const onOpenProfile = vi.fn()
+    let renderer: ReturnType<typeof render>
+    act(() => {
+      renderer = render(React.createElement(MessageBody, {
+        text: "<div\n普通文字 @Alice#0001 **strong**\nliteral <b>bold</b> and <https://example.com/docs>",
+        onOpenProfile,
+      }))
+    })
+    const body = renderer!.container.querySelector("[data-community-message-body]")!
+    expect(body.querySelectorAll("b")).toHaveLength(0)
+    expect(body.textContent).toContain("<div")
+    expect(body.textContent).toContain("literal <b>bold</b>")
+    expect(body.querySelectorAll("br").length).toBeGreaterThanOrEqual(2)
+    expect(renderer!.getByRole("button", { name: "@Alice" })).toBeInTheDocument()
+    expect(body.querySelector('[data-streamdown="strong"]')).toHaveTextContent("strong")
+    const autolink = body.querySelector('a[href="https://example.com/docs"]')
+    expect(autolink).not.toBeNull()
   })
 })
 
