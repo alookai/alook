@@ -148,8 +148,6 @@ describe.skipIf(!process.env.ALOOK_NATIVE_CLI_PATH)("installed host CLI callback
         } else if (req.url === "/api/community/channels/resolve/messages") {
           sentCount += 1;
           res.end(JSON.stringify({ state: "sent", message: { ...incoming, seq: `#${sentCount + 1}`, content: body.content } }));
-        } else if (req.url === "/__alook/local/message-reminder") {
-          res.end(JSON.stringify({ armed: false, reason: "disabled" }));
         } else {
           res.writeHead(404).end(JSON.stringify({ error: "unexpected fixture route" }));
         }
@@ -186,7 +184,7 @@ describe.skipIf(!process.env.ALOOK_NATIVE_CLI_PATH)("installed host CLI callback
       expect(JSON.parse(pull.stdout).success.acked).toBe(1);
       expect(pull.code).toBe(0);
       const message = "Windows €€€€✓ nonce-product-cli-165";
-      const sendArgs = ["message", "send", "--target", channel, "--reply", "1", "--stdin", "--remind-after", "0"];
+      const sendArgs = ["message", "send", "--target", channel, "--reply", "1", "--stdin"];
       const send = await invoke(spawnEnv.ALOOK_CLI!, sendArgs, directory, windows, { env: spawnEnv, stdin: message });
       console.log(JSON.stringify({ stage: "candidate-stdin-send", ...send }));
       expect(JSON.parse(send.stdout).success.sent).toBe(`${channel}#2`);
@@ -194,7 +192,7 @@ describe.skipIf(!process.env.ALOOK_NATIVE_CLI_PATH)("installed host CLI callback
       const expectedBodies = [message];
       if (windows) {
         const script = "$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\r\n@'\r\n" + message +
-          `\r\n'@ | & $env:ALOOK_CLI message send --target '${channel}' --reply 1 --stdin --remind-after 0\r\nexit $LASTEXITCODE`;
+          `\r\n'@ | & $env:ALOOK_CLI message send --target '${channel}' --reply 1 --stdin\r\nexit $LASTEXITCODE`;
         const powershell = await invoke("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand",
           Buffer.from(script, "utf16le").toString("base64")], directory, false, { env: spawnEnv });
         console.log(JSON.stringify({ stage: "candidate-powershell-send", ...powershell }));
@@ -207,7 +205,7 @@ describe.skipIf(!process.env.ALOOK_NATIVE_CLI_PATH)("installed host CLI callback
         const nodeScript = join(directory, "native-path-control.cjs");
         const controlFile = join(directory, "native-path-control.json");
         writeFileSync(nodeScript, "require('node:fs').writeFileSync(process.argv[3], JSON.stringify({ arg: process.argv[2], startup: process.env.USER_STARTUP_MARKER, exclusion: process.env.MSYS2_ARG_CONV_EXCL ?? null }));\n");
-        writeFileSync(bashScript, `"$ALOOK_CLI" message send --target '${channel}' --reply 1 --stdin --remind-after 0 <<'ALOOK_CLI_TEST_165'\n${message}\nALOOK_CLI_TEST_165\nstatus=$?\n'${process.execPath.replaceAll("\\", "/")}' '${nodeScript.replaceAll("\\", "/")}' /ordinary/path '${controlFile.replaceAll("\\", "/")}'\nexit "$status"\n`);
+        writeFileSync(bashScript, `"$ALOOK_CLI" message send --target '${channel}' --reply 1 --stdin <<'ALOOK_CLI_TEST_165'\n${message}\nALOOK_CLI_TEST_165\nstatus=$?\n'${process.execPath.replaceAll("\\", "/")}' '${nodeScript.replaceAll("\\", "/")}' /ordinary/path '${controlFile.replaceAll("\\", "/")}'\nexit "$status"\n`);
         const bash = await invoke(bashPath!, ["--noprofile", "--norc", bashScript.replaceAll("\\", "/")], directory, false, { env: spawnEnv });
         console.log(JSON.stringify({ stage: "candidate-git-bash-send", ...bash }));
         expect(JSON.parse(bash.stdout).success.sent).toBe(`${channel}#4`);
@@ -224,7 +222,7 @@ describe.skipIf(!process.env.ALOOK_NATIVE_CLI_PATH)("installed host CLI callback
       expect(requests.every(req => req.authorized && !("agentId" in req.body))).toBe(true);
       expect(requests.filter(req => req.path === "/api/community/users/me/inbox/ack").map(req => req.body.cursors))
         .toEqual([[{ channel, seq: 1 }]]);
-      expect(requests).toHaveLength(2 + expectedBodies.length * 2);
+      expect(requests).toHaveLength(2 + expectedBodies.length);
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) => server.close(err => err ? reject(err) : resolve()));

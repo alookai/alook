@@ -272,7 +272,7 @@ export interface ManagerRuntimeOpts {
   onAgentSession?: (info: { agentId: string; sessionId: string; launchId: string }) => void;
   onAgentActivity?: (info: { agentId: string; state: AgentActivityState }) => void;
   onTypingChannelsActivated?: (info: { agentId: string; channels: readonly TypingChannelScope[] }) => void;
-  onTurnCompleted?: (info: { agentId: string }) => void;
+  onTurnCompleted?: (info: { agentId: string; ok: boolean }) => void;
   onTokenUsageStatus?: (info: { agentId: string; backendId: BuiltinBackendId; status: "available" | "unavailable" }) => void;
   onTokenUsage?: (info: {
     agentId: string;
@@ -2834,13 +2834,14 @@ export class AgentProcessManager {
         owner.acceptedCallbacks.delete(commandId);
         owner.pendingTimelineInboxPulls.delete(commandId);
       }
+      const marker = this.nonCleanEndMarker.get(agentId);
+      const ok = event.result.outcome !== "failed" && marker === undefined;
       try {
-        this.opts.onTurnCompleted?.({ agentId });
+        this.opts.onTurnCompleted?.({ agentId, ok });
       } catch {
         // Post-turn hook must never disrupt runtime event processing.
       }
       this.logSessionEnded(agentId, "turn_end");
-      const marker = this.nonCleanEndMarker.get(agentId);
       this.nonCleanEndMarker.delete(agentId);
       const completionEvent: Extract<ManagerEvent, { type: "turn_completed" }> = marker !== undefined
         ? {

@@ -7,14 +7,9 @@ import {
   type MatchedProxyRoute,
 } from "./route-policy.js";
 import {
-  LOCAL_MESSAGE_REMINDER_PATH,
-  LOCAL_REMIND_AFTER_HEADER,
-  LOCAL_REMINDER_CLEARED_HEADER,
-} from "./localPaths.js";
-import {
   createAnnotatePiiTransform,
-  createClearZeroReminderTransform,
   createIngestLocalWakesTransform,
+  createSyncChannelFollowTransform,
   pipeJsonResponse,
   type JsonResponseTransform,
 } from "./jsonResponsePipeline.js";
@@ -27,14 +22,11 @@ import * as os from "os";
 import * as path from "path";
 import { URL } from "url";
 import {
-  formatRef,
-  parseRef,
   type Cursor,
   type ExternalSendResponse,
   type InboxPullResponse,
   type Message,
 } from "../server/contract.js";
-import { parseNameAndTag } from "@alook/shared/lib/discriminator";
 import {
   handleLocalPii,
   filterPiiRequest,
@@ -45,11 +37,6 @@ import {
 import type { DaemonLocalServices } from "../daemon/localServices.js";
 import type { CachedSelfUploadAttachment } from "../daemon/localSelfUploadCache.js";
 
-export { LOCAL_MESSAGE_REMINDER_PATH };
-
-const LOCAL_MESSAGE_REMINDER_BODY_MAX_BYTES = 4 * 1024;
-const LOCAL_MESSAGE_REMINDER_MIN_MS = 60_000;
-const LOCAL_MESSAGE_REMINDER_MAX_MS = 24 * 60 * 60_000;
 const LOCAL_MACHINE_DISCOVERY_BODY_MAX_BYTES = 4 * 1024;
 const SELF_UPLOAD_MULTIPART_OVERHEAD_BYTES = 256 * 1024;
 const MAX_LOCAL_IM_ATTACHMENT_BYTES = 25 * 1024 * 1024;
@@ -60,16 +47,12 @@ const DEFAULT_UPSTREAM_MAX_FREE_SOCKETS = 8;
 
 export type LocalExternalSendAttachment = CachedSelfUploadAttachment;
 
-export interface LocalMessageReminderArmInput {
+export interface LocalChannelFollowMutationInput {
   agentId: string;
+  state: "following" | "unfollowed";
   channel: string;
-  sentSeq: number;
-  remindAfterMs: number;
+  channelId?: string;
 }
-
-export type LocalMessageReminderArmResult =
-  | { armed: true; dueAt: number }
-  | { armed: false; reason: string };
 
 /** A capability token gating which actions a voucher may perform. */
 export type Capability = string;
@@ -246,10 +229,7 @@ export interface CredentialProxyOptions {
     operation?: string | null,
     sendTarget?: ProxySendTarget,
   ) => void;
-  onMessageReminderArm?: (
-    input: LocalMessageReminderArmInput,
-  ) => LocalMessageReminderArmResult | Promise<LocalMessageReminderArmResult>;
-  hasActiveMessageReminder?: (agentId: string) => boolean;
+  onChannelFollowMutation?: (input: LocalChannelFollowMutationInput) => void;
   onLocalExternalSend?: (input: {
     agentId: string;
     externalRef: string;
@@ -459,23 +439,6 @@ function normalizeContentEncoding(value: string | string[] | undefined): InboxPu
   return "other";
 }
 
-function isCanonicalChannelScope(channel: string): boolean {
-  try {
-    const parsed = parseRef(channel);
-    if (!parsed.channel || parsed.seq !== undefined) return false;
-    if (parsed.threadRootSeq !== undefined && (!Number.isSafeInteger(parsed.threadRootSeq) || parsed.threadRootSeq < 1)) {
-      return false;
-    }
-    const handle = parseNameAndTag(parsed.server === ".dm" ? parsed.channel : parsed.server);
-    if (!handle || `${handle.name}#${handle.discriminator}` !== (parsed.server === ".dm" ? parsed.channel : parsed.server)) {
-      return false;
-    }
-    return formatRef(parsed) === channel;
-  } catch {
-    return false;
-  }
-}
-
 async function readBoundedJsonBody(req: http.IncomingMessage, maxBytes: number): Promise<unknown> {
   const declaredLength = Number(req.headers["content-length"] ?? 0);
   if (!Number.isFinite(declaredLength) || declaredLength > maxBytes) {
@@ -502,86 +465,6 @@ async function readBoundedJsonBody(req: http.IncomingMessage, maxBytes: number):
     return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
   } catch {
     return null;
-  }
-}
-
-function parseLocalMessageReminderBody(body: Buffer, agentId: string): LocalMessageReminderArmInput | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(body.toString("utf8"));
-  } catch {
-    return null;
-  }
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  if (Object.keys(record).sort().join(",") !== "channel,remindAfterMs,sentSeq") return null;
-  if (typeof record.channel !== "string" || !isCanonicalChannelScope(record.channel)) return null;
-  if (!Number.isSafeInteger(record.sentSeq) || (record.sentSeq as number) < 1) return null;
-  if (
-    !Number.isSafeInteger(record.remindAfterMs) ||
-    ((record.remindAfterMs as number) !== 0 &&
-      (record.remindAfterMs as number) < LOCAL_MESSAGE_REMINDER_MIN_MS) ||
-    (record.remindAfterMs as number) > LOCAL_MESSAGE_REMINDER_MAX_MS
-  ) return null;
-  return {
-    agentId,
-    channel: record.channel,
-    sentSeq: record.sentSeq as number,
-    remindAfterMs: record.remindAfterMs as number,
-  };
-}
-
-async function handleLocalMessageReminder(
-  req: http.IncomingMessage,
-  res: http.ServerResponse,
-  agentId: string,
-  onArm: NonNullable<CredentialProxyOptions["onMessageReminderArm"]> | undefined,
-): Promise<void> {
-  const contentType = req.headers["content-type"] ?? "";
-  if (!contentType.toLowerCase().startsWith("application/json")) {
-    writeJson(res, 415, { error: "content-type must be application/json", code: "unsupported_media_type" });
-    req.resume();
-    return;
-  }
-  const declaredLength = Number(req.headers["content-length"] ?? 0);
-  if (!Number.isFinite(declaredLength) || declaredLength > LOCAL_MESSAGE_REMINDER_BODY_MAX_BYTES) {
-    writeJson(res, 413, { error: "request body too large", code: "body_too_large" });
-    req.resume();
-    return;
-  }
-
-  const chunks: Buffer[] = [];
-  let bytes = 0;
-  let tooLarge = false;
-  await new Promise<void>((resolve) => {
-    req.on("data", (chunk: Buffer) => {
-      bytes += chunk.byteLength;
-      if (bytes > LOCAL_MESSAGE_REMINDER_BODY_MAX_BYTES) {
-        tooLarge = true;
-      } else {
-        chunks.push(chunk);
-      }
-    });
-    req.on("end", resolve);
-    req.on("error", resolve);
-  });
-  if (tooLarge) {
-    writeJson(res, 413, { error: "request body too large", code: "body_too_large" });
-    return;
-  }
-  const input = parseLocalMessageReminderBody(Buffer.concat(chunks), agentId);
-  if (!input) {
-    writeJson(res, 400, { error: "invalid local message reminder request", code: "invalid_request" });
-    return;
-  }
-  if (!onArm) {
-    writeJson(res, 503, { error: "local message reminder unavailable", code: "reminder_unavailable" });
-    return;
-  }
-  try {
-    writeJson(res, 200, await onArm(input));
-  } catch {
-    writeJson(res, 500, { error: "local message reminder failed", code: "reminder_failed" });
   }
 }
 
@@ -681,8 +564,7 @@ export async function startCredentialProxy(
   const memoryCommit = localServices?.memory?.commit ?? options.onMemoryCommit;
   const memoryCommitResetError = localServices?.memory?.onResetError ?? options.onMemoryCommitResetError;
   const piiProxy = localServices?.pii ?? options.pii;
-  const reminderArm = localServices?.reminders?.arm ?? options.onMessageReminderArm;
-  const hasActiveReminder = localServices?.reminders?.hasActive ?? options.hasActiveMessageReminder;
+  const applyFollowMutation = localServices?.follow?.applyMutation ?? options.onChannelFollowMutation;
   const localExternalSend = localServices?.im?.sendExternalReply ?? options.onLocalExternalSend;
   const machineService = localServices?.machine;
   const selfMachineId = localServices?.machineId ?? machineService?.machineId;
@@ -782,9 +664,6 @@ export async function startCredentialProxy(
             return;
           case "piiLocal":
             await handleLocalPii(req, res, localVerdict.reg.agentId, piiProxy);
-            return;
-          case "messageReminder":
-            await handleLocalMessageReminder(req, res, localVerdict.reg.agentId, reminderArm);
             return;
           default:
             writeJson(res, 404, { error: "unknown local route", code: "not_found" });
@@ -1002,15 +881,6 @@ export async function startCredentialProxy(
 
       // ── 7. Response transforms & self-upload cache capture setup ─────────
       const declaredResponseTransforms = matched?.spec.responseTransform ?? [];
-      const wantsZeroReminderClear = Boolean(
-        declaredResponseTransforms.includes("clearZeroReminder")
-        && req.headers[LOCAL_REMIND_AFTER_HEADER] === "0"
-        && reminderArm,
-      );
-      const needsActiveReminderInspection = Boolean(
-        wantsZeroReminderClear
-        && (hasActiveReminder ? hasActiveReminder(reg.agentId) : true),
-      );
       const wantsPiiAnnotation = Boolean(
         declaredResponseTransforms.includes("annotatePii")
         && piiTriggeredFilters.length > 0,
@@ -1018,18 +888,13 @@ export async function startCredentialProxy(
 
       const responseTransforms: JsonResponseTransform[] = [];
       const responseHeaderTransforms: Array<(headers: http.OutgoingHttpHeaders, statusCode: number) => void> = [];
-      if (needsActiveReminderInspection && reminderArm) {
+      if (declaredResponseTransforms.includes("syncChannelFollow")) {
         responseTransforms.push(
-          createClearZeroReminderTransform({
+          createSyncChannelFollowTransform({
             agentId: reg.agentId,
-            isCanonicalChannelScope,
-            clearReminder: reminderArm,
+            applyFollowMutation,
           }),
         );
-      } else if (wantsZeroReminderClear) {
-        responseHeaderTransforms.push((headers) => {
-          headers[LOCAL_REMINDER_CLEARED_HEADER] = "1";
-        });
       }
       if (wantsPiiAnnotation) {
         responseTransforms.push(createAnnotatePiiTransform(piiTriggeredFilters));
@@ -1059,7 +924,6 @@ export async function startCredentialProxy(
       delete outHeaders["host"];
       delete outHeaders["connection"];
       delete outHeaders["keep-alive"];
-      delete outHeaders[LOCAL_REMIND_AFTER_HEADER];
       delete outHeaders[LOCAL_MACHINE_ID_HEADER.toLowerCase()];
       outHeaders["authorization"] = `Bearer ${reg.runnerKey}`;
       outHeaders[broker.headerNames.agentId.toLowerCase()] = reg.agentId;

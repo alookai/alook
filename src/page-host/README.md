@@ -27,7 +27,7 @@ alook page guide --type slides
 alook page local check /absolute/artifact-directory
 alook page preview --dir /absolute/artifact-directory --out /tmp/preview.png
 alook page upload --dir /absolute/artifact-directory [--cover /tmp/preview.png]
-alook message send --target /example#1234/general --page page_ID_FROM_UPLOAD --remind-after 5m --stdin <<'PAGE_MESSAGE'
+alook message send --target /example#1234/general --page page_ID_FROM_UPLOAD --stdin <<'PAGE_MESSAGE'
 Please review this Page.
 PAGE_MESSAGE
 ```

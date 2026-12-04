@@ -698,3 +698,25 @@ export const communityForumPostCount = sqliteTable(
     index("idx_community_forum_post_count_channel_id_lookup").on(t.channelId),
   ]
 );
+
+export const communityBotChannelFollow = sqliteTable(
+  "community_bot_channel_follow",
+  {
+    botId: text("bot_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    channelId: text("channel_id")
+      .notNull()
+      .references(() => communityChannel.id, { onDelete: "cascade" }),
+    createdAt: text("created_at")
+      .notNull()
+      .$defaultFn(() => new Date().toISOString()),
+    updatedAt: text("updated_at")
+      .notNull()
+      .$defaultFn(() => new Date().toISOString()),
+  },
+  (t) => [
+    primaryKey({ columns: [t.botId, t.channelId] }),
+    index("idx_community_bot_channel_follow_channel_id").on(t.channelId),
+  ]
+);

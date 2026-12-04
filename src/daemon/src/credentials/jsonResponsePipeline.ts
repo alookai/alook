@@ -1,7 +1,6 @@
 import type * as http from "node:http";
 import { AgentWakeCommandSchema, MAX_LOCAL_BRIDGE_WAKE_FRAMES } from "@alook/shared";
 import type { LocalWakeIngressResult } from "../daemon/localServices.js";
-import { LOCAL_REMINDER_CLEARED_HEADER } from "./localPaths.js";
 
 export const DEFAULT_JSON_PIPELINE_MAX_BYTES = 64 * 1024;
 
@@ -126,44 +125,50 @@ export function pipeJsonResponse(
   });
 }
 
-export function createClearZeroReminderTransform(args: {
+export function createSyncChannelFollowTransform(args: {
   agentId: string;
-  isCanonicalChannelScope: (channel: string) => boolean;
-  clearReminder: (input: {
+  applyFollowMutation?: (input: {
     agentId: string;
+    state: "following" | "unfollowed";
     channel: string;
-    sentSeq: number;
-    remindAfterMs: 0;
-  }) => unknown | Promise<unknown>;
+    channelId?: string;
+  }) => void;
 }): JsonResponseTransform {
-  return async (ctx) => {
+  return (ctx) => {
     if (
       ctx.body.state !== "sent"
-      || !ctx.body.message
-      || typeof ctx.body.message !== "object"
-      || Array.isArray(ctx.body.message)
+      || !ctx.body.follow
+      || typeof ctx.body.follow !== "object"
+      || Array.isArray(ctx.body.follow)
     ) {
       return;
     }
-    const message = ctx.body.message as { channel?: unknown; seq?: unknown };
-    if (typeof message.channel !== "string" || typeof message.seq !== "string") return;
-    const seqText = message.seq.replace(/^#/, "");
-    const sentSeq = Number(seqText);
-    if (
-      !/^\d+$/.test(seqText)
-      || !Number.isSafeInteger(sentSeq)
-      || sentSeq < 1
-      || !args.isCanonicalChannelScope(message.channel)
-    ) {
-      return;
+    const rawFollow = ctx.body.follow as {
+      state?: unknown;
+      channel?: unknown;
+      channelId?: unknown;
+    };
+    const state = rawFollow.state === "following" || rawFollow.state === "unfollowed" ? rawFollow.state : null;
+    const channel = typeof rawFollow.channel === "string" && rawFollow.channel.trim().length > 0
+      ? rawFollow.channel.trim()
+      : null;
+    const channelId = typeof rawFollow.channelId === "string" && rawFollow.channelId.trim().length > 0
+      ? rawFollow.channelId.trim()
+      : undefined;
+    if (state && channel) {
+      args.applyFollowMutation?.({
+        agentId: args.agentId,
+        state,
+        channel,
+        ...(channelId ? { channelId } : {}),
+      });
     }
-    await args.clearReminder({
-      agentId: args.agentId,
-      channel: message.channel,
-      sentSeq,
-      remindAfterMs: 0,
-    });
-    ctx.headers[LOCAL_REMINDER_CLEARED_HEADER] = "1";
+    if ("channelId" in rawFollow) {
+      const publicFollow: Record<string, unknown> = { ...rawFollow };
+      delete publicFollow.channelId;
+      ctx.body = { ...ctx.body, follow: publicFollow };
+      ctx.bodyModified = true;
+    }
   };
 }
 

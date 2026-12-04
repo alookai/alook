@@ -684,8 +684,8 @@ export function buildScheduleEventPrompt(input: {
   const isForumOpener = input.channelType === "forum"
   const replyTarget = isForumOpener ? `${input.channelRef}/#${input.seq}` : input.channelRef
   const replyCommand = isForumOpener
-    ? `$ALOOK_CLI message send --target "${replyTarget}" --remind-after 0 --stdin`
-    : `$ALOOK_CLI message send --target "${input.channelRef}" --reply "#${input.seq}" --remind-after 0 --stdin`
+    ? `$ALOOK_CLI message send --target "${replyTarget}" --stdin`
+    : `$ALOOK_CLI message send --target "${input.channelRef}" --reply "#${input.seq}" --stdin`
   const historyCommand = isForumOpener
     ? `$ALOOK_CLI channel history --channel "${replyTarget}" --limit 10`
     : `$ALOOK_CLI channel history --channel "${input.channelRef}" --around ${input.seq} --limit 5`

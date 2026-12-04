@@ -466,7 +466,6 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
     claimSeq,
     insertMsg,
     scopeUpdate,
-    ...(data.extraStatements ?? []),
     // Bump account revision BEFORE author watermark upsert so the
     // community_read_state revision-stamping trigger records the new revision.
     ...humanRevisionStatements,
@@ -474,13 +473,12 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
     ...markReplyMentionStatements,
     ...attachmentStatements,
     ...threadStatements,
+    ...(data.extraStatements ?? []),
     ...mentionStatements,
     ...questionTodoStatements,
     ...participantStatements,
   ];
-  const humanRevisionIndex = humanRevision
-    ? 3 + (data.extraStatements?.length ?? 0)
-    : -1;
+  const humanRevisionIndex = humanRevision ? 3 : -1;
   const participantStart = baseStatements.length - participantStatements.length;
   const joinedParticipants = (results: any[]): string[] => results
     .slice(participantStart, participantStart + participantStatements.length)

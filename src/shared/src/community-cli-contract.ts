@@ -439,6 +439,8 @@ export interface SendRequest {
    */
   replyToSeq?: Seq;
   force?: boolean;
+  /** Optional channel follow transition applied atomically after the send commits. */
+  follow?: SendFollowAction;
   /**
    * Idempotency key (mutation-idempotency plan). Generate ONE per logical
    * message and REUSE it across retries — the server dedupes on
@@ -481,6 +483,24 @@ export interface UpdateProfileResult {
   avatarUrl?: string;
 }
 
+export type SendFollowAction = "start" | "end";
+
+export interface SendFollowResult {
+  state: "following" | "unfollowed";
+  channel: ChannelRef;
+  channelId?: ChannelId;
+}
+
+export interface DaemonFollowedChannelEntry {
+  channelId: ChannelId;
+  channel: ChannelRef;
+  updatedAt: string;
+}
+
+export interface DaemonFollowListResponse {
+  follows: Record<AgentId, DaemonFollowedChannelEntry[]>;
+}
+
 /**
  * Sent: the message landed. Blocked: the channel has unseen messages the agent
  * must align to first (pull, then resend) — `latestSeq` is the current waterline.
@@ -490,6 +510,7 @@ export type SendResponse =
       state: "sent";
       message: Message;
       pii?: { triggeredFilters: { id: string; name: string }[] };
+      follow?: SendFollowResult;
       /**
        * True when this send matched an existing (author, nonce) message — i.e.
        * a retry of an already-committed send. `message` is the ORIGINAL (its

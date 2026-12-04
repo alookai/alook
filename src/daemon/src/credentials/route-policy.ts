@@ -1,6 +1,5 @@
 import {
   LOCAL_MEMORY_COMMIT_PATH,
-  LOCAL_MESSAGE_REMINDER_PATH,
   LOCAL_PII_PATH,
 } from "./localPaths.js";
 
@@ -22,7 +21,6 @@ export const MODEL_DISCOVERY_WAIT_TIMEOUT_MS = 55_000;
 export type LocalHandlerId =
   | "memoryCommit"
   | "piiLocal"
-  | "messageReminder"
   | "localExternalSend"
   | "machineInfo"
   | "machineModels"
@@ -30,7 +28,7 @@ export type LocalHandlerId =
 
 export type PreForwardHook = "waitInFlightAcks";
 export type RequestTransform = "piiSend" | "piiExternalSend";
-export type ResponseTransform = "clearZeroReminder" | "annotatePii" | "ingestLocalWakes";
+export type ResponseTransform = "syncChannelFollow" | "annotatePii" | "ingestLocalWakes";
 export type ResponseObserver = "inboxPull" | "inboxAck" | "selfUploadCache";
 
 export interface LocalityPredicateContext {
@@ -114,15 +112,6 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     capability: (method) => (method === "GET" ? "read" : "send"),
     auditOperation: null,
     locality: { kind: "local_only", handler: "piiLocal" },
-  },
-  {
-    id: "local.messageReminder",
-    methods: ["PUT"],
-    pattern: new RegExp(`^${escapeRegExp(LOCAL_MESSAGE_REMINDER_PATH)}$`),
-    exactUrl: { path: LOCAL_MESSAGE_REMINDER_PATH, queryMismatchStatus: 404, methodMismatchStatus: 405 },
-    capability: "send",
-    auditOperation: null,
-    locality: { kind: "local_only", handler: "messageReminder" },
   },
   {
     id: "local.deniedFallback",
@@ -255,7 +244,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     auditOperation: "send",
     preForward: ["waitInFlightAcks"],
     requestTransform: "piiSend",
-    responseTransform: ["clearZeroReminder", "annotatePii", "ingestLocalWakes"],
+    responseTransform: ["syncChannelFollow", "annotatePii", "ingestLocalWakes"],
     locality: { kind: "cloud_only" },
   },
   {

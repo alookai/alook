@@ -1,0 +1,183 @@
+import { readdirSync, readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import Sqlite from "better-sqlite3"
+import { drizzle } from "drizzle-orm/better-sqlite3"
+import { describe, expect, it } from "vitest"
+import type { Database } from "../../src/db"
+import * as q from "../../src/db/queries/community/bot-follow"
+
+const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), "../../../web/migrations")
+
+function openMigratedSqlite() {
+  const sqlite = new Sqlite(":memory:")
+  sqlite.pragma("foreign_keys = ON")
+  const files = readdirSync(MIGRATIONS_DIR)
+    .filter((name) => name.endsWith(".sql"))
+    .sort((a, b) => a.localeCompare(b))
+  for (const file of files) {
+    sqlite.exec(readFileSync(join(MIGRATIONS_DIR, file), "utf8"))
+  }
+  const db = drizzle(sqlite) as unknown as Database
+  return { sqlite, db }
+}
+
+function seedFixture(sqlite: Sqlite.Database) {
+  const now = "2026-12-04T06:00:00.000Z"
+  sqlite.exec(`
+    INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt, discriminator, isBot, ownerUserId, deletedAt) VALUES
+      ('owner_1', 'Gus', 'gus@example.com', 1, '${now}', '${now}', '1813', 0, NULL, NULL),
+      ('owner_2', 'OtherOwner', 'other@example.com', 1, '${now}', '${now}', '2000', 0, NULL, NULL),
+      ('peer_1', 'Alice', 'alice@example.com', 1, '${now}', '${now}', '0001', 0, NULL, NULL),
+      ('bot_1', 'Elwira', 'bot1@example.com', 1, '${now}', '${now}', '8700', 1, 'owner_1', NULL),
+      ('bot_2', 'Cecilia', 'bot2@example.com', 1, '${now}', '${now}', '7971', 1, 'owner_1', NULL),
+      ('bot_inactive', 'PausedBot', 'boti@example.com', 1, '${now}', '${now}', '7000', 1, 'owner_1', NULL),
+      ('bot_other_machine', 'RemoteBot', 'botr@example.com', 1, '${now}', '${now}', '9000', 1, 'owner_2', NULL);
+
+    INSERT INTO community_machine (id, user_id, display_name, status, created_at, updated_at) VALUES
+      ('machine_1', 'owner_1', 'MacBook', 'online', '${now}', '${now}'),
+      ('machine_2', 'owner_2', 'Linux', 'online', '${now}', '${now}');
+
+    INSERT INTO community_bot_binding (user_id, machine_id, runtime, instruction, is_active, created_at) VALUES
+      ('bot_1', 'machine_1', 'codex', '', 1, '${now}'),
+      ('bot_2', 'machine_1', 'codex', '', 1, '${now}'),
+      ('bot_inactive', 'machine_1', 'codex', '', 0, '${now}'),
+      ('bot_other_machine', 'machine_2', 'codex', '', 1, '${now}');
+
+    INSERT INTO community_server (id, name, discriminator, owner_id, created_at) VALUES
+      ('srv_1', 'Alook', '5620', 'owner_1', '${now}');
+
+    INSERT INTO community_category (id, server_id, name, private) VALUES
+      ('cat_priv', 'srv_1', 'Private', 1);
+
+    INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES
+      ('sm_1', 'srv_1', 'owner_1', 'owner', '${now}'),
+      ('sm_2', 'srv_1', 'bot_1', 'member', '${now}'),
+      ('sm_3', 'srv_1', 'bot_2', 'member', '${now}'),
+      ('sm_4', 'srv_1', 'bot_other_machine', 'member', '${now}');
+
+    INSERT INTO community_channel (id, server_id, category_id, name, type, created_at) VALUES
+      ('ch_pub', 'srv_1', NULL, 'gus-infra', 'text', '${now}'),
+      ('ch_priv', 'srv_1', 'cat_priv', 'secret', 'text', '${now}'),
+      ('ch_dm', NULL, NULL, NULL, 'dm', '${now}'),
+      ('ch_group', NULL, NULL, 'squad', 'group_dm', '${now}');
+
+    INSERT INTO community_message (id, channel_id, author_id, content, seq, created_at) VALUES
+      ('msg_root', 'ch_pub', 'owner_1', 'root topic', 2608, '${now}');
+
+    INSERT INTO community_channel (id, server_id, parent_channel_id, parent_message_id, name, type, created_at) VALUES
+      ('ch_thread', 'srv_1', 'ch_pub', 'msg_root', 'root topic', 'thread', '${now}');
+
+    INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at) VALUES
+      ('cm_priv_1', 'ch_priv', 'bot_1', 'access', '${now}'),
+      ('cm_dm_1', 'ch_dm', 'bot_1', 'access', '${now}'),
+      ('cm_dm_2', 'ch_dm', 'peer_1', 'access', '${now}'),
+      ('cm_grp_1', 'ch_group', 'bot_1', 'access', '${now}'),
+      ('cm_grp_2', 'ch_group', 'owner_1', 'access', '${now}');
+  `)
+}
+
+describe("communityBotFollow queries (real migrations)", () => {
+  it("supports set, has, duplicate PK rejection, clear, and FK cascade on channel/bot delete", async () => {
+    const { sqlite, db } = openMigratedSqlite()
+    try {
+      seedFixture(sqlite)
+      expect(await q.hasBotChannelFollow(db, { botId: "bot_1", channelId: "ch_pub" })).toBe(false)
+
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_pub", now: "2026-12-04T06:01:00.000Z" })
+      expect(await q.hasBotChannelFollow(db, { botId: "bot_1", channelId: "ch_pub" })).toBe(true)
+
+      await expect(
+        q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_pub", now: "2026-12-04T06:02:00.000Z" }),
+      ).rejects.toThrow(/UNIQUE constraint failed/)
+
+      await q.buildClearBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_pub" })
+      expect(await q.hasBotChannelFollow(db, { botId: "bot_1", channelId: "ch_pub" })).toBe(false)
+
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_priv" })
+      sqlite.prepare("DELETE FROM community_channel WHERE id = ?").run("ch_priv")
+      expect(await q.hasBotChannelFollow(db, { botId: "bot_1", channelId: "ch_priv" })).toBe(false)
+    } finally {
+      sqlite.close()
+    }
+  })
+
+  it("lists readable followed channels scoped by machineId and optional botId across text, thread, DM, and group DM", async () => {
+    const { sqlite, db } = openMigratedSqlite()
+    try {
+      seedFixture(sqlite)
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_pub", now: "2026-12-04T06:01:00.000Z" })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_thread", now: "2026-12-04T06:02:00.000Z" })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_dm", now: "2026-12-04T06:03:00.000Z" })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_group", now: "2026-12-04T06:04:00.000Z" })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_priv", now: "2026-12-04T06:05:00.000Z" })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_2", channelId: "ch_priv", now: "2026-12-04T06:06:00.000Z" })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_inactive", channelId: "ch_pub", now: "2026-12-04T06:07:00.000Z" })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_other_machine", channelId: "ch_pub", now: "2026-12-04T06:08:00.000Z" })
+
+      const all = await q.listBotChannelFollowsForMachine(db, "machine_1")
+      expect(Object.keys(all)).toEqual(["bot_1"])
+      expect(all.bot_1?.map((e) => e.channel)).toEqual([
+        "/Alook#5620/gus-infra",
+        "/Alook#5620/gus-infra/#2608",
+        "/.dm/Alice#0001",
+        "/.group/ch_group",
+        "/Alook#5620/secret",
+      ])
+      expect(all.bot_2).toBeUndefined()
+      expect(all.bot_inactive).toBeUndefined()
+      expect(all.bot_other_machine).toBeUndefined()
+
+      // Removing private-channel access hides the stale follow row immediately.
+      sqlite.prepare("DELETE FROM community_channel_member WHERE id = ?").run("cm_priv_1")
+      const single = await q.listBotChannelFollowsForMachine(db, "machine_1", { botId: "bot_1" })
+      expect(single.bot_1?.map((e) => e.channel)).toEqual([
+        "/Alook#5620/gus-infra",
+        "/Alook#5620/gus-infra/#2608",
+        "/.dm/Alice#0001",
+        "/.group/ch_group",
+      ])
+
+      // Archiving a thread excludes it immediately without affecting its unarchived parent.
+      sqlite.prepare("UPDATE community_channel SET archived = 1 WHERE id = ?").run("ch_thread")
+      const afterThreadArchive = await q.listBotChannelFollowsForMachine(db, "machine_1", { botId: "bot_1" })
+      expect(afterThreadArchive.bot_1?.map((e) => e.channel)).toEqual([
+        "/Alook#5620/gus-infra",
+        "/.dm/Alice#0001",
+        "/.group/ch_group",
+      ])
+
+      // Archiving a parent channel excludes both the parent and its child threads.
+      sqlite.prepare("UPDATE community_channel SET archived = 0 WHERE id = ?").run("ch_thread")
+      sqlite.prepare("UPDATE community_channel SET archived = 1 WHERE id = ?").run("ch_pub")
+      const afterParentArchive = await q.listBotChannelFollowsForMachine(db, "machine_1", { botId: "bot_1" })
+      expect(afterParentArchive.bot_1?.map((e) => e.channel)).toEqual([
+        "/.dm/Alice#0001",
+        "/.group/ch_group",
+      ])
+
+      // Querying a bot from another machine returns empty list for that botId.
+      const foreign = await q.listBotChannelFollowsForMachine(db, "machine_1", { botId: "bot_other_machine" })
+      expect(foreign).toEqual({ bot_other_machine: [] })
+    } finally {
+      sqlite.close()
+    }
+  })
+
+  it("uses indexed lookup plans with no full table scans on follow and FK cascade", () => {
+    const { sqlite } = openMigratedSqlite()
+    try {
+      const lookupPlan = sqlite
+        .prepare("EXPLAIN QUERY PLAN SELECT channel_id FROM community_bot_channel_follow WHERE bot_id = ? AND channel_id = ? LIMIT 1")
+        .all("bot_1", "ch_pub") as Array<{ detail: string }>
+      expect(lookupPlan.some((row) => row.detail.includes("SCAN"))).toBe(false)
+
+      const channelDeletePlan = sqlite
+        .prepare("EXPLAIN QUERY PLAN SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = ?")
+        .all("ch_pub") as Array<{ detail: string }>
+      expect(channelDeletePlan.some((row) => row.detail.includes("SCAN"))).toBe(false)
+    } finally {
+      sqlite.close()
+    }
+  })
+})

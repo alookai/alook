@@ -1,8 +1,4 @@
-import {
-  LOCAL_MEMORY_COMMIT_PATH,
-  LOCAL_REMIND_AFTER_HEADER,
-  LOCAL_REMINDER_CLEARED_HEADER,
-} from "../credentials/localPaths.js";
+import { LOCAL_MEMORY_COMMIT_PATH } from "../credentials/localPaths.js";
 import { communityProxyRoutes } from "../credentials/route-policy.js";
 import { normalizeProxyBaseUrl, resolveProxyEnv } from "./proxyEnv.js";
 import { withTransientMutationRetry } from "./transientMutationRetry.js";
@@ -72,19 +68,6 @@ import type {
 } from "../server/contract.js";
 import { parseRef } from "../server/contract.js";
 import { formatHandle } from "@alook/shared/lib/discriminator";
-
-export { LOCAL_REMIND_AFTER_HEADER, LOCAL_REMINDER_CLEARED_HEADER };
-
-const zeroReminderRequests = new WeakSet<object>();
-const proxyClearedReminderResponses = new WeakSet<object>();
-
-export function markSendClearReminder(req: object): void {
-  zeroReminderRequests.add(req);
-}
-
-export function wasReminderClearedByProxy(res: object): boolean {
-  return proxyClearedReminderResponses.has(res);
-}
 
 export interface ProxyServerApiConfig {
   /** The credential proxy base URL (from `<PREFIX>_PROXY_URL`). */
@@ -209,21 +192,15 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     // signature, so a direct `as Record<string, unknown>` is rejected (call()
     // gets this for free because its param is already `unknown`).
     const { agentId: _omit, ...wire } = (req ?? {}) as unknown as Record<string, unknown>;
-    const clearReminder = req !== null && typeof req === "object" && zeroReminderRequests.has(req);
     const res = await fetchImpl(`${base}${communityProxyRoutes.channelMessages(REF_PLACEHOLDER_ID)}`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
         authorization: `Bearer ${config.voucher}`,
-        ...(clearReminder ? { [LOCAL_REMIND_AFTER_HEADER]: "0" } : {}),
       },
       body: JSON.stringify(wire),
     });
-    const parsed = await parseJsonResponse<SendResponse>(res, "send");
-    if (clearReminder && res.headers.get(LOCAL_REMINDER_CLEARED_HEADER) === "1" && parsed && typeof parsed === "object") {
-      proxyClearedReminderResponses.add(parsed);
-    }
-    return parsed;
+    return parseJsonResponse<SendResponse>(res, "send");
   }
 
   async function callExternalSend(
