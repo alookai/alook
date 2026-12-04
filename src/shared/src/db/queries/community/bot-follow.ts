@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, ne, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import {
   communityBotActivityEvent,
   communityBotChannelFollow,
@@ -302,6 +302,7 @@ export async function listFollowingBotsForChannel(
       statusEmoji: communityUserProfile.statusEmoji,
       statusText: communityUserProfile.statusText,
       followUpdatedAt: communityBotChannelFollow.updatedAt,
+      latestEventAt: sql<string | null>`(SELECT ${communityBotActivityEvent.createdAt} FROM ${communityBotActivityEvent} WHERE ${communityBotActivityEvent.botId} = ${communityBotChannelFollow.botId} ORDER BY ${communityBotActivityEvent.createdAt} DESC, ${communityBotActivityEvent.id} DESC LIMIT 1)`,
     })
     .from(communityBotChannelFollow)
     .innerJoin(
@@ -332,31 +333,40 @@ export async function listFollowingBotsForChannel(
       ),
     );
 
-  if (rows.length === 0) return [];
-
-  const latestEvents = await Promise.all(
-    rows.map(async (row) => {
-      const latest = await db
-        .select({
-          createdAt: communityBotActivityEvent.createdAt,
-        })
-        .from(communityBotActivityEvent)
-        .where(eq(communityBotActivityEvent.botId, row.id))
-        .orderBy(desc(communityBotActivityEvent.createdAt), desc(communityBotActivityEvent.id))
-        .limit(1);
-      return [row.id, latest[0]?.createdAt ?? null] as const;
-    }),
-  );
-
-  const latestEventByBot = new Map<string, string>();
-  for (const [botId, createdAt] of latestEvents) {
-    if (createdAt) {
-      latestEventByBot.set(botId, createdAt);
-    }
-  }
-
-  return rows.map((row) => ({
+  return rows.map(({ latestEventAt, ...row }) => ({
     ...row,
-    lastActivityAt: newerIsoTimestamp(latestEventByBot.get(row.id), row.followUpdatedAt),
+    lastActivityAt: newerIsoTimestamp(latestEventAt, row.followUpdatedAt),
   }));
+}
+
+export interface FollowingBotPublicProfileRow {
+  id: string;
+  name: string;
+  discriminator: string;
+  image: string | null;
+  avatarVersion: number;
+  statusEmoji: string | null;
+  statusText: string | null;
+}
+
+export async function getFollowingBotPublicProfile(
+  db: Database,
+  botId: string,
+): Promise<FollowingBotPublicProfileRow | null> {
+  const [row] = await db
+    .select({
+      id: user.id,
+      name: user.name,
+      discriminator: user.discriminator,
+      image: user.image,
+      avatarVersion: user.avatarVersion,
+      statusEmoji: communityUserProfile.statusEmoji,
+      statusText: communityUserProfile.statusText,
+    })
+    .from(user)
+    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
+    .where(and(eq(user.id, botId), eq(user.isBot, true), isNull(user.deletedAt)))
+    .limit(1);
+
+  return row ?? null;
 }

@@ -72,6 +72,7 @@ vi.mock("./presence-machine-events", () => ({
   handleMachineUpdated: handlers.handleMachineUpdated,
   handlePresenceSnapshot: handlers.handlePresenceSnapshot,
   handlePresenceUpdate: handlers.handlePresenceUpdate,
+  handleStatusUpdate: handlers.handleStatusUpdate,
   handleRuntimeModels: handlers.handleRuntimeModels,
 }))
 function dispatchContext(queryClient = new QueryClient()): CommunityWsDispatchContext {
@@ -141,6 +142,7 @@ describe("community WebSocket registry", () => {
     ["community:member.join", "handleMemberJoin"],
     ["community:friend.accept", "handleFriendEvent"],
     ["community:presence.update", "handlePresenceUpdate"],
+    ["community:status.update", "handleStatusUpdate"],
     ["community:machine.created", "handleMachineCreated"],
     ["community:runtime.models", "handleRuntimeModels"],
     ["community:bot.im_status", "handleBotImStatus"],

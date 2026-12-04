@@ -91,6 +91,12 @@ export const communityWsEventFixtures = {
     botId: "bot-1",
     state: "following",
     updatedAt: "2026-01-01T00:00:00.000Z",
+    bot: {
+      name: "Alli",
+      discriminator: "6011",
+      avatar: null,
+      running: true,
+    },
   },
   "community:typing.start": {
     type: "community:typing.start",

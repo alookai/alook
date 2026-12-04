@@ -68,12 +68,20 @@ const communityPinRemoveSchema = z.strictObject({
   messageId: string,
 })
 
+const communityBotFollowBotSchema = z.strictObject({
+  name: string,
+  discriminator: string,
+  avatar: nullableString,
+  running: z.boolean(),
+})
+
 const communityBotFollowUpdateSchema = z.strictObject({
   type: z.literal("community:bot_follow.update"),
   channelId: string,
   botId: string,
   state: z.enum(["following", "unfollowed"]),
   updatedAt: string,
+  bot: communityBotFollowBotSchema.optional(),
 })
 
 const typingFields = {

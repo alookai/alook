@@ -19,6 +19,7 @@ const mockFanOutToChannel = vi.fn(async () => {})
 const mockHasBotChannelFollow = vi.fn()
 const mockBuildSetBotChannelFollowStatement = vi.fn()
 const mockBuildClearBotChannelFollowStatement = vi.fn()
+const mockGetFollowingBotPublicProfile = vi.fn()
 
 vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
@@ -47,6 +48,7 @@ vi.mock("@alook/shared", async () => {
         hasBotChannelFollow: (...args: unknown[]) => mockHasBotChannelFollow(...args),
         buildSetBotChannelFollowStatement: (...args: unknown[]) => mockBuildSetBotChannelFollowStatement(...args),
         buildClearBotChannelFollowStatement: (...args: unknown[]) => mockBuildClearBotChannelFollowStatement(...args),
+        getFollowingBotPublicProfile: (...args: unknown[]) => mockGetFollowingBotPublicProfile(...args),
       },
     },
   }
@@ -97,6 +99,15 @@ describe("POST /api/community/channels/resolve/messages channel follow transitio
     mockHasDeliverableUnreadForAgentScope.mockResolvedValue(false)
     mockGetCommunityMessageReplay.mockResolvedValue(null)
     mockHasBotChannelFollow.mockResolvedValue(false)
+    mockGetFollowingBotPublicProfile.mockResolvedValue({
+      id: "bot_1",
+      name: "Elwira",
+      discriminator: "8700",
+      image: null,
+      avatarVersion: 0,
+      statusEmoji: "⚡",
+      statusText: "Working on it",
+    })
     mockBuildSetBotChannelFollowStatement.mockReturnValue({ kind: "set_follow_stmt" })
     mockBuildClearBotChannelFollowStatement.mockReturnValue({ kind: "clear_follow_stmt" })
     mockCreateCommunityMessage.mockResolvedValue({
@@ -131,6 +142,12 @@ describe("POST /api/community/channels/resolve/messages channel follow transitio
       botId: "bot_1",
       state: "following",
       updatedAt: "2026-12-04T06:00:00.000Z",
+      bot: {
+        name: "Elwira",
+        discriminator: "8700",
+        avatar: null,
+        running: true,
+      },
     })
   })
 

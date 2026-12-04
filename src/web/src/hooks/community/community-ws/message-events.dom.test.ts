@@ -1218,20 +1218,76 @@ describe("useCommunityWs — pin.add", () => {
 })
 
 describe("useCommunityWs — bot_follow.update", () => {
-  it("invalidates the channel's following-bots list", async () => {
+  it("patches cached following-bots in place on follow/unfollow with zero refetch and falls back to invalidate only when bot snapshot is omitted", async () => {
     await mountHook()
+    const key = communityKeys.channelFollowingBots("ch_1")
+    capturedQueryClient.setQueryData(key, { bots: [] })
     const spy = vi.spyOn(capturedQueryClient, "invalidateQueries")
+
     capturedOnMessage!(currentCommunityEventFixture({
       type: "community:bot_follow.update",
       channelId: "ch_1",
       botId: "bot_alli",
       state: "following",
       updatedAt: "2026-12-04T12:00:00.000Z",
+      bot: { name: "Alli", discriminator: "6011", avatar: null, running: true },
+    }))
+    expect(spy).not.toHaveBeenCalled()
+    expect(capturedQueryClient.getQueryData(key)).toEqual({
+      bots: [{
+        id: "bot_alli",
+        name: "Alli",
+        discriminator: "6011",
+        avatar: null,
+        running: true,
+        lastActivityAt: "2026-12-04T12:00:00.000Z",
+      }],
+    })
+
+    // Live message.create from following bot advances lastActivityAt in place.
+    const msg = messageResourceFixture({
+      id: "m_bot_follow_1",
+      channelId: "ch_1",
+      authorId: "bot_alli",
+      authorName: "Alli",
+      authorAvatarVersion: 0,
+      seq: 1,
+      content: "progress",
+      createdAt: "2026-12-04T12:05:00.000Z",
+    })
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:message.create",
+      channelId: "ch_1",
+      serverId: "s1",
+      profiles: messageProfilesFixture([msg]),
+      message: msg,
+    }))
+    expect(capturedQueryClient.getQueryData<{ bots: Array<{ lastActivityAt: string }> }>(key)?.bots[0]?.lastActivityAt)
+      .toBe("2026-12-04T12:05:00.000Z")
+
+    // Unfollow removes the bot in place with zero HTTP refetch.
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:bot_follow.update",
+      channelId: "ch_1",
+      botId: "bot_alli",
+      state: "unfollowed",
+      updatedAt: "2026-12-04T12:06:00.000Z",
+    }))
+    expect(spy).not.toHaveBeenCalled()
+    expect(capturedQueryClient.getQueryData(key)).toEqual({ bots: [] })
+
+    // Missing bot payload for an uncached bot falls back to query invalidation.
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:bot_follow.update",
+      channelId: "ch_1",
+      botId: "bot_unknown",
+      state: "following",
+      updatedAt: "2026-12-04T12:07:00.000Z",
     }))
     expect(
       spy.mock.calls.some((c) => {
-        const key = c[0]?.queryKey as unknown[] | undefined
-        return Array.isArray(key) && key.includes("ch_1") && key.includes("following-bots")
+        const qk = c[0]?.queryKey as unknown[] | undefined
+        return Array.isArray(qk) && qk.includes("ch_1") && qk.includes("following-bots")
       }),
     ).toBe(true)
   })

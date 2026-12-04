@@ -34,6 +34,10 @@ import {
   invalidateFriends,
   invalidatePins,
 } from "@/hooks/community/community-ws/invalidation-projections"
+import {
+  applyBotFollowUpdateToCache,
+  touchFollowingBotActivityInCache,
+} from "@/hooks/community/use-channel-following-bots"
 import { channelMetadataOptions } from "@/lib/community/channel-metadata"
 import { projectCommunityWsEventToDb } from "@/lib/community-db/sync"
 
@@ -122,6 +126,12 @@ export function handleMessageCreate(
   }
 
   clearTypingIndicator(queryClient, typingScopeKey(event, sub), event.message.authorId)
+  touchFollowingBotActivityInCache(
+    queryClient,
+    event.channelId,
+    event.message.authorId,
+    event.message.createdAt,
+  )
 
   if (
     event.serverId &&
@@ -165,9 +175,11 @@ export function handlePinEvent(
 
 export function handleBotFollowUpdate(
   event: CommunityBotFollowUpdate,
-  { projection }: CommunityWsHandlerContext,
+  { queryClient, projection }: CommunityWsHandlerContext,
 ) {
-  invalidateChannelFollowingBots(projection, event.channelId)
+  if (!applyBotFollowUpdateToCache(queryClient, event)) {
+    invalidateChannelFollowingBots(projection, event.channelId)
+  }
 }
 
 export function handleMessageUpdated(

@@ -72,7 +72,7 @@ export function FollowingBotsToggleButton({
     </Button>
   )
 
-  return hoverCapable ? (
+  return hoverCapable && !open ? (
     <Tooltip>
       <TooltipTrigger render={button} />
       <TooltipContent>{label}</TooltipContent>
@@ -202,7 +202,7 @@ export function FollowingBotsTray({
       aria-labelledby={headingId}
       className={cn(
         "absolute inset-x-3 top-2 z-20 flex flex-col overflow-hidden rounded-2xl bg-popover text-popover-foreground shadow-(--e2) ring-1 ring-foreground/10 sm:inset-x-auto sm:right-3",
-        useMultiColumn ? "sm:w-md" : "sm:w-80",
+        useMultiColumn ? "sm:w-md" : showTabs ? "sm:w-96" : "sm:w-80",
       )}
     >
       <div className="flex min-h-10 shrink-0 items-center gap-2 px-4 pt-2 pb-1">

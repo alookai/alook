@@ -230,6 +230,16 @@ describe("communityBotFollow queries (real migrations)", () => {
       await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_group", now: "2026-12-04T06:07:00.000Z" })
       expect((await q.listFollowingBotsForChannel(db, "ch_dm")).map((b) => b.id)).toEqual(["bot_1"])
       expect((await q.listFollowingBotsForChannel(db, "ch_group")).map((b) => b.id)).toEqual(["bot_1"])
+
+      // Public bot summary lookup for zero-refetch WS fan-out.
+      expect(await q.getFollowingBotPublicProfile(db, "bot_1")).toMatchObject({
+        id: "bot_1",
+        name: "Elwira",
+        discriminator: "8700",
+        statusEmoji: "⚡",
+        statusText: "Working on it",
+      })
+      expect(await q.getFollowingBotPublicProfile(db, "owner_1")).toBeNull()
     } finally {
       sqlite.close()
     }
