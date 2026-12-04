@@ -30,6 +30,7 @@ import {
   recoverCommunityOnboardingHarness,
   skipCommunityOnboarding,
   startCommunityOnboarding,
+  trackCommunityOnboardingPromptCopied,
   updateCommunityOnboardingInitialization,
 } from "./community-onboarding";
 
@@ -50,12 +51,18 @@ describe("community onboarding journey", () => {
     expect(readCommunityOnboardingState(runtime())?.stage).toBe("machine");
     expect(analytics.product).not.toHaveBeenCalled();
     switchCommunityOnboardingSetup(runtime(), "agent");
+    trackCommunityOnboardingPromptCopied(runtime());
+    trackCommunityOnboardingPromptCopied(runtime());
     finishCommunityOnboardingAgentSetup(runtime());
     finishCommunityOnboardingAgentSetup(runtime());
     expect(readCommunityOnboardingState(runtime())).toBeNull();
     expect(analytics.skipped).not.toHaveBeenCalled();
-    expect(analytics.product).toHaveBeenCalledExactlyOnceWith({ event: "community_onboarding_completed" }, expect.any(Function));
-    expect(analytics.stageCompleted.mock.calls).toEqual([["harness", expect.any(Function)], ["machine", expect.any(Function)]]);
+    expect(analytics.product).toHaveBeenCalledExactlyOnceWith({ event: "community_onboarding_completed", setupMode: "agent", harness: "codex" }, expect.any(Function));
+    expect(analytics.stageCompleted.mock.calls).toEqual([
+      ["harness", expect.any(Function), { setupMode: "manual", harness: "codex" }],
+      ["prompt_copied", expect.any(Function), { setupMode: "agent", harness: "codex" }],
+      ["machine", expect.any(Function), { setupMode: "agent", harness: "codex" }],
+    ]);
   });
 
   it("does not complete an agent setup after cancellation", () => {
@@ -64,7 +71,7 @@ describe("community onboarding journey", () => {
     skipCommunityOnboarding(runtime());
     finishCommunityOnboardingAgentSetup(runtime());
     expect(readCommunityOnboardingState(runtime())).toBeNull();
-    expect(analytics.skipped).toHaveBeenCalledExactlyOnceWith("machine", expect.any(Function));
+    expect(analytics.skipped).toHaveBeenCalledExactlyOnceWith("machine", expect.any(Function), { setupMode: "agent", harness: "codex" });
     expect(analytics.product).not.toHaveBeenCalled();
   });
 
@@ -102,19 +109,20 @@ describe("community onboarding journey", () => {
 
   it("advances only from the expected stage and keeps the chosen onboarding context", () => {
     startCommunityOnboarding(runtime());
-    advanceCommunityOnboarding(runtime(), "machine", "identity", { machineId: "wrong" });
+    advanceCommunityOnboarding(runtime(), "machine", "model", { machineId: "wrong" });
     expect(readCommunityOnboardingState(runtime())).toMatchObject({ stage: "harness" });
-    advanceCommunityOnboarding(runtime(), "harness", "machine", { harness: "codex" });
-    advanceCommunityOnboarding(runtime(), "machine", "identity", { machineId: "machine-7" });
-    advanceCommunityOnboarding(runtime(), "identity", "initializing", {
-      identity: "developer",
+    advanceCommunityOnboarding(runtime(), "harness", "machine", { harness: "codex", setupMode: "manual" });
+    advanceCommunityOnboarding(runtime(), "machine", "model", { machineId: "machine-7" });
+    advanceCommunityOnboarding(runtime(), "model", "initializing", {
+      model: "openai/gpt-5",
     });
     expect(readCommunityOnboardingState(runtime())).toEqual({
       status: "active",
       stage: "initializing",
+      setupMode: "manual",
       harness: "codex",
       machineId: "machine-7",
-      identity: "developer",
+      model: "openai/gpt-5",
     });
   });
 
@@ -129,7 +137,7 @@ describe("community onboarding journey", () => {
       stage: "harness",
     });
     expect(analytics.stageCompleted).toHaveBeenCalledOnce();
-    expect(analytics.stageCompleted).toHaveBeenCalledWith("harness", expect.any(Function));
+    expect(analytics.stageCompleted).toHaveBeenCalledWith("harness", expect.any(Function), { harness: "codex" });
 
     recoverCommunityOnboardingHarness(runtime());
     expect(analytics.stageCompleted).toHaveBeenCalledOnce();
@@ -139,7 +147,7 @@ describe("community onboarding journey", () => {
     startCommunityOnboarding(runtime());
     skipCommunityOnboarding(runtime());
     expect(readCommunityOnboardingState(runtime())).toBeNull();
-    expect(analytics.skipped).toHaveBeenCalledWith("harness", expect.any(Function));
+    expect(analytics.skipped).toHaveBeenCalledWith("harness", expect.any(Function), {});
     expect(startCommunityOnboarding(runtime())).toEqual({ status: "active", stage: "harness" });
   });
 
@@ -153,8 +161,8 @@ describe("community onboarding journey", () => {
     completeCommunityOnboarding(runtime(), "/c/me/dm-butler");
     expect(readCommunityOnboardingState(runtime())).toBeNull();
     expect(analytics.product).toHaveBeenCalledOnce();
-    expect(analytics.product).toHaveBeenCalledWith({ event: "community_onboarding_completed" }, expect.any(Function));
-    expect(analytics.stageCompleted).toHaveBeenLastCalledWith("initializing", expect.any(Function));
+    expect(analytics.product).toHaveBeenCalledWith({ event: "community_onboarding_completed", setupMode: "manual" }, expect.any(Function));
+    expect(analytics.stageCompleted).toHaveBeenLastCalledWith("initializing", expect.any(Function), { setupMode: "manual" });
     expect(analytics.completed).not.toHaveBeenCalled();
   });
 

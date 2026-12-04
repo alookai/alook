@@ -13,14 +13,22 @@ import {
   trackCommunityOnboardingStarted,
   type CommunityOnboardingStage,
 } from "@/lib/analytics";
+import type { OnboardingAnalyticsContext } from "@/lib/product-analytics-contract";
 
 type JourneyResources = {
   setupMode?: "agent" | "manual";
   harness?: string;
   machineId?: string;
   model?: string | null;
-  identity?: string;
+  promptCopied?: boolean;
 };
+
+function onboardingContext(state: JourneyResources): OnboardingAnalyticsContext {
+  return {
+    ...(state.setupMode ? { setupMode: state.setupMode } : {}),
+    ...(state.harness ? { harness: state.harness } : {}),
+  };
+}
 
 export type CommunityOnboardingState = {
   status: "active";
@@ -66,7 +74,24 @@ export function advanceCommunityOnboarding(
     stage: nextStage,
   };
   publish(runtime, next);
-  trackCommunityOnboardingStageCompleted(expected, assertCurrent);
+  trackCommunityOnboardingStageCompleted(expected, assertCurrent, onboardingContext(next));
+  return next;
+}
+
+export function trackCommunityOnboardingPromptCopied(runtime: CommunityRuntime) {
+  const currentState = readCommunityOnboardingState(runtime);
+  if (
+    currentState?.status !== "active"
+    || currentState.stage !== "machine"
+    || currentState.setupMode !== "agent"
+    || currentState.promptCopied
+  ) {
+    return currentState;
+  }
+  const assertCurrent = captureAnalyticsOwner(runtime.lifecycle);
+  const next: CommunityOnboardingState = { ...currentState, promptCopied: true };
+  publish(runtime, next);
+  trackCommunityOnboardingStageCompleted("prompt_copied", assertCurrent, onboardingContext(next));
   return next;
 }
 
@@ -79,7 +104,8 @@ export function updateCommunityOnboardingInitialization(runtime: CommunityRuntim
 export function switchCommunityOnboardingSetup(runtime: CommunityRuntime, setupMode: "agent" | "manual") {
   const current = readCommunityOnboardingState(runtime);
   if (!current?.harness || !["machine", "model"].includes(current.stage)) return current;
-  return publish(runtime, { ...current, stage: "machine", setupMode });
+  const { promptCopied: _promptCopied, ...retainedState } = current;
+  return publish(runtime, { ...retainedState, stage: "machine", setupMode });
 }
 
 export function recoverCommunityOnboardingHarness(runtime: CommunityRuntime) {
@@ -90,6 +116,7 @@ export function recoverCommunityOnboardingHarness(runtime: CommunityRuntime) {
   const {
     harness: _harness,
     machineId: _machineId,
+    promptCopied: _promptCopied,
     ...retainedState
   } = currentState;
   return publish(runtime, { ...retainedState, stage: "harness" });
@@ -100,7 +127,7 @@ export function switchCommunityOnboardingHarness(runtime: CommunityRuntime, harn
   if (currentState?.status !== "active" || currentState.stage !== "machine") {
     return currentState;
   }
-  const { machineId: _machineId, ...retainedState } = currentState;
+  const { machineId: _machineId, promptCopied: _promptCopied, ...retainedState } = currentState;
   return publish(runtime, { ...retainedState, harness, stage: "machine" });
 }
 
@@ -113,9 +140,10 @@ export function completeCommunityOnboarding(runtime: CommunityRuntime, pathname?
   const result = protocol?.result;
   if (!result || protocol.pendingDestination !== `/c/me/${result.dmChannelId}` || pathname !== protocol.pendingDestination) return currentState;
   const assertCurrent = captureAnalyticsOwner(runtime.lifecycle);
+  const context = onboardingContext({ ...currentState, setupMode: currentState.setupMode ?? "manual" });
   publish(runtime, null);
-  trackCommunityOnboardingStageCompleted("initializing", assertCurrent);
-  void captureProductAnalytics({ event: "community_onboarding_completed" }, assertCurrent);
+  trackCommunityOnboardingStageCompleted("initializing", assertCurrent, context);
+  void captureProductAnalytics({ event: "community_onboarding_completed", ...context }, assertCurrent);
   return null;
 }
 
@@ -123,9 +151,10 @@ export function finishCommunityOnboardingAgentSetup(runtime: CommunityRuntime) {
   const state = readCommunityOnboardingState(runtime);
   if (state?.stage !== "machine" || state.setupMode !== "agent") return state;
   const assertCurrent = captureAnalyticsOwner(runtime.lifecycle);
+  const context = onboardingContext({ ...state, setupMode: "agent" });
   publish(runtime, null);
-  trackCommunityOnboardingStageCompleted("machine", assertCurrent);
-  void captureProductAnalytics({ event: "community_onboarding_completed" }, assertCurrent);
+  trackCommunityOnboardingStageCompleted("machine", assertCurrent, context);
+  void captureProductAnalytics({ event: "community_onboarding_completed", ...context }, assertCurrent);
   return null;
 }
 
@@ -133,9 +162,10 @@ export function skipCommunityOnboarding(runtime: CommunityRuntime) {
   const currentState = readCommunityOnboardingState(runtime);
   if (!currentState) return null;
   const stage = currentState.stage;
+  const context = onboardingContext(currentState);
   const assertCurrent = captureAnalyticsOwner(runtime.lifecycle);
   publish(runtime, null);
-  trackCommunityOnboardingSkipped(stage, assertCurrent);
+  trackCommunityOnboardingSkipped(stage, assertCurrent, context);
   return null;
 }
 

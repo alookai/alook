@@ -143,7 +143,7 @@ function TileSlot({ children }: { children: ReactNode }) {
 /** Stages that do not call the network on mount. Agent setup, manual pairing and
  * room initialization create real tokens, codes or bots, so the board closes the
  * real setup surface before it mounts those steps. */
-const SAFE_STAGES = new Set(["harness", "model", "identity"])
+const SAFE_STAGES = new Set(["harness", "model"])
 
 function BoardOnboardingForm() {
   const runtime = useCommunityRuntime()

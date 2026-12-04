@@ -195,7 +195,14 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
     },
     onSuccess: async (data, args) => {
       try { origin.assert(args.original); args.assertCommand?.() } catch { return }
-      if ("serverId" in args) captureOnboardingFirstMessage(args.author.id, args.serverId, () => origin.assert(args.original))
+      const authorId = "serverId" in args ? args.author.id : (data.message.authorId ?? args.original.viewerId)
+      if (authorId) {
+        captureOnboardingFirstMessage(
+          authorId,
+          "dmId" in args ? args.dmId : args.serverId,
+          () => origin.assert(args.original),
+        )
+      }
       if (
         "serverId" in args && args.forumParentChannelId &&
         isForumSidebarParent(queryClient, args.serverId, args.forumParentChannelId)

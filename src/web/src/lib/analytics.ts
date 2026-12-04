@@ -7,7 +7,7 @@ import { hasAnalyticsConsent, isPublicAnalyticsPath, readAnalyticsConsent } from
 
 import { captureProductAnalytics } from "@/lib/product-analytics"
 import { handoffLandingSignInCta } from "@/lib/landing-sign-in-cta"
-import { LANDING_CTA_NAMES, BLOG_NEWSLETTER_PLACEMENTS, ANALYTICS_ORIGIN, analyticsPlanIds, pricingCtaParams, checkoutParams, type BlogNewsletterPlacement, type ONBOARDING_ANALYTICS_STAGES, type PricingCtaFields, type CheckoutFields } from "@/lib/product-analytics-contract"
+import { LANDING_CTA_NAMES, BLOG_NEWSLETTER_PLACEMENTS, ANALYTICS_ORIGIN, analyticsPlanIds, pricingCtaParams, checkoutParams, type BlogNewsletterPlacement, type ONBOARDING_ANALYTICS_STAGES, type OnboardingAnalyticsContext, type PricingCtaFields, type CheckoutFields } from "@/lib/product-analytics-contract"
 import { TEMPLATE_CATEGORIES } from "@/lib/templates/types"
 export type { AnalyticsAuthState, AnalyticsPlanId, AnalyticsCurrentPlan, BillingEntryPoint, PricingCtaAction } from "@/lib/product-analytics-contract"
 import type { AnalyticsPlanId, AnalyticsAuthState, AnalyticsCurrentPlan } from "@/lib/product-analytics-contract"
@@ -91,15 +91,17 @@ export function trackCommunityOnboardingStarted(assertCurrent?: () => void) {
 export function trackCommunityOnboardingStageCompleted(
   stage: CommunityOnboardingStage,
   assertCurrent?: () => void,
+  context?: OnboardingAnalyticsContext,
 ) {
-  void captureProductAnalytics({ event: "community_onboarding_stage_completed", stage }, assertCurrent);
+  void captureProductAnalytics({ event: "community_onboarding_stage_completed", stage, ...context }, assertCurrent);
 }
 
 export function trackCommunityOnboardingSkipped(
-  stage: CommunityOnboardingStage | "complete",
+  stage: CommunityOnboardingStage,
   assertCurrent?: () => void,
+  context?: OnboardingAnalyticsContext,
 ) {
-  void captureProductAnalytics({ event: "community_onboarding_skipped", stage }, assertCurrent);
+  void captureProductAnalytics({ event: "community_onboarding_skipped", stage, ...context }, assertCurrent);
 }
 
 export function trackLandingCtaClicked(params: { cta_name: string }, navigation?: string | MouseEvent<HTMLAnchorElement>) {

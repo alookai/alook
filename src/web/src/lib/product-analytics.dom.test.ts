@@ -251,6 +251,15 @@ describe("frontend product analytics", () => {
     captureOnboardingFirstMessage("owner", "onboarding-server")
     expect(send.mock.calls.map(([input]) => input.event)).toEqual(["onboarding_enter_clicked", "onboarding_first_message"])
   })
+  it("carries allowlisted onboarding context into onboarding_enter_clicked and DM onboarding_first_message", () => {
+    beginOnboardingAnalytics("owner", "dm-butler", undefined, { setupMode: "agent", harness: "claude" })
+    const { send } = loadFrame()
+    captureOnboardingFirstMessage("owner", "dm-butler")
+    expect(send.mock.calls).toEqual([
+      [{ event: "onboarding_enter_clicked", params: { setup_mode: "agent", harness: "claude" } }],
+      [{ event: "onboarding_first_message", params: { setup_mode: "agent", harness: "claude" } }],
+    ])
+  })
   it("allows another session or onboarding journey for the same user to emit again", () => {
     beginOnboardingAnalytics("owner", "server")
     const { send } = loadFrame()
@@ -323,7 +332,11 @@ describe.each(["agent", "manual"] as const)("%s onboarding completion", mode => 
       if (ownership === "reactivated") registerCommunityDbRegistry(registry)
       const { send } = loadFrame()
       const completions = send.mock.calls.filter(([input]) => input.event === "community_onboarding_completed")
-      expect(completions).toEqual(ownership === "active" ? [[{ event: "community_onboarding_completed", params: {} }]] : [])
+      expect(completions).toEqual(
+        ownership === "active"
+          ? [[{ event: "community_onboarding_completed", params: mode === "agent" ? { setup_mode: "agent", harness: "codex" } : { setup_mode: "manual" } }]]
+          : [],
+      )
     } finally {
       await registry.cleanup()
       client.clear()
@@ -382,7 +395,7 @@ it.each(ONBOARDING_ANALYTICS_STAGES)("sends safe completed and skipped %s stage 
   expect(Array.from(window.dataLayer![0])).toEqual(["event", "community_onboarding_stage_completed", { stage, send_to: "G-STBCL8F4ZY" }])
 })
 
-it.each([undefined, "complete", "bot", "dm", "server", "private@example.test"])("drops unsupported or missing %s stage before either transport", async stage => {
+it.each([undefined, "complete", "identity", "bot", "dm", "server", "private@example.test"])("drops unsupported or missing %s stage before either transport", async stage => {
   for (const path of ["/c/me", "/"]) {
     window.history.replaceState(null, "", path)
     for (const event of ["community_onboarding_stage_completed", "community_onboarding_skipped"] as const) await captureProductAnalytics({ event, stage } as ProductAnalyticsInput)
