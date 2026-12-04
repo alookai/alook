@@ -32,7 +32,7 @@ export type DesktopSystemNotificationCandidate = {
 }
 
 type DesktopSystemNotificationConversation = {
-  conversationKind: "channel" | "thread"
+  conversationKind: "group_dm" | "channel" | "thread"
   serverName?: string | null
   channelName?: string | null
   parentChannelName?: string | null
@@ -43,11 +43,17 @@ function collectionConversation(
   viewerUserId: string,
   queryClient: QueryClient,
 ): DesktopSystemNotificationConversation | null {
-  if (!create.serverId) return null
   const registry = getCommunityDbRegistry(queryClient)
   if (!registry || registry.accountId !== viewerUserId) return null
-  const server = registry.collections.servers.get(create.serverId)
   const channel = registry.collections.channels.get(create.channelId)
+  if (!create.serverId) {
+    if (channel?.type !== "group_dm") return null
+    return {
+      conversationKind: "group_dm",
+      channelName: channel.name,
+    }
+  }
+  const server = registry.collections.servers.get(create.serverId)
   const parent = channel?.parentChannelId
     ? registry.collections.channels.get(channel.parentChannelId)
     : undefined
@@ -84,7 +90,9 @@ export function buildDesktopSystemNotificationCandidate(
       seq: create.message.seq,
     }
   const copy = buildCommunityNotificationCopy({
-    conversationKind: create.serverId ? conversation?.conversationKind ?? "channel" : "dm",
+    conversationKind: create.serverId
+      ? conversation?.conversationKind ?? "channel"
+      : conversation?.conversationKind ?? "dm",
     authorName: create.message.authorName,
     content: create.message.content,
     attachments: create.message.attachments,

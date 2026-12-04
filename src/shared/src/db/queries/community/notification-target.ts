@@ -18,7 +18,7 @@ export interface PushNotificationTarget extends Pick<MessagePreviewInput, "attac
   channelId: string;
   authorName: string;
   content: string;
-  conversationKind: "dm" | "channel" | "thread";
+  conversationKind: "dm" | "group_dm" | "channel" | "thread";
   serverName: string | null;
   channelName: string | null;
   parentChannelName: string | null;
@@ -90,9 +90,11 @@ export async function getPushNotificationTarget(
     content: message.content,
     conversationKind: message.channelType === "dm"
       ? "dm"
-      : message.parentChannelId
-        ? "thread"
-        : "channel",
+      : message.channelType === "group_dm"
+        ? "group_dm"
+        : message.parentChannelId
+          ? "thread"
+          : "channel",
     serverName: message.serverName,
     channelName: message.channelName,
     parentChannelName: message.parentChannelName,

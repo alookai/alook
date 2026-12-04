@@ -10,10 +10,13 @@ export function dmSummaryFromInbox(unread: UnreadDm): DM {
   return {
     id: unread.channelId,
     userId: unread.otherUserId,
+    ...(unread.kind ? { kind: unread.kind } : {}),
     name: unread.otherUserName,
     discriminator: unread.otherUserDiscriminator,
     avatar: unread.otherUserAvatar,
     avatarVersion: unread.otherUserAvatarVersion,
+    ...(unread.memberCount !== undefined ? { memberCount: unread.memberCount } : {}),
+    ...(unread.memberPreviews ? { memberPreviews: unread.memberPreviews } : {}),
     status: "offline",
     preview: "",
     activityAt: unread.lastMessageAt,

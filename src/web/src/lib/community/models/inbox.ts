@@ -1,6 +1,7 @@
 import type { MentionKind, MentionType } from "@alook/shared"
 import type { EntityKind } from "./navigation"
 import type { Msg, RenderMsg, SendAttachment } from "./message"
+import type { GroupDmMemberPreview } from "./people"
 
 // ── Mentions / inbox ─────────────────────────────────────────────────────────
 export type Mention = {
@@ -135,11 +136,14 @@ export type UnreadDm = {
   // The DM's channel id (a DM is a channel now). Kept as the row's stable key
   // and the value passed to `onOpenDm` / the `/c/me/:id` route.
   channelId: string
+  kind?: "dm" | "group_dm"
   otherUserId: string
   otherUserName: string
   otherUserDiscriminator: string
   otherUserAvatar: string
   otherUserAvatarVersion: number
+  memberCount?: number
+  memberPreviews?: GroupDmMemberPreview[]
   lastMessageAt: string
   lastUnreadSeq?: number
 }

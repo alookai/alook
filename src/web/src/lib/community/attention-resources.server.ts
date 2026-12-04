@@ -9,7 +9,12 @@ import { readCommunityResourceProfiles } from "./resource-profiles.server"
 
 export async function hydrateAttentionResources(db: Database, viewerId: string, projection: AccountAttentionProjection, includeCategories = false): Promise<AccountAttentionSnapshot> {
   const resources = await readCommunityResourceBundle(db, viewerId, {
-    channelIds: [...projection.included.channels.map(row => row.id), ...projection.included.dms.map(row => row.id), ...projection.included.messages.map(row => row.channelId)],
+    channelIds: [
+      ...projection.included.channels.map(row => row.id),
+      ...projection.included.dms.map(row => row.id),
+      ...(projection.included.groupDms ?? []).map(row => row.id),
+      ...projection.included.messages.map(row => row.channelId),
+    ],
     profileIds: projection.included.profiles.map(row => row.userId), messageIds: projection.included.messages.map(row => row.id), serverIds: projection.included.servers.map(row => row.id),
     includeCategories,
   })

@@ -9,7 +9,7 @@ function target(overrides: Partial<{
   channelId: string
   authorName: string
   content: string
-  conversationKind: "dm" | "channel" | "thread"
+  conversationKind: "dm" | "group_dm" | "channel" | "thread"
   serverName: string | null
   channelName: string | null
   parentChannelName: string | null
@@ -58,6 +58,22 @@ describe("mobile notification payload", () => {
   })
 
   it.each([
+    [
+      "named group chat",
+      target({
+        conversationKind: "group_dm",
+        channelName: "Launch Crew",
+      }),
+      "Launch Crew",
+    ],
+    [
+      "unnamed group chat",
+      target({
+        conversationKind: "group_dm",
+        channelName: null,
+      }),
+      "Group chat",
+    ],
     [
       "top-level channel",
       target({

@@ -4,6 +4,9 @@ const mocks = vi.hoisted(() => ({
   visible: vi.fn(),
   channels: vi.fn(),
   dms: vi.fn(),
+  groupDms: vi.fn(),
+  groupDmIds: vi.fn(),
+  groupDmSummaries: vi.fn(),
   questions: vi.fn(),
   readableDmIds: vi.fn(),
   readableDmSummaries: vi.fn(),
@@ -21,9 +24,14 @@ vi.mock("../../src/db/queries/community/channel", () => ({
   listVisibleChannelIdsForUser: (...args: unknown[]) => mocks.visible(...args),
   getChannelsByIds: (...args: unknown[]) => mocks.channelOwners(...args),
 }))
+vi.mock("../../src/db/queries/community/group-dm", () => ({
+  listGroupDmChannelIdsForUser: (...args: unknown[]) => mocks.groupDmIds(...args),
+  listGroupDmSummariesByChannelIds: (...args: unknown[]) => mocks.groupDmSummaries(...args),
+}))
 vi.mock("../../src/db/queries/community/inbox", () => ({
   listEligibleUnreadChannels: (...args: unknown[]) => mocks.channels(...args),
   listEligibleUnreadDms: (...args: unknown[]) => mocks.dms(...args),
+  listEligibleUnreadGroupDms: (...args: unknown[]) => mocks.groupDms(...args),
   listPendingQuestionMessages: (...args: unknown[]) => mocks.questions(...args),
   listReadableDmChannelIds: (...args: unknown[]) => mocks.readableDmIds(...args),
   listReadableDmSummariesByChannelIds: (...args: unknown[]) => mocks.readableDmSummaries(...args),
@@ -82,6 +90,9 @@ describe("account attention snapshot", () => {
     mocks.questions.mockResolvedValue([])
     mocks.readableDmIds.mockResolvedValue([])
     mocks.readableDmSummaries.mockResolvedValue([])
+    mocks.groupDmIds.mockResolvedValue([])
+    mocks.groupDms.mockResolvedValue([])
+    mocks.groupDmSummaries.mockResolvedValue([])
     mocks.notificationSettings.mockResolvedValue({ byChannelId: new Map(), byServerId: new Map() })
     mocks.mentionScopes.mockResolvedValue([{
       channelId: "c1",

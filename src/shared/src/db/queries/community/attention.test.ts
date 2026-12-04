@@ -4,6 +4,9 @@ const mocks = vi.hoisted(() => ({
   listVisibleChannelIdsForUser: vi.fn(),
   listEligibleUnreadChannels: vi.fn(),
   listEligibleUnreadDms: vi.fn(),
+  listEligibleUnreadGroupDms: vi.fn(),
+  listGroupDmChannelIdsForUser: vi.fn(),
+  listGroupDmSummariesByChannelIds: vi.fn(),
   listPendingQuestionMessages: vi.fn(),
   listReadableDmChannelIds: vi.fn(),
   listReadableDmSummariesByChannelIds: vi.fn(),
@@ -21,9 +24,14 @@ vi.mock("./channel", () => ({
   listVisibleChannelIdsForUser: mocks.listVisibleChannelIdsForUser,
   getChannelsByIds: mocks.getChannelsByIds,
 }))
+vi.mock("./group-dm", () => ({
+  listGroupDmChannelIdsForUser: mocks.listGroupDmChannelIdsForUser,
+  listGroupDmSummariesByChannelIds: mocks.listGroupDmSummariesByChannelIds,
+}))
 vi.mock("./inbox", () => ({
   listEligibleUnreadChannels: mocks.listEligibleUnreadChannels,
   listEligibleUnreadDms: mocks.listEligibleUnreadDms,
+  listEligibleUnreadGroupDms: mocks.listEligibleUnreadGroupDms,
   listPendingQuestionMessages: mocks.listPendingQuestionMessages,
   listReadableDmChannelIds: mocks.listReadableDmChannelIds,
   listReadableDmSummariesByChannelIds: mocks.listReadableDmSummariesByChannelIds,
@@ -70,6 +78,9 @@ beforeEach(() => {
   mocks.listPendingQuestionMessages.mockResolvedValue([])
   mocks.listReadableDmChannelIds.mockResolvedValue(["dm_1"])
   mocks.listReadableDmSummariesByChannelIds.mockResolvedValue([])
+  mocks.listGroupDmChannelIdsForUser.mockResolvedValue([])
+  mocks.listGroupDmSummariesByChannelIds.mockResolvedValue([])
+  mocks.listEligibleUnreadGroupDms.mockResolvedValue([])
   mocks.loadUserNotificationSettingLookup.mockResolvedValue({ byChannelId: new Map(), byServerId: new Map() })
 })
 
@@ -393,5 +404,117 @@ describe("getAccountAttentionProjection", () => {
     expect(snapshot.included.messages.map((message) => message.id)).toEqual(["q3", "q2"])
     expect(snapshot.included.channels.map((channel) => channel.id)).toEqual(["c3", "c2"])
     expect(mocks.getChannelsByIds).toHaveBeenCalledWith({}, ["c3", "c2"])
+  })
+
+  it("projects group_dm unread scopes, mentions, and explicitly assigned group questions", async () => {
+    mocks.listEligibleUnreadDms.mockResolvedValue([])
+    mocks.listReadableDmChannelIds.mockResolvedValue([])
+    mocks.listGroupDmChannelIdsForUser.mockResolvedValue(["grp12345"])
+    mocks.listEligibleUnreadGroupDms.mockResolvedValue([{
+      channelId: "grp12345",
+      lastMessageAt: "2026-09-27T00:01:00.000Z",
+      lastUnreadSeq: 6,
+      unreadCount: 2,
+    }])
+    mocks.listUnreadMentionScopes.mockResolvedValue([{
+      channelId: "grp12345",
+      serverId: null,
+      parentChannelId: null,
+      attentionCount: 1,
+      lastAttentionSeq: 6,
+    }])
+    mocks.listUnreadMentions.mockResolvedValue([{
+      mention: { id: "ment_1", kind: "mention" },
+      message: {
+        id: "msg_6",
+        channelId: "grp12345",
+        type: "default",
+        seq: 6,
+        createdAt: "2026-09-27T00:01:00.000Z",
+        content: "hey @user_1#0001",
+      },
+      author: {
+        id: "user_2",
+        name: "Peer",
+        discriminator: "0002",
+        image: null,
+        avatarVersion: 1,
+      },
+    }])
+    mocks.listPendingQuestionMessages.mockResolvedValue([
+      {
+        id: "q_group_assigned",
+        channelId: "grp12345",
+        seq: 5,
+        content: "Assigned group decision",
+        embeds: makeCardEmbeds([{ userId: "user_1", handle: "gus#1813" }]),
+        createdAt: "2026-09-27T00:00:30.000Z",
+        authorId: "user_2",
+        authorName: "Peer",
+        authorDiscriminator: "0002",
+        authorImage: null,
+        authorAvatarVersion: 1,
+      },
+      {
+        id: "q_group_unassigned",
+        channelId: "grp12345",
+        seq: 4,
+        content: "Unassigned group poll",
+        embeds: makeCardEmbeds([]),
+        createdAt: "2026-09-27T00:00:10.000Z",
+        authorId: "user_2",
+        authorName: "Peer",
+        authorDiscriminator: "0002",
+        authorImage: null,
+        authorAvatarVersion: 1,
+      },
+    ])
+    mocks.listGroupDmSummariesByChannelIds.mockResolvedValue([{
+      id: "grp12345",
+      channel: {
+        id: "grp12345",
+        name: "Launch Crew",
+        creatorId: "user_2",
+        type: "group_dm",
+        lastMessageAt: "2026-09-27T00:01:00.000Z",
+        createdAt: "2026-09-27T00:00:00.000Z",
+      },
+      memberCount: 3,
+      memberPreviews: [
+        { userId: "user_1", name: "Gus", discriminator: "1813", image: null, avatarVersion: 0 },
+        { userId: "user_2", name: "Peer", discriminator: "0002", image: null, avatarVersion: 1 },
+        { userId: "user_3", name: "Alli", discriminator: "6011", image: null, avatarVersion: 2 },
+      ],
+      lastMessageAt: "2026-09-27T00:01:00.000Z",
+      createdAt: "2026-09-27T00:00:00.000Z",
+    }])
+
+    const snapshot = await getAccountAttentionProjection({} as never, "user_1")
+
+    expect(snapshot.scopes).toEqual([{
+      scopeId: "grp12345",
+      channelId: "grp12345",
+      serverId: null,
+      parentChannelId: null,
+      ordinaryUnread: true,
+      lastUnreadSeq: 6,
+      unreadCount: 2,
+      lastAttentionSeq: 6,
+      attentionCount: 1,
+    }])
+    expect(snapshot.included.groupDms).toEqual([{
+      id: "grp12345",
+      name: "Launch Crew",
+      creatorId: "user_2",
+      memberCount: 3,
+      memberPreviewIds: ["user_1", "user_2", "user_3"],
+      lastMessageAt: "2026-09-27T00:01:00.000Z",
+      lastUnreadSeq: 6,
+    }])
+    expect(snapshot.items.map((item) => item.id)).toEqual([
+      "mention:ment_1",
+      "question:q_group_assigned",
+    ])
+    expect(snapshot.included.profiles.map((p) => p.userId).sort()).toEqual(["user_1", "user_2", "user_3"])
   })
 })

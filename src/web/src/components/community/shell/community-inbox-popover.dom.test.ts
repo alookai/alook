@@ -1918,4 +1918,99 @@ describe("InboxPopover inline reply in Unreads", () => {
     expect(onMarkChannelRead).toHaveBeenCalledWith("uch-0", 5)
     view.unmount()
   })
+
+  it("renders group_dm unread cards with GroupDmAvatar, group name, and continuation=false", () => {
+    const renderUnreadMessages = vi.fn(() => React.createElement("div", { "data-testid": "group-unread-preview" }, "Preview"))
+    const onOpenDm = vi.fn()
+    const groupDm: UnreadDm = {
+      channelId: "grp12345",
+      kind: "group_dm",
+      otherUserId: "",
+      otherUserName: "Launch Crew",
+      otherUserDiscriminator: "",
+      otherUserAvatar: "L",
+      otherUserAvatarVersion: 0,
+      memberCount: 3,
+      memberPreviews: [
+        { id: "u1", name: "Gus", avatar: "G", avatarVersion: 0 },
+        { id: "u2", name: "Alice", avatar: "A", avatarVersion: 0 },
+        { id: "u3", name: "Alli", avatar: "A", avatarVersion: 0 },
+      ],
+      lastMessageAt: "2026-10-24T00:00:00Z",
+      lastUnreadSeq: 5,
+      unreadCount: 2,
+    }
+    const view = render(React.createElement(InboxPopover, {
+      unreads: [],
+      unreadDms: [groupDm],
+      mentions: [],
+      marked: [],
+      hasProjectedUnreads: true,
+      hasProjectedMentions: false,
+      onOpenDm,
+      renderUnreadMessages,
+    }))
+    const row = view.getByTestId(tid.inboxUnreadDm("grp12345"))
+    expect(row.querySelector('[title="Launch Crew"]')?.textContent).toBe("Launch Crew")
+    expect(row.querySelector('[data-slot="group-dm-avatar"]')).not.toBeNull()
+    expect(renderUnreadMessages).toHaveBeenCalledWith(expect.objectContaining({
+      channelId: "grp12345",
+      continuation: false,
+    }))
+    fireEvent.click(row)
+    expect(onOpenDm).toHaveBeenCalledExactlyOnceWith(groupDm)
+    view.unmount()
+  })
+
+  it("renders group_dm marked cards with GroupDmAvatar and keeps speaker author visible (continuation=false)", () => {
+    mocks.profiles.set("u2", { id: "u2", name: "Alice", discriminator: "0002" })
+    mocks.channels.set("grp12345", { id: "grp12345", name: "Launch Crew", type: "group_dm" })
+    mocks.dms.push({
+      id: "grp12345",
+      userId: "",
+      kind: "group_dm",
+      name: "Launch Crew",
+      discriminator: "",
+      avatar: "L",
+      avatarVersion: 0,
+      memberCount: 3,
+      memberPreviews: [
+        { id: "u1", name: "Gus", avatar: "G", avatarVersion: 0 },
+        { id: "u2", name: "Alice", avatar: "A", avatarVersion: 0 },
+      ],
+      status: "offline",
+      preview: "",
+      unread: false,
+    })
+    const view = render(React.createElement(InboxPopover, {
+      unreads: [],
+      unreadDms: [],
+      mentions: [],
+      marked: [{
+        id: "mk1",
+        server: "Server unavailable",
+        serverId: null,
+        channel: "Launch Crew",
+        channelId: "grp12345",
+        m: {
+          id: "m1",
+          seq: 2,
+          authorId: "u2",
+          authorName: "Alice",
+          content: "Ship it",
+          createdAt: "2026-10-24T00:00:00Z",
+          type: "chat",
+        },
+      }],
+      hasProjectedUnreads: false,
+      hasProjectedMentions: false,
+      activeTab: "marked",
+    }))
+    const card = view.getByTestId(tid.inboxMarkedCard("mk1"))
+    expect(card.querySelector('[data-slot="group-dm-avatar"]')).not.toBeNull()
+    expect(card).toHaveTextContent("Launch Crew")
+    expect(card).toHaveTextContent("Alice")
+    expect(card).toHaveTextContent("Ship it")
+    view.unmount()
+  })
 })

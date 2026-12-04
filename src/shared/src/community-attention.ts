@@ -84,6 +84,16 @@ export const AttentionIncludedDmSchema = z.strictObject({
   lastUnreadSeq: z.number().int().nonnegative(),
 })
 
+export const AttentionIncludedGroupDmSchema = z.strictObject({
+  id,
+  name: z.string().nullable(),
+  creatorId: id.nullable(),
+  memberCount: z.number().int().nonnegative(),
+  memberPreviewIds: z.array(id).max(4),
+  lastMessageAt: z.string(),
+  lastUnreadSeq: z.number().int().nonnegative(),
+})
+
 export const AttentionIncludedProfileSchema = z.strictObject({
   userId: CommunityResourceProfileSchema.shape.id,
   ...CommunityResourceProfileSchema.pick({ name: true, discriminator: true, avatar: true, avatarVersion: true }).shape,
@@ -99,6 +109,7 @@ export const AttentionIncludedSchema = z.strictObject({
   servers: z.array(AttentionIncludedServerSchema),
   channels: z.array(AttentionIncludedChannelSchema),
   dms: z.array(AttentionIncludedDmSchema),
+  groupDms: z.array(AttentionIncludedGroupDmSchema).optional(),
   profiles: z.array(AttentionIncludedProfileSchema),
   messages: z.array(AttentionIncludedMessageSchema),
 })
@@ -116,8 +127,9 @@ export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.e
   resources: CommunityResourceBundleSchema,
 }).superRefine((snapshot, ctx) => {
   const resources = snapshot.resources
+  const groupDms = snapshot.included.groupDms ?? []
   if (snapshot.included.servers.some(summary => !resources.servers.some(row => row.id === summary.id))
-    || [...snapshot.included.channels, ...snapshot.included.dms].some(summary => !resources.channels.some(row => row.id === summary.id))
+    || [...snapshot.included.channels, ...snapshot.included.dms, ...groupDms].some(summary => !resources.channels.some(row => row.id === summary.id))
     || snapshot.included.profiles.some(summary => !resources.profiles.some(row => row.id === summary.userId))
     || snapshot.included.messages.some(summary => !resources.messages.some(row => row.id === summary.id && row.channelId === summary.channelId))
     || resources.memberships.some(row => row.userId !== resources.viewerId || row.relation !== "access" || !resources.channels.some(channel => channel.id === row.channelId))
@@ -133,6 +145,7 @@ export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.e
   const serverById = new Map(snapshot.included.servers.map((server) => [server.id, server]))
   const channelById = new Map(snapshot.included.channels.map((channel) => [channel.id, channel]))
   const dmById = new Map(snapshot.included.dms.map((dm) => [dm.id, dm]))
+  const groupDmById = new Map(groupDms.map((group) => [group.id, group]))
   const profileById = new Map(snapshot.included.profiles.map((profile) => [profile.userId, profile]))
   const messageById = new Map(snapshot.included.messages.map((message) => [message.id, message]))
   const rejectDuplicates = (values: string[], kind: string) => {
@@ -145,8 +158,17 @@ export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.e
   rejectDuplicates(snapshot.included.servers.map((server) => server.id), "server")
   rejectDuplicates(snapshot.included.channels.map((channel) => channel.id), "channel")
   rejectDuplicates(snapshot.included.dms.map((dm) => dm.id), "dm")
+  rejectDuplicates(groupDms.map((group) => group.id), "group_dm")
   rejectDuplicates(snapshot.included.profiles.map((profile) => profile.userId), "profile")
   rejectDuplicates(snapshot.included.messages.map((message) => message.id), "message")
+  for (const group of groupDms) {
+    if (dmById.has(group.id)) {
+      ctx.addIssue({ code: "custom", message: `duplicate included direct conversation: ${group.id}` })
+    }
+    if (group.memberPreviewIds.some((memberId) => !profileById.has(memberId))) {
+      ctx.addIssue({ code: "custom", message: `included group DM references missing preview profile: ${group.id}` })
+    }
+  }
   for (const scope of snapshot.scopes) {
     if (scope.serverId) {
       const channel = channelById.get(scope.channelId)
@@ -175,7 +197,16 @@ export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.e
       }
     } else {
       const dm = dmById.get(scope.channelId)
-      if (!dm || !profileById.has(dm.userId)) {
+      const groupDm = groupDmById.get(scope.channelId)
+      if (dm) {
+        if (!profileById.has(dm.userId)) {
+          ctx.addIssue({ code: "custom", message: `attention scope references missing DM owner: ${scope.scopeId}` })
+        }
+      } else if (groupDm) {
+        if (groupDm.memberPreviewIds.some((memberId) => !profileById.has(memberId))) {
+          ctx.addIssue({ code: "custom", message: `attention scope references missing group DM owner: ${scope.scopeId}` })
+        }
+      } else {
         ctx.addIssue({ code: "custom", message: `attention scope references missing DM owner: ${scope.scopeId}` })
       }
     }
@@ -198,9 +229,11 @@ export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.e
       const message = item.messageId ? messageById.get(item.messageId) : undefined
       const channel = item.scopeId ? channelById.get(item.scopeId) : undefined
       const dm = item.scopeId ? dmById.get(item.scopeId) : undefined
+      const groupDm = item.scopeId ? groupDmById.get(item.scopeId) : undefined
       const ownerValid = Boolean(
         (channel && serverById.has(channel.serverId))
-        || (dm && profileById.has(dm.userId)),
+        || (dm && profileById.has(dm.userId))
+        || (groupDm && groupDm.memberPreviewIds.every((memberId) => profileById.has(memberId))),
       )
       if (
         !item.scopeId

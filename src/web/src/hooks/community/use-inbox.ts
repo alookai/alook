@@ -106,11 +106,14 @@ export function useInboxAttention() {
         if (!channel || !dm) continue
         dms.push({
           channelId: dm.id,
+          ...(dm.kind ? { kind: dm.kind } : {}),
           otherUserId: dm.userId,
           otherUserName: dm.name,
           otherUserDiscriminator: dm.discriminator,
           otherUserAvatar: dm.avatar,
           otherUserAvatarVersion: dm.avatarVersion,
+          ...(dm.memberCount !== undefined ? { memberCount: dm.memberCount } : {}),
+          ...(dm.memberPreviews ? { memberPreviews: dm.memberPreviews } : {}),
           lastMessageAt: channel.lastMessageAt ?? "",
           lastUnreadSeq: Math.max(scope.lastUnreadSeq, scope.lastAttentionSeq ?? 0),
           unreadCount: scope.unreadCount,

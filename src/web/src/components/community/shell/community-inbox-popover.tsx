@@ -19,6 +19,7 @@ import { DecisionCard } from "../messages/decision-card"
 import { MessageOverlayHostProvider } from "../messages/message-overlay-host"
 import type { OpenProfile } from "../social/profile-types"
 import { Avatar } from "../avatar"
+import { GroupDmAvatar } from "../group-dm-avatar"
 import { EmptyState } from "../empty-state"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import type {
@@ -39,7 +40,7 @@ import type { ActionableFriendRequest } from "@/hooks/community/use-friend-reque
 import type { InboxChannelReadAction } from "@/hooks/community/use-inbox-channel-messages"
 import { selectUnreadPresentation } from "@/hooks/community/unread-presentation"
 import { tid } from "@/lib/community/testids"
-import type { CommunityProfile } from "@/lib/community/models/people"
+import type { CommunityProfile, GroupDmMemberPreview } from "@/lib/community/models/people"
 import { useCanonicalCategoriesById, useCanonicalIdentitiesByUserId, useCanonicalServersById, useChannelsByIds, useDmProjection } from "@/lib/community-db/projections"
 import type { EntityKind } from "@/lib/community/models/navigation"
 import { cn } from "@/lib/utils"
@@ -333,19 +334,24 @@ function InboxServerCardIdentity({ server, name, kind, location, showJumpCue }: 
   )
 }
 
-function InboxDmCardIdentity({ name, avatar, userId, discriminator, showJumpCue }: {
+function InboxDmCardIdentity({ name, avatar, userId, discriminator, groupMembers, showJumpCue }: {
   name: string
   avatar: string
   userId: string
   discriminator?: string
+  groupMembers?: GroupDmMemberPreview[]
   showJumpCue?: boolean
 }) {
   return (
     <>
-      <Avatar label={avatar} seed={userId} size={32} />
+      {groupMembers ? (
+        <GroupDmAvatar members={groupMembers} size={32} />
+      ) : (
+        <Avatar label={avatar} seed={userId} size={32} />
+      )}
       <span className="flex min-w-0 flex-1 items-baseline gap-1">
         <span className="min-w-0 truncate text-sm font-medium leading-snug text-foreground" title={name}>
-          {name}{discriminator && <span className="ml-1 text-xs font-normal text-muted-foreground">#{discriminator}</span>}
+          {name}{!groupMembers && discriminator && <span className="ml-1 text-xs font-normal text-muted-foreground">#{discriminator}</span>}
         </span>
         {showJumpCue && (
           <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0 self-center text-muted-foreground opacity-55 transition-opacity duration-150 group-hover/inbox-identity:opacity-100 group-focus-visible/inbox-identity:opacity-100 motion-reduce:transition-none" />
@@ -799,12 +805,15 @@ function UnreadsTab({
       const channel = directory.channels.get(todo.channelId)
       const server = todo.serverId ? directory.servers.get(todo.serverId) : undefined
       const peer = peersByChannel.get(todo.channelId)
+      const isGroupDm = !todo.serverId && (peer?.kind === "group_dm" || channel?.type === "group_dm")
       const channelName = peer?.name ?? channel?.name ?? todo.channel
       const serverName = server?.name ?? todo.server
       const location = todo.serverId ? channelLocation(directory, todo.channelId, todo.parentChannelId) : undefined
       const context = todo.serverId
         ? (location ? `${serverName} › ${location}` : serverName)
-        : "Direct Messages"
+        : isGroupDm
+          ? "Group chat"
+          : "Direct Messages"
       const authorProfile = todo.m.authorId ? profilesByUserId.get(todo.m.authorId) : undefined
       const authorName = authorProfile?.name ?? todo.m.authorName ?? ""
       const timestamp = todo.m.createdAt ? formatMessageTime(todo.m.createdAt) : ""
@@ -837,6 +846,8 @@ function UnreadsTab({
                   size={32}
                   className="shrink-0 rounded-lg"
                 />
+              ) : isGroupDm ? (
+                <GroupDmAvatar members={peer?.memberPreviews ?? []} size={32} />
               ) : (
                 <Avatar
                   label={peer?.avatar ?? avatarInitial(channelName)}
@@ -853,7 +864,7 @@ function UnreadsTab({
                     />
                   )}
                   <span className="truncate" title={channelName}>{channelName}</span>
-                  {todo.serverId && authorName && (
+                  {(todo.serverId || isGroupDm) && authorName && (
                     <>
                       <span aria-hidden="true" className="shrink-0 text-xs font-normal text-muted-foreground">·</span>
                       <span className="truncate text-xs font-normal text-muted-foreground" title={authorName}>{authorName}</span>
@@ -960,13 +971,17 @@ function UnreadsTab({
       )
     })() : entry.kind === "dm" ? (() => {
       const dm = entry.dm
-      const profile = readCommunityProfile(profilesByUserId.get(dm.otherUserId), dm.otherUserId)
+      const isGroupDm = dm.kind === "group_dm"
+      const peer = isGroupDm ? peersByChannel.get(dm.channelId) : undefined
+      const profile = isGroupDm ? null : readCommunityProfile(profilesByUserId.get(dm.otherUserId), dm.otherUserId)
+      const displayName = isGroupDm ? (peer?.name || dm.otherUserName) : profile!.name
+      const groupMembers = isGroupDm ? (dm.memberPreviews ?? peer?.memberPreviews ?? []) : undefined
       return (
         <UnreadDeckCard
           channelId={dm.channelId}
-          name={profile.name}
-          channelType="dm"
-          mentionContext="dm"
+          name={displayName}
+          channelType={isGroupDm ? "group_dm" : "dm"}
+          mentionContext={isGroupDm ? "channel" : "dm"}
           throughSeq={dm.lastUnreadSeq}
           unreadCount={dm.unreadCount}
           identityTestId={tid.inboxUnreadDm(dm.channelId)}
@@ -975,16 +990,23 @@ function UnreadsTab({
           mentions={mentionsByChannel.get(dm.channelId) ?? EMPTY_MENTIONS}
           isActive={meta.isActive}
           isPreviewOnly={meta.isPreviewOnly}
-          renderUnreadMessages={input => renderMessages({ ...input, continuation: true, viewerUserId, onSubmitDecisionCard })}
+          renderUnreadMessages={input => renderMessages({ ...input, continuation: !isGroupDm, viewerUserId, onSubmitDecisionCard })}
           onMarkChannelRead={onMarkChannelRead ? handleMarkChannelRead : undefined}
           onToggleReaction={onToggleReactionMessage ? (messageId, emoji) => onToggleReactionMessage(dm.channelId, true, messageId, emoji) : undefined}
           onReact={onReactMessage ? (messageId, emoji) => onReactMessage(dm.channelId, true, messageId, emoji) : undefined}
           onCopyMessage={copyMessageHandler}
           read={channelReadActions?.get(dm.channelId)}
-          replyPlaceholder={`Reply to ${profile.name}…`}
+          replyPlaceholder={isGroupDm ? `Reply in ${displayName}…` : `Reply to ${displayName}…`}
           onReply={onReplyChannel ? (content, nonce, options) => handleReplyChannel(dm.channelId, content, nonce, options) : undefined}
         >
-          <InboxDmCardIdentity name={profile.name} avatar={profile.avatar} userId={dm.otherUserId} discriminator={profile.discriminator} showJumpCue />
+          <InboxDmCardIdentity
+            name={displayName}
+            avatar={profile?.avatar ?? dm.otherUserAvatar}
+            userId={dm.otherUserId}
+            discriminator={profile?.discriminator}
+            groupMembers={groupMembers}
+            showJumpCue
+          />
         </UnreadDeckCard>
       )
     })() : entry.kind === "channel" ? (() => {
@@ -1215,10 +1237,11 @@ function MarkedTab({ marked, loading, error, retrying, onRetry, onOpenMarked, on
     const channel = directory.channels.get(mk.channelId)
     const server = mk.serverId ? directory.servers.get(mk.serverId) : undefined
     const peer = peersByChannel.get(mk.channelId)
+    const isGroupDm = !mk.serverId && (peer?.kind === "group_dm" || channel?.type === "group_dm")
     const name = peer?.name ?? channel?.name ?? mk.channel
     const open = onOpenMarked ? () => onOpenMarked(mk) : undefined
     const isOtherAuthorInDm = !mk.serverId && Boolean(peer?.userId && mk.m.authorId && mk.m.authorId !== peer.userId)
-    const continuation = !mk.serverId && !isOtherAuthorInDm
+    const continuation = !mk.serverId && !isGroupDm && !isOtherAuthorInDm
     return (
       <InboxCard testId={tid.inboxMarkedCard(mk.id)}
         identity={<button type="button" className={cn(identityActionClassName, expandedIdentityActionClassName)} onClick={open}>
@@ -1229,6 +1252,7 @@ function MarkedTab({ marked, loading, error, retrying, onRetry, onOpenMarked, on
                 showJumpCue={Boolean(open)} />
             : <InboxDmCardIdentity name={name} avatar={peer?.avatar ?? avatarInitial(name)}
                 userId={peer?.userId ?? mk.channelId} discriminator={peer?.discriminator}
+                groupMembers={isGroupDm ? (peer?.memberPreviews ?? []) : undefined}
                 showJumpCue={Boolean(open)} />}
         </button>}
         actions={onUnmark && <InboxIconAction tooltip="Unmark"

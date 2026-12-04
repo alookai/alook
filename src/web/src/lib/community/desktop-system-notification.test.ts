@@ -533,4 +533,56 @@ describe("desktop system notification activation bridge", () => {
     )
   })
 
+  it("formats group_dm desktop notifications with group name and author-prefixed body", async () => {
+    const queryClient = await createClient()
+    const registry = getCommunityDbRegistry(queryClient)!
+    await registry.collections.channels.utils.writeInsert({
+      id: "grp12345",
+      serverId: null,
+      categoryId: null,
+      name: "Launch Crew",
+      type: "group_dm",
+      topic: "",
+      position: 0,
+      parentChannelId: null,
+      parentMessageId: null,
+      creatorId: "author_1",
+      messageCount: 1,
+      archived: false,
+      muted: false,
+      lastMessageAt: "2026-09-12T00:00:00.000Z",
+      createdAt: "2026-09-12T00:00:00.000Z",
+      tags: [],
+      pending: false,
+    })
+    const groupCreate: CommunityMessageCreate = {
+      type: "community:message.create",
+      channelId: "grp12345",
+      message: create.message,
+    }
+    const groupBump: UnreadBump = {
+      type: "community:unread.bump",
+      userId: "viewer_1",
+      channelId: "grp12345",
+    }
+    const candidate = await resolveDesktopSystemNotificationCandidate(
+      groupCreate,
+      groupBump,
+      "viewer_1",
+      queryClient,
+    )
+    expect(candidate).toEqual({
+      viewerUserId: "viewer_1",
+      title: "Launch Crew",
+      body: "Ada: Hello there",
+      target: {
+        kind: "dm",
+        channelId: "grp12345",
+        messageId: "message_1",
+        seq: 7,
+      },
+    })
+    expect(channelMetadataMocks.fetch).not.toHaveBeenCalled()
+  })
+
 })

@@ -12,6 +12,7 @@ import {
   getMessageByChannelAndSeq,
 } from "./message";
 import { listDMs } from "./dm";
+import { listGroupDmChannelIdsForUser } from "./group-dm";
 
 /**
  * # Community read-state invariant
@@ -514,8 +515,11 @@ export async function markAllDmsRead(
   db: Database,
   userId: string
 ): Promise<ReadAllResult> {
-  const dms = await listDMs(db, userId);
-  const dmChannelIds = dms.map((d) => d.id);
+  const [dms, groupDmIds] = await Promise.all([
+    listDMs(db, userId),
+    listGroupDmChannelIdsForUser(db, userId),
+  ]);
+  const dmChannelIds = [...new Set([...dms.map((d) => d.id), ...groupDmIds])];
   if (dmChannelIds.length === 0) {
     return {
       count: 0,
