@@ -635,7 +635,6 @@ export function DecisionCard({
           type="button"
           data-testid={tid.decisionCardToggle}
           aria-expanded={false}
-          aria-label={`Expand ${collapsedTitle}`}
           onClick={() => setExpandedOverride(true)}
           className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-md text-left transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7"
         >
@@ -643,8 +642,9 @@ export function DecisionCard({
             <span className="min-w-0 truncate text-sm font-semibold leading-snug tracking-[-0.015em] text-foreground">
               {collapsedTitle}
             </span>
-            {statusBadge}
+            {statusBadge ? <>{" "}{statusBadge}</> : null}
           </span>
+          {" "}
           <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground">
             <span>Show</span>
             <ChevronDown isAnimated={false} className="size-4" aria-hidden />

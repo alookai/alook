@@ -1415,8 +1415,8 @@ test("restored real machines stay unknown when observations beat the current lis
     await expect(card.getByText("Checking…", { exact: true })).toBeVisible()
     await expect(card.getByText("Checking last seen…", { exact: true })).toBeVisible()
     await expect(card.getByText("Offline", { exact: true })).toHaveCount(0)
-    await expect(page.getByRole("button", { name: "Machine usage loading", exact: true })).toBeDisabled()
-    await expect(page.getByRole("button", { name: "Machine usage loading", exact: true })).toHaveAttribute("aria-label", "Machine usage loading")
+    await expect(page.getByRole("button", { name: "Online machines loading", exact: true })).toBeDisabled()
+    await expect(page.getByRole("button", { name: "Online machines loading", exact: true })).toHaveAttribute("aria-label", "Online machines loading")
     const returned = page.waitForResponse(response => listPattern(new URL(response.url())) && response.ok())
     releaseList()
     const response = await returned

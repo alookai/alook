@@ -292,7 +292,7 @@ export function ForumView({
                       className={cn(
                         "shrink-0 rounded-lg px-2.75 py-1 text-[13px] leading-5 transition-opacity",
                         tagColorClassName,
-                        tag === t ? "opacity-100 ring-1 ring-inset ring-current/20" : "opacity-70 hover:opacity-100",
+                        tag === t ? "opacity-100 ring-1 ring-inset ring-current/20" : "opacity-95 hover:opacity-100",
                       )}
                       data-testid={tid.forumTagChip(t)}
                       onClick={() => onTagChange(t)}
@@ -380,6 +380,7 @@ export function ForumPostSkeleton({ postId }: { postId?: string }) {
     <div
       data-slot="community-forum-post-skeleton"
       data-testid={postId === undefined ? undefined : tid.forumThreadCard(postId)}
+      role="status"
       aria-busy="true"
       aria-label="Loading post"
       className={cn("flex flex-col", POST_ROW_CLASS)}

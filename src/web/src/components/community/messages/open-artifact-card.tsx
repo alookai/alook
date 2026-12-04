@@ -257,7 +257,6 @@ export function OpenArtifactCard({
       data-page-type={page.type}
       data-has-cover={isError ? "false" : "true"}
       onClick={() => onOpen?.(sourceMessageId ? { ...page, sourceMessageId } : page)}
-      aria-label={`Open ${typeInfo.label}: ${page.title}`}
       className={`${styles.card} focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none`}
     >
       <span className={styles.viewportWrap} aria-hidden="true">
@@ -284,9 +283,11 @@ export function OpenArtifactCard({
           </span>
           <span className={styles.textGroup}>
             <span className={styles.title}>{page.title}</span>
+            {" "}
             <span className={styles.subtitle}>{typeInfo.label}</span>
           </span>
         </span>
+        {" "}
         <span className={styles.openCue}>
           <span>Open</span>
           <ArrowUpRight className="size-3.5 shrink-0" aria-hidden="true" />

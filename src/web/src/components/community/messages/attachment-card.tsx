@@ -111,6 +111,7 @@ function FileAttachmentCard({
         ? "Retry download"
         : "Download"
 
+  const detailText = statusText ?? attachment.size ?? ""
   const card = (
     <button
       type="button"
@@ -120,21 +121,27 @@ function FileAttachmentCard({
         ? onPreview(attachment)
         : download.state.status === "downloading" ? download.cancel() : void download.start()}
       className="flex w-full max-w-[320px] items-center gap-2 rounded-lg border border-border bg-card p-2 text-left transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
-      aria-label={`${action} ${attachment.name}`}
+      aria-label={detailText ? `${action} ${attachment.name}, ${detailText}` : `${action} ${attachment.name}`}
       aria-busy={!canPreview && download.state.status === "downloading"}
     >
       <Icon className="size-7 shrink-0 text-muted-foreground" />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="truncate text-sm font-medium text-foreground">{attachment.name}</div>
         {statusText ? (
-          <div
-            role={download.state.status === "error" ? "alert" : "status"}
-            className="text-xs text-muted-foreground"
-          >
-            {statusText}
-          </div>
+          <>
+            {" "}
+            <div
+              role={download.state.status === "error" ? "alert" : "status"}
+              className="text-xs text-muted-foreground"
+            >
+              {statusText}
+            </div>
+          </>
         ) : attachment.size && (
-          <div className="text-xs text-muted-foreground">{attachment.size}</div>
+          <>
+            {" "}
+            <div className="text-xs text-muted-foreground">{attachment.size}</div>
+          </>
         )}
       </div>
       <ActionIcon

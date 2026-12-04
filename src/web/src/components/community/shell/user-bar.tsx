@@ -340,7 +340,13 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
         )}
         {inbox ? (() => {
           const effectiveUnreadCount = unreadCount ?? (hasUnread ? 1 : 0)
+          const effectivePartial = unreadCountPartial ?? (unreadCount === undefined && hasUnread)
           const showUnreadButton = effectiveUnreadCount > 0 && !inboxOpen
+          const showsNumericUnreadCount = showUnreadButton && effectiveUnreadCount <= 99 && !effectivePartial
+          const baseInboxLabel = mobile ? (inboxOpen || inboxOpening ? "Close Inbox" : "Open Inbox") : "Inbox"
+          const inboxAriaLabel = showsNumericUnreadCount
+            ? `${baseInboxLabel}, ${effectiveUnreadCount} unread`
+            : baseInboxLabel
           return (
           <Button variant={showUnreadButton ? "unread" : "ghost"} size="icon-sm"
             ref={inboxTriggerRef}
@@ -359,7 +365,7 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
                 ),
               "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
             )}
-            aria-label={mobile ? (inboxOpen || inboxOpening ? "Close Inbox" : "Open Inbox") : "Inbox"}
+            aria-label={inboxAriaLabel}
             aria-busy={inboxOpening || undefined}
             aria-describedby={inboxDescriptionId}
             aria-expanded={inboxOpen}
@@ -374,7 +380,7 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
             <InboxUnreadIndicator
               descriptionId={inboxDescriptionId}
               count={effectiveUnreadCount}
-              partial={unreadCountPartial ?? (unreadCount === undefined && hasUnread)}
+              partial={effectivePartial}
               open={Boolean(inboxOpen)}
             />
           </Button>

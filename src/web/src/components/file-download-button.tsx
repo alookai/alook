@@ -24,11 +24,12 @@ export function FileDownloadButton({
   const message = fileDownloadStatusText(download.state)
   const busy = download.state.status === "downloading"
   const tooltipLabel = message || tooltip
+  const hasVisibleTextLabel = typeof children === "string" && children.trim().length > 0
   const button = (
     <Button variant="ghost" size="sm"
       {...props}
       type="button"
-      aria-label={busy ? `Cancel download ${filename}` : props["aria-label"] ?? (typeof tooltip === "string" ? tooltip : `Download ${filename}`)}
+      aria-label={busy ? `Cancel download ${filename}` : props["aria-label"] ?? (hasVisibleTextLabel ? undefined : (typeof tooltip === "string" ? tooltip : `Download ${filename}`))}
       title={tooltip ? undefined : (message ?? props.title)}
       onClick={event => {
         onClick?.(event)

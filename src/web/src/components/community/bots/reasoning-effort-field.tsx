@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo } from "react"
+import { useEffect, useId, useMemo } from "react"
 import {
   releaseVersionGte,
   resolveReasoningEffort,
@@ -78,9 +78,12 @@ export function ReasoningEffortField({
         ? "Recommended — lets the AI agent choose automatically."
         : selectedDescription ?? "Higher thinks longer for harder tasks. Lower replies faster."
 
+  const triggerId = useId()
+  const helpId = useId()
+
   return (
     <div className="flex flex-col gap-2">
-      <Label className="text-xs text-muted-foreground">Reasoning effort</Label>
+      <Label htmlFor={triggerId} className="text-xs text-muted-foreground">Reasoning effort</Label>
       <Select
         items={items}
         value={selected}
@@ -90,9 +93,11 @@ export function ReasoningEffortField({
         disabled={disabled || unavailable}
       >
         <SelectTrigger
+          id={triggerId}
+          aria-label="Reasoning effort"
           data-testid={tid.botReasoningEffort}
           className="w-full data-[size=default]:h-11 sm:data-[size=default]:h-8"
-          aria-describedby="bot-reasoning-effort-help"
+          aria-describedby={helpId}
         >
           <SelectValue placeholder={defaultLabel} />
         </SelectTrigger>
@@ -105,7 +110,7 @@ export function ReasoningEffortField({
           ))}
         </BotSelectMenuContent>
       </Select>
-      <p id="bot-reasoning-effort-help" className="text-xs text-muted-foreground">
+      <p id={helpId} className="text-xs text-muted-foreground">
         {help}
       </p>
     </div>

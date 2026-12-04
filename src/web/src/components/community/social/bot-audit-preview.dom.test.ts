@@ -104,8 +104,8 @@ describe("BotAuditPreview", () => {
     )!
     expect(button.tagName).toBe("BUTTON")
     expect(button.getAttribute("data-active")).toBe("true")
-    expect(button.getAttribute("aria-label")).toBe(
-      "Bot activity in progress. Open full bot activity log",
+    expect(button).toHaveAccessibleName(
+      expect.stringContaining("Bot activity in progress. Open full bot activity log"),
     )
     expect(button.textContent).toContain("Only you can see this")
     expect(button.querySelectorAll("lock-icon")).toHaveLength(1)
@@ -180,8 +180,8 @@ describe("BotAuditPreview", () => {
     const button = renderer.container.querySelector(
       '[data-testid="community-bot-audit-preview"]',
     )!
-    expect(button.getAttribute("aria-label")).toBe(
-      "Bot at rest. Open full bot activity log",
+    expect(button).toHaveAccessibleName(
+      expect.stringContaining("Bot at rest. Open full bot activity log"),
     )
     expect(button.getAttribute("data-active")).toBeNull()
 

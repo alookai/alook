@@ -281,12 +281,13 @@ function MarkdownCodeBlock({
       </MessageBlockActionBar>
 
       <CodeBlock
-        className={className}
+        className={cn("focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}
         code={code}
         language={language}
         isIncomplete={isIncomplete}
         lineNumbers={lineNumbers}
         startLine={startLine}
+        tabIndex={0}
         {...rest}
       />
 
@@ -310,12 +311,13 @@ function MarkdownCodeBlock({
         >
           <div className="overflow-hidden rounded-lg bg-(--code-block-bg,#24292e) text-(--code-block-fg,#e1e4e8) shadow-sm">
             <CodeBlock
-              className={className}
+              className={cn("focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}
               code={code}
               language={language}
               isIncomplete={false}
               lineNumbers={lineNumbers}
               startLine={startLine}
+              tabIndex={0}
             />
           </div>
         </ScrollArea>

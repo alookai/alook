@@ -338,7 +338,7 @@ describe("Message visible reply body", () => {
     fireEvent.click(button)
     expect(onJumpReply).toHaveBeenCalledTimes(1)
     view.rerender(makeTree({ ...props, m: baseMsg({ replyTo: { id: "prior", authorName: "Bob", text: "Loading message…", loading: false } }) }))
-    expect(view.getByRole("button", { name: "Show original message", exact: true })).toBe(button)
+    expect(view.getByRole("button", { name: "Show original message: @Bob Loading message…", exact: true })).toBe(button)
     expect(getComputedStyle(button).height).toBe(reserved)
     expect(view.getByText("Loading message…")).toBeVisible()
     expect(view.queryByRole("status", { name: "Loading quoted message" })).toBeNull()
@@ -353,8 +353,8 @@ describe("Message visible reply body", () => {
     expect(within(body(view)).getByText("visible", { exact: true })).toBeVisible()
     expect(body(view)).toHaveTextContent("body")
     expect(body(view)).not.toHaveTextContent("**visible**")
-    const replyPreview = view.getByRole("button", { name: "Show original message", exact: true })
-    expect(replyPreview).toHaveTextContent("@Bob Smithoriginal")
+    const replyPreview = view.getByRole("button", { name: "Show original message: @Bob Smith original", exact: true })
+    expect(replyPreview).toHaveTextContent("@Bob Smith original")
     fireEvent.click(replyPreview)
     expect(onJumpReply).toHaveBeenCalledTimes(1)
   })
@@ -1103,7 +1103,7 @@ describe("Message file attachment", () => {
       onCopy: vi.fn(),
       hoverCapable: true,
     })
-    const card = view.getByRole("button", { name: "Preview notes.md" })
+    const card = view.getByRole("button", { name: "Preview notes.md, 128 B" })
     const attachmentMenu = await contextMenu(view, card)
     expect(attachmentMenu).toHaveAccessibleName("Attachment actions for notes.md")
     expect(within(attachmentMenu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Open", "Download"])
@@ -1124,7 +1124,7 @@ describe("Message file attachment", () => {
       onCopy: vi.fn(),
       hoverCapable: false,
     })
-    const card = view.getByRole("button", { name: "Preview notes.md" })
+    const card = view.getByRole("button", { name: "Preview notes.md, 128 B" })
     fireEvent.keyDown(card, { key: "F10", shiftKey: true })
     await waitFor(() => expect(screen.getByRole("menu", { name: "Attachment actions for notes.md" })).toBeVisible())
     await closeMenu()

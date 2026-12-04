@@ -25,7 +25,11 @@ export function MessageReplyPreview({ reply, authorName, onJump, avatarSize = 40
     <Button
       variant="link"
       size="sm"
-      aria-label="Show original message"
+      aria-label={reply.deleted
+        ? "Show original message: Original message was deleted"
+        : loading
+          ? "Show original message"
+          : `Show original message: @${authorName} ${reply.text}`}
       aria-busy={loading || undefined}
       onClick={onJump}
       style={{ height: 20 }}
@@ -39,6 +43,7 @@ export function MessageReplyPreview({ reply, authorName, onJump, avatarSize = 40
         </div>
       ) : <>
         <span className="max-w-[40%] shrink-0 truncate text-foreground/80">@{authorName}</span>
+        {" "}
         <span className="min-w-0 truncate">{reply.text}</span>
       </>}
     </Button>

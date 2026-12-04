@@ -129,7 +129,8 @@ function RedactedCodeBlock({
         <ScrollAreaRoot>
           <ScrollAreaViewport
             data-streamdown="code-block-body"
-            className="overflow-auto"
+            tabIndex={0}
+            className="overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <ScrollAreaContent className={shareMode ? "w-full min-w-0" : "w-max min-w-full"}>
               <pre><code>{content}</code></pre>

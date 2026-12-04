@@ -13,7 +13,7 @@ export function MachineCapacityUsage({ summary, onViewPlan }: { summary: Machine
   const name = summary?.isFounder ? "Founder" : summary?.plan.displayName
   return <Popover>
     <PopoverTrigger openOnHover delay={150} render={<button type="button" data-testid="machine-plan-summary" disabled={!summary}
-      aria-label={summary ? `Online machines: ${online} of ${limit} allowed, ${summary.ownedCount} owned, ${name} plan` : "Machine usage loading"}
+      aria-label={summary ? `Online machines: ${online} of ${limit} allowed, ${summary.ownedCount} owned, ${name} plan` : "Online machines loading"}
       className="flex min-h-11 w-fit items-center gap-2 rounded-sm text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-6">
       Online machines
       <svg aria-hidden="true" className="size-4 -rotate-90" viewBox="0 0 20 20" fill="none">

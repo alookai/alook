@@ -1,4 +1,4 @@
-import type { KeyboardEvent, MouseEvent, ReactNode } from "react"
+import type { MouseEvent, ReactNode } from "react"
 import { formatModelLabel } from "@alook/shared"
 import { AgentAvatar } from "@/components/avatar"
 import { ProviderLogo } from "@/components/provider-logo"
@@ -55,25 +55,22 @@ export function BotCardView({ bot, online, statusKnown, statusLabel, statusActio
         onClick()
       }
     : undefined
-  const handleKeyDown = onClick
-    ? (event: KeyboardEvent<HTMLDivElement>) => {
-        if (event.defaultPrevented || event.target !== event.currentTarget) return
-        if (event.key !== "Enter" && event.key !== " ") return
-        event.preventDefault()
+  const handlePrimaryButtonClick = onClick
+    ? (event: MouseEvent<HTMLButtonElement>) => {
+        if (event.defaultPrevented || event.button !== 0) return
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+        const selection = typeof window !== "undefined" ? window.getSelection() : null
+        if (selection && !selection.isCollapsed && selection.toString().trim().length > 0) return
         onClick()
       }
     : undefined
   return (
     <Card
       data-shell="cassette"
-      role={onClick ? "button" : undefined}
-      tabIndex={onClick ? 0 : undefined}
-      aria-label={onClick ? `Chat with ${bot.name}` : undefined}
       onClick={handleClick}
-      onKeyDown={handleKeyDown}
       className={cn(
         "flex flex-col gap-3 p-4",
-        onClick && "cursor-pointer transition-colors hover:bg-accent/40 hover:ring-foreground/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        onClick && "cursor-pointer transition-colors hover:bg-accent/40 hover:ring-foreground/20 has-[[data-slot=bot-card-primary-action]:focus-visible]:ring-2 has-[[data-slot=bot-card-primary-action]:focus-visible]:ring-ring",
       )}
     >
       <div className="flex items-start justify-between gap-3">
@@ -81,9 +78,22 @@ export function BotCardView({ bot, online, statusKnown, statusLabel, statusActio
         <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-3 gap-y-2.5">
           <div className="flex min-w-0 basis-55 grow flex-col gap-1">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span title={bot.name} className="min-w-0 max-w-full truncate text-[15px] font-medium text-foreground">
-                {bot.name}
-              </span>
+              {onClick ? (
+                <button
+                  type="button"
+                  data-slot="bot-card-primary-action"
+                  title={bot.name}
+                  aria-label={`Chat with ${bot.name}`}
+                  onClick={handlePrimaryButtonClick}
+                  className="min-w-0 max-w-full cursor-pointer truncate rounded-sm text-left text-base font-medium text-foreground focus-visible:outline-none"
+                >
+                  {bot.name}
+                </button>
+              ) : (
+                <span title={bot.name} className="min-w-0 max-w-full truncate text-base font-medium text-foreground">
+                  {bot.name}
+                </span>
+              )}
               <PresenceStatus online={online === true} known={statusKnown} label={statusLabel ?? (!statusKnown ? "Status unknown" : online ? "Online" : "Offline")} />
               {statusAction ? (
                 <span data-bot-card-stop="" className="inline-flex shrink-0 cursor-default">

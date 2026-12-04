@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { ScheduleActorAvatar } from "./schedule-actor"
@@ -204,6 +205,8 @@ export function ScheduleWorkspace({
   )
 
   const jumpToToday = () => navigateDate(new Date())
+  const isMobile = useIsMobile()
+  const monthLabel = isMobile ? headingParts.monthShort : headingParts.month
   const stepDays = view === "week" ? 7 : 14
   const taskCountLabel = refreshing
     ? "Updating…"
@@ -257,7 +260,7 @@ export function ScheduleWorkspace({
                     <button
                       type="button"
                       data-open={datePopoverOpen || undefined}
-                      aria-label={`Jump to date, ${headingParts.month} ${headingParts.year}`}
+                      aria-label={`Jump to date, ${monthLabel} ${headingParts.year}`}
                       className={cn(
                         styles.monthTrigger,
                         "min-w-0 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
@@ -274,6 +277,7 @@ export function ScheduleWorkspace({
                   >
                     <span className="sm:hidden">{headingParts.monthShort}</span>
                     <span className="hidden sm:inline">{headingParts.month}</span>
+                    {" "}
                     <span className="ml-1.5 font-normal text-muted-foreground tabular-nums">
                       {headingParts.year}
                     </span>

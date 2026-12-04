@@ -262,17 +262,54 @@ export function checkActionBarBounds(
   return violations
 }
 
-export function checkRootHorizontalOverflow(stage: string): HorizontalOverflowViolation | null {
+function isClippedByOverflowAncestor(el: HTMLElement, cx: number, cy: number): boolean {
+  let ancestor = el.parentElement
+  while (ancestor && ancestor !== document.body && ancestor !== document.documentElement) {
+    const style = window.getComputedStyle(ancestor)
+    const clipsX = style.overflowX === "hidden" || style.overflowX === "clip"
+    const clipsY = style.overflowY === "hidden" || style.overflowY === "clip"
+    if (clipsX || clipsY) {
+      const rect = ancestor.getBoundingClientRect()
+      if (clipsX && (rect.width <= 0.5 || cx < rect.left || cx > rect.right)) return true
+      if (clipsY && (rect.height <= 0.5 || cy < rect.top || cy > rect.bottom)) return true
+    }
+    ancestor = ancestor.parentElement
+  }
+  return false
+}
+
+export function checkRootHorizontalOverflow(
+  stage: string,
+  root?: HTMLElement | null,
+): HorizontalOverflowViolation | null {
   const docEl = document.documentElement
-  const scrollWidth = Math.ceil(docEl.scrollWidth)
+  const rawScrollWidth = Math.ceil(docEl.scrollWidth)
   const clientWidth = Math.ceil(docEl.clientWidth)
   if (clientWidth <= 0) return null
-  if (scrollWidth > clientWidth + 1) {
+  if (rawScrollWidth <= clientWidth + 1) return null
+
+  const body = document.body
+  const bodyStyle = body ? window.getComputedStyle(body) : null
+  const bodyMarginX = bodyStyle
+    ? Math.max(0, Number.parseFloat(bodyStyle.marginLeft) || 0) +
+      Math.max(0, Number.parseFloat(bodyStyle.marginRight) || 0)
+    : 0
+  const rootRect = root && root !== docEl && root !== body ? root.getBoundingClientRect() : null
+  const effectiveScrollWidth =
+    bodyMarginX > 0 &&
+    root &&
+    rootRect &&
+    Math.ceil(rootRect.width) <= clientWidth + 1 &&
+    Math.ceil(root.scrollWidth) <= clientWidth + 1
+      ? Math.max(clientWidth, rawScrollWidth - Math.ceil(bodyMarginX))
+      : rawScrollWidth
+
+  if (effectiveScrollWidth > clientWidth + 1) {
     return {
       stage,
-      scrollWidth,
+      scrollWidth: effectiveScrollWidth,
       clientWidth,
-      overflowPx: scrollWidth - clientWidth,
+      overflowPx: effectiveScrollWidth - clientWidth,
     }
   }
   return null
@@ -365,6 +402,7 @@ export function checkInteractiveHitTest(
     if (sampled >= maxSamples) break
     if (!isElementVisible(el)) continue
     if (el.getAttribute("aria-hidden") === "true" || el.tabIndex < 0) continue
+    if (el.closest('[inert], [aria-hidden="true"]')) continue
     const style = window.getComputedStyle(el)
     if (style.pointerEvents === "none") continue
 
@@ -373,6 +411,7 @@ export function checkInteractiveHitTest(
     const cx = rect.left + rect.width / 2
     const cy = rect.top + rect.height / 2
     if (cx < 1 || cx >= vw - 1 || cy < 1 || cy >= vh - 1) continue
+    if (isClippedByOverflowAncestor(el, cx, cy)) continue
 
     sampled += 1
     const hit = document.elementFromPoint(cx, cy) as HTMLElement | null
@@ -618,7 +657,7 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
     virtualRowOverlaps.push(...checkVirtualRowOverlaps(root, stage))
     actionBarViolations.push(...checkActionBarBounds(root, stage))
     if (!options.skipHorizontalOverflowCheck) {
-      const overflow = checkRootHorizontalOverflow(stage)
+      const overflow = checkRootHorizontalOverflow(stage, root)
       if (overflow) horizontalOverflows.push(overflow)
     }
     if (includeImagesAndHitTest) {
@@ -672,6 +711,18 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
     }
   }
 
+  const numberFlows = Array.from(root.querySelectorAll<HTMLElement>("number-flow-react"))
+  const flowAnimations = numberFlows.flatMap((el) =>
+    (el.shadowRoot?.getAnimations() ?? []).filter((anim) => {
+      const timing = anim.effect?.getComputedTiming()
+      return timing?.iterations !== Infinity
+    }),
+  )
+  if (flowAnimations.length > 0) {
+    await Promise.allSettled(flowAnimations.map((anim) => anim.finished))
+    await waitAnimationFrames(1)
+  }
+
   for (const target of findVisibilityToggleTargets(root)) {
     const prevDisplay = target.style.display
     target.style.display = "none"
@@ -714,7 +765,7 @@ export async function runUniversalStoryAudit(options: UniversalAuditOptions = {}
       themeParity.darkVirtualRowOverlaps = checkVirtualRowOverlaps(root, "theme:dark")
       themeParity.darkActionBarViolations = checkActionBarBounds(root, "theme:dark")
       if (!options.skipHorizontalOverflowCheck) {
-        const darkOverflow = checkRootHorizontalOverflow("theme:dark")
+        const darkOverflow = checkRootHorizontalOverflow("theme:dark", root)
         if (darkOverflow) themeParity.darkHorizontalOverflows.push(darkOverflow)
       }
 

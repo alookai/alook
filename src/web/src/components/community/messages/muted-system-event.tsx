@@ -94,22 +94,22 @@ export function MutedSystemEventRow({
       <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
         <PrivateEventIcon eventKind={event.eventKind} provider={event.provider} systemIcon={event.systemIcon} />
         {showSource ? (
-          <span className="shrink-0 whitespace-nowrap font-medium text-muted-foreground/85">{source}</span>
+          <span className="shrink-0 whitespace-nowrap font-medium text-muted-foreground">{source}</span>
         ) : null}
-        <span className="min-w-0 truncate text-muted-foreground/65" title={summary}>
+        <span className="min-w-0 truncate text-muted-foreground" title={summary}>
           {summary}
         </span>
         {repeatCount ? (
           <span
             data-private-event-repeat-count={repeatCount}
-            className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground/50"
+            className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground"
           >
             ×{repeatCount}
           </span>
         ) : null}
         {timeLabel ? (
           <time
-            className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground/45"
+            className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground"
             suppressHydrationWarning
           >
             {timeLabel}
@@ -152,7 +152,7 @@ export function MutedSystemEventFoldRow({
         type="button"
         onClick={onToggle}
         aria-expanded={expanded}
-        className="-mx-1 flex h-5 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1 text-left text-xs text-muted-foreground/60 transition-colors hover:bg-accent/50 hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="-mx-1 flex h-5 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <ChevronRight
           className={`size-3.5 shrink-0 text-muted-foreground/65 transition-transform duration-150 ${expanded ? "rotate-90" : ""}`}

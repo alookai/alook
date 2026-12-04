@@ -43,9 +43,6 @@ export function BotAuditPreview({
       data-testid={tid.botAuditPreview}
       data-active={active || undefined}
       onClick={onOpen}
-      aria-label={active
-        ? "Bot activity in progress. Open full bot activity log"
-        : "Bot at rest. Open full bot activity log"}
       className={[
         "relative flex w-full shrink-0 flex-col overflow-hidden rounded-xl border bg-card text-left shadow-(--e1) transition-[border-color] duration-150",
         "after:pointer-events-none after:absolute after:inset-0 after:z-10 after:rounded-[inherit] after:opacity-0 after:ring-2 after:ring-inset after:ring-ring/50 after:transition-opacity after:duration-150 after:content-[''] hover:after:opacity-100 active:after:ring-ring/70",
@@ -55,6 +52,11 @@ export function BotAuditPreview({
           : "border-border",
       ].join(" ")}
     >
+      <span className="sr-only">
+        {active
+          ? "Bot activity in progress. Open full bot activity log. "
+          : "Bot at rest. Open full bot activity log. "}
+      </span>
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border/40 px-3">
         <Activity className="size-3.5 text-muted-foreground" aria-hidden />
         <span className="shrink-0 text-xs font-medium text-foreground">Recent activity</span>

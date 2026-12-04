@@ -399,7 +399,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
 
     const inboxTrigger = bob.page.getByTestId(tid.inboxTrigger)
     const inboxIcon = inboxTrigger.locator("svg")
-    await expect(inboxTrigger).toHaveAttribute("aria-label", "Open Inbox")
+    await expect(inboxTrigger).toHaveAttribute("aria-label", "Open Inbox, 1 unread")
     await expect(inboxTrigger).toHaveAttribute("aria-pressed", "false")
     await expect(inboxIcon).toHaveAttribute("fill", "none")
     await expect(inboxIcon).not.toHaveClass(/fill-current/)
@@ -561,7 +561,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await expect(bob.page.getByTestId(tid.userBarExtension)).toHaveCount(0)
     await expect(inboxTrigger).toBeFocused()
     await expect(inboxTrigger).toHaveAttribute("data-variant", "unread")
-    await expect(inboxTrigger).toHaveAttribute("aria-label", "Open Inbox")
+    await expect(inboxTrigger).toHaveAttribute("aria-label", "Open Inbox, 1 unread")
     await expect(inboxTrigger).toHaveAttribute("aria-pressed", "false")
     await expect(inboxIcon).toHaveAttribute("fill", "none")
     await expect(inboxIcon).not.toHaveClass(/fill-current/)

@@ -29,6 +29,7 @@ function BotRow({ bot, onOpenBotAudit }: {
         <span className="block truncate text-sm font-medium text-foreground">
           {bot.name}
         </span>
+        {" "}
         <span data-slot="profile-running-bot-activity" className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
           <span className="shrink-0" aria-hidden>{bot.activityEmoji}</span>
           <span className="truncate">{bot.activityText}</span>
@@ -51,12 +52,15 @@ function BotRow({ bot, onOpenBotAudit }: {
     )
   }
 
+  const activityLabel = bot.activityText.trim()
   return (
     <button
       type="button"
       data-testid={tid.profileRunningBotRow(bot.id)}
       onClick={() => onOpenBotAudit(bot.id)}
-      aria-label={`Open ${bot.name} activity`}
+      aria-label={activityLabel
+        ? `Open activity for ${bot.name}: ${activityLabel}`
+        : `Open ${bot.name} activity`}
       className="flex min-h-11 w-full items-center gap-3 rounded-lg px-1 py-2 text-left transition-colors duration-150 hover:bg-accent active:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
       {content}

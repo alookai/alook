@@ -23,7 +23,7 @@
 :global(html[data-preview-root]) :global([data-community-rail] > nav) { width: 56px; }
 :global(html[data-preview-root]) :global([data-testid="community-user-bar"] [aria-label^="Open profile"] > span) { width: 28px; height: 28px; }
 @media (min-width: 640px) {
-  :global(html[data-preview-root]) :global([data-testid="community-user-bar"] button[aria-label="Inbox"]),
+  :global(html[data-preview-root]) :global([data-testid="community-user-bar"] button[aria-label^="Inbox"]),
   :global(html[data-preview-root]) :global([data-testid="community-user-bar"] button[aria-label="User settings"]) { width: 28px; height: 28px; }
 }
 :global(html[data-preview-root]) :global([data-slot="inbox-unread-indicator"] svg),

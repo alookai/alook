@@ -174,7 +174,7 @@ function IntegratedControls({ onAction }: { onAction: (name: string) => void }) 
           </Menu.DropdownMenuContent>
         </Menu.DropdownMenu>
         <Select.Select value={choice} onValueChange={(value) => { setChoice(value); onAction(`Select ${value}`) }}>
-          <Select.SelectTrigger><Select.SelectValue /></Select.SelectTrigger>
+          <Select.SelectTrigger aria-label="Notification scope"><Select.SelectValue /></Select.SelectTrigger>
           <Select.SelectContent>
             <Select.SelectItem value="mentions">Mentions</Select.SelectItem>
             <Select.SelectItem value="all">All messages</Select.SelectItem>

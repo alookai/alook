@@ -97,7 +97,7 @@ describe("ProfileRunningBotsCard", () => {
 
     expect(renderer.getByLabelText("1 running bot")).toBeInTheDocument()
     expect(renderer.getByText("Cooking")).toBeInTheDocument()
-    const row = renderer.getByRole("button", { name: "Open Writer activity" })
+    const row = renderer.getByRole("button", { name: "Open activity for Writer: Cooking" })
     await act(async () => row.click())
     expect(onOpenBotAudit).toHaveBeenCalledWith("writer")
   })

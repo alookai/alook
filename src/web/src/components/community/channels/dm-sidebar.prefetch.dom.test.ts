@@ -21,7 +21,7 @@ describe("DmSidebar navigation intent", () => {
     const badge = renderer.queryByTestId(tid.friendsShortcutBadge)
     if (label === null) expect(badge).toBeNull()
     else expect(badge).toHaveTextContent(label)
-    expect(renderer.getByRole("link", { name: count ? `Friends, ${count} new requests` : "Friends" }))
+    expect(renderer.getByRole("link", { name: label ? `Friends, ${label} new requests` : "Friends" }))
       .toBeInTheDocument()
   })
 

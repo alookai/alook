@@ -566,6 +566,7 @@ export function InboxUnreadCardDeck<T>({
                 data-deck-slot={slot}
                 data-deck-active={isActive ? "true" : "false"}
                 aria-hidden={!isActive || undefined}
+                inert={!isActive}
                 className={cn(
                   styles.deckSlot,
                   !isActive && "pointer-events-none select-none",

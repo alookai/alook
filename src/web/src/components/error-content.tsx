@@ -16,7 +16,7 @@ export function ErrorContent({
 
 	return (
 		<div
-			className={`${technostalgia.theme} landing flex flex-1 flex-col items-center justify-center px-6`}
+			className={`${technostalgia.theme} landing flex min-w-0 w-full flex-1 flex-col items-center justify-center overflow-x-clip px-6`}
 			style={{ backgroundColor: "var(--background)" }}
 		>
 			<div className="w-full max-w-md">

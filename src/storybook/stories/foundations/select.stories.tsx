@@ -3,7 +3,7 @@ import { fn } from "storybook/test"
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem, SelectGroup, SelectLabel, SelectSeparator } from "@/components/ui/select"
 
 function ChannelSelect({ disabled = false, placeholder = "Choose a channel", onValueChange }: { disabled?: boolean; placeholder?: string; onValueChange?: (value: string | null) => void }) {
-  return <Select disabled={disabled} onValueChange={onValueChange}><SelectTrigger><SelectValue placeholder={placeholder} /></SelectTrigger><SelectContent><SelectGroup><SelectLabel>Channels</SelectLabel><SelectItem value="general">General</SelectItem><SelectItem value="design">Design review</SelectItem><SelectItem value="archive" disabled>Archive (read only)</SelectItem></SelectGroup><SelectSeparator /><SelectItem value="help">Help and support</SelectItem></SelectContent></Select>
+  return <Select disabled={disabled} onValueChange={onValueChange}><SelectTrigger aria-label="Channel"><SelectValue placeholder={placeholder} /></SelectTrigger><SelectContent><SelectGroup><SelectLabel>Channels</SelectLabel><SelectItem value="general">General</SelectItem><SelectItem value="design">Design review</SelectItem><SelectItem value="archive" disabled>Archive (read only)</SelectItem></SelectGroup><SelectSeparator /><SelectItem value="help">Help and support</SelectItem></SelectContent></Select>
 }
 const meta = { title: "Web/Foundations/Select", component: ChannelSelect, tags: ["autodocs", "ai-generated"], args: { disabled: false, placeholder: "Choose a channel", onValueChange: fn() } } satisfies Meta<typeof ChannelSelect>
 export default meta

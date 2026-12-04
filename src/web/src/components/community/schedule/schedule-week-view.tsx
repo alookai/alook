@@ -710,7 +710,7 @@ export function ScheduleWeekView({
           <div className="flex items-end justify-end border-r border-border/45 pr-2.5 pb-2 select-none">
             <span
               title={tzFull}
-              className={cn(styles.microText, "font-mono leading-none font-medium tracking-wide text-muted-foreground/80")}
+              className={cn(styles.microText, "font-mono leading-none font-medium tracking-wide text-muted-foreground")}
             >
               {tzShort}
             </span>
@@ -792,7 +792,7 @@ export function ScheduleWeekView({
               {WEEK_HOURS.map((hour) => (
                 <div
                   key={hour}
-                  className={cn(styles.microText, "relative pr-2.5 text-right font-mono tabular-nums text-muted-foreground/75")}
+                  className={cn(styles.microText, "relative pr-2.5 text-right font-mono tabular-nums text-muted-foreground")}
                   style={{ height: WEEK_HOUR_HEIGHT_PX }}
                 >
                   {hour > 0 ? (

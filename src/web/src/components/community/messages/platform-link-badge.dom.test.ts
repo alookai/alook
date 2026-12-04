@@ -66,7 +66,7 @@ describe("PlatformLinkBadge", () => {
       "Example story",
     ))
 
-    const link = screen.getByRole("link", { name: "Link: https://example.com/story" })
+    const link = screen.getByRole("link", { name: "Example story — Link: https://example.com/story" })
     expect(link).toHaveClass("platform-link-badge", "existing-link")
     expect(link).toHaveAttribute("data-platform-link", "generic")
     expect(link).toHaveAttribute("data-message-external-link", "true")

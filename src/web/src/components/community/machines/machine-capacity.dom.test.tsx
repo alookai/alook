@@ -21,7 +21,7 @@ describe("Machine capacity", () => {
     expect(view.getByRole("button", { name: /Founder plan/ })).toBeEnabled()
     expect(view.container.querySelector('[pathLength="100"]')).toHaveAttribute("stroke-dasharray", "0 100")
     view.rerender(<MachineCapacityUsage summary={null} onViewPlan={vi.fn()} />)
-    expect(view.getByRole("button", { name: "Machine usage loading" })).toBeDisabled()
+    expect(view.getByRole("button", { name: "Online machines loading" })).toBeDisabled()
   })
   it("explains that offline machines count and closes before opening the plan", async () => {
     const close = vi.fn(), viewPlan = vi.fn()
