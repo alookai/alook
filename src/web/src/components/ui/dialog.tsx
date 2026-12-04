@@ -30,12 +30,15 @@ function DialogClose({ ...props }: DialogPrimitive.Close.Props) {
 function DialogOverlay({
   className,
   children,
+  disableAnimation = false,
   ...props
-}: DialogPrimitive.Backdrop.Props) {
+}: DialogPrimitive.Backdrop.Props & {
+  disableAnimation?: boolean
+}) {
   return (
     <SwipeBackdrop
       data-slot="dialog-overlay"
-      data-alook-dialog-overlay=""
+      data-alook-dialog-overlay={disableAnimation ? undefined : ""}
       className={cn(
         appBackdropClassName,
         "fixed inset-0 z-50",
@@ -83,7 +86,7 @@ function DialogContent({
 
   return (
     <DialogPortal>
-      <DialogOverlay className={overlayClassName} forceRender />
+      <DialogOverlay className={overlayClassName} disableAnimation={disableContentAnimation} forceRender />
       <SwipeViewport className="app-safe-viewport app-safe-overlay-viewport app-safe-portal-viewport fixed z-50">
       <SwipePopup
         data-slot="dialog-content"

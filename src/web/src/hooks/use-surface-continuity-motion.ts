@@ -74,3 +74,66 @@ export function useSurfaceContinuityMotion({
     activeAnimationRef.current = null
   }, [])
 }
+
+/**
+ * GPU-only slide/opacity reveal for a split panel when a user explicitly opens
+ * it (settled `open: false -> true`). Suppressed on initial mount or restore so
+ * page loads and server switches never replay entrance motion.
+ */
+export function useSplitPanelRevealMotion({
+  ref,
+  open,
+  settled,
+  enabled = true,
+  offsetX = 16,
+  durationMs = 200,
+  startOpacity = 0.6,
+}: {
+  ref: RefObject<HTMLElement | null>
+  open: boolean
+  settled: boolean
+  enabled?: boolean
+  offsetX?: number
+  durationMs?: number
+  startOpacity?: number
+}) {
+  const prevSettledOpenRef = useRef<boolean | null>(null)
+  const activeAnimationRef = useRef<Animation | null>(null)
+
+  useLayoutEffect(() => {
+    if (!settled) return
+    const prev = prevSettledOpenRef.current
+    prevSettledOpenRef.current = open
+    if (!enabled || prev !== false || !open) return
+    const element = ref.current
+    if (!element || typeof element.animate !== "function") return
+
+    activeAnimationRef.current?.cancel()
+    const reduced = isReducedMotion()
+    const animation = reduced
+      ? element.animate(
+          [{ opacity: 0.9 }, { opacity: 1 }],
+          { duration: 120, easing: "ease-out" },
+        )
+      : element.animate(
+          [
+            { opacity: startOpacity, transform: `translate3d(${offsetX}px, 0, 0)` },
+            { opacity: 1, transform: "translate3d(0, 0, 0)" },
+          ],
+          { duration: durationMs, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
+        )
+    activeAnimationRef.current = animation
+    const clear = () => {
+      if (activeAnimationRef.current === animation) {
+        activeAnimationRef.current = null
+      }
+    }
+    animation.addEventListener?.("finish", clear, { once: true })
+    animation.addEventListener?.("cancel", clear, { once: true })
+  }, [durationMs, enabled, offsetX, open, ref, settled, startOpacity])
+
+  useEffect(() => () => {
+    activeAnimationRef.current?.cancel()
+    activeAnimationRef.current = null
+  }, [])
+}

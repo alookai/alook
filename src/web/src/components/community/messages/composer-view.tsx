@@ -247,7 +247,7 @@ export function ComposerView({
 
       {replyingTo && (
         <div
-          className="pointer-events-auto flex items-center gap-2 rounded-t-xl border border-b-0 border-border/40 bg-muted px-4 py-2 text-xs text-muted-foreground"
+          className="alook-float-up-enter pointer-events-auto flex items-center gap-2 rounded-t-xl border border-b-0 border-border/40 bg-muted px-4 py-2 text-xs text-muted-foreground"
         >
           <div
             data-slot="composer-reply-preview"
@@ -272,7 +272,7 @@ export function ComposerView({
 
       {pendingFiles.length > 0 && (
         <div
-          className={`pointer-events-auto flex flex-wrap gap-2 border-x border-b border-border/40 bg-muted px-4 py-2 ${replyingTo ? "" : "rounded-t-xl border-t"}`}
+          className={`alook-float-up-enter pointer-events-auto flex flex-wrap gap-2 border-x border-b border-border/40 bg-muted px-4 py-2 ${replyingTo ? "" : "rounded-t-xl border-t"}`}
         >
           {pendingFiles.map((pendingFile, index) => (
             <PendingAttachmentChip
@@ -295,7 +295,7 @@ export function ComposerView({
       >
         {dragging && (
           <div
-            className={`pointer-events-none absolute inset-0 z-10 grid place-items-center border-2 border-dashed border-ring bg-background/80 ${composerRadius}`}
+            className={`alook-fade-in pointer-events-none absolute inset-0 z-10 grid place-items-center border-2 border-dashed border-ring bg-background/80 ${composerRadius}`}
           >
             <p className="text-sm font-medium text-muted-foreground">
               Drop files here

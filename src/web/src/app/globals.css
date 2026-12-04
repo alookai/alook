@@ -3944,6 +3944,15 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   }
 }
 
+@keyframes alook-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 @keyframes alook-profile-card-in {
   from {
     opacity: 0;
@@ -4099,7 +4108,7 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   }
 
   [data-alook-dialog-overlay][data-open] {
-    animation: alook-sheet-overlay-in var(--motion-regular, 180ms) ease-out both;
+    animation: alook-sheet-overlay-in var(--motion-regular, 180ms) ease-out backwards;
   }
 
   [data-alook-dialog-overlay][data-closed] {
@@ -4107,7 +4116,7 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   }
 
   [data-alook-dialog-motion][data-open] {
-    animation: alook-dialog-in var(--motion-regular, 180ms) var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) both;
+    animation: alook-dialog-in var(--motion-regular, 180ms) var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) backwards;
   }
 
   [data-alook-dialog-motion][data-closed] {
@@ -4117,16 +4126,20 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
 
 .alook-tray-enter {
   transform-origin: top right;
-  animation: alook-tray-in var(--motion-regular, 180ms) var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) both;
+  animation: alook-tray-in var(--motion-regular, 180ms) var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) backwards;
 }
 
 .alook-float-up-enter {
-  transform-origin: bottom left;
-  animation: alook-float-up-in 160ms var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) both;
+  transform-origin: bottom center;
+  animation: alook-float-up-in 160ms var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) backwards;
 }
 
 .alook-check-pop {
-  animation: alook-check-pop var(--motion-fast, 120ms) var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) both;
+  animation: alook-check-pop var(--motion-fast, 120ms) var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) backwards;
+}
+
+.alook-fade-in {
+  animation: alook-fade-in 150ms ease-out backwards;
 }
 
 .alook-lightbox-overlay {
@@ -4236,8 +4249,9 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   [data-alook-dialog-motion][data-open],
   [data-alook-dialog-overlay][data-open],
   .alook-tray-enter,
-  .alook-float-up-enter {
-    animation: alook-reduced-fade-in 150ms ease-out both;
+  .alook-float-up-enter,
+  .alook-fade-in {
+    animation: alook-reduced-fade-in 150ms ease-out backwards;
   }
 
   .alook-check-pop {

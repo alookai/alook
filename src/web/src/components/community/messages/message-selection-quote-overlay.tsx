@@ -64,7 +64,7 @@ export function SelectionQuotePill({
         type="button"
         variant="default"
         size="default"
-        className="h-8 gap-1.5 rounded-full px-3 text-xs font-medium shadow-(--e2)"
+        className="alook-float-up-enter h-8 gap-1.5 rounded-full px-3 text-xs font-medium shadow-(--e2)"
         onPointerDown={preventSelectionCollapse}
         onMouseDown={preventSelectionCollapse}
         onClick={onQuote}
