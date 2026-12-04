@@ -1,7 +1,8 @@
 "use client"
 
 import { createContext, useContext, useId, useMemo, useState, type ReactNode } from "react"
-import { Eye, Loader2, RotateCcw, X } from "@/components/icons/lucide"
+import { RotateCcw, X } from "@/components/icons/lucide"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -62,62 +63,100 @@ export function DmFollowingBotsProvider({
   )
 }
 
+function FollowingBotsWorkingIndicator({
+  active = true,
+  size = "sm",
+}: {
+  active?: boolean
+  size?: "sm" | "md"
+}) {
+  const barClass = cn(
+    "w-0.5 rounded-full",
+    active ? "following-bots-working-bar bg-(--status-online)" : "bg-muted-foreground/60",
+  )
+  return (
+    <span
+      data-slot="following-bots-working"
+      data-active={active ? "true" : "false"}
+      aria-hidden="true"
+      className={cn(
+        "inline-flex shrink-0 items-center gap-0.5",
+        size === "md" ? "h-3.5" : "h-3",
+      )}
+    >
+      <span className={cn(barClass, size === "md" ? "h-2.5" : "h-2")} />
+      <span className={cn(barClass, size === "md" ? "h-3.5" : "h-3")} />
+      <span className={cn(barClass, size === "md" ? "h-3" : "h-2.5")} />
+    </span>
+  )
+}
+
 export function ChannelRowFollowingBots({
   channelId,
   active = false,
+  showAvatars = true,
   previewBots,
 }: {
   channelId: string
   active?: boolean
+  showAvatars?: boolean
   previewBots?: readonly ChannelFollowingBot[]
 }) {
   const map = useContext(SidebarFollowingBotsContext)
   const bots = previewBots ?? map?.[channelId]
   const runningBots = useMemo(() => {
     if (!bots?.length) return []
-    const activeList: ChannelFollowingBot[] = []
-    for (const bot of bots) {
-      if (bot.running) activeList.push(bot)
-      if (activeList.length === MAX_CHANNEL_ROW_BOTS) break
-    }
-    return activeList
+    return bots.filter((bot) => bot.running)
   }, [bots])
 
   if (runningBots.length === 0) return null
 
+  const visibleBots = runningBots.slice(0, MAX_CHANNEL_ROW_BOTS)
+  const overflowCount = runningBots.length - visibleBots.length
   const label = runningBots.length === 1
-    ? `${runningBots[0]!.name} is running`
-    : `${runningBots.map((bot) => bot.name).join(", ")} are running`
+    ? `${visibleBots[0]!.name} is running`
+    : overflowCount > 0
+      ? `${visibleBots.map((bot) => bot.name).join(", ")} and ${overflowCount} more are running`
+      : `${visibleBots.map((bot) => bot.name).join(", ")} are running`
 
   return (
     <span
       data-testid={tid.channelRowFollowingBots(channelId)}
       aria-label={label}
       title={label}
-      className="pointer-events-none ml-auto inline-flex shrink-0 items-center gap-1"
+      className="pointer-events-none ml-auto inline-flex shrink-0 items-center gap-1.5"
     >
-      <span className="inline-flex items-center -space-x-1">
-        {runningBots.map((bot) => (
-          <span
-            key={bot.id}
-            className={cn(
-              "inline-flex rounded-full ring-1",
-              active ? "ring-sidebar-accent" : "ring-sidebar",
-            )}
-          >
-            <Avatar
-              label={bot.name}
-              seed={bot.id}
-              src={bot.avatar ?? undefined}
-              size={16}
-            />
+      {showAvatars && (
+        <span data-slot="following-bots-avatars-group" className="inline-flex items-center gap-1">
+          <span data-slot="following-bots-avatars" className="inline-flex items-center -space-x-1">
+            {visibleBots.map((bot) => (
+              <span
+                key={bot.id}
+                className={cn(
+                  "inline-flex rounded-full ring-1",
+                  active ? "ring-sidebar-accent" : "ring-sidebar",
+                )}
+              >
+                <Avatar
+                  label={bot.name}
+                  seed={bot.id}
+                  src={bot.avatar ?? undefined}
+                  size={16}
+                />
+              </span>
+            ))}
           </span>
-        ))}
-      </span>
-      <Loader2
-        aria-hidden="true"
-        className="size-3 shrink-0 animate-spin text-(--status-online) motion-reduce:animate-none"
-      />
+          {overflowCount > 0 && (
+            <span
+              data-slot="following-bots-overflow"
+              className="text-xs font-medium tabular-nums text-muted-foreground"
+            >
+              +{overflowCount}
+            </span>
+          )}
+        </span>
+      )}
+      <FollowingBotsWorkingIndicator />
     </span>
   )
 }
@@ -126,12 +165,14 @@ export function FollowingBotsToggleButton({
   open,
   totalCount,
   runningCount,
+  showCount = true,
   controlsId,
   onToggle,
 }: {
   open: boolean
   totalCount: number
   runningCount: number
+  showCount?: boolean
   controlsId?: string
   onToggle: () => void
 }) {
@@ -158,15 +199,11 @@ export function FollowingBotsToggleButton({
         open && "bg-accent text-foreground",
       )}
     >
-      <Eye className="size-4 shrink-0" aria-hidden />
-      <span className="text-xs font-medium tabular-nums">
-        {totalCount}
-      </span>
-      {runningCount > 0 && (
-        <span
-          aria-hidden
-          className="size-1.5 shrink-0 rounded-full bg-(--status-online)"
-        />
+      <FollowingBotsWorkingIndicator active={runningCount > 0} size="md" />
+      {showCount && (
+        <span className="text-xs font-medium tabular-nums">
+          {totalCount}
+        </span>
       )}
     </Button>
   )
@@ -216,11 +253,24 @@ function FollowingBotRow({
         {bot.name}
       </span>
       {showInlineState ? (
-        <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-          <span className={bot.running ? "text-foreground" : undefined}>
+        <span className="inline-flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+          <Badge
+            variant={bot.running ? "secondary" : "outline"}
+            className={cn(
+              "shrink-0 gap-1 px-1.5",
+              bot.running
+                ? "bg-(--status-online)/15 text-foreground"
+                : "text-muted-foreground",
+            )}
+          >
+            {bot.running && (
+              <span
+                aria-hidden
+                className="size-1.5 shrink-0 rounded-full bg-(--status-online)"
+              />
+            )}
             {bot.running ? "Running" : "Idle"}
-          </span>
-          <span aria-hidden>·</span>
+          </Badge>
           <time
             dateTime={bot.lastActivityAt}
             title={absoluteTime}
@@ -250,6 +300,7 @@ export function FollowingBotsTray({
   open,
   bots,
   runningCount,
+  showCount = true,
   loading = false,
   error = false,
   filter = null,
@@ -262,6 +313,7 @@ export function FollowingBotsTray({
   open: boolean
   bots: readonly ChannelFollowingBot[]
   runningCount: number
+  showCount?: boolean
   loading?: boolean
   error?: boolean
   filter?: FollowingBotsFilter | null
@@ -292,7 +344,7 @@ export function FollowingBotsTray({
   if (!open) return null
 
   const useMultiColumn = Math.max(runningBots.length, idleBots.length) > COMPACT_THRESHOLD
-  const showInlineState = !showTabs && activeBots.length <= COMPACT_THRESHOLD
+  const showInlineState = !useMultiColumn
 
   return (
     <section
@@ -305,20 +357,18 @@ export function FollowingBotsTray({
       )}
     >
       <div className="flex min-h-10 shrink-0 items-center gap-2 px-4 pt-2 pb-1">
-        <Eye
-          isAnimated={false}
-          className="size-4 shrink-0 text-muted-foreground"
-          aria-hidden
-        />
+        <FollowingBotsWorkingIndicator active={runningCount > 0} size="sm" />
         <h2
           id={headingId}
           className="text-xs font-semibold tracking-tight text-foreground"
         >
           Following
         </h2>
-        <span className="text-xs tabular-nums text-muted-foreground">
-          {totalCount}
-        </span>
+        {showCount && (
+          <span className="text-xs tabular-nums text-muted-foreground">
+            {totalCount}
+          </span>
+        )}
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {showTabs && (
             <Tabs
@@ -430,10 +480,11 @@ export function FollowingBotsTray({
 
 export function useConversationFollowingBots(
   channelId: string | null,
-  options?: { enabled?: boolean },
+  options?: { enabled?: boolean; showCount?: boolean },
 ) {
   const trayId = useId()
   const enabled = options?.enabled ?? true
+  const showCount = options?.showCount ?? true
   const drawer = useChannelFollowingBotsDrawerState(channelId)
   const query = useChannelFollowingBots(channelId, { enabled })
   const hasFollowingBots = enabled && query.bots.length > 0
@@ -443,6 +494,7 @@ export function useConversationFollowingBots(
       open={drawer.open}
       totalCount={query.bots.length}
       runningCount={query.runningCount}
+      showCount={showCount}
       controlsId={trayId}
       onToggle={drawer.toggle}
     />
@@ -454,6 +506,7 @@ export function useConversationFollowingBots(
       open={drawer.open}
       bots={query.bots}
       runningCount={query.runningCount}
+      showCount={showCount}
       loading={query.isPending && query.data === undefined}
       error={query.isError}
       filter={drawer.filter}

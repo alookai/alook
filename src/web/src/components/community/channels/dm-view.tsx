@@ -579,6 +579,7 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
   }, routeCommitted && routeReady)
   const followingBots = useConversationFollowingBots(dmId, {
     enabled: historyAllowed && !dmBlocked && !readDenied,
+    showCount: isGroupDm,
   })
 
   const hasDisplayableCache = historyAllowed && (messages.length > 0 || initialDisplayReady)

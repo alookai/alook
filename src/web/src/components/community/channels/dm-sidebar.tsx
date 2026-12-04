@@ -73,7 +73,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
         </div>
         <div className="truncate text-xs leading-tight text-muted-foreground">{previewText}</div>
       </div>
-      <ChannelRowFollowingBots channelId={dm.id} active={active} />
+      <ChannelRowFollowingBots channelId={dm.id} active={active} showAvatars={isGroup} />
       {!isGroup && isBlocked && <Ban className="size-4 shrink-0 text-destructive" />}
       {unread.showDot && <span className="size-2 shrink-0 rounded-full bg-primary" />}
     </CommunityNavigationLink>
@@ -133,7 +133,7 @@ export const DmSidebar = memo(function DmSidebar({
   })
   const virtualItems = virtualizer.getVirtualItems()
   return (
-    <aside className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <aside className="@container/sidebar-list flex min-h-0 min-w-0 flex-1 flex-col">
       <div data-slot="dm-sidebar-shortcuts" className="shrink-0 px-2 pt-4">
         <div className="relative isolate flex flex-col gap-1">
           <span

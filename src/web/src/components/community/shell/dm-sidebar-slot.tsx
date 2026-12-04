@@ -87,7 +87,7 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
   const openCreateGroup = useCallback(() => setCreateGroupOpen(true), [])
 
   const sidebar = useCallback(() => (
-    <DmFollowingBotsProvider enabled={routeCommitted}>
+    <DmFollowingBotsProvider enabled={routeCommitted && isDisplayReady && dms.length > 0}>
       <DmSidebar
         dms={dms}
         activeDm={currentChannelId}
@@ -116,7 +116,7 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
         />
       )}
     </DmFollowingBotsProvider>
-  ), [routeCommitted, dms, currentChannelId, dmsLoading, initialError, isFetching, retryDms, blockedUserIds, enterDm, openCreateGroup, createGroupOpen, onShowFriends, friendRequestCount, onShowMachines, onShowBots, onShowPrivacy, onShowSchedule, privacyActive, scheduleActive, friendsActive, machinesActive, botsActive])
+  ), [routeCommitted, isDisplayReady, dms, currentChannelId, dmsLoading, initialError, isFetching, retryDms, blockedUserIds, enterDm, openCreateGroup, createGroupOpen, onShowFriends, friendRequestCount, onShowMachines, onShowBots, onShowPrivacy, onShowSchedule, privacyActive, scheduleActive, friendsActive, machinesActive, botsActive])
 
   return sidebar()
 }

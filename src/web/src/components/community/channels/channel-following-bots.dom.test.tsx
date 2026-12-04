@@ -153,7 +153,9 @@ describe("FollowingBotsToggleButton + FollowingBotsTray", () => {
 
     expect(screen.getByTestId(tid.dmHeader)).toBeInTheDocument()
     expect(screen.getByTestId(tid.followingBotsToggle)).toHaveAttribute("aria-expanded", "true")
-    expect(screen.getByTestId(tid.followingBotsRow("bot_1"))).toHaveTextContent("AlliRunning·just now")
+    const row = screen.getByTestId(tid.followingBotsRow("bot_1"))
+    expect(row).toHaveTextContent("AlliRunningjust now")
+    expect(row.querySelector('[data-slot="badge"]')).toHaveTextContent("Running")
   })
 
   it("scales cleanly to 20 bots with Running default and Idle tab switching", () => {
@@ -227,7 +229,7 @@ describe("FollowingBotsToggleButton + FollowingBotsTray", () => {
     expect(screen.getByText("No bots are following this conversation.")).toBeInTheDocument()
   })
 
-  it("renders up to 3 running following-bot avatars with loading indicator on sidebar channel rows and hides idle/empty", () => {
+  it("renders up to 3 running following-bot avatars with working bars on sidebar channel rows and omits avatars on 1:1 DMs", () => {
     const idleOnly = [makeBot(1, { name: "IdleBot", running: false })]
     const view = render(createElement(ChannelRowFollowingBots, {
       channelId: "ch_row_1",
@@ -247,7 +249,48 @@ describe("FollowingBotsToggleButton + FollowingBotsTray", () => {
       previewBots: fiveRunning,
     }))
     const indicator = screen.getByTestId(tid.channelRowFollowingBots("ch_row_1"))
-    expect(indicator).toHaveAttribute("aria-label", "Alli, Cecilia, Elwira are running")
-    expect(indicator.querySelectorAll(".animate-spin")).toHaveLength(1)
+    expect(indicator).toHaveAttribute("aria-label", "Alli, Cecilia, Elwira and 1 more are running")
+    expect(indicator.querySelector('[data-slot="following-bots-avatars"]')?.children).toHaveLength(3)
+    expect(indicator.querySelector('[data-slot="following-bots-overflow"]')).toHaveTextContent("+1")
+    expect(indicator.querySelectorAll(".following-bots-working-bar")).toHaveLength(3)
+    expect(indicator.querySelector(".animate-spin")).toBeNull()
+
+    // 1:1 DM row omits duplicate avatar and renders only the working indicator.
+    view.rerender(createElement(ChannelRowFollowingBots, {
+      channelId: "dm_row_1",
+      showAvatars: false,
+      previewBots: [makeBot(1, { name: "Alli", running: true })],
+    }))
+    const dmIndicator = screen.getByTestId(tid.channelRowFollowingBots("dm_row_1"))
+    expect(dmIndicator.querySelector('[data-slot="following-bots-avatars"]')).toBeNull()
+    expect(dmIndicator.querySelector('[data-slot="following-bots-overflow"]')).toBeNull()
+    expect(dmIndicator.querySelectorAll(".following-bots-working-bar")).toHaveLength(3)
+    expect(dmIndicator.querySelectorAll("img, [data-slot='avatar']")).toHaveLength(0)
+
+    // 1:1 DM toggle & tray omit redundant single-bot count and render Running badge.
+    view.rerender(createElement(
+      "div",
+      null,
+      createElement(FollowingBotsToggleButton, {
+        open: true,
+        totalCount: 1,
+        runningCount: 1,
+        showCount: false,
+        onToggle: vi.fn(),
+      }),
+      createElement(FollowingBotsTray, {
+        open: true,
+        bots: [makeBot(1, { name: "Alli", running: true })],
+        runningCount: 1,
+        showCount: false,
+        nowMs: NOW_MS,
+        onClose: vi.fn(),
+      }),
+    ))
+    const dmToggle = screen.getByTestId(tid.followingBotsToggle)
+    expect(dmToggle).not.toHaveTextContent("1")
+    expect(dmToggle.querySelector('[data-slot="following-bots-working"]')).toHaveAttribute("data-active", "true")
+    const dmTray = screen.getByTestId(tid.followingBotsTray)
+    expect(dmTray.querySelector('[data-slot="badge"]')).toHaveTextContent("Running")
   })
 })

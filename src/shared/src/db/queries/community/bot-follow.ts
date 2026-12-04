@@ -442,7 +442,10 @@ export async function listFollowingBotsForUserDms(
       and(
         eq(communityChannelMember.userId, viewerUserId),
         eq(communityChannelMember.relation, "access"),
-        inArray(communityChannel.type, ["dm", "group_dm"]),
+        or(
+          eq(communityChannel.type, "dm"),
+          eq(communityChannel.type, "group_dm"),
+        ),
         eq(communityChannel.archived, 0),
         eq(user.isBot, true),
         isNull(user.deletedAt),

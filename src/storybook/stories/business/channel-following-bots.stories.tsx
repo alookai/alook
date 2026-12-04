@@ -157,6 +157,7 @@ function DmFollowingScene({ bots }: { bots: readonly ChannelFollowingBot[] }) {
                 open={open}
                 totalCount={bots.length}
                 runningCount={runningCount}
+                showCount={false}
                 onToggle={() => setOpen((value) => !value)}
               />
             )}
@@ -167,6 +168,7 @@ function DmFollowingScene({ bots }: { bots: readonly ChannelFollowingBot[] }) {
             open={open}
             bots={bots}
             runningCount={runningCount}
+            showCount={false}
             nowMs={FIXED_NOW_MS}
             onClose={() => setOpen(false)}
           />

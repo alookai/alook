@@ -447,7 +447,7 @@ function ChannelSidebarContent({
   )
 
   return (
-    <aside data-alook="channel-sidebar" className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <aside data-alook="channel-sidebar" className="@container/sidebar-list flex min-h-0 min-w-0 flex-1 flex-col">
       {!noHeader && (
         <header className="relative flex h-12 items-center gap-1 border-b border-border/40 px-2">
           <OfficialServerBadge official={official} className="absolute left-1 top-0.5 z-1" />
@@ -619,7 +619,7 @@ const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
       event.stopPropagation()
     },
     className: [
-      "relative ml-4 flex w-[calc(100%-1rem)] min-w-0 items-center rounded-md px-2 text-left text-xs font-medium focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+      "relative ml-4 flex w-[calc(100%-1rem)] min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-xs font-medium focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
       active
         ? "bg-sidebar-accent text-foreground"
         : muted
