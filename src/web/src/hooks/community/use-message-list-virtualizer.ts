@@ -64,7 +64,6 @@ export type UseMessageListVirtualizerOptions = {
   bridgeProxy?: VirtualizerBridgeProxy
   pinnedMessageIds?: readonly (string | null | undefined)[]
   transientPinKey?: string | null
-  initialAnchorMessageId?: string | null
 }
 
 function areStringArraysEqual(left: readonly string[], right: readonly string[]): boolean {
@@ -85,7 +84,6 @@ export function useMessageListVirtualizer({
   bridgeProxy,
   pinnedMessageIds = EMPTY_KEYS,
   transientPinKey = null,
-  initialAnchorMessageId = null,
 }: UseMessageListVirtualizerOptions): ReactVirtualizer<HTMLDivElement, HTMLElement> {
   const [viewportWidthBucket, setViewportWidthBucket] = useState<number | undefined>(() => (
     heightCache.peekCachedWidthBucket?.(scopeKey)
@@ -317,41 +315,12 @@ export function useMessageListVirtualizer({
     }
   }, [])
 
-  // Seed initialOffset to the expected landing position (explicit anchor message or ordinary tail)
-  // so warm channel/server/DM/thread mounts immediately render the visible window instead of
-  // mounting index 0..14 only to discard and remount the tail rows on the next commit.
-  // Ordinary entry always lands at the tail (never NewDivider), and uses the scope's cached width
-  // bucket without mutating/evicting heightCache.
-  const [initialOffset] = useState(() => {
-    if (items.length === 0) return 0
-    const viewportHeight = MESSAGE_LIST_INITIAL_RECT.height
-    if (initialAnchorMessageId) {
-      let prefix = 0
-      for (let i = 0; i < items.length; i += 1) {
-        const item = items[i]!
-        const isMatch =
-          (item.kind === "message" && item.m.id === initialAnchorMessageId)
-          || (item.kind === "bot_error_fold" && !item.expanded && item.hiddenMessageIds.includes(initialAnchorMessageId))
-        if (isMatch) {
-          return Math.max(0, prefix - Math.floor(viewportHeight / 2))
-        }
-        prefix += heightCache.resolveItemSize(scopeKey, item, viewportWidthBucket)
-      }
-    }
-    let total = tailPaddingEnd
-    for (let i = 0; i < items.length; i += 1) {
-      total += heightCache.resolveItemSize(scopeKey, items[i]!, viewportWidthBucket)
-    }
-    return Math.max(0, total - viewportHeight)
-  })
-
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLElement>({
     ...COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
     directDomUpdatesMode: "position",
     count: items.length,
     initialRect: MESSAGE_LIST_INITIAL_RECT,
-    initialOffset,
     getScrollElement,
     getItemKey,
     estimateSize,
@@ -366,15 +335,6 @@ export function useMessageListVirtualizer({
     followOnAppend: false,
     paddingEnd: tailPaddingEnd,
   })
-
-  // Install scroll-adjustment predicate synchronously before Commit 1 ref measurements run so
-  // TanStack Virtual never falls back to defaultShouldAdjust during initial mount with initialOffset > 0.
-  if (!virtualizer.shouldAdjustScrollPositionOnItemSizeChange) {
-    virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, delta) => {
-      if (isRemeasuringRef.current) return false
-      return scrollBridgeControlRef.current?.shouldAdjustScrollPositionOnItemSizeChange(item, delta) ?? false
-    }
-  }
 
   useLayoutEffect(() => {
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, delta) => {

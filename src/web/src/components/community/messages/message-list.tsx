@@ -111,7 +111,6 @@ function VirtualizedMessageRows({
     bridgeProxy,
     pinnedMessageIds,
     transientPinKey,
-    initialAnchorMessageId: resolvedProps.scrollToMessageId ?? resolvedProps.initialPositionMessageId ?? null,
   })
 
   const bindContainer = useCallback((node: HTMLDivElement | null) => {

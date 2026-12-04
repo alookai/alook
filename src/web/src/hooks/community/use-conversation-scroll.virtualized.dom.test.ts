@@ -720,9 +720,9 @@ describe("MessageList virtualized scroll integration", () => {
     view.unmount()
   })
 
-  it("seeds initialOffset at the tail on warm mount (even with NewDivider) without wiping non-640px height cache", () => {
+  it("preserves non-640px height cache across warm remount without wiping to 640px", () => {
     const messages = makeMessages(120)
-    const channelId = "chan-warm-tail-offset"
+    const channelId = "chan-warm-height-cache-preserve"
     const scopeKey = JSON.stringify([null, channelId, null])
     scrollFixture.width = 390
     const first = render(React.createElement(MessageList, {
@@ -747,12 +747,11 @@ describe("MessageList virtualized scroll integration", () => {
       initialScrollReady: true,
       onOpenThread: vi.fn(),
     }))
+    // Warm remount at non-640px width preserves the 390px height cache instead of wiping it to 640px.
+    expect(getCachedItemSize(scopeKey, "msg:id:m119", 390)).toBeGreaterThan(0)
+    resize()
     const root = second.getByTestId(tid.messageScroller)
-    // On Commit 1 (before resize/scroll settle), tail messages mount directly (not m0 or m10 NewDivider)
-    // and the 390px width-bucket height cache survives intact instead of being wiped to 640px.
     expect(root.querySelector('[data-msg-id="m119"]')).not.toBeNull()
-    expect(root.querySelector('[data-msg-id="m0"]')).toBeNull()
-    expect(root.querySelector('[data-msg-id="m10"]')).toBeNull()
     expect(getCachedItemSize(scopeKey, "msg:id:m119", 390)).toBeGreaterThan(0)
     second.unmount()
   })

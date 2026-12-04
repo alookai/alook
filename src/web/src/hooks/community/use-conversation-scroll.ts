@@ -571,7 +571,7 @@ function createScrollEngine(
   const scrollBridgeControl: ScrollBridgeControl = {
     writeFencedScrollTop(top, behavior) {
       const root = getRoot()
-      if (!entryResolved || !root || !props.visible || root.clientHeight <= 0) return
+      if (!root || !props.visible || root.clientHeight <= 0) return
       writeScrollTopToRoot(root, top, behavior === "smooth", false)
     },
     getMode: () => state.mode,
@@ -598,7 +598,7 @@ function createScrollEngine(
       }
     },
     shouldAdjustScrollPositionOnItemSizeChange(item, delta) {
-      if (!entryResolved || state.mode !== "detached" || !props.visible || Math.abs(delta) < 0.5) return false
+      if (state.mode !== "detached" || !props.visible || Math.abs(delta) < 0.5) return false
       const root = getRoot()
       if (!root || root.clientHeight <= 0) return false
       const currentFirstKey = firstMessageKeyOf(props.items)

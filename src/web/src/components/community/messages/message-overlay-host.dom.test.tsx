@@ -66,37 +66,37 @@ describe("MessageList shared overlay host", () => {
     expect(view.queryAllByRole("button", { name: "More actions" })).toHaveLength(0)
     expect(markedHookCalls).not.toHaveBeenCalled()
 
-    const rowA = view.getByTestId(tid.message("m28")).querySelector<HTMLElement>("[data-page-swipe-reply-row]")!
-    const rowB = view.getByTestId(tid.message("m29")).querySelector<HTMLElement>("[data-page-swipe-reply-row]")!
+    const row0 = view.getByTestId(tid.message("m0")).querySelector<HTMLElement>("[data-page-swipe-reply-row]")!
+    const row1 = view.getByTestId(tid.message("m1")).querySelector<HTMLElement>("[data-page-swipe-reply-row]")!
 
-    fireEvent.pointerEnter(rowA, { pointerType: "mouse" })
+    fireEvent.pointerEnter(row0, { pointerType: "mouse" })
     expect(view.queryAllByRole("button", { name: "More actions" })).toHaveLength(1)
     expect(markedHookCalls).not.toHaveBeenCalled()
 
-    fireEvent.pointerLeave(rowA, { pointerType: "mouse" })
-    fireEvent.pointerEnter(rowB, { pointerType: "mouse" })
+    fireEvent.pointerLeave(row0, { pointerType: "mouse" })
+    fireEvent.pointerEnter(row1, { pointerType: "mouse" })
     expect(view.queryAllByRole("button", { name: "More actions" })).toHaveLength(1)
 
-    fireEvent.pointerLeave(rowB, { pointerType: "mouse" })
+    fireEvent.pointerLeave(row1, { pointerType: "mouse" })
     expect(view.queryAllByRole("button", { name: "More actions" })).toHaveLength(0)
 
-    fireEvent.contextMenu(rowB, { button: 2, clientX: 120, clientY: 160 })
+    fireEvent.contextMenu(row1, { button: 2, clientX: 120, clientY: 160 })
     await waitFor(() => expect(screen.getByRole("menu")).toBeVisible())
-    expect(markedHookCalls).toHaveBeenCalledWith("m29", true)
+    expect(markedHookCalls).toHaveBeenCalledWith("m1", true)
     fireEvent.click(screen.getByRole("menuitem", { name: "Copy Text" }))
-    expect(onCopy).toHaveBeenCalledWith("m29", undefined)
+    expect(onCopy).toHaveBeenCalledWith("m1", undefined)
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
 
     // Touch tap opens the single shared touch menu
-    const bodyA = view.getByTestId(tid.message("m28")).querySelector<HTMLElement>("[data-community-message-body]")!
-    fireEvent.pointerDown(bodyA, { pointerType: "touch", pointerId: 7, button: 0, clientX: 100, clientY: 180 })
-    fireEvent.touchStart(bodyA)
-    fireEvent.touchEnd(bodyA)
-    fireEvent.click(bodyA, { button: 0, clientX: 100, clientY: 180 })
+    const body0 = view.getByTestId(tid.message("m0")).querySelector<HTMLElement>("[data-community-message-body]")!
+    fireEvent.pointerDown(body0, { pointerType: "touch", pointerId: 7, button: 0, clientX: 100, clientY: 180 })
+    fireEvent.touchStart(body0)
+    fireEvent.touchEnd(body0)
+    fireEvent.click(body0, { button: 0, clientX: 100, clientY: 180 })
     await waitFor(() => expect(document.querySelector("[data-message-touch-menu][data-open]")).not.toBeNull())
     expect(screen.getByRole("menuitem", { name: "Reply" })).toBeVisible()
     fireEvent.click(screen.getByRole("menuitem", { name: "Reply" }))
-    expect(onReply).toHaveBeenCalledWith("m28")
+    expect(onReply).toHaveBeenCalledWith("m0")
 
     view.unmount()
   })
