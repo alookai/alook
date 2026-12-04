@@ -65,6 +65,7 @@ export function handleMessageCreate(
   const viewerId = viewerUserIdRef.current
   const hasSeenMessage = wsStore.actions.hasSeenMessage(event.message.id)
   const isForeignFocused = event.message.authorId !== viewerId
+    && event.message.type !== "system"
     && matchesFocus(event)
   const projected = projectCommunityWsEventToDb(queryClient, event, contract)
   if (!projected) return

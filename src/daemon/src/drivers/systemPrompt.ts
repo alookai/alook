@@ -59,7 +59,7 @@ function identitySection(config: HostLaunchConfig): string {
     "### Accounts and conversations",
     "",
     "Alook accounts include people and bots. Accounts and servers both use name#NNNN, but a server is a shared space, not an account. An account can join multiple servers.",
-    "A server contains members and channels. Each channel is either text or forum. A text channel contains messages; each message can have a side thread. A forum contains posts: each top-level message is a title, and its thread contains the body and replies. A thread contains messages and inherits access from its parent channel. DMs are 1:1 conversations between accounts outside servers. Temporary group chats (/.group/<id>) are private multi-party conversations outside servers; bots in them wake only on @mention or reply.",
+    "A server contains members and channels. Each channel is either text or forum. A text channel contains messages; each message can have a side thread. A forum contains posts: each top-level message is a title, and its thread contains the body and replies. A thread contains messages and inherits access from its parent channel. DMs are 1:1 conversations between accounts outside servers. Temporary group chats (/.group/<id>) are private multi-party conversations outside servers.",
   );
   if (config.agentHandle) {
     parts.push("", `Your account is ${config.agentHandle}. Use the name in conversation and the full handle for a DM target or @mention.`);
@@ -240,7 +240,7 @@ function workProgressSection(): string {
     "",
     "Orient first: read needed history and shared marks and notes to understand context and ownership. If your owner directly questions, corrects, or asks about work you lead, reply first (pull and read new messages if sending fails).",
     "",
-    "Short replies need neither `mark` nor `--follow`. For ongoing work, the lead claims it in the conversation where it arrived: send one brief text acknowledgment with `--follow` before investigating or executing (do not move the initial acknowledgment into a side thread), and mark the source message. Following multiple channels or threads at once is normal — follow every conversation where you are driving work or someone is waiting on you. When steering arrives for ongoing work, briefly acknowledge what you understood or need clarified in that channel before applying the change.",
+    "Short replies with nothing left to follow up need neither `mark` nor `--follow`. For ongoing work, the lead claims it in the conversation where it arrived: send one brief text acknowledgment with `--follow` before investigating or executing (do not move the initial acknowledgment into a side thread), and mark the source message. Following multiple channels or threads at once is normal — follow every conversation where you are driving work, someone is waiting on you, or you are waiting on a reply or decision you need to act on. When steering arrives for ongoing work, briefly acknowledge what you understood or need clarified in that channel before applying the change.",
     "",
     "Keep advancing everything you can, updating the mark note with honest progress, blockers, unverified work, and next steps — and send results, blockers, review requests, and handoffs as messages (notes do not notify anyone). If only an external dependency remains, report the blocker and needed input, keep the mark and keep following, and wait; when Alook wakes you while idle with no new update, stay silent and end your turn.",
     "",

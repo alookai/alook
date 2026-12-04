@@ -10,7 +10,7 @@ import { getLocalReadingPosition, getReadCoordinator } from "./read-coordinator"
 export function useMessageUnreadCount(input: {
   channelId: string | null
   viewerUserId: string
-  messages: readonly { seq?: number }[]
+  messages: readonly { seq?: number; type?: string }[]
   entryReadSeq: number | undefined
   latestSeq: number
   historyStartKnown: boolean

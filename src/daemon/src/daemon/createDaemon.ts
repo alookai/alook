@@ -272,6 +272,13 @@ export interface CreateDaemonOptions {
    */
   agentCliPath?: string;
   tickIntervalMs?: number;
+  /** Override the typing heartbeat interval (primarily for tests; default 5_000ms). */
+  typingHeartbeatMs?: number;
+  /**
+   * Max duration an unfollowed channel keeps typing when the agent is
+   * concurrently active/following another channel (default 15_000ms).
+   */
+  concurrentUnfollowedTypingMaxMs?: number;
   /** Called when the server rejects our machine key (fatal — no reconnect). */
   onAuthRejected?: () => void;
   /** Optional machine metadata surfaced in the ready frame. */
@@ -995,7 +1002,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   };
 
   const typingHeartbeats = new Map<string, ReturnType<typeof setInterval>>();
-  const TYPING_HEARTBEAT_MS = 5_000;
+  const typingHeartbeatMs = opts.typingHeartbeatMs ?? 5_000;
+  const concurrentUnfollowedTypingMaxMs = opts.concurrentUnfollowedTypingMaxMs ?? 15_000;
   function stopTypingHeartbeat(agentId: string): void {
     const timer = typingHeartbeats.get(agentId);
     if (timer) {
@@ -1016,6 +1024,24 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     const state = managerRef?.agentActivity(agentId);
     if (state) reportAgentActivity({ agentId, state });
   }
+  function emitTypingHeartbeatTick(agentId: string): void {
+    const entries = typingTracker.snapshotEntries(agentId);
+    const nowMs = Date.now();
+    const isConcurrent = typingTracker.isConcurrent(agentId);
+    const followedList = followWatchdogRef?.getFollowedChannels(agentId) ?? [];
+    for (const { channelId, activatedAtMs } of entries) {
+      const isFollowed = Boolean(followWatchdogRef?.findFollowedChannel(agentId, { channelId }));
+      const hasOtherChannel = isConcurrent
+        || (!isFollowed && followedList.some((entry) => entry.channelId && entry.channelId !== channelId));
+      if (!isFollowed && hasOtherChannel && nowMs - activatedAtMs >= concurrentUnfollowedTypingMaxMs) {
+        if (typingTracker.remove(agentId, channelId)) {
+          channel.reportAgentTypingStop?.({ agentId, channelId });
+        }
+        continue;
+      }
+      channel.reportAgentTyping?.({ agentId, channelId });
+    }
+  }
   function startTypingHeartbeat(agentId: string): void {
     stopTypingHeartbeat(agentId);
     // Immediate emit + every 5s while active — comfortably refreshes the
@@ -1026,11 +1052,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       channel.reportAgentTyping?.({ agentId, channelId });
     }
     const timer = setInterval(() => {
-      for (const channelId of typingTracker.snapshot(agentId)) {
-        channel.reportAgentTyping?.({ agentId, channelId });
-      }
+      emitTypingHeartbeatTick(agentId);
       reassertAgentActivity(agentId);
-    }, TYPING_HEARTBEAT_MS);
+    }, typingHeartbeatMs);
     timer.unref?.();
     typingHeartbeats.set(agentId, timer);
   }

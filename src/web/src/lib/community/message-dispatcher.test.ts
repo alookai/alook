@@ -378,10 +378,53 @@ describe("planCommittedMessage", () => {
     const plan = await planCommittedMessage({} as never, "msg_1")
 
     expect(plan.wakeBotUserIds).toEqual(["bot_1"])
+    expect(plan.unreadPlainUserIds).toEqual([])
+    expect(plan.unreadMentionUserIds).toEqual([])
+    expect(plan.mentionUserIds).toEqual([])
+    expect(plan.pushUserIds).toEqual([])
     expect(plan.messageEvent.message.replyTo).toMatchObject({
       id: "reply_1",
       authorName: "Bot",
     })
+  })
+
+  it("delivers group_dm system events to bots and live timelines without human unread or push", async () => {
+    mockGetMessage.mockResolvedValue({
+      ...message,
+      channelId: "grp12345",
+      type: "system",
+      content: "Created the group and added Alice, Bot",
+    })
+    mockGetChannel.mockResolvedValue({
+      ...channel,
+      id: "grp12345",
+      serverId: null,
+      type: "group_dm",
+      name: null,
+    })
+    mockResolveRecipients.mockResolvedValue(["author_1", "human_peer", "bot_1"])
+    mockListAttention.mockResolvedValue([])
+    mockResolveEligibility.mockResolvedValue(new Map([
+      ["human_peer", state()],
+      ["bot_1", state({ isBot: true })],
+    ]))
+    mockFindWakeCandidates.mockResolvedValue([{
+      botUserId: "bot_1",
+      name: "Bot",
+      discriminator: "0001",
+      instruction: "",
+      machineId: "m1",
+      runtime: "codex",
+    }])
+
+    const plan = await planCommittedMessage({} as never, "msg_1")
+
+    expect(plan.contentUserIds).toEqual(["author_1", "human_peer"])
+    expect(plan.wakeBotUserIds).toEqual(["bot_1"])
+    expect(plan.unreadPlainUserIds).toEqual([])
+    expect(plan.unreadMentionUserIds).toEqual([])
+    expect(plan.mentionUserIds).toEqual([])
+    expect(plan.pushUserIds).toEqual([])
   })
 
   it("keeps forum-thread participants, mention-only attention, and parent access distinct", async () => {

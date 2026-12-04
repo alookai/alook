@@ -1082,6 +1082,7 @@ export async function getFirstPeerMessageAfterSeq(
     .from(communityMessage)
     .where(and(
       eq(communityMessage.channelId, target.channelId),
+      sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
       ne(communityMessage.authorId, target.viewerId),
       gt(communityMessage.seq, target.afterSeq),
       lte(communityMessage.seq, target.throughSeq),

@@ -285,6 +285,7 @@ export async function listEligibleUnreadChannels(
         and(
           inArray(communityChannel.id, jsonTextSet(db, ids)),
           eq(communityChannel.archived, 0),
+          sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
           ne(communityMessage.authorId, userId),
           or(
             and(
@@ -386,6 +387,7 @@ export async function listUnreadForumOpeners(
           isNull(communityChannel.parentChannelId),
           eq(communityChannel.type, "forum"),
           eq(communityChannel.archived, 0),
+          sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
           or(
             and(
               isNotNull(communityReadState.id),
@@ -641,6 +643,7 @@ function homeUnreadMessageConditions(
   return [
     inArray(communityChannel.id, jsonTextSet(db, ids)),
     eq(communityMessage.channelId, communityChannel.id),
+    sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
     ne(communityMessage.authorId, userId),
     gt(
       communityMessage.seq,
