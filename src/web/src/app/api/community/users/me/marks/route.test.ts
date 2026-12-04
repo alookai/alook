@@ -7,7 +7,7 @@ const mockListMarksForUser = vi.fn()
 const mockOtherBotMarks = vi.fn()
 const mockGetChannelsByIds = vi.fn()
 const mockGetServersByIds = vi.fn()
-const mockListAccessVisibleChannelIds = vi.fn()
+const mockListAccessVisibleAnchorScope = vi.fn()
 const mockToAgentMessages = vi.fn()
 const mockListByMessageIds = vi.fn()
 const mockGetMessageResources = vi.fn()
@@ -28,7 +28,7 @@ vi.mock("@alook/shared", async () => {
         listMarksForUser: (...args: unknown[]) => mockListMarksForUser(...args),
       },
       communityAgentInbox: {
-        listAccessVisibleChannelIdsForUser: (...args: unknown[]) => mockListAccessVisibleChannelIds(...args),
+        listAccessVisibleAnchorScopeForUser: (...args: unknown[]) => mockListAccessVisibleAnchorScope(...args),
         toAgentMessages: (...args: unknown[]) => mockToAgentMessages(...args),
       },
       communityMessage: { getMessagesByIdsInChannels: async (db: unknown, ids: string[], channels: string[]) => (await mockGetMessageResources(db, ids, channels)).filter((row: { id: string; channelId: string }) => ids.includes(row.id) && channels.includes(row.channelId)) },
@@ -89,7 +89,11 @@ describe("GET /api/community/users/me/marks", () => {
     mockOtherBotMarks.mockResolvedValue(new Map())
     mockGetChannelsByIds.mockResolvedValue([])
     mockGetServersByIds.mockResolvedValue([])
-    mockListAccessVisibleChannelIds.mockResolvedValue(["c1"])
+    mockListAccessVisibleAnchorScope.mockResolvedValue({
+      topLevelServerChannels: [{ id: "c1", type: "text", serverId: "s1", parentChannelId: null, archived: 0 }],
+      dmAndGroupChannels: [],
+      anchorChannelIds: ["c1"],
+    })
     mockListByMessageIds.mockResolvedValue([])
     mockGetMessageResources.mockResolvedValue([])
     mockToAgentMessages.mockResolvedValue([])
@@ -99,7 +103,7 @@ describe("GET /api/community/users/me/marks", () => {
     mockListMarksForUser.mockResolvedValue([])
     await GET(new NextRequest("http://localhost/api/community/users/me/marks"))
     const opts = mockListMarksForUser.mock.calls[0][2]
-    expect(opts.visibleChannelIds).toEqual(["c1"])
+    expect(opts.visibleAnchorChannelIds).toEqual(["c1"])
     expect(mockOtherBotMarks).not.toHaveBeenCalled()
   })
 
@@ -107,11 +111,15 @@ describe("GET /api/community/users/me/marks", () => {
     // DM channels carry server_id=NULL and are absent from
     // listVisibleChannelIdsForUser — without the union a marked DM message would
     // be silently dropped from the Marked tab (Gus /Gus/working #1025).
-    mockListAccessVisibleChannelIds.mockResolvedValue(["c1", "dm1"])
+    mockListAccessVisibleAnchorScope.mockResolvedValue({
+      topLevelServerChannels: [{ id: "c1", type: "text", serverId: "s1", parentChannelId: null, archived: 0 }],
+      dmAndGroupChannels: [{ id: "dm1", type: "dm", serverId: null, parentChannelId: null }],
+      anchorChannelIds: ["c1", "dm1"],
+    })
     mockListMarksForUser.mockResolvedValue([])
     await GET(new NextRequest("http://localhost/api/community/users/me/marks"))
     const opts = mockListMarksForUser.mock.calls[0][2]
-    expect(opts.visibleChannelIds).toEqual(["c1", "dm1"])
+    expect(opts.visibleAnchorChannelIds).toEqual(["c1", "dm1"])
   })
 
   it("hydrates server + channel names and carries the seq jump key + snapshot", async () => {
@@ -185,7 +193,7 @@ describe("GET /api/community/users/me/marks", () => {
     const res = await GET(new NextRequest("http://localhost/api/community/users/me/marks?limit=99999"))
     const body = await res.json()
     expect(body.limit).toBe(200) // MAX_INBOX_PAGE_SIZE
-    expect(mockListMarksForUser).toHaveBeenCalledWith({}, "u1", { limit: 200, visibleChannelIds: ["c1"] })
+    expect(mockListMarksForUser).toHaveBeenCalledWith({}, "u1", { limit: 200, visibleAnchorChannelIds: ["c1"] })
   })
 
   it("bot list is self-scoped, unbounded, attachment-batched, and agent-projected", async () => {
@@ -204,7 +212,7 @@ describe("GET /api/community/users/me/marks", () => {
       marked: [{ seq: "#42", channel: "/s#0001/c", content: { text: "task" }, note: "QA pending", updatedAt: null, otherBotMarks: [] }],
     })
     expect(mockListMarksForUser).toHaveBeenCalledWith({}, "bot_1", {
-      visibleChannelIds: ["c1"],
+      visibleAnchorChannelIds: ["c1"],
     })
     expect(mockListByMessageIds).toHaveBeenCalledOnce()
     expect(mockListByMessageIds).toHaveBeenCalledWith({}, ["m1"])

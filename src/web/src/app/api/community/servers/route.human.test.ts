@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server"
 
 const mocks = vi.hoisted(() => ({
   listUserServers: vi.fn(),
-  listVisibleChannelIdsForUser: vi.fn(),
+  listVisibleTopLevelChannelsForUser: vi.fn(),
   listEligibleUnreadChannels: vi.fn(),
   listUnreadMentionSources: vi.fn(),
 }))
@@ -36,7 +36,7 @@ vi.mock("@alook/shared", async () => {
       },
       communityChannel: {
         ...actual.queries.communityChannel,
-        listVisibleChannelIdsForUser: (...args: unknown[]) => mocks.listVisibleChannelIdsForUser(...args),
+        listVisibleTopLevelChannelsForUser: (...args: unknown[]) => mocks.listVisibleTopLevelChannelsForUser(...args),
       },
       communityInbox: {
         ...actual.queries.communityInbox,
@@ -56,7 +56,13 @@ describe("GET /api/community/servers — human unread seed", () => {
       { id: "server-a", name: "A", icon: null },
       { id: "server-b", name: "B", icon: null },
     ])
-    mocks.listVisibleChannelIdsForUser.mockResolvedValue(["channel-b"])
+    mocks.listVisibleTopLevelChannelsForUser.mockResolvedValue([{
+      id: "channel-b",
+      type: "text",
+      serverId: "server-b",
+      parentChannelId: null,
+      archived: 0,
+    }])
     mocks.listEligibleUnreadChannels.mockResolvedValue([])
     mocks.listUnreadMentionSources.mockResolvedValue([])
   })
@@ -104,11 +110,24 @@ describe("GET /api/community/servers — human unread seed", () => {
         },
       ],
     })
-    expect(mocks.listVisibleChannelIdsForUser).toHaveBeenCalledWith(expect.anything(), "viewer")
+    expect(mocks.listVisibleTopLevelChannelsForUser).toHaveBeenCalledWith(
+      expect.anything(),
+      "viewer",
+      { serverIds: ["server-a", "server-b"] },
+    )
     expect(mocks.listEligibleUnreadChannels).toHaveBeenCalledWith(
       expect.anything(),
       "viewer",
-      ["channel-b"],
+      [],
+      {
+        visibleTopLevelChannels: [{
+          id: "channel-b",
+          type: "text",
+          serverId: "server-b",
+          parentChannelId: null,
+          archived: 0,
+        }],
+      },
     )
   })
 

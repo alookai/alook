@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
-  listVisibleChannelIdsForUser: vi.fn(),
+  listVisibleTopLevelChannelsForUser: vi.fn(),
   listEligibleUnreadChannels: vi.fn(),
   listEligibleUnreadDms: vi.fn(),
   listEligibleUnreadGroupDms: vi.fn(),
@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("./channel", () => ({
-  listVisibleChannelIdsForUser: mocks.listVisibleChannelIdsForUser,
+  listVisibleTopLevelChannelsForUser: mocks.listVisibleTopLevelChannelsForUser,
   getChannelsByIds: mocks.getChannelsByIds,
 }))
 vi.mock("./group-dm", () => ({
@@ -55,7 +55,7 @@ import { buildDecisionCardEmbed, DecisionCardInputSchema } from "../../../commun
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mocks.listVisibleChannelIdsForUser.mockResolvedValue([])
+  mocks.listVisibleTopLevelChannelsForUser.mockResolvedValue([])
   mocks.listEligibleUnreadChannels.mockResolvedValue([])
   mocks.listEligibleUnreadDms.mockResolvedValue([{
     channelId: "dm_1",
@@ -231,7 +231,9 @@ describe("getAccountAttentionProjection", () => {
   ])
 
   it("projects assigned server questions and DM questions even when read, while excluding unassigned server polls and other-assignee cards", async () => {
-    mocks.listVisibleChannelIdsForUser.mockResolvedValue(["c1"])
+    mocks.listVisibleTopLevelChannelsForUser.mockResolvedValue([
+      { id: "c1", type: "text", serverId: "s1", parentChannelId: null, archived: 0 },
+    ])
     mocks.listEligibleUnreadDms.mockResolvedValue([])
     mocks.listReadableDmChannelIds.mockResolvedValue(["dm_1"])
     mocks.listReadableDmSummariesByChannelIds.mockResolvedValue([{
@@ -327,7 +329,9 @@ describe("getAccountAttentionProjection", () => {
   })
 
   it("caps pending Todo question items and downstream hydration to todoLimit and marks truncated", async () => {
-    mocks.listVisibleChannelIdsForUser.mockResolvedValue(["c1", "c2", "c3"])
+    mocks.listVisibleTopLevelChannelsForUser.mockResolvedValue(["c1", "c2", "c3"].map((id) => ({
+      id, type: "text", serverId: "s1", parentChannelId: null, archived: 0,
+    })))
     mocks.listReadableDmChannelIds.mockResolvedValue([])
     mocks.listEligibleUnreadChannels.mockResolvedValue([])
     mocks.listEligibleUnreadDms.mockResolvedValue([])
@@ -396,7 +400,7 @@ describe("getAccountAttentionProjection", () => {
       "user_1",
       ["c1", "c2", "c3"],
       [],
-      { limit: 3 },
+      { limit: 3, anchorScoped: true },
     )
     expect(snapshot.truncated).toBe(false)
     expect(snapshot.todosTruncated).toBe(true)

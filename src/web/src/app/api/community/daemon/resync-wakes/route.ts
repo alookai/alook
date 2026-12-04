@@ -51,20 +51,23 @@ export const POST = withAuth(machineAuthPolicy, async (_req, ctx) => {
 
   let attempted = 0
   const wokenBotIds = new Set<string>()
-  const visibleChannelIdsByBot = new Map<string, string[]>()
+  const anchorScopeByBot = new Map<
+    string,
+    Awaited<ReturnType<typeof queries.communityAgentInbox.listAccessVisibleAnchorScopeForUser>>
+  >()
 
   for (const bot of bots) {
-    const visibleChannelIds = await withD1Retry(
-      () => queries.communityAgentInbox.listAccessVisibleChannelIdsForUser(db, bot.id),
+    const anchorScope = await withD1Retry(
+      () => queries.communityAgentInbox.listAccessVisibleAnchorScopeForUser(db, bot.id),
       { route: "community/daemon/resync-wakes:visibility" },
     )
-    visibleChannelIdsByBot.set(bot.id, visibleChannelIds)
-    if (visibleChannelIds.length === 0) continue
+    anchorScopeByBot.set(bot.id, anchorScope)
+    if (anchorScope.anchorChannelIds.length === 0) continue
 
     const latest = await withD1Retry(
       () =>
         queries.communityAgentInbox.getLatestUnreadMessageForAgent(db, bot.id, {
-          accessVisibleChannelIds: visibleChannelIds,
+          anchorScope,
         }),
       { route: "community/daemon/resync-wakes:latest-unread" },
     )
@@ -90,10 +93,12 @@ export const POST = withAuth(machineAuthPolicy, async (_req, ctx) => {
   const markedBotIds: string[] = []
   for (const bot of bots) {
     if (wokenBotIds.has(bot.id)) continue
-    const visibleChannelIds = visibleChannelIdsByBot.get(bot.id) ?? []
-    if (visibleChannelIds.length === 0) continue
+    const anchorScope = anchorScopeByBot.get(bot.id)
+    if (!anchorScope || anchorScope.anchorChannelIds.length === 0) continue
     const markedCount = await withD1Retry(
-      () => queries.communityMessageMark.countMarksForUser(db, bot.id, { visibleChannelIds }),
+      () => queries.communityMessageMark.countMarksForUser(db, bot.id, {
+        visibleAnchorChannelIds: anchorScope.anchorChannelIds,
+      }),
       { route: "community/daemon/resync-wakes:count-marks" },
     ).catch((err: unknown) => {
       log.warn("community_resync_wakes_marked_count_failed", {

@@ -146,6 +146,7 @@ export const communityChannelMember = sqliteTable(
     unique("uq_channel_member").on(t.channelId, t.userId, t.relation),
     index("idx_channel_member_channel_relation_user").on(t.channelId, t.relation, t.userId),
     index("idx_channel_member_user").on(t.userId),
+    index("idx_channel_member_user_relation_channel").on(t.userId, t.relation, t.channelId),
   ]
 );
 
@@ -381,7 +382,9 @@ export const communityReadState = sqliteTable(
   (t) => [
     index("idx_community_read_state_channel_id_lookup").on(t.channelId),
     index("idx_community_read_state_last_read_message_id_lookup").on(t.lastReadMessageId),
-    index("idx_read_state_user").on(t.userId)]
+    index("idx_read_state_user").on(t.userId),
+    index("idx_read_state_user_channel_seq").on(t.userId, t.channelId, t.lastReadSeq),
+  ]
 );
 
 export const communityReadStateRevision = sqliteTable("community_read_state_revision", {

@@ -1,4 +1,4 @@
-import { eq, ne, or, isNull, isNotNull, and, count, inArray, desc, asc } from "drizzle-orm";
+import { eq, ne, or, isNull, isNotNull, and, count, inArray, desc, asc, sql } from "drizzle-orm";
 import { communityMessageMark, communityMessage, communityChannel } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../../index";
@@ -7,6 +7,7 @@ import { dmPeerReadableSql } from "./dm";
 import { formatHandle } from "../../../lib/discriminator";
 import type { OtherBotMark } from "../../../community-cli-contract";
 import { chunk, D1_MAX_IN_PARAMS, maxInParams } from "../_chunk";
+import { jsonTextSet } from "../_json-set";
 
 export async function markMessage(
   db: Database,
@@ -90,8 +91,40 @@ export async function isMessageMarked(
 export async function listMarksForUser(
   db: Database,
   userId: string,
-  opts: { limit?: number; visibleChannelIds?: string[] }
+  opts: { limit?: number; visibleChannelIds?: string[]; visibleAnchorChannelIds?: string[] }
 ) {
+  if (opts.visibleAnchorChannelIds !== undefined) {
+    const uniqueAnchorIds = [...new Set(opts.visibleAnchorChannelIds)];
+    if (uniqueAnchorIds.length === 0) return [];
+    const q = db
+      .select({
+        mark: communityMessageMark,
+        message: communityMessage,
+        author: user,
+      })
+      .from(communityMessageMark)
+      .innerJoin(
+        communityMessage,
+        eq(communityMessageMark.messageId, communityMessage.id)
+      )
+      .innerJoin(
+        communityChannel,
+        eq(communityChannel.id, communityMessageMark.channelId)
+      )
+      .innerJoin(user, eq(communityMessage.authorId, user.id))
+      .where(
+        and(
+          eq(communityMessageMark.userId, userId),
+          inArray(
+            sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
+            jsonTextSet(db, uniqueAnchorIds),
+          ),
+        ),
+      )
+      .orderBy(desc(communityMessageMark.createdAt));
+    return opts.limit !== undefined ? q.limit(opts.limit) : q;
+  }
+
   const runQuery = (extra: ReturnType<typeof inArray>[] = []) => {
     const q = db
       .select({
@@ -135,12 +168,35 @@ export async function listMarksForUser(
 export async function countMarksForUser(
   db: Database,
   userId: string,
-  opts: { visibleChannelIds: string[] }
+  opts: { visibleChannelIds?: string[]; visibleAnchorChannelIds?: string[] }
 ): Promise<number> {
-  if (opts.visibleChannelIds.length === 0) return 0;
+  if (opts.visibleAnchorChannelIds !== undefined) {
+    const uniqueAnchorIds = [...new Set(opts.visibleAnchorChannelIds)];
+    if (uniqueAnchorIds.length === 0) return 0;
+    const rows = await db
+      .select({ count: count() })
+      .from(communityMessageMark)
+      .innerJoin(
+        communityChannel,
+        eq(communityChannel.id, communityMessageMark.channelId),
+      )
+      .where(
+        and(
+          eq(communityMessageMark.userId, userId),
+          inArray(
+            sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
+            jsonTextSet(db, uniqueAnchorIds),
+          ),
+        ),
+      );
+    return rows[0]?.count ?? 0;
+  }
+
+  const visibleChannelIds = opts.visibleChannelIds ?? [];
+  if (visibleChannelIds.length === 0) return 0;
 
   const counts = await Promise.all(
-    chunk(opts.visibleChannelIds, D1_MAX_IN_PARAMS).map(async (ids) => {
+    chunk(visibleChannelIds, D1_MAX_IN_PARAMS).map(async (ids) => {
       const rows = await db
         .select({ count: count() })
         .from(communityMessageMark)

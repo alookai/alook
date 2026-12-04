@@ -25,7 +25,7 @@ const mockFindActiveAgentRunnerKeyByBearer = vi.fn()
 const mockGetUserInternal = vi.fn()
 const mockGetBotBinding = vi.fn()
 const mockListUnreadMessagesForAgent = vi.fn()
-const mockListAccessVisibleChannelIdsForUser = vi.fn()
+const mockListAccessVisibleAnchorScopeForUser = vi.fn()
 const mockToAgentMessages = vi.fn()
 const mockListByMessageIds = vi.fn()
 const mockCountMarksForUser = vi.fn()
@@ -42,7 +42,7 @@ vi.mock("@alook/shared", async () => {
         getBotBinding: (...a: unknown[]) => mockGetBotBinding(...a),
       },
       communityAgentInbox: {
-        listAccessVisibleChannelIdsForUser: (...a: unknown[]) => mockListAccessVisibleChannelIdsForUser(...a),
+        listAccessVisibleAnchorScopeForUser: (...a: unknown[]) => mockListAccessVisibleAnchorScopeForUser(...a),
         listUnreadMessagesForAgent: (...a: unknown[]) => mockListUnreadMessagesForAgent(...a),
         toAgentMessages: (...a: unknown[]) => mockToAgentMessages(...a),
       },
@@ -78,7 +78,11 @@ describe("POST /api/community/users/me/inbox/pull — bot arm (folds inboxPull)"
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", runtime: "claude", isActive: true })
     mockToAgentMessages.mockImplementation((_db: unknown, rows: unknown[]) => Promise.resolve(rows))
     mockListByMessageIds.mockResolvedValue([])
-    mockListAccessVisibleChannelIdsForUser.mockResolvedValue(["c_1"])
+    mockListAccessVisibleAnchorScopeForUser.mockResolvedValue({
+      topLevelServerChannels: [{ id: "c_1", type: "text", serverId: "s_1", parentChannelId: null, archived: 0 }],
+      dmAndGroupChannels: [],
+      anchorChannelIds: ["c_1"],
+    })
     mockCountMarksForUser.mockResolvedValue(0)
   })
 
@@ -117,7 +121,7 @@ describe("POST /api/community/users/me/inbox/pull — bot arm (folds inboxPull)"
     expect(mockFindActiveAgentRunnerKeyByBearer).toHaveBeenCalledOnce()
     expect(mockGetBotBinding).toHaveBeenCalledOnce()
     for (const [name, mock] of Object.entries({
-      visibility: mockListAccessVisibleChannelIdsForUser,
+      visibility: mockListAccessVisibleAnchorScopeForUser,
       unread: mockListUnreadMessagesForAgent,
       marks: mockCountMarksForUser,
       attachments: mockListByMessageIds,
@@ -132,7 +136,7 @@ describe("POST /api/community/users/me/inbox/pull — bot arm (folds inboxPull)"
 
     expect(res.status).toBe(200)
     await expect(res.json()).resolves.toEqual({ messages: [], hasMore: false, markedCount: 0 })
-    expect(mockListAccessVisibleChannelIdsForUser).not.toHaveBeenCalled()
+    expect(mockListAccessVisibleAnchorScopeForUser).not.toHaveBeenCalled()
     expect(mockListUnreadMessagesForAgent).not.toHaveBeenCalled()
     expect(mockCountMarksForUser).not.toHaveBeenCalled()
     expect(mockListByMessageIds).not.toHaveBeenCalled()
@@ -148,11 +152,15 @@ describe("POST /api/community/users/me/inbox/pull — bot arm (folds inboxPull)"
     expect(res.status).toBe(200)
     expect(mockListUnreadMessagesForAgent).toHaveBeenCalledWith(expect.anything(), "bot_1", {
       max: 6,
-      visibleChannelIds: ["c_1"],
+      anchorScope: {
+        topLevelServerChannels: [{ id: "c_1", type: "text", serverId: "s_1", parentChannelId: null, archived: 0 }],
+        dmAndGroupChannels: [],
+        anchorChannelIds: ["c_1"],
+      },
     })
-    expect(mockListAccessVisibleChannelIdsForUser).toHaveBeenCalledOnce()
+    expect(mockListAccessVisibleAnchorScopeForUser).toHaveBeenCalledOnce()
     expect(mockCountMarksForUser).toHaveBeenCalledWith(expect.anything(), "bot_1", {
-      visibleChannelIds: ["c_1"],
+      visibleAnchorChannelIds: ["c_1"],
     })
   })
 

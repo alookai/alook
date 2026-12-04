@@ -43,15 +43,15 @@ export const POST = withAuth(communityActorPolicy({ allowInactiveBot: true }), a
   }
   const max = Math.min(parsed.data.max ?? MAX_PULL, MAX_PULL)
 
-  const visibleChannelIds = await withD1Retry(
-    () => queries.communityAgentInbox.listAccessVisibleChannelIdsForUser(db, botUserId),
+  const anchorScope = await withD1Retry(
+    () => queries.communityAgentInbox.listAccessVisibleAnchorScopeForUser(db, botUserId),
     { route: "community/users/me/inbox/pull:visibility" },
   )
   const markedCountPromise = withD1Retry(
     () => queries.communityMessageMark.countMarksForUser(
       db,
       botUserId,
-      { visibleChannelIds },
+      { visibleAnchorChannelIds: anchorScope.anchorChannelIds },
     ),
     { route: "community/users/me/inbox/pull:count-marks" },
   ).catch((err: unknown) => {
@@ -66,7 +66,7 @@ export const POST = withAuth(communityActorPolicy({ allowInactiveBot: true }), a
       () => queries.communityAgentInbox.listUnreadMessagesForAgent(
         db,
         botUserId,
-        { max: max + 1, visibleChannelIds },
+        { max: max + 1, anchorScope },
       ),
       { route: "community/users/me/inbox/pull:list-unread" },
     ),

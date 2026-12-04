@@ -18,7 +18,12 @@ vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }));
 
 const mockFindCred = vi.fn();
 const mockListBotsForMachine = vi.fn();
-const mockListAccessVisibleChannelIdsForUser = vi.fn();
+const mockListAccessVisibleAnchorScopeForUser = vi.fn();
+const DEFAULT_ANCHOR_SCOPE = {
+  topLevelServerChannels: [{ id: "ch_1", type: "text", serverId: "srv_1", parentChannelId: null, archived: 0 }],
+  dmAndGroupChannels: [],
+  anchorChannelIds: ["ch_1"],
+};
 const mockGetLatestUnreadMessageForAgent = vi.fn();
 const mockCountMarksForUser = vi.fn();
 const mockDispatchOneUnreadWake = vi.fn();
@@ -38,8 +43,8 @@ vi.mock("@alook/shared", async () => {
         listBotsForMachine: (...a: unknown[]) => mockListBotsForMachine(...a),
       },
       communityAgentInbox: {
-        listAccessVisibleChannelIdsForUser: (...a: unknown[]) =>
-          mockListAccessVisibleChannelIdsForUser(...a),
+        listAccessVisibleAnchorScopeForUser: (...a: unknown[]) =>
+          mockListAccessVisibleAnchorScopeForUser(...a),
         getLatestUnreadMessageForAgent: (...a: unknown[]) =>
           mockGetLatestUnreadMessageForAgent(...a),
       },
@@ -71,8 +76,8 @@ describe("POST /api/community/daemon/resync-wakes", () => {
     mockDispatchOneUnreadWake.mockReset();
     mockResyncBotPrivateInboxForBots.mockReset();
     mockResyncBotPrivateInboxForBots.mockResolvedValue({ attempted: 0, dispatched: 0, blocked: 0, dispatchedBotIds: [] });
-    mockListAccessVisibleChannelIdsForUser.mockReset();
-    mockListAccessVisibleChannelIdsForUser.mockResolvedValue(["ch_1"]);
+    mockListAccessVisibleAnchorScopeForUser.mockReset();
+    mockListAccessVisibleAnchorScopeForUser.mockResolvedValue(DEFAULT_ANCHOR_SCOPE);
     mockCountMarksForUser.mockReset();
     mockCountMarksForUser.mockResolvedValue(0);
     mockBindingFetch.mockReset();
@@ -89,7 +94,7 @@ describe("POST /api/community/daemon/resync-wakes", () => {
     const res = await POST(req({ Authorization: "Bearer cmk_ok" }));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ attempted: 0, markedBotIds: [] });
-    expect(mockListAccessVisibleChannelIdsForUser).not.toHaveBeenCalled();
+    expect(mockListAccessVisibleAnchorScopeForUser).not.toHaveBeenCalled();
     expect(mockGetLatestUnreadMessageForAgent).not.toHaveBeenCalled();
     expect(mockCountMarksForUser).not.toHaveBeenCalled();
     expect(mockDispatchOneUnreadWake).not.toHaveBeenCalled();
@@ -110,7 +115,7 @@ describe("POST /api/community/daemon/resync-wakes", () => {
     expect(mockGetLatestUnreadMessageForAgent).toHaveBeenCalledWith(
       expect.anything(),
       "bot_1",
-      { accessVisibleChannelIds: ["ch_1"] },
+      { anchorScope: DEFAULT_ANCHOR_SCOPE },
     );
     expect(mockDispatchOneUnreadWake).toHaveBeenCalledWith(
       expect.anything(),
@@ -133,7 +138,7 @@ describe("POST /api/community/daemon/resync-wakes", () => {
     expect(mockCountMarksForUser).toHaveBeenCalledWith(
       expect.anything(),
       "bot_1",
-      { visibleChannelIds: ["ch_1"] },
+      { visibleAnchorChannelIds: ["ch_1"] },
     );
     expect(await res.json()).toEqual({ attempted: 0, markedBotIds: [] });
   });
@@ -174,7 +179,7 @@ describe("POST /api/community/daemon/resync-wakes", () => {
     expect(mockCountMarksForUser).toHaveBeenCalledWith(
       expect.anything(),
       "bot_marked",
-      { visibleChannelIds: ["ch_1"] },
+      { visibleAnchorChannelIds: ["ch_1"] },
     );
     expect(await res.json()).toEqual({ attempted: 1, markedBotIds: ["bot_marked"] });
   });
@@ -183,7 +188,11 @@ describe("POST /api/community/daemon/resync-wakes", () => {
     mockListBotsForMachine.mockResolvedValue([
       { id: "bot_no_access", name: "Hidden", description: "" },
     ]);
-    mockListAccessVisibleChannelIdsForUser.mockResolvedValue([]);
+    mockListAccessVisibleAnchorScopeForUser.mockResolvedValue({
+      topLevelServerChannels: [],
+      dmAndGroupChannels: [],
+      anchorChannelIds: [],
+    });
 
     const res = await POST(req({ Authorization: "Bearer cmk_ok" }));
 
@@ -273,7 +282,7 @@ describe("resync wake transport", () => {
     vi.stubGlobal("fetch", mockHttpFetch);
     mockFindCred.mockResolvedValue({ credentialId: "cmk_ok", userId: "u_1", machineId: "cm_1" });
     mockListBotsForMachine.mockResolvedValue([{ id: "bot_1" }]);
-    mockListAccessVisibleChannelIdsForUser.mockResolvedValue(["ch_1"]);
+    mockListAccessVisibleAnchorScopeForUser.mockResolvedValue(DEFAULT_ANCHOR_SCOPE);
     mockCountMarksForUser.mockResolvedValue(0);
     mockResyncBotPrivateInboxForBots.mockResolvedValue({ attempted: 0, dispatched: 0, blocked: 0, dispatchedBotIds: [] });
     mockGetLatestUnreadMessageForAgent.mockResolvedValue({ messageId: "msg_1" });
