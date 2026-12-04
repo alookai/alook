@@ -70,7 +70,7 @@ export function BotCardView({ bot, online, statusKnown, statusLabel, statusActio
       onClick={handleClick}
       className={cn(
         "flex flex-col gap-3 p-4",
-        onClick && "cursor-pointer transition-colors hover:bg-accent/40 hover:ring-foreground/20 has-data-[slot=bot-card-primary-action]:focus-within:ring-2 has-data-[slot=bot-card-primary-action]:focus-within:ring-ring",
+        onClick && "cursor-pointer transition-colors hover:bg-accent/40 hover:ring-foreground/20 has-[[data-slot=bot-card-primary-action]:focus-visible]:ring-2 has-[[data-slot=bot-card-primary-action]:focus-visible]:ring-ring",
       )}
     >
       <div className="flex items-start justify-between gap-3">
