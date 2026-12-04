@@ -84,6 +84,7 @@ export function useSplitPanelRevealMotion({
   ref,
   open,
   settled,
+  scopeKey,
   enabled = true,
   offsetX = 16,
   durationMs = 200,
@@ -92,19 +93,20 @@ export function useSplitPanelRevealMotion({
   ref: RefObject<HTMLElement | null>
   open: boolean
   settled: boolean
+  scopeKey?: string
   enabled?: boolean
   offsetX?: number
   durationMs?: number
   startOpacity?: number
 }) {
-  const prevSettledOpenRef = useRef<boolean | null>(null)
+  const prevSettledRef = useRef<{ open: boolean; scopeKey?: string } | null>(null)
   const activeAnimationRef = useRef<Animation | null>(null)
 
   useLayoutEffect(() => {
     if (!settled) return
-    const prev = prevSettledOpenRef.current
-    prevSettledOpenRef.current = open
-    if (!enabled || prev !== false || !open) return
+    const prev = prevSettledRef.current
+    prevSettledRef.current = { open, scopeKey }
+    if (!enabled || prev === null || prev.scopeKey !== scopeKey || prev.open !== false || !open) return
     const element = ref.current
     if (!element || typeof element.animate !== "function") return
 
@@ -130,7 +132,7 @@ export function useSplitPanelRevealMotion({
     }
     animation.addEventListener?.("finish", clear, { once: true })
     animation.addEventListener?.("cancel", clear, { once: true })
-  }, [durationMs, enabled, offsetX, open, ref, settled, startOpacity])
+  }, [durationMs, enabled, offsetX, open, ref, scopeKey, settled, startOpacity])
 
   useEffect(() => () => {
     activeAnimationRef.current?.cancel()

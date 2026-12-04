@@ -4143,14 +4143,13 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
 }
 
 .alook-lightbox-overlay {
-  animation: alook-lightbox-backdrop-in 220ms ease-out both;
-  transition: opacity 220ms ease-out, backdrop-filter 220ms ease-out;
+  animation: alook-lightbox-backdrop-in 200ms ease-out backwards;
+  transition: opacity 200ms ease-out;
 }
 
 .alook-lightbox-overlay-closing {
   opacity: 0 !important;
-  backdrop-filter: none !important;
-  transition: opacity 220ms ease-out, backdrop-filter 220ms ease-out;
+  transition: opacity 200ms ease-out;
 }
 
 .alook-lightbox-chrome {

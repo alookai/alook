@@ -278,6 +278,7 @@ describe("ThreadSplitView", () => {
       const toggled = render(createElement(ThreadSplitView, {
         split: false,
         conversationSubtype: "text",
+        revealScopeKey: "ch-a",
         parent: null,
         thread: createElement("span", null, "Channel"),
       }))
@@ -286,6 +287,7 @@ describe("ThreadSplitView", () => {
       toggled.rerender(createElement(ThreadSplitView, {
         split: true,
         conversationSubtype: "thread",
+        revealScopeKey: "ch-a",
         parent: createElement("span", null, "Parent"),
         thread: createElement("span", null, "Thread"),
       }))
@@ -294,6 +296,22 @@ describe("ThreadSplitView", () => {
         { opacity: 0.6, transform: "translate3d(16px, 0, 0)" },
         { opacity: 1, transform: "translate3d(0, 0, 0)" },
       ])
+
+      toggled.rerender(createElement(ThreadSplitView, {
+        split: false,
+        conversationSubtype: "text",
+        revealScopeKey: "ch-a",
+        parent: null,
+        thread: createElement("span", null, "Channel"),
+      }))
+      toggled.rerender(createElement(ThreadSplitView, {
+        split: true,
+        conversationSubtype: "thread",
+        revealScopeKey: "ch-b",
+        parent: createElement("span", null, "Other Parent"),
+        thread: createElement("span", null, "Other Thread"),
+      }))
+      expect(animate).toHaveBeenCalledTimes(1)
 
       toggled.unmount()
       expect(cancel).toHaveBeenCalledTimes(1)

@@ -200,6 +200,7 @@ function ChannelRouteFrame(target: RouteTarget) {
       <ThreadSplitView
         modeMarkerRef={modeMarkerRef}
         split={split} layoutPending={layoutPending} resolvingParent={resolvingLayout || resolvingParent} conversationSubtype={isThread ? "thread" : routeModel.skeletonSubtype}
+        revealScopeKey={parent?.id ?? channelId}
         parentReadPaused={parentReadPaused} onResumeParentRead={resumeParentRead}
         parent={split && parent ? <ThreadSplitParentSurface
           key={JSON.stringify([currentUser.id, serverId, parent.id])}

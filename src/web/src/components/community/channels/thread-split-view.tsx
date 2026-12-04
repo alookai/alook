@@ -36,6 +36,7 @@ export function ThreadSplitView({
   modeMarkerRef,
   parentReadPaused = false,
   onResumeParentRead,
+  revealScopeKey,
 }: {
   split: boolean
   layoutPending?: boolean
@@ -46,6 +47,7 @@ export function ThreadSplitView({
   modeMarkerRef?: RefCallback<HTMLElement>
   parentReadPaused?: boolean
   onResumeParentRead?: () => void
+  revealScopeKey?: string
 }) {
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: "community-thread-split-layout",
@@ -74,6 +76,7 @@ export function ThreadSplitView({
     ref: threadSectionRef,
     open: split,
     settled: !layoutPending && !resolvingParent,
+    scopeKey: revealScopeKey,
     enabled: isThread,
   })
 

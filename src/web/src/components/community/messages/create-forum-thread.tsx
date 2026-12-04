@@ -171,7 +171,7 @@ export function CreateForumThread({
             onCancelGuarded()
           }
         }}
-        className="alook-tray-enter flex w-full min-w-0 shrink-0 flex-col border-b border-border px-4 py-3"
+        className="alook-tray-enter origin-top flex w-full min-w-0 shrink-0 flex-col border-b border-border px-4 py-3"
       >
         <div className="flex items-center gap-2 px-2">
           <Input variant="frameless"
