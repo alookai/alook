@@ -4,8 +4,9 @@ import { IconButton } from "@/components/ui/icon-button"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import type React from "react"
-import { memo, useCallback, useId } from "react"
+import { memo, useCallback, useId, useRef } from "react"
 import { ChevronDown, Plus, Settings, MessagesSquare, MessageSquareLock, Trash2 } from "@/components/icons/lucide";
+import { useExpandRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import { ChannelDndBinding, useChannelDndRow } from "./channel-dnd"
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, isKeyboardContextMenu } from "@/components/ui/context-menu"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
@@ -78,6 +79,8 @@ export const SortableCategory = memo(function SortableCategory({
     menu.onOpenChange(nextOpen, details)
   }, [menu, menuActivated, setMenuActivated])
   const descriptionId = useId()
+  const contentRef = useRef<HTMLDivElement>(null)
+  useExpandRevealMotion({ ref: contentRef, open })
   const handleToggle = () => {
     if (hasChannels && !suppressClick()) onToggle(catDndId)
   }
@@ -144,7 +147,7 @@ export const SortableCategory = memo(function SortableCategory({
         <Plus className="size-3" />
       </IconButton>
       )}
-      {hasChannels && <ChevronDown className={`pointer-events-none size-3 shrink-0 transition-transform ${open ? "" : "-rotate-90"}`} aria-hidden="true" />}
+      {hasChannels && <ChevronDown className={`pointer-events-none size-3 shrink-0 transition-transform duration-180 ease-out motion-reduce:transition-none ${open ? "" : "-rotate-90"}`} aria-hidden="true" />}
     </>
   )
   const canDelete = Boolean(onRequestDelete || onDelete)
@@ -185,7 +188,7 @@ export const SortableCategory = memo(function SortableCategory({
         />
       )}
       {open && children != null && (
-        <div className={`rounded-md transition-colors ${isOver ? "bg-accent/40" : ""}`}>
+        <div ref={contentRef} className={`rounded-md transition-colors ${isOver ? "bg-accent/40" : ""}`}>
           {children}
         </div>
       )}

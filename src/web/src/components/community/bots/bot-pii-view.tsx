@@ -1,7 +1,8 @@
 "use client"
 
-import { useEffect } from "react"
+import { useEffect, useRef } from "react"
 import { RefreshCw } from "@/components/icons/lucide";
+import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
@@ -25,6 +26,9 @@ function BotPipeline({ botId, botName, machineId, online }: { botId: string; bot
   const [input, setInput] = useAtom(useCreateAtom(""))
   const active = useConversationActivity()
   const { clearPreview } = pii
+  const listRevealRef = useRef<HTMLDivElement>(null)
+  const loadingFilters = !pii.snapshot && !pii.unavailable && !pii.error
+  useSkeletonRevealMotion({ ref: listRevealRef, loading: loadingFilters })
   useEffect(() => { if (!active) { setInput(""); clearPreview() } }, [active, setInput, clearPreview])
   return (
     <BotPiiWorkspace
@@ -34,8 +38,8 @@ function BotPipeline({ botId, botName, machineId, online }: { botId: string; bot
         result={pii.output} triggeredFilters={pii.triggeredFilters} pending={pii.previewPending} error={pii.previewError ?? pii.unavailable}
         disabled={pii.pending || !pii.snapshot || Boolean(pii.unavailable)} onRun={() => { void pii.preview(input) }} />}
     >
-      {pii.snapshot ? <BotPiiList botName={botName} plugins={pii.snapshot.plugins} pending={pii.pending} error={pii.error} unavailable={pii.unavailable}
-        onSetEnabled={(id, enabled) => { void pii.setEnabled(id, enabled) }} onDelete={pii.remove} />
+      {pii.snapshot ? <div ref={listRevealRef}><BotPiiList botName={botName} plugins={pii.snapshot.plugins} pending={pii.pending} error={pii.error} unavailable={pii.unavailable}
+        onSetEnabled={(id, enabled) => { void pii.setEnabled(id, enabled) }} onDelete={pii.remove} /></div>
         : pii.unavailable || pii.error ? <p role={pii.error ? "alert" : "status"} className="text-sm text-muted-foreground">{pii.unavailable ?? pii.error}</p>
         : <div role="status" aria-label="Loading filters" className="flex flex-col gap-4">{[0, 1, 2].map(id => <Skeleton key={id} className="h-24 w-full rounded-md" />)}</div>}
     </BotPiiWorkspace>

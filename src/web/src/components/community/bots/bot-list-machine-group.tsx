@@ -1,5 +1,6 @@
 import { Network, Activity, ChevronDown, Link2, Monitor, MoreVertical, RotateCcw } from "@/components/icons/lucide";
 import { isPresenceOnline } from "@alook/shared"
+import { animateExpandReveal } from "@/hooks/use-surface-continuity-motion"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -63,16 +64,23 @@ export function renderBotMachineGroup(
             aria-expanded={!collapsed}
             aria-label={`${collapsed ? "Expand" : "Collapse"} ${label}`}
             onClick={() => {
+              const expanding = collapsed
               controller.setCollapsedMachines((current) => {
                 const next = new Set(current)
                 if (next.has(machineId)) next.delete(machineId)
                 else next.add(machineId)
                 return next
               })
+              if (expanding) {
+                requestAnimationFrame(() => {
+                  const cards = controller.groupRefs.current[machineId]?.querySelector<HTMLElement>("[data-bot-machine-cards]")
+                  animateExpandReveal(cards ?? null)
+                })
+              }
             }}
           >
             <ChevronDown
-              className={`size-3 shrink-0 text-muted-foreground transition-transform ${collapsed ? "-rotate-90" : ""}`}
+              className={`size-3 shrink-0 text-muted-foreground transition-transform duration-180 ease-out motion-reduce:transition-none ${collapsed ? "-rotate-90" : ""}`}
             />
             <Monitor className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="truncate font-mono text-xs font-medium text-muted-foreground">
@@ -99,7 +107,7 @@ export function renderBotMachineGroup(
           <MachineQuotaSummary machineId={machineId} entries={machine?.quota} />
         </div>
       </div>
-      <div className="flex flex-col gap-3" hidden={collapsed}>
+      <div data-bot-machine-cards="" className="flex flex-col gap-3" hidden={collapsed}>
         {bots.map((bot) => {
           const online = bot.isActive
             && controller.profilesByUserId.get(bot.id)?.presence === "online"

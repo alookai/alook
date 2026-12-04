@@ -139,3 +139,120 @@ export function useSplitPanelRevealMotion({
     activeAnimationRef.current = null
   }, [])
 }
+
+/**
+ * Trigger a one-shot GPU-only expand reveal on a DOM node (respects reduced motion).
+ */
+export function animateExpandReveal(
+  element: HTMLElement | null,
+  { offsetY = -4, durationMs = 180 }: { offsetY?: number; durationMs?: number } = {},
+): Animation | null {
+  if (!element || typeof element.animate !== "function") return null
+  const reduced = isReducedMotion()
+  return reduced
+    ? element.animate(
+        [{ opacity: 0.85 }, { opacity: 1 }],
+        { duration: 100, easing: "ease-out" },
+      )
+    : element.animate(
+        [
+          { opacity: 0.25, transform: `translate3d(0, ${offsetY}px, 0)` },
+          { opacity: 1, transform: "translate3d(0, 0, 0)" },
+        ],
+        { duration: durationMs, easing: "cubic-bezier(0.2, 0, 0, 1)" },
+      )
+}
+
+/**
+ * GPU-only reveal when an expandable section opens (`open: false -> true`).
+ * Suppressed on initial mount so already-expanded sections never replay.
+ */
+export function useExpandRevealMotion({
+  ref,
+  open,
+  enabled = true,
+  offsetY = -4,
+  durationMs = 180,
+}: {
+  ref: RefObject<HTMLElement | null>
+  open: boolean
+  enabled?: boolean
+  offsetY?: number
+  durationMs?: number
+}) {
+  const prevOpenRef = useRef<boolean | null>(null)
+  const activeAnimationRef = useRef<Animation | null>(null)
+
+  useLayoutEffect(() => {
+    const prev = prevOpenRef.current
+    prevOpenRef.current = open
+    if (!enabled || prev !== false || !open) return
+
+    activeAnimationRef.current?.cancel()
+    const animation = animateExpandReveal(ref.current, { offsetY, durationMs })
+    if (!animation) return
+    activeAnimationRef.current = animation
+    const clear = () => {
+      if (activeAnimationRef.current === animation) {
+        activeAnimationRef.current = null
+      }
+    }
+    animation.addEventListener?.("finish", clear, { once: true })
+    animation.addEventListener?.("cancel", clear, { once: true })
+  }, [durationMs, enabled, offsetY, open, ref])
+
+  useEffect(() => () => {
+    activeAnimationRef.current?.cancel()
+    activeAnimationRef.current = null
+  }, [])
+}
+
+/**
+ * Pure opacity fade when a surface actually transitions from skeleton to loaded
+ * content (`loading: true -> false`). Zero-CLS and skipped on instant cached loads.
+ */
+export function useSkeletonRevealMotion({
+  ref,
+  loading,
+  enabled = true,
+  durationMs = 160,
+}: {
+  ref: RefObject<HTMLElement | null>
+  loading: boolean
+  enabled?: boolean
+  durationMs?: number
+}) {
+  const hadSkeletonRef = useRef(loading)
+  const activeAnimationRef = useRef<Animation | null>(null)
+
+  useLayoutEffect(() => {
+    if (loading) {
+      hadSkeletonRef.current = true
+      return
+    }
+    if (!enabled || !hadSkeletonRef.current) return
+    hadSkeletonRef.current = false
+    const element = ref.current
+    if (!element || typeof element.animate !== "function") return
+
+    activeAnimationRef.current?.cancel()
+    const reduced = isReducedMotion()
+    const animation = element.animate(
+      [{ opacity: 0 }, { opacity: 1 }],
+      { duration: reduced ? 100 : durationMs, easing: "ease-out" },
+    )
+    activeAnimationRef.current = animation
+    const clear = () => {
+      if (activeAnimationRef.current === animation) {
+        activeAnimationRef.current = null
+      }
+    }
+    animation.addEventListener?.("finish", clear, { once: true })
+    animation.addEventListener?.("cancel", clear, { once: true })
+  }, [durationMs, enabled, loading, ref])
+
+  useEffect(() => () => {
+    activeAnimationRef.current?.cancel()
+    activeAnimationRef.current = null
+  }, [])
+}

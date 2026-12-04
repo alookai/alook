@@ -54,6 +54,7 @@ import { removeCommunityParam } from "@/lib/community/community-route"
 import { MachineCapacityUsage, MachineLimitDialog } from "./machine-capacity"
 import { GuideMeAvatarMotion } from "./guide-me-avatar-motion"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
+import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 
 const MACHINE_LIST_HEADING_CLASS =
   "flex flex-col items-stretch gap-4 sm:flex-row sm:items-center sm:justify-between"
@@ -398,6 +399,9 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     }
   }, [closePair, queryClient, setLimitOpen, source])
 
+  const contentRef = useRef<HTMLDivElement>(null)
+  useSkeletonRevealMotion({ ref: contentRef, loading: machinesLoading })
+
   if (machinesLoading) {
     return <MachineListSkeleton onBack={onBack} />
   }
@@ -406,7 +410,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
 
   if (machines.length === 0) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div ref={contentRef} className="flex min-h-0 flex-1 flex-col">
         {backBar}
         <div ref={emptyStageRef} data-slot="empty-state" className="flex flex-1 flex-col items-center justify-center gap-4 p-12 text-center">
           <div className="w-full max-w-70 overflow-hidden rounded-xl">
@@ -468,7 +472,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div ref={contentRef} className="flex min-h-0 flex-1 flex-col">
       {backBar}
       <MachineListContent
         heading={(

@@ -29,6 +29,7 @@ import { Avatar } from "../avatar"
 import { EmptyState } from "../empty-state"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
 import { FriendRowsSkeleton, FriendsPageSkeleton } from "./friends-page-skeleton"
+import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import { hasStatus } from "./status-presets"
 import type { Friend, PendingRequest, BlockedUser } from "@/lib/community/models/people"
 import type { OpenProfile } from "@/components/community/social/profile-types"
@@ -391,7 +392,11 @@ export function FriendsPage({
     observeElementRect: observeCommunityVirtualizerRect,
   })
 
-  if (loading && friends.length === 0 && pending.length === 0 && blocked.length === 0) {
+  const showSkeleton = Boolean(loading && friends.length === 0 && pending.length === 0 && blocked.length === 0)
+  const contentRef = useRef<HTMLDivElement>(null)
+  useSkeletonRevealMotion({ ref: contentRef, loading: showSkeleton })
+
+  if (showSkeleton) {
     return <FriendsPageSkeleton reserveBackSlot={reserveBackSlot || Boolean(onBack)} />
   }
 
@@ -418,6 +423,7 @@ export function FriendsPage({
 
   return (
     <Tabs
+      ref={contentRef}
       defaultValue="all"
       value={activeTab}
       onValueChange={(value) => onActiveTabChange?.(value as "all" | "new")}

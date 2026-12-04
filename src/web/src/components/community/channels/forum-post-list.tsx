@@ -15,6 +15,7 @@ import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from
 import { VirtualRows } from "../messages/virtual-cursor-list"
 import { useInitialPositionTransition } from "../messages/initial-position-transition"
 import { useConversationActivity } from "@/contexts/view-activity"
+import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 
 const OVERSCAN = 8
 export const FORUM_LIST_SPACING_CLASS = "p-0"
@@ -97,6 +98,8 @@ function ForumPostListOwner({ posts, loading, tag, positionScope, hasMore, loadi
     }
   }, [loading, posts.length])
   const presentation = useInitialPositionTransition({ firstWindowReady: !loading || posts.length > 0 })
+  const listContentRef = useRef<HTMLDivElement>(null)
+  useSkeletonRevealMotion({ ref: listContentRef, loading: presentation.showSkeleton })
   const postsRef = useRef(posts)
   useLayoutEffect(() => { postsRef.current = posts }, [posts])
   const bindScrollRoot = useCallback((node: HTMLDivElement | null) => { scrollRef.current = node; onScrollRoot?.(node) }, [onScrollRoot])
@@ -182,6 +185,7 @@ function ForumPostListOwner({ posts, loading, tag, positionScope, hasMore, loadi
       aria-busy={presentation.showSkeleton || undefined} aria-label={presentation.showSkeleton ? "Loading forum" : undefined}
       className={`min-h-0 flex-1 overflow-x-clip overflow-y-auto scroll-fade-y scroll-fade-4 [overflow-anchor:none] ${FORUM_LIST_SPACING_CLASS}`}>
       <ScrollAreaContent
+        ref={listContentRef}
         data-message-list-content
         aria-hidden="false"
         data-read-position-ready={readPositionReady ? "true" : "false"}
