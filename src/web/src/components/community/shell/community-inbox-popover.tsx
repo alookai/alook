@@ -387,7 +387,7 @@ function InboxCard({ testId, identity, actions, feedback, footer, animatePreview
           "relative isolate flex min-w-0 items-center justify-between gap-2 px-3 transition-colors duration-150 motion-reduce:transition-none sm:px-3.5",
           !hasBody && "hover:text-accent-foreground before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:opacity-0 before:transition-opacity before:duration-150 hover:before:opacity-100 motion-reduce:before:transition-none",
           styles.cardSurface,
-          hasBody ? "rounded-t-xl pt-1.5 pb-0 sm:pt-2.5 sm:pb-1" : "rounded-xl py-1.5 sm:py-2.5",
+          hasBody ? "rounded-t-xl pt-2 pb-3 sm:pt-2.5 sm:pb-3" : "rounded-xl py-2 sm:py-2.5",
         )}>
           <div className="min-w-0 flex-1">{identity}</div>
           {actions}
