@@ -8,6 +8,7 @@ import {
   MAX_HEIGHT_CACHE_ENTRIES_PER_SCOPE,
   MAX_HEIGHT_CACHE_SCOPES,
   normalizeViewportWidthBucket,
+  peekCachedWidthBucket,
   recordMeasuredItemSize,
   resolveItemSize,
 } from "./message-list-height-cache"
@@ -79,6 +80,14 @@ describe("message-list-height-cache", () => {
     // Crossing the 16px bucket invalidates the scope's cached entries.
     expect(getCachedItemSize("chan-1", "msg:1", 656)).toBeUndefined()
     expect(getCachedItemSize("chan-1", "msg:1", 642)).toBeUndefined()
+
+    // Undefined viewportWidth preserves cached heights for non-640px scopes (e.g. mobile 390px or desktop 900px)
+    // instead of normalizing to 640px and evicting the scope cache on warm remount.
+    recordMeasuredItemSize("chan-mobile", "msg:1", 148, 390)
+    expect(peekCachedWidthBucket("chan-mobile")).toBe(384)
+    expect(getCachedItemSize("chan-mobile", "msg:1", undefined)).toBe(148)
+    expect(peekCachedWidthBucket("chan-mobile")).toBe(384)
+    expect(getCachedItemSize("chan-mobile", "msg:1", 390)).toBe(148)
 
     // Non-positive or non-finite measurements are ignored.
     recordMeasuredItemSize("chan-1", "msg:bad-zero", 0, 656)

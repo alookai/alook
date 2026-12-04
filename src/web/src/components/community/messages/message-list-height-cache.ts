@@ -62,6 +62,10 @@ function getOrCreateScope(scopeKey: string, widthBucket: number): ScopeHeightEnt
   return touchScope(scopeKey, { widthBucket, heights: new Map() })
 }
 
+export function peekCachedWidthBucket(scopeKey: string): number | undefined {
+  return scopeCache.get(scopeKey)?.widthBucket
+}
+
 export function getCachedItemSize(
   scopeKey: string,
   itemKey: string,
@@ -69,11 +73,13 @@ export function getCachedItemSize(
 ): number | undefined {
   const existing = scopeCache.get(scopeKey)
   if (!existing) return undefined
-  const bucket = normalizeViewportWidthBucket(viewportWidth)
-  if (existing.widthBucket !== bucket) {
-    existing.heights.clear()
-    existing.widthBucket = bucket
-    return undefined
+  if (viewportWidth !== undefined) {
+    const bucket = normalizeViewportWidthBucket(viewportWidth)
+    if (existing.widthBucket !== bucket) {
+      existing.heights.clear()
+      existing.widthBucket = bucket
+      return undefined
+    }
   }
   const value = existing.heights.get(itemKey)
   if (value === undefined) return undefined

@@ -720,21 +720,40 @@ describe("MessageList virtualized scroll integration", () => {
     view.unmount()
   })
 
-  it("seeds initialOffset at the tail on warm mount so index-0 rows are not mounted and discarded", () => {
+  it("seeds initialOffset at the tail on warm mount (even with NewDivider) without wiping non-640px height cache", () => {
     const messages = makeMessages(120)
-    const view = render(React.createElement(MessageList, {
-      channelId: "chan-warm-tail-offset",
+    const channelId = "chan-warm-tail-offset"
+    const scopeKey = JSON.stringify([null, channelId, null])
+    scrollFixture.width = 390
+    const first = render(React.createElement(MessageList, {
+      channelId,
       channel: "general",
       messages,
+      newDividerBefore: "m10",
       positionDataState: "ready",
       initialScrollReady: true,
       onOpenThread: vi.fn(),
     }))
-    const root = view.getByTestId(tid.messageScroller)
-    // On the very first commit (before resize/scroll settle), tail messages must already be mounted
-    // and top-of-history message m0 must NOT have been mounted only to be discarded.
+    resize()
+    expect(getCachedItemSize(scopeKey, "msg:id:m119", 390)).toBeGreaterThan(0)
+    first.unmount()
+
+    const second = render(React.createElement(MessageList, {
+      channelId,
+      channel: "general",
+      messages,
+      newDividerBefore: "m10",
+      positionDataState: "ready",
+      initialScrollReady: true,
+      onOpenThread: vi.fn(),
+    }))
+    const root = second.getByTestId(tid.messageScroller)
+    // On Commit 1 (before resize/scroll settle), tail messages mount directly (not m0 or m10 NewDivider)
+    // and the 390px width-bucket height cache survives intact instead of being wiped to 640px.
     expect(root.querySelector('[data-msg-id="m119"]')).not.toBeNull()
     expect(root.querySelector('[data-msg-id="m0"]')).toBeNull()
-    view.unmount()
+    expect(root.querySelector('[data-msg-id="m10"]')).toBeNull()
+    expect(getCachedItemSize(scopeKey, "msg:id:m119", 390)).toBeGreaterThan(0)
+    second.unmount()
   })
 })

@@ -19,6 +19,7 @@ import { useConversationFooterSlot } from "./conversation-footer-shell"
 import type { MessageListProps, ResolvedMessageListProps } from "./message-list-types"
 import {
   normalizeViewportWidthBucket,
+  peekCachedWidthBucket,
   recordMeasuredItemSize,
   resolveItemSize,
 } from "./message-list-height-cache"
@@ -73,6 +74,7 @@ function useImageGalleryPreview(messages: MessageListProps["messages"], onPrevie
 
 const MESSAGE_LIST_HEIGHT_CACHE = {
   normalizeViewportWidthBucket,
+  peekCachedWidthBucket,
   recordMeasuredItemSize,
   resolveItemSize,
 }
