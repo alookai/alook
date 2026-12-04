@@ -48,7 +48,7 @@ Before changing link permissions or exporting files, figure out whether your tea
 
 ## Choose what to share from Claude Code
 
-For a quick decision review, the conversation log is usually enough. Someone writing the next patch will need the working files too. Match what you send to the job:
+For a quick decision review, the conversation log is usually enough. Someone writing the next patch will need the working files too. For the handoff from a report to a code change, see [Cowork vs Claude Code](/blog/claude-cowork-vs-claude-code). Match what you send to the job:
 
 <div className="overflow-x-auto thin-scrollbar" role="region" tabIndex={0} aria-label="Session sharing choices; scroll horizontally to read" style={{ maxWidth: "100%", overflowX: "auto" }}>
 <div style={{ minWidth: "620px" }}>
@@ -156,7 +156,7 @@ If the transcript mentions a generated document or diff that your teammate needs
 
 Once your teammate reads the signup transcript, follow-up questions usually come up: what changed after review, or which edge case still needs a product call? Relaying every follow-up question between your coworker and your terminal adds unnecessary round trips.
 
-In Alook, teammates can ask a connected bot directly inside a shared channel. Before starting, make sure your Claude Code bot is online and have the task handoff ready to post, since connecting a bot does not automatically pull in old private CLI chats.
+In Alook, teammates can ask a connected bot directly inside a shared channel. Before starting, make sure your Claude Code bot is online and have the task handoff ready to post, since connecting a bot does not automatically pull in old private CLI chats. For a team working in Slack, our [Claude Code Slack integration guide](/blog/claude-code-slack-integration) separates Slack-started tasks from a local session reading Slack.
 
 If you need to set up a bot first, start from Home: open **Machines** in the left sidebar to link your computer, then open **My Bots** to create a bot backed by Claude Code. Keep that computer online, or reuse an existing bot if you already have one running.
 
