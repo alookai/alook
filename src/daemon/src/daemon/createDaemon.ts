@@ -1517,10 +1517,10 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       }
     },
     onTypingChannelsActivated: ({ agentId, channels }) => activateTypingChannels(agentId, channels),
-    onTurnCompleted: ({ agentId }) => {
+    onTurnCompleted: ({ agentId, ok }) => {
       if (!stopping) {
         emitTypingStopsForActiveScopes(agentId);
-        focusWatchdogRef?.observeTurnOutcome(agentId, true);
+        focusWatchdogRef?.observeTurnOutcome(agentId, ok);
       }
     },
     onTokenUsageStatus: ({ agentId, backendId, status }) => { tokenUsageAvailability.set(agentId, { backendId, status }); reportTelemetryForIdleAgent(agentId); },

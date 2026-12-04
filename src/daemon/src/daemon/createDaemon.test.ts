@@ -1479,6 +1479,123 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
   });
 
+  it("trips the 3-consecutive-error focus circuit breaker on failed turn_completed events without resetting on onTurnCompleted", async () => {
+    const realFetch = globalThis.fetch;
+    const sockets: FakeSocket[] = [];
+    const timers: Array<{ callback: () => void; delay: number; cancelled: boolean }> = [];
+    let now = 1_000;
+    const deliver = vi.spyOn(AgentProcessManager.prototype, "deliver");
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("http://127.0.0.1:")) return realFetch(input, init);
+      if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
+      if (url.includes("/daemon/bots")) {
+        return Response.json({ bots: [{ id: "bot_err", name: "BotErr", discriminator: "0002", runtime: "mock" }] });
+      }
+      if (url.includes("/daemon/focus")) {
+        return Response.json({
+          focuses: {
+            bot_err: [{ channelId: "c1", channel: "/demo#1234/general", updatedAt: "2026-12-04T06:00:00.000Z" }],
+          },
+        });
+      }
+      return Response.json({ attempted: 0 });
+    }));
+
+    const sessions: DaemonFakeSession[] = [];
+    const daemon = await createDaemon({
+      machineKey: "cmk_focus_err",
+      serverUrl: "http://server.invalid",
+      serverWsUrl: "ws://x",
+      webSocketFactory: factory(sockets) as never,
+      runtimeReport: [{ id: "mock" }],
+      driverFor: () => fullFakeDriver("mock"),
+      sessionFactory: () => {
+        const s = daemonFakeSession();
+        sessions.push(s);
+        return s;
+      },
+      capabilities: ["send"],
+      channelFocusClock: {
+        now: () => now,
+        setTimer: (callback, delay) => {
+          const timer = { callback, delay, cancelled: false, unref() {} };
+          timers.push(timer);
+          return timer as unknown as ReturnType<typeof setTimeout>;
+        },
+        clearTimer: (handle) => {
+          const index = timers.findIndex((timer) => timer === (handle as unknown));
+          if (index >= 0) timers[index]!.cancelled = true;
+        },
+      },
+    });
+
+    const focusDeliveries = () => deliver.mock.calls.filter(([, message]) =>
+      typeof message.id === "string" && message.id.includes(":focus:"));
+    const activeTimers = () => timers.filter((timer) => !timer.cancelled);
+    const fireFailedTurn = async (turnId: string) => {
+      await sessions[0]!.fire("agent_event", {
+        type: "turn_completed",
+        turnId,
+        commandIds: [],
+        result: {
+          outcome: "failed",
+          error: { category: "runtime", code: "turn_failed", message: "simulated runtime failure", retryable: false },
+        },
+      });
+    };
+
+    try {
+      sockets[0]!.emit("open");
+      await vi.waitFor(() => expect(activeTimers()).toHaveLength(1));
+      expect(activeTimers()[0]!.delay).toBe(60_000);
+
+      // Failure #1 -> backoff advances to 5m.
+      const t1 = activeTimers()[0]!;
+      t1.cancelled = true;
+      t1.callback();
+      await vi.waitFor(() => expect(focusDeliveries()).toHaveLength(1));
+      await vi.waitFor(() => expect(sessions).toHaveLength(1));
+      await fireFailedTurn("fail-1");
+      await vi.waitFor(() => expect(activeTimers()).toHaveLength(1));
+      expect(activeTimers()[0]!.delay).toBe(5 * 60_000);
+
+      // Failure #2 -> backoff advances to 15m.
+      const t2 = activeTimers()[0]!;
+      t2.cancelled = true;
+      t2.callback();
+      await vi.waitFor(() => expect(focusDeliveries()).toHaveLength(2));
+      await fireFailedTurn("fail-2");
+      await vi.waitFor(() => expect(activeTimers()).toHaveLength(1));
+      expect(activeTimers()[0]!.delay).toBe(15 * 60_000);
+
+      // Failure #3 -> circuit breaker trips; no 4th timer is armed.
+      const t3 = activeTimers()[0]!;
+      t3.cancelled = true;
+      t3.callback();
+      await vi.waitFor(() => expect(focusDeliveries()).toHaveLength(3));
+      await fireFailedTurn("fail-3");
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(activeTimers()).toHaveLength(0);
+      expect(focusDeliveries()).toHaveLength(3);
+
+      // Clean turn after an incoming wake clears the circuit breaker and re-arms at 1m.
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_err",
+        config: { version: 1, runtime: "mock", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_recover",
+        unreadNotice: { kind: "unread_notice", channel: "/demo#1234/general", latestSeq: 12 },
+      }));
+      await vi.waitFor(() => expect(deliver.mock.calls.length).toBeGreaterThanOrEqual(4));
+      await sessions[0]!.fire("runtime_event", { kind: "turn_end" });
+      await vi.waitFor(() => expect(activeTimers()).toHaveLength(1));
+      expect(activeTimers()[0]!.delay).toBe(60_000);
+    } finally {
+      await daemon.stop();
+    }
+  });
+
   it("resets self-sleep only for newer wakes and suspends it while an agent works", async () => {
     const sockets: FakeSocket[] = [];
     const sessions: DaemonFakeSession[] = [];
