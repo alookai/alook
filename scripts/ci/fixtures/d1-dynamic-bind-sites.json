@@ -369,7 +369,10 @@
     "key": "src/shared/src/db/queries/community/friendship.ts:sendRequest:inArray:1"
   },
   {
-    "key": "src/shared/src/db/queries/community/group-dm.ts:listGroupDMs:inArray:1"
+    "key": "src/shared/src/db/queries/community/group-dm.ts:hydrateGroupDmSummaries:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/group-dm.ts:listGroupDmSummariesByChannelIds:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/inbox.ts:homeUnreadMessageConditions:inArray:1"

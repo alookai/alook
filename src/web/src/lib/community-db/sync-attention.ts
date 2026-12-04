@@ -416,7 +416,9 @@ export function ingestAttentionSnapshot(registry: CommunityDbRegistry, snapshot:
   const included = AttentionIncludedSchema.parse(snapshot.included)
   const resources = CommunityResourceBundleSchema.parse(snapshot.resources)
   const channels = new Map(resources.channels.map(channel => [channel.id, channel]))
+  const includedGroupDms = included.groupDms ?? []
   if (included.dms.some(dm => channels.get(dm.id)?.type !== "dm" || dm.userId === resources.viewerId || !resources.profiles.some(profile => profile.id === dm.userId))
+    || includedGroupDms.some(group => channels.get(group.id)?.type !== "group_dm" || group.memberPreviewIds.some(memberId => !resources.profiles.some(profile => profile.id === memberId)))
     || included.channels.some(summary => {
       const channel = channels.get(summary.id)
       return !channel || channel.serverId !== summary.serverId || channel.type !== summary.type
@@ -426,12 +428,16 @@ export function ingestAttentionSnapshot(registry: CommunityDbRegistry, snapshot:
     ...(channel.openerSeq === undefined ? {} : { openerSeq: channel.openerSeq }),
     ...(channel.openerUnread === undefined ? {} : { openerUnread: channel.openerUnread }),
   }] as const]))
+  const groupHints = new Map(includedGroupDms.map(group => [group.id, {
+    memberCount: group.memberCount,
+    memberPreviewIds: group.memberPreviewIds,
+  }] as const))
   notifyManager.batch(() => {
     const pending = collectionRows(registry, "friendships").filter((row) => row.kind === "incoming" && row.needsOwnerApproval == null)
     const blocked = new Set(collectionRows(registry, "friendships").filter((row) => row.kind === "blocked").map((row) => row.userId))
     ingestCommunityResources(registry, resources)
     upsertRows(registry, "channelMemberships", included.dms.map(dm => canonicalChannelMembershipRow(dm.id, dm.userId, "access", { source: "added" })))
-    patchRows(registry, "channels", row => ({ ...row, ...openerHints.get(row.id) }), row => openerHints.has(row.id))
+    patchRows(registry, "channels", row => ({ ...row, ...openerHints.get(row.id), ...groupHints.get(row.id) }), row => openerHints.has(row.id) || groupHints.has(row.id))
     const confirmed = confirmedAttentionProjection(registry, snapshot.scopes, snapshot.items)
     replaceRows(registry, "attentionScopes", confirmed.scopes, () => true)
     replaceRows(registry, "attentionItems", confirmed.items.filter((row) => row.kind !== "friend_request" || !row.actorUserId || (!blocked.has(row.actorUserId) && !isProtectedFromQueryWrite(registry, "friendships", `user:${row.actorUserId}`))), () => true)

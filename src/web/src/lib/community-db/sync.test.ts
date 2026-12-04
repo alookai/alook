@@ -3609,4 +3609,80 @@ describe("revision tracking and typing membership lookup", () => {
       membershipGetSpy.mockRestore()
     }
   })
+
+  it("ingests included.groupDms from attention snapshots and patches memberCount and memberPreviewIds onto channels", async () => {
+    const db = await registry()
+    const snapshot = AccountAttentionSnapshotSchema.parse({
+      scopes: [{
+        scopeId: "grp12345",
+        channelId: "grp12345",
+        serverId: null,
+        parentChannelId: null,
+        ordinaryUnread: true,
+        lastUnreadSeq: 3,
+        unreadCount: 2,
+        lastAttentionSeq: null,
+        attentionCount: 0,
+      }],
+      items: [],
+      limit: 100,
+      truncated: false,
+      included: {
+        servers: [],
+        channels: [],
+        dms: [],
+        groupDms: [{
+          id: "grp12345",
+          name: "Launch Crew",
+          creatorId: "u2",
+          memberCount: 3,
+          memberPreviewIds: ["viewer", "u2", "u3"],
+          lastMessageAt: "2026-10-28T00:00:00.000Z",
+          lastUnreadSeq: 3,
+        }],
+        profiles: [
+          { userId: "viewer", name: "Viewer", discriminator: "0001", avatar: null, avatarVersion: 0 },
+          { userId: "u2", name: "Alice", discriminator: "0002", avatar: null, avatarVersion: 0 },
+          { userId: "u3", name: "Bob", discriminator: "0003", avatar: null, avatarVersion: 0 },
+        ],
+        messages: [],
+      },
+      resources: {
+        viewerId: "viewer",
+        servers: [],
+        serverMemberships: [],
+        channels: [channelResourceFixture({
+          id: "grp12345",
+          serverId: null,
+          name: "Launch Crew",
+          type: "group_dm",
+          creatorId: "u2",
+          lastMessageAt: "2026-10-28T00:00:00.000Z",
+        })],
+        memberships: [{ channelId: "grp12345", userId: "viewer", relation: "access", source: "added" }],
+        profiles: [
+          { id: "viewer", name: "Viewer", discriminator: "0001", avatar: null, avatarVersion: 0 },
+          { id: "u2", name: "Alice", discriminator: "0002", avatar: null, avatarVersion: 0 },
+          { id: "u3", name: "Bob", discriminator: "0003", avatar: null, avatarVersion: 0 },
+        ],
+        messages: [],
+      },
+    })
+
+    ingestAttentionSnapshot(db, snapshot)
+
+    expect(db.collections.attentionScopes.get("grp12345")).toMatchObject({
+      scopeId: "grp12345",
+      ordinaryUnread: true,
+      lastUnreadSeq: 3,
+      unreadCount: 2,
+    })
+    expect(db.collections.channels.get("grp12345")).toMatchObject({
+      id: "grp12345",
+      type: "group_dm",
+      name: "Launch Crew",
+      memberCount: 3,
+      memberPreviewIds: ["viewer", "u2", "u3"],
+    })
+  })
 })

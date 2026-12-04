@@ -406,13 +406,38 @@ describe("markAllServerChannelsRead", () => {
   it("returns the current revision when the account has no DMs", async () => {
     const db = makeMassMarkDbMock(13);
     const dmModule = await import("../../src/db/queries/community/dm");
-    const spy = vi.spyOn(dmModule, "listDMs").mockResolvedValue([]);
+    const groupDmModule = await import("../../src/db/queries/community/group-dm");
+    const dmSpy = vi.spyOn(dmModule, "listDMs").mockResolvedValue([]);
+    const groupSpy = vi.spyOn(groupDmModule, "listGroupDmChannelIdsForUser").mockResolvedValue([]);
 
     await expect(readStateQueries.markAllDmsRead(db, "u_1")).resolves.toEqual({
       count: 0,
       changed: false,
       revision: 13,
     });
-    spy.mockRestore();
+    dmSpy.mockRestore();
+    groupSpy.mockRestore();
+  });
+
+  it("includes group_dm channels in markAllDmsRead", async () => {
+    const db = makeMassMarkDbMock(19, true);
+    const dmModule = await import("../../src/db/queries/community/dm");
+    const groupDmModule = await import("../../src/db/queries/community/group-dm");
+    const messageModule = await import("../../src/db/queries/community/message");
+    const dmSpy = vi.spyOn(dmModule, "listDMs").mockResolvedValue([]);
+    const groupSpy = vi.spyOn(groupDmModule, "listGroupDmChannelIdsForUser").mockResolvedValue(["grp12345"]);
+    const latestSpy = vi.spyOn(messageModule, "getLatestMessagesByChannelIds").mockResolvedValue([
+      { channelId: "grp12345", id: "msg_1", createdAt: "2026-10-01T00:00:00Z", seq: 4 },
+    ]);
+
+    await expect(readStateQueries.markAllDmsRead(db, "u_1")).resolves.toEqual({
+      count: 1,
+      changed: true,
+      revision: 19,
+    });
+    expect(latestSpy).toHaveBeenCalledWith(db, ["grp12345"]);
+    dmSpy.mockRestore();
+    groupSpy.mockRestore();
+    latestSpy.mockRestore();
   });
 });

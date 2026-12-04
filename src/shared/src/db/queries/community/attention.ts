@@ -10,8 +10,13 @@ import {
 import type { Database } from "../../index"
 import { getChannelsByIds, listVisibleChannelIdsForUser } from "./channel"
 import {
+  listGroupDmChannelIdsForUser,
+  listGroupDmSummariesByChannelIds,
+} from "./group-dm"
+import {
   listEligibleUnreadChannels,
   listEligibleUnreadDms,
+  listEligibleUnreadGroupDms,
   listPendingQuestionMessages,
   listReadableDmChannelIds,
   listReadableDmSummariesByChannelIds,
@@ -44,22 +49,28 @@ export async function getAccountAttentionProjection(
 ): Promise<AccountAttentionProjection> {
   const limit = Math.max(1, Math.min(requestedLimit, MAX_ATTENTION_ITEM_LIMIT))
   const todoLimit = Math.max(1, Math.min(limit, MAX_ATTENTION_TODO_LIMIT))
-  const [visibleChannelIds, readableDmChannelIds, notificationSettings] = await Promise.all([
+  const [visibleChannelIds, readableDmChannelIds, groupDmChannelIds, notificationSettings] = await Promise.all([
     listVisibleChannelIdsForUser(db, userId),
     listReadableDmChannelIds(db, userId),
+    listGroupDmChannelIdsForUser(db, userId),
     loadUserNotificationSettingLookup(db, userId),
   ])
   const readableDmIdSet = new Set(readableDmChannelIds)
-  const [channelRows, dmRows, friendRows, mentionScopeRows, allMentionRows, rawPendingQuestionRows] = await Promise.all([
+  const groupDmIdSet = new Set(groupDmChannelIds)
+  const mentionScopeChannelIds = groupDmChannelIds.length > 0
+    ? [...visibleChannelIds, ...groupDmChannelIds]
+    : visibleChannelIds
+  const [channelRows, dmRows, groupDmRows, friendRows, mentionScopeRows, allMentionRows, rawPendingQuestionRows] = await Promise.all([
     listEligibleUnreadChannels(db, userId, visibleChannelIds, { settings: notificationSettings }),
     listEligibleUnreadDms(db, userId, { settings: notificationSettings, dmChannelIds: readableDmChannelIds }),
+    listEligibleUnreadGroupDms(db, userId, { settings: notificationSettings, groupDmChannelIds }),
     listActionableIncomingRequests(db, userId),
-    listUnreadMentionScopes(db, userId, visibleChannelIds),
+    listUnreadMentionScopes(db, userId, mentionScopeChannelIds),
     listUnreadMentions(db, userId, {
       limit: limit + 1,
-      visibleChannelIds,
+      visibleChannelIds: mentionScopeChannelIds,
     }),
-    listPendingQuestionMessages(db, userId, visibleChannelIds, readableDmChannelIds, {
+    listPendingQuestionMessages(db, userId, mentionScopeChannelIds, readableDmChannelIds, {
       limit: todoLimit + 1,
     }),
   ])
@@ -98,6 +109,20 @@ export async function getAccountAttentionProjection(
       attentionCount: 0,
     })
   }
+  for (const row of groupDmRows) {
+    const attention = attentionByScope.get(row.channelId)
+    scopesById.set(row.channelId, {
+      scopeId: row.channelId,
+      channelId: row.channelId,
+      serverId: null,
+      parentChannelId: null,
+      ordinaryUnread: true,
+      lastUnreadSeq: row.lastUnreadSeq,
+      unreadCount: row.unreadCount,
+      lastAttentionSeq: attention?.lastAttentionSeq ?? null,
+      attentionCount: attention?.attentionCount ?? 0,
+    })
+  }
   for (const row of mentionScopeRows) {
     if (scopesById.has(row.channelId)) continue
     scopesById.set(row.channelId, {
@@ -124,12 +149,20 @@ export async function getAccountAttentionProjection(
     readableDmIdSet.has(row.channelId) && !unreadDmIdSet.has(row.channelId) ? [row.channelId] : []
   )))]
   const questionServerChannelIds = [...new Set(assignedQuestionRows.flatMap((row) => (
-    readableDmIdSet.has(row.channelId) ? [] : [row.channelId]
+    readableDmIdSet.has(row.channelId) || groupDmIdSet.has(row.channelId) ? [] : [row.channelId]
   )))]
-  const [allForumOpeners, childThreadOpeners, extraQuestionDmRows] = await Promise.all([
+  const referencedGroupDmIds = [...new Set([
+    ...groupDmRows.map((row) => row.channelId),
+    ...mentionScopeRows.flatMap((row) => groupDmIdSet.has(row.channelId) ? [row.channelId] : []),
+    ...assignedQuestionRows.flatMap((row) => groupDmIdSet.has(row.channelId) ? [row.channelId] : []),
+  ])]
+  const [allForumOpeners, childThreadOpeners, extraQuestionDmRows, groupDmSummaries] = await Promise.all([
     listUnreadForumOpeners(db, userId, forumParentIds, { limit: limit + 1, settings: notificationSettings }),
     listThreadOpenersByChildIds(db, userId, unreadChildIds, { settings: notificationSettings }),
     listReadableDmSummariesByChannelIds(db, userId, missingQuestionDmIds),
+    referencedGroupDmIds.length > 0
+      ? listGroupDmSummariesByChannelIds(db, referencedGroupDmIds)
+      : Promise.resolve([]),
   ])
   const forumOpenersTruncated = allForumOpeners.length > limit
   const displayedForumOpeners = allForumOpeners.slice(0, limit)
@@ -212,8 +245,22 @@ export async function getAccountAttentionProjection(
     })),
   ]
   const dmOwnerById = new Map(includedDms.map((dm) => [dm.id, dm]))
+  const groupUnreadByChannelId = new Map(groupDmRows.map((row) => [row.channelId, row]))
+  const includedGroupDms = groupDmSummaries.map((summary) => {
+    const unread = groupUnreadByChannelId.get(summary.id)
+    return {
+      id: summary.id,
+      name: summary.channel.name ?? null,
+      creatorId: summary.channel.creatorId ?? null,
+      memberCount: summary.memberCount,
+      memberPreviewIds: summary.memberPreviews.map((member) => member.userId),
+      lastMessageAt: unread?.lastMessageAt ?? summary.lastMessageAt ?? summary.createdAt,
+      lastUnreadSeq: unread?.lastUnreadSeq ?? 0,
+    }
+  })
+  const groupDmOwnerById = new Map(includedGroupDms.map((group) => [group.id, group]))
   const scopes = preliminaryScopes.filter((scope) => {
-    if (!scope.serverId) return dmOwnerById.has(scope.channelId)
+    if (!scope.serverId) return dmOwnerById.has(scope.channelId) || groupDmOwnerById.has(scope.channelId)
     const channel = channelOwnerById.get(scope.channelId)
     if (!channel || channel.serverId !== scope.serverId || !serverOwnerById.has(scope.serverId)) {
       return false
@@ -286,7 +333,7 @@ export async function getAccountAttentionProjection(
   const eligibleQuestionRows = assignedQuestionRows.filter((row) => {
     const channel = channelOwnerById.get(row.channelId)
     if (channel && serverOwnerById.has(channel.serverId)) return true
-    return dmOwnerById.has(row.channelId)
+    return dmOwnerById.has(row.channelId) || groupDmOwnerById.has(row.channelId)
   })
   const questionItems: AttentionItem[] = eligibleQuestionRows.map((row) => ({
     id: `question:${row.id}`,
@@ -336,6 +383,17 @@ export async function getAccountAttentionProjection(
       avatar: row.otherUserImage,
       avatarVersion: row.otherUserAvatarVersion,
     })
+  }
+  for (const summary of groupDmSummaries) {
+    for (const member of summary.memberPreviews) {
+      includedProfiles.set(member.userId, {
+        userId: member.userId,
+        name: member.name,
+        discriminator: member.discriminator,
+        avatar: member.image,
+        avatarVersion: member.avatarVersion,
+      })
+    }
   }
   const includedMessages = new Map<string, IncludedMessage>(
     displayedMentionRows.map((row): [string, IncludedMessage] => [row.message.id, {
@@ -397,6 +455,7 @@ export async function getAccountAttentionProjection(
       servers: includedServers,
       channels: includedChannels,
       dms: includedDms,
+      ...(includedGroupDms.length > 0 ? { groupDms: includedGroupDms } : {}),
       profiles: [...includedProfiles.values()],
       messages: [...includedMessages.values()],
     },

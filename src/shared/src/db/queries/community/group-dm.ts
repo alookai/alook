@@ -255,25 +255,10 @@ export async function listGroupDmChannelIdsForUser(
   return rows.map((r) => r.channelId);
 }
 
-export async function listGroupDMs(db: Database, userId: string) {
-  const channelRows = await db
-    .select({
-      channel: communityChannel,
-    })
-    .from(communityChannelMember)
-    .crossJoin(communityChannel)
-    .where(
-      and(
-        eq(communityChannelMember.userId, userId),
-        eq(communityChannelMember.relation, "access"),
-        eq(communityChannel.id, communityChannelMember.channelId),
-        eq(communityChannel.type, "group_dm"),
-      ),
-    );
-
-  const channels = channelRows
-    .map((r) => r.channel)
-    .filter((ch): ch is NonNullable<typeof ch> => ch !== null);
+async function hydrateGroupDmSummaries(
+  db: Database,
+  channels: Array<typeof communityChannel.$inferSelect>,
+) {
   if (channels.length === 0) return [];
 
   const groupIds = channels.map((ch) => ch.id);
@@ -334,4 +319,44 @@ export async function listGroupDMs(db: Database, userId: string) {
       const bTime = b.lastMessageAt ?? b.createdAt;
       return bTime.localeCompare(aTime) || compareAsciiSqliteBinary(a.id, b.id);
     });
+}
+
+export async function listGroupDmSummariesByChannelIds(
+  db: Database,
+  channelIds: string[],
+) {
+  const uniqueIds = [...new Set(channelIds)];
+  if (uniqueIds.length === 0) return [];
+  const channels = await db
+    .select()
+    .from(communityChannel)
+    .where(
+      and(
+        inArray(communityChannel.id, jsonTextSet(db, uniqueIds)),
+        eq(communityChannel.type, "group_dm"),
+      ),
+    );
+  return hydrateGroupDmSummaries(db, channels);
+}
+
+export async function listGroupDMs(db: Database, userId: string) {
+  const channelRows = await db
+    .select({
+      channel: communityChannel,
+    })
+    .from(communityChannelMember)
+    .crossJoin(communityChannel)
+    .where(
+      and(
+        eq(communityChannelMember.userId, userId),
+        eq(communityChannelMember.relation, "access"),
+        eq(communityChannel.id, communityChannelMember.channelId),
+        eq(communityChannel.type, "group_dm"),
+      ),
+    );
+
+  const channels = channelRows
+    .map((r) => r.channel)
+    .filter((ch): ch is NonNullable<typeof ch> => ch !== null);
+  return hydrateGroupDmSummaries(db, channels);
 }

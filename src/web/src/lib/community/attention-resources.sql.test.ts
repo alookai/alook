@@ -267,3 +267,131 @@ it("hydrates unread actionable question cards as type=question resources in GET 
     respondedUserIds: [],
   })
 })
+
+async function groupDmAttentionFixture() {
+  const store = createCommunitySqliteDb(); fixtures.push(store); attentionHttp.db = store.db
+  for (const [id, name, disc] of [
+    ["viewer", "Viewer", "0001"],
+    ["alice", "Alice", "0002"],
+    ["bob", "Bob", "0003"],
+  ]) {
+    store.sqlite.prepare(
+      'INSERT INTO user (id,email,name,discriminator,image,"avatarVersion","createdAt","updatedAt") VALUES (?,?,?,?,null,0,?,?)',
+    ).run(id, `${id}@example.test`, name, disc, stamp, stamp)
+  }
+  store.sqlite.prepare(
+    "INSERT INTO community_channel (id,server_id,name,type,topic,position,archived,message_count,creator_id,created_at,last_message_at) VALUES (?,null,?,'group_dm','',0,0,1,'alice',?,?)",
+  ).run("grp12345", "Launch Crew", stamp, stamp)
+  for (const uid of ["viewer", "alice", "bob"]) {
+    store.sqlite.prepare(
+      "INSERT INTO community_channel_member (id,channel_id,user_id,relation,source,added_by,added_at) VALUES (?,'grp12345',?,'access','added','alice',?)",
+    ).run(`grp:${uid}`, uid, stamp)
+  }
+  store.sqlite.prepare(
+    "INSERT INTO community_message (id,author_id,content,type,channel_id,seq,created_at) VALUES ('grp:m1','alice','hello team','default','grp12345',1,?)",
+  ).run(stamp)
+  // Unrelated group the viewer does not belong to — must never leak.
+  store.sqlite.prepare(
+    "INSERT INTO community_channel (id,server_id,name,type,topic,position,archived,message_count,creator_id,created_at,last_message_at) VALUES ('grpother',null,'Secret','group_dm','',0,0,1,'alice',?,?)",
+  ).run(stamp, stamp)
+  for (const uid of ["alice", "bob"]) {
+    store.sqlite.prepare(
+      "INSERT INTO community_channel_member (id,channel_id,user_id,relation,source,added_by,added_at) VALUES (?,'grpother',?,'access','added','alice',?)",
+    ).run(`grpother:${uid}`, uid, stamp)
+  }
+  store.sqlite.prepare(
+    "INSERT INTO community_message (id,author_id,content,type,channel_id,seq,created_at) VALUES ('grpother:m1','alice','secret','default','grpother',1,?)",
+  ).run(stamp)
+  return store
+}
+
+it("enforces notification levels (all/mentions/nothing) for group_dm in GET /attention and clears via markAllDmsRead", async () => {
+  const store = await groupDmAttentionFixture()
+  const fetchAttention = async () => {
+    const response = await GET(
+      new NextRequest("http://localhost/api/community/users/me/attention", {
+        headers: { [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION) },
+      }),
+      {} as never,
+    )
+    expect(response.status).toBe(200)
+    return AccountAttentionSnapshotSchema.parse(await response.json())
+  }
+
+  // 1) Default level ("all"): plain group_dm message produces unread scope + groupDms closure.
+  const stmtBefore = store.record.statements.length
+  const allSnapshot = await fetchAttention()
+  const groupSummaryReads = store.record.statements.slice(stmtBefore)
+    .filter((statement) => /from "community_channel" where /i.test(statement.sql) && /"type" = \?/i.test(statement.sql))
+  expect(groupSummaryReads.length).toBeGreaterThanOrEqual(1)
+  for (const read of groupSummaryReads) {
+    const plan = store.sqlite.prepare("EXPLAIN QUERY PLAN " + read.sql).all(...read.bindings) as Array<{ detail: string }>
+    expect(plan.map((row) => row.detail).join("\n")).toMatch(/SEARCH community_channel USING INDEX .*\(id=\?\)/)
+  }
+  expect(allSnapshot.scopes).toEqual([expect.objectContaining({
+    scopeId: "grp12345",
+    channelId: "grp12345",
+    serverId: null,
+    ordinaryUnread: true,
+    lastUnreadSeq: 1,
+    unreadCount: 1,
+    attentionCount: 0,
+  })])
+  expect(allSnapshot.included.groupDms).toEqual([expect.objectContaining({
+    id: "grp12345",
+    name: "Launch Crew",
+    memberCount: 3,
+    memberPreviewIds: expect.arrayContaining(["viewer", "alice", "bob"]),
+    lastUnreadSeq: 1,
+  })])
+  expect(allSnapshot.resources.channels.map((ch) => ch.id)).toEqual(["grp12345"])
+
+  // 2) Notification level "nothing": plain message produces zero unread.
+  await queries.communityNotificationSetting.setChannelLevel(store.db, {
+    userId: "viewer",
+    channelId: "grp12345",
+    level: "nothing",
+    actorKind: "human",
+  })
+  const mutedSnapshot = await fetchAttention()
+  expect(mutedSnapshot.scopes).toEqual([])
+  expect(mutedSnapshot.included.groupDms).toBeUndefined()
+
+  // 3) Notification level "mentions": plain message produces zero unread; mention surfaces it.
+  await queries.communityNotificationSetting.setChannelLevel(store.db, {
+    userId: "viewer",
+    channelId: "grp12345",
+    level: "mentions",
+    actorKind: "human",
+  })
+  expect((await fetchAttention()).scopes).toEqual([])
+
+  store.sqlite.prepare(
+    "INSERT INTO community_message (id,author_id,content,type,channel_id,seq,created_at) VALUES ('grp:m2','bob','ping @Viewer#0001','default','grp12345',2,?)",
+  ).run("2026-10-28T00:01:00.000Z")
+  store.sqlite.prepare(
+    "INSERT INTO community_mention (id,user_id,message_id,kind,read,created_at) VALUES ('ment:grp:m2','viewer','grp:m2','mention',0,?)",
+  ).run("2026-10-28T00:01:00.000Z")
+  const mentionSnapshot = await fetchAttention()
+  expect(mentionSnapshot.scopes).toEqual([expect.objectContaining({
+    scopeId: "grp12345",
+    ordinaryUnread: true,
+    lastUnreadSeq: 2,
+    unreadCount: 1,
+    lastAttentionSeq: 2,
+    attentionCount: 1,
+  })])
+  expect(mentionSnapshot.items.map((item) => item.id)).toEqual(["mention:ment:grp:m2"])
+
+  // 4) markAllDmsRead advances group_dm read state so ordinary unread clears.
+  await queries.communityNotificationSetting.setChannelLevel(store.db, {
+    userId: "viewer",
+    channelId: "grp12345",
+    level: "all",
+    actorKind: "human",
+  })
+  await queries.communityMention.markAllMentionsReadWithRevision(store.db, "viewer")
+  const readAll = await queries.communityReadState.markAllDmsRead(store.db, "viewer")
+  expect(readAll.changed).toBe(true)
+  expect((await fetchAttention()).scopes).toEqual([])
+})

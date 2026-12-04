@@ -1,7 +1,7 @@
 import { truncateMessagePreview } from "../constants/community";
 import { messagePreviewText, type MessagePreviewInput } from "../lib/message-preview";
 
-export type CommunityNotificationConversationKind = "dm" | "channel" | "thread";
+export type CommunityNotificationConversationKind = "dm" | "group_dm" | "channel" | "thread";
 
 export interface CommunityNotificationCopyInput extends MessagePreviewInput {
   conversationKind: CommunityNotificationConversationKind;
@@ -31,6 +31,13 @@ export function buildCommunityNotificationCopy(
     return {
       title: authorName,
       body: truncateMessagePreview(preview),
+    };
+  }
+
+  if (input.conversationKind === "group_dm") {
+    return {
+      title: displayName(input.channelName, "Group chat"),
+      body: truncateMessagePreview(`${authorName}: ${preview}`),
     };
   }
 
