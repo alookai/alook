@@ -132,7 +132,7 @@ You don't have to write code to use this workflow, though someone still needs to
 
 ## How a Claude Code and Codex workflow runs
 
-Start with one scoped task and a clear definition of done. One agent implements the change, and the other waits or takes a task that doesn't overlap. Whichever agent did the work sends the other a specific commit or working state, plus the decisions and checks behind it. Either agent can implement or review, and the right split depends on the task.
+Start with one scoped task and a clear definition of done. One agent implements the change, and the other waits or takes a task that doesn't overlap. Whichever agent did the work sends the other a specific commit or working state, plus the decisions and checks behind it. Either agent can implement or review, and the right split depends on the task. For other ways to order and review shared work, see these [multi agent workflow patterns](/blog/multi-agent-workflow-patterns).
 
 ## What to include in a Claude Code and Codex handoff
 
@@ -166,7 +166,7 @@ Shared project instructions hold standing rules, not the latest review comments.
 
 ## Four ways to use Claude Code and Codex together
 
-Pick a setup based on who takes part and how often work changes hands. The four below describe how people and agents coordinate. The MCP section compares ways for Claude Code to call Codex.
+Pick a setup based on who takes part and how often work changes hands. The four below describe how people and agents coordinate. The MCP section compares ways for Claude Code to call Codex. Our [subagents, Agent Teams, and independent agents comparison](/blog/claude-code-subagents-vs-independent-agents) explains who owns the next step in each arrangement.
 
 **One small or experimental task**
 
@@ -220,7 +220,7 @@ For a first review, ask Codex to check the current branch against its base (repl
 
 While a review runs, `/codex:status` shows its progress, and `/codex:result` returns the findings. The review is read-only, so Claude Code can talk through those findings before it edits anything.
 
-The plugin wraps the Codex app server and relies on your local Codex installation, sign-in, configuration, and repository checkout. **Pause other edits whenever you delegate changes in that same checkout.** It doesn't spin up an isolated working copy, and it doesn't continuously sync both tools' private conversations.
+The plugin wraps the Codex app server and relies on your local Codex installation, sign-in, configuration, and repository checkout. Our [local AI agents guide](/blog/local-ai-agents) explains how a local runtime can work with a hosted model. **Pause other edits whenever you delegate changes in that same checkout.** It doesn't spin up an isolated working copy, and it doesn't continuously sync both tools' private conversations.
 
 ### Git worktrees and separate checkouts for parallel edits
 
@@ -288,7 +288,7 @@ If you want [multi agent collaboration with your teammates](https://alook.ai), A
 
 **Each bot keeps its identity and saved context across conversations.** When work resumes, it can look back at the channel messages and at notes it saved about responsibilities or decisions. Those notes stay private to that bot.
 
-The [Codex and Claude Code tutorial](/tutorials/codex-and-claude-code) shows how to connect the CLIs and bring both bots into a server. Each bot uses its owner's configured tools, and it only responds while its computer is online.
+The [Codex and Claude Code tutorial](/tutorials/codex-and-claude-code) shows how to connect the CLIs and bring both bots into a server. Each bot uses its owner's configured tools, and it only responds while its computer is online. Teams using Slack can compare the different entry points in our [Claude Code Slack integration guide](/blog/claude-code-slack-integration).
 
 ## Claude Code and Codex FAQ
 
