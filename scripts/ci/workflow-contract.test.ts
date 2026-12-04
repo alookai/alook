@@ -1768,3 +1768,40 @@ describe("Push-on-release manifest sync contract", () => {
     expect(mobileSyncJob).toContain("uses: ./.github/workflows/sync-releases.yml")
   })
 })
+
+describe("PR hygiene workflow contract", () => {
+  it("runs pr-hygiene.yml on pull_request edits with read-only permissions and without pull_request_target", () => {
+    const prHygieneWorkflow = normalizeWorkflow(
+      readFileSync(resolve(workflowRoot, "pr-hygiene.yml"), "utf8"),
+    )
+    expect(prHygieneWorkflow).toMatch(
+      /^on:\n  pull_request:\n    types: \[opened, edited, synchronize, reopened\]\n    branches: \[main\]\n/m,
+    )
+    expect(prHygieneWorkflow).not.toContain("pull_request_target")
+    expect(prHygieneWorkflow).toContain("contents: read")
+    expect(prHygieneWorkflow).toContain("pull-requests: read")
+    expect(prHygieneWorkflow).not.toMatch(/:\s*write\b/)
+    expect(prHygieneWorkflow).toContain("group: ${{ github.workflow }}-${{ github.event.pull_request.number }}")
+    expect(prHygieneWorkflow).toContain("cancel-in-progress: true")
+    expect(prHygieneWorkflow).toContain("fetch-depth: 0")
+    expect(prHygieneWorkflow).toContain("node scripts/ci/check-pr-hygiene.mjs")
+    expect(prHygieneWorkflow).not.toContain("pnpm install")
+  })
+
+  it("gates PR hygiene inside CI Gate without re-triggering ci.yml on PR description edits", () => {
+    const triggerSection = ciWorkflow.slice(0, ciWorkflow.indexOf("\npermissions:\n"))
+    expect(triggerSection).not.toContain("edited")
+
+    const prHygieneJob = ciJob("pr-hygiene")
+    expect(prHygieneJob).toContain("if: github.event_name == 'pull_request'")
+    expect(prHygieneJob).toContain("fetch-depth: 0")
+    expect(prHygieneJob).toContain("node scripts/ci/check-pr-hygiene.mjs")
+    expect(prHygieneJob).not.toContain("pnpm install")
+
+    const gate = ciJob("ci-gate")
+    expect(gate).toContain("- pr-hygiene\n")
+    expect(gate).toContain(
+      '{"name":"pr-hygiene","expected":${{ github.event_name == \'pull_request\' }},"result":"${{ needs.pr-hygiene.result }}"}',
+    )
+  })
+})
