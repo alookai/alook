@@ -3220,6 +3220,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/shell/alook-logo-mark.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-message--markdown",
+        "region": "Inline Alook link badge in actual message markdown renderer"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/components/community/shell/animated-alook-logo.tsx": {
     "kind": "composition",
     "examples": [

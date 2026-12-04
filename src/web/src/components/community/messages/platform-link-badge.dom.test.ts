@@ -4,20 +4,46 @@ import { render, screen } from "@/test/react-dom-harness"
 import { PlatformLinkBadge } from "./platform-link-badge"
 
 describe("PlatformLinkBadge", () => {
-  it("uses an inline Alook SVG mark for first-party links without img elements", () => {
+  it("uses the authentic static AlookLogoMark inline SVG for first-party links without img elements", () => {
     render(React.createElement(
-      PlatformLinkBadge,
-      { href: "https://alook.ai/c/invite/abcdef" },
-      "https://alook.ai/c/invite/abcdef",
+      React.Fragment,
+      null,
+      React.createElement(
+        PlatformLinkBadge,
+        { href: "https://alook.ai/c/invite/abcdef" },
+        "https://alook.ai/c/invite/abcdef",
+      ),
+      React.createElement(
+        PlatformLinkBadge,
+        { href: "https://alook.ai/docs" },
+        "Alook docs",
+      ),
     ))
 
     const link = screen.getByRole("link", { name: "Alook: https://alook.ai/c/invite/abcdef" })
+    const secondLink = screen.getByRole("link", { name: "Alook docs — Alook: https://alook.ai/docs" })
     expect(link).toHaveAttribute("data-platform-link", "alook")
     expect(link).toHaveAttribute("data-message-external-link", "true")
     expect(link.querySelector("img")).toBeNull()
+
     const icon = link.querySelector("svg[data-alook-mark='true']")!
+    const secondIcon = secondLink.querySelector("svg[data-alook-mark='true']")!
     expect(icon).toBeInTheDocument()
+    expect(icon).toHaveAttribute("viewBox", "0 0 1024 1024")
     expect(icon).toHaveAttribute("aria-hidden", "true")
+    expect(icon).toHaveClass("platform-link-badge-icon")
+
+    const fills = Array.from(icon.querySelectorAll("path")).map((path) => path.getAttribute("fill"))
+    expect(fills).toEqual(expect.arrayContaining(["#FE4365", "#8A5A9E", "#45ADA8", "#6A8CAF", "#FF9915", "white", "black"]))
+
+    const clipPath = icon.querySelector("clipPath")!
+    const secondClipPath = secondIcon.querySelector("clipPath")!
+    expect(clipPath).toBeInTheDocument()
+    expect(clipPath.querySelector("rect")).toHaveAttribute("rx", "236")
+    expect(clipPath.id).toBeTruthy()
+    expect(secondClipPath.id).toBeTruthy()
+    expect(clipPath.id).not.toBe(secondClipPath.id)
+    expect(icon.querySelector(`g[clip-path="url(#${clipPath.id})"]`)).toBeInTheDocument()
   })
 
   it("adds a platform icon and accessible label to a supported URL", () => {

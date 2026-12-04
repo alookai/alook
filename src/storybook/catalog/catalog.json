@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 391,
+    "composition": 392,
     "environment": 14,
     "direct": 178,
     "nonvisual": 34
@@ -4372,7 +4372,6 @@
       "source": "src/web/src/components/community/messages/platform-link-badge.tsx",
       "application": "Web",
       "candidates": [
-        "AlookBadgeMark",
         "Icon",
         "PlatformLinkBadge"
       ],
@@ -5300,6 +5299,21 @@
         {
           "story": "web-business-product-compositions--user-and-server-settings",
           "region": "UserSettings/ServerSettings tabs; launch category/new-category/create-server dialogs. Account and automation commands remain local fixture failures."
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/shell/alook-logo-mark.tsx",
+      "application": "Web",
+      "candidates": [
+        "AlookLogoMark"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-message--markdown",
+          "region": "Inline Alook link badge in actual message markdown renderer"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
