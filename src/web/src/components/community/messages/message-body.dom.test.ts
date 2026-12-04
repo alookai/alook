@@ -386,19 +386,19 @@ describe("MessageBody — hardened chat Markdown parser traps (full Streamdown p
     let renderer: ReturnType<typeof render>
     act(() => {
       renderer = render(React.createElement(MessageBody, {
-        text: "从 $10 涨到 $20 了\necho $HOME 和 $PATH\n\n$$E = mc^2$$",
+        text: "Price rose from $10 to $20\necho $HOME and $PATH\n\n$$E = mc^2$$",
       }))
     })
     expect(renderer!.container.querySelectorAll(".katex")).toHaveLength(1)
-    expect(renderer!.container.textContent).toContain("从 $10 涨到 $20 了")
-    expect(renderer!.container.textContent).toContain("echo $HOME 和 $PATH")
+    expect(renderer!.container.textContent).toContain("Price rose from $10 to $20")
+    expect(renderer!.container.textContent).toContain("echo $HOME and $PATH")
   })
 
   it("disables setext underline headings while preserving ATX headings and standalone --- horizontal rules", () => {
     let renderer: ReturnType<typeof render>
     act(() => {
       renderer = render(React.createElement(MessageBody, {
-        text: "这里是一段普通话\n---\n\n另一段普通话\n===\n\n## Real heading\n\n第一段\n\n---\n\n第二段",
+        text: "Plain prose line\n---\n\nAnother prose line\n===\n\n## Real heading\n\nFirst paragraph\n\n---\n\nSecond paragraph",
       }))
     })
     const headings = [...renderer!.container.querySelectorAll("h1, h2")]
@@ -407,8 +407,8 @@ describe("MessageBody — hardened chat Markdown parser traps (full Streamdown p
     // Both `---` directly below prose (now a thematic break instead of a setext H2)
     // and standalone `---` render as <hr>; `===` stays literal text.
     expect(renderer!.container.querySelectorAll("hr")).toHaveLength(2)
-    expect(renderer!.container.textContent).toContain("这里是一段普通话")
-    expect(renderer!.container.textContent).toContain("另一段普通话")
+    expect(renderer!.container.textContent).toContain("Plain prose line")
+    expect(renderer!.container.textContent).toContain("Another prose line")
     expect(renderer!.container.textContent).toContain("===")
   })
 
@@ -416,35 +416,35 @@ describe("MessageBody — hardened chat Markdown parser traps (full Streamdown p
     let fullView: ReturnType<typeof render>
     act(() => {
       fullView = render(React.createElement(MessageBody, {
-        text: "延迟~100ms~200ms左右，~~真正删除~~，界~~界~~。",
+        text: "latency ~100ms~200ms range, ~~real strike~~, 界~~界~~。",
       }))
     })
     const fullDels = [...fullView!.container.querySelectorAll("del")]
-    expect(fullDels.map((el) => el.textContent)).toEqual(["真正删除", "界"])
-    expect(fullView!.container.textContent).toContain("延迟~100ms~200ms左右")
+    expect(fullDels.map((el) => el.textContent)).toEqual(["real strike", "界"])
+    expect(fullView!.container.textContent).toContain("latency ~100ms~200ms range")
 
     let previewView: ReturnType<typeof render>
     act(() => {
       previewView = render(React.createElement(RealMessageBody, {
-        text: "延迟~100ms~200ms左右，~~真正删除~~",
+        text: "latency ~100ms~200ms range, ~~real strike~~",
       }))
     })
     const previewDels = [...previewView!.container.querySelectorAll("del")]
-    expect(previewDels.map((el) => el.textContent)).toEqual(["真正删除"])
-    expect(previewView!.container.textContent).toContain("延迟~100ms~200ms左右")
+    expect(previewDels.map((el) => el.textContent)).toEqual(["real strike"])
+    expect(previewView!.container.textContent).toContain("latency ~100ms~200ms range")
   })
 
   it("keeps [label]: url lines visible instead of swallowing them as reference definitions", () => {
     let renderer: ReturnType<typeof render>
     act(() => {
       renderer = render(React.createElement(MessageBody, {
-        text: "[文档]: https://example.com\n正文",
+        text: "[docs]: https://example.com\nBody text",
       }))
     })
     const body = renderer!.container.querySelector("[data-community-message-body]")!
-    expect(body.textContent).toContain("[文档]:")
+    expect(body.textContent).toContain("[docs]:")
     expect(body.textContent).toContain("https://example.com")
-    expect(body.textContent).toContain("正文")
+    expect(body.textContent).toContain("Body text")
   })
 
   it("does not let raw HTML tags swallow mentions, refs, line breaks, or bold, while keeping literal <b>bold</b> and <https://...> autolinks", () => {
@@ -452,7 +452,7 @@ describe("MessageBody — hardened chat Markdown parser traps (full Streamdown p
     let renderer: ReturnType<typeof render>
     act(() => {
       renderer = render(React.createElement(MessageBody, {
-        text: "<div\n普通文字 @Alice#0001 **strong**\nliteral <b>bold</b> and <https://example.com/docs>",
+        text: "<div\nPlain text @Alice#0001 **strong**\nliteral <b>bold</b> and <https://example.com/docs>",
         onOpenProfile,
       }))
     })

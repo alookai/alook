@@ -89,10 +89,10 @@ describe("semantic message previews", () => {
   })
 
   it("keeps single-dollar currency/env vars and disabled Markdown traps as literal readable text", () => {
-    expect(messagePreviewText({ content: "从 $10 涨到 $20 了" })).toBe("从 $10 涨到 $20 了")
-    expect(messagePreviewText({ content: "echo $HOME 和 $PATH" })).toBe("echo $HOME 和 $PATH")
-    expect(messagePreviewText({ content: "延迟~100ms~200ms左右" })).toBe("延迟~100ms~200ms左右")
-    expect(messagePreviewText({ content: "[文档]: https://example.com\n正文" })).toBe("[文档]: https://example.com 正文")
+    expect(messagePreviewText({ content: "Price rose from $10 to $20" })).toBe("Price rose from $10 to $20")
+    expect(messagePreviewText({ content: "echo $HOME and $PATH" })).toBe("echo $HOME and $PATH")
+    expect(messagePreviewText({ content: "latency ~100ms~200ms range" })).toBe("latency ~100ms~200ms range")
+    expect(messagePreviewText({ content: "[docs]: https://example.com\nBody text" })).toBe("[docs]: https://example.com Body text")
     expect(messagePreviewText({ content: "export default {\n  async fetch() {\n\n    const a = 1;\n  }\n}" }))
       .not.toContain("Code:")
   })

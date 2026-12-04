@@ -26,23 +26,23 @@ describe("chatMarkdownProcessor — hardened against common chat prose/code trap
   })
 
   it("disables single-dollar inline math while keeping double-dollar math", () => {
-    expect(collectNodeTypes(parse("从 $10 涨到 $20 了"))).not.toContain("inlineMath")
-    expect(collectNodeTypes(parse("echo $HOME 和 $PATH"))).not.toContain("inlineMath")
+    expect(collectNodeTypes(parse("Price rose from $10 to $20"))).not.toContain("inlineMath")
+    expect(collectNodeTypes(parse("echo $HOME and $PATH"))).not.toContain("inlineMath")
 
     expect(collectNodeTypes(parse("Inline $$x + y$$ math"))).toContain("inlineMath")
     expect(collectNodeTypes(parse("$$\nE = mc^2\n$$"))).toContain("math")
   })
 
   it("disables setext underline headings while keeping ATX headings and standalone thematic breaks", () => {
-    expect(collectNodeTypes(parse("这里是一段普通话\n---"))).not.toContain("heading")
-    expect(collectNodeTypes(parse("这里是一段普通话\n==="))).not.toContain("heading")
+    expect(collectNodeTypes(parse("Plain paragraph line\n---"))).not.toContain("heading")
+    expect(collectNodeTypes(parse("Plain paragraph line\n==="))).not.toContain("heading")
 
     expect(collectNodeTypes(parse("# Heading 1\n\n## Heading 2"))).toContain("heading")
-    expect(collectNodeTypes(parse("第一段\n\n---\n\n第二段"))).toContain("thematicBreak")
+    expect(collectNodeTypes(parse("First paragraph\n\n---\n\nSecond paragraph"))).toContain("thematicBreak")
   })
 
   it("disables single-tilde strikethrough while keeping double-tilde strikethrough (including CJK)", () => {
-    expect(collectNodeTypes(parse("延迟~100ms~200ms左右"))).not.toContain("delete")
+    expect(collectNodeTypes(parse("latency ~100ms~200ms range"))).not.toContain("delete")
     expect(collectNodeTypes(parse("~approx~"))).not.toContain("delete")
 
     expect(collectNodeTypes(parse("~~strike~~"))).toContain("delete")
@@ -50,18 +50,18 @@ describe("chatMarkdownProcessor — hardened against common chat prose/code trap
   })
 
   it("disables reference link definitions so lines never vanish silently", () => {
-    const tree = parse("[文档]: https://example.com\n正文")
+    const tree = parse("[docs]: https://example.com\nBody text")
     expect(collectNodeTypes(tree)).not.toContain("definition")
     expect(collectNodeTypes(tree)).toContain("paragraph")
   })
 
   it("disables raw HTML flow/text while preserving <https://...> autolinks and chat syntax", () => {
-    const blockTree = parse("<div\n普通文字 @Alice#0001 /Demo#1234/general")
+    const blockTree = parse("<div\nPlain text @Alice#0001 /Demo#1234/general")
     const blockTypes = collectNodeTypes(blockTree)
     expect(blockTypes).not.toContain("html")
     expect(blockTypes).toContain("mention")
     expect(blockTypes).toContain("channelRef")
-    expect(extractChatMentionHandles("<div\n普通文字 @Alice#0001")).toEqual([
+    expect(extractChatMentionHandles("<div\nPlain text @Alice#0001")).toEqual([
       { name: "Alice", discriminator: "0001" },
     ])
 
