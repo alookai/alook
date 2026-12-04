@@ -146,6 +146,7 @@ export const communityChannelMember = sqliteTable(
     unique("uq_channel_member").on(t.channelId, t.userId, t.relation),
     index("idx_channel_member_channel_relation_user").on(t.channelId, t.relation, t.userId),
     index("idx_channel_member_user").on(t.userId),
+    index("idx_channel_member_user_relation_channel").on(t.userId, t.relation, t.channelId),
   ]
 );
 
@@ -377,11 +378,15 @@ export const communityReadState = sqliteTable(
     lastReadAt: text("last_read_at").notNull(),
     lastReadMessageId: text("last_read_message_id"),
     lastReadSeq: integer("last_read_seq").notNull().default(0),
+    revision: integer("revision").notNull().default(0),
   },
   (t) => [
     index("idx_community_read_state_channel_id_lookup").on(t.channelId),
     index("idx_community_read_state_last_read_message_id_lookup").on(t.lastReadMessageId),
-    index("idx_read_state_user").on(t.userId)]
+    index("idx_read_state_user").on(t.userId),
+    index("idx_read_state_user_channel_seq").on(t.userId, t.channelId, t.lastReadSeq),
+    index("idx_read_state_user_revision").on(t.userId, t.revision),
+  ]
 );
 
 export const communityReadStateRevision = sqliteTable("community_read_state_revision", {
@@ -389,6 +394,7 @@ export const communityReadStateRevision = sqliteTable("community_read_state_revi
     .primaryKey()
     .references(/* istanbul ignore next -- exercised by real D1 migration/runtime */ () => user.id, { onDelete: "cascade" }),
   revision: integer("revision").notNull().default(0),
+  fullSyncRevision: integer("full_sync_revision").notNull().default(0),
 });
 
 export const communityReaction = sqliteTable(
@@ -673,5 +679,22 @@ export const communityMessageTag = sqliteTable(
     // existence-probe, "which channels have this tag").
     index("idx_message_tag_tag").on(t.tag, t.messageId),
     index("idx_message_tag_channel_tag").on(t.channelId, t.tag),
+  ]
+);
+
+export const communityForumPostCount = sqliteTable(
+  "community_forum_post_count",
+  {
+    serverId: text("server_id")
+      .notNull()
+      .references(() => communityServer.id, { onDelete: "cascade" }),
+    channelId: text("channel_id")
+      .notNull()
+      .references(() => communityChannel.id, { onDelete: "cascade" }),
+    unarchivedCount: integer("unarchived_count").notNull().default(0),
+  },
+  (t) => [
+    primaryKey({ columns: [t.serverId, t.channelId] }),
+    index("idx_community_forum_post_count_channel_id_lookup").on(t.channelId),
   ]
 );

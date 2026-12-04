@@ -58,4 +58,25 @@ describe("GET /api/community/users/me/read-state", () => {
     const response = await GET(new Request("http://localhost/api/community/users/me/read-state") as any)
     await expect(response.json()).resolves.toEqual({ revision: 0, readStates: [] })
   })
+
+  it("forwards a valid sinceRevision query parameter for incremental delta sync", async () => {
+    mocks.snapshot.mockResolvedValue({
+      revision: 13,
+      mode: "delta",
+      readStates: [{ channelId: "c2", lastReadMessageId: "m9", lastReadAt: "2026-08-24T00:01:00.000Z", lastReadSeq: 9 }],
+    })
+    const response = await GET(new Request("http://localhost/api/community/users/me/read-state?sinceRevision=12") as any)
+    await expect(response.json()).resolves.toEqual({
+      revision: 13,
+      mode: "delta",
+      readStates: [{ channelId: "c2", lastReadMessageId: "m9", lastReadAt: "2026-08-24T00:01:00.000Z", lastReadSeq: 9 }],
+    })
+    expect(mocks.snapshot).toHaveBeenCalledWith({ kind: "primary-db" }, "u1", { sinceRevision: 12 })
+  })
+
+  it("ignores malformed sinceRevision query parameters and falls back to full snapshot", async () => {
+    mocks.snapshot.mockResolvedValue({ revision: 12, readStates: [] })
+    await GET(new Request("http://localhost/api/community/users/me/read-state?sinceRevision=-1") as any)
+    expect(mocks.snapshot).toHaveBeenCalledWith({ kind: "primary-db" }, "u1")
+  })
 })

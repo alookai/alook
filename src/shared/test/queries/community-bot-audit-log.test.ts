@@ -98,13 +98,18 @@ describe("listOwnedBotActivityEvents", () => {
       "SELECT * FROM community_bot_activity_event WHERE bot_id != ? ORDER BY id",
     ).all("empty_bot")
 
-    await expect(q.insertBotActivityEventAndPrune(db, {
-      id: "retention_501",
-      botId: "empty_bot",
-      kind: "tool_call",
-      payload: "{}",
-      createdAt,
-    })).resolves.toEqual({ id: "retention_501", createdAt })
+    await expect(q.insertBotActivityEventAndPrune(
+      db,
+      {
+        id: "retention_501",
+        botId: "empty_bot",
+        kind: "tool_call",
+        payload: "{}",
+        createdAt,
+      },
+      [],
+      { prune: true },
+    )).resolves.toEqual({ id: "retention_501", createdAt })
 
     const retained = sqlite.prepare(
       "SELECT id FROM community_bot_activity_event WHERE bot_id = ? ORDER BY created_at DESC, id DESC",
@@ -386,6 +391,51 @@ describe("listOwnedBotActivityEvents", () => {
       expect(remaining.count).toBe(500)
     } finally {
       migrated.sqlite.close()
+    }
+  })
+
+  it("avoids cold-start prune amplification and prunes exactly once per AUDIT_LOG_PRUNE_INTERVAL writes", async () => {
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.5)
+    try {
+      q.resetBotAuditPruneCadenceForTests()
+      const insert = sqlite.prepare(`
+        INSERT INTO community_bot_activity_event
+          (id, bot_id, kind, payload, created_at)
+        VALUES (?, 'empty_bot', 'tool_call', '{}', ?)
+      `)
+      for (let i = 0; i <= 500; i++) {
+        insert.run(`cold_${String(i).padStart(3, "0")}`, `2026-09-01T00:00:00.${String(i).padStart(3, "0")}Z`)
+      }
+
+      // Cold-start first write (phase = floor(0.5 * 250) = 125 != 0) must NOT trigger a 501-row prune scan.
+      await q.insertBotActivityEventAndPrune(db, {
+        id: "cold_first_write",
+        botId: "empty_bot",
+        kind: "tool_call",
+        payload: "{}",
+        createdAt: "2026-09-02T00:00:00.000Z",
+      })
+      expect(
+        (sqlite.prepare("SELECT count(*) AS count FROM community_bot_activity_event WHERE bot_id = 'empty_bot'").get() as { count: number }).count,
+      ).toBe(502)
+
+      // Complete one full AUDIT_LOG_PRUNE_INTERVAL window: prune must trigger once and trim back to 500.
+      const selectSpy = vi.spyOn(db, "select")
+      for (let i = 1; i < q.AUDIT_LOG_PRUNE_INTERVAL; i++) {
+        await q.insertBotActivityEventAndPrune(db, {
+          id: `cold_burst_${i}`,
+          botId: "empty_bot",
+          kind: "tool_call",
+          payload: "{}",
+          createdAt: `2026-09-02T00:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.000Z`,
+        })
+      }
+      expect(selectSpy).toHaveBeenCalledTimes(1)
+      expect(
+        (sqlite.prepare("SELECT count(*) AS count FROM community_bot_activity_event WHERE bot_id = 'empty_bot'").get() as { count: number }).count,
+      ).toBe(500 + (q.AUDIT_LOG_PRUNE_INTERVAL - 1 - (q.AUDIT_LOG_PRUNE_INTERVAL - 125)))
+    } finally {
+      randomSpy.mockRestore()
     }
   })
 })

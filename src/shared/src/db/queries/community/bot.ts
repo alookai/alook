@@ -499,6 +499,7 @@ function activationCursorCatchupBuilder(
       lastReadAt: message.createdAt,
       lastReadMessageId: message.id,
       lastReadSeq: message.seq,
+      revision: sql<number>`0`.as("revision"),
     })
     .from(channel)
     .innerJoin(message, eq(message.id, sql<string>`COALESCE((${latestSequencedId}), (${latestLegacyId}))`))
@@ -538,6 +539,7 @@ function activationReadStateRevisionBuilder(
     .select({
       userId: sql<string>`${botId}`.as("user_id"),
       revision: sql<number>`1`.as("revision"),
+      fullSyncRevision: sql<number>`0`.as("full_sync_revision"),
     })
     .from(user)
     .where(

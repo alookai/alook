@@ -118,8 +118,8 @@ describe("createMessage — atomic batch composition", () => {
       "insert-seq",
       "insert-msg",
       "update-channel",
-      "insert-readstate",
       "insert-revision",
+      "insert-readstate",
     ]);
     expect(msg).toMatchObject({ id: "human_msg", seq: 9, readStateRevision: 3 });
   });

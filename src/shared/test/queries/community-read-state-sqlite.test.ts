@@ -26,11 +26,13 @@ describe("community read-state SQLite monotonicity", () => {
         last_read_at TEXT NOT NULL,
         last_read_message_id TEXT,
         last_read_seq INTEGER NOT NULL DEFAULT 0,
+        revision INTEGER NOT NULL DEFAULT 0,
         UNIQUE(user_id, channel_id)
       );
       CREATE TABLE community_read_state_revision (
         user_id TEXT PRIMARY KEY,
-        revision INTEGER NOT NULL DEFAULT 0
+        revision INTEGER NOT NULL DEFAULT 0,
+        full_sync_revision INTEGER NOT NULL DEFAULT 0
       );
     `)
     db = drizzle(sqlite) as unknown as Database
@@ -76,11 +78,11 @@ describe("community read-state SQLite monotonicity", () => {
   })
 
   it("reads one viewer and channel with its account revision in one snapshot batch", async () => {
-    sqlite.prepare("INSERT INTO community_read_state VALUES (?, ?, ?, ?, ?, ?)").run("r1", "viewer", "c1", "at1", "m1", 1)
-    sqlite.prepare("INSERT INTO community_read_state VALUES (?, ?, ?, ?, ?, ?)").run("r2", "viewer", "c2", "at2", "m2", 2)
-    sqlite.prepare("INSERT INTO community_read_state VALUES (?, ?, ?, ?, ?, ?)").run("r3", "other", "c1", "private", "private", 9)
-    sqlite.prepare("INSERT INTO community_read_state_revision VALUES (?, ?)").run("viewer", 4)
-    sqlite.prepare("INSERT INTO community_read_state_revision VALUES (?, ?)").run("other", 9)
+    sqlite.prepare("INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq) VALUES (?, ?, ?, ?, ?, ?)").run("r1", "viewer", "c1", "at1", "m1", 1)
+    sqlite.prepare("INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq) VALUES (?, ?, ?, ?, ?, ?)").run("r2", "viewer", "c2", "at2", "m2", 2)
+    sqlite.prepare("INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq) VALUES (?, ?, ?, ?, ?, ?)").run("r3", "other", "c1", "private", "private", 9)
+    sqlite.prepare("INSERT INTO community_read_state_revision (user_id, revision) VALUES (?, ?)").run("viewer", 4)
+    sqlite.prepare("INSERT INTO community_read_state_revision (user_id, revision) VALUES (?, ?)").run("other", 9)
     Object.assign(db, { batch: async (statements: Array<{ all: () => unknown }>) => sqlite.transaction(() => statements.map((statement) => statement.all()))() })
     await expect(getChannelReadStateSnapshot(db, { userId: "viewer", channelId: "c1" })).resolves.toEqual({
       revision: 4, readState: { channelId: "c1", lastReadMessageId: "m1", lastReadAt: "at1", lastReadSeq: 1 },

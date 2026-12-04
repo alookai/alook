@@ -1,8 +1,9 @@
-import { and, asc, count, desc, eq, exists, gt, inArray, isNotNull, lt, lte, notExists, or, sql } from "drizzle-orm";
-import { communityChannel, communityChannelMember, communityMessageTag } from "../../community-schema";
+import { and, asc, desc, eq, exists, gt, inArray, isNotNull, lt, lte, notExists, or, sql } from "drizzle-orm";
+import { communityChannel, communityChannelMember, communityForumPostCount, communityMessageTag } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../../index";
 import { chunk, D1_MAX_IN_PARAMS } from "../_chunk";
+import { jsonTextSet } from "../_json-set";
 import { FORUM_ARCHIVE_TAG, type ParticipantSource } from "../../../constants/community";
 import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
 
@@ -459,21 +460,18 @@ export async function listParticipatingForumThreads(
 
 export async function countUnarchivedForumPosts(db: Database, serverId: string, parentChannelIds: string[]) {
   const counts: Record<string, number> = Object.fromEntries(parentChannelIds.map(id => [id, 0]));
-  for (const ids of chunk([...new Set(parentChannelIds)], D1_MAX_IN_PARAMS)) {
-    const archived = db.select({ messageId: communityMessageTag.messageId }).from(communityMessageTag)
-      .where(and(eq(communityMessageTag.messageId, communityChannel.parentMessageId), eq(communityMessageTag.tag, FORUM_ARCHIVE_TAG)));
-    const rows = await db.select({ parentId: communityChannel.parentChannelId, total: count() })
-      .from(communityChannel)
-      .where(and(
-        sql`+${communityChannel.serverId} = ${serverId}`,
-        inArray(communityChannel.parentChannelId, ids),
-        sql`${communityChannel.type} = 'thread'`,
-        sql`${communityChannel.archived} = 0`,
-        isNotNull(communityChannel.parentMessageId),
-        notExists(archived),
-      ))
-      .groupBy(communityChannel.parentChannelId);
-    for (const row of rows) if (row.parentId) counts[row.parentId] = row.total;
-  }
+  const uniqueIds = [...new Set(parentChannelIds)];
+  if (uniqueIds.length === 0) return counts;
+  const rows = await db
+    .select({
+      parentId: communityForumPostCount.channelId,
+      total: communityForumPostCount.unarchivedCount,
+    })
+    .from(communityForumPostCount)
+    .where(and(
+      eq(communityForumPostCount.serverId, serverId),
+      inArray(communityForumPostCount.channelId, jsonTextSet(db, uniqueIds)),
+    ));
+  for (const row of rows) counts[row.parentId] = row.total;
   return counts;
 }

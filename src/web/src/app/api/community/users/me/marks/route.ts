@@ -25,12 +25,14 @@ export const GET = withAuth(communityActorPolicy(), async (req, ctx) => {
   const userId = ctx.actor.userId
 
   if (ctx.actor.kind === "bot") {
-    const visibleChannelIds = await withD1Retry(
-      () => queries.communityAgentInbox.listAccessVisibleChannelIdsForUser(db, userId),
+    const anchorScope = await withD1Retry(
+      () => queries.communityAgentInbox.listAccessVisibleAnchorScopeForUser(db, userId),
       { route: "community/users/me/marks:visibility" },
     )
     const rows = await withD1Retry(
-      () => queries.communityMessageMark.listMarksForUser(db, userId, { visibleChannelIds }),
+      () => queries.communityMessageMark.listMarksForUser(db, userId, {
+        visibleAnchorChannelIds: anchorScope.anchorChannelIds,
+      }),
       { route: "community/users/me/marks:list" },
     )
     const attachmentRows = await withD1Retry(
@@ -96,11 +98,11 @@ export const GET = withAuth(communityActorPolicy(), async (req, ctx) => {
       // (which walks server memberships) — union in the user's DM channels so a
       // marked DM message isn't silently filtered out. The shared helper also
       // excludes DMs blocked in either direction, so no stale body can leak.
-      const visibleChannelIds = await queries.communityAgentInbox
-        .listAccessVisibleChannelIdsForUser(db, userId)
+      const anchorScope = await queries.communityAgentInbox
+        .listAccessVisibleAnchorScopeForUser(db, userId)
       const rows = await queries.communityMessageMark.listMarksForUser(db, userId, {
         limit,
-        visibleChannelIds,
+        visibleAnchorChannelIds: anchorScope.anchorChannelIds,
       })
       const channelIds = [...new Set(rows.map((r) => r.mark.channelId))]
       const channels = channelIds.length > 0 ? await queries.communityChannel.getChannelsByIds(db, channelIds) : []

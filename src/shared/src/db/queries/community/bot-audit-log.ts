@@ -15,17 +15,26 @@ import type { Database } from "../../index";
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 100;
 export const AUDIT_LOG_MAX_ROWS_PER_BOT = 500;
-export const AUDIT_LOG_PRUNE_INTERVAL = 50;
+export const AUDIT_LOG_PRUNE_INTERVAL = 250;
 
 const botAuditPruneCounters = new Map<string, number>();
 
 function shouldPruneBotActivityEvents(botId: string): boolean {
-  const count = botAuditPruneCounters.get(botId) ?? 0;
-  if (botAuditPruneCounters.size > 1000 && !botAuditPruneCounters.has(botId)) {
-    botAuditPruneCounters.clear();
+  const existing = botAuditPruneCounters.get(botId);
+  if (existing === undefined) {
+    if (botAuditPruneCounters.size > 1000) {
+      botAuditPruneCounters.clear();
+    }
+    // Seed a random phase in [0, AUDIT_LOG_PRUNE_INTERVAL) so stateless Worker
+    // cold starts and DO hibernation wakes do not fire a 501-row prune scan on
+    // every first insert. Single-insert isolates prune with probability 1/N;
+    // warm processes prune deterministically once every N inserts.
+    const phase = Math.floor(Math.random() * AUDIT_LOG_PRUNE_INTERVAL);
+    botAuditPruneCounters.set(botId, (phase + 1) % AUDIT_LOG_PRUNE_INTERVAL);
+    return phase === 0;
   }
-  botAuditPruneCounters.set(botId, (count + 1) % AUDIT_LOG_PRUNE_INTERVAL);
-  return count === 0;
+  botAuditPruneCounters.set(botId, (existing + 1) % AUDIT_LOG_PRUNE_INTERVAL);
+  return existing === 0;
 }
 
 export function resetBotAuditPruneCadenceForTests(): void {

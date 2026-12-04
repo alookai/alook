@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("../../src/db/queries/community/channel", () => ({
-  listVisibleChannelIdsForUser: (...args: unknown[]) => mocks.visible(...args),
+  listVisibleTopLevelChannelsForUser: (...args: unknown[]) => mocks.visible(...args),
   getChannelsByIds: (...args: unknown[]) => mocks.channelOwners(...args),
 }))
 vi.mock("../../src/db/queries/community/group-dm", () => ({
@@ -58,7 +58,13 @@ import { AccountAttentionProjectionSchema } from "../../src/community-attention"
 describe("account attention snapshot", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mocks.visible.mockResolvedValue(["c1"])
+    mocks.visible.mockResolvedValue([{
+      id: "c1",
+      type: "text",
+      serverId: "s1",
+      parentChannelId: null,
+      archived: 0,
+    }])
     mocks.channels.mockResolvedValue([{
       channelId: "c1",
       serverId: "s1",
@@ -141,12 +147,18 @@ describe("account attention snapshot", () => {
     expect(mocks.mentions).toHaveBeenCalledWith(
       {},
       "viewer",
-      { limit: 3, visibleChannelIds: ["c1"] },
+      { limit: 3, visibleAnchorChannelIds: ["c1"] },
     )
   })
 
   it("keeps an attention-only scope after its ordinary unread cursor advances", async () => {
-    mocks.visible.mockResolvedValue(["c1"])
+    mocks.visible.mockResolvedValue([{
+      id: "forum1",
+      type: "forum",
+      serverId: "s1",
+      parentChannelId: null,
+      archived: 0,
+    }])
     mocks.channels.mockResolvedValue([])
     mocks.mentionScopes.mockResolvedValue([{
       channelId: "c1",
@@ -201,7 +213,7 @@ describe("account attention snapshot", () => {
     expect(mocks.mentions).toHaveBeenCalledWith(
       {},
       "viewer",
-      { limit: 3, visibleChannelIds: ["c1"] },
+      { limit: 3, visibleAnchorChannelIds: ["forum1"] },
     )
   })
 

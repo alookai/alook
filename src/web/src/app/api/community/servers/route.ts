@@ -15,9 +15,11 @@ export const GET = withAuth(communityActorPolicy(), async (_req, ctx) => {
   const servers = rows.map((row) => ({ ...row, icon: serverIconUrl(row) }))
   if (ctx.actor.kind === "bot") return writeJSON({ servers })
 
-  const [visibleChannelIds, mentionSourceRows] = await Promise.all([
+  const [visibleTopLevelChannels, mentionSourceRows] = await Promise.all([
     withD1Retry(
-      () => queries.communityChannel.listVisibleChannelIdsForUser(db, ctx.actor.userId),
+      () => queries.communityChannel.listVisibleTopLevelChannelsForUser(db, ctx.actor.userId, {
+        serverIds: rows.map((row) => row.id),
+      }),
       { route: "community/servers:visible-channels" },
     ),
     withD1Retry(
@@ -29,7 +31,8 @@ export const GET = withAuth(communityActorPolicy(), async (_req, ctx) => {
     () => queries.communityInbox.listEligibleUnreadChannels(
       db,
       ctx.actor.userId,
-      visibleChannelIds,
+      [],
+      { visibleTopLevelChannels },
     ),
     { route: "community/servers:unread" },
   )

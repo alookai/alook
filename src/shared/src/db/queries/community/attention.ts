@@ -8,7 +8,7 @@ import {
   isAssignedDecisionCardForUser,
 } from "../../../community-decision-card"
 import type { Database } from "../../index"
-import { getChannelsByIds, listVisibleChannelIdsForUser } from "./channel"
+import { getChannelsByIds, listVisibleTopLevelChannelsForUser } from "./channel"
 import {
   listGroupDmChannelIdsForUser,
   listGroupDmSummariesByChannelIds,
@@ -49,29 +49,34 @@ export async function getAccountAttentionProjection(
 ): Promise<AccountAttentionProjection> {
   const limit = Math.max(1, Math.min(requestedLimit, MAX_ATTENTION_ITEM_LIMIT))
   const todoLimit = Math.max(1, Math.min(limit, MAX_ATTENTION_TODO_LIMIT))
-  const [visibleChannelIds, readableDmChannelIds, groupDmChannelIds, notificationSettings] = await Promise.all([
-    listVisibleChannelIdsForUser(db, userId),
+  const [visibleTopLevelChannels, readableDmChannelIds, groupDmChannelIds, notificationSettings] = await Promise.all([
+    listVisibleTopLevelChannelsForUser(db, userId),
     listReadableDmChannelIds(db, userId),
     listGroupDmChannelIdsForUser(db, userId),
     loadUserNotificationSettingLookup(db, userId),
   ])
+  const visibleTopLevelIds = visibleTopLevelChannels.map((channel) => channel.id)
   const readableDmIdSet = new Set(readableDmChannelIds)
   const groupDmIdSet = new Set(groupDmChannelIds)
-  const mentionScopeChannelIds = groupDmChannelIds.length > 0
-    ? [...visibleChannelIds, ...groupDmChannelIds]
-    : visibleChannelIds
+  const mentionAnchorChannelIds = groupDmChannelIds.length > 0
+    ? [...visibleTopLevelIds, ...groupDmChannelIds]
+    : visibleTopLevelIds
   const [channelRows, dmRows, groupDmRows, friendRows, mentionScopeRows, allMentionRows, rawPendingQuestionRows] = await Promise.all([
-    listEligibleUnreadChannels(db, userId, visibleChannelIds, { settings: notificationSettings }),
+    listEligibleUnreadChannels(db, userId, [], {
+      settings: notificationSettings,
+      visibleTopLevelChannels,
+    }),
     listEligibleUnreadDms(db, userId, { settings: notificationSettings, dmChannelIds: readableDmChannelIds }),
     listEligibleUnreadGroupDms(db, userId, { settings: notificationSettings, groupDmChannelIds }),
     listActionableIncomingRequests(db, userId),
-    listUnreadMentionScopes(db, userId, mentionScopeChannelIds),
+    listUnreadMentionScopes(db, userId, mentionAnchorChannelIds, { anchorScoped: true }),
     listUnreadMentions(db, userId, {
       limit: limit + 1,
-      visibleChannelIds: mentionScopeChannelIds,
+      visibleAnchorChannelIds: mentionAnchorChannelIds,
     }),
-    listPendingQuestionMessages(db, userId, mentionScopeChannelIds, readableDmChannelIds, {
+    listPendingQuestionMessages(db, userId, mentionAnchorChannelIds, readableDmChannelIds, {
       limit: todoLimit + 1,
+      anchorScoped: true,
     }),
   ])
   const allAssignedQuestionRows = rawPendingQuestionRows.filter((row) => (
