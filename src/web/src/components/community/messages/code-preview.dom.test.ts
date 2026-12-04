@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { CodeHighlightResult } from "@/lib/community/code-highlight"
 import { tid } from "@/lib/community/testids"
 import { CodePreview } from "./code-preview"
+import { CodeBlockSheetBody } from "./code-block-sheet"
 
 const highlightCodeMock = vi.hoisted(() => vi.fn())
 
@@ -220,5 +221,34 @@ describe("CodePreview", () => {
     })
     await flush()
     expect(renderer!.container.querySelector("code span")).toHaveTextContent("new-token")
+  })
+
+  it("CodeBlockSheetBody renders highlighted token styles and status reasons", async () => {
+    highlightCodeMock.mockResolvedValue({
+      kind: "highlighted",
+      lines: [[
+        { content: "styled", light: { color: "#111111", fontStyle: 1 | 2 | 4 | 8 }, dark: { color: "#eeeeee" } },
+      ]],
+      reason: "Partial highlighting",
+    })
+    let renderer: ReturnType<typeof render>
+    await act(async () => {
+      renderer = render(React.createElement(CodeBlockSheetBody, {
+        content: "styled",
+        language: "typescript",
+        wrap: true,
+      }))
+    })
+    await flush()
+
+    expect(renderer!.getByTestId(tid.codePreviewStatus)).toHaveTextContent("Partial highlighting")
+    const token = renderer!.container.querySelector<HTMLElement>("code span")!
+    expect(token.style.getPropertyValue("--code-token-light")).toBe("#111111")
+    expect(token.style.getPropertyValue("--code-token-dark")).toBe("#eeeeee")
+    expect(token.style.fontStyle).toBe("italic")
+    expect(token.style.fontWeight).toBe("600")
+    expect(token.style.textDecoration).toContain("underline")
+    expect(token.style.textDecoration).toContain("line-through")
+    renderer!.unmount()
   })
 })

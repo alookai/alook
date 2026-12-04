@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 393,
+    "composition": 394,
     "environment": 14,
     "direct": 178,
     "nonvisual": 34
@@ -2555,7 +2555,7 @@
         "ChannelHeaderSkeleton",
         "ChannelNotifDropdown",
         "ChannelOverflowMenu",
-        "HeaderRename",
+        "HeaderRenameDialog",
         "ServerCrumb"
       ],
       "kind": "composition",
@@ -3580,6 +3580,23 @@
         }
       ],
       "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
+    },
+    {
+      "source": "src/web/src/components/community/messages/code-block-sheet.tsx",
+      "application": "Web",
+      "candidates": [
+        "CodeBlockSheet",
+        "CodeBlockSheetBody",
+        "CodeBlockSheetSurface"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-embedded-message-blocks--all-blocks",
+          "region": "Cohesive Markdown code fullscreen side sheet with default line wrapping, copy action, line numbers, and Shiki highlighting."
+        }
+      ],
+      "reason": "The story mounts CodeBlockSheet through the embedded code block's View fullscreen action; clipboard, wrap toggle, and resize interactions require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/community/messages/code-preview.tsx",
@@ -5648,7 +5665,8 @@
       "application": "Web",
       "candidates": [
         "EnsureQueryClient",
-        "InboxReplyComposer"
+        "InboxReplyComposer",
+        "InboxReplyComposerInner"
       ],
       "kind": "composition",
       "examples": [

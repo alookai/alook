@@ -22,6 +22,7 @@ import {
   MessageBlockActionsContext,
 } from "./message-block-action-bar"
 import { MessageBlockFullscreenModal } from "./message-block-fullscreen-modal"
+import { CodeBlockSheetBody } from "./code-block-sheet"
 import { MessageBodyView } from "./message-body-view"
 import { MessagePaneNavigationProvider } from "./message-pane-navigation"
 import { MessageRow } from "./message-row"
@@ -460,14 +461,80 @@ describe("Per-block unified actions and fullscreen modals", () => {
     expect(codeBodies[0]!.closest('[data-expanded="true"]')).not.toBeNull()
     expect(view.getByRole("button", { name: "Collapse code" }).querySelector("svg.lucide-chevrons-down-up")).not.toBeNull()
 
-    // Open fullscreen on RedactedCode (2nd block) and verify redacted badge is preserved with Close-only toolbar
+    // Open fullscreen on the TypeScript code block -> cohesive CodeBlockSheet with default wrap ON
     const fullscreenButtons = view.getAllByRole("button", { name: "View fullscreen" })
+    fireEvent.click(fullscreenButtons[0]!)
+    const tsSheet = document.querySelector<HTMLElement>('[data-message-block-fullscreen="code"]')!
+    expect(tsSheet).not.toBeNull()
+    expect(tsSheet).toHaveTextContent("TypeScript")
+    expect(tsSheet).toHaveTextContent("1 line")
+    const tsToolbar = tsSheet.querySelector('[role="toolbar"]')!
+    expect(Array.from(tsToolbar.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Disable line wrap",
+      "Copy code",
+      "Close code preview",
+    ])
+    const wrapBtn = tsSheet.querySelector<HTMLButtonElement>(`[data-testid="${tid.codePreviewWrap}"]`)!
+    expect(wrapBtn).toHaveAttribute("aria-pressed", "true")
+    fireEvent.click(wrapBtn)
+    expect(wrapBtn).toHaveAttribute("aria-pressed", "false")
+    expect(wrapBtn).toHaveAttribute("aria-label", "Wrap lines")
+    fireEvent.click(wrapBtn)
+    expect(wrapBtn).toHaveAttribute("aria-pressed", "true")
+
+    writeText.mockClear()
+    const sheetCopyBtn = tsSheet.querySelector<HTMLButtonElement>(`[data-testid="${tid.codePreviewCopy}"]`)!
+    fireEvent.click(sheetCopyBtn)
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith("const greeting = 'hello'\n")
+      expect(sheetCopyBtn).toHaveAttribute("aria-label", "Copied")
+    })
+
+    writeText.mockRejectedValueOnce(new Error("denied"))
+    fireEvent.click(sheetCopyBtn)
+    await waitFor(() => {
+      expect(sheetCopyBtn).toHaveAttribute("aria-label", "Copy failed")
+    })
+
+    fireEvent.click(screen.getByRole("button", { name: "Close code preview" }))
+    await waitFor(() => expect(document.querySelector('[data-message-block-fullscreen="code"]')).toBeNull())
+
+    // Open fullscreen on RedactedCode (2nd block) and verify redacted badge is preserved inside CodeBlockSheet
     fireEvent.click(fullscreenButtons[1]!)
-    const modal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="code"]')!
-    expect(modal).not.toBeNull()
-    expect(modal.querySelector("[data-redacted]")).not.toBeNull()
-    const modalToolbar = modal.querySelector('[role="toolbar"]')!
-    expect(Array.from(modalToolbar.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"))).toEqual(["Close"])
+    const redactedSheet = document.querySelector<HTMLElement>('[data-message-block-fullscreen="code"]')!
+    expect(redactedSheet).not.toBeNull()
+    expect(redactedSheet).toHaveTextContent("Shell")
+    expect(redactedSheet).toHaveTextContent("Redacted · 1 line")
+    expect(redactedSheet.querySelector("[data-redacted]")).not.toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Close code preview" }))
+    await waitFor(() => expect(document.querySelector('[data-message-block-fullscreen="code"]')).toBeNull())
+  })
+
+  it("CodeBlockSheetBody adapts gutter width, supports hidden line numbers, and renders compact large plain-text blocks", async () => {
+    const largeContent = Array.from({ length: 2_005 }, (_, i) => `row-${i + 1}`).join("\n")
+    const largeView = renderCommunity(
+      <CodeBlockSheetBody content={largeContent} language={null} wrap={false} startLine={1} showLineNumbers />,
+    )
+    const gutter = largeView.container.querySelector("pre[data-code-preview-line-numbers]")
+    expect(gutter).not.toBeNull()
+    expect(gutter?.parentElement?.className).toContain("grid-cols-[3.5rem_minmax(0,1fr)]")
+    largeView.unmount()
+
+    const mediumContent = Array.from({ length: 120 }, (_, i) => `item-${i + 1}`).join("\n")
+    const mediumView = renderCommunity(
+      <CodeBlockSheetBody content={mediumContent} language={null} wrap showLineNumbers />,
+    )
+    expect(mediumView.container.querySelector("[data-code-preview-line-numbers]")?.parentElement?.className).toContain(
+      "grid-cols-[2.75rem_minmax(0,1fr)]",
+    )
+    mediumView.unmount()
+
+    const noNumbersView = renderCommunity(
+      <CodeBlockSheetBody content={"alpha\nbeta"} language={null} wrap showLineNumbers={false} />,
+    )
+    expect(noNumbersView.container.querySelector("[data-code-preview-line-numbers]")).toBeNull()
+    expect(noNumbersView.container.querySelector("code")?.className).toContain("wrap-anywhere")
+    noNumbersView.unmount()
   })
 
   it("Mermaid blocks provide Copy, overflow-only Expand, and Fullscreen modal with zoom bar and Close", async () => {

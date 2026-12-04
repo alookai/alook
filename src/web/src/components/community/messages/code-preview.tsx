@@ -8,48 +8,8 @@ import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
 import { highlightCode, MAX_CODE_HIGHLIGHT_LINES, type CodeHighlightResult, type CodeToken } from "@/lib/community/code-highlight"
-import type { ShikiLanguage } from "@/lib/community/attachment-presentation"
+import { formatCodeLanguageLabel, type ShikiLanguage } from "@/lib/community/attachment-presentation"
 import { tid } from "@/lib/community/testids"
-
-const LANGUAGE_LABELS: Record<ShikiLanguage, string> = {
-  bash: "Shell",
-  c: "C",
-  cpp: "C++",
-  csharp: "C#",
-  css: "CSS",
-  diff: "Diff",
-  dockerfile: "Dockerfile",
-  dotenv: "Environment",
-  go: "Go",
-  graphql: "GraphQL",
-  hcl: "HCL",
-  html: "HTML source",
-  ini: "Config",
-  java: "Java",
-  javascript: "JavaScript",
-  json: "JSON",
-  jsonl: "JSON Lines",
-  jsx: "JSX",
-  kotlin: "Kotlin",
-  log: "Log",
-  makefile: "Makefile",
-  mdx: "MDX source",
-  php: "PHP",
-  proto: "Protocol Buffers",
-  python: "Python",
-  ruby: "Ruby",
-  rust: "Rust",
-  scss: "SCSS",
-  sql: "SQL",
-  svelte: "Svelte",
-  swift: "Swift",
-  toml: "TOML",
-  tsx: "TSX",
-  typescript: "TypeScript",
-  vue: "Vue",
-  xml: "XML source",
-  yaml: "YAML",
-}
 
 type TokenStyle = CSSProperties & {
   "--code-token-light"?: string
@@ -123,7 +83,7 @@ export function CodePreview({
   const fallbackLines = sourceLines(content)
   const lines = highlight.kind === "highlighted" ? highlight.lines : fallbackLines
   const useCompactPlainText = highlight.kind === "plain" && fallbackLines.length > MAX_CODE_HIGHLIGHT_LINES
-  const label = language ? LANGUAGE_LABELS[language] : "Plain text"
+  const label = formatCodeLanguageLabel(language)
   const status = highlighting ? "Highlighting…" : highlight.reason
 
   return (
@@ -167,8 +127,8 @@ export function CodePreview({
       </div>
       <ScrollArea
         orientation="both"
-        className="min-h-0 flex-1 bg-white font-mono text-[13px] leading-6 dark:bg-card"
-        contentClassName={wrap ? "min-h-full min-w-0" : "min-h-full w-max min-w-full"}
+        className="min-h-0 flex-1 bg-background font-mono text-[13px] leading-6"
+        contentClassName={wrap ? "min-h-full w-full min-w-0" : "min-h-full w-max min-w-full"}
       >
         {useCompactPlainText ? (
           <div className={cn("grid min-h-full grid-cols-[auto_minmax(0,1fr)] py-3", !wrap && "w-max min-w-full")}>
@@ -182,20 +142,20 @@ export function CodePreview({
             <pre
               className={cn(
                 "min-w-0 select-text px-4 text-foreground",
-                wrap ? "whitespace-pre-wrap wrap-break-word" : "whitespace-pre",
+                wrap ? "whitespace-pre-wrap wrap-anywhere" : "whitespace-pre",
               )}
             >
               {content}
             </pre>
           </div>
         ) : (
-          <div className={cn("min-w-max select-text py-3", wrap && "min-w-0")}>
+          <div className={cn("select-text py-3", wrap ? "w-full min-w-0" : "min-w-max")}>
             {lines.map((line, index) => (
               <div key={index} className="grid min-h-6 grid-cols-[3.5rem_minmax(0,1fr)]">
                 <span aria-hidden="true" data-code-preview-line-numbers className="select-none border-r border-border/60 pr-3 text-right text-muted-foreground/60">
                   {index + 1}
                 </span>
-                <code className={cn("block min-w-0 select-text px-4", wrap ? "whitespace-pre-wrap wrap-break-word" : "whitespace-pre")}>
+                <code className={cn("block min-w-0 select-text px-4", wrap ? "whitespace-pre-wrap wrap-anywhere" : "whitespace-pre")}>
                   {highlight.kind === "highlighted"
                     ? (line as CodeToken[]).map((token, tokenIndex) => (
                         <span

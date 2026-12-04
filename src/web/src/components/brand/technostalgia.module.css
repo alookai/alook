@@ -1549,14 +1549,14 @@
 }
 
 /* Category headers: handwritten labels, the brand's Caveat accent */
-.theme [data-testid^="community-category-header-"] {
+.theme :is([data-testid^="community-category-header-"], [data-slot="dm-sidebar-contacts-header"]) {
   color: var(--tn-blue) !important;
   font-family: var(--font-caveat), cursive;
   font-size: 17px !important;
   font-weight: 700 !important;
   letter-spacing: 0;
 }
-.theme [data-testid^="community-category-header-"] svg { color: var(--tn-muted); }
+.theme :is([data-testid^="community-category-header-"], [data-slot="dm-sidebar-contacts-header"]) svg { color: var(--tn-muted); }
 
 .theme :is([data-testid^="community-channel-row-"], [data-testid^="community-forum-sidebar-thread-"]) {
   border-radius: 10px !important;
@@ -3210,7 +3210,7 @@
   --destructive: var(--tn-rose);
 }
 
-:global(html[data-community-shell-active]) :global(body).theme :is([data-testid^="community-category-header-"], h3[class~="mb-2"][class~="px-1"][class~="text-xs"]) {
+:global(html[data-community-shell-active]) :global(body).theme :is([data-testid^="community-category-header-"], [data-slot="dm-sidebar-contacts-header"], h3[class~="mb-2"][class~="px-1"][class~="text-xs"]) {
   color: var(--primary) !important;
 }
 

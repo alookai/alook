@@ -411,6 +411,10 @@ function copyInboxMessageText(message: RenderMsg, selectedText?: string) {
 
 function UnreadDeckCard({
   channelId,
+  serverId,
+  parentChannelId,
+  isPrivateChannel,
+  viewerUserId,
   name,
   channelType,
   mentionContext,
@@ -433,6 +437,10 @@ function UnreadDeckCard({
   children,
 }: {
   channelId: string
+  serverId?: string
+  parentChannelId?: string | null
+  isPrivateChannel?: boolean
+  viewerUserId?: string | null
   name: string
   channelType?: CommunityChannelResource["type"]
   mentionContext: MentionContext
@@ -566,6 +574,11 @@ function UnreadDeckCard({
         >
           <InboxReplyComposer
             channel={name}
+            channelId={channelId}
+            serverId={serverId}
+            parentChannelId={parentChannelId}
+            isPrivateChannel={isPrivateChannel}
+            viewerUserId={viewerUserId}
             channelType={channelType}
             context={mentionContext}
             placeholder={replyPlaceholder ?? `Reply in /${name}…`}
@@ -675,9 +688,16 @@ function UnreadsTab({
   profilesByUserId: ReadonlyMap<string, CommunityProfile>
   directory: InboxCardDirectory
 }) {
-  const [selection, setSelection] = useState<{ key: string | null; fallbackIndex: number }>({
+  const [selection, setSelection] = useState<{
+    key: string | null
+    fallbackIndex: number
+    promotedKey: string | null
+    seenErrorKeys: readonly string[]
+  }>({
     key: null,
     fallbackIndex: 0,
+    promotedKey: null,
+    seenErrorKeys: [],
   })
   const peersByChannel = useMemo(() => new Map(directory.dms?.map(dm => [dm.id, dm])), [directory.dms])
   const replyTodoHandler = onReplyTodo ?? onSubmitTodo
@@ -805,23 +825,87 @@ function UnreadsTab({
     return entries
   }, [dms, isCoveredOnlyByTodos, servers, todos])
 
+  const errorKeys: string[] = []
+  let rollbackIndex = -1
+  if (channelReadActions && channelReadActions.size > 0) {
+    for (let index = 0; index < unreadEntries.length; index += 1) {
+      const entry = unreadEntries[index]!
+      const entryChannelId = entry.kind === "dm"
+        ? entry.dm.channelId
+        : entry.kind === "channel"
+          ? entry.channel.channelId
+          : entry.kind === "child"
+            ? entry.child.channelId
+            : entry.todo.channelId
+      if (channelReadActions.get(entryChannelId)?.status === "error") {
+        errorKeys.push(entry.key)
+        if (rollbackIndex === -1 && !selection.seenErrorKeys.includes(entry.key)) {
+          rollbackIndex = index
+        }
+      }
+    }
+  }
+  const seenErrorKeysChanged = errorKeys.length !== selection.seenErrorKeys.length
+    || errorKeys.some((key, index) => selection.seenErrorKeys[index] !== key)
   const matchedIndex = selection.key
     ? unreadEntries.findIndex((entry) => entry.key === selection.key)
     : -1
   const activeIndex = unreadEntries.length === 0
     ? 0
-    : matchedIndex !== -1
-      ? matchedIndex
-      : Math.max(0, Math.min(selection.fallbackIndex, unreadEntries.length - 1))
+    : rollbackIndex !== -1
+      ? rollbackIndex
+      : matchedIndex !== -1
+        ? matchedIndex
+        : Math.max(0, Math.min(selection.fallbackIndex, unreadEntries.length - 1))
   const activeEntry = unreadEntries[activeIndex] ?? null
-  const promotedKey = selection.key !== null && matchedIndex === -1 && activeEntry
+  if (unreadEntries.length === 0) {
+    if (
+      selection.key !== null
+      || selection.fallbackIndex !== 0
+      || selection.promotedKey !== null
+      || selection.seenErrorKeys.length > 0
+    ) {
+      setSelection({ key: null, fallbackIndex: 0, promotedKey: null, seenErrorKeys: [] })
+    }
+  } else if (activeEntry) {
+    if (rollbackIndex !== -1) {
+      setSelection({
+        key: activeEntry.key,
+        fallbackIndex: rollbackIndex,
+        promotedKey: null,
+        seenErrorKeys: errorKeys,
+      })
+    } else if (selection.key === null) {
+      setSelection({ key: activeEntry.key, fallbackIndex: activeIndex, promotedKey: null, seenErrorKeys: errorKeys })
+    } else if (matchedIndex === -1) {
+      setSelection({
+        key: activeEntry.key,
+        fallbackIndex: activeIndex,
+        promotedKey: activeEntry.key,
+        seenErrorKeys: errorKeys,
+      })
+    } else if (selection.fallbackIndex !== matchedIndex || seenErrorKeysChanged) {
+      setSelection({
+        key: activeEntry.key,
+        fallbackIndex: matchedIndex,
+        promotedKey: selection.promotedKey,
+        seenErrorKeys: errorKeys,
+      })
+    }
+  }
+  const promotedKey = activeEntry && selection.promotedKey === activeEntry.key
     ? activeEntry.key
     : null
 
   const handleActiveIndexChange = useCallback((nextIndex: number) => {
     const clamped = Math.max(0, Math.min(nextIndex, Math.max(0, unreadEntries.length - 1)))
     const nextEntry = unreadEntries[clamped]
-    setSelection({ key: nextEntry?.key ?? null, fallbackIndex: clamped })
+    setSelection((current) => ({
+      key: nextEntry?.key ?? null,
+      fallbackIndex: clamped,
+      promotedKey: null,
+      seenErrorKeys: current.seenErrorKeys,
+    }))
   }, [unreadEntries])
 
   const handleSelectTodo = useCallback((todoId: string) => {
@@ -831,7 +915,12 @@ function UnreadsTab({
 
   const latchActiveSelection = useCallback(() => {
     if (activeEntry) {
-      setSelection({ key: activeEntry.key, fallbackIndex: activeIndex })
+      setSelection((current) => ({
+        key: activeEntry.key,
+        fallbackIndex: activeIndex,
+        promotedKey: null,
+        seenErrorKeys: current.seenErrorKeys,
+      }))
     }
   }, [activeEntry, activeIndex])
 
@@ -1052,6 +1141,7 @@ function UnreadsTab({
       return (
         <UnreadDeckCard
           channelId={dm.channelId}
+          viewerUserId={viewerUserId}
           name={displayName}
           channelType={isGroupDm ? "group_dm" : "dm"}
           mentionContext={isGroupDm ? "channel" : "dm"}
@@ -1094,9 +1184,14 @@ function UnreadsTab({
       )
     })() : entry.kind === "channel" ? (() => {
       const { server, channel } = entry
+      const channelRow = directory.channels.get(channel.channelId)
+      const isPrivateChannel = Boolean(channelRow?.categoryId && directory.categories.get(channelRow.categoryId)?.private)
       return (
         <UnreadDeckCard
           channelId={channel.channelId}
+          serverId={server.serverId}
+          isPrivateChannel={isPrivateChannel}
+          viewerUserId={viewerUserId}
           name={channel.channelName}
           channelType={channel.type === "forum" ? "forum" : channel.type === "thread" ? "thread" : "text"}
           mentionContext="channel"
@@ -1134,9 +1229,16 @@ function UnreadsTab({
       )
     })() : (() => {
       const { server, channel, child } = entry
+      const parentId = child.parentChannelId ?? channel.channelId
+      const parentRow = directory.channels.get(parentId)
+      const isPrivateChannel = Boolean(parentRow?.categoryId && directory.categories.get(parentRow.categoryId)?.private)
       return (
         <UnreadDeckCard
           channelId={child.channelId}
+          serverId={server.serverId}
+          parentChannelId={parentId}
+          isPrivateChannel={isPrivateChannel}
+          viewerUserId={viewerUserId}
           name={child.channelName}
           channelType="thread"
           mentionContext="channel"

@@ -2229,4 +2229,91 @@ describe("InboxPopover inline reply in Unreads", () => {
     expect(view.getByTestId(tid.inboxTodoCard("m_mixed_q")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "0")
     view.unmount()
   })
+
+  it("keeps the active unread card selected when a new unread prepends on initial open and right after promotion", () => {
+    const channelA = {
+      channelId: "ch_a",
+      channelName: "alpha",
+      type: "text" as const,
+      lastMessageAt: "2026-11-24T05:00:00.000Z",
+      lastUnreadSeq: 5,
+      unreadCount: 1,
+      mentionCount: 0,
+      hasDirectUnread: true,
+      children: [],
+    }
+    const channelB = {
+      channelId: "ch_b",
+      channelName: "beta",
+      type: "text" as const,
+      lastMessageAt: "2026-11-24T04:59:00.000Z",
+      lastUnreadSeq: 3,
+      unreadCount: 1,
+      mentionCount: 0,
+      hasDirectUnread: true,
+      children: [],
+    }
+    const dmNew: UnreadDm = {
+      channelId: "dm_new",
+      otherUserId: "u_new",
+      otherUserName: "Zed",
+      otherUserDiscriminator: "0009",
+      otherUserAvatar: "Z",
+      otherUserAvatarVersion: 0,
+      lastMessageAt: "2026-11-24T05:05:00.000Z",
+      unreadCount: 1,
+    }
+    const dmNewer: UnreadDm = {
+      channelId: "dm_newer",
+      otherUserId: "u_newer",
+      otherUserName: "Yuki",
+      otherUserDiscriminator: "0010",
+      otherUserAvatar: "Y",
+      otherUserAvatarVersion: 0,
+      lastMessageAt: "2026-11-24T05:06:00.000Z",
+      unreadCount: 1,
+    }
+    const makeProps = (channels: typeof channelA[], unreadDms: UnreadDm[]) => ({
+      unreads: channels.length > 0 ? [{ serverId: "s1", serverName: "Alook", channels }] : [],
+      unreadDms,
+      mentions: [],
+      todos: [],
+      marked: [],
+      hasProjectedUnreads: true,
+      hasProjectedMentions: false,
+      activeTab: "unreads" as const,
+    })
+
+    const queryClient = new QueryClient()
+    const tree = (channels: typeof channelA[], unreadDms: UnreadDm[]) =>
+      React.createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        React.createElement(InboxPopover, makeProps(channels, unreadDms)),
+      )
+
+    // Initial open displays ch_a in slot 0 without any arrow interaction.
+    const view = render(tree([channelA, channelB], []))
+    expect(view.getByTestId(tid.inboxUnreadCard("ch_a")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "0")
+
+    // A new DM prepends ahead of ch_a -> ch_a must stay active in slot 0.
+    view.rerender(tree([channelA, channelB], [dmNew]))
+    expect(view.getByTestId(tid.inboxUnreadCard("ch_a")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "0")
+    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 2 of 3")
+
+    // Dismissing ch_a promotes ch_b to slot 0.
+    view.rerender(tree([channelB], [dmNew]))
+    expect(view.getByTestId(tid.inboxUnreadCard("ch_b")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "0")
+
+    // Another new unread prepends right after promotion -> ch_b must remain latched in slot 0.
+    view.rerender(tree([channelB], [dmNewer, dmNew]))
+    expect(view.getByTestId(tid.inboxUnreadCard("ch_b")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "0")
+    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 3 of 3")
+
+    // Even if previously dismissed ch_a gets a normal new unread (no rollback error), ch_b stays active.
+    view.rerender(tree([channelA, channelB], [dmNewer, dmNew]))
+    expect(view.getByTestId(tid.inboxUnreadCard("ch_b")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "0")
+    expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 4 of 4")
+    view.unmount()
+  })
 })

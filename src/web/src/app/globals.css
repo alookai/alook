@@ -3593,6 +3593,19 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   transform: translateZ(0);
 }
 
+@media (max-width: 639px) {
+  .app-safe-side-sheet-viewport {
+    inset: 0;
+  }
+
+  .app-safe-side-sheet-popup {
+    padding-top: var(--app-safe-area-top);
+    padding-right: var(--app-safe-area-right);
+    padding-bottom: max(var(--app-safe-area-bottom), var(--alook-keyboard-bottom, 0px));
+    padding-left: var(--app-safe-area-left);
+  }
+}
+
 @media (min-width: 640px) {
   html[data-alook-native-resize="true"] {
     --app-popup-user-bar-clearance: max(0px, calc(3.75rem - max(0px, calc(var(--app-native-window-height) - var(--app-safe-area-top) - var(--app-native-window-safe-bottom) - var(--app-safe-height)), calc(var(--alook-keyboard-bottom, 0px) - var(--app-safe-area-bottom)))));

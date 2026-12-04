@@ -62,23 +62,30 @@ export function ConversationSurface({
         aria-busy={!embedded && loadingPending ? true : undefined}
         aria-label={!embedded && loadingPending ? loadingPendingLabel : undefined}
         data-community-conversation-subtype={subtype && subtype !== "dm" ? subtype : undefined}
-        className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col"
       >
         {headerTray}
         <ConversationFooterSlotProvider reserveAccessorySlot>
-          {bodyOverride !== undefined
-            ? bodyOverride
-            : messageListProps
-              ? (
-                  <div
-                    data-slot="community-message-list-keyboard-layer"
-                    data-alook-kb-gpu-layer={overlayGpuKeyboard ? "true" : undefined}
-                    className={`flex min-h-0 min-w-0 flex-1 flex-col${overlayGpuKeyboard ? " alook-kb-gpu-layer" : ""}`}
-                  >
-                    <MessageList key={channelId} channelId={channelId} {...messageListProps} />
-                  </div>
-                )
-              : null}
+          {(bodyOverride !== undefined || messageListProps) && (
+            <div
+              data-slot="community-message-list-clip"
+              className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+            >
+              {bodyOverride !== undefined
+                ? bodyOverride
+                : messageListProps
+                  ? (
+                      <div
+                        data-slot="community-message-list-keyboard-layer"
+                        data-alook-kb-gpu-layer={overlayGpuKeyboard ? "true" : undefined}
+                        className={`flex min-h-0 min-w-0 flex-1 flex-col${overlayGpuKeyboard ? " alook-kb-gpu-layer" : ""}`}
+                      >
+                        <MessageList key={channelId} channelId={channelId} {...messageListProps} />
+                      </div>
+                    )
+                  : null}
+            </div>
+          )}
           <ConversationFooterShell {...footerProps}>
             {inputActive !== undefined
               ? (

@@ -223,6 +223,130 @@ const BASENAME_PRESENTATIONS: Readonly<Record<string, AttachmentPresentation>> =
   gnumakefile: code("makefile"),
 }
 
+const CODE_FENCE_LANGUAGE_ALIASES: Readonly<Record<string, ShikiLanguage>> = {
+  bash: "bash",
+  sh: "bash",
+  shell: "bash",
+  zsh: "bash",
+  console: "bash",
+  c: "c",
+  cpp: "cpp",
+  "c++": "cpp",
+  csharp: "csharp",
+  "c#": "csharp",
+  cs: "csharp",
+  css: "css",
+  diff: "diff",
+  patch: "diff",
+  dockerfile: "dockerfile",
+  docker: "dockerfile",
+  dotenv: "dotenv",
+  env: "dotenv",
+  go: "go",
+  golang: "go",
+  graphql: "graphql",
+  gql: "graphql",
+  hcl: "hcl",
+  terraform: "hcl",
+  tf: "hcl",
+  html: "html",
+  ini: "ini",
+  java: "java",
+  javascript: "javascript",
+  js: "javascript",
+  json: "json",
+  jsonc: "json",
+  json5: "json",
+  jsonl: "jsonl",
+  ndjson: "jsonl",
+  jsx: "jsx",
+  kotlin: "kotlin",
+  kt: "kotlin",
+  log: "log",
+  makefile: "makefile",
+  make: "makefile",
+  mdx: "mdx",
+  php: "php",
+  proto: "proto",
+  protobuf: "proto",
+  python: "python",
+  py: "python",
+  ruby: "ruby",
+  rb: "ruby",
+  rust: "rust",
+  rs: "rust",
+  scss: "scss",
+  sql: "sql",
+  svelte: "svelte",
+  swift: "swift",
+  toml: "toml",
+  tsx: "tsx",
+  typescript: "typescript",
+  ts: "typescript",
+  vue: "vue",
+  xml: "xml",
+  yaml: "yaml",
+  yml: "yaml",
+}
+
+const CODE_LANGUAGE_LABELS: Readonly<Record<ShikiLanguage, string>> = {
+  bash: "Shell",
+  c: "C",
+  cpp: "C++",
+  csharp: "C#",
+  css: "CSS",
+  diff: "Diff",
+  dockerfile: "Dockerfile",
+  dotenv: "Environment",
+  go: "Go",
+  graphql: "GraphQL",
+  hcl: "HCL",
+  html: "HTML source",
+  ini: "Config",
+  java: "Java",
+  javascript: "JavaScript",
+  json: "JSON",
+  jsonl: "JSON Lines",
+  jsx: "JSX",
+  kotlin: "Kotlin",
+  log: "Log",
+  makefile: "Makefile",
+  mdx: "MDX source",
+  php: "PHP",
+  proto: "Protocol Buffers",
+  python: "Python",
+  ruby: "Ruby",
+  rust: "Rust",
+  scss: "SCSS",
+  sql: "SQL",
+  svelte: "Svelte",
+  swift: "Swift",
+  toml: "TOML",
+  tsx: "TSX",
+  typescript: "TypeScript",
+  vue: "Vue",
+  xml: "XML source",
+  yaml: "YAML",
+}
+
+export function resolveCodeFenceLanguage(rawLanguage?: string | null): ShikiLanguage | null {
+  const normalized = rawLanguage?.trim().toLowerCase() ?? ""
+  if (!normalized) return null
+  return CODE_FENCE_LANGUAGE_ALIASES[normalized]
+    ?? EXTENSION_PRESENTATIONS[normalized]?.shikiLanguage
+    ?? null
+}
+
+export function formatCodeLanguageLabel(
+  language: ShikiLanguage | null,
+  rawLanguage?: string | null,
+  fallback = "Plain text",
+): string {
+  if (language) return CODE_LANGUAGE_LABELS[language]
+  const trimmed = rawLanguage?.trim()
+  return trimmed ? trimmed : fallback
+}
+
 function filenameParts(filename: string): { basename: string; extension: string } {
   const basename = filename.toLowerCase().split(/[\\/]/).pop() ?? ""
   if (basename.startsWith(".env")) return { basename, extension: "env" }

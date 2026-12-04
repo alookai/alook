@@ -1,9 +1,12 @@
 "use client"
 
-import { forwardRef, useCallback, useContext, useState, type ReactNode } from "react"
+import { forwardRef, useCallback, useContext, useMemo, useState, type ReactNode } from "react"
 import { QueryClient, QueryClientContext, QueryClientProvider } from "@tanstack/react-query"
 import type { CommunityChannelResource, MentionType } from "@alook/shared"
 import { ConversationActivityContext } from "@/contexts/view-activity"
+import { useChannelMembers } from "@/hooks/community/use-channel-members"
+import { useServerMembers } from "@/hooks/community/use-server-members"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { isAbortError } from "@/lib/errors"
 import type { MentionContext } from "@/lib/community/mention-extension"
 import type { InboxChannelReplyOptions, InboxMessageReplyTarget } from "@/lib/community/models/inbox"
@@ -11,6 +14,7 @@ import type { SendAttachment } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
 import { cn } from "@/lib/utils"
 import { Composer, type ComposerHandle } from "../messages/composer"
+import type { MentionCandidateSource } from "../messages/composer-types"
 import { formatInlineReplyError, generateReplyNonce } from "./inbox-inline-reply"
 
 function EnsureQueryClient({ children }: { children: ReactNode }) {
@@ -26,6 +30,11 @@ const EMPTY_MEMBERS: Member[] = []
 
 type InboxReplyComposerProps = {
   channel: string
+  channelId?: string
+  serverId?: string
+  parentChannelId?: string | null
+  isPrivateChannel?: boolean
+  viewerUserId?: string | null
   channelType?: CommunityChannelResource["type"]
   context: MentionContext
   members?: Member[]
@@ -41,13 +50,18 @@ type InboxReplyComposerProps = {
   onSend: (content: string, nonce: string, options?: InboxChannelReplyOptions) => Promise<unknown>
 }
 
-export const InboxReplyComposer = forwardRef<ComposerHandle, InboxReplyComposerProps>(
-  function InboxReplyComposer(
+const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerProps>(
+  function InboxReplyComposerInner(
     {
       channel,
+      channelId,
+      serverId,
+      parentChannelId,
+      isPrivateChannel = false,
+      viewerUserId,
       channelType,
       context,
-      members = EMPTY_MEMBERS,
+      members,
       placeholder,
       inputTestId,
       sendTestId,
@@ -62,6 +76,88 @@ export const InboxReplyComposer = forwardRef<ComposerHandle, InboxReplyComposerP
     ref,
   ) {
     const [errorMessage, setErrorMessage] = useState<string | null>(null)
+    const registry = useOptionalCommunityDbRegistry()
+    const resolveMembers = !disabled && Boolean(registry) && context !== "dm" && members === undefined
+    const isGroupDm = channelType === "group_dm"
+    const useServerRoster = resolveMembers && Boolean(serverId) && !isPrivateChannel && !isGroupDm
+    const accessChannelId = parentChannelId ?? channelId ?? ""
+    const useChannelRoster = resolveMembers && Boolean(accessChannelId) && (isGroupDm || Boolean(serverId && isPrivateChannel))
+
+    const serverMembers = useServerMembers(useServerRoster ? (serverId ?? null) : null)
+    const channelMembers = useChannelMembers(
+      accessChannelId,
+      useChannelRoster,
+      isGroupDm ? undefined : (serverId ?? undefined),
+      "access",
+    )
+
+    const resolvedMembers = useMemo<Member[]>(() => {
+      if (members !== undefined) return members
+      if (useChannelRoster) {
+        return channelMembers.members
+          .filter((member) => member.userId !== viewerUserId)
+          .map((member) => ({
+            id: member.id,
+            userId: member.userId,
+            name: member.name,
+            discriminator: member.discriminator,
+            avatar: member.avatar,
+            avatarVersion: member.avatarVersion,
+            sub: member.sub,
+            status: member.status,
+            statusEmoji: member.statusEmoji,
+            statusText: member.statusText,
+            role: member.role ?? "member",
+            kind: member.kind,
+          }))
+      }
+      if (useServerRoster) {
+        return viewerUserId
+          ? serverMembers.members.filter((member) => member.userId !== viewerUserId)
+          : serverMembers.members
+      }
+      return EMPTY_MEMBERS
+    }, [channelMembers.members, members, serverMembers.members, useChannelRoster, useServerRoster, viewerUserId])
+
+    const mentionCandidates = useMemo<MentionCandidateSource | undefined>(() => {
+      if (members !== undefined || !resolveMembers) return undefined
+      if (useChannelRoster) {
+        return {
+          loading: channelMembers.loading,
+          failed: channelMembers.failed,
+        }
+      }
+      if (useServerRoster) {
+        return {
+          loading: serverMembers.loading,
+          loadingMore: serverMembers.loadingMore,
+          hasMore: serverMembers.hasMore,
+          failed: serverMembers.failed,
+          searchQuery: serverMembers.searchQuery,
+          searchStatus: serverMembers.searchStatus,
+          loadMore: serverMembers.loadMore,
+          retry: serverMembers.refresh,
+          search: serverMembers.searchMembers,
+        }
+      }
+      return undefined
+    }, [
+      channelMembers.failed,
+      channelMembers.loading,
+      members,
+      resolveMembers,
+      serverMembers.failed,
+      serverMembers.hasMore,
+      serverMembers.loadMore,
+      serverMembers.loading,
+      serverMembers.loadingMore,
+      serverMembers.refresh,
+      serverMembers.searchMembers,
+      serverMembers.searchQuery,
+      serverMembers.searchStatus,
+      useChannelRoster,
+      useServerRoster,
+    ])
 
     const handleDraftChange = useCallback(() => {
       setErrorMessage(null)
@@ -107,44 +203,53 @@ export const InboxReplyComposer = forwardRef<ComposerHandle, InboxReplyComposerP
     )
 
     return (
+      <ConversationActivityContext.Provider value={!disabled}>
+        <div
+          data-slot="inbox-reply-composer"
+          data-message-controls=""
+          data-swipe-ignore=""
+          className={cn("flex min-w-0 flex-col gap-1.5", className)}
+        >
+          <Composer
+            ref={ref}
+            mode="chat"
+            sendContract="accepted"
+            channel={channel}
+            channelType={channelType}
+            context={context}
+            members={resolvedMembers}
+            mentionCandidates={mentionCandidates}
+            placeholder={placeholder}
+            replyingTo={replyingTo ? {
+              authorId: replyingTo.authorId,
+              authorName: replyingTo.authorName,
+              text: replyingTo.text,
+            } : undefined}
+            onCancelReply={replyingTo ? handleCancelReply : undefined}
+            onDraftChange={handleDraftChange}
+            onAcceptSend={handleAcceptSend}
+            inputTestId={inputTestId}
+            sendTestId={sendTestId}
+            attachTestId={attachTestId}
+            fileInputTestId={fileInputTestId}
+            outerClassName="relative"
+          />
+          {errorMessage && (
+            <p role="alert" className="wrap-anywhere px-1 text-xs font-medium text-destructive">
+              {errorMessage}
+            </p>
+          )}
+        </div>
+      </ConversationActivityContext.Provider>
+    )
+  },
+)
+
+export const InboxReplyComposer = forwardRef<ComposerHandle, InboxReplyComposerProps>(
+  function InboxReplyComposer(props, ref) {
+    return (
       <EnsureQueryClient>
-        <ConversationActivityContext.Provider value={!disabled}>
-          <div
-            data-slot="inbox-reply-composer"
-            data-message-controls=""
-            data-swipe-ignore=""
-            className={cn("flex min-w-0 flex-col gap-1.5", className)}
-          >
-            <Composer
-              ref={ref}
-              mode="chat"
-              sendContract="accepted"
-              channel={channel}
-              channelType={channelType}
-              context={context}
-              members={members}
-              placeholder={placeholder}
-              replyingTo={replyingTo ? {
-                authorId: replyingTo.authorId,
-                authorName: replyingTo.authorName,
-                text: replyingTo.text,
-              } : undefined}
-              onCancelReply={replyingTo ? handleCancelReply : undefined}
-              onDraftChange={handleDraftChange}
-              onAcceptSend={handleAcceptSend}
-              inputTestId={inputTestId}
-              sendTestId={sendTestId}
-              attachTestId={attachTestId}
-              fileInputTestId={fileInputTestId}
-              outerClassName="relative"
-            />
-            {errorMessage && (
-              <p role="alert" className="wrap-anywhere px-1 text-xs font-medium text-destructive">
-                {errorMessage}
-              </p>
-            )}
-          </div>
-        </ConversationActivityContext.Provider>
+        <InboxReplyComposerInner ref={ref} {...props} />
       </EnsureQueryClient>
     )
   },

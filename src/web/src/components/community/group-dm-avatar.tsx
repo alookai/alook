@@ -15,7 +15,7 @@ export function GroupDmAvatar({
   className?: string
 }) {
   const tiles = members.slice(0, 4)
-  const radiusClass = size === 24 ? "rounded-md" : size === 56 ? "rounded-2xl" : "rounded-lg"
+  const radiusClass = size === 24 ? "rounded-sm" : size === 56 ? "rounded-lg" : "rounded-md"
   const paddingClass = size === 56 ? "p-1 gap-1" : size === 24 ? "p-0.5 gap-px" : "p-0.5 gap-0.5"
   const tileSize = size === 24 ? 9 : size === 56 ? 22 : 13
 

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest"
 import {
   formatAttachmentSize,
+  formatCodeLanguageLabel,
   resolveAttachmentPresentation,
+  resolveCodeFenceLanguage,
   resolveMediaContentType,
   type AttachmentPresentation,
 } from "./attachment-presentation"
@@ -179,6 +181,42 @@ describe("formatAttachmentSize", () => {
     expect(formatAttachmentSize(0)).toBe("0 B")
     expect(formatAttachmentSize(1536)).toBe("1.5 KB")
     expect(formatAttachmentSize(2 * 1024 * 1024)).toBe("2.0 MB")
+  })
+})
+
+describe("resolveCodeFenceLanguage and formatCodeLanguageLabel", () => {
+  it.each([
+    ["ts", "typescript"],
+    ["TSX", "tsx"],
+    [" js ", "javascript"],
+    ["sh", "bash"],
+    ["shell", "bash"],
+    ["py", "python"],
+    ["rs", "rust"],
+    ["yml", "yaml"],
+    ["c++", "cpp"],
+    ["c#", "csharp"],
+    ["docker", "dockerfile"],
+    ["tf", "hcl"],
+    ["jsonc", "json"],
+    ["ndjson", "jsonl"],
+    ["h", "c"],
+    ["", null],
+    ["   ", null],
+    [undefined, null],
+    [null, null],
+    ["unknown-lang", null],
+  ])("maps fence tag %s -> %s", (raw, expected) => {
+    expect(resolveCodeFenceLanguage(raw)).toBe(expected)
+  })
+
+  it("formats resolved language labels, raw unknown tags, and fallbacks", () => {
+    expect(formatCodeLanguageLabel("typescript")).toBe("TypeScript")
+    expect(formatCodeLanguageLabel("bash")).toBe("Shell")
+    expect(formatCodeLanguageLabel("json")).toBe("JSON")
+    expect(formatCodeLanguageLabel(null, "  zig  ")).toBe("zig")
+    expect(formatCodeLanguageLabel(null, "   ")).toBe("Plain text")
+    expect(formatCodeLanguageLabel(null, undefined, "Code")).toBe("Code")
   })
 })
 
