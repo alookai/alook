@@ -199,6 +199,7 @@ export async function listUserServers(db: Database, userId: string) {
         eq(communityMention.userId, userId),
         eq(communityMention.read, 0),
         eq(communityMention.kind, MENTION_KIND.MENTION),
+        sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
         sql`${communityMessage.seq} > COALESCE(${communityReadState.lastReadSeq}, 0)`,
         channelReadableSql(userId, {
           id: communityChannel.id,
@@ -314,6 +315,7 @@ export async function listUnreadMentionSources(db: Database, userId: string) {
       eq(communityMention.userId, userId),
       eq(communityMention.read, 0),
       eq(communityMention.kind, MENTION_KIND.MENTION),
+      sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
       sql`${communityMessage.seq} > COALESCE(${communityReadState.lastReadSeq}, 0)`,
       channelReadableSql(userId, {
         id: communityChannel.id,

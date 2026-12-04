@@ -209,18 +209,25 @@ async function resolveAudienceAndWake(
       )
     )
   }
-  const unreadMentionUserIds = core.notificationUserIds.filter((id) => {
-    const state = eligibility.get(id)
-    return allowed(id) && Boolean(state?.hasAttention)
-  })
+  const isSystemMessage = core.message.type === "system"
+  const unreadMentionUserIds = isSystemMessage
+    ? []
+    : core.notificationUserIds.filter((id) => {
+        const state = eligibility.get(id)
+        return allowed(id) && Boolean(state?.hasAttention)
+      })
   const unreadMentionSet = new Set(unreadMentionUserIds)
-  const unreadPlainUserIds = core.notificationUserIds.filter(
-    (id) => allowed(id) && !unreadMentionSet.has(id),
-  )
-  const mentionUserIds = core.attentionIds.filter((id) => {
-    const state = eligibility.get(id)
-    return allowed(id) && Boolean(state?.hasAttention)
-  })
+  const unreadPlainUserIds = isSystemMessage
+    ? []
+    : core.notificationUserIds.filter(
+        (id) => allowed(id) && !unreadMentionSet.has(id),
+      )
+  const mentionUserIds = isSystemMessage
+    ? []
+    : core.attentionIds.filter((id) => {
+        const state = eligibility.get(id)
+        return allowed(id) && Boolean(state?.hasAttention)
+      })
   const browserExcludedBotUserIds = new Set<string>()
   for (const [userId, state] of eligibility) {
     if (state.isBot) browserExcludedBotUserIds.add(userId)

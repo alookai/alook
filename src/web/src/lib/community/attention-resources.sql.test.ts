@@ -394,4 +394,21 @@ it("enforces notification levels (all/mentions/nothing) for group_dm in GET /att
   const readAll = await queries.communityReadState.markAllDmsRead(store.db, "viewer")
   expect(readAll.changed).toBe(true)
   expect((await fetchAttention()).scopes).toEqual([])
+
+  // 5) Subsequent system events in group_dm never produce human unread scopes or NewDivider targets.
+  store.sqlite.prepare(
+    "INSERT INTO community_message (id,author_id,content,type,channel_id,seq,created_at) VALUES ('grp:sys3','alice','Added Bryan to the group','system','grp12345',3,?)",
+  ).run("2026-10-28T00:02:00.000Z")
+  store.sqlite.prepare(
+    "UPDATE community_message_seq SET next_seq = 3 WHERE channel_id = 'grp12345'",
+  ).run()
+  expect((await fetchAttention()).scopes).toEqual([])
+  await expect(
+    queries.communityMessage.getFirstPeerMessageAfterSeq(store.db, {
+      channelId: "grp12345",
+      viewerId: "viewer",
+      afterSeq: 2,
+      throughSeq: 3,
+    }),
+  ).resolves.toBeNull()
 })

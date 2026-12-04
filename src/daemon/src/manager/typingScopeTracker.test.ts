@@ -70,4 +70,25 @@ describe("typingScopeTracker", () => {
     expect(t.snapshot("bot_1")).toEqual([]);
     expect(t.snapshot("bot_2")).toEqual(["dm_b"]);
   });
+
+  it("tracks activation timestamps and concurrent multi-channel state per turn", () => {
+    const t = createTypingScopeTracker();
+    expect(t.isConcurrent("bot_1")).toBe(false);
+    t.add("bot_1", "ch_a", undefined, 1000);
+    expect(t.isConcurrent("bot_1")).toBe(false);
+    expect(t.snapshotEntries("bot_1")).toEqual([{ channelId: "ch_a", activatedAtMs: 1000 }]);
+
+    // Re-adding refreshes timestamp without flipping concurrent.
+    t.add("bot_1", "ch_a", undefined, 1500);
+    expect(t.isConcurrent("bot_1")).toBe(false);
+    expect(t.snapshotEntries("bot_1")).toEqual([{ channelId: "ch_a", activatedAtMs: 1500 }]);
+
+    // Adding a second channel flips concurrent until clear() resets the turn.
+    t.add("bot_1", "ch_b", undefined, 2000);
+    expect(t.isConcurrent("bot_1")).toBe(true);
+    t.remove("bot_1", "ch_a");
+    expect(t.isConcurrent("bot_1")).toBe(true);
+    t.clear("bot_1");
+    expect(t.isConcurrent("bot_1")).toBe(false);
+  });
 });

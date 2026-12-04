@@ -38,6 +38,11 @@ export function mergeTypingChannelScopes(
   return [...byId.values()];
 }
 
+export interface TypingScopeEntry {
+  channelId: string;
+  activatedAtMs: number;
+}
+
 /**
  * Per-agent typing-scope tracker — the daemon's in-memory record of which
  * channel ids each actively working bot should broadcast a "bot is typing…"
@@ -45,7 +50,7 @@ export function mergeTypingChannelScopes(
  * `message send` clears only the replied channel.
  */
 export interface TypingScopeTracker {
-  add(agentId: string, channelId: string, channelRef?: string): boolean;
+  add(agentId: string, channelId: string, channelRef?: string, nowMs?: number): boolean;
 
   remove(agentId: string, channelId: string): boolean;
 
@@ -53,23 +58,29 @@ export interface TypingScopeTracker {
 
   snapshot(agentId: string): string[];
 
+  snapshotEntries(agentId: string): TypingScopeEntry[];
+
+  isConcurrent(agentId: string): boolean;
+
   hasAny(agentId: string): boolean;
 
   clear(agentId: string): void;
 }
 
 export function createTypingScopeTracker(): TypingScopeTracker {
-  const scopes = new Map<string, Set<string>>();
+  const scopes = new Map<string, Map<string, number>>();
+  const concurrentAgents = new Set<string>();
   const refsByAgent = new Map<string, Map<string, string>>();
   return {
-    add(agentId, channelId, channelRef) {
-      let set = scopes.get(agentId);
-      if (!set) {
-        set = new Set();
-        scopes.set(agentId, set);
+    add(agentId, channelId, channelRef, nowMs = Date.now()) {
+      let map = scopes.get(agentId);
+      if (!map) {
+        map = new Map();
+        scopes.set(agentId, map);
       }
-      const added = !set.has(channelId);
-      set.add(channelId);
+      const added = !map.has(channelId);
+      map.set(channelId, nowMs);
+      if (map.size > 1) concurrentAgents.add(agentId);
       const refKey = channelRef ? normalizeTypingChannelRefKey(channelRef) : null;
       if (refKey) {
         let refs = refsByAgent.get(agentId);
@@ -82,9 +93,9 @@ export function createTypingScopeTracker(): TypingScopeTracker {
       return added;
     },
     remove(agentId, channelId) {
-      const set = scopes.get(agentId);
-      const removed = set ? set.delete(channelId) : false;
-      if (set && set.size === 0) scopes.delete(agentId);
+      const map = scopes.get(agentId);
+      const removed = map ? map.delete(channelId) : false;
+      if (map && map.size === 0) scopes.delete(agentId);
       const refs = refsByAgent.get(agentId);
       if (refs) {
         for (const [key, mappedId] of refs) {
@@ -102,15 +113,23 @@ export function createTypingScopeTracker(): TypingScopeTracker {
       return scopes.get(agentId)?.has(mappedId) ? mappedId : undefined;
     },
     snapshot(agentId) {
-      const set = scopes.get(agentId);
-      return set ? [...set] : [];
+      const map = scopes.get(agentId);
+      return map ? [...map.keys()] : [];
+    },
+    snapshotEntries(agentId) {
+      const map = scopes.get(agentId);
+      return map ? [...map.entries()].map(([channelId, activatedAtMs]) => ({ channelId, activatedAtMs })) : [];
+    },
+    isConcurrent(agentId) {
+      return concurrentAgents.has(agentId);
     },
     hasAny(agentId) {
-      const set = scopes.get(agentId);
-      return !!set && set.size > 0;
+      const map = scopes.get(agentId);
+      return !!map && map.size > 0;
     },
     clear(agentId) {
       scopes.delete(agentId);
+      concurrentAgents.delete(agentId);
       refsByAgent.delete(agentId);
     },
   };
