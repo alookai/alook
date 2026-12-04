@@ -595,12 +595,24 @@ test.describe("community navigation checkpoint matrix", () => {
     }
     const frames = await surfaceFrames(page)
     const listFrames = frames.filter(frame => frame.surface === "list")
-    expectStationaryFrames(listFrames)
+    expect(listFrames.length).toBeGreaterThan(0)
+    const listBaseLeft = listFrames[0].bounds.left - listFrames[0].translateX
+    const listBaseWidth = listFrames[0].bounds.width
     for (const frame of listFrames) {
-      for (const edge of ["left", "top", "width", "height"] as const) {
+      expect(frame.translateX).toBeLessThanOrEqual(0.5)
+      expect(frame.translateX).toBeGreaterThanOrEqual(-(listBaseWidth * 0.24) - 1)
+      expect(Number(frame.opacity)).toBeGreaterThanOrEqual(0.87)
+      expect(Number(frame.opacity)).toBeLessThanOrEqual(1)
+      expect(frame.bounds.left).toBeCloseTo(listBaseLeft + frame.translateX, 0)
+      for (const edge of ["top", "width", "height"] as const) {
         expect(frame.bounds[edge]).toBeCloseTo(listFrames[0].bounds[edge], 0)
       }
     }
+    const list = page.locator('[data-slot="community-sidebar-panel-content"]')
+    await expect.poll(() => list.evaluate((element) => {
+      const style = getComputedStyle(element)
+      return { transform: style.transform, opacity: style.opacity }
+    })).toEqual({ transform: "none", opacity: "1" })
     const detailFrames = frames.filter(frame => frame.surface === "detail")
     expect(detailFrames.some(frame => frame.translateX > 0)).toBe(true)
     for (const frame of detailFrames) {

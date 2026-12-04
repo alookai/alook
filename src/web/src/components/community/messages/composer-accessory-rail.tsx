@@ -112,12 +112,12 @@ function ComposerAccessoryRailView({
         )}
       >
         {hasTyping && (
-          <div className="alook-float-up-enter col-start-1 h-full min-w-0 max-w-full">
+          <div className="alook-fade-in col-start-1 h-full min-w-0 max-w-full">
             <TypingIndicator names={resolvedTypingNames} className="h-full w-fit max-w-full" />
           </div>
         )}
         {hasScroll && (
-          <div className="alook-float-up-enter col-start-2 h-full min-w-0 max-w-full justify-self-center">
+          <div className="alook-fade-in col-start-2 h-full min-w-0 max-w-full justify-self-center">
             <ScrollControl count={scrollCount} mode={scrollMode} onClick={onScroll} error={scrollError} />
           </div>
         )}
@@ -132,7 +132,7 @@ function ComposerAccessoryRailView({
             disabled={newPending}
             onClick={onNew}
             className={cn(
-              "alook-float-up-enter pointer-events-auto h-full min-w-11 max-w-full gap-1.5 justify-self-end rounded-full border-destructive px-2 text-xs font-medium text-destructive hover:text-destructive",
+              "alook-fade-in pointer-events-auto h-full min-w-11 max-w-full gap-1.5 justify-self-end rounded-full border-destructive px-2 text-xs font-medium text-destructive hover:text-destructive",
               layout === "centered" ? "col-start-3" : "col-start-2",
             )}
           >
