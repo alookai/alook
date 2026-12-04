@@ -2,6 +2,7 @@
 
 import { memo, useCallback } from "react"
 import { ForumPostCount } from "./forum-post-count"
+import { ChannelRowFollowingBots } from "./channel-following-bots"
 import { CommunityNavigationLink } from "../shell/community-navigation-link"
 import { useCommunityPreviewNavigation } from "../shell/community-preview-navigation"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
@@ -146,6 +147,7 @@ export const SortableChannel = memo(function SortableChannel({
         <span className="pointer-events-none max-w-full shrink-0 truncate font-semibold">{ch.name}</span>
         {ch.type === "forum" ? <ForumPostCount channelId={ch.id} previewCount={ch.unarchivedPostCount} /> : null}
       </span>
+      {ch.type !== "forum" ? <ChannelRowFollowingBots channelId={ch.id} active={active} /> : null}
       {isMuted ? (
       <BellOff className="pointer-events-none size-4 shrink-0 opacity-70" />
       ) : null}

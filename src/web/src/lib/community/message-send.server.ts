@@ -8,7 +8,9 @@ import { createCommunityMessage, getCommunityMessageReplay } from "./message-han
 import { buildLocalMachineWakeCommands } from "./message-dispatcher"
 import { createMessageWithThread } from "./create-channels"
 import { resolveMessageTarget, type MessageTargetDescriptor } from "./message-door"
-import { fanOutToUsers } from "./fanout"
+import { fanOutToChannel, fanOutToUsers } from "./fanout"
+import { canonicalUserImage } from "./storage"
+import { isBotActivityActive } from "./bot-activity-status"
 import { preparePagePublication } from "./page-publish.server"
 import { prepareBotDecisionCard } from "./decision-card.server"
 
@@ -29,6 +31,18 @@ async function resolveHumanLocalWakes(
   } catch (err) {
     log.warn("human_local_wakes_failed", { messageId, err: String(err) })
     return undefined
+  }
+}
+
+function buildFollowingBotSnapshot(
+  profile: Awaited<ReturnType<typeof queries.communityBotFollow.getFollowingBotPublicProfile>>,
+) {
+  if (!profile) return undefined
+  return {
+    name: profile.name,
+    discriminator: profile.discriminator,
+    avatar: canonicalUserImage(profile.id, profile.image, profile.avatarVersion),
+    running: isBotActivityActive(profile.statusEmoji, profile.statusText),
   }
 }
 
@@ -407,11 +421,30 @@ export async function handleBotSend(
       }
       return NextResponse.json({ error: created.error }, { status: created.status })
     }
-    const [message, localWakes] = await Promise.all([
+    const [message, localWakes, followBotProfile] = await Promise.all([
       queries.communityAgentInbox.toAgentMessage(db, created.message, botUserId),
       created.deduped ? Promise.resolve(undefined) : resolveBotLocalWakes(db, botUserId, created.message.id, options.localMachineId),
+      body.follow === "start" && !created.deduped
+        ? queries.communityBotFollow.getFollowingBotPublicProfile(db, botUserId).catch((err) => {
+            log.warn("bot_follow_update_profile_lookup_failed", { botUserId, err: String(err) })
+            return null
+          })
+        : Promise.resolve(null),
     ])
     const follow = buildForumFollowResult(created.thread.id, message.channel, message.seq)
+    if (follow && !created.deduped) {
+      const followChannelId = follow.channelId ?? created.thread.id
+      const bot = follow.state === "following" ? buildFollowingBotSnapshot(followBotProfile) : undefined
+      void fanOutToChannel(followChannelId, {
+        type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+        channelId: followChannelId,
+        serverId: target.serverId,
+        botId: botUserId,
+        state: follow.state,
+        updatedAt: created.message.createdAt,
+        ...(bot ? { bot } : {}),
+      })
+    }
     return NextResponse.json({
       state: "sent",
       message,
@@ -502,11 +535,31 @@ export async function handleBotSend(
   }
 
   const orderedAttachments = (result.attachments ?? []).map((a) => ({ id: a.id, filename: a.filename, contentType: a.contentType, size: a.size }))
-  const [message, localWakes] = await Promise.all([
+  const [message, localWakes, followBotProfile] = await Promise.all([
     queries.communityAgentInbox.toAgentMessage(db, result.row, botUserId, orderedAttachments),
     result.deduped ? Promise.resolve(undefined) : resolveBotLocalWakes(db, botUserId, result.row.id, options.localMachineId),
+    body.follow === "start" && !result.deduped
+      ? queries.communityBotFollow.getFollowingBotPublicProfile(db, botUserId).catch((err) => {
+          log.warn("bot_follow_update_profile_lookup_failed", { botUserId, err: String(err) })
+          return null
+        })
+      : Promise.resolve(null),
   ])
   const follow = buildChannelFollowResult(channelId, message.channel)
+  if (follow && !result.deduped) {
+    const followChannelId = follow.channelId ?? channelId
+    const bot = follow.state === "following" ? buildFollowingBotSnapshot(followBotProfile) : undefined
+    const serverId = target.kind === "dm" || target.kind === "group_dm" ? null : target.serverId
+    void fanOutToChannel(followChannelId, {
+      type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+      channelId: followChannelId,
+      serverId,
+      botId: botUserId,
+      state: follow.state,
+      updatedAt: result.row.createdAt,
+      ...(bot ? { bot } : {}),
+    })
+  }
   return NextResponse.json({
     state: "sent",
     message,

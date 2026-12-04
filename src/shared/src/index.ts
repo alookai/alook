@@ -463,6 +463,7 @@ export type {
   CommunityMachineUpdated,
   CommunityMachineRemoved,
   CommunityBotAuditEvent,
+  CommunityBotFollowUpdate,
   CommunityBotImStatus,
   CommunityScheduleChanged,
   CommunityWsEvent,

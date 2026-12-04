@@ -35,6 +35,9 @@ vi.mock("@/hooks/community/use-channel-message-feed", () => ({
 vi.mock("@/components/community/channels/channel-header", () => ({
   ChannelHeader: () => null,
 }))
+vi.mock("@/components/community/channels/channel-following-bots", () => ({
+  useConversationFollowingBots: () => ({ toggle: null, tray: null }),
+}))
 vi.mock("@/components/community/channels/channel-shell", () => ({
   ChannelShell: ({ body }: { body: React.ReactNode }) => body,
 }))

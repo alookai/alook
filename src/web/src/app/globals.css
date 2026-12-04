@@ -1661,6 +1661,48 @@
   }
 }
 
+/* Compact 3-bar working indicator for active bots on sidebar channel rows. */
+@keyframes following-bots-working-bar {
+  0%,
+  100% {
+    transform: scaleY(0.45);
+    opacity: 0.55;
+  }
+
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.following-bots-working-bar {
+  transform-origin: center;
+  animation: following-bots-working-bar 1.1s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.following-bots-working-bar:nth-child(2) {
+  animation-delay: 180ms;
+}
+
+.following-bots-working-bar:nth-child(3) {
+  animation-delay: 360ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .following-bots-working-bar {
+    animation: none;
+    transform: none;
+    opacity: 0.9;
+  }
+}
+
+@container sidebar-list (max-width: 210px) {
+  [data-slot="following-bots-avatars-group"] {
+    display: none;
+  }
+}
+
 /* ── Utility: hide scrollbar ── */
 .scrollbar-none,
 .base-ui-disable-scrollbar {

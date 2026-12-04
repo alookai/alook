@@ -85,6 +85,20 @@ export const communityWsEventFixtures = {
     channelId: "channel-1",
     messageId: "message-1",
   },
+  "community:bot_follow.update": {
+    type: "community:bot_follow.update",
+    channelId: "channel-1",
+    serverId: "server-1",
+    botId: "bot-1",
+    state: "following",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    bot: {
+      name: "Alli",
+      discriminator: "6011",
+      avatar: null,
+      running: true,
+    },
+  },
   "community:typing.start": {
     type: "community:typing.start",
     channelId: "channel-1",
@@ -294,6 +308,7 @@ export const requiredFixturePaths = {
   "community:reaction.remove": ["emoji"],
   "community:pin.add": ["messageId"],
   "community:pin.remove": ["messageId"],
+  "community:bot_follow.update": ["botId"],
   "community:typing.start": ["userId"],
   "community:typing.stop": ["userId"],
   "community:channel.child_create": ["channel"],

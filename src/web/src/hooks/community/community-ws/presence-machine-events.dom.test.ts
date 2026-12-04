@@ -128,6 +128,42 @@ describe("useCommunityWs — status.update", () => {
     expect(getCapturedRuntime().ws.get().presenceByUserId.has("u_status")).toBe(false)
     expect(spy).not.toHaveBeenCalled()
   })
+
+  it("flips cached following-bot running state on active, idle, and cleared (null) status updates", async () => {
+    await mountHook()
+    const key = communityKeys.channelFollowingBots("ch_live")
+    capturedQueryClient.setQueryData(key, {
+      bots: [{
+        id: "bot_live",
+        name: "Alli",
+        discriminator: "6011",
+        avatar: null,
+        running: false,
+        lastActivityAt: "2026-12-04T10:00:00.000Z",
+      }],
+    })
+
+    // Transition Idle -> Running
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:status.update",
+      userId: "bot_live",
+      statusEmoji: "⚡",
+      statusText: "Working on it",
+    }))
+    const afterStart = capturedQueryClient.getQueryData<{ bots: Array<{ running: boolean; lastActivityAt: string }> }>(key)
+    expect(afterStart?.bots[0]?.running).toBe(true)
+    expect(afterStart?.bots[0]?.lastActivityAt).not.toBe("2026-12-04T10:00:00.000Z")
+
+    // Transition Running -> null/null (cleared status must NOT stay stuck on running)
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:status.update",
+      userId: "bot_live",
+      statusEmoji: null,
+      statusText: null,
+    }))
+    const afterClear = capturedQueryClient.getQueryData<{ bots: Array<{ running: boolean }> }>(key)
+    expect(afterClear?.bots[0]?.running).toBe(false)
+  })
 })
 
 describe("useCommunityWs — bot audit events", () => {

@@ -12,9 +12,11 @@ import type {
   CommunityMachineUpdated,
   CommunityPresenceSnapshot,
   CommunityPresenceUpdate,
+  CommunityStatusUpdate,
   CommunityWsEvent,
 } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
+import { patchFollowingBotStatusInCache } from "@/hooks/community/use-channel-following-bots"
 
 import type { PresenceMachineEventContext } from "@/hooks/community/community-ws/handler-context"
 
@@ -43,6 +45,18 @@ export function handlePresenceSnapshot(
   ws.seedPresence(
     snapshot,
     event.onlineUserIds.map((userId) => [userId, "online"] as [string, "online"]),
+  )
+}
+
+export function handleStatusUpdate(
+  event: CommunityStatusUpdate,
+  { queryClient }: PresenceMachineEventContext,
+) {
+  patchFollowingBotStatusInCache(
+    queryClient,
+    event.userId,
+    event.statusEmoji,
+    event.statusText,
   )
 }
 

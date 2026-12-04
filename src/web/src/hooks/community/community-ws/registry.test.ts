@@ -32,6 +32,7 @@ vi.mock("./schedule-events", () => ({ handleScheduleChanged: handlers.handleSche
 vi.mock("./server-rail-reconciliation", () => ({ handleServerRailChanged: handlers.handleServerRailChanged }))
 
 vi.mock("./message-events", () => ({
+  handleBotFollowUpdate: handlers.handleBotFollowUpdate,
   handleMessageCreate: handlers.handleMessageCreate,
   handleMessageUpdated: handlers.handleMessageUpdated,
   handlePinEvent: handlers.handlePinEvent,
@@ -71,6 +72,7 @@ vi.mock("./presence-machine-events", () => ({
   handleMachineUpdated: handlers.handleMachineUpdated,
   handlePresenceSnapshot: handlers.handlePresenceSnapshot,
   handlePresenceUpdate: handlers.handlePresenceUpdate,
+  handleStatusUpdate: handlers.handleStatusUpdate,
   handleRuntimeModels: handlers.handleRuntimeModels,
 }))
 function dispatchContext(queryClient = new QueryClient()): CommunityWsDispatchContext {
@@ -91,7 +93,7 @@ describe("community WebSocket registry", () => {
   it("has exactly one entry for each runtime event type", () => {
     const eventTypes = Object.values(WS_EVENTS).sort()
     const registryTypes = Object.keys(communityWsRegistry).sort()
-    expect(eventTypes).toHaveLength(49)
+    expect(eventTypes).toHaveLength(50)
     expect(eventTypes).not.toContain("community:channel.member_add")
     expect(eventTypes).not.toContain("community:channel.member_remove")
     expect(registryTypes).toEqual(eventTypes)
@@ -104,8 +106,8 @@ describe("community WebSocket registry", () => {
   })
 
   it("deduplicates the complete policy set", () => {
-    expect(communityWsReconnectPolicies).toHaveLength(16)
-    expect(new Set(communityWsReconnectPolicies).size).toBe(16)
+    expect(communityWsReconnectPolicies).toHaveLength(17)
+    expect(new Set(communityWsReconnectPolicies).size).toBe(17)
   })
 
   it.each([
@@ -133,12 +135,14 @@ describe("community WebSocket registry", () => {
 
   it.each([
     ["community:message.create", "handleMessageCreate"],
+    ["community:bot_follow.update", "handleBotFollowUpdate"],
     ["community:typing.start", "handleTypingStart"],
     ["community:server.update", "handleServerUpdate"],
     ["community:server_rail.changed", "handleServerRailChanged"],
     ["community:member.join", "handleMemberJoin"],
     ["community:friend.accept", "handleFriendEvent"],
     ["community:presence.update", "handlePresenceUpdate"],
+    ["community:status.update", "handleStatusUpdate"],
     ["community:machine.created", "handleMachineCreated"],
     ["community:runtime.models", "handleRuntimeModels"],
     ["community:bot.im_status", "handleBotImStatus"],

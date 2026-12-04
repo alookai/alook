@@ -5,6 +5,7 @@ import { dmHref, normalizeCommunityHref, resolveCommunityModulePlan } from "@/li
 import { Activity, useCallback, useMemo, useState } from "react"
 import { useCommunityRouteFrame } from "./community-route-context"
 import { DmSidebar } from "@/components/community/channels/dm-sidebar"
+import { DmFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
 import { CreateGroupDmDialog } from "@/components/community/channels/create-group-dm-dialog"
 import { useDms } from "@/hooks/community/use-dms"
 import { useFriends, useFriendsPresence } from "@/hooks/community/use-friends"
@@ -86,7 +87,7 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
   const openCreateGroup = useCallback(() => setCreateGroupOpen(true), [])
 
   const sidebar = useCallback(() => (
-    <>
+    <DmFollowingBotsProvider enabled={routeCommitted && isDisplayReady && dms.length > 0}>
       <DmSidebar
         dms={dms}
         activeDm={currentChannelId}
@@ -114,8 +115,8 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
           onCreated={(conversation) => enterDm(conversation.id)}
         />
       )}
-    </>
-  ), [dms, currentChannelId, dmsLoading, initialError, isFetching, retryDms, blockedUserIds, enterDm, openCreateGroup, createGroupOpen, onShowFriends, friendRequestCount, onShowMachines, onShowBots, onShowPrivacy, onShowSchedule, privacyActive, scheduleActive, friendsActive, machinesActive, botsActive])
+    </DmFollowingBotsProvider>
+  ), [routeCommitted, isDisplayReady, dms, currentChannelId, dmsLoading, initialError, isFetching, retryDms, blockedUserIds, enterDm, openCreateGroup, createGroupOpen, onShowFriends, friendRequestCount, onShowMachines, onShowBots, onShowPrivacy, onShowSchedule, privacyActive, scheduleActive, friendsActive, machinesActive, botsActive])
 
   return sidebar()
 }

@@ -13,6 +13,7 @@ import type {
 } from "@/hooks/community/community-ws/handler-context"
 import { runCommunityWsProjectionTransaction } from "@/hooks/community/community-ws/projection-transaction"
 import {
+  handleBotFollowUpdate,
   handleMessageCreate,
   handleMessageUpdated,
   handlePinEvent,
@@ -48,6 +49,7 @@ import {
   handleMachineUpdated,
   handlePresenceSnapshot,
   handlePresenceUpdate,
+  handleStatusUpdate,
   handleRuntimeModels,
 } from "@/hooks/community/community-ws/presence-machine-events"
 import { projectCommunityWsEventToDb } from "@/lib/community-db/sync"
@@ -70,6 +72,7 @@ export const communityWsRegistry = {
   "community:reaction.remove": { reconnectPolicies: ["focused-messages", "focused-opener"] },
   "community:pin.add": { handler: handlePinEvent, reconnectPolicies: ["focused-messages", "focused-pins"] },
   "community:pin.remove": { handler: handlePinEvent, reconnectPolicies: ["focused-messages", "focused-pins"] },
+  "community:bot_follow.update": { handler: handleBotFollowUpdate, reconnectPolicies: ["focused-following-bots"] },
   "community:typing.start": { handler: handleTypingStart, reconnectPolicies: ["ephemeral-typing"] },
   "community:typing.stop": { handler: handleTypingStop, reconnectPolicies: ["ephemeral-typing"] },
   "community:channel.child_create": { handler: handleChildChannelCreate, reconnectPolicies: ["focused-threads", "all-cached-servers"] },
@@ -101,7 +104,7 @@ export const communityWsRegistry = {
   "community:inbox.changed": { handler: handleInboxChanged, reconnectPolicies: ["cached-read-state", "inbox-dms", "all-cached-servers"] },
   "community:presence.update": { handler: handlePresenceUpdate, reconnectPolicies: ["friends", "all-cached-servers"] },
   "community:presence.snapshot": { handler: handlePresenceSnapshot, reconnectPolicies: ["friends", "all-cached-servers"] },
-  "community:status.update": { reconnectPolicies: ["status-overlay"] },
+  "community:status.update": { handler: handleStatusUpdate, reconnectPolicies: ["status-overlay"] },
   "community:identity.update": { reconnectPolicies: ["identity-surfaces"] },
   "community:profile.update": { reconnectPolicies: ["identity-surfaces"] },
   "community:machine.created": { handler: handleMachineCreated, reconnectPolicies: ["machines"] },

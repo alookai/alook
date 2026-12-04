@@ -26,6 +26,7 @@ import {
 } from "@/lib/community/community-route"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { ForumPostCountsProvider } from "@/components/community/channels/forum-post-count"
+import { ServerFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
 import { ChannelSidebarRevealBoundary } from "@/components/community/channels/channel-sidebar-tree-owner"
 import { useServerSettingsEditor } from "@/components/community/settings/server-settings-editor"
 import { ServerSettings } from "@/components/community/settings/server-settings"
@@ -474,6 +475,7 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
 
   const sidebar = useCallback((opts: { noHeader?: boolean } = {}) => (
     <ForumPostCountsProvider serverId={serverId} enabled={sidebarDataReady && forumSidebar.projectionReady}>
+    <ServerFollowingBotsProvider serverId={serverId} enabled={sidebarDataReady}>
     <ChannelSidebarRevealBoundary
       key={channelTreeScopeKey}
       scopeKey={channelTreeScopeKey}
@@ -484,6 +486,7 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
       {...channelProps}
       {...opts}
     />
+    </ServerFollowingBotsProvider>
     </ForumPostCountsProvider>
   ), [
     categories,

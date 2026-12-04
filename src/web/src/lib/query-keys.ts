@@ -95,6 +95,12 @@ export const communityKeys = {
 
   pins: (channelId: string) =>
     [...communityKeys.all, "channel", channelId, "pins"] as const,
+  channelFollowingBots: (channelId: string) =>
+    [...communityKeys.all, "channel", channelId, "following-bots"] as const,
+  serverFollowingBots: (serverId: string) =>
+    [...communityKeys.all, "server", serverId, "following-bots"] as const,
+  dmFollowingBots: () =>
+    [...communityKeys.all, "dms", "following-bots"] as const,
   threads: (channelId: string) =>
     [...communityKeys.all, "channel", channelId, "threads"] as const,
   forumFeeds: (channelId: string) =>

@@ -10,6 +10,7 @@ export const communityContentAccessKinds = {
   "community:reaction.remove": "channel",
   "community:pin.add": "channel",
   "community:pin.remove": "channel",
+  "community:bot_follow.update": "channel",
   "community:typing.start": "channel",
   "community:typing.stop": "channel",
   "community:channel.child_create": "child-create",
@@ -106,6 +107,7 @@ export async function canDeliverCommunityContent(
       case "community:reaction.remove":
       case "community:pin.add":
       case "community:pin.remove":
+      case "community:bot_follow.update":
       case "community:typing.start":
       case "community:typing.stop":
         scopes.push({ id: event.channelId })
