@@ -4075,7 +4075,9 @@
       "source": "src/web/src/components/community/messages/message-markdown-blocks.tsx",
       "application": "Web",
       "candidates": [
+        "ChannelRefMarkdownBlockquote",
         "MarkdownBlockquote",
+        "MarkdownBlockquoteView",
         "MarkdownCodeBlock",
         "MarkdownCodeOrMermaidBlock",
         "MarkdownMermaidBlock",

@@ -23,6 +23,7 @@ import {
 } from "./message-block-action-bar"
 import { MessageBlockFullscreenModal } from "./message-block-fullscreen-modal"
 import { MessageBodyView } from "./message-body-view"
+import { MessagePaneNavigationProvider } from "./message-pane-navigation"
 import { MessageRow } from "./message-row"
 import { ShareCard } from "./share-card"
 import { InboxMessagePreview } from "../shell/inbox-message-preview"
@@ -1006,33 +1007,48 @@ describe("Inline mention/channel/server pills inside narrow fixed-layout table c
     expect(inboxView.queryByRole("button", { name: "Quote block" })).toBeNull()
     inboxView.unmount()
 
-    // 4. Long blockquote card collapses on overflow and toggles Expand / Collapse
+    // 4. Long blockquote card collapses at >2 lines (max-h-10), toggles Expand quote / Collapse quote via MessageBlockActionBar without triggering card jump, and jumps on card click
+    const jumpToSeq = vi.fn()
     const longBqView = renderCommunity(
-      <MessageBodyView
-        messageId="m-long-bq"
-        text={["> line 1", "> line 2", "> line 3", "> line 4", "> line 5", "> line 6"].join("\n")}
-        plugins={undefined}
-      />,
+      <MessageBlockActionsContext value={true}>
+        <MessagePaneNavigationProvider channelId="dm-1" jumpToSeq={jumpToSeq}>
+          <MessageBodyView
+            messageId="m-long-bq"
+            text={["> #9581", "> line 1", "> line 2", "> line 3", "> line 4"].join("\n")}
+            plugins={undefined}
+          />
+        </MessagePaneNavigationProvider>
+      </MessageBlockActionsContext>,
     )
     const bq = longBqView.container.querySelector<HTMLElement>('blockquote[data-slot="message-blockquote"]')!
     const bqContent = bq.querySelector<HTMLElement>('[data-slot="message-blockquote-content"]')!
+    expect(bq).toHaveAttribute("data-jumpable", "true")
+    expect(bq).not.toHaveTextContent("#9581")
     Object.defineProperties(bqContent, {
-      clientHeight: { configurable: true, value: 92 },
-      scrollHeight: { configurable: true, value: 180 },
+      clientHeight: { configurable: true, value: 40 },
+      scrollHeight: { configurable: true, value: 84 },
     })
     act(() => { triggerResizeObservers() })
 
-    const expandBtn = longBqView.getByRole("button", { name: "Expand" })
-    expect(expandBtn).toHaveAttribute("aria-expanded", "false")
-    expect(bqContent.className).toContain("max-h-23")
+    const actionBar = bq.querySelector<HTMLElement>('[data-slot="message-block-action-bar"]')
+    expect(actionBar).not.toBeNull()
+    const expandBtn = longBqView.getByRole("button", { name: "Expand quote" })
+    expect(expandBtn).toHaveAttribute("aria-pressed", "false")
+    expect(bqContent.className).toContain("max-h-10")
 
     fireEvent.click(expandBtn)
-    const collapseBtn = longBqView.getByRole("button", { name: "Collapse" })
-    expect(collapseBtn).toHaveAttribute("aria-expanded", "true")
+    expect(jumpToSeq).not.toHaveBeenCalled()
+    const collapseBtn = longBqView.getByRole("button", { name: "Collapse quote" })
+    expect(collapseBtn).toHaveAttribute("aria-pressed", "true")
     expect(bq).toHaveAttribute("data-expanded", "true")
-    expect(bqContent.className).not.toContain("max-h-23")
+    expect(bqContent.className).not.toContain("max-h-10")
 
     fireEvent.click(collapseBtn)
-    expect(longBqView.getByRole("button", { name: "Expand" })).toHaveAttribute("aria-expanded", "false")
+    expect(jumpToSeq).not.toHaveBeenCalled()
+    expect(longBqView.getByRole("button", { name: "Expand quote" })).toHaveAttribute("aria-pressed", "false")
+
+    // Clicking the card body jumps to #9581
+    fireEvent.click(bq)
+    expect(jumpToSeq).toHaveBeenCalledExactlyOnceWith(9581)
   })
 })

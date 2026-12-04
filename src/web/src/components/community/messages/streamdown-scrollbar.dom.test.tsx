@@ -108,20 +108,10 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
     expect(blockquote.querySelector('[data-slot="message-blockquote-icon"]')).not.toBeNull()
 
     const content = blockquote.querySelector<HTMLElement>('[data-slot="message-blockquote-content"]')!
-    expect(content.className).toContain("max-h-23")
+    expect(content.className).toContain("max-h-10")
+    expect(blockquote.getAttribute("role")).toBeNull()
 
-    // Simulate vertical overflow past 92px and verify Expand/Collapse toggle
-    Object.defineProperties(content, {
-      clientHeight: { configurable: true, value: 92 },
-      scrollHeight: { configurable: true, value: 184 },
-    })
-    act(() => {
-      const marker = document.createElement("span")
-      content.appendChild(marker)
-      content.removeChild(marker)
-    })
-
-    // ShareCard renders blockquotes expanded by default with no toggle button
+    // ShareCard renders blockquotes expanded by default with no action bar
     view!.unmount()
     let shareView: ReturnType<typeof render>
     act(() => {
@@ -129,28 +119,32 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
         React.createElement(
           ShareImageRenderContext,
           { value: true },
-          React.createElement(MessageBodyView, {
-            messageId: "msg-bq-share",
-            text: markdown,
-            plugins: fullMessagePlugins,
-          }),
+          React.createElement(
+            MessageBlockActionsContext,
+            { value: true },
+            React.createElement(MessageBodyView, {
+              messageId: "msg-bq-share",
+              text: markdown,
+              plugins: fullMessagePlugins,
+            }),
+          ),
         ),
       )
     })
     const shareBq = shareView!.container.querySelector<HTMLElement>('blockquote[data-slot="message-blockquote"]')!
     expect(shareBq).toHaveAttribute("data-expanded", "true")
-    expect(shareBq.querySelector('[data-slot="message-blockquote-content"]')?.className).not.toContain("max-h-23")
-    expect(shareBq.querySelector('[data-slot="message-blockquote-toggle"]')).toBeNull()
+    expect(shareBq.querySelector('[data-slot="message-blockquote-content"]')?.className).not.toContain("max-h-10")
+    expect(shareBq.querySelector('[data-slot="message-block-action-bar"]')).toBeNull()
   })
 
-  it("extracts leading canonical channel refs and DM #seq refs into the blockquote card header without hijacking plain prose", () => {
+  it("hides leading source refs visually, jumps on whole-card click without role=button, ignores text selection and interactive descendants, and never hijacks plain prose", () => {
     const jumpToSeq = vi.fn()
     const markdown = [
       "> /Alook#5620/general#42",
       "> Quoted server channel line",
       "",
       "> #9581",
-      "> Quoted DM line",
+      "> Quoted DM line with [example link](https://example.com)",
       "",
       "> PR #1724 looks good to merge",
       "",
@@ -161,13 +155,17 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
     act(() => {
       view = render(
         React.createElement(
-          MessagePaneNavigationProvider,
-          { channelId: "dm-1", jumpToSeq },
-          React.createElement(MessageBodyView, {
-            messageId: "msg-bq-refs",
-            text: markdown,
-            plugins: fullMessagePlugins,
-          }),
+          MessageBlockActionsContext,
+          { value: true },
+          React.createElement(
+            MessagePaneNavigationProvider,
+            { channelId: "dm-1", jumpToSeq },
+            React.createElement(MessageBodyView, {
+              messageId: "msg-bq-refs",
+              text: markdown,
+              plugins: fullMessagePlugins,
+            }),
+          ),
         ),
       )
     })
@@ -177,30 +175,49 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
     )
     expect(quotes).toHaveLength(4)
 
-    // 1. Canonical channel ref extracted into header
+    // 1. Canonical channel ref hidden visually while keeping clean quoted body
     expect(quotes[0]).toHaveAttribute("data-has-source-ref", "true")
-    expect(quotes[0]!.querySelector('[data-slot="message-blockquote-header"]')).toHaveTextContent("/Alook#5620/general#42")
+    expect(quotes[0]!.getAttribute("role")).toBeNull()
+    expect(quotes[0]).not.toHaveTextContent("/Alook#5620/general#42")
     expect(quotes[0]!.querySelector('[data-slot="message-blockquote-content"]')).toHaveTextContent("Quoted server channel line")
 
-    // 2. DM #seq extracted as clickable jump button
-    expect(quotes[1]).toHaveAttribute("data-has-source-ref", "true")
-    const dmJumpBtn = quotes[1]!.querySelector<HTMLButtonElement>('button[data-slot="message-blockquote-source-ref"]')
-    expect(dmJumpBtn).not.toBeNull()
-    expect(dmJumpBtn).toHaveTextContent("#9581")
-    expect(quotes[1]!.querySelector('[data-slot="message-blockquote-content"]')).toHaveTextContent("Quoted DM line")
-    act(() => { fireEvent.click(dmJumpBtn!) })
+    // 2. DM #seq hidden visually, whole card jumps on click, ignores interactive descendants and text selections
+    const dmQuote = quotes[1]!
+    expect(dmQuote).toHaveAttribute("data-has-source-ref", "true")
+    expect(dmQuote).toHaveAttribute("data-jumpable", "true")
+    expect(dmQuote.getAttribute("role")).toBeNull()
+    expect(dmQuote).not.toHaveTextContent("#9581")
+    expect(dmQuote.querySelector('[data-slot="message-blockquote-content"]')).toHaveTextContent("Quoted DM line")
+
+    // Clicking an interactive link inside the quote does NOT trigger card jump
+    const link = dmQuote.querySelector<HTMLAnchorElement>("a")!
+    expect(link).not.toBeNull()
+    act(() => { fireEvent.click(link) })
+    expect(jumpToSeq).not.toHaveBeenCalled()
+
+    // Clicking while user has an active non-collapsed text selection does NOT trigger card jump
+    const selectionSpy = vi.spyOn(window, "getSelection").mockReturnValue({
+      isCollapsed: false,
+      toString: () => "Quoted DM",
+    } as unknown as Selection)
+    act(() => { fireEvent.click(dmQuote) })
+    expect(jumpToSeq).not.toHaveBeenCalled()
+    selectionSpy.mockRestore()
+
+    // Clicking the quote card itself jumps to #9581
+    act(() => { fireEvent.click(dmQuote) })
     expect(jumpToSeq).toHaveBeenCalledExactlyOnceWith(9581)
 
     // 3. Ordinary prose containing #1724 stays untouched
     expect(quotes[2]).not.toHaveAttribute("data-has-source-ref")
-    expect(quotes[2]!.querySelector('[data-slot="message-blockquote-header"]')).toBeNull()
+    expect(quotes[2]).not.toHaveAttribute("data-jumpable")
     expect(quotes[2]!.querySelector('[data-slot="message-blockquote-content"]')).toHaveTextContent("PR #1724 looks good to merge")
 
     // 4. Standalone #9581 with no body stays untouched
     expect(quotes[3]).not.toHaveAttribute("data-has-source-ref")
     expect(quotes[3]!.querySelector('[data-slot="message-blockquote-content"]')).toHaveTextContent("#9581")
 
-    // ShareCard renders DM source ref as static non-interactive span
+    // ShareCard renders quote card non-jumpable, expanded, with no action bar
     view!.unmount()
     let shareView: ReturnType<typeof render>
     act(() => {
@@ -209,19 +226,25 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
           ShareImageRenderContext,
           { value: true },
           React.createElement(
-            MessagePaneNavigationProvider,
-            { channelId: "dm-1", jumpToSeq },
-            React.createElement(MessageBodyView, {
-              messageId: "msg-bq-refs-share",
-              text: "> #9581\n> Quoted DM line",
-              plugins: fullMessagePlugins,
-            }),
+            MessageBlockActionsContext,
+            { value: true },
+            React.createElement(
+              MessagePaneNavigationProvider,
+              { channelId: "dm-1", jumpToSeq },
+              React.createElement(MessageBodyView, {
+                messageId: "msg-bq-refs-share",
+                text: "> #9581\n> Quoted DM line",
+                plugins: fullMessagePlugins,
+              }),
+            ),
           ),
         ),
       )
     })
-    expect(shareView!.container.querySelector('button[data-slot="message-blockquote-source-ref"]')).toBeNull()
-    expect(shareView!.container.querySelector('span[data-slot="message-blockquote-source-ref"]')).toHaveTextContent("#9581")
+    const shareQuote = shareView!.container.querySelector<HTMLElement>('blockquote[data-slot="message-blockquote"]')!
+    expect(shareQuote).not.toHaveAttribute("data-jumpable")
+    expect(shareQuote).not.toHaveTextContent("#9581")
+    expect(shareQuote.querySelector('[data-slot="message-block-action-bar"]')).toBeNull()
   })
 
   it("uses ScrollArea for rendered message tables and fullscreen modal while matching regular code blocks and preserving scroll-fade", async () => {

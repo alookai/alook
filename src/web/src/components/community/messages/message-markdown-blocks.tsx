@@ -44,6 +44,8 @@ import {
   usePersistedBlockExpanded,
 } from "@/hooks/community/use-message-block-actions"
 import { useIsShareImage } from "@/components/remote-image/share-image-context"
+import { useChannelRefTarget } from "@/hooks/community/use-channel-ref-target"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { parseChannelRefDestination } from "@/lib/community/channel-ref"
 import {
   buildCodeBlockQuote,
@@ -51,6 +53,7 @@ import {
   buildTableBlockQuote,
 } from "@/lib/community/message-selection-quote"
 import { cn } from "@/lib/utils"
+import { useUiHandlers } from "@/stores/community"
 import { ChannelRefPill } from "./channel-ref-pill"
 import {
   MessageBlockActionBar,
@@ -116,9 +119,11 @@ function extractCodeText(children: ReactNode): string {
 }
 
 const DM_LEADING_SEQ_RE = /^[ \t]*#([1-9]\d*)(?:[ \t]*\r?\n([\s\S]*)|[ \t]*)$/
+const INTERACTIVE_QUOTE_DESCENDANT_SELECTOR =
+  'a, button, input, textarea, select, [role="button"], [data-slot="message-block-action-bar"]'
 
 type BlockquoteSourceHeader =
-  | { kind: "channelRef"; element: ReactElement }
+  | { kind: "channelRef"; refText: string }
   | { kind: "dmSeq"; seq: number }
 
 type ElementWithHastNode = ReactElement<{
@@ -217,7 +222,7 @@ function extractBlockquoteSourceHeader(children: ReactNode): {
     if (!hasMeaningfulNodes(afterHead)) {
       if (!hasMeaningfulNodes(remainingBlocks)) return { sourceHeader: null, bodyChildren: children }
       return {
-        sourceHeader: { kind: "channelRef", element: head },
+        sourceHeader: { kind: "channelRef", refText },
         bodyChildren: remainingBlocks,
       }
     }
@@ -225,13 +230,13 @@ function extractBlockquoteSourceHeader(children: ReactNode): {
     if (!matchedBreak) return { sourceHeader: null, bodyChildren: children }
     if (hasMeaningfulNodes(rest)) {
       return {
-        sourceHeader: { kind: "channelRef", element: head },
+        sourceHeader: { kind: "channelRef", refText },
         bodyChildren: [cloneElement(firstBlock, undefined, ...rest), ...remainingBlocks],
       }
     }
     if (hasMeaningfulNodes(remainingBlocks)) {
       return {
-        sourceHeader: { kind: "channelRef", element: head },
+        sourceHeader: { kind: "channelRef", refText },
         bodyChildren: remainingBlocks,
       }
     }
@@ -287,6 +292,159 @@ function extractBlockquoteSourceHeader(children: ReactNode): {
   return { sourceHeader: null, bodyChildren: children }
 }
 
+function MarkdownBlockquoteView({
+  bodyChildren,
+  className,
+  contentText,
+  storageKey,
+  shareMode,
+  hasSourceRef,
+  onJump,
+  jumpTitle,
+  rest,
+}: {
+  bodyChildren: ReactNode
+  className?: string
+  contentText: string
+  storageKey: string | null
+  shareMode: boolean
+  hasSourceRef: boolean
+  onJump?: () => void
+  jumpTitle?: string
+  rest: Omit<ComponentProps<"blockquote"> & ExtraProps, "children" | "className" | "node">
+}) {
+  const contentRef = useRef<HTMLDivElement | null>(null)
+  const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey)
+  const effectiveExpanded = expanded || shareMode
+  const hasOverflow = useBlockVerticalOverflow(contentRef, effectiveExpanded, undefined, contentText)
+  const collapsedOverflow = !effectiveExpanded && hasOverflow
+  const { onClick: forwardedOnClick, title: forwardedTitle, ...blockquoteProps } = rest
+
+  const handleClick = onJump
+    ? (event: React.MouseEvent<HTMLQuoteElement>) => {
+        forwardedOnClick?.(event)
+        if (event.defaultPrevented) return
+        const selection = typeof window !== "undefined" ? window.getSelection() : null
+        if (selection && !selection.isCollapsed && selection.toString().trim().length > 0) {
+          return
+        }
+        const target = event.target instanceof Element ? event.target : null
+        if (target?.closest(INTERACTIVE_QUOTE_DESCENDANT_SELECTOR)) {
+          return
+        }
+        onJump()
+      }
+    : forwardedOnClick
+
+  return (
+    <blockquote
+      data-slot="message-blockquote"
+      data-expanded={effectiveExpanded ? "true" : undefined}
+      data-collapsible={hasOverflow || expanded ? "true" : undefined}
+      data-has-source-ref={hasSourceRef ? "true" : undefined}
+      data-jumpable={onJump ? "true" : undefined}
+      title={forwardedTitle ?? jumpTitle}
+      onClick={handleClick}
+      className={cn(
+        "group/block relative my-1 flex flex-col rounded-lg border border-border/80 bg-muted/55 px-3 py-2 text-muted-foreground not-italic",
+        onJump && "cursor-pointer transition-colors duration-150 hover:border-border hover:bg-muted/75 motion-reduce:transition-none",
+        className,
+      )}
+      {...blockquoteProps}
+    >
+      {(hasOverflow || expanded) && !shareMode && (
+        <MessageBlockActionBar ariaLabel="Quote actions">
+          <MessageBlockActionButton
+            label={expanded ? "Collapse quote" : "Expand quote"}
+            pressed={expanded}
+            onClick={(event) => {
+              event.stopPropagation()
+              setExpanded((prev) => !prev)
+            }}
+          >
+            {expanded ? <ChevronsDownUp /> : <ChevronsUpDown />}
+          </MessageBlockActionButton>
+        </MessageBlockActionBar>
+      )}
+      <div className="flex min-w-0 items-start gap-2">
+        <Quote
+          aria-hidden="true"
+          data-slot="message-blockquote-icon"
+          className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/70"
+        />
+        <div
+          ref={contentRef}
+          data-slot="message-blockquote-content"
+          className={cn(
+            "min-w-0 flex-1 overflow-hidden",
+            !effectiveExpanded && "max-h-10",
+          )}
+          style={collapsedOverflow
+            ? {
+                maskImage: "linear-gradient(to bottom, black 55%, transparent 100%)",
+                WebkitMaskImage: "linear-gradient(to bottom, black 55%, transparent 100%)",
+              }
+            : undefined}
+        >
+          {bodyChildren}
+        </div>
+      </div>
+    </blockquote>
+  )
+}
+
+function ChannelRefMarkdownBlockquote({
+  sourceRef,
+  bodyChildren,
+  className,
+  contentText,
+  storageKey,
+  rest,
+}: {
+  sourceRef: string
+  bodyChildren: ReactNode
+  className?: string
+  contentText: string
+  storageKey: string | null
+  rest: Omit<ComponentProps<"blockquote"> & ExtraProps, "children" | "className" | "node">
+}) {
+  const paneNav = useMessagePaneNavigation()
+  const ui = useUiHandlers()
+  const resolution = useChannelRefTarget(sourceRef)
+  const { target, state, messageSeq } = resolution
+  const canJump = state === "ready" && target !== null && messageSeq !== undefined
+
+  const onJump = canJump
+    ? () => {
+        const current = resolution.currentTarget()
+        if (!current) return
+        if (paneNav && paneNav.channelId === current.channel.id) {
+          paneNav.jumpToSeq(messageSeq)
+          return
+        }
+        if (current.server) {
+          ui.navigate?.(current.server.id, current.channel.id, { seq: messageSeq })
+        } else {
+          ui.navigatePath?.(`/c/me/${current.channel.id}?seq=${messageSeq}`)
+        }
+      }
+    : undefined
+
+  return (
+    <MarkdownBlockquoteView
+      bodyChildren={bodyChildren}
+      className={className}
+      contentText={contentText}
+      storageKey={storageKey}
+      shareMode={false}
+      hasSourceRef
+      onJump={onJump}
+      jumpTitle={canJump ? `Jump to ${target.channel.name} #${messageSeq}` : undefined}
+      rest={rest}
+    />
+  )
+}
+
 export function MarkdownBlockquote({
   children,
   className,
@@ -296,123 +454,43 @@ export function MarkdownBlockquote({
   const { messageId } = useContext(MessageMarkdownContext)
   const shareMode = useIsShareImage()
   const paneNav = useMessagePaneNavigation()
-  const contentRef = useRef<HTMLDivElement | null>(null)
+  const hasCommunityDb = useOptionalCommunityDbRegistry() !== null
   const { sourceHeader, bodyChildren } = useMemo(
     () => extractBlockquoteSourceHeader(children),
     [children],
   )
   const contentText = extractCodeText(children)
   const storageKey = resolveBlockStorageKey(messageId, "blockquote", node, contentText)
-  const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey)
-  const effectiveExpanded = expanded || shareMode
-  const hasOverflow = useBlockVerticalOverflow(contentRef, effectiveExpanded, undefined, contentText)
-  const collapsedOverflow = !effectiveExpanded && hasOverflow
-  const dmJump = !shareMode ? paneNav?.jumpToSeq : undefined
+
+  if (sourceHeader?.kind === "channelRef" && !shareMode && hasCommunityDb) {
+    return (
+      <ChannelRefMarkdownBlockquote
+        sourceRef={sourceHeader.refText}
+        bodyChildren={bodyChildren}
+        className={className}
+        contentText={contentText}
+        storageKey={storageKey}
+        rest={rest}
+      />
+    )
+  }
+
+  const dmJump = !shareMode && sourceHeader?.kind === "dmSeq" && paneNav
+    ? () => paneNav.jumpToSeq(sourceHeader.seq)
+    : undefined
 
   return (
-    <blockquote
-      data-slot="message-blockquote"
-      data-expanded={effectiveExpanded ? "true" : undefined}
-      data-collapsible={hasOverflow || expanded ? "true" : undefined}
-      data-has-source-ref={sourceHeader ? "true" : undefined}
-      className={cn(
-        "my-1 flex flex-col gap-1.5 rounded-lg border border-border/80 bg-muted/55 px-3 py-2 text-muted-foreground not-italic",
-        className,
-      )}
-      {...rest}
-    >
-      {sourceHeader ? (
-        <>
-          <div
-            data-slot="message-blockquote-header"
-            className="flex min-w-0 items-center gap-1.5"
-          >
-            <Quote
-              aria-hidden="true"
-              data-slot="message-blockquote-icon"
-              className="size-3.5 shrink-0 text-muted-foreground/70"
-            />
-            {sourceHeader.kind === "channelRef" ? (
-              <span data-slot="message-blockquote-source-ref" className="min-w-0 text-xs">
-                {sourceHeader.element}
-              </span>
-            ) : dmJump ? (
-              <button
-                type="button"
-                data-slot="message-blockquote-source-ref"
-                onClick={() => dmJump(sourceHeader.seq)}
-                aria-label={`Jump to message #${sourceHeader.seq}`}
-                title={`Jump to message #${sourceHeader.seq}`}
-                className="inline-flex cursor-pointer items-center rounded-md bg-accent px-1.5 py-0.5 text-xs font-semibold text-foreground transition-colors hover:bg-primary/15 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-              >
-                #{sourceHeader.seq}
-              </button>
-            ) : (
-              <span
-                data-slot="message-blockquote-source-ref"
-                className="inline-flex items-center rounded-md bg-accent px-1.5 py-0.5 text-xs font-semibold text-muted-foreground"
-              >
-                #{sourceHeader.seq}
-              </span>
-            )}
-          </div>
-          <div
-            ref={contentRef}
-            data-slot="message-blockquote-content"
-            className={cn(
-              "min-w-0 overflow-hidden pl-5",
-              !effectiveExpanded && "max-h-23",
-            )}
-            style={collapsedOverflow
-              ? {
-                  maskImage: "linear-gradient(to bottom, black 64%, transparent 100%)",
-                  WebkitMaskImage: "linear-gradient(to bottom, black 64%, transparent 100%)",
-                }
-              : undefined}
-          >
-            {bodyChildren}
-          </div>
-        </>
-      ) : (
-        <div className="flex min-w-0 items-start gap-2">
-          <Quote
-            aria-hidden="true"
-            data-slot="message-blockquote-icon"
-            className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/70"
-          />
-          <div
-            ref={contentRef}
-            data-slot="message-blockquote-content"
-            className={cn(
-              "min-w-0 flex-1 overflow-hidden",
-              !effectiveExpanded && "max-h-23",
-            )}
-            style={collapsedOverflow
-              ? {
-                  maskImage: "linear-gradient(to bottom, black 64%, transparent 100%)",
-                  WebkitMaskImage: "linear-gradient(to bottom, black 64%, transparent 100%)",
-                }
-              : undefined}
-          >
-            {bodyChildren}
-          </div>
-        </div>
-      )}
-      {(hasOverflow || expanded) && !shareMode && (
-        <button
-          type="button"
-          data-slot="message-blockquote-toggle"
-          aria-expanded={effectiveExpanded}
-          onClick={() => setExpanded((prev) => !prev)}
-          className={cn(
-            "inline-flex cursor-pointer items-center gap-1 self-start text-xs font-medium text-muted-foreground transition-colors duration-150 select-none hover:text-foreground focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none",
-            sourceHeader ? "pl-5" : "pl-5.5",
-          )}
-        >
-          {expanded ? "Collapse" : "Expand"}
-        </button>
-      )}
-    </blockquote>
+    <MarkdownBlockquoteView
+      bodyChildren={bodyChildren}
+      className={className}
+      contentText={contentText}
+      storageKey={storageKey}
+      shareMode={shareMode}
+      hasSourceRef={sourceHeader !== null}
+      onJump={dmJump}
+      jumpTitle={dmJump && sourceHeader?.kind === "dmSeq" ? `Jump to message #${sourceHeader.seq}` : undefined}
+      rest={rest}
+    />
   )
 }
 

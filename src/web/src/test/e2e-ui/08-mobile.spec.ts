@@ -47,6 +47,12 @@ async function expectNoWrongMeConversationLoading(page: Page): Promise<void> {
   ).__wrongMeConversationLoadingSeen)).toBe(false)
 }
 
+async function expectSeqTargetVisible(page: Page, messageId: string, text: string): Promise<void> {
+  const inScroller = page.getByTestId(tid.messageScroller).getByTestId(tid.message(messageId)).getByText(text)
+  const inContextDialog = page.getByRole("dialog").getByText(text)
+  await expect(inScroller.or(inContextDialog).first()).toBeVisible()
+}
+
 test.describe("mobile layout", () => {
   async function prepareCase1(actors: CaseActors, repliesOutsideRoots = false) {
     const { userId } = actors
@@ -207,7 +213,7 @@ test.describe("mobile layout", () => {
   test("flat child detail consumes seq without dropping route or other URL state", async ({ caseActors }) => {
     const actors = await caseActors(["alice", "bob"])
     const { asUser } = actors
-    const { serverId, childChannelId } = await prepareCase1(actors)
+    const { serverId, childChannelId, childMessageId } = await prepareCase1(actors)
 
     const { page } = await asUser("alice")
     await page.goto(
@@ -219,7 +225,7 @@ test.describe("mobile layout", () => {
     )
     await expect.poll(() => new URL(page.url()).searchParams.has("seq")).toBe(false)
     expect(new URL(page.url()).searchParams.get("keep")).toBe("child-seq")
-    await expect(page.getByRole("dialog").getByText("mobile child seq target")).toBeVisible()
+    await expectSeqTargetVisible(page, childMessageId, "mobile child seq target")
   })
 
   test("a flat child exposes its current identity and direct parent Back control", async ({ caseActors }) => {
@@ -282,7 +288,7 @@ test.describe("mobile layout", () => {
     expect(thread.pins).toEqual([{ id: childMessageId }])
     expect(thread.resources.messages.map((message: { id: string }) => message.id).sort()).toEqual([childMessageId, childReplyTo].sort())
     await expect.poll(() => new URL(page.url()).searchParams.has("seq")).toBe(false)
-    await expect(page.getByRole("dialog").getByText("mobile child seq target")).toBeVisible()
+    await expectSeqTargetVisible(page, childMessageId, "mobile child seq target")
     await expect(page.getByTestId(tid.businessSchemaUpdate)).toHaveCount(0)
   })
 

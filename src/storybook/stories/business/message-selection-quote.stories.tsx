@@ -96,16 +96,16 @@ const INITIAL_MESSAGES: Msg[] = [
       "> /Studio#4012/general#1",
       "> We can ship multi-quote and collapsible blockquote cards purely on the frontend using standard `>` Markdown with leading canonical Alook refs.",
       "",
-      "Clean wire format — bots read the canonical ref and humans can click the header pill to jump straight to #1.",
+      "Clean wire format — bots read the canonical ref and humans can click the quote card directly to jump straight to #1.",
       "",
       "> /Studio#4012/general#2",
-      "> Line 1: Long quoted passages collapse cleanly after roughly four lines so multi-quote replies stay compact.",
+      "> Line 1: Long quoted passages collapse cleanly after two lines so multi-quote replies stay compact.",
       "> Line 2: Bottom fade signals there is more content below without adding heavy visual chrome.",
-      "> Line 3: Clicking Expand reveals the full quoted block in place and persists across re-renders.",
+      "> Line 3: Hovering or focusing reveals the top-right action bar to expand or collapse in place.",
       "> Line 4: ShareCard automatically renders every blockquote expanded so screenshots never truncate.",
-      "> Line 5: Clicking the source ref pill above jumps directly to the original message in this conversation.",
+      "> Line 5: Clicking the quote card jumps directly to the original message in this conversation.",
       "",
-      "Agreed on the 4-line resting height — let's try quoting any text or embedded block below.",
+      "Agreed on the 2-line resting height — try clicking any quote card, selecting text, or quoting an embedded block.",
     ].join("\n"),
     createdAt: "2026-12-02T10:04:00.000Z",
   },
@@ -289,7 +289,7 @@ function InteractiveSelectionQuoteWorkbench({
               : "Multi-Quote & Blockquote Card Workbench (Mobile)"}
           </span>
           <span data-slot="story-jump-status">
-            {jumpNotice ?? "Select text, click Quote on any block, or click chips / ref pills to jump"}
+            {jumpNotice ?? "Select text, click Quote on any block, or click quote cards / chips to jump"}
           </span>
         </div>
         <ConversationFooterSlotProvider reserveAccessorySlot>
@@ -386,7 +386,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Interactive multi-quote and collapsible blockquote card workbench backed by real MessageList, MessageBody, MessagePaneNavigationProvider, and Composer components. Select text or click Quote on any of the 5 embedded blocks (Code, Redacted, Mermaid, Table, HTML Preview), type directly after line-start quoteChips, click chips or rendered source-ref headers to jump, and send.",
+          "Interactive multi-quote and collapsible blockquote card workbench backed by real MessageList, MessageBody, MessagePaneNavigationProvider, and Composer components. Select text or click Quote on any of the 5 embedded blocks (Code, Redacted, Mermaid, Table, HTML Preview), type directly after line-start quoteChips, click quote cards or chips to jump, expand/collapse long quotes via MessageBlockActionBar, and send.",
       },
     },
   },
