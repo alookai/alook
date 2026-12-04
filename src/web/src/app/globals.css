@@ -2602,6 +2602,8 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
   border-radius: var(--radius-md) !important;
   overflow: hidden !important;
   background: var(--code-block-bg, #24292e) !important;
+  content-visibility: visible !important;
+  contain-intrinsic-size: none !important;
 }
 
 /* Header (language label): hidden, shows on hover inside the code body */
@@ -3479,13 +3481,6 @@ body {
 
 .markdown-chat .message-markdown-blocks > * {
   margin-block: 0 !important;
-}
-
-/* Offscreen share-card captures must measure code content, not Streamdown's offscreen placeholder. */
-[data-share-card] [data-streamdown="code-block"],
-[data-share-card-source] [data-streamdown="code-block"],
-[data-share-detached-tree] [data-streamdown="code-block"] {
-  content-visibility: visible !important;
 }
 
 [data-share-card] [data-slot="message-block-action-bar-overlay"],
