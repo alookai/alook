@@ -27,6 +27,7 @@ import { randomBotName } from "@/lib/community/bot-random-name"
 
 import { useMachines } from "@/hooks/community/use-machines"
 import { useCreateBot, useUploadBotAvatar } from "@/hooks/community/use-bots"
+import { useUiHandlers } from "@/stores/community"
 import { BotFormFields } from "./bot-form-fields"
 import { BotRuntimeFields } from "./bot-runtime-fields"
 import {
@@ -69,6 +70,7 @@ export function CreateBotSheet({
 }) {
   const source = useCommunityViewSource("create-bot", open)
   const client = useQueryClient()
+  const uiHandlers = useUiHandlers()
   const handleOpenChange = (next: boolean) => { if (!next) source.retire(); onOpenChange(next) }
   const { machines } = useMachines()
   const create = useCreateBot()
@@ -229,7 +231,17 @@ export function CreateBotSheet({
           toastApiError(e, "Bot created, but the avatar photo failed to upload", assert)
         }
       }
-      if (!avatarFailed) toast.success(`Created ${name.trim()}`)
+      const dmId = data.dmId
+      const openDmAction = dmId
+        ? {
+            label: "Open DM",
+            onClick: () => {
+              uiHandlers.cancelPendingNavigation?.()
+              uiHandlers.navigatePath?.(`/c/me/${dmId}`)
+            },
+          }
+        : undefined
+      if (!avatarFailed) toast.success(`Created ${name.trim()}`, openDmAction ? { action: openDmAction } : undefined)
       assert()
       await onCreated?.(data.bot)
       assert()

@@ -91,6 +91,7 @@ export async function initializeCommunityOnboarding({
         runtime,
         ...(model ? { model } : {}),
         image,
+        greet: false,
       }),
     })
     services.assert()

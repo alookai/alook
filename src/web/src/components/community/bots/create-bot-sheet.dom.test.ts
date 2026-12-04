@@ -587,3 +587,87 @@ it("offers explicit sources for new bots and retains a healthy legacy binding du
   expect(normalizeRuntimes(m)).toEqual([{ id: "codex-cli", unhealthy: false }, { id: "codex-app", unhealthy: true }])
   expect(normalizeRuntimes(m, "codex")).toContainEqual({ id: "codex", unhealthy: false })
 })
+
+describe("CreateBotSheet — success toast Open DM action", () => {
+  beforeEach(() => {
+    useMachinesMock.mockReset()
+    createMutateAsync.mockReset()
+  })
+
+  it("attaches an Open DM toast action that navigates to /c/me/<dmId> only when clicked", async () => {
+    const { toast } = await import("sonner")
+    const { useCommunityRuntime } = await import("@/stores/community/runtime")
+    const toastSuccess = vi.spyOn(toast, "success")
+    useMachinesMock.mockReturnValue({
+      machines: [
+        machine({
+          id: "mac",
+          status: "online",
+          availableRuntimes: [
+            { id: "claude", status: "healthy" },
+          ] as unknown as CommunityMachineSummary["availableRuntimes"],
+        }),
+      ],
+    })
+    createMutateAsync.mockResolvedValueOnce({ bot: { id: "b1", name: "MyBot" }, dmId: "dm-new-1" })
+    const cancelPendingNavigation = vi.fn()
+    const navigatePath = vi.fn()
+    function Harness() {
+      const runtime = useCommunityRuntime()
+      React.useEffect(() => {
+        runtime.ui.actions.registerUiHandlers({ cancelPendingNavigation, navigatePath })
+      }, [runtime])
+      return React.createElement(CreateBotSheet, { open: true, onOpenChange: vi.fn() })
+    }
+    const view = rtlRender(React.createElement(Harness))
+
+    try {
+      await waitFor(() => expect(checkedValue(view, "bot-runtime")).toBe("claude"))
+      fireEvent.click(view.getByRole("button", { name: "Create bot" }))
+      await waitFor(() => expect(toastSuccess).toHaveBeenCalledTimes(1))
+
+      // Stays on My Bots until the user clicks "Open DM".
+      expect(navigatePath).not.toHaveBeenCalled()
+
+      const [, options] = toastSuccess.mock.calls[0] as [string, { action?: { label: string; onClick: () => void } } | undefined]
+      expect(options?.action?.label).toBe("Open DM")
+      options?.action?.onClick()
+
+      expect(cancelPendingNavigation).toHaveBeenCalledTimes(1)
+      expect(navigatePath).toHaveBeenCalledExactlyOnceWith("/c/me/dm-new-1")
+    } finally {
+      toastSuccess.mockRestore()
+      view.unmount()
+    }
+  })
+
+  it("omits the Open DM toast action when dmId is absent", async () => {
+    const { toast } = await import("sonner")
+    const toastSuccess = vi.spyOn(toast, "success")
+    useMachinesMock.mockReturnValue({
+      machines: [
+        machine({
+          id: "mac",
+          status: "online",
+          availableRuntimes: [
+            { id: "claude", status: "healthy" },
+          ] as unknown as CommunityMachineSummary["availableRuntimes"],
+        }),
+      ],
+    })
+    createMutateAsync.mockResolvedValueOnce({ bot: { id: "b1", name: "MyBot" }, dmId: null })
+    const view = render()
+
+    try {
+      await waitFor(() => expect(checkedValue(view, "bot-runtime")).toBe("claude"))
+      fireEvent.click(view.getByRole("button", { name: "Create bot" }))
+      await waitFor(() => expect(toastSuccess).toHaveBeenCalledTimes(1))
+
+      const [, options] = toastSuccess.mock.calls[0] as [string, { action?: unknown } | undefined]
+      expect(options).toBeUndefined()
+    } finally {
+      toastSuccess.mockRestore()
+      view.unmount()
+    }
+  })
+})

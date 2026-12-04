@@ -407,6 +407,7 @@ export const CommunityBotCreateRequestSchema = z.object({
   // ⇒ untouched (default), explicit `null` ⇒ default.
   model: z.string().trim().min(1).max(BOT_MODEL_NAME_MAX_LENGTH).nullable().optional(),
   reasoningEffort: ReasoningEffortSchema.nullable().optional(),
+  greet: z.boolean().optional(),
 });
 export type CommunityBotCreateRequest = z.infer<typeof CommunityBotCreateRequestSchema>;
 

@@ -36,6 +36,11 @@ test("My Bots Triggers sheet separates IM and Webhooks tabs, delivers signed Git
 
   const botName = `Trigger Bot ${suffix}`
   const botId = await createBot(machineId, botName)
+  // Drain the automatic bot-creation greeting wake so downstream assertions isolate webhook events.
+  await expect.poll(() => receivedAgentEvents.filter((ev) => ev.agentId === botId).length).toBe(1)
+  expect(receivedAgentEvents[0]?.prompt).toContain("just created you on Alook")
+  expect(receivedAgentEvents[0]?.prompt).toContain('$ALOOK_CLI message send --target "/.dm/')
+  receivedAgentEvents.length = 0
 
   const alice = await asUser("alice")
   await alice.page.setViewportSize({ width: 1280, height: 800 })
@@ -257,6 +262,9 @@ test("IM Triggers support Slack allowlist -> one-click Allow -> NDJSON wake -> A
 
   const botName = `IM Bot ${suffix}`
   const botId = await createBot(machineId, botName)
+  // Drain the automatic bot-creation greeting wake so downstream assertions isolate IM events.
+  await expect.poll(() => receivedAgentEvents.filter((ev) => ev.agentId === botId).length).toBe(1)
+  receivedAgentEvents.length = 0
 
   const alice = await asUser("alice")
   await alice.page.setViewportSize({ width: 1280, height: 800 })

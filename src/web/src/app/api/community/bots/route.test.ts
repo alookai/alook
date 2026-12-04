@@ -13,6 +13,8 @@ const mockPushBotEventToMachine = vi.fn()
 const mockListBotsForOwner = vi.fn()
 const mockGetBotDailyTokenUsageForOwner = vi.fn()
 const mockEnsureNewSiblingBotFriendships = vi.fn()
+const mockCreateOrGetDM = vi.fn()
+const mockGetBotWakeContext = vi.fn()
 const mockGetBotCapacitySummary = vi.fn()
 
 vi.mock("@opennextjs/cloudflare", () => ({
@@ -32,6 +34,7 @@ vi.mock("@alook/shared", async () => {
         createBot: (...a: unknown[]) => mockCreateBot(...a),
         listBotsForOwner: (...a: unknown[]) => mockListBotsForOwner(...a),
         getBotDailyTokenUsageForOwner: (...a: unknown[]) => mockGetBotDailyTokenUsageForOwner(...a),
+        getBotWakeContext: (...a: unknown[]) => mockGetBotWakeContext(...a),
         isBotEntitlementLimitError: (error: unknown) => error instanceof Error && error.message.includes("BOT_ENTITLEMENT_LIMIT_REACHED"),
       },
       productPlan: {
@@ -39,6 +42,9 @@ vi.mock("@alook/shared", async () => {
       },
       communityFriendship: {
         ensureNewSiblingBotFriendships: (...a: unknown[]) => mockEnsureNewSiblingBotFriendships(...a),
+      },
+      communityDm: {
+        createOrGetDM: (...a: unknown[]) => mockCreateOrGetDM(...a),
       },
       user: {
         getUserPublic: (...a: unknown[]) => mockGetUserPublic(...a),
@@ -114,6 +120,18 @@ describe("POST /api/community/bots — model", () => {
     mockGetUserPublic.mockResolvedValue({ id: "u1", name: "Owner", discriminator: "9999" })
     mockListBotsForOwner.mockResolvedValue([{ id: "b1" }])
     mockEnsureNewSiblingBotFriendships.mockResolvedValue({ blocked: false })
+    mockCreateOrGetDM.mockResolvedValue({ id: "dm-b1" })
+    mockGetBotWakeContext.mockResolvedValue({
+      state: "ready",
+      machineId: "mac1",
+      runtime: "claude",
+      modelName: null,
+      reasoningEffort: null,
+      runtimeConfigRevision: 0,
+      name: "MyBot",
+      discriminator: "0001",
+    })
+    mockPushBotEventToMachine.mockResolvedValue({ sent: 1 })
   })
 
   it("rejects new automatic bots even if an old daemon advertises the alias", async () => {
@@ -245,7 +263,26 @@ describe("POST /api/community/bots — model", () => {
     const res = await POST(postReq(base()), ctx)
 
     expect(res.status).toBe(201)
-    expect(mockPushBotEventToMachine).toHaveBeenCalledOnce()
+    expect(mockPushBotEventToMachine.mock.calls.map(([, , event]) => event.type)).toEqual(["bot:added", "agent:event"])
+  })
+
+  it("returns dmId and greets by default, and respects greet: false without skipping DM creation", async () => {
+    const defaultRes = await POST(postReq(base()), ctx)
+    expect(defaultRes.status).toBe(201)
+    await expect(defaultRes.json()).resolves.toMatchObject({ bot: { id: "b1" }, dmId: "dm-b1" })
+    expect(mockCreateOrGetDM).toHaveBeenCalledWith(expect.anything(), { userId1: "u1", userId2: "b1" })
+    expect(mockPushBotEventToMachine.mock.calls.map(([, , event]) => event.type)).toEqual(["bot:added", "agent:event"])
+
+    mockPushBotEventToMachine.mockClear()
+    mockCreateOrGetDM.mockClear()
+    mockGetBotWakeContext.mockClear()
+
+    const optOutRes = await POST(postReq({ ...base(), greet: false }), ctx)
+    expect(optOutRes.status).toBe(201)
+    await expect(optOutRes.json()).resolves.toMatchObject({ bot: { id: "b1" }, dmId: "dm-b1" })
+    expect(mockCreateOrGetDM).toHaveBeenCalledWith(expect.anything(), { userId1: "u1", userId2: "b1" })
+    expect(mockGetBotWakeContext).not.toHaveBeenCalled()
+    expect(mockPushBotEventToMachine.mock.calls.map(([, , event]) => event.type)).toEqual(["bot:added"])
   })
 
   it("rejects a removed runtime that is absent from the machine report with 400", async () => {

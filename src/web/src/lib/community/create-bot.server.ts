@@ -90,7 +90,14 @@ export async function createBotForUser(req: NextRequest, ctx: ResourceCreationCo
   const owner = await queries.user.getUserPublic(db, ctx.userId)
   if (!owner) return writeError("owner not resolvable — retry after re-authenticating", 500)
 
-  await completeBotCreation(ctx.env, db, ctx.userId, owner, [{ id: created.botId, name: created.name, discriminator: created.discriminator, description: created.description, machineId: body.machineId }])
+  const { dmIds } = await completeBotCreation(
+    ctx.env,
+    db,
+    ctx.userId,
+    owner,
+    [{ id: created.botId, name: created.name, discriminator: created.discriminator, description: created.description, machineId: body.machineId }],
+    { greet: body.greet },
+  )
 
   return writeJSON(
     {
@@ -108,6 +115,7 @@ export async function createBotForUser(req: NextRequest, ctx: ResourceCreationCo
         runtimeConfigRevision: 0,
         isActive: true,
       },
+      dmId: dmIds.get(created.botId) ?? null,
     },
     201,
   )
