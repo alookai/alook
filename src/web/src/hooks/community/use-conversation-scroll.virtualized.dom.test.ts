@@ -719,40 +719,4 @@ describe("MessageList virtualized scroll integration", () => {
     expect(positiveTopCount).toBeGreaterThan(0)
     view.unmount()
   })
-
-  it("preserves non-640px height cache across warm remount without wiping to 640px", () => {
-    const messages = makeMessages(120)
-    const channelId = "chan-warm-height-cache-preserve"
-    const scopeKey = JSON.stringify([null, channelId, null])
-    scrollFixture.width = 390
-    const first = render(React.createElement(MessageList, {
-      channelId,
-      channel: "general",
-      messages,
-      newDividerBefore: "m10",
-      positionDataState: "ready",
-      initialScrollReady: true,
-      onOpenThread: vi.fn(),
-    }))
-    resize()
-    expect(getCachedItemSize(scopeKey, "msg:id:m119", 390)).toBeGreaterThan(0)
-    first.unmount()
-
-    const second = render(React.createElement(MessageList, {
-      channelId,
-      channel: "general",
-      messages,
-      newDividerBefore: "m10",
-      positionDataState: "ready",
-      initialScrollReady: true,
-      onOpenThread: vi.fn(),
-    }))
-    // Warm remount at non-640px width preserves the 390px height cache instead of wiping it to 640px.
-    expect(getCachedItemSize(scopeKey, "msg:id:m119", 390)).toBeGreaterThan(0)
-    resize()
-    const root = second.getByTestId(tid.messageScroller)
-    expect(root.querySelector('[data-msg-id="m119"]')).not.toBeNull()
-    expect(getCachedItemSize(scopeKey, "msg:id:m119", 390)).toBeGreaterThan(0)
-    second.unmount()
-  })
 })

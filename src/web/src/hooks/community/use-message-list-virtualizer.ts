@@ -19,7 +19,6 @@ import type { VirtualizerItemBounds, VirtualizerScrollBridge } from "./use-conve
 
 type MessageListHeightCacheAdapter = {
   normalizeViewportWidthBucket: (viewportWidth?: number) => number
-  peekCachedWidthBucket?: (scopeKey: string) => number | undefined
   recordMeasuredItemSize: (scopeKey: string, itemKey: string, size: number, viewportWidth?: number) => void
   resolveItemSize: (scopeKey: string, item: FlatItem, viewportWidth?: number) => number
 }
@@ -85,9 +84,7 @@ export function useMessageListVirtualizer({
   pinnedMessageIds = EMPTY_KEYS,
   transientPinKey = null,
 }: UseMessageListVirtualizerOptions): ReactVirtualizer<HTMLDivElement, HTMLElement> {
-  const [viewportWidthBucket, setViewportWidthBucket] = useState<number | undefined>(() => (
-    heightCache.peekCachedWidthBucket?.(scopeKey)
-  ))
+  const [viewportWidthBucket, setViewportWidthBucket] = useState<number | undefined>(undefined)
   const [remeasureRevision, setRemeasureRevision] = useState(0)
   const [explicitTransientPins, setExplicitTransientPins] = useState<readonly string[]>(EMPTY_KEYS)
   const syncOffsetCbRef = useRef<((offset: number, isScrolling: boolean) => void) | null>(null)
@@ -97,13 +94,12 @@ export function useMessageListVirtualizer({
   const viewportWidthBucketRef = useRef<number | undefined>(viewportWidthBucket)
   const heightCacheRef = useRef<MessageListHeightCacheAdapter>(heightCache)
   const lastTotalSizeRef = useRef<number>(-1)
-  const prevWidthBucketRef = useRef<number | undefined>(viewportWidthBucket)
+  const prevWidthBucketRef = useRef<number | undefined>(undefined)
   const prevRemeasureRevisionRef = useRef(0)
   const wasHiddenRef = useRef(false)
   const hasUnmeasuredMountedRef = useRef(false)
   const isRemeasuringRef = useRef(false)
-  const preMeasuredSizesRef = useRef<WeakMap<HTMLElement, number>>(new WeakMap())
-  const batchScrollSnapshotRef = useRef<{ visible: boolean; width: number; height: number } | null>(null)
+  const pendingMeasuredRef = useRef<Array<{ scopeKey: string; itemKey: string; size: number; width: number | undefined }>>([])
 
   useLayoutEffect(() => {
     scrollBridgeControlRef.current = scrollBridgeControl
@@ -165,42 +161,33 @@ export function useMessageListVirtualizer({
     [heightCache, items, scopeKey, viewportWidthBucket],
   )
 
+  const flushPendingMeasured = useCallback(() => {
+    const pending = pendingMeasuredRef.current
+    if (pending.length === 0) return
+    const cache = heightCacheRef.current
+    for (let i = 0; i < pending.length; i += 1) {
+      const entry = pending[i]!
+      cache.recordMeasuredItemSize(entry.scopeKey, entry.itemKey, entry.size, entry.width)
+    }
+    pending.length = 0
+  }, [])
+
   const measureElement = useCallback(
     (
       element: HTMLElement,
       entry: ResizeObserverEntry | undefined,
       instance: Virtualizer<HTMLDivElement, HTMLElement>,
     ) => {
-      const preMeasured = !entry ? preMeasuredSizesRef.current.get(element) : undefined
-      let size: number
-      let measured: boolean
-      if (preMeasured !== undefined) {
-        preMeasuredSizesRef.current.delete(element)
-        if (preMeasured > 0) {
-          size = preMeasured
-          measured = true
-        } else {
-          const index = Number(element.getAttribute(instance.options.indexAttribute))
-          size = Number.isFinite(index) ? instance.options.estimateSize(index) : preMeasured
-          measured = false
-        }
-      } else {
-        const res = measureCommunityVirtualizerElementWithStatus(element, entry, instance)
-        size = res.size
-        measured = res.measured
-      }
+      const { size, measured } = measureCommunityVirtualizerElementWithStatus(element, entry, instance)
       if (measured) {
-        const snapshot = batchScrollSnapshotRef.current
-        const scrollEl = snapshot ? null : getScrollElement()
-        const liveWidth = snapshot ? snapshot.width : (scrollEl?.clientWidth ?? 0)
-        const scrollVisible = snapshot
-          ? snapshot.visible
-          : Boolean(scrollEl && scrollEl.clientWidth > 0 && scrollEl.clientHeight > 0)
+        const scrollEl = getScrollElement()
+        const scrollVisible = !scrollEl || (scrollEl.clientWidth > 0 && scrollEl.clientHeight > 0)
         const index = Number(element.getAttribute(instance.options.indexAttribute))
-        if (scrollVisible && liveWidth > 0 && Number.isInteger(index)) {
+        if (scrollVisible && Number.isInteger(index)) {
           const item = items[index]
           if (item && size > 0) {
-            heightCacheRef.current.recordMeasuredItemSize(scopeKey, item.key, size, liveWidth)
+            const width = scrollEl?.clientWidth || instance.scrollRect?.width || viewportWidthBucket
+            pendingMeasuredRef.current.push({ scopeKey, itemKey: item.key, size, width })
           }
         }
       } else if (size > 0) {
@@ -208,7 +195,7 @@ export function useMessageListVirtualizer({
       }
       return size
     },
-    [getScrollElement, items, scopeKey],
+    [getScrollElement, items, scopeKey, viewportWidthBucket],
   )
 
   const observeRect = useCallback(
@@ -307,13 +294,14 @@ export function useMessageListVirtualizer({
   )
 
   const handleChange = useCallback((instance: Virtualizer<HTMLDivElement, HTMLElement>) => {
+    flushPendingMeasured()
     if (isRemeasuringRef.current) return
     const nextTotalSize = instance.getTotalSize()
     if (lastTotalSizeRef.current !== nextTotalSize) {
       lastTotalSizeRef.current = nextTotalSize
       scrollBridgeControlRef.current?.notifyTotalSizeChanged()
     }
-  }, [])
+  }, [flushPendingMeasured])
 
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLElement>({
@@ -364,38 +352,22 @@ export function useMessageListVirtualizer({
       return
     }
 
-    const scrollWidth = root.clientWidth
-    const scrollHeight = root.clientHeight
     isRemeasuringRef.current = true
-    batchScrollSnapshotRef.current = { visible: true, width: scrollWidth, height: scrollHeight }
-    const remeasuredNodes: HTMLElement[] = []
     try {
       virtualizer.measure()
       const connectedNodes = Array.from(virtualizer.elementsCache.values())
         .filter((node) => node.isConnected)
         .sort((a, b) => virtualizer.indexFromElement(a) - virtualizer.indexFromElement(b))
-      // Phase 1: pure read pass (1 single layout across all connected rows)
       for (let i = 0; i < connectedNodes.length; i += 1) {
         const node = connectedNodes[i]!
         if (!node.isConnected) continue
-        const size = readCommunityVirtualizerElementSize(node, undefined, virtualizer)
-        if (size > 0) {
-          preMeasuredSizesRef.current.set(node, size)
-          remeasuredNodes.push(node)
+        if (readCommunityVirtualizerElementSize(node, undefined, virtualizer) > 0) {
+          virtualizer.measureElement(node)
         }
       }
-      // Phase 2: pure write pass (0 interleaved reads)
-      for (let i = 0; i < remeasuredNodes.length; i += 1) {
-        const node = remeasuredNodes[i]!
-        if (!node.isConnected) continue
-        virtualizer.measureElement(node)
-      }
+      flushPendingMeasured()
     } finally {
       isRemeasuringRef.current = false
-      batchScrollSnapshotRef.current = null
-      for (let i = 0; i < remeasuredNodes.length; i += 1) {
-        preMeasuredSizesRef.current.delete(remeasuredNodes[i]!)
-      }
     }
 
     const nextTotalSize = virtualizer.getTotalSize()
@@ -403,7 +375,7 @@ export function useMessageListVirtualizer({
       lastTotalSizeRef.current = nextTotalSize
       scrollBridgeControlRef.current?.notifyTotalSizeChanged()
     }
-  }, [getScrollElement, remeasureRevision, viewportWidthBucket, virtualizer])
+  }, [flushPendingMeasured, getScrollElement, remeasureRevision, viewportWidthBucket, virtualizer])
 
   useLayoutEffect(() => {
     if (!bridgeProxy) return
@@ -414,10 +386,6 @@ export function useMessageListVirtualizer({
     const liveBridge: VirtualizerScrollBridge = {
       getTotalSize: () => virtualizer.getTotalSize(),
       getListTopOffset: () => {
-        const snapshot = batchScrollSnapshotRef.current
-        if (snapshot) {
-          return snapshot.height > 0 ? Math.max(0, snapshot.height - virtualizer.getTotalSize()) : 0
-        }
         const root = getScrollElement()
         if (!root || root.clientHeight <= 0) return 0
         return Math.max(0, root.clientHeight - virtualizer.getTotalSize())
