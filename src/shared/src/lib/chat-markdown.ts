@@ -1,4 +1,4 @@
-import { unified, type PluggableList } from "unified"
+import { unified, type Plugin, type PluggableList } from "unified"
 import remarkParse from "remark-parse"
 import remarkGfm from "remark-gfm"
 import remarkBreaks from "remark-breaks"
@@ -10,14 +10,41 @@ import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethr
 import remarkMath from "remark-math"
 import { chatSyntaxPlugin, type MentionNode } from "./chat-syntax-plugin"
 
-export const CHAT_REMARK_PLUGINS: PluggableList = [remarkGfm, chatSyntaxPlugin, remarkBreaks]
+// Disable legacy CommonMark constructs that frequently misparse ordinary chat
+// prose and pasted code:
+// - `codeIndented`: 4-space indented lines after a blank line split pasted code
+//   into prose + gray code blocks; use explicit ``` / ~~~ fences instead.
+// - `setextUnderline`: `---` / `===` under a paragraph turns prose into huge
+//   headings; standalone `---` still renders a thematic break (<hr>).
+// - `definition`: `[label]: https://...` silently vanishes from rendered output.
+// - `htmlFlow` / `htmlText`: raw `<tag>` blocks/spans swallow chat syntax
+//   (mentions, channel refs, line breaks); `<https://...>` autolinks are a
+//   separate construct (`autolink`) and stay enabled.
+const chatMarkdownDisablePlugin: Plugin<[], Root> = function chatMarkdownDisablePlugin(
+  this: import("unified").Processor,
+) {
+  const settings = this.data() as { micromarkExtensions?: unknown[] }
+  const micromarkExtensions = (settings.micromarkExtensions ??= [])
+  micromarkExtensions.push({
+    disable: {
+      null: ["codeIndented", "setextUnderline", "definition", "htmlFlow", "htmlText"],
+    },
+  })
+}
+
+export const CHAT_REMARK_PLUGINS: PluggableList = [
+  chatMarkdownDisablePlugin,
+  [remarkGfm, { singleTilde: false }],
+  chatSyntaxPlugin,
+  remarkBreaks,
+]
 
 export const chatMarkdownProcessor = unified()
   .use(remarkParse)
   .use(remarkCjkFriendly)
   .use(CHAT_REMARK_PLUGINS)
-  .use(remarkCjkFriendlyGfmStrikethrough)
-  .use(remarkMath, { singleDollarTextMath: true })
+  .use(remarkCjkFriendlyGfmStrikethrough, { singleTilde: false })
+  .use(remarkMath, { singleDollarTextMath: false })
   .freeze()
 
 function parsedMentions(content: string): MentionNode[] {

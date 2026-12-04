@@ -1,7 +1,7 @@
 "use client"
 
 import { Fragment, memo, useEffect, useState } from "react"
-import { cjk } from "@streamdown/cjk"
+import { cjk } from "@/lib/streamdown-cjk"
 import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import type { OpenProfile } from "../social/profile-types"
 import type { MessagePerspective } from "./message-presentation-types"

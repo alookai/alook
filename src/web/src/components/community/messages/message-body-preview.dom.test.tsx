@@ -6,15 +6,15 @@ import { MessageBody } from "./message-body"
 
 describe("demo message rendering", () => {
   it("keeps diagram and formula syntax as text while retaining ordinary Markdown", async () => {
-    const view = render(<CommunityPreviewNavigation value={true}><MessageBody text={"**Hello** $x^2$\n\n```mermaid\ngraph TD; A-->B\n```"} /></CommunityPreviewNavigation>)
+    const view = render(<CommunityPreviewNavigation value={true}><MessageBody text={"**Hello** $$x^2$$\n\n```mermaid\ngraph TD; A-->B\n```"} /></CommunityPreviewNavigation>)
     await waitFor(() => expect(view.container.querySelector('[data-streamdown="strong"]')?.textContent).toBe("Hello"))
-    expect(view.container.textContent).toContain("$x^2$")
+    expect(view.container.textContent).toContain("$$x^2$$")
     expect(view.container.textContent).toContain("graph TD; A-->B")
     expect(view.container.querySelector(".katex, svg[aria-roledescription]")).toBeNull()
   })
 
   it("preserves ordinary text nodes while native plugins load", async () => {
-    const view = render(<MessageBody text={"**Keep selected text**\n\n$x^2$"} />)
+    const view = render(<MessageBody text={"**Keep selected text**\n\n$$x^2$$"} />)
     const text = view.container.querySelector('[data-streamdown="strong"]')!
     expect(text.textContent).toBe("Keep selected text")
     await waitFor(() => expect(view.container.querySelector(".katex")).not.toBeNull())
@@ -28,7 +28,7 @@ describe("demo message rendering", () => {
   })
 
   it("keeps real chat formula rendering", async () => {
-    const view = render(<MessageBody text={"$x^2$"} />)
+    const view = render(<MessageBody text={"$$x^2$$"} />)
     await waitFor(() => expect(view.container.querySelector(".katex")).not.toBeNull())
   })
 })

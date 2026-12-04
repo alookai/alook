@@ -154,7 +154,7 @@ test.describe("mentions — mandatory discriminator", () => {
       `\\${handle} \\@everyone &#64;John Doe#${bob.discriminator} &#64;everyone`,
       `\`${handle} @everyone\``,
       `\`\`\`txt\n${handle} @everyone\n\`\`\``,
-      `[${handle} @everyone][protected]\n\n[protected]: https://example.com/@everyone`,
+      `[${handle} @everyone](https://example.com/@everyone)`,
       "[label](https://example.com/@everyone)",
     ]
     for (const content of negativeBodies) {
