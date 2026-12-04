@@ -40,6 +40,38 @@ const IMAGE_STACK_MAX_DRAG_PX = 220
 const IMAGE_STACK_MAX_DRAG_ROTATE_DEG = 14
 const IMAGE_STACK_HIGHLIGHT_LIFT_PX = 10
 const IMAGE_STACK_HIGHLIGHT_SCALE = 1.04
+const IMAGE_STACK_BOTTOM_SHADOW_CLEARANCE_PX = 4
+
+export function computeStackBottomOverhang({
+  visibleCount,
+  aspectRatio,
+  shadowClearancePx = IMAGE_STACK_BOTTOM_SHADOW_CLEARANCE_PX,
+}: {
+  visibleCount: number
+  aspectRatio: number
+  shadowClearancePx?: number
+}): { heightFactor: number; basePx: number; css: string } {
+  const count = Math.min(Math.max(0, Math.floor(visibleCount)), IMAGE_STACK_REST_TRANSFORMS.length)
+  const clearancePx = Math.max(0, shadowClearancePx)
+  if (count === 0 || !Number.isFinite(aspectRatio) || aspectRatio <= 0) {
+    return { heightFactor: 0, basePx: clearancePx, css: `${clearancePx}px` }
+  }
+  let maxSin = 0
+  let maxYPx = 0
+  for (let slot = 0; slot < count; slot++) {
+    const transform = IMAGE_STACK_REST_TRANSFORMS[slot]
+    if (!transform) continue
+    const sinTheta = Math.sin((Math.max(0, transform.rotateDeg) * Math.PI) / 180)
+    if (sinTheta > maxSin) maxSin = sinTheta
+    if (transform.yPx > maxYPx) maxYPx = transform.yPx
+  }
+  const heightFactor = Math.ceil(aspectRatio * maxSin * 10000) / 10000
+  const basePx = maxYPx + clearancePx
+  const css = heightFactor > 0
+    ? `calc(var(--image-stack-height) * ${heightFactor} + ${basePx}px)`
+    : `${basePx}px`
+  return { heightFactor, basePx, css }
+}
 
 export function computeFanCardTransform({
   slot,
