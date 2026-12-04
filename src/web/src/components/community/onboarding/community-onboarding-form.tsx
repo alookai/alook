@@ -19,6 +19,7 @@ import {
   skipCommunityOnboarding,
   switchCommunityOnboardingHarness,
   switchCommunityOnboardingSetup,
+  trackCommunityOnboardingPromptCopied,
   updateCommunityOnboardingInitialization,
   useCommunityOnboarding,
 } from "@/lib/community-onboarding"
@@ -75,7 +76,13 @@ function CommunityOnboardingSteps() {
     const destination = `/c/me/${result.dmChannelId}`
     const assert = source.capture()
     assert()
-    beginOnboardingAnalytics(currentUser.id, result.dmChannelId, captureAnalyticsOwner(communityRuntime.lifecycle))
+    const current = readCommunityOnboardingState(communityRuntime)
+    beginOnboardingAnalytics(
+      currentUser.id,
+      result.dmChannelId,
+      captureAnalyticsOwner(communityRuntime.lifecycle),
+      { setupMode: current?.setupMode ?? "manual", harness: current?.harness },
+    )
     if (!communityRuntime.lifecycle.get().active) return
     try { assert() } catch { return }
     const navigatePath = communityRuntime.ui.get().uiHandlers.navigatePath
@@ -189,11 +196,15 @@ function CommunityOnboardingSteps() {
   }
 
   if (state.stage === "machine" && state.setupMode === "agent" && supportsAgentSetup(state.harness)) {
+    const agentHarness = state.harness
     return <OnboardingAgentDialog
       harness={state.harness ?? ""}
       harnessLabel={harnessLabel(state.harness)}
+      onPromptCopied={() => trackCommunityOnboardingPromptCopied(communityRuntime)}
       onConnected={(result?: OnboardingAgentConnectedResult) => {
-        finishCommunityOnboardingAgentSetup(communityRuntime)
+        const earlyExit = Boolean(result?.earlyExit)
+        if (earlyExit) skipCommunityOnboarding(communityRuntime)
+        else finishCommunityOnboardingAgentSetup(communityRuntime)
         void queryClient.invalidateQueries({ queryKey: communityKeys.bots(), exact: true })
         void queryClient.invalidateQueries({ queryKey: communityKeys.dms(), exact: true })
         if (!result?.botId) return
@@ -209,6 +220,14 @@ function CommunityOnboardingSteps() {
             }
           }
           if (!dmId || !communityRuntime.lifecycle.get().active) return
+          if (!earlyExit) {
+            beginOnboardingAnalytics(
+              currentUser.id,
+              dmId,
+              captureAnalyticsOwner(communityRuntime.lifecycle),
+              { setupMode: "agent", harness: agentHarness },
+            )
+          }
           communityRuntime.ui.get().uiHandlers.navigatePath?.(`/c/me/${dmId}`)
         }
         void openButlerDm()

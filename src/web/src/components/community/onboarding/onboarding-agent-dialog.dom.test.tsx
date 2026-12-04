@@ -29,7 +29,7 @@ import { OnboardingAgentDialog } from "./onboarding-agent-dialog"
 
 const pair = () => ({ tokenId: "fixture-pair", expiresAt: new Date(Date.now() + 900_000).toISOString() })
 const code = () => ({ secret: "fixture-code", accessCode: { id: "code-1", name: "onboard", expiresAt: new Date(Date.now() + 3_600_000).toISOString() } })
-const props = () => ({ harness: "codex", harnessLabel: "Codex", onConnected: vi.fn(), onChooseAgent: vi.fn(), onExit: vi.fn() })
+const props = () => ({ harness: "codex", harnessLabel: "Codex", onConnected: vi.fn(), onChooseAgent: vi.fn(), onExit: vi.fn(), onPromptCopied: vi.fn() })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -238,6 +238,7 @@ describe("Agent Setup", () => {
     fireEvent.copy(promptEl, { clipboardData: { setData: fullSetData } })
     expect(fullSetData).toHaveBeenCalledWith("text/plain", expectedPrompt)
     await waitFor(() => expect(screen.getByTestId("onboarding-agent-waiting")).toBeInTheDocument())
+    expect(input.onPromptCopied).toHaveBeenCalledOnce()
     expect(input.onConnected).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole("button", { name: "Copy again" }))
@@ -246,6 +247,6 @@ describe("Agent Setup", () => {
     mocks.machines = [{ id: "machine-1", status: "online", availableRuntimes: [{ id: "codex", status: "healthy" }] } as CommunityMachineSummary]
     view.rerender(<OnboardingAgentDialog {...input} />)
     fireEvent.click(screen.getByRole("button", { name: "Open Alook now" }))
-    expect(input.onConnected).toHaveBeenCalledOnce()
+    expect(input.onConnected).toHaveBeenCalledExactlyOnceWith({ earlyExit: true })
   })
 })

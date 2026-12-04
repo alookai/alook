@@ -1,6 +1,7 @@
 import { and, eq, exists, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { nanoid } from "nanoid";
+import { DECISION_CARD_MESSAGE_TYPE } from "../../../community-decision-card";
 import {
   communityMachine,
   communityMachineCredential,
@@ -100,7 +101,10 @@ export function recordFirstAgentReplyPersistedStatement(db: Database, input: {
     exists(db.select({ id: communityMessage.id }).from(communityMessage).where(and(
       eq(communityMessage.id, input.messageId),
       eq(communityMessage.authorId, input.botUserId),
-      eq(communityMessage.type, "default"),
+      or(
+        eq(communityMessage.type, "default"),
+        eq(communityMessage.type, DECISION_CARD_MESSAGE_TYPE),
+      ),
     ))),
   ))).onConflictDoNothing();
 }

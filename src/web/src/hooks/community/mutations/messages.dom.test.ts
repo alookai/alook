@@ -1416,6 +1416,19 @@ it("passes the accepted message owner to delayed onboarding analytics", async ()
   } finally { capture.mockRestore() }
 })
 
+it("passes dmId to captureOnboardingFirstMessage when sending a DM message or decision-card reply", async () => {
+  const analytics = await import("@/lib/product-analytics")
+  const capture = vi.spyOn(analytics, "captureOnboardingFirstMessage").mockImplementation(() => {})
+  try {
+    capturedQc.setQueryData(communityKeys.dmMessages("dm_butler"), makeCache([]))
+    apiFetchMock.mockResolvedValueOnce({ profiles: messageProfilesFixture([postedMessage("dm_msg_1", 2, "dm_butler", { authorId: "u_me", clientNonce: "dm-nonce" })]), message: postedMessage("dm_msg_1", 2, "dm_butler", { authorId: "u_me", clientNonce: "dm-nonce" }) })
+    const mod = await loadMod()
+    mountHook(() => mod.useSendDmMessage())
+    await runMutation({ dmId: "dm_butler", content: "Start PR fix", nonce: "dm-nonce", replyTo: { id: "q_turn1", authorName: "Mireille", text: "Pick next step" } })
+    expect(capture).toHaveBeenCalledExactlyOnceWith("u_me", "dm_butler", expect.any(Function))
+  } finally { capture.mockRestore() }
+})
+
 // ── useSubmitInboxDecisionCard & useDismissInboxTodo ─────────────────────
 
 describe("useSubmitInboxDecisionCard & useDismissInboxTodo", () => {

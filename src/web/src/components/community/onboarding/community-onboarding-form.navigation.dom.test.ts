@@ -35,7 +35,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/api/client", () => ({
   apiFetch: (...args: unknown[]) => mocks.apiFetch(...args),
 }))
-vi.mock("@/lib/product-analytics", () => ({ captureProductAnalytics: (input: unknown) => mocks.capture(input), beginOnboardingAnalytics: (userId: string, serverId: string, assertCurrent?: () => void) => { mocks.enter(userId, serverId, assertCurrent); return mocks.capture({ event: "onboarding_enter_clicked", serverId }) } }))
+vi.mock("@/lib/product-analytics", () => ({ captureProductAnalytics: (input: unknown) => mocks.capture(input), beginOnboardingAnalytics: (userId: string, serverId: string, assertCurrent?: () => void, context?: { setupMode?: string; harness?: string }) => { mocks.enter(userId, serverId, assertCurrent, context); return mocks.capture({ event: "onboarding_enter_clicked", serverId, ...context }) } }))
 vi.mock("next/navigation", () => ({
   usePathname: () => mocks.pathname,
 }))
@@ -69,9 +69,11 @@ vi.mock("./onboarding-machine-dialog", () => ({
   }), createElement("button", { onClick: () => onConnected("machine-1") }, "Machine connected"), createElement("button", { onClick: onExit }, "Exit manual")),
 }))
 vi.mock("./onboarding-agent-dialog", () => ({
-  OnboardingAgentDialog: ({ onExit, onChooseAgent, onConnected }: { onExit: () => void; onChooseAgent: () => void; onConnected: (result?: { botId?: string; botName?: string }) => void }) => createElement("div", {},
+  OnboardingAgentDialog: ({ onExit, onChooseAgent, onConnected, onPromptCopied }: { onExit: () => void; onChooseAgent: () => void; onPromptCopied?: () => void; onConnected: (result?: { botId?: string; botName?: string; earlyExit?: boolean }) => void }) => createElement("div", {},
     createElement("p", {}, "Agent Setup"),
+    createElement("button", { onClick: () => onPromptCopied?.() }, "Copy agent prompt"),
     createElement("button", { onClick: () => onConnected({ botId: "butler-1", botName: "Chiara" }) }, "Butler connected"),
+    createElement("button", { onClick: () => onConnected({ botId: "existing-bot", botName: "Existing", earlyExit: true }) }, "Open Alook early"),
     createElement("button", { onClick: onChooseAgent }, "Choose another agent"),
     createElement("button", { onClick: onExit }, "Exit agent")),
 }))
@@ -205,13 +207,13 @@ describe("CommunityOnboardingForm room navigation", () => {
     }))
 
     await waitFor(() => expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/dm-butler"))
-    expect(mocks.capture).toHaveBeenCalledWith({ event: "onboarding_enter_clicked", serverId: "dm-butler" })
+    expect(mocks.capture).toHaveBeenCalledWith({ event: "onboarding_enter_clicked", serverId: "dm-butler", setupMode: "manual", harness: "codex" })
     expect(mocks.complete).not.toHaveBeenCalled()
 
     mocks.pathname = "/c/me/dm-butler"
     rendered.rerender(createElement(CommunityOnboardingForm))
     expect(mocks.complete).toHaveBeenCalledTimes(1)
-    expect(mocks.capture).toHaveBeenCalledWith({ event: "community_onboarding_completed" })
+    expect(mocks.capture).toHaveBeenCalledWith({ event: "community_onboarding_completed", setupMode: "manual", harness: "codex" })
     rendered.rerender(createElement(CommunityOnboardingForm))
     expect(mocks.capture.mock.calls.filter(([input]) => input.event === "community_onboarding_completed")).toHaveLength(1)
     const guard = mocks.enter.mock.calls[0][2]
@@ -225,7 +227,7 @@ describe("CommunityOnboardingForm room navigation", () => {
     render(createElement(CommunityOnboardingForm))
     owner.runtime.ui.setState(state => ({ ...state, uiHandlers: { ...state.uiHandlers, navigatePath: undefined } }))
     await waitFor(() => expect(screen.getByTestId("onboarding-status-dialog")).toHaveAttribute("data-status", "success"))
-    await waitFor(() => expect(mocks.capture).toHaveBeenCalledWith({ event: "onboarding_enter_clicked", serverId: "dm-butler" }))
+    await waitFor(() => expect(mocks.capture).toHaveBeenCalledWith({ event: "onboarding_enter_clicked", serverId: "dm-butler", setupMode: "manual", harness: "codex" }))
     expect(mocks.navigatePath).not.toHaveBeenCalled()
     expect(mocks.complete).not.toHaveBeenCalled()
   })
@@ -297,9 +299,17 @@ describe("CommunityOnboardingForm room navigation", () => {
     expect(surface.closest("[inert]")).toBeNull()
   })
 
-  it("creates or fetches the butler DM via POST /api/community/channels and navigates to /c/me/<dmId>", async () => {
+  it("creates or fetches the butler DM via POST /api/community/channels, arms onboarding DM analytics, and navigates to /c/me/<dmId>", async () => {
     mocks.state = { status: "active", stage: "machine", harness: "codex", setupMode: "agent" }
     render(createElement(CommunityOnboardingForm))
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy agent prompt" }))
+    expect(mocks.capture).toHaveBeenCalledWith({
+      event: "community_onboarding_stage_completed",
+      stage: "prompt_copied",
+      setupMode: "agent",
+      harness: "codex",
+    })
 
     fireEvent.click(screen.getByRole("button", { name: "Butler connected" }))
 
@@ -311,6 +321,26 @@ describe("CommunityOnboardingForm room navigation", () => {
       }),
     ))
     await waitFor(() => expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/dm-butler"))
+    expect(mocks.capture).toHaveBeenCalledWith({ event: "community_onboarding_completed", setupMode: "agent", harness: "codex" })
+    expect(mocks.capture).toHaveBeenCalledWith({ event: "onboarding_enter_clicked", serverId: "dm-butler", setupMode: "agent", harness: "codex" })
+    expect(owner.runtime.ui.get().onboardingState).toBeNull()
+  })
+
+  it("records skipped instead of completed when exiting With agent early via Open Alook now", async () => {
+    mocks.state = { status: "active", stage: "machine", harness: "codex", setupMode: "agent" }
+    render(createElement(CommunityOnboardingForm))
+
+    fireEvent.click(screen.getByRole("button", { name: "Open Alook early" }))
+
+    await waitFor(() => expect(mocks.navigatePath).toHaveBeenCalledWith("/c/me/dm-butler"))
+    expect(mocks.capture).toHaveBeenCalledWith({
+      event: "community_onboarding_skipped",
+      stage: "machine",
+      setupMode: "agent",
+      harness: "codex",
+    })
+    expect(mocks.capture.mock.calls.filter(([input]) => input.event === "community_onboarding_completed")).toHaveLength(0)
+    expect(mocks.enter).not.toHaveBeenCalled()
     expect(owner.runtime.ui.get().onboardingState).toBeNull()
   })
 

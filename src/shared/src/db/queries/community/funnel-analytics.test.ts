@@ -223,4 +223,28 @@ describe("Community funnel analytics ledger", () => {
     await expect(claimPendingEvents({ update } as unknown as Database, "owner"))
       .resolves.toEqual([])
   })
+
+  it("records first_agent_reply_persisted for Turn 1 decision-card (question) bot replies", async () => {
+    sqlite.prepare("INSERT INTO community_message (id, author_id, type) VALUES (?, ?, ?)")
+      .run("message-question", "bot", "question")
+    sqlite.prepare("INSERT INTO community_message (id, author_id, type) VALUES (?, ?, ?)")
+      .run("message-system", "bot", "system")
+
+    await recordFirstAgentReplyPersistedStatement(db, {
+      botUserId: "bot",
+      messageId: "message-system",
+      conversationType: "dm",
+      now: "2026-09-14T00:00:01.000Z",
+    })
+    await recordFirstAgentReplyPersistedStatement(db, {
+      botUserId: "bot",
+      messageId: "message-question",
+      conversationType: "dm",
+      now: "2026-09-14T00:00:02.000Z",
+    })
+
+    await expect(claimPendingEvents(db, "owner", "legacy", "2026-09-14T00:01:00.000Z")).resolves.toEqual([
+      { event: "first_agent_reply_persisted", surface: "community", conversation_type: "dm" },
+    ])
+  })
 })

@@ -1,7 +1,7 @@
 import rawContractInput0 from "../../public/analytics-events.html?raw"
 import { runInNewContext } from "node:vm"
 import { describe, expect, it } from "vitest"
-import { GOOGLE_ADS_SIGNUP_DESTINATION, GOOGLE_ADS_TAG_ID, LANDING_CTA_NAMES, ONBOARDING_ANALYTICS_STAGES, PRODUCT_ANALYTICS_EVENTS } from "./product-analytics-contract"
+import { GOOGLE_ADS_SIGNUP_DESTINATION, GOOGLE_ADS_TAG_ID, LANDING_CTA_NAMES, ONBOARDING_ANALYTICS_STAGES, ONBOARDING_HARNESS_IDS, ONBOARDING_SETUP_MODES, PRODUCT_ANALYTICS_EVENTS } from "./product-analytics-contract"
 import { authFailureParams } from "./auth-failure"
 
 function documentSender(origin = "https://alook.ai", hash = "", cookie = "", embedded = true) {
@@ -137,10 +137,27 @@ it.each(ONBOARDING_ANALYTICS_STAGES)("preserves only the approved %s stage in th
   expect(document.dataLayer.map(command => Array.from(command)[2])).toEqual(Array(2).fill({ stage, page_location: "https://alook.ai/analytics/product", page_referrer: "", page_title: "Alook", send_to: "G-STBCL8F4ZY" }))
 })
 
-it.each([undefined, "complete", "bot", "dm", "server", "private@example.test"])("drops missing or unsupported stage %s before the actual GA command", stage => {
+it.each([undefined, "complete", "identity", "bot", "dm", "server", "private@example.test"])("drops missing or unsupported stage %s before the actual GA command", stage => {
   const document = documentSender()
   for (const event of ["community_onboarding_stage_completed", "community_onboarding_skipped"]) document.sendProductEvent({ event, params: { stage } as Record<string, unknown> })
   expect(document.dataLayer).toEqual([])
+})
+
+it("forwards only allowlisted onboarding setup_mode and harness dimensions without private fields", () => {
+  const document = documentSender()
+  for (const setup_mode of ONBOARDING_SETUP_MODES) {
+    document.sendProductEvent({ event: "community_onboarding_completed", params: { setup_mode, harness: ONBOARDING_HARNESS_IDS[0], private_id: "secret" } })
+  }
+  document.sendProductEvent({ event: "onboarding_first_message", params: { setup_mode: "agent", harness: "claude", serverId: "dm-secret" } })
+  document.sendProductEvent({ event: "onboarding_first_message", params: { setup_mode: "private-mode", harness: "private-harness" } })
+  expect(document.dataLayer.map(command => Array.from(command))).toEqual([
+    ["event", "community_onboarding_completed", { setup_mode: "agent", harness: "claude", page_location: "https://alook.ai/analytics/product", page_referrer: "", page_title: "Alook", send_to: "G-STBCL8F4ZY" }],
+    ["event", "community_onboarding_completed", { setup_mode: "manual", harness: "claude", page_location: "https://alook.ai/analytics/product", page_referrer: "", page_title: "Alook", send_to: "G-STBCL8F4ZY" }],
+    ["event", "onboarding_first_message", { setup_mode: "agent", harness: "claude", page_location: "https://alook.ai/analytics/product", page_referrer: "", page_title: "Alook", send_to: "G-STBCL8F4ZY" }],
+    ["event", "onboarding_first_message", { page_location: "https://alook.ai/analytics/product", page_referrer: "", page_title: "Alook", send_to: "G-STBCL8F4ZY" }],
+  ])
+  expect(JSON.stringify(document.dataLayer)).not.toContain("secret")
+  expect(JSON.stringify(document.dataLayer)).not.toContain("private-")
 })
 
 it("rejects arbitrary CTA text in the actual document", () => {

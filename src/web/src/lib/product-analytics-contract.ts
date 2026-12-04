@@ -8,7 +8,17 @@ export const LANDING_CTA_NAMES = [
 export const BLOG_NEWSLETTER_PLACEMENTS = ["end"] as const
 export type BlogNewsletterPlacement = typeof BLOG_NEWSLETTER_PLACEMENTS[number]
 
-export const ONBOARDING_ANALYTICS_STAGES = ["harness", "machine", "model", "identity", "initializing"] as const
+export const ONBOARDING_ANALYTICS_STAGES = ["harness", "prompt_copied", "machine", "model", "initializing"] as const
+export const ONBOARDING_SETUP_MODES = ["agent", "manual"] as const
+export type OnboardingSetupMode = typeof ONBOARDING_SETUP_MODES[number]
+export const ONBOARDING_HARNESS_IDS = [
+  "claude", "agy", "codex-app", "cursor", "grok", "opencode", "pi", "copilot",
+  "codex-cli", "qoder", "cursor-sdk", "pi-durable", "codex", "antigravity",
+] as const
+export type OnboardingAnalyticsContext = {
+  setupMode?: OnboardingSetupMode
+  harness?: string
+}
 
 export const PRODUCT_ANALYTICS_EVENTS = [
   "landing_cta_clicked", "login_page_view", "sign_up", "sign_in_success", "sign_in_failed",

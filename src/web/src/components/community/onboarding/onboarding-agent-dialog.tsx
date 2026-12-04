@@ -25,6 +25,7 @@ type Setup = { signal?: AbortSignal; pair?: Pair; code?: AutomationAccessCodeCre
 export type OnboardingAgentConnectedResult = {
   botId?: string
   botName?: string
+  earlyExit?: boolean
 }
 
 const ONBOARDING_AGENT_PERMISSIONS: readonly AutomationPermissionPolicy[] = [
@@ -43,12 +44,13 @@ function buildOnboardingAgentPrompt(input: { baseUrl: string; harness: string; c
   ].join("\n")
 }
 
-export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, onExit, onConnected }: {
+export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, onExit, onConnected, onPromptCopied }: {
   harness: string
   harnessLabel: string
   onChooseAgent: () => void
   onExit: () => void
   onConnected: (result?: OnboardingAgentConnectedResult) => void
+  onPromptCopied?: () => void
 }) {
   const origin = useCommunityMutationOrigin()
   const source = useCommunityViewSource(`onboarding-agent:${harness}`)
@@ -155,8 +157,9 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
       setBaselineBotIds((prev) => prev ?? new Set(bots.map((bot) => bot.id)))
       setCopiedSignal(assert.signal)
       setCopied("copied")
+      onPromptCopied?.()
     } catch { try { assert(); setCopied("error") } catch {} }
-  }, [prompt, source, setup.code, setup.pair, machine, bots, setNow, setBaselineBotIds, setCopiedSignal, setCopied])
+  }, [prompt, source, setup.code, setup.pair, machine, bots, setNow, setBaselineBotIds, setCopiedSignal, setCopied, onPromptCopied])
   const handleManualCopy = useCallback(() => {
     if (!prompt || !setup.code) return
     if (Date.parse(setup.code.accessCode.expiresAt ?? "") <= Date.now() || (!machine && Date.parse(setup.pair?.expiresAt ?? "") <= Date.now())) {
@@ -166,13 +169,18 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
     setBaselineBotIds((prev) => prev ?? new Set(bots.map((bot) => bot.id)))
     setCopiedSignal(source.signal)
     setCopied("copied")
-  }, [prompt, setup.code, setup.pair, machine, bots, source.signal, setNow, setBaselineBotIds, setCopiedSignal, setCopied])
+    onPromptCopied?.()
+  }, [prompt, setup.code, setup.pair, machine, bots, source.signal, setNow, setBaselineBotIds, setCopiedSignal, setCopied, onPromptCopied])
 
   const enterNow = () => {
     source.retire()
     setSetup({})
-    const fallbackBot = createdButlerBot ?? bots[0]
-    onConnected(fallbackBot ? { botId: fallbackBot.id, botName: fallbackBot.name } : undefined)
+    if (createdButlerBot) {
+      onConnected({ botId: createdButlerBot.id, botName: createdButlerBot.name })
+      return
+    }
+    const fallbackBot = bots[0]
+    onConnected(fallbackBot ? { botId: fallbackBot.id, botName: fallbackBot.name, earlyExit: true } : { earlyExit: true })
   }
 
   return <Dialog open onOpenChange={(open) => { if (!open) exit() }}>

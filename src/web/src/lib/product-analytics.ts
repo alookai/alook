@@ -2,7 +2,7 @@
 
 import { isTauri } from "@alook/shared/mode"
 import { GOOGLE_ADS_SIGNUP_FRAME_ID, googleCommand, isPublicAnalyticsPath, readAnalyticsConsent } from "@/lib/analytics-consent"
-import { LANDING_CTA_NAMES, BLOG_NEWSLETTER_PLACEMENTS, ONBOARDING_ANALYTICS_STAGES, PRODUCT_ANALYTICS_EVENTS, ANALYTICS_ORIGIN, GOOGLE_ADS_SIGNUP_DESTINATION, pricingCtaParams, checkoutParams, type BlogNewsletterPlacement, type PricingCtaFields, type CheckoutFields } from "@/lib/product-analytics-contract"
+import { LANDING_CTA_NAMES, BLOG_NEWSLETTER_PLACEMENTS, ONBOARDING_ANALYTICS_STAGES, ONBOARDING_SETUP_MODES, ONBOARDING_HARNESS_IDS, PRODUCT_ANALYTICS_EVENTS, ANALYTICS_ORIGIN, GOOGLE_ADS_SIGNUP_DESTINATION, pricingCtaParams, checkoutParams, type BlogNewsletterPlacement, type OnboardingAnalyticsContext, type OnboardingSetupMode, type PricingCtaFields, type CheckoutFields } from "@/lib/product-analytics-contract"
 import { authFailureParams } from "@/lib/auth-failure"
 
 export type ProductAnalyticsInput =
@@ -11,11 +11,13 @@ export type ProductAnalyticsInput =
   | { event: "login_page_view" }
   | { event: "sign_up" | "sign_in_success"; method: string }
   | { event: "sign_in_failed"; method: string; failureStage: "send_code" | "verify_code" | "social_start" | "provider_callback"; error: unknown }
-  | { event: "onboarding_enter_clicked"; serverId: string }
-  | { event: "onboarding_first_message" | "community_onboarding_started" }
-  | { event: "community_onboarding_stage_completed" | "community_onboarding_skipped"; stage: string }
+  | ({ event: "onboarding_enter_clicked"; serverId: string } & OnboardingAnalyticsContext)
+  | ({ event: "onboarding_first_message" } & OnboardingAnalyticsContext)
+  | { event: "community_onboarding_started" }
+  | ({ event: "community_onboarding_stage_completed" | "community_onboarding_skipped"; stage: string } & OnboardingAnalyticsContext)
   | { event: "invitation_link_visit"; token: string }
-  | { event: "community_onboarding_completed" | "human_invitation_sent" | "human_invitation_copied" | "invited_human_joined" }
+  | ({ event: "community_onboarding_completed" } & OnboardingAnalyticsContext)
+  | { event: "human_invitation_sent" | "human_invitation_copied" | "invited_human_joined" }
   | ({ event: "pricing_cta_click" } & PricingCtaFields)
   | ({ event: "begin_checkout" } & CheckoutFields)
   | { event: "runtime_connected" }
@@ -92,6 +94,16 @@ export async function captureProductAnalytics(input: ProductAnalyticsInput, asse
       if (!ONBOARDING_ANALYTICS_STAGES.some(stage => stage === input.stage)) return
       params.stage = input.stage
     }
+    if (
+      input.event === "community_onboarding_stage_completed"
+      || input.event === "community_onboarding_skipped"
+      || input.event === "community_onboarding_completed"
+      || input.event === "onboarding_enter_clicked"
+      || input.event === "onboarding_first_message"
+    ) {
+      if (input.setupMode && ONBOARDING_SETUP_MODES.some(mode => mode === input.setupMode)) params.setup_mode = input.setupMode
+      if (input.harness && ONBOARDING_HARNESS_IDS.some(id => id === input.harness)) params.harness = input.harness
+    }
     if (input.event === "landing_cta_clicked") {
       if (!LANDING_CTA_NAMES.some(name => name === input.ctaName)) return
       params.cta_name = input.ctaName
@@ -116,16 +128,48 @@ export async function captureProductAnalytics(input: ProductAnalyticsInput, asse
   } catch {}
 }
 
-export function beginOnboardingAnalytics(userId: string, serverId: string, assertCurrent?: () => void) {
-  try { assertCurrent?.(); sessionStorage.setItem(onboardingKey, JSON.stringify([userId, serverId])) } catch {}
-  void captureProductAnalytics({ event: "onboarding_enter_clicked", serverId }, assertCurrent)
+function normalizeOnboardingContext(context?: OnboardingAnalyticsContext): OnboardingAnalyticsContext {
+  const setupMode = context?.setupMode && ONBOARDING_SETUP_MODES.some(mode => mode === context.setupMode)
+    ? context.setupMode as OnboardingSetupMode
+    : undefined
+  const harness = context?.harness && ONBOARDING_HARNESS_IDS.some(id => id === context.harness)
+    ? context.harness
+    : undefined
+  return {
+    ...(setupMode ? { setupMode } : {}),
+    ...(harness ? { harness } : {}),
+  }
 }
 
-export function captureOnboardingFirstMessage(userId: string, serverId: string, assertCurrent?: () => void) {
+export function beginOnboardingAnalytics(
+  userId: string,
+  scopeId: string,
+  assertCurrent?: () => void,
+  context?: OnboardingAnalyticsContext,
+) {
+  const safeContext = normalizeOnboardingContext(context)
   try {
     assertCurrent?.()
-    if (sessionStorage.getItem(onboardingKey) !== JSON.stringify([userId, serverId])) return
+    sessionStorage.setItem(onboardingKey, JSON.stringify({ userId, scopeId, ...safeContext }))
+  } catch {}
+  void captureProductAnalytics({ event: "onboarding_enter_clicked", serverId: scopeId, ...safeContext }, assertCurrent)
+}
+
+export function captureOnboardingFirstMessage(userId: string, scopeId: string, assertCurrent?: () => void) {
+  try {
+    assertCurrent?.()
+    const raw = sessionStorage.getItem(onboardingKey)
+    if (!raw) return
+    const parsed: unknown = JSON.parse(raw)
+    const matched = Array.isArray(parsed)
+      ? parsed.length === 2 && parsed[0] === userId && parsed[1] === scopeId ? {} : null
+      : typeof parsed === "object" && parsed !== null
+        && (parsed as { userId?: unknown }).userId === userId
+        && (parsed as { scopeId?: unknown }).scopeId === scopeId
+        ? normalizeOnboardingContext(parsed as OnboardingAnalyticsContext)
+        : null
+    if (!matched) return
     sessionStorage.removeItem(onboardingKey)
-    void captureProductAnalytics({ event: "onboarding_first_message" }, assertCurrent)
+    void captureProductAnalytics({ event: "onboarding_first_message", ...matched }, assertCurrent)
   } catch {}
 }
