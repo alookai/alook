@@ -26,7 +26,7 @@ describe("MessageBody — plain URL rendering", () => {
     ["[Email the team](mailto:hello+team@example.com?subject=Hello&body=Hi%20there)", "Email the team", "mailto:hello+team@example.com?subject=Hello&body=Hi%20there"],
   ])("renders an email badge without rewriting the link: %s", (text, label, href) => {
     const renderer = render(React.createElement(MessageBody, { text }))
-    const link = renderer.getByRole("link", { name: `Email: ${href}` })
+    const link = renderer.getByRole("link", { name: `${label} — Email: ${href}` })
     expect(link).toHaveAttribute("href", href)
     expect(link).toHaveAttribute("data-platform-link", "email")
     expect(link).toHaveClass("platform-link-badge")

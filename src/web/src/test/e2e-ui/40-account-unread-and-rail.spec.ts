@@ -772,7 +772,7 @@ test.describe("account unread projection", () => {
       await gotoAfterUserWsAuth(page, `/c/channels/${backgroundServer}/${forumId}`)
       await expect(page).toHaveURL(`/c/channels/${backgroundServer}/${forumId}`)
       await expectUnreadDot(page.getByTestId(tid.forumSidebarThread(forumChild)), "4px")
-      await page.getByRole("button", { name: "Inbox", exact: true }).click()
+      await page.getByRole("button", { name: /^Inbox(?:, \d+ unread)?$/ }).click()
       await expect(page.getByTestId(tid.inboxUnreadChannel(unreadChannel))).toBeVisible()
       await expect(page.getByTestId(tid.inboxUnreadChild(forumChild))).toBeVisible()
       await expect(page.getByTestId(tid.inboxUnreadDm(dmId))).toBeVisible()
@@ -960,7 +960,7 @@ test.describe("account unread projection", () => {
 
       const { page } = await asUser("bob")
       await gotoAfterUserWsAuth(page, "/c/me/friends")
-      await page.getByRole("button", { name: "Inbox", exact: true }).click()
+      await page.getByRole("button", { name: /^Inbox(?:, \d+ unread)?$/ }).click()
       await expect(page.getByTestId(tid.inboxUnreadChannel(channelId))).toBeVisible()
       await expect(page.getByTestId(tid.inboxUnreadDm(dmId))).toBeVisible()
 

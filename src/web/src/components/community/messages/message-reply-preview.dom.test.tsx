@@ -20,7 +20,7 @@ describe("shared message reply preview", () => {
     expect(jump).toHaveBeenCalledTimes(1)
 
     view.rerender(<MessageReplyPreview reply={{ ...reply, loading: false, text: "Actual referenced content" }} authorName="Peer" onJump={jump} />)
-    expect(view.getByRole("button", { name: "Show original message" })).toBe(button)
+    expect(view.getByRole("button", { name: "Show original message: @Peer Actual referenced content" })).toBe(button)
     expect(getComputedStyle(button).height).toBe(reserved)
     expect(view.queryByRole("status")).toBeNull()
     expect(view.container.querySelector('[data-slot="skeleton"]')).toBeNull()
@@ -29,7 +29,7 @@ describe("shared message reply preview", () => {
     expect(jump).toHaveBeenCalledTimes(2)
 
     view.rerender(<MessageReplyPreview reply={{ ...reply, deleted: true }} authorName="Peer" onJump={jump} />)
-    expect(view.getByRole("button", { name: "Show original message" })).toBe(button)
+    expect(view.getByRole("button", { name: "Show original message: Original message was deleted" })).toBe(button)
     expect(getComputedStyle(button).height).toBe(reserved)
     expect(view.getByText("Original message was deleted")).toBeVisible()
     expect(view.queryByRole("status")).toBeNull()
@@ -63,7 +63,7 @@ describe("shared message reply preview", () => {
 
     const resolvedMsg = presentCanonicalMessage(related, target)
     view.rerender(<MessageReplyPreview reply={resolvedMsg.replyTo} authorName={resolvedMsg.replyTo?.authorName ?? ""} />)
-    expect(view.getByRole("button", { name: "Show original message" })).toBe(button)
+    expect(view.getByRole("button", { name: "Show original message: @Peer Original body" })).toBe(button)
     expect(getComputedStyle(button).height).toBe("20px")
     expect(view.queryByRole("status")).toBeNull()
     expect(view.getByText("@Peer")).toBeVisible()
@@ -75,10 +75,10 @@ describe("shared message reply preview", () => {
     const view = render(<MessageReplyPreview reply={reply} authorName="Peer" hideAvatar avatarSize={32} />)
     expect((view.container.firstElementChild as HTMLElement).className).toContain("grid-cols-[minmax(0,1fr)]")
     expect((view.container.firstElementChild as HTMLElement).className).not.toContain("40px")
-    expect(view.getByRole("button", { name: "Show original message" }).className).toContain("col-start-1")
+    expect(view.getByRole("button", { name: "Show original message: @Peer Quoted DM message" }).className).toContain("col-start-1")
 
     view.rerender(<MessageReplyPreview reply={reply} authorName="Peer" avatarSize={32} />)
     expect((view.container.firstElementChild as HTMLElement).className).toContain("grid-cols-[32px_minmax(0,1fr)]")
-    expect(view.getByRole("button", { name: "Show original message" }).className).toContain("col-start-2")
+    expect(view.getByRole("button", { name: "Show original message: @Peer Quoted DM message" }).className).toContain("col-start-2")
   })
 })

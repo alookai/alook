@@ -622,6 +622,15 @@ export function MachineQuotaSummary({
     (entry) => entry.capability === "supported" && (entry.dailyHistory?.length ?? 0) > 0,
   )
 
+  const visiblePercentList = providerSummaries
+    .filter((item): item is typeof item & { remaining: number } => item.remaining !== null)
+    .map((item) => `${item.remaining}%`)
+  const quotaAriaLabel = placeholder
+    ? `Quota details: ${summaryEntries.map((entry) => backendLabel(entry.scope.agentBackendId)).join(", ")}. ${placeholder}`
+    : visiblePercentList.length > 1
+      ? `Quota details: ${visiblePercentList.join(" ")} — ${summary}. ${limitCount} ${limitCount === 1 ? "limit" : "limits"}`
+      : `Quota details: ${summary}. ${limitCount} ${limitCount === 1 ? "limit" : "limits"}`
+
   return (
     <Popover
       open={open}
@@ -635,13 +644,14 @@ export function MachineQuotaSummary({
           <button
             type="button"
             aria-expanded={open}
-            aria-label={placeholder ? `Quota details: ${summaryEntries.map((entry) => backendLabel(entry.scope.agentBackendId)).join(", ")}. ${placeholder}` : `Quota details: ${summary}. ${limitCount} ${limitCount === 1 ? "limit" : "limits"}`}
+            aria-label={quotaAriaLabel}
             data-testid={tid.machineQuota(machineId)}
             className="group flex min-h-11 max-w-full min-w-11 flex-wrap items-center gap-x-2 gap-y-1 rounded-md py-2 text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7 sm:min-w-0 sm:py-1"
           >
             <ChevronRight aria-hidden="true" className="size-3 shrink-0 transition-transform group-data-popup-open:rotate-90" />
-            {providerSummaries.map(({ id, title, remaining, stale }) => (
+            {providerSummaries.map(({ id, title, remaining, stale }, index) => (
               <span key={id} title={title} aria-hidden="true" className="inline-flex shrink-0 items-center gap-1.5">
+                {index > 0 ? " " : null}
                 <ProviderLogo provider={id} className="size-3.5 shrink-0" monochrome />
                 {remaining !== null && (
                   <span className={stale ? "font-mono text-xs tabular-nums text-warning" : "font-mono text-xs tabular-nums text-foreground/85"}>

@@ -112,7 +112,7 @@ export function PublicLayout({
       {footer === "simple" && (
         <footer className="border-t border-border px-6 py-12">
           <div className={`mx-auto flex ${maxWClass} items-center justify-center`}>
-            <span className="text-[10px] uppercase tracking-[0.2em] font-mono text-muted-foreground/50">
+            <span className="text-[10px] uppercase tracking-[0.2em] font-mono text-muted-foreground">
               &copy; {new Date().getFullYear()} Alook AI
             </span>
           </div>
@@ -172,7 +172,7 @@ export function PublicLayout({
               )}
             </nav>
 
-            <span className="text-[10px] uppercase tracking-[0.2em] font-mono text-muted-foreground/50">
+            <span className="text-[10px] uppercase tracking-[0.2em] font-mono text-muted-foreground">
               &copy; {new Date().getFullYear()} Alook AI
             </span>
           </div>

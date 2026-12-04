@@ -301,7 +301,7 @@ function ShareCardWorkbench({
               {VIEWPORT_OPTIONS.map((option) => (
                 <TabsTrigger key={option.id} value={option.id} className="gap-1 text-xs">
                   <span>{option.label}</span>
-                  <span className="tabular-nums opacity-70">{option.width}</span>
+                  <span className="tabular-nums text-muted-foreground">{option.width}</span>
                 </TabsTrigger>
               ))}
             </TabsList>

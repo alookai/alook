@@ -167,7 +167,7 @@ export function CodePreview({
       </div>
       <ScrollArea
         orientation="both"
-        className="min-h-0 flex-1 font-mono text-[13px] leading-6"
+        className="min-h-0 flex-1 bg-white font-mono text-[13px] leading-6 dark:bg-card"
         contentClassName={wrap ? "min-h-full min-w-0" : "min-h-full w-max min-w-full"}
       >
         {useCompactPlainText ? (

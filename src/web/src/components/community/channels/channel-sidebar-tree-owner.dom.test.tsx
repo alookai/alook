@@ -188,10 +188,10 @@ describe("ChannelSidebarScope", () => {
     const rendered = render(createElement(ChannelSidebarScope, scopeProps(targetCategories)))
     const owner = rendered.container.querySelector("[data-community-channel-tree-scope]")!
     const header = screen.getByRole("button", { name: "Target category" })
-    expect(header).toHaveAttribute("tabindex", "0")
+    expect(header.tabIndex).toBe(0)
     expect(header).not.toHaveAttribute("aria-disabled", "true")
     expect(header).not.toHaveAttribute("aria-roledescription")
-    expect(header).not.toHaveAttribute("aria-describedby")
+    expect(header).toHaveAccessibleDescription("Public category")
 
     const user = setupUser()
     header.focus()

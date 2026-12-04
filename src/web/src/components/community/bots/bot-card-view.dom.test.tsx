@@ -59,11 +59,12 @@ describe("BotCardView", () => {
       />,
     )
 
-    const card = view.getByRole("button", { name: "Chat with Blake" })
-    expect(card.tagName).toBe("DIV")
-    expect(card).toHaveAttribute("tabindex", "0")
+    const card = view.container.querySelector('[data-shell="cassette"]')!
+    const primaryButton = view.getByRole("button", { name: "Chat with Blake" })
+    expect(primaryButton.tagName).toBe("BUTTON")
     expect(card).toHaveClass("cursor-pointer")
     expect(card.querySelectorAll("button button")).toHaveLength(0)
+    expect(card).not.toHaveAttribute("role", "button")
 
     fireEvent.click(view.getByText("Blake"))
     fireEvent.click(view.getByTestId(tid.botCardModel))
@@ -71,8 +72,8 @@ describe("BotCardView", () => {
     expect(onClick).toHaveBeenCalledTimes(3)
 
     const user = setupUser()
-    card.focus()
-    expect(card).toHaveFocus()
+    primaryButton.focus()
+    expect(primaryButton).toHaveFocus()
     await user.keyboard("{Enter}")
     await user.keyboard(" ")
     expect(onClick).toHaveBeenCalledTimes(5)

@@ -83,8 +83,8 @@ export function ChannelPill({
   const isMsgRef = seqSuffix !== undefined
   const StatusIcon = state === "loading" ? LoaderCircle : state === "missing" ? Link2Off : state === "forbidden" ? LockKeyhole : state === "error" ? CircleAlert : null
   const className = [
-    `${styles.reference} inline-flex max-w-[min(100%,16rem)] min-w-0 items-center gap-1 overflow-hidden rounded-lg bg-accent px-1 align-bottom font-medium text-foreground`,
-    muted ? "opacity-60" : "",
+    `${styles.reference} inline-flex max-w-[min(100%,16rem)] min-w-0 items-center gap-1 overflow-hidden rounded-lg bg-accent px-1 align-bottom font-medium`,
+    muted ? "text-muted-foreground" : "text-foreground",
     onClick ? "group/pill cursor-pointer transition-colors hover:bg-primary/15 hover:text-primary" : "",
   ].join(" ")
   const content = (
@@ -125,8 +125,8 @@ export function ServerPill({
 }) {
   const title = typeof children === "string" ? children : undefined
   const className = [
-    `${styles.reference} inline-flex max-w-[min(100%,16rem)] min-w-0 items-center gap-1 overflow-hidden rounded-lg bg-accent px-1 align-bottom font-medium text-foreground`,
-    muted ? "opacity-60" : "",
+    `${styles.reference} inline-flex max-w-[min(100%,16rem)] min-w-0 items-center gap-1 overflow-hidden rounded-lg bg-accent px-1 align-bottom font-medium`,
+    muted ? "text-muted-foreground" : "text-foreground",
     onClick ? "group/pill cursor-pointer transition-colors hover:bg-primary/15 hover:text-primary" : "",
   ].join(" ")
   const content = (

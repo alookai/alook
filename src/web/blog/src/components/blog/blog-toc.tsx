@@ -264,7 +264,7 @@ export function BlogToc({
             <p className="font-mono text-xs text-muted-foreground">
               Contents
             </p>
-            <span className="font-mono text-[11px] tabular-nums text-muted-foreground/80">
+            <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
               {activeIndex + 1} / {resolvedHeadings.length}
             </span>
           </div>

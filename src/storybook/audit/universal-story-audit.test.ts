@@ -66,19 +66,32 @@ describe("universal-story-audit probe", () => {
     expect(checkActionBarBounds(host, "fixed")).toEqual([])
   })
 
-  it("detects root horizontal overflow", () => {
+  it("detects root horizontal overflow while ignoring iframe default body margin noise", () => {
     const host = createHost()
-    const wide = document.createElement("div")
-    wide.style.width = `${window.innerWidth + 120}px`
-    wide.style.height = "20px"
-    host.appendChild(wide)
+    const prevMargin = document.body.style.margin
+    try {
+      document.body.style.margin = "8px"
+      const exactFit = document.createElement("div")
+      exactFit.style.width = `${document.documentElement.clientWidth}px`
+      exactFit.style.height = "20px"
+      host.appendChild(exactFit)
+      expect(checkRootHorizontalOverflow("margin-noise", host)).toBeNull()
+      exactFit.remove()
 
-    const overflow = checkRootHorizontalOverflow("synthetic")
-    expect(overflow).not.toBeNull()
-    expect(overflow!.overflowPx).toBeGreaterThanOrEqual(100)
+      const wide = document.createElement("div")
+      wide.style.width = `${window.innerWidth + 120}px`
+      wide.style.height = "20px"
+      host.appendChild(wide)
 
-    wide.remove()
-    expect(checkRootHorizontalOverflow("fixed")).toBeNull()
+      const overflow = checkRootHorizontalOverflow("synthetic", host)
+      expect(overflow).not.toBeNull()
+      expect(overflow!.overflowPx).toBeGreaterThanOrEqual(100)
+
+      wide.remove()
+      expect(checkRootHorizontalOverflow("fixed", host)).toBeNull()
+    } finally {
+      document.body.style.margin = prevMargin
+    }
   })
 
   it("detects broken visible images and passes loaded data-URL images", async () => {
@@ -114,6 +127,31 @@ describe("universal-story-audit probe", () => {
     host.querySelector('[data-slot="blocker"]')?.remove()
     const clear = checkInteractiveHitTest(host, "fixed")
     expect(clear.occlusions).toEqual([])
+  })
+
+  it("skips interactive candidates inside inert, aria-hidden, and overflow-clipped ancestors", () => {
+    const host = createHost()
+    host.innerHTML = `
+      <div style="position: relative; width: 240px; height: 180px;">
+        <div inert style="position: relative; width: 160px; height: 40px;">
+          <button type="button" style="position: absolute; inset: 0; width: 120px; height: 36px;">Inert action</button>
+          <div style="position: absolute; inset: 0; width: 120px; height: 36px;"></div>
+        </div>
+        <div aria-hidden="true" style="position: relative; width: 160px; height: 40px;">
+          <button type="button" style="position: absolute; inset: 0; width: 120px; height: 36px;">Hidden action</button>
+          <div style="position: absolute; inset: 0; width: 120px; height: 36px;"></div>
+        </div>
+        <div style="display: grid; grid-template-rows: 0fr; width: 160px;">
+          <div style="overflow: hidden; min-height: 0;">
+            <a href="#clipped" style="display: block; width: 120px; height: 36px;">Clipped drawer link</a>
+          </div>
+        </div>
+      </div>
+    `
+
+    const result = checkInteractiveHitTest(host, "filtered")
+    expect(result.sampled).toBe(0)
+    expect(result.occlusions).toEqual([])
   })
 
   it("captures console.error and tracks repeated mount/unmount DOM delta", () => {

@@ -93,14 +93,18 @@ export function PlatformLinkBadge({
   ...props
 }: PlatformLinkBadgeProps) {
   const platform = matchPlatformLink(href)
+  const visibleLabel = typeof children === "string" ? children.trim() : ""
   if (!platform) {
+    const fallbackLabel = visibleLabel && visibleLabel !== href
+      ? `${visibleLabel} — Link: ${href}`
+      : `Link: ${href}`
     return (
       <MessageExternalLink
         {...props}
         href={href}
         className={cn("platform-link-badge", className)}
         data-platform-link="generic"
-        aria-label={props["aria-label"] ?? `Link: ${href}`}
+        aria-label={props["aria-label"] ?? fallbackLabel}
       >
         <Link2 className="platform-link-badge-icon" aria-hidden="true" />
         <span className="platform-link-badge-label">{children}</span>
@@ -129,13 +133,17 @@ export function PlatformLinkBadge({
     return <Icon className="platform-link-badge-icon" aria-hidden="true" />
   })()
 
+  const platformAriaLabel = visibleLabel && visibleLabel !== href
+    ? `${visibleLabel} — ${platform.label}: ${href}`
+    : `${platform.label}: ${href}`
+
   return (
     <MessageExternalLink
       {...props}
       href={href}
       className={cn("platform-link-badge", className)}
       data-platform-link={platform.kind}
-      aria-label={props["aria-label"] ?? `${platform.label}: ${href}`}
+      aria-label={props["aria-label"] ?? platformAriaLabel}
     >
       {icon}
       <span className="platform-link-badge-label">{children}</span>

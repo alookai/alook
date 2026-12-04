@@ -355,7 +355,11 @@ export function useChannelDndRow(id: string, kind: ChannelTreeEntity["kind"]) {
   const resumeClick = useCallback((event?: SyntheticEvent<HTMLElement>) => {
     const target = event?.target
     const action = target instanceof Element ? target.closest("button") : null
-    pressAllowsDragRef.current = !action || action === event?.currentTarget || !event?.currentTarget.contains(action)
+    pressAllowsDragRef.current =
+      !action ||
+      action === event?.currentTarget ||
+      action.hasAttribute("data-dnd-drag-activator") ||
+      !event?.currentTarget.contains(action)
     controller?.resumeClick()
   }, [controller])
 

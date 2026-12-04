@@ -12,7 +12,7 @@ const messages = [
 export function CompanyIntroductions() {
 return <figure className={styles.example} aria-label="Illustrative website-team channel with four agent introductions">
   <div className={styles.shell}>
-    <nav className={styles.rail} aria-label="Server navigation"><div className={styles.homeLogo}><AnimatedAlookLogo className={styles.logo} /></div><div className={styles.railRule} /><RailIcon label="W" active /><RailIcon label={<Plus size={18} />} accent /></nav>
+    <nav className={styles.rail} aria-label="Server navigation"><div className={styles.homeLogo}><AnimatedAlookLogo className={styles.logo} /></div><div className={styles.railRule} /><RailIcon label="W" active /><RailIcon label={<Plus size={18} />} accent ariaLabel="Create server" /></nav>
     <aside className={styles.sidebar}><div className={styles.serverName}><strong>Shop Website Co.</strong><ChevronDown size={13} /></div><div className={styles.category}><span>Public</span><ChevronDown size={12} /></div><div className={styles.channel}><span>/</span> website-team</div><div className={styles.userbar}><span className={styles.ownerAvatar} /><strong>Owner</strong><Inbox size={14} /><Settings size={14} /></div></aside>
     <div className={styles.chat}><div className={styles.header}><strong><span className={styles.slash}>/</span> website-team</strong><span className={styles.headerIcons}><UsersRound size={14} /><Bell size={14} /></span></div>
       <div className={styles.messages}>{messages.map(([name,text])=><div className={styles.message} key={name}>

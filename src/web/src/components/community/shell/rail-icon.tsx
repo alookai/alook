@@ -12,6 +12,7 @@ export function RailIcon({
   target,
   rel,
   tooltip,
+  ariaLabel,
   testId,
   onboardingTarget,
 }: {
@@ -24,6 +25,7 @@ export function RailIcon({
   target?: React.HTMLAttributeAnchorTarget
   rel?: string
   tooltip?: string
+  ariaLabel?: string
   testId?: string
   onboardingTarget?: string
 }) {
@@ -43,7 +45,7 @@ export function RailIcon({
       target={target}
       rel={rel}
       data-testid={testId}
-      aria-label={tooltip}
+      aria-label={ariaLabel ?? tooltip}
       onClick={onClick}
       className={controlClassName}
     >
@@ -52,7 +54,7 @@ export function RailIcon({
   ) : (
     <button
       data-testid={testId}
-      aria-label={tooltip}
+      aria-label={ariaLabel ?? tooltip}
       onClick={onClick}
       className={controlClassName}
     >

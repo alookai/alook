@@ -64,11 +64,6 @@
       "count": 7
     }
   },
-  "src/components/community/bots/bot-card-view.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
-    }
-  },
   "src/components/community/bots/bot-form-fields.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 1

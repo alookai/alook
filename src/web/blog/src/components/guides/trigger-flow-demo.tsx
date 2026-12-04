@@ -427,7 +427,7 @@ export function TriggerFlowDemo({
                           "rounded px-1 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wide",
                           msg.role === "human"
                             ? "bg-[#eef2ff] text-[#34588f] dark:bg-[#34588f]/30 dark:text-[#9db8ff]"
-                            : "bg-[#f4f4f5] text-[#737373] dark:bg-[#23252a] dark:text-[#9ca3af]",
+                            : "bg-[#f4f4f5] text-[#595959] dark:bg-[#23252a] dark:text-[#a1a7b3]",
                         )}
                       >
                         {msg.role === "human" ? "YOU" : "BOT"}
@@ -436,7 +436,7 @@ export function TriggerFlowDemo({
                         <span className="text-[11px] text-[#737373] dark:text-[#8e9297]">{msg.meta}</span>
                       ) : null}
                       {msg.time ? (
-                        <span className="ml-auto font-mono text-[10px] text-[#a3a3a3] dark:text-[#6b7280]">
+                        <span className="ml-auto font-mono text-[10px] text-[#666666] dark:text-[#9ca3af]">
                           {msg.time}
                         </span>
                       ) : null}

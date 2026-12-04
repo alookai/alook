@@ -66,6 +66,7 @@ export function LandingReachMotion() {
       className={styles.stage}
       data-testid="landing-reach-motion"
       data-beat={beat}
+      role="img"
       aria-label="The same Alook room updating on desktop and mobile"
     >
       <div className={styles.canvas} style={{ "--reach-scale": scale } as CSSProperties}>

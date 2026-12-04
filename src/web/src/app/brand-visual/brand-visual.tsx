@@ -433,9 +433,9 @@ export function BrandVisual() {
           <div className={s.grid3}>
             <Panel label="Input · Field">
               <div className={s.fieldStack}>
-                <Field><FieldLabel>Email</FieldLabel><Input placeholder="you@example.com" /></Field>
-                <Field><FieldLabel>Channel name</FieldLabel><Input defaultValue="design-review" /><FieldDescription>Lowercase, no spaces.</FieldDescription></Field>
-                <Field data-invalid><FieldLabel>Bot name</FieldLabel><Input defaultValue="alli" aria-invalid /><FieldError>That name is taken.</FieldError></Field>
+                <Field><FieldLabel htmlFor="bv-email">Email</FieldLabel><Input id="bv-email" placeholder="you@example.com" /></Field>
+                <Field><FieldLabel htmlFor="bv-channel-name">Channel name</FieldLabel><Input id="bv-channel-name" defaultValue="design-review" /><FieldDescription>Lowercase, no spaces.</FieldDescription></Field>
+                <Field data-invalid><FieldLabel htmlFor="bv-bot-name">Bot name</FieldLabel><Input id="bv-bot-name" defaultValue="alli" aria-invalid /><FieldError>That name is taken.</FieldError></Field>
               </div>
             </Panel>
             <Panel label="Switch · Checkbox · RadioGroup">
@@ -484,10 +484,10 @@ export function BrandVisual() {
                     </SliderControl>
                   </Slider>
                 </div>
-                <InputOTP maxLength={6} value={otp} onChange={setOtp}>
+                <InputOTP maxLength={6} value={otp} onChange={setOtp} aria-label="Verification code">
                   <InputOTPGroup>{[0, 1, 2, 3, 4, 5].map((i) => <InputOTPSlot key={i} index={i} />)}</InputOTPGroup>
                 </InputOTP>
-                <Textarea placeholder="Describe what the bot should do" />
+                <Textarea aria-label="Bot instructions" placeholder="Describe what the bot should do" />
               </div>
             </Panel>
           </div>

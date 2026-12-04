@@ -19,6 +19,7 @@ export function ServerIcon({
   size = 40,
   fluid = false,
   fontSize,
+  decorativeInitial = false,
   className,
   title,
   "data-rail-drag-preview": railDragPreview,
@@ -30,6 +31,7 @@ export function ServerIcon({
   size?: number
   fluid?: boolean
   fontSize?: number
+  decorativeInitial?: boolean
   className?: string
   title?: string
   "data-rail-drag-preview"?: boolean | ""
@@ -62,14 +64,24 @@ export function ServerIcon({
       ) : (
         <>
           <SeededBackdrop seed={id} />
-          <span
-            className={cn(
-              "relative [-webkit-text-stroke:0.5px_currentColor]",
-              size >= 16 && "-translate-x-0.5",
-            )}
-          >
-            {initial}
-          </span>
+          {decorativeInitial ? (
+            <span
+              data-initial={initial}
+              className={cn(
+                "relative [-webkit-text-stroke:0.5px_currentColor] after:content-[attr(data-initial)]",
+                size >= 16 && "-translate-x-0.5",
+              )}
+            />
+          ) : (
+            <span
+              className={cn(
+                "relative [-webkit-text-stroke:0.5px_currentColor]",
+                size >= 16 && "-translate-x-0.5",
+              )}
+            >
+              {initial}
+            </span>
+          )}
         </>
       )}
     </div>

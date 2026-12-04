@@ -237,7 +237,7 @@ test.describe("mobile notification chat routes (native bridge simulation)", () =
       await expect(unavailableAlert).toHaveCount(1)
       await expect(unavailableAlert).toBeVisible()
       await expect(unavailableAlert).toHaveText("This conversation is unavailable.")
-      await page.getByRole("button", { name: "Open Inbox", exact: true }).click()
+      await page.getByRole("button", { name: /^Open Inbox(?:, \d+ unread)?$/ }).click()
       await expect(page).toHaveURL(`${WEB_URL}/c/me`)
       await expect(page.getByTestId(tid.inboxTrigger)).toBeVisible()
       await expect(page.getByTestId(tid.inboxTrigger)).toHaveAttribute("aria-expanded", "true")

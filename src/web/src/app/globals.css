@@ -482,12 +482,12 @@
   --shimmer-peak: rgba(0, 0, 0, 0.12);
   --bubble-glow: rgba(255, 255, 255, 0.5);
   --muted: oklch(0.925 0.012 80);
-  --muted-foreground: oklch(0.44 0.03 230);
+  --muted-foreground: oklch(0.41 0.03 230);
   --accent: oklch(0.94 0.008 80);
   --accent-foreground: oklch(0.22 0.03 230);
   --link: oklch(0.5 0.18 270);
-  --destructive: oklch(0.577 0.245 27.325);
-  --warning: oklch(0.62 0.11 75);
+  --destructive: oklch(0.51 0.21 27.325);
+  --warning: oklch(0.51 0.12 72);
   --approval-pass: oklch(0.45 0.12 155);
   --border: oklch(0.86 0.01 80);
   --input: oklch(0.86 0.01 80);
@@ -500,7 +500,7 @@
   --radius: 0.625rem;
   --status-online: oklch(0.72 0.19 145);
   --status-offline: #666666;
-  --forum-tag-text-l: 0.46;
+  --forum-tag-text-l: 0.40;
   --forum-tag-text-c: 0.13;
   --forum-tag-bg-l: 0.95;
   --forum-tag-bg-c: 0.035;
@@ -779,7 +779,7 @@
   --primary: oklch(0.25 0.012 60);
   --primary-foreground: oklch(0.985 0.005 80);
   --muted: oklch(0.93 0.008 80);
-  --muted-foreground: oklch(0.52 0.01 60);
+  --muted-foreground: oklch(0.42 0.01 60);
   --accent: oklch(0.92 0.012 80);
   --border: oklch(0.915 0.008 80);
   background-color: oklch(0.995 0.003 80);

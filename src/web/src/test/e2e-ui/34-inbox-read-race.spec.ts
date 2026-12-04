@@ -219,7 +219,7 @@ test.describe("Inbox/read refresh ownership", () => {
 
     const { page } = await asUser("bob")
     await gotoAfterUserWsAuth(page, "/c/me/friends")
-    await page.getByRole("button", { name: "Inbox", exact: true }).click()
+    await page.getByRole("button", { name: /^Inbox(?:, \d+ unread)?$/ }).click()
     await expect(page.getByTestId(tid.inboxUnreadChannel(channelA))).toBeVisible()
     await expect(page.getByTestId(tid.inboxUnreadChannel(channelB))).toBeVisible()
 
@@ -244,7 +244,7 @@ test.describe("Inbox/read refresh ownership", () => {
       timeout: 20_000,
     })
 
-    await page.getByRole("button", { name: "Inbox", exact: true }).click()
+    await page.getByRole("button", { name: /^Inbox(?:, \d+ unread)?$/ }).click()
     await expect(page.getByTestId(tid.inboxUnreadChannel(channelA))).toHaveCount(0)
     await expect(page.getByTestId(tid.inboxUnreadChannel(channelB))).toBeVisible()
     await readStarted.promise
@@ -285,7 +285,7 @@ test.describe("Inbox/read refresh ownership", () => {
     await expect(page.getByRole("heading", { name: channelAName, exact: true })).toBeVisible({
       timeout: 20_000,
     })
-    await page.getByRole("button", { name: "Inbox", exact: true }).click()
+    await page.getByRole("button", { name: /^Inbox(?:, \d+ unread)?$/ }).click()
     expect((await initialAttention).status()).toBe(200)
     await expect(page.getByTestId(tid.inboxUnreadChannel(channelA))).toHaveCount(0)
 
@@ -387,7 +387,7 @@ test.describe("Inbox/read refresh ownership", () => {
     await expect(page.getByRole("heading", { name: channelName, exact: true })).toBeVisible({
       timeout: 20_000,
     })
-    await page.getByRole("button", { name: "Inbox", exact: true }).click()
+    await page.getByRole("button", { name: /^Inbox(?:, \d+ unread)?$/ }).click()
     expect((await initialAttention).status()).toBe(200)
     await expect(page.getByTestId(tid.inboxUnreadChannel(channelId))).toHaveCount(0)
 
@@ -472,7 +472,7 @@ test.describe("Inbox/read refresh ownership", () => {
       if (childIds.some((id) => path === `/api/community/channels/${id}/read`)) childTargets.push(target)
     })
 
-    await page.getByRole("button", { name: "Inbox", exact: true }).click()
+    await page.getByRole("button", { name: /^Inbox(?:, \d+ unread)?$/ }).click()
     await expect(page.getByTestId(tid.inboxUnreadChannel(forumId))).toBeVisible()
     for (const childId of childIds) await expect(page.getByTestId(tid.inboxUnreadChild(childId))).toHaveCount(0)
     const preview = page.getByTestId(tid.inboxUnreadMessages(forumId))
@@ -497,7 +497,7 @@ test.describe("Inbox/read refresh ownership", () => {
     expect(parentTargets).toEqual([first!.messageId])
     expect(childTargets).toEqual([])
 
-    await page.getByRole("button", { name: "Inbox", exact: true }).click()
+    await page.getByRole("button", { name: /^Inbox(?:, \d+ unread)?$/ }).click()
     await expect(page.getByTestId(tid.inboxUnreadChannel(forumId))).toBeVisible()
     await expect(preview.getByText(`Middle opener ${stamp}`, { exact: true })).toBeVisible()
     await expect(preview.getByText(`Later opener ${stamp}`, { exact: true })).toBeVisible()
@@ -509,7 +509,7 @@ test.describe("Inbox/read refresh ownership", () => {
       .toBe(first!.openerSeq)
     expect(snapshot.readStates.some((row) => childIds.includes(row.channelId))).toBe(false)
 
-    await page.getByRole("button", { name: "Inbox", exact: true }).click()
+    await page.getByRole("button", { name: /^Inbox(?:, \d+ unread)?$/ }).click()
     const visibleParentRead = page.waitForResponse((response) => (
       response.request().method() === "PUT"
       && new URL(response.url()).pathname === `/api/community/channels/${forumId}/read`
@@ -598,7 +598,7 @@ test.describe("Inbox/read refresh ownership", () => {
       if (match?.[1] && target) puts.push({ channelId: match[1], target })
     })
 
-    await page.getByRole("button", { name: "Inbox", exact: true }).click()
+    await page.getByRole("button", { name: /^Inbox(?:, \d+ unread)?$/ }).click()
     await expect(page.getByTestId(tid.inboxUnreadChannel(parentId))).toBeVisible()
     await expect(page.getByTestId(tid.inboxUnreadChild(readChildId))).toBeVisible()
     await expect(page.getByTestId(tid.inboxUnreadChild(unreadChildId))).toBeVisible()
@@ -645,7 +645,7 @@ test.describe("Inbox/read refresh ownership", () => {
     await expect(page.getByRole("heading", { name: channelName, exact: true })).toBeVisible({
       timeout: 20_000,
     })
-    await page.getByRole("button", { name: "Inbox", exact: true }).click()
+    await page.getByRole("button", { name: /^Inbox(?:, \d+ unread)?$/ }).click()
     expect((await initialAttention).status()).toBe(200)
     await expect(page.getByTestId(tid.inboxUnreadChannel(channelId))).toHaveCount(0)
     const stopWatching = await watchInboxRow(page, tid.inboxUnreadChannel(channelId))

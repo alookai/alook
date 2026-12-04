@@ -470,7 +470,7 @@
 }
 
 .ticketTopline > span {
-  color: color-mix(in oklab, var(--house-ink) 44%, transparent);
+  color: color-mix(in oklab, var(--house-ink) 66%, transparent);
   font-family: var(--font-mono);
   font-size: 9px;
   letter-spacing: 0.12em;
@@ -510,7 +510,7 @@
 .ticketSerial {
   display: block;
   margin-top: 16px;
-  color: color-mix(in oklab, var(--house-ink) 34%, transparent);
+  color: color-mix(in oklab, var(--house-ink) 64%, transparent);
   font-family: var(--font-mono);
   font-size: 8px;
   letter-spacing: 0.12em;

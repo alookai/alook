@@ -70,7 +70,7 @@ it.each([false, true])("shows a complete cached empty list while its capacity re
   const empty = view.getByText("No machines yet")
   expect(empty).toBeVisible()
   expect(view.getByRole("button", { name: "Connect a machine" })).toBeDisabled()
-  expect(view.getByRole("button", { name: "Machine usage loading" })).toBeDisabled()
+  expect(view.getByRole("button", { name: "Online machines loading" })).toBeDisabled()
   view.rerender(node(false))
   await waitFor(() => expect(load).toHaveBeenCalledWith("/api/community/machines?view=list", expect.anything()))
   expect(view.getByText("No machines yet")).toBe(empty)

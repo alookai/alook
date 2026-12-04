@@ -50,7 +50,7 @@ export function RailFolderIcon({ open, folderServers }: Pick<RailFolderProps, "o
       {Array.from({ length: 4 }).map((_, index) => {
         const server = folderServers[index]
         return server ? <ServerIcon key={server.id} id={server.id} name={server.name} initial={server.initial}
-          icon={server.icon} size={10} fontSize={7}
+          icon={server.icon} size={10} fontSize={7} decorativeInitial
           className={`relative grid aspect-square place-items-center overflow-hidden rounded-sm text-[7px] font-semibold ${server.icon ? "bg-card text-muted-foreground" : "text-white [text-shadow:0_1px_1px_rgb(0_0_0/0.35)]"}`} />
           : <span key={index} className="aspect-square rounded-sm bg-card/50" />
       })}

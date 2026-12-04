@@ -135,7 +135,7 @@ export function ThreadOpener({
           className="shrink-0 self-start"
           aria-label={mentionText && onInsertMentionText
             ? `Open ${authorName} profile; long press to mention`
-            : undefined}
+            : `Open ${authorName} profile`}
         >
           <Avatar label={avatarLabel} seed={msg.authorId} size={40} />
         </button>

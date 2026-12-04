@@ -47,13 +47,18 @@ function matchesAnyPattern(value: string, patterns: Array<string | RegExp> | und
 
 ;(globalThis as {
   __alookStoryAuditHooks?: {
-    beforeEach: () => () => void
+    beforeEach: (context?: StoryContext<ReactRenderer>) => () => void
     afterEach: (context: StoryContext<ReactRenderer>) => Promise<void>
   }
 }).__alookStoryAuditHooks = {
-  beforeEach() {
+  beforeEach(context) {
     activeAudit?.runtime.dispose()
     activeAudit?.perf.dispose()
+    const isFullscreen = context?.parameters?.layout === "fullscreen"
+    const prevBodyPadding = document.body.style.padding
+    if (!isFullscreen) {
+      document.body.style.padding = "1rem"
+    }
     activeAudit = {
       startedAt: performance.now(),
       externalBodyNodesBefore: countExternalBodyNodes(),
@@ -61,6 +66,7 @@ function matchesAnyPattern(value: string, patterns: Array<string | RegExp> | und
       perf: createPerformanceMetricsCollector(),
     }
     return () => {
+      document.body.style.padding = prevBodyPadding
       activeAudit?.runtime.dispose()
       activeAudit?.perf.dispose()
       activeAudit = null

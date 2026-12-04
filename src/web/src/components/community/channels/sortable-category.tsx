@@ -4,7 +4,7 @@ import { IconButton } from "@/components/ui/icon-button"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import type React from "react"
-import { memo, useCallback } from "react"
+import { memo, useCallback, useId } from "react"
 import { ChevronDown, Plus, Settings, MessagesSquare, MessageSquareLock, Trash2 } from "@/components/icons/lucide";
 import { ChannelDndBinding, useChannelDndRow } from "./channel-dnd"
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, isKeyboardContextMenu } from "@/components/ui/context-menu"
@@ -77,14 +77,14 @@ export const SortableCategory = memo(function SortableCategory({
     if (nextOpen && !menuActivated) setMenuActivated(true)
     menu.onOpenChange(nextOpen, details)
   }, [menu, menuActivated, setMenuActivated])
+  const descriptionId = useId()
+  const handleToggle = () => {
+    if (hasChannels && !suppressClick()) onToggle(catDndId)
+  }
   const headerProps = {
     ref: setActivatorNodeRef,
     "data-testid": tid.categoryHeader(catDndId),
     "data-dragging": isDragging || undefined,
-    role: "button", tabIndex: 0,
-    "aria-label": name,
-    "aria-description": isPrivate ? "Private category" : "Public category",
-    "aria-expanded": hasChannels ? open : undefined,
     onPointerEnter: activateMenu,
     onPointerDownCapture: (event: React.PointerEvent<HTMLElement>) => { activateMenu?.(); resumeClick(event) },
     onTouchStartCapture: (event: React.TouchEvent<HTMLElement>) => { activateMenu?.(); resumeClick(event) },
@@ -94,14 +94,30 @@ export const SortableCategory = memo(function SortableCategory({
       activateMenu?.()
       if (event.key === "Enter" || event.key === " " || isKeyboardContextMenu(event.nativeEvent)) resumeClick(event)
     },
-    onClick: () => { if (hasChannels && !suppressClick()) onToggle(catDndId) },
-    onKeyDown: (event: React.KeyboardEvent) => { if (event.target === event.currentTarget && hasChannels && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); if (!suppressClick()) onToggle(catDndId) } },
-    className: `group flex w-full touch-manipulation items-center gap-1 rounded px-1 py-1 text-xs font-semibold text-muted-foreground/80 select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${placement === "append" ? "bg-primary/5 ring-1 ring-primary" : ""} ${canReorder ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`,
+    onClick: (event: React.MouseEvent<HTMLElement>) => {
+      const target = event.target instanceof Element ? event.target : null
+      if (target?.closest("button")) return
+      handleToggle()
+    },
+    className: `group flex w-full touch-manipulation items-center gap-1 rounded px-1 py-1 text-xs font-semibold text-muted-foreground/80 select-none hover:text-foreground ${placement === "append" ? "bg-primary/5 ring-1 ring-primary" : ""} ${canReorder ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`,
   }
   const headerInner = (
     <>
-      {isPrivate ? <MessageSquareLock className="pointer-events-none size-3 shrink-0" aria-hidden="true" /> : <MessagesSquare className="pointer-events-none size-3 shrink-0" aria-hidden="true" />}
-      <span className="pointer-events-none flex-1 truncate text-left">{name}</span>
+      <button
+        type="button"
+        data-dnd-drag-activator=""
+        aria-label={name}
+        aria-describedby={descriptionId}
+        aria-expanded={hasChannels ? open : undefined}
+        onClick={handleToggle}
+        className={`flex min-w-0 flex-1 items-center gap-1 rounded text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${canReorder ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`}
+      >
+        {isPrivate ? <MessageSquareLock className="pointer-events-none size-3 shrink-0" aria-hidden="true" /> : <MessagesSquare className="pointer-events-none size-3 shrink-0" aria-hidden="true" />}
+        <span className="pointer-events-none flex-1 truncate text-left">{name}</span>
+      </button>
+      <span id={descriptionId} className="sr-only">
+        {isPrivate ? "Private category" : "Public category"}
+      </span>
       {onSettings && (
       <IconButton variant="ghost" size="icon"
         onPointerDown={(e) => e.stopPropagation()}
@@ -128,7 +144,7 @@ export const SortableCategory = memo(function SortableCategory({
         <Plus className="size-3" />
       </IconButton>
       )}
-      {hasChannels && <ChevronDown className={`pointer-events-none size-3 shrink-0 transition-transform ${open ? "" : "-rotate-90"}`} />}
+      {hasChannels && <ChevronDown className={`pointer-events-none size-3 shrink-0 transition-transform ${open ? "" : "-rotate-90"}`} aria-hidden="true" />}
     </>
   )
   const canDelete = Boolean(onRequestDelete || onDelete)

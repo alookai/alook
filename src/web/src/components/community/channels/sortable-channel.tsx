@@ -129,7 +129,7 @@ export const SortableChannel = memo(function SortableChannel({
       active
         ? "bg-sidebar-accent text-foreground"
         : isMuted
-        ? "text-muted-foreground/50 hover:bg-sidebar-accent/60 hover:text-muted-foreground"
+        ? "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground"
         : unread.emphasize
           ? "text-foreground hover:bg-sidebar-accent/60"
           : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",

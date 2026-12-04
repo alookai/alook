@@ -111,7 +111,7 @@ export const DmSidebar = memo(function DmSidebar({
     testId?: string; ariaLabel?: string; badge?: string | null
   }> = [
     { href: "/c/me/friends", label: "Friends", Icon: Users, active: isFriendsActive, onActivate: onShowFriends,
-      ariaLabel: requestCount ? `Friends, ${friendRequestCount} new requests` : "Friends", badge: requestCount },
+      ariaLabel: requestCount ? `Friends, ${requestCount} new requests` : "Friends", badge: requestCount },
     ...(onShowMachines ? [{ href: "/c/me/machines", label: "Machines", Icon: Monitor, active: machinesActive, onActivate: onShowMachines, testId: tid.machineGuideIntroSource }] : []),
     ...(onShowBots ? [{ href: "/c/me/bots", label: "My Bots", Icon: Bot, active: botsActive, onActivate: onShowBots }] : []),
     ...(onShowSchedule ? [{ href: "/c/me/schedule", label: "Schedule", Icon: CalendarDays, active: scheduleActive, onActivate: onShowSchedule, testId: tid.scheduleShortcut }] : []),
@@ -159,9 +159,12 @@ export const DmSidebar = memo(function DmSidebar({
               </span>
               <span className="min-w-0 flex-1 truncate">{shortcut.label}</span>
               {shortcut.badge && (
-                <span data-testid={tid.friendsShortcutBadge} className="ml-auto grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-primary px-1 text-xs font-semibold text-primary-foreground">
-                  {shortcut.badge}
-                </span>
+                <>
+                  {" "}
+                  <span data-testid={tid.friendsShortcutBadge} className="ml-auto grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-primary px-1 text-xs font-semibold text-primary-foreground">
+                    {shortcut.badge}
+                  </span>
+                </>
               )}
             </CommunityNavigationLink>
           ))}

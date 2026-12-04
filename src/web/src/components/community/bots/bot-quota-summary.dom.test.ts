@@ -190,7 +190,7 @@ describe("MachineQuotaSummary", () => {
     const renderer = render([pi, codex, claude, grok])
     const trigger = renderer.getByTestId("community-machine-quota-m1")
     expect(trigger).toHaveAttribute("aria-expanded", "false")
-    expect(text(trigger)).toBe("18%65%")
+    expect(text(trigger)).toBe("18% 65%")
     expect(trigger).toHaveAttribute(
       "aria-label",
       expect.stringContaining("Codex (automatic) 18% left; Grok 65% left"),
@@ -341,7 +341,7 @@ it("shows explicit Codex sources in the summary while retaining legacy details",
   const trigger = renderer.getByTestId("community-machine-quota-m1")
   expect(trigger).toHaveAttribute("aria-label", expect.stringContaining("Codex App 80% left"))
   expect(trigger).toHaveAttribute("aria-label", expect.stringContaining("Codex CLI 30% left"))
-  expect(text(trigger)).toBe("80%30%")
+  expect(text(trigger)).toBe("80% 30%")
   expect([...trigger.querySelectorAll<HTMLElement>("[data-provider-logo]")]
     .map((node) => node.dataset.providerLogo))
     .toEqual(["codex-app", "codex-cli"])

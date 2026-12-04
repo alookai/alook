@@ -29,7 +29,7 @@ export function Logo({
     <button
       type="button"
       onClick={toggle}
-      aria-label="Toggle theme"
+      aria-label={iconOnly ? "Toggle theme" : "Alook — Toggle theme"}
       className={cn(
         "flex items-center gap-2 cursor-pointer select-none transition-opacity hover:opacity-70",
         className
@@ -37,7 +37,7 @@ export function Logo({
     >
       <Image
         src="/alook.svg"
-        alt="Alook"
+        alt=""
         width={icon}
         height={icon}
       />
